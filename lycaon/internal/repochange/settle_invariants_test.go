@@ -136,8 +136,7 @@ func TestSettleUnwatchedNeverReportsQuietAndDeliversBursts(t *testing.T) {
 			r.CloseAll()
 			expectBurst = false // CloseAll retires and seals the debouncer.
 		case stateMidReplacement:
-			key, err := filepath.Abs(root)
-			testutil.FailErr(t, "abs root", err)
+			key := rootKey(root)
 			r.mu.Lock()
 			r.replacing[key] = &replacementFence{}
 			r.mu.Unlock()
@@ -148,9 +147,9 @@ func TestSettleUnwatchedNeverReportsQuietAndDeliversBursts(t *testing.T) {
 		wantPaths := map[string]bool{}
 		var deliveredMu sync.Mutex
 		deliveredPaths := map[string]bool{}
-		canonicalRoot := canonicalDir(root)
+		wantRoot := filepath.Clean(root)
 		unregister := RegisterObserver(func(_ context.Context, ev Event) {
-			if canonicalDir(ev.ProjectDir) != canonicalRoot {
+			if ev.ProjectDir != wantRoot {
 				return
 			}
 			deliveredMu.Lock()
@@ -233,9 +232,9 @@ func TestSettleSlowObserverCannotHoldCanceledSettle(t *testing.T) {
 			release := make(chan struct{})
 			observerDone := make(chan struct{})
 			var once sync.Once
-			canonicalRoot := canonicalDir(root)
+			wantRoot := filepath.Clean(root)
 			unregister := RegisterObserver(func(_ context.Context, ev Event) {
-				if canonicalDir(ev.ProjectDir) != canonicalRoot {
+				if ev.ProjectDir != wantRoot {
 					return
 				}
 				once.Do(func() {

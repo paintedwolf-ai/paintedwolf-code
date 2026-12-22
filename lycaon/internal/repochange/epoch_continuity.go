@@ -13,7 +13,7 @@ type EpochProbe struct{ physical string }
 
 // CaptureEpoch records the identity used by CurrentEpoch for a background open.
 func CaptureEpoch(root string) (Epoch, EpochProbe) {
-	key := physicalDir(root)
+	key := rootKey(root)
 	return CurrentEpochByKey(key), EpochProbe{physical: key}
 }
 
@@ -58,7 +58,7 @@ func normalizeDebouncedChanges(projectDir, key string, changes []WorktreeChange,
 	return normalized
 }
 
-func canonicalDir(root string) string {
+func absClean(root string) string {
 	if strings.TrimSpace(root) == "" {
 		return ""
 	}
@@ -69,6 +69,6 @@ func canonicalDir(root string) string {
 	return filepath.Clean(abs)
 }
 
-func physicalDir(root string) string {
-	return fspath.CanonicalPath(canonicalDir(root))
+func rootKey(root string) string {
+	return fspath.CanonicalPath(absClean(root))
 }

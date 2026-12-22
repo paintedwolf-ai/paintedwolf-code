@@ -28,6 +28,10 @@ type replacementFence struct {
 type watcherRegistry struct {
 	mu    sync.Mutex
 	byDir map[string]*worktreeWatcher
+	// aliases maps each caller-supplied cleaned absolute path passed to Ensure
+	// to the physical rootKey it bound, so CloseRoot and re-Ensure after symlink
+	// removal or retargeting still locate and retire the originally bound watcher.
+	aliases map[string]string
 	// replacing tracks only currently in-flight Ensure replacements keyed by
 	// canonical root; entries are removed on completion or CloseRoot so closed
 	// paths never accumulate in memory.
@@ -44,6 +48,7 @@ type watcherRegistry struct {
 func newWatcherRegistry() *watcherRegistry {
 	return &watcherRegistry{
 		byDir:     map[string]*worktreeWatcher{},
+		aliases:   map[string]string{},
 		replacing: map[string]*replacementFence{},
 		maxDirs:   descriptors.MaxWatchDirectories,
 		budget:    descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
@@ -134,7 +139,7 @@ func (r *watcherRegistry) NotifyCoverageResync(ctx context.Context, root string)
 
 // Coverage reports one root's watch registration state.
 func (r *watcherRegistry) Coverage(root string) WatchCoverage {
-	key := canonicalDir(root)
+	key := rootKey(root)
 	out := WatchCoverage{Root: key}
 	if r == nil || key == "" {
 		return out
@@ -157,17 +162,20 @@ func (r *watcherRegistry) DirWatched(root, dir string) bool {
 	if r == nil {
 		return false
 	}
-	key := canonicalDir(root)
+	key := rootKey(root)
 	if key == "" {
-		return false
-	}
-	target := watchTarget(key, dir)
-	if target == "" {
 		return false
 	}
 	r.mu.Lock()
 	w := r.byDir[key]
 	r.mu.Unlock()
+	if w == nil {
+		return false
+	}
+	target := watchTarget(w.root, dir)
+	if target == "" {
+		return false
+	}
 	return w.watchesDir(target)
 }
 
@@ -186,14 +194,39 @@ func watchTarget(root, dir string) string {
 	return target
 }
 
+func (r *watcherRegistry) hasAliasLocked(key string) bool {
+	for _, bound := range r.aliases {
+		if bound == key {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *watcherRegistry) detachWatcherLocked(key string) *worktreeWatcher {
+	if fence := r.replacing[key]; fence != nil {
+		fence.retired = true
+		delete(r.replacing, key)
+	}
+	w := r.byDir[key]
+	delete(r.byDir, key)
+	for alias, bound := range r.aliases {
+		if bound == key {
+			delete(r.aliases, alias)
+		}
+	}
+	return w
+}
+
 // Ensure starts watching projectDir if not already. Work whose context is
 // done opens nothing.
 func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	if r == nil {
 		return
 	}
-	key, err := filepath.Abs(strings.TrimSpace(projectDir))
-	if err != nil || key == "" {
+	abs := absClean(projectDir)
+	key := rootKey(projectDir)
+	if abs == "" || key == "" {
 		return
 	}
 	if info, err := os.Stat(key); err != nil || !info.IsDir() {
@@ -209,7 +242,29 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		r.mu.Unlock()
 		return
 	}
+	if r.aliases == nil {
+		r.aliases = map[string]string{}
+	}
+	var staleWatcher *worktreeWatcher
+	if prevKey, ok := r.aliases[abs]; ok && prevKey != key {
+		delete(r.aliases, abs)
+		if !r.hasAliasLocked(prevKey) {
+			if prev := r.byDir[prevKey]; prev != nil && prev.root == abs {
+				staleWatcher = r.detachWatcherLocked(prevKey)
+			}
+		}
+	}
+	if staleWatcher != nil {
+		r.mu.Unlock()
+		staleWatcher.close()
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			return
+		}
+	}
 	if existing, ok := r.byDir[key]; ok {
+		r.aliases[abs] = key
 		r.mu.Unlock()
 		if !existing.needsRebind() {
 			return
@@ -237,7 +292,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 			return
 		}
 	}
-	w, err := newWorktreeWatcher(key, r.maxDirs, r.budget)
+	w, err := newWorktreeWatcher(abs, r.maxDirs, r.budget)
 	if err != nil {
 		r.mu.Unlock()
 		if !errors.Is(err, descriptors.ErrCapacity) && !errors.Is(err, syscall.ENOSPC) {
@@ -245,6 +300,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		}
 		return
 	}
+	w.key = key
 	w.starting = true
 	w.refs.work = &r.work
 	if r.debounce == nil {
@@ -259,12 +315,13 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	}
 	w.loopContext = loopCtx
 	r.byDir[key] = w
+	r.aliases[abs] = key
 	r.mu.Unlock()
 	coverage := w.coverage()
 	slog.InfoContext(ctx, "worktree watch bound",
 		"root", key, "recursive", coverage.Recursive, "complete", coverage.Complete)
 	// Reopening coverage must account for changes from the unwatched interval.
-	initial := w.debounce.NotifyWorktreeChanges(loopCtx, key, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+	initial := w.debounce.NotifyWorktreeChanges(loopCtx, abs, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
 	w.mu.Lock()
 	w.opened = CurrentEpoch(key)
 	w.mu.Unlock()
@@ -288,8 +345,8 @@ func (r *watcherRegistry) SeedExisting(ctx context.Context, root string, directo
 	if r == nil {
 		return
 	}
-	key, err := filepath.Abs(strings.TrimSpace(root))
-	if err != nil || key == "" {
+	key := rootKey(root)
+	if key == "" {
 		return
 	}
 	r.mu.Lock()
@@ -305,26 +362,37 @@ func (r *watcherRegistry) seedWatcher(ctx context.Context, key string, w *worktr
 	policyUnwatched := 0
 	filtered := make([]WatchDirectory, 0, len(directories))
 	for _, directory := range directories {
-		rel, err := filepath.Rel(key, directory.Path)
-		if err == nil && w.scope.BoundaryPath(filepath.ToSlash(rel), true) != "" {
+		dirKey := rootKey(directory.Path)
+		if dirKey == "" {
+			continue
+		}
+		rel, err := filepath.Rel(key, dirKey)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			continue
+		}
+		if w.scope.BoundaryPath(filepath.ToSlash(rel), true) != "" {
 			if w.scope.BoundaryDir(filepath.ToSlash(rel)) != "" {
 				policyUnwatched++
 			}
 			continue
 		}
-		filtered = append(filtered, directory)
+		targetPath := w.root
+		if rel != "." {
+			targetPath = filepath.Join(w.root, rel)
+		}
+		filtered = append(filtered, WatchDirectory{Path: targetPath, EntryCount: directory.EntryCount})
 	}
 	w.mu.Lock()
 	w.policyUnwatched = policyUnwatched
 	w.mu.Unlock()
-	eligible := watchOrder(key, filtered)
+	eligible := watchOrder(w.root, filtered)
 	// An empty catalog cannot resolve an existing coverage shortfall.
 	if len(eligible) == 0 {
 		return
 	}
 	missing := 0
 	// The root is excluded from eligible; retry it with its live descriptor cost.
-	if w.addMeasuredDir(key) != addRegistered {
+	if w.addMeasuredDir(w.root) != addRegistered {
 		missing++
 	}
 	// A recursive root stream already observes every catalog directory; the
@@ -411,6 +479,7 @@ func (r *watcherRegistry) CloseAll() {
 		w.close()
 		delete(r.byDir, k)
 	}
+	clear(r.aliases)
 }
 
 // CloseRoot releases one root's watcher and descriptor budget.
@@ -418,17 +487,26 @@ func (r *watcherRegistry) CloseRoot(root string) {
 	if r == nil {
 		return
 	}
-	key := canonicalDir(root)
-	if key == "" {
+	abs := absClean(root)
+	if abs == "" {
 		return
 	}
 	r.mu.Lock()
-	if fence := r.replacing[key]; fence != nil {
-		fence.retired = true
-		delete(r.replacing, key)
+	key, hadAlias := r.aliases[abs]
+	if hadAlias {
+		delete(r.aliases, abs)
+		if rootKey(root) != key && r.hasAliasLocked(key) {
+			r.mu.Unlock()
+			return
+		}
+	} else {
+		key = rootKey(root)
 	}
-	w := r.byDir[key]
-	delete(r.byDir, key)
+	if key == "" {
+		r.mu.Unlock()
+		return
+	}
+	w := r.detachWatcherLocked(key)
 	r.mu.Unlock()
 	if w != nil {
 		w.close()

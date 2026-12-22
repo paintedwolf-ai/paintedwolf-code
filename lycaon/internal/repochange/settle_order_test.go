@@ -57,7 +57,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 		if got := w.flushStatus(flushCtx); got != SettleQuiet {
 			t.Fatalf("flushStatus = %v, want SettleQuiet", got)
 		}
-		debounceKey := physicalDir(root)
+		debounceKey := rootKey(root)
 		r.debounce.mu.Lock()
 		ent := r.debounce.pending[debounceKey]
 		gotCount := 0
@@ -84,8 +84,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 		t.Fatalf("initial watcher setup settle = %v, want SettleQuiet", got)
 	}
 
-	key, err := filepath.Abs(root)
-	testutil.FailErr(t, "abs root", err)
+	key := rootKey(root)
 
 	r.mu.Lock()
 	w := r.byDir[key]
@@ -116,7 +115,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 	}
 
 	// Immediately inspect debouncer.pending: every burst file must already be recorded.
-	debounceKey := physicalDir(root)
+	debounceKey := rootKey(root)
 	r.debounce.mu.Lock()
 	ent := r.debounce.pending[debounceKey]
 	var changes map[string]WorktreeChangeKind

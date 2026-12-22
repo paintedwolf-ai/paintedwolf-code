@@ -3,7 +3,6 @@
 package repochange
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/fsnotify/fsevents"
@@ -40,8 +39,7 @@ func TestFSEventsStreamsReportSettleUnproven(t *testing.T) {
 		r.Seed(ctx, root, []WatchDirectory{{Path: root, EntryCount: 0}})
 		testutil.WaitFor(t, "watcher coverage complete", func() bool { return r.Coverage(root).Complete })
 
-		key, err := filepath.Abs(root)
-		testutil.FailErr(t, "abs root", err)
+		key := rootKey(root)
 		r.mu.Lock()
 		w := r.byDir[key]
 		r.mu.Unlock()

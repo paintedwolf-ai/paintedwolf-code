@@ -2,7 +2,6 @@ package repochange
 
 import (
 	"context"
-	"path/filepath"
 	"sync/atomic"
 	"time"
 )
@@ -41,8 +40,8 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 	if r == nil {
 		return SettleUnwatched
 	}
-	key, err := filepath.Abs(root)
-	if err != nil || key == "" {
+	key := rootKey(root)
+	if key == "" {
 		return SettleUnsettled
 	}
 	r.mu.Lock()
@@ -151,7 +150,7 @@ func (w *worktreeWatcher) drainPending(ctx context.Context) SettleStatus {
 			if !ok {
 				return SettleUnsettled
 			}
-			w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+			w.debounce.NotifyWorktreeChanges(ctx, w.notifyDir(), []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
 			w.refs.reconcile(ctx, w.addMeasuredDir)
 		default:
 			return status
