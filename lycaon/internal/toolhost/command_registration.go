@@ -391,8 +391,8 @@ func pythonVersionFileMaterializer(boundary *sandbox.Boundary, tc tools.ToolCont
 		if !ok || !strings.HasPrefix(rel, "versions/") {
 			return nil
 		}
-		reachPtr := sourcerelations.ResolveVersionReach(ctx, boundary, tc)
-		_, _, err := sourcerelations.MaterializeVersionFile(ctx, tc, reachPtr, outputDir, rel)
+		auth := sourcerelations.ResolveVersionAuthority(ctx, boundary, tc)
+		_, _, err := sourcerelations.MaterializeVersionFile(ctx, tc, auth, outputDir, rel)
 		if vnr, ok := sourcerelations.IsVersionNotRetained(err); ok {
 			return vnr.ToolReject("python")
 		}

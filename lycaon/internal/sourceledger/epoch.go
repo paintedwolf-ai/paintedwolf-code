@@ -383,3 +383,118 @@ func ensureProjectEpochDB(ctx context.Context, q *db.Queries, projectID string) 
 	}
 	return epoch, nil
 }
+
+// IsVersionVisibleOnBranch proves whether versionID belongs to (projectID, rootID, relPath)
+// and is in the actual visible lineage of branch.
+//   - Trunk readers see only trunk versions.
+//   - Worker readers see versions on their own branch, or trunk versions that are
+//     actually in the worker branch's shared pre-fork ancestry (never post-fork trunk
+//     edits and never sibling worker branches).
+func (s *History) IsVersionVisibleOnBranch(
+	ctx context.Context,
+	projectID string,
+	branch sourcebranch.ID,
+	rootID, relPath, versionID string,
+) (bool, error) {
+	if s == nil || s.sqlDB == nil {
+		return false, fmt.Errorf("ledger not configured")
+	}
+	tx, err := s.sqlDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var (
+		vProject, vFile, vBranch, vRoot, vPath string
+		vSeq                                   int64
+	)
+	err = tx.QueryRowContext(ctx, `
+		SELECT project_id, file_id, branch_id, root_id, path, seq
+		FROM source_versions
+		WHERE id = ?
+	`, versionID).Scan(&vProject, &vFile, &vBranch, &vRoot, &vPath, &vSeq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lookup version lineage: %w", err)
+	}
+	if vProject != projectID || vRoot != rootID || vPath != relPath {
+		return false, nil
+	}
+	targetBranch := sourcebranch.ID(vBranch)
+	if !branch.IsWorker() {
+		return targetBranch == sourcebranch.Trunk, nil
+	}
+	if targetBranch == branch {
+		return true, nil
+	}
+	if targetBranch != sourcebranch.Trunk {
+		// Sibling worker branch: never visible.
+		return false, nil
+	}
+
+	// Target is a trunk version viewed from a worker branch.
+	// Case 1: The worker branch has versions for this file; walk its actual
+	// parent_version_id / derived_from_version_id lineage chain.
+	var branchHeadID string
+	err = tx.QueryRowContext(ctx, `
+		SELECT id FROM source_versions
+		WHERE project_id = ? AND branch_id = ? AND file_id = ?
+		ORDER BY seq DESC LIMIT 1
+	`, projectID, branch.String(), vFile).Scan(&branchHeadID)
+	if err == nil && branchHeadID != "" {
+		return versionInLineageTx(ctx, tx, projectID, branchHeadID, versionID)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("lookup branch file head: %w", err)
+	}
+
+	// Case 2: The worker branch has not modified this file. Require the trunk
+	// version to predate the worker branch's earliest branch-local version (fork point),
+	// refusing post-fork trunk edits.
+	var minBranchSeq sql.NullInt64
+	err = tx.QueryRowContext(ctx, `
+		SELECT MIN(seq) FROM source_versions
+		WHERE project_id = ? AND branch_id = ?
+	`, projectID, branch.String()).Scan(&minBranchSeq)
+	if err != nil {
+		return false, fmt.Errorf("lookup branch fork seq: %w", err)
+	}
+	if minBranchSeq.Valid && vSeq > minBranchSeq.Int64 {
+		return false, nil
+	}
+	return true, nil
+}
+
+func versionInLineageTx(ctx context.Context, tx *sql.Tx, projectID, startID, targetID string) (bool, error) {
+	queue := []string{startID}
+	visited := map[string]bool{startID: true}
+	for steps := 0; len(queue) > 0 && steps < 4096; steps++ {
+		cur := queue[0]
+		queue = queue[1:]
+		if cur == targetID {
+			return true, nil
+		}
+		var parentID, derivedID sql.NullString
+		err := tx.QueryRowContext(ctx, `
+			SELECT parent_version_id, derived_from_version_id
+			FROM source_versions
+			WHERE id = ? AND project_id = ?
+		`, cur, projectID).Scan(&parentID, &derivedID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("walk version lineage: %w", err)
+		}
+		for _, next := range []sql.NullString{parentID, derivedID} {
+			if next.Valid && next.String != "" && !visited[next.String] {
+				visited[next.String] = true
+				queue = append(queue, next.String)
+			}
+		}
+	}
+	return false, nil
+}

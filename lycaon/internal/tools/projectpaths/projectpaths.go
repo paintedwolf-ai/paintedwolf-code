@@ -562,8 +562,8 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
 	var histMeta *sourcerelations.VersionMeta
 	if toolOutput && op == sandbox.PathOpRead && strings.HasPrefix(scopeRel, "versions/") {
-		reachPtr := sourcerelations.ResolveVersionReach(ctx, b, tctx)
-		if _, meta, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, reachPtr, dir, scopeRel); mErr != nil {
+		auth := sourcerelations.ResolveVersionAuthority(ctx, b, tctx)
+		if _, meta, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, dir, scopeRel); mErr != nil {
 			if vnr, ok := sourcerelations.IsVersionNotRetained(mErr); ok {
 				return Resolved{}, true, vnr.ToolReject("read")
 			}
