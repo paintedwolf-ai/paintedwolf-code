@@ -50,7 +50,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	tcSvc.AddRecordReaderBinder(func(_ context.Context, _ tools.ToolContext, readers *recordrelations.Readers) {
 		readers.Messages = func(_ context.Context, _ recordrelations.Request) ([]recordrelations.MessagesRow, error) {
 			siblingCalled = true
-			return []recordrelations.MessagesRow{{Id: "m-1", Role: "user"}}, nil
+			return []recordrelations.MessagesRow{{MessageId: "m-1", Role: "user"}}, nil
 		}
 	})
 
@@ -79,7 +79,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 
 	b := &serveBuilder{
 		sessions: &sessions.Runtime{
-			Manager: &session.Manager{
+			Manager: &session.Host{
 				ToolContext: tcSvc,
 			},
 		},
@@ -95,7 +95,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 					}}, nil
 				},
 				Worktree: func(_ context.Context, _ string) *api.BoardGitWorktree {
-					return &api.BoardGitWorktree{Active: true, Branch: "feat/demo", Path: "/repo"}
+					return &api.BoardGitWorktree{Branch: "feat/demo", BaseBranch: "main"}
 				},
 			},
 		},
@@ -104,7 +104,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 			Records: workerrecords.New(sqlDB),
 		},
 		workflows: &workflows.Runtime{
-			Resolver: workflowcatalog.Resolver{Bundled: reg},
+			Resolver: workflowcatalog.Resolver{Overlay: reg},
 			Store: &runstate.Repository{
 				Runs: stubWorkflowRunRepo{run: run},
 			},
@@ -122,7 +122,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	// Run both binders through the same additive contract.
 	readers.Messages = func(_ context.Context, _ recordrelations.Request) ([]recordrelations.MessagesRow, error) {
 		siblingCalled = true
-		return []recordrelations.MessagesRow{{Id: "m-1", Role: "user"}}, nil
+		return []recordrelations.MessagesRow{{MessageId: "m-1", Role: "user"}}, nil
 	}
 	b.bindCoordinationReaders(ctx, tctx, readers)
 
