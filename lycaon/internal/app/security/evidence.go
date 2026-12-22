@@ -164,7 +164,26 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 }
 
 // ModelScreeningValuesForWait refreshes the evidence for a provider request with its optional wait observer.
-func (b *Runtime) ModelScreeningValuesForWait(ctx context.Context, wait tools.CredentialWait) ([]secretmatch.Remembered, error) {
+func (b *Runtime) ModelScreeningValuesForWait(ctx context.Context, wait tools.CredentialWait) (values []secretmatch.Remembered, retErr error) {
+	id := observability.CallIdentityFromContext(ctx)
+	if wait.CallID == "" {
+		wait.CallID = id.CallID
+	}
+	if wait.TurnID == "" {
+		wait.TurnID = id.TurnID
+	}
+	if wait.AttemptID == "" {
+		wait.AttemptID = id.AttemptID
+	}
+	if wait.Role == "" {
+		wait.Role = string(id.Role)
+	}
+	if wait.ParentSpanID == "" {
+		wait.ParentSpanID = id.SpanID
+	}
+	ctx, span := observability.BeginBlockingPhase(ctx, "evidence_wait", nil, "project_id", wait.ProjectID)
+	defer func() { span.End(retErr) }()
+	wait.ParentSpanID = span.Identity().SpanID
 	if b.CredentialFiles != nil {
 		if err := b.CredentialFiles.Await(ctx, wait); err != nil {
 			return nil, err

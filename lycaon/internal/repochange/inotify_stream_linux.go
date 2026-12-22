@@ -5,10 +5,12 @@ package repochange
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
@@ -67,13 +69,28 @@ func newBackendStream() (backendStream, error) {
 }
 
 func (s *inotifyStream) Add(path string) (uint64, error) {
-	path = filepath.Clean(path)
+	return s.addWatch(path, filepath.Clean(path), nil)
+}
+
+// AddAt installs an inotify watch directly on the open directory descriptor via
+// /proc/self/fd/<fd> while recording logicalPath for root-relative event names.
+func (s *inotifyStream) AddAt(logicalPath string, dir *os.File) (uint64, error) {
+	if dir == nil {
+		return 0, unix.EBADF
+	}
+	fdPath := fmt.Sprintf("/proc/self/fd/%d", dir.Fd())
+	return s.addWatch(logicalPath, fdPath, dir)
+}
+
+func (s *inotifyStream) addWatch(logicalPath, watchTarget string, keepAlive *os.File) (uint64, error) {
+	path := filepath.Clean(logicalPath)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return 0, fsnotify.ErrClosed
 	}
-	wd, err := unix.InotifyAddWatch(s.fd, path, inotifyWatchMask)
+	wd, err := unix.InotifyAddWatch(s.fd, watchTarget, inotifyWatchMask)
+	runtime.KeepAlive(keepAlive)
 	if err != nil {
 		return 0, err
 	}
@@ -81,8 +98,12 @@ func (s *inotifyStream) Add(path string) (uint64, error) {
 		return 0, unix.EOVERFLOW
 	}
 	uwd := uint32(wd)
-	if existing, ok := s.byPath[path]; ok && existing.wd == uwd {
-		return existing.regID, nil
+	if existing, ok := s.byPath[path]; ok {
+		if existing.wd == uwd {
+			return existing.regID, nil
+		}
+		delete(s.byWd, existing.wd)
+		_, _ = unix.InotifyRmWatch(s.fd, existing.wd)
 	}
 	if prev, ok := s.byWd[uwd]; ok && prev.path != path {
 		delete(s.byPath, prev.path)

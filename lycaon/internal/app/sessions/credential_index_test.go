@@ -202,11 +202,14 @@ func TestCredentialIndexWaitsForPublishingPath(t *testing.T) {
 	// Drive the watcher notification explicitly so its publication is held
 	// across the next epoch and the credential runner's decision.
 	index := files.index
+	index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true}
+	}
 	files.startCredentialIndex()
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 	var scans []string
 	index.onScan = func(_, path string) { scans = append(scans, path) }
-	root := index.reconcileRoots(t.Context(), "proj-1", rows)[0]
+	root := index.reconcileRootsWithRegistrations(t.Context(), "proj-1", rows, nil)[0]
 	_, err = index.await(t.Context(), root, nil, time.Time{}, nil)
 	testutil.FailErr(t, "index initial root", err)
 
@@ -215,7 +218,7 @@ func TestCredentialIndexWaitsForPublishingPath(t *testing.T) {
 	testutil.FailErr(t, "write credential", os.WriteFile(filepath.Join(path, ".env.local"), []byte("TOKEN=pending-path-value-9811"), 0600))
 	repochange.NotifyWorktreeDebounced(t.Context(), path, []string{".env.local"}, repochange.SourceWatcher)
 	index.mu.Lock()
-	step, ok := index.next(root)
+	step, ok := index.nextLocked(root, index.sampleCoverage(root.path))
 	index.mu.Unlock()
 	if !ok || step.publication == nil {
 		t.Fatal("the dirty epoch still has a path event to publish")
@@ -223,7 +226,7 @@ func TestCredentialIndexWaitsForPublishingPath(t *testing.T) {
 
 	repochange.Notify(t.Context(), repochange.Event{ProjectDir: path, Kind: repochange.IndexChanged})
 	index.mu.Lock()
-	step, ok = index.next(root)
+	step, ok = index.nextLocked(root, index.sampleCoverage(root.path))
 	index.mu.Unlock()
 	if !ok || step.publication == nil {
 		t.Fatal("a later event should wait for the in-flight path event")
@@ -259,14 +262,14 @@ func TestCredentialIndexReconcilesMissedGenerations(t *testing.T) {
 func TestCredentialIndexRevalidatesIncompleteWatchCoverage(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	root := &credentialRoot{validated: now}
-	incomplete := repochange.WatchCoverage{}
-	if root.coverageExpired(incomplete, now.Add(repochange.CoverageRevalidationInterval-time.Nanosecond)) {
+	incomplete := repochange.CredentialWatchCoverage{Watching: true, Registered: true, StableIncomplete: true, Truncated: 1}
+	if root.coverageInvalid(incomplete, now.Add(repochange.CoverageRevalidationInterval-time.Nanosecond)) {
 		t.Fatal("recent incomplete coverage expired")
 	}
-	if !root.coverageExpired(incomplete, now.Add(repochange.CoverageRevalidationInterval)) {
+	if !root.coverageInvalid(incomplete, now.Add(repochange.CoverageRevalidationInterval)) {
 		t.Fatal("incomplete coverage never expired")
 	}
-	if root.coverageExpired(repochange.WatchCoverage{Complete: true}, now.Add(2*repochange.CoverageRevalidationInterval)) {
+	if root.coverageInvalid(repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true}, now.Add(2*repochange.CoverageRevalidationInterval)) {
 		t.Fatal("complete coverage needs periodic recapture")
 	}
 }
@@ -292,7 +295,9 @@ func TestCredentialIndexEpochOnlyEventsSkipWalks(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
 	complete := false
-	files.index.coverage = func(string) repochange.WatchCoverage { return repochange.WatchCoverage{Complete: complete} }
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: complete, StableIncomplete: !complete}
+	}
 	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
 	passes := func() int {
 		files.index.mu.Lock()
@@ -368,7 +373,7 @@ func TestCredentialIndexRejectsPreDeletionRootSnapshot(t *testing.T) {
 	rows, err := files.queries.ListProjectRoots(t.Context(), "proj-1")
 	testutil.FailErr(t, "capture roots before deletion", err)
 	testutil.FailErr(t, "forget project", files.ForgetProject(t.Context(), "proj-1"))
-	if roots := files.index.reconcileRoots(t.Context(), "proj-1", rows); len(roots) != 0 {
+	if roots := files.index.reconcileRootsWithRegistrations(t.Context(), "proj-1", rows, nil); len(roots) != 0 {
 		t.Fatal("deletion did not fence admission from the earlier snapshot")
 	}
 	testutil.FailErr(t, "drain work", files.closeCredentialIndex(t.Context()))
