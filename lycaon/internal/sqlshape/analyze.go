@@ -73,15 +73,20 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 	// Authorizer structural checks (Judgment 1b).
 	checkAuthorizerStructure(req, auth, &rc)
 
-	// Build read set from authorizer SQLITE_READ + watchfunctions Reads.
+	// Build read set from authorizer SQLITE_READ + watchfunctions Reads,
+	// preserving database/schema identity so main.t and attached.t never collide.
 	readCols := map[string]map[string]bool{}
 	readSchemas := map[string]string{}
+	readRelNames := map[string]string{}
 	var readOrder []string
 	addRead := func(schema, rel, col string) {
-		key := strings.ToLower(rel)
+		normSchema := normalizeSchemaName(schema)
+		normRel := strings.ToLower(strings.TrimSpace(rel))
+		key := qualifiedReadKey(normSchema, normRel)
 		if _, exists := readCols[key]; !exists {
 			readCols[key] = map[string]bool{}
-			readSchemas[key] = strings.ToLower(schema)
+			readSchemas[key] = normSchema
+			readRelNames[key] = normRel
 			readOrder = append(readOrder, key)
 		}
 		if col != "" {
@@ -99,8 +104,8 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 		rc.add(Refusal{Reason: RefusalNoChangeSource})
 	}
 
-	// Resolve catalog specs for every read relation.
-	specs, hasClockRel, hasGeneratedRel, hasObservedInput := resolveCatalogSpecs(req, readOrder, readSchemas, catalog, &rc)
+	// Resolve catalog specs for every read relation (preserving schema identity).
+	specs, hasClockRel, hasGeneratedRel, hasObservedInput := resolveCatalogSpecs(req, readOrder, readSchemas, readRelNames, catalog, &rc)
 
 	// Strict-grammar parse for keyed, occurrence, or clock/temporal statements.
 	ast, strictErr := ParseStrict(tokens)
@@ -156,7 +161,7 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 		return nil, rc.best
 	}
 
-	analysis.RevisionInputs = collectRevisionInputs(readOrder, specs, analysis.FixedKinds)
+	analysis.RevisionInputs = collectRevisionInputs(req, readOrder, readSchemas, specs, analysis.FixedKinds)
 	for _, inp := range analysis.RevisionInputs {
 		if inp.Contract == ContractObserved {
 			analysis.HasObservedInput = true
@@ -215,10 +220,41 @@ func classifyAuthorizerFunctions(funcs []string, addRead func(schema, rel, col s
 	return hasTemporal
 }
 
+func normalizeSchemaName(schema string) string {
+	s := strings.ToLower(strings.TrimSpace(schema))
+	if s == "" {
+		return "main"
+	}
+	return s
+}
+
+func qualifiedReadKey(schema, rel string) string {
+	s := normalizeSchemaName(schema)
+	r := strings.ToLower(strings.TrimSpace(rel))
+	if s == "main" {
+		return r
+	}
+	return s + "." + r
+}
+
+func databaseIdentityForSchema(req AnalyzeRequest, schema string) string {
+	s := normalizeSchemaName(schema)
+	if s == "main" {
+		return req.Database
+	}
+	for alias, dbOp := range req.Attached {
+		if strings.EqualFold(alias, s) && dbOp != "" {
+			return dbOp
+		}
+	}
+	return s
+}
+
 func resolveCatalogSpecs(
 	req AnalyzeRequest,
 	readOrder []string,
 	readSchemas map[string]string,
+	readRelNames map[string]string,
 	catalog CatalogView,
 	rc *refusalCollector,
 ) (map[string]RelationSpec, bool, bool, bool) {
@@ -228,36 +264,40 @@ func resolveCatalogSpecs(
 	hasGeneratedRel := false
 	hasObservedInput := false
 
-	for _, rel := range readOrder {
+	for _, key := range readOrder {
+		rel := readRelNames[key]
+		if rel == "" {
+			rel = key
+		}
 		if catalog == nil {
-			rc.add(Refusal{Reason: RefusalRelationNotWatchable, Relation: rel, CatalogReason: NonWatchableUndeclared})
+			rc.add(Refusal{Reason: RefusalRelationNotWatchable, Relation: key, CatalogReason: NonWatchableUndeclared})
 			allImmutable = false
 			continue
 		}
-		spec, ok := catalog.LookupRelation(readSchemas[rel], rel)
+		spec, ok := catalog.LookupRelation(readSchemas[key], rel)
 		if !ok {
 			if req.ReAdmission {
-				rc.add(Refusal{Reason: RefusalRelationRemoved, Relation: rel})
+				rc.add(Refusal{Reason: RefusalRelationRemoved, Relation: key})
 			} else {
-				rc.add(Refusal{Reason: RefusalRelationNotWatchable, Relation: rel, CatalogReason: NonWatchableUndeclared})
+				rc.add(Refusal{Reason: RefusalRelationNotWatchable, Relation: key, CatalogReason: NonWatchableUndeclared})
 			}
 			allImmutable = false
 			continue
 		}
-		specs[rel] = spec
+		specs[key] = spec
 		if spec.PreviewSource {
-			rc.add(Refusal{Reason: RefusalPreviewSource, Relation: rel})
+			rc.add(Refusal{Reason: RefusalPreviewSource, Relation: key})
 		}
 		if !spec.Watchable {
 			rc.add(Refusal{
 				Reason:        RefusalRelationNotWatchable,
-				Relation:      rel,
+				Relation:      key,
 				CatalogReason: spec.NonWatchableReason,
 				Suggestion:    spec.Alternative,
 			})
 		}
 		if req.Standing && spec.RevisionScope != ScopeProject {
-			rc.add(Refusal{Reason: RefusalScopeOutlivesRelation, Relation: rel})
+			rc.add(Refusal{Reason: RefusalScopeOutlivesRelation, Relation: key})
 		}
 		if !spec.Immutable {
 			allImmutable = false
@@ -328,32 +368,36 @@ func checkDeliveryEffects(dest string, readOrder []string, fixedKinds map[string
 	}
 }
 
-func collectRevisionInputs(readOrder []string, specs map[string]RelationSpec, fixedKinds map[string][]string) []RevisionInput {
+func collectRevisionInputs(req AnalyzeRequest, readOrder []string, readSchemas map[string]string, specs map[string]RelationSpec, fixedKinds map[string][]string) []RevisionInput {
 	seen := map[RevisionInput]bool{}
 	var out []RevisionInput
-	add := func(inp RevisionInput) {
+	add := func(dbID string, inp RevisionInput) {
+		if inp.Database == "" {
+			inp.Database = dbID
+		}
 		if !seen[inp] {
 			seen[inp] = true
 			out = append(out, inp)
 		}
 	}
-	for _, rel := range readOrder {
-		spec, ok := specs[rel]
+	for _, key := range readOrder {
+		spec, ok := specs[key]
 		if !ok {
 			continue
 		}
-		if spec.QuestionRelation && len(fixedKinds[rel]) > 0 {
-			for _, k := range fixedKinds[rel] {
+		dbID := databaseIdentityForSchema(req, readSchemas[key])
+		if spec.QuestionRelation && len(fixedKinds[key]) > 0 {
+			for _, k := range fixedKinds[key] {
 				if ks, exists := spec.Kinds[k]; exists {
 					for _, inp := range ks.RevisionInputs {
-						add(inp)
+						add(dbID, inp)
 					}
 				}
 			}
 			continue
 		}
 		for _, inp := range spec.RevisionInputs {
-			add(inp)
+			add(dbID, inp)
 		}
 	}
 	return out

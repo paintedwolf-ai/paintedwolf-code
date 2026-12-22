@@ -23,7 +23,7 @@ llm_turn_timeout_sec: 14400
 llm_stream_stall_timeout_sec: 1800
 # Whole host turn across all tool iterations.
 coordinator_host_turn_timeout_sec: 86400
-# Maximum wait() sleep.
+# Maximum wait() sleep, command program sleep, and blocking query wait cap.
 coordinator_max_sleep_sec: 10800
 # Expiry ends the parent's wait; it does not stop the worker.
 await_parent_workers_timeout_sec: 3600

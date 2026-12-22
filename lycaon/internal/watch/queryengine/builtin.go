@@ -3,6 +3,7 @@ package queryengine
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,10 +55,6 @@ func ParseWaitArgs(args []string, hasRecordsDB bool) (ParsedBuiltin, *sqlshape.R
 	if len(args) == 0 {
 		return ParsedBuiltin{Kind: BuiltinBashJobWait}, nil, nil
 	}
-	// Detect bash 5.1 `wait -n [-p var] [id ...]`
-	if args[0] == "-n" || args[0] == "-p" {
-		return parseBashJobWait(args), nil, nil
-	}
 	// Detect whether any query/subscription flags are present.
 	hasQueryFlag := false
 	for _, a := range args {
@@ -66,14 +63,26 @@ func ParseWaitArgs(args []string, hasRecordsDB bool) (ParsedBuiltin, *sqlshape.R
 			hasQueryFlag = true
 		}
 	}
+	// Detect bash 5.1 `wait [-n] [-p var] [--] [id ...]` and reject unsupported short options.
+	if !hasQueryFlag && strings.HasPrefix(args[0], "-") && !strings.HasPrefix(args[0], "--") {
+		parsed, err := parseBashJobWait(args)
+		if err != nil {
+			return ParsedBuiltin{}, nil, err
+		}
+		return parsed, nil, nil
+	}
 	if !hasQueryFlag {
-		// Single handle: `wait watch#1` (non-numeric, not starting with SELECT/WITH)
+		// Single handle: `wait watch#1` or `wait w_<uuid>` (non-numeric, not starting with SELECT/WITH)
 		if len(args) == 1 && isWatchHandle(args[0]) {
 			return ParsedBuiltin{Kind: BuiltinHandleWait, Handle: args[0]}, nil, nil
 		}
-		// All numeric/job-id args -> bash job wait
+		// All numeric or %jobspec args -> bash job wait
 		if allJobIDs(args) {
-			return parseBashJobWait(args), nil, nil
+			parsed, err := parseBashJobWait(args)
+			if err != nil {
+				return ParsedBuiltin{}, nil, err
+			}
+			return parsed, nil, nil
 		}
 		// Single SELECT without explicit database operand -> default "$db/records.db"
 		if len(args) == 1 && looksLikeSQL(args[0]) {
@@ -239,6 +248,9 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 				return ParsedBuiltin{}, nil, fmt.Errorf("--expires requires a timestamp or duration")
 			}
 			i++
+			if !IsValidExpirySpec(args[i]) {
+				return ParsedBuiltin{}, nil, fmt.Errorf("invalid --expires value %q", args[i])
+			}
 			out.Expires = args[i]
 		case "--standing":
 			if kind != BuiltinSubscribe {
@@ -270,37 +282,110 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 	return out, nil, nil
 }
 
-func parseBashJobWait(args []string) ParsedBuiltin {
+// IsValidExpirySpec validates a subscribe --expires value: either a positive
+// duration (Go duration or simple <num>[s|m|h|d]) or an RFC3339 timestamp.
+func IsValidExpirySpec(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	if _, err := time.Parse(time.RFC3339, s); err == nil {
+		return true
+	}
+	if d, err := time.ParseDuration(s); err == nil {
+		return d > 0
+	}
+	if strings.HasSuffix(s, "d") && len(s) > 1 {
+		days := s[:len(s)-1]
+		for i := 0; i < len(days); i++ {
+			if days[i] < '0' || days[i] > '9' {
+				return false
+			}
+		}
+		return days != "0"
+	}
+	return false
+}
+
+func parseBashJobWait(args []string) (ParsedBuiltin, error) {
 	out := ParsedBuiltin{Kind: BuiltinBashJobWait}
+	endOfOpts := false
 	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "-n":
-			out.WaitNext = true
-		case "-p":
-			if i+1 < len(args) {
+		a := args[i]
+		if !endOfOpts && a == "--" {
+			endOfOpts = true
+			continue
+		}
+		if !endOfOpts && strings.HasPrefix(a, "-") && len(a) > 1 {
+			switch a {
+			case "-n":
+				out.WaitNext = true
+			case "-p":
+				if i+1 >= len(args) || !isShellIdent(args[i+1]) {
+					return ParsedBuiltin{}, fmt.Errorf("wait -p requires a valid shell variable name")
+				}
 				i++
 				out.WaitVar = args[i]
+			default:
+				return ParsedBuiltin{}, fmt.Errorf("unsupported wait option %q", a)
 			}
-		default:
-			out.JobIDs = append(out.JobIDs, args[i])
+			continue
+		}
+		out.JobIDs = append(out.JobIDs, a)
+	}
+	return out, nil
+}
+
+func isShellIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 && !isAlpha {
+			return false
+		}
+		if !isAlpha && !isDigit {
+			return false
 		}
 	}
-	return out
+	return true
 }
 
 func isWatchHandle(s string) bool {
 	return strings.HasPrefix(s, "watch#") || strings.HasPrefix(s, "w_")
 }
 
-func allJobIDs(args []string) bool {
-	for _, a := range args {
-		if a == "" {
-			return false
-		}
-		for i := 0; i < len(a); i++ {
-			if a[i] < '0' || a[i] > '9' {
+func isJobRef(a string) bool {
+	if a == "" {
+		return false
+	}
+	if a == "%" || a == "%%" || a == "%+" || a == "%-" {
+		return true
+	}
+	if strings.HasPrefix(a, "%") && len(a) > 1 {
+		rest := a[1:]
+		for i := 0; i < len(rest); i++ {
+			if rest[i] < '0' || rest[i] > '9' {
 				return false
 			}
+		}
+		return true
+	}
+	for i := 0; i < len(a); i++ {
+		if a[i] < '0' || a[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func allJobIDs(args []string) bool {
+	for _, a := range args {
+		if !isJobRef(a) {
+			return false
 		}
 	}
 	return len(args) > 0
@@ -371,10 +456,10 @@ func BuildResumeCommand(p ParsedBuiltin, remainingTimeout time.Duration, remaind
 			for i, t := range p.On {
 				vals[i] = string(t)
 			}
-			parts = append(parts, "--on", strings.Join(vals, ","))
+			parts = append(parts, "--on", sqlshape.ShellQuote(strings.Join(vals, ",")))
 		}
 		if len(p.Keys) > 0 {
-			parts = append(parts, "--key", strings.Join(p.Keys, ","))
+			parts = append(parts, "--key", sqlshape.ShellQuote(strings.Join(p.Keys, ",")))
 		}
 	}
 	if !screened {
@@ -382,14 +467,21 @@ func BuildResumeCommand(p ParsedBuiltin, remainingTimeout time.Duration, remaind
 			parts = append(parts, "--param", sqlshape.FormatParamFlag(pv))
 		}
 	}
-	for alias, dbOp := range p.Attached {
-		parts = append(parts, "--attach", fmt.Sprintf("%s=%s", alias, sqlshape.ShellQuote(dbOp)))
+	if len(p.Attached) > 0 {
+		aliases := make([]string, 0, len(p.Attached))
+		for alias := range p.Attached {
+			aliases = append(aliases, alias)
+		}
+		slices.Sort(aliases)
+		for _, alias := range aliases {
+			parts = append(parts, "--attach", sqlshape.ShellQuote(alias+"="+p.Attached[alias]))
+		}
 	}
 	if p.Database != "" {
-		parts = append(parts, fmt.Sprintf("%q", p.Database))
+		parts = append(parts, sqlshape.ShellQuote(p.Database))
 	}
 	if !screened && p.SQL != "" {
-		parts = append(parts, fmt.Sprintf("%q", p.SQL))
+		parts = append(parts, sqlshape.ShellQuote(p.SQL))
 	}
 	line := strings.Join(parts, " ")
 	if rem := strings.TrimSpace(remainder); rem != "" {

@@ -19,20 +19,10 @@ func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, 
 	}
 
 	for bi, br := range ast.Branches {
-		aliases := branchAliases(br)
 		var branchRels []string
-		for _, tr := range branchTables(br) {
-			name := strings.ToLower(tr.Name)
-			if !slices.Contains(branchRels, name) {
-				branchRels = append(branchRels, name)
-			}
-		}
+		collectBranchReadKeys(br, &branchRels)
 		out.BranchReadRelations[bi] = branchRels
-
-		checkBranchExpressions(req, br, aliases, specs, out, rc)
-		checkBranchQuestionKinds(req, br, aliases, specs, catalog, out, rc)
-		checkBranchTargets(req, br, aliases, specs, catalog, out, rc)
-		checkBranchCalendar(req, br, specs, catalog, out, rc)
+		checkSelectBranch(req, br, nil, specs, catalog, out, rc)
 	}
 
 	if len(ast.Branches) > 0 {
@@ -57,6 +47,109 @@ func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, 
 	}
 }
 
+func checkSelectBranch(req AnalyzeRequest, br *SelectBranch, outerAliases map[string]string, specs map[string]RelationSpec, catalog CatalogView, out *Analysis, rc *refusalCollector) {
+	if br == nil {
+		return
+	}
+	aliases := mergeAliases(outerAliases, branchAliases(br))
+	checkBranchExpressions(req, br, aliases, specs, out, rc)
+	checkBranchQuestionKinds(req, br, aliases, specs, catalog, out, rc)
+	checkBranchTargets(req, br, aliases, specs, catalog, out, rc)
+	checkBranchCalendar(req, br, specs, catalog, out, rc)
+
+	// Recursively analyze every nested EXISTS subquery with outer + inner scope.
+	visitNested := func(e Expr) {
+		walkExprShallowExists(e, func(sub *SelectBranch) {
+			checkSelectBranch(req, sub, aliases, specs, catalog, out, rc)
+		})
+	}
+	for _, item := range br.Columns {
+		visitNested(item.Expr)
+	}
+	for _, j := range br.Joins {
+		visitNested(j.On)
+	}
+	visitNested(br.Where)
+	visitNested(br.Having)
+	for _, oi := range br.OrderBy {
+		visitNested(oi.Expr)
+	}
+}
+
+func mergeAliases(outer, inner map[string]string) map[string]string {
+	m := make(map[string]string, len(outer)+len(inner))
+	for k, v := range outer {
+		m[k] = v
+	}
+	for k, v := range inner {
+		m[k] = v
+	}
+	return m
+}
+
+func collectBranchReadKeys(br *SelectBranch, dst *[]string) {
+	if br == nil {
+		return
+	}
+	for _, tr := range branchTables(br) {
+		key := qualifiedReadKey(tr.Schema, tr.Name)
+		if !slices.Contains(*dst, key) {
+			*dst = append(*dst, key)
+		}
+	}
+	visit := func(e Expr) {
+		walkExprShallowExists(e, func(sub *SelectBranch) {
+			collectBranchReadKeys(sub, dst)
+		})
+	}
+	for _, item := range br.Columns {
+		visit(item.Expr)
+	}
+	for _, j := range br.Joins {
+		visit(j.On)
+	}
+	visit(br.Where)
+	visit(br.Having)
+	for _, oi := range br.OrderBy {
+		visit(oi.Expr)
+	}
+}
+
+func walkExprShallowExists(e Expr, onExists func(*SelectBranch)) {
+	if e == nil {
+		return
+	}
+	switch n := e.(type) {
+	case ExistsExpr:
+		if n.Query != nil {
+			onExists(n.Query)
+		}
+	case UnaryExpr:
+		walkExprShallowExists(n.Expr, onExists)
+	case BinaryExpr:
+		walkExprShallowExists(n.Left, onExists)
+		walkExprShallowExists(n.Right, onExists)
+	case IsNullExpr:
+		walkExprShallowExists(n.Expr, onExists)
+	case InListExpr:
+		walkExprShallowExists(n.Expr, onExists)
+		for _, item := range n.List {
+			walkExprShallowExists(item, onExists)
+		}
+	case BetweenExpr:
+		walkExprShallowExists(n.Expr, onExists)
+		walkExprShallowExists(n.Low, onExists)
+		walkExprShallowExists(n.High, onExists)
+	case FuncCallExpr:
+		for _, arg := range n.Args {
+			walkExprShallowExists(arg, onExists)
+		}
+		for _, oi := range n.OrderBy {
+			walkExprShallowExists(oi.Expr, onExists)
+		}
+	}
+}
+
 func checkOccurrenceAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
 	if len(ast.Branches) != 1 {
 		rc.add(Refusal{Reason: RefusalOccurrenceShape})
@@ -71,7 +164,7 @@ func checkOccurrenceAST(req AnalyzeRequest, ast *QueryAST, specs map[string]Rela
 		rc.add(Refusal{Reason: RefusalOccurrenceShape})
 		return
 	}
-	relName := strings.ToLower(br.From.Name)
+	relName := qualifiedReadKey(br.From.Schema, br.From.Name)
 	spec, ok := specs[relName]
 	if !ok {
 		return
@@ -259,7 +352,7 @@ func orderByCoversUniqueKey(orderBy []OrderItem, aliases map[string]string, spec
 func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, catalog CatalogView, out *Analysis, rc *refusalCollector) {
 	conjuncts := topLevelConjuncts(br.Where)
 	for _, tr := range branchTables(br) {
-		rel := strings.ToLower(tr.Name)
+		rel := qualifiedReadKey(tr.Schema, tr.Name)
 		spec, ok := specs[rel]
 		if !ok || !spec.QuestionRelation {
 			continue
@@ -327,7 +420,7 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 func checkBranchTargets(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, catalog CatalogView, out *Analysis, rc *refusalCollector) {
 	conjuncts := topLevelConjuncts(br.Where)
 	for _, tr := range branchTables(br) {
-		rel := strings.ToLower(tr.Name)
+		rel := qualifiedReadKey(tr.Schema, tr.Name)
 		spec, ok := specs[rel]
 		if !ok || !spec.RequiresTarget {
 			continue
@@ -419,7 +512,7 @@ func proveKeyUniqueness(br *SelectBranch, keyCols []string, specs map[string]Rel
 	stability := KeyStable
 	disclosure := KeyDisclosureRetained
 	for _, tr := range tables {
-		spec, ok := specs[strings.ToLower(tr.Name)]
+		spec, ok := specs[qualifiedReadKey(tr.Schema, tr.Name)]
 		if !ok {
 			return false, "", ""
 		}
@@ -528,9 +621,12 @@ func branchTables(br *SelectBranch) []TableRef {
 func branchAliases(br *SelectBranch) map[string]string {
 	m := map[string]string{}
 	for _, tr := range branchTables(br) {
-		rel := strings.ToLower(tr.Name)
-		m[tr.EffectiveName()] = rel
-		m[rel] = rel
+		key := qualifiedReadKey(tr.Schema, tr.Name)
+		m[tr.EffectiveName()] = key
+		m[key] = key
+		if tr.Schema != "" && !strings.EqualFold(tr.Schema, "main") {
+			m[strings.ToLower(tr.Name)] = key
+		}
 	}
 	return m
 }
@@ -757,7 +853,17 @@ func walkExpr(e Expr, fn func(Expr)) {
 		}
 	case ExistsExpr:
 		if n.Query != nil {
+			for _, item := range n.Query.Columns {
+				walkExpr(item.Expr, fn)
+			}
+			for _, j := range n.Query.Joins {
+				walkExpr(j.On, fn)
+			}
 			walkExpr(n.Query.Where, fn)
+			walkExpr(n.Query.Having, fn)
+			for _, oi := range n.Query.OrderBy {
+				walkExpr(oi.Expr, fn)
+			}
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/progress"
 	"slices"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
@@ -317,6 +318,21 @@ func (r *CommandServices) SetProgramEffects(effects tools.ProgramEffectSink) {
 func (r *CommandServices) SetDerivedWatches(registrar command.DerivedWatchRegistrar) {
 	if programs := r.programs(); programs != nil {
 		programs.SetDerivedWatches(registrar)
+	}
+}
+
+// SetWatchBuiltins binds the query subscription runtime for `wait` and `subscribe` builtins.
+func (r *CommandServices) SetWatchBuiltins(fn func(tools.ToolContext) command.WatchBuiltinPort) {
+	if programs := r.programs(); programs != nil {
+		programs.WatchBuiltins = fn
+	}
+}
+
+// SetProgramMaxSleep binds the session's coordinator_max_sleep_ms ceiling for
+// `sleep` and blocking `wait` builtins in command programs.
+func (r *CommandServices) SetProgramMaxSleep(fn func(context.Context, string) time.Duration) {
+	if programs := r.programs(); programs != nil {
+		programs.MaxSleep = fn
 	}
 }
 

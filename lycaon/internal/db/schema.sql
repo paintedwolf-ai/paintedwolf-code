@@ -5473,9 +5473,11 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
     visibility_fingerprint TEXT NOT NULL DEFAULT '',
     workspace_id TEXT NOT NULL DEFAULT '',
     baseline_id TEXT NOT NULL DEFAULT '',
+    included_results_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(included_results_json)),
     catalog_version INTEGER NOT NULL DEFAULT 0 CHECK (catalog_version >= 0),
     sql_text TEXT NOT NULL CHECK (sql_text != ''),
     normalized_sql TEXT NOT NULL CHECK (normalized_sql != ''),
+    database_operand TEXT NOT NULL DEFAULT '',
     mode TEXT NOT NULL CHECK (mode IN ('satisfied', 'change', 'occurrence')),
     params_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(params_json)),
     attached_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(attached_json)),
@@ -5483,6 +5485,7 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
     keys_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(keys_json)),
     since TEXT NOT NULL DEFAULT '',
     repeat INTEGER NOT NULL DEFAULT 0 CHECK (repeat IN (0, 1)),
+    delivery_mode TEXT NOT NULL DEFAULT 'wake' CHECK (delivery_mode IN ('collect', 'wake')),
     expires_at TEXT NOT NULL DEFAULT '',
     standing INTEGER NOT NULL DEFAULT 0 CHECK (standing IN (0, 1)),
     state TEXT NOT NULL CHECK (state IN ('reconciling', 'waiting_for_completeness', 'armed', 'paused', 'terminal')),
@@ -5537,3 +5540,28 @@ CREATE TABLE IF NOT EXISTS watch_query_pending_deliveries (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_watch_query_pending_deliveries_watch ON watch_query_pending_deliveries(watch_id);
+
+CREATE TABLE IF NOT EXISTS watch_query_retained_bodies (
+    handle TEXT PRIMARY KEY CHECK (handle != ''),
+    watch_id TEXT NOT NULL CHECK (watch_id != ''),
+    body_json TEXT NOT NULL CHECK (json_valid(body_json)),
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_watch_query_retained_bodies_watch ON watch_query_retained_bodies(watch_id);
+
+CREATE TABLE IF NOT EXISTS watch_query_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    presentation_id TEXT NOT NULL UNIQUE CHECK (presentation_id != ''),
+    watch_id TEXT NOT NULL CHECK (watch_id != ''),
+    handle TEXT NOT NULL CHECK (handle != ''),
+    session_id TEXT NOT NULL DEFAULT '',
+    owner_id TEXT NOT NULL DEFAULT '',
+    visibility_fingerprint TEXT NOT NULL DEFAULT '',
+    envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
+    claimed INTEGER NOT NULL DEFAULT 0 CHECK (claimed IN (0, 1)),
+    created_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_handle ON watch_query_deliveries(handle, claimed, id);

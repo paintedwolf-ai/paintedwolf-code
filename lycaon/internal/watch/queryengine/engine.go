@@ -25,6 +25,7 @@ type RegisterInput struct {
 	Route        RouteContext
 	Request      sqlshape.AnalyzeRequest
 	Repeat       bool
+	DeliveryMode string
 	ExpiresAt    time.Time
 	Standing     bool
 }
@@ -99,6 +100,7 @@ type Subscription struct {
 	Analysis      *sqlshape.Analysis
 	StatementHash string
 	Repeat        bool
+	DeliveryMode  string
 	ExpiresAt     time.Time
 	Standing      bool
 	State         SubscriptionState
@@ -132,7 +134,8 @@ type Subscription struct {
 	RetryAfterStep         int64
 
 	// Pending evaluation & causal ancestry (SD21 §12).
-	PendingEval        bool
+	Registering              bool // serializes initial reconciling eval against StepScheduler
+	PendingEval              bool
 	PendingVisReason   VisibilityReason
 	PendingNewRoute    *RouteContext
 	PendingCatalogVer  int64
@@ -219,6 +222,12 @@ func NewEngine(cfg Config) *Engine {
 	if quota <= 0 {
 		quota = PerProjectPinQuota
 	}
+	retained := cfg.RetainedStore
+	if retained == nil {
+		if provider, ok := cfg.Store.(interface{ Retained() RetainedBodyStore }); ok {
+			retained = provider.Retained()
+		}
+	}
 	return &Engine{
 		bootID:        boot,
 		clock:         clk,
@@ -227,7 +236,7 @@ func NewEngine(cfg Config) *Engine {
 		evaluator:     cfg.Evaluator,
 		keyProvider:   cfg.KeyProvider,
 		store:         cfg.Store,
-		retained:      cfg.RetainedStore,
+		retained:      retained,
 		arbiter:       cfg.Arbiter,
 		routeResolver: cfg.RouteResolver,
 		onDelivery:    cfg.OnDelivery,
@@ -259,7 +268,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		}, nil
 	}
 
-	stmtHash := StatementHash(analysis.NormalizedSQL, analysis.Mode, req.Params, req.Attached)
+	stmtHash := StatementHashWithDB(req.Database, analysis.NormalizedSQL, analysis.Mode, req.Params, req.Attached)
 	tempSub := &Subscription{
 		WatchID:       "preview",
 		Handle:        "preview",
@@ -293,7 +302,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 
 	stores := make([]StoreKey, 0, len(analysis.RevisionInputs))
 	for _, inp := range analysis.RevisionInputs {
-		stores = append(stores, StoreKey{Store: inp.Store, Table: inp.Table})
+		stores = append(stores, StoreKey{Database: inp.Database, Store: inp.Store, Table: inp.Table})
 	}
 	res := PreviewResult{
 		Admitted:         true,
@@ -420,6 +429,10 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		}
 	}
 
+	deliveryMode := in.DeliveryMode
+	if deliveryMode == "" {
+		deliveryMode = "wake"
+	}
 	now := e.clock.Now()
 	sub := &Subscription{
 		WatchID:        in.WatchID,
@@ -429,11 +442,13 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		Route:          in.Route,
 		Request:        req,
 		Analysis:       analysis,
-		StatementHash:  StatementHash(analysis.NormalizedSQL, analysis.Mode, req.Params, req.Attached),
+		StatementHash:  StatementHashWithDB(req.Database, analysis.NormalizedSQL, analysis.Mode, req.Params, req.Attached),
 		Repeat:         in.Repeat,
+		DeliveryMode:   deliveryMode,
 		ExpiresAt:      in.ExpiresAt,
 		Standing:       in.Standing,
 		State:          StateReconciling,
+		Registering:    true,
 		Position:       NewPositionVector(),
 		CatalogVersion: in.Route.CatalogVersion,
 		LastBootID:     e.bootID,
@@ -556,6 +571,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		}
 	}
 	e.mu.Lock()
+	sub.Registering = false
 	if retEntry != nil {
 		e.retrievals[retEntry.Handle] = retEntry
 	}
@@ -671,16 +687,26 @@ func subscriptionMatchesAdvance(sub *Subscription, ev AdvanceEvent) bool {
 		return true
 	}
 	for k := range sub.Position.Entries {
-		if strings.EqualFold(k.Store, ev.Store.Store) && strings.EqualFold(k.Table, ev.Store.Table) {
+		if storeKeyMatchesAdvance(k, ev.Store) {
 			return true
 		}
 	}
 	for _, inp := range sub.Analysis.RevisionInputs {
-		if strings.EqualFold(inp.Store, ev.Store.Store) && strings.EqualFold(inp.Table, ev.Store.Table) {
+		if storeKeyMatchesAdvance(StoreKey{Database: inp.Database, Store: inp.Store, Table: inp.Table}, ev.Store) {
 			return true
 		}
 	}
 	return false
+}
+
+func storeKeyMatchesAdvance(target, ev StoreKey) bool {
+	if !strings.EqualFold(target.Store, ev.Store) || !strings.EqualFold(target.Table, ev.Table) {
+		return false
+	}
+	if target.Database != "" && ev.Database != "" {
+		return target.Database == ev.Database
+	}
+	return true
 }
 
 // StepDueDeadlines pops due subscription deadlines and expirations from the
@@ -766,7 +792,7 @@ func (e *Engine) pickNextPendingLocked(order *[]string, rr *int, curStep int64) 
 		idx := (*rr + i) % n
 		id := (*order)[idx]
 		sub := e.subsByID[id]
-		if sub == nil || sub.State == StateTerminal || sub.State == StatePaused {
+		if sub == nil || sub.Registering || sub.State == StateTerminal || sub.State == StatePaused {
 			continue
 		}
 		if !sub.PendingEval {
@@ -792,7 +818,7 @@ func (e *Engine) pickPendingAgentsLocked(curStep int64) []string {
 		idx := (e.rrAgent + i) % n
 		id := e.orderAgent[idx]
 		sub := e.subsByID[id]
-		if sub == nil || sub.State == StateTerminal || sub.State == StatePaused || !sub.PendingEval {
+		if sub == nil || sub.Registering || sub.State == StateTerminal || sub.State == StatePaused || !sub.PendingEval {
 			continue
 		}
 		if sub.RetryAfterStep > curStep {
@@ -885,6 +911,142 @@ func (e *Engine) SubscriptionByHandle(handle string) (*Subscription, bool) {
 	defer e.mu.Unlock()
 	sub, ok := e.subsByHandle[handle]
 	return sub, ok
+}
+
+// AuthorizeHandle verifies that handle exists, belongs to caller's positive
+// SessionID and OwnerID, has a non-empty VisibilityFingerprint, and still
+// passes current Authorize + sqlshape.Analyze checks.
+func (e *Engine) AuthorizeHandle(ctx context.Context, caller RouteContext, handle string) (*Subscription, error) {
+	if caller.SessionID == "" || caller.OwnerID == "" || caller.VisibilityFingerprint == "" {
+		return nil, ErrAuthorityUnavailable
+	}
+	if e.evaluator == nil || e.catalog == nil {
+		return nil, ErrAuthorityUnavailable
+	}
+	e.mu.Lock()
+	sub, ok := e.subsByHandle[handle]
+	if !ok || sub == nil {
+		e.mu.Unlock()
+		return nil, ErrAuthorityUnavailable
+	}
+	if sub.Route.SessionID != caller.SessionID || sub.Route.OwnerID != caller.OwnerID {
+		e.mu.Unlock()
+		return nil, ErrAuthorityUnavailable
+	}
+	req := sub.Request
+	e.mu.Unlock()
+
+	auth, err := e.evaluator.Authorize(ctx, caller, req)
+	if err != nil || !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
+		return nil, ErrAuthorityUnavailable
+	}
+	if _, ref := sqlshape.Analyze(req, e.catalog, auth); ref != nil {
+		return nil, ErrAuthorityUnavailable
+	}
+	return sub, nil
+}
+
+// CancelForRoute cancels a subscription by handle ONLY if caller owns it.
+func (e *Engine) CancelForRoute(ctx context.Context, caller RouteContext, handle string) error {
+	if caller.SessionID == "" || caller.OwnerID == "" {
+		return ErrAuthorityUnavailable
+	}
+	e.mu.Lock()
+	sub, ok := e.subsByHandle[handle]
+	if !ok || sub == nil || sub.Route.SessionID != caller.SessionID || sub.Route.OwnerID != caller.OwnerID {
+		e.mu.Unlock()
+		return ErrAuthorityUnavailable
+	}
+	watchID := sub.WatchID
+	e.mu.Unlock()
+	return e.Cancel(ctx, watchID)
+}
+
+// PauseForRoute pauses a live subscription owned by caller, persisting StatePaused.
+func (e *Engine) PauseForRoute(ctx context.Context, caller RouteContext, handle string) error {
+	if caller.SessionID == "" || caller.OwnerID == "" {
+		return ErrAuthorityUnavailable
+	}
+	e.mu.Lock()
+	sub, ok := e.subsByHandle[handle]
+	if !ok || sub == nil || sub.State == StateTerminal || sub.Route.SessionID != caller.SessionID || sub.Route.OwnerID != caller.OwnerID {
+		e.mu.Unlock()
+		return ErrAuthorityUnavailable
+	}
+	watchID := sub.WatchID
+	mode := sub.DeliveryMode
+	e.mu.Unlock()
+
+	if e.store != nil {
+		if err := e.store.UpdateControlAtomic(ctx, watchID, StatePaused, mode); err != nil {
+			return err
+		}
+	}
+	e.mu.Lock()
+	sub.State = StatePaused
+	sub.PendingEval = false
+	e.deadlines.Remove(watch.KindSubscriptionDue, watchID)
+	e.mu.Unlock()
+	return nil
+}
+
+// ResumeForRoute resumes a paused subscription owned by caller after rechecking
+// authority, persisting StateArmed and scheduling one evaluation.
+func (e *Engine) ResumeForRoute(ctx context.Context, caller RouteContext, handle string) error {
+	sub, err := e.AuthorizeHandle(ctx, caller, handle)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	if sub.State == StateTerminal {
+		e.mu.Unlock()
+		return ErrSubscriptionTerminal
+	}
+	watchID := sub.WatchID
+	mode := sub.DeliveryMode
+	e.mu.Unlock()
+
+	if e.store != nil {
+		if err := e.store.UpdateControlAtomic(ctx, watchID, StateArmed, mode); err != nil {
+			return err
+		}
+	}
+	e.mu.Lock()
+	sub.State = StateArmed
+	sub.PendingEval = true
+	sub.HasExternalAdvance = true
+	e.mu.Unlock()
+	return nil
+}
+
+// SetDeliveryModeForRoute updates delivery_mode ("collect" or "wake") for a
+// live subscription owned by caller.
+func (e *Engine) SetDeliveryModeForRoute(ctx context.Context, caller RouteContext, handle, deliveryMode string) error {
+	if deliveryMode != "collect" && deliveryMode != "wake" {
+		return fmt.Errorf("invalid delivery mode %q", deliveryMode)
+	}
+	if caller.SessionID == "" || caller.OwnerID == "" {
+		return ErrAuthorityUnavailable
+	}
+	e.mu.Lock()
+	sub, ok := e.subsByHandle[handle]
+	if !ok || sub == nil || sub.State == StateTerminal || sub.Route.SessionID != caller.SessionID || sub.Route.OwnerID != caller.OwnerID {
+		e.mu.Unlock()
+		return ErrAuthorityUnavailable
+	}
+	watchID := sub.WatchID
+	state := sub.State
+	e.mu.Unlock()
+
+	if e.store != nil {
+		if err := e.store.UpdateControlAtomic(ctx, watchID, state, deliveryMode); err != nil {
+			return err
+		}
+	}
+	e.mu.Lock()
+	sub.DeliveryMode = deliveryMode
+	e.mu.Unlock()
+	return nil
 }
 
 // ProjectPinCount returns the current number of pinned occurrences for projectID.

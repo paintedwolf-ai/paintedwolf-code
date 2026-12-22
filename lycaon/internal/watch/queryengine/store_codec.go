@@ -12,6 +12,7 @@ import (
 )
 
 type persistedPositionEntry struct {
+	Database string `json:"database,omitempty"`
 	Store    string `json:"store"`
 	Table    string `json:"table,omitempty"`
 	Revision int64  `json:"revision"`
@@ -23,6 +24,7 @@ type persistedKeyedEntry struct {
 }
 
 type serializedSubFields struct {
+	includedResultsJSON                        string
 	paramsJSON, attachedJSON, onJSON, keysJSON string
 	posJSON, msJSON, keyedJSON, pendingJSON    string
 	countsJSON, expiresAt, normalized, now     string
@@ -30,7 +32,16 @@ type serializedSubFields struct {
 
 func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 	var f serializedSubFields
-	b, err := json.Marshal(sub.Request.Params)
+	inc := sub.Route.IncludedResults
+	if inc == nil {
+		inc = []string{}
+	}
+	b, err := json.Marshal(inc)
+	if err != nil {
+		return f, err
+	}
+	f.includedResultsJSON = string(b)
+	b, err = json.Marshal(sub.Request.Params)
 	if err != nil {
 		return f, err
 	}
@@ -53,7 +64,7 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 
 	posList := make([]persistedPositionEntry, 0, len(sub.Position.Entries))
 	for k, rev := range sub.Position.Entries {
-		posList = append(posList, persistedPositionEntry{Store: k.Store, Table: k.Table, Revision: rev})
+		posList = append(posList, persistedPositionEntry{Database: k.Database, Store: k.Store, Table: k.Table, Revision: rev})
 	}
 	b, err = json.Marshal(posList)
 	if err != nil {
@@ -86,15 +97,13 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 
 	pending := make([]Row, len(sub.PendingOccRows))
 	for i, r := range sub.PendingOccRows {
-		if r.Persistable {
-			pending[i] = r
-		} else {
-			pending[i] = Row{
-				OccurrenceEpoch: r.OccurrenceEpoch,
-				OccurrenceSeq:   r.OccurrenceSeq,
-				DueInstant:      r.DueInstant,
-				Persistable:     false,
-			}
+		// Never persist raw row bodies in watch_query_subscriptions.pending_occ_json;
+		// keep only durable occurrence key metadata.
+		pending[i] = Row{
+			OccurrenceEpoch: r.OccurrenceEpoch,
+			OccurrenceSeq:   r.OccurrenceSeq,
+			DueInstant:      r.DueInstant,
+			Persistable:     r.Persistable,
 		}
 	}
 	b, err = json.Marshal(pending)
@@ -158,7 +167,10 @@ func prepareEnvelopeForPersistence(ctx context.Context, env DeliveryEnvelope, re
 			out.EvidenceExpired = true
 		}
 	}
-	if len(persistableRows) > 0 && retained != nil {
+	if len(persistableRows) > 0 {
+		if retained == nil {
+			return DeliveryEnvelope{}, ErrRetainedStoreRequired
+		}
 		if expiresAt.IsZero() {
 			expiresAt = env.DeliveredAt.Add(DefaultHandleLifetime)
 		}
@@ -171,8 +183,8 @@ func prepareEnvelopeForPersistence(ctx context.Context, env DeliveryEnvelope, re
 		out.DeliveredCount = len(persistableRows)
 		return out, nil
 	}
-	out.Rows = persistableRows
-	out.DeliveredCount = len(persistableRows)
+	out.Rows = nil
+	out.DeliveredCount = 0
 	return out, nil
 }
 
@@ -188,14 +200,14 @@ func scanSubscriptionWithEnvelopeRow(rows *sql.Rows) (*Subscription, string, err
 func scanSubscriptionInternal(rows *sql.Rows, withEnvelope bool) (*Subscription, string, error) {
 	sub := &Subscription{Position: NewPositionVector(), Multiset: RowMultiset{}, Keyed: KeyedMap{}}
 	var classStr, modeStr, sinceStr, stateStr, termStr string
-	var paramsRaw, attachedRaw, onRaw, keysRaw, posRaw, msRaw, keyedRaw, digestHex, pendingRaw, countsRaw string
+	var includedRaw, paramsRaw, attachedRaw, onRaw, keysRaw, posRaw, msRaw, keyedRaw, digestHex, pendingRaw, countsRaw string
 	var repeatInt, standingInt, completeInt, armedInt int
 	var expiresRaw, anchorRaw, envRaw string
 	dest := []any{
 		&sub.WatchID, &sub.Handle, &sub.InvocationID, &classStr,
-		&sub.Route.ProjectID, &sub.Route.SessionID, &sub.Route.OwnerID, &sub.Route.Role, &sub.Route.VisibilityFingerprint, &sub.Route.WorkspaceID, &sub.Route.BaselineID, &sub.CatalogVersion,
-		&sub.Request.SQL, &modeStr, &paramsRaw, &attachedRaw, &onRaw, &keysRaw, &sinceStr,
-		&repeatInt, &expiresRaw, &standingInt, &stateStr, &termStr,
+		&sub.Route.ProjectID, &sub.Route.SessionID, &sub.Route.OwnerID, &sub.Route.Role, &sub.Route.VisibilityFingerprint, &sub.Route.WorkspaceID, &sub.Route.BaselineID, &includedRaw, &sub.CatalogVersion,
+		&sub.Request.SQL, &sub.Request.Database, &modeStr, &paramsRaw, &attachedRaw, &onRaw, &keysRaw, &sinceStr,
+		&repeatInt, &sub.DeliveryMode, &expiresRaw, &standingInt, &stateStr, &termStr,
 		&posRaw, &completeInt, &armedInt, &msRaw, &keyedRaw, &digestHex,
 		&sub.OccurrenceEpoch, &sub.ExaminedThrough, &sub.DeliveredThrough, &pendingRaw,
 		&sub.ConsecutiveSQLFailures, &sub.ContentionRetryIdx, &anchorRaw, &sub.LastEvalID, &sub.LastBootID,
@@ -212,11 +224,16 @@ func scanSubscriptionInternal(rows *sql.Rows, withEnvelope bool) (*Subscription,
 	sub.Request.Since = sqlshape.Since(sinceStr)
 	sub.Repeat = repeatInt != 0
 	sub.Standing = standingInt != 0
+	sub.Request.Standing = sub.Standing
 	sub.State = SubscriptionState(stateStr)
 	sub.Terminal = TerminalReason(termStr)
 	sub.Complete = completeInt != 0
 	sub.Armed = armedInt != 0
 	sub.Route.CatalogVersion = sub.CatalogVersion
+
+	if err := json.Unmarshal([]byte(includedRaw), &sub.Route.IncludedResults); err != nil {
+		return nil, "", fmt.Errorf("malformed included_results_json for %s: %w", sub.WatchID, err)
+	}
 
 	if err := json.Unmarshal([]byte(paramsRaw), &sub.Request.Params); err != nil {
 		return nil, "", fmt.Errorf("malformed params_json for %s: %w", sub.WatchID, err)
@@ -248,7 +265,7 @@ func scanSubscriptionInternal(rows *sql.Rows, withEnvelope bool) (*Subscription,
 		return nil, "", fmt.Errorf("malformed position_json for %s: %w", sub.WatchID, err)
 	}
 	for _, pe := range posList {
-		sub.Position.Entries[StoreKey{Store: pe.Store, Table: pe.Table}] = pe.Revision
+		sub.Position.Entries[StoreKey{Database: pe.Database, Store: pe.Store, Table: pe.Table}] = pe.Revision
 	}
 	var msMap map[string]int
 	if err := json.Unmarshal([]byte(msRaw), &msMap); err != nil {

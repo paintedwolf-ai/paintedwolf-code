@@ -73,7 +73,7 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 			continue
 		}
 		sub.Analysis = ana
-		sub.StatementHash = StatementHash(ana.NormalizedSQL, ana.Mode, sub.Request.Params, sub.Request.Attached)
+		sub.StatementHash = StatementHashWithDB(sub.Request.Database, ana.NormalizedSQL, ana.Mode, sub.Request.Params, sub.Request.Attached)
 		authorizedRoutes[sub.WatchID] = currentRoute
 
 		if sub.State == StateTerminal && sub.Terminal == TerminalCompleted {
@@ -120,17 +120,43 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 	}
 
 	// Restore valid retrievals for both active subscriptions AND authorized
-	// completed one-shot owners, accounting for pins and rejecting stale-visibility
-	// handles fail-closed.
+	// completed one-shot owners, accounting for pins and rejecting missing or
+	// stale-visibility handles fail-closed while preserving unrelated pins.
 	for _, ret := range retrievals {
 		currentRoute, ok := authorizedRoutes[ret.WatchID]
 		if !ok {
 			continue
 		}
-		if currentRoute.VisibilityFingerprint != "" && ret.VisibilityFingerprint != "" &&
+		if currentRoute.VisibilityFingerprint == "" || ret.VisibilityFingerprint == "" ||
 			currentRoute.VisibilityFingerprint != ret.VisibilityFingerprint {
-			// Visibility narrowed since capture: do not expose pre-narrowing rows.
-			_ = e.store.ConsumeRetrievalAtomic(ctx, ret.Handle, ret.WatchID, 0)
+			e.mu.Lock()
+			newSubPins := 0
+			if owner, exists := e.subsByID[ret.WatchID]; exists {
+				newSubPins = owner.PinnedCount - ret.PinnedCount
+				if newSubPins < 0 {
+					newSubPins = 0
+				}
+			}
+			e.mu.Unlock()
+			if cErr := e.store.ConsumeRetrievalAtomic(ctx, ret.Handle, ret.WatchID, newSubPins); cErr != nil {
+				return restoredCount, cErr
+			}
+			if ret.RetainedBodyHandle != "" && e.retained != nil {
+				if dErr := e.retained.DeleteRetainedRows(ctx, ret.RetainedBodyHandle); dErr != nil {
+					return restoredCount, dErr
+				}
+			}
+			e.mu.Lock()
+			if owner, exists := e.subsByID[ret.WatchID]; exists {
+				if ret.PinnedCount > 0 {
+					e.projectPins[ret.ProjectID] -= ret.PinnedCount
+					if e.projectPins[ret.ProjectID] < 0 {
+						e.projectPins[ret.ProjectID] = 0
+					}
+				}
+				owner.PinnedCount = newSubPins
+			}
+			e.mu.Unlock()
 			continue
 		}
 		e.mu.Lock()

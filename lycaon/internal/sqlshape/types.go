@@ -216,6 +216,7 @@ func (r *Refusal) Error() string {
 
 // RevisionInput declares one store or table backing a watchable relation.
 type RevisionInput struct {
+	Database string         `json:"database,omitempty"`
 	Store    string         `json:"store"`
 	Table    string         `json:"table,omitempty"`
 	Contract SourceContract `json:"contract"`

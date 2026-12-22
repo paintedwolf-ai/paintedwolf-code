@@ -2219,7 +2219,7 @@
       "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
       "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
       "selected_disposition": "Retain event semantics plus timer alias",
-      "behavior_change_or_retention": "The wait tool and command programs share one park primitive. Native sleep waits its full timer interval; shell wait uses exact supervised job handles; timeout and read -t contribute deadlines. Long blocked programs release the turn and resume through the same wait lease.",
+      "behavior_change_or_retention": "The wait tool and command programs share one park primitive. Native sleep and blocking query wait enforce coordinator_max_sleep_ms; shell wait resolves supervised job handles (%1, PID, -n) and host SQL query/handle waits; subscribe manages durable query subscriptions on the shared engine; timeout and read -t contribute deadlines. Long blocked programs release the turn and resume through the same wait lease.",
       "existing_semantic_difference": "Host-observed conditions and exact handles; timer subset",
       "implementing_issues": [
         "P22",

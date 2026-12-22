@@ -7,9 +7,10 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/watch/queryengine"
 )
 
-func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store) error {
+func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store, queryEngine *queryengine.Engine) error {
 	leases := bootrecovery.Entry{
 		Name: "agent-wait-leases", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 		Run: func(ctx context.Context) error { return loopwake.RecoverWaitLeases(ctx, subscriptions, store) },
@@ -31,7 +32,24 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 		}
 		leases.After = []string{publications.Name}
 	}
-	return b.registerRecovery(leases)
+	if err := b.registerRecovery(leases); err != nil {
+		return err
+	}
+	if queryEngine != nil {
+		if err := b.registerRecovery(bootrecovery.Entry{
+			Name:  "watch-query-subscriptions",
+			Kind:  bootrecovery.KindReconcile,
+			Phase: bootrecovery.PhaseServe,
+			After: []string{leases.Name},
+			Run: func(ctx context.Context) error {
+				_, err := queryEngine.RestoreFromStore(ctx)
+				return err
+			},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (b *serveBuilder) programOutputDirectory(ctx context.Context, sessionID string) (string, error) {

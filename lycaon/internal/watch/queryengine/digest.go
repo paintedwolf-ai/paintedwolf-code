@@ -62,7 +62,9 @@ func EncodeCanonicalRow(values []sqlshape.ParamValue) []byte {
 		case sqlshape.ParamReal:
 			buf.WriteByte(tagReal)
 			f := v.Float64
-			if f == 0 {
+			if math.IsNaN(f) {
+				f = math.NaN() // canonical quiet NaN
+			} else if f == 0 {
 				f = 0 // normalize -0 to +0
 			}
 			binary.BigEndian.PutUint64(u64[:], math.Float64bits(f))
@@ -271,7 +273,17 @@ func sortedHashes[V any](m map[[32]byte]V) [][32]byte {
 // StatementHash computes a stable hex SHA-256 over normalized SQL, mode, typed
 // bound parameters, and --attach bindings.
 func StatementHash(normalizedSQL string, mode sqlshape.Mode, params []sqlshape.ParamValue, attached map[string]string) string {
+	return StatementHashWithDB("", normalizedSQL, mode, params, attached)
+}
+
+// StatementHashWithDB computes a stable hex SHA-256 including the target
+// database operand so identical queries against distinct roots never collide.
+func StatementHashWithDB(database, normalizedSQL string, mode sqlshape.Mode, params []sqlshape.ParamValue, attached map[string]string) string {
 	h := sha256.New()
+	if database != "" {
+		h.Write([]byte(database))
+		h.Write([]byte{0})
+	}
 	h.Write([]byte(mode))
 	h.Write([]byte{0})
 	h.Write([]byte(normalizedSQL))

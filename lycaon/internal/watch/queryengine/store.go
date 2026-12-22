@@ -48,6 +48,9 @@ type DurableStore interface {
 	// retrievals, drops stale non-terminal pending deliveries, and durably
 	// persists the owed terminal notice in ONE transaction.
 	CancelWithNoticeAtomic(ctx context.Context, watchID string, reason TerminalReason, notice *DeliveryEnvelope) error
+	// UpdateControlAtomic durably updates subscription state (paused/armed) and
+	// delivery_mode (collect/wake) for a non-terminal watch.
+	UpdateControlAtomic(ctx context.Context, watchID string, state SubscriptionState, deliveryMode string) error
 	// DeleteSubscription removes a registration on failed registration rollback.
 	DeleteSubscription(ctx context.Context, watchID string) error
 	// ConsumeRetrievalAtomic marks handle consumed and updates watchID's pinned_count
@@ -67,20 +70,30 @@ type DurableStore interface {
 
 // SQLStore is the SQLite implementation of DurableStore backed by the host DB.
 type SQLStore struct {
-	db       *sql.DB
+	db       db.Handle
 	retained RetainedBodyStore
 }
 
-// NewSQLStore wraps an existing *sql.DB containing the watch_query_* and
-// watch_wake_work tables.
-func NewSQLStore(database *sql.DB) *SQLStore {
-	return &SQLStore{db: database}
+// NewSQLStore wraps an existing db.Handle (*sql.DB or *db.Store) containing the
+// watch_query_* and watch_wake_work tables, using a default SQLRetainedBodyStore
+// backed by watch_query_retained_bodies so raw row JSON never enters pending/retrieval tables.
+func NewSQLStore(database db.Handle) *SQLStore {
+	return &SQLStore{db: database, retained: NewSQLRetainedBodyStore(database, nil, nil)}
 }
 
 // NewSQLStoreWithRetained wraps database and routes persistable delivery and
-// retrieval row bodies through retained (with screening and lifetime).
-func NewSQLStoreWithRetained(database *sql.DB, retained RetainedBodyStore) *SQLStore {
+// retrieval row bodies through retained (with screening and lifetime). Passing
+// nil retained causes persisting persistable rows to fail with ErrRetainedStoreRequired.
+func NewSQLStoreWithRetained(database db.Handle, retained RetainedBodyStore) *SQLStore {
 	return &SQLStore{db: database, retained: retained}
+}
+
+// Retained returns the configured RetainedBodyStore for this SQLStore.
+func (s *SQLStore) Retained() RetainedBodyStore {
+	if s == nil {
+		return nil
+	}
+	return s.retained
 }
 
 func (s *SQLStore) RegisterAtomic(ctx context.Context, sub *Subscription, applyWM func(tx *sql.Tx) error) error {
@@ -122,7 +135,10 @@ func (s *SQLStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription
 	var retCopy *RetrievalEntry
 	if retrieval != nil {
 		cp := *retrieval
-		if cp.Persistable && len(cp.Rows) > 0 && s.retained != nil {
+		if cp.Persistable && len(cp.Rows) > 0 {
+			if s.retained == nil {
+				return ErrRetainedStoreRequired
+			}
 			refHandle, err := s.retained.StoreRetainedRows(ctx, cp.WatchID, cp.Handle, cp.Rows, cp.ExpiresAt)
 			if err != nil {
 				return err
@@ -231,6 +247,31 @@ func (s *SQLStore) DeleteSubscription(ctx context.Context, watchID string) error
 	return err
 }
 
+func (s *SQLStore) UpdateControlAtomic(ctx context.Context, watchID string, state SubscriptionState, deliveryMode string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	if deliveryMode == "" {
+		deliveryMode = "wake"
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.db.ExecContext(ctx, `
+UPDATE watch_query_subscriptions
+SET state = ?1, delivery_mode = ?2, updated_at = ?3
+WHERE watch_id = ?4 AND state != 'terminal'`, string(state), deliveryMode, now, watchID)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrSubscriptionTerminal
+	}
+	return nil
+}
+
 func (s *SQLStore) ConsumeRetrievalAtomic(ctx context.Context, handle, watchID string, newPinnedCount int) error {
 	if s == nil || s.db == nil {
 		return nil
@@ -263,9 +304,9 @@ func (s *SQLStore) LoadActive(ctx context.Context) ([]*Subscription, []*Retrieva
 	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT watch_id, handle, invocation_id, schedule_class,
-       project_id, session_id, owner_id, role, visibility_fingerprint, workspace_id, baseline_id, catalog_version,
-       sql_text, mode, params_json, attached_json, on_json, keys_json, since,
-       repeat, expires_at, standing, state, terminal_reason,
+       project_id, session_id, owner_id, role, visibility_fingerprint, workspace_id, baseline_id, included_results_json, catalog_version,
+       sql_text, database_operand, mode, params_json, attached_json, on_json, keys_json, since,
+       repeat, delivery_mode, expires_at, standing, state, terminal_reason,
        position_json, complete, armed, multiset_json, keyed_json, result_digest,
        occurrence_epoch, examined_through, delivered_through, pending_occ_json,
        consecutive_sql_failures, contention_retry_idx, anchor_time, last_eval_id, last_boot_id,
@@ -322,18 +363,13 @@ WHERE consumed = 0`)
 		}
 		e.ExpiresAt = exp.UTC()
 		if e.Persistable && rowsRaw != "" && rowsRaw != "[]" {
-			// Support either retained-body handle envelope or direct JSON rows.
 			var refEnvelope struct {
 				RetainedBodyHandle string `json:"retained_body_handle"`
 			}
-			if len(rowsRaw) > 0 && rowsRaw[0] == '{' {
-				if err := json.Unmarshal([]byte(rowsRaw), &refEnvelope); err != nil || refEnvelope.RetainedBodyHandle == "" {
-					return nil, nil, fmt.Errorf("malformed retrieval retained handle for %s", e.Handle)
-				}
-				e.RetainedBodyHandle = refEnvelope.RetainedBodyHandle
-			} else if err := json.Unmarshal([]byte(rowsRaw), &e.Rows); err != nil {
-				return nil, nil, fmt.Errorf("malformed retrieval rows_json for %s: %w", e.Handle, err)
+			if err := json.Unmarshal([]byte(rowsRaw), &refEnvelope); err != nil || refEnvelope.RetainedBodyHandle == "" {
+				return nil, nil, fmt.Errorf("malformed retrieval retained handle for %s", e.Handle)
 			}
+			e.RetainedBodyHandle = refEnvelope.RetainedBodyHandle
 		}
 		retrievals = append(retrievals, &e)
 	}
@@ -346,9 +382,9 @@ func (s *SQLStore) LoadPendingDeliveries(ctx context.Context) ([]PendingDelivery
 	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT s.watch_id, s.handle, s.invocation_id, s.schedule_class,
-       s.project_id, s.session_id, s.owner_id, s.role, s.visibility_fingerprint, s.workspace_id, s.baseline_id, s.catalog_version,
-       s.sql_text, s.mode, s.params_json, s.attached_json, s.on_json, s.keys_json, s.since,
-       s.repeat, s.expires_at, s.standing, s.state, s.terminal_reason,
+       s.project_id, s.session_id, s.owner_id, s.role, s.visibility_fingerprint, s.workspace_id, s.baseline_id, s.included_results_json, s.catalog_version,
+       s.sql_text, s.database_operand, s.mode, s.params_json, s.attached_json, s.on_json, s.keys_json, s.since,
+       s.repeat, s.delivery_mode, s.expires_at, s.standing, s.state, s.terminal_reason,
        s.position_json, s.complete, s.armed, s.multiset_json, s.keyed_json, s.result_digest,
        s.occurrence_epoch, s.examined_through, s.delivered_through, s.pending_occ_json,
        s.consecutive_sql_failures, s.contention_retry_idx, s.anchor_time, s.last_eval_id, s.last_boot_id,
@@ -402,30 +438,34 @@ func insertSubscriptionTx(ctx context.Context, tx *sql.Tx, sub *Subscription) er
 	if err != nil {
 		return err
 	}
+	deliveryMode := sub.DeliveryMode
+	if deliveryMode == "" {
+		deliveryMode = "wake"
+	}
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO watch_query_subscriptions (
     watch_id, handle, invocation_id, schedule_class,
-    project_id, session_id, owner_id, role, visibility_fingerprint, workspace_id, baseline_id, catalog_version,
-    sql_text, normalized_sql, mode, params_json, attached_json, on_json, keys_json, since,
-    repeat, expires_at, standing, state, terminal_reason,
+    project_id, session_id, owner_id, role, visibility_fingerprint, workspace_id, baseline_id, included_results_json, catalog_version,
+    sql_text, normalized_sql, database_operand, mode, params_json, attached_json, on_json, keys_json, since,
+    repeat, delivery_mode, expires_at, standing, state, terminal_reason,
     position_json, complete, armed, multiset_json, keyed_json, result_digest,
     occurrence_epoch, examined_through, delivered_through, pending_occ_json,
     consecutive_sql_failures, contention_retry_idx, anchor_time, last_eval_id, last_boot_id,
     pinned_count, retention_counts_json, presentation_reserved_id, presentation_committed_id, updated_at
 ) VALUES (
     ?1, ?2, ?3, ?4,
-    ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-    ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
-    ?21, ?22, ?23, ?24, ?25,
-    ?26, ?27, ?28, ?29, ?30, ?31,
-    ?32, ?33, ?34, ?35,
-    ?36, ?37, ?38, ?39, ?40,
-    ?41, ?42, ?43, ?44, ?45
+    ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+    ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
+    ?23, ?24, ?25, ?26, ?27, ?28,
+    ?29, ?30, ?31, ?32, ?33, ?34,
+    ?35, ?36, ?37, ?38,
+    ?39, ?40, ?41, ?42, ?43,
+    ?44, ?45, ?46, ?47, ?48
 )`,
 		sub.WatchID, sub.Handle, sub.InvocationID, string(sub.Class),
-		sub.Route.ProjectID, sub.Route.SessionID, sub.Route.OwnerID, sub.Route.Role, sub.Route.VisibilityFingerprint, sub.Route.WorkspaceID, sub.Route.BaselineID, sub.CatalogVersion,
-		sub.Request.SQL, f.normalized, string(sub.Request.Mode), f.paramsJSON, f.attachedJSON, f.onJSON, f.keysJSON, string(sub.Request.Since),
-		boolToInt(sub.Repeat), f.expiresAt, boolToInt(sub.Standing), string(sub.State), string(sub.Terminal),
+		sub.Route.ProjectID, sub.Route.SessionID, sub.Route.OwnerID, sub.Route.Role, sub.Route.VisibilityFingerprint, sub.Route.WorkspaceID, sub.Route.BaselineID, f.includedResultsJSON, sub.CatalogVersion,
+		sub.Request.SQL, f.normalized, sub.Request.Database, string(sub.Request.Mode), f.paramsJSON, f.attachedJSON, f.onJSON, f.keysJSON, string(sub.Request.Since),
+		boolToInt(sub.Repeat), deliveryMode, f.expiresAt, boolToInt(sub.Standing), string(sub.State), string(sub.Terminal),
 		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.ResultDigest[:]),
 		sub.OccurrenceEpoch, sub.ExaminedThrough, sub.DeliveredThrough, f.pendingJSON,
 		sub.ConsecutiveSQLFailures, sub.ContentionRetryIdx, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID,
@@ -444,31 +484,34 @@ func updateNonTerminalSubscriptionTx(ctx context.Context, tx *sql.Tx, sub *Subsc
 	res, err := tx.ExecContext(ctx, `
 UPDATE watch_query_subscriptions SET
     visibility_fingerprint = ?1,
-    catalog_version = ?2,
-    state = ?3,
-    terminal_reason = ?4,
-    position_json = ?5,
-    complete = ?6,
-    armed = ?7,
-    multiset_json = ?8,
-    keyed_json = ?9,
-    result_digest = ?10,
-    occurrence_epoch = ?11,
-    examined_through = ?12,
-    delivered_through = ?13,
-    pending_occ_json = ?14,
-    consecutive_sql_failures = ?15,
-    contention_retry_idx = ?16,
-    anchor_time = ?17,
-    last_eval_id = ?18,
-    last_boot_id = ?19,
-    pinned_count = ?20,
-    retention_counts_json = ?21,
-    presentation_reserved_id = ?22,
-    presentation_committed_id = ?23,
-    updated_at = ?24
-WHERE watch_id = ?25 AND state != 'terminal'`,
-		sub.Route.VisibilityFingerprint, sub.CatalogVersion, string(sub.State), string(sub.Terminal),
+    workspace_id = ?2,
+    baseline_id = ?3,
+    included_results_json = ?4,
+    catalog_version = ?5,
+    state = ?6,
+    terminal_reason = ?7,
+    position_json = ?8,
+    complete = ?9,
+    armed = ?10,
+    multiset_json = ?11,
+    keyed_json = ?12,
+    result_digest = ?13,
+    occurrence_epoch = ?14,
+    examined_through = ?15,
+    delivered_through = ?16,
+    pending_occ_json = ?17,
+    consecutive_sql_failures = ?18,
+    contention_retry_idx = ?19,
+    anchor_time = ?20,
+    last_eval_id = ?21,
+    last_boot_id = ?22,
+    pinned_count = ?23,
+    retention_counts_json = ?24,
+    presentation_reserved_id = ?25,
+    presentation_committed_id = ?26,
+    updated_at = ?27
+WHERE watch_id = ?28 AND state != 'terminal'`,
+		sub.Route.VisibilityFingerprint, sub.Route.WorkspaceID, sub.Route.BaselineID, f.includedResultsJSON, sub.CatalogVersion, string(sub.State), string(sub.Terminal),
 		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.ResultDigest[:]),
 		sub.OccurrenceEpoch, sub.ExaminedThrough, sub.DeliveredThrough, f.pendingJSON,
 		sub.ConsecutiveSQLFailures, sub.ContentionRetryIdx, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID,
@@ -507,22 +550,14 @@ ON CONFLICT(presentation_id) DO NOTHING`,
 
 func upsertRetrievalTx(ctx context.Context, tx *sql.Tx, entry *RetrievalEntry) error {
 	rowsJSON := "[]"
-	if entry.Persistable {
-		if entry.RetainedBodyHandle != "" {
-			b, err := json.Marshal(struct {
-				RetainedBodyHandle string `json:"retained_body_handle"`
-			}{RetainedBodyHandle: entry.RetainedBodyHandle})
-			if err != nil {
-				return err
-			}
-			rowsJSON = string(b)
-		} else if len(entry.Rows) > 0 {
-			b, err := json.Marshal(entry.Rows)
-			if err != nil {
-				return err
-			}
-			rowsJSON = string(b)
+	if entry.Persistable && entry.RetainedBodyHandle != "" {
+		b, err := json.Marshal(struct {
+			RetainedBodyHandle string `json:"retained_body_handle"`
+		}{RetainedBodyHandle: entry.RetainedBodyHandle})
+		if err != nil {
+			return err
 		}
+		rowsJSON = string(b)
 	}
 	_, err := tx.ExecContext(ctx, `
 INSERT INTO watch_query_retrievals (

@@ -2,6 +2,7 @@ package sqlshape
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -35,12 +36,74 @@ func NullParam() ParamValue { return ParamValue{Type: ParamNull} }
 // IntParam returns a SQL INTEGER parameter value.
 func IntParam(v int64) ParamValue { return ParamValue{Type: ParamInteger, Int64: v} }
 
-// RealParam returns a SQL REAL parameter value (normalizing -0 to +0).
+// RealParam returns a SQL REAL parameter value (normalizing -0 to +0 and NaN
+// to canonical quiet NaN).
 func RealParam(v float64) ParamValue {
-	if v == 0 {
+	if math.IsNaN(v) {
+		v = math.NaN()
+	} else if v == 0 {
 		v = 0
 	}
 	return ParamValue{Type: ParamReal, Float64: v}
+}
+
+type paramValueJSON struct {
+	Type      ParamType `json:"type"`
+	Int64     int64     `json:"int64,omitempty"`
+	Float64   float64   `json:"float64,omitempty"`
+	NonFinite string    `json:"non_finite,omitempty"`
+	Text      string    `json:"text,omitempty"`
+	Blob      []byte    `json:"blob,omitempty"`
+}
+
+// MarshalJSON encodes ParamValue explicitly handling nonfinite IEEE 754 reals
+// (NaN, +Inf, -Inf) so persistence and envelopes never fail on nonfinite values.
+func (p ParamValue) MarshalJSON() ([]byte, error) {
+	wire := paramValueJSON{
+		Type:  p.Type,
+		Int64: p.Int64,
+		Text:  p.Text,
+		Blob:  p.Blob,
+	}
+	if p.Type == ParamReal {
+		switch {
+		case math.IsNaN(p.Float64):
+			wire.NonFinite = "NaN"
+		case math.IsInf(p.Float64, 1):
+			wire.NonFinite = "+Inf"
+		case math.IsInf(p.Float64, -1):
+			wire.NonFinite = "-Inf"
+		default:
+			wire.Float64 = p.Float64
+		}
+	}
+	return json.Marshal(wire)
+}
+
+// UnmarshalJSON decodes ParamValue including explicit nonfinite markers.
+func (p *ParamValue) UnmarshalJSON(data []byte) error {
+	var wire paramValueJSON
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	p.Type = wire.Type
+	p.Int64 = wire.Int64
+	p.Float64 = wire.Float64
+	p.Text = wire.Text
+	p.Blob = wire.Blob
+	if p.Type == ParamReal && wire.NonFinite != "" {
+		switch wire.NonFinite {
+		case "NaN":
+			p.Float64 = math.NaN()
+		case "+Inf":
+			p.Float64 = math.Inf(1)
+		case "-Inf":
+			p.Float64 = math.Inf(-1)
+		default:
+			return fmt.Errorf("unknown non_finite marker %q", wire.NonFinite)
+		}
+	}
+	return nil
 }
 
 // TextParam returns a SQL TEXT parameter value.
@@ -84,6 +147,9 @@ func (p ParamValue) Equal(other ParamValue) bool {
 	case ParamInteger:
 		return p.Int64 == other.Int64
 	case ParamReal:
+		if math.IsNaN(p.Float64) && math.IsNaN(other.Float64) {
+			return true
+		}
 		return math.Float64bits(p.Float64) == math.Float64bits(other.Float64)
 	case ParamText:
 		return p.Text == other.Text
@@ -235,6 +301,15 @@ func FormatSQLLiteral(p ParamValue) string {
 	case ParamInteger:
 		return strconv.FormatInt(p.Int64, 10)
 	case ParamReal:
+		if math.IsNaN(p.Float64) {
+			return "NULL"
+		}
+		if math.IsInf(p.Float64, 1) {
+			return "9e999"
+		}
+		if math.IsInf(p.Float64, -1) {
+			return "-9e999"
+		}
 		s := strconv.FormatFloat(p.Float64, 'g', -1, 64)
 		if !strings.ContainsAny(s, ".eE") {
 			s += ".0"

@@ -6,10 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -51,53 +50,26 @@ type WatchBuiltinPort interface {
 	SubscribeControl(ctx context.Context, parsed queryengine.ParsedBuiltin) (WatchControlResult, error)
 }
 
-// EngineWatchPort bridges WatchBuiltinPort directly onto a live *queryengine.Engine
-// for one session route.
+// EngineWatchPort bridges WatchBuiltinPort onto the shared *queryengine.Engine
+// and durable *queryengine.SQLDeliveryArbiter for one recipient session route.
+// Handles are globally unique UUIDs bound to the recipient route (never
+// per-port counters), and all wait/control operations recheck authority.
 type EngineWatchPort struct {
-	Engine       *queryengine.Engine
-	Route        queryengine.RouteContext
-	RecordsDB    bool
-	Destination  string
-	seq          atomic.Int64
-	mu           sync.Mutex
-	waiters      map[string]chan queryengine.DeliveryEnvelope
-	handleLedger map[string][]queryengine.DeliveryEnvelope
+	Engine      *queryengine.Engine
+	Arbiter     *queryengine.SQLDeliveryArbiter
+	Route       queryengine.RouteContext
+	RouteFunc   func(ctx context.Context) (queryengine.RouteContext, error)
+	RecordsDB   bool
+	Destination string
 }
 
 var _ WatchBuiltinPort = (*EngineWatchPort)(nil)
 
-// NotifyDelivery delivers an engine envelope to any active `wait <db>` or
-// `wait <handle>` waiter owned by this port. Wire this into Engine's OnDelivery
-// or PresentationArbiter callback.
-func (p *EngineWatchPort) NotifyDelivery(env queryengine.DeliveryEnvelope) {
-	p.mu.Lock()
-	ch, ok := p.waiters[env.WatchID]
-	if ok {
-		delete(p.waiters, env.WatchID)
+func (p *EngineWatchPort) currentRoute(ctx context.Context) (queryengine.RouteContext, error) {
+	if p.RouteFunc != nil {
+		return p.RouteFunc(ctx)
 	}
-	hch, hok := p.waiters[env.Handle]
-	if hok {
-		delete(p.waiters, env.Handle)
-	} else if env.Handle != "" {
-		if p.handleLedger == nil {
-			p.handleLedger = map[string][]queryengine.DeliveryEnvelope{}
-		}
-		p.handleLedger[env.Handle] = append(p.handleLedger[env.Handle], env)
-	}
-	p.mu.Unlock()
-
-	if ok {
-		select {
-		case ch <- env:
-		default:
-		}
-	}
-	if hok {
-		select {
-		case hch <- env:
-		default:
-		}
-	}
+	return p.Route, nil
 }
 
 func (p *EngineWatchPort) HasRecordsDB(_ context.Context) bool { return p.RecordsDB }
@@ -106,36 +78,37 @@ func (p *EngineWatchPort) Preview(ctx context.Context, parsed queryengine.Parsed
 	if p.Engine == nil {
 		return queryengine.PreviewResult{}, errors.New("watch engine unavailable")
 	}
+	route, err := p.currentRoute(ctx)
+	if err != nil {
+		return queryengine.PreviewResult{}, err
+	}
 	req := analyzeReqFromParsed(parsed, p.Destination)
-	return p.Engine.Preview(ctx, p.Route, req)
+	return p.Engine.Preview(ctx, route, req)
 }
 
 func (p *EngineWatchPort) WaitQuery(ctx context.Context, parsed queryengine.ParsedBuiltin, execWait *commandprogram.ExecutionWait, capDuration time.Duration) (WatchWaitResult, *sqlshape.Refusal, error) {
-	if p.Engine == nil {
-		return WatchWaitResult{}, nil, errors.New("watch engine unavailable")
+	if p.Engine == nil || p.Arbiter == nil {
+		return WatchWaitResult{}, nil, errors.New("watch engine or delivery arbiter unavailable")
 	}
-	id := p.seq.Add(1)
-	watchID := fmt.Sprintf("wait_%s_%d", p.Route.SessionID, id)
-	handle := fmt.Sprintf("watch#wait_%d", id)
+	route, err := p.currentRoute(ctx)
+	if err != nil {
+		return WatchWaitResult{}, nil, err
+	}
+	if route.SessionID == "" || route.OwnerID == "" || route.VisibilityFingerprint == "" {
+		return WatchWaitResult{}, nil, queryengine.ErrAuthorityUnavailable
+	}
+	id := uuid.NewString()
+	watchID := "wait_" + id
+	handle := "w_" + id
 
-	ch := make(chan queryengine.DeliveryEnvelope, 1)
-	p.mu.Lock()
-	if p.waiters == nil {
-		p.waiters = map[string]chan queryengine.DeliveryEnvelope{}
-	}
-	p.waiters[watchID] = ch
-	p.mu.Unlock()
-	defer func() {
-		p.mu.Lock()
-		delete(p.waiters, watchID)
-		p.mu.Unlock()
-	}()
+	ch, unreg := p.Arbiter.RegisterWaiter(watchID)
+	defer unreg()
 
 	res, ref, err := p.Engine.Register(ctx, queryengine.RegisterInput{
 		WatchID: watchID,
 		Handle:  handle,
 		Class:   queryengine.ClassAgent,
-		Route:   p.Route,
+		Route:   route,
 		Request: analyzeReqFromParsed(parsed, p.Destination),
 		Repeat:  false,
 	})
@@ -147,34 +120,42 @@ func (p *EngineWatchPort) WaitQuery(ctx context.Context, parsed queryengine.Pars
 		return WatchWaitResult{Status: 0, Envelope: res.Fire, Output: out}, nil, nil
 	}
 
-	return p.awaitDelivery(ctx, ch, watchID, execWait, capDuration, fmt.Sprintf("wait %q %q", parsed.Database, parsed.SQL))
+	return p.awaitDelivery(ctx, ch, watchID, "", execWait, capDuration, fmt.Sprintf("wait %q %q", parsed.Database, parsed.SQL))
 }
 
 func (p *EngineWatchPort) WaitHandle(ctx context.Context, handle string, execWait *commandprogram.ExecutionWait, capDuration time.Duration) (WatchWaitResult, error) {
-	if p.Engine == nil {
-		return WatchWaitResult{}, errors.New("watch engine unavailable")
+	if p.Engine == nil || p.Arbiter == nil {
+		return WatchWaitResult{}, errors.New("watch engine or delivery arbiter unavailable")
 	}
-	p.mu.Lock()
-	if queued := p.handleLedger[handle]; len(queued) > 0 {
-		env := queued[0]
-		p.handleLedger[handle] = queued[1:]
-		p.mu.Unlock()
+	route, err := p.currentRoute(ctx)
+	if err != nil {
+		return WatchWaitResult{}, err
+	}
+	// Fail closed: handle MUST exist, belong to caller, and pass renewed authority.
+	if _, err := p.Engine.AuthorizeHandle(ctx, route, handle); err != nil {
+		return WatchWaitResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+			"command": "wait",
+			"handle":  handle,
+			"reason":  "subscription handle not found or not authorized",
+		})
+	}
+	// Register concurrent waiter BEFORE claiming so a delivery arriving between
+	// claim check and block is never missed and sibling waiters are never overwritten.
+	ch, unreg := p.Arbiter.RegisterWaiter(handle)
+	defer unreg()
+
+	if env, ok, err := p.Arbiter.ClaimNextForHandle(ctx, handle, route); err != nil {
+		return WatchWaitResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+			"command": "wait",
+			"handle":  handle,
+			"reason":  "subscription authority changed",
+		})
+	} else if ok {
 		out, _ := formatEnvelopeOutput(env)
 		return WatchWaitResult{Status: 0, Envelope: &env, Output: out}, nil
 	}
-	ch := make(chan queryengine.DeliveryEnvelope, 1)
-	if p.waiters == nil {
-		p.waiters = map[string]chan queryengine.DeliveryEnvelope{}
-	}
-	p.waiters[handle] = ch
-	p.mu.Unlock()
-	defer func() {
-		p.mu.Lock()
-		delete(p.waiters, handle)
-		p.mu.Unlock()
-	}()
 
-	res, _, err := p.awaitDelivery(ctx, ch, "", execWait, capDuration, "wait "+handle)
+	res, _, err := p.awaitDelivery(ctx, ch, "", handle, execWait, capDuration, "wait "+handle)
 	return res, err
 }
 
@@ -182,6 +163,7 @@ func (p *EngineWatchPort) awaitDelivery(
 	ctx context.Context,
 	ch <-chan queryengine.DeliveryEnvelope,
 	cancelWatchID string,
+	claimHandle string,
 	execWait *commandprogram.ExecutionWait,
 	capDuration time.Duration,
 	statement string,
@@ -228,24 +210,53 @@ func (p *EngineWatchPort) awaitDelivery(
 		defer unblock()
 	}
 
-	select {
-	case env := <-ch:
-		out, _ := formatEnvelopeOutput(env)
-		status := 0
-		if env.Reason == queryengine.DeliveryTerminal && env.TerminalReason != queryengine.TerminalCompleted {
-			status = 1
+	for {
+		select {
+		case env := <-ch:
+			if claimHandle != "" {
+				// Recheck current authority and atomically claim from durable ledger.
+				route, rErr := p.currentRoute(ctx)
+				if rErr != nil {
+					return WatchWaitResult{}, nil, rErr
+				}
+				if _, aErr := p.Engine.AuthorizeHandle(ctx, route, claimHandle); aErr != nil {
+					return WatchWaitResult{}, nil, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+						"command": "wait",
+						"handle":  claimHandle,
+						"reason":  "subscription authority revoked",
+					})
+				}
+				claimed, ok, cErr := p.Arbiter.ClaimNextForHandle(ctx, claimHandle, route)
+				if cErr != nil {
+					return WatchWaitResult{}, nil, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+						"command": "wait",
+						"handle":  claimHandle,
+						"reason":  "subscription authority changed",
+					})
+				}
+				if !ok {
+					// Another concurrent waiter already claimed this delivery; keep waiting.
+					continue
+				}
+				env = claimed
+			}
+			out, _ := formatEnvelopeOutput(env)
+			status := 0
+			if env.Reason == queryengine.DeliveryTerminal && env.TerminalReason != queryengine.TerminalCompleted {
+				status = 1
+			}
+			return WatchWaitResult{Status: status, Envelope: &env, Output: out}, nil, nil
+		case <-capDone:
+			if cancelWatchID != "" {
+				_ = p.Engine.Cancel(ctx, cancelWatchID)
+			}
+			return WatchWaitResult{Status: 124, Capped: true}, nil, nil
+		case <-ctx.Done():
+			if cancelWatchID != "" {
+				_ = p.Engine.Cancel(context.Background(), cancelWatchID)
+			}
+			return WatchWaitResult{}, nil, ctx.Err()
 		}
-		return WatchWaitResult{Status: status, Envelope: &env, Output: out}, nil, nil
-	case <-capDone:
-		if cancelWatchID != "" {
-			_ = p.Engine.Cancel(ctx, cancelWatchID)
-		}
-		return WatchWaitResult{Status: 124, Capped: true}, nil, nil
-	case <-ctx.Done():
-		if cancelWatchID != "" {
-			_ = p.Engine.Cancel(context.Background(), cancelWatchID)
-		}
-		return WatchWaitResult{}, nil, ctx.Err()
 	}
 }
 
@@ -253,28 +264,44 @@ func (p *EngineWatchPort) Subscribe(ctx context.Context, parsed queryengine.Pars
 	if p.Engine == nil {
 		return WatchSubscribeResult{}, nil, errors.New("watch engine unavailable")
 	}
-	id := p.seq.Add(1)
-	watchID := fmt.Sprintf("sub_%s_%d", p.Route.SessionID, id)
-	handle := fmt.Sprintf("watch#%d", id)
+	route, err := p.currentRoute(ctx)
+	if err != nil {
+		return WatchSubscribeResult{}, nil, err
+	}
+	if route.SessionID == "" || route.OwnerID == "" || route.VisibilityFingerprint == "" {
+		return WatchSubscribeResult{}, nil, queryengine.ErrAuthorityUnavailable
+	}
+	id := uuid.NewString()
+	watchID := "sub_" + id
+	handle := "w_" + id
 
 	var expiresAt time.Time
 	if parsed.Expires != "" {
-		if d, ok := commandprogram.ParseDuration(parsed.Expires); ok {
+		if d, ok := commandprogram.ParseDuration(parsed.Expires); ok && d > 0 {
+			expiresAt = time.Now().UTC().Add(d)
+		} else if d, err := time.ParseDuration(parsed.Expires); err == nil && d > 0 {
 			expiresAt = time.Now().UTC().Add(d)
 		} else if t, err := time.Parse(time.RFC3339, parsed.Expires); err == nil {
 			expiresAt = t.UTC()
+		} else {
+			return WatchSubscribeResult{}, nil, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+				"command": "subscribe",
+				"expires": parsed.Expires,
+				"reason":  "malformed --expires duration or RFC3339 timestamp",
+			})
 		}
 	}
 
 	res, ref, err := p.Engine.Register(ctx, queryengine.RegisterInput{
-		WatchID:   watchID,
-		Handle:    handle,
-		Class:     queryengine.ClassAgent,
-		Route:     p.Route,
-		Request:   analyzeReqFromParsed(parsed, p.Destination),
-		Repeat:    parsed.Repeat,
-		ExpiresAt: expiresAt,
-		Standing:  parsed.Standing,
+		WatchID:      watchID,
+		Handle:       handle,
+		Class:        queryengine.ClassAgent,
+		Route:        route,
+		Request:      analyzeReqFromParsed(parsed, p.Destination),
+		Repeat:       parsed.Repeat,
+		DeliveryMode: parsed.Deliver,
+		ExpiresAt:    expiresAt,
+		Standing:     parsed.Standing,
 	})
 	if ref != nil || err != nil {
 		return WatchSubscribeResult{}, ref, err
@@ -290,30 +317,60 @@ func (p *EngineWatchPort) SubscribeControl(ctx context.Context, parsed queryengi
 	if p.Engine == nil {
 		return WatchControlResult{}, errors.New("watch engine unavailable")
 	}
+	route, err := p.currentRoute(ctx)
+	if err != nil {
+		return WatchControlResult{}, err
+	}
 	switch parsed.ControlOp {
 	case "stop":
-		// Look up subscription by handle first, then by watch ID.
-		if sub, ok := p.Engine.SubscriptionByHandle(parsed.Handle); ok {
-			if err := p.Engine.Cancel(ctx, sub.WatchID); err != nil {
-				return WatchControlResult{}, err
-			}
-			return WatchControlResult{Handle: parsed.Handle, Op: "stop", State: string(queryengine.StateTerminal)}, nil
+		if err := p.Engine.CancelForRoute(ctx, route, parsed.Handle); err != nil {
+			return WatchControlResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+				"command": "subscribe",
+				"handle":  parsed.Handle,
+				"reason":  "subscription handle not found or not owned by session",
+			})
 		}
-		if sub, ok := p.Engine.Subscription(parsed.Handle); ok {
-			if err := p.Engine.Cancel(ctx, sub.WatchID); err != nil {
-				return WatchControlResult{}, err
-			}
-			return WatchControlResult{Handle: parsed.Handle, Op: "stop", State: string(queryengine.StateTerminal)}, nil
+		return WatchControlResult{Handle: parsed.Handle, Op: "stop", State: string(queryengine.StateTerminal)}, nil
+	case "pause":
+		if err := p.Engine.PauseForRoute(ctx, route, parsed.Handle); err != nil {
+			return WatchControlResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+				"command": "subscribe",
+				"handle":  parsed.Handle,
+				"reason":  "cannot pause subscription handle",
+			})
 		}
-		return WatchControlResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "subscribe", "handle": parsed.Handle, "reason": "unknown subscription handle"})
+		return WatchControlResult{Handle: parsed.Handle, Op: "pause", State: string(queryengine.StatePaused)}, nil
+	case "resume":
+		if err := p.Engine.ResumeForRoute(ctx, route, parsed.Handle); err != nil {
+			return WatchControlResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+				"command": "subscribe",
+				"handle":  parsed.Handle,
+				"reason":  "cannot resume subscription handle",
+			})
+		}
+		return WatchControlResult{Handle: parsed.Handle, Op: "resume", State: string(queryengine.StateArmed)}, nil
+	case "deliver":
+		if err := p.Engine.SetDeliveryModeForRoute(ctx, route, parsed.Handle, parsed.Deliver); err != nil {
+			return WatchControlResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+				"command": "subscribe",
+				"handle":  parsed.Handle,
+				"reason":  "cannot update delivery mode for subscription handle",
+			})
+		}
+		return WatchControlResult{Handle: parsed.Handle, Op: "deliver", State: parsed.Deliver}, nil
 	default:
-		return WatchControlResult{Handle: parsed.Handle, Op: parsed.ControlOp, State: "updated"}, nil
+		return WatchControlResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+			"command": "subscribe",
+			"op":      parsed.ControlOp,
+			"reason":  "unsupported subscribe control operation",
+		})
 	}
 }
 
 func analyzeReqFromParsed(parsed queryengine.ParsedBuiltin, dest string) sqlshape.AnalyzeRequest {
 	return sqlshape.AnalyzeRequest{
 		SQL:         parsed.SQL,
+		Database:    parsed.Database,
 		Mode:        parsed.Mode,
 		Params:      parsed.Params,
 		Attached:    parsed.Attached,
@@ -365,10 +422,10 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 			return refusedResult(ref.Code), watchRefusalRejection("wait", ref)
 		}
 		if parseErr != nil {
-			// Fall back to bash job wait when a non-numeric job reference (like %1
-			// or a custom handle) was passed and no query flags were used.
-			if len(args) > 0 && !strings.HasPrefix(args[0], "--") {
-				return runBashJobWait(ctx, jobs, request, args)
+			// Fall back to bash job wait ONLY for non-flag operands (e.g. a custom
+			// session job handle), never for unsupported -... or --... flags.
+			if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+				return runBashJobWait(ctx, jobs, request, args, false)
 			}
 			return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "wait", "reason": parseErr.Error()})
 		}
@@ -380,7 +437,14 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 
 		switch parsed.Kind {
 		case queryengine.BuiltinBashJobWait:
-			return runBashJobWait(ctx, jobs, request, parsed.JobIDs)
+			if parsed.WaitVar != "" {
+				return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+					"command": "wait",
+					"option":  "-p",
+					"reason":  "wait -p variable assignment is not supported in host command programs",
+				})
+			}
+			return runBashJobWait(ctx, jobs, request, parsed.JobIDs, parsed.WaitNext)
 
 		case queryengine.BuiltinHandleWait:
 			if port == nil {
@@ -447,11 +511,14 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 			return readResult(res.Status), nil
 		}
 
-		return runBashJobWait(ctx, jobs, request, args)
+		return runBashJobWait(ctx, jobs, request, args, false)
 	})
 }
 
-func runBashJobWait(ctx context.Context, jobs *SessionJobs, request commandprogram.OperationRequest, handles []string) (toolcontract.ProducerResult, error) {
+func runBashJobWait(ctx context.Context, jobs *SessionJobs, request commandprogram.OperationRequest, handles []string, waitNext bool) (toolcontract.ProducerResult, error) {
+	if jobs == nil {
+		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "wait", "reason": "session jobs unavailable"})
+	}
 	named := len(handles) > 0
 	if !named {
 		var err error
@@ -468,6 +535,45 @@ func runBashJobWait(ctx context.Context, jobs *SessionJobs, request commandprogr
 		}
 		exact[i] = handle
 	}
+	if waitNext {
+		if len(exact) == 0 {
+			return readResult(127), nil
+		}
+		if len(exact) == 1 {
+			result, err := jobs.Wait(ctx, exact[0], request.Wait, strings.Join(request.Argv.Values(), " "))
+			if err != nil {
+				if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
+					reject.Data["command"] = "wait"
+				}
+				return ownerFailure(err), err
+			}
+			return toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.NoEffect}, nil
+		}
+		waitCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		type waitOutcome struct {
+			res toolcontract.ProducerResult
+			err error
+		}
+		ch := make(chan waitOutcome, len(exact))
+		stmt := strings.Join(request.Argv.Values(), " ")
+		for _, handle := range exact {
+			h := handle
+			go func() {
+				res, err := jobs.Wait(waitCtx, h, request.Wait, stmt)
+				ch <- waitOutcome{res: res, err: err}
+			}()
+		}
+		first := <-ch
+		cancel()
+		if first.err != nil {
+			if reject := toolrejection.AsToolReject(first.err); reject != nil && reject.Data != nil {
+				reject.Data["command"] = "wait"
+			}
+			return ownerFailure(first.err), first.err
+		}
+		return toolcontract.ProducerResult{Status: first.res.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: first.res.Status == 0, EffectCertainty: toolcontract.NoEffect}, nil
+	}
 	last := readResult(0)
 	for _, handle := range exact {
 		result, err := jobs.Wait(ctx, handle, request.Wait, strings.Join(request.Argv.Values(), " "))
@@ -477,8 +583,6 @@ func runBashJobWait(ctx context.Context, jobs *SessionJobs, request commandprogr
 			}
 			return ownerFailure(err), err
 		}
-		// Only a named job's status is reported; a bare wait is status 0
-		// unless a job's refusal or host failure returned above.
 		if named {
 			last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.NoEffect}
 		}
@@ -502,6 +606,9 @@ func subscribeBuiltin(port WatchBuiltinPort) commandprogram.OperationDispatcher 
 		if parsed.Kind == queryengine.BuiltinSubscribeCtl {
 			res, err := port.SubscribeControl(ctx, parsed)
 			if err != nil {
+				if reject := toolrejection.AsToolReject(err); reject != nil {
+					return refusedResult(reject.Code), err
+				}
 				return ownerFailure(err), err
 			}
 			if _, err := fmt.Fprintf(nonNilWriter(streams.Output), "%s %s\n", res.Handle, res.State); err != nil {

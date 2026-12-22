@@ -37,6 +37,8 @@ relations:
     persistable: true
     completeness: git_history
     reader: none
+    watch:
+      unwatchable_reason: history
   git_commit_files:
     database: root
     kind: root
@@ -46,6 +48,8 @@ relations:
     persistable: true
     completeness: git_history
     reader: none
+    watch:
+      unwatchable_reason: history
   git_refs:
     database: root
     kind: root
@@ -55,6 +59,13 @@ relations:
     persistable: true
     completeness: git_history
     reader: none
+    watch:
+      kind: state
+      revision_scope: project
+      revision_inputs:
+        - { store: repository, contract: observed }
+      keys:
+        - { columns: [name], stability: stable, disclosure: retained }
   git_status:
     database: root
     kind: root
@@ -65,6 +76,13 @@ relations:
     completeness: git_history
     reader: none
 
+    watch:
+      kind: state
+      revision_scope: project
+      revision_inputs:
+        - { store: repository, contract: observed }
+      keys:
+        - { columns: [path], stability: stable, disclosure: retained }
   messages:
     database: records
     kind: session
@@ -97,6 +115,8 @@ relations:
       - { field: recall.HistoryEntry.runes, drop: derived }
       - { field: recall.HistoryEntry.offset, drop: paging }
       - { field: recall.HistoryEntry.seq, column: source_seq }
+    watch:
+      unwatchable_reason: feeds_delivery
   message_parts:
     database: records
     kind: session
@@ -107,6 +127,8 @@ relations:
     completeness: retained_body
     fields:
       - { field: recall.HistoryEntry.handles, column: handle_id }
+    watch:
+      unwatchable_reason: feeds_delivery
   observations:
     database: records
     kind: session
@@ -126,6 +148,8 @@ relations:
       - { field: recall.Hit.currency, column: is_current }
       - { field: recall.Hit.body_truncated, column: complete }
       - { field: recall.Result.resolution, column: resolution }
+    watch:
+      unwatchable_reason: feeds_delivery
   observation_lines:
     database: records
     kind: session
@@ -151,6 +175,8 @@ relations:
       - { field: heldtools.resultPayload.codes, column: rejection_codes }
       - { field: heldtools.resultPayload.result, column: result_handle }
 
+    watch:
+      unwatchable_reason: feeds_delivery
   source_files:
     database: records
     kind: root
@@ -222,6 +248,13 @@ relations:
       - { field: survey.sourceHistoryGit.from_commit, column: git_from_commit }
       - { field: survey.sourceHistoryGit.to_commit, column: git_to_commit }
       - { field: survey.sourceHistoryGit.detail, column: git_detail }
+    watch:
+      kind: state
+      revision_scope: project
+      revision_inputs:
+        - { store: source_catalog, contract: observed }
+      keys:
+        - { columns: [ordinal], stability: stable, disclosure: retained }
   source_lines:
     database: records
     kind: root
@@ -257,6 +290,13 @@ relations:
     persistable: false
     completeness: delivery_only
     result_untyped_until: SD10
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: worker_jobs, contract: transactional }
+      keys:
+        - { columns: [worker_id], stability: stable, disclosure: retained }
   worker_rounds:
     database: records
     kind: coordination
@@ -266,6 +306,13 @@ relations:
     persistable: false
     completeness: delivery_only
     result_untyped_until: SD10
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: worker_jobs, contract: transactional }
+      keys:
+        - { columns: [worker_id, round], stability: stable, disclosure: retained }
   overlay_paths:
     database: records
     kind: coordination
@@ -285,6 +332,13 @@ relations:
     completeness: delivery_only
     result_untyped_until: SD10
 
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: findings, contract: transactional }
+      keys:
+        - { columns: [finding_id], stability: stable, disclosure: retained }
   review_runs:
     database: records
     kind: review
@@ -294,6 +348,13 @@ relations:
     persistable: false
     completeness: delivery_only
     result_untyped_until: SD10
+    watch:
+      kind: state
+      revision_scope: project
+      revision_inputs:
+        - { store: main, table: review_runs, contract: transactional }
+      keys:
+        - { columns: [run_id], stability: stable, disclosure: retained }
   review_assignments:
     database: records
     kind: review
@@ -303,6 +364,13 @@ relations:
     persistable: false
     completeness: delivery_only
     result_untyped_until: SD10
+    watch:
+      kind: state
+      revision_scope: project
+      revision_inputs:
+        - { store: main, table: review_assignments, contract: transactional }
+      keys:
+        - { columns: [assignment_id], stability: stable, disclosure: retained }
   review_subjects:
     database: records
     kind: review
@@ -359,6 +427,13 @@ relations:
       - { field: toolapi.ScanPackPerScan.coverage_status, column: coverage_state }
       - { field: toolapi.ScanPackPerScan.error, column: error }
       - { field: toolapi.ScanPackToolResult.error, column: error }
+    watch:
+      kind: state
+      revision_scope: project
+      revision_inputs:
+        - { store: main, table: scan_runs, contract: transactional }
+      keys:
+        - { columns: [scan_id], stability: stable, disclosure: retained }
   scan_findings:
     database: root
     kind: root
@@ -415,6 +490,13 @@ relations:
       - { field: api.SecurityFindingHistory.introduced_at, column: introduced_at }
       - { field: api.SecurityFindingHistory.introduced_snapshot_id, column: scan_revision }
       - { field: api.SecurityFindingHistory.introduced_scan_id, column: introduced_scan_id }
+    watch:
+      kind: state
+      revision_scope: project
+      revision_inputs:
+        - { store: main, table: scan_findings, contract: transactional }
+      keys:
+        - { columns: [scan_id, fingerprint], stability: stable, disclosure: retained }
   scan_groups:
     database: root
     kind: root
@@ -435,6 +517,13 @@ relations:
       - { field: findings.FindingGroup.count, column: finding_count }
       - { field: findings.FindingGroup.advisory, column: advisory_id }
       - { field: findings.FindingGroup.locations, drop: related }
+    watch:
+      kind: state
+      revision_scope: project
+      revision_inputs:
+        - { store: main, table: scan_groups, contract: transactional }
+      keys:
+        - { columns: [group_id], stability: stable, disclosure: retained }
   scan_coverage:
     database: root
     kind: root
@@ -455,6 +544,11 @@ relations:
       - { field: toolapi.CoverageLocation.message_truncated, drop: paging }
       - { field: toolapi.CoverageLocation.kind, column: warning_kind }
       - { field: toolapi.CoverageLocation.column, column: start_column }
+    watch:
+      kind: state
+      revision_scope: project
+      revision_inputs:
+        - { store: main, table: scan_runs, contract: transactional }
   scan_totals:
     database: root
     kind: root
@@ -566,6 +660,8 @@ relations:
       - { field: workflow.InventoryAccountingResult.truncated, drop: paging }
       - { field: workflow.InventoryAccountingResult.page_contract, drop: paging }
       - { field: workflow.InventoryAccountRow.id, column: group_id }
+    watch:
+      unwatchable_reason: host_operation
   scan_status:
     database: records
     kind: session
@@ -640,6 +736,13 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: process_registry, contract: observed }
+      keys:
+        - { columns: [rerun_key], stability: stable, disclosure: retained }
   endpoint_readiness:
     database: records
     kind: sandbox
@@ -650,3 +753,10 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: endpoint_prober, contract: observed }
+      keys:
+        - { columns: [target, protocol], stability: stable, disclosure: retained }

@@ -106,7 +106,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64) {
 	e.mu.Lock()
 	sub, ok := e.subsByID[watchID]
-	if !ok || sub.State == StateTerminal || sub.State == StatePaused {
+	if !ok || sub.Registering || sub.State == StateTerminal || sub.State == StatePaused {
 		e.mu.Unlock()
 		return
 	}
@@ -255,7 +255,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		dueReached ||
 		cand.State == StateReconciling ||
 		cand.State == StateWaitingForCompleteness ||
-		(cand.Analysis.Mode == sqlshape.ModeOccurrence && (snap.HasMorePages || len(cand.PendingOccRows) > 0 || snap.OccurrenceEpoch != cand.OccurrenceEpoch))
+		(cand.Analysis.Mode == sqlshape.ModeOccurrence && (snap.HasMorePages || len(cand.PendingOccRows) > 0 || snap.OccurrenceEpoch != cand.OccurrenceEpoch || snap.LatestOccurrenceSeq > cand.ExaminedThrough || hasUnexaminedOccRows(snap.Rows, cand.ExaminedThrough)))
 
 	if !somethingChanged {
 		committed = true
@@ -494,6 +494,10 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 		sub.OccurrenceEpoch = snap.OccurrenceEpoch
 		sub.ExaminedThrough = 0
 		sub.DeliveredThrough = 0
+		sub.PendingOccRows = nil
+		if snap.LatestOccurrenceSeq > 0 || hasUnexaminedOccRows(snap.Rows, 0) {
+			sub.PendingEval = true
+		}
 		env, retEntry := e.buildEnvelope(sub, snap, DeliveryEpochReset, nil, nil, nil, nil)
 		return &env, retEntry
 	}
@@ -506,6 +510,9 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 		gapLast := snap.OldestRetainedSeq - 1
 		sub.Counts.SourceRowsEvicted += gapLast - gapFirst + 1
 		sub.ExaminedThrough = gapLast
+		if snap.LatestOccurrenceSeq > gapLast || hasUnexaminedOccRows(snap.Rows, gapLast) {
+			sub.PendingEval = true
+		}
 		overflow := &OverflowNotice{
 			Epoch:        sub.OccurrenceEpoch,
 			GapFirstSeq:  gapFirst,
@@ -716,6 +723,15 @@ func satisfiedRows(snap EvalSnapshot) ([]Row, bool) {
 		return nil, false
 	}
 	return snap.Rows, len(snap.Rows) > 0
+}
+
+func hasUnexaminedOccRows(rows []Row, examinedThrough int64) bool {
+	for _, r := range rows {
+		if r.OccurrenceSeq > examinedThrough {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveKeyIndices(columns, keyCols []string) []int {

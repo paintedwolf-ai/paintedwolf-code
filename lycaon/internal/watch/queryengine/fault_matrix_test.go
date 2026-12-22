@@ -67,6 +67,14 @@ func (f *faultyStore) CancelWithNoticeAtomic(ctx context.Context, watchID string
 	return f.inner.CancelWithNoticeAtomic(ctx, watchID, reason, notice)
 }
 
+func (f *faultyStore) UpdateControlAtomic(ctx context.Context, watchID string, state SubscriptionState, deliveryMode string) error {
+	return f.inner.UpdateControlAtomic(ctx, watchID, state, deliveryMode)
+}
+
+func (f *faultyStore) Retained() RetainedBodyStore {
+	return f.inner.Retained()
+}
+
 func (f *faultyStore) DeleteSubscription(ctx context.Context, watchID string) error {
 	return f.inner.DeleteSubscription(ctx, watchID)
 }

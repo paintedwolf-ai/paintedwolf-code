@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
+	_ "modernc.org/sqlite"
 )
 
 type stubWatchEval struct {
@@ -62,8 +63,66 @@ func (stubWatchKey) HostWatchKey() ([]byte, error) {
 	return []byte("0123456789abcdef0123456789abcdef"), nil
 }
 
+func openWatchBuiltinTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	database, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	database.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = database.Close() })
+	ddl := `
+CREATE TABLE watch_query_subscriptions (
+    watch_id TEXT PRIMARY KEY, handle TEXT NOT NULL, invocation_id TEXT NOT NULL DEFAULT '',
+    schedule_class TEXT NOT NULL, project_id TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '',
+    owner_id TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '', visibility_fingerprint TEXT NOT NULL DEFAULT '',
+    workspace_id TEXT NOT NULL DEFAULT '', baseline_id TEXT NOT NULL DEFAULT '',
+    included_results_json TEXT NOT NULL DEFAULT '[]', catalog_version INTEGER NOT NULL DEFAULT 0,
+    sql_text TEXT NOT NULL, normalized_sql TEXT NOT NULL, database_operand TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL, params_json TEXT NOT NULL DEFAULT '[]', attached_json TEXT NOT NULL DEFAULT '{}',
+    on_json TEXT NOT NULL DEFAULT '[]', keys_json TEXT NOT NULL DEFAULT '[]', since TEXT NOT NULL DEFAULT '',
+    repeat INTEGER NOT NULL DEFAULT 0, delivery_mode TEXT NOT NULL DEFAULT 'wake', expires_at TEXT NOT NULL DEFAULT '',
+    standing INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, terminal_reason TEXT NOT NULL DEFAULT '',
+    position_json TEXT NOT NULL DEFAULT '{}', complete INTEGER NOT NULL DEFAULT 0, armed INTEGER NOT NULL DEFAULT 1,
+    multiset_json TEXT NOT NULL DEFAULT '{}', keyed_json TEXT NOT NULL DEFAULT '{}', result_digest TEXT NOT NULL DEFAULT '',
+    occurrence_epoch TEXT NOT NULL DEFAULT '', examined_through INTEGER NOT NULL DEFAULT 0, delivered_through INTEGER NOT NULL DEFAULT 0,
+    pending_occ_json TEXT NOT NULL DEFAULT '[]', consecutive_sql_failures INTEGER NOT NULL DEFAULT 0,
+    contention_retry_idx INTEGER NOT NULL DEFAULT 0, anchor_time TEXT NOT NULL, last_eval_id INTEGER NOT NULL DEFAULT 0,
+    last_boot_id TEXT NOT NULL DEFAULT '', pinned_count INTEGER NOT NULL DEFAULT 0,
+    retention_counts_json TEXT NOT NULL DEFAULT '{}', presentation_reserved_id TEXT NOT NULL DEFAULT '',
+    presentation_committed_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
+);
+CREATE TABLE watch_query_retrievals (
+    handle TEXT PRIMARY KEY, watch_id TEXT NOT NULL, project_id TEXT NOT NULL, session_id TEXT NOT NULL,
+    owner_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', visibility_fingerprint TEXT NOT NULL DEFAULT '',
+    persistable INTEGER NOT NULL, boot_id TEXT NOT NULL, rows_json TEXT NOT NULL DEFAULT '[]',
+    pinned_count INTEGER NOT NULL DEFAULT 0, expires_at TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE watch_query_pending_deliveries (
+    presentation_id TEXT PRIMARY KEY, watch_id TEXT NOT NULL, envelope_json TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE watch_query_retained_bodies (
+    handle TEXT PRIMARY KEY, watch_id TEXT NOT NULL, body_json TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE watch_query_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, presentation_id TEXT NOT NULL UNIQUE, watch_id TEXT NOT NULL,
+    handle TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '', owner_id TEXT NOT NULL DEFAULT '',
+    visibility_fingerprint TEXT NOT NULL DEFAULT '', envelope_json TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE watch_wake_work (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, store TEXT NOT NULL, table_name TEXT NOT NULL, revision INTEGER NOT NULL,
+    advance_kind TEXT NOT NULL DEFAULT 'data', causal_watch_ids_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL
+);`
+	if _, err := database.ExecContext(t.Context(), ddl); err != nil {
+		t.Fatalf("exec ddl: %v", err)
+	}
+	return database
+}
+
 func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EngineWatchPort, *queryengine.Engine, *stubWatchEval) {
 	t.Helper()
+	database := openWatchBuiltinTestDB(t)
 	cat := queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{
 		Relations: []recordrelations.Relation{
 			{
@@ -86,21 +145,21 @@ func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EngineWatch
 		},
 	})
 	eval := &stubWatchEval{snap: snap}
-	var port *EngineWatchPort
+	retained := queryengine.NewSQLRetainedBodyStore(database, nil, nil)
+	store := queryengine.NewSQLStoreWithRetained(database, retained)
+	arbiter := queryengine.NewSQLDeliveryArbiter(database, nil)
 	eng := queryengine.NewEngine(queryengine.Config{
-		BootID:      "boot-cmd",
-		Catalog:     cat,
-		Evaluator:   eval,
-		KeyProvider: stubWatchKey{},
-		OnDelivery: func(env queryengine.DeliveryEnvelope) error {
-			if port != nil {
-				port.NotifyDelivery(env)
-			}
-			return nil
-		},
+		BootID:        "boot-cmd",
+		Catalog:       cat,
+		Evaluator:     eval,
+		KeyProvider:   stubWatchKey{},
+		Store:         store,
+		RetainedStore: retained,
+		Arbiter:       arbiter,
 	})
-	port = &EngineWatchPort{
+	port := &EngineWatchPort{
 		Engine:    eng,
+		Arbiter:   arbiter,
 		Route:     queryengine.RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "u1", Role: "coordinator", VisibilityFingerprint: "vis-1"},
 		RecordsDB: true,
 	}

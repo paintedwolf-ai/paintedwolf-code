@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 )
 
@@ -180,7 +181,7 @@ func (e *Engine) buildEnvelope(
 			persistable = false
 		}
 	}
-	presID := fmt.Sprintf("pres_%s_%d", sub.WatchID, sub.LastEvalID)
+	presID := fmt.Sprintf("pres_%s_%s", sub.WatchID, uuid.NewString())
 	sub.PresentationReservedID = presID
 
 	env := DeliveryEnvelope{
@@ -211,7 +212,7 @@ func (e *Engine) buildEnvelope(
 	var retEntry *RetrievalEntry
 	if len(omittedRows) > 0 {
 		e.handleSeq++
-		rh := fmt.Sprintf("ret_%s_%d", sub.WatchID, e.handleSeq)
+		rh := fmt.Sprintf("ret_%s_%s", sub.WatchID, uuid.NewString())
 		env.RetrievalHandle = rh
 		pinned := 0
 		if sub.Analysis.Mode == sqlshape.ModeOccurrence {
@@ -257,45 +258,77 @@ func (e *Engine) emitOrPark(ctx context.Context, sub *Subscription, env Delivery
 		if _, ref := sqlshape.Analyze(sub.Request, e.catalog, auth); ref != nil {
 			return ErrAuthorityUnavailable
 		}
-		// Visibility narrowing check: even if relation-level admission still passes,
-		// rows captured under a wider visibility fingerprint MUST NOT be disclosed
-		// under a narrower route.
-		if env.Reason != DeliveryBasisChanged &&
-			env.VisibilityFingerprint != "" &&
-			currentRoute.VisibilityFingerprint != "" &&
-			currentRoute.VisibilityFingerprint != env.VisibilityFingerprint {
-			if env.RetrievalHandle != "" && e.store != nil {
-				_ = e.store.ConsumeRetrievalAtomic(ctx, env.RetrievalHandle, sub.WatchID, 0)
+		// Fail closed on missing/empty visibility fingerprint before disclosure.
+		if env.Reason != DeliveryBasisChanged {
+			if env.VisibilityFingerprint == "" || currentRoute.VisibilityFingerprint == "" {
+				return ErrAuthorityUnavailable
 			}
-			if env.RetainedBodyHandle != "" && e.retained != nil {
-				_ = e.retained.DeleteRetainedRows(ctx, env.RetainedBodyHandle)
-			}
-			if sub.State != StateTerminal {
-				// Discard stale pre-narrowing reservation and schedule re-evaluation
-				// under the narrower route so basis_changed is delivered cleanly.
-				if env.PresentationID != "" && e.store != nil {
-					if err := e.store.CommitPresentation(ctx, sub.WatchID, env.PresentationID); err != nil {
+			if currentRoute.VisibilityFingerprint != env.VisibilityFingerprint {
+				// Narrowing cleanup MUST be recoverable (never discard errors) and
+				// MUST preserve unrelated pins on the subscription.
+				if env.RetrievalHandle != "" {
+					e.mu.Lock()
+					released := 0
+					if entry, ok := e.retrievals[env.RetrievalHandle]; ok {
+						released = entry.PinnedCount
+					}
+					newSubPins := sub.PinnedCount - released
+					if newSubPins < 0 {
+						newSubPins = 0
+					}
+					e.mu.Unlock()
+					if e.store != nil {
+						if err := e.store.ConsumeRetrievalAtomic(ctx, env.RetrievalHandle, sub.WatchID, newSubPins); err != nil {
+							return err
+						}
+					}
+					e.mu.Lock()
+					if entry, ok := e.retrievals[env.RetrievalHandle]; ok {
+						entry.Consumed = true
+						entry.PinnedCount = 0
+					}
+					sub.PinnedCount = newSubPins
+					if released > 0 {
+						e.projectPins[sub.Route.ProjectID] -= released
+						if e.projectPins[sub.Route.ProjectID] < 0 {
+							e.projectPins[sub.Route.ProjectID] = 0
+						}
+					}
+					e.mu.Unlock()
+					if released > 0 {
+						e.drainParkedDeliveries(ctx, sub.Route.ProjectID)
+					}
+				}
+				if env.RetainedBodyHandle != "" && e.retained != nil {
+					if err := e.retained.DeleteRetainedRows(ctx, env.RetainedBodyHandle); err != nil {
 						return err
 					}
 				}
-				e.mu.Lock()
-				rCopy := currentRoute
-				sub.PendingEval = true
-				sub.PendingVisReason = VisReadGrantChanged
-				sub.PendingNewRoute = &rCopy
-				e.mu.Unlock()
-				return nil
+				if sub.State != StateTerminal {
+					if env.PresentationID != "" && e.store != nil {
+						if err := e.store.CommitPresentation(ctx, sub.WatchID, env.PresentationID); err != nil {
+							return err
+						}
+					}
+					e.mu.Lock()
+					rCopy := currentRoute
+					sub.PendingEval = true
+					sub.PendingVisReason = VisReadGrantChanged
+					sub.PendingNewRoute = &rCopy
+					e.mu.Unlock()
+					return nil
+				}
+				// Completed one-shot narrowed before presentation: suppress stale rows
+				// and deliver basis_changed without disclosing pre-narrowing rows.
+				env.Reason = DeliveryBasisChanged
+				env.VisibilityReason = VisReadGrantChanged
+				env.Rows = nil
+				env.DeliveredCount = 0
+				env.OmittedCount = 0
+				env.RetrievalHandle = ""
+				env.RetainedBodyHandle = ""
+				env.VisibilityFingerprint = currentRoute.VisibilityFingerprint
 			}
-			// Completed one-shot narrowed before presentation: suppress stale rows
-			// and deliver basis_changed without disclosing pre-narrowing rows.
-			env.Reason = DeliveryBasisChanged
-			env.VisibilityReason = VisReadGrantChanged
-			env.Rows = nil
-			env.DeliveredCount = 0
-			env.OmittedCount = 0
-			env.RetrievalHandle = ""
-			env.RetainedBodyHandle = ""
-			env.VisibilityFingerprint = currentRoute.VisibilityFingerprint
 		}
 	}
 

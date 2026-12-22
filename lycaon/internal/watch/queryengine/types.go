@@ -26,8 +26,9 @@ var RetryScheduleSteps = []int{1, 2, 4, 8}
 
 // StoreKey uniquely identifies one entry in a subscription's position vector.
 type StoreKey struct {
-	Store string `json:"store"`
-	Table string `json:"table,omitempty"`
+	Database string `json:"database,omitempty"`
+	Store    string `json:"store"`
+	Table    string `json:"table,omitempty"`
 }
 
 // PositionVector holds the revision of every store/table in a read set.

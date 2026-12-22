@@ -112,7 +112,11 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 	}); err != nil {
 		return fmt.Errorf("watch tools: %w", err)
 	}
-	if err := b.wireWaitRecovery(subscriptions, waitStore); err != nil {
+	watchQueryEngine, err := b.wireWatchQueryEngine()
+	if err != nil {
+		return fmt.Errorf("watch query engine: %w", err)
+	}
+	if err := b.wireWaitRecovery(subscriptions, waitStore, watchQueryEngine); err != nil {
 		return err
 	}
 
