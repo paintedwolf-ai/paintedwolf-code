@@ -1,7 +1,9 @@
 package catalogload
 
 import (
+	"go/token"
 	"sort"
+	"strings"
 
 	"github.com/paintedwolf-ai/snib"
 
@@ -28,25 +30,46 @@ func notices(r *invariants.Run) *usernotice.Config {
 	})
 }
 
+// noticeSite returns the declared unit, or the absent file when a producer
+// has no matching notice. Both YAML extensions are supported by the loader.
+func noticeSite(r *invariants.Run, code string) snib.InputSite {
+	files := invariants.Part(r.Corpus, "notice paths", func() (map[string]string, error) {
+		paths := map[string]string{}
+		for _, f := range r.Tree(noticesDir, ".yaml", ".yml") {
+			if !strings.Contains(f.Rel, "/") {
+				key := strings.TrimSuffix(strings.TrimSuffix(f.Rel, ".yaml"), ".yml")
+				paths[key] = noticesDir + "/" + f.Rel
+			}
+		}
+		return paths, nil
+	})
+	if file := files[code]; file != "" {
+		return snib.InputSite{File: file, Key: code, Line: invariants.YAML(r, file).Node.Line}
+	}
+	return snib.InputSite{File: noticesDir + "/" + code + ".yaml", Key: code}
+}
+
 // surfaceClosure asserts every raised code has a visible notice on surface
 // and every notice claiming surface is raised.
-func surfaceClosure(r *invariants.Run, surface string, raised map[string]bool, claimed []string, alsoRaised func(string) bool) {
+func surfaceClosure(r *invariants.Run, surface string, raised map[string]token.Pos, claimed []string, alsoRaised func(string) bool) {
 	cfg := notices(r)
 	r.Expect(len(raised), "codes raised on "+surface)
 	for code := range raised {
 		entry, ok := cfg.UserNotices[code]
+		site := noticeSite(r, code)
+		site.Key = "raised:" + code
 		switch {
 		case !ok:
-			r.Report("%s raises %s, which has no user notice", surface, code)
+			r.ReportAt(raised[code], site.Key, "%s raises %s, which has no user notice", surface, code)
 		case !entry.IsUserVisible():
-			r.Report("%s raises %s, whose notice is not user visible", surface, code)
+			r.ReportInput(site, "%s raises %s, whose notice is not user visible", surface, code)
 		case !entry.HasSurface(surface):
-			r.Report("%s raises %s, whose notice omits surfaces: [%s]", surface, code, surface)
+			r.ReportInput(site, "%s raises %s, whose notice omits surfaces: [%s]", surface, code, surface)
 		}
 	}
 	for _, code := range claimed {
-		if !raised[code] && !alsoRaised(code) {
-			r.Report("notice %s claims surface %s, which never raises it", code, surface)
+		if !raised[code].IsValid() && !alsoRaised(code) {
+			r.ReportInput(noticeSite(r, code), "notice %s claims surface %s, which never raises it", code, surface)
 		}
 	}
 }
@@ -64,12 +87,12 @@ var noticeClosure = []invariants.Invariant{{
 		}
 		for code := range emitted {
 			if !declared[code] {
-				r.Report("production raises undeclared code %s; add it to docs/openapi/vocab/ApiErrorCode.yaml", code)
+				r.ReportAt(emitted[code], code, "production raises undeclared code %s; add it to docs/openapi/vocab/ApiErrorCode.yaml", code)
 			}
 		}
 		for code := range declared {
-			if !emitted[code] {
-				r.Report("the ledger declares %s, which nothing raises", code)
+			if !emitted[code].IsValid() {
+				r.ReportAt(r.FuncDecl("pkg/api", "AllApiErrorCodeValues").Pos(), code, "the ledger declares %s, which nothing raises", code)
 			}
 		}
 	},
@@ -101,7 +124,7 @@ var noticeClosure = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		inv := errorCodeInventory(r)
-		surfaceClosure(r, "http", inv.handlers, noticeSurfaceCodes(notices(r), "http"), func(code string) bool { return inv.typed[code] || r.Exempt(code) })
+		surfaceClosure(r, "http", inv.handlers, noticeSurfaceCodes(notices(r), "http"), func(code string) bool { return inv.typed[code].IsValid() || r.Exempt(code) })
 	},
 }, {
 	// The ledger and the notice catalog list the same codes, beyond the
@@ -122,12 +145,12 @@ var noticeClosure = []invariants.Invariant{{
 		for _, code := range wire.AllApiErrorCodeValues() {
 			declared[string(code)] = true
 			if _, ok := cfg.UserNotices[string(code)]; !ok {
-				r.Report("the ledger declares %s, which has no user notice", code)
+				r.ReportAt(r.FuncDecl("pkg/api", "AllApiErrorCodeValues").Pos(), "missing:"+string(code), "the ledger declares %s, which has no user notice", code)
 			}
 		}
 		for code := range cfg.UserNotices {
 			if !declared[code] && !r.Exempt(code) {
-				r.Report("user notice %s is not in the ApiErrorCode vocabulary", code)
+				r.ReportInput(noticeSite(r, code), "user notice %s is not in the ApiErrorCode vocabulary", code)
 			}
 		}
 	},
@@ -141,7 +164,7 @@ var noticeClosure = []invariants.Invariant{{
 		for _, code := range preflightProbeCodes {
 			entry, ok := cfg.UserNotices[code]
 			if !ok || !entry.IsUserVisible() || !entry.HasSurface("preflight") {
-				r.Report("preflight code %s needs a user-visible notice on surfaces: [preflight]", code)
+				r.ReportInput(noticeSite(r, code), "preflight code %s needs a user-visible notice on surfaces: [preflight]", code)
 			}
 		}
 	},
@@ -155,12 +178,12 @@ var noticeClosure = []invariants.Invariant{{
 		cfg := notices(r)
 		for _, code := range noticeSurfaceCodes(cfg, "preflight") {
 			if !contains(preflightProbeCodes, code) {
-				r.Report("notice %s claims surfaces: [preflight], which no probe raises", code)
+				r.ReportInput(noticeSite(r, code), "notice %s claims surfaces: [preflight], which no probe raises", code)
 			}
 			if entry := cfg.UserNotices[code]; entry.Notification != nil {
 				for _, res := range entry.Notification.Normalized() {
 					if res.Scope != usernotice.ScopeApp {
-						r.Report("preflight notice %s resolution %s is scoped %s; readiness renders app scope only", code, res.ID, res.Scope)
+						r.ReportInput(noticeSite(r, code), "preflight notice %s resolution %s is scoped %s; readiness renders app scope only", code, res.ID, res.Scope)
 					}
 				}
 			}
@@ -178,7 +201,7 @@ var noticeClosure = []invariants.Invariant{{
 				continue
 			}
 			if entry, ok := cfg.UserNotices[c.NoticeCode]; !ok || !entry.IsUserVisible() {
-				r.Report("egress class %s notice %s needs a user-visible row in host/user-notices", c.ID, c.NoticeCode)
+				r.ReportInput(noticeSite(r, c.NoticeCode), "egress class %s notice %s needs a user-visible row in host/user-notices", c.ID, c.NoticeCode)
 			}
 		}
 	},
