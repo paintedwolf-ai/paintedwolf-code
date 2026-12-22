@@ -1,0 +1,696 @@
+{
+  "schema_version": "1",
+  "gates": [
+    {
+      "id": "A01",
+      "title": "Indexed rg --files and punctuation/hidden/ignore/symlink/denied parity",
+      "owner": "IS03",
+      "suite": "internal/tools/native/search + internal/toolhost",
+      "fixtures": [
+        "rg-files-nomatch",
+        "rg-files-nul",
+        "A01-base-adversarial"
+      ]
+    },
+    {
+      "id": "A02",
+      "title": "Indexed find -name/-iname/-path/-type f/d/l/-mindepth/-maxdepth/-prune/-exec/-delete parity",
+      "owner": "IS03",
+      "suite": "internal/tools/native/search + internal/toolhost",
+      "fixtures": [
+        "A02-find-base-adversarial",
+        "A02-find-effects-ordinary"
+      ]
+    },
+    {
+      "id": "A03",
+      "title": "Partial catalog, stale generation, watcher overflow/restart, live mutation & detach",
+      "owner": "IS02",
+      "suite": "internal/sourcecatalog",
+      "fixtures": [
+        "A03-live-frontier-mutation"
+      ]
+    },
+    {
+      "id": "A04",
+      "title": "Native fzf filter core: extended queries, NUL, accents, ties, duplicates, spill, no-match",
+      "owner": "IS04",
+      "suite": "internal/tools/native/search",
+      "fixtures": [
+        "fzf-basic-filter",
+        "fzf-no-match",
+        "fzf-nul-lf-filename",
+        "fzf-empty-query",
+        "fzf-accent-fold",
+        "fzf-extended-or-neg",
+        "fzf-no-sort",
+        "A04-fzf-help-and-modes"
+      ]
+    },
+    {
+      "id": "A05",
+      "title": "Typed rg --files | fzf pipeline, early close, pipefail, redirects, quota crossings",
+      "owner": "IS05",
+      "suite": "internal/commandprogram + internal/toolhost",
+      "fixtures": [
+        "A05-pipe-rg-fzf-typed-and-generic"
+      ]
+    },
+    {
+      "id": "A06",
+      "title": "Concrete readtags files, stdin, missing implicit/explicit, --project-tags conflict & provenance",
+      "owner": "IS07",
+      "suite": "internal/tools/native/search",
+      "fixtures": [
+        "readtags-prefix-ne",
+        "readtags-exact-ne",
+        "readtags-miss-ok",
+        "readtags-missing-explicit",
+        "readtags-list",
+        "readtags-stdin",
+        "readtags-pseudo-D",
+        "readtags-missing-implicit",
+        "A06-project-tags-attached",
+        "A06-project-tags-outside-and-conflict"
+      ]
+    },
+    {
+      "id": "A07",
+      "title": "Generated multi-language declarations, >250 matches, >60 files, draft overlays, Crossbar bounds",
+      "owner": "IS06",
+      "suite": "internal/sourcecatalog + internal/symbolsearch",
+      "fixtures": [
+        "A07-declarations-multilang-and-drafts"
+      ]
+    },
+    {
+      "id": "A08",
+      "title": "Authority confinement: Ask/read-only, worker worktree, denied root, credential & draft isolation",
+      "owner": "IS02",
+      "suite": "internal/toolhost + internal/sourcecatalog",
+      "fixtures": [
+        "A08-authority-and-decoy-isolation",
+        "A08-readtags-file-allowed",
+        "A08-readtags-file-denied"
+      ]
+    },
+    {
+      "id": "A09",
+      "title": "Crash/kill recovery, schema/parser upgrade, concurrent readers, spill cleanup",
+      "owner": "IS02",
+      "suite": "internal/sourcecatalog + internal/toolhost",
+      "fixtures": [
+        "A09-recovery-and-concurrency"
+      ]
+    },
+    {
+      "id": "A10",
+      "title": "Installed app distribution (macOS arm64, Linux x86_64/arm64; Windows candidate gap), help, prompt line",
+      "owner": "IS08",
+      "suite": "installed qualification + command-language-v1",
+      "fixtures": [
+        "A10-installed-distribution-and-help"
+      ]
+    },
+    {
+      "id": "A11",
+      "title": "fzf field transforms (-d/-n/--with-nth/--accept-nth), schemes, tiebreaks, concurrent race parity",
+      "owner": "IS04",
+      "suite": "internal/tools/native/search",
+      "fixtures": [
+        "fzf-field-nth-decoy",
+        "fzf-field-accept-nth",
+        "fzf-scheme-path",
+        "fzf-scheme-default",
+        "fzf-tiebreak-end",
+        "A11-invocation-env-allowed",
+        "A11-ambient-env-ignored"
+      ]
+    },
+    {
+      "id": "A12",
+      "title": "readtags full DSL (-Q/-S/-F/-H), regex parity, canonical/absolute paths, sort overrides, metered bounds",
+      "owner": "IS07",
+      "suite": "internal/tools/native/search",
+      "fixtures": [
+        "readtags-filter-regex",
+        "readtags-sorter-line-desc",
+        "readtags-formatter-A14",
+        "A12-dsl-at-limit",
+        "A12-dsl-over-limit",
+        "A12-readtags-full-dsl-suite"
+      ]
+    },
+    {
+      "id": "A13",
+      "title": "fzf held-terminal PTY sessions, resize, preview, reload, history, clipboard, listener, revocation",
+      "owner": "IS09",
+      "suite": "internal/tools/native/terminal + internal/tools/native/search",
+      "fixtures": [
+        "oracle-fzf-pty-select",
+        "oracle-fzf-pty-cancel",
+        "A13-pty-select-and-cancel",
+        "A13-listener-allowed",
+        "A13-listener-denied",
+        "A13-history-allowed",
+        "A13-history-denied",
+        "A13-callback-allowed",
+        "A13-callback-denied-and-revoked",
+        "A13-clipboard-allowed",
+        "A13-clipboard-denied",
+        "oracle-fzf-pty-bind-select-all",
+        "oracle-fzf-pty-bind-change-query",
+        "oracle-fzf-pty-bind-abort",
+        "oracle-fzf-pty-bind-transform-query",
+        "oracle-fzf-pty-bind-transform",
+        "oracle-fzf-pty-bind-reload-sync",
+        "oracle-fzf-pty-bind-trigger",
+        "oracle-fzf-pty-bind-execute-silent"
+      ]
+    },
+    {
+      "id": "A14",
+      "title": "Documented composition examples, readtags --project-tags | fzf field pushdown, git ls-files -z | fzf | xargs -0",
+      "owner": "IS05",
+      "suite": "internal/toolhost + installed qualification",
+      "fixtures": [
+        "readtags-formatter-A14",
+        "A14-composition-examples-and-pushdown"
+      ]
+    }
+  ],
+  "host_fixtures": [
+    {
+      "id": "A01-base-adversarial",
+      "gate": "A01",
+      "kind": "base_harness",
+      "owner": "IS01",
+      "runner": "toolhost.TestIS01BaseBehaviorSnapshot"
+    },
+    {
+      "id": "A02-find-base-adversarial",
+      "gate": "A02",
+      "kind": "base_harness",
+      "owner": "IS01",
+      "runner": "toolhost.TestIS01BaseBehaviorSnapshot"
+    },
+    {
+      "id": "A02-find-effects-ordinary",
+      "gate": "A02",
+      "kind": "differential_planned",
+      "owner": "IS03",
+      "runner": "search.TestFindIndexedAndEffects"
+    },
+    {
+      "id": "A03-live-frontier-mutation",
+      "gate": "A03",
+      "kind": "candidate_harness",
+      "owner": "IS02",
+      "runner": "sourcecatalog.TestPathCandidatesLiveFrontier"
+    },
+    {
+      "id": "A04-fzf-help-and-modes",
+      "gate": "A04",
+      "kind": "differential_planned",
+      "owner": "IS04",
+      "runner": "search.TestFzfFilterCore"
+    },
+    {
+      "id": "A05-pipe-rg-fzf-typed-and-generic",
+      "gate": "A05",
+      "kind": "pipeline_planned",
+      "owner": "IS05",
+      "runner": "toolhost.TestIndexedSearchPipelines"
+    },
+    {
+      "id": "A06-project-tags-attached",
+      "gate": "A06",
+      "kind": "authority_planned",
+      "owner": "IS07",
+      "runner": "search.TestReadtagsProjectTags"
+    },
+    {
+      "id": "A06-project-tags-outside-and-conflict",
+      "gate": "A06",
+      "kind": "authority_planned",
+      "owner": "IS07",
+      "runner": "search.TestReadtagsProjectTagsErrors"
+    },
+    {
+      "id": "A07-declarations-multilang-and-drafts",
+      "gate": "A07",
+      "kind": "declaration_planned",
+      "owner": "IS06",
+      "runner": "sourcecatalog.TestDeclarationInventory"
+    },
+    {
+      "id": "A08-authority-and-decoy-isolation",
+      "gate": "A08",
+      "kind": "base_harness",
+      "owner": "IS01",
+      "runner": "toolhost.TestIS01BaseBehaviorSnapshot"
+    },
+    {
+      "id": "A08-readtags-file-allowed",
+      "gate": "A08",
+      "kind": "authority_planned",
+      "owner": "IS07",
+      "runner": "search.TestReadtagsFileAuthority"
+    },
+    {
+      "id": "A08-readtags-file-denied",
+      "gate": "A08",
+      "kind": "authority_planned",
+      "owner": "IS07",
+      "runner": "search.TestReadtagsFileAuthority"
+    },
+    {
+      "id": "A09-recovery-and-concurrency",
+      "gate": "A09",
+      "kind": "recovery_planned",
+      "owner": "IS02",
+      "runner": "sourcecatalog.TestPathCandidatesConcurrency"
+    },
+    {
+      "id": "A10-installed-distribution-and-help",
+      "gate": "A10",
+      "kind": "installed_planned",
+      "owner": "IS08",
+      "runner": "installed.QualificationSuite"
+    },
+    {
+      "id": "A11-invocation-env-allowed",
+      "gate": "A11",
+      "kind": "authority_planned",
+      "owner": "IS04",
+      "runner": "search.TestFzfClassifierEnv"
+    },
+    {
+      "id": "A11-ambient-env-ignored",
+      "gate": "A11",
+      "kind": "authority_planned",
+      "owner": "IS04",
+      "runner": "search.TestFzfClassifierEnv"
+    },
+    {
+      "id": "A12-dsl-at-limit",
+      "gate": "A12",
+      "kind": "resource_planned",
+      "owner": "IS07",
+      "runner": "search.TestReadtagsDSLBounds"
+    },
+    {
+      "id": "A12-dsl-over-limit",
+      "gate": "A12",
+      "kind": "resource_planned",
+      "owner": "IS07",
+      "runner": "search.TestReadtagsDSLBounds"
+    },
+    {
+      "id": "A12-readtags-full-dsl-suite",
+      "gate": "A12",
+      "kind": "differential_planned",
+      "owner": "IS07",
+      "runner": "search.TestReadtagsDifferential"
+    },
+    {
+      "id": "A13-pty-select-and-cancel",
+      "gate": "A13",
+      "kind": "pty_planned",
+      "owner": "IS09",
+      "runner": "terminal.TestFzfHeldTerminalSession"
+    },
+    {
+      "id": "A13-listener-allowed",
+      "gate": "A13",
+      "kind": "pty_authority_planned",
+      "owner": "IS09",
+      "runner": "terminal.TestFzfListenerAuthority"
+    },
+    {
+      "id": "A13-listener-denied",
+      "gate": "A13",
+      "kind": "pty_authority_planned",
+      "owner": "IS09",
+      "runner": "terminal.TestFzfListenerAuthority"
+    },
+    {
+      "id": "A13-history-allowed",
+      "gate": "A13",
+      "kind": "pty_authority_planned",
+      "owner": "IS09",
+      "runner": "terminal.TestFzfHistoryAuthority"
+    },
+    {
+      "id": "A13-history-denied",
+      "gate": "A13",
+      "kind": "pty_authority_planned",
+      "owner": "IS09",
+      "runner": "terminal.TestFzfHistoryAuthority"
+    },
+    {
+      "id": "A13-callback-allowed",
+      "gate": "A13",
+      "kind": "pty_authority_planned",
+      "owner": "IS09",
+      "runner": "terminal.TestFzfCallbackAuthority"
+    },
+    {
+      "id": "A13-callback-denied-and-revoked",
+      "gate": "A13",
+      "kind": "pty_authority_planned",
+      "owner": "IS09",
+      "runner": "terminal.TestFzfCallbackAuthority"
+    },
+    {
+      "id": "A13-clipboard-allowed",
+      "gate": "A13",
+      "kind": "pty_authority_planned",
+      "owner": "IS09",
+      "runner": "terminal.TestFzfClipboardAuthority"
+    },
+    {
+      "id": "A13-clipboard-denied",
+      "gate": "A13",
+      "kind": "pty_authority_planned",
+      "owner": "IS09",
+      "runner": "terminal.TestFzfClipboardAuthority"
+    },
+    {
+      "id": "A14-composition-examples-and-pushdown",
+      "gate": "A14",
+      "kind": "pipeline_planned",
+      "owner": "IS05",
+      "runner": "toolhost.TestCompositionExamples"
+    }
+  ],
+  "authority_fixtures": [
+    {
+      "id": "A13-listener-allowed",
+      "gate": "A13",
+      "owner": "IS09",
+      "argv": [
+        "fzf",
+        "--listen=127.0.0.1:0",
+        "--height=10"
+      ],
+      "invocation_env": {
+        "FZF_API_KEY": "test-key"
+      },
+      "grants": [
+        "terminal_pty",
+        "network_listen_loopback"
+      ],
+      "expected_decision": "admit",
+      "expected_exit_status": 0,
+      "expected_cleanup": "close_listener_socket_and_pty"
+    },
+    {
+      "id": "A13-listener-denied",
+      "gate": "A13",
+      "owner": "IS09",
+      "argv": [
+        "fzf",
+        "--listen=127.0.0.1:0",
+        "--height=10"
+      ],
+      "invocation_env": {},
+      "grants": [
+        "terminal_pty"
+      ],
+      "expected_decision": "refuse",
+      "expected_refusal_code": "SANDBOX_NETWORK_DENY",
+      "expected_cleanup": "no_socket_bound"
+    },
+    {
+      "id": "A13-history-allowed",
+      "gate": "A13",
+      "owner": "IS09",
+      "argv": [
+        "fzf",
+        "--history=.fzf_history",
+        "--height=10"
+      ],
+      "invocation_env": {},
+      "grants": [
+        "terminal_pty",
+        "fs_write_workspace"
+      ],
+      "expected_decision": "admit",
+      "expected_exit_status": 0,
+      "expected_cleanup": "flush_and_remove_staging_temp"
+    },
+    {
+      "id": "A13-history-denied",
+      "gate": "A13",
+      "owner": "IS09",
+      "argv": [
+        "fzf",
+        "--history=/etc/fzf_history",
+        "--height=10"
+      ],
+      "invocation_env": {},
+      "grants": [
+        "terminal_pty",
+        "fs_read_only"
+      ],
+      "expected_decision": "refuse",
+      "expected_refusal_code": "FS_WRITE_DENIED",
+      "expected_cleanup": "no_history_file_created"
+    },
+    {
+      "id": "A13-callback-allowed",
+      "gate": "A13",
+      "owner": "IS09",
+      "argv": [
+        "fzf",
+        "--preview",
+        "head -n 5 {}",
+        "--bind",
+        "ctrl-r:reload(rg --files)"
+      ],
+      "invocation_env": {},
+      "grants": [
+        "terminal_pty",
+        "command_read_only"
+      ],
+      "expected_decision": "admit",
+      "expected_exit_status": 0,
+      "expected_cleanup": "reap_preview_and_reload_children"
+    },
+    {
+      "id": "A13-callback-denied-and-revoked",
+      "gate": "A13",
+      "owner": "IS09",
+      "argv": [
+        "fzf",
+        "--bind",
+        "ctrl-x:execute(rm -f target.go)"
+      ],
+      "invocation_env": {},
+      "grants": [
+        "terminal_pty",
+        "command_read_only"
+      ],
+      "expected_decision": "refuse",
+      "expected_refusal_code": "COMMAND_EFFECT_DENIED",
+      "expected_cleanup": "no_child_spawned_or_reaped_on_revoke"
+    },
+    {
+      "id": "A13-clipboard-allowed",
+      "gate": "A13",
+      "owner": "IS09",
+      "argv": [
+        "fzf",
+        "--bind",
+        "ctrl-y:execute-silent(pbcopy)"
+      ],
+      "invocation_env": {},
+      "grants": [
+        "terminal_pty",
+        "host_clipboard"
+      ],
+      "expected_decision": "admit",
+      "expected_exit_status": 0,
+      "expected_cleanup": "reap_clipboard_helper"
+    },
+    {
+      "id": "A13-clipboard-denied",
+      "gate": "A13",
+      "owner": "IS09",
+      "argv": [
+        "fzf",
+        "--bind",
+        "ctrl-y:execute-silent(pbcopy)"
+      ],
+      "invocation_env": {},
+      "grants": [
+        "terminal_pty",
+        "command_read_only"
+      ],
+      "expected_decision": "refuse",
+      "expected_refusal_code": "HOST_CAPABILITY_DENIED",
+      "expected_cleanup": "no_clipboard_write"
+    },
+    {
+      "id": "A11-invocation-env-allowed",
+      "gate": "A11",
+      "owner": "IS04",
+      "argv": [
+        "fzf",
+        "-f",
+        "crsbr"
+      ],
+      "invocation_env": {
+        "FZF_DEFAULT_OPTS": "--exact"
+      },
+      "option_file": {
+        "path": "fzf.opts",
+        "content": "--no-sort"
+      },
+      "grants": [
+        "command_read_only",
+        "fs_read_workspace"
+      ],
+      "expected_decision": "admit",
+      "expected_exit_status": 0,
+      "expected_cleanup": "none"
+    },
+    {
+      "id": "A11-ambient-env-ignored",
+      "gate": "A11",
+      "owner": "IS04",
+      "argv": [
+        "fzf",
+        "-f",
+        "crsbr"
+      ],
+      "invocation_env": {},
+      "ambient_env_ignored": {
+        "FZF_DEFAULT_OPTS": "--listen=127.0.0.1:9999"
+      },
+      "grants": [
+        "command_read_only"
+      ],
+      "expected_decision": "admit",
+      "expected_exit_status": 0,
+      "expected_cleanup": "ambient_env_not_consulted"
+    },
+    {
+      "id": "A08-readtags-file-allowed",
+      "gate": "A08",
+      "owner": "IS07",
+      "argv": [
+        "readtags",
+        "-t",
+        "tags",
+        "-",
+        "SearchSource"
+      ],
+      "invocation_env": {},
+      "grants": [
+        "command_read_only",
+        "fs_read_workspace"
+      ],
+      "expected_decision": "admit",
+      "expected_exit_status": 0,
+      "expected_cleanup": "close_held_reader"
+    },
+    {
+      "id": "A08-readtags-file-denied",
+      "gate": "A08",
+      "owner": "IS07",
+      "argv": [
+        "readtags",
+        "-t",
+        "../denied-root/tags",
+        "-",
+        "SearchSource"
+      ],
+      "invocation_env": {},
+      "grants": [
+        "command_read_only",
+        "fs_read_workspace"
+      ],
+      "expected_decision": "refuse",
+      "expected_refusal_code": "FS_READ_DENIED",
+      "expected_cleanup": "no_file_opened"
+    },
+    {
+      "id": "A06-project-tags-attached",
+      "gate": "A06",
+      "owner": "IS07",
+      "argv": [
+        "readtags",
+        "--project-tags",
+        "-p",
+        "-ne",
+        "-",
+        "SearchSource"
+      ],
+      "invocation_env": {},
+      "grants": [
+        "command_read_only",
+        "attached_checkout"
+      ],
+      "expected_decision": "admit",
+      "expected_exit_status": 0,
+      "expected_cleanup": "release_declaration_reader"
+    },
+    {
+      "id": "A06-project-tags-outside-and-conflict",
+      "gate": "A06",
+      "owner": "IS07",
+      "argv": [
+        "readtags",
+        "--project-tags",
+        "-t",
+        "tags",
+        "-l"
+      ],
+      "invocation_env": {},
+      "grants": [
+        "command_read_only"
+      ],
+      "expected_decision": "refuse",
+      "expected_refusal_code": "READTAGS_CONFLICTING_SOURCE",
+      "expected_cleanup": "neither_source_opened"
+    },
+    {
+      "id": "A12-dsl-at-limit",
+      "gate": "A12",
+      "owner": "IS07",
+      "argv": [
+        "readtags",
+        "-Q",
+        "(and #t (eq? $name \"SearchSource\"))",
+        "-l"
+      ],
+      "invocation_env": {},
+      "grants": [
+        "command_read_only"
+      ],
+      "expected_decision": "admit",
+      "expected_exit_status": 0,
+      "expected_cleanup": "release_expr_scratch"
+    },
+    {
+      "id": "A12-dsl-over-limit",
+      "gate": "A12",
+      "owner": "IS07",
+      "argv": [
+        "readtags",
+        "-Q",
+        "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((#t))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+        "-l"
+      ],
+      "invocation_env": {},
+      "grants": [
+        "command_read_only"
+      ],
+      "expected_decision": "refuse",
+      "expected_refusal_code": "EVALUATION_DEPTH_EXCEEDED",
+      "expected_cleanup": "release_expr_scratch"
+    }
+  ]
+}
