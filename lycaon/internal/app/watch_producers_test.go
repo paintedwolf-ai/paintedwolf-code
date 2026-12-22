@@ -269,7 +269,7 @@ func runGeneratedWatchHistory(
 	t *testing.T,
 	ctx context.Context,
 	database *db.Store,
-	repos *sessionstore.SQL,
+	repos *sessionstore.Repositories,
 	q *db.Queries,
 	ws *watch.Store,
 	clock *testutil.FakeClock,
@@ -394,11 +394,12 @@ func runGeneratedWatchHistory(
 		}
 
 		// Pick an outcome: 0=continuing part, 1=refused part, 2=complete, 3=failure.
+		action := rng.Intn(4)
 		var wantMatch bool
 		var wantOutcome, wantStatus string
 		activeJobID, wantMatch, wantOutcome, wantStatus = settleGeneratedWatchStep(
 			t, ctx, database, q, bridge, rng, refusals,
-			seed, step, round, ts, activeJobID, armWatch, cancelWatch, admitRound,
+			seed, step, round, action, ts, activeJobID, armWatch, cancelWatch, admitRound,
 		)
 
 		// Inspect the watch armed BEFORE the step.
@@ -449,14 +450,14 @@ func settleGeneratedWatchStep(
 	rng *rand.Rand,
 	refusals []api.WorkerRoundNextRefused,
 	seed int64,
-	step, round int,
+	step, round, action int,
 	ts, settledJobID string,
 	armWatch func(string) watch.RegisterReceipt,
 	cancelWatch func(watch.RegisterReceipt),
 	admitRound func(api.WorkerStatus, api.WorkerRoundStartedBy) string,
 ) (nextActiveJobID string, wantMatch bool, wantOutcome, wantStatus string) {
 	t.Helper()
-	switch rng.Intn(4) {
+	switch action {
 	case 0: // Continuing part: next_round admitted, worker keeps going.
 		nextOrd := round + 1
 		resObj := api.WorkerResult{
