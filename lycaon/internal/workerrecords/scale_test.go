@@ -265,14 +265,14 @@ func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *t
 	}
 
 	readsB, err := f.store.MessageReads(t.Context(), f.coord, wB.WorkerID, f.coord.SessionID)
-	testutil.FailErr(t, "message reads beta", err)
+	testutil.FailErr(t, "reads beta", err)
 	if len(readsB) != 2 {
-		t.Fatalf("message reads beta = %d, want 2", len(readsB))
+		t.Fatalf("reads beta = %d, want 2", len(readsB))
 	}
-	emptyRecipient, err := f.store.MessageReads(t.Context(), f.coord, wB.WorkerID, " ")
-	testutil.FailErr(t, "message reads empty recipient", err)
-	if len(emptyRecipient) != 0 {
-		t.Fatalf("message reads empty recipient = %d, want 0", len(emptyRecipient))
+	emptyReader, err := f.store.MessageReads(t.Context(), f.coord, wB.WorkerID, " ")
+	testutil.FailErr(t, "reads empty reader", err)
+	if len(emptyReader) != 0 {
+		t.Fatalf("reads empty reader = %d, want 0", len(emptyReader))
 	}
 	if _, err := f.store.MessageReads(t.Context(), workerrecords.Actor{}, wB.WorkerID, f.coord.SessionID); err == nil {
 		t.Fatal("expected actor check error on MessageReads")

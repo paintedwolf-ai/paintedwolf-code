@@ -275,24 +275,62 @@ func TestOutstandingLookupsUseIndexes(t *testing.T) {
 		},
 	}
 	for _, tc := range queries {
-		t.Run(tc.name, func(t *testing.T) {
+		plan := func() []string {
 			rows, err := f.db.QueryContext(t.Context(), tc.sql, tc.args...)
 			testutil.FailErr(t, tc.name, err)
-			defer func() {
-				testutil.FailErr(t, "close plan", rows.Close())
-			}()
-			var plan []string
+			defer func() { _ = rows.Close() }()
+			var out []string
 			for rows.Next() {
 				var id, parent, notused int
 				var detail string
 				testutil.FailErr(t, "scan plan", rows.Scan(&id, &parent, &notused, &detail))
-				plan = append(plan, detail)
+				out = append(out, detail)
 			}
 			testutil.FailErr(t, "plan rows err", rows.Err())
-			joined := strings.Join(plan, "\n")
-			if strings.Contains(joined, "SCAN m") || strings.Contains(joined, "SCAN worker_messages") {
-				t.Fatalf("%s performs full scan on worker_messages:\n%s", tc.name, joined)
-			}
+			return out
+		}()
+		joined := strings.Join(plan, "\n")
+		if strings.Contains(joined, "SCAN m") || strings.Contains(joined, "SCAN worker_messages") {
+			t.Fatalf("%s performs full scan on worker_messages:\n%s", tc.name, joined)
+		}
+	}
+}
+
+// A message at the 8,192-byte framed send limit fits whole inside the delivery
+// page budget under ListOutstanding's hard byte bound.
+func TestListOutstandingFitsMaxFramedMessage(t *testing.T) {
+	f := newFixture(t)
+	w, child := f.workerWithRound(t, "bounded", "child-1", "job-1")
+
+	const maxFramedBytes = 8 * 1024
+	artifactRef := "artifacts/note-001.md"
+	body := strings.Repeat("a", maxFramedBytes-len(artifactRef))
+	rec, err := f.store.AppendMessage(t.Context(), f.coord, op("max-framed"), w.WorkerID, workerrecords.MessageSpec{
+		Body:        body,
+		ArtifactRef: artifactRef,
+	})
+	testutil.FailErr(t, "append max framed message", err)
+
+	for _, budget := range []int{workerrecords.MaxHistoryPageBytes, maxFramedBytes} {
+		page, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
+			Limit:    workerrecords.MaxPageMessages,
+			MaxBytes: budget,
 		})
+		testutil.FailErr(t, fmt.Sprintf("list outstanding budget=%d", budget), err)
+		if len(page.Messages) != 1 || page.Messages[0].Seq != rec.Seq || page.More {
+			t.Fatalf("budget=%d returned len=%d more=%v, want 1 message (seq %d) whole", budget, len(page.Messages), page.More, rec.Seq)
+		}
+		if got := len(page.Messages[0].Body) + len(page.Messages[0].ArtifactRef); got != maxFramedBytes {
+			t.Fatalf("budget=%d returned %d bytes, want %d", budget, got, maxFramedBytes)
+		}
+	}
+
+	under, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
+		Limit:    workerrecords.MaxPageMessages,
+		MaxBytes: maxFramedBytes - 1,
+	})
+	testutil.FailErr(t, "list outstanding under framed size", err)
+	if len(under.Messages) != 0 || !under.More {
+		t.Fatalf("budget=%d returned len=%d more=%v, want 0 (more=true)", maxFramedBytes-1, len(under.Messages), under.More)
 	}
 }
