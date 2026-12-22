@@ -23,6 +23,17 @@ func openEpochTestStore(t *testing.T, projectID string) *Store {
 	_, err = sqlDB.ExecContext(ctx, `INSERT INTO projects (id, name, last_opened_at, created_at) VALUES (?, ?, ?, ?)`,
 		projectID, "demo", now, now)
 	testutil.FailErr(t, "seed project", err)
+	for i, r := range []struct {
+		id, label string
+		primary   int
+	}{
+		{"r1", "app", 1},
+		{"r2", "lib", 0},
+	} {
+		_, err = sqlDB.ExecContext(ctx, `INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			r.id, projectID, filepath.Join(t.TempDir(), fmt.Sprintf("root-%d", i)), r.label, r.primary, now)
+		testutil.FailErr(t, "seed project root "+r.id, err)
+	}
 	return New(sqlDB, filepath.Join(t.TempDir(), "blobs"), Timing{})
 }
 
@@ -186,7 +197,11 @@ func TestSourceChangesOneSnapshotDuringPostCommitPause(t *testing.T) {
 		})
 	}()
 
-	<-committed
+	select {
+	case <-committed:
+	case err := <-writeDone:
+		t.Fatalf("record failed before commit hook: %v", err)
+	}
 	snap, err := store.History.QueryRootEffects(ctx, RootEffectsQuery{
 		ProjectID: "p1", Branch: sourcebranch.Trunk, RootID: "r1",
 	})

@@ -36,6 +36,9 @@ func newLedgerFixture(t *testing.T) (*sourceledger.Store, string, tools.ToolCont
 	store := sourceledger.New(sqlDB, filepath.Join(t.TempDir(), "blobs"), sourceledger.Timing{})
 	rootDir := t.TempDir()
 	outputDir := t.TempDir()
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		"r1", "p1", rootDir, "app", 1, now.Format(time.RFC3339))
+	testutil.FailErr(t, "seed root", err)
 	root := projectroot.RootRef{ID: "r1", Label: "app", Path: rootDir, IsPrimary: true}
 
 	tctx := tools.ToolContext{
@@ -48,7 +51,7 @@ func newLedgerFixture(t *testing.T) (*sourceledger.Store, string, tools.ToolCont
 				Files:      store.History,
 				Comparison: store.Comparisons,
 				Git:        store.Git,
-				Authorship: store.History,
+				Authorship: store,
 			},
 		},
 	}
@@ -203,8 +206,10 @@ func TestVersionFilesBranchIsolationAndExternalSubsetStaging(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
 
-	branchA := sourcebranch.ID("worker-a")
-	branchB := sourcebranch.ID("worker-b")
+	branchA, err := sourcebranch.FromKindAndJob(api.SourceWorkspaceKindWorker, "jobA")
+	testutil.FailErr(t, "branchA", err)
+	branchB, err := sourcebranch.FromKindAndJob(api.SourceWorkspaceKindWorker, "jobB")
+	testutil.FailErr(t, "branchB", err)
 
 	// Identical path src/shared.go on trunk, worker-a, and worker-b.
 	testutil.FailErr(t, "trunk create", store.Record(ctx, sourceledger.RecordInput{
@@ -241,10 +246,9 @@ func TestVersionFilesBranchIsolationAndExternalSubsetStaging(t *testing.T) {
 	// Worker-a reader can read its own branch version AND shared trunk ancestry,
 	// but NEVER worker-b's version.
 	workerATC := trunkTC
+	workerATC.Identity.WorkerJobID = "jobA"
 	workerATC.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 	workerATC.Source.WorkerBranchRoot = "/tmp/worker-a"
-	workerATC.Source.WorkerJobID = "jobA"
-	workerATC.Source.SourceBranchForRoot = func(string) (sourcebranch.ID, error) { return branchA, nil }
 
 	if _, _, err := sourcerelations.MaterializeVersionFile(ctx, workerATC, nil, outputDir, "versions/"+aHead.VersionID+"/app/src/shared.go"); err != nil {
 		t.Fatalf("worker-a own version failed: %v", err)
