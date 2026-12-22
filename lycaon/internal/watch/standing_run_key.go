@@ -33,11 +33,6 @@ func standingRunKey(trigger RunTrigger, parts ...string) string {
 	return strings.Join(append([]string{string(trigger)}, parts...), runKeySeparator)
 }
 
-// runKeyLikePattern matches every stored run key of one trigger in SQL LIKE.
-func runKeyLikePattern(trigger RunTrigger) string {
-	return string(trigger) + runKeySeparator + "%"
-}
-
 // runTriggerOf reads the trigger a stored run key leads with and refuses a key
 // that leads with none.
 func runTriggerOf(key string) (RunTrigger, error) {

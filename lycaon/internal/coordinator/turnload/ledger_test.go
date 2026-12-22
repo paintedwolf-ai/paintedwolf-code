@@ -316,6 +316,7 @@ func TestRestoreOfferOrderPreservesRecordedAndAdoptsPresentWhenUnrecorded(t *tes
 	t.Parallel()
 
 	t.Run("recorded offered order preserved across restart", func(t *testing.T) {
+		t.Parallel()
 		l := NewLedger()
 		l.BeginTurn("s1", TurnOpening{
 			OpeningMessageID: "u1",
@@ -347,6 +348,7 @@ func TestRestoreOfferOrderPreservesRecordedAndAdoptsPresentWhenUnrecorded(t *tes
 	})
 
 	t.Run("unrecorded offer order adopts deterministic present order without guessing from standing", func(t *testing.T) {
+		t.Parallel()
 		restarted := NewLedger()
 		restarted.Restore("s1", Standing{
 			Tools: []Load{

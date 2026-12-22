@@ -14,6 +14,25 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+func TestActiveRunSelectionRanksEveryUnsettledStatus(t *testing.T) {
+	t.Parallel()
+	unsettled := WatchRunStatusUnsettledValues()
+	if len(unsettledRunPriority) != len(unsettled) {
+		t.Fatalf("ranked statuses %v must cover exactly %v", unsettledRunPriority, unsettled)
+	}
+	ranked := make(map[int]WatchRunStatus)
+	for _, status := range unsettled {
+		priority := runPriority(status)
+		if priority <= 0 {
+			t.Fatalf("unsettled status %q cannot be selected", status)
+		}
+		if other, ok := ranked[priority]; ok {
+			t.Fatalf("selection between %q and %q depends on row order", status, other)
+		}
+		ranked[priority] = status
+	}
+}
+
 func TestWH08ReadbackSurvivesDeletionAndCompletion(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
