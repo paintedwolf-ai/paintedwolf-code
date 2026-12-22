@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -198,42 +197,27 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 	snap.OverlayPromotePending = overlay
 
 	if b.storage.Database != nil {
-		jobs, err := queryCoordinatorWorkerJobs(ctx, b, sessionID)
+		rows, err := workeroutcomes.QuerySessionWorkerRoundRows(ctx, b.storage.Database, sessionID)
 		if err == nil {
-			snap.HasWorkerCycle = len(jobs) > 0
-			rounds := make([]workeroutcomes.WorkerRoundFact, 0, len(jobs))
-			for _, j := range jobs {
-				workerName := strings.TrimSpace(j.workerName)
+			snap.HasWorkerCycle = len(rows) > 0
+			rounds := make([]workeroutcomes.WorkerRoundFact, 0, len(rows))
+			for _, row := range rows {
+				fact := row.Fact
+				workerName := strings.TrimSpace(fact.WorkerHandle)
 				if workerName == "" {
-					_, workerName = resolveWorkerParentAndName(b, ctx, j.id, j.child)
+					_, workerName = resolveWorkerParentAndName(b, ctx, fact.JobID, row.ChildSessionID)
+					fact.WorkerHandle = workerName
 				}
-				if j.child != "" && b.sessions != nil && b.sessions.Decisions != nil {
-					if dec, ok, dErr := b.sessions.Decisions.Get(ctx, j.child); dErr == nil && ok && dec.WorkerID == j.id {
+				if row.ChildSessionID != "" && b.sessions != nil && b.sessions.Decisions != nil {
+					if dec, ok, dErr := b.sessions.Decisions.Get(ctx, row.ChildSessionID); dErr == nil && ok && dec.WorkerID == fact.JobID {
 						snap.OpenDecisions = append(snap.OpenDecisions, watch.OpenWorkerDecisionFact{
 							WorkerHandle: workerName,
-							JobID:        j.id,
+							JobID:        fact.JobID,
 							Request:      dec,
 						})
 					}
 				}
-				var parsedResult *api.WorkerResult
-				if strings.TrimSpace(j.resultJSON) != "" {
-					var res api.WorkerResult
-					if json.Unmarshal([]byte(j.resultJSON), &res) == nil {
-						parsedResult = &res
-					}
-				}
-				rounds = append(rounds, workeroutcomes.WorkerRoundFact{
-					WorkerRecordID: j.workerRecordID,
-					WorkerHandle:   workerName,
-					JobID:          j.id,
-					Round:          j.ordinal,
-					Settled:        strings.TrimSpace(j.settledAt) != "",
-					JobStatus:      api.WorkerStatus(j.status),
-					Result:         parsedResult,
-					NextRound:      j.nextRound,
-					NextRefused:    api.WorkerRoundNextRefused(strings.TrimSpace(j.nextRefused)),
-				})
+				rounds = append(rounds, fact)
 			}
 			for _, settled := range workeroutcomes.LatestSettledWorkerRounds(rounds) {
 				snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
@@ -266,52 +250,6 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 		}
 	}
 	return snap, nil
-}
-
-type coordinatorWorkerJobRow struct {
-	id, child, status, resultJSON          string
-	workerRecordID, workerName, settledAt  string
-	ordinal, nextRound                     int
-	nextRefused                            string
-}
-
-func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID string) ([]coordinatorWorkerJobRow, error) {
-	rows, err := b.storage.Database.QueryContext(ctx,
-		`SELECT j.id,
-		        COALESCE(j.child_session_id, ''),
-		        j.status,
-		        COALESCE(j.result_json, ''),
-		        COALESCE(r.worker_id, ''),
-		        COALESCE(w.name, ''),
-		        COALESCE(r.ordinal, 0),
-		        COALESCE(r.settled_at, ''),
-		        COALESCE(r.next_round, 0),
-		        COALESCE(r.next_refused, '')
-		   FROM worker_jobs j
-		   LEFT JOIN worker_rounds r ON r.job_id = j.id
-		   LEFT JOIN workers w ON w.id = r.worker_id
-		  WHERE j.parent_session_id = ?
-		  ORDER BY j.created_at DESC, j.id DESC`,
-		sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var jobs []coordinatorWorkerJobRow
-	for rows.Next() {
-		var r coordinatorWorkerJobRow
-		if err := rows.Scan(
-			&r.id, &r.child, &r.status, &r.resultJSON,
-			&r.workerRecordID, &r.workerName, &r.ordinal,
-			&r.settledAt, &r.nextRound, &r.nextRefused,
-		); err == nil {
-			jobs = append(jobs, r)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return jobs, nil
 }
 
 func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID string) (allIdle, overlayPending bool) {

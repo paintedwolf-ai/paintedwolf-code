@@ -66,12 +66,12 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	if task.NextRefused == "" && result.NextRefused != "" {
 		task.NextRefused = result.NextRefused
 	}
+	watchClaimed := false
+	if b.OnWorkerWatchTerminal != nil && workeroutcomes.SummaryInputWatchTerminal(task, status) {
+		watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, result.Summary)
+	}
 	if !workeroutcomes.SummaryInputWakesCoordinator(task, status) {
 		return errors.Join(errs...)
-	}
-	watchClaimed := false
-	if b.OnWorkerWatchTerminal != nil {
-		watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, result.Summary)
 	}
 	if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
 		b.scheduleParentWake(ctx, task, jobID, status)

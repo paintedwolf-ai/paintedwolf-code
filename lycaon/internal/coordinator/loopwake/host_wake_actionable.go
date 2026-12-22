@@ -37,25 +37,55 @@ func HostWakeActionableFromHistory(
 }
 
 // hasWakeablePendingOverlay reports whether any pending overlay belongs to a
-// job that is not a continuing part (partial with next_round and no refusal).
+// worker that has no round running or queued. Earlier unlanded parts count once
+// their worker finishes or stops.
 func hasWakeablePendingOverlay(history []api.Message, state surface.ImplementSessionState) bool {
+	if state.HasWakeablePendingOverlay {
+		return true
+	}
 	if len(state.PendingOverlayIDs) == 0 {
 		return false
 	}
-	continuing := make(map[string]struct{})
+	if state.WorkersInFlight == 0 {
+		return true
+	}
+	latestByWorker := make(map[string]*api.WorkerSummaryMeta)
 	for i := range history {
 		ws := history[i].WorkerSummary
 		if ws == nil {
 			continue
 		}
-		if (ws.Status == api.WorkerSummaryStatusPartial || ws.Status == api.WorkerSummaryStatusOpen) && ws.NextRound > 0 && ws.NextRefused == "" {
+		key := strings.TrimSpace(ws.WorkerRecordID)
+		if key == "" {
+			key = strings.TrimSpace(ws.WorkerID)
+		}
+		if key == "" {
+			continue
+		}
+		prev := latestByWorker[key]
+		if prev == nil || ws.Round >= prev.Round {
+			latestByWorker[key] = ws
+		}
+	}
+	continuingJobs := make(map[string]struct{})
+	for i := range history {
+		ws := history[i].WorkerSummary
+		if ws == nil {
+			continue
+		}
+		key := strings.TrimSpace(ws.WorkerRecordID)
+		if key == "" {
+			key = strings.TrimSpace(ws.WorkerID)
+		}
+		latest := latestByWorker[key]
+		if latest != nil && latest.NextRound > 0 && latest.NextRefused == "" {
 			if id := strings.TrimSpace(ws.WorkerID); id != "" {
-				continuing[id] = struct{}{}
+				continuingJobs[id] = struct{}{}
 			}
 		}
 	}
 	for _, id := range state.PendingOverlayIDs {
-		if _, isPart := continuing[strings.TrimSpace(id)]; !isPart {
+		if _, isRunning := continuingJobs[strings.TrimSpace(id)]; !isRunning {
 			return true
 		}
 	}

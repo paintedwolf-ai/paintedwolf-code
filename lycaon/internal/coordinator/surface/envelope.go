@@ -68,7 +68,10 @@ type ImplementSessionState struct {
 	PendingOverlayIDs []string
 	// PendingOverlayPaths lists observed changes in pending overlays.
 	PendingOverlayPaths []string
-	WorkersInFlight     int
+	// HasWakeablePendingOverlay is true when a worker with no round running or
+	// queued has open changes waiting to land (including earlier parts).
+	HasWakeablePendingOverlay bool
+	WorkersInFlight           int
 	// WorkersDelivered counts workers whose result awaits the coordinator.
 	WorkersDelivered int
 	// DeliveredJobIDs lists the result job IDs for delivered workers awaiting the coordinator.

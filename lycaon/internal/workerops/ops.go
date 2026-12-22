@@ -608,6 +608,12 @@ func (s *Service) ReviewStarted(ctx context.Context, actor workerrecords.Actor, 
 	return nil
 }
 
+// WorkerStoppedWithWorkLeft reports whether the worker that produced resultID
+// is stopped with work left (P32).
+func (s *Service) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecords.Actor, resultID string) (string, bool, error) {
+	return s.Reader.WorkerStoppedWithWorkLeft(ctx, actor, resultID)
+}
+
 // reviewSubject is the sealed subject a reviewer's every round reads.
 func reviewSubject(snap Snapshot) json.RawMessage {
 	for _, r := range snap.Rounds {

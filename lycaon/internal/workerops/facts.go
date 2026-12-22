@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -134,7 +135,7 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		}
 	}
 	if latest, ok := snap.Latest(); ok {
-		f.Latest, err = r.round(ctx, w, latest)
+		f.Latest, err = r.round(ctx, w, latest, snap.Dispositions)
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -205,7 +206,7 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 		f.SessionUnusable = true
 	}
 	if summary.LatestRound != nil {
-		f.Latest, err = r.round(ctx, w, *summary.LatestRound)
+		f.Latest, err = r.round(ctx, w, *summary.LatestRound, snap.Dispositions)
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -272,6 +273,60 @@ func (r Reader) StateResultJobIDs(ctx context.Context, actor workerrecords.Actor
 	return ids, nil
 }
 
+// WorkerStoppedWithWorkLeft reports whether the worker that produced resultID
+// is open, has no round running or queued, and whose latest settled round did
+// not complete its assignment (P32).
+func (r Reader) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecords.Actor, resultID string) (string, bool, error) {
+	if r.Records == nil || strings.TrimSpace(resultID) == "" {
+		return "", false, nil
+	}
+	ref, err := r.Records.Result(ctx, actor, strings.TrimSpace(resultID))
+	if errors.Is(err, workerrecords.ErrResultNotFound) || errors.Is(err, workerrecords.ErrWorkerClosed) || errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	w, err := r.Records.Worker(ctx, actor, ref.WorkerID)
+	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if w.ClosedAt != "" {
+		return w.Name, false, nil
+	}
+	snap, err := r.ReadBounded(ctx, actor, w, 0)
+	if err != nil {
+		return "", false, err
+	}
+	latest, ok := snap.Latest()
+	if !ok || latest.SettledAt == "" {
+		return w.Name, false, nil
+	}
+	job, _ := r.job(latest.JobID)
+	disp := snap.Dispositions[latest.ResultID]
+	fact := workeroutcomes.WorkerRoundFact{
+		WorkerRecordID: w.ID,
+		WorkerHandle:   w.Name,
+		WorkerClosed:   w.ClosedAt != "",
+		StopRequested:  w.StopRequestedAt != "",
+		JobID:          latest.JobID,
+		Round:          int(latest.Ordinal),
+		Settled:        latest.SettledAt != "",
+		JobStatus:      job.Status,
+		ResultID:       latest.ResultID,
+		CheckpointID:   latest.CheckpointID,
+		Result:         job.Result,
+		NextRound:      int(latest.NextRound),
+		NextRefused:    latest.NextRefused,
+		Accounted:      disp.AccountedAt != "",
+		ChangeState:    disp.ChangeState,
+	}
+	return w.Name, workeroutcomes.WorkerRoundStoppedWithWorkLeft(fact), nil
+}
+
 func (r Reader) job(jobID string) (api.WorkerTask, bool) {
 	if r.Jobs == nil {
 		return api.WorkerTask{}, false
@@ -300,13 +355,16 @@ func PrerequisitePending(ctx context.Context, latestRoundJob func(context.Contex
 	return false, nil
 }
 
-func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest workerrecords.Round) (*workerstate.Round, error) {
+func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest workerrecords.Round, dispositions map[string]workerrecords.Disposition) (*workerstate.Round, error) {
 	job, found := r.job(latest.JobID)
 	out := &workerstate.Round{Settled: latest.SettledAt != ""}
 	if out.Settled {
 		switch api.WorkerTaskLegStatus(job) {
 		case "complete", "partial", "blocked":
 			out.Reported = true
+		}
+		if latest.ResultID != "" {
+			out.Unaccounted = dispositions[latest.ResultID].AccountedAt == ""
 		}
 		return out, nil
 	}
