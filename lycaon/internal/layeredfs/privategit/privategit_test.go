@@ -652,9 +652,6 @@ func TestHasDivergenceMatrixAcrossViewKindsRestartsAndActions(t *testing.T) {
 			}
 		}
 	}
-
-	// Legacy pre-change durableRepoRecord (has InitialHeadOID, no InitialRefs):
-	// must NOT report "changed" for an unchanged worker, while still catching commits.
 }
 
 func TestHasDivergenceLegacyRecordWithoutInitialRefs(t *testing.T) {

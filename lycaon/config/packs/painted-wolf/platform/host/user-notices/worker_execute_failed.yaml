@@ -38,7 +38,7 @@ suggested_action: >-
   {%- elif next_refused == "approval_withdrawn" -%}
   Review and approve the blueprint again, then instruct the worker to continue.
   {%- elif next_refused == "results_waiting" -%}
-  Review, land, or account for the worker's waiting results, then instruct the
+  Review, land, or reject the worker's waiting results, then instruct the
   worker to continue.
   {%- elif next_refused == "result_unsealed" -%}
   Review the unsealed changes in the worker's workspace and resolve them before
