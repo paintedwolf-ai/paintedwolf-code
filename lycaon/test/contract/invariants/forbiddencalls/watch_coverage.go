@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 var watchCoverage = []invariants.Invariant{{
@@ -144,7 +145,7 @@ func inspectTypedEpochFunc(f *invariants.GoFile, info *types.Info, repochangePkg
 				out.comparesEpochs = true
 			}
 		case *ast.CallExpr:
-			callee := resolveTypedCallee(info, node.Fun)
+			callee, _ := typeutil.Callee(info, node).(*types.Func)
 			if callee == nil {
 				return true
 			}
@@ -156,22 +157,6 @@ func inspectTypedEpochFunc(f *invariants.GoFile, info *types.Info, repochangePkg
 		return true
 	})
 	return out
-}
-
-func resolveTypedCallee(info *types.Info, fun ast.Expr) *types.Func {
-	switch expr := ast.Unparen(fun).(type) {
-	case *ast.Ident:
-		fn, _ := info.Uses[expr].(*types.Func)
-		return fn
-	case *ast.SelectorExpr:
-		if sel := info.Selections[expr]; sel != nil {
-			fn, _ := sel.Obj().(*types.Func)
-			return fn
-		}
-		fn, _ := info.Uses[expr.Sel].(*types.Func)
-		return fn
-	}
-	return nil
 }
 
 // inspectFallbackEpochFunc handles files excluded by host build constraints.
@@ -197,22 +182,24 @@ func inspectFallbackEpochFunc(r *invariants.Run, f *invariants.GoFile, repochang
 				out.comparesEpochs = true
 			}
 		case *ast.CallExpr:
-			if obj, ok := r.Qualified(f, node.Fun); ok {
-				pkgPath, selName := obj.Pkg, obj.Name
-				if pkgPath == repochangePkg && out.classifyRepochangeCall(selName) {
-					return true
-				}
-				if selName != "" {
-					out.calls = append(out.calls, epochCall{name: selName, pkgPath: pkgPath})
-				}
-				return true
-			}
 			switch fun := ast.Unparen(node.Fun).(type) {
 			case *ast.Ident:
 				out.calls = append(out.calls, epochCall{name: fun.Name, pkgPath: f.Pkg})
 			case *ast.SelectorExpr:
-				if id, ok := fun.X.(*ast.Ident); ok && recvIdent != "" && id.Name == recvIdent && out.recvType != "" {
+				id, ok := ast.Unparen(fun.X).(*ast.Ident)
+				if !ok {
+					return true
+				}
+				if recvIdent != "" && id.Name == recvIdent && out.recvType != "" {
 					out.calls = append(out.calls, epochCall{name: fun.Sel.Name, pkgPath: f.Pkg, selfReceiver: out.recvType})
+					return true
+				}
+				if _, imported := f.ImportPath(id.Name); !imported {
+					return true
+				}
+				obj, ok := r.Qualified(f, fun)
+				if ok && !(obj.Pkg == repochangePkg && out.classifyRepochangeCall(obj.Name)) {
+					out.calls = append(out.calls, epochCall{name: obj.Name, pkgPath: obj.Pkg})
 				}
 			}
 		}
