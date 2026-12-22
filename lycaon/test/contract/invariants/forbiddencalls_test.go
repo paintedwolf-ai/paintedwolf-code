@@ -145,6 +145,7 @@ func (l *Admission) probe() int { return l.$ }
 func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	t.Parallel()
 	const file = "internal/probe/probe.go"
+	const watchAPI = "package repochange\ntype Epoch struct{ Value uint64 }\nfunc CurrentEpoch() Epoch { return Epoch{} }\nfunc EpochCurrent(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n"
 	const imports = "package probe\nimport watch \"github.com/lycaon/lycaon/internal/repochange\"\n"
 	const source = imports +
 		"type editor struct { epoch int }\n" +
@@ -158,6 +159,7 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 		{"observed != epoch", "nil == ptr"},
 		{"(epoch) == (observed)", "(ptr) != (nil)"},
 		{"epoch == observed", "state.epoch != captured.epoch"},
+		{"epoch.Value == observed.Value", "watch.DirWatched() && epoch.Value == observed.Value"},
 		{"watch.EpochCurrent(observed)", "watch.Coverage() && watch.EpochCurrent(observed)"},
 		{"uncovered{}.check() && epoch == observed", "covered{}.check() && epoch == observed"},
 		{"observed == watch.CurrentEpoch()", "watch.DirWatched() && observed == watch.CurrentEpoch()"},
@@ -165,11 +167,20 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 		test := argumentCase{
 			"epoch-fast-paths-consult-watch-coverage", file, source,
 			tc.seed, tc.control, 8, map[string]string{
-				"lycaon/internal/repochange/notify.go": "package repochange\ntype Epoch struct{ Value uint64 }\nfunc CurrentEpoch() Epoch { return Epoch{} }\nfunc EpochCurrent(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
+				"lycaon/internal/repochange/notify.go": watchAPI,
 			},
 		}
 		test.run(t, tc.seed+" versus "+tc.control)
 	}
+	t.Run("unknown operand type", func(t *testing.T) {
+		t.Parallel()
+		files := map[string]string{
+			"lycaon/internal/repochange/notify.go": watchAPI,
+			"lycaon/" + file: strings.Replace(source, "$", "missing == observed", 1),
+		}
+		rule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Fails, 0)
+	})
 }
 
 func TestInventoryTokenNeedsWatchTrust(t *testing.T) {
@@ -178,7 +189,7 @@ func TestInventoryTokenNeedsWatchTrust(t *testing.T) {
 		"epoch-fast-paths-consult-watch-coverage", "internal/sourceledger/inventory.go",
 		"package sourceledger\nimport snapshot \"github.com/lycaon/lycaon/internal/sourcesnapshot\"\ntype InventoryState struct{ EpochToken string }\nfunc probe(s InventoryState) bool { return s.EpochToken == snapshot.ChangeToken()$ }\n",
 		"", " && snapshot.ChangeTokenTrusted()", 4, map[string]string{
-			"lycaon/internal/repochange/notify.go": "package repochange\ntype Epoch struct{}\nfunc EpochCurrent(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
+			"lycaon/internal/repochange/notify.go":    "package repochange\ntype Epoch struct{}\nfunc EpochCurrent(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
 			"lycaon/internal/sourcesnapshot/store.go": "package sourcesnapshot\nimport watch \"github.com/lycaon/lycaon/internal/repochange\"\nfunc ChangeToken() string { return \"stored\" }\nfunc ChangeTokenTrusted() bool { return watch.Coverage() }\n",
 		},
 	}

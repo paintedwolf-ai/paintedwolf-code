@@ -63,7 +63,7 @@ func hasWorktreeDependency(pkg *types.Package, memo map[*types.Package]bool) boo
 	}
 	memo[pkg] = false
 	for _, dep := range pkg.Imports() {
-		if hasWorktreeDependency(dep,memo) {
+		if hasWorktreeDependency(dep, memo) {
 			memo[pkg] = true
 			break
 		}
@@ -80,7 +80,7 @@ type epochFunc struct {
 }
 
 func inspectEpochFunc(r *invariants.Run, typesInfo *types.Info, file *invariants.GoFile, fn *ast.FuncDecl, generation types.Type) *epochFunc {
-	const watch = internalPath+"repochange"
+	const watch = internalPath + "repochange"
 	id, _, _ := invariants.IdentityOf(typesInfo.Defs[fn.Name])
 	info := &epochFunc{key: file.Rel + ":" + invariants.FuncName(fn), id: id}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -144,7 +144,7 @@ func worktreeField(info *types.Info, sel *ast.SelectorExpr, generation types.Typ
 	if ptr, ok := t.(*types.Pointer); ok {
 		t = types.Unalias(ptr.Elem())
 	}
-	if types.Identical(t,generation) {
+	if types.Identical(t, generation) {
 		return true
 	}
 	named, ok := t.(*types.Named)
@@ -152,14 +152,14 @@ func worktreeField(info *types.Info, sel *ast.SelectorExpr, generation types.Typ
 		return false
 	}
 	field := sel.Sel.Name
-	switch named.Obj().Pkg().Path()+"."+named.Obj().Name() {
-	case internalPath+"repochange.Event":
+	switch named.Obj().Pkg().Path() + "." + named.Obj().Name() {
+	case internalPath + "repochange.Event":
 		return field == "EpochBootID" || field == "WorktreeEpoch" || field == "FirstWorktreeEpoch" || field == "OpenedEpoch"
-	case internalPath+"sourceledger.InventoryState":
+	case internalPath + "sourceledger.InventoryState":
 		return field == "EpochToken"
-	case internalPath+"sourceledger.InventoryRequest":
+	case internalPath + "sourceledger.InventoryRequest":
 		return field == "requestedEpoch"
-	case internalPath+"db.GetSourceInventoryStateRow", internalPath+"db.SourceInventoryState":
+	case internalPath + "db.GetSourceInventoryStateRow", internalPath + "db.SourceInventoryState":
 		return field == "CompletedEpoch" || field == "RequestedEpoch"
 	}
 	return false
