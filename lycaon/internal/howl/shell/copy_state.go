@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -259,6 +260,9 @@ func cloneScalarValue(v any) (any, bool) {
 	case nil:
 		return nil, true
 	case string:
+		if !utf8.ValidString(x) {
+			return nil, false
+		}
 		return x, true
 	case bool:
 		return x, true
@@ -289,29 +293,42 @@ func cloneScalarValue(v any) (any, bool) {
 		}
 		return int64(x), true
 	case float32:
-		return float64(x), true
+		f := float64(x)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return nil, false
+		}
+		return f, true
 	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil, false
+		}
 		return x, true
 	case []byte:
-		return slices.Clone(x), true
+		if x == nil {
+			return nil, true
+		}
+		cp := make([]byte, len(x))
+		copy(cp, x)
+		return cp, true
 	default:
 		return nil, false
 	}
 }
 
 // freezeHostRequest validates 1-to-1 key identity between req.Columns and
-// req.Payload under the shared SQLite ASCII fold, constrains every payload
-// value to the supported SQLite scalar domain (with owned []byte copies),
-// rejects duplicate folded keys or unvalidated payload entries, and returns an
-// immutable copy with freshly allocated Columns and Payload.
+// req.Payload under the shared SQLite ASCII fold, rejects malformed UTF-8 in
+// identifiers and text values, constrains every payload value to the supported
+// SQLite scalar domain (with non-nil owned []byte copies distinct from NULL,
+// and typed nil []byte normalized to NULL), rejects duplicate folded keys or
+// unvalidated payload entries, and returns an immutable copy.
 func freezeHostRequest(req HostRequest) (HostRequest, bool) {
-	if req.Table == "" || len(req.Columns) == 0 || len(req.Payload) != len(req.Columns) {
+	if req.Table == "" || !utf8.ValidString(req.Table) || len(req.Columns) == 0 || len(req.Payload) != len(req.Columns) {
 		return HostRequest{}, false
 	}
 	foldedCols := make([]string, 0, len(req.Columns))
 	seenCols := make(map[string]bool, len(req.Columns))
 	for _, col := range req.Columns {
-		if col == "" {
+		if col == "" || !utf8.ValidString(col) {
 			return HostRequest{}, false
 		}
 		fc := admit.Fold(col)
@@ -323,6 +340,9 @@ func freezeHostRequest(req HostRequest) (HostRequest, bool) {
 	}
 	frozenPayload := make(map[string]any, len(req.Payload))
 	for k, v := range req.Payload {
+		if !utf8.ValidString(k) {
+			return HostRequest{}, false
+		}
 		fk := admit.Fold(k)
 		if !seenCols[fk] {
 			return HostRequest{}, false

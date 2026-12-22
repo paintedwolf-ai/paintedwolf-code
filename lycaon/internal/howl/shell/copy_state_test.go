@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -1229,7 +1230,7 @@ func TestD248DurableOutboxRecoveryAndIdempotency(t *testing.T) {
 	}
 
 	// 4. Retrying the original host-only OperationID ("d248-op-1") fails with
-	// AlreadyCommittedError and does not apply a duplicate request.
+	// typed *AlreadyCommittedError and does not apply a duplicate request.
 	cRetry, err := OpenSession(t.Context(), Invocation{
 		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-op-1",
 		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: ownerApply,
@@ -1237,11 +1238,118 @@ func TestD248DurableOutboxRecoveryAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open retry: %v", err)
 	}
-	if err := cRetry.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "dup-retry"}}); err == nil {
-		t.Fatal("retried host-only OperationID unexpectedly succeeded")
+	retryErr := cRetry.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "dup-retry"}})
+	var already *AlreadyCommittedError
+	if !errors.As(retryErr, &already) || already.OperationID != "d248-op-1" {
+		t.Fatalf("retried host-only OperationID: err=%v, want *AlreadyCommittedError{OperationID: d248-op-1}", retryErr)
 	}
 	_ = cRetry.Close()
 	if !slices.Equal(appliedLabels, []string{"survives-crash"}) {
 		t.Fatalf("retry duplicated owner effect: %v", appliedLabels)
+	}
+}
+
+// TestD257OutboxScalarRoundTripFidelity verifies exact scalar fidelity across
+// freeze, commit into main.howl_outbox, reopen, and delivery: malformed UTF-8
+// and NaN/Inf are rejected before validation; non-nil empty []byte{} stays
+// distinct from NULL (nil and typed nil []byte); int64, float64, bool, string,
+// and binary blobs round-trip losslessly.
+func TestD257OutboxScalarRoundTripFidelity(t *testing.T) {
+	// 1. Malformed UTF-8 in table, column, key, or text value, and NaN/Inf floats are rejected.
+	invalidUTF8 := string([]byte{0xff, 0xfe, 'a'})
+	for _, bad := range []HostRequest{
+		{Table: invalidUTF8, Columns: []string{"label"}, Payload: map[string]any{"label": "ok"}},
+		{Table: "plan", Columns: []string{invalidUTF8}, Payload: map[string]any{invalidUTF8: "ok"}},
+		{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": invalidUTF8}},
+		{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": math.NaN()}},
+		{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": math.Inf(1)}},
+	} {
+		if _, ok := freezeHostRequest(bad); ok {
+			t.Errorf("freezeHostRequest accepted invalid scalar/UTF-8 request: %+v", bad)
+		}
+	}
+
+	// 2. Commit all admitted scalar kinds into main.howl_outbox, fail initial
+	// delivery, reopen, and assert exact lossless round-trip on delivery.
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+	if _, _, err := runSQL(t, broker, nil, "seed-d257", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	var nilBlob []byte
+	failFirst := true
+	var delivered []HostRequest
+	apply := func(_ context.Context, reqs []HostRequest) error {
+		if failFirst {
+			failFirst = false
+			return errors.New("crash before first delivery")
+		}
+		delivered = append(delivered, reqs...)
+		return nil
+	}
+
+	conn, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d257-op-1",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: apply,
+	}, false)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	wantInt := int64((1 << 53) + 7)
+	wantBytes := []byte{0x00, 0xff, 0x41}
+	req := HostRequest{
+		Table:   "plan",
+		Columns: []string{"null_col", "typed_nil_blob", "empty_blob", "bin_blob", "text_col", "bool_col", "int_col", "float_col"},
+		Payload: map[string]any{
+			"null_col":       nil,
+			"typed_nil_blob": nilBlob,
+			"empty_blob":     []byte{},
+			"bin_blob":       wantBytes,
+			"text_col":       "valid-utf8-\u2713",
+			"bool_col":       true,
+			"int_col":        wantInt,
+			"float_col":      3.25,
+		},
+	}
+	if err := conn.StageHostRequest(req); err == nil {
+		t.Fatal("expected initial delivery error")
+	}
+	_ = conn.Close()
+
+	reopen, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d257-reopen",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: apply,
+	}, false)
+	if err != nil {
+		t.Fatalf("reopen failed: %v", err)
+	}
+	_ = reopen.Close()
+	if len(delivered) != 1 {
+		t.Fatalf("delivered len=%d, want 1", len(delivered))
+	}
+	got := delivered[0].Payload
+	if got["null_col"] != nil {
+		t.Errorf("null_col = %#v, want nil", got["null_col"])
+	}
+	if got["typed_nil_blob"] != nil {
+		t.Errorf("typed_nil_blob = %#v, want nil", got["typed_nil_blob"])
+	}
+	emptyGot, ok := got["empty_blob"].([]byte)
+	if !ok || emptyGot == nil || len(emptyGot) != 0 {
+		t.Errorf("empty_blob = %#v (nil=%v), want non-nil empty []byte{}", got["empty_blob"], emptyGot == nil)
+	}
+	if binGot, ok := got["bin_blob"].([]byte); !ok || !bytes.Equal(binGot, wantBytes) {
+		t.Errorf("bin_blob = %#v, want %#v", got["bin_blob"], wantBytes)
+	}
+	if got["text_col"] != "valid-utf8-\u2713" {
+		t.Errorf("text_col = %#v", got["text_col"])
+	}
+	if got["bool_col"] != true {
+		t.Errorf("bool_col = %#v", got["bool_col"])
+	}
+	if got["int_col"] != wantInt {
+		t.Errorf("int_col = %#v (%T), want int64(%d)", got["int_col"], got["int_col"], wantInt)
+	}
+	if got["float_col"] != 3.25 {
+		t.Errorf("float_col = %#v", got["float_col"])
 	}
 }
