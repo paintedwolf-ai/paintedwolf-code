@@ -16,9 +16,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-var defaultSummaryMatcher = sync.OnceValues(func() (*secretmatch.Matcher, error) {
-	return secretmatch.BuildMatcher()
-})
+var defaultSummaryMatcher = sync.OnceValues(secretmatch.BuildMatcher)
 
 func defaultSummaryScreen(s string) string {
 	return defaultSummaryScreenWithContext(context.Background(), s)

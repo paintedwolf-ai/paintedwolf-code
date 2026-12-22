@@ -250,38 +250,6 @@ func deriveSpawnFactFlags(
 	return canSpawnImplementer, canSpawnWebResearch, canSpawnImplementer || canSpawnWebResearch || kept > 0, nil
 }
 
-func resolveReaderSchemasAndToolViews(
-	host HostFacts,
-	turn TurnProjection,
-	profile sandbox.ToolProfile,
-	offered []string,
-	externalExec bool,
-	sessionMode string,
-	catalog *extpacks.EffectiveCatalog,
-) (*toolschema.Config, map[string]map[string]any, bool, []AgentToolArgView) {
-	schemas := host.Schemas
-	if (schemas == nil || len(schemas.Tools) == 0) && catalog != nil {
-		if loadedSchemas, err := loadToolSchemaCached(catalog); err == nil && loadedSchemas != nil {
-			schemas = loadedSchemas
-		}
-	}
-	effectiveSchemas := resolveProjectedToolSchemas(turn.ProjectedSchemas, profile, offered, schemas, externalExec, sessionMode == "ask")
-	explicitProjected := turn.ProjectedSchemas != nil
-	toolViews := make([]AgentToolArgView, 0, len(offered))
-	for _, name := range offered {
-		view := AgentToolArgView{Name: name}
-		if proj, ok := effectiveSchemas[name]; ok {
-			view.RequiredArgs, _ = toolschema.ArgFieldSummary(proj)
-		} else if !explicitProjected && schemas != nil {
-			if meta, ok := schemas.ToolMeta(name); ok {
-				view.RequiredArgs, _ = toolschema.ArgFieldSummary(meta.ArgsSchema)
-			}
-		}
-		toolViews = append(toolViews, view)
-	}
-	return schemas, effectiveSchemas, explicitProjected, toolViews
-}
-
 func buildReaderFacts(
 	host HostFacts,
 	turn TurnProjection,
@@ -476,8 +444,9 @@ func publishProfileAndRunnerScalars(
 	summarizeContributors := toolOrCommandProgramContributors(offeredSet, reachHeld, "summarize", "summarize")
 	var codeRewriteContributors []string
 	if command.mutation {
-		if raw := toolOrCommandProgramContributors(offeredSet, reachHeld, "code_rewrite", "code-rewrite"); len(raw) > 0 {
-			codeRewriteContributors = append(raw, "command")
+		codeRewriteContributors = toolOrCommandProgramContributors(offeredSet, reachHeld, "code_rewrite", "code-rewrite")
+		if len(codeRewriteContributors) > 0 {
+			codeRewriteContributors = append(codeRewriteContributors, "command")
 		}
 	}
 	surveyTools := orderedEnabledTools(surveyToolDisplayOrder, offeredSet)

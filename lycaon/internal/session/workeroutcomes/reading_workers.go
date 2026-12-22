@@ -190,22 +190,31 @@ func deriveRoundFacts(
 		out.DecisionPending = ok && dec.WorkerID == latest.JobID
 	}
 	if job != nil {
-		if job.Status == api.WorkerStatusHeld {
-			out.Held = !out.DecisionPending
-		} else if job.Status == api.WorkerStatusPending {
-			waiting, err := jobPrerequisitePending(ctx, req, *job)
-			if err != nil {
-				return nil, err
-			}
-			out.Held, out.Queued = waiting, !waiting
-		} else if job.Status == api.WorkerStatusWaiting {
-			out.Parked = true
+		if err := applyRoundJobStatus(ctx, req, job, out); err != nil {
+			return nil, err
 		}
 	}
 	if childSessionID != "" && req.Facts.ApprovalWait != nil {
 		out.ApprovalWait = req.Facts.ApprovalWait(ctx, childSessionID)
 	}
 	return out, nil
+}
+
+func applyRoundJobStatus(ctx context.Context, req ReadParentRequest, task *api.WorkerTask, round *workerstate.Round) error {
+	switch task.Status {
+	case api.WorkerStatusHeld:
+		round.Held = !round.DecisionPending
+	case api.WorkerStatusPending:
+		waiting, err := jobPrerequisitePending(ctx, req, *task)
+		if err != nil {
+			return err
+		}
+		round.Held, round.Queued = waiting, !waiting
+	case api.WorkerStatusWaiting:
+		round.Parked = true
+	case api.WorkerStatusRunning, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
+	}
+	return nil
 }
 
 func buildJobWorkerReading(
@@ -259,16 +268,8 @@ func buildJobWorkerReading(
 		if task.ChildSessionID != "" && req.Facts.ApprovalWait != nil {
 			round.ApprovalWait = req.Facts.ApprovalWait(ctx, task.ChildSessionID)
 		}
-		if task.Status == api.WorkerStatusHeld {
-			round.Held = !round.DecisionPending
-		} else if task.Status == api.WorkerStatusPending {
-			waiting, err := jobPrerequisitePending(ctx, req, task)
-			if err != nil {
-				return WorkerReading{}, err
-			}
-			round.Held, round.Queued = waiting, !waiting
-		} else if task.Status == api.WorkerStatusWaiting {
-			round.Parked = true
+		if err := applyRoundJobStatus(ctx, req, &task, round); err != nil {
+			return WorkerReading{}, err
 		}
 	}
 

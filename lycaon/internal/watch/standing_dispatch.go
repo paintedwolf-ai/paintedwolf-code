@@ -675,18 +675,6 @@ func hasStandingTimer(conds []awaitstore.Condition) bool {
 	return anyCondition(conds, watchkind.IsScheduled)
 }
 
-func isOneShotStandingWatch(conds []awaitstore.Condition) bool {
-	if len(conds) == 0 {
-		return false
-	}
-	for _, c := range conds {
-		if !isTerminalCondition(c) {
-			return false
-		}
-	}
-	return true
-}
-
 func hasStandingSourceCondition(conds []awaitstore.Condition) bool {
 	return anyCondition(conds, watchkind.IsSourceBacked)
 }

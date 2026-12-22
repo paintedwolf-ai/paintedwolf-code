@@ -345,199 +345,202 @@ func TestWakeAdmissionPredicate_ReadRetryExhaustionPreservesUnrelatedWorkerDefer
 }
 
 func TestWakeAdmissionPredicate_FinalRetrySettlementDrainsEligibleDeferralAutomatically(t *testing.T) {
-	t.Run("eligible_at_final_retry_settlement_drains_automatically", func(t *testing.T) {
-		ctx := t.Context()
-		h := newWholeSetHarness(t, "sess-admit-auto-drain")
-		h.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
-		h.loop.Nudges.maxReadRetryAttempts = 1
+	t.Run("eligible_at_final_retry_settlement_drains_automatically", checkAutomaticDeferredDrain)
+	t.Run("no_premature_delivery_during_overlapping_retries", checkOverlappingRetryDrain)
+}
 
-		var exhausted atomic.Int32
-		var promptFinished atomic.Bool
-		var quiescentAfterDelivery atomic.Int32
+func checkAutomaticDeferredDrain(t *testing.T) {
+	ctx := t.Context()
+	h := newWholeSetHarness(t, "sess-admit-auto-drain")
+	h.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
+	h.loop.Nudges.maxReadRetryAttempts = 1
 
-		deps := h.loop.Nudges.loopDeps()
-		deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, _ error) {
-			h.setReading(workeroutcomes.ParentReading{
+	var exhausted atomic.Int32
+	var promptFinished atomic.Bool
+	var quiescentAfterDelivery atomic.Int32
+
+	deps := h.loop.Nudges.loopDeps()
+	deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, _ error) {
+		h.setReading(workeroutcomes.ParentReading{
+			ProjectID:            h.projectID,
+			CoordinatorSessionID: h.sessionID,
+			Known:                true,
+			Generation:           2,
+		}, nil)
+		exhausted.Add(1)
+	}
+	deps.OnLoopQuiescent = func(_ context.Context, _ string) {
+		if promptFinished.Load() {
+			quiescentAfterDelivery.Add(1)
+		}
+	}
+	h.loop.Nudges.setDeps(deps)
+
+	turnDeps := h.loop.Turns.loopDeps()
+	baseRunPrompt := turnDeps.RunPrompt
+	turnDeps.RunPrompt = func(runCtx context.Context, in HostWakeActionableInput) (*promptresult.Result, error) {
+		res, err := baseRunPrompt(runCtx, in)
+		promptFinished.Store(true)
+		return res, err
+	}
+	h.loop.Turns.setDeps(turnDeps)
+
+	// Defer an unrelated ordinary wake while a worker is running.
+	h.setReading(runningWorkerReading(h.projectID, h.sessionID, false, false), nil)
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+	if !h.loop.Nudges.sessionPendingQueue(h.sessionID).hasDeferred() {
+		t.Fatal("expected unrelated worker deferral in deferred queue")
+	}
+
+	// Trigger a separate read-retry episode that becomes eligible at final settlement.
+	h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, errors.New("transient read failure"))
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+
+	testutil.WaitFor(t, "read recovery exhaustion at final retry settlement", func() bool {
+		return exhausted.Load() >= 1
+	})
+	// No manual DrainPending or unrelated trigger: final retry settlement must drain automatically.
+	testutil.WaitFor(t, "eligible deferred wake drained automatically and loop quiescent", func() bool {
+		return promptFinished.Load() && quiescentAfterDelivery.Load() >= 1 && !h.loop.Nudges.HasPendingLoopWakes(h.sessionID) && !h.loop.Turns.Busy()
+	})
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+
+	if got := exhausted.Load(); got != 1 {
+		t.Fatalf("OnReadRecoveryExhausted calls = %d, want 1", got)
+	}
+	if got := h.promptCount.Load(); got != 1 {
+		t.Fatalf("automatic drain prompt count = %d, want 1", got)
+	}
+	if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+		t.Fatal("expected no pending loop wakes after automatic deferred drain")
+	}
+	if h.loop.Nudges.sessionPendingQueue(h.sessionID).hasDeferred() {
+		t.Fatal("deferred queue still non-empty after automatic drain")
+	}
+}
+
+func checkOverlappingRetryDrain(t *testing.T) {
+	ctx := t.Context()
+	h := newWholeSetHarness(t, "sess-admit-overlap")
+	h.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
+	h.loop.Nudges.maxReadRetryAttempts = 2
+
+	persistentErr := errors.New("overlapping retry read failure")
+	releaseFirstRetry := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFirst := func() {
+		releaseOnce.Do(func() {
+			close(releaseFirstRetry)
+		})
+	}
+	t.Cleanup(releaseFirst)
+
+	var phase atomic.Int32 // 0=worker running, 1=read errors, 2=eligible
+	var firstRetryEntered atomic.Bool
+	var exhausted atomic.Int32
+	var promptFinished atomic.Bool
+	var quiescentAfterDelivery atomic.Int32
+
+	nudgeDeps := h.loop.Nudges.loopDeps()
+	nudgeDeps.OnReadRecoveryExhausted = func(_ context.Context, _ string, _ error) {
+		phase.Store(2)
+		exhausted.Add(1)
+	}
+	nudgeDeps.OnLoopQuiescent = func(_ context.Context, _ string) {
+		if promptFinished.Load() {
+			quiescentAfterDelivery.Add(1)
+		}
+	}
+	h.loop.Nudges.setDeps(nudgeDeps)
+
+	turnDeps := h.loop.Turns.loopDeps()
+	baseRunPrompt := turnDeps.RunPrompt
+	turnDeps.RunPrompt = func(runCtx context.Context, in HostWakeActionableInput) (*promptresult.Result, error) {
+		res, err := baseRunPrompt(runCtx, in)
+		promptFinished.Store(true)
+		return res, err
+	}
+	h.loop.Turns.setDeps(turnDeps)
+
+	cycleDeps := h.loop.Cycles.loopDeps()
+	cycleDeps.ParentWorkerReading = func(_ context.Context, _ *api.Session) (workeroutcomes.ParentReading, error) {
+		switch phase.Load() {
+		case 0:
+			return runningWorkerReading(h.projectID, h.sessionID, false, false), nil
+		case 1:
+			st := &h.loop.Nudges.sessionPendingQueue(h.sessionID).retry
+			st.mu.Lock()
+			inFlight := st.inFlight
+			st.mu.Unlock()
+			if inFlight > 0 && firstRetryEntered.CompareAndSwap(false, true) {
+				<-releaseFirstRetry
+				return workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, persistentErr
+			}
+			return workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, persistentErr
+		default:
+			return workeroutcomes.ParentReading{
 				ProjectID:            h.projectID,
 				CoordinatorSessionID: h.sessionID,
 				Known:                true,
 				Generation:           2,
-			}, nil)
-			exhausted.Add(1)
+			}, nil
 		}
-		deps.OnLoopQuiescent = func(_ context.Context, _ string) {
-			if promptFinished.Load() {
-				quiescentAfterDelivery.Add(1)
-			}
-		}
-		h.loop.Nudges.setDeps(deps)
+	}
+	h.loop.Cycles.setDeps(cycleDeps)
 
-		turnDeps := h.loop.Turns.loopDeps()
-		baseRunPrompt := turnDeps.RunPrompt
-		turnDeps.RunPrompt = func(runCtx context.Context, in HostWakeActionableInput) (*promptresult.Result, error) {
-			res, err := baseRunPrompt(runCtx, in)
-			promptFinished.Store(true)
-			return res, err
-		}
-		h.loop.Turns.setDeps(turnDeps)
+	// 1. Defer an unrelated ordinary wake while a worker is running.
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+	if !h.loop.Nudges.sessionPendingQueue(h.sessionID).hasDeferred() {
+		t.Fatal("expected unrelated worker deferral in deferred queue")
+	}
 
-		// Defer an unrelated ordinary wake while a worker is running.
-		h.setReading(runningWorkerReading(h.projectID, h.sessionID, false, false), nil)
-		_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
-		h.loop.Turns.WaitForAsyncTurns(ctx)
-		if !h.loop.Nudges.sessionPendingQueue(h.sessionID).hasDeferred() {
-			t.Fatal("expected unrelated worker deferral in deferred queue")
-		}
+	// 2. Start retry 1 and hold it in flight (st.inFlight == 1, st.armed == false).
+	phase.Store(1)
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+	testutil.WaitFor(t, "first retry entered in-flight delivery", firstRetryEntered.Load)
 
-		// Trigger a separate read-retry episode that becomes eligible at final settlement.
-		h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, errors.New("transient read failure"))
-		_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
-
-		testutil.WaitFor(t, "read recovery exhaustion at final retry settlement", func() bool {
-			return exhausted.Load() >= 1
-		})
-		// No manual DrainPending or unrelated trigger: final retry settlement must drain automatically.
-		testutil.WaitFor(t, "eligible deferred wake drained automatically and loop quiescent", func() bool {
-			return promptFinished.Load() && quiescentAfterDelivery.Load() >= 1 && !h.loop.Nudges.HasPendingLoopWakes(h.sessionID) && !h.loop.Turns.Busy()
-		})
-		h.loop.Turns.WaitForAsyncTurns(ctx)
-
-		if got := exhausted.Load(); got != 1 {
-			t.Fatalf("OnReadRecoveryExhausted calls = %d, want 1", got)
-		}
-		if got := h.promptCount.Load(); got != 1 {
-			t.Fatalf("automatic drain prompt count = %d, want 1", got)
-		}
-		if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
-			t.Fatal("expected no pending loop wakes after automatic deferred drain")
-		}
-		if h.loop.Nudges.sessionPendingQueue(h.sessionID).hasDeferred() {
-			t.Fatal("deferred queue still non-empty after automatic drain")
-		}
+	// 3. Arm an overlapping retry 2 (st.inFlight reaches 2) that exhausts and flips eligibility.
+	_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+	testutil.WaitFor(t, "overlapping second retry exhausted", func() bool {
+		return exhausted.Load() >= 1
 	})
 
-	t.Run("no_premature_delivery_during_overlapping_retries", func(t *testing.T) {
-		ctx := t.Context()
-		h := newWholeSetHarness(t, "sess-admit-overlap")
-		h.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
-		h.loop.Nudges.maxReadRetryAttempts = 2
-
-		persistentErr := errors.New("overlapping retry read failure")
-		releaseFirstRetry := make(chan struct{})
-		var releaseOnce sync.Once
-		releaseFirst := func() {
-			releaseOnce.Do(func() {
-				close(releaseFirstRetry)
-			})
-		}
-		t.Cleanup(releaseFirst)
-
-		var phase atomic.Int32 // 0=worker running, 1=read errors, 2=eligible
-		var firstRetryEntered atomic.Bool
-		var exhausted atomic.Int32
-		var promptFinished atomic.Bool
-		var quiescentAfterDelivery atomic.Int32
-
-		nudgeDeps := h.loop.Nudges.loopDeps()
-		nudgeDeps.OnReadRecoveryExhausted = func(_ context.Context, _ string, _ error) {
-			phase.Store(2)
-			exhausted.Add(1)
-		}
-		nudgeDeps.OnLoopQuiescent = func(_ context.Context, _ string) {
-			if promptFinished.Load() {
-				quiescentAfterDelivery.Add(1)
-			}
-		}
-		h.loop.Nudges.setDeps(nudgeDeps)
-
-		turnDeps := h.loop.Turns.loopDeps()
-		baseRunPrompt := turnDeps.RunPrompt
-		turnDeps.RunPrompt = func(runCtx context.Context, in HostWakeActionableInput) (*promptresult.Result, error) {
-			res, err := baseRunPrompt(runCtx, in)
-			promptFinished.Store(true)
-			return res, err
-		}
-		h.loop.Turns.setDeps(turnDeps)
-
-		cycleDeps := h.loop.Cycles.loopDeps()
-		cycleDeps.ParentWorkerReading = func(_ context.Context, _ *api.Session) (workeroutcomes.ParentReading, error) {
-			switch phase.Load() {
-			case 0:
-				return runningWorkerReading(h.projectID, h.sessionID, false, false), nil
-			case 1:
-				st := &h.loop.Nudges.sessionPendingQueue(h.sessionID).retry
-				st.mu.Lock()
-				inFlight := st.inFlight
-				st.mu.Unlock()
-				if inFlight > 0 && firstRetryEntered.CompareAndSwap(false, true) {
-					<-releaseFirstRetry
-					return workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, persistentErr
-				}
-				return workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, persistentErr
-			default:
-				return workeroutcomes.ParentReading{
-					ProjectID:            h.projectID,
-					CoordinatorSessionID: h.sessionID,
-					Known:                true,
-					Generation:           2,
-				}, nil
-			}
-		}
-		h.loop.Cycles.setDeps(cycleDeps)
-
-		// 1. Defer an unrelated ordinary wake while a worker is running.
-		_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
-		h.loop.Turns.WaitForAsyncTurns(ctx)
-		if !h.loop.Nudges.sessionPendingQueue(h.sessionID).hasDeferred() {
-			t.Fatal("expected unrelated worker deferral in deferred queue")
-		}
-
-		// 2. Start retry 1 and hold it in flight (st.inFlight == 1, st.armed == false).
-		phase.Store(1)
-		_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
-		testutil.WaitFor(t, "first retry entered in-flight delivery", firstRetryEntered.Load)
-
-		// 3. Arm an overlapping retry 2 (st.inFlight reaches 2) that exhausts and flips eligibility.
-		_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
-		testutil.WaitFor(t, "overlapping second retry exhausted", func() bool {
-			return exhausted.Load() >= 1
-		})
-
-		// Wait for retry 2 to decrement st.inFlight (2 -> 1) while retry 1 remains held.
-		st := &h.loop.Nudges.sessionPendingQueue(h.sessionID).retry
-		testutil.WaitFor(t, "overlapping second retry exits while first remains in flight", func() bool {
-			st.mu.Lock()
-			defer st.mu.Unlock()
-			return st.inFlight == 1 && !st.armed
-		})
-		h.loop.Turns.WaitForAsyncTurns(ctx)
-		if got := h.promptCount.Load(); got != 0 {
-			t.Fatalf("premature delivery while overlapping retry still in flight: prompts = %d", got)
-		}
-		if !h.loop.Nudges.sessionPendingQueue(h.sessionID).hasDeferred() {
-			t.Fatal("deferred wake drained prematurely while overlapping retry remained in flight")
-		}
-		if got := quiescentAfterDelivery.Load(); got != 0 {
-			t.Fatalf("post-delivery quiescence observed before release: %d", got)
-		}
-
-		// 4. Release retry 1 (st.inFlight 1 -> 0); automatic drain must now deliver once and quiesce.
-		releaseFirst()
-		testutil.WaitFor(t, "deferred wake drained automatically and loop quiescent after final retry", func() bool {
-			return promptFinished.Load() && quiescentAfterDelivery.Load() >= 1 && !h.loop.Nudges.HasPendingLoopWakes(h.sessionID) && !h.loop.Turns.Busy()
-		})
-		h.loop.Turns.WaitForAsyncTurns(ctx)
-
-		if got := exhausted.Load(); got != 1 {
-			t.Fatalf("OnReadRecoveryExhausted calls = %d, want 1", got)
-		}
-		if got := h.promptCount.Load(); got != 1 {
-			t.Fatalf("automatic drain prompt count = %d, want 1", got)
-		}
-		if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
-			t.Fatal("expected no pending loop wakes after final overlapping retry settled")
-		}
+	// Wait for retry 2 to decrement st.inFlight (2 -> 1) while retry 1 remains held.
+	st := &h.loop.Nudges.sessionPendingQueue(h.sessionID).retry
+	testutil.WaitFor(t, "overlapping second retry exits while first remains in flight", func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.inFlight == 1 && !st.armed
 	})
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+	if got := h.promptCount.Load(); got != 0 {
+		t.Fatalf("premature delivery while overlapping retry still in flight: prompts = %d", got)
+	}
+	if !h.loop.Nudges.sessionPendingQueue(h.sessionID).hasDeferred() {
+		t.Fatal("deferred wake drained prematurely while overlapping retry remained in flight")
+	}
+	if got := quiescentAfterDelivery.Load(); got != 0 {
+		t.Fatalf("post-delivery quiescence observed before release: %d", got)
+	}
+
+	// 4. Release retry 1 (st.inFlight 1 -> 0); automatic drain must now deliver once and quiesce.
+	releaseFirst()
+	testutil.WaitFor(t, "deferred wake drained automatically and loop quiescent after final retry", func() bool {
+		return promptFinished.Load() && quiescentAfterDelivery.Load() >= 1 && !h.loop.Nudges.HasPendingLoopWakes(h.sessionID) && !h.loop.Turns.Busy()
+	})
+	h.loop.Turns.WaitForAsyncTurns(ctx)
+
+	if got := exhausted.Load(); got != 1 {
+		t.Fatalf("OnReadRecoveryExhausted calls = %d, want 1", got)
+	}
+	if got := h.promptCount.Load(); got != 1 {
+		t.Fatalf("automatic drain prompt count = %d, want 1", got)
+	}
+	if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+		t.Fatal("expected no pending loop wakes after final overlapping retry settled")
+	}
 }
 
 func TestWakeAdmissionPredicate_LaterIndependentWakeRecoversWithoutInterveningPrompt(t *testing.T) {

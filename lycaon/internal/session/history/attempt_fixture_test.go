@@ -254,20 +254,6 @@ func (f *attemptFixture) drain(ctx context.Context) error {
 	return nil
 }
 
-// awaitSynthesis returns once a summarizer call is blocked on f.provider.release,
-// and fails if the scheduled work settles without making one.
-func (f *attemptFixture) awaitSynthesis(t *testing.T) {
-	t.Helper()
-	settled := make(chan error, 1)
-	ctx := t.Context()
-	go func() { settled <- f.drain(ctx) }()
-	select {
-	case <-f.provider.entered:
-	case err := <-settled:
-		t.Fatalf("work settled without starting synthesis (%v): %s", err, f.budget(t))
-	}
-}
-
 // budget describes the resolved budget the scheduled work ran under.
 func (f *attemptFixture) budget(t *testing.T) string {
 	t.Helper()
