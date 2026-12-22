@@ -197,11 +197,19 @@ type Service struct {
 // NewServiceForRuntime constructs a Service backed by an explicit Runtime
 // without requiring a staged WASI image on disk (for deterministic wiring tests).
 func NewServiceForRuntime(rt pythonruntime.Runtime) *Service {
+	return NewServiceForRuntimeWithCatalog(rt, "", pythoncatalog.ImageManifest{})
+}
+
+// NewServiceForRuntimeWithCatalog constructs a Service backed by an explicit
+// Runtime and test console-script catalog (for deterministic ModeCLI wiring tests).
+func NewServiceForRuntimeWithCatalog(rt pythonruntime.Runtime, imageDir string, catalog pythoncatalog.ImageManifest) *Service {
 	clk := pythonruntime.NewSystemClock()
 	screener := pythonevidence.TestSecretScreener{}
 	return &Service{
+		imageDir:        imageDir,
 		runtime:         rt,
 		runtimeManifest: &pythonruntime.ImageManifest{ImageID: "test-runtime"},
+		catalogManifest: catalog,
 		clock:           clk,
 		jobRegistry:     pythonadmission.NewMemorySessionJobRegistry(),
 		screener:        screener,

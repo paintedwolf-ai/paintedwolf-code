@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -302,12 +303,30 @@ func TestProjectRuleBlocksPytestMutationModeInProductionWiring(t *testing.T) {
 		)
 	recording := llmtest.NewRecordingClient(mock)
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
+	cliImageDir := t.TempDir()
+	distRel := "packages/testcli.dist-info"
+	testutil.FailErr(t, "create cli dist-info", os.MkdirAll(filepath.Join(cliImageDir, distRel), 0o700))
+	testutil.FailErr(t, "write cli entry_points", os.WriteFile(
+		filepath.Join(cliImageDir, distRel, "entry_points.txt"),
+		[]byte("[console_scripts]\npytest = pytest:console_main\nmarkdown-it = markdown_it.cli.parse:main\n"),
+		0o600,
+	))
 	var runnerCalls atomic.Int32
-	h.Commands.SetPortablePython(portablepython.NewServiceForRuntime(deterministicPythonRuntime{
-		calls:         &runnerCalls,
-		cliWriteFile:  spacedFile,
-		cliWriteBytes: "pytest-written\n",
-	}))
+	h.Commands.SetPortablePython(portablepython.NewServiceForRuntimeWithCatalog(
+		deterministicPythonRuntime{
+			calls:         &runnerCalls,
+			cliWriteFile:  spacedFile,
+			cliWriteBytes: "pytest-written\n",
+		},
+		cliImageDir,
+		pythoncatalog.ImageManifest{
+			PackagesRoot: "packages",
+			Distributions: []pythoncatalog.DistributionRecord{{
+				DistInfoPath:   distRel,
+				ConsoleScripts: []string{"pytest", "markdown-it"},
+			}},
+		},
+	))
 	srv := h.Server
 	projectDir := t.TempDir()
 	testutil.FailErr(t, "seed note", os.WriteFile(filepath.Join(projectDir, "note.txt"), []byte(readSentinel), 0o644))
