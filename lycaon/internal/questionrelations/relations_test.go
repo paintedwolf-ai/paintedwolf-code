@@ -235,7 +235,7 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 	seedSession(t, store, "worker-1", "coord-1")
 	if _, err := store.ExecContext(ctx, `
 		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
-		VALUES ('job-1', ?, 'coord-1', 'worker-1', 'implementer', '', '', 'completed', ?)`,
+		VALUES ('job-1', ?, 'coord-1', 'worker-1', 'implementer', '', '', 'complete', ?)`,
 		testdbseed.DefaultProjectID, now); err != nil {
 		testutil.FailErr(t, "seed job", err)
 	}
@@ -399,7 +399,7 @@ func TestDecisionRequirementVisibilityAndClearing(t *testing.T) {
 	seedSession(t, store, "worker-2", "coord-1")
 	if _, err := store.ExecContext(ctx, `
 		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
-		VALUES ('job-1', ?, 'coord-1', 'worker-1', 'implementer', '', '', 'needs_decision', ?)`,
+		VALUES ('job-1', ?, 'coord-1', 'worker-1', 'implementer', '', '', 'waiting', ?)`,
 		testdbseed.DefaultProjectID, now); err != nil {
 		testutil.FailErr(t, "seed job", err)
 	}
