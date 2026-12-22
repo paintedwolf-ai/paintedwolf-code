@@ -223,12 +223,20 @@ func scanReuseKey(scan api.CodeScan, baseSnapshotID string) (string, error) {
 func (s *RunStore) ensureAssessmentForScan(ctx context.Context, scan api.CodeScan) error {
 	identity, err := s.tx.queries.GetSecurityAssessmentIdentity(ctx, scan.AssessmentID)
 	if err == nil {
-		if identity.CanonicalPath != scan.CanonicalPath ||
-			identity.SourceSnapshotID != scan.SourceSnapshotID ||
-			identity.TargetKind != string(scan.TargetKind) {
-			return fmt.Errorf("security assessment %s does not match scan", scan.AssessmentID)
+		if identity.CanonicalPath == scan.CanonicalPath &&
+			identity.SourceSnapshotID == scan.SourceSnapshotID &&
+			identity.TargetKind == string(scan.TargetKind) {
+			return nil
 		}
-		return nil
+		// Secondary roots of a multi-root project pass carry their own
+		// canonical path and source snapshot while sharing the pass's
+		// assessment_id and target kind.
+		if identity.CanonicalPath != scan.CanonicalPath &&
+			identity.TargetKind == string(scan.TargetKind) &&
+			s.isMultiRootFullPass(ctx, scan.AssessmentID) {
+			return nil
+		}
+		return fmt.Errorf("security assessment %s does not match scan", scan.AssessmentID)
 	}
 	if !db.IsNoRows(err) {
 		return err
@@ -240,6 +248,18 @@ func (s *RunStore) ensureAssessmentForScan(ctx context.Context, scan api.CodeSca
 		Trigger: scan.Trigger, CreatedAt: scan.CreatedAt,
 	})
 	return err
+}
+
+func (s *RunStore) isMultiRootFullPass(ctx context.Context, passID string) bool {
+	if s == nil || s.tx.db == nil || strings.TrimSpace(passID) == "" {
+		return false
+	}
+	var count int
+	err := s.tx.db.QueryRowContext(ctx,
+		`SELECT json_array_length(required_roots_json) FROM security_full_passes WHERE id = ?`,
+		strings.TrimSpace(passID),
+	).Scan(&count)
+	return err == nil && count > 1
 }
 
 func insertRunFactsTx(ctx context.Context, tx *sql.Tx, scan api.CodeScan, baseSnapshotID string) error {
