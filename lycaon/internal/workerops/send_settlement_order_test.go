@@ -19,19 +19,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type liveJobReader struct {
-	store *worker.SQLStore
-}
-
-func (r liveJobReader) Get(id string) (*api.WorkerTask, bool) {
-	t, err := r.store.Get(context.Background(), id)
-	if err != nil || t == nil {
-		return nil, false
-	}
-	return t, true
-}
-
-func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLStore, *workerrecords.Store, *workerops.Service, workerrecords.Actor, workerrecords.Actor, string) {
+func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLQueue, *workerrecords.Store, *workerops.Service, workerrecords.Actor, workerrecords.Actor, string) {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "send_settlement.db")
 	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
@@ -41,9 +29,9 @@ func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLStore, *workerrecord
 		testdbseed.DefaultProjectID, ts, ts, ts)
 	testutil.FailErr(t, "insert child", err)
 
-	sqlSvc := worker.NewSQLServices(sqlDB, 4)
+	q := worker.NewSQLServices(sqlDB, 4).Queue
 	records := workerrecords.New(sqlDB)
-	sqlSvc.Store.SetWorkerRecords(records)
+	worker.SetSettlementContinuation(q, records, nil)
 
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	child := workerrecords.Actor{SessionID: "child", Role: workerrecords.RoleWorker, PrincipalID: "child"}
@@ -53,16 +41,16 @@ func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLStore, *workerrecord
 	testutil.FailErr(t, "create worker", err)
 
 	svc := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: liveJobReader{store: sqlSvc.Store}, Decisions: decisions{}},
+		Reader:     workerops.Reader{Records: records, Jobs: q, Decisions: decisions{}},
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    func(context.Context, string) error { return nil },
 		Agents:     func(string) (bool, bool) { return false, true },
 	}
-	return sqlDB, sqlSvc.Store, records, svc, coord, child, w.WorkerID
+	return sqlDB, q, records, svc, coord, child, w.WorkerID
 }
 
 // Invariant I17: across deterministic and concurrent interleavings of a send
-// (Service.Instruct) and a settlement (SQLStore.CompleteJob) on one worker,
+// (Service.Instruct) and a settlement (SQLQueue.Complete) on one worker,
 // an instruction committed first is counted by the settlement, one committed
 // after goes to the round the settlement admitted or starts one, and the
 // send receipt's round always equals the stored message's round.
@@ -70,9 +58,9 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 	for _, legStatus := range []string{"complete", "partial"} {
 		for iter := range 12 {
 			t.Run(fmt.Sprintf("%s-iter-%d", legStatus, iter), func(t *testing.T) {
-				_, store, records, svc, coord, child, workerID := newOrderedFixture(t)
+				_, q, records, svc, coord, child, workerID := newOrderedFixture(t)
 
-				_, err := store.Enqueue(t.Context(), api.WorkerTask{
+				_, err := q.Enqueue(t.Context(), api.WorkerTask{
 					ID: "job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
 					AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 					Prompt: "work", Brief: "initial brief", ExecutionTarget: api.ExecutionTargetLocal,
@@ -82,14 +70,14 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 					JobID: "job-1", ExecutionTarget: "local",
 				})
 				testutil.FailErr(t, "admit round 1", err)
-				claimed, err := store.ClaimNext(t.Context(), worker.ClaimRequest{
+				claimed, err := q.ClaimNext(t.Context(), worker.ClaimRequest{
 					ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal,
 				})
 				testutil.FailErr(t, "claim job-1", err)
 
 				enqueuer := func(ctx context.Context, rj workerops.RoundJob) (string, string, error) {
 					jobID := fmt.Sprintf("job-started-%d", iter)
-					_, err := store.Enqueue(ctx, api.WorkerTask{
+					_, err := q.Enqueue(ctx, api.WorkerTask{
 						ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
 						AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 						Prompt: rj.Instructions, Brief: rj.Worker.Charter.Goal, ExecutionTarget: api.ExecutionTargetLocal,
@@ -104,10 +92,10 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 				}
 
 				var (
-					receipt workerops.Receipt
-					sendErr error
-					comp    worker.JobCompletion
-					compErr error
+					receipt   workerops.Receipt
+					sendErr   error
+					committed bool
+					compErr   error
 				)
 				switch iter % 3 {
 				case 0:
@@ -115,10 +103,10 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 					receipt, sendErr = svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst"}, workerops.Instruction{
 						Worker: "surveyor", Instructions: "check edge case", Goal: "updated brief",
 					}, enqueuer)
-					comp, compErr = store.CompleteJob(t.Context(), "job-1", res, claimed.ClaimToken, api.WorkerMergeStatusNone, false, "", "", "")
+					committed, compErr = q.Complete(t.Context(), claimed, res)
 				case 1:
 					// Settlement before send.
-					comp, compErr = store.CompleteJob(t.Context(), "job-1", res, claimed.ClaimToken, api.WorkerMergeStatusNone, false, "", "", "")
+					committed, compErr = q.Complete(t.Context(), claimed, res)
 					receipt, sendErr = svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst"}, workerops.Instruction{
 						Worker: "surveyor", Instructions: "check edge case", Goal: "updated brief",
 					}, enqueuer)
@@ -137,7 +125,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 					go func() {
 						defer wg.Done()
 						<-start
-						comp, compErr = store.CompleteJob(t.Context(), "job-1", res, claimed.ClaimToken, api.WorkerMergeStatusNone, false, "", "", "")
+						committed, compErr = q.Complete(t.Context(), claimed, res)
 					}()
 					close(start)
 					wg.Wait()
@@ -145,7 +133,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 
 				testutil.FailErr(t, "send", sendErr)
 				testutil.FailErr(t, "complete", compErr)
-				if !comp.Committed {
+				if !committed {
 					t.Fatal("completion did not commit")
 				}
 
@@ -169,8 +157,8 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 				}
 				if receipt.Round == 1 {
 					// Committed before settlement -> counted by settlement -> in round 2's opening set!
-					if comp.NextRound != 2 {
-						t.Fatalf("send committed in round 1 but settlement admitted NextRound=%d, want 2", comp.NextRound)
+					if rounds[0].NextRound != 2 {
+						t.Fatalf("send committed in round 1 but round 1 NextRound=%d, want 2", rounds[0].NextRound)
 					}
 					frame, ok, err := records.RoundFrame(t.Context(), child)
 					testutil.FailErr(t, "round 2 frame", err)

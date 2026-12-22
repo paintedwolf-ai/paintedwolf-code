@@ -161,6 +161,7 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 
 func seedSettledRounds(t *testing.T, f *fixture, workerID, childID string, settledRounds int) {
 	t.Helper()
+	child := workerrecords.Actor{SessionID: childID, Role: workerrecords.RoleWorker, PrincipalID: childID}
 	for i := 1; i <= settledRounds; i++ {
 		jobID := fmt.Sprintf("job-%03d", i)
 		resID := fmt.Sprintf("result-%03d", i)
@@ -171,10 +172,12 @@ func seedSettledRounds(t *testing.T, f *fixture, workerID, childID string, settl
 			})
 			testutil.FailErr(t, "admit round 1", err)
 		} else {
-			_, err := f.store.AdmitRound(t.Context(), f.coord, op(fmt.Sprintf("start-%03d", i)), workerID, workerrecords.RoundSpec{
+			start, err := f.store.AdmitRound(t.Context(), f.coord, op(fmt.Sprintf("start-%03d", i)), workerID, workerrecords.RoundSpec{
 				JobID: jobID, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: fmt.Sprintf("round %d goal", i),
 			})
 			testutil.FailErr(t, "start round", err)
+			_, err = f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: workerID, Seq: start.InstructionSeq}}, workerrecords.ReadSourcePresented, fmt.Sprintf("resp-%03d", i))
+			testutil.FailErr(t, "read round opening", err)
 		}
 		f.insertResult(t, resID, jobID)
 		cp := ""
