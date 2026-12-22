@@ -26,7 +26,6 @@ func IsLongRunning(name string) bool {
 }
 
 var activityRoles = map[string]string{
-	"adjust_worker":                  "coordination",
 	"answer_decision":                "coordination",
 	"ask_user":                       "coordination",
 	"capture_page":                   "interface_test",
@@ -144,7 +143,6 @@ func Role(name string) string {
 }
 
 var actionLabels = map[string]string{
-	"adjust_worker":                  "Adjust worker",
 	"answer_decision":                "Answer decision",
 	"ask_user":                       "Ask you",
 	"capture_page":                   "Capture page",
@@ -305,7 +303,6 @@ var titleFallbacks = map[string]string{
 }
 
 var titleKeys = map[string][]string{
-	"adjust_worker":                  {"worker"},
 	"answer_decision":                {"answer"},
 	"ask_user":                       {"prompt"},
 	"capture_page":                   {"caption", "url", "project_dir"},
