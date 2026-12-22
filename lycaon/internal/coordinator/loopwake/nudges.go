@@ -24,7 +24,6 @@ type NudgesDeps struct {
 	HasQueuedKick           func(sessionID, kickID string) bool
 	OnLoopQuiescent         func(ctx context.Context, sessionID string)
 	OnReadRecoveryExhausted func(ctx context.Context, sessionID string, err error)
-	OnSettlementBlocked     func(ctx context.Context, sessionID, reason string)
 	QueueInform             func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope)
 }
 type Nudges struct {
@@ -693,10 +692,7 @@ func (l *Nudges) scheduleSettlementContinuation(
 			"worker_generation", key.workerGen,
 			"progress_version", key.progressVersion,
 		)
-		if onBlocked := l.loopDeps().OnSettlementBlocked; onBlocked != nil {
-			onBlocked(ctx, sessionID, "bounded_continuation_exhausted")
-		}
-		return UserTurnSettled
+		return UserTurnContinuationExhausted
 	}
 	st.count++
 	pending.seq = l.nextSequence()

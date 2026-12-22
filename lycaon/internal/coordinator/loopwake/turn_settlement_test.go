@@ -943,8 +943,6 @@ func TestLivenessWithoutFutureWorkerEventsAndBoundedHonestBlockage(t *testing.T)
 	h.loop.Subscriptions.SetClock(fakeProgramClock{h.clock})
 	h.setReading(workeroutcomes.ParentReading{Known: true, Generation: 0}, nil)
 
-	var blockedCount atomic.Int32
-	var blockedReason atomic.Value
 	deps := loopDepsForTest()
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
@@ -954,10 +952,6 @@ func TestLivenessWithoutFutureWorkerEventsAndBoundedHonestBlockage(t *testing.T)
 	}
 	deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 		return workeroutcomes.ParentReading{Known: true, Generation: 0}, nil
-	}
-	deps.OnSettlementBlocked = func(_ context.Context, _ string, reason string) {
-		blockedCount.Add(1)
-		blockedReason.Store(reason)
 	}
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		h.promptCount.Add(1)
@@ -990,18 +984,10 @@ func TestLivenessWithoutFutureWorkerEventsAndBoundedHonestBlockage(t *testing.T)
 		h.loop.Turns.WaitForAsyncTurns(t.Context())
 	}
 
-	// Repeated settlement of unchanged work reports exhaustion once.
-	for range 2 {
-		cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
-		if cont != UserTurnSettled {
-			t.Fatalf("exhausted continuation = %v, want UserTurnSettled", cont)
+	for _, want := range []UserTurnContinuation{UserTurnContinuationExhausted, UserTurnSettled} {
+		if got := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts); got != want {
+			t.Fatalf("exhausted continuation = %v, want %v", got, want)
 		}
-	}
-	if blockedCount.Load() != 1 {
-		t.Fatalf("OnSettlementBlocked count = %d, want 1", blockedCount.Load())
-	}
-	if got, _ := blockedReason.Load().(string); got != "bounded_continuation_exhausted" {
-		t.Fatalf("blocked reason = %q, want bounded_continuation_exhausted", got)
 	}
 	if h.promptCount.Load() != 2 {
 		t.Fatalf("prompts = %d, want 2 (no 3rd spin after exhaustion)", h.promptCount.Load())
