@@ -107,7 +107,15 @@ func TestOutputBoundarySites(t *testing.T) {
 	})
 	t.Run("stamp", func(t *testing.T) {
 		files := map[string]string{
-			"lycaon/internal/visual/sidecar.go": "package visual\nfunc AttachToolResult() {}\n",
+			"lycaon/internal/visual/sidecar.go": "package visual\nfunc AttachToolResult(id string) VisualArtifact { return VisualArtifact{ToolCallID: id} }\n",
+			"lycaon/internal/visual/storage_state.go": "package visual\nfunc metaFromRecord(rec VisualArtifact) VisualArtifact { return VisualArtifact{ToolCallID: rec.ToolCallID} }\n",
+			"lycaon/internal/coordinator/promptloop/tool_result_message.go": `package promptloop
+import "github.com/lycaon/lycaon/internal/visual"
+func attach() visual.VisualArtifact {
+ meta := visual.AttachToolResult("id")
+ return meta
+}
+`,
 		}
 		for rel, pkg := range map[string]string{
 			"tools/native/page/measure.go": "page",
@@ -126,12 +134,14 @@ func init() {
 `
 		}
 		tc := argumentCase{
-			"tool-visuals-attach-only-in-promptloop", "internal/visual/bypass.go",
+			"tool-visuals-attach-only-in-promptloop", "internal/visual/store.go",
 			`package visual
 type VisualArtifact struct{ ToolCallID, ID string }
+func LiveToolRecordingMeta(id string) VisualArtifact { return VisualArtifact{ToolCallID: id} }
+func prepareEntry(entry struct{ Meta VisualArtifact }) VisualArtifact { return VisualArtifact{ToolCallID: entry.Meta.ToolCallID} }
 func probe() { _ = VisualArtifact{$: "id"} }
-`, "ToolCallID", "ID", 3, files,
+`, "ToolCallID", "ID", 5, files,
 		}
-		tc.check(t)
+		tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":probe")
 	})
 }
