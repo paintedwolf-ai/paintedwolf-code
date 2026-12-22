@@ -246,10 +246,22 @@ func (r *WazeroRuntime) Close(ctx context.Context) error {
 // output/time/memory/work boundaries, settles the workspace adapter, and
 // releases all guest resources before returning.
 func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*ExecutionResult, error) {
+	// Module preparation is shared across invocations and has no guest budget.
+	var metered wazero.CompiledModule
+	if inv.Limits.MaxGuestWork > 0 && ctx.Err() == nil && (inv.StopLatch == nil || !inv.StopLatch.Stopped()) {
+		var err error
+		metered, err = r.meteredModule(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("compile metered wasm module: %w", err)
+		}
+	}
 	start := r.clock.Now()
-	execCtx, cancel := context.WithCancel(ctx)
+	var execCtx context.Context
+	var cancel context.CancelFunc
 	if inv.Limits.Timeout > 0 {
 		execCtx, cancel = context.WithTimeout(ctx, inv.Limits.Timeout)
+	} else {
+		execCtx, cancel = context.WithCancel(ctx)
 	}
 	defer cancel()
 
@@ -330,12 +342,10 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		runErr    error
 		peakPages uint32
 	)
-	if inv.Limits.MaxGuestWork > 0 {
-		targetMod, mErr := r.meteredModule(execCtx)
-		if mErr != nil {
-			return nil, fmt.Errorf("compile metered wasm module: %w", mErr)
-		}
-		mod, runErr = runMeteredWasmModule(execCtx, r.rt, targetMod, modCfg, inv.Limits.MaxGuestWork, meter, latch)
+	if execCtx.Err() != nil {
+		runErr = execCtx.Err()
+	} else if metered != nil {
+		mod, runErr = runMeteredWasmModule(execCtx, r.rt, metered, modCfg, inv.Limits.MaxGuestWork, meter, latch)
 	} else {
 		mod, runErr = r.rt.InstantiateModule(execCtx, r.compiled, modCfg)
 	}
