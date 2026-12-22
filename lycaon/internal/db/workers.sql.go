@@ -695,7 +695,7 @@ func (q *Queries) GetWorkerJobNames(ctx context.Context, jobID string) (GetWorke
 
 const getWorkerMessageBySeq = `-- name: GetWorkerMessageBySeq :one
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = ?1 AND seq = ?2
 `
@@ -718,7 +718,6 @@ func (q *Queries) GetWorkerMessageBySeq(ctx context.Context, arg GetWorkerMessag
 		&i.RoundOrdinal,
 		&i.Body,
 		&i.ArtifactRef,
-		&i.ReplyToSeq,
 		&i.NeedsReply,
 		&i.OperationID,
 		&i.CreatedAt,
@@ -1112,8 +1111,8 @@ func (q *Queries) InsertWorkerDependency(ctx context.Context, arg InsertWorkerDe
 const insertWorkerMessage = `-- name: InsertWorkerMessage :exec
 INSERT INTO worker_messages (
     id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-    body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    body, artifact_ref, needs_reply, operation_id, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerMessageParams struct {
@@ -1126,7 +1125,6 @@ type InsertWorkerMessageParams struct {
 	RoundOrdinal  sql.NullInt64 `json:"round_ordinal"`
 	Body          string        `json:"body"`
 	ArtifactRef   string        `json:"artifact_ref"`
-	ReplyToSeq    sql.NullInt64 `json:"reply_to_seq"`
 	NeedsReply    int64         `json:"needs_reply"`
 	OperationID   string        `json:"operation_id"`
 	CreatedAt     string        `json:"created_at"`
@@ -1143,7 +1141,6 @@ func (q *Queries) InsertWorkerMessage(ctx context.Context, arg InsertWorkerMessa
 		arg.RoundOrdinal,
 		arg.Body,
 		arg.ArtifactRef,
-		arg.ReplyToSeq,
 		arg.NeedsReply,
 		arg.OperationID,
 		arg.CreatedAt,
@@ -1431,7 +1428,7 @@ func (q *Queries) ListOpenWorkerLaneRefs(ctx context.Context) ([]string, error) 
 
 const listOutstandingWorkerMessages = `-- name: ListOutstandingWorkerMessages :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
 FROM worker_messages m
 LEFT JOIN worker_round_openings o
   ON o.worker_id = m.worker_id AND o.round = m.round_ordinal AND o.seq = m.seq
@@ -1483,7 +1480,6 @@ func (q *Queries) ListOutstandingWorkerMessages(ctx context.Context, arg ListOut
 			&i.RoundOrdinal,
 			&i.Body,
 			&i.ArtifactRef,
-			&i.ReplyToSeq,
 			&i.NeedsReply,
 			&i.OperationID,
 			&i.CreatedAt,
@@ -1780,7 +1776,7 @@ func (q *Queries) ListUnaccountedWorkerResultJobs(ctx context.Context, arg ListU
 
 const listUnappliedRoundInstructions = `-- name: ListUnappliedRoundInstructions :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
 FROM worker_messages m
 LEFT JOIN worker_message_reads r
   ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?1
@@ -1819,7 +1815,6 @@ func (q *Queries) ListUnappliedRoundInstructions(ctx context.Context, arg ListUn
 			&i.RoundOrdinal,
 			&i.Body,
 			&i.ArtifactRef,
-			&i.ReplyToSeq,
 			&i.NeedsReply,
 			&i.OperationID,
 			&i.CreatedAt,
@@ -2121,7 +2116,7 @@ func (q *Queries) ListWorkerMessageRepliesRange(ctx context.Context, arg ListWor
 
 const listWorkerMessagesBefore = `-- name: ListWorkerMessagesBefore :many
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = ?1 AND seq < ?2
 ORDER BY seq DESC LIMIT ?3
@@ -2152,7 +2147,6 @@ func (q *Queries) ListWorkerMessagesBefore(ctx context.Context, arg ListWorkerMe
 			&i.RoundOrdinal,
 			&i.Body,
 			&i.ArtifactRef,
-			&i.ReplyToSeq,
 			&i.NeedsReply,
 			&i.OperationID,
 			&i.CreatedAt,
@@ -2322,7 +2316,7 @@ func (q *Queries) ListWorkerResultDispositions(ctx context.Context, workerID str
 
 const listWorkerRoundOpeningMessages = `-- name: ListWorkerRoundOpeningMessages :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
 FROM worker_round_openings o
 JOIN worker_messages m ON m.worker_id = o.worker_id AND m.seq = o.seq
 WHERE o.worker_id = ?1 AND o.round = ?2
@@ -2353,7 +2347,6 @@ func (q *Queries) ListWorkerRoundOpeningMessages(ctx context.Context, arg ListWo
 			&i.RoundOrdinal,
 			&i.Body,
 			&i.ArtifactRef,
-			&i.ReplyToSeq,
 			&i.NeedsReply,
 			&i.OperationID,
 			&i.CreatedAt,
