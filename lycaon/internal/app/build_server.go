@@ -429,6 +429,25 @@ func (b *serveBuilder) wireOrchestrator() error {
 		Closure:                 b.sessions.Manager.Coordinator.ProgressClosure,
 		Arbiter:                 b.storage.Database,
 		DurableAdmissionReceipt: durableWorkerAdmissionLookup(b.storage.Database),
+		TaskLookup: func(_ context.Context, jobID string) (*api.WorkerTask, error) {
+			task, ok := b.workerRuntime.Tasks.Get(jobID)
+			if !ok || task == nil {
+				return nil, fmt.Errorf("worker task %s not found", jobID)
+			}
+			return task, nil
+		},
+		RecoverDeliver: guidanceRecoverDeliver(b.sessions.Manager.Coordinator.Guidance),
+	}
+	if b.startup.resources != nil {
+		recoveryOwner := &PresentationRecoveryOwner{
+			Database: b.storage.Database,
+			Scans:    b.sessions.Manager.Coordinator.Scans,
+			Recoverers: []PresentationRecoverer{
+				b.sessions.Manager.Coordinator.Scans,
+				workerOutcomes,
+			},
+		}
+		b.startup.resources.Track("presentation-recovery", 90, recoveryOwner.Start(b.startup.ctx))
 	}
 	bindWorkerOutcomeWatches(b, workerOutcomes)
 	var executor worker.WorkerExecutor = b.workerRuntime.Executor

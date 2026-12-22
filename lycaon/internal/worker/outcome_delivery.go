@@ -32,6 +32,8 @@ type SessionOutcomeBridge struct {
 	Inner                   OutcomeProjection
 	Arbiter                 PresentationTxDB
 	DurableAdmissionReceipt func(ctx context.Context, parentSessionID, jobID string, isLeg bool) (receiptID string, admitted bool, err error)
+	TaskLookup              func(ctx context.Context, jobID string) (*api.WorkerTask, error)
+	RecoverDeliver          func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error
 	OnJobRetired            func(ctx context.Context, childSessionID, jobID string)
 	OnWorkerWatchTerminal   func(ctx context.Context, parentSessionID, jobID, status, summary string) bool
 
@@ -160,13 +162,14 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 			return err
 		}
 		defer release()
-		env := anchor.Envelope{PresentationClaim: claim}
+		now := time.Now().UTC()
+		env := legFinishedEnvelope(task.LegID, now, claim)
 		if withEnv, ok := b.Loop.(interface {
 			NudgeLegFinishedWithEnvelope(context.Context, string, time.Time, string, anchor.Envelope) *actionoutcome.Ticket
 		}); ok {
-			_ = withEnv.NudgeLegFinishedWithEnvelope(ctx, parentID, time.Now().UTC(), task.LegID, env)
+			_ = withEnv.NudgeLegFinishedWithEnvelope(ctx, parentID, now, task.LegID, env)
 		} else {
-			b.Loop.NudgeLegFinished(ctx, parentID, time.Now().UTC(), task.LegID)
+			b.Loop.NudgeLegFinished(ctx, parentID, now, task.LegID)
 		}
 		return nil
 	}
@@ -290,6 +293,123 @@ func (b *SessionOutcomeBridge) arbitrateParentWake(ctx context.Context, parentID
 		ClaimGeneration: owner.Generation,
 	}
 	return true, claim, releaseFlight, nil
+}
+
+func legFinishedEnvelope(legID string, completedAt time.Time, claim *kick.PresentationClaim) anchor.Envelope {
+	id := strings.TrimSpace(legID)
+	env := anchor.Envelope{
+		Subject:           id,
+		PresentationClaim: claim,
+	}
+	if !completedAt.IsZero() {
+		t := completedAt
+		env.CompletedAt = &t
+	}
+	if id != "" {
+		env.Vars = map[string]any{"leg_id": id}
+	}
+	return env
+}
+
+// RecoverPresentation recovers an abandoned unadmitted worker_terminal or
+// worker_leg reservation through the same outcome owner and envelope builders
+// as first delivery. If authoritative task or leg facts are unavailable, it
+// returns an error before mutating arbitration or committing any message so
+// the claim remains recoverable.
+func (b *SessionOutcomeBridge) RecoverPresentation(ctx context.Context, p questionledgers.PendingPresentation) (bool, error) {
+	if b == nil {
+		return false, nil
+	}
+	var (
+		isLeg     bool
+		jobID     string
+		occTaskID string
+	)
+	switch {
+	case strings.HasPrefix(p.OccurrenceKey, "task:worker_terminal:"):
+		jobID = strings.TrimSpace(strings.TrimPrefix(p.OccurrenceKey, "task:worker_terminal:"))
+		occTaskID = "worker_terminal:" + jobID
+	case strings.HasPrefix(p.OccurrenceKey, "task:worker_leg:"):
+		isLeg = true
+		jobID = strings.TrimSpace(strings.TrimPrefix(p.OccurrenceKey, "task:worker_leg:"))
+		occTaskID = "worker_leg:" + jobID
+	default:
+		return false, nil
+	}
+	if jobID == "" {
+		return true, fmt.Errorf("worker recovery: empty job_id in %q", p.OccurrenceKey)
+	}
+	if b.TaskLookup == nil {
+		return true, fmt.Errorf("worker recovery for %s: task lookup unavailable", jobID)
+	}
+	task, err := b.TaskLookup(ctx, jobID)
+	if err != nil {
+		return true, fmt.Errorf("worker recovery lookup for %s: %w", jobID, err)
+	}
+	if task == nil {
+		return true, fmt.Errorf("worker recovery lookup for %s: task not found", jobID)
+	}
+	if isLeg && strings.TrimSpace(task.LegID) == "" {
+		return true, fmt.Errorf("worker leg recovery for %s: leg_id unavailable", jobID)
+	}
+	if b.Arbiter == nil || b.RecoverDeliver == nil {
+		return true, fmt.Errorf("worker recovery for %s: arbiter or delivery owner unavailable", jobID)
+	}
+
+	tx, err := b.Arbiter.BeginTx(ctx, nil)
+	if err != nil {
+		return true, fmt.Errorf("begin worker recovery tx for %s: %w", jobID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := questionledgers.ArbitratePresentation(
+		ctx, tx,
+		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: occTaskID},
+		p.DestinationSessionID,
+		questionledgers.Claimant{
+			Kind:          p.ClaimantKind,
+			ID:            p.ClaimantID,
+			ReceiptID:     p.ReceiptID,
+			AllowRecovery: true,
+		},
+	)
+	if err != nil {
+		return true, fmt.Errorf("arbitrate worker recovery for %s: %w", jobID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return true, fmt.Errorf("commit worker recovery for %s: %w", jobID, err)
+	}
+	if !res.Granted {
+		return true, nil
+	}
+	owner := res.Owner()
+	claim := &kick.PresentationClaim{
+		ArbitrationID:   res.ArbitrationID,
+		OccurrenceKey:   p.OccurrenceKey,
+		ClaimantKind:    string(owner.Kind),
+		ClaimantID:      owner.ID,
+		ClaimGeneration: owner.Generation,
+	}
+	if isLeg {
+		completedAt := time.Now().UTC()
+		if task.CompletedAt != nil && !task.CompletedAt.IsZero() {
+			completedAt = *task.CompletedAt
+		}
+		env := legFinishedEnvelope(task.LegID, completedAt, claim)
+		if err := b.RecoverDeliver(ctx, p.DestinationSessionID, anchor.LegFinished, env); err != nil {
+			return true, fmt.Errorf("deliver recovered worker leg %s: %w", jobID, err)
+		}
+		return true, nil
+	}
+	var env anchor.Envelope
+	if b.Results != nil {
+		env = b.Results.EnvelopeForTerminal(ctx, p.DestinationSessionID, jobID)
+	}
+	env.Subject = jobID
+	env.PresentationClaim = claim
+	if err := b.RecoverDeliver(ctx, p.DestinationSessionID, anchor.WorkerTaskFinished, env); err != nil {
+		return true, fmt.Errorf("deliver recovered worker terminal %s: %w", jobID, err)
+	}
+	return true, nil
 }
 
 type WorkerTerminalEvents interface {

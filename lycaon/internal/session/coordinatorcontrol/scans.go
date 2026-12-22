@@ -30,6 +30,8 @@ type Scans struct {
 	Arbiter                 interface{ BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error) }
 	DurableAdmissionReceipt func(ctx context.Context, sessionID, scanID string) (receiptID string, admitted bool, err error)
 	OnArbitrationError      func(ctx context.Context, sessionID, scanID string, err error)
+	ScanLookup              func(ctx context.Context, scanID string) (*api.CodeScan, error)
+	RecoverDeliver          func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error
 	WatchSessions           func(ctx context.Context) ([]string, error)
 	OnWatchScanFinished     func(ctx context.Context, sessionID string, scan api.CodeScan) bool
 
@@ -125,13 +127,9 @@ func (m *Scans) FinishedErr(ctx context.Context, scan api.CodeScan) error {
 			continue
 		}
 		wokeWait[sessionID] = true
-		_ = loop.Nudges.NudgeScanFinishedTicket(ctx, sessionID, scan.ID, anchor.Envelope{
-			PresentationClaim: claim,
-			ScanID:            scan.ID,
-			ScanStatus:        string(scan.Status),
-			ScanCategories:    scanCategoriesLabel(scan.Categories),
-			ScanFindingsCount: scan.FindingsCount,
-		})
+		env := scanFinishedEnvelope(scan)
+		env.PresentationClaim = claim
+		_ = loop.Nudges.NudgeScanFinishedTicket(ctx, sessionID, scan.ID, env)
 		release()
 	}
 	if m.WatchSessions != nil && m.OnWatchScanFinished != nil {
@@ -232,6 +230,81 @@ func (m *Scans) arbitrateScanPresentation(ctx context.Context, sessionID, scanID
 		ClaimGeneration: owner.Generation,
 	}
 	return true, claim, releaseFlight, nil
+}
+
+func scanFinishedEnvelope(scan api.CodeScan) anchor.Envelope {
+	return anchor.Envelope{
+		Subject:           scan.ID,
+		ScanID:            scan.ID,
+		ScanStatus:        string(scan.Status),
+		ScanCategories:    scanCategoriesLabel(scan.Categories),
+		ScanFindingsCount: scan.FindingsCount,
+	}
+}
+
+// RecoverPresentation recovers an abandoned unadmitted scan_done reservation
+// using the same ScanLookup and scanFinishedEnvelope path as first delivery.
+// If authoritative scan facts are unavailable, it returns an error before
+// mutating arbitration or committing any message so the claim stays recoverable.
+func (m *Scans) RecoverPresentation(ctx context.Context, p questionledgers.PendingPresentation) (bool, error) {
+	if m == nil || !strings.HasPrefix(p.OccurrenceKey, "task:scan_done:") {
+		return false, nil
+	}
+	scanID := strings.TrimSpace(strings.TrimPrefix(p.OccurrenceKey, "task:scan_done:"))
+	if scanID == "" {
+		return true, fmt.Errorf("scan recovery: empty scan_id in %q", p.OccurrenceKey)
+	}
+	if m.ScanLookup == nil {
+		return true, fmt.Errorf("scan recovery for %s: scan lookup unavailable", scanID)
+	}
+	scan, err := m.ScanLookup(ctx, scanID)
+	if err != nil {
+		return true, fmt.Errorf("scan recovery lookup for %s: %w", scanID, err)
+	}
+	if scan == nil {
+		return true, fmt.Errorf("scan recovery lookup for %s: scan not found", scanID)
+	}
+	if m.Arbiter == nil || m.RecoverDeliver == nil {
+		return true, fmt.Errorf("scan recovery for %s: arbiter or delivery owner unavailable", scanID)
+	}
+	tx, err := m.Arbiter.BeginTx(ctx, nil)
+	if err != nil {
+		return true, fmt.Errorf("begin scan recovery tx for %s: %w", scanID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := questionledgers.ArbitratePresentation(
+		ctx, tx,
+		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:" + scanID},
+		p.DestinationSessionID,
+		questionledgers.Claimant{
+			Kind:          p.ClaimantKind,
+			ID:            p.ClaimantID,
+			ReceiptID:     p.ReceiptID,
+			AllowRecovery: true,
+		},
+	)
+	if err != nil {
+		return true, fmt.Errorf("arbitrate scan recovery for %s: %w", scanID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return true, fmt.Errorf("commit scan recovery for %s: %w", scanID, err)
+	}
+	if !res.Granted {
+		return true, nil
+	}
+	owner := res.Owner()
+	env := scanFinishedEnvelope(*scan)
+	env.PresentationClaim = &kick.PresentationClaim{
+		ArbitrationID:   res.ArbitrationID,
+		OccurrenceKey:   p.OccurrenceKey,
+		ClaimantKind:    string(owner.Kind),
+		ClaimantID:      owner.ID,
+		ClaimGeneration: owner.Generation,
+	}
+	if err := m.RecoverDeliver(ctx, p.DestinationSessionID, anchor.ScanFinished, env); err != nil {
+		return true, fmt.Errorf("deliver recovered scan %s: %w", scanID, err)
+	}
+	return true, nil
 }
 
 func scanCategoriesLabel(categories []api.ScanCategory) string {

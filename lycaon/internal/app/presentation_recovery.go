@@ -111,6 +111,19 @@ func durableScanAdmissionLookup(database *db.Store) func(ctx context.Context, se
 	}
 }
 
+// guidanceRecoverDeliver binds recovery delivery to the real guidancedelivery
+// admission owner so recovered wakes commit through the same transcript path as
+// first delivery.
+func guidanceRecoverDeliver(guidance *guidancedelivery.Service) func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error {
+	return func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error {
+		if guidance == nil {
+			return errors.New("guidance delivery service unavailable")
+		}
+		guidance.Emit(ctx, sessionID, inform, env)
+		return guidance.DeliverPending(ctx, sessionID)
+	}
+}
+
 // settleAdmittedKickPresentation records durable host-kick admission (backed by
 // a committed transcript message ID) and settles presentation_arbitrations using
 // the exact original typed claim carried through kick admission. Persistence
@@ -233,14 +246,21 @@ func RecoverPendingPresentations(
 	return errors.Join(errs...)
 }
 
+// PresentationRecoverer is implemented by each typed outcome owner (scans,
+// worker outcomes) so restart recovery reuses the exact same fact lookup and
+// envelope construction as first delivery without a duplicate prefix table.
+type PresentationRecoverer interface {
+	RecoverPresentation(ctx context.Context, p questionledgers.PendingPresentation) (handled bool, err error)
+}
+
 // PresentationRecoveryOwner is the production owner that reconciles durable
-// admitted presentations and redelivers abandoned unadmitted reservations
-// across restarts with fenced ownership, surfacing all recovery failures.
+// admitted presentations and delegates unadmitted reservations to the same
+// typed outcome owners that perform first delivery, surfacing all failures.
 type PresentationRecoveryOwner struct {
-	Database *db.Store
-	Guidance *guidancedelivery.Service
-	Scans    *coordinatorcontrol.Scans
-	OnError  func(error)
+	Database   *db.Store
+	Scans      *coordinatorcontrol.Scans
+	Recoverers []PresentationRecoverer
+	OnError    func(error)
 }
 
 // RecoverOnce runs one recovery pass across pending scan retries and durable
@@ -270,86 +290,18 @@ func (o *PresentationRecoveryOwner) RecoverOnce(ctx context.Context) error {
 	return err
 }
 
-// redispatchUnadmitted fences an abandoned unadmitted reservation by bumping
-// claim_generation and redelivers directly through the real admission owner
-// without requiring an in-memory waiter or fresh producer callback.
 func (o *PresentationRecoveryOwner) redispatchUnadmitted(ctx context.Context, p questionledgers.PendingPresentation) error {
-	if o.Guidance == nil || o.Database == nil {
-		return nil
-	}
-	occTaskID := strings.TrimPrefix(p.OccurrenceKey, "task:")
-	var (
-		informID anchor.ID
-		env      anchor.Envelope
-	)
-	switch {
-	case strings.HasPrefix(occTaskID, "scan_done:"):
-		scanID := strings.TrimPrefix(occTaskID, "scan_done:")
-		informID = anchor.ScanFinished
-		env = anchor.Envelope{Subject: scanID, ScanID: scanID}
-		var status string
-		var findings int
-		if err := o.Database.QueryRowContext(ctx,
-			`SELECT status, findings_count FROM code_scans WHERE id = ?`, scanID,
-		).Scan(&status, &findings); err == nil {
-			env.ScanStatus = status
-			env.ScanFindingsCount = findings
+	for _, r := range o.Recoverers {
+		if r == nil {
+			continue
 		}
-	case strings.HasPrefix(occTaskID, "worker_terminal:"):
-		jobID := strings.TrimPrefix(occTaskID, "worker_terminal:")
-		informID = anchor.WorkerTaskFinished
-		env = anchor.Envelope{Subject: jobID}
-	case strings.HasPrefix(occTaskID, "worker_leg:"):
-		jobID := strings.TrimPrefix(occTaskID, "worker_leg:")
-		informID = anchor.LegFinished
-		subject := jobID
-		var legID string
-		if err := o.Database.QueryRowContext(ctx,
-			`SELECT COALESCE(leg_id, '') FROM worker_jobs WHERE id = ?`, jobID,
-		).Scan(&legID); err == nil && strings.TrimSpace(legID) != "" {
-			subject = strings.TrimSpace(legID)
+		handled, err := r.RecoverPresentation(ctx, p)
+		if err != nil {
+			return err
 		}
-		env = anchor.Envelope{Subject: subject, Vars: map[string]any{"leg_id": subject}}
-	default:
-		return nil
-	}
-
-	tx, err := o.Database.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin fenced redispatch tx for %s: %w", p.OccurrenceKey, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	res, err := questionledgers.ArbitratePresentation(
-		ctx, tx,
-		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: occTaskID},
-		p.DestinationSessionID,
-		questionledgers.Claimant{
-			Kind:          p.ClaimantKind,
-			ID:            p.ClaimantID,
-			ReceiptID:     p.ReceiptID,
-			AllowRecovery: true,
-		},
-	)
-	if err != nil {
-		return fmt.Errorf("fenced redispatch arbitrate for %s: %w", p.OccurrenceKey, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit fenced redispatch for %s: %w", p.OccurrenceKey, err)
-	}
-	if !res.Granted {
-		return nil
-	}
-	owner := res.Owner()
-	env.PresentationClaim = &kick.PresentationClaim{
-		ArbitrationID:   res.ArbitrationID,
-		OccurrenceKey:   p.OccurrenceKey,
-		ClaimantKind:    string(owner.Kind),
-		ClaimantID:      owner.ID,
-		ClaimGeneration: owner.Generation,
-	}
-	o.Guidance.Emit(ctx, p.DestinationSessionID, informID, env)
-	if err := o.Guidance.DeliverPending(ctx, p.DestinationSessionID); err != nil {
-		return fmt.Errorf("deliver redispatched presentation %s: %w", p.OccurrenceKey, err)
+		if handled {
+			return nil
+		}
 	}
 	return nil
 }
