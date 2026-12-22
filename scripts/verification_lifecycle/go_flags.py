@@ -1,7 +1,14 @@
 """Go build and concurrency options shared by admission, compilation and test execution."""
 
 from dataclasses import dataclass
+import hashlib
+import os
+from pathlib import Path
 import shlex
+import sys
+
+CGO_ANALYSIS_DIR_DEFINE = "-DPW_GO_ANALYSIS_DIR="
+DEFAULT_CGO_CFLAGS = ("-g", "-O2")
 
 
 @dataclass(frozen=True)
@@ -44,3 +51,33 @@ def go_flags(environment, flags=()):
     if not any(name == "-trimpath" for name, _ in inherited):
         defaults = ("-trimpath", *defaults)
     return GoFlags(fixed, defaults, race)
+
+
+def cgo_analysis_cflags(environment, directory):
+    """Key cgo GOCACHE entries to the analyzed directory without disabling -trimpath.
+
+    Under -trimpath, cmd/go omits the package directory from the build-cache
+    action ID, yet cmd/cgo still emits absolute //line directives in generated
+    .cgo1.go files. Scoping CGO_CFLAGS to the resolved directory isolates only
+    cgo packages so static analyzers never read //line paths from another
+    checkout or deleted snapshot slot.
+    """
+    existing = environment.get("CGO_CFLAGS", "").strip()
+    tokens = shlex.split(existing) if existing else list(DEFAULT_CGO_CFLAGS)
+    kept = [token for token in tokens if not token.startswith(CGO_ANALYSIS_DIR_DEFINE)]
+    digest = hashlib.sha256(str(Path(directory).resolve()).encode("utf-8")).hexdigest()[:12]
+    return shlex.join([*kept, f"{CGO_ANALYSIS_DIR_DEFINE}{digest}"])
+
+
+def cgo_analysis_environment(environment, directory):
+    """Return an environment whose cgo GOCACHE entries belong to directory."""
+    env = dict(environment)
+    env["CGO_CFLAGS"] = cgo_analysis_cflags(environment, directory)
+    return env
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "cgo-cflags":
+        sys.stdout.write(cgo_analysis_cflags(os.environ, sys.argv[2]) + "\n")
+    else:
+        raise SystemExit("usage: go_flags.py cgo-cflags <directory>")
