@@ -506,7 +506,9 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 					t.Fatalf("seed=%d step=%d: outcome mismatch before=%q after=%q want=%q",
 						seed, step, beforeView.LatestMatch.Outcome, afterView.LatestMatch.Outcome, wantOutcome)
 				}
-				if gotStatus, _ := afterView.LatestMatch.Evidence["status"].(string); gotStatus != wantStatus {
+				var evidence map[string]any
+				testutil.FailErr(t, "unmarshal after evidence", json.Unmarshal(afterView.LatestMatch.Evidence, &evidence))
+				if gotStatus, _ := evidence["status"].(string); gotStatus != wantStatus {
 					t.Fatalf("seed=%d step=%d: after status=%q want=%q", seed, step, gotStatus, wantStatus)
 				}
 			}
