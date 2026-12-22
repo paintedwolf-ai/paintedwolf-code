@@ -3,7 +3,6 @@ package forbiddencalls
 import (
 	"go/ast"
 	"regexp"
-	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -96,18 +95,7 @@ var projectFiles = []invariants.Invariant{{
 	// AGENTS.md changes go through the reviewed file-change path.
 	Name:    "no-hardcoded-agents-md-writes",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect")},
-	Check: func(r *invariants.Run) {
-		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
-				if invariants.CalleeName(call) != "WriteFile" || len(call.Args) == 0 {
-					return
-				}
-				if target, ok := invariants.StringLit(call.Args[0]); ok && strings.Contains(target, "AGENTS.md") {
-					r.ReportAt(call.Pos(), "writes AGENTS.md outside the reviewed file-change path")
-				}
-			})
-		}
-	},
+	Check:   checkInstructionWrites,
 }, {
 	// Source recording receives its history, command and checkpoint ports
 	// explicitly; it never recovers them from the recorder by assertion.

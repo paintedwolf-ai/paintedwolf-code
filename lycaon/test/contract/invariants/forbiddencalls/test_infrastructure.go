@@ -549,11 +549,8 @@ var surveyTools = []invariants.Invariant{{
 			{Pkg: "io/fs", Name: "WalkDir"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools/native", "internal/repomap", "internal/workspace", "internal/sandbox") {
-			if f.Rel == "internal/sandbox/survey_walk.go" {
-				continue
-			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "raw %s; walk through sandbox.SurveyWalk", ref.Object)
+				r.ReportKey(f.Site(ref.Pos), ref.Pos, "raw %s, walk through sandbox.SurveyWalk", ref.Object)
 			}, walkDirTargets...)
 		}
 	},

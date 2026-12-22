@@ -42,16 +42,10 @@ var processLifetime = []invariants.Invariant{{
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, "os/exec.LookPath searches the process PATH; use internal/exec")
 			}, lookPath)
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					// Call-only: value uses (such as an injected lookup) have no argument to inspect.
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
-				if len(call.Args) > 0 {
-					if value, _ := invariants.StringLit(call.Args[0]); value == "PATH" {
-						r.ReportAt(call.Pos(), "os.%s(\"PATH\") reads the process PATH; use exec.EffectivePathValue", ref.Object.Name)
-					}
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("an injected lookup does not select an environment key"), func(call *ast.CallExpr, id invariants.Identity) {
+				key, status := r.StringValue(f, r.Argument(call, 0), invariants.AcceptUse("runtime keys do not hardcode PATH"))
+				if status == invariants.StringConstant && key == "PATH" {
+					r.ReportKey(f.Site(call.Pos()), call.Pos(), "os.%s(\"PATH\") reads the process PATH, use exec.EffectivePathValue", id.Name)
 				}
 			}, envTargets...)
 		}
