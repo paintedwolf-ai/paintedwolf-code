@@ -118,14 +118,17 @@ func TestCompactionColdStartReservesStaticStack(t *testing.T) {
 	if got <= transcript {
 		t.Fatalf("cold-start budget = %d, want above the transcript estimate %d", got, transcript)
 	}
-	want := transcript + compaction.ResolveColdStartOverhead("")
+	receiver := *sess
+	receiver.ProviderID, receiver.Model = mgr.Runner.History.Model(ctx, sess)
+	cfg := mgr.Runner.History.Limits.Compaction(ctx, &receiver)
+	want := transcript + cfg.ColdStartOverhead(compaction.ResolveColdStartOverhead(""))
 	if got != want {
 		t.Fatalf("cold-start budget = %d want %d", got, want)
 	}
 
 	// Once an observation exists the ratio supersedes the flat reserve, and it
 	// tracks growth instead of staying constant.
-	mgr.Runner.History.ObserveTokens(sess.ID, sess.ProviderID, sess.Model, transcript*2, transcript)
+	mgr.Runner.History.ObserveTokens(sess.ID, receiver.ProviderID, receiver.Model, transcript*2, transcript)
 	if scaled := mgr.Runner.History.BudgetTokens(ctx, sess, transcript); scaled != transcript*2 {
 		t.Fatalf("calibrated budget = %d want %d", scaled, transcript*2)
 	}
