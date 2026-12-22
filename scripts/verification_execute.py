@@ -246,6 +246,7 @@ class StageEvents:
         self.fixed_packages = bool(packages)
         self.tail = PackageTail(packages)
         self.selection = None
+        self.floor = None
         self.paths["starts"] = Path(events).with_suffix(".starts")
         self.offsets = dict.fromkeys(self.paths, 0)
         self.partial = dict.fromkeys(self.paths, b"")
@@ -289,6 +290,13 @@ class StageEvents:
                                     for k in ("GO_TEST_P", "GOMAXPROCS")):
                     self.tail = PackageTail(packages)
                     self.selection = (packages, bounds)
+                    floor = event.get("floor")
+                    self.floor = floor if isinstance(floor, int) and not isinstance(floor, bool) and floor > 0 else None
+                    raw_path = event.get("raw")
+                    if isinstance(raw_path, str) and raw_path:
+                        self.paths["raw"] = Path(raw_path)
+                        self.offsets["raw"] = 0
+                        self.partial["raw"] = b""
                 continue
             self.tail.started(event.get("package"), event.get("workers"))
         for event in self.lines("raw"):
@@ -310,7 +318,9 @@ class StageEvents:
             packages, bounds = self.selection
             self.selection = None
             width = useful_width(workers, packages, bounds, {})
-            return width if remaining is None else min(width, remaining)
+            remaining = width if remaining is None else min(width, remaining)
+        if remaining is not None and self.floor is not None:
+            remaining = max(remaining, self.floor)
         return remaining
 
 
@@ -607,7 +617,8 @@ class Executor:
         env = {k: v for k, v in os.environ.items()
                if k not in {"PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS",
                             "PW_TEST_STAGE_PROGRESS", "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_STAGE_EVENTS",
-                            "PW_TEST_NESTED_STAGE_RAW", "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES"}}
+                            "PW_TEST_NESTED_STAGE_RAW", "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES",
+                            "PW_TEST_NESTED_FLOOR"}}
         if spec.get("progress"):
             env["PW_TEST_STAGE_PROGRESS"] = str(self.directory / (stage_id + "-progress.log"))
         artifacts = None

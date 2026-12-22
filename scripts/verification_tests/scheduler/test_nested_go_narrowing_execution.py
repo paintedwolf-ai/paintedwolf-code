@@ -45,20 +45,38 @@ class NestedGoCallerOptInTests(unittest.TestCase):
              "github.com/lycaon/lycaon/test/contract/maintainability"],
         )
 
-    def test_coverage_changes_marks_only_final_nested_run(self):
+    def test_coverage_changes_floors_first_run_and_caps_follow_up_width(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            base_env = {"PW_TEST_NESTED_PACKAGES": '["stale"]', "PW_TEST_NESTED_FLOOR": "9",
+                        "PW_TEST_WORKERS": "12", "GO_TEST_P": "12", "GO_TEST_PARALLEL": "1",
+                        "GOMAXPROCS": "1", "GOFLAGS": "-trimpath -p=12"}
             with patch.object(coverage_changes, "artifact_root", return_value=root), \
-                    patch.dict(os.environ, {"PW_TEST_NESTED_PACKAGES": '["stale"]'}), \
+                    patch.dict(os.environ, base_env), \
                     patch.object(coverage_changes.subprocess, "call", return_value=1) as call:
-                coverage_changes.measure_go("first", {"m/a"}, {"m/a"}, "m", final=False)
+                coverage_changes.measure_go("unmarked", {"m/a"}, {"m/a"}, "m", final=False)
                 self.assertNotIn("PW_TEST_NESTED_PACKAGES", call.call_args.kwargs["env"])
-                coverage_changes.measure_go("last", {"m/a"}, {"m/a"}, "m", final=True)
-                self.assertEqual(json.loads(call.call_args.kwargs["env"]["PW_TEST_NESTED_PACKAGES"]), ["m/a"])
+                self.assertNotIn("PW_TEST_NESTED_FLOOR", call.call_args.kwargs["env"])
+
+                coverage_changes.measure_go("floored", {"m/a"}, {"m/a"}, "m", final=False, floor=4)
+                floored_env = call.call_args.kwargs["env"]
+                self.assertEqual(json.loads(floored_env["PW_TEST_NESTED_PACKAGES"]), ["m/a"])
+                self.assertEqual(floored_env["PW_TEST_NESTED_FLOOR"], "4")
+                self.assertEqual(floored_env["PW_TEST_WORKERS"], "12")
+                self.assertEqual(floored_env["GO_TEST_P"], "12")
+
+                coverage_changes.measure_go("second", {"m/a"}, {"m/a"}, "m", final=True, max_workers=4)
+                second_env = call.call_args.kwargs["env"]
+                self.assertEqual(json.loads(second_env["PW_TEST_NESTED_PACKAGES"]), ["m/a"])
+                self.assertNotIn("PW_TEST_NESTED_FLOOR", second_env)
+                self.assertEqual(second_env["PW_TEST_WORKERS"], "4")
+                self.assertEqual(second_env["GO_TEST_P"], "4")
+                self.assertIn("-p=4", second_env["GOFLAGS"])
 
         packages = {
             "m/a": {"dir": "lycaon/a", "imports": set(), "test_imports": set(), "tested": True},
-            "m/b": {"dir": "lycaon/b", "imports": {"m/a"}, "test_imports": set(), "tested": True},
+            **{f"m/b{i}": {"dir": f"lycaon/b{i}", "imports": {"m/a"}, "test_imports": set(), "tested": True}
+               for i in range(6)},
         }
         scope = change_report.Scope("product", "base", ["lycaon/a/a.go"])
         with patch.object(coverage_changes, "go_changed_files", return_value=["lycaon/a/a.go"]), \
@@ -72,9 +90,14 @@ class NestedGoCallerOptInTests(unittest.TestCase):
                 patch.object(coverage_changes, "measure_go",
                              side_effect=[{"lycaon/a/a.go": [("1.1", "20.1", 20, False)]},
                                           {"lycaon/a/a.go": [("1.1", "20.1", 20, True)]}]) as measure:
-            coverage_changes.run_go(scope)
-        self.assertEqual([(c.args[0], c.kwargs["final"]) for c in measure.call_args_list],
-                         [("changes-go", False), ("changes-go-importers", True)])
+            findings, failed, _ = coverage_changes.run_go(scope)
+        self.assertFalse(failed, findings)
+        self.assertEqual(
+            [(c.args[0], c.kwargs["final"], c.kwargs["floor"], c.kwargs.get("max_workers"))
+             for c in measure.call_args_list],
+            [("changes-go", False, coverage_changes.FIRST_RUN_FLOOR, None),
+             ("changes-go-importers", True, None, coverage_changes.FIRST_RUN_FLOOR)],
+        )
 
 
 class NestedGoNarrowingUnitTests(TerminalFixture):
@@ -120,6 +143,50 @@ class NestedGoNarrowingUnitTests(TerminalFixture):
                     {"at": 100, "workers": 3}, {"at": 100, "workers": 2}, {"at": 100, "workers": 1}]})
                 with self._reserve("third", "writer", "cov", 1) as writer:
                     self.assertFalse(writer.try_acquire())
+
+    def test_floored_first_run_holds_floor_and_second_final_run_narrows_to_one(self):
+        raw1 = self.root / "raw-1.json"
+        raw2 = self.root / "raw-2.json"
+        watcher = StageEvents(self.root / "events", self.root / "raw")
+
+        def record(path, **event):
+            with path.open("a") as stream:
+                print(json.dumps(event), file=stream)
+            Executor.early_failures(None, job)
+
+        with patch("verification_resources.capacity", return_value=12), patch("verification_resources.time.time", return_value=100):
+            with self._reserve("first", "coverage:changes", "go", 12) as stage:
+                self.assertTrue(stage.try_acquire())
+                job = {"events": watcher, "reservation": stage, "result": {"workers": 12}}
+                first_pkgs = [f"example.com/m/p{i}" for i in range(6)]
+                record(watcher.paths["starts"], packages=first_pkgs, bounds={"GO_TEST_P": 12, "GOMAXPROCS": 1},
+                       floor=4, raw=str(raw1))
+                self.assertEqual(stage.entry["workers"], 6)
+                for pkg in first_pkgs:
+                    record(watcher.paths["starts"], package=pkg, workers=1)
+                record(raw1, Package="example.com/m/p0", Action="pass")
+                self.assertEqual(stage.entry["workers"], 5)
+                record(raw1, Package="example.com/m/p1", Action="pass")
+                self.assertEqual(stage.entry["workers"], 4)
+                # Further settlements in run 1 must not drop below the floor of 4.
+                for pkg in first_pkgs[2:]:
+                    record(raw1, Package=pkg, Action="pass")
+                    self.assertEqual(stage.entry["workers"], 4)
+
+                # Second (final) run starts within the held 4 workers and has no floor.
+                second_pkgs = ["example.com/m/imp1", "example.com/m/imp2", "example.com/m/imp3"]
+                record(watcher.paths["starts"], packages=second_pkgs, bounds={"GO_TEST_P": 4, "GOMAXPROCS": 1},
+                       raw=str(raw2))
+                self.assertEqual(stage.entry["workers"], 3)
+                for pkg in second_pkgs:
+                    record(watcher.paths["starts"], package=pkg, workers=1)
+                record(raw2, Package="example.com/m/imp1", Action="pass")
+                self.assertEqual(stage.entry["workers"], 2)
+                record(raw2, Package="example.com/m/imp2", Action="pass")
+                self.assertEqual(stage.entry["workers"], 1)
+                record(raw2, Package="example.com/m/imp3", Action="pass")
+                self.assertEqual(stage.entry["workers"], 1)
+                self.assertEqual([entry["workers"] for entry in job["result"]["released"]], [6, 5, 4, 3, 2, 1])
 
     def test_task_stage_without_nested_go_run_keeps_its_grant(self):
         watcher = StageEvents(self.root / "events", self.root / "raw")
@@ -274,8 +341,12 @@ print(json.dumps({{"Action": "pass", "Package": "fixture/a"}}))
         self.assertEqual(marked_call["package_starts"], str(marked_dir / "events.starts"))
         self.assertIsNone(marked_call["nested_packages"])
         selection = json.loads((marked_dir / "events.starts").read_text().strip())
-        self.assertEqual(selection, {"packages": ["fixture/a"], "bounds": {"GO_TEST_P": 6, "GOMAXPROCS": 1}})
-        self.assertTrue((marked_dir / "go.json").exists())
+        self.assertEqual(selection["packages"], ["fixture/a"])
+        self.assertEqual(selection["bounds"], {"GO_TEST_P": 6, "GOMAXPROCS": 1})
+        self.assertNotIn("floor", selection)
+        raw_path = Path(selection["raw"])
+        self.assertEqual(raw_path.parent, marked_dir)
+        self.assertTrue(raw_path.exists())
 
 
 class NestedGoNarrowingBatchTests(BatchFixture):
