@@ -112,7 +112,7 @@ func (b *serveBuilder) bindCoordinationReaders(ctx context.Context, tctx tools.T
 	if roster := b.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {
 		deps.Workers = roster
 	}
-	if overlays := b.newOverlaySource(tctx); overlays != nil {
+	if overlays := b.newOverlaySource(tctx, isWorker, workerID); overlays != nil {
 		deps.Overlays = overlays
 	}
 	if b.workflows != nil {

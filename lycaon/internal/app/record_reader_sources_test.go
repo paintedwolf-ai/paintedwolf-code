@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -43,10 +45,13 @@ func (s stubCheckpointLoader) LoadManifest(checkpointID string) (checkpoint.Mani
 
 // TestAppOverlaySourceDurableRootsAndChangeKinds exercises appOverlaySource
 // directly against a real SQLite workerrecords.Store + worker.TaskReads:
-//   - resolves worker strictly from durable result, job, and round (never display name);
-//   - preserves each path's own root (same relative path main.go in visible & excluded roots);
-//   - distinguishes actual additions, modifications, and deletions from the checkpoint manifest;
-//   - produces zero invented rows when checkpoint or result resolution is missing or fails.
+//   - missing authorized manifest beside a valid one returns typed
+//     OverlayDataUnavailableError instead of an apparently complete partial result;
+//   - denied peer control: a scoped worker is unaffected by a peer's missing manifest;
+//   - preserves owner's stale state (PreviewStale -> Complete=0, fresh -> Complete=1);
+//   - resolves worker strictly from durable result/round (never display name),
+//     preserves per-path roots across visible & excluded roots, and distinguishes
+//     actual additions, modifications, and deletions.
 func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 	ctx := t.Context()
 	sqlDB := testdbfixture.Open(t, "overlay-adapter.db")
@@ -70,9 +75,9 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 	}
 
 	now := "2026-12-22T00:00:00Z"
-	for _, job := range []struct{ id, child, resID, ckpt string }{
-		{"job-1", "sess-child-1", "res-1", "ckpt-1"},
-		{"job-2", "sess-child-2", "res-2", "ckpt-missing"},
+	for _, job := range []struct{ id, child, resID string }{
+		{"job-1", "sess-child-1", "res-1"},
+		{"job-2", "sess-child-2", "res-2"},
 	} {
 		if _, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (
 			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
@@ -99,69 +104,106 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 	}
 
 	services := worker.NewSQLServices(sqlDB, 2)
-	src := appOverlaySource{
-		projectID: testdbseed.DefaultProjectID,
-		tasks:     services.Tasks,
-		records:   recStore,
-		mergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
-			return &api.OverlayMergePlan{
-				PendingCount: 3,
-				Entries: []api.OverlayMergePlanEntry{
-					// Deliberately mismatched display name to prove durable Result/Round identity is used.
-					{OverlayID: "res-1", Worker: "wrong-display-name", ChangedPaths: []string{"main.go"}},
-					// Checkpoint fails to load: must emit 0 rows, never a complete invented row.
-					{OverlayID: "res-2", Worker: "builder-b", ChangedPaths: []string{"phantom.go"}},
-					// Unknown result handle: must emit 0 rows.
-					{OverlayID: "res-unknown", Worker: "builder-a", ChangedPaths: []string{"ghost.go"}},
+	loader := stubCheckpointLoader{
+		manifests: map[string]checkpoint.Manifest{
+			"ckpt-1": {
+				CheckpointID: "ckpt-1",
+				Entries: []checkpoint.ManifestEntry{
+					{Path: layeredfs.QualifiedPath{RootID: "root-vis", Rel: "main.go"}, Kind: layeredfs.EntryRegular, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryAbsent}},
+					{Path: layeredfs.QualifiedPath{RootID: "root-vis", Rel: "edited.go"}, Kind: layeredfs.EntryRegular, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryRegular}},
+					{Path: layeredfs.QualifiedPath{RootID: "root-vis", Rel: "removed.go"}, Kind: layeredfs.EntryRegular, Deleted: true, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryRegular}},
+					{Path: layeredfs.QualifiedPath{RootID: "root-hid", Rel: "main.go"}, Kind: layeredfs.EntryRegular, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryAbsent}},
 				},
-			}
+			},
 		},
-		checkpoints: stubCheckpointLoader{
-			manifests: map[string]checkpoint.Manifest{
-				"ckpt-1": {
-					CheckpointID: "ckpt-1",
-					Entries: []checkpoint.ManifestEntry{
-						{Path: layeredfs.QualifiedPath{RootID: "root-vis", Rel: "main.go"}, Kind: layeredfs.EntryRegular, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryAbsent}},
-						{Path: layeredfs.QualifiedPath{RootID: "root-vis", Rel: "edited.go"}, Kind: layeredfs.EntryRegular, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryRegular}},
-						{Path: layeredfs.QualifiedPath{RootID: "root-vis", Rel: "removed.go"}, Kind: layeredfs.EntryRegular, Deleted: true, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryRegular}},
-						{Path: layeredfs.QualifiedPath{RootID: "root-hid", Rel: "main.go"}, Kind: layeredfs.EntryRegular, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryAbsent}},
-					},
-				},
-			},
-			errs: map[string]error{
-				"ckpt-missing": errors.New("corrupt manifest"),
-			},
+		errs: map[string]error{
+			"ckpt-missing": errors.New("corrupt manifest"),
 		},
 	}
 
-	readers := &recordrelations.Readers{}
-	coordinationrecords.Bind(readers, coordinationrecords.Deps{
+	makePlan := func(stale bool) func(context.Context, string, []api.WorkerTask) *api.OverlayMergePlan {
+		return func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
+			return &api.OverlayMergePlan{
+				PendingCount: 2,
+				Entries: []api.OverlayMergePlanEntry{
+					// Deliberately mismatched display name to prove durable Result/Round identity is used.
+					{OverlayID: "res-1", Worker: "wrong-display-name", PreviewStale: stale, ChangedPaths: []string{"main.go"}},
+					// Peer overlay whose checkpoint manifest fails to load.
+					{OverlayID: "res-2", Worker: "builder-b", ChangedPaths: []string{"phantom.go"}},
+				},
+			}
+		}
+	}
+
+	// 1. Coordinator (authorized for both res-1 and res-2): missing authorized
+	// manifest beside a valid one MUST return typed OverlayDataUnavailableError.
+	coordSrc := appOverlaySource{
+		projectID:   testdbseed.DefaultProjectID,
+		tasks:       services.Tasks,
+		records:     recStore,
+		mergePlan:   makePlan(false),
+		checkpoints: loader,
+	}
+	coordReaders := &recordrelations.Readers{}
+	coordinationrecords.Bind(coordReaders, coordinationrecords.Deps{
 		SessionID:    "sess-coord",
 		VisibleRoots: map[string]bool{"root-vis": true},
-		Overlays:     src,
+		Overlays:     coordSrc,
 	})
-	rows, err := readers.OverlayPaths(ctx, recordrelations.Request{})
-	if err != nil {
-		t.Fatalf("OverlayPaths: %v", err)
+	_, err = coordReaders.OverlayPaths(ctx, recordrelations.Request{})
+	var unavail *coordinationrecords.OverlayDataUnavailableError
+	if !errors.As(err, &unavail) || unavail.OverlayID != "res-2" || unavail.Stage != "manifest" {
+		t.Fatalf("coordinator OverlayPaths with missing authorized manifest: err=%v, want OverlayDataUnavailableError(res-2, manifest)", err)
 	}
-	if len(rows) != 3 {
-		t.Fatalf("got %d overlay_paths rows, want 3 (visible root only; no excluded root or invented rows): %+v", len(rows), rows)
-	}
-	gotKinds := map[string]string{}
-	for _, r := range rows {
-		if r.WorkerId != w1.WorkerID {
-			t.Fatalf("row %s WorkerId = %q, want durable %q", r.Path, r.WorkerId, w1.WorkerID)
+
+	// 2. Denied peer control: scoped worker w1 is unaffected by denied peer w2's
+	// corrupt manifest, and preserves owner's stale state (fresh vs stale).
+	for _, stale := range []bool{false, true} {
+		workerSrc := appOverlaySource{
+			projectID:   testdbseed.DefaultProjectID,
+			isWorker:    true,
+			workerID:    w1.WorkerID,
+			tasks:       services.Tasks,
+			records:     recStore,
+			mergePlan:   makePlan(stale),
+			checkpoints: loader,
 		}
-		if r.RootId != "root-vis" {
-			t.Fatalf("row %s leaked RootId %q, want only root-vis", r.Path, r.RootId)
+		workerReaders := &recordrelations.Readers{}
+		coordinationrecords.Bind(workerReaders, coordinationrecords.Deps{
+			SessionID:     "sess-child-1",
+			RootSessionID: "sess-coord",
+			IsWorker:      true,
+			WorkerID:      w1.WorkerID,
+			VisibleRoots:  map[string]bool{"root-vis": true},
+			Overlays:      workerSrc,
+		})
+		rows, err := workerReaders.OverlayPaths(ctx, recordrelations.Request{})
+		if err != nil {
+			t.Fatalf("stale=%v: worker OverlayPaths failed due to denied peer: %v", stale, err)
 		}
-		if r.Complete != 1 {
-			t.Fatalf("row %s Complete = %d, want 1", r.Path, r.Complete)
+		if len(rows) != 3 {
+			t.Fatalf("stale=%v: got %d overlay_paths rows, want 3: %+v", stale, len(rows), rows)
 		}
-		gotKinds[r.Path] = r.ChangeKind
-	}
-	if gotKinds["main.go"] != "added" || gotKinds["edited.go"] != "modified" || gotKinds["removed.go"] != "deleted" {
-		t.Fatalf("change kinds = %v, want main.go=added edited.go=modified removed.go=deleted", gotKinds)
+		wantComplete := int64(1)
+		if stale {
+			wantComplete = 0
+		}
+		gotKinds := map[string]string{}
+		for _, r := range rows {
+			if r.WorkerId != w1.WorkerID {
+				t.Fatalf("row %s WorkerId = %q, want durable %q", r.Path, r.WorkerId, w1.WorkerID)
+			}
+			if r.RootId != "root-vis" {
+				t.Fatalf("row %s leaked RootId %q, want only root-vis", r.Path, r.RootId)
+			}
+			if r.Complete != wantComplete {
+				t.Fatalf("stale=%v row %s Complete = %d, want %d", stale, r.Path, r.Complete, wantComplete)
+			}
+			gotKinds[r.Path] = r.ChangeKind
+		}
+		if gotKinds["main.go"] != "added" || gotKinds["edited.go"] != "modified" || gotKinds["removed.go"] != "deleted" {
+			t.Fatalf("change kinds = %v, want main.go=added edited.go=modified removed.go=deleted", gotKinds)
+		}
 	}
 }
 
@@ -198,17 +240,39 @@ func (r stubReviewAssignmentsRepo) ReviewBindings(_ context.Context, runID, phas
 }
 
 // TestAppReviewSourceRootProjectionCandidateAndKeyedLookup exercises
-// appReviewSource and resolveWorkerReviewAssignments directly:
-//   - binds each path through its source (never stamps activeRootID);
-//   - separates identical relative paths across visible and excluded roots;
-//   - preserves authorized structured candidate items while dropping opaque subject across partial redaction;
-//   - preserves legitimate rootless facts;
+// appReviewSource, resolveReviewPathRoot, and resolveWorkerReviewAssignments:
+//   - binds paths through canonical projectroot owner and positive task bindings;
+//   - handles overlapping roots in either order;
+//   - rejects unresolved task ownership, unbound @label qualified paths, and traversal escapes;
+//   - preserves legitimate punctuation (including ':') and legitimate rootless facts;
+//   - preserves authorized structured candidate items without carrying opaque subject across redaction;
 //   - handles >100 bindings without silent truncation and resolves worker assignment via keyed lookup.
 func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 	ctx := t.Context()
 	run := &api.WorkflowRun{ID: "run-9", SessionID: "sess-coord", CurrentPhase: "review"}
 
-	// Build 105 bindings so we prove pagination past 100 and keyed lookup on binding #105.
+	// Create real overlapping directories so projectroot.MatchRoot canonicalizes them identically.
+	parentDir := t.TempDir()
+	childDir := filepath.Join(parentDir, "sub")
+	if err := os.MkdirAll(childDir, 0o755); err != nil {
+		t.Fatalf("mkdir childDir: %v", err)
+	}
+	hidDir := t.TempDir()
+
+	// Verify overlapping roots resolve to the most specific root in EITHER slice order.
+	childFile := filepath.Join(childDir, "main.go")
+	orders := [][]projectroot.RootRef{
+		{{ID: "root-parent", Label: "parent", Path: parentDir}, {ID: "root-vis", Label: "vis", Path: childDir}},
+		{{ID: "root-vis", Label: "vis", Path: childDir}, {ID: "root-parent", Label: "parent", Path: parentDir}},
+	}
+	for i, roots := range orders {
+		gotRoot, gotRel := resolveReviewPathRoot(childFile, nil, nil, roots)
+		if gotRoot != "root-vis" || gotRel != "main.go" {
+			t.Fatalf("overlapping root order %d: got (%q, %q), want (root-vis, main.go)", i, gotRoot, gotRel)
+		}
+	}
+
+	// Build 105 bindings to prove pagination past 100 and keyed lookup on binding #105.
 	bindings := make([]reviewcoverage.Binding, 0, 105)
 	byID := make(map[string]reviewcoverage.Binding, 105)
 	for i := 1; i <= 104; i++ {
@@ -231,8 +295,11 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 			Facts: reviewcoverage.Facts{
 				Revision: "rev-105",
 				Obligations: []reviewcoverage.Fact{
-					{ID: "ob-vis", Kind: "worker_scope", Subject: "opaque-visible-subject-leaking-secret.go", Paths: []string{"main.go"}, Tasks: []string{"task-vis"}},
+					{ID: "ob-vis", Kind: "worker_scope", Subject: "opaque-visible-subject-leaking-secret.go", Paths: []string{"main.go", "dir/file:v2.go"}, Tasks: []string{"task-vis"}},
 					{ID: "ob-hid", Kind: "worker_scope", Subject: "opaque-hidden-subject", Paths: []string{"main.go"}, Tasks: []string{"task-hid"}},
+					{ID: "ob-unresolved-task", Kind: "worker_scope", Subject: "unresolved-task-must-fail-closed", Paths: []string{"partial.go"}, Tasks: []string{"task-vis", "task-missing"}},
+					{ID: "ob-unbound-qual", Kind: "worker_scope", Subject: "unbound-qualified-must-fail-closed", Paths: []string{"@unknown/escape.go"}, Tasks: []string{"task-vis"}},
+					{ID: "ob-escape", Kind: "worker_scope", Subject: "traversal-must-fail-closed", Paths: []string{"../outside.go"}, Tasks: []string{"task-vis"}},
 					{ID: "ob-unbound", Kind: "worker_scope", Subject: "opaque-unbound-subject", Paths: []string{"unbound.go"}},
 					{ID: "ob-rootless", Kind: "policy", Subject: "legitimate rootless policy check"},
 				},
@@ -242,6 +309,7 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 				Assessments: []api.CoverageAssessment{
 					{ID: "ob-vis", Disposition: "satisfied", Reason: "visible reason"},
 					{ID: "ob-hid", Disposition: "material_open", Reason: "hidden reason must not leak"},
+					{ID: "ob-unresolved-task", Disposition: "material_open", Reason: "unresolved task reason must not leak"},
 					{ID: "ob-rootless", Disposition: "satisfied", Reason: "rootless reason survives"},
 				},
 			},
@@ -284,8 +352,9 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 	revSrc := appReviewSource{
 		assignments: assigns,
 		roots: []projectroot.RootRef{
-			{ID: "root-vis", Path: "/repo/vis"},
-			{ID: "root-hid", Path: "/repo/hid"},
+			{ID: "root-parent", Label: "parent", Path: parentDir},
+			{ID: "root-vis", Label: "vis", Path: childDir},
+			{ID: "root-hid", Label: "hid", Path: hidDir},
 		},
 	}
 	allAssigns, err := revSrc.Assignments(ctx, "sess-coord")
@@ -313,11 +382,13 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 	if s.Facts == nil || !strings.Contains(*s.Facts, `"root_id":"root-vis"`) || !strings.Contains(*s.Facts, `"path":"main.go"`) {
 		t.Fatalf("visible path fact missing: %v", s.Facts)
 	}
-	if strings.Contains(*s.Facts, "root-hid") || strings.Contains(*s.Facts, "unbound.go") {
-		t.Fatalf("excluded or unbound path leaked into Facts: %s", *s.Facts)
+	if !strings.Contains(*s.Facts, `"path":"dir/file:v2.go"`) {
+		t.Fatalf("legitimate colon punctuation in filename was mangled or dropped: %s", *s.Facts)
 	}
-	if strings.Contains(*s.Facts, "opaque-visible-subject") || strings.Contains(s.Subject, "opaque-visible-subject") {
-		t.Fatalf("opaque subject carried across path-bearing redaction: facts=%s subject=%s", *s.Facts, s.Subject)
+	for _, forbidden := range []string{"root-hid", "unbound.go", "partial.go", "escape.go", "outside.go", "opaque-visible-subject"} {
+		if strings.Contains(*s.Facts, forbidden) || strings.Contains(s.Subject, forbidden) {
+			t.Fatalf("forbidden token %q leaked into review subject: facts=%s subject=%s", forbidden, *s.Facts, s.Subject)
+		}
 	}
 	if !strings.Contains(*s.Facts, "legitimate rootless policy check") {
 		t.Fatalf("legitimate rootless fact missing: %s", *s.Facts)
@@ -325,7 +396,9 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 	if s.Candidate == nil || !strings.Contains(*s.Candidate, `"id":"ob-vis"`) || !strings.Contains(*s.Candidate, `"disposition":"satisfied"`) || !strings.Contains(*s.Candidate, `"id":"ob-rootless"`) {
 		t.Fatalf("authorized structured candidate items missing: %v", s.Candidate)
 	}
-	if strings.Contains(*s.Candidate, "ob-hid") || strings.Contains(*s.Candidate, "hidden reason") {
-		t.Fatalf("excluded candidate item leaked: %s", *s.Candidate)
+	for _, forbidden := range []string{"ob-hid", "hidden reason", "ob-unresolved-task", "unresolved task reason"} {
+		if strings.Contains(*s.Candidate, forbidden) {
+			t.Fatalf("forbidden candidate token %q leaked: %s", forbidden, *s.Candidate)
+		}
 	}
 }

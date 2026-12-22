@@ -99,6 +99,32 @@ type OverlaySource interface {
 	OverlayPaths(ctx context.Context, sessionID string) ([]OverlayPathEntry, error)
 }
 
+// OverlayDataUnavailableError reports that an authorized overlay's durable
+// result, round, or checkpoint manifest could not be loaded, distinguishing
+// unavailable overlay data from a legitimately empty result.
+type OverlayDataUnavailableError struct {
+	OverlayID string
+	Stage     string
+	Cause     error
+}
+
+func (e *OverlayDataUnavailableError) Error() string {
+	if e == nil {
+		return "overlay data unavailable"
+	}
+	if e.Cause != nil {
+		return "overlay " + e.OverlayID + " " + e.Stage + " unavailable: " + e.Cause.Error()
+	}
+	return "overlay " + e.OverlayID + " " + e.Stage + " unavailable"
+}
+
+func (e *OverlayDataUnavailableError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
+}
+
 // WorkflowPhaseRecord is one phase of a workflow run's resolved manifest.
 type WorkflowPhaseRecord struct {
 	RunID                 string
