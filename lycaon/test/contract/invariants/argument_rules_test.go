@@ -18,7 +18,17 @@ type argumentCase struct {
 
 func (tc argumentCase) check(t *testing.T) {
 	t.Helper()
-	rule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, tc.rule))
+	tc.checkFamily(t, forbiddencalls.Family)
+}
+
+func (tc argumentCase) checkFamily(t *testing.T, family invariants.Family) {
+	t.Helper()
+	tc.checkSite(t, family, "probe")
+}
+
+func (tc argumentCase) checkSite(t *testing.T, family invariants.Family, fn string) {
+	t.Helper()
+	rule := invariantstest.Bare(invariantstest.Rule(t, family, tc.rule))
 	for _, pair := range []struct {
 		value string
 		want  invariantstest.Outcome
@@ -33,7 +43,7 @@ func (tc argumentCase) check(t *testing.T) {
 			result := invariants.Evaluate(c, rule)
 			invariantstest.Expect(t, result, pair.want, 1)
 			if pair.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, tc.file+":probe")
+				invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, tc.file+":"+fn)
 			}
 		})
 	}
@@ -126,17 +136,6 @@ func probe(s string) { strings.Contains(s, marker) }
 				"lycaon/internal/api/a.go":      "package api\n",
 			},
 		},
-		"output": {
-			"no-content-substring-tool-routing", "internal/llm/compaction/chunk_compactor.go",
-			`package compaction
-import "strings"
-const marker = "warning"
-func probe(output, tool string) { strings.Contains($, marker) }
-`, "output", "tool", 4, map[string]string{
-				"lycaon/internal/llm/compaction/overlay_promote_chunk.go": "package compaction\n",
-				"lycaon/internal/llm/compaction/tool_wire_compact.go":     "package compaction\n",
-			},
-		},
 		"dot": {
 			"dot-path-reads-have-one-authority", "internal/app/dot.go",
 			`package app
@@ -172,4 +171,38 @@ func probe() { _ = exec.$ }
 	} {
 		t.Run(name, tc.check)
 	}
+}
+
+func TestToolResultRouting(t *testing.T) {
+	t.Parallel()
+	const probe = `if strings.Contains(content, marker) { return "truncate" }`
+	const dispatch = `
+ if chunk.Kind == ChunkKindToolResult { return "spill" }
+ return c.nonToolStrategy(content)
+}
+func (c ChunkCompactor) nonToolStrategy(content string) string {
+`
+	tc := argumentCase{
+		"no-content-substring-tool-routing", "internal/llm/compaction/chunk_compactor.go",
+		`package compaction
+import "strings"
+type ChunkCompactor struct{}
+type chunk struct{ Kind string }
+const ChunkKindToolResult = "tool"
+const marker = "[compacted "
+func (c ChunkCompactor) strategyFor(chunk chunk, content string) string {
+ $
+ return "summarize"
+}
+func (ChunkCompactor) CompactChunk() {}
+func (ChunkCompactor) compactSpillPointer() {}
+func (ChunkCompactor) compactSpillIndex() {}
+func (ChunkCompactor) compactStructuredTool() {}
+func toolOutputIndex() {}
+`, probe + dispatch, dispatch + probe, 8, map[string]string{
+			"lycaon/internal/llm/compaction/overlay_promote_chunk.go": "package compaction\n",
+			"lycaon/internal/llm/compaction/tool_wire_compact.go":     "package compaction\n",
+		},
+	}
+	tc.checkSite(t, forbiddencalls.Family, "strategyFor")
 }

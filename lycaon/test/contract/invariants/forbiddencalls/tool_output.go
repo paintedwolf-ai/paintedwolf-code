@@ -2,7 +2,6 @@ package forbiddencalls
 
 import (
 	"go/ast"
-	"path"
 	"regexp"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -11,8 +10,28 @@ import (
 // contentSniffArg names a variable that holds tool output.
 var contentSniffArg = regexp.MustCompile(`(?i)(content|output|payload|result|body|text|trimmed|line|jsonPart|banners)`)
 
+const compaction = "internal/llm/compaction"
+
+// Select the tool strategies explicitly. Other methods on ChunkCompactor
+// choose between truncating and summarizing non-tool chunks.
+var toolStrategies = []string{
+	"ChunkCompactor.CompactChunk",
+	"ChunkCompactor.strategyFor",
+	"ChunkCompactor.compactSpillPointer",
+	"ChunkCompactor.compactSpillIndex",
+	"ChunkCompactor.compactStructuredTool",
+	"toolOutputIndex",
+}
+
+func toolRoutingAnchors() []invariants.Anchor {
+	anchors := goPaths(toolRoutingFiles)
+	for _, name := range toolStrategies {
+		anchors = append(anchors, invariants.Func(compaction, name))
+	}
+	return anchors
+}
+
 var toolRoutingFiles = []string{
-	"internal/llm/compaction/chunk_compactor.go",
 	"internal/llm/compaction/overlay_promote_chunk.go",
 	"internal/llm/compaction/tool_wire_compact.go",
 }
@@ -52,12 +71,11 @@ var toolOutput = []invariants.Invariant{{
 	// Tool results echo repository bytes, so compaction routes by tool
 	// identity, never by sentinel strings the output may quote.
 	Name:    "no-content-substring-tool-routing",
-	Anchors: goPaths(toolRoutingFiles),
+	Anchors: toolRoutingAnchors(),
 	Check: func(r *invariants.Run) {
 		containsTarget := invariants.Identity{Pkg: "strings", Name: "Contains"}
-		for _, rel := range toolRoutingFiles {
-			f := r.GoFile(rel)
-			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a matcher value contains no routing marker"), func(call *ast.CallExpr, _ invariants.Identity) {
+		check := func(f *invariants.GoFile, body ast.Node) {
+			r.CallsTo(f, body, invariants.AcceptUse("a matcher value contains no routing marker"), func(call *ast.CallExpr, _ invariants.Identity) {
 				if len(call.Args) != 2 {
 					return
 				}
@@ -66,14 +84,15 @@ var toolOutput = []invariants.Invariant{{
 				if !ok || status != invariants.StringConstant || !contentSniffArg.MatchString(arg.Name) {
 					return
 				}
-				site := path.Base(rel) + ":"
-				if fn := f.EnclosingFunc(call.Pos()); fn != nil {
-					site += fn.Name.Name
-				}
-				if !r.Exempt(site) {
-					r.ReportKey(f.Site(call.Pos()), call.Pos(), "strings.Contains on %s selects by output content; route by tool identity", arg.Name)
-				}
+				r.ReportKey(f.Site(call.Pos()), call.Pos(), "strings.Contains on %s selects by output content, route by tool identity", arg.Name)
 			}, containsTarget)
+		}
+		for _, name := range toolStrategies {
+			check(r.Declaration(compaction, name).File, r.FuncDecl(compaction, name).Body)
+		}
+		for _, rel := range toolRoutingFiles {
+			f := r.GoFile(rel)
+			check(f, f.Syntax())
 		}
 	},
 }, {
