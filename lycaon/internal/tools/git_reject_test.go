@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -24,6 +25,11 @@ func TestGitSerializedFailuresKeepPolicyIdentity(t *testing.T) {
 		reject := toolrejection.GitFailureObservation(err)
 		if reject == nil || reject.Code.String() != tc.code {
 			t.Fatalf("typed failure lost its OAR identity: %#v", reject)
+		}
+		gc := oar.NewGuardContext()
+		gc.ObservationData = reject.Data
+		if _, err := oar.ProjectActivation(gc); err != nil {
+			t.Fatalf("diagnostic projection for %v: %v", reject.Code, err)
 		}
 		if tc.code == "GIT_REPO_CONFIG_UNSAFE" && !reflect.DeepEqual(reject.Data["keys"], []string{"merge.custom.driver"}) {
 			t.Fatalf("unsafe keys lost: %#v", reject.Data)

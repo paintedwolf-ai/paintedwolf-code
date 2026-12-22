@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
@@ -28,6 +29,11 @@ func wantReject(t *testing.T, err error, code string) *toolrejection.ToolReject 
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code.String() != code {
 		t.Fatalf("err = %v, want %s", err, code)
+	}
+	gc := oar.NewGuardContext()
+	gc.ObservationData = reject.Data
+	if _, err := oar.ProjectActivation(gc); err != nil {
+		t.Fatalf("diagnostic projection for %v: %v", reject.Code, err)
 	}
 	return reject
 }
@@ -143,4 +149,27 @@ func TestEditTOMLRefusesCommentsAndNull(t *testing.T) {
 	}
 	_, err = runEdit(t, "Cargo.toml", "[package]\nname = \"demo\"\n", `.package.name = null`)
 	wantReject(t, err, "JQ_EDIT_ENCODE")
+}
+
+func TestFormatRecoveryRoutesEveryDecoder(t *testing.T) {
+	_, err := DetectFormat("", "unsupported")
+	reject := wantReject(t, err, "JQ_FORMAT_INVALID")
+	choices := strings.Split(reject.Data["allowed"].(string), ", ")
+	if len(choices) != len(documentFormats) {
+		t.Fatalf("allowed formats %v do not cover decoders", choices)
+	}
+	for i, name := range choices {
+		format, err := DetectFormat("", strings.ToUpper(name))
+		if err != nil || format != name {
+			t.Fatalf("cannot select advertised format %q: %q, %v", name, format, err)
+		}
+		if i > 0 && documentFormats[choices[i-1]].priority >= documentFormats[name].priority {
+			t.Fatalf("ambiguous detection order %v", choices)
+		}
+		for _, ext := range documentFormats[name].extensions {
+			if detected, err := DetectFormat("input"+ext, ""); err != nil || detected != name {
+				t.Fatalf("extension %q routes to %q, want %q: %v", ext, detected, name, err)
+			}
+		}
+	}
 }

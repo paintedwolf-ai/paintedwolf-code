@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -262,6 +263,11 @@ func TestAuditMidTurnNote(t *testing.T) {
 			})
 			if got.Outcome != tc.want || got.Code != tc.code {
 				t.Fatalf("audit = %+v, want %s %q", got, tc.want, tc.code)
+			}
+			gc := oar.NewGuardContext()
+			gc.ObservationData = got.Data
+			if _, err := oar.ProjectActivation(gc); err != nil {
+				t.Fatalf("diagnostic projection for %v: %v", got.Code, err)
 			}
 			if guidance.MidTurnNoteChargesFriction(got.Code) != tc.friction {
 				t.Fatalf("friction for %q, want %v", got.Code, tc.friction)
