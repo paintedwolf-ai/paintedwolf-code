@@ -362,6 +362,7 @@ func WithVars(data map[string]any) KickOption {
 func cloneKickMeta(m kickMeta) kickMeta {
 	out := kickMeta{
 		subject:           m.subject,
+		presentationClaim: m.presentationClaim,
 		workerDigest:      m.workerDigest,
 		evidenceDigest:    m.evidenceDigest,
 		commandCompletion: m.commandCompletion,

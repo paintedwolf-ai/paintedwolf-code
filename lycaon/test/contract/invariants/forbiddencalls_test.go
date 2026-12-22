@@ -129,18 +129,38 @@ func TestLoopAdmissionDepsReadThroughAccessor(t *testing.T) {
 func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	t.Parallel()
 	for expression, freshness := range map[string]bool{
-		"epoch != nil":                         false,
-		"nil == state.epoch":                   false,
-		"(epoch) != (nil)":                     false,
-		"epoch == observed":                    true,
-		"state.epoch != captured.epoch":        true,
-		"repochange.EpochCurrent(root, epoch)": true,
+		"epoch != nil":                               false,
+		"nil == state.epoch":                         false,
+		"(epoch) != (nil)":                           false,
+		"epoch == observed":                          true,
+		"state.epoch != captured.epoch":              true,
+		"repochange.EpochCurrent(root, *epoch)":      true,
 	} {
 		t.Run(expression, func(t *testing.T) {
 			t.Parallel()
 			files := map[string]string{
-				"lycaon/internal/repochange/notify.go": "package repochange\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\n",
-				"lycaon/internal/probe/probe.go":       "package probe\n\nfunc probe() {\n\tif " + expression + " {\n\t}\n}\n",
+				"lycaon/go.mod": invariantstest.FixtureModule,
+				"lycaon/internal/repochange/notify.go": `package repochange
+
+type Epoch struct {
+	BootID string
+	Value  uint64
+}
+
+func EpochCurrent(root string, epoch Epoch) bool { return false }
+`,
+				"lycaon/internal/probe/probe.go": `package probe
+
+import "github.com/lycaon/lycaon/internal/repochange"
+
+type holder struct{ epoch *repochange.Epoch }
+
+func probe(root string, epoch, observed *repochange.Epoch, state, captured holder) {
+	if ` + expression + ` {
+	}
+	_ = repochange.Epoch{}
+}
+`,
 			}
 			want := invariantstest.Passes
 			if freshness {
