@@ -16,8 +16,6 @@ export type WorkerRoundJoin = {
   assignmentText: (jobId: string | undefined) => string | undefined;
   /** How the round was started (`dispatch`, `instruction`, or `continuation`). */
   roundStartedBy: (jobId: string | undefined) => WorkerRoundStartedBy | undefined;
-  /** Row attribution label derived from `started_by`. */
-  assignmentAttribution: (jobId: string | undefined) => "Coordinator" | "Continuation";
   /** Settled continuation or refusal label derived from `next_round` / `next_refused`. */
   roundNextLabel: (jobId: string | undefined) => string | undefined;
   /** The round's audited evidence, for an answer row that carries none of its own. */
@@ -61,11 +59,6 @@ export function workerRoundJoin(input: {
     roundStartedBy(jobId) {
       const id = jobId?.trim();
       return id ? roundByJob.get(id)?.started_by : undefined;
-    },
-    assignmentAttribution(jobId) {
-      const id = jobId?.trim();
-      const round = id ? roundByJob.get(id) : undefined;
-      return round?.started_by === "continuation" ? "Continuation" : "Coordinator";
     },
     roundNextLabel(jobId) {
       const id = jobId?.trim();

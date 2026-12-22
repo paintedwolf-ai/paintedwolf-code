@@ -3,7 +3,6 @@ import type {
   WorkerHistoryRound,
   WorkerInstructionStatus,
   WorkerMessageSenderRole,
-  WorkerResultOperation,
   WorkerRoundNextRefused,
   WorkerRoundStartedBy,
 } from "../../api/types.ts";
@@ -64,7 +63,7 @@ const NEXT_REFUSED_LABELS: Readonly<Record<WorkerRoundNextRefused, string>> = {
 };
 
 export function workerRoundNextRefusedLabel(reason: WorkerRoundNextRefused): string {
-  return NEXT_REFUSED_LABELS[reason];
+  return NEXT_REFUSED_LABELS[reason] ?? "Stopped";
 }
 
 export function workerRoundNextLabel(
@@ -77,13 +76,6 @@ export function workerRoundNextLabel(
     return workerRoundNextRefusedLabel(round.next_refused);
   }
   return undefined;
-}
-
-export function workerRoundAdmitsOperation(
-  round: Pick<WorkerHistoryRound, "operations">,
-  op: WorkerResultOperation,
-): boolean {
-  return Boolean(round.operations?.includes(op));
 }
 
 export function mergeWorkerHistoryMessages(

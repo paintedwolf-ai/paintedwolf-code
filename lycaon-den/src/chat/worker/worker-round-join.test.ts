@@ -65,7 +65,7 @@ describe("workerRoundJoin", () => {
     expect(join.assignmentText(undefined)).toBeUndefined();
   });
 
-  it("derives continuation attribution and next-round labels from started_by, next_round, and next_refused", () => {
+  it("derives round start and next-round labels from started_by, next_round, and next_refused", () => {
     const join = workerRoundJoin({
       rounds: [
         { ordinal: 1, worker_id: "job-1", started_by: "dispatch", next_round: 2, brief: charter, created_at: AT },
@@ -78,11 +78,6 @@ describe("workerRoundJoin", () => {
     expect(join.roundStartedBy("job-2")).toBe("continuation");
     expect(join.roundStartedBy("job-3")).toBe("instruction");
     expect(join.roundStartedBy("missing")).toBeUndefined();
-
-    expect(join.assignmentAttribution("job-1")).toBe("Coordinator");
-    expect(join.assignmentAttribution("job-2")).toBe("Continuation");
-    expect(join.assignmentAttribution("job-3")).toBe("Coordinator");
-    expect(join.assignmentAttribution("missing")).toBe("Coordinator");
 
     expect(join.roundNextLabel("job-1")).toBe("Continued in round 2");
     expect(join.roundNextLabel("job-2")).toBe("Stopped: results waiting");

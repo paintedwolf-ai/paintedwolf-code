@@ -84,18 +84,6 @@ const (
 	WorkerRoundNextRefusedCoordinationDenied WorkerRoundNextRefused = "coordination_denied"
 )
 
-// WorkerResultOperation names an operation the host admits on a settled round's result.
-type WorkerResultOperation string
-
-const (
-	WorkerResultOpPreview WorkerResultOperation = "preview"
-	WorkerResultOpPromote WorkerResultOperation = "promote"
-	WorkerResultOpReject  WorkerResultOperation = "reject"
-	WorkerResultOpShelve  WorkerResultOperation = "shelve"
-	WorkerResultOpReview  WorkerResultOperation = "review"
-	WorkerResultOpAccount WorkerResultOperation = "account"
-)
-
 // WorkerResultProvenance names the host-recorded origin of a worker result.
 type WorkerResultProvenance string
 

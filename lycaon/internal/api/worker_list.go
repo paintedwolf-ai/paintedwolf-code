@@ -248,11 +248,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	rounds := make([]wire.WorkerHistoryRound, 0, len(page.Rounds))
 	for _, r := range page.Rounds {
 		roundsByOrd[r.Ordinal] = r
-		projected, pErr := s.projectHistoryRound(ctx, actor, snap, r)
-		if pErr != nil {
-			return wire.WorkerHistoryResponse{}, pErr
-		}
-		rounds = append(rounds, projected)
+		rounds = append(rounds, s.projectHistoryRound(ctx, actor, snap, r))
 	}
 	messages := make([]wire.WorkerHistoryMessage, 0, len(page.Messages))
 	for i := len(page.Messages) - 1; i >= 0; i-- {
@@ -280,7 +276,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	}, nil
 }
 
-func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot, r workerrecords.Round) (wire.WorkerHistoryRound, error) {
+func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot, r workerrecords.Round) wire.WorkerHistoryRound {
 	out := wire.WorkerHistoryRound{
 		Ordinal:             int(r.Ordinal),
 		WorkerID:            r.JobID,
@@ -311,16 +307,6 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		default:
 			out.ResultDisposition = wire.WorkerResultUnaccounted
 		}
-		ops, err := s.workerOps.Reader.ResultOps(ctx, snap, r.ResultID)
-		if err != nil {
-			return wire.WorkerHistoryRound{}, err
-		}
-		if len(ops) > 0 {
-			out.Operations = make([]wire.WorkerResultOperation, len(ops))
-			for i, op := range ops {
-				out.Operations[i] = wire.WorkerResultOperation(op)
-			}
-		}
 	}
 	parentSessionID := actor.SessionID
 	sourceCallID := ""
@@ -336,7 +322,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		}
 	}
 	out.WorkerSummary = s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)
-	return out, nil
+	return out
 }
 
 func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, jobID, sourceToolCallID string) *wire.WorkerSummaryMeta {
