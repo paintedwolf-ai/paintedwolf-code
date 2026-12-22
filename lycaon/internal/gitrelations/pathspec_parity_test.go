@@ -23,10 +23,9 @@ func TestPathFilterParityAndPushdownControl(t *testing.T) {
 	repoDir := t.TempDir()
 	runGitFixture(t, repoDir, "init")
 
-	body := []byte("alpha\nbeta\ngamma\ndelta\nepsilon\n")
-	writeFixtureFile(t, filepath.Join(repoDir, "old.txt"), body)
-	writeFixtureFile(t, filepath.Join(repoDir, "hidden_old.txt"), body)
-	writeFixtureFile(t, filepath.Join(repoDir, "s_old.txt"), body)
+	writeFixtureFile(t, filepath.Join(repoDir, "old.txt"), []byte("old alpha\nold beta\nold gamma\nold delta\n"))
+	writeFixtureFile(t, filepath.Join(repoDir, "hidden_old.txt"), []byte("hidden one\nhidden two\nhidden three\nhidden four\n"))
+	writeFixtureFile(t, filepath.Join(repoDir, "s_old.txt"), []byte("staged one\nstaged two\nstaged three\nstaged four\n"))
 	writeFixtureFile(t, filepath.Join(repoDir, "glob[1]*:file.txt"), []byte("literal v1\n"))
 	runGitFixture(t, repoDir, "add", ".")
 	runGitFixture(t, repoDir, "commit", "-m", "initial")

@@ -409,6 +409,7 @@ func (r *Reader) runBounded(ctx context.Context, dir string, args []string) ([]b
 
 func runHermeticGit(maxOutput int64) CommandRunner {
 	return func(ctx context.Context, dir string, args []string, dst io.Writer) (int, error) {
+		ctx = gitexec.WithHostPurpose(ctx, "git_relations")
 		opts := gitexec.Opts{
 			Profile:     gitexec.ProfileHermetic,
 			Offline:     true,
