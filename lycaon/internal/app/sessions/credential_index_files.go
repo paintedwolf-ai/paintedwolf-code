@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -76,53 +77,88 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 	if i.onScan != nil {
 		i.onScan(root.path, path)
 	}
+	rootHandle, err := os.OpenRoot(root.path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rootHandle.Close() }()
+
+	outcome, err := inspectCredentialScanTarget(rootHandle, root.path, path)
+	if err != nil || outcome == scanTargetError {
+		return err
+	}
+
+	var seedToken uint64
+	if path == "." {
+		seedToken = repochange.BeginCredentialSeed(root.path)
+	}
 	seen := map[string]bool{}
 	var seeds []repochange.WatchDirectory
 	flush := func() {
 		if len(seeds) > 0 {
-			repochange.SeedExistingWatch(ctx, root.path, seeds)
+			repochange.SeedCredentialWatch(ctx, root.path, seeds)
 			seeds = nil
 		}
 	}
 	defer flush()
-	err := filepath.WalkDir(filepath.Join(root.path, filepath.FromSlash(path)), func(abs string, entry fs.DirEntry, err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if errors.Is(err, fs.ErrNotExist) {
+
+	if outcome == scanTargetTraverse {
+		err = fs.WalkDir(rootHandle.FS(), path, func(rel string, entry fs.DirEntry, walkErr error) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if errors.Is(walkErr, fs.ErrNotExist) {
+				return nil
+			}
+			if walkErr != nil {
+				return walkErr
+			}
+			rel = filepath.ToSlash(filepath.Clean(rel))
+			abs := root.path
+			if rel != "." {
+				abs = filepath.Join(root.path, filepath.FromSlash(rel))
+			}
+			if entry.Type()&os.ModeSymlink != 0 {
+				return nil
+			}
+			if entry.IsDir() {
+				if (rel != "." && entry.Name() == ".git") || repochange.IsPrivatePath(abs) {
+					return fs.SkipDir
+				}
+				root.directories.Add(1)
+				if !descriptors.RecursiveWatch {
+					// On nonrecursive hosts install each directory watch before
+					// WalkDir lists its entries, after confirming root confinement.
+					if rel == "." {
+						repochange.SeedCredentialWatch(ctx, root.path, []repochange.WatchDirectory{{Path: abs}})
+					} else if info, statErr := rootHandle.Lstat(filepath.FromSlash(rel)); statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+						repochange.SeedCredentialWatch(ctx, root.path, []repochange.WatchDirectory{{Path: abs}})
+					}
+				} else {
+					seeds = append(seeds, repochange.WatchDirectory{Path: abs})
+					if len(seeds) == 128 {
+						flush()
+					}
+				}
+				return nil
+			}
+			if !entry.Type().IsRegular() || !protectedpath.IsCredentialFile(rel) || repochange.IsPrivatePath(abs) {
+				return nil
+			}
+			if err := i.read(ctx, root, rel, batch); err != nil {
+				return err
+			}
+			root.credentialFiles.Add(1)
+			seen[rel], root.known[rel] = true, true
 			return nil
-		}
+		})
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(root.path, abs)
-		if err != nil {
-			return err
+		flush()
+		if seedToken != 0 {
+			repochange.EndCredentialSeed(root.path, seedToken)
 		}
-		rel = filepath.ToSlash(rel)
-		if entry.IsDir() {
-			if entry.Name() == ".git" || repochange.IsPrivatePath(abs) {
-				return filepath.SkipDir
-			}
-			root.directories.Add(1)
-			seeds = append(seeds, repochange.WatchDirectory{Path: abs})
-			if len(seeds) == 128 {
-				flush()
-			}
-			return nil
-		}
-		if !entry.Type().IsRegular() || entry.Type()&os.ModeSymlink != 0 || !protectedpath.IsCredentialFile(rel) || repochange.IsPrivatePath(abs) {
-			return nil
-		}
-		if err := i.read(ctx, root, rel, batch); err != nil {
-			return err
-		}
-		root.credentialFiles.Add(1)
-		seen[rel], root.known[rel] = true, true
-		return nil
-	})
-	if err != nil {
-		return err
 	}
 	for known := range root.known {
 		inScope := path == "." || known == path || strings.HasPrefix(known, path+"/")
