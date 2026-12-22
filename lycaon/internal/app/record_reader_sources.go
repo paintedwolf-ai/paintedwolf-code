@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -111,13 +112,15 @@ type checkpointManifestLoader interface {
 
 type appOverlaySource struct {
 	projectID   string
+	isWorker    bool
+	workerID    string
 	mergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
 	tasks       *worker.TaskReads
 	records     *workerrecords.Store
 	checkpoints checkpointManifestLoader
 }
 
-func (b *serveBuilder) newOverlaySource(tctx tools.ToolContext) coordinationrecords.OverlaySource {
+func (b *serveBuilder) newOverlaySource(tctx tools.ToolContext, isWorker bool, workerID string) coordinationrecords.OverlaySource {
 	if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Promotion == nil {
 		return nil
 	}
@@ -130,6 +133,8 @@ func (b *serveBuilder) newOverlaySource(tctx tools.ToolContext) coordinationreco
 	}
 	return appOverlaySource{
 		projectID:   tctx.Identity.ProjectID,
+		isWorker:    isWorker,
+		workerID:    strings.TrimSpace(workerID),
 		mergePlan:   b.sessions.Manager.Promotion.MergePlan(),
 		tasks:       b.workerRuntime.Tasks,
 		records:     b.workerRuntime.Records,
@@ -137,13 +142,19 @@ func (b *serveBuilder) newOverlaySource(tctx tools.ToolContext) coordinationreco
 	}
 }
 
-// OverlayPaths projects each pending overlay strictly from its durable result,
-// job, round, and published checkpoint manifest so every row carries the
-// overlay owner's actual per-path root and change kind. Missing or failed
-// resolution never fabricates a complete row.
+// OverlayPaths projects each authorized pending overlay strictly from its
+// durable result, job, round, and published checkpoint manifest so every row
+// carries the overlay owner's actual per-path root, change kind, and stale
+// state. Scoping runs before manifest lookup so an inaccessible peer cannot
+// affect completeness; missing or failed authorized lookups return a typed
+// OverlayDataUnavailableError instead of an apparently complete partial/empty
+// result.
 func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([]coordinationrecords.OverlayPathEntry, error) {
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || s.mergePlan == nil || s.tasks == nil || s.records == nil || s.checkpoints == nil {
+	if sessionID == "" || s.mergePlan == nil || s.tasks == nil || s.records == nil {
+		return nil, nil
+	}
+	if s.isWorker && s.workerID == "" {
 		return nil, nil
 	}
 	tasks, err := s.tasks.ListBySession(ctx, s.projectID, sessionID)
@@ -168,19 +179,44 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 		}
 		resRef, err := s.records.Result(ctx, actor, overlayID)
 		if err != nil || strings.TrimSpace(resRef.WorkerID) == "" || strings.TrimSpace(resRef.JobID) == "" {
+			if s.isWorker {
+				// For a scoped worker, an unowned/unresolvable result outside its
+				// own records is not authorized to affect its completeness.
+				continue
+			}
+			return nil, &coordinationrecords.OverlayDataUnavailableError{
+				OverlayID: overlayID,
+				Stage:     "result",
+				Cause:     err,
+			}
+		}
+		// Scope before round/manifest lookup so an inaccessible peer's missing
+		// or corrupt checkpoint never affects this actor's completeness.
+		if s.isWorker && resRef.WorkerID != s.workerID {
 			continue
 		}
 		round, ok, err := s.records.RoundByJob(ctx, resRef.JobID)
 		if err != nil || !ok || strings.TrimSpace(round.WorkerID) == "" || round.WorkerID != resRef.WorkerID {
-			continue
+			return nil, &coordinationrecords.OverlayDataUnavailableError{
+				OverlayID: overlayID,
+				Stage:     "round",
+				Cause:     err,
+			}
 		}
 		checkpointID := strings.TrimSpace(round.CheckpointID)
-		if checkpointID == "" {
-			continue
+		if checkpointID == "" || s.checkpoints == nil {
+			return nil, &coordinationrecords.OverlayDataUnavailableError{
+				OverlayID: overlayID,
+				Stage:     "checkpoint",
+			}
 		}
 		manifest, err := s.checkpoints.LoadManifest(checkpointID)
 		if err != nil {
-			continue
+			return nil, &coordinationrecords.OverlayDataUnavailableError{
+				OverlayID: overlayID,
+				Stage:     "manifest",
+				Cause:     err,
+			}
 		}
 		for _, me := range manifest.Entries {
 			rootID := strings.TrimSpace(me.Path.RootID)
@@ -194,7 +230,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 				RootID:     rootID,
 				Path:       relPath,
 				ChangeKind: manifestEntryChangeKind(me),
-				Complete:   true,
+				Complete:   !entry.PreviewStale,
 			})
 		}
 	}
@@ -402,12 +438,15 @@ func projectReviewBindingSubject(
 	}
 }
 
-// resolveReviewPathRoot binds a review fact path strictly through its source:
-//   1. explicit "<rootID>:<rel>" prefix matching a known root ID;
-//   2. absolute path inside a known root's directory;
-//   3. single unambiguous WorkspaceRootID from the fact's owning tasks.
-// Ambiguous or unbound paths return rootID == "" so downstream authorization
-// fails closed rather than stamping activeRootID.
+// resolveReviewPathRoot binds a review fact path strictly through the
+// canonical projectroot owner and positive source bindings:
+//  1. absolute paths use projectroot.MatchRoot (most specific canonical root,
+//     independent of root slice order) and reject escaping or ambiguous roots;
+//  2. @label-qualified paths use projectroot.ParseBaselinePath and fail closed
+//     if unknown or escaping (never falling back to task roots);
+//  3. bare relative paths preserve legitimate punctuation (including ':'),
+//     reject traversal/escape, and require EVERY task ID in taskIDs to resolve
+//     to the same positive root in roots.
 func resolveReviewPathRoot(
 	raw string,
 	taskIDs []string,
@@ -415,46 +454,58 @@ func resolveReviewPathRoot(
 	roots []projectroot.RootRef,
 ) (rootID, rel string) {
 	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	if raw == "" || strings.Contains(raw, "\x00") {
 		return "", ""
 	}
-	if idx := strings.IndexByte(raw, ':'); idx > 0 {
-		prefix := strings.TrimSpace(raw[:idx])
-		rest := strings.TrimSpace(raw[idx+1:])
-		if prefix != "" && rest != "" {
-			for _, r := range roots {
-				if r.ID == prefix {
-					return r.ID, filepath.ToSlash(filepath.Clean(rest))
-				}
-			}
-		}
-	}
 	if filepath.IsAbs(raw) {
-		cleanAbs := filepath.Clean(raw)
-		for _, r := range roots {
-			rPath := filepath.Clean(strings.TrimSpace(r.Path))
-			if rPath == "" || r.ID == "" {
+		root, matchedRel, ok := projectroot.MatchRoot(roots, raw)
+		if !ok || strings.TrimSpace(root.ID) == "" || matchedRel == "" || matchedRel == "." || sandbox.HasParentTraversal(matchedRel) {
+			return "", ""
+		}
+		// Reject ambiguous duplicate roots resolving to the same most-specific depth.
+		for _, other := range roots {
+			if other.ID == root.ID {
 				continue
 			}
-			if rRel, err := filepath.Rel(rPath, cleanAbs); err == nil && rRel != "." && !strings.HasPrefix(rRel, "..") {
-				return r.ID, filepath.ToSlash(rRel)
+			if otherRoot, otherRel, ok := projectroot.MatchRoot([]projectroot.RootRef{other}, raw); ok && otherRoot.ID != root.ID && len(otherRel) == len(matchedRel) {
+				return "", ""
 			}
 		}
-		return "", filepath.ToSlash(cleanAbs)
+		return root.ID, matchedRel
+	}
+	slash := filepath.ToSlash(raw)
+	if strings.HasPrefix(slash, "@") {
+		root, parsedRel, ok := projectroot.ParseBaselinePath(roots, raw)
+		if !ok || strings.TrimSpace(root.ID) == "" || parsedRel == "" || parsedRel == "." || sandbox.HasParentTraversal(parsedRel) {
+			// Unbound or escaping qualified path must fail closed, never fall back to task roots.
+			return "", ""
+		}
+		return root.ID, parsedRel
+	}
+	clean := filepath.ToSlash(filepath.Clean(slash))
+	if clean == "" || clean == "." || filepath.IsAbs(clean) || sandbox.HasParentTraversal(clean) {
+		return "", ""
+	}
+	if len(taskIDs) == 0 {
+		return "", clean
 	}
 	var resolved string
 	for _, tid := range taskIDs {
 		rid := strings.TrimSpace(taskRootByID[tid])
 		if rid == "" {
-			continue
+			// Any unresolved task ID makes ownership incomplete: fail closed.
+			return "", clean
 		}
 		if resolved == "" {
 			resolved = rid
 		} else if resolved != rid {
-			return "", filepath.ToSlash(filepath.Clean(raw))
+			return "", clean
 		}
 	}
-	return resolved, filepath.ToSlash(filepath.Clean(raw))
+	if _, ok := projectroot.RootRefByID(roots, resolved); !ok {
+		return "", clean
+	}
+	return resolved, clean
 }
 
 type appWorkflowRunSource struct {
