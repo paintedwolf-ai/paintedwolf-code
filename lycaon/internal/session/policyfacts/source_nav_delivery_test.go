@@ -76,6 +76,7 @@ func TestSettleSourceNavigationRetainsVerifiedLinesWhenNoteSuppressed(t *testing
 	nav := sourcenav.NewServiceWithForegroundDeadline(nil, nil, nil, func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
 		return context.WithCancel(ctx)
 	})
+	nav.BeginTurn("s-retain", "t-1")
 	svc := &Service{sourceNav: nav}
 
 	goSrc := []byte("package demo\n\nfunc Outer() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n")

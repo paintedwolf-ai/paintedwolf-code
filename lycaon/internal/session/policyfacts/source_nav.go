@@ -17,6 +17,20 @@ func (m *Service) SetSourceNav(svc *sourcenav.Service) {
 	}
 }
 
+// BeginSourceNavTurn establishes authoritative turn ownership for sessionID.
+func (m *Service) BeginSourceNavTurn(sessionID, turnID string) {
+	if m != nil && m.sourceNav != nil {
+		m.sourceNav.BeginTurn(sessionID, turnID)
+	}
+}
+
+// EndSourceNavTurn releases authoritative turn ownership when turnID is still active.
+func (m *Service) EndSourceNavTurn(sessionID, turnID string) {
+	if m != nil && m.sourceNav != nil {
+		m.sourceNav.EndTurn(sessionID, turnID)
+	}
+}
+
 func (m *Service) observeSourceNavigation(
 	ctx context.Context,
 	gc *oar.GuardContext,

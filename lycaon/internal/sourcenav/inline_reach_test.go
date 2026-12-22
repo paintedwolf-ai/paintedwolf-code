@@ -73,6 +73,7 @@ func TestReachInlineAfterSlowPublication(t *testing.T) {
 						}}
 					})
 					svc := sourcenav.NewService(captures, provider, pub)
+					svc.BeginTurn("s", "turn")
 					defer svc.ClearSession("s")
 					input := sourcenav.EvaluateInput{SessionID: "s", TurnID: "turn", CallerID: "coordinator"}
 					if policy == sourcenav.PolicyWriteCalls {
@@ -149,6 +150,7 @@ func TestIndexingReservationsDoNotStartBeforeDelivery(t *testing.T) {
 		}}
 		pub := &stubPublisher{pointer: "@output/reach/staged.txt", ok: true}
 		svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), provider, pub)
+		svc.BeginTurn("s", "turn")
 		prepare := func(dir string) sourcenav.PendingNote {
 			p, _ := svc.Prepare(t.Context(), sourcenav.EvaluateInput{SessionID: "s", TurnID: "turn", CallerID: "coordinator", Observation: guidance.SourceNavObservation{
 				AreaReads: []guidance.SourceNavAreaRead{{RootID: "a", ViewID: "primary", Path: dir + "/core.go", Dir: dir, FirstLine: 1, LastLine: 2, Language: "go", DeclaredCallables: []string{"Run"}}},
@@ -188,6 +190,7 @@ func TestIndexingReservationsDoNotStartBeforeDelivery(t *testing.T) {
 		if len(ended) != limit {
 			t.Fatalf("remaining subscriptions after clear: %d", limit-len(ended))
 		}
+		svc.BeginTurn("s", "turn")
 		for i := 0; i < limit; i++ {
 			if !prepare(string(rune('a' + i))).HasNote() {
 				t.Fatal("reopened session inherited old reservations")

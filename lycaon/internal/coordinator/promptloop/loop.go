@@ -91,6 +91,14 @@ func (l *PromptLoop) Run(ctx context.Context, in PromptRunInput) (*PromptRunResu
 	if err != nil {
 		return nil, err
 	}
+	if setup.sessionID != "" && setup.state != nil && setup.state.turnID != "" {
+		if l.Tools.Deps.BeginTurn != nil {
+			l.Tools.Deps.BeginTurn(setup.sessionID, setup.state.turnID)
+		}
+		if l.Tools.Deps.EndTurn != nil {
+			defer l.Tools.Deps.EndTurn(setup.sessionID, setup.state.turnID)
+		}
+	}
 	result, err := l.runPreparedPromptLoop(ctx, in, setup)
 	if repair, repairErr := l.prepareCloseoutRepair(ctx, setup, err); repairErr != nil {
 		return nil, repairErr

@@ -10,6 +10,7 @@ func TestReadContextSelectsQualifiedJSONKeyAndSuppressesTruncatedUnits(t *testin
 	t.Run("selects_qualified_nested_key_over_bare_name", func(t *testing.T) {
 		src := []byte("{\n  \"alpha\": {\n    \"nested\": {\n      \"v1\": 1,\n      \"v2\": 2\n    }\n  },\n  \"beta\": {\n    \"nested\": {\n      \"v1\": 3,\n      \"v2\": 4\n    }\n  }\n}\n")
 		svc := NewService(nil, nil, nil)
+		svc.BeginTurn("sess-qual", "turn-1")
 		in := EvaluateInput{
 			SessionID: "sess-qual",
 			TurnID:    "turn-1",
@@ -42,6 +43,7 @@ func TestReadContextSelectsQualifiedJSONKeyAndSuppressesTruncatedUnits(t *testin
 		}}
 
 		svc := NewService(nil, nil, nil)
+		svc.BeginTurn("sess-trunc", "turn-1")
 		inNormal := EvaluateInput{
 			SessionID: "sess-trunc",
 			TurnID:    "turn-1",
@@ -63,6 +65,7 @@ func TestReadContextSelectsQualifiedJSONKeyAndSuppressesTruncatedUnits(t *testin
 
 		inTrunc := inNormal
 		inTrunc.TurnID = "turn-2"
+		svc.BeginTurn("sess-trunc", "turn-2")
 		inTrunc.Observation.Reads = []guidance.SourceNavReadWindow{{
 			RootID: "r1", ViewID: "primary", Path: "a.go", Revision: "rev1",
 			FirstLine: 3, LastLine: 4, SourceBytes: src,

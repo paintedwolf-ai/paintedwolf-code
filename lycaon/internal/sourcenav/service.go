@@ -86,7 +86,6 @@ type Service struct {
 	sessionGen    map[string]uint64
 	turnGen       map[string]uint64
 	activeTurn    map[string]string
-	retiredTurns  map[string]map[string]struct{}
 	delivered     map[turnReadKey]lineSet
 	emittedReads  map[turnUnitKey]struct{}
 	inFlightReads map[turnUnitKey]uint64
@@ -116,7 +115,6 @@ func NewServiceWithForegroundDeadline(captures *navcapture.CaptureIndex, manifes
 		sessionGen:    make(map[string]uint64),
 		turnGen:       make(map[string]uint64),
 		activeTurn:    make(map[string]string),
-		retiredTurns:  make(map[string]map[string]struct{}),
 		delivered:     make(map[turnReadKey]lineSet),
 		emittedReads:  make(map[turnUnitKey]struct{}),
 		inFlightReads: make(map[turnUnitKey]uint64),
@@ -126,9 +124,9 @@ func NewServiceWithForegroundDeadline(captures *navcapture.CaptureIndex, manifes
 	}
 }
 
-// BeginTurn establishes explicit turn ownership for sessionID, retiring any
-// previously active turn and evicting its per-turn state without relying on
-// lexical ordering of opaque turn IDs. Retired turn IDs are ignored.
+// BeginTurn establishes authoritative turn ownership for sessionID, evicting
+// any previous turn state without relying on observation order or lexical ID
+// ordering. Re-entering the same active turn is idempotent.
 func (s *Service) BeginTurn(sessionID, turnID string) {
 	if s == nil || sessionID == "" || turnID == "" {
 		return
@@ -137,12 +135,30 @@ func (s *Service) BeginTurn(sessionID, turnID string) {
 	defer s.mu.Unlock()
 	if _, ok := s.sessionGen[sessionID]; !ok {
 		s.sessionGen[sessionID] = s.nextGenerationLocked()
-		s.turnGen[sessionID] = s.nextGenerationLocked()
 	}
-	if s.isRetiredTurnLocked(sessionID, turnID) {
+	if prev, ok := s.activeTurn[sessionID]; ok && prev == turnID {
 		return
 	}
-	s.advanceTurnLocked(sessionID, turnID)
+	s.turnGen[sessionID] = s.nextGenerationLocked()
+	s.evictSessionTurnDataLocked(sessionID, "")
+	s.activeTurn[sessionID] = turnID
+}
+
+// EndTurn releases authoritative turn ownership for sessionID when turnID is
+// still the active turn, evicting per-turn state and advancing turnGen so
+// delayed finalizations cannot mutate or resurrect closed turn state.
+func (s *Service) EndTurn(sessionID, turnID string) {
+	if s == nil || sessionID == "" || turnID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if active, ok := s.activeTurn[sessionID]; !ok || active != turnID {
+		return
+	}
+	delete(s.activeTurn, sessionID)
+	s.turnGen[sessionID] = s.nextGenerationLocked()
+	s.evictSessionTurnDataLocked(sessionID, "")
 }
 
 func (s *Service) deliveredOnlyPending(in EvaluateInput, deliveredReads []deliveredReadRecord) (PendingNote, bool) {
@@ -348,7 +364,6 @@ func (s *Service) ClearSession(sessionID string) {
 	delete(s.sessionGen, sessionID)
 	delete(s.turnGen, sessionID)
 	delete(s.activeTurn, sessionID)
-	delete(s.retiredTurns, sessionID)
 	s.evictSessionTurnDataLocked(sessionID, "")
 	for k := range s.emittedAreas {
 		if k.sessionID == sessionID {
@@ -390,17 +405,17 @@ func (s *Service) snapshotState(in EvaluateInput) (
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.isRetiredTurnLocked(in.SessionID, in.TurnID) {
+	if in.SessionID == "" || in.TurnID == "" {
 		return 0, 0, nil, nil, nil, false
 	}
-
 	sessGen, ok := s.sessionGen[in.SessionID]
 	if !ok {
-		sessGen = s.nextGenerationLocked()
-		s.sessionGen[in.SessionID] = sessGen
-		s.turnGen[in.SessionID] = s.nextGenerationLocked()
+		return 0, 0, nil, nil, nil, false
 	}
-	s.advanceTurnLocked(in.SessionID, in.TurnID)
+	active, hasTurn := s.activeTurn[in.SessionID]
+	if !hasTurn || active != in.TurnID {
+		return 0, 0, nil, nil, nil, false
+	}
 	tGen := s.turnGen[in.SessionID]
 
 	prior := make(map[turnReadKey]lineSet)
@@ -469,33 +484,6 @@ func (s *Service) reserveArea(sessionID string, sessGen uint64, k sessionAreaKey
 	tok := s.nextGenerationLocked()
 	s.inFlightAreas[k] = tok
 	return tok, true
-}
-
-func (s *Service) isRetiredTurnLocked(sessionID, turnID string) bool {
-	if sessionID == "" || turnID == "" {
-		return false
-	}
-	_, retired := s.retiredTurns[sessionID][turnID]
-	return retired
-}
-
-// advanceTurnLocked evicts completed turn state when Prepare or BeginTurn
-// observes a new TurnID, retiring the previous turn so late calls for it
-// cannot reset current-turn ownership.
-func (s *Service) advanceTurnLocked(sessionID, turnID string) {
-	if sessionID == "" || turnID == "" {
-		return
-	}
-	prev, ok := s.activeTurn[sessionID]
-	if ok && prev != "" && prev != turnID {
-		if s.retiredTurns[sessionID] == nil {
-			s.retiredTurns[sessionID] = make(map[string]struct{})
-		}
-		s.retiredTurns[sessionID][prev] = struct{}{}
-		s.turnGen[sessionID] = s.nextGenerationLocked()
-		s.evictSessionTurnDataLocked(sessionID, turnID)
-	}
-	s.activeTurn[sessionID] = turnID
 }
 
 func (s *Service) evictSessionTurnDataLocked(sessionID, keepTurnID string) {

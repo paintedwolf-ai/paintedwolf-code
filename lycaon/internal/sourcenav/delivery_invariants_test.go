@@ -38,6 +38,7 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 	goSrc := "package demo\n\nfunc " + longName + "() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n"
 
 	svc := functionalService(nil, nil, nil)
+	svc.BeginTurn("s-frame", "t-1")
 	budget := guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes)
 	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
 		Budget: budget,
@@ -72,6 +73,7 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 		Budget: tightBudget,
 	})
 	simpleSrc := "package demo\n\nfunc Alpha() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n"
+	svc.BeginTurn("s-tight", "t-1")
 	p2, ok := svc.Prepare(tightCtx, sourcenav.EvaluateInput{
 		SessionID: "s-tight",
 		TurnID:    "t-1",
@@ -97,6 +99,7 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 	// 3. SOURCE_AREA_CONTEXT with long pointer & directory name.
 	pub := &stubPublisher{pointer: "@output/reach/very-long-reach-pointer-identifier-1234567890.txt", ok: true}
 	areaSvc := functionalService(nil, nil, pub)
+	areaSvc.BeginTurn("s-area-frame", "t-1")
 	p3, ok := areaSvc.Prepare(ctx, sourcenav.EvaluateInput{
 		SessionID: "s-area-frame",
 		TurnID:    "t-1",
@@ -432,21 +435,27 @@ func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 		t.Fatalf("expected initial read note in turn-a")
 	}
 
-	// 1. Late Prepare for retired turn-z must be rejected without resetting turn-a's dedup state.
-	if lateP, lateOK := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-		SessionID: "s-turn",
-		TurnID:    "turn-z",
-		CallerID:  "c1",
-		Observation: guidance.SourceNavObservation{
-			InvocationID: "inv-late-retired",
-			Reads: []guidance.SourceNavReadWindow{{
-				RootID: "r1", ViewID: "v1", Path: "demo.go", Revision: "rev1",
-				FirstLine: 5, LastLine: 6, SourceBytes: goSrc,
-			}},
-		},
-	}); lateOK || lateP.HasNote() {
-		t.Fatalf("late Prepare for retired turn-z must be fenced, got (%+v, %v)", lateP, lateOK)
+	// 1. Delayed FIRST Prepare for a previously unseen older turn ("turn-unseen-older")
+	//    and late Prepare for "turn-z" must BOTH be fenced without resetting turn-a's dedup state.
+	for _, staleTurn := range []string{"turn-z", "turn-unseen-older"} {
+		if lateP, lateOK := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+			SessionID: "s-turn",
+			TurnID:    staleTurn,
+			CallerID:  "c1",
+			Observation: guidance.SourceNavObservation{
+				InvocationID: "inv-late-" + staleTurn,
+				Reads: []guidance.SourceNavReadWindow{{
+					RootID: "r1", ViewID: "v1", Path: "demo.go", Revision: "rev1",
+					FirstLine: 5, LastLine: 6, SourceBytes: goSrc,
+				}},
+			},
+		}); lateOK || lateP.HasNote() {
+			t.Fatalf("late Prepare for non-active turn %q must be fenced, got (%+v, %v)", staleTurn, lateP, lateOK)
+		}
 	}
+
+	// Delayed EndTurn for turn-z while turn-a is active must be a no-op.
+	svc.EndTurn("s-turn", "turn-z")
 
 	// 2. Release in-flight turn-z Prepare; finalize must fence it and late Settle must not disturb turn-a.
 	close(releaseOldPrepare)
@@ -488,5 +497,22 @@ func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 		},
 	}); dupOK {
 		t.Fatalf("turn-a state was reset by late/cancelled activity; duplicate note emitted: %+v", dup)
+	}
+
+	// 4. After ClearSession, delayed Prepare and Settle must be fenced and must not resurrect disposed state.
+	svc.ClearSession("s-turn")
+	if disposedP, disposedOK := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+		SessionID: "s-turn",
+		TurnID:    "turn-a",
+		CallerID:  "c1",
+		Observation: guidance.SourceNavObservation{
+			InvocationID: "inv-after-dispose",
+			Reads: []guidance.SourceNavReadWindow{{
+				RootID: "r1", ViewID: "v1", Path: "demo.go", Revision: "rev1",
+				FirstLine: 5, LastLine: 6, SourceBytes: goSrc,
+			}},
+		},
+	}); disposedOK || disposedP.HasNote() {
+		t.Fatalf("delayed Prepare after ClearSession must not resurrect disposed state, got (%+v, %v)", disposedP, disposedOK)
 	}
 }
