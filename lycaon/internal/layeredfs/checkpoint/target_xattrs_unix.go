@@ -28,16 +28,6 @@ func targetFileIdentityAndLinks(file *os.File, info os.FileInfo) (string, uint64
 	return id, links, nil
 }
 
-// ApplyPathXattrs applies extended attributes to abs, ignoring ENOTSUP/EOPNOTSUPP.
-func ApplyPathXattrs(abs string, xattrs map[string][]byte) error {
-	for k, v := range xattrs {
-		if err := unix.Setxattr(abs, k, v, 0); err != nil && !errors.Is(err, unix.ENOTSUP) && !errors.Is(err, unix.EOPNOTSUPP) {
-			return err
-		}
-	}
-	return nil
-}
-
 func applyFileXattrs(file *os.File, attrs map[string][]byte) error {
 	current, _ := readFileXattrs(file)
 	for key, value := range attrs {
