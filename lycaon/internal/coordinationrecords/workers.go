@@ -1,0 +1,387 @@
+package coordinationrecords
+
+import (
+	"context"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// AttentionRank maps a worker state onto the board's attention rank:
+// 0 asking, 1 recovering, 2 failed, 3 delivered, 4 working, 5 waiting,
+// 6 planned, 7 idle; nil when closed.
+func AttentionRank(state string) *int64 {
+	switch strings.TrimSpace(state) {
+	case "asking":
+		return int64Ptr(0)
+	case "recovering":
+		return int64Ptr(1)
+	case "failed":
+		return int64Ptr(2)
+	case "delivered":
+		return int64Ptr(3)
+	case "working":
+		return int64Ptr(4)
+	case "waiting":
+		return int64Ptr(5)
+	case "planned":
+		return int64Ptr(6)
+	case "idle":
+		return int64Ptr(7)
+	case "closed":
+		return nil
+	default:
+		return int64Ptr(7)
+	}
+}
+
+// SortWorkersAttention orders workers by the board's attention view:
+// ORDER BY attention_rank IS NULL, attention_rank, updated_at, worker_id.
+func SortWorkersAttention(rows []recordrelations.WorkersRow) []recordrelations.WorkersRow {
+	out := slices.Clone(rows)
+	sort.Slice(out, func(i, j int) bool {
+		ai, aj := out[i].AttentionRank, out[j].AttentionRank
+		if (ai == nil) != (aj == nil) {
+			return ai != nil
+		}
+		if ai != nil && *ai != *aj {
+			return *ai < *aj
+		}
+		if out[i].UpdatedAt != out[j].UpdatedAt {
+			return out[i].UpdatedAt < out[j].UpdatedAt
+		}
+		return out[i].WorkerId < out[j].WorkerId
+	})
+	return out
+}
+
+// KeysetPageWorkers returns one keyset page ordered by worker_id strictly
+// greater than afterWorkerID, bounded by limit.
+func KeysetPageWorkers(rows []recordrelations.WorkersRow, afterWorkerID string, limit int) []recordrelations.WorkersRow {
+	sorted := slices.Clone(rows)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].WorkerId < sorted[j].WorkerId })
+	var out []recordrelations.WorkersRow
+	for _, r := range sorted {
+		if afterWorkerID != "" && r.WorkerId <= afterWorkerID {
+			continue
+		}
+		out = append(out, r)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, error) {
+	sessionID := d.effectiveRootSession()
+	boardWorkers, err := d.Workers.BoardWorkers(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	recs, err := d.Workers.WorkerRecords(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	recByID := make(map[string]workerrecords.Worker, len(recs))
+	for _, rec := range recs {
+		recByID[rec.ID] = rec
+	}
+	tasks, err := d.Workers.WorkerTasks(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	blueprintByJob := make(map[string]string, len(tasks))
+	for _, t := range tasks {
+		if t.WorkflowWorkID != "" || t.WorkflowRunID != "" {
+			if bp := strings.TrimSpace(t.BlueprintPath); bp != "" {
+				blueprintByJob[t.ID] = bp
+			}
+		} else if bp := strings.TrimSpace(t.BlueprintPath); bp != "" {
+			blueprintByJob[t.ID] = bp
+		}
+	}
+
+	filterID, _ := req.Equal["worker_id"].(string)
+	out := make([]recordrelations.WorkersRow, 0, len(boardWorkers))
+	for _, bw := range boardWorkers {
+		wid := strings.TrimSpace(bw.WorkerID)
+		if wid == "" {
+			wid = strings.TrimSpace(bw.Name)
+		}
+		if filterID != "" && wid != filterID {
+			continue
+		}
+		if d.IsWorker && d.WorkerID != "" && wid != d.WorkerID {
+			continue
+		}
+		rec := recByID[wid]
+		role := "worker"
+		if strings.TrimSpace(bw.AgentType) != "" {
+			role = strings.TrimSpace(bw.AgentType)
+		}
+		startedAt := rec.CreatedAt
+		if startedAt == "" {
+			startedAt = bw.UpdatedAt
+		}
+		updatedAt := bw.UpdatedAt
+		if updatedAt == "" {
+			updatedAt = startedAt
+		}
+		var endedAt *string
+		if bw.State == api.WorkerStateClosed {
+			if rec.ClosedAt != "" {
+				endedAt = strPtr(rec.ClosedAt)
+			} else if updatedAt != "" {
+				endedAt = strPtr(updatedAt)
+			}
+		}
+		about := strings.TrimSpace(bw.About)
+		if about == "" {
+			about = strings.TrimSpace(rec.Charter.Goal)
+		}
+		row := recordrelations.WorkersRow{
+			WorkerId:       wid,
+			Name:           bw.Name,
+			AgentType:      strPtr(bw.AgentType),
+			Role:           role,
+			State:          string(bw.State),
+			Reason:         strPtr(string(bw.Reason)),
+			WorkspaceState: strPtr(bw.WorkspaceState),
+			About:          strPtr(about),
+			ParkedReason:   strPtr(bw.ParkedReason),
+			ParkedUntil:    strPtr(bw.ParkedUntilAt),
+			LatestTaskId:   strPtr(bw.LatestJobID),
+			ChildSessionId: strPtr(bw.ChildSessionID),
+			BlueprintPath:  strPtr(blueprintByJob[bw.LatestJobID]),
+			UnreadMessages: int64(bw.UnreadMessageCount),
+			AttentionRank:  AttentionRank(string(bw.State)),
+			StartedAt:      startedAt,
+			UpdatedAt:      updatedAt,
+			EndedAt:        endedAt,
+			RowUntrusted:   about != "" || bw.ParkedReason != "",
+		}
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })
+	return out, nil
+}
+
+// readWorkerRounds reads round messages without accounting for any pending result.
+func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerRoundsRow, error) {
+	sessionID := d.effectiveRootSession()
+	recs, err := d.Workers.WorkerRecords(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	filterID, _ := req.Equal["worker_id"].(string)
+	var out []recordrelations.WorkerRoundsRow
+	for _, w := range recs {
+		if filterID != "" && w.ID != filterID {
+			continue
+		}
+		if d.IsWorker && d.WorkerID != "" && w.ID != d.WorkerID {
+			continue
+		}
+		rounds, msgs, err := d.Workers.WorkerRounds(ctx, w.ID)
+		if err != nil {
+			return nil, err
+		}
+		roundByOrd := make(map[int64]workerrecords.Round, len(rounds))
+		for _, r := range rounds {
+			roundByOrd[r.Ordinal] = r
+		}
+		for _, m := range msgs {
+			r := roundByOrd[m.RoundOrdinal]
+			var replyTo *int64
+			if m.ReplyToSeq > 0 {
+				replyTo = int64Ptr(m.ReplyToSeq)
+			}
+			out = append(out, recordrelations.WorkerRoundsRow{
+				WorkerId:     w.ID,
+				Round:        m.RoundOrdinal,
+				Seq:          m.Seq,
+				AgentType:    strPtr(w.AgentType),
+				ScopeMode:    strPtr(w.ScopeMode),
+				FromActor:    m.SenderRole,
+				Text:         strPtr(m.Body),
+				Settled:      boolInt64(r.SettledAt != ""),
+				Changed:      boolInt64(r.CheckpointID != ""),
+				OverlayId:    strPtr(r.ResultID),
+				NeedsReply:   boolInt64(m.NeedsReply),
+				ReplyTo:      replyTo,
+				ResultHandle: strPtr(r.ResultID),
+				CreatedAt:    m.CreatedAt,
+				RowUntrusted: m.Body != "",
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].WorkerId != out[j].WorkerId {
+			return out[i].WorkerId < out[j].WorkerId
+		}
+		if out[i].Round != out[j].Round {
+			return out[i].Round < out[j].Round
+		}
+		return out[i].Seq < out[j].Seq
+	})
+	return out, nil
+}
+
+func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerReportsRow, error) {
+	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
+	if err != nil {
+		return nil, err
+	}
+	filterTaskID, _ := req.Equal["task_id"].(string)
+	var out []recordrelations.WorkerReportsRow
+	for _, task := range tasks {
+		if filterTaskID != "" && task.ID != filterTaskID {
+			continue
+		}
+		if d.IsWorker && d.WorkerID != "" && task.WorkerRecordID != d.WorkerID {
+			continue
+		}
+		if task.Result == nil && task.Failure == nil && task.Error == "" {
+			continue
+		}
+		row := recordrelations.WorkerReportsRow{
+			TaskId:    task.ID,
+			LegStatus: api.WorkerTaskLegStatus(task),
+			Failure:   jsonPtr(task.Failure),
+			Error:     strPtr(task.Error),
+		}
+		if task.Result != nil {
+			row.HintCode = strPtr(task.Result.HintCode)
+			row.Grounding = jsonPtr(task.Result.Grounding)
+			row.PolicyFeedback = jsonPtr(task.Result.PolicyFeedback)
+			if cr := task.Result.CompletionReport; cr != nil {
+				row.ReportEvaluated = 1
+				if cr.LegStatus != "" {
+					row.LegStatus = cr.LegStatus
+				}
+				row.DeclaredLegStatus = strPtr(cr.DeclaredLegStatus)
+				row.Brief = strPtr(cr.Brief)
+				row.SuggestedNextTask = strPtr(cr.SuggestedNextTask)
+				row.ObjectivesMet = jsonPtr(cr.ObjectivesMet)
+				row.RemainingRisk = jsonPtr(cr.RemainingRisk)
+				row.Findings = jsonPtr(cr.Findings)
+				row.FindingDispositions = jsonPtr(cr.FindingDispositions)
+				row.CoverageGaps = jsonPtr(cr.CoverageGaps)
+				row.CoverageReview = jsonPtr(cr.CoverageReview)
+				row.CitedUrls = jsonPtr(cr.CitedURLs)
+				row.CitedResults = jsonPtr(cr.CitedResults)
+				row.EvidenceObligations = jsonPtr(cr.EvidenceObligations)
+				row.Verification = jsonPtr(cr.Verification)
+			}
+			if ch := task.Result.ChangeReport; ch != nil {
+				row.WorkspaceDirty = boolInt64Ptr(ch.WorkspaceDirty)
+				row.MutationTools = jsonPtr(ch.MutationTools)
+				row.SurveyTools = jsonPtr(ch.SurveyTools)
+				row.ReceiptCount = int64Ptr(int64(ch.ReceiptCount))
+			}
+		}
+		row.RowUntrusted = row.Brief != nil || row.SuggestedNextTask != nil ||
+			row.ObjectivesMet != nil || row.RemainingRisk != nil ||
+			row.Findings != nil || row.CoverageGaps != nil || row.Error != nil
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].TaskId < out[j].TaskId })
+	return out, nil
+}
+
+func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerPathsRow, error) {
+	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
+	if err != nil {
+		return nil, err
+	}
+	filterTaskID, _ := req.Equal["task_id"].(string)
+	type key struct{ taskID, rootID, path, kind string }
+	seen := map[key]bool{}
+	var out []recordrelations.WorkerPathsRow
+	add := func(taskID, rootID, kind string, paths []string) {
+		if d.VisibleRoots != nil && rootID != "" && !d.VisibleRoots[rootID] {
+			return
+		}
+		for _, p := range paths {
+			p = strings.TrimSpace(p)
+			if p == "" {
+				continue
+			}
+			k := key{taskID, rootID, p, kind}
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, recordrelations.WorkerPathsRow{
+				TaskId:       taskID,
+				RootId:       rootID,
+				Path:         p,
+				Kind:         kind,
+				RowUntrusted: true,
+			})
+		}
+	}
+	for _, task := range tasks {
+		if filterTaskID != "" && task.ID != filterTaskID {
+			continue
+		}
+		if d.IsWorker && d.WorkerID != "" && task.WorkerRecordID != d.WorkerID {
+			continue
+		}
+		rootID := strings.TrimSpace(task.WorkspaceRootID)
+		if task.Scope != nil {
+			add(task.ID, rootID, "scope", task.Scope.Paths)
+		}
+		add(task.ID, rootID, "file", task.Files)
+		add(task.ID, rootID, "read", task.ReadPaths)
+		add(task.ID, rootID, "touched", task.TouchedPaths)
+		if task.Result != nil && task.Result.CompletionReport != nil {
+			add(task.ID, rootID, "reported", task.Result.CompletionReport.FilesModified)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TaskId != out[j].TaskId {
+			return out[i].TaskId < out[j].TaskId
+		}
+		if out[i].RootId != out[j].RootId {
+			return out[i].RootId < out[j].RootId
+		}
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return out[i].Kind < out[j].Kind
+	})
+	return out, nil
+}
+
+func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Request) ([]recordrelations.PathReservationsRow, error) {
+	entries, err := d.Workers.Reservations(ctx, d.effectiveRootSession())
+	if err != nil {
+		return nil, err
+	}
+	filterTaskID, _ := req.Equal["task_id"].(string)
+	out := make([]recordrelations.PathReservationsRow, 0, len(entries))
+	for _, e := range entries {
+		if filterTaskID != "" && e.JobID != filterTaskID {
+			continue
+		}
+		out = append(out, recordrelations.PathReservationsRow{
+			Path:         e.Path,
+			TaskId:       e.JobID,
+			LegLabel:     strPtr(e.LegLabel),
+			RowUntrusted: true,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return out[i].TaskId < out[j].TaskId
+	})
+	return out, nil
+}
