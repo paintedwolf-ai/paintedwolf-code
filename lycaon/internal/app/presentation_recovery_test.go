@@ -61,7 +61,7 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "app-presentation-recovery.db")
 	testdbseed.InsertSession(t, database, "coord-app", testdbseed.DefaultProjectID)
-	testdbseed.InsertChildSession(t, database, "child-app", "coord-app", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child-app", "coord-app")
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := database.ExecContext(ctx, `
 		INSERT INTO worker_jobs (id, session_id, parent_session_id, child_session_id, agent, prompt, status, created_at, updated_at)

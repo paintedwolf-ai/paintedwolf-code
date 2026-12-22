@@ -17,7 +17,7 @@ import (
 // durableWorkerAdmissionLookup checks durable destination evidence (committed
 // watch delivery or worker_outcome_deliveries) so a crash between admission and
 // MarkPresentedTx reconciles without issuing a duplicate parent wake.
-func durableWorkerAdmissionLookup(database *db.DB) func(ctx context.Context, parentSessionID, jobID string, isLeg bool) (string, bool, error) {
+func durableWorkerAdmissionLookup(database *db.Store) func(ctx context.Context, parentSessionID, jobID string, isLeg bool) (string, bool, error) {
 	return func(ctx context.Context, parentSessionID, jobID string, isLeg bool) (string, bool, error) {
 		if database == nil || strings.TrimSpace(parentSessionID) == "" || strings.TrimSpace(jobID) == "" {
 			return "", false, nil
@@ -66,7 +66,7 @@ func durableWorkerAdmissionLookup(database *db.DB) func(ctx context.Context, par
 // durableScanAdmissionLookup checks durable destination evidence (committed
 // watch delivery for scan_done:<scanID>) so a crash between admission and
 // MarkPresentedTx reconciles without issuing a duplicate scan wake.
-func durableScanAdmissionLookup(database *db.DB) func(ctx context.Context, sessionID, scanID string) (string, bool, error) {
+func durableScanAdmissionLookup(database *db.Store) func(ctx context.Context, sessionID, scanID string) (string, bool, error) {
 	return func(ctx context.Context, sessionID, scanID string) (string, bool, error) {
 		if database == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(scanID) == "" {
 			return "", false, nil
@@ -95,7 +95,7 @@ func durableScanAdmissionLookup(database *db.DB) func(ctx context.Context, sessi
 
 // settleAdmittedKickPresentation records durable host-kick admission (backed by
 // a committed transcript message ID) against presentation_arbitrations.
-func settleAdmittedKickPresentation(ctx context.Context, database *db.DB, watchStore *watch.Store, sessionID, kickID, subject, receiptID string) {
+func settleAdmittedKickPresentation(ctx context.Context, database *db.Store, watchStore *watch.Store, sessionID, kickID, subject, receiptID string) {
 	subject = strings.TrimSpace(subject)
 	receiptID = strings.TrimSpace(receiptID)
 	sessionID = strings.TrimSpace(sessionID)
