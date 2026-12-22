@@ -28,36 +28,32 @@ func (s *GuidanceEmission) HasEmissionSite(code string) bool {
 }
 
 // GuidanceEmissionOf returns the emission inventory, built once per corpus.
-func GuidanceEmissionOf(c *Corpus) *GuidanceEmission {
-	g := c.Go()
-	cfg := HintConfig(c)
-	return Part(c, "guidance emission", func() (*GuidanceEmission, error) {
+func GuidanceEmissionOf(r *Run) *GuidanceEmission {
+	g := r.Go()
+	cfg := HintConfig(r.Corpus)
+	queuePendingText := Identity{
+		Pkg:  "github.com/lycaon/lycaon/internal/coordinator/kick",
+		Recv: "KickEngine",
+		Name: "QueuePendingText",
+	}
+	return RunPart(r, "guidance emission", func(r *Run) (*GuidanceEmission, error) {
 		out := &GuidanceEmission{HintCodeRefs: map[string][]string{}}
 		for _, f := range g.Files() {
 			if f.IsTest {
 				continue
 			}
 			site := func(pos token.Pos) string { return fmt.Sprintf("%s:%d", f.Rel, g.Line(pos)) }
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				switch node := n.(type) {
-				case *ast.CallExpr:
-					if CalleeName(node) == "QueuePendingText" {
-						out.QueuePendingTextSites = append(out.QueuePendingTextSites, site(node.Pos()))
-					}
-				case *ast.BasicLit:
-					value, ok := StringLit(node)
-					if !ok {
-						return true
-					}
-					if Under(f, "internal/session", "internal/delegation", "internal/coordinator") &&
-						strings.Contains(value, "Code:") && (strings.Contains(value, "—") || strings.Contains(value, " - ")) {
-						out.InlineCodeNudgeLiterals = append(out.InlineCodeNudgeLiterals, site(node.Pos()))
-					}
-					if _, registered := cfg.HintCodes[value]; registered && Under(f, "internal") {
-						out.HintCodeRefs[value] = appendUnique(out.HintCodeRefs[value], site(node.Pos()))
-					}
+			r.RefsTo(f, f.Syntax(), func(ref Reference) {
+				out.QueuePendingTextSites = append(out.QueuePendingTextSites, site(ref.Pos))
+			}, queuePendingText)
+			StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
+				if Under(f, "internal/session", "internal/delegation", "internal/coordinator") &&
+					strings.Contains(value, "Code:") && (strings.Contains(value, "—") || strings.Contains(value, " - ")) {
+					out.InlineCodeNudgeLiterals = append(out.InlineCodeNudgeLiterals, site(lit.Pos()))
 				}
-				return true
+				if _, registered := cfg.HintCodes[value]; registered && Under(f, "internal") {
+					out.HintCodeRefs[value] = appendUnique(out.HintCodeRefs[value], site(lit.Pos()))
+				}
 			})
 		}
 		return out, nil
