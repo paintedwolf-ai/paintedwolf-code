@@ -32,12 +32,26 @@ func TestCommandOutputSaveAsPreservesTruncationRefusalsExitAndReplays(t *testing
 		_ = reg.Lifecycle.Close(context.Background())
 	})
 
+	refusals := confine.SandboxRefusals{
+		Witness: confine.WitnessKernel,
+		Refusals: []confine.SandboxRefusal{{
+			Operation: "file-read-data",
+			Target:    "/etc/secret",
+			Process:   "cat",
+			Count:     1,
+			Recovery:  confine.RecoverReadPath,
+		}},
+	}
 	handle, err := reg.StartProgram(ctx, bgprocess.ProgramJobSpec{
 		SessionID:   "sess-cmd",
 		ProjectID:   "proj-1",
 		CommandLine: "echo big",
 		OriginTool:  "command",
 		ToolCallID:  "call-cmd-1",
+		History: bgprocess.ProgramHistory{
+			Boundary: confine.Boundary{Applied: true},
+			Settled:  refusals,
+		},
 		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
 			// RingBuffer evicts on the write AFTER totalBytes exceeds maxBytes,
 			// so write multiple chunks past the 64-byte cap to trigger producer truncation.
@@ -47,17 +61,8 @@ func TestCommandOutputSaveAsPreservesTruncationRefusalsExitAndReplays(t *testing
 			return bgprocess.ProgramJobResult{
 				ExitCode: 7,
 				Observation: &confine.Observation{
-					Applied: true,
-					Refusals: confine.SandboxRefusals{
-						Witness: confine.WitnessKernel,
-						Refusals: []confine.SandboxRefusal{{
-							Operation: "file-read-data",
-							Target:    "/etc/secret",
-							Process:   "cat",
-							Count:     1,
-							Recovery:  confine.RecoverReadPath,
-						}},
-					},
+					Applied:  true,
+					Refusals: refusals,
 				},
 			}, nil
 		},

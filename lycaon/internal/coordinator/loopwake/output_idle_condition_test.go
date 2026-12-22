@@ -11,6 +11,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -216,8 +217,8 @@ func TestConditionMonitorMixedIdleAndProbePreservesBackoffAndEarlyWake(t *testin
 	store := &awaitstore.Store{DB: database}
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "sess-mixed") })
-	t0 := time.Date(2026, 12, 22, 6, 0, 0, 0, time.UTC)
-	clock := newWW03ManualClock(t0)
+	clock := newWW03ManualClock(time.Now().UTC().Add(time.Hour))
+	t0 := clock.Now()
 	loop.Subscriptions.SetClock(clock)
 
 	var idleActive atomic.Bool
@@ -227,6 +228,9 @@ func TestConditionMonitorMixedIdleAndProbePreservesBackoffAndEarlyWake(t *testin
 	var idleChecks atomic.Int32
 
 	deps := busyWaitLoopDeps()
+	deps.RunWaitResume = func(context.Context, string, WaitDelivery) (*promptresult.Result, error) {
+		return &promptresult.Result{}, nil
+	}
 	deps.OutputActivity = func(_, handle string) (bool, bool, bool, time.Time) {
 		if handle == "job-idle" {
 			idleChecks.Add(1)
