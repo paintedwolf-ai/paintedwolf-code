@@ -700,15 +700,17 @@ func TestToolhostFzfPipelineRefusalPreservedAcrossStageOrderings(t *testing.T) {
 	t.Setenv("PATH", "")
 
 	cases := []struct {
-		name     string
-		stage1   string
-		wantCode string
-		wantPath string
+		name               string
+		stage1             string
+		wantCode           string
+		wantPath           string
+		wantZeroFzfPrepare bool
 	}{
 		{
-			name:     "with_shell_option_unsupported",
-			stage1:   "fzf --with-shell 'sh -c' -f crsbr",
-			wantCode: "COMMAND_OPTION_UNSUPPORTED",
+			name:               "with_shell_option_unsupported",
+			stage1:             "fzf --with-shell 'sh -c' -f crsbr",
+			wantCode:           "COMMAND_OPTION_UNSUPPORTED",
+			wantZeroFzfPrepare: true,
 		},
 		{
 			name:     "missing_option_file_not_found",
@@ -726,68 +728,200 @@ func TestToolhostFzfPipelineRefusalPreservedAcrossStageOrderings(t *testing.T) {
 			}
 			t.Run(tc.name+"/"+orderName, func(t *testing.T) {
 				env := newPipeSemanticsEnv(t)
-				testutil.FailErr(t, "write in.txt", os.WriteFile(filepath.Join(env.Dir, "in.txt"), []byte("crossbar.ts\n"), 0o600))
+				for _, name := range []string{"in.txt", "stage0_done.txt", "stage0_second.txt", "stage1_gate.txt"} {
+					testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(env.Dir, name), []byte("crossbar.ts\n"), 0o600))
+				}
+				obs := installFzfPipelineOrderingObserver(env, stage1First)
+				cmd := "{ cat in.txt; cat stage0_done.txt; } | { cat stage1_gate.txt; " + tc.stage1 + "; }"
 				if stage1First {
-					installFzfStage0ClosedPipeBarrier(env)
+					cmd = "{ cat in.txt; cat stage0_second.txt; } | " + tc.stage1
 				}
-				out, err := env.Call(t, t.Context(), "{ cat in.txt; printf 'crossbar.ts\\n'; } | "+tc.stage1)
-				if err != nil {
-					var rej *toolrejection.ToolReject
-					if !errors.As(err, &rej) || rej.Code != tc.wantCode {
-						t.Fatalf("%s/%s: err = %v, want structured %s", tc.name, orderName, err, tc.wantCode)
-					}
-					if tc.wantPath != "" {
-						if gotPath, _ := rej.Data["path"].(string); gotPath != tc.wantPath {
-							t.Fatalf("%s/%s: path = %q, want %q", tc.name, orderName, gotPath, tc.wantPath)
-						}
-					}
-					return
-				}
-				res := decodePipeOutcome(t, out)
-				if res.Status == 0 || res.Stdout != "" || res.Refusal == nil || res.Refusal.Code != tc.wantCode {
-					t.Fatalf("%s/%s: outcome = %+v, want refusal %s with empty stdout", tc.name, orderName, res, tc.wantCode)
-				}
-				if tc.wantPath != "" {
-					if gotPath, _ := res.Refusal.Details["path"].(string); gotPath != tc.wantPath {
-						t.Fatalf("%s/%s: refusal path = %q, want %q", tc.name, orderName, gotPath, tc.wantPath)
-					}
-				}
+				out, err := env.Call(t, t.Context(), cmd)
+
+				obs.assertOrderingAndBoundary(t, stage1First, tc.wantZeroFzfPrepare)
+				assertExactPipelineRefusalAndNoEffect(t, tc.name+"/"+orderName, out, err, tc.wantCode, tc.wantPath)
 			})
 		}
 	}
 }
 
-func installFzfStage0ClosedPipeBarrier(env *pipeSemanticsEnv) {
+type fzfPipelineOrderingObserver struct {
+	mu               sync.Mutex
+	events           []string
+	peerClosed       bool
+	barrierErr       error
+	stage0Done       chan struct{}
+	stage0DoneOnce   sync.Once
+	externalLaunches atomic.Int32
+	fzfPrepares      atomic.Int32
+}
+
+func (o *fzfPipelineOrderingObserver) record(ev string) {
+	o.mu.Lock()
+	o.events = append(o.events, ev)
+	o.mu.Unlock()
+}
+
+func (o *fzfPipelineOrderingObserver) assertOrderingAndBoundary(t *testing.T, stage1First, wantZeroFzfPrepare bool) {
+	t.Helper()
+	o.mu.Lock()
+	gotEvents := slices.Clone(o.events)
+	peerClosed := o.peerClosed
+	barrierErr := o.barrierErr
+	o.mu.Unlock()
+
+	if barrierErr != nil {
+		t.Fatalf("synchronization barrier failed: %v", barrierErr)
+	}
+	if stage1First {
+		if !peerClosed {
+			t.Fatal("expected actual io.ErrClosedPipe peer closure before stage 0 second command")
+		}
+		want := []string{"peer_closed", "stage0_second_after_close"}
+		if !slices.Equal(gotEvents, want) {
+			t.Fatalf("stage1_refuses_first events = %v, want %v", gotEvents, want)
+		}
+	} else {
+		want := []string{"stage0_done", "stage1_enter"}
+		if !slices.Equal(gotEvents, want) {
+			t.Fatalf("stage0_first events = %v, want %v", gotEvents, want)
+		}
+	}
+	if launches := o.externalLaunches.Load(); launches != 0 {
+		t.Fatalf("expected 0 external launches at execution boundary, got %d", launches)
+	}
+	if wantZeroFzfPrepare && o.fzfPrepares.Load() != 0 {
+		t.Fatalf("expected 0 fzf Prepare calls for catalog-rejected option, got %d", o.fzfPrepares.Load())
+	}
+}
+
+func assertExactPipelineRefusalAndNoEffect(t *testing.T, label, out string, err error, wantCode, wantPath string) {
+	t.Helper()
+	if err != nil {
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != wantCode {
+			t.Fatalf("%s: err = %v, want structured %s", label, err, wantCode)
+		}
+		if out != "" {
+			t.Fatalf("%s: expected empty output on ToolReject, got %q", label, out)
+		}
+		if wantPath != "" {
+			if gotPath, _ := rej.Data["path"].(string); gotPath != wantPath {
+				t.Fatalf("%s: path = %q, want %q", label, gotPath, wantPath)
+			}
+		}
+		if completed, ok := rej.Data["program_completed_effects"].(int); ok && completed != 0 {
+			t.Fatalf("%s: program_completed_effects = %d, want 0", label, completed)
+		}
+		if children, ok := rej.Data["program_executed_children"].(int); ok && children != 0 {
+			t.Fatalf("%s: program_executed_children = %d, want 0", label, children)
+		}
+		return
+	}
+	res := decodePipeOutcome(t, out)
+	if res.Status == 0 || res.Stdout != "" || res.Refusal == nil || res.Refusal.Code != wantCode {
+		t.Fatalf("%s: outcome = %+v, want refusal %s with empty stdout", label, res, wantCode)
+	}
+	if res.CompletedEffects != 0 || res.UncertainEffects != 0 || res.ExecutedChildren != 0 {
+		t.Fatalf("%s: expected zero effects/children, got completed=%d uncertain=%d children=%d",
+			label, res.CompletedEffects, res.UncertainEffects, res.ExecutedChildren)
+	}
+	if wantPath != "" {
+		if gotPath, _ := res.Refusal.Details["path"].(string); gotPath != wantPath {
+			t.Fatalf("%s: refusal path = %q, want %q", label, gotPath, wantPath)
+		}
+	}
+}
+
+func installFzfPipelineOrderingObserver(env *pipeSemanticsEnv, stage1First bool) *fzfPipelineOrderingObserver {
+	obs := &fzfPipelineOrderingObserver{stage0Done: make(chan struct{})}
 	baseOwners := env.Runtime.Owners
 	env.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		owners, err := baseOwners(tc, paths, memory, admission)
 		if err != nil {
 			return owners, err
 		}
-		orig := owners.Natives["cat"]
-		origPrepare := orig.Prepare
-		orig.Prepare = func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-			prepared, err := origPrepare(ctx, frame, dispatch, request)
+		origLaunch := owners.DeclareLaunch
+		owners.DeclareLaunch = func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error {
+			obs.externalLaunches.Add(1)
+			if origLaunch != nil {
+				return origLaunch(ctx, tc, executionID, cwd, argv)
+			}
+			return nil
+		}
+		origFzf := owners.Natives["fzf"]
+		origFzfPrepare := origFzf.Prepare
+		origFzf.Prepare = func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			obs.fzfPrepares.Add(1)
+			return origFzfPrepare(ctx, frame, dispatch, request)
+		}
+		owners.Natives["fzf"] = origFzf
+
+		origCat := owners.Natives["cat"]
+		origCatPrepare := origCat.Prepare
+		origCat.Prepare = func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := origCatPrepare(ctx, frame, dispatch, request)
 			if err != nil {
 				return prepared, err
 			}
-			prepared.Invoke = func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				chunk := make([]byte, 4096)
-				for {
-					if _, werr := streams.Output.Write(chunk); werr != nil || ctx.Err() != nil {
-						break
+			var target string
+			if len(request.Argv) > 1 {
+				target = request.Argv[1].Value
+			}
+			origInvoke := prepared.Invoke
+			prepared.Invoke = func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				switch {
+				case stage1First && target == "in.txt":
+					chunk := make([]byte, 4096)
+					for {
+						if _, werr := streams.Output.Write(chunk); werr != nil {
+							obs.mu.Lock()
+							if errors.Is(werr, io.ErrClosedPipe) {
+								obs.peerClosed = true
+								obs.events = append(obs.events, "peer_closed")
+							} else {
+								obs.barrierErr = fmt.Errorf("expected io.ErrClosedPipe on peer closure, got %w", werr)
+							}
+							obs.mu.Unlock()
+							if !errors.Is(werr, io.ErrClosedPipe) {
+								return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, werr
+							}
+							return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+						}
+						if ctxErr := ctx.Err(); ctxErr != nil {
+							obs.mu.Lock()
+							obs.barrierErr = fmt.Errorf("context canceled before peer pipe closure: %w", ctxErr)
+							obs.mu.Unlock()
+							return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, ctxErr
+						}
 					}
+				case stage1First && target == "stage0_second.txt":
+					obs.record("stage0_second_after_close")
+					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+				case !stage1First && target == "stage0_done.txt":
+					res, invokeErr := origInvoke(ctx, admitted, streams)
+					obs.record("stage0_done")
+					obs.stage0DoneOnce.Do(func() { close(obs.stage0Done) })
+					return res, invokeErr
+				case !stage1First && target == "stage1_gate.txt":
+					select {
+					case <-obs.stage0Done:
+						obs.record("stage1_enter")
+						return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+					case <-ctx.Done():
+						obs.mu.Lock()
+						obs.barrierErr = fmt.Errorf("stage1 gate canceled before stage0 finished: %w", ctx.Err())
+						obs.mu.Unlock()
+						return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, ctx.Err()
+					}
+				default:
+					return origInvoke(ctx, admitted, streams)
 				}
-				return toolcontract.ProducerResult{
-					Status:          0,
-					Terminal:        toolcontract.ProducerCompleted,
-					Complete:        true,
-					EffectCertainty: toolcontract.NoEffect,
-				}, nil
 			}
 			return prepared, nil
 		}
-		owners.Natives["cat"] = orig
+		owners.Natives["cat"] = origCat
 		return owners, nil
 	}
+	return obs
 }
