@@ -33,6 +33,7 @@ var rejectCodeObservation = map[string]string{
 	"COMMAND_FAILURE_LOOP":                      "failure_loop",
 	"COMMAND_GLOB_BUDGET_EXCEEDED":              "resource_limit",
 	"COMMAND_IN_FLIGHT":                         "in_flight",
+	"COMMAND_OPTION_FILE_CHANGED":               "option_file_changed",
 	"COMMAND_PWD_NOT_CWD":                       "pwd_not_cwd",
 	"COMMAND_REDIRECTION_UNSUPPORTED":           "redirection_unsupported",
 	"BROWSER_UNAVAILABLE":                       "unavailable",

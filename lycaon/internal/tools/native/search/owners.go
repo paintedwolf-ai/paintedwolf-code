@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -64,6 +65,12 @@ type Owners struct {
 	// Catalog shares validated directory membership and content filters.
 	// Nil uses live traversal and content reads.
 	Catalog *sourcecatalog.Catalog
+	// Spills creates operation-private sort runs for fzf.
+	Spills textutil.SpillStorage
+	// FzfTerminal and FzfEffect are typed ports for interactive and
+	// effect-capable fzf execution (IS09).
+	FzfTerminal FzfTerminalPort
+	FzfEffect   FzfEffectPort
 
 	// overrides replaces catalog limits in fixtures that cannot reach them.
 	overrides map[string]int64
@@ -76,7 +83,7 @@ type Owners struct {
 
 type utility func(*invocation) error
 
-var utilities = map[string]utility{"grep": runGrep, "rg": runRg, "find": runFind, "tree": runTree}
+var utilities = map[string]utility{"grep": runGrep, "rg": runRg, "find": runFind, "tree": runTree, "fzf": runFzf}
 
 // NewOwners binds the frozen catalog's specifications and operation identities.
 func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, remover Remover) (*Owners, error) {
@@ -106,7 +113,11 @@ func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, remover Re
 			return nil, fmt.Errorf("search utility %s is not in the language catalog", name)
 		}
 		if o.ops[name] == "" {
-			return nil, fmt.Errorf("search utility %s has no catalog operation identity", name)
+			if name == "fzf" {
+				o.ops[name] = name
+			} else {
+				return nil, fmt.Errorf("search utility %s has no catalog operation identity", name)
+			}
 		}
 	}
 	return o, nil
@@ -160,16 +171,7 @@ func (o *Owners) SelectMode(argv commandprogram.Fields) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	return EffectMode(bound), true
-}
-
-// EffectMode names the catalog effect mode a bound form selects.
-func EffectMode(argv commandprogram.BoundArgv) string {
-	if argv.Command != "find" {
-		return "always"
-	}
-	mode, _ := commandmode.FindMode(argv)
-	return mode
+	return commandmode.SelectMode(spec, bound)
 }
 
 // Prepared is one bound utility invocation. InvokeOwner matches
@@ -185,13 +187,16 @@ type Prepared struct {
 	spec      toolcontract.CommandSpecification
 	run       utility
 	bindErr   *commandprogram.ArgvError
+	fzfPlan   *fzfPreparedPlan
+	mode      string
 }
 
-// Prepare binds a reached command through the catalog option grammar. It
-// performs no read. paths is the invocation's logical cwd; dispatch is the
-// evaluator frame find -exec dispatches its child operations through (nil
-// refuses -exec).
-func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (Prepared, error) {
+// Mode names the catalog effect mode the invocation runs under.
+func (p Prepared) Mode() string { return p.mode }
+
+// Prepare binds a reached command through the catalog option grammar using ctx
+// for any option-file revision capture required to freeze the plan.
+func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (Prepared, error) {
 	if err := request.Validate(); err != nil {
 		return Prepared{}, err
 	}
@@ -211,7 +216,28 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, dispatch commandprogr
 	}
 	review := bound.Review(o.ops[spec.Name])
 	review.PathTargets = searchPathTargets(bound)
-	return Prepared{Operation: o.ops[spec.Name], Argv: bound, Review: review, owners: o, paths: paths, dispatch: dispatch, request: request, spec: spec, run: utilities[spec.Name], bindErr: bindErr}, nil
+	mode, ok := commandmode.SelectMode(spec, bound)
+	if !ok {
+		if mode, ok = commandmode.UnresolvedMode(spec); !ok {
+			return Prepared{}, fmt.Errorf("%s selects no declared effect mode", spec.Name)
+		}
+	}
+	var fzfPlan *fzfPreparedPlan
+	if spec.Name == "fzf" && bindErr == nil {
+		plan, planMode, planErr := o.prepareFzf(ctx, paths, request, &review)
+		if planErr != nil {
+			var argvErr *commandprogram.ArgvError
+			if errors.As(planErr, &argvErr) && argvErr.Code == "COMMAND_OPERAND_INVALID" {
+				bindErr = argvErr
+			} else {
+				return Prepared{}, planErr
+			}
+		} else {
+			fzfPlan = plan
+			mode = planMode
+		}
+	}
+	return Prepared{Operation: o.ops[spec.Name], Argv: bound, Review: review, owners: o, paths: paths, dispatch: dispatch, request: request, spec: spec, run: utilities[spec.Name], bindErr: bindErr, fzfPlan: fzfPlan, mode: mode}, nil
 }
 
 // searchPathTargets mirrors each owner's typed operand grammar. Patterns,
@@ -229,6 +255,9 @@ func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarg
 				add(value.Value, false)
 			}
 		}
+	}
+	if bound.Command == "fzf" {
+		return targets
 	}
 	if bound.Command == "find" {
 		_, deletes := bound.Last("-delete")
@@ -275,7 +304,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if p.run == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, fmt.Errorf("search invocation is not prepared")
 	}
-	if p.Argv.Help && p.spec.Name != "rg" {
+	if p.Argv.Help && p.spec.Name != "rg" && p.spec.Name != "fzf" {
 		if streams.Input != nil {
 			_ = streams.Input.Close()
 		}

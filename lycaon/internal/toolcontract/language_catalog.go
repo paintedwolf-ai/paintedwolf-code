@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -70,6 +71,9 @@ type CommandSpecification struct {
 	Reuse                ReuseReference      `json:"reuse"`
 	Unsupported          RejectionFixture    `json:"unsupported"`
 	FixtureIDs           []string            `json:"fixture_ids"`
+	// UnresolvedMode names the declared effect mode an invocation takes while
+	// its mode resolver cannot settle it; absent, an unsettled invocation is refused.
+	UnresolvedMode string `json:"unresolved_mode,omitempty"`
 }
 
 // RejectionFixture specifies a real refused operand/form, rather than treating all dash words as flags.
@@ -152,7 +156,24 @@ func DecodeLanguageCatalog(data []byte) (LanguageCatalog, error) {
 	if result.Version != LanguageVersion || result.Language.Version != LanguageVersion {
 		return result, fmt.Errorf("unsupported command language version %d", result.Version)
 	}
+	if err := result.ValidateUnresolvedModes(); err != nil {
+		return result, err
+	}
 	return result, nil
+}
+
+// ValidateUnresolvedModes requires every unresolved_mode to name one of its
+// command's declared effect modes.
+func (c LanguageCatalog) ValidateUnresolvedModes() error {
+	for _, command := range c.Commands {
+		if command.UnresolvedMode == "" {
+			continue
+		}
+		if !slices.ContainsFunc(command.Effects, func(effect EffectRequirement) bool { return effect.Mode == command.UnresolvedMode }) {
+			return fmt.Errorf("%s unresolved_mode %q is not a declared effect mode", command.Name, command.UnresolvedMode)
+		}
+	}
+	return nil
 }
 
 // Help renders focused catalog help for one command specification.
