@@ -285,7 +285,7 @@ func (c *workConn) QueryContext(ctx context.Context, query string, args []driver
 	})
 }
 
-func (c *workConn) execWithOwner(ctx context.Context, _ string, run func() (driver.Result, error)) (driver.Result, error) {
+func (c *workConn) execWithOwner(ctx context.Context, query string, run func() (driver.Result, error)) (driver.Result, error) {
 	if c.inTx {
 		if c.revTracker != nil {
 			if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
@@ -297,9 +297,10 @@ func (c *workConn) execWithOwner(ctx context.Context, _ string, run func() (driv
 	if c.revTracker == nil {
 		return c.exec(ctx, run)
 	}
-	// Explicit connection maintenance path (PRAGMA setup / VACUUM): runs outside
-	// a wrapper tx, with the CommitHook backstop still aborting any watched write.
-	if isConnectionMaintenance(ctx) {
+	// Explicit connection maintenance path or PRAGMA/VACUUM (forbidden inside
+	// a SQLite transaction): runs outside a wrapper tx, with the CommitHook
+	// backstop still aborting any watched write.
+	if isConnectionMaintenance(ctx) || isNonTransactionalSQL(query) {
 		c.unobservedWriteAborted = false
 		res, err := c.exec(ctx, run)
 		if c.unobservedWriteAborted {
@@ -325,7 +326,7 @@ func (c *workConn) execWithOwner(ctx context.Context, _ string, run func() (driv
 	return res, nil
 }
 
-func (c *workConn) queryWithOwner(ctx context.Context, _ string, run func() (driver.Rows, error)) (driver.Rows, error) {
+func (c *workConn) queryWithOwner(ctx context.Context, query string, run func() (driver.Rows, error)) (driver.Rows, error) {
 	if c.inTx {
 		if c.revTracker != nil {
 			if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
@@ -334,7 +335,7 @@ func (c *workConn) queryWithOwner(ctx context.Context, _ string, run func() (dri
 		}
 		return c.query(ctx, run)
 	}
-	if c.revTracker == nil || isConnectionMaintenance(ctx) {
+	if c.revTracker == nil || isConnectionMaintenance(ctx) || isNonTransactionalSQL(query) {
 		return c.query(ctx, run)
 	}
 	tx, err := c.inner.BeginTx(ctx, driver.TxOptions{})
@@ -352,6 +353,20 @@ func (c *workConn) queryWithOwner(ctx context.Context, _ string, run func() (dri
 	wr.autoCtx = ctx
 	wr.autoCausalIDs = causalWatchIDsFromContext(ctx)
 	return wr, nil
+}
+
+// isNonTransactionalSQL reports whether query is a SQLite maintenance statement
+// (PRAGMA or VACUUM) that SQLite forbids executing inside an explicit transaction.
+func isNonTransactionalSQL(query string) bool {
+	s := strings.TrimSpace(query)
+	if len(s) < 6 {
+		return false
+	}
+	head := strings.ToUpper(s[:6])
+	if head == "PRAGMA" || head == "VACUUM" {
+		return len(s) == 6 || s[6] == ' ' || s[6] == '\t' || s[6] == '\n' || s[6] == '\r' || s[6] == ';'
+	}
+	return false
 }
 
 func (c *workConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
