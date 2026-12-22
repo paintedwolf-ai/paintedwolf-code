@@ -257,7 +257,7 @@ func TestContinuationCarriesEarlierSummaryThroughFailedSynthesis(t *testing.T) {
 			Facts:     []messageview.ContinuationSummaryItem{{Text: "sorting is descending", StartOrd: 1, EndOrd: 10}},
 			Completed: []messageview.ContinuationSummaryItem{{Text: "index built", StartOrd: 1, EndOrd: 10}},
 		}}
-	summary, sources, err := NewSimpleCompactor(cfg, nil).summarizePrefix(t.Context(), SessionInfo{PriorContinuation: prior},
+	summary, sources, _, err := NewSimpleCompactor(cfg, nil).summarizePrefix(t.Context(), SessionInfo{PriorContinuation: prior},
 		[]ContextMessage{{ID: "source", Ord: 11, Role: "assistant", Content: "new observation"}}, nil)
 	if err == nil || len(sources) != 1 || summary.Facts[0].Text != "sorting is descending" || summary.Completed[0].Text != "index built" {
 		t.Fatal("failed synthesis lost the earlier continuation")
@@ -280,8 +280,8 @@ func TestRepeatedContinuationKeepsBoundedEvidenceAddresses(t *testing.T) {
 			removed = append(removed, ContextMessage{ID: id, Ord: ord, Role: "assistant", Content: "Ready"})
 			sources = append(sources, messageview.ContinuationSource{MessageID: id, Ord: ord, Disposition: "reference"})
 		}
-		record = continuationFor(SessionInfo{PriorContinuation: record}, removed, priorSummary(record), sources, nil)
-		if len(record.Sources) > maxContinuationSources || record.ThroughOrd != removed[2].Ord {
+		record = continuationFor(SessionInfo{PriorContinuation: record}, removed, priorSummary(record), sources, nil, prefixGapState{unreadGapOrd: record.UnsummarizedGapOrd}, DefaultCompactionConfig().MaxContinuationSources)
+		if len(record.Sources) > DefaultCompactionConfig().MaxContinuationSources || record.ThroughOrd != removed[2].Ord {
 			t.Fatal("repeated continuation grew its index or lost canonical coverage")
 		}
 	}
@@ -292,9 +292,9 @@ func TestRepeatedContinuationKeepsBoundedEvidenceAddresses(t *testing.T) {
 	if !found["original-call"] || !found["original-result"] || record.Summary.Facts[0].Text != "Recorded checksum" {
 		t.Fatal("later acknowledgments displaced retained facts or their evidence addresses")
 	}
-	updated := mergeContinuationSources(record, []messageview.ContinuationSource{{MessageID: "original-result", Ord: 2, Tool: "read", Disposition: "summary_and_reference"}})
+	updated := capContinuationSources(mergeAllContinuationSources(record, []messageview.ContinuationSource{{MessageID: "original-result", Ord: 2, Tool: "read", Disposition: messageview.ContinuationSourceSummary}}), DefaultCompactionConfig().MaxContinuationSources, record.SummaryThroughOrd)
 	for _, source := range updated {
-		if source.MessageID == "original-result" && source.Disposition != "summary_and_reference" {
+		if source.MessageID == "original-result" && source.Disposition != messageview.ContinuationSourceSummary {
 			t.Fatal("retention kept a superseded source disposition")
 		}
 	}
