@@ -53,15 +53,18 @@ type ReviewSubjectFact struct {
 
 // ReviewCandidateItem is one structured candidate entry bound to its root.
 type ReviewCandidateItem struct {
-	RootID string `json:"root_id,omitempty"`
-	Path   string `json:"path,omitempty"`
-	Note   string `json:"note,omitempty"`
+	ID          string `json:"id,omitempty"`
+	Disposition string `json:"disposition,omitempty"`
+	RootID      string `json:"root_id,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Note        string `json:"note,omitempty"`
 }
 
 // ReviewSubjectCandidate is the structured candidate summary of a review subject.
 type ReviewSubjectCandidate struct {
-	Summary string                `json:"summary,omitempty"`
-	Items   []ReviewCandidateItem `json:"items,omitempty"`
+	Revision string                `json:"revision,omitempty"`
+	Summary  string                `json:"summary,omitempty"`
+	Items    []ReviewCandidateItem `json:"items,omitempty"`
 }
 
 // ReviewSubjectRecord is the typed projection of one review subject.
