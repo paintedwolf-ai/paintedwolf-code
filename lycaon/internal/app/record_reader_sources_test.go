@@ -110,20 +110,26 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r1"}, w1.WorkerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"}); err != nil {
 		t.Fatalf("AdmitRound 1: %v", err)
 	}
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'ckpt-1' WHERE job_id = 'job-1'`, now); err != nil {
+		t.Fatalf("set checkpoint_id 1: %v", err)
+	}
 	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r1m"}, w1.WorkerID, workerrecords.RoundSpec{JobID: "job-1-missing", ExecutionTarget: "local"}); err != nil {
 		t.Fatalf("AdmitRound 1m: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ? WHERE job_id = 'job-1-missing'`, now); err != nil {
+		t.Fatalf("set settled_at 1m: %v", err)
 	}
 	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r2"}, w2.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local"}); err != nil {
 		t.Fatalf("AdmitRound 2: %v", err)
 	}
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'ckpt-missing' WHERE job_id = 'job-2'`, now); err != nil {
+		t.Fatalf("set checkpoint_id 2: %v", err)
+	}
 	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r2m"}, w2.WorkerID, workerrecords.RoundSpec{JobID: "job-2-missing", ExecutionTarget: "local"}); err != nil {
 		t.Fatalf("AdmitRound 2m: %v", err)
 	}
-	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'ckpt-1' WHERE job_id = 'job-1'`, now); err != nil {
-		t.Fatalf("set checkpoint_id 1: %v", err)
-	}
-	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'ckpt-missing' WHERE job_id = 'job-2'`, now); err != nil {
-		t.Fatalf("set checkpoint_id 2: %v", err)
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ? WHERE job_id = 'job-2-missing'`, now); err != nil {
+		t.Fatalf("set settled_at 2m: %v", err)
 	}
 
 	services := worker.NewSQLServices(sqlDB, 2)
@@ -708,6 +714,9 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 	for {
 		row, nextErr := cur.Next()
 		if nextErr != nil {
+			t.Fatalf("Next worker_paths: %v", nextErr)
+		}
+		if len(row) == 0 {
 			break
 		}
 		got = append(got, fmt.Sprintf("%v|%v|%v|%v", row[0], row[1], row[2], row[3]))
