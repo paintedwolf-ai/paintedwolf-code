@@ -26,6 +26,8 @@ const (
 // credential name from the catalog as a fragment.
 var jsonSecretFieldRE = regexp.MustCompile(`(?i)"([^"]*(?:` + fieldCredentialFragments() + `)[^"]*)"\s*:\s*"[^"]*"`)
 
+var jsonNamedValueRE = regexp.MustCompile(`"([^"]*)("\s*:\s*")[^"]*"`)
+
 // HTTPDebugEnabled reports whether inbound HTTP exchanges are mirrored to a debug log file.
 func HTTPDebugEnabled() bool {
 	return debugpaths.Enabled(debugpaths.KindHTTP)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -919,6 +920,16 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 		var staleErr *toolrejection.ToolReject
 		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "stale sibling"}, staleCtx); !errors.As(err, &staleErr) || staleErr.Code != policycode.InstructWorkerStaleRound || !staleErr.BeforeEffect || staleErr.Data["reason"] != string(workerops.StaleRoundChanged) || staleErr.Data["expected_round"] != int64(1) || staleErr.Data["actual_round"] != int64(2) {
 			t.Fatalf("stale call err = %v, want StaleRoundChanged(expected=1, actual=2)", err)
+		}
+
+		gc := oar.NewGuardContext()
+		gc.ObservationData = staleErr.Data
+		facts, err := oar.ProjectActivation(gc)
+		testutil.FailErr(t, "project stale instruction", err)
+		for _, key := range []string{"expected_round", "actual_round"} {
+			if facts["paintedwolf."+key] != staleErr.Data[key] {
+				t.Errorf("stale instruction lost %s", key)
+			}
 		}
 
 		// Failed affordance read (Unreadable: true) must refuse with StaleRoundUnreadable.

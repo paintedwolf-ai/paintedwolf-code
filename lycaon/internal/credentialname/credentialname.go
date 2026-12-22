@@ -28,6 +28,8 @@ const (
 	Field Context = "field"
 	// URL is a URL query parameter name.
 	URL Context = "url"
+	// Fragment permits matching inside unstructured diagnostic names.
+	Fragment Context = "fragment"
 )
 
 // Entry is one declared credential name.
@@ -54,7 +56,7 @@ func Normalize(name string) string {
 
 // Contexts returns every context a catalog entry may name.
 func Contexts() []Context {
-	return []Context{Field, URL}
+	return []Context{Field, URL, Fragment}
 }
 
 // Names returns the names that apply in ctx, in catalog order.
