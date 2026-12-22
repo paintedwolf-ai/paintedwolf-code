@@ -13,134 +13,120 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type rootScanScopeCheck struct {
-	hasPassStore    bool
-	requirePass     bool
-	allowedPasses   map[string]bool
-	allKnownPasses  map[string]bool
-	allowedScanPass map[string]string
-}
-
-// buildRootScanScope constructs one positive project/root/incarnation scope
-// check shared across list, direct ID, join, and computed scan readers so
-// physical path equality alone never grants cross-project authority.
-func (p *Provider) buildRootScanScope(ctx context.Context, scope RootScope) (rootScanScopeCheck, error) {
-	check := rootScanScopeCheck{
-		requirePass: scope.ProjectID != "",
+// statementPasses returns the authorized passes and pass-ID index for scope,
+// sharing bounded work across repeated callbacks within one SQL statement.
+func (p *Provider) statementPasses(ctx context.Context, scope RootScope, cache *statementScopeCache) ([]PassRecord, map[string]bool, error) {
+	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" || scope.CanonicalPath == "" {
+		return nil, nil, nil
 	}
-	if p.Passes == nil {
-		return check, nil
+	if cache != nil {
+		cache.mu.Lock()
+		if cache.loaded && cache.ctx == ctx {
+			passes, allowed := cache.passes, cache.allowedPasses
+			cache.mu.Unlock()
+			return passes, allowed, nil
+		}
+		cache.mu.Unlock()
 	}
-	check.hasPassStore = true
 	passes, err := p.loadRootPasses(ctx, scope)
 	if err != nil {
-		return check, err
+		return nil, nil, err
 	}
-	check.allowedPasses = make(map[string]bool, len(passes))
+	allowed := make(map[string]bool, len(passes))
 	for _, pass := range passes {
-		check.allowedPasses[pass.PassID] = true
+		allowed[pass.PassID] = true
 	}
-	if lister, ok := p.Passes.(interface {
-		PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
-	}); ok {
-		check.allowedScanPass = make(map[string]string)
-		for _, pass := range passes {
-			passScans, pErr := lister.PassScans(ctx, pass.PassID)
-			if pErr != nil {
-				return check, pErr
-			}
-			for _, sc := range passScans {
-				if scope.CanonicalPath == "" || sc.CanonicalPath == scope.CanonicalPath {
-					if _, exists := check.allowedScanPass[sc.ID]; !exists {
-						check.allowedScanPass[sc.ID] = pass.PassID
-					}
-				}
-			}
+	if cache != nil {
+		cache.mu.Lock()
+		cache.ctx = ctx
+		cache.passes = passes
+		cache.allowedPasses = allowed
+		cache.loaded = true
+		cache.mu.Unlock()
+	}
+	return passes, allowed, nil
+}
+
+// matchAuthorizedPassForScan performs a lightweight owner-side membership check
+// via PassIDsForScan without hydrating findings or unrelated passes.
+func (p *Provider) matchAuthorizedPassForScan(ctx context.Context, scope RootScope, cache *statementScopeCache, scanID string) (string, bool, error) {
+	_, allowed, err := p.statementPasses(ctx, scope, cache)
+	if err != nil || len(allowed) == 0 {
+		return "", false, err
+	}
+	passIDs, err := p.Passes.PassIDsForScan(ctx, scanID)
+	if err != nil {
+		return "", false, err
+	}
+	for _, pid := range passIDs {
+		if allowed[pid] {
+			return pid, true, nil
 		}
 	}
-	allPasses, err := p.loadAllPasses(ctx)
-	if err != nil {
-		return check, err
-	}
-	check.allKnownPasses = make(map[string]bool, len(allPasses))
-	for _, pass := range allPasses {
-		check.allKnownPasses[pass.PassID] = true
-	}
-	return check, nil
+	return "", false, nil
 }
 
-func (c rootScanScopeCheck) allows(scope RootScope, s *api.CodeScan) (string, bool) {
-	if s == nil || scope.CanonicalPath == "" || s.CanonicalPath != scope.CanonicalPath {
-		return "", false
-	}
-	if !c.hasPassStore {
-		return s.AssessmentID, !c.requirePass
-	}
-	if passID, ok := c.allowedScanPass[s.ID]; ok {
-		return passID, true
-	}
-	if s.AssessmentID != "" && c.allowedPasses[s.AssessmentID] {
-		return s.AssessmentID, true
-	}
-	if c.requirePass {
-		return "", false
-	}
-	// Legacy single-project / unscoped unit-test fixtures without ProjectID:
-	// still reject any scan belonging to a known foreign/stale pass.
-	if s.AssessmentID != "" && c.allKnownPasses[s.AssessmentID] {
-		return "", false
-	}
-	return s.AssessmentID, true
-}
-
-func (p *Provider) listRootScans(ctx context.Context, scope RootScope) ([]api.CodeScan, error) {
-	if p.Coordinator == nil || scope.CanonicalPath == "" {
-		return nil, nil
-	}
-	check, err := p.buildRootScanScope(ctx, scope)
-	if err != nil {
+// listRootScans scopes to authorized passes BEFORE reading scans so newer
+// foreign-project scans sharing CanonicalPath can never displace authorized
+// rows at a page boundary.
+func (p *Provider) listRootScans(ctx context.Context, scope RootScope, cache *statementScopeCache) ([]api.CodeScan, error) {
+	passes, _, err := p.statementPasses(ctx, scope, cache)
+	if err != nil || len(passes) == 0 {
 		return nil, err
 	}
-	listed, err := p.Coordinator.List(ctx, []string{scope.CanonicalPath}, 500)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]api.CodeScan, 0, len(listed))
-	for _, s := range listed {
-		if passID, ok := check.allows(scope, &s); ok {
-			s.AssessmentID = passID
+	seen := make(map[string]bool)
+	var out []api.CodeScan
+	for _, pass := range passes {
+		passScans, pErr := p.Passes.PassScans(ctx, pass.PassID)
+		if pErr != nil {
+			return nil, pErr
+		}
+		for _, s := range passScans {
+			if s.CanonicalPath != scope.CanonicalPath || seen[s.ID] {
+				continue
+			}
+			seen[s.ID] = true
+			s.AssessmentID = pass.PassID
 			out = append(out, s)
 		}
 	}
 	return out, nil
 }
 
-func (p *Provider) loadScopedScanByID(ctx context.Context, scope RootScope, scanID string) (*api.CodeScan, error) {
+func (p *Provider) loadScopedScanByID(ctx context.Context, scope RootScope, cache *statementScopeCache, scanID string) (*api.CodeScan, error) {
 	if p.Coordinator == nil || scope.CanonicalPath == "" || strings.TrimSpace(scanID) == "" {
 		return nil, nil
 	}
-	check, err := p.buildRootScanScope(ctx, scope)
-	if err != nil {
+	matchedPassID, ok, err := p.matchAuthorizedPassForScan(ctx, scope, cache, scanID)
+	if err != nil || !ok {
 		return nil, err
 	}
 	rec, err := p.Coordinator.Get(ctx, scanID)
-	if err != nil || rec == nil {
+	if err != nil || rec == nil || rec.CanonicalPath != scope.CanonicalPath {
 		return nil, err
 	}
-	passID, ok := check.allows(scope, rec)
-	if !ok {
-		return nil, nil
-	}
-	rec.AssessmentID = passID
+	rec.AssessmentID = matchedPassID
 	return rec, nil
 }
 
-func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, req recordrelations.Request) ([]recordrelations.ScanRunsRow, error) {
-	scans, err := p.listRootScans(ctx, scope)
-	if err != nil {
-		return nil, err
-	}
+func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanRunsRow, error) {
 	wantScanID := reqString(req, "scan_id")
+	var scans []api.CodeScan
+	var err error
+	if wantScanID != "" {
+		rec, lErr := p.loadScopedScanByID(ctx, scope, cache, wantScanID)
+		if lErr != nil {
+			return nil, lErr
+		}
+		if rec != nil {
+			scans = []api.CodeScan{*rec}
+		}
+	} else {
+		scans, err = p.listRootScans(ctx, scope, cache)
+		if err != nil {
+			return nil, err
+		}
+	}
 	rows := make([]recordrelations.ScanRunsRow, 0, len(scans))
 	for _, s := range scans {
 		if wantScanID != "" && s.ID != wantScanID {
@@ -201,14 +187,14 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, req record
 	return rows, nil
 }
 
-func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
+func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
 	if p.Coordinator == nil || scope.CanonicalPath == "" {
 		return nil, nil
 	}
 	wantScanID := reqString(req, "scan_id")
 	var targetScans []api.CodeScan
 	if wantScanID != "" {
-		rec, err := p.loadScopedScanByID(ctx, scope, wantScanID)
+		rec, err := p.loadScopedScanByID(ctx, scope, cache, wantScanID)
 		if err != nil {
 			return nil, err
 		}
@@ -217,7 +203,7 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 		}
 		targetScans = []api.CodeScan{*rec}
 	} else {
-		scans, err := p.listRootScans(ctx, scope)
+		scans, err := p.listRootScans(ctx, scope, cache)
 		if err != nil {
 			return nil, err
 		}
@@ -225,13 +211,7 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 			if s.Status != api.CodeScanStatusComplete {
 				continue
 			}
-			full, err := p.Coordinator.Get(ctx, s.ID)
-			if err != nil {
-				return nil, err
-			}
-			if full != nil {
-				targetScans = append(targetScans, *full)
-			}
+			targetScans = append(targetScans, s)
 		}
 	}
 	var rows []recordrelations.ScanFindingsRow
@@ -315,14 +295,14 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 	return rows, nil
 }
 
-func (p *Provider) readScanGroups(ctx context.Context, scope RootScope, req recordrelations.Request) ([]recordrelations.ScanGroupsRow, error) {
+func (p *Provider) readScanGroups(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanGroupsRow, error) {
 	if p.Coordinator == nil || scope.CanonicalPath == "" {
 		return nil, nil
 	}
 	wantScanID := reqString(req, "scan_id")
 	var scans []api.CodeScan
 	if wantScanID != "" {
-		rec, err := p.loadScopedScanByID(ctx, scope, wantScanID)
+		rec, err := p.loadScopedScanByID(ctx, scope, cache, wantScanID)
 		if err != nil {
 			return nil, err
 		}
@@ -331,7 +311,7 @@ func (p *Provider) readScanGroups(ctx context.Context, scope RootScope, req reco
 		}
 		scans = []api.CodeScan{*rec}
 	} else {
-		listed, err := p.listRootScans(ctx, scope)
+		listed, err := p.listRootScans(ctx, scope, cache)
 		if err != nil {
 			return nil, err
 		}
@@ -339,13 +319,7 @@ func (p *Provider) readScanGroups(ctx context.Context, scope RootScope, req reco
 			if s.Status != api.CodeScanStatusComplete {
 				continue
 			}
-			full, err := p.Coordinator.Get(ctx, s.ID)
-			if err != nil {
-				return nil, err
-			}
-			if full != nil {
-				scans = append(scans, *full)
-			}
+			scans = append(scans, s)
 		}
 	}
 	if len(scans) == 0 {
@@ -384,14 +358,14 @@ func (p *Provider) readScanGroups(ctx context.Context, scope RootScope, req reco
 	return rows, nil
 }
 
-func (p *Provider) readScanCoverage(ctx context.Context, scope RootScope, req recordrelations.Request) ([]recordrelations.ScanCoverageRow, error) {
+func (p *Provider) readScanCoverage(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanCoverageRow, error) {
 	if p.Coordinator == nil || scope.CanonicalPath == "" {
 		return nil, nil
 	}
 	wantScanID := reqString(req, "scan_id")
 	var scans []api.CodeScan
 	if wantScanID != "" {
-		rec, err := p.loadScopedScanByID(ctx, scope, wantScanID)
+		rec, err := p.loadScopedScanByID(ctx, scope, cache, wantScanID)
 		if err != nil {
 			return nil, err
 		}
@@ -400,7 +374,7 @@ func (p *Provider) readScanCoverage(ctx context.Context, scope RootScope, req re
 		}
 		scans = []api.CodeScan{*rec}
 	} else {
-		listed, err := p.listRootScans(ctx, scope)
+		listed, err := p.listRootScans(ctx, scope, cache)
 		if err != nil {
 			return nil, err
 		}
@@ -408,13 +382,7 @@ func (p *Provider) readScanCoverage(ctx context.Context, scope RootScope, req re
 			if s.Status != api.CodeScanStatusComplete {
 				continue
 			}
-			full, err := p.Coordinator.Get(ctx, s.ID)
-			if err != nil {
-				return nil, err
-			}
-			if full != nil {
-				scans = append(scans, *full)
-			}
+			scans = append(scans, s)
 		}
 	}
 	type warningRow struct {

@@ -79,11 +79,34 @@ type stubPassStore struct {
 	passScans map[string][]api.CodeScan
 }
 
+func (s *stubPassStore) ListPassesForProject(_ context.Context, projectID string) ([]scanrecords.PassRecord, error) {
+	var out []scanrecords.PassRecord
+	for _, p := range s.passes {
+		if p.ProjectID == projectID {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 func (s *stubPassStore) PassScans(_ context.Context, passID string) ([]api.CodeScan, error) {
 	if s.passScans == nil {
 		return nil, nil
 	}
 	return append([]api.CodeScan(nil), s.passScans[passID]...), nil
+}
+
+func (s *stubPassStore) PassIDsForScan(_ context.Context, scanID string) ([]string, error) {
+	var out []string
+	for pid, scans := range s.passScans {
+		for _, sc := range scans {
+			if sc.ID == scanID {
+				out = append(out, pid)
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 func (s *stubPassStore) ListPassesForRoot(_ context.Context, rootID string) ([]scanrecords.PassRecord, error) {
@@ -240,8 +263,12 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 	}
 	passes := &stubPassStore{
 		passes: []scanrecords.PassRecord{
-			{PassID: "pass-1", StartedAt: "2026-12-22T00:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1"}}, State: "settled", Complete: true},
-			{PassID: "pass-2", StartedAt: "2026-12-22T00:05:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1"}}, State: "running", Complete: false},
+			{PassID: "pass-1", ProjectID: "proj-a", StartedAt: "2026-12-22T00:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-a"}}, State: "settled", Complete: true},
+			{PassID: "pass-2", ProjectID: "proj-a", StartedAt: "2026-12-22T00:05:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-a"}}, State: "running", Complete: false},
+		},
+		passScans: map[string][]api.CodeScan{
+			"pass-1": {s1, sRunning},
+			"pass-2": {s2},
 		},
 	}
 	acct := &stubAccounting{
@@ -261,7 +288,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 			return rootID + ":" + path + ":sha256"
 		},
 	}
-	scope := scanrecords.RootScope{RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a", Audience: "coord"}
+	scope := scanrecords.RootScope{ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a", Audience: "coord"}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scope, "sess-1")
 	ctx := t.Context()
@@ -612,5 +639,103 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 	}
 	if _, err := runSQL(ctx, staleReaders, false, "SELECT * FROM scan_totals('scan-p1')"); !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectNotFound {
 		t.Fatalf("stale incarnation scan_totals err = %v, want SCAN_NOT_FOUND", err)
+	}
+
+	// Missing ProjectID fails closed (never falls back to physical path equality).
+	unscopedReaders := &recordrelations.Readers{}
+	prov.BindRoot(unscopedReaders, scanrecords.RootScope{
+		ProjectID:       "",
+		RootID:          "root-p1",
+		RootIncarnation: "inc-1",
+		CanonicalPath:   "/repo/shared",
+	}, "sess-p1")
+	unscopedRuns, err := runSQL(ctx, unscopedReaders, false, "SELECT scan_id FROM scan_runs")
+	testutil.FailErr(t, "unscoped scan_runs", err)
+	if unscopedRuns != "" {
+		t.Fatalf("missing ProjectID leaked scan_runs via path equality: %q", unscopedRuns)
+	}
+	unscopedFindings, err := runSQL(ctx, unscopedReaders, false, "SELECT fingerprint FROM scan_findings WHERE scan_id = 'scan-p1'")
+	testutil.FailErr(t, "unscoped scan_findings", err)
+	if unscopedFindings != "" {
+		t.Fatalf("missing ProjectID leaked scan_findings via path equality: %q", unscopedFindings)
+	}
+}
+
+// TestRootScanReadersParityAcrossForeignPageBoundary proves that newer foreign
+// scans sharing a canonical path (>500 rows) cannot displace an older authorized
+// scan: direct lookup, unfiltered reader, and join all return the exact same row.
+func TestRootScanReadersParityAcrossForeignPageBoundary(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	authScan := api.CodeScan{
+		ID:               "scan-auth-old",
+		AssessmentID:     "pass-auth-old",
+		CanonicalPath:    "/repo/shared",
+		ScannerID:        "opengrep",
+		Status:           api.CodeScanStatusComplete,
+		CoverageStatus:   api.ScanCoverageComplete,
+		SourceSnapshotID: "snap-auth-old",
+		SessionID:        "sess-auth",
+		FindingsCount:    1,
+		FindingsByLevel:  map[string]int{"high": 1},
+		Findings: []api.SecurityFinding{{
+			RuleID:       "rule.auth.old",
+			Level:        api.FindingLevelHigh,
+			Message:      "authorized older finding",
+			Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-auth-old"},
+			Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+			Locations:    []api.SecurityFindingLocation{{URI: "shared.go", StartLine: 10}},
+		}},
+		CreatedAt: now.Add(-48 * time.Hour),
+	}
+	allScans := map[string]api.CodeScan{authScan.ID: authScan}
+	foreignScans := make([]api.CodeScan, 0, 550)
+	for i := 0; i < 550; i++ {
+		id := "scan-foreign-" + time.Duration(i).String()
+		sc := api.CodeScan{
+			ID:               id,
+			AssessmentID:     "pass-foreign-new",
+			CanonicalPath:    "/repo/shared",
+			ScannerID:        "opengrep",
+			Status:           api.CodeScanStatusComplete,
+			CoverageStatus:   api.ScanCoverageComplete,
+			SourceSnapshotID: "snap-foreign",
+			SessionID:        "sess-foreign",
+			CreatedAt:        now.Add(-time.Duration(i) * time.Second),
+		}
+		allScans[id] = sc
+		foreignScans = append(foreignScans, sc)
+	}
+	prov := &scanrecords.Provider{
+		Coordinator: &stubCoordinator{scans: allScans},
+		Passes: &stubPassStore{
+			passes: []scanrecords.PassRecord{
+				{PassID: "pass-auth-old", ProjectID: "proj-auth", StartedAt: "2026-12-20T00:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-auth", Incarnation: "inc-1", ProjectID: "proj-auth", CanonicalPath: "/repo/shared"}}, State: "settled", Complete: true},
+				{PassID: "pass-foreign-new", ProjectID: "proj-foreign", StartedAt: "2026-12-22T00:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-foreign", Incarnation: "inc-1", ProjectID: "proj-foreign", CanonicalPath: "/repo/shared"}}, State: "settled", Complete: true},
+			},
+			passScans: map[string][]api.CodeScan{
+				"pass-auth-old":    {authScan},
+				"pass-foreign-new": foreignScans,
+			},
+		},
+	}
+	readers := &recordrelations.Readers{}
+	prov.BindRoot(readers, scanrecords.RootScope{
+		ProjectID:       "proj-auth",
+		RootID:          "root-auth",
+		RootIncarnation: "inc-1",
+		CanonicalPath:   "/repo/shared",
+		Audience:        "sess-auth:workflow",
+	}, "sess-auth")
+
+	direct, err := runSQL(ctx, readers, false, "SELECT scan_id, fingerprint FROM scan_findings WHERE scan_id = 'scan-auth-old'")
+	testutil.FailErr(t, "direct lookup", err)
+	unfiltered, err := runSQL(ctx, readers, false, "SELECT scan_id, fingerprint FROM scan_findings")
+	testutil.FailErr(t, "unfiltered reader", err)
+	joined, err := runSQL(ctx, readers, false, "SELECT r.scan_id, f.fingerprint FROM scan_runs r JOIN scan_findings f ON f.scan_id = r.scan_id")
+	testutil.FailErr(t, "joined reader", err)
+	const want = "scan-auth-old|fp-auth-old"
+	if direct != want || unfiltered != want || joined != want {
+		t.Fatalf("page-boundary parity mismatch: direct=%q unfiltered=%q joined=%q, want %q", direct, unfiltered, joined, want)
 	}
 }

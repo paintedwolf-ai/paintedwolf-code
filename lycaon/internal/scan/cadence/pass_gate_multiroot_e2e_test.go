@@ -286,6 +286,7 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	}
 	appReaders := &recordrelations.Readers{}
 	recProv.BindRoot(appReaders, scanrecords.RootScope{
+		ProjectID:       "proj-1",
 		RootID:          "root-p1-app",
 		RootIncarnation: "p1-v1",
 		CanonicalPath:   cpApp,

@@ -42,7 +42,7 @@ func encodeRequiredRoots(roots []RequiredRoot) string {
 }
 
 func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]PassRecord, error) {
-	if p.Passes == nil {
+	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" {
 		return nil, nil
 	}
 	passes, err := p.Passes.ListPassesForRoot(ctx, scope.RootID)
@@ -51,13 +51,13 @@ func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]PassR
 	}
 	out := make([]PassRecord, 0, len(passes))
 	for _, pass := range passes {
-		if scope.ProjectID != "" && pass.ProjectID != scope.ProjectID {
+		if pass.ProjectID != scope.ProjectID {
 			continue
 		}
 		if scope.RootIncarnation != "" {
 			matchedInc := false
 			for _, rr := range pass.RequiredRoots {
-				if rr.RootID == scope.RootID && (rr.Incarnation == "" || rr.Incarnation == scope.RootIncarnation) {
+				if rr.RootID == scope.RootID && rr.Incarnation == scope.RootIncarnation {
 					matchedInc = true
 					break
 				}
@@ -68,19 +68,6 @@ func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]PassR
 		}
 		out = append(out, pass)
 	}
-	sortPassesDesc(out)
-	return out, nil
-}
-
-func (p *Provider) loadAllPasses(ctx context.Context) ([]PassRecord, error) {
-	if p.Passes == nil {
-		return nil, nil
-	}
-	passes, err := p.Passes.ListAllPasses(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := append([]PassRecord(nil), passes...)
 	sortPassesDesc(out)
 	return out, nil
 }
@@ -151,25 +138,14 @@ func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _
 // authority independently of root mounting. Counts are computed per pass from
 // the authoritative pass inventory (PassScans) rather than a capped scan page.
 func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope, _ recordrelations.Request) ([]recordrelations.ScanStatusRow, error) {
-	if !scope.Authorized || scope.ProjectID == "" {
+	if p.Passes == nil || !scope.Authorized || scope.ProjectID == "" {
 		return nil, nil
 	}
-	var allPasses []PassRecord
-	var err error
-	if projLister, ok := p.Passes.(interface {
-		ListPassesForProject(ctx context.Context, projectID string) ([]PassRecord, error)
-	}); ok {
-		allPasses, err = projLister.ListPassesForProject(ctx, scope.ProjectID)
-		if err != nil {
-			return nil, err
-		}
-		sortPassesDesc(allPasses)
-	} else {
-		allPasses, err = p.loadAllPasses(ctx)
-		if err != nil {
-			return nil, err
-		}
+	allPasses, err := p.Passes.ListPassesForProject(ctx, scope.ProjectID)
+	if err != nil {
+		return nil, err
 	}
+	sortPassesDesc(allPasses)
 	passes := make([]PassRecord, 0, len(allPasses))
 	for _, pass := range allPasses {
 		if pass.ProjectID == scope.ProjectID && len(pass.RequiredRoots) > 0 {
@@ -179,44 +155,11 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 	if len(passes) == 0 {
 		return nil, nil
 	}
-	passScanLister, hasPassScans := p.Passes.(interface {
-		PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
-	})
-	var fallbackScansByPass map[string][]api.CodeScan
-	if !hasPassScans && p.Coordinator != nil {
-		fallbackScansByPass = map[string][]api.CodeScan{}
-		seenPaths := map[string]bool{}
-		var paths []string
-		for _, pass := range passes {
-			for _, rr := range pass.RequiredRoots {
-				if rr.CanonicalPath != "" && !seenPaths[rr.CanonicalPath] {
-					seenPaths[rr.CanonicalPath] = true
-					paths = append(paths, rr.CanonicalPath)
-				}
-			}
-		}
-		if len(paths) > 0 {
-			listed, lErr := p.Coordinator.List(ctx, paths, 0)
-			if lErr != nil {
-				return nil, lErr
-			}
-			for _, s := range listed {
-				if s.AssessmentID != "" {
-					fallbackScansByPass[s.AssessmentID] = append(fallbackScansByPass[s.AssessmentID], s)
-				}
-			}
-		}
-	}
 	countsByPass := make(map[string]map[string]int64, len(passes))
 	for _, pass := range passes {
-		var passScans []api.CodeScan
-		if hasPassScans {
-			passScans, err = passScanLister.PassScans(ctx, pass.PassID)
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			passScans = fallbackScansByPass[pass.PassID]
+		passScans, err := p.Passes.PassScans(ctx, pass.PassID)
+		if err != nil {
+			return nil, err
 		}
 		counts := map[string]int64{}
 		for _, s := range passScans {
