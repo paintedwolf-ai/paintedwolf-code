@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,6 +21,7 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "cadence-gate.db")
 	rawDB, err := db.Open(dbPath)
 	testutil.FailErr(t, "open db", err)
+	testdbseed.InsertWorkflowRun(t, rawDB, "wf-1", "sess-a", testdbseed.DefaultProjectID)
 	clock := newTestClock()
 	dir := t.TempDir()
 	seedNonEmptyProject(t, dir)
