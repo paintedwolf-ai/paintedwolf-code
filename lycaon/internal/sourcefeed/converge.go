@@ -41,6 +41,7 @@ type changeConverger struct {
 	pending     map[string]pendingExternalChange
 	first       time.Time
 	timer       *time.Timer
+	afterFunc   func(time.Duration, func()) *time.Timer
 	generation  uint64
 	overflow    bool
 	headMoved   bool
@@ -169,7 +170,15 @@ func (c *changeConverger) armLocked(ctx context.Context) {
 	}
 	generation := c.generation
 	flushCtx := context.WithoutCancel(ctx)
-	c.timer = time.AfterFunc(delay, func() { c.fire(flushCtx, generation) })
+	c.scheduleLocked(delay, func() { c.fire(flushCtx, generation) })
+}
+
+func (c *changeConverger) scheduleLocked(delay time.Duration, fn func()) {
+	after := c.afterFunc
+	if after == nil {
+		after = time.AfterFunc
+	}
+	c.timer = after(delay, fn)
 }
 
 func (c *changeConverger) fire(ctx context.Context, generation uint64) {
@@ -181,7 +190,7 @@ func (c *changeConverger) fire(ctx context.Context, generation uint64) {
 	if c.hold != nil && time.Since(c.first) < c.holdCeiling && c.hold() {
 		c.generation++
 		next := c.generation
-		c.timer = time.AfterFunc(c.quiet, func() { c.fire(ctx, next) })
+		c.scheduleLocked(c.quiet, func() { c.fire(ctx, next) })
 		c.mu.Unlock()
 		return
 	}

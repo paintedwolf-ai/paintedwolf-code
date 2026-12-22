@@ -121,7 +121,7 @@ func (s *indexStore) schema() string { return indexSchema }
 // Frontier batches are readable before discovery completes.
 func (s *indexStore) partial() bool { return true }
 
-func (s *indexStore) workKey() string { return s.projectID + ":" + s.root.ID + ":index" }
+func (s *indexStore) workKey() string { return rootWorkKey(s.projectID, s.root, "index") }
 
 func (s *indexStore) contentBuilds() []*contentBuild {
 	out := make([]*contentBuild, 0, len(s.content))

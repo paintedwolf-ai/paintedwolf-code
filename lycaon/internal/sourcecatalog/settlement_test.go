@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 func TestObserveServesMovingGenerationWhileReconciling(t *testing.T) {
@@ -111,6 +113,9 @@ func TestObserveJoinsKnownInvalidationOnce(t *testing.T) {
 
 	select {
 	case <-buildStarted:
+	case res := <-obsCh:
+		t.Fatalf("observe returned before build 2 started: {moving:%t epochs:%d builds:%d err:%v}",
+			res.snap.Moving, len(res.snap.Epochs), builds.Load(), res.err)
 	case <-t.Context().Done():
 		t.Fatal("build 2 did not start")
 	}
@@ -120,6 +125,155 @@ func TestObserveJoinsKnownInvalidationOnce(t *testing.T) {
 	testutil.FailErr(t, "observe invalidated generation", res.err)
 	if !res.snap.Moving || len(res.snap.Epochs) != 0 || builds.Load() != 2 {
 		t.Fatalf("snapshot = {moving:%t epochs:%d builds:%d}", res.snap.Moving, len(res.snap.Epochs), builds.Load())
+	}
+}
+
+func singleSlotBroker() *backgroundwork.Broker {
+	return backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{backgroundwork.ResourceMetadata: {Total: 1}})
+}
+
+// brokeredCatalog returns a catalog admitting its builds through broker, with
+// its build count.
+func brokeredCatalog(broker *backgroundwork.Broker) (*Catalog, *atomic.Int32) {
+	catalog := New()
+	catalog.Trees.broker = broker
+	var builds atomic.Int32
+	catalog.build = func(_ context.Context, roots []Root, _ walkPolicy) (Snapshot, error) {
+		builds.Add(1)
+		return Snapshot{State: StateReady, Roots: append([]Root(nil), roots...)}, nil
+	}
+	return catalog, &builds
+}
+
+func holdMetadata(t *testing.T, broker *backgroundwork.Broker) func() {
+	t.Helper()
+	release, err := broker.Acquire(t.Context(), backgroundwork.Request{Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
+	testutil.FailErr(t, "hold the metadata slot", err)
+	t.Cleanup(release)
+	return release
+}
+
+// queueRefresh starts catalog's detached refresh of root under a fresh
+// operation and waits until the refresh queues for admission.
+func queueRefresh(t *testing.T, catalog *Catalog, root Root) {
+	t.Helper()
+	operation := "queued-refresh:" + t.Name() + ":" + root.Path
+	if current := catalog.Current(workcount.Operation(t.Context(), operation), "project", []Root{root}); !current.Refreshing {
+		t.Fatalf("%s started no refresh", root.Path)
+	}
+	awaitLeaseWait(t, operation)
+}
+
+// awaitLeaseWait waits until a broker request made under operation has queued.
+func awaitLeaseWait(t *testing.T, operation string) {
+	t.Helper()
+	waits := workcount.For("blocking_waits")
+	testutil.WaitFor(t, operation+" queued for admission", func() bool {
+		return waits.Count(operation+"."+string(workcount.WaitLease)) > 0
+	})
+}
+
+func TestObserveClaimsItsOwnBuildWhenAdmissionRefusesTheJoinedRefresh(t *testing.T) {
+	t.Parallel()
+	broker := singleSlotBroker()
+	catalog, builds := brokeredCatalog(broker)
+	root := Root{ID: "root", Path: t.TempDir()}
+	_, err := catalog.Snapshot(t.Context(), "project", []Root{root})
+	testutil.FailErr(t, "build initial generation", err)
+	hold := holdMetadata(t, broker)
+	catalog.InvalidateRoot(root.Path)
+
+	operation := "observe-refused-refresh:" + root.Path
+	type observation struct {
+		snapshot Snapshot
+		err      error
+	}
+	observed := make(chan observation, 1)
+	go func() {
+		snapshot, err := catalog.Observe(workcount.Operation(t.Context(), operation), "project", []Root{root})
+		observed <- observation{snapshot, err}
+	}()
+	awaitLeaseWait(t, operation)
+	// Another catalog's refresh of the same root at a newer epoch supersedes
+	// the queued refresh Observe joined.
+	repochange.Notify(t.Context(), repochange.Event{ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Source: repochange.SourceMutation})
+	newer, _ := brokeredCatalog(broker)
+	queueRefresh(t, newer, root)
+	hold()
+
+	result := testutil.Receive(t, "observe result", observed)
+	testutil.FailErr(t, "observe invalidated generation", result.err)
+	// Observe returns only after the build it waited on, so the count is final.
+	if got := builds.Load(); got != 2 || result.snapshot.State != StateReady {
+		t.Fatalf("observe served {state:%s builds:%d}, want the rebuilt generation after 2 builds", result.snapshot.State, got)
+	}
+}
+
+func TestReadKeepsItsGenerationWhenAdmissionRefusesItsOwnBuild(t *testing.T) {
+	t.Parallel()
+	broker := singleSlotBroker()
+	catalog, builds := brokeredCatalog(broker)
+	root := Root{ID: "root", Path: t.TempDir()}
+	initial, err := catalog.Snapshot(t.Context(), "project", []Root{root})
+	testutil.FailErr(t, "build initial generation", err)
+	hold := holdMetadata(t, broker)
+	catalog.InvalidateRoot(root.Path)
+
+	operation := "refused-own-build:" + root.Path
+	type read struct {
+		snapshot Snapshot
+		err      error
+	}
+	served := make(chan read, 1)
+	go func() {
+		snapshot, err := catalog.Snapshot(workcount.Operation(t.Context(), operation), "project", []Root{root})
+		served <- read{snapshot, err}
+	}()
+	awaitLeaseWait(t, operation)
+	repochange.Notify(t.Context(), repochange.Event{ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Source: repochange.SourceMutation})
+	newer, _ := brokeredCatalog(broker)
+	queueRefresh(t, newer, root)
+	hold()
+
+	result := testutil.Receive(t, "snapshot result", served)
+	testutil.FailErr(t, "snapshot after refused build", result.err)
+	// The read's only build was refused before walking, so the initial build
+	// is the catalog's only one and the read keeps the initial generation.
+	waits := workcount.For("blocking_waits").Count(operation + "." + string(workcount.WaitLease))
+	if got := builds.Load(); got != 1 || waits != 1 || result.snapshot.Revision != initial.Revision {
+		t.Fatalf("read after refusal {builds:%d admission waits:%d revision:%d}, want 1 build, 1 wait and revision %d",
+			got, waits, result.snapshot.Revision, initial.Revision)
+	}
+}
+
+func TestDetachedRefreshIsNotSupersededByAnotherDirectoryWithTheSameRootID(t *testing.T) {
+	t.Parallel()
+	broker := singleSlotBroker()
+	catalog, builds := brokeredCatalog(broker)
+	root := Root{ID: "root", Path: t.TempDir()}
+	_, err := catalog.Snapshot(t.Context(), "project", []Root{root})
+	testutil.FailErr(t, "build initial generation", err)
+	hold := holdMetadata(t, broker)
+	catalog.InvalidateRoot(root.Path)
+	queueRefresh(t, catalog, root)
+
+	// Epochs count per directory, so another directory's newer epoch says
+	// nothing about this root's queued refresh.
+	other := Root{ID: root.ID, Path: t.TempDir()}
+	for range repochange.CurrentEpoch(root.Path).Value + 1 {
+		repochange.Notify(t.Context(), repochange.Event{ProjectDir: other.Path, Kind: repochange.WorktreeChanged, Source: repochange.SourceMutation})
+	}
+	otherCatalog, otherBuilds := brokeredCatalog(broker)
+	queueRefresh(t, otherCatalog, other)
+	hold()
+
+	key := rootKey("project", root)
+	testutil.WaitFor(t, "both refreshes settle", func() bool {
+		return !catalog.refreshing(key) && !otherCatalog.refreshing(rootKey("project", other))
+	})
+	if _, refused := catalog.publishedAfterBuild(key); refused || builds.Load() != 2 || otherBuilds.Load() != 1 {
+		t.Fatalf("refreshes {refused:%t builds:%d other builds:%d}, want both admitted and built",
+			refused, builds.Load(), otherBuilds.Load())
 	}
 }
 
