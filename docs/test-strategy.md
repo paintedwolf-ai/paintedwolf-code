@@ -93,12 +93,19 @@ Repository-wide source assertions read one corpus snapshot
 (`lycaon/pkg/testcorpus`, and `lycaon-den/src/test/source-corpus.ts` for Den)
 instead of each test walking and parsing the tree. The invariants contract,
 `lycaon/test/contract/invariants/`, loads the Go tree, its type-checked program,
-`schema.sql` and the catalogs once. Each invariant is a row in its family's
-table, naming anchors that must exist, exemptions that must each match and
-selections that must not be empty. Exercise each rule against the production source or catalog it governs.
-A violation, missing anchor, stale exemption, empty required selection or
-unreadable input fails the contract. Do not add fixture suites that test the
-invariant tests themselves.
+`schema.sql` and the catalogs once. Run each family against that snapshot with
+`snibtest.Check`. Each invariant states one repository property and why it
+matters. Name the anchors it requires and report violations at their source.
+Give each allowed use a key and a reason. Missing anchors, stale exemptions,
+unresolved references, invalid targets, unreadable inputs and empty required
+selections fail the check.
+
+Prove each rule can fail. Select it with `snibtest.Rule` and build the smallest
+fixture that violates its claim. Declare the local targets it queries. Assert
+the violation and its file, line and key, then change one thing and check the
+passing control. Enroll complete families with `snibtest.Run` in the fixture
+package's `TestMain`. Run the whole package to check coverage. Use ordinary
+tests for behavior that can be checked by calling the product directly.
 
 ### Contract organization
 
