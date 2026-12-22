@@ -60,7 +60,7 @@ func (b *rootBinder) readSourceLines(ctx context.Context, req recordrelations.Re
 				}
 			}
 			rows = append(rows, recordrelations.SourceLinesRow{
-				RootID:    b.cfg.Root.ID,
+				RootId:    b.cfg.Root.ID,
 				Path:      rel,
 				StartLine: int64(iv.StartLine),
 				EndLine:   int64(iv.EndLine),

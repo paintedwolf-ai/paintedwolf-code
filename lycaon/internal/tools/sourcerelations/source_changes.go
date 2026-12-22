@@ -81,7 +81,7 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 		rows = append(rows, recordrelations.SourceChangesRow{
 			Seq:               eff.Ordinal,
 			Epoch:             effEpoch,
-			RootID:            optString(eff.RootID),
+			RootId:            optString(eff.RootID),
 			Path:              eff.Path,
 			Actor:             actor,
 			EffectKind:        string(eff.Op),
@@ -97,11 +97,11 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 			GitFromCommit:     gitFromCommit,
 			GitToCommit:       gitToCommit,
 			GitDetail:         gitDetail,
-			VersionID:         optString(eff.AfterVersionID),
-			ParentVersionID:   optString(eff.BeforeVersionID),
+			VersionId:         optString(eff.AfterVersionID),
+			ParentVersionId:   optString(eff.BeforeVersionID),
 			VersionPath:       versionPath,
 			ParentVersionPath: parentVersionPath,
-			WorkerID:          optString(eff.JobID),
+			WorkerId:          optString(eff.JobID),
 			Timestamp:         eff.TS.UTC().Format(StampTimeLayout),
 		})
 	}
