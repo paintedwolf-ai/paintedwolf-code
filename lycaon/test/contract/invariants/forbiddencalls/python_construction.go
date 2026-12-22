@@ -9,7 +9,7 @@ import (
 )
 
 var pythonConstruction = []invariants.Invariant{{
-	Name: "portable-python-runtime-construction-verifies-the-image",
+	Name:    "portable-python-runtime-construction-verifies-the-image",
 	Claim:   "Portable Python runtime construction verifies its image before use.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/pythonruntime", "NewVerifiedRuntime"),
@@ -20,7 +20,11 @@ var pythonConstruction = []invariants.Invariant{{
 	Name:    "portable-python-verification-result-is-construction-local",
 	Claim:   "Image verification cannot be reused outside its runtime construction.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/pythonruntime", "verifyImageInternal")},
-	Check:   checkPythonVerificationScope,
+	Exempt: []invariants.Exemption{{
+		Key:    "internal/pythonruntime/manifest.go:verifyImageInternal",
+		Reason: "The verifier returns a fresh proof to the constructor.",
+	}},
+	Check: checkPythonVerificationScope,
 }}
 
 // Classify factories by their result type so a new backend is covered without
@@ -100,9 +104,6 @@ func checkPythonVerificationScope(r *invariants.Run) {
 			if isFunc {
 				// Local variables and private construction helper parameters may
 				// carry the result. Only the verifier returns a fresh one.
-				if pkg.Info.Defs[fn.Name] == verify {
-					continue
-				}
 				region = fn.Type
 				if !fn.Name.IsExported() {
 					if fn.Type.Results == nil {
