@@ -186,7 +186,10 @@ func TestBlockedDeliveryOwnership(t *testing.T) {
 			f.candidate = f.admitted
 			if f.rechecks.Load() == 1 {
 				f.candidate.IntentID = "next"
-				f.rt.CoordinatorLoop().Nudges.Nudge(f.t.Context(), f.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+				loop := f.rt.CoordinatorLoop()
+				release := loop.Admission.BeginPromptExecution(f.t.Context(), f.sess.ID)
+				loop.Nudges.Nudge(f.t.Context(), f.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+				release()
 			}
 		}},
 		{name: "phase advances at commit", successor: true, rechecks: 1, atCheck: (*deliveryFixture).advancePhase},
