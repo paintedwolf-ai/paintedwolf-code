@@ -176,8 +176,8 @@ func Exit(code int) { os.Exit(code) }
 `,
 	})
 	anchorOnly := invariants.Invariant{
-		Name: "anchor-only",
-		Claim:   "Anchors must resolve so renamed inputs fail the check.",
+		Name:  "anchor-only",
+		Claim: "Anchors must resolve so renamed inputs fail the check.",
 		Anchors: []invariants.Anchor{
 			invariants.GoPath("internal/door/door.go"),
 			invariants.Package("internal/door"),
