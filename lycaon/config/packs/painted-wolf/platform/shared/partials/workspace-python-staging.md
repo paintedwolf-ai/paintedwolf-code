@@ -1,0 +1,1 @@
+{% if python_staging_writable %}In Python, `commit()` stages changes and publishes them when the program finishes cleanly; an open transaction at exit is discarded, and a prepublication refusal publishes nothing.{% else %}This session database is read-only; TEMP tables last for one connection and are not saved.{% endif %}

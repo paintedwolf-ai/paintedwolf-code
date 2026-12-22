@@ -5,14 +5,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // PythonDatabaseSettlementStop converts a non-published staged database
-// settlement outcome into a typed OAR rejection. Only host settlement facts
-// are projected; committed database effects are preserved and never suggested
-// for replay.
-func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement) *toolrejection.ToolReject {
+// settlement outcome into a typed OAR rejection. Confirmed database commits,
+// published files, pending outbox entries, discarded staging, and uncertain
+// effects are derived strictly from their respective typed facts.
+func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement, fileReport *pythonruntime.SettlementReport) *toolrejection.ToolReject {
 	if ds == nil {
 		return nil
 	}
@@ -31,13 +32,15 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement) *toolre
 		}
 		return &toolrejection.ToolReject{Code: shell.CodeShapeUnsupported, Data: data, NoFallback: true}
 	}
-	committed := committedDatabaseRoots(ds)
+	committedDB := committedDatabaseRoots(ds)
+	publishedFiles := publishedFileEffects(fileReport)
 	data := map[string]any{
 		"tool":                      "python",
 		"database_kind":             settlementKind(ds, reason),
-		"database_commits":          int64(committed),
+		"database_commits":          int64(committedDB),
+		"database_published_files":  int64(publishedFiles),
 		"program_effects_final":     ds.Outcome != portablepython.DatabaseInterrupted,
-		"program_completed_effects": int64(committed),
+		"program_completed_effects": int64(committedDB + publishedFiles),
 		"program_uncertain_effects": int64(0),
 	}
 	if len(objects) > 0 {
@@ -45,6 +48,9 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement) *toolre
 	}
 	if len(ds.CommittedSteps) > 0 {
 		data["database_committed_steps"] = slices.Clone(ds.CommittedSteps)
+	}
+	if ds.OverlayPending {
+		data["database_overlay_pending"] = true
 	}
 	if ds.RestoreAvailable {
 		data["database_restore_available"] = true
@@ -61,6 +67,37 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement) *toolre
 		classifyRefusedSettlement(data, reason)
 	}
 	return &toolrejection.ToolReject{Code: "COMMAND_DATABASE_STOPPED", Data: data, NoFallback: true}
+}
+
+// attachDatabaseSettlementFacts preserves confirmed database/file/pending/discarded
+// settlement facts when a Python invocation also recorded another terminal stop.
+func attachDatabaseSettlementFacts(data map[string]any, ds *portablepython.DatabaseSettlement, fileReport *pythonruntime.SettlementReport) int {
+	if ds == nil {
+		return 0
+	}
+	committedDB := committedDatabaseRoots(ds)
+	if committedDB > 0 {
+		data["database_commits"] = int64(committedDB)
+	}
+	if publishedFiles := publishedFileEffects(fileReport); publishedFiles > 0 {
+		data["database_published_files"] = int64(publishedFiles)
+	}
+	if ds.OverlayPending {
+		data["database_overlay_pending"] = true
+	}
+	if ds.RestoreAvailable {
+		data["database_restore_available"] = true
+	}
+	if ds.Outcome == portablepython.DatabasePartialSettlement {
+		data["database_partial_settlement"] = true
+	}
+	if ds.Outcome == portablepython.DatabaseDiscarded || ds.DiscardedStatements > 0 {
+		data["database_discarded"] = true
+	}
+	if ds.Outcome == portablepython.DatabaseInterrupted {
+		data["database_uncertain"] = true
+	}
+	return committedDB
 }
 
 func settlementFailureDetail(ds *portablepython.DatabaseSettlement) (code, reason string, objects []string) {
@@ -89,17 +126,26 @@ func settlementFailureDetail(ds *portablepython.DatabaseSettlement) (code, reaso
 	return code, reason, objects
 }
 
+// committedDatabaseRoots counts only roots whose typed outcome is DatabasePublished.
+// File steps in CommittedSteps never imply a committed database root.
 func committedDatabaseRoots(ds *portablepython.DatabaseSettlement) int {
+	if ds == nil {
+		return 0
+	}
 	n := 0
 	for _, ro := range ds.RootOutcomes {
 		if ro.Outcome == portablepython.DatabasePublished {
 			n++
 		}
 	}
-	if n == 0 && ds.Outcome == portablepython.DatabasePartialSettlement && len(ds.CommittedSteps) > 0 {
-		return len(ds.CommittedSteps)
-	}
 	return n
+}
+
+func publishedFileEffects(report *pythonruntime.SettlementReport) int {
+	if report == nil {
+		return 0
+	}
+	return len(report.Published)
 }
 
 func settlementKind(ds *portablepython.DatabaseSettlement, reason string) string {
@@ -113,7 +159,9 @@ func classifyRefusedSettlement(data map[string]any, reason string) {
 	switch reason {
 	case "stale_generation", "schema_changed", "root_replaced", "changeset_conflict":
 		data["database_conflict"] = true
-	case "invalid_plan", "protected_copy_refused":
+	case "protected_copy_refused":
+		data["database_protected_copy_refused"] = true
+	case "invalid_plan":
 		data["database_plan_invalid"] = true
 	case string(shell.ReviewDenied), "review_pending":
 		data["database_review"] = true

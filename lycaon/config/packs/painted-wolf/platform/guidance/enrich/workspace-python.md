@@ -1,4 +1,4 @@
-Source tables are read-only; TEMP tables last for one connection and are not saved. Incomplete evidence raises sqlite3.PartialResultError. {% if workspace_writable %}In a writable session database, `commit()` stages changes and publishes them when the program finishes cleanly; an open transaction at exit is discarded, and a conflict, invalid plan, or refused protected copy publishes nothing.{% else %}This session database is read-only.{% endif %}
+Source tables are read-only. Incomplete evidence raises sqlite3.PartialResultError. {% include "partials/workspace-python-staging.md" with python_staging_writable=workspace_writable %}
 
 ```python
 {% include "partials/workspace-python.md" %}

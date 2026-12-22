@@ -15,6 +15,12 @@ import (
 // The receipt is already finalized. Use the host's typed stop and settled facts
 // without interpreting the guest's output or exit status.
 func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.ToolContext) *toolrejection.ToolReject {
+	if resp == nil {
+		return nil
+	}
+	if resp.Stop == nil {
+		return PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
+	}
 	stop := resp.Stop
 	data := map[string]any{
 		"tool": "python", "python_guest": true, "runtime_kind": string(resp.Backend), "execution_id": resp.ExecutionID,
@@ -61,6 +67,7 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 			data["revision_change_observed"] = true
 		}
 	}
+	completedEffects += attachDatabaseSettlementFacts(data, resp.Databases, resp.Settlement)
 	data["prior_completed_effects"] = completedEffects
 	code := string(stop.Code)
 	if stop.Code == pythonruntime.StopEffectNotAllowed &&

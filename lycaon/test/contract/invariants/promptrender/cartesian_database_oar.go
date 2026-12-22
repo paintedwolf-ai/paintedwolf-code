@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -112,10 +113,11 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 	cases := []struct {
 		name       string
 		settlement *portablepython.DatabaseSettlement
+		fileReport *pythonruntime.SettlementReport
 		wantCode   string
 	}{
 		{
-			name: "conflict",
+			name: "conflict-prepublication",
 			settlement: &portablepython.DatabaseSettlement{
 				Outcome: portablepython.DatabaseRefused,
 				Reason:  "stale_generation",
@@ -124,9 +126,23 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 			wantCode: "COMMAND_DATABASE_STOPPED",
 		},
 		{
-			name: "partial-settlement-restore",
+			name: "conflict-after-prior-commit",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  "stale_generation",
+				Objects: []string{"session_notes"},
+				RootOutcomes: []portablepython.DatabaseRootOutcome{
+					{Root: "root1.db", Outcome: portablepython.DatabasePublished, Generation: 2},
+					{Root: "root2.db", Outcome: portablepython.DatabaseRefused, Reason: "stale_generation"},
+				},
+			},
+			wantCode: "COMMAND_DATABASE_STOPPED",
+		},
+		{
+			name: "partial-settlement-db-and-restore",
 			settlement: &portablepython.DatabaseSettlement{
 				Outcome:          portablepython.DatabasePartialSettlement,
+				OverlayPending:   true,
 				RestoreAvailable: true,
 				CommittedSteps:   []string{"root:main"},
 				RootOutcomes: []portablepython.DatabaseRootOutcome{
@@ -136,10 +152,13 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 			wantCode: "COMMAND_DATABASE_STOPPED",
 		},
 		{
-			name: "partial-settlement-no-restore",
+			name: "partial-settlement-files-only",
 			settlement: &portablepython.DatabaseSettlement{
 				Outcome:        portablepython.DatabasePartialSettlement,
-				CommittedSteps: []string{"root:main"},
+				CommittedSteps: []string{"file:out.txt"},
+			},
+			fileReport: &pythonruntime.SettlementReport{
+				Published: []pythonruntime.PublishedArtifact{{Target: pythonruntime.ArtifactTarget{RelPath: "out.txt"}}},
 			},
 			wantCode: "COMMAND_DATABASE_STOPPED",
 		},
@@ -152,10 +171,28 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 			wantCode: "COMMAND_DATABASE_STOPPED",
 		},
 		{
+			name: "protected-copy-refused",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  "protected_copy_refused",
+			},
+			wantCode: "COMMAND_DATABASE_STOPPED",
+		},
+		{
 			name: "invalid-plan",
 			settlement: &portablepython.DatabaseSettlement{
 				Outcome: portablepython.DatabaseRefused,
 				Reason:  "invalid_plan",
+			},
+			wantCode: "COMMAND_DATABASE_STOPPED",
+		},
+		{
+			name: "interrupted",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseInterrupted,
+				RootOutcomes: []portablepython.DatabaseRootOutcome{
+					{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2},
+				},
 			},
 			wantCode: "COMMAND_DATABASE_STOPPED",
 		},
@@ -200,7 +237,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 	}
 	for _, cell := range cells {
 		for _, tc := range cases {
-			rejection := toolhost.PythonDatabaseSettlementStop(tc.settlement)
+			rejection := toolhost.PythonDatabaseSettlementStop(tc.settlement, tc.fileReport)
 			if rejection == nil || rejection.Code != tc.wantCode {
 				return fmt.Errorf("python settlement %s: got %+v, want %s", tc.name, rejection, tc.wantCode)
 			}

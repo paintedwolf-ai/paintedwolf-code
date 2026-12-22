@@ -46,7 +46,7 @@ func (f FolderBinding) Matches(row map[string]any, profile string, standing bool
 type DatabaseCandidate struct {
 	Discovery DatabaseDiscovery
 	FolderBinding
-	Python                       bool
+	Python, PythonWritable       bool
 	Namespace, Operand, Basename string
 	RootGeneration               int64
 	Writable                     bool
@@ -166,7 +166,8 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 	if first >= 0 {
 		f := out[first]["database"].(DatabaseClaim)
 		f.Save = f.Namespace != "" && anyWrite
-		f.PythonSave = f.Save && (f.PythonOperand.Basename != "" || f.PythonHelp)
+		c, _ := rows[first]["database_candidate"].(DatabaseCandidate)
+		f.PythonSave = f.Writable && c.PythonWritable && (f.PythonOperand.Basename != "" || f.PythonHelp)
 		// Listing sibling databases is useful only with multiple visible bindings.
 		f.List = f.Namespace != "" && visibleDatabases > 1 && reader.CanReachProgram("ls")
 		out[first]["database"] = f

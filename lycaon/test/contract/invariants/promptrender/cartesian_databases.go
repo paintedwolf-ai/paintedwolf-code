@@ -24,8 +24,10 @@ var databaseTopologies = [][]databaseAxis{
 	{{"Draft", "db", "Draft.db", `"$db/Draft.db"`, true, false}},
 	{{"Agent Folder", "db", "Agent Folder.db", `"$db/Agent Folder.db"`, true, false}},
 	{{"restricted", "db", "restricted.db", `"$db/restricted.db"`, false, true}, {"src", "db", "src.db", `"$db/src.db"`, false, false}, {"lib", "db", "lib.db", `"$db/lib.db"`, true, false}},
+	{{"src", "db", "src.db", `"$db/src.db"`, false, false}, {"lib", "db", "lib.db", `"$db/lib.db"`, true, false}},
 	{{"lib", "db", "lib.db", `"$db/lib.db"`, true, false}, {"src", "db", "src.db", `"$db/src.db"`, false, false}},
 	{{"lib", "db", "lib.db", `"$db/lib.db"`, true, false}, {"src", "db", "src.db", `"$db/src.db"`, true, false}},
+	{{"records", "db", "records.db", `"$db/records.db"`, false, false}},
 	{{"reassigned", "db", "reassigned~291294a6.db", `"$db/reassigned~291294a6.db"`, true, false}},
 	{{strings.Repeat("long", 22), "db", strings.Repeat("long", 22) + ".db", `"$db/` + strings.Repeat("long", 22) + `.db"`, true, false}},
 	{{"$x%", "db_2", "$x%25.db", `"$db_2/\$x%25.db"`, false, false}},
@@ -90,9 +92,15 @@ type databaseProjection struct {
 
 var databaseArms = prompts.DatabaseTrials()
 
-type pythonRoute struct{ runtime, collision bool }
+type pythonRoute struct{ runtime, collision, writable bool }
 
-var pythonRoutes = []pythonRoute{{false, false}, {false, true}, {true, false}, {true, true}}
+var pythonRoutes = []pythonRoute{
+	{false, false, false},
+	{false, true, false},
+	{true, false, false},
+	{true, false, true},
+	{true, true, false},
+}
 
 func databaseCellCount() int { return len(databaseTopologies) * len(databaseArms) * len(pythonRoutes) }
 func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEngine, label, revision string, mode api.SessionMode, auth hoststate.TurnAuthority, cache *hoststate.RenderCache, sum *CartesianSummary) error {
@@ -160,7 +168,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					row["requires_exact_approval"] = root.hidden
 					row["python_folder_candidate"] = prompts.BindFolder(refs[i], auth.Reader.ProfileID())
 					row["database_root_generation"] = int64(axis)
-					row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(refs[i], auth.Reader.ProfileID()), Discovery: arm, Python: py, Basename: root.basename, RootGeneration: int64(axis), Namespace: root.namespace, Operand: root.operand, Writable: root.save}
+					row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(refs[i], auth.Reader.ProfileID()), Discovery: arm, Python: py, PythonWritable: py && route.writable && root.save, Basename: root.basename, RootGeneration: int64(axis), Namespace: root.namespace, Operand: root.operand, Writable: root.save}
 				}
 				if auth.Reader.ProfileID() == prompts.CoordinatorProfileID && (arm == prompts.DatabaseNames || arm == prompts.DatabaseIndex) && len(rows) > 0 {
 					if err := databaseChangeNotice(ctx, engine, auth, refs, rows, roots, disclose, arm == prompts.DatabaseIndex); err != nil {
@@ -188,7 +196,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				first := true
 				visibleDatabases := 0
 				folderKey := ""
-				inline, fallback, query, firstWritable, anyWritable := false, false, false, false, false
+				inline, fallback, query, firstWritable, firstPythonSave, anyWritable := false, false, false, false, false, false
 				var firstSQLWrite SQLWriteProgram
 				for i, row := range projected {
 					claim, shown := row["database"].(prompts.DatabaseClaim)
@@ -213,28 +221,40 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					}
 					if shown && first {
 						firstWritable = claim.Writable
+						firstPythonSave = claim.PythonSave
 						if worked && claim.Writable && claim.Example {
 							firstSQLWrite = SQLWriteProgram{Namespace: roots[i].namespace, Basename: roots[i].basename}
 						}
 					}
 					want := shown && first && worked && py && pk.python
+					wantPySave := want && claim.Writable && route.writable
+					if shown && first && claim.PythonSave != wantPySave {
+						return fmt.Errorf("database PythonSave %s axis %d root %d = %t, want %t", label, axis, i, claim.PythonSave, wantPySave)
+					}
 					example := want && len(roots[i].operand) <= 24
 					inline = inline || example
 					fallback = fallback || want && !example
 					if want {
 						lessons.cells++
-						help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename, claim.Writable))
+						help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename, claim.PythonSave))
 						if err != nil {
 							return err
 						}
-						connection, err := engine.Render(ctx, "partials/workspace-python.md", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename, claim.Writable))
+						connection, err := engine.Render(ctx, "partials/workspace-python.md", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename, claim.PythonSave))
+						if err != nil {
+							return err
+						}
+						staging, err := engine.Render(ctx, "partials/workspace-python-staging.md", map[string]any{"python_staging_writable": claim.PythonSave})
 						if err != nil {
 							return err
 						}
 						if strings.TrimSpace(connection) == "" || !strings.Contains(help, connection) || strings.Contains(rendered, connection) != example {
 							return fmt.Errorf("database Python help disagrees with database projection %s axis %d root %d", label, axis, i)
 						}
-						if !claim.Writable {
+						if strings.TrimSpace(staging) == "" || !strings.Contains(help, strings.TrimSpace(staging)) || !strings.Contains(rendered, strings.TrimSpace(staging)) {
+							return fmt.Errorf("database Python staging partial mismatch %s axis %d root %d", label, axis, i)
+						}
+						if !claim.PythonSave {
 							if err := checkNoWriteFormsInReadOnlyCell(help); err != nil {
 								return fmt.Errorf("database Python help %s axis %d root %d: %w", label, axis, i, err)
 							}
@@ -247,7 +267,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 						}
 						programs := pythonPrograms(source)
 						wantPrograms := 1
-						if claim.Writable {
+						if claim.PythonSave {
 							wantPrograms = 2
 						}
 						if len(programs) != wantPrograms {
@@ -297,7 +317,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				wantInline := 0
 				if inline {
 					wantInline = 1
-					if firstWritable {
+					if firstPythonSave {
 						wantInline = 2
 					}
 				}

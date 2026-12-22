@@ -581,12 +581,18 @@ host_facts:
    type: bool
  - name: paintedwolf.database_objects
    type: list<string>
+ - name: paintedwolf.database_overlay_pending
+   type: bool
  - name: paintedwolf.database_partial
    type: bool
  - name: paintedwolf.database_partial_settlement
    type: bool
  - name: paintedwolf.database_plan_invalid
    type: bool
+ - name: paintedwolf.database_protected_copy_refused
+   type: bool
+ - name: paintedwolf.database_published_files
+   type: int
  - name: paintedwolf.database_readonly
    type: bool
  - name: paintedwolf.database_recovery

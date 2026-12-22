@@ -131,13 +131,9 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", err
 	}
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
-	var terminalReject *toolrejection.ToolReject
+	terminalReject := pythonTerminalRejectionForTurn(resp, tc)
 	stopCode := ""
-	if resp.Stop != nil {
-		terminalReject = pythonTerminalRejectionForTurn(resp, tc)
-		stopCode = terminalReject.Code
-	} else if dbReject := PythonDatabaseSettlementStop(resp.Databases); dbReject != nil {
-		terminalReject = dbReject
+	if terminalReject != nil {
 		stopCode = terminalReject.Code
 	}
 	statePythonCardFactsWithCode(tc.Effects.Out, resp, stopCode)
