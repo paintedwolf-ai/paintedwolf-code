@@ -32,7 +32,7 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	}
 	admission := fullPassAdmission{c: c}
 	c.mu.Lock()
-	passID, err := admission.admitLocked(ctx, canonical, scannerIDs, trigger)
+	passID, err := admission.admitLocked(ctx, canonical, scannerIDs, trigger, bind.RequiredRoots)
 	if err == nil {
 		// Bound before dispatch can start the pass, so its scans carry the binding.
 		err = c.fullPasses.BindFullPassRequester(ctx, passID, bind)
@@ -53,7 +53,7 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	return *pass, nil
 }
 
-func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, scannerIDs []string, trigger api.ScanTrigger) (string, error) {
+func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, scannerIDs []string, trigger api.ScanTrigger, explicitRoots []scanbase.RequiredRoot) (string, error) {
 	series, err := seriesPlanner(f).syncLocked(ctx, canonical)
 	if err != nil {
 		return "", err
@@ -80,9 +80,31 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, sc
 			return open.ID, nil
 		}
 	}
+	requiredRoots := explicitRoots
+	if len(requiredRoots) == 0 && f.c.RootResolver != nil {
+		resolved, err := f.c.RootResolver(ctx, canonical)
+		if err != nil {
+			return "", err
+		}
+		requiredRoots = resolved
+	}
+	validatedRoots, err := scanbase.ValidateRequiredRoots(requiredRoots)
+	if err != nil {
+		return "", err
+	}
+	startOrder, err := f.c.fullPasses.NextStartOrder(ctx)
+	if err != nil {
+		return "", err
+	}
 	id := uuid.NewString()
 	if err := f.c.fullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
-		ID: id, CanonicalPath: canonical, Scanners: members, Trigger: trigger, RequestedAt: nowUTC(f.c),
+		ID:            id,
+		CanonicalPath: canonical,
+		Scanners:      members,
+		Trigger:       trigger,
+		RequestedAt:   nowUTC(f.c),
+		RequiredRoots: validatedRoots,
+		StartOrder:    startOrder,
 	}); err != nil {
 		return "", err
 	}

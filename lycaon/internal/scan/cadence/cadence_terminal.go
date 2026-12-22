@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,7 +57,95 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 			p.arm(row, now, 0)
 		}
 	}
-	return p.c.series.UpsertSeries(ctx, *row)
+	if err := p.c.series.UpsertSeries(ctx, *row); err != nil {
+		return err
+	}
+	if scan.AssessmentID != "" && p.c.fullPasses != nil {
+		p.recordPassRootProof(ctx, scan)
+	}
+	return nil
+}
+
+// recordPassRootProof persists the durable per-root proof for a pass when all
+// scanners for that root reach a terminal state.
+func (p seriesPlanner) recordPassRootProof(ctx context.Context, scan api.CodeScan) {
+	if p.c.RootIdentity == nil {
+		return
+	}
+	root, ok := p.c.RootIdentity(ctx, scan.CanonicalPath)
+	if !ok || root.RootID == "" {
+		return
+	}
+	fullPass, err := p.c.fullPasses.FullPass(ctx, scan.AssessmentID)
+	if err != nil || fullPass == nil {
+		return
+	}
+	var rootScans []api.CodeScan
+	allTerminal := len(fullPass.Members) > 0
+	allComplete := allTerminal
+	for _, m := range fullPass.Members {
+		if m.Phase != api.FullPassMemberStarted || m.Scan == nil {
+			allTerminal = false
+			allComplete = false
+			continue
+		}
+		if m.Scan.CanonicalPath != scan.CanonicalPath {
+			continue
+		}
+		rootScans = append(rootScans, *m.Scan)
+		switch m.Scan.Status {
+		case api.CodeScanStatusComplete:
+			if m.Scan.CoverageStatus != api.ScanCoverageComplete {
+				allComplete = false
+			}
+		case api.CodeScanStatusPending, api.CodeScanStatusRunning:
+			allTerminal = false
+			allComplete = false
+		default:
+			allComplete = false
+		}
+	}
+	if !allTerminal || len(rootScans) == 0 {
+		return
+	}
+	resultDigest := scanbase.ComputePassRootResultDigest(scan.AssessmentID, rootScans)
+	invRev, err := scanfindings.InventoryRevision(rootScans)
+	if err != nil {
+		invRev = ""
+	}
+	audience := ""
+	if p.c.ProofAudience != nil {
+		audience = p.c.ProofAudience(ctx, scan.SessionID, scan.AssessmentID)
+	} else if scan.SessionID != "" {
+		audience = scanbase.BoundAudience(scan.SessionID, "workflow")
+	}
+	proof := scanbase.PassProof{
+		Operation:         "scan_totals_for_pass",
+		ResultDigest:      resultDigest,
+		Audience:          audience,
+		PassID:            scan.AssessmentID,
+		RootID:            root.RootID,
+		RootIncarnation:   root.Incarnation,
+		InventoryRevision: invRev,
+		ScopeComplete:     allComplete,
+		Withheld:          false,
+		IsSubtotal:        !allComplete,
+	}
+	proof.Digest = scanbase.ComputeProofDigest(proof)
+	if err := p.c.fullPasses.RecordPassRootProof(ctx, scanbase.PassRootProof{
+		PassID:            scan.AssessmentID,
+		RootID:            root.RootID,
+		Incarnation:       root.Incarnation,
+		Operation:         proof.Operation,
+		ResultDigest:      proof.ResultDigest,
+		InventoryRevision: proof.InventoryRevision,
+		Audience:          proof.Audience,
+		Complete:          allComplete,
+		Withheld:          false,
+		ProofDigest:       proof.Digest,
+	}); err != nil {
+		slog.WarnContext(ctx, "record pass root proof", "pass_id", scan.AssessmentID, "root_id", root.RootID, "error", err)
+	}
 }
 
 // An empty registry result can indicate a read failure; unknown selection preserves the series.

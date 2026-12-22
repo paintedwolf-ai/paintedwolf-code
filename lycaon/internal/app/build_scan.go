@@ -83,6 +83,67 @@ func (b *serveBuilder) wireScan() error {
 	if b.worker.merge != nil {
 		b.worker.merge.Scans = b.scanning.Cadence
 	}
+	if b.scanning.Cadence != nil && b.storage.Projects != nil {
+		b.scanning.Cadence.RootResolver = func(ctx context.Context, canonicalPath string) ([]scanbase.RequiredRoot, error) {
+			projects, err := b.storage.Projects.List(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range projects {
+				matched := false
+				roots := make([]scanbase.RequiredRoot, 0, len(p.Roots))
+				for _, r := range p.Roots {
+					cp, cErr := scanbase.CanonicalPath(r.Path)
+					if cErr != nil {
+						cp = r.Path
+					}
+					if cp == canonicalPath {
+						matched = true
+					}
+					if r.ID != "" {
+						roots = append(roots, scanbase.RequiredRoot{
+							RootID:      r.ID,
+							Incarnation: strconv.Itoa(p.RootsGeneration),
+						})
+					}
+				}
+				if matched {
+					return roots, nil
+				}
+			}
+			return nil, nil
+		}
+		b.scanning.Cadence.RootIdentity = func(ctx context.Context, canonicalPath string) (scanbase.RequiredRoot, bool) {
+			projects, err := b.storage.Projects.List(ctx)
+			if err != nil {
+				return scanbase.RequiredRoot{}, false
+			}
+			for _, p := range projects {
+				for _, r := range p.Roots {
+					cp, cErr := scanbase.CanonicalPath(r.Path)
+					if cErr != nil {
+						cp = r.Path
+					}
+					if cp == canonicalPath && r.ID != "" {
+						return scanbase.RequiredRoot{
+							RootID:      r.ID,
+							Incarnation: strconv.Itoa(p.RootsGeneration),
+						}, true
+					}
+				}
+			}
+			return scanbase.RequiredRoot{}, false
+		}
+		b.scanning.Cadence.ProofAudience = func(_ context.Context, sessionID, _ string) string {
+			return scanbase.BoundAudience(sessionID, "workflow")
+		}
+		if b.scanning.Obligation != nil {
+			b.scanning.Obligation.RootForPath = func(ctx context.Context, canonicalPath string) (string, bool) {
+				root, ok := b.scanning.Cadence.RootIdentity(ctx, canonicalPath)
+				return root.RootID, ok
+			}
+		}
+	}
 	scanProvider := &scanrecords.Provider{
 		Coordinator: b.scanning.Coordinator,
 		Passes:      b.scanning.Store.FullPasses,
@@ -101,7 +162,7 @@ func (b *serveBuilder) wireScan() error {
 			scope = scanrecords.RootScope{
 				RootID:        r.ID,
 				CanonicalPath: canonical,
-				Audience:      tctx.ProfileID(),
+				Audience:      scanbase.BoundAudience(tctx.Identity.SessionID, tctx.ProfileID()),
 			}
 			break
 		}
@@ -123,7 +184,7 @@ func (b *serveBuilder) wireScan() error {
 			roots = append(roots, scanrecords.RootScope{
 				RootID:        r.ID,
 				CanonicalPath: canonical,
-				Audience:      tctx.ProfileID(),
+				Audience:      scanbase.BoundAudience(tctx.Identity.SessionID, tctx.ProfileID()),
 			})
 		}
 		scanProvider.BindSession(readers, roots)

@@ -180,7 +180,10 @@ func (s *FullPassStore) InsertFullPass(ctx context.Context, draft FullPassDraft)
 	if err != nil {
 		return err
 	}
-	roots := normalizeRequiredRoots(draft.RequiredRoots, draft.CanonicalPath)
+	roots, err := ValidateRequiredRoots(draft.RequiredRoots)
+	if err != nil {
+		return err
+	}
 	rootsJSON, err := literaljson.Marshal(roots)
 	if err != nil {
 		return err
@@ -192,9 +195,15 @@ func (s *FullPassStore) InsertFullPass(ctx context.Context, draft FullPassDraft)
 		}); err != nil {
 			return err
 		}
+		startOrder := draft.StartOrder
+		if startOrder <= 0 {
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(start_order), 0) + 1 FROM security_full_passes`).Scan(&startOrder); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx,
 			`UPDATE security_full_passes SET required_roots_json = ?, start_order = ? WHERE id = ?`,
-			string(rootsJSON), draft.StartOrder, draft.ID)
+			string(rootsJSON), startOrder, draft.ID)
 		return err
 	})
 }
@@ -453,6 +462,7 @@ var ErrNoScannerAvailable = errors.New("no selected scanner is available for thi
 type FullScanContext struct {
 	SessionID     string
 	WorkflowRunID string
+	RequiredRoots []RequiredRoot
 }
 
 type FullScanRequester interface {

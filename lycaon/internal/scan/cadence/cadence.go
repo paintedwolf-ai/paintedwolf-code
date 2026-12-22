@@ -31,6 +31,16 @@ type Service struct {
 	Scopes sourcesnapshot.ScopeProvider
 	// Preempt stops a scan a full pass makes redundant; nil leaves it to finish.
 	Preempt func(ctx context.Context, scanID, reason string)
+	// RootResolver resolves the logical project roots (with incarnations) to
+	// freeze on a new full pass for canonicalPath. Physical paths are never
+	// used as root IDs.
+	RootResolver func(ctx context.Context, canonicalPath string) ([]scanbase.RequiredRoot, error)
+	// RootIdentity resolves the logical root ID and incarnation for canonicalPath
+	// when recording durable per-root proofs at scan completion.
+	RootIdentity func(ctx context.Context, canonicalPath string) (scanbase.RequiredRoot, bool)
+	// ProofAudience resolves the bound recipient audience (session:profile) for
+	// a pass when recording durable per-root proofs.
+	ProofAudience func(ctx context.Context, sessionID, passID string) string
 
 	mu    sync.Mutex
 	roots rootTracker

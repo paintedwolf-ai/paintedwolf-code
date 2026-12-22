@@ -130,4 +130,21 @@ func TestF16DurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 	if err := obligation.VerifyPassProofs(ctx, "pass-2", []scanrecords.Proof{proofA, proofB}, expect); err == nil {
 		t.Fatal("control failed: gate accepted incomplete pass P2")
 	}
+	// 7. Missing ExpectedRootResults entry for a frozen required root is rejected.
+	missingExpect := expect
+	missingExpect.ExpectedRootResults = map[string]string{"root-a": resA}
+	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanrecords.Proof{proofA, proofB}, missingExpect); err == nil {
+		t.Fatal("control failed: gate accepted absent ExpectedRootResults entry for root-b")
+	}
+	// 8. Missing expected operation or inventory revision is rejected.
+	noOp := expect
+	noOp.Operation = ""
+	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanrecords.Proof{proofA, proofB}, noOp); err == nil {
+		t.Fatal("control failed: gate accepted empty expected Operation")
+	}
+	noRev := expect
+	noRev.InventoryRevision = ""
+	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanrecords.Proof{proofA, proofB}, noRev); err == nil {
+		t.Fatal("control failed: gate accepted empty expected InventoryRevision")
+	}
 }
