@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -42,12 +44,35 @@ func TestSearchProgressSurvivesHTTPAndBelongsToHandler(t *testing.T) {
 	if hasSearchIssue(result, "symbol_pending") || len(result.Hits) != len(files) || !result.Exhaustive {
 		t.Fatalf("bounded HTTP requests did not complete: hits=%d want=%d issues=%+v", len(result.Hits), len(files), result.Issues)
 	}
+	// Clear any background-warmed declaration inventory before checking handler
+	// progress isolation so a cold fresh handler cannot reuse shared declarations.
+	testutil.FailErr(t, "release shared declaration inventory",
+		sourcecatalog.Process().Trees.ReleaseTreeRoot(t.Context(), p.Roots[0].Path))
 	fresh := New(&httpio.Responder{}, Dependencies{Database: f.database, Projects: f.projects})
 	independent := httptest.NewServer(f.mount(fresh))
 	defer independent.Close()
 	restarted := requestSearchHTTP(t, independent, body)
 	if len(restarted.Hits) >= len(files) || !hasSearchIssue(restarted, "symbol_pending") {
 		t.Fatalf("new handler inherited completed query state: hits=%d issues=%+v", len(restarted.Hits), restarted.Issues)
+	}
+
+	// Conversely, once the shared declaration inventory is warm, a brand-new
+	// handler (empty symbolProgressCache) legitimately serves all declarations
+	// in a single exhaustive HTTP request without inheriting handler state.
+	_, err := sourcecatalog.Process().Trees.EnumerateDeclarations(t.Context(), sourcecatalog.DeclarationQuery{
+		ProjectID: p.ID,
+		Root:      sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path},
+		Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+		Extractor: projectsource.DefaultDeclarationExtractor(),
+	})
+	testutil.FailErr(t, "warm shared declaration inventory", err)
+	warmFresh := New(&httpio.Responder{}, Dependencies{Database: f.database, Projects: f.projects})
+	warmServer := httptest.NewServer(f.mount(warmFresh))
+	defer warmServer.Close()
+	warmResp := requestSearchHTTP(t, warmServer, body)
+	if len(warmResp.Hits) != len(files) || !warmResp.Exhaustive || hasSearchIssue(warmResp, "symbol_pending") {
+		t.Fatalf("warm fresh handler = hits=%d want=%d exhaustive=%v issues=%+v",
+			len(warmResp.Hits), len(files), warmResp.Exhaustive, warmResp.Issues)
 	}
 }
 
