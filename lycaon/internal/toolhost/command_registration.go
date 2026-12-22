@@ -144,6 +144,19 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 			terminalReject = mergePythonRuleRejection(terminalReject, ruleReject)
 		}
 		stopCode = terminalReject.Code
+	} else if resp.Settlement != nil {
+		if settleReject := toolrejection.AsToolReject(resp.Settlement.PartialFailure); settleReject != nil {
+			terminalReject = mergePythonRuleRejection(&toolrejection.ToolReject{
+				Code: settleReject.Code,
+				Data: map[string]any{
+					"tool":                    "python",
+					"python_guest":            true,
+					"execution_id":            resp.ExecutionID,
+					"prior_completed_effects": len(resp.Settlement.Published),
+				},
+			}, settleReject)
+			stopCode = terminalReject.Code
+		}
 	}
 	statePythonCardFactsWithCode(tc.Effects.Out, resp, stopCode)
 	encoded, err := json.Marshal(resp)
@@ -295,6 +308,11 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 				out.StopReject = cloneSettlementRejectForCommand(resp, ruleReject)
 				out.StopCode = out.StopReject.Code
 			}
+		}
+	} else if resp.Settlement != nil {
+		if reject := toolrejection.AsToolReject(resp.Settlement.PartialFailure); reject != nil {
+			out.StopReject = cloneSettlementRejectForCommand(resp, reject)
+			out.StopCode = out.StopReject.Code
 		}
 	}
 	return out, nil
@@ -475,7 +493,7 @@ func buildPythonSessionPolicy(tc tools.ToolContext, initiatingTool string, readO
 			if op.Target.Namespace == pythonruntime.NamespaceWorkspace && tc.Effects.EvaluateEffectRules != nil {
 				effect := toolcontract.ReachedEffect{
 					InitiatingTool: initiatingTool,
-					TargetPath:     strings.TrimSpace(op.Target.RelPath),
+					TargetPath:     op.Target.RelPath,
 					Effects:        pyEffectMutation,
 				}
 				if err := tc.Effects.EvaluateEffectRules(ctx, effect); err != nil {

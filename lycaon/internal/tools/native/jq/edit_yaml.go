@@ -435,12 +435,21 @@ func yamlFloatLiteral(f float64) string {
 	return s
 }
 
-// yamlCustomTag reports an application tag, or a core tag whose type a
-// query value cannot carry.
-func yamlCustomTag(n *yaml.Node) bool {
-	switch n.ShortTag() {
+// IsCustomYAMLTag reports whether tag is an application tag or a non-core YAML
+// tag whose type a query value cannot carry losslessly.
+func IsCustomYAMLTag(tag string) bool {
+	if tag == "" {
+		return false
+	}
+	switch tag {
 	case yamlNull, yamlBool, yamlInt, yamlFloat, yamlStr, yamlTimestamp, yamlMap, yamlSeq:
 		return false
 	}
 	return true
+}
+
+// yamlCustomTag reports an application tag, or a core tag whose type a
+// query value cannot carry.
+func yamlCustomTag(n *yaml.Node) bool {
+	return IsCustomYAMLTag(n.ShortTag())
 }

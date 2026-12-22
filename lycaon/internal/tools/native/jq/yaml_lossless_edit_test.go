@@ -7,11 +7,10 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-// TestReview989YAMLDuplicateKeysRejectedAtEveryLevel verifies Item 7:
-// duplicate mapping keys at root, nested mapping, and sequence-item levels are
-// refused as JQ_EDIT_LOSSY (duplicate_key) before mutation, while distinct keys
-// across different levels remain accepted.
-func TestReview989YAMLDuplicateKeysRejectedAtEveryLevel(t *testing.T) {
+// TestYAMLDuplicateKeysRejectedAtEveryLevel verifies that duplicate mapping keys
+// at root, nested mapping, and sequence-item levels are refused as JQ_EDIT_LOSSY
+// (duplicate_key) before mutation, while distinct keys across levels succeed.
+func TestYAMLDuplicateKeysRejectedAtEveryLevel(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		yaml string
@@ -49,11 +48,10 @@ func TestReview989YAMLDuplicateKeysRejectedAtEveryLevel(t *testing.T) {
 	}
 }
 
-// TestReview989YAMLLeadingMarkerAndMultiDocOrigin verifies Items 10-12:
-// explicit leading `---` markers survive single-doc and multi-doc edits, and
-// EncodeDocumentsWithLimit maps surviving documents to their true source origin
-// (and renders synthetic -1 documents without stealing doc 0's comments).
-func TestReview989YAMLLeadingMarkerAndMultiDocOrigin(t *testing.T) {
+// TestYAMLLeadingMarkerAndMultiDocOrigin verifies that explicit leading `---`
+// markers survive single-doc edits, and EncodeDocumentsWithLimit maps surviving
+// documents to their true source origin without stealing doc 0's comments.
+func TestYAMLLeadingMarkerAndMultiDocOrigin(t *testing.T) {
 	t.Run("leading marker before content", func(t *testing.T) {
 		src := "---\n# keep comment\nname: old\n"
 		doc, err := OpenPreservingDocument("cfg.yaml", "yaml", src)

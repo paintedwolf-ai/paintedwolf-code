@@ -11,7 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -348,6 +350,198 @@ rules:
 	readMsg := findToolCallMessage(t, messages, "read-ok")
 	if r := readMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeCompleted || len(r.Codes) != 0 {
 		t.Fatalf("read-only command under same rule failed = %+v", r)
+	}
+}
+
+type deterministicPythonRuntime struct{}
+
+func (deterministicPythonRuntime) Execute(ctx context.Context, inv pythonruntime.Invocation) (*pythonruntime.ExecutionResult, error) {
+	res := &pythonruntime.ExecutionResult{
+		ExecutionID: inv.ExecutionID,
+		Backend:     pythonruntime.BackendWazeroInterpreter,
+		EngineTag:   "deterministic-test",
+	}
+	target := strings.TrimPrefix(inv.Code, "write:")
+	if target != inv.Code {
+		f, errno := inv.Workspace.Open(ctx, pythonruntime.OpenRequest{
+			Path:  "/workspace/" + target,
+			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+			Mode:  0o644,
+		})
+		if errno != pythonruntime.ErrnoSuccess {
+			res.ExitCode = 1
+			if inv.StopLatch != nil && inv.StopLatch.Stopped() {
+				res.Stop = inv.StopLatch.Stop()
+			}
+			settled, _ := inv.Workspace.Settle(ctx, false)
+			res.Settlement = settled
+			return res, nil
+		}
+		_, _ = f.Write([]byte("python-written\n"))
+		_ = f.Close()
+		settled, settleErr := inv.Workspace.Settle(ctx, true)
+		res.Settlement = settled
+		if settleErr != nil {
+			res.ExitCode = 1
+			if inv.StopLatch != nil && inv.StopLatch.Stopped() {
+				res.Stop = inv.StopLatch.Stop()
+			}
+			return res, nil
+		}
+		res.CleanCompletion = true
+		return res, nil
+	}
+	readTarget := strings.TrimPrefix(inv.Code, "read:")
+	f, errno := inv.Workspace.Open(ctx, pythonruntime.OpenRequest{
+		Path:  "/workspace/" + readTarget,
+		Flags: pythonruntime.OpenRead,
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		res.ExitCode = 1
+		if inv.StopLatch != nil && inv.StopLatch.Stopped() {
+			res.Stop = inv.StopLatch.Stop()
+		}
+		settled, _ := inv.Workspace.Settle(ctx, false)
+		res.Settlement = settled
+		return res, nil
+	}
+	buf := make([]byte, 256)
+	n, _ := f.Read(buf)
+	_ = f.Close()
+	if inv.Stdout != nil {
+		_, _ = inv.Stdout.Write(buf[:n])
+	}
+	settled, _ := inv.Workspace.Settle(ctx, true)
+	res.Settlement = settled
+	res.CleanCompletion = true
+	return res, nil
+}
+
+func (deterministicPythonRuntime) Info() pythonruntime.RuntimeInfo             { return pythonruntime.RuntimeInfo{Backend: pythonruntime.BackendWazeroInterpreter} }
+func (deterministicPythonRuntime) Manifest() *pythonruntime.ImageManifest      { return nil }
+func (deterministicPythonRuntime) ImportAudit() *pythonruntime.ImportAuditReport { return nil }
+func (deterministicPythonRuntime) Close(context.Context) error                 { return nil }
+
+// TestProjectRuleBlocksDirectPythonWriteInProductionWiring proves end-to-end
+// through real production wiring (HTTP project open -> toolpolicy.Engine ->
+// promptloop EvaluateEffectRules -> toolhost portablePythonRunner ->
+// AdmissionObserver -> buildPythonSessionPolicy -> PythonMutationDoor) that:
+//  1. A direct python workspace write (including a legal filename with leading
+//     space) is denied with PROJECT_DENY_WRITE before any commit.
+//  2. A direct python workspace read under the same rule succeeds with exact bytes.
+//  3. Removing the project rule proves the exact write path is otherwise viable.
+func TestProjectRuleBlocksDirectPythonWriteInProductionWiring(t *testing.T) {
+	const (
+		readSentinel = "python-read-sentinel\n"
+		spacedFile   = " lead.txt"
+	)
+	mock := newScriptedLLM().
+		on("py_write_denied",
+			toolStep("", call("py-write-denied", "python", map[string]any{"code": "write:" + spacedFile})),
+			textStep("Project rule blocked python write."),
+		).
+		on("py_read_allowed",
+			toolStep("", call("py-read-allowed", "python", map[string]any{"code": "read:existing.txt"})),
+			textStep("Python read completed."),
+		).
+		on("py_write_control",
+			toolStep("", call("py-write-control", "python", map[string]any{"code": "write:" + spacedFile})),
+			textStep("Python control write completed."),
+		)
+	recording := llmtest.NewRecordingClient(mock)
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
+	h.Commands.SetPortablePython(portablepython.NewServiceForRuntime(deterministicPythonRuntime{}))
+	srv := h.Server
+
+	projectDir := t.TempDir()
+	testutil.FailErr(t, "seed existing file", os.WriteFile(filepath.Join(projectDir, "existing.txt"), []byte(readSentinel), 0o644))
+	rulesDir := filepath.Join(projectDir, settingsoverlay.DirName(), "rules")
+	rulesFile := filepath.Join(rulesDir, "rules.yaml")
+	testutil.FailErr(t, "create rules directory", os.MkdirAll(rulesDir, 0o755))
+	testutil.FailErr(t, "write project rules", os.WriteFile(rulesFile, []byte(`
+rules:
+  - when: tool_is_write
+    code: PROJECT_DENY_WRITE
+    message: blocked
+`), 0o644))
+
+	openBody := `{"roots":[{"path":"` + projectDir + `"}]}`
+	req := AuthedRequest(t, http.MethodPost, "/v1/projects", strings.NewReader(openBody))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create status = %d body = %s", w.Code, w.Body.String())
+	}
+	var p wire.Project
+	testutil.FailErr(t, "unmarshal project", json.Unmarshal(w.Body.Bytes(), &p))
+
+	ctx := context.Background()
+	parent := CreateSessionForProjectHTTP(t, srv, p.ID, wire.SessionPostureBuild)
+	task := wire.WorkerTask{
+		ParentSessionID: parent.ID,
+		AgentType:       "implementer",
+		Prompt:          "attempt python write",
+		Brief:           "fixture",
+		Status:          wire.WorkerStatusPending,
+		SpawnReason:     wire.SpawnReasonHumanRequest,
+		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite},
+	}
+	testutil.FailErr(t, "enqueue defaults", worker.ApplyEnqueueDefaults(&task,
+		project.ProjectScope{ProjectID: p.ID, WorkspacePath: projectDir}, worker.DefaultWorkersConfig()))
+	jobID, err := h.Workers.Queue.Enqueue(ctx, task)
+	testutil.FailErr(t, "enqueue worker job", err)
+	child, err := h.Sessions.Manager.Workers.SpawnChild(ctx, parent.ID, wire.SpawnChildRequest{
+		AgentType:   "implementer",
+		Prompt:      "attempt python write",
+		WorkerJobID: jobID,
+	})
+	testutil.FailErr(t, "spawn implementer", err)
+	testutil.FailErr(t, "link child", h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
+	workerCtx := workercontext.WithJob(ctx, jobID)
+
+	// 1. Direct python write denied with PROJECT_DENY_WRITE; file absent in parent & worker root.
+	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:py_write_denied]] attempt python write")
+	testutil.FailErr(t, "prompt denied python write", err)
+	messages, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
+	testutil.FailErr(t, "read denied python messages", err)
+	deniedMsg := findToolCallMessage(t, messages, "py-write-denied")
+	if r := deniedMsg.ToolResult; r.Tool != "python" || !slices.Contains(r.Codes, "PROJECT_DENY_WRITE") {
+		t.Fatalf("project-denied python write result = %+v, want code PROJECT_DENY_WRITE", r)
+	}
+	assertPathAbsent(t, "denied python write in project dir", filepath.Join(projectDir, spacedFile))
+	assertPathAbsent(t, "denied python write in worker scope", filepath.Join(effectiveWorkerRoot(t, h, jobID, child.ID), spacedFile))
+
+	// 2. Direct python read under the exact same rule succeeds with exact seeded bytes.
+	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:py_read_allowed]] read existing file")
+	testutil.FailErr(t, "prompt allowed python read", err)
+	messages, err = h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
+	testutil.FailErr(t, "read allowed python messages", err)
+	readMsg := findToolCallMessage(t, messages, "py-read-allowed")
+	if r := readMsg.ToolResult; r.Tool != "python" || r.Outcome != wire.ToolResultOutcomeCompleted || len(r.Codes) != 0 {
+		t.Fatalf("allowed python read failed = %+v", r)
+	}
+	var pyReadResp portablepython.ToolResponse
+	testutil.FailErr(t, "unmarshal python read response", json.Unmarshal([]byte(readMsg.Content), &pyReadResp))
+	if !pyReadResp.CleanCompletion || pyReadResp.ExitCode != 0 || pyReadResp.Stdout != readSentinel {
+		t.Fatalf("python read response = clean:%v exit:%d stdout:%q, want clean:true exit:0 stdout:%q",
+			pyReadResp.CleanCompletion, pyReadResp.ExitCode, pyReadResp.Stdout, readSentinel)
+	}
+
+	// 3. Control: removing the rule proves direct python write to exact spaced path is viable.
+	testutil.FailErr(t, "remove project rules for control", os.Remove(rulesFile))
+	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:py_write_control]] control python write")
+	testutil.FailErr(t, "prompt control python write", err)
+	messages, err = h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
+	testutil.FailErr(t, "read control python messages", err)
+	controlMsg := findToolCallMessage(t, messages, "py-write-control")
+	if r := controlMsg.ToolResult; r.Tool != "python" || r.Outcome != wire.ToolResultOutcomeCompleted || len(r.Codes) != 0 {
+		t.Fatalf("control python write failed = %+v", r)
+	}
+	got, err := os.ReadFile(filepath.Join(effectiveWorkerRoot(t, h, jobID, child.ID), spacedFile))
+	testutil.FailErr(t, "read control python write in worker scope", err)
+	if string(got) != "python-written\n" {
+		t.Fatalf("control python write bytes = %q, want %q", string(got), "python-written\n")
 	}
 }
 
