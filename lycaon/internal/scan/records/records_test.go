@@ -379,7 +379,7 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		Findings: []api.SecurityFinding{
 			mkFinding("fp-crit", api.FindingLevelCritical, ""),
 			mkFinding("fp-med-open", api.FindingLevelMedium, ""),
-			mkFinding("fp-med-reopened", api.FindingLevelMedium, api.FindingDispositionReopened),
+			mkFinding("fp-med-reopened", api.FindingLevelMedium, api.FindingDisposition("reopened")),
 			mkFinding("fp-high-fp", api.FindingLevelHigh, api.FindingDispositionFP),
 		},
 		CreatedAt: now,
