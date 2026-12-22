@@ -258,7 +258,7 @@ func (m *Service) TakePhase(ctx context.Context, sessionID string) ([]api.Messag
 	if !ok {
 		return nil, nil
 	}
-	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, text)
+	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, text, kick.PresentationClaim{})
 	if err != nil {
 		return nil, err
 	}
