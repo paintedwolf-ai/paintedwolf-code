@@ -128,18 +128,19 @@ func TestReleasedV102OverlayAndFrozenLiveReach(t *testing.T) {
 }
 
 func TestRecordsOverlayCannotWiden(t *testing.T) {
-	base, err := ParseToolProfile([]byte("id: narrow_base\nrecords: [session]\nrecord_writes: [session]\ntools:\n  command: sticky\n"), PathScopeRegistry{})
+	base, err := ParseToolProfile([]byte("id: narrow_base\nrecords: [session, coordination]\nrecord_writes: [session]\ntools:\n  command: sticky\n"), PathScopeRegistry{})
 	testutil.FailErr(t, "ParseToolProfile", err)
 
+	// Adding coordination to record_writes (even though coordination is in records) must fail.
 	widenWrite, err := ParseRecordsOverlay([]byte("record_writes: [session, coordination]\n"))
 	testutil.FailErr(t, "ParseRecordsOverlay", err)
 	if _, err := NarrowProfileRecords(base, widenWrite); err == nil {
 		t.Fatal("NarrowProfileRecords allowed overlay to add coordination to record_writes")
 	}
 
-	widenRead, err := ParseRecordsOverlay([]byte("records: [session, coordination]\n"))
+	widenRead, err := ParseRecordsOverlay([]byte("records: [session, coordination, root]\n"))
 	testutil.FailErr(t, "ParseRecordsOverlay", err)
 	if _, err := NarrowProfileRecords(base, widenRead); err == nil {
-		t.Fatal("NarrowProfileRecords allowed overlay to add coordination to records")
+		t.Fatal("NarrowProfileRecords allowed overlay to add root to records")
 	}
 }

@@ -11,11 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -443,10 +444,9 @@ func TestAuthorityMatrixW1BoundSQLAdapterEndToEnd(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	handle, err := db.OpenInMemory()
-	contractcheck.FailErr(t, "db.OpenInMemory", err)
-	defer func() { _ = handle.Close() }()
-	store := findings.NewSQLStore(handle)
+	sqlDB := testdbfixture.Open(t, "w1-findings.db")
+	testdbseed.InsertSession(t, sqlDB, "sess-root-1", testdbseed.DefaultProjectID)
+	store := findings.NewSQLStore(sqlDB)
 
 	serviceCalls := 0
 	writers := recordrelations.WriterFunc(func(ctx context.Context, w recordrelations.CommittedWrite) error {

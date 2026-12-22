@@ -47,9 +47,12 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 		}
 	}
 
-	toolNames := map[string]bool{}
-	for _, tc := range toolcontract.All() {
-		toolNames[tc.Name] = true
+	isToolName := func(name string) bool {
+		if _, live := toolcontract.Lookup(name); live {
+			return true
+		}
+		_, retired := toolcontract.Retired(name)
+		return retired
 	}
 
 	catalog, err := recordrelations.Load()
@@ -87,7 +90,7 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 				t.Errorf("relation %s write.owner %q reaches past ownership", rel.Name, rule.Role)
 			}
 			// Law 4: no write block names a profile or tool.
-			if profileNames[string(rule.Role)] || toolNames[string(rule.Role)] {
+			if profileNames[string(rule.Role)] || isToolName(string(rule.Role)) {
 				t.Errorf("relation %s write.owner %q names a profile or tool", rel.Name, rule.Role)
 			}
 		}
@@ -122,12 +125,12 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 
 		// Law 4 (continued): service, forms, settle point and effect name no profile or tool.
 		for _, tok := range []string{string(w.Settles), string(w.Effect)} {
-			if profileNames[tok] || toolNames[tok] {
+			if profileNames[tok] || isToolName(tok) {
 				t.Errorf("relation %s write block token %q names a profile or tool", rel.Name, tok)
 			}
 		}
 		for _, f := range w.Forms {
-			if profileNames[string(f.Kind)] || toolNames[string(f.Kind)] {
+			if profileNames[string(f.Kind)] || isToolName(string(f.Kind)) {
 				t.Errorf("relation %s write form %q names a profile or tool", rel.Name, f.Kind)
 			}
 		}
