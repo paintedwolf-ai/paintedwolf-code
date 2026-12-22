@@ -122,19 +122,19 @@ var catalog = []Toolchain{
 	{
 		ID:           Java,
 		Languages:    []string{"java", "kotlin", "scala", "groovy"},
-		VersionProbe: Probe{Executable: "java", Args: []string{"-version"}, Pattern: "v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z.-]+)?)"},
+		VersionProbe: Probe{Executable: "java", Args: []string{"-version"}, Pattern: "(?m)^(?:openjdk|java) version \"([0-9][^\"]*)\""},
 	},
 	{
 		ID:           Maven,
 		Languages:    []string{"java", "kotlin", "scala", "groovy"},
-		VersionProbe: Probe{Executable: "mvn", Args: []string{"--version"}, Pattern: "v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z.-]+)?)"},
+		VersionProbe: Probe{Executable: "mvn", Args: []string{"--version"}, Pattern: "(?m)^(?:\\x1b\\[[0-9;]*m)*Apache Maven ([0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\\b"},
 	},
 	{
 		ID:                Gradle,
 		Languages:         []string{"java", "kotlin", "scala", "groovy"},
 		HomeEnvironment:   "GRADLE_USER_HOME",
 		StartupWritesHome: true,
-		VersionProbe:      Probe{Executable: "gradle", Args: []string{"--version"}, Pattern: "v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z.-]+)?)"},
+		VersionProbe:      Probe{Executable: "gradle", Args: []string{"--version"}, Pattern: "(?m)^Gradle ([0-9]+\\.[0-9]+(?:\\.[0-9]+)?(?:-[0-9A-Za-z.-]+)?)\\b"},
 	},
 	{
 		ID:        Npm,
