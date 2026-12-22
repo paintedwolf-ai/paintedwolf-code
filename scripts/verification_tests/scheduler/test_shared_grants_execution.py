@@ -111,3 +111,82 @@ class GrantTests(unittest.TestCase):
                     self.assertLessEqual(int(env["GO_TEST_P"]) * int(env["GOMAXPROCS"]), 5)
                 with resources.Reservation(queue, queue.lock_file, "batch", name, spec, 12) as fixed:
                     self.assertNotIn("floor", fixed.entry)
+
+    def test_worker_ceilings_cap_shared_demand_without_changing_smaller_hosts_or_uncapped_resources(self):
+        from unittest.mock import patch
+
+        import verification_plan as plan
+        import verification_resources as resources
+
+        catalog = plan.catalog()
+        shared_spec = next(spec for spec in catalog["resources"].values() if spec["workers"] == "shared")
+        uncapped_shared = {key: value for key, value in shared_spec.items() if key != "ceiling"}
+
+        for cap in (1, 2, 4, 6, 12, 24, 36, 48):
+            for dedicated in (False, True):
+                with patch.object(resources, "capacity", return_value=cap), \
+                        patch.object(resources, "dedicated_host", return_value=dedicated):
+                    for name, spec in catalog["resources"].items():
+                        uncapped = {key: value for key, value in spec.items() if key != "ceiling"}
+                        baseline = resources.demand(uncapped, cap)
+                        actual = resources.demand(spec, cap)
+                        with self.subTest(resource=name, capacity=cap, dedicated=dedicated):
+                            if "ceiling" in spec:
+                                self.assertLessEqual(actual, spec["ceiling"])
+                                self.assertEqual(actual, min(baseline, spec["ceiling"]))
+                                if not dedicated and max(1, cap // 2) < spec["ceiling"]:
+                                    self.assertEqual(actual, baseline)
+                            else:
+                                self.assertEqual(actual, baseline)
+
+                    shared_baseline = resources.demand(uncapped_shared, cap)
+                    for ceiling in (2, 4, 8):
+                        capped = {**uncapped_shared, "ceiling": ceiling}
+                        actual = resources.demand(capped, cap)
+                        with self.subTest(ceiling=ceiling, capacity=cap, dedicated=dedicated):
+                            self.assertLessEqual(actual, ceiling)
+                            self.assertEqual(actual, min(shared_baseline, ceiling))
+                            if not dedicated and max(1, cap // 2) < ceiling:
+                                self.assertEqual(actual, shared_baseline)
+                            self.assertEqual(resources.combine([capped])["workers"], actual)
+
+    def test_catalog_accepts_valid_ceilings_and_refuses_invalid_ones(self):
+        import copy
+        import json
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import patch
+
+        import verification_plan as plan
+
+        base = json.loads(plan.CATALOG.read_text())
+        shared_name = next(name for name, spec in base["resources"].items() if spec["workers"] == "shared")
+        fixed_name = next(name for name, spec in base["resources"].items() if type(spec["workers"]) is int)
+
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "verification-plan.json"
+
+            def load(mutated):
+                path.write_text(json.dumps(mutated))
+                with patch.object(plan, "CATALOG", path):
+                    return plan.catalog()
+
+            for valid in (2, 6):
+                mutated = copy.deepcopy(base)
+                mutated["resources"][shared_name]["ceiling"] = valid
+                with self.subTest(valid=valid):
+                    self.assertEqual(load(mutated)["resources"][shared_name]["ceiling"], valid)
+
+            for invalid in (1, 0, -2, True, False, 2.0, "4", None):
+                mutated = copy.deepcopy(base)
+                mutated["resources"][shared_name]["ceiling"] = invalid
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    load(mutated)
+
+            for target, override in ((fixed_name, {"ceiling": 4}),
+                                     (shared_name, {"locks": [], "workers": "all", "ceiling": 4})):
+                mutated = copy.deepcopy(base)
+                mutated["resources"][target].update(override)
+                with self.subTest(target=target, workers=mutated["resources"][target]["workers"]), \
+                        self.assertRaises(ValueError):
+                    load(mutated)
