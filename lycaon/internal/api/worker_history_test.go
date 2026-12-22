@@ -541,66 +541,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	}
 	assertWireMatchesStore := func(step string) {
 		t.Helper()
-		rec, hist := env.getHistory(t, url.Values{
-			"project_id": {env.projectID},
-			"session_id": {env.sessionID},
-			"worker":     {created.WorkerID},
-		})
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s: history status %d: %s", step, rec.Code, rec.Body.String())
-		}
-		coordReads, err := env.records.MessageReads(ctx, coord, created.WorkerID, env.sessionID)
-		testutil.FailErr(t, step+" coord reads", err)
-		workerReads, err := env.records.MessageReads(ctx, coord, created.WorkerID, env.childID)
-		testutil.FailErr(t, step+" worker reads", err)
-		coordBlocks, err := env.records.MessageBlocks(ctx, coord, created.WorkerID, env.sessionID)
-		testutil.FailErr(t, step+" coord blocks", err)
-		workerBlocks, err := env.records.MessageBlocks(ctx, coord, created.WorkerID, env.childID)
-		testutil.FailErr(t, step+" worker blocks", err)
-		openings, err := env.records.LatestRoundOpenings(ctx, coord, created.WorkerID)
-		testutil.FailErr(t, step+" round openings", err)
-		replyReqs, err := env.records.ReplyRequests(ctx, coord, created.WorkerID)
-		testutil.FailErr(t, step+" reply requests", err)
-		replyBySeq := make(map[int64]workerrecords.ReplyState, len(replyReqs))
-		for _, r := range replyReqs {
-			replyBySeq[r.Seq] = r.State
-		}
-		for _, m := range hist.Messages {
-			seq := int64(m.Seq)
-			if m.Read != (m.ReadAt != "") {
-				t.Fatalf("%s: seq %d read=%v read_at=%q must agree", step, m.Seq, m.Read, m.ReadAt)
-			}
-			reads, blocks := coordReads, coordBlocks
-			if m.SenderRole == wire.WorkerMessageSenderCoordinator {
-				reads, blocks = workerReads, workerBlocks
-			}
-			if r, ok := reads[seq]; ok {
-				if !m.Read || m.ReadState != wire.WorkerMessageReadStateRead || m.ReadAt != r.ReadAt || m.BlockedReason != "" {
-					t.Fatalf("%s: seq %d read mismatch: wire=%+v store=%+v", step, m.Seq, m, r)
-				}
-			} else if b, ok := blocks[seq]; ok {
-				if m.Read || m.ReadState != wire.WorkerMessageReadStateBlocked || m.ReadAt != "" || m.BlockedReason != wire.WorkerMessageBlockReason(b.Reason) {
-					t.Fatalf("%s: seq %d block mismatch: wire=%+v store=%+v", step, m.Seq, m, b)
-				}
-			} else {
-				if m.Read || m.ReadState != wire.WorkerMessageReadStateUnread || m.ReadAt != "" || m.BlockedReason != "" {
-					t.Fatalf("%s: seq %d unread mismatch: wire=%+v", step, m.Seq, m)
-				}
-			}
-			wantOpened := 0
-			if m.SenderRole == wire.WorkerMessageSenderCoordinator {
-				if o := openings[seq]; o > 0 && int(o) != m.RoundOrdinal {
-					wantOpened = int(o)
-				}
-			}
-			if m.OpenedRound != wantOpened {
-				t.Fatalf("%s: seq %d opened_round=%d, want %d", step, m.Seq, m.OpenedRound, wantOpened)
-			}
-			wantReply := wire.WorkerReplyState(replyBySeq[seq])
-			if m.ReplyState != wantReply {
-				t.Fatalf("%s: seq %d reply_state=%q, want %q", step, m.Seq, m.ReplyState, wantReply)
-			}
-		}
+		assertWorkerHistoryWireMatchesStore(t, env, coord, created.WorkerID, step)
 	}
 
 	rev0 := boardRow().MessageHistoryRevision
@@ -717,4 +658,69 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 		t.Fatalf("closing worker did not advance revision on reply end: %d -> %d", revBeforeClose, revAfterClose)
 	}
 	assertWireMatchesStore("after close")
+}
+
+func assertWorkerHistoryWireMatchesStore(t *testing.T, env *workerHistoryTestEnv, coord workerrecords.Actor, workerID, step string) {
+	t.Helper()
+	ctx := t.Context()
+	rec, hist := env.getHistory(t, url.Values{
+		"project_id": {env.projectID},
+		"session_id": {env.sessionID},
+		"worker":     {workerID},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s: history status %d: %s", step, rec.Code, rec.Body.String())
+	}
+	coordReads, err := env.records.MessageReads(ctx, coord, workerID, env.sessionID)
+	testutil.FailErr(t, step+" coord reads", err)
+	workerReads, err := env.records.MessageReads(ctx, coord, workerID, env.childID)
+	testutil.FailErr(t, step+" worker reads", err)
+	coordBlocks, err := env.records.MessageBlocks(ctx, coord, workerID, env.sessionID)
+	testutil.FailErr(t, step+" coord blocks", err)
+	workerBlocks, err := env.records.MessageBlocks(ctx, coord, workerID, env.childID)
+	testutil.FailErr(t, step+" worker blocks", err)
+	openings, err := env.records.LatestRoundOpenings(ctx, coord, workerID)
+	testutil.FailErr(t, step+" round openings", err)
+	replyReqs, err := env.records.ReplyRequests(ctx, coord, workerID)
+	testutil.FailErr(t, step+" reply requests", err)
+	replyBySeq := make(map[int64]workerrecords.ReplyState, len(replyReqs))
+	for _, r := range replyReqs {
+		replyBySeq[r.Seq] = r.State
+	}
+	for _, m := range hist.Messages {
+		seq := int64(m.Seq)
+		if m.Read != (m.ReadAt != "") {
+			t.Fatalf("%s: seq %d read=%v read_at=%q must agree", step, m.Seq, m.Read, m.ReadAt)
+		}
+		reads, blocks := coordReads, coordBlocks
+		if m.SenderRole == wire.WorkerMessageSenderCoordinator {
+			reads, blocks = workerReads, workerBlocks
+		}
+		if r, ok := reads[seq]; ok {
+			if !m.Read || m.ReadState != wire.WorkerMessageReadStateRead || m.ReadAt != r.ReadAt || m.BlockedReason != "" {
+				t.Fatalf("%s: seq %d read mismatch: wire=%+v store=%+v", step, m.Seq, m, r)
+			}
+		} else if b, ok := blocks[seq]; ok {
+			if m.Read || m.ReadState != wire.WorkerMessageReadStateBlocked || m.ReadAt != "" || m.BlockedReason != wire.WorkerMessageBlockReason(b.Reason) {
+				t.Fatalf("%s: seq %d block mismatch: wire=%+v store=%+v", step, m.Seq, m, b)
+			}
+		} else {
+			if m.Read || m.ReadState != wire.WorkerMessageReadStateUnread || m.ReadAt != "" || m.BlockedReason != "" {
+				t.Fatalf("%s: seq %d unread mismatch: wire=%+v", step, m.Seq, m)
+			}
+		}
+		wantOpened := 0
+		if m.SenderRole == wire.WorkerMessageSenderCoordinator {
+			if o := openings[seq]; o > 0 && int(o) != m.RoundOrdinal {
+				wantOpened = int(o)
+			}
+		}
+		if m.OpenedRound != wantOpened {
+			t.Fatalf("%s: seq %d opened_round=%d, want %d", step, m.Seq, m.OpenedRound, wantOpened)
+		}
+		wantReply := wire.WorkerReplyState(replyBySeq[seq])
+		if m.ReplyState != wantReply {
+			t.Fatalf("%s: seq %d reply_state=%q, want %q", step, m.Seq, m.ReplyState, wantReply)
+		}
+	}
 }

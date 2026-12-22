@@ -28,23 +28,23 @@ const (
 
 // Row is one worker as the coordinator's request shows it.
 type Row struct {
-	WorkerID           string
-	ChildSessionID     string
-	LatestJobID        string
-	Round              int
-	Name               string
-	Agent              string
-	ScopeMode          string
-	WorkspaceState     string
-	State              workerstate.State
-	Reason             workerstate.Reason
-	StateLabel         string
-	DispositionLabel   string
-	WorkspaceLabel     string
-	UpdatedAt          string
-	ParkedReason       string
-	ParkedUntilAt      string
-	ShelveReason       string
+	WorkerID               string
+	ChildSessionID         string
+	LatestJobID            string
+	Round                  int
+	Name                   string
+	Agent                  string
+	ScopeMode              string
+	WorkspaceState         string
+	State                  workerstate.State
+	Reason                 workerstate.Reason
+	StateLabel             string
+	DispositionLabel       string
+	WorkspaceLabel         string
+	UpdatedAt              string
+	ParkedReason           string
+	ParkedUntilAt          string
+	ShelveReason           string
 	UnreadMessageCount     int
 	RepliesWaiting         int
 	MessageHistoryRevision int64

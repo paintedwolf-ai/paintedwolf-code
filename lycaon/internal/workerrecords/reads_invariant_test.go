@@ -275,19 +275,24 @@ func TestOutstandingLookupsUseIndexes(t *testing.T) {
 		},
 	}
 	for _, tc := range queries {
-		rows, err := f.db.QueryContext(t.Context(), tc.sql, tc.args...)
-		testutil.FailErr(t, tc.name, err)
-		var plan []string
-		for rows.Next() {
-			var id, parent, notused int
-			var detail string
-			testutil.FailErr(t, "scan plan", rows.Scan(&id, &parent, &notused, &detail))
-			plan = append(plan, detail)
-		}
-		testutil.FailErr(t, "close plan", rows.Close())
-		joined := strings.Join(plan, "\n")
-		if strings.Contains(joined, "SCAN m") || strings.Contains(joined, "SCAN worker_messages") {
-			t.Fatalf("%s performs full scan on worker_messages:\n%s", tc.name, joined)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := f.db.QueryContext(t.Context(), tc.sql, tc.args...)
+			testutil.FailErr(t, tc.name, err)
+			defer func() {
+				testutil.FailErr(t, "close plan", rows.Close())
+			}()
+			var plan []string
+			for rows.Next() {
+				var id, parent, notused int
+				var detail string
+				testutil.FailErr(t, "scan plan", rows.Scan(&id, &parent, &notused, &detail))
+				plan = append(plan, detail)
+			}
+			testutil.FailErr(t, "plan rows err", rows.Err())
+			joined := strings.Join(plan, "\n")
+			if strings.Contains(joined, "SCAN m") || strings.Contains(joined, "SCAN worker_messages") {
+				t.Fatalf("%s performs full scan on worker_messages:\n%s", tc.name, joined)
+			}
+		})
 	}
 }

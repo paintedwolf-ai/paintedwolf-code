@@ -40,34 +40,34 @@ type boardToolView struct {
 }
 
 type boardToolWorker struct {
-	WorkerID           string                               `json:"worker_id,omitempty"`
-	Name               string                               `json:"name"`
-	AgentType          string                               `json:"agent_type"`
-	ChildSessionID     string                               `json:"child_session_id,omitempty"`
-	LatestJobID        string                               `json:"latest_job_id,omitempty"`
-	Round              int                                  `json:"round,omitempty"`
-	ScopeMode          string                               `json:"scope_mode,omitempty"`
-	WorkspaceState     string                               `json:"workspace_state,omitempty"`
-	State              api.WorkerState                      `json:"state"`
-	Reason             api.WorkerStateReason                `json:"reason,omitempty"`
-	StateLabel         string                               `json:"state_label,omitempty"`
-	About              string                               `json:"about,omitempty"`
-	Question           string                               `json:"question,omitempty"`
-	ParkedReason       string                               `json:"parked_reason,omitempty"`
-	ParkedUntilAt      string                               `json:"parked_until_at,omitempty"`
-	ResultHandle       string                               `json:"result_handle,omitempty"`
-	ResultDisposition  api.WorkerResultDisposition          `json:"result_disposition,omitempty"`
-	ShelveReason       string                               `json:"shelve_reason,omitempty"`
-	DispositionLabel   string                               `json:"disposition_label,omitempty"`
-	WorkspaceLabel     string                               `json:"workspace_label,omitempty"`
+	WorkerID               string                               `json:"worker_id,omitempty"`
+	Name                   string                               `json:"name"`
+	AgentType              string                               `json:"agent_type"`
+	ChildSessionID         string                               `json:"child_session_id,omitempty"`
+	LatestJobID            string                               `json:"latest_job_id,omitempty"`
+	Round                  int                                  `json:"round,omitempty"`
+	ScopeMode              string                               `json:"scope_mode,omitempty"`
+	WorkspaceState         string                               `json:"workspace_state,omitempty"`
+	State                  api.WorkerState                      `json:"state"`
+	Reason                 api.WorkerStateReason                `json:"reason,omitempty"`
+	StateLabel             string                               `json:"state_label,omitempty"`
+	About                  string                               `json:"about,omitempty"`
+	Question               string                               `json:"question,omitempty"`
+	ParkedReason           string                               `json:"parked_reason,omitempty"`
+	ParkedUntilAt          string                               `json:"parked_until_at,omitempty"`
+	ResultHandle           string                               `json:"result_handle,omitempty"`
+	ResultDisposition      api.WorkerResultDisposition          `json:"result_disposition,omitempty"`
+	ShelveReason           string                               `json:"shelve_reason,omitempty"`
+	DispositionLabel       string                               `json:"disposition_label,omitempty"`
+	WorkspaceLabel         string                               `json:"workspace_label,omitempty"`
 	UnreadMessageCount     int                                  `json:"unread_message_count,omitempty"`
 	RepliesWaiting         int                                  `json:"replies_waiting,omitempty"`
 	MessageHistoryRevision int64                                `json:"message_history_revision,omitempty"`
-	UpdatedAt          string                               `json:"updated_at,omitempty"`
-	ReadPaths          []string                             `json:"read_paths,omitempty"`
-	ReadOmitted        int                                  `json:"read_omitted,omitempty"`
-	Changed            *workercompletion.ChangedPathSummary `json:"changed,omitempty"`
-	Reservations       []string                             `json:"reservations,omitempty"`
+	UpdatedAt              string                               `json:"updated_at,omitempty"`
+	ReadPaths              []string                             `json:"read_paths,omitempty"`
+	ReadOmitted            int                                  `json:"read_omitted,omitempty"`
+	Changed                *workercompletion.ChangedPathSummary `json:"changed,omitempty"`
+	Reservations           []string                             `json:"reservations,omitempty"`
 }
 
 type boardToolOverlayMergePlan struct {
@@ -124,34 +124,34 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 				summaryByHandle[w.ResultHandle] = summary
 			}
 			out.Workers = append(out.Workers, boardToolWorker{
-				WorkerID:           w.WorkerID,
-				Name:               w.Name,
-				AgentType:          w.AgentType,
-				ChildSessionID:     w.ChildSessionID,
-				LatestJobID:        w.LatestJobID,
-				Round:              w.Round,
-				ScopeMode:          w.ScopeMode,
-				WorkspaceState:     w.WorkspaceState,
-				State:              w.State,
-				Reason:             w.Reason,
-				StateLabel:         w.StateLabel,
-				About:              w.About,
-				Question:           w.Question,
-				ParkedReason:       w.ParkedReason,
-				ParkedUntilAt:      w.ParkedUntilAt,
-				ResultHandle:       w.ResultHandle,
-				ResultDisposition:  w.ResultDisposition,
-				ShelveReason:       w.ShelveReason,
-				DispositionLabel:   w.DispositionLabel,
-				WorkspaceLabel:     w.WorkspaceLabel,
+				WorkerID:               w.WorkerID,
+				Name:                   w.Name,
+				AgentType:              w.AgentType,
+				ChildSessionID:         w.ChildSessionID,
+				LatestJobID:            w.LatestJobID,
+				Round:                  w.Round,
+				ScopeMode:              w.ScopeMode,
+				WorkspaceState:         w.WorkspaceState,
+				State:                  w.State,
+				Reason:                 w.Reason,
+				StateLabel:             w.StateLabel,
+				About:                  w.About,
+				Question:               w.Question,
+				ParkedReason:           w.ParkedReason,
+				ParkedUntilAt:          w.ParkedUntilAt,
+				ResultHandle:           w.ResultHandle,
+				ResultDisposition:      w.ResultDisposition,
+				ShelveReason:           w.ShelveReason,
+				DispositionLabel:       w.DispositionLabel,
+				WorkspaceLabel:         w.WorkspaceLabel,
 				UnreadMessageCount:     w.UnreadMessageCount,
 				RepliesWaiting:         w.RepliesWaiting,
 				MessageHistoryRevision: w.MessageHistoryRevision,
-				UpdatedAt:          w.UpdatedAt,
-				ReadPaths:          w.ReadPaths,
-				ReadOmitted:        w.ReadOmitted,
-				Changed:            summary,
-				Reservations:       w.Reservations,
+				UpdatedAt:              w.UpdatedAt,
+				ReadPaths:              w.ReadPaths,
+				ReadOmitted:            w.ReadOmitted,
+				Changed:                summary,
+				Reservations:           w.Reservations,
 			})
 		}
 	}
