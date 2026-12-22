@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -25,6 +24,31 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
+
+type parityRecordsBroker struct{}
+
+func (parityRecordsBroker) Open(_ context.Context, _ string, _ bool) (*shell.Lease, error) {
+	return &shell.Lease{
+		RootID:        "rec-parity",
+		ReadOnly:      true,
+		New:           true,
+		Memory:        true,
+		Records:       true,
+		RecordReaders: &recordrelations.Readers{},
+		Reach:         &recordrelations.Reach{Kinds: recordrelations.AllKinds()},
+		Validate:      func(context.Context) error { return nil },
+		Authorize:     func(context.Context, string) error { return nil },
+		Close:         func() error { return nil },
+	}, nil
+}
+
+func (parityRecordsBroker) Guard(_ context.Context, _ []string, fn func() error) error { return fn() }
+
+type parityBudget struct{}
+
+func (parityBudget) Reserve(context.Context, string, int64) (func(), error) {
+	return func() {}, nil
+}
 
 // TestRecordsRefusalParityBetweenCommandAndPython verifies that for every
 // records refusal code, the command route and the Portable Python route
@@ -76,6 +100,24 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 	ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: "sess-parity", Mode: "agent"})
 	ctx = toolreach.WithRequest(ctx, reach)
 
+	// Produce real shell.RecordsReadOnly errors through shell.Run.
+	_, roRecordsDBErr := shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "CREATE TABLE notes(x TEXT)"},
+		Broker: parityRecordsBroker{},
+		Budget: parityBudget{},
+	})
+	if shell.Kind(roRecordsDBErr) != shell.RecordsReadOnly {
+		t.Fatalf("expected RecordsReadOnly for CREATE TABLE on records.db, got %v", roRecordsDBErr)
+	}
+	_, roRelationErr := shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "DELETE FROM observations"},
+		Broker: parityRecordsBroker{},
+		Budget: parityBudget{},
+	})
+	if shell.Kind(roRelationErr) != shell.RecordsReadOnly {
+		t.Fatalf("expected RecordsReadOnly for DELETE FROM observations, got %v", roRelationErr)
+	}
+
 	cases := []struct {
 		name   string
 		reason shell.ErrorKind
@@ -87,12 +129,10 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 			reason: shell.RecordsNotAvailable,
 			err: &shell.StatementError{
 				Index: 1,
-				Err: &admit.Refusal{
-					NotAvailable: &recordrelations.NotAvailableError{
-						Relation: recordrelations.Processes,
-						Kind:     recordrelations.SandboxKind,
-						Reader:   "coordinator",
-					},
+				Err: &recordrelations.NotAvailableError{
+					Relation: recordrelations.Processes,
+					Kind:     recordrelations.SandboxKind,
+					Reader:   "coordinator",
 				},
 			},
 			code: "COMMAND_RECORDS_NOT_AVAILABLE",
@@ -115,26 +155,14 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 		{
 			name:   "read-only-records-db",
 			reason: shell.RecordsReadOnly,
-			err: &shell.StatementError{
-				Index: 1,
-				Err: &admit.Refusal{
-					Records: true,
-					Target:  "notes",
-				},
-			},
-			code: "COMMAND_RECORDS_READ_ONLY",
+			err:    roRecordsDBErr,
+			code:   "COMMAND_RECORDS_READ_ONLY",
 		},
 		{
-			name:   "read-only-git-relation",
+			name:   "read-only-relation",
 			reason: shell.RecordsReadOnly,
-			err: &shell.StatementError{
-				Index: 1,
-				Err: &admit.Refusal{
-					Records: true,
-					Target:  "git_commits",
-				},
-			},
-			code: "COMMAND_RECORDS_READ_ONLY",
+			err:    roRelationErr,
+			code:   "COMMAND_RECORDS_READ_ONLY",
 		},
 		{
 			name:   "filter-required",

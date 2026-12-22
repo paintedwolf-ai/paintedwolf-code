@@ -141,7 +141,7 @@ func TestRecordsOmittedSchemaAuthReadRespectsDatabaseKind(t *testing.T) {
 	}
 	rootReaders := &recordrelations.Readers{
 		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
-			return []recordrelations.ScanFindingsRow{{FindingId: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Message: "m"}}, nil
+			return []recordrelations.ScanFindingsRow{{Fingerprint: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Summary: "m"}}, nil
 		},
 	}
 	// Hold session + root, withhold sandbox.
