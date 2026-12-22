@@ -29,7 +29,7 @@ func TestLiveOutputCatalogSecretSplitAndCursorLeafCompleteness(t *testing.T) {
 	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
 	testutil.FailErr(t, "BuildMatcher bundled", err)
 	matcher.SetScreenWindow(1024, overlap)
-	managedSecret := "pw_synth_encoded_secret_989_xyz"
+	managedSecret := "pw_synth_encoded_secret_stream_xyz"
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{{
 			Secret:         managedSecret,
@@ -43,7 +43,7 @@ func TestLiveOutputCatalogSecretSplitAndCursorLeafCompleteness(t *testing.T) {
 
 	outDir := t.TempDir()
 	sink := &testLiveOutputSink{
-		dirs:     map[string]string{"sess-989": outDir},
+		dirs:     map[string]string{"sess-stream": outDir},
 		maxBytes: 1 << 20,
 	}
 	reg := newTestLiveReg(4096, sink, captureprojection.New(matcher, nil))
@@ -64,9 +64,9 @@ func TestLiveOutputCatalogSecretSplitAndCursorLeafCompleteness(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			proc := &Process{
-				Handle:              tc.name + "-cat-split-989",
-				SessionID:           "sess-989",
-				ProjectID:           "proj-989",
+				Handle:              tc.name + "-cat-split",
+				SessionID:           "sess-stream",
+				ProjectID:           "proj-stream",
 				kind:                tc.kind,
 				running:             true,
 				processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},

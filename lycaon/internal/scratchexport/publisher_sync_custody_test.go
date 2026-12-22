@@ -15,7 +15,7 @@ import (
 func TestPublishAndRecoverSyncAfterRenameRetainCustodyAndQuota(t *testing.T) {
 	t.Parallel()
 
-	payload := []byte("synthetic-export-payload-item-19\n")
+	payload := []byte("synthetic-export-payload-sync-custody\n")
 
 	t.Run("publish_sync_after_rename_preserves_custody_and_quota", func(t *testing.T) {
 		t.Parallel()
@@ -41,7 +41,7 @@ func TestPublishAndRecoverSyncAfterRenameRetainCustodyAndQuota(t *testing.T) {
 			HostMetaRoot:           hostMetaRoot,
 			Destination:            "@scratch/synced.txt",
 			ConfiguredSpillCeiling: 1024,
-			Origin:                 OriginInput{Custody: CustodyExternal, ExternalUntrusted: true, SourceURLs: []string{"https://example.invalid/item19"}},
+			Origin:                 OriginInput{Custody: CustodyExternal, ExternalUntrusted: true, SourceURLs: []string{"https://example.invalid/sync-custody"}},
 			Frame: func(int64) (FramedPayload, error) {
 				return FramedPayload{Format: FormatText, Bytes: payload, Complete: true}, nil
 			},
