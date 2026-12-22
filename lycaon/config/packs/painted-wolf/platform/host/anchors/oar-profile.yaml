@@ -583,6 +583,8 @@ host_facts:
    type: bool
  - name: paintedwolf.parser_invalid_utf8
    type: bool
+ - name: paintedwolf.parser_reserved_function_name
+   type: bool
  - name: paintedwolf.parser_single_quote
    type: bool
  - name: paintedwolf.source_excerpt
@@ -598,6 +600,8 @@ host_facts:
  - name: paintedwolf.parser_message
    type: string
  - name: paintedwolf.parser_expected
+   type: string
+ - name: paintedwolf.parser_found
    type: string
  - name: paintedwolf.resource_unit
    type: string

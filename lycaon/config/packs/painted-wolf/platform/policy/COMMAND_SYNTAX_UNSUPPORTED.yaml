@@ -6,15 +6,15 @@ selector:
   tools:
     - command
     - verify
-requires_facts: [paintedwolf.diagnostic_pre_evaluation, paintedwolf.diagnostic_top_level, paintedwolf.expected_form, paintedwolf.parser_message, paintedwolf.rejection_code, paintedwolf.source_column, paintedwolf.source_line]
+requires_facts: [paintedwolf.diagnostic_pre_evaluation, paintedwolf.diagnostic_top_level, paintedwolf.expected_form, paintedwolf.parser_found, paintedwolf.parser_message, paintedwolf.parser_reserved_function_name, paintedwolf.rejection_code, paintedwolf.source_column, paintedwolf.source_line]
 when: paintedwolf.rejection_code == "COMMAND_SYNTAX_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
 message: command syntax unit was not admitted
-what: 'Unsupported shell form{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}{% if paintedwolf.parser_message %}: {{ paintedwolf.parser_message }}{% else %}{% if paintedwolf.expected_form %}: {{ paintedwolf.expected_form }}{% endif %}{% endif %}.'
+what: '{% if paintedwolf.parser_reserved_function_name %}Function name {% if paintedwolf.parser_found %}‘{{ paintedwolf.parser_found }}’ {% endif %}is reserved. Rename the function.{% if paintedwolf.source_line %} (at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}){% endif %}{% else %}Unsupported shell form{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}{% if paintedwolf.parser_message %}: {{ paintedwolf.parser_message }}{% else %}{% if paintedwolf.expected_form %}: {{ paintedwolf.expected_form }}{% endif %}{% endif %}.{% endif %}'
 cause: '{% if paintedwolf.diagnostic_top_level %}The submitted source was refused before evaluation.{% else %}{% if paintedwolf.diagnostic_pre_evaluation %}This source unit did not execute. Earlier commands that finished still count.{% else %}Earlier commands that finished still count.{% endif %}{% endif %}'
-fix: '{% if paintedwolf.expected_form %}Supported form: {{ paintedwolf.expected_form }}. Preserve the intended operation and earlier effects.{% endif %}'
+fix: '{% if paintedwolf.parser_reserved_function_name %}Use a non-reserved function name or remove the unused wrapper. Preserve the intended operation and earlier effects.{% else %}{% if paintedwolf.expected_form %}Supported form: {{ paintedwolf.expected_form }}. Preserve the intended operation and earlier effects.{% endif %}{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: captured_unit
@@ -23,3 +23,11 @@ x-paintedwolf-scenarios:
       source_line: 3
       source_column: 7
       expected_form: supported syntax
+  - id: reserved_function_name
+    vars:
+      tool: command
+      source_line: 1
+      source_column: 1
+      parser_reserved_function_name: true
+      parser_found: edit
+      expected_form: 'NAME() { ...; } with a non-reserved name'

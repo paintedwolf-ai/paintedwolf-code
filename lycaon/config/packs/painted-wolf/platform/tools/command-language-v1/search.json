@@ -917,6 +917,38 @@
         },
         {
           "spellings": [
+            "--iglob"
+          ],
+          "arity": 1,
+          "value_role": "glob",
+          "fixture_id": "rg-option-iglob",
+          "consumption": "fixed",
+          "sample_values": [
+            "*.md"
+          ]
+        },
+        {
+          "spellings": [
+            "--glob-case-insensitive"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "rg-option-glob-case-insensitive",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-glob-case-insensitive"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "rg-option-no-glob-case-insensitive",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
             "-t",
             "--type"
           ],
@@ -1178,6 +1210,9 @@
         "rg-option-exclude",
         "rg-option-excludedir",
         "rg-option-g-glob",
+        "rg-option-iglob",
+        "rg-option-glob-case-insensitive",
+        "rg-option-no-glob-case-insensitive",
         "rg-option-t-type",
         "rg-option-S-smartcase",
         "rg-option-u",

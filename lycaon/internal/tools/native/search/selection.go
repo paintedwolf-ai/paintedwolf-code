@@ -44,12 +44,6 @@ type selection struct {
 	err          error
 }
 
-type rgGlob struct {
-	exclude  bool
-	anchored bool
-	glob     *regexp.Regexp
-}
-
 func newSelection(inv *invocation, rg bool) selection {
 	s := selection{inv: inv, rg: rg, ignores: ignoreScopes{}}
 	for _, item := range inv.argv.Items {
@@ -73,24 +67,32 @@ func newSelection(inv *invocation, rg bool) selection {
 }
 
 func (s *selection) compile(glob string, mode pattern.Mode) *regexp.Regexp {
+	return s.compileReported(glob, glob, mode)
+}
+
+func (s *selection) compileReported(reported, glob string, mode pattern.Mode) *regexp.Regexp {
 	re, err := globRegexp(glob, mode)
 	if err == nil {
 		return re
 	}
 	if s.err == nil {
-		s.err = s.inv.usage(glob, "a valid shell glob")
+		s.err = s.inv.usage(reported, "a valid shell glob")
 	}
 	return regexp.MustCompile(`\A\z.`)
 }
 
-// compileRg binds -g and -t.
+// compileRg binds -g/--glob, --iglob, --glob-case-insensitive,
+// --no-glob-case-insensitive, and -t/-T.
+// Like ripgrep, all -g/--glob patterns are added first (in order) and all
+// --iglob patterns are added after them (in order, always case-insensitive).
 func (s *selection) compileRg() error {
-	for _, glob := range s.inv.values("-g") {
-		g := rgGlob{exclude: strings.HasPrefix(glob, "!")}
-		glob = strings.TrimPrefix(glob, "!")
-		g.anchored = strings.Contains(strings.TrimSuffix(glob, "/"), "/")
-		g.glob = s.compile(strings.TrimPrefix(glob, "/"), pattern.Filenames|pattern.GlobLeadingDot)
-		s.globs = append(s.globs, g)
+	globCI := lastChoice(s.inv, "--glob-case-insensitive", "--no-glob-case-insensitive")
+	globIgnoreCase := globCI != nil && *globCI
+	for _, raw := range s.inv.values("-g") {
+		s.globs = append(s.globs, s.compileRgGlob(raw, globIgnoreCase))
+	}
+	for _, raw := range s.inv.values("--iglob") {
+		s.globs = append(s.globs, s.compileRgGlob(raw, true))
 	}
 	var err error
 	if s.types, err = s.typeGlobs("-t"); err != nil {
@@ -155,61 +157,87 @@ func (s *selection) admit(e entry) (bool, error) {
 	if s.err != nil {
 		return false, s.err
 	}
+	if s.rg {
+		return s.admitRg(e), nil
+	}
 	if !s.hidden && strings.HasPrefix(e.name, ".") {
 		return false, nil
 	}
 	if e.dir() {
-		for _, re := range s.excludeDirs {
-			if re.MatchString(e.name) {
-				return false, nil
-			}
-		}
-		if len(s.includeDirs) > 0 && !slices.ContainsFunc(s.includeDirs, func(re *regexp.Regexp) bool { return re.MatchString(e.name) }) {
-			return false, nil
-		}
-	} else if !s.included(func(re *regexp.Regexp) bool { return re.MatchString(e.name) }) {
-		return false, nil
+		return s.admitDirRules(e.name), nil
 	}
-	if !s.rg {
-		return true, nil
-	}
-	if s.unrestricted == 0 && !s.noIgnore && !s.ignores.admit(e) {
-		return false, nil
-	}
-	return s.rgGlobsAdmit(e), nil
+	return s.included(func(re *regexp.Regexp) bool { return re.MatchString(e.name) }), nil
 }
 
-func (s *selection) rgGlobsAdmit(e entry) bool {
-	rel := strings.TrimPrefix(e.display, "./")
-	includes := false
-	admitted := false
-	for _, g := range s.globs {
-		subject := e.name
-		if g.anchored {
-			subject = rel
-		}
-		if g.exclude {
-			if g.glob.MatchString(subject) {
-				return false
-			}
-			continue
-		}
-		includes = true
-		if !e.dir() && g.glob.MatchString(subject) {
-			admitted = true
+func (s *selection) admitDirRules(name string) bool {
+	for _, re := range s.excludeDirs {
+		if re.MatchString(name) {
+			return false
 		}
 	}
-	if includes && !e.dir() && !admitted {
+	if len(s.includeDirs) > 0 && !slices.ContainsFunc(s.includeDirs, func(re *regexp.Regexp) bool { return re.MatchString(name) }) {
 		return false
 	}
+	return true
+}
+
+func (s *selection) admitRg(e entry) bool {
+	decision, hasIncludes := s.rgGlobDecision(e)
 	if e.dir() {
-		return true
+		if !s.hidden && strings.HasPrefix(e.name, ".") {
+			return false
+		}
+		if !s.admitDirRules(e.name) {
+			return false
+		}
+		if s.unrestricted == 0 && !s.noIgnore && !s.ignores.admit(e) {
+			return false
+		}
+		return decision != rgGlobIgnore
+	}
+	if !s.included(func(re *regexp.Regexp) bool { return re.MatchString(e.name) }) {
+		return false
+	}
+	switch decision {
+	case rgGlobIgnore:
+		return false
+	case rgGlobWhitelist:
+		// Explicit positive globs override hidden and ignore rules for files.
+	case rgGlobNone:
+		if hasIncludes {
+			return false
+		}
+		if !s.hidden && strings.HasPrefix(e.name, ".") {
+			return false
+		}
+		if s.unrestricted == 0 && !s.noIgnore && !s.ignores.admit(e) {
+			return false
+		}
 	}
 	matches := func(re *regexp.Regexp) bool { return re.MatchString(e.name) }
 	if slices.ContainsFunc(s.notTypes, matches) {
 		return false
 	}
 	return len(s.types) == 0 || slices.ContainsFunc(s.types, matches)
+}
+
+func (s *selection) rgGlobDecision(e entry) (rgGlobMatch, bool) {
+	rel := strings.TrimPrefix(e.display, "./")
+	decision := rgGlobNone
+	hasIncludes := false
+	for _, g := range s.globs {
+		if !g.exclude {
+			hasIncludes = true
+		}
+		if g.matches(e, rel) {
+			if g.exclude {
+				decision = rgGlobIgnore
+			} else {
+				decision = rgGlobWhitelist
+			}
+		}
+	}
+	return decision, hasIncludes
 }
 
 // globRegexp compiles one whole-string shell glob.
