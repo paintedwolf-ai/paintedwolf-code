@@ -112,6 +112,8 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	prof.WriteGlobs = append([]string(nil), prof.WriteGlobs...)
 	prof.Records = slices.Clone(prof.Records)
 	prof.RecordWrites = slices.Clone(prof.RecordWrites)
+	prof.RecordWriteOperations = slices.Clone(prof.RecordWriteOperations)
+	prof.DenyRecordWriteOperations = slices.Clone(prof.DenyRecordWriteOperations)
 	prof.RootRelations = append([]string(nil), prof.RootRelations...)
 	return withToolProfileSnapshot(ctx, toolProfileSnapshot{session: SessionIDFromContext(ctx), boundary: b, profile: prof}), nil
 }

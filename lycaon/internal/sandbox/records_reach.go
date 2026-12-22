@@ -21,6 +21,7 @@ func (b *Boundary) ProfileRecordsReach(
 // RecordsReach computes the pinned effective record reach for session/profile
 // from the intersection of the live and frozen profile (so neither can widen
 // access lost by the other), further tightened by denied/asked record-kind rules.
+// Released selector translation is performed at load time and never at runtime.
 func (b *Boundary) RecordsReach(
 	ctx context.Context,
 	session, profile string,
@@ -33,6 +34,8 @@ func (b *Boundary) RecordsReach(
 	}
 	kinds := profileKinds(live)
 	writeKinds := profileWriteKinds(live, kinds)
+	allowedOps := profileAllowedWriteOps(live)
+	deniedOps := profileDeniedWriteOps(live)
 	if frozen != nil {
 		frozenKinds := profileKinds(*frozen)
 		for k := range kinds {
@@ -46,12 +49,19 @@ func (b *Boundary) RecordsReach(
 				delete(writeKinds, k)
 			}
 		}
+		allowedOps = intersectOpMaps(allowedOps, profileAllowedWriteOps(*frozen))
+		deniedOps = unionOpMaps(deniedOps, profileDeniedWriteOps(*frozen))
 	}
 	var deniedKinds map[recordrelations.Kind]bool
 	for k, isDenied := range denied {
 		if isDenied {
-			delete(kinds, k)
-			delete(writeKinds, k)
+			// Under Decision 276, a coordination deny rule preserves an
+			// already-admitted worker's in-flight read and non-new-round write
+			// access while barring new rounds.
+			if !(k == recordrelations.CoordinationKind && topology.IsWorker) {
+				delete(kinds, k)
+				delete(writeKinds, k)
+			}
 			if deniedKinds == nil {
 				deniedKinds = map[recordrelations.Kind]bool{}
 			}
@@ -92,15 +102,17 @@ func (b *Boundary) RecordsReach(
 	}
 
 	return recordrelations.Reach{
-		Kinds:            kinds,
-		WriteKinds:       writeKinds,
-		DeniedKinds:      deniedKinds,
-		AskKinds:         askKinds,
-		CommandScope:     scope,
-		RootRelations:    rootRelations,
-		CommandExecution: cmdExec,
-		LoopbackProbe:    loopbackProbe,
-		Topology:         topology,
+		Kinds:                  kinds,
+		WriteKinds:             writeKinds,
+		AllowedWriteOperations: allowedOps,
+		DeniedWriteOperations:  deniedOps,
+		DeniedKinds:            deniedKinds,
+		AskKinds:               askKinds,
+		CommandScope:           scope,
+		RootRelations:          rootRelations,
+		CommandExecution:       cmdExec,
+		LoopbackProbe:          loopbackProbe,
+		Topology:               topology,
 	}, true
 }
 
@@ -115,25 +127,80 @@ func profileKinds(p ToolProfile) map[recordrelations.Kind]bool {
 	return out
 }
 
+// profileWriteKinds derives effective write kinds solely from explicit
+// p.RecordWrites intersected with readKinds. Absent write grants confer no
+// write authority (explicit grants supersede any default write assumption).
 func profileWriteKinds(p ToolProfile, readKinds map[recordrelations.Kind]bool) map[recordrelations.Kind]bool {
-	var base map[recordrelations.Kind]bool
-	if p.RecordWrites == nil {
-		base = recordrelations.DefaultWriteKinds()
-	} else {
-		base = make(map[recordrelations.Kind]bool, len(p.RecordWrites))
-		for _, k := range p.RecordWrites {
-			base[k] = true
+	out := make(map[recordrelations.Kind]bool, len(p.RecordWrites))
+	for _, k := range p.RecordWrites {
+		if readKinds[k] {
+			out[k] = true
 		}
 	}
-	for k := range base {
-		if !readKinds[k] {
-			delete(base, k)
+	return out
+}
+
+func profileAllowedWriteOps(p ToolProfile) map[string]bool {
+	if p.RecordWriteOperations == nil {
+		return nil
+	}
+	out := make(map[string]bool, len(p.RecordWriteOperations))
+	for _, op := range p.RecordWriteOperations {
+		out[op] = true
+	}
+	return out
+}
+
+func profileDeniedWriteOps(p ToolProfile) map[string]bool {
+	if len(p.DenyRecordWriteOperations) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(p.DenyRecordWriteOperations))
+	for _, op := range p.DenyRecordWriteOperations {
+		out[op] = true
+	}
+	return out
+}
+
+func intersectOpMaps(a, b map[string]bool) map[string]bool {
+	if a == nil && b == nil {
+		return nil
+	}
+	if a == nil {
+		out := make(map[string]bool, len(b))
+		for k, v := range b {
+			out[k] = v
+		}
+		return out
+	}
+	if b == nil {
+		return a
+	}
+	out := map[string]bool{}
+	for k := range a {
+		if b[k] {
+			out[k] = true
 		}
 	}
-	for _, narrowed := range TranslateRetiredToolDenials(p.DenyTools, toolcontract.Retired) {
-		delete(base, narrowed)
+	return out
+}
+
+func unionOpMaps(a, b map[string]bool) map[string]bool {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
 	}
-	return base
+	out := make(map[string]bool, len(a)+len(b))
+	for k, v := range a {
+		if v {
+			out[k] = true
+		}
+	}
+	for k, v := range b {
+		if v {
+			out[k] = true
+		}
+	}
+	return out
 }
 
 func profileHasLoopbackProbe(p ToolProfile) bool {

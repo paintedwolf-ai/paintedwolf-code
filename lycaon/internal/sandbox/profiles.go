@@ -36,10 +36,12 @@ func cloneToolProfiles(in []ToolProfile) []ToolProfile {
 			WaitConditions:  slices.Clone(p.WaitConditions),
 			WatchConditions: slices.Clone(p.WatchConditions),
 			CommandEffects:  p.CommandEffects,
-			Records:         slices.Clone(p.Records),
-			RecordWrites:    slices.Clone(p.RecordWrites),
-			CommandScope:    p.CommandScope,
-			RootRelations:   slices.Clone(p.RootRelations),
+			Records:                   slices.Clone(p.Records),
+			RecordWrites:              slices.Clone(p.RecordWrites),
+			RecordWriteOperations:     slices.Clone(p.RecordWriteOperations),
+			DenyRecordWriteOperations: slices.Clone(p.DenyRecordWriteOperations),
+			CommandScope:              p.CommandScope,
+			RootRelations:             slices.Clone(p.RootRelations),
 		}
 	}
 	return out
@@ -96,10 +98,13 @@ func LoadToolProfilesWithCatalog(catalog *extpacks.EffectiveCatalog) ([]ToolProf
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", at, err)
 		}
-		if narrowed := TranslateRetiredToolDenials(p.DenyTools, nil); len(narrowed) > 0 {
-			p, err = NarrowProfileRecords(p, RecordsOverlay{DenyTools: p.DenyTools})
+		if len(p.DenyTools) > 0 {
+			deniedOps, err := TranslateReleasedSelectors(p.DenyTools, nil, nil, nil)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", at, err)
+			}
+			if len(deniedOps) > 0 {
+				p.DenyRecordWriteOperations = mergeUniqueSorted(p.DenyRecordWriteOperations, deniedOps)
 			}
 		}
 		id := strings.TrimSpace(p.ID)

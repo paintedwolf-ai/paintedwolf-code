@@ -28,11 +28,6 @@ type Invocation struct {
 	// DeadlineAfter optionally supplies statement deadline timers in place of
 	// the wall clock. Production callers leave it nil.
 	DeadlineAfter func(time.Duration) (<-chan time.Time, func())
-	// WriteContext and WriteMode pin the execution context and session mode for
-	// record writes. Empty defaults to foreground sqlite3 and normal mode (or
-	// read_only when invoked with -readonly).
-	WriteContext recordrelations.WriteContext
-	WriteMode    recordrelations.WriteMode
 }
 
 // Broker resolves operands by identity and supplies private, non-agent paths.
@@ -53,12 +48,9 @@ type Lease struct {
 	Source relation.Source
 	// RecordReaders binds the record relations this root serves. Nil binds none.
 	RecordReaders *recordrelations.Readers
-	// RecordWriters binds the host write dispatcher for writable record
-	// relations. Nil leaves all record relations read-only.
-	RecordWriters recordrelations.Writers
 	// Reach pins per-relation reach, execution-capability and topology rules
 	// for this lease. Nil means unrestricted.
-	Reach *recordrelations.Reach
+	Reach    *recordrelations.Reach
 	ReadOnly bool
 	// New grants exclusive bootstrap authority. Memory additionally
 	// forbids disk creation and requires a read-only user connection.

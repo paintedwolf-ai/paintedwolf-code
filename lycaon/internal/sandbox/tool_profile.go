@@ -30,12 +30,19 @@ type ToolProfile struct {
 	// Records narrows which of the five closed record kinds this profile reads.
 	// Nil (omitted in YAML) means all five kinds.
 	Records []recordrelations.Kind
-	// RecordWrites narrows which record kinds this profile may write. Every kind
-	// must be among Records; nil (omitted in YAML) defaults to session and
-	// coordination intersected with Records.
-	RecordWrites  []recordrelations.Kind
-	CommandScope  recordrelations.CommandScope
-	RootRelations []string
+	// RecordWrites lists the record kinds this profile may write as an explicit
+	// ceiling; every kind must be among Records. Absent or empty confers no
+	// write authority (explicit grants supersede default write assumptions).
+	RecordWrites []recordrelations.Kind
+	// RecordWriteOperations optionally narrows authorized writes to an explicit
+	// allowlist subset of catalog operation IDs within RecordWrites.
+	RecordWriteOperations []string
+	// DenyRecordWriteOperations lists catalog operation IDs explicitly withheld
+	// from this profile (including operations translated at load from released
+	// deny_tools selectors such as handoff_*).
+	DenyRecordWriteOperations []string
+	CommandScope              recordrelations.CommandScope
+	RootRelations             []string
 }
 
 // ToolDeferred reports whether toolName loads on demand. Exact entries win
@@ -129,10 +136,12 @@ type toolProfileFile struct {
 	WaitConditions  []string                          `yaml:"wait_conditions"`
 	WatchConditions []string                          `yaml:"watch_conditions"`
 	CommandEffects  []toolcontract.CommandEffectClass `yaml:"command_effects"`
-	Records         []recordrelations.Kind            `yaml:"records"`
-	RecordWrites    []recordrelations.Kind            `yaml:"record_writes"`
-	CommandScope    recordrelations.CommandScope      `yaml:"command_scope"`
-	RootRelations   []string                          `yaml:"root_relations"`
+	Records                   []recordrelations.Kind            `yaml:"records"`
+	RecordWrites              []recordrelations.Kind            `yaml:"record_writes"`
+	RecordWriteOperations     []string                          `yaml:"record_write_operations"`
+	DenyRecordWriteOperations []string                          `yaml:"deny_record_write_operations"`
+	CommandScope              recordrelations.CommandScope      `yaml:"command_scope"`
+	RootRelations             []string                          `yaml:"root_relations"`
 }
 
 // ParseToolProfile parses profile YAML and resolves read_scope / write_scope via scopes.
@@ -191,23 +200,27 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	// Preserve explicit empty slices ([]Kind{}) distinctly from omitted (nil).
 	records := slices.Clone(raw.Records)
 	recordWrites := slices.Clone(raw.RecordWrites)
+	recordWriteOps := slices.Clone(raw.RecordWriteOperations)
+	denyRecordWriteOps := slices.Clone(raw.DenyRecordWriteOperations)
 	return ToolProfile{
-		ID:              raw.ID,
-		Description:     raw.Description,
-		Tools:           tools,
-		StickyTools:     sticky,
-		DeferredTools:   deferred,
-		DenyTools:       raw.DenyTools,
-		MCPDeny:         raw.MCPDeny,
-		ReadGlobs:       readGlobs,
-		WriteGlobs:      writeGlobs,
-		WaitConditions:  append([]string(nil), raw.WaitConditions...),
-		WatchConditions: append([]string(nil), raw.WatchConditions...),
-		CommandEffects:  effects,
-		Records:         records,
-		RecordWrites:    recordWrites,
-		CommandScope:    raw.CommandScope,
-		RootRelations:   append([]string(nil), raw.RootRelations...),
+		ID:                        raw.ID,
+		Description:               raw.Description,
+		Tools:                     tools,
+		StickyTools:               sticky,
+		DeferredTools:             deferred,
+		DenyTools:                 raw.DenyTools,
+		MCPDeny:                   raw.MCPDeny,
+		ReadGlobs:                 readGlobs,
+		WriteGlobs:                writeGlobs,
+		WaitConditions:            append([]string(nil), raw.WaitConditions...),
+		WatchConditions:           append([]string(nil), raw.WatchConditions...),
+		CommandEffects:            effects,
+		Records:                   records,
+		RecordWrites:              recordWrites,
+		RecordWriteOperations:     recordWriteOps,
+		DenyRecordWriteOperations: denyRecordWriteOps,
+		CommandScope:              raw.CommandScope,
+		RootRelations:             append([]string(nil), raw.RootRelations...),
 	}, nil
 }
 

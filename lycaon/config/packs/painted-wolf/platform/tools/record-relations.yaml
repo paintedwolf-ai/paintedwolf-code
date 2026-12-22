@@ -289,9 +289,6 @@ relations:
     completeness: delivery_only
     result_untyped_until: SD10
     write:
-      owner:
-        - role: worker_leg
-      forms: [insert]
       columns:
         finding_id: host
         seq: host
@@ -301,9 +298,18 @@ relations:
         body: agent
         ref: agent
         created_at: host
-      settles: commit
-      service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
-      effect: host_state
+      operations:
+        - id: shared_findings.insert
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+          effect: host_state
+          stable_key: [finding_id]
+          id_column: finding_id
+          permanent_rows: true
+          immutable_rows: true
 
   review_runs:
     database: records

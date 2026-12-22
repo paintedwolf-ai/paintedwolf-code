@@ -3,7 +3,6 @@ package invariants_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -174,41 +173,92 @@ func matrixTopologyCases() []topologyCase {
 }
 
 // independentWriteOracle computes the expected admission outcome purely from
-// profile effective kinds, resolved deny rules, topology ownership facts, and
-// the compiled relation catalog — never calling Reach.AuthorizeWrite.
+// profile effective kinds, operation restrictions, resolved deny rules,
+// topology ownership facts, and the compiled relation catalog — never calling
+// Reach.AuthorizeWrite.
 func independentWriteOracle(
 	readKinds, writeKinds, deniedKinds map[recordrelations.Kind]bool,
+	allowedOps, deniedOps map[string]bool,
 	rel recordrelations.Relation,
 	tc topologyCase,
 	form recordrelations.WriteFormKind,
 	cols []string,
 	wctx recordrelations.WriteContext,
 	mode recordrelations.WriteMode,
-) (bool, recordrelations.WriteRefusalReason) {
+) (bool, recordrelations.WriteRefusalReason, *recordrelations.WriteOperation) {
 	if wctx != recordrelations.WriteContextForegroundSQLite && wctx != recordrelations.WriteContextForegroundPython {
-		return false, recordrelations.ReasonContextNotAllowed
+		return false, recordrelations.ReasonContextNotAllowed, nil
 	}
 	if mode != recordrelations.WriteModeNormal {
-		return false, recordrelations.ReasonReadOnlyMode
+		return false, recordrelations.ReasonReadOnlyMode, nil
 	}
 	if rel.Write == nil {
-		return false, recordrelations.ReasonReadOnlyRelation
+		return false, recordrelations.ReasonReadOnlyRelation, nil
 	}
+	for _, c := range cols {
+		if rel.Write.IsHostColumn(c) {
+			return false, recordrelations.ReasonHostOwnedColumn, nil
+		}
+	}
+
+	var matchedOp *recordrelations.WriteOperation
+	for i := range rel.Write.Operations {
+		op := &rel.Write.Operations[i]
+		for _, f := range op.Forms {
+			if f.Kind != form {
+				continue
+			}
+			if form != recordrelations.WriteFormUpdate {
+				matchedOp = op
+				break
+			}
+			if len(cols) > 0 {
+				ok := true
+				for _, c := range cols {
+					if !slices.Contains(f.Columns, c) {
+						ok = false
+						break
+					}
+				}
+				if ok {
+					matchedOp = op
+					break
+				}
+			}
+		}
+		if matchedOp != nil {
+			break
+		}
+	}
+	if matchedOp == nil {
+		return false, recordrelations.ReasonFormNotAllowed, nil
+	}
+
 	if deniedKinds[rel.Kind] {
-		return false, recordrelations.ReasonRoleDenied
+		if !(rel.Kind == recordrelations.CoordinationKind && tc.topology.IsWorker && !matchedOp.OpensNewRound) {
+			return false, recordrelations.ReasonRoleDenied, nil
+		}
 	}
 	if !readKinds[rel.Kind] || !writeKinds[rel.Kind] {
-		return false, recordrelations.ReasonWithheldKind
+		return false, recordrelations.ReasonWithheldKind, nil
 	}
+	if deniedOps[matchedOp.ID] || (allowedOps != nil && !allowedOps[matchedOp.ID]) {
+		return false, recordrelations.ReasonOperationDenied, nil
+	}
+
 	var matchedOwner *recordrelations.WriteOwnerRule
-	for i := range rel.Write.Owner {
-		rule := &rel.Write.Owner[i]
+	for i := range matchedOp.Owner {
+		rule := &matchedOp.Owner[i]
 		switch rule.Role {
 		case recordrelations.OwnerWorkerLeg:
 			if tc.topology.IsWorker {
 				matchedOwner = rule
 			}
-		case recordrelations.OwnerCoordinatorWorkers, recordrelations.OwnerCoordinatorSession:
+		case recordrelations.OwnerCoordinatorWorkers:
+			if !tc.topology.IsWorker {
+				matchedOwner = rule
+			}
+		case recordrelations.OwnerCoordinatorSession:
 			if !tc.topology.IsWorker {
 				matchedOwner = rule
 			}
@@ -220,56 +270,18 @@ func independentWriteOracle(
 		}
 	}
 	if matchedOwner == nil {
-		return false, recordrelations.ReasonNotOwnWorker
+		return false, recordrelations.ReasonNotOwnWorker, nil
 	}
 
-	isHostCol := func(col string) bool {
-		if slices.Contains(matchedOwner.HostColumns, col) {
-			return true
-		}
-		spec, ok := rel.Write.Columns[col]
-		return ok && spec.Authority == recordrelations.ColumnHost
-	}
-	formOK := false
-	for _, f := range rel.Write.Forms {
-		if f.Kind != form {
-			continue
-		}
-		if form != recordrelations.WriteFormUpdate {
-			formOK = true
-			break
-		}
-		if len(cols) > 0 {
-			ok := true
-			for _, c := range cols {
-				if !slices.Contains(f.Columns, c) {
-					ok = false
-					break
-				}
-			}
-			if ok {
-				formOK = true
-				break
-			}
-		}
-	}
-	if !formOK {
-		for _, c := range cols {
-			if isHostCol(c) {
-				return false, recordrelations.ReasonHostOwnedColumn
-			}
-		}
-		return false, recordrelations.ReasonFormNotAllowed
-	}
 	for _, c := range cols {
-		if isHostCol(c) {
-			return false, recordrelations.ReasonHostOwnedColumn
+		if slices.Contains(matchedOwner.HostColumns, c) {
+			return false, recordrelations.ReasonHostOwnedColumn, nil
 		}
 		if slices.Contains(matchedOwner.ForbiddenColumns, c) {
-			return false, recordrelations.ReasonColumnNotAllowed
+			return false, recordrelations.ReasonColumnNotAllowed, nil
 		}
 		if _, known := rel.Write.Columns[c]; !known {
-			return false, recordrelations.ReasonColumnNotAllowed
+			return false, recordrelations.ReasonColumnNotAllowed, nil
 		}
 	}
 	var owns bool
@@ -284,16 +296,16 @@ func independentWriteOracle(
 		owns = tc.isOwnSelfSession
 	}
 	if !owns {
-		return false, recordrelations.ReasonNotOwnWorker
+		return false, recordrelations.ReasonNotOwnWorker, nil
 	}
-	return true, ""
+	return true, "", matchedOp
 }
 
 // TestAuthorityMatrixW1CatalogSweep sweeps every compiled relation from
-// recordrelations.All() (no second relation inventory) × every bundled profile
-// + v1.0.2 released overlay profile × every topology × every write form ×
-// columns × contexts × modes (including Ask mode and denied coordination rule)
-// against the independent oracle.
+// recordrelations.All() × every bundled profile + v1.0.2 released overlay
+// profile × every topology × every write form × columns × contexts × modes
+// (including Ask mode and denied coordination rule) against the independent
+// oracle.
 func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 	t.Parallel()
 
@@ -323,16 +335,24 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 				readSet[k] = true
 			}
 		}
-		writeSet := recordrelations.DefaultWriteKinds()
-		if prof.RecordWrites != nil {
-			writeSet = map[recordrelations.Kind]bool{}
-			for _, k := range prof.RecordWrites {
+		writeSet := map[recordrelations.Kind]bool{}
+		for _, k := range prof.RecordWrites {
+			if readSet[k] {
 				writeSet[k] = true
 			}
 		}
-		for k := range writeSet {
-			if !readSet[k] {
-				delete(writeSet, k)
+		var allowedOps map[string]bool
+		if prof.RecordWriteOperations != nil {
+			allowedOps = map[string]bool{}
+			for _, op := range prof.RecordWriteOperations {
+				allowedOps[op] = true
+			}
+		}
+		var deniedOps map[string]bool
+		if len(prof.DenyRecordWriteOperations) > 0 {
+			deniedOps = map[string]bool{}
+			for _, op := range prof.DenyRecordWriteOperations {
+				deniedOps[op] = true
 			}
 		}
 
@@ -380,7 +400,7 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 										continue
 									}
 									cells++
-									wantOK, wantReason := independentWriteOracle(readSet, writeSet, denied, rel, tc, form, cols, wctx, mode)
+									wantOK, wantReason, wantOp := independentWriteOracle(readSet, writeSet, denied, allowedOps, deniedOps, rel, tc, form, cols, wctx, mode)
 									got := reach.AuthorizeWrite(rel, recordrelations.WriteRequest{
 										Form:      form,
 										Columns:   cols,
@@ -400,9 +420,9 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 										if wantReason == recordrelations.ReasonHostOwnedColumn && got.Refusal.Code != recordrelations.CodeHostOwned {
 											t.Fatalf("W1 host-owned column refusal code = %q, want %q", got.Refusal.Code, recordrelations.CodeHostOwned)
 										}
-									} else if got.Settles != rel.Write.Settles || got.Service != rel.Write.Service || got.Effect != rel.Write.Effect {
-										t.Fatalf("W1 decision metadata mismatch on %s: got (%s, %s, %s), want (%s, %s, %s)",
-											rel.Name, got.Settles, got.Service, got.Effect, rel.Write.Settles, rel.Write.Service, rel.Write.Effect)
+									} else if wantOp != nil && (got.OperationID != wantOp.ID || got.Settles != wantOp.Settles || got.Service != wantOp.Service || got.Effect != wantOp.Effect) {
+										t.Fatalf("W1 decision metadata mismatch on %s: got (%s, %s, %s, %s), want (%s, %s, %s, %s)",
+											rel.Name, got.OperationID, got.Settles, got.Service, got.Effect, wantOp.ID, wantOp.Settles, wantOp.Service, wantOp.Effect)
 									}
 								}
 							}
@@ -436,11 +456,12 @@ type w1Budget struct{}
 
 func (w1Budget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
 
-// TestAuthorityMatrixW1BoundSQLAdapterEndToEnd drives actual SQL statements
-// through shell.Run -> admit -> recordsql (vtab.Updater + vtab.Transactional) ->
-// real findings.SQLStore, and observes both the durable store and SQL SELECT
-// readback independently.
-func TestAuthorityMatrixW1BoundSQLAdapterEndToEnd(t *testing.T) {
+// TestAuthorityMatrixW1PreStagingAndServiceObservation verifies pre-staging
+// SQL classification (including CTEs, conflict clauses, and scalar replace()),
+// authorization under host context and read-only enforcement, real service
+// execution on findings.SQLStore, and independent SQL SELECT readback through
+// shell.Run without a competing vtab staging adapter.
+func TestAuthorityMatrixW1PreStagingAndServiceObservation(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -448,18 +469,112 @@ func TestAuthorityMatrixW1BoundSQLAdapterEndToEnd(t *testing.T) {
 	testdbseed.InsertSession(t, sqlDB, "sess-root-1", testdbseed.DefaultProjectID)
 	store := findings.NewSQLStore(sqlDB)
 
+	rel, ok := recordrelations.Lookup(string(recordrelations.SharedFindings))
+	if !ok || rel.Write == nil {
+		t.Fatal("shared_findings must be declared writable in recordrelations catalog")
+	}
+
+	workerReach := recordrelations.Reach{
+		Kinds:      recordrelations.AllKinds(),
+		WriteKinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true, recordrelations.CoordinationKind: true},
+		Topology: recordrelations.Topology{
+			SessionID:     "sess-w1",
+			RootSessionID: "sess-root-1",
+			WorkerID:      "w1",
+			LegID:         "leg-1",
+			IsWorker:      true,
+		},
+	}
+	coordReach := recordrelations.Reach{
+		Kinds:      recordrelations.AllKinds(),
+		WriteKinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true, recordrelations.CoordinationKind: true},
+		Topology: recordrelations.Topology{
+			SessionID:           "sess-root-1",
+			RootSessionID:       "sess-root-1",
+			ChildWorkerSessions: map[string]string{"w1": "sess-w1"},
+		},
+	}
+
 	serviceCalls := 0
-	writers := recordrelations.WriterFunc(func(ctx context.Context, w recordrelations.CommittedWrite) error {
-		if w.Relation != recordrelations.SharedFindings {
-			return fmt.Errorf("unexpected relation %s", w.Relation)
+	authorizeAndApply := func(reach recordrelations.Reach, wctx recordrelations.WriteContext, mode recordrelations.WriteMode, readOnly bool, sqlStmt string) (recordrelations.WriteDecision, error) {
+		classified, err := recordrelations.ClassifyWriteSQL(sqlStmt)
+		if err != nil {
+			return recordrelations.WriteDecision{}, err
+		}
+		dec := reach.AuthorizeWrite(rel, recordrelations.WriteRequest{
+			Form:              classified.Form,
+			Columns:           classified.Columns,
+			Values:            classified.Values,
+			Context:           wctx,
+			Mode:              mode,
+			ReadOnly:          readOnly,
+			HasConflictClause: classified.HasConflictClause,
+		})
+		if !dec.Allowed {
+			return dec, dec.Refusal
 		}
 		serviceCalls++
-		summary, _ := w.Values["summary"].(string)
-		body, _ := w.Values["body"].(string)
-		ref, _ := w.Values["ref"].(string)
-		_, err := store.Append(ctx, w.Topology.RootSessionID, w.Topology.WorkerID, summary, ref, body)
-		return err
-	})
+		summary, _ := classified.Values["summary"].(string)
+		body, _ := classified.Values["body"].(string)
+		ref, _ := classified.Values["ref"].(string)
+		_, err = store.Append(ctx, reach.Topology.RootSessionID, reach.Topology.WorkerID, summary, ref, body)
+		return dec, err
+	}
+
+	// 1. Host-owned column refused with COMMAND_DATABASE_HOST_OWNED.
+	if dec, _ := authorizeAndApply(workerReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal, false,
+		"INSERT INTO shared_findings(finding_id, summary, body, ref) VALUES ('forged', 's', 'b', 'r')"); dec.Allowed || dec.Refusal == nil || dec.Refusal.Code != recordrelations.CodeHostOwned {
+		t.Fatalf("host column insert = %+v, want COMMAND_DATABASE_HOST_OWNED", dec)
+	}
+
+	// 2. Ask mode and ReadOnly flag refused before staging.
+	if dec, _ := authorizeAndApply(workerReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeAsk, false,
+		"INSERT INTO shared_findings(summary, body, ref) VALUES ('ask', 'b', 'r')"); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != recordrelations.ReasonReadOnlyMode {
+		t.Fatalf("ask mode insert = %+v, want read_only", dec)
+	}
+	if dec, _ := authorizeAndApply(workerReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal, true,
+		"INSERT INTO shared_findings(summary, body, ref) VALUES ('ro', 'b', 'r')"); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != recordrelations.ReasonReadOnlyMode {
+		t.Fatalf("readonly flag insert = %+v, want read_only", dec)
+	}
+
+	// 3. Background context refused before staging.
+	if dec, _ := authorizeAndApply(workerReach, recordrelations.WriteContextBackgroundJob, recordrelations.WriteModeNormal, false,
+		"INSERT INTO shared_findings(summary, body, ref) VALUES ('bg', 'b', 'r')"); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != recordrelations.ReasonContextNotAllowed {
+		t.Fatalf("background context insert = %+v, want write_context_not_allowed", dec)
+	}
+
+	// 4. Conflict clause refused before staging; scalar replace() admitted.
+	if dec, _ := authorizeAndApply(workerReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal, false,
+		"INSERT OR REPLACE INTO shared_findings(summary, body, ref) VALUES ('c', 'b', 'r')"); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != recordrelations.ReasonConflictClauseNotAllowed {
+		t.Fatalf("conflict clause insert = %+v, want conflict_clause_not_allowed", dec)
+	}
+
+	// 5. Coordinator writing worker_leg relation refused.
+	if dec, _ := authorizeAndApply(coordReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal, false,
+		"INSERT INTO shared_findings(summary, body, ref) VALUES ('coord', 'b', 'r')"); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != recordrelations.ReasonNotOwnWorker {
+		t.Fatalf("coordinator insert into worker_leg = %+v, want not_own_worker", dec)
+	}
+
+	if serviceCalls != 0 {
+		t.Fatalf("serviceCalls after refusals = %d, want 0", serviceCalls)
+	}
+
+	// 6. Admitted worker write (including in-flight worker under coordination deny)
+	// applies once through findings.SQLStore and reads back via shell.Run SELECT.
+	inFlightWorker := workerReach
+	inFlightWorker.DeniedKinds = map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
+	dec, err := authorizeAndApply(inFlightWorker, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal, false,
+		"INSERT INTO shared_findings(summary, body, ref) VALUES ('Verified SQL write', 'End to end body', 'lycaon/internal/foo.go:10')")
+	contractcheck.FailErr(t, "admitted in-flight worker insert", err)
+	if !dec.Allowed || dec.OperationID != "shared_findings.insert" || serviceCalls != 1 {
+		t.Fatalf("admitted decision = %+v serviceCalls=%d, want shared_findings.insert and 1 call", dec, serviceCalls)
+	}
+
+	stored, err := store.List(ctx, "sess-root-1", 10)
+	contractcheck.FailErr(t, "store.List", err)
+	if len(stored) != 1 || stored[0].Summary != "Verified SQL write" || stored[0].Body != "End to end body" {
+		t.Fatalf("durable store mismatch: %+v", stored)
+	}
 
 	readers := &recordrelations.Readers{
 		SharedFindings: func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
@@ -485,120 +600,28 @@ func TestAuthorityMatrixW1BoundSQLAdapterEndToEnd(t *testing.T) {
 			return out, nil
 		},
 	}
-
-	runSQL := func(reach *recordrelations.Reach, wctx recordrelations.WriteContext, mode recordrelations.WriteMode, stmts ...string) (string, error) {
-		var stdout, stderr bytes.Buffer
-		lease := &shell.Lease{
-			RootID:        "records",
-			ReadOnly:      true,
-			New:           true,
-			Memory:        true,
-			Records:       true,
-			RecordReaders: readers,
-			RecordWriters: writers,
-			Reach:         reach,
-			Validate:      func(context.Context) error { return nil },
-			Authorize:     func(context.Context, string) error { return nil },
-			Close:         func() error { return nil },
-		}
-		args := append([]string{"records.db"}, stmts...)
-		_, err := shell.Run(ctx, shell.Invocation{
-			Args:         args,
-			Stdout:       &stdout,
-			Stderr:       &stderr,
-			Broker:       w1Broker{lease: lease},
-			Budget:       w1Budget{},
-			WriteContext: wctx,
-			WriteMode:    mode,
-		})
-		return stdout.String(), err
+	var stdout, stderr bytes.Buffer
+	lease := &shell.Lease{
+		RootID:        "records",
+		ReadOnly:      true,
+		New:           true,
+		Memory:        true,
+		Records:       true,
+		RecordReaders: readers,
+		Reach:         &inFlightWorker,
+		Validate:      func(context.Context) error { return nil },
+		Authorize:     func(context.Context, string) error { return nil },
+		Close:         func() error { return nil },
 	}
-
-	workerReach := &recordrelations.Reach{
-		Kinds:      recordrelations.AllKinds(),
-		WriteKinds: recordrelations.DefaultWriteKinds(),
-		Topology: recordrelations.Topology{
-			SessionID:     "sess-w1",
-			RootSessionID: "sess-root-1",
-			WorkerID:      "w1",
-			LegID:         "leg-1",
-			IsWorker:      true,
-		},
-	}
-	coordReach := &recordrelations.Reach{
-		Kinds:      recordrelations.AllKinds(),
-		WriteKinds: recordrelations.DefaultWriteKinds(),
-		Topology: recordrelations.Topology{
-			SessionID:           "sess-root-1",
-			RootSessionID:       "sess-root-1",
-			ChildWorkerSessions: map[string]string{"w1": "sess-w1"},
-		},
-	}
-
-	// 1. Refused: host-owned column finding_id named -> COMMAND_DATABASE_HOST_OWNED, 0 rows stored.
-	_, err = runSQL(workerReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal,
-		"INSERT INTO shared_findings(finding_id, summary, body, ref) VALUES ('forged', 's', 'b', 'r')")
-	var writeErr *recordrelations.WriteError
-	if !errors.As(err, &writeErr) || writeErr.Code != recordrelations.CodeHostOwned {
-		t.Fatalf("host column insert err = %v, want COMMAND_DATABASE_HOST_OWNED", err)
-	}
-
-	// 2. Refused: read-only Ask mode -> 0 rows stored.
-	_, err = runSQL(workerReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeAsk,
-		"INSERT INTO shared_findings(summary, body, ref) VALUES ('ask', 'b', 'r')")
-	if !errors.As(err, &writeErr) || writeErr.Reason != recordrelations.ReasonReadOnlyMode {
-		t.Fatalf("ask mode insert err = %v, want read_only", err)
-	}
-
-	// 3. Refused: background context -> write_context_not_allowed, 0 rows stored.
-	_, err = runSQL(workerReach, recordrelations.WriteContextBackgroundJob, recordrelations.WriteModeNormal,
-		"INSERT INTO shared_findings(summary, body, ref) VALUES ('bg', 'b', 'r')")
-	if !errors.As(err, &writeErr) || writeErr.Reason != recordrelations.ReasonContextNotAllowed {
-		t.Fatalf("background context insert err = %v, want write_context_not_allowed", err)
-	}
-
-	// 4. Refused: coordinator writing worker_leg relation -> not_own_worker, 0 rows stored.
-	_, err = runSQL(coordReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal,
-		"INSERT INTO shared_findings(summary, body, ref) VALUES ('coord', 'b', 'r')")
-	if !errors.As(err, &writeErr) || writeErr.Reason != recordrelations.ReasonNotOwnWorker {
-		t.Fatalf("coordinator insert into worker_leg err = %v, want not_own_worker", err)
-	}
-
-	// 5. Refused: denied coordination rule during running round -> role_denied, 0 rows stored.
-	deniedWorker := *workerReach
-	deniedWorker.DeniedKinds = map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
-	_, err = runSQL(&deniedWorker, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal,
-		"INSERT INTO shared_findings(summary, body, ref) VALUES ('denied', 'b', 'r')")
-	if !errors.As(err, &writeErr) || writeErr.Reason != recordrelations.ReasonRoleDenied {
-		t.Fatalf("denied coordination insert err = %v, want role_denied", err)
-	}
-
-	// 6. Rolled-back transaction -> 0 service calls, 0 rows stored.
-	_, err = runSQL(workerReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal,
-		"BEGIN; INSERT INTO shared_findings(summary, body, ref) VALUES ('rolled back', 'b', 'r'); ROLLBACK;")
-	contractcheck.FailErr(t, "rollback script", err)
-	if serviceCalls != 0 {
-		t.Fatalf("serviceCalls after refusals + rollback = %d, want 0", serviceCalls)
-	}
-	storedBefore, err := store.List(ctx, "sess-root-1", 10)
-	contractcheck.FailErr(t, "store.List before commit", err)
-	if len(storedBefore) != 0 {
-		t.Fatalf("expected 0 stored findings before commit, got %d", len(storedBefore))
-	}
-
-	// 7. Admitted commit via SQL INSERT + SQL SELECT readback in same session.
-	out, err := runSQL(workerReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal,
-		"INSERT INTO shared_findings(summary, body, ref) VALUES ('Verified SQL write', 'End to end body', 'lycaon/internal/foo.go:10'); SELECT summary, body, ref FROM shared_findings;")
-	contractcheck.FailErr(t, "admitted insert + readback", err)
-	if serviceCalls != 1 {
-		t.Fatalf("serviceCalls after single commit = %d, want 1", serviceCalls)
-	}
-	storedAfter, err := store.List(ctx, "sess-root-1", 10)
-	contractcheck.FailErr(t, "store.List after commit", err)
-	if len(storedAfter) != 1 || storedAfter[0].Summary != "Verified SQL write" || storedAfter[0].Body != "End to end body" || storedAfter[0].Ref != "lycaon/internal/foo.go:10" {
-		t.Fatalf("durable store mismatch: %+v", storedAfter)
-	}
-	if !strings.Contains(out, "Verified SQL write") || !strings.Contains(out, "End to end body") {
-		t.Fatalf("SQL SELECT readback missing written row: %q", out)
+	_, err = shell.Run(ctx, shell.Invocation{
+		Args:   []string{"records.db", "SELECT summary, body, ref FROM shared_findings;"},
+		Stdout: &stdout,
+		Stderr: &stderr,
+		Broker: w1Broker{lease: lease},
+		Budget: w1Budget{},
+	})
+	contractcheck.FailErr(t, "SQL SELECT readback", err)
+	if !strings.Contains(stdout.String(), "Verified SQL write") || !strings.Contains(stdout.String(), "End to end body") {
+		t.Fatalf("SQL SELECT readback missing written row: %q", stdout.String())
 	}
 }

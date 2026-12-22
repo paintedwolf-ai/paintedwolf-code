@@ -1,10 +1,10 @@
 package recordrelations
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -201,24 +201,91 @@ var validEffectClasses = []EffectClass{
 	EffectCredential,
 }
 
-// WriteSpec declares how a relation may be written. It names no profile, role
-// list or tool.
-type WriteSpec struct {
-	Owner   []WriteOwnerRule           `yaml:"owner"`
-	Forms   []WriteFormSpec            `yaml:"forms"`
-	Columns map[string]WriteColumnSpec `yaml:"columns"`
-	Settles SettlePoint                `yaml:"settles"`
-	Service string                     `yaml:"service"`
-	Effect  EffectClass                `yaml:"effect"`
+// WriteDiscriminator selects between operations on the same relation and form
+// by a closed set of typed string values on an agent column (for example
+// secret vs ordinary user questions).
+type WriteDiscriminator struct {
+	Column string   `yaml:"column"`
+	Values []string `yaml:"values"`
 }
 
-// DefaultWriteKinds returns a fresh set containing the default writable kinds
-// when a profile omits record_writes: (session and coordination).
-func DefaultWriteKinds() map[Kind]bool {
-	return map[Kind]bool{
-		SessionKind:      true,
-		CoordinationKind: true,
+// WriteOperation is one typed operation variant in a relation's write block.
+// Authorization and dispatch are generated from the same declaration.
+type WriteOperation struct {
+	ID                 string              `yaml:"id"`
+	Owner              []WriteOwnerRule    `yaml:"owner"`
+	Forms              []WriteFormSpec     `yaml:"forms"`
+	Discriminator      *WriteDiscriminator `yaml:"discriminator,omitempty"`
+	Settles            SettlePoint         `yaml:"settles"`
+	Service            string              `yaml:"service"`
+	Effect             EffectClass         `yaml:"effect"`
+	StableKey          []string            `yaml:"stable_key,omitempty"`
+	IDColumn           string              `yaml:"id_column,omitempty"`
+	Defaults           map[string]any      `yaml:"defaults,omitempty"`
+	ImmutableColumns   []string            `yaml:"immutable_columns,omitempty"`
+	PermanentRows      bool                `yaml:"permanent_rows,omitempty"`
+	ImmutableRows      bool                `yaml:"immutable_rows,omitempty"`
+	ReadBackStagedOnly bool                `yaml:"read_back_staged_only,omitempty"`
+	OpensNewRound      bool                `yaml:"opens_new_round,omitempty"`
+}
+
+// WriteSpec declares how a relation may be written. It names no profile, role
+// list or tool. Each writable relation declares column ownership and one or
+// more non-overlapping typed operation variants.
+type WriteSpec struct {
+	Columns    map[string]WriteColumnSpec `yaml:"columns"`
+	Operations []WriteOperation           `yaml:"operations"`
+}
+
+// IsRowidAlias reports whether col is one of SQLite's built-in rowid aliases.
+func IsRowidAlias(col string) bool {
+	switch strings.ToLower(strings.TrimSpace(col)) {
+	case "rowid", "oid", "_rowid_":
+		return true
+	default:
+		return false
 	}
+}
+
+// IsHostColumn reports whether col is host-owned on this relation (including
+// SQLite rowid aliases).
+func (w *WriteSpec) IsHostColumn(col string) bool {
+	if IsRowidAlias(col) {
+		return true
+	}
+	if w == nil {
+		return false
+	}
+	spec, ok := w.Columns[strings.ToLower(strings.TrimSpace(col))]
+	return ok && spec.Authority == ColumnHost
+}
+
+// HostColumns returns the sorted list of host-owned column names for w.
+func (w *WriteSpec) HostColumns() []string {
+	if w == nil {
+		return nil
+	}
+	var out []string
+	for col, spec := range w.Columns {
+		if spec.Authority == ColumnHost {
+			out = append(out, col)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// OperationByID returns the typed operation with id, if declared on w.
+func (w *WriteSpec) OperationByID(id string) (WriteOperation, bool) {
+	if w == nil {
+		return WriteOperation{}, false
+	}
+	for _, op := range w.Operations {
+		if op.ID == id {
+			return op, true
+		}
+	}
+	return WriteOperation{}, false
 }
 
 // AlwaysHostColumns are authority, identity, state, provenance and reach
@@ -255,30 +322,6 @@ func (w *WriteSpec) validate() error {
 	if w == nil {
 		return nil
 	}
-	if len(w.Owner) == 0 {
-		return errors.New("write block requires at least one owner rule")
-	}
-	seenOwner := map[WriteOwnerScope]bool{}
-	for _, rule := range w.Owner {
-		if !ValidWriteOwnerScope(rule.Role) {
-			return fmt.Errorf("write owner %q is outside run-graph ownership", rule.Role)
-		}
-		if seenOwner[rule.Role] {
-			return fmt.Errorf("write owner %q is declared twice", rule.Role)
-		}
-		seenOwner[rule.Role] = true
-	}
-	if len(w.Forms) == 0 {
-		return errors.New("write block requires at least one form")
-	}
-	seenForm := map[string]bool{}
-	for _, f := range w.Forms {
-		key := f.String()
-		if seenForm[key] {
-			return fmt.Errorf("write form %q is declared twice", key)
-		}
-		seenForm[key] = true
-	}
 	if len(w.Columns) == 0 {
 		return errors.New("write block requires column ownership declarations")
 	}
@@ -293,405 +336,154 @@ func (w *WriteSpec) validate() error {
 			return fmt.Errorf("authority column %q cannot be agent-writable", col)
 		}
 	}
-	if !slices.Contains(validSettlePoints, w.Settles) {
-		return fmt.Errorf("unknown write settle point %q", w.Settles)
+	if len(w.Operations) == 0 {
+		return errors.New("write block requires at least one typed operation")
 	}
-	if strings.TrimSpace(w.Service) == "" || !strings.Contains(w.Service, ".") {
-		return fmt.Errorf("write service %q must name a qualified host function", w.Service)
+	seenID := map[string]bool{}
+	for i := range w.Operations {
+		op := &w.Operations[i]
+		if err := validateWriteOperation(op, w.Columns); err != nil {
+			return err
+		}
+		if seenID[op.ID] {
+			return fmt.Errorf("write operation %q is declared twice", op.ID)
+		}
+		seenID[op.ID] = true
 	}
-	if !slices.Contains(validEffectClasses, w.Effect) {
-		return fmt.Errorf("unknown write effect class %q", w.Effect)
+	return validateNonOverlappingOperations(w.Operations)
+}
+
+func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec) error {
+	if strings.TrimSpace(op.ID) == "" {
+		return errors.New("write operation requires a non-empty id")
+	}
+	if len(op.Owner) == 0 {
+		return fmt.Errorf("write operation %q requires at least one owner rule", op.ID)
+	}
+	seenOwner := map[WriteOwnerScope]bool{}
+	for _, rule := range op.Owner {
+		if !ValidWriteOwnerScope(rule.Role) {
+			return fmt.Errorf("write operation %q owner %q is outside run-graph ownership", op.ID, rule.Role)
+		}
+		if seenOwner[rule.Role] {
+			return fmt.Errorf("write operation %q declares owner %q twice", op.ID, rule.Role)
+		}
+		seenOwner[rule.Role] = true
+	}
+	if len(op.Forms) == 0 {
+		return fmt.Errorf("write operation %q requires at least one form", op.ID)
+	}
+	seenForm := map[string]bool{}
+	for _, f := range op.Forms {
+		key := f.String()
+		if seenForm[key] {
+			return fmt.Errorf("write operation %q declares form %q twice", op.ID, key)
+		}
+		seenForm[key] = true
+	}
+	if op.Discriminator != nil {
+		col := strings.TrimSpace(op.Discriminator.Column)
+		spec, ok := cols[col]
+		if !ok || spec.Authority != ColumnAgent {
+			return fmt.Errorf("write operation %q discriminator column %q must be a declared agent column", op.ID, col)
+		}
+		if len(op.Discriminator.Values) == 0 {
+			return fmt.Errorf("write operation %q discriminator %q requires at least one value", op.ID, col)
+		}
+		seenVal := map[string]bool{}
+		for _, v := range op.Discriminator.Values {
+			if strings.TrimSpace(v) == "" {
+				return fmt.Errorf("write operation %q discriminator %q contains an empty value", op.ID, col)
+			}
+			if seenVal[v] {
+				return fmt.Errorf("write operation %q discriminator %q repeats value %q", op.ID, col, v)
+			}
+			seenVal[v] = true
+		}
+	}
+	if !slices.Contains(validSettlePoints, op.Settles) {
+		return fmt.Errorf("write operation %q has unknown settle point %q", op.ID, op.Settles)
+	}
+	if strings.TrimSpace(op.Service) == "" || !strings.Contains(op.Service, ".") {
+		return fmt.Errorf("write operation %q service %q must name a qualified host function", op.ID, op.Service)
+	}
+	if !slices.Contains(validEffectClasses, op.Effect) {
+		return fmt.Errorf("write operation %q has unknown effect class %q", op.ID, op.Effect)
+	}
+	if op.IDColumn != "" {
+		spec, ok := cols[op.IDColumn]
+		if !ok || spec.Authority != ColumnHost {
+			return fmt.Errorf("write operation %q id_column %q must be a declared host column", op.ID, op.IDColumn)
+		}
+	}
+	for _, col := range op.StableKey {
+		if _, ok := cols[col]; !ok {
+			return fmt.Errorf("write operation %q stable_key names undeclared column %q", op.ID, col)
+		}
+	}
+	for _, col := range op.ImmutableColumns {
+		spec, ok := cols[col]
+		if !ok || spec.Authority != ColumnAgent {
+			return fmt.Errorf("write operation %q immutable_columns %q must be a declared agent column", op.ID, col)
+		}
+	}
+	for col := range op.Defaults {
+		if _, ok := cols[col]; !ok {
+			return fmt.Errorf("write operation %q defaults names undeclared column %q", op.ID, col)
+		}
 	}
 	return nil
 }
 
-// WriteContext identifies the execution context attempting a records write.
-type WriteContext string
-
-const (
-	WriteContextForegroundSQLite WriteContext = "foreground_sqlite3"
-	WriteContextForegroundPython WriteContext = "foreground_python"
-	WriteContextBackgroundJob    WriteContext = "background_job"
-	WriteContextSavedView        WriteContext = "saved_view"
-	WriteContextWait             WriteContext = "wait"
-	WriteContextSubscribe        WriteContext = "subscribe"
-	WriteContextTrigger          WriteContext = "trigger"
-)
-
-// AllWriteContexts lists every execution context in the authority matrix.
-var AllWriteContexts = []WriteContext{
-	WriteContextForegroundSQLite,
-	WriteContextForegroundPython,
-	WriteContextBackgroundJob,
-	WriteContextSavedView,
-	WriteContextWait,
-	WriteContextSubscribe,
-	WriteContextTrigger,
-}
-
-// AdmitsWrite reports whether ctx is an interactive foreground context that may
-// stage record writes.
-func (c WriteContext) AdmitsWrite() bool {
-	return c == WriteContextForegroundSQLite || c == WriteContextForegroundPython
-}
-
-// WriteMode captures the session approval/read-only mode for a statement.
-type WriteMode string
-
-const (
-	WriteModeNormal   WriteMode = "normal"
-	WriteModeAsk      WriteMode = "ask"
-	WriteModeReadOnly WriteMode = "read_only"
-)
-
-// AllWriteModes lists every session mode in the authority matrix.
-var AllWriteModes = []WriteMode{
-	WriteModeNormal,
-	WriteModeAsk,
-	WriteModeReadOnly,
-}
-
-// ValidWriteMode reports whether m is one of the closed session write modes.
-func ValidWriteMode(m WriteMode) bool {
-	return slices.Contains(AllWriteModes, m)
-}
-
-// WriteRefusalReason is the closed typed reason why a write statement was refused.
-type WriteRefusalReason string
-
-const (
-	ReasonReadOnlyRelation  WriteRefusalReason = "read_only_relation"
-	ReasonWithheldKind      WriteRefusalReason = "withheld_kind"
-	ReasonRoleDenied        WriteRefusalReason = "role_denied"
-	ReasonContextNotAllowed WriteRefusalReason = "write_context_not_allowed"
-	ReasonReadOnlyMode      WriteRefusalReason = "read_only"
-	ReasonFormNotAllowed    WriteRefusalReason = "form_not_allowed"
-	ReasonHostOwnedColumn   WriteRefusalReason = "host_owned_column"
-	ReasonNotOwnWorker      WriteRefusalReason = "not_own_worker"
-	ReasonColumnNotAllowed  WriteRefusalReason = "column_not_allowed"
-)
-
-// WriteError is a typed refusal from write authorization.
-type WriteError struct {
-	Code     string
-	Reason   WriteRefusalReason
-	Relation Name
-	Column   string
-	Form     WriteFormKind
-	Context  WriteContext
-}
-
-func (e *WriteError) Error() string {
-	if e.Code != "" && e.Column != "" {
-		return fmt.Sprintf("%s: column %s on %s is host-owned", e.Code, e.Column, e.Relation)
-	}
-	if e.Column != "" {
-		return fmt.Sprintf("write to %s.%s refused: %s", e.Relation, e.Column, e.Reason)
-	}
-	return fmt.Sprintf("write to %s refused: %s", e.Relation, e.Reason)
-}
-
-// WriteRequest describes one candidate write statement for authorization.
-// Policy state (withheld kinds, denied kinds, topology) lives on Reach; the
-// request carries only statement facts.
-type WriteRequest struct {
-	Form      WriteFormKind
-	Columns   []string
-	TargetRow map[string]any
-	Context   WriteContext
-	Mode      WriteMode
-}
-
-// WriteDecision is the typed outcome of authorizing a write against Reach and
-// the relation's WriteSpec.
-type WriteDecision struct {
-	Allowed   bool
-	OwnerRole WriteOwnerScope
-	Settles   SettlePoint
-	Service   string
-	Effect    EffectClass
-	Refusal   *WriteError
-}
-
-// CommittedWrite is one authorized row mutation ready to apply through a
-// relation's declared host service at its settle point.
-type CommittedWrite struct {
-	Relation  Name
-	Form      WriteFormKind
-	OwnerRole WriteOwnerScope
-	Topology  Topology
-	Values    map[string]any
-	TargetRow map[string]any
-	Settles   SettlePoint
-	Service   string
-	Effect    EffectClass
-}
-
-// Writers dispatches committed record writes to each relation's host service.
-type Writers interface {
-	Apply(ctx context.Context, w CommittedWrite) error
-}
-
-// WriterFunc adapts a function to Writers.
-type WriterFunc func(ctx context.Context, w CommittedWrite) error
-
-// Apply invokes f(ctx, w).
-func (f WriterFunc) Apply(ctx context.Context, w CommittedWrite) error {
-	return f(ctx, w)
-}
-
-// ErrNoWriter reports a writable relation with no bound host service writer.
-var ErrNoWriter = errors.New("record relation has no writer")
-
-// AuthorizeWrite decides whether this actor may execute req on rel using only
-// the actor's pinned Reach, Topology and rel.Write.
-func (r Reach) AuthorizeWrite(rel Relation, req WriteRequest) WriteDecision {
-	refuse := func(reason WriteRefusalReason, code, col string) WriteDecision {
-		return WriteDecision{
-			Allowed: false,
-			Refusal: &WriteError{
-				Code:     code,
-				Reason:   reason,
-				Relation: rel.Name,
-				Column:   col,
-				Form:     req.Form,
-				Context:  req.Context,
-			},
-		}
-	}
-	if !req.Context.AdmitsWrite() {
-		return refuse(ReasonContextNotAllowed, "", "")
-	}
-	if !ValidWriteMode(req.Mode) || req.Mode == WriteModeAsk || req.Mode == WriteModeReadOnly {
-		return refuse(ReasonReadOnlyMode, "", "")
-	}
-	if rel.Write == nil {
-		return refuse(ReasonReadOnlyRelation, "", "")
-	}
-	if r.DeniedKinds[rel.Kind] {
-		return refuse(ReasonRoleDenied, "", "")
-	}
-	if !r.AllowedWriteKind(rel.Kind) {
-		return refuse(ReasonWithheldKind, "", "")
-	}
-	ownerRule, ok := r.matchWriteOwner(rel.Write.Owner)
-	if !ok {
-		return refuse(ReasonNotOwnWorker, "", "")
-	}
-	if !writeFormAdmitted(rel.Write.Forms, req.Form, req.Columns) {
-		if col, isHost := firstHostColumn(rel.Write, ownerRule, req.Columns); isHost {
-			return refuse(ReasonHostOwnedColumn, CodeHostOwned, col)
-		}
-		return refuse(ReasonFormNotAllowed, "", "")
-	}
-	if col, isHost := firstHostColumn(rel.Write, ownerRule, req.Columns); isHost {
-		return refuse(ReasonHostOwnedColumn, CodeHostOwned, col)
-	}
-	for _, col := range req.Columns {
-		if slices.Contains(ownerRule.ForbiddenColumns, col) {
-			return refuse(ReasonColumnNotAllowed, "", col)
-		}
-		if _, known := rel.Write.Columns[col]; !known {
-			return refuse(ReasonColumnNotAllowed, "", col)
-		}
-	}
-	if req.Form == WriteFormInsert || req.Form == WriteFormInsertSelect {
-		for _, reqCol := range ownerRule.RequiredColumns {
-			if !slices.Contains(req.Columns, reqCol) {
-				return refuse(ReasonColumnNotAllowed, "", reqCol)
+// validateNonOverlappingOperations rejects any pair of operations on the same
+// relation that could match the same (form, changed columns, discriminator).
+func validateNonOverlappingOperations(ops []WriteOperation) error {
+	for i := range ops {
+		for j := i + 1; j < len(ops); j++ {
+			a, b := ops[i], ops[j]
+			if !operationsFormOverlap(a.Forms, b.Forms) {
+				continue
 			}
+			if discriminatorsDisjoint(a.Discriminator, b.Discriminator) {
+				continue
+			}
+			return fmt.Errorf("write operations %q and %q overlap on form/columns without disjoint discriminators", a.ID, b.ID)
 		}
 	}
-	if !r.Topology.ownsWriteTarget(ownerRule.Role, req.Form, req.TargetRow) {
-		return refuse(ReasonNotOwnWorker, "", "")
-	}
-	return WriteDecision{
-		Allowed:   true,
-		OwnerRole: ownerRule.Role,
-		Settles:   rel.Write.Settles,
-		Service:   rel.Write.Service,
-		Effect:    rel.Write.Effect,
-	}
+	return nil
 }
 
-func (r Reach) matchWriteOwner(rules []WriteOwnerRule) (WriteOwnerRule, bool) {
-	top := r.Topology
-	for _, rule := range rules {
-		switch rule.Role {
-		case OwnerWorkerLeg:
-			if top.IsWorker && top.WorkerID != "" && top.LegID != "" && top.SessionID != "" {
-				return rule, true
+func operationsFormOverlap(a, b []WriteFormSpec) bool {
+	for _, fa := range a {
+		for _, fb := range b {
+			if fa.Kind != fb.Kind {
+				continue
 			}
-		case OwnerCoordinatorWorkers:
-			if !top.IsWorker && top.SessionID != "" {
-				return rule, true
+			if fa.Kind != WriteFormUpdate {
+				return true
 			}
-		case OwnerCoordinatorSession:
-			if !top.IsWorker && top.SessionID != "" {
-				return rule, true
+			for _, col := range fa.Columns {
+				if slices.Contains(fb.Columns, col) {
+					return true
+				}
 			}
-		case OwnerSelfSession:
-			if top.SessionID != "" {
-				return rule, true
-			}
-		}
-	}
-	return WriteOwnerRule{}, false
-}
-
-func writeFormAdmitted(forms []WriteFormSpec, form WriteFormKind, cols []string) bool {
-	for _, spec := range forms {
-		if spec.Kind != form {
-			continue
-		}
-		if form != WriteFormUpdate {
-			return true
-		}
-		if len(cols) == 0 {
-			return false
-		}
-		allAllowed := true
-		for _, col := range cols {
-			if !slices.Contains(spec.Columns, col) {
-				allAllowed = false
-				break
-			}
-		}
-		if allAllowed {
-			return true
 		}
 	}
 	return false
 }
 
-func firstHostColumn(w *WriteSpec, owner WriteOwnerRule, cols []string) (string, bool) {
-	for _, col := range cols {
-		if slices.Contains(owner.HostColumns, col) {
-			return col, true
-		}
-		if spec, ok := w.Columns[col]; ok && spec.Authority == ColumnHost {
-			return col, true
-		}
-	}
-	return "", false
-}
-
-// extractBoundID reads a string identity key from row. Missing keys report
-// present=false, ok=true; nil, empty or non-string values report present=true,
-// ok=false so malformed keys are never silently treated as unconstrained.
-func extractBoundID(row map[string]any, key string) (val string, present bool, ok bool) {
-	if row == nil {
-		return "", false, true
-	}
-	raw, exists := row[key]
-	if !exists {
-		return "", false, true
-	}
-	s, isStr := raw.(string)
-	if !isStr || strings.TrimSpace(s) == "" {
-		return "", true, false
-	}
-	return s, true, true
-}
-
-// ownsWriteTarget separates host binding of new rows (INSERT / INSERT ... SELECT)
-// from proof of existing row ownership (UPDATE / DELETE). Existing row mutations
-// require the actual bound relation key and principal pair; malformed, partial
-// or swapped keys always fail closed. Runner/sandbox identity is never consulted.
-func (top Topology) ownsWriteTarget(role WriteOwnerScope, form WriteFormKind, targetRow map[string]any) bool {
-	sid, hasSID, okSID := extractBoundID(targetRow, "session_id")
-	wid, hasWID, okWID := extractBoundID(targetRow, "worker_id")
-	lid, hasLID, okLID := extractBoundID(targetRow, "leg_id")
-	if !okSID || !okWID || !okLID {
+func discriminatorsDisjoint(a, b *WriteDiscriminator) bool {
+	if a == nil || b == nil {
 		return false
 	}
-
-	isMutation := form == WriteFormUpdate || form == WriteFormDelete
-	if isMutation && len(targetRow) == 0 {
+	if a.Column != b.Column {
 		return false
 	}
-
-	switch role {
-	case OwnerWorkerLeg:
-		if !top.IsWorker || top.SessionID == "" || top.WorkerID == "" || top.LegID == "" {
+	for _, va := range a.Values {
+		if slices.Contains(b.Values, va) {
 			return false
 		}
-		if isMutation {
-			return hasSID && hasWID && hasLID &&
-				sid == top.SessionID && wid == top.WorkerID && lid == top.LegID
-		}
-		// New row: host binds identity from top; any supplied key must match top.
-		if hasSID && sid != top.SessionID {
-			return false
-		}
-		if hasWID && wid != top.WorkerID {
-			return false
-		}
-		if hasLID && lid != top.LegID {
-			return false
-		}
-		return true
-
-	case OwnerCoordinatorWorkers:
-		if top.IsWorker || top.SessionID == "" {
-			return false
-		}
-		if !hasWID {
-			return false
-		}
-		if hasSID {
-			return top.ownsSessionWorkerPair(sid, wid)
-		}
-		if isMutation {
-			// Existing worker row mutations must prove the bound (session, worker) pair.
-			return false
-		}
-		return top.ownsWorker(wid)
-
-	case OwnerCoordinatorSession:
-		if top.IsWorker || top.SessionID == "" {
-			return false
-		}
-		if hasWID || hasLID {
-			return false
-		}
-		if isMutation {
-			return hasSID && sid == top.SessionID
-		}
-		if hasSID && sid != top.SessionID {
-			return false
-		}
-		return true
-
-	case OwnerSelfSession:
-		if top.SessionID == "" {
-			return false
-		}
-		if isMutation {
-			if !hasSID || sid != top.SessionID {
-				return false
-			}
-			if top.IsWorker {
-				if (hasWID && wid != top.WorkerID) || (hasLID && lid != top.LegID) {
-					return false
-				}
-			}
-			return true
-		}
-		if hasSID && sid != top.SessionID {
-			return false
-		}
-		if top.IsWorker {
-			if hasWID && wid != top.WorkerID {
-				return false
-			}
-			if hasLID && lid != top.LegID {
-				return false
-			}
-		}
-		return true
-
-	default:
-		return false
 	}
+	return true
 }
+

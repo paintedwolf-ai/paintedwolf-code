@@ -58,11 +58,17 @@ type Reach struct {
 	// Nil means all five kinds are allowed.
 	Kinds map[Kind]bool
 	// WriteKinds lists the allowed record kinds for writes after profile
-	// narrowing, overlay translation and deny rules. Nil means the default
-	// writable kinds (session and coordination) intersected with Kinds.
+	// narrowing, overlay translation and deny rules. Nil or empty grants no
+	// write kinds (explicit grants supersede any default write assumption).
 	WriteKinds map[Kind]bool
+	// AllowedWriteOperations, when non-nil, narrows authorized writes to the
+	// listed catalog operation IDs within WriteKinds.
+	AllowedWriteOperations map[string]bool
+	// DeniedWriteOperations lists catalog operation IDs explicitly withheld
+	// (for example path_reservations.* from a released handoff_* denial).
+	DeniedWriteOperations map[string]bool
 	// DeniedKinds records record kinds explicitly denied by resolved approval
-	// rules (for example a project deny rule on coordination during a round).
+	// rules (for example a project deny rule on coordination).
 	DeniedKinds map[Kind]bool
 	AskKinds    map[Kind]bool
 	AdmitAsk         func(ctx context.Context, kinds []Kind, rels []Name) error
@@ -101,15 +107,28 @@ func (r Reach) AllowedKind(k Kind) bool {
 }
 
 // AllowedWriteKind reports whether k is within this actor's effective write
-// kind set. A writer must always be able to read the kind it writes.
+// kind set. A writer must always be able to read the kind it writes, and an
+// absent write grant confers no write authority.
 func (r Reach) AllowedWriteKind(k Kind) bool {
 	if !r.AllowedKind(k) {
 		return false
 	}
-	if r.WriteKinds == nil {
-		return k == SessionKind || k == CoordinationKind
-	}
 	return r.WriteKinds[k]
+}
+
+// AllowedWriteOperation reports whether opID on kind k is permitted after
+// kind ceilings, explicit operation allowlists, and operation denials.
+func (r Reach) AllowedWriteOperation(k Kind, opID string) bool {
+	if !r.AllowedWriteKind(k) {
+		return false
+	}
+	if r.DeniedWriteOperations[opID] {
+		return false
+	}
+	if r.AllowedWriteOperations != nil && !r.AllowedWriteOperations[opID] {
+		return false
+	}
+	return true
 }
 
 // NeedsApproval reports whether an ask approval rule applies to k.

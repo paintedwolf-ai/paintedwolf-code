@@ -26,7 +26,11 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 	profileNames := map[string]bool{}
 	for _, p := range profiles {
 		profileNames[p.ID] = true
-		// Law 1: every profile's record_writes: is among its records:.
+		// Law 1a: shipped profiles declare record_writes explicitly.
+		if p.RecordWrites == nil {
+			t.Errorf("shipped profile %q omits explicit record_writes declaration", p.ID)
+		}
+		// Law 1b: every profile's record_writes: is among its records:.
 		readSet := recordrelations.AllKinds()
 		if p.Records != nil {
 			readSet = map[recordrelations.Kind]bool{}
@@ -81,17 +85,35 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 		writableCount++
 		w := rel.Write
 
-		// Law 2: no owner rule reaches past run-graph ownership.
-		if len(w.Owner) == 0 {
-			t.Errorf("relation %s has empty write.owner", rel.Name)
+		if len(w.Operations) == 0 {
+			t.Errorf("relation %s write block has zero typed operations", rel.Name)
 		}
-		for _, rule := range w.Owner {
-			if !recordrelations.ValidWriteOwnerScope(rule.Role) {
-				t.Errorf("relation %s write.owner %q reaches past ownership", rel.Name, rule.Role)
+		for _, op := range w.Operations {
+			// Law 2: no owner rule reaches past run-graph ownership.
+			if len(op.Owner) == 0 {
+				t.Errorf("relation %s operation %s has empty owner", rel.Name, op.ID)
 			}
-			// Law 4: no write block names a profile or tool.
-			if profileNames[string(rule.Role)] || isToolName(string(rule.Role)) {
-				t.Errorf("relation %s write.owner %q names a profile or tool", rel.Name, rule.Role)
+			for _, rule := range op.Owner {
+				if !recordrelations.ValidWriteOwnerScope(rule.Role) {
+					t.Errorf("relation %s operation %s owner %q reaches past ownership", rel.Name, op.ID, rule.Role)
+				}
+				// Law 4: no write block names a profile or tool.
+				if profileNames[string(rule.Role)] || isToolName(string(rule.Role)) {
+					t.Errorf("relation %s operation %s owner %q names a profile or tool", rel.Name, op.ID, rule.Role)
+				}
+			}
+			for _, tok := range []string{string(op.Settles), string(op.Effect)} {
+				if profileNames[tok] || isToolName(tok) {
+					t.Errorf("relation %s operation %s token %q names a profile or tool", rel.Name, op.ID, tok)
+				}
+			}
+			for _, f := range op.Forms {
+				if profileNames[string(f.Kind)] || isToolName(string(f.Kind)) {
+					t.Errorf("relation %s operation %s form %q names a profile or tool", rel.Name, op.ID, f.Kind)
+				}
+			}
+			if strings.TrimSpace(op.Service) == "" {
+				t.Errorf("relation %s operation %s missing service", rel.Name, op.ID)
 			}
 		}
 
@@ -123,22 +145,8 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 			}
 		}
 
-		// Law 4 (continued): service, forms, settle point and effect name no profile or tool.
-		for _, tok := range []string{string(w.Settles), string(w.Effect)} {
-			if profileNames[tok] || isToolName(tok) {
-				t.Errorf("relation %s write block token %q names a profile or tool", rel.Name, tok)
-			}
-		}
-		for _, f := range w.Forms {
-			if profileNames[string(f.Kind)] || isToolName(string(f.Kind)) {
-				t.Errorf("relation %s write form %q names a profile or tool", rel.Name, f.Kind)
-			}
-		}
 		if _, ok := catalog.Relations[rel.Name]; !ok {
 			t.Errorf("compiled relation %s missing from authored catalog", rel.Name)
-		}
-		if strings.TrimSpace(w.Service) == "" {
-			t.Errorf("relation %s write block missing service", rel.Name)
 		}
 	}
 	if writableCount == 0 {
@@ -182,14 +190,16 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
     completeness: delivery_only
     reader: none
     write:
-      owner: [{ role: worker_leg }]
-      forms: [insert]
       columns:
         session_id: agent
         body: agent
-      settles: commit
-      service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
-      effect: host_state
+      operations:
+        - id: bad_rel.insert
+          owner: [{ role: worker_leg }]
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+          effect: host_state
 `)
 		if _, err := recordrelations.Parse(raw); err == nil {
 			t.Fatal("Parse accepted authority column session_id as agent")
@@ -209,13 +219,15 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
     completeness: delivery_only
     reader: none
     write:
-      owner: [{ role: ` + badOwner + ` }]
-      forms: [insert]
       columns:
         body: agent
-      settles: commit
-      service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
-      effect: host_state
+      operations:
+        - id: bad_rel.insert
+          owner: [{ role: ` + badOwner + ` }]
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+          effect: host_state
 `)
 			if _, err := recordrelations.Parse(raw); err == nil {
 				t.Fatalf("Parse accepted owner %q past ownership", badOwner)
@@ -223,28 +235,67 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
 		}
 	})
 
+	t.Run("overlapping_operations_rejected", func(t *testing.T) {
+		raw := []byte(`relations:
+  bad_rel:
+    database: records
+    kind: coordination
+    owner: findings
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+    write:
+      columns:
+        body: agent
+      operations:
+        - id: bad_rel.a
+          owner: [{ role: worker_leg }]
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+          effect: host_state
+        - id: bad_rel.b
+          owner: [{ role: worker_leg }]
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+          effect: host_state
+`)
+		if _, err := recordrelations.Parse(raw); err == nil || !strings.Contains(err.Error(), "overlap") {
+			t.Fatalf("Parse overlapping operations err = %v, want overlap error", err)
+		}
+	})
+
 	t.Run("conflicting_column_shapes_across_relations", func(t *testing.T) {
 		cat := recordrelations.Catalog{
 			Relations: map[recordrelations.Name]recordrelations.Entry{
 				"rel_a": baseEntry(&recordrelations.WriteSpec{
-					Owner: []recordrelations.WriteOwnerRule{{Role: recordrelations.OwnerWorkerLeg}},
-					Forms: []recordrelations.WriteFormSpec{{Kind: recordrelations.WriteFormInsert}},
 					Columns: map[string]recordrelations.WriteColumnSpec{
 						"payload": {Authority: recordrelations.ColumnAgent, Shape: recordrelations.ShapeText},
 					},
-					Settles: recordrelations.SettleCommit,
-					Service: "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
-					Effect:  recordrelations.EffectHostState,
+					Operations: []recordrelations.WriteOperation{{
+						ID:      "rel_a.insert",
+						Owner:   []recordrelations.WriteOwnerRule{{Role: recordrelations.OwnerWorkerLeg}},
+						Forms:   []recordrelations.WriteFormSpec{{Kind: recordrelations.WriteFormInsert}},
+						Settles: recordrelations.SettleCommit,
+						Service: "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
+						Effect:  recordrelations.EffectHostState,
+					}},
 				}),
 				"rel_b": baseEntry(&recordrelations.WriteSpec{
-					Owner: []recordrelations.WriteOwnerRule{{Role: recordrelations.OwnerWorkerLeg}},
-					Forms: []recordrelations.WriteFormSpec{{Kind: recordrelations.WriteFormInsert}},
 					Columns: map[string]recordrelations.WriteColumnSpec{
 						"payload": {Authority: recordrelations.ColumnAgent, Shape: recordrelations.ShapeJSON},
 					},
-					Settles: recordrelations.SettleCommit,
-					Service: "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
-					Effect:  recordrelations.EffectHostState,
+					Operations: []recordrelations.WriteOperation{{
+						ID:      "rel_b.insert",
+						Owner:   []recordrelations.WriteOwnerRule{{Role: recordrelations.OwnerWorkerLeg}},
+						Forms:   []recordrelations.WriteFormSpec{{Kind: recordrelations.WriteFormInsert}},
+						Settles: recordrelations.SettleCommit,
+						Service: "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
+						Effect:  recordrelations.EffectHostState,
+					}},
 				}),
 			},
 		}
@@ -258,7 +309,6 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
 	})
 
 	t.Run("unknown_field_in_write_block_rejected", func(t *testing.T) {
-		// Naming profiles or tools inside a write block is rejected by strict YAML decoding.
 		raw := []byte(`relations:
   bad_rel:
     database: records
@@ -271,13 +321,15 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
     reader: none
     write:
       profiles: [implement]
-      owner: [{ role: worker_leg }]
-      forms: [insert]
       columns:
         body: agent
-      settles: commit
-      service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
-      effect: host_state
+      operations:
+        - id: bad_rel.insert
+          owner: [{ role: worker_leg }]
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+          effect: host_state
 `)
 		if _, err := recordrelations.Parse(raw); err == nil {
 			t.Fatal("Parse accepted profiles field inside write block")

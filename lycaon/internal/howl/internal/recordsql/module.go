@@ -20,19 +20,12 @@ import (
 
 // Module is registered on one per-invocation driver beside the graph module.
 type Module struct {
-	objects      map[string]relation
-	readers      map[string]*recordrelations.Readers
-	writers      map[string]recordrelations.Writers
-	reach        map[string]*recordrelations.Reach
-	statement    context.Context
-	reads        map[string][][]any
-	failure      error
-	writeCtx     recordrelations.WriteContext
-	writeMode    recordrelations.WriteMode
-	stmtTokens   []string
-	staged       []stagedRecordWrite
-	pendingEnd   []stagedRecordWrite
-	inTx         bool
+	objects   map[string]relation
+	readers   map[string]*recordrelations.Readers
+	reach     map[string]*recordrelations.Reach
+	statement context.Context
+	reads     map[string][][]any
+	failure   error
 	// Calls counts reader calls in the current statement.
 	Calls int
 }
@@ -54,7 +47,7 @@ func Register(d *sqlite.Driver) (*Module, error) {
 		return nil, err
 	}
 	tables := map[recordrelations.Name]recordrelations.Table{}
-	m := &Module{objects: map[string]relation{}, readers: map[string]*recordrelations.Readers{}, writers: map[string]recordrelations.Writers{}, reach: map[string]*recordrelations.Reach{}}
+	m := &Module{objects: map[string]relation{}, readers: map[string]*recordrelations.Readers{}, reach: map[string]*recordrelations.Reach{}}
 	for _, o := range append(roots, records...) {
 		if o.Kind != schema.Record {
 			continue
@@ -120,7 +113,6 @@ func (m *Module) HasAnyAsk() bool {
 // Unbind forgets an alias, for example after DETACH.
 func (m *Module) Unbind(alias string) {
 	delete(m.readers, alias)
-	delete(m.writers, alias)
 	delete(m.reach, alias)
 }
 

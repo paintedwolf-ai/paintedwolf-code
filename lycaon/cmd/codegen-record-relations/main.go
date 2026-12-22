@@ -265,15 +265,6 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 	if w == nil {
 		return "nil"
 	}
-	owners := make([]string, len(w.Owner))
-	for i, o := range w.Owner {
-		owners[i] = fmt.Sprintf("{Role: %q, RequiredColumns: %s, HostColumns: %s, ForbiddenColumns: %s}",
-			o.Role, strs(o.RequiredColumns), strs(o.HostColumns), strs(o.ForbiddenColumns))
-	}
-	forms := make([]string, len(w.Forms))
-	for i, f := range w.Forms {
-		forms[i] = fmt.Sprintf("{Kind: %q, Columns: %s}", f.Kind, strs(f.Columns))
-	}
 	colNames := make([]string, 0, len(w.Columns))
 	for col := range w.Columns {
 		colNames = append(colNames, col)
@@ -284,6 +275,38 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 		spec := w.Columns[col]
 		cols[i] = fmt.Sprintf("%q: {Authority: %q, Shape: %q}", col, spec.Authority, spec.Shape)
 	}
-	return fmt.Sprintf("&WriteSpec{Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Columns: map[string]WriteColumnSpec{%s}, Settles: %q, Service: %q, Effect: %q}",
-		strings.Join(owners, ", "), strings.Join(forms, ", "), strings.Join(cols, ", "), w.Settles, w.Service, w.Effect)
+	ops := make([]string, len(w.Operations))
+	for i, op := range w.Operations {
+		owners := make([]string, len(op.Owner))
+		for j, o := range op.Owner {
+			owners[j] = fmt.Sprintf("{Role: %q, RequiredColumns: %s, HostColumns: %s, ForbiddenColumns: %s}",
+				o.Role, strs(o.RequiredColumns), strs(o.HostColumns), strs(o.ForbiddenColumns))
+		}
+		forms := make([]string, len(op.Forms))
+		for j, f := range op.Forms {
+			forms[j] = fmt.Sprintf("{Kind: %q, Columns: %s}", f.Kind, strs(f.Columns))
+		}
+		disc := "nil"
+		if op.Discriminator != nil {
+			disc = fmt.Sprintf("&WriteDiscriminator{Column: %q, Values: %s}", op.Discriminator.Column, strs(op.Discriminator.Values))
+		}
+		defaults := "nil"
+		if len(op.Defaults) > 0 {
+			defKeys := make([]string, 0, len(op.Defaults))
+			for k := range op.Defaults {
+				defKeys = append(defKeys, k)
+			}
+			sort.Strings(defKeys)
+			defParts := make([]string, len(defKeys))
+			for j, k := range defKeys {
+				defParts[j] = fmt.Sprintf("%q: %#v", k, op.Defaults[k])
+			}
+			defaults = "map[string]any{" + strings.Join(defParts, ", ") + "}"
+		}
+		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Service: %q, Effect: %q, StableKey: %s, IDColumn: %q, Defaults: %s, ImmutableColumns: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t}",
+			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Service, op.Effect,
+			strs(op.StableKey), op.IDColumn, defaults, strs(op.ImmutableColumns), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound)
+	}
+	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, Operations: []WriteOperation{%s}}",
+		strings.Join(cols, ", "), strings.Join(ops, ", "))
 }

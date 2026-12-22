@@ -3,6 +3,7 @@ package sandbox
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
@@ -10,13 +11,41 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// RecordsOverlay is a profile or project overlay that may only narrow records
-// and record_writes, or deny retired tools whose denial translates once at load
-// into a narrowing of record_writes.
+// OverlayTranslationReason classifies why a released selector could not be
+// translated into typed record-write permission successor operations at load.
+type OverlayTranslationReason string
+
+const (
+	OverlayErrMissingSuccessor   OverlayTranslationReason = "missing_permission_successor"
+	OverlayErrAmbiguousSuccessor OverlayTranslationReason = "ambiguous_permission_successor"
+)
+
+// OverlayTranslationError is a typed diagnostic returned at load when a
+// released selector matches a tool with a missing or ambiguous permission
+// successor mapping.
+type OverlayTranslationError struct {
+	Selector    string
+	MatchedTool string
+	Reason      OverlayTranslationReason
+	Detail      string
+}
+
+func (e *OverlayTranslationError) Error() string {
+	if e.Detail != "" {
+		return fmt.Sprintf("records overlay selector %q (matched %q): %s: %s", e.Selector, e.MatchedTool, e.Reason, e.Detail)
+	}
+	return fmt.Sprintf("records overlay selector %q (matched %q): %s", e.Selector, e.MatchedTool, e.Reason)
+}
+
+// RecordsOverlay is a profile or project overlay that may only narrow records,
+// record_writes, and record_write_operations, or deny released tools whose
+// selectors translate once at load into denied catalog operation IDs.
 type RecordsOverlay struct {
-	Records      []recordrelations.Kind `yaml:"records,omitempty"`
-	RecordWrites []recordrelations.Kind `yaml:"record_writes,omitempty"`
-	DenyTools    []string               `yaml:"deny_tools,omitempty"`
+	Records                   []recordrelations.Kind `yaml:"records,omitempty"`
+	RecordWrites              []recordrelations.Kind `yaml:"record_writes,omitempty"`
+	RecordWriteOperations     []string               `yaml:"record_write_operations,omitempty"`
+	DenyRecordWriteOperations []string               `yaml:"deny_record_write_operations,omitempty"`
+	DenyTools                 []string               `yaml:"deny_tools,omitempty"`
 }
 
 // ParseRecordsOverlay decodes a records overlay YAML document and checks that
@@ -49,80 +78,142 @@ func validateOverlayKinds(field string, kinds []recordrelations.Kind) error {
 	return nil
 }
 
-// TranslateRetiredToolDenials derives record_writes narrowing purely from typed
-// retirement metadata (schemas/agent-public-retirements.json via lookup) joined
-// to the successor declaration (recordrelations catalog or native tool contract
-// owner -> recordrelations kind). Read-only successors and non-retired tools
-// narrow nothing.
-func TranslateRetiredToolDenials(
-	deniedTools []string,
-	lookup func(string) (toolcontract.Retirement, bool),
-) []recordrelations.Kind {
-	if len(deniedTools) == 0 {
-		return nil
+// TranslateReleasedSelectors expands each released selector (including globs
+// such as handoff_* and state_*) with the released selector engine
+// (matchToolPattern) against the shipped tool inventory, then maps each match
+// through typed permission successor operations in the retirement registry.
+// The public successor "command" alone conveys no record-write authority.
+// Ambiguous or missing mappings fail closed with *OverlayTranslationError.
+func TranslateReleasedSelectors(
+	selectors []string,
+	inventory []string,
+	retiredLookup func(string) (toolcontract.Retirement, bool),
+	permOpsLookup func(string) ([]string, bool),
+) ([]string, error) {
+	if len(selectors) == 0 {
+		return nil, nil
 	}
-	if lookup == nil {
-		lookup = toolcontract.Retired
+	if len(inventory) == 0 {
+		inventory = toolcontract.ShippedToolInventory()
 	}
-	ownerKinds := map[string][]recordrelations.Kind{}
-	for _, rel := range recordrelations.All() {
-		if !slices.Contains(ownerKinds[rel.Owner], rel.Kind) {
-			ownerKinds[rel.Owner] = append(ownerKinds[rel.Owner], rel.Kind)
+	if retiredLookup == nil {
+		retiredLookup = toolcontract.Retired
+	}
+	if permOpsLookup == nil {
+		permOpsLookup = toolcontract.PermissionSuccessorOperations
+	}
+
+	seen := map[string]bool{}
+	var out []string
+	addOp := func(op string) {
+		op = strings.TrimSpace(op)
+		if op != "" && !seen[op] {
+			seen[op] = true
+			out = append(out, op)
 		}
 	}
 
-	seen := map[recordrelations.Kind]bool{}
-	var out []recordrelations.Kind
-	addKind := func(k recordrelations.Kind) {
-		if recordrelations.ValidKind(k) && !seen[k] {
-			seen[k] = true
-			out = append(out, k)
-		}
-	}
-	for _, raw := range deniedTools {
-		name := strings.TrimSpace(raw)
-		if name == "" {
+	for _, rawSel := range selectors {
+		sel := strings.TrimSpace(rawSel)
+		if sel == "" {
 			continue
 		}
-		ret, retired := lookup(name)
-		if !retired {
-			continue
+		// Expand selector with the released selector engine against the shipped inventory.
+		var matches []string
+		for _, toolName := range inventory {
+			if matchToolPattern(sel, toolName) {
+				matches = append(matches, toolName)
+			}
 		}
-		for _, succ := range ret.Successors {
-			// Direct relation successor.
-			if rel, ok := recordrelations.Lookup(succ); ok && rel.Write != nil {
-				addKind(rel.Kind)
+		// Also check exact retired lookup in case a custom test registry provides a
+		// retired tool outside the default shipped inventory.
+		if len(matches) == 0 && !strings.Contains(sel, "*") {
+			if _, ok := retiredLookup(sel); ok {
+				matches = []string{sel}
+			} else if _, ok := permOpsLookup(sel); ok {
+				matches = []string{sel}
+			}
+		}
+
+		for _, matched := range matches {
+			if ops, ok := permOpsLookup(matched); ok {
+				for _, op := range ops {
+					addOp(op)
+				}
 				continue
 			}
-			// General shell command is not a record-kind narrowing by itself.
-			if succ == "command" {
+			ret, retired := retiredLookup(matched)
+			if !retired {
+				// Live non-record tool (e.g. secret_*, web_search, mcp_*): no record-write op.
 				continue
 			}
-			// Live tool successor: join non-read-only tool owner to its record kind(s).
-			contract, ok := toolcontract.Lookup(succ)
-			if !ok || contract.Lifecycle == toolcontract.LifecycleReadOnly {
+			if len(ret.PermissionOperations) > 0 {
+				for _, op := range ret.PermissionOperations {
+					addOp(op)
+				}
 				continue
 			}
-			for _, k := range ownerKinds[contract.Owner] {
-				addKind(k)
+			if ret.ContentContract != "" {
+				// Non-callable content contract narrows no write operation.
+				continue
+			}
+			if len(ret.Successors) == 0 {
+				return nil, &OverlayTranslationError{
+					Selector:    sel,
+					MatchedTool: matched,
+					Reason:      OverlayErrMissingSuccessor,
+					Detail:      "retired tool declares neither successors nor typed permission_operations",
+				}
+			}
+			for _, succ := range ret.Successors {
+				if ops, ok := permOpsLookup(succ); ok {
+					for _, op := range ops {
+						addOp(op)
+					}
+					continue
+				}
+				if succ == "command" {
+					// Public successor "command" alone conveys no record-write authority.
+					// Known non-record command forms (read, write, git_*, etc.) narrow nothing;
+					// any other retired tool with only "command" and no permission_operations
+					// fails closed with a typed diagnostic.
+					if _, isCmdForm := toolcontract.RetiredCommandForms(matched); isCmdForm {
+						continue
+					}
+					return nil, &OverlayTranslationError{
+						Selector:    sel,
+						MatchedTool: matched,
+						Reason:      OverlayErrMissingSuccessor,
+						Detail:      "public successor \"command\" alone conveys no record-write permission mapping; declare typed permission_operations",
+					}
+				}
+				if c, ok := toolcontract.Lookup(succ); ok && c.Lifecycle == toolcontract.LifecycleReadOnly {
+					continue
+				}
+				return nil, &OverlayTranslationError{
+					Selector:    sel,
+					MatchedTool: matched,
+					Reason:      OverlayErrMissingSuccessor,
+					Detail:      fmt.Sprintf("successor %q has no typed record-write permission mapping", succ),
+				}
 			}
 		}
 	}
-	slices.Sort(out)
-	return out
+	sort.Strings(out)
+	return out, nil
 }
 
 // NarrowProfileRecords applies overlay to base, enforcing that overlays only
-// narrow records and record_writes and never add a kind outside base. Retired
-// tool denials in overlay.DenyTools are translated once at load via
-// schemas/agent-public-retirements.json.
+// narrow records, record_writes, and operation permissions and never widen
+// authority. Released tool selectors in overlay.DenyTools are expanded and
+// translated once at load.
 func NarrowProfileRecords(base ToolProfile, overlay RecordsOverlay) (ToolProfile, error) {
 	return NarrowProfileRecordsWithRetirements(base, overlay, toolcontract.Retired)
 }
 
 // NarrowProfileRecordsWithRetirements applies overlay to base using the
 // supplied retirement lookup, preserving explicit empty slices distinctly from
-// omitted (nil) defaults.
+// omitted (nil) grants.
 func NarrowProfileRecordsWithRetirements(
 	base ToolProfile,
 	overlay RecordsOverlay,
@@ -170,12 +261,34 @@ func NarrowProfileRecordsWithRetirements(
 		nextWrite = allowed
 	}
 
-	narrowed := TranslateRetiredToolDenials(overlay.DenyTools, lookup)
-	if len(narrowed) > 0 {
-		writeChanged = true
-		for _, k := range narrowed {
-			delete(nextWrite, k)
+	nextOps := slices.Clone(base.RecordWriteOperations)
+	if overlay.RecordWriteOperations != nil {
+		if base.RecordWriteOperations != nil {
+			for _, op := range overlay.RecordWriteOperations {
+				if !slices.Contains(base.RecordWriteOperations, op) {
+					return ToolProfile{}, fmt.Errorf("records overlay cannot add write operation %q to profile %q", op, base.ID)
+				}
+			}
 		}
+		nextOps = slices.Clone(overlay.RecordWriteOperations)
+		sort.Strings(nextOps)
+	}
+
+	translatedDeniedOps, err := TranslateReleasedSelectors(overlay.DenyTools, nil, lookup, nil)
+	if err != nil {
+		return ToolProfile{}, err
+	}
+	nextDeniedOps := mergeUniqueSorted(base.DenyRecordWriteOperations, overlay.DenyRecordWriteOperations, translatedDeniedOps)
+
+	// Intersect explicit allowlist with newly denied operations.
+	if nextOps != nil && len(nextDeniedOps) > 0 {
+		filtered := make([]string, 0, len(nextOps))
+		for _, op := range nextOps {
+			if !slices.Contains(nextDeniedOps, op) {
+				filtered = append(filtered, op)
+			}
+		}
+		nextOps = filtered
 	}
 
 	out := base
@@ -189,10 +302,31 @@ func NarrowProfileRecordsWithRetirements(
 	} else {
 		out.RecordWrites = slices.Clone(base.RecordWrites)
 	}
+	out.RecordWriteOperations = nextOps
+	out.DenyRecordWriteOperations = nextDeniedOps
 	if len(overlay.DenyTools) > 0 {
 		out.DenyTools = append(slices.Clone(base.DenyTools), overlay.DenyTools...)
 	}
 	return out, nil
+}
+
+func mergeUniqueSorted(lists ...[]string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, list := range lists {
+		for _, s := range list {
+			s = strings.TrimSpace(s)
+			if s != "" && !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Strings(out)
+	return out
 }
 
 func sortedKinds(set map[recordrelations.Kind]bool) []recordrelations.Kind {

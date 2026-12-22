@@ -34,13 +34,43 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
 		},
-		"host_state_reaches_workspace_via_function_value": {
+		"host_state_reaches_workspace_via_callback": {
 			body:   "package fx\n\nimport \"os\"\n\nfunc run(fn func() error) error { return fn() }\nfunc writer() error { return os.WriteFile(\"x\", nil, 0o600) }\nfunc Apply() error { return run(writer) }\n",
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
 		},
+		"host_state_reaches_workspace_via_struct_field_callback": {
+			body:   "package fx\n\nimport \"os\"\n\ntype svc struct { hook func() error }\nfunc writer() error { return os.WriteFile(\"x\", nil, 0o600) }\nfunc newSvc() svc { return svc{hook: writer} }\nfunc Apply() error { s := newSvc(); return s.hook() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_rejects_unproved_callback_dispatch": {
+			body:   "package fx\n\nfunc Apply(cb func() error) error { return cb() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_rejects_unproved_function_field_dispatch": {
+			body:   "package fx\n\ntype svc struct { hook func() error }\nfunc Apply(s svc) error { return s.hook() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_reaches_process_launch": {
+			body:   "package fx\n\nimport \"os/exec\"\n\nfunc Apply() error { return exec.Command(\"true\").Run() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_rejects_unproved_external_package": {
+			body:   "package fx\n\nimport \"os/signal\"\n\nfunc Apply() error { signal.Reset(); return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
 		"host_state_reaches_egress_via_interface_dispatch": {
-			body: "package fx\n\nimport \"net/http\"\n\ntype poster interface { Post() error }\ntype livePoster struct{}\nfunc (livePoster) Post() error { _, err := http.Get(\"https://example.com\"); return err }\nfunc dispatch(p poster) error { return p.Post() }\nfunc Apply() error { return dispatch(livePoster{}) }\n",
+			body:   "package fx\n\nimport \"net/http\"\n\ntype poster interface { Post() error }\ntype livePoster struct{}\nfunc (livePoster) Post() error { _, err := http.Get(\"https://example.com\"); return err }\nfunc dispatch(p poster) error { return p.Post() }\nfunc Apply() error { return dispatch(livePoster{}) }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_rejects_unproved_interface_dispatch": {
+			body:   "package fx\n\ntype opaque interface { Act() error }\nfunc Apply(o opaque) error { return o.Act() }\n",
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
 		},

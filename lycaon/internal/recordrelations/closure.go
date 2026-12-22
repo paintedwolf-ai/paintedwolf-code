@@ -91,6 +91,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		out = append(out, r)
 	}
 	errs = append(errs, validateCrossRelationWriteShapes(out, tables)...)
+	errs = append(errs, validateUniqueWriteOperationIDs(out)...)
 	for _, r := range out {
 		for _, q := range r.Requires {
 			src, ok := tables[q.From.Relation]
@@ -110,6 +111,9 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 
 func validateWriteClosure(name Name, w *WriteSpec, visible, args []string, ddlCols []Column) []error {
 	var errs []error
+	if err := w.validate(); err != nil {
+		errs = append(errs, fmt.Errorf("record relation %s: %w", name, err))
+	}
 	for _, col := range visible {
 		if _, ok := w.Columns[col]; !ok {
 			errs = append(errs, fmt.Errorf("record relation %s: write block omits visible column %s", name, col))
@@ -122,29 +126,49 @@ func validateWriteClosure(name Name, w *WriteSpec, visible, args []string, ddlCo
 			errs = append(errs, fmt.Errorf("record relation %s: write block names undeclared column %s", name, col))
 		}
 	}
-	for _, f := range w.Forms {
-		if f.Kind != WriteFormUpdate {
-			continue
-		}
-		for _, col := range f.Columns {
-			spec, ok := w.Columns[col]
-			if !ok {
-				errs = append(errs, fmt.Errorf("record relation %s: update form names undeclared column %s", name, col))
+	for _, op := range w.Operations {
+		for _, f := range op.Forms {
+			if f.Kind != WriteFormUpdate {
 				continue
 			}
-			if spec.Authority != ColumnAgent {
-				errs = append(errs, fmt.Errorf("record relation %s: update form cannot target host column %s", name, col))
+			for _, col := range f.Columns {
+				spec, ok := w.Columns[col]
+				if !ok {
+					errs = append(errs, fmt.Errorf("record relation %s: operation %s update form names undeclared column %s", name, op.ID, col))
+					continue
+				}
+				if spec.Authority != ColumnAgent {
+					errs = append(errs, fmt.Errorf("record relation %s: operation %s update form cannot target host column %s", name, op.ID, col))
+				}
 			}
 		}
-	}
-	for _, owner := range w.Owner {
-		for _, col := range slices.Concat(owner.RequiredColumns, owner.HostColumns, owner.ForbiddenColumns) {
-			if !slices.Contains(visible, col) {
-				errs = append(errs, fmt.Errorf("record relation %s: owner %s names undeclared column %s", name, owner.Role, col))
+		for _, owner := range op.Owner {
+			for _, col := range slices.Concat(owner.RequiredColumns, owner.HostColumns, owner.ForbiddenColumns) {
+				if !slices.Contains(visible, col) {
+					errs = append(errs, fmt.Errorf("record relation %s: operation %s owner %s names undeclared column %s", name, op.ID, owner.Role, col))
+				}
 			}
 		}
 	}
 	_ = ddlCols
+	return errs
+}
+
+func validateUniqueWriteOperationIDs(relations []Relation) []error {
+	var errs []error
+	seen := map[string]Name{}
+	for _, r := range relations {
+		if r.Write == nil {
+			continue
+		}
+		for _, op := range r.Write.Operations {
+			if prev, exists := seen[op.ID]; exists {
+				errs = append(errs, fmt.Errorf("write operation id %q declared on both %s and %s", op.ID, prev, r.Name))
+			} else {
+				seen[op.ID] = r.Name
+			}
+		}
+	}
 	return errs
 }
 
