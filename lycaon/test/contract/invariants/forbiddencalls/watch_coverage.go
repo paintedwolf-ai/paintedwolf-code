@@ -45,7 +45,7 @@ var watchCoverage = []invariants.Invariant{{
 					continue
 				}
 			}
-			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectFallbackEpochFunc(f, repochangePkg, fn)) })
+			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectFallbackEpochFunc(r, f, repochangePkg, fn)) })
 		}
 		consults := coverageConsultingFuncs(funcs)
 		for _, fn := range funcs {
@@ -139,7 +139,7 @@ func resolveTypedCallee(info *types.Info, fun ast.Expr) *types.Func {
 // inspectFallbackEpochFunc handles files excluded by host build constraints.
 // It resolves only direct package-qualified calls, same-package functions, and
 // calls through the enclosing method's own receiver identifier.
-func inspectFallbackEpochFunc(f *invariants.GoFile, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
+func inspectFallbackEpochFunc(r *invariants.Run, f *invariants.GoFile, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
 	recvIdent := ""
 	if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
 		recvIdent = fn.Recv.List[0].Names[0].Name
@@ -159,14 +159,14 @@ func inspectFallbackEpochFunc(f *invariants.GoFile, repochangePkg string, fn *as
 				out.comparesEpochs = true
 			}
 		case *ast.CallExpr:
-			if pkgPath, selName, ok := f.Qualified(node.Fun); ok {
+			if id, ok := r.Qualified(f, node.Fun); ok {
 				switch {
-				case pkgPath == repochangePkg && epochReads[selName]:
+				case id.Pkg == repochangePkg && epochReads[id.Name]:
 					out.comparesEpochs = true
-				case pkgPath == repochangePkg && coverageReads[selName]:
+				case id.Pkg == repochangePkg && coverageReads[id.Name]:
 					out.consults = true
-				case selName != "":
-					out.calls = append(out.calls, epochCall{name: selName, pkgPath: pkgPath})
+				case id.Name != "":
+					out.calls = append(out.calls, epochCall{name: id.Name, pkgPath: id.Pkg})
 				}
 				return true
 			}
