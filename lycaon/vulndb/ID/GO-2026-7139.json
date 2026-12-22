@@ -1,0 +1,60 @@
+{
+ "affected": [
+  {
+   "ecosystem_specific": {},
+   "package": {
+    "ecosystem": "Go",
+    "name": "github.com/l3montree-dev/devguard"
+   },
+   "ranges": [
+    {
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "1.9.1"
+      }
+     ],
+     "type": "SEMVER"
+    }
+   ]
+  }
+ ],
+ "aliases": [
+  "CVE-2026-77563",
+  "GHSA-pr5r-qq8m-ppjq"
+ ],
+ "database_specific": {
+  "review_status": "UNREVIEWED",
+  "url": "https://pkg.go.dev/vuln/GO-2026-7139"
+ },
+ "details": "DevGuard: Remote Code Execution via config files (checkov) in github.com/l3montree-dev/devguard",
+ "id": "GO-2026-7139",
+ "modified": "2026-12-16T21:36:04Z",
+ "published": "2026-12-16T21:36:04Z",
+ "references": [
+  {
+   "type": "ADVISORY",
+   "url": "https://github.com/l3montree-dev/devguard/security/advisories/GHSA-pr5r-qq8m-ppjq"
+  },
+  {
+   "type": "ADVISORY",
+   "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-77563"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/l3montree-dev/devguard/commit/fd07fbfbb3fdf9d3bfc2af5708b0bc10f5c253a9"
+  },
+  {
+   "type": "REPORT",
+   "url": "https://github.com/l3montree-dev/devguard/issues/2135"
+  },
+  {
+   "type": "WEB",
+   "url": "https://github.com/l3montree-dev/devguard/releases/tag/v1.9.1"
+  }
+ ],
+ "schema_version": "1.3.1",
+ "summary": "DevGuard: Remote Code Execution via config files (checkov) in github.com/l3montree-dev/devguard"
+}

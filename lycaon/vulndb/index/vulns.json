@@ -15359,7 +15359,7 @@
    "GHSA-95fc-g4gj-mqmx"
   ],
   "id": "GO-2025-3648",
-  "modified": "2025-05-05T16:13:00Z"
+  "modified": "2026-12-16T21:40:52Z"
  },
  {
   "aliases": [
@@ -26640,7 +26640,7 @@
    "GHSA-9fw6-xgg2-mq9q"
   ],
   "id": "GO-2026-5288",
-  "modified": "2026-06-25T18:43:19Z"
+  "modified": "2026-12-16T21:36:23Z"
  },
  {
   "aliases": [
@@ -28218,7 +28218,7 @@
    "GHSA-m5j3-4634-c2vq"
   ],
   "id": "GO-2026-5491",
-  "modified": "2026-06-25T22:34:31Z"
+  "modified": "2026-12-16T21:40:52Z"
  },
  {
   "aliases": [
@@ -28234,7 +28234,7 @@
    "GHSA-m6xr-fvfg-5g64"
   ],
   "id": "GO-2026-5493",
-  "modified": "2026-06-25T22:34:31Z"
+  "modified": "2026-12-16T21:40:52Z"
  },
  {
   "aliases": [
@@ -35574,7 +35574,7 @@
    "GHSA-65gg-g7rw-6cpc"
   ],
   "id": "GO-2026-6548",
-  "modified": "2026-10-01T20:23:38Z"
+  "modified": "2026-12-16T21:40:52Z"
  },
  {
   "aliases": [
@@ -37712,8 +37712,11 @@
   "modified": "2026-11-05T22:55:09Z"
  },
  {
+  "aliases": [
+   "GHSA-8r27-mm5g-38ww"
+  ],
   "id": "GO-2026-6905",
-  "modified": "2026-11-24T15:56:00Z"
+  "modified": "2026-12-16T21:35:59Z"
  },
  {
   "aliases": [
@@ -38511,11 +38514,8 @@
   "modified": "2026-12-09T23:04:42Z"
  },
  {
-  "aliases": [
-   "GHSA-8r27-mm5g-38ww"
-  ],
   "id": "GO-2026-7043",
-  "modified": "2026-12-09T23:04:42Z"
+  "modified": "2026-12-16T21:35:59Z"
  },
  {
   "aliases": [
@@ -38634,7 +38634,7 @@
    "GHSA-6m9p-4h64-m6vh"
   ],
   "id": "GO-2026-7067",
-  "modified": "2026-12-09T23:04:42Z"
+  "modified": "2026-12-16T21:36:13Z"
  },
  {
   "aliases": [
@@ -38856,6 +38856,14 @@
  },
  {
   "aliases": [
+   "CVE-2026-104088",
+   "GHSA-rh46-vc3j-w2w3"
+  ],
+  "id": "GO-2026-7097",
+  "modified": "2026-12-16T21:59:06Z"
+ },
+ {
+  "aliases": [
    "CVE-2026-81193",
    "GHSA-374v-j3m9-frpm"
   ],
@@ -38869,5 +38877,296 @@
   ],
   "id": "GO-2026-7099",
   "modified": "2026-12-09T19:11:19Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-64853",
+   "GHSA-4j3m-92w4-89g3"
+  ],
+  "id": "GO-2026-7100",
+  "modified": "2026-12-16T21:59:06Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-64854",
+   "GHSA-h9jm-vfr6-ppcp"
+  ],
+  "id": "GO-2026-7101",
+  "modified": "2026-12-16T21:59:06Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-115761",
+   "GHSA-hcvx-6gpv-2x44"
+  ],
+  "id": "GO-2026-7102",
+  "modified": "2026-12-16T21:59:06Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-115582",
+   "GHSA-8w7m-q6hg-mfqm"
+  ],
+  "id": "GO-2026-7103",
+  "modified": "2026-12-16T21:40:41Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-104193",
+   "GHSA-mgh6-c957-m897"
+  ],
+  "id": "GO-2026-7104",
+  "modified": "2026-12-16T21:40:41Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-82401",
+   "GHSA-2grc-qr7q-6m36"
+  ],
+  "id": "GO-2026-7105",
+  "modified": "2026-12-16T21:40:41Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-84362",
+   "GHSA-mxrh-2rxr-6mqc"
+  ],
+  "id": "GO-2026-7106",
+  "modified": "2026-12-16T21:40:41Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-102644",
+   "GHSA-xgxf-49p8-rqqp"
+  ],
+  "id": "GO-2026-7107",
+  "modified": "2026-12-16T21:40:41Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-64673",
+   "GHSA-qchr-fph4-5x9f"
+  ],
+  "id": "GO-2026-7108",
+  "modified": "2026-12-16T21:40:41Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-110796",
+   "GHSA-45f2-5q3r-xgg6"
+  ],
+  "id": "GO-2026-7109",
+  "modified": "2026-12-16T21:40:41Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-73859",
+   "GHSA-6wwm-chj6-h3p2"
+  ],
+  "id": "GO-2026-7111",
+  "modified": "2026-12-16T21:40:41Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-110801",
+   "GHSA-738m-7888-jfv8"
+  ],
+  "id": "GO-2026-7112",
+  "modified": "2026-12-16T21:40:41Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-110800",
+   "GHSA-93hm-8q29-c8cr"
+  ],
+  "id": "GO-2026-7113",
+  "modified": "2026-12-16T21:40:41Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-115581",
+   "GHSA-55vq-g34m-xp8f"
+  ],
+  "id": "GO-2026-7114",
+  "modified": "2026-12-16T21:40:44Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-115583",
+   "GHSA-96f3-j94p-x9jv"
+  ],
+  "id": "GO-2026-7115",
+  "modified": "2026-12-16T21:40:44Z"
+ },
+ {
+  "aliases": [
+   "GHSA-g6qh-g3pq-5cpm"
+  ],
+  "id": "GO-2026-7118",
+  "modified": "2026-12-16T21:40:48Z"
+ },
+ {
+  "aliases": [
+   "GHSA-qcwp-vgvh-h3cm"
+  ],
+  "id": "GO-2026-7119",
+  "modified": "2026-12-16T21:40:48Z"
+ },
+ {
+  "aliases": [
+   "GHSA-q522-4f3c-h4g8"
+  ],
+  "id": "GO-2026-7120",
+  "modified": "2026-12-16T21:40:48Z"
+ },
+ {
+  "aliases": [
+   "GHSA-7g9f-57qp-jhgx"
+  ],
+  "id": "GO-2026-7121",
+  "modified": "2026-12-16T21:40:48Z"
+ },
+ {
+  "aliases": [
+   "GHSA-v9vv-w45w-rppw"
+  ],
+  "id": "GO-2026-7122",
+  "modified": "2026-12-16T21:40:48Z"
+ },
+ {
+  "aliases": [
+   "GHSA-5q99-9mgg-pcwh"
+  ],
+  "id": "GO-2026-7123",
+  "modified": "2026-12-16T21:40:48Z"
+ },
+ {
+  "aliases": [
+   "GHSA-xp5w-5hxg-r7wq"
+  ],
+  "id": "GO-2026-7124",
+  "modified": "2026-12-16T21:40:48Z"
+ },
+ {
+  "aliases": [
+   "GHSA-5784-6qcr-48fq"
+  ],
+  "id": "GO-2026-7125",
+  "modified": "2026-12-16T21:40:48Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-77562",
+   "GHSA-2r59-v6hw-47v8"
+  ],
+  "id": "GO-2026-7126",
+  "modified": "2026-12-16T21:35:54Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-63480",
+   "GHSA-55x7-cxhh-m8j3"
+  ],
+  "id": "GO-2026-7127",
+  "modified": "2026-12-16T21:35:54Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-77623",
+   "GHSA-f72x-6fm6-94rq"
+  ],
+  "id": "GO-2026-7128",
+  "modified": "2026-12-16T21:35:54Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-63631",
+   "GHSA-r7g8-78wq-m666"
+  ],
+  "id": "GO-2026-7129",
+  "modified": "2026-12-16T21:35:54Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-77624",
+   "GHSA-xx8h-gw9m-m95p"
+  ],
+  "id": "GO-2026-7130",
+  "modified": "2026-12-16T21:35:54Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-77527",
+   "GHSA-479r-gv45-rqj9"
+  ],
+  "id": "GO-2026-7135",
+  "modified": "2026-12-16T21:36:04Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-87003",
+   "GHSA-6vhf-4wcm-2r83"
+  ],
+  "id": "GO-2026-7136",
+  "modified": "2026-12-16T21:36:04Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-77566",
+   "GHSA-gxhm-8569-26mq"
+  ],
+  "id": "GO-2026-7137",
+  "modified": "2026-12-16T21:36:04Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-85280",
+   "GHSA-hwp8-w8pv-xq8f"
+  ],
+  "id": "GO-2026-7138",
+  "modified": "2026-12-16T21:36:04Z"
+ },
+ {
+  "aliases": [
+   "CVE-2026-77563",
+   "GHSA-pr5r-qq8m-ppjq"
+  ],
+  "id": "GO-2026-7139",
+  "modified": "2026-12-16T21:36:04Z"
+ },
+ {
+  "aliases": [
+   "GHSA-fcj2-hj27-hj26"
+  ],
+  "id": "GO-2026-7143",
+  "modified": "2026-12-16T21:36:09Z"
+ },
+ {
+  "aliases": [
+   "GHSA-rxjw-584q-hxjr"
+  ],
+  "id": "GO-2026-7144",
+  "modified": "2026-12-16T21:36:09Z"
+ },
+ {
+  "aliases": [
+   "GHSA-v9r2-48m8-49fm"
+  ],
+  "id": "GO-2026-7145",
+  "modified": "2026-12-16T21:36:09Z"
+ },
+ {
+  "aliases": [
+   "GHSA-w3c3-gp3p-3wxm"
+  ],
+  "id": "GO-2026-7150",
+  "modified": "2026-12-16T21:36:09Z"
+ },
+ {
+  "aliases": [
+   "GHSA-6jjj-57g2-ph6c"
+  ],
+  "id": "GO-2026-7153",
+  "modified": "2026-12-16T21:36:18Z"
  }
 ]

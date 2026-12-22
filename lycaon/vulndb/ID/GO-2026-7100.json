@@ -1,0 +1,56 @@
+{
+ "affected": [
+  {
+   "ecosystem_specific": {},
+   "package": {
+    "ecosystem": "Go",
+    "name": "github.com/versity/versitygw"
+   },
+   "ranges": [
+    {
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "1.7.0"
+      }
+     ],
+     "type": "SEMVER"
+    }
+   ]
+  }
+ ],
+ "aliases": [
+  "CVE-2026-64853",
+  "GHSA-4j3m-92w4-89g3"
+ ],
+ "database_specific": {
+  "review_status": "UNREVIEWED",
+  "url": "https://pkg.go.dev/vuln/GO-2026-7100"
+ },
+ "details": "Versity Gateway: CopyObject/UploadPartCopy object-key path traversal in github.com/versity/versitygw",
+ "id": "GO-2026-7100",
+ "modified": "2026-12-16T21:59:06Z",
+ "published": "2026-12-16T21:59:06Z",
+ "references": [
+  {
+   "type": "ADVISORY",
+   "url": "https://github.com/versity/versitygw/security/advisories/GHSA-4j3m-92w4-89g3"
+  },
+  {
+   "type": "ADVISORY",
+   "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-64853"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/versity/versitygw/commit/67aaa80d999f225724c90f8f9f562e4163075580"
+  },
+  {
+   "type": "WEB",
+   "url": "https://github.com/versity/versitygw/releases/tag/v1.7.0"
+  }
+ ],
+ "schema_version": "1.3.1",
+ "summary": "Versity Gateway: CopyObject/UploadPartCopy object-key path traversal in github.com/versity/versitygw"
+}

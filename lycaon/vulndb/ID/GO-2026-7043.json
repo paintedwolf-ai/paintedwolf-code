@@ -18,16 +18,13 @@
    ]
   }
  ],
- "aliases": [
-  "GHSA-8r27-mm5g-38ww"
- ],
  "database_specific": {
   "review_status": "UNREVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-7043"
  },
- "details": "blakesmith/ar: Denial of service through negative archive-member size in github.com/blakesmith/ar",
+ "details": "(This report has been withdrawn with reason: \"Duplicate of GO-2026-6905\").",
  "id": "GO-2026-7043",
- "modified": "2026-12-09T23:04:42Z",
+ "modified": "2026-12-16T21:35:59Z",
  "published": "2026-12-09T23:04:42Z",
  "references": [
   {
@@ -43,6 +40,11 @@
    "url": "https://github.com/golang/vulndb/issues/6905"
   }
  ],
+ "related": [
+  "GHSA-8r27-mm5g-38ww",
+  "GO-2026-6905"
+ ],
  "schema_version": "1.3.1",
- "summary": "blakesmith/ar: Denial of service through negative archive-member size in github.com/blakesmith/ar"
+ "summary": "WITHDRAWN: blakesmith/ar: Denial of service through negative archive-member size in github.com/blakesmith/ar",
+ "withdrawn": "2026-12-11T15:25:09Z"
 }

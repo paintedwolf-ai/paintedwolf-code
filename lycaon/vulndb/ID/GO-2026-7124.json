@@ -1,0 +1,83 @@
+{
+ "affected": [
+  {
+   "ecosystem_specific": {
+    "imports": [
+     {
+      "path": "github.com/kcp-dev/kcp/pkg/admission",
+      "symbols": [
+       "RegisterAllKcpAdmissionPlugins"
+      ]
+     },
+     {
+      "path": "github.com/kcp-dev/kcp/pkg/reconciler/apis/replicateclusterrole",
+      "symbols": [
+       "HasBindOrContentRule"
+      ]
+     }
+    ]
+   },
+   "package": {
+    "ecosystem": "Go",
+    "name": "github.com/kcp-dev/kcp"
+   },
+   "ranges": [
+    {
+     "events": [
+      {
+       "introduced": "0.29.0"
+      },
+      {
+       "fixed": "0.33.4"
+      }
+     ],
+     "type": "SEMVER"
+    }
+   ]
+  }
+ ],
+ "aliases": [
+  "GHSA-xp5w-5hxg-r7wq"
+ ],
+ "credits": [
+  {
+   "name": "kanywst"
+  }
+ ],
+ "database_specific": {
+  "review_status": "REVIEWED",
+  "url": "https://pkg.go.dev/vuln/GO-2026-7124"
+ },
+ "details": "When the alpha CacheAPIs feature gate is enabled, kcp does not enforce a bind permission check when creating a ClusterCachedResourceEndpointSlice referencing a ClusterCachedResource in another workspace. A user who can create workspaces can reference another workspace's ClusterCachedResource by path and name and read its replicated objects without permission in the target workspace.",
+ "id": "GO-2026-7124",
+ "modified": "2026-12-16T21:40:48Z",
+ "published": "2026-12-16T21:40:48Z",
+ "references": [
+  {
+   "type": "ADVISORY",
+   "url": "https://github.com/kcp-dev/kcp/security/advisories/GHSA-xp5w-5hxg-r7wq"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/kcp-dev/kcp/commit/bf0c87c8c3f11f9ab16facdc7887f1b2f8cd572e"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/kcp-dev/kcp/commit/d3c8f1e50d90e86689f0a5b76cc56c9173e42a25"
+  },
+  {
+   "type": "WEB",
+   "url": "https://github.com/kcp-dev/kcp/pull/4523"
+  },
+  {
+   "type": "WEB",
+   "url": "https://github.com/kcp-dev/kcp/pull/4529"
+  },
+  {
+   "type": "WEB",
+   "url": "https://github.com/kcp-dev/kcp/releases/tag/v0.33.4"
+  }
+ ],
+ "schema_version": "1.3.1",
+ "summary": "Missing bind permission check on ClusterCachedResourceEndpointSlice in github.com/kcp-dev/kcp"
+}

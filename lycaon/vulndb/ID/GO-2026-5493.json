@@ -1,41 +1,18 @@
 {
  "affected": [
   {
-   "ecosystem_specific": {},
-   "package": {
-    "ecosystem": "Go",
-    "name": "github.com/tomwright/dasel"
+   "ecosystem_specific": {
+    "imports": [
+     {
+      "path": "github.com/tomwright/dasel/v3/selector/lexer",
+      "symbols": [
+       "Tokenizer.Next",
+       "Tokenizer.Tokenize",
+       "Tokenizer.parseCurRune"
+      ]
+     }
+    ]
    },
-   "ranges": [
-    {
-     "events": [
-      {
-       "introduced": "0"
-      }
-     ],
-     "type": "SEMVER"
-    }
-   ]
-  },
-  {
-   "ecosystem_specific": {},
-   "package": {
-    "ecosystem": "Go",
-    "name": "github.com/tomwright/dasel/v2"
-   },
-   "ranges": [
-    {
-     "events": [
-      {
-       "introduced": "0"
-      }
-     ],
-     "type": "SEMVER"
-    }
-   ]
-  },
-  {
-   "ecosystem_specific": {},
    "package": {
     "ecosystem": "Go",
     "name": "github.com/tomwright/dasel/v3"
@@ -60,12 +37,12 @@
   "GHSA-m6xr-fvfg-5g64"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-5493"
  },
- "details": "Dasel: Denial of service in dasel selector lexer due to infinite loop on unterminated regex literal in github.com/tomwright/dasel",
+ "details": "When tokenizing an unterminated regex literal, Tokenizer.parseCurRune loops indefinitely waiting for a closing slash instead of checking for end of input, resulting in denial of service.",
  "id": "GO-2026-5493",
- "modified": "2026-06-25T22:34:31Z",
+ "modified": "2026-12-16T21:40:52Z",
  "published": "2026-06-25T22:34:31Z",
  "references": [
   {
@@ -73,10 +50,10 @@
    "url": "https://github.com/TomWright/dasel/security/advisories/GHSA-m6xr-fvfg-5g64"
   },
   {
-   "type": "WEB",
+   "type": "FIX",
    "url": "https://github.com/TomWright/dasel/commit/95f8dd3af12958bf6ca2a737b3ec0267280f86ed"
   }
  ],
  "schema_version": "1.3.1",
- "summary": "Dasel: Denial of service in dasel selector lexer due to infinite loop on unterminated regex literal in github.com/tomwright/dasel"
+ "summary": "Infinite loop in selector lexer on unterminated regex literal in github.com/tomwright/dasel/v3"
 }

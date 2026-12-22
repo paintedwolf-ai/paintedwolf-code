@@ -1,8 +1,8 @@
 {
  "coverage": "complete",
- "covered_modules": 1491,
- "database_modified": "2026-12-11T21:51:05Z",
- "entries": 4960,
+ "covered_modules": 1502,
+ "database_modified": "2026-12-16T21:59:06Z",
+ "entries": 4999,
  "source": "https://vuln.go.dev",
- "tree_sha256": "299718727a2f3bd521ac27758ea30e0b5cdbed5b999e17dbab35c2b0df360064"
+ "tree_sha256": "bb2c2dd777b2003787140704a67d2891cc014098d2f52dc4a4a8d5378e07e39a"
 }
