@@ -216,7 +216,8 @@ func TestPinnedTreeSurvivesExpiredOverBudgetReconciliation(t *testing.T) {
 	database, err := openTreeDB(t.Context(), store.file)
 	testutil.FailErr(t, "materialize active projection", err)
 	testutil.FailErr(t, "close projection fixture", database.Close())
-	testutil.FailErr(t, "materialize structural checkpoint", store.writePinnedCheckpoint(t.Context(), pin))
+	_, err = store.writePinnedCheckpoint(t.Context(), pin)
+	testutil.FailErr(t, "materialize structural checkpoint", err)
 	aged := time.Now().Add(-48 * time.Hour)
 	for _, file := range []string{store.file, store.structureFile} {
 		testutil.FailErr(t, "expire active generation", os.Chtimes(file, aged, aged))

@@ -455,7 +455,7 @@ func (s *indexStore) buildStructure(ctx context.Context, dirty map[string]struct
 	if full {
 		base = nil
 		dirty = map[string]struct{}{".": {}}
-		handled, flight, shareErr := s.prepareSharedFullBuild(ctx, expected)
+		handled, flight, shareErr := s.stores.sharedStructure.prepareFullBuild(ctx, s, expected)
 		if handled {
 			return shareErr
 		}

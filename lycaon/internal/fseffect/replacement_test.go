@@ -50,3 +50,53 @@ func TestAbandonedReplacementRemovesOnlyStaging(t *testing.T) {
 		t.Fatal("abandoned replacement was accepted")
 	}
 }
+
+func TestReplaceReturnsPublishedFileIdentity(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "record")
+	res, err := Replace(ReplaceRequest{
+		Location: Location{Root: root, Rel: "record"},
+		Source:   bytes.NewBufferString("published"),
+		Mode:     0o600,
+	})
+	testutil.FailErr(t, "replace record", err)
+	if !res.Identity.Valid || res.Identity.Size != res.Bytes || res.Identity.ModTime.IsZero() {
+		t.Fatalf("Identity = %+v, want valid identity for %d bytes", res.Identity, res.Bytes)
+	}
+	info, err := os.Lstat(target)
+	testutil.FailErr(t, "lstat published record", err)
+	if !res.Identity.Matches(info) {
+		t.Fatalf("published Identity did not match lstat: identity=%+v info=%+v", res.Identity, info)
+	}
+	replaced, err := Replace(ReplaceRequest{
+		Location: Location{Root: root, Rel: "record"},
+		Source:   bytes.NewBufferString("other-bytes"),
+		Mode:     0o600,
+	})
+	testutil.FailErr(t, "replace with second record", err)
+	info2, err := os.Lstat(target)
+	testutil.FailErr(t, "lstat replaced record", err)
+	if res.Identity.Matches(info2) {
+		t.Fatalf("stale Identity matched replaced file: old=%+v new=%+v", res.Identity, replaced.Identity)
+	}
+	if !replaced.Identity.Matches(info2) {
+		t.Fatalf("replaced Identity did not match new file: id=%+v info=%+v", replaced.Identity, info2)
+	}
+	dirInfo, err := os.Lstat(root)
+	testutil.FailErr(t, "lstat dir", err)
+	if (FileIdentity{}).Matches(info2) || replaced.Identity.Matches(nil) || replaced.Identity.Matches(dirInfo) {
+		t.Fatal("FileIdentity.Matches accepted invalid, nil, or directory FileInfo")
+	}
+	// Exercise the slow verification path (inject != nil disables fast stat path).
+	slowRes, err := replace(ReplaceRequest{
+		Location: Location{Root: root, Rel: "slow-record"},
+		Source:   bytes.NewBufferString("slow-path"),
+		Mode:     0o600,
+	}, func(stage) error { return nil })
+	testutil.FailErr(t, "slow replace record", err)
+	slowInfo, err := os.Lstat(filepath.Join(root, "slow-record"))
+	testutil.FailErr(t, "lstat slow record", err)
+	if !slowRes.Identity.Valid || !slowRes.Identity.Matches(slowInfo) {
+		t.Fatalf("slow-path Identity = %+v did not match lstat %+v", slowRes.Identity, slowInfo)
+	}
+}

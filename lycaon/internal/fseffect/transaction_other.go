@@ -31,6 +31,9 @@ func SyncDirectory(*os.Root, string) error { return ErrUnsupported }
 
 func openGuardedDirectory(Location, string) (*os.File, error) { return nil, ErrUnsupported }
 
+// Matches is unsupported on this platform.
+func (FileIdentity) Matches(os.FileInfo) bool { return false }
+
 // ReadRoot is unsupported on this platform.
 type ReadRoot struct{}
 

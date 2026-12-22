@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -20,18 +21,26 @@ const structuralFileSuffix = ".tree"
 // only the directories that changed since. Writing one is a whole-tree copy.
 const structuralCheckpointInterval = 5 * time.Minute
 
+// checkpointRecord binds a published structural checkpoint's fingerprint to
+// the exact file identity and modification time verified at publication.
+type checkpointRecord struct {
+	valid       bool
+	fingerprint pagedview.Fingerprint
+	identity    fseffect.FileIdentity
+}
+
 // Checkpoint scheduling owns its admission and cancellation independently of publication.
 type structuralCheckpoint struct {
-	mu             sync.Mutex
-	cancel         context.CancelFunc
-	done           chan struct{}
-	pending        bool
-	urgent         chan struct{}
-	drained        bool
-	lastError      error
-	nextWrite      time.Time
-	fingerprint    pagedview.Fingerprint
-	hasFingerprint bool
+	mu         sync.Mutex
+	cancel     context.CancelFunc
+	done       chan struct{}
+	pending    bool
+	urgent     chan struct{}
+	drained    bool
+	lastError  error
+	nextWrite  time.Time
+	record     checkpointRecord
+	afterWrite func()
 }
 
 func (s *structuralCheckpoint) Schedule(parent context.Context, write func(context.Context) (bool, error)) {
@@ -140,25 +149,41 @@ func (s *indexStore) checkpointStructure(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	s.checkpoint.mu.Lock()
-	unchanged := s.checkpoint.hasFingerprint && s.checkpoint.fingerprint == fingerprint
+	unchanged := s.checkpoint.record.valid && s.checkpoint.record.fingerprint == fingerprint
 	s.checkpoint.mu.Unlock()
 	if unchanged {
 		return false, nil
 	}
 
+	// Clear any prior record before replacing the file so no reader can observe
+	// the new file's timestamp paired with the previous head's fingerprint.
+	s.checkpoint.mu.Lock()
+	s.checkpoint.record = checkpointRecord{}
+	s.checkpoint.mu.Unlock()
+
 	started := time.Now()
-	if err := s.writePinnedCheckpoint(ctx, pin); err != nil {
+	record, err := s.writePinnedCheckpoint(ctx, pin)
+	if err != nil {
 		return false, err
 	}
 	s.checkpoint.mu.Lock()
-	s.checkpoint.fingerprint, s.checkpoint.hasFingerprint = fingerprint, true
+	afterWrite := s.checkpoint.afterWrite
 	s.checkpoint.mu.Unlock()
+	if afterWrite != nil {
+		afterWrite()
+	}
+	if record.valid {
+		record.fingerprint = fingerprint
+		s.checkpoint.mu.Lock()
+		s.checkpoint.record = record
+		s.checkpoint.mu.Unlock()
+	}
 	slog.DebugContext(ctx, "Structural checkpoint written", "root", s.root.ID, "generation", pin.Generation,
 		"directories", pin.value.directories.Len(), "write_ms", time.Since(started).Milliseconds())
 	return true, nil
 }
 
-func (s *indexStore) writePinnedCheckpoint(ctx context.Context, pin *GenerationPin) error {
+func (s *indexStore) writePinnedCheckpoint(ctx context.Context, pin *GenerationPin) (checkpointRecord, error) {
 	reader, writer := io.Pipe()
 	finished := make(chan error, 1)
 	go func() {
@@ -166,7 +191,7 @@ func (s *indexStore) writePinnedCheckpoint(ctx context.Context, pin *GenerationP
 		_ = writer.CloseWithError(err)
 		finished <- err
 	}()
-	_, err := fseffect.Replace(fseffect.ReplaceRequest{
+	res, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.Location{Root: filepath.Dir(s.structureFile), Rel: filepath.Base(s.structureFile)},
 		Source:   reader, Mode: 0o600, DirMode: 0o700,
 		BeforeCommit: func(fseffect.Target, fseffect.Result) error { return ctx.Err() },
@@ -174,9 +199,18 @@ func (s *indexStore) writePinnedCheckpoint(ctx context.Context, pin *GenerationP
 	_ = reader.CloseWithError(err)
 	writeErr := <-finished
 	if err != nil {
-		return err
+		return checkpointRecord{}, err
 	}
-	return writeErr
+	if writeErr != nil {
+		return checkpointRecord{}, writeErr
+	}
+	if !res.Identity.Valid {
+		return checkpointRecord{}, nil
+	}
+	return checkpointRecord{
+		valid:    true,
+		identity: res.Identity,
+	}, nil
 }
 
 func (s *structuralCheckpoint) Drain() <-chan struct{} {
@@ -196,6 +230,37 @@ func (s *structuralCheckpoint) Drained() bool {
 	return s.drained
 }
 
+func (s *structuralCheckpoint) Status() (<-chan struct{}, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.done, s.lastError
+}
+
+func (s *structuralCheckpoint) Active() bool {
+	done, _ := s.Status()
+	return done != nil
+}
+
+// recordedAt returns the conservative modification time bound to the published
+// checkpoint file holding head's content, or false if the file is missing,
+// replaced, modified, or does not match the published record.
+func (s *structuralCheckpoint) recordedAt(ctx context.Context, file string, head *structuralGeneration) (time.Time, bool) {
+	info, err := os.Lstat(file)
+	if err != nil || !info.Mode().IsRegular() {
+		return time.Time{}, false
+	}
+	fingerprint, err := structuralCheckpointFingerprint(ctx, head)
+	if err != nil {
+		return time.Time{}, false
+	}
+	s.mu.Lock()
+	rec := s.record
+	s.mu.Unlock()
+	if !rec.valid || rec.fingerprint != fingerprint || !rec.identity.Matches(info) {
+		return time.Time{}, false
+	}
+	return rec.identity.ModTime, true
+}
 // The recursive range fingerprint excludes generation and observation clocks.
 func structuralCheckpointFingerprint(ctx context.Context, generation *structuralGeneration) (pagedview.Fingerprint, error) {
 	root, _, err := generation.directories.Get(ctx, ".")

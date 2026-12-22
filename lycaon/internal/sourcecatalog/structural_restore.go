@@ -148,6 +148,9 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 				if !open {
 					return
 				}
+				if d := s.stores.Directories; d != nil && d.onVerifyStamp != nil {
+					d.onVerifyStamp(s.root.Path, directory.observation.Path)
+				}
 				if !structuralStampHolds(root, directory.observation, recorded) {
 					mu.Lock()
 					stale = append(stale, directory.observation.Path)
