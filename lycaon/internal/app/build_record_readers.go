@@ -129,8 +129,8 @@ func (b *serveBuilder) bindCoordinationReaders(ctx context.Context, tctx tools.T
 		}
 		if b.workflows.Manager != nil && b.workflows.Manager.Assignments != nil {
 			deps.Reviews = appReviewSource{
-				assignments:  b.workflows.Manager.Assignments,
-				activeRootID: strings.TrimSpace(tctx.Source.ActiveRootID),
+				assignments: b.workflows.Manager.Assignments,
+				roots:       tctx.Source.Roots,
 			}
 		}
 	}
@@ -192,28 +192,19 @@ func (b *serveBuilder) resolveWorkerReviewAssignments(ctx context.Context, run *
 	if jobID == "" || childSession == "" {
 		return nil
 	}
+	// Keyed lookup: dispatch constructs binding.ID from task.ID, avoiding any list cap.
+	binding, err := assigns.Records.ReviewBinding(ctx, jobID)
+	if err != nil || binding == nil || binding.RunID != run.ID || binding.Phase != run.CurrentPhase {
+		return nil
+	}
 	tasks, err := assigns.WorkerTasks(ctx, run.ID)
 	if err != nil {
 		return nil
 	}
-	ownedJobs := make(map[string]bool)
 	for _, task := range tasks {
 		if task.ID == jobID && task.ChildSessionID == childSession {
-			ownedJobs[task.ID] = true
+			return map[string]bool{binding.ID: true}
 		}
 	}
-	if len(ownedJobs) == 0 {
-		return nil
-	}
-	bindings, err := assigns.Records.ReviewBindings(ctx, run.ID, run.CurrentPhase, "", 100)
-	if err != nil {
-		return nil
-	}
-	out := make(map[string]bool)
-	for _, binding := range bindings {
-		if ownedJobs[binding.ID] {
-			out[binding.ID] = true
-		}
-	}
-	return out
+	return nil
 }

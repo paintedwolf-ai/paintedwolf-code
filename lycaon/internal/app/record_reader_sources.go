@@ -2,9 +2,13 @@ package app
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -101,33 +105,45 @@ func (s appWorkerRosterSource) Reservations(_ context.Context, sessionID string)
 	return s.reservations(sessionID), nil
 }
 
+type checkpointManifestLoader interface {
+	LoadManifest(checkpointID string) (checkpoint.Manifest, error)
+}
+
 type appOverlaySource struct {
-	projectID    string
-	activeRootID string
-	mergePlan    func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
-	tasks        *worker.TaskReads
-	records      *workerrecords.Store
+	projectID   string
+	mergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
+	tasks       *worker.TaskReads
+	records     *workerrecords.Store
+	checkpoints checkpointManifestLoader
 }
 
 func (b *serveBuilder) newOverlaySource(tctx tools.ToolContext) coordinationrecords.OverlaySource {
 	if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Promotion == nil {
 		return nil
 	}
-	if b.workerRuntime == nil || b.workerRuntime.Tasks == nil {
+	if b.workerRuntime == nil || b.workerRuntime.Tasks == nil || b.workerRuntime.Records == nil {
 		return nil
 	}
+	var checkpoints checkpointManifestLoader
+	if b.workerRuntime.Recovery != nil && b.workerRuntime.Recovery.CheckpointStore() != nil {
+		checkpoints = b.workerRuntime.Recovery.CheckpointStore()
+	}
 	return appOverlaySource{
-		projectID:    tctx.Identity.ProjectID,
-		activeRootID: strings.TrimSpace(tctx.Source.ActiveRootID),
-		mergePlan:    b.sessions.Manager.Promotion.MergePlan(),
-		tasks:        b.workerRuntime.Tasks,
-		records:      b.workerRuntime.Records,
+		projectID:   tctx.Identity.ProjectID,
+		mergePlan:   b.sessions.Manager.Promotion.MergePlan(),
+		tasks:       b.workerRuntime.Tasks,
+		records:     b.workerRuntime.Records,
+		checkpoints: checkpoints,
 	}
 }
 
+// OverlayPaths projects each pending overlay strictly from its durable result,
+// job, round, and published checkpoint manifest so every row carries the
+// overlay owner's actual per-path root and change kind. Missing or failed
+// resolution never fabricates a complete row.
 func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([]coordinationrecords.OverlayPathEntry, error) {
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || s.mergePlan == nil || s.tasks == nil {
+	if sessionID == "" || s.mergePlan == nil || s.tasks == nil || s.records == nil || s.checkpoints == nil {
 		return nil, nil
 	}
 	tasks, err := s.tasks.ListBySession(ctx, s.projectID, sessionID)
@@ -138,26 +154,10 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 	if plan == nil || len(plan.Entries) == 0 {
 		return nil, nil
 	}
-
-	taskByHandle := make(map[string]api.WorkerTask, len(tasks))
-	for _, t := range tasks {
-		if h := strings.TrimSpace(t.ResultHandle); h != "" {
-			taskByHandle[h] = t
-		}
-	}
-	workerIDByName := make(map[string]string)
-	if s.records != nil {
-		if recs, recErr := s.records.Workers(ctx, workerrecords.Actor{
-			SessionID:   sessionID,
-			Role:        workerrecords.RoleCoordinator,
-			PrincipalID: sessionID,
-		}); recErr == nil {
-			for _, rec := range recs {
-				if name := strings.TrimSpace(rec.Name); name != "" {
-					workerIDByName[name] = rec.ID
-				}
-			}
-		}
+	actor := workerrecords.Actor{
+		SessionID:   sessionID,
+		Role:        workerrecords.RoleCoordinator,
+		PrincipalID: sessionID,
 	}
 
 	var out []coordinationrecords.OverlayPathEntry
@@ -166,37 +166,77 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 		if overlayID == "" {
 			continue
 		}
-		task, hasTask := taskByHandle[overlayID]
-		workerID := workerIDByName[strings.TrimSpace(entry.Worker)]
-		if workerID == "" && hasTask && s.records != nil {
-			if round, ok, roundErr := s.records.RoundByJob(ctx, task.ID); roundErr == nil && ok {
-				workerID = strings.TrimSpace(round.WorkerID)
-			}
-		}
-		if workerID == "" {
+		resRef, err := s.records.Result(ctx, actor, overlayID)
+		if err != nil || strings.TrimSpace(resRef.WorkerID) == "" || strings.TrimSpace(resRef.JobID) == "" {
 			continue
 		}
-		rootID := strings.TrimSpace(task.WorkspaceRootID)
-		if rootID == "" {
-			rootID = s.activeRootID
+		round, ok, err := s.records.RoundByJob(ctx, resRef.JobID)
+		if err != nil || !ok || strings.TrimSpace(round.WorkerID) == "" || round.WorkerID != resRef.WorkerID {
+			continue
 		}
-		for _, p := range entry.ChangedPaths {
+		checkpointID := strings.TrimSpace(round.CheckpointID)
+		if checkpointID == "" {
+			continue
+		}
+		manifest, err := s.checkpoints.LoadManifest(checkpointID)
+		if err != nil {
+			continue
+		}
+		for _, me := range manifest.Entries {
+			rootID := strings.TrimSpace(me.Path.RootID)
+			relPath := strings.TrimSpace(me.Path.Rel)
+			if rootID == "" || relPath == "" {
+				continue
+			}
 			out = append(out, coordinationrecords.OverlayPathEntry{
 				OverlayID:  overlayID,
-				WorkerID:   workerID,
+				WorkerID:   round.WorkerID,
 				RootID:     rootID,
-				Path:       p,
-				ChangeKind: "modified",
-				Complete:   !entry.PreviewStale,
+				Path:       relPath,
+				ChangeKind: manifestEntryChangeKind(me),
+				Complete:   true,
 			})
 		}
 	}
 	return out, nil
 }
 
+func manifestEntryChangeKind(me checkpoint.ManifestEntry) string {
+	switch {
+	case me.Deleted:
+		return "deleted"
+	case me.Base.Kind == layeredfs.EntryAbsent:
+		return "added"
+	default:
+		return "modified"
+	}
+}
+
 type appReviewSource struct {
-	assignments  *workflowreview.Assignments
-	activeRootID string
+	assignments *workflowreview.Assignments
+	roots       []projectroot.RootRef
+}
+
+func (s appReviewSource) listAllBindings(ctx context.Context, runID, phase string) ([]reviewcoverage.Binding, error) {
+	const pageSize = 100
+	var all []reviewcoverage.Binding
+	after := ""
+	for {
+		page, err := s.assignments.Records.ReviewBindings(ctx, runID, phase, after, pageSize)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if len(page) < pageSize {
+			break
+		}
+		next := page[len(page)-1].ID
+		if next == "" || next == after {
+			break
+		}
+		after = next
+	}
+	return all, nil
 }
 
 func (s appReviewSource) Runs(ctx context.Context, sessionID string) ([]coordinationrecords.ReviewRunRecord, error) {
@@ -231,7 +271,7 @@ func (s appReviewSource) Assignments(ctx context.Context, sessionID string) ([]c
 	if err != nil || run == nil {
 		return nil, err
 	}
-	bindings, err := s.assignments.Records.ReviewBindings(ctx, run.ID, run.CurrentPhase, "", 100)
+	bindings, err := s.listAllBindings(ctx, run.ID, run.CurrentPhase)
 	if err != nil {
 		return nil, err
 	}
@@ -259,22 +299,44 @@ func (s appReviewSource) Subjects(ctx context.Context, sessionID string) ([]coor
 	if err != nil || run == nil {
 		return nil, err
 	}
-	bindings, err := s.assignments.Records.ReviewBindings(ctx, run.ID, run.CurrentPhase, "", 100)
+	bindings, err := s.listAllBindings(ctx, run.ID, run.CurrentPhase)
 	if err != nil {
 		return nil, err
 	}
+	taskRootByID := map[string]string{}
+	if s.assignments.WorkerTasks != nil {
+		if tasks, tErr := s.assignments.WorkerTasks(ctx, run.ID); tErr == nil {
+			for _, task := range tasks {
+				if rid := strings.TrimSpace(task.WorkspaceRootID); rid != "" {
+					taskRootByID[task.ID] = rid
+				}
+			}
+		}
+	}
 	out := make([]coordinationrecords.ReviewSubjectRecord, 0, len(bindings))
 	for _, binding := range bindings {
-		out = append(out, projectReviewBindingSubject(binding, s.activeRootID))
+		out = append(out, projectReviewBindingSubject(binding, taskRootByID, s.roots))
 	}
 	return out, nil
 }
 
-func projectReviewBindingSubject(binding reviewcoverage.Binding, activeRootID string) coordinationrecords.ReviewSubjectRecord {
+func projectReviewBindingSubject(
+	binding reviewcoverage.Binding,
+	taskRootByID map[string]string,
+	roots []projectroot.RootRef,
+) coordinationrecords.ReviewSubjectRecord {
+	type boundPath struct {
+		rootID string
+		path   string
+	}
+	factPathsByID := map[string][]boundPath{}
+	factRootless := map[string]bool{}
 	var facts []coordinationrecords.ReviewSubjectFact
+
 	appendFacts := func(src []reviewcoverage.Fact) {
 		for _, f := range src {
 			if len(f.Paths) == 0 {
+				factRootless[f.ID] = true
 				facts = append(facts, coordinationrecords.ReviewSubjectFact{
 					ID:     f.ID,
 					Kind:   f.Kind,
@@ -282,23 +344,52 @@ func projectReviewBindingSubject(binding reviewcoverage.Binding, activeRootID st
 				})
 				continue
 			}
-			for _, p := range f.Paths {
+			bound := make([]boundPath, 0, len(f.Paths))
+			for _, raw := range f.Paths {
+				rid, rel := resolveReviewPathRoot(raw, f.Tasks, taskRootByID, roots)
+				if rel == "" {
+					continue
+				}
+				bound = append(bound, boundPath{rootID: rid, path: rel})
+				// Path-bearing facts omit opaque Subject text so partial redaction
+				// across roots cannot leak excluded-root prose.
 				facts = append(facts, coordinationrecords.ReviewSubjectFact{
 					ID:     f.ID,
 					Kind:   f.Kind,
-					RootID: activeRootID,
-					Path:   p,
-					Detail: f.Subject,
+					RootID: rid,
+					Path:   rel,
 				})
 			}
+			factPathsByID[f.ID] = bound
 		}
 	}
 	appendFacts(binding.Subject.Facts.Obligations)
 	appendFacts(binding.Subject.Facts.Gaps)
 
 	cand := coordinationrecords.ReviewSubjectCandidate{
-		Summary: binding.Subject.Candidate.Revision,
+		Revision: binding.Subject.Candidate.Revision,
 	}
+	for _, a := range binding.Subject.Candidate.Assessments {
+		if paths, ok := factPathsByID[a.ID]; ok && len(paths) > 0 {
+			for _, bp := range paths {
+				cand.Items = append(cand.Items, coordinationrecords.ReviewCandidateItem{
+					ID:          a.ID,
+					Disposition: a.Disposition,
+					RootID:      bp.rootID,
+					Path:        bp.path,
+				})
+			}
+			continue
+		}
+		if factRootless[a.ID] {
+			cand.Items = append(cand.Items, coordinationrecords.ReviewCandidateItem{
+				ID:          a.ID,
+				Disposition: a.Disposition,
+				Note:        a.Reason,
+			})
+		}
+	}
+
 	return coordinationrecords.ReviewSubjectRecord{
 		AssignmentID:     binding.ID,
 		RunID:            binding.RunID,
@@ -309,6 +400,61 @@ func projectReviewBindingSubject(binding reviewcoverage.Binding, activeRootID st
 		Facts:            facts,
 		Candidate:        cand,
 	}
+}
+
+// resolveReviewPathRoot binds a review fact path strictly through its source:
+//   1. explicit "<rootID>:<rel>" prefix matching a known root ID;
+//   2. absolute path inside a known root's directory;
+//   3. single unambiguous WorkspaceRootID from the fact's owning tasks.
+// Ambiguous or unbound paths return rootID == "" so downstream authorization
+// fails closed rather than stamping activeRootID.
+func resolveReviewPathRoot(
+	raw string,
+	taskIDs []string,
+	taskRootByID map[string]string,
+	roots []projectroot.RootRef,
+) (rootID, rel string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", ""
+	}
+	if idx := strings.IndexByte(raw, ':'); idx > 0 {
+		prefix := strings.TrimSpace(raw[:idx])
+		rest := strings.TrimSpace(raw[idx+1:])
+		if prefix != "" && rest != "" {
+			for _, r := range roots {
+				if r.ID == prefix {
+					return r.ID, filepath.ToSlash(filepath.Clean(rest))
+				}
+			}
+		}
+	}
+	if filepath.IsAbs(raw) {
+		cleanAbs := filepath.Clean(raw)
+		for _, r := range roots {
+			rPath := filepath.Clean(strings.TrimSpace(r.Path))
+			if rPath == "" || r.ID == "" {
+				continue
+			}
+			if rRel, err := filepath.Rel(rPath, cleanAbs); err == nil && rRel != "." && !strings.HasPrefix(rRel, "..") {
+				return r.ID, filepath.ToSlash(rRel)
+			}
+		}
+		return "", filepath.ToSlash(cleanAbs)
+	}
+	var resolved string
+	for _, tid := range taskIDs {
+		rid := strings.TrimSpace(taskRootByID[tid])
+		if rid == "" {
+			continue
+		}
+		if resolved == "" {
+			resolved = rid
+		} else if resolved != rid {
+			return "", filepath.ToSlash(filepath.Clean(raw))
+		}
+	}
+	return resolved, filepath.ToSlash(filepath.Clean(raw))
 }
 
 type appWorkflowRunSource struct {

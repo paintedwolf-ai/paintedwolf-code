@@ -175,16 +175,22 @@ func (d Deps) projectAuthorizedFacts(facts []ReviewSubjectFact) []ReviewSubjectF
 }
 
 func (d Deps) projectAuthorizedCandidate(c ReviewSubjectCandidate) ReviewSubjectCandidate {
-	out := ReviewSubjectCandidate{Summary: c.Summary}
+	out := ReviewSubjectCandidate{Revision: c.Revision, Summary: c.Summary}
+	redacted := false
 	for _, item := range c.Items {
 		hasPath := strings.TrimSpace(item.Path) != ""
 		hasRoot := strings.TrimSpace(item.RootID) != ""
 		if hasPath || hasRoot {
 			if !d.hasVisibleRoot(item.RootID) {
+				redacted = true
 				continue
 			}
 		}
 		out.Items = append(out.Items, item)
+	}
+	// Never carry an opaque summary across partial redaction.
+	if redacted {
+		out.Summary = ""
 	}
 	return out
 }
