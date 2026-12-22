@@ -3,6 +3,8 @@ package catalogload
 import (
 	"sort"
 
+	"github.com/paintedwolf-ai/snib"
+
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/preflight"
 	"github.com/lycaon/lycaon/internal/usernotice"
@@ -186,10 +188,10 @@ var noticeClosure = []invariants.Invariant{{
 	Claim:   "The bundled catalog must include each supported demo workflow revision.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "RegistryFromDirs")},
 	Check: func(r *invariants.Run) {
-		all := manifests(r)
+		all := declarations(r).resolved(r)
 		for _, key := range []string{"plan@1.0.1", "plan@1.0.0", "security-survey@2.0.1", "recon-pack@1.0.1", "recon-pack@1.0.0", "bugbash@1.1.0", "options@1.0.0", "implement@1.0.0"} {
 			if _, ok := all[key]; !ok {
-				r.Report("the bundled catalog has no %s", key)
+				r.ReportInput(snib.InputSite{File: packRoot, Key: key}, "the bundled catalog has no %s", key)
 			}
 		}
 	},

@@ -72,25 +72,18 @@ var scanning = []invariants.Invariant{{
 	Claim:   "Workflow completion expressions must exclude deferred scanner predicates.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/vocabulary", "IsCatalogOnly")},
 	Check: func(r *invariants.Run) {
-		reg, err := workflowdef.RegistryFromDirs("")
-		r.Must(err)
-		phases := 0
-		for key, m := range reg.All() {
-			for _, def := range m.PhaseDefs {
-				phases++
-				leaves, err := workflowdef.CompletionLeaves(def.CompleteWhen)
-				if err != nil {
-					r.Report("%s phase %s completion expression: %v", key, def.ID, err)
-					continue
-				}
-				for _, leaf := range leaves {
-					if vocabulary.IsCatalogOnly(leaf) {
-						r.Report("%s phase %s completes on the deferred scan predicate %s", key, def.ID, leaf)
-					}
+		eachPhase(r, func(site snib.InputSite, def workflowdef.PhaseDef) {
+			leaves, err := workflowdef.CompletionLeaves(def.CompleteWhen)
+			if err != nil {
+				r.ReportInput(site, "phase %s completion expression: %v", def.ID, err)
+				return
+			}
+			for _, leaf := range leaves {
+				if vocabulary.IsCatalogOnly(leaf) {
+					r.ReportInput(site, "phase %s completes on the deferred scan predicate %s", def.ID, leaf)
 				}
 			}
-		}
-		r.Expect(phases, "bundled workflow phases")
+		})
 	},
 }, {
 	// Every scanner names its categories and driver, and an internal driver

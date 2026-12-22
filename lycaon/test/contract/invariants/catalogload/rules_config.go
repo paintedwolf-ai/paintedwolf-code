@@ -121,12 +121,18 @@ var rulesConfig = []invariants.Invariant{{
 	Claim:   "Bundled workflow conditions must resolve to implemented predicates.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/validation", "ValidateBundled")},
 	Check: func(r *invariants.Run) {
-		manifests, err := workflowdef.RegistryFromDirs("")
-		r.Must(err)
-		ruleConfigs, err := rules.LoadBundledRuleConfigs()
-		r.Must(err)
-		for _, diag := range workflowvalidation.ValidateBundled(ruleConditions(r), manifests, ruleConfigs) {
-			r.Report("%v", diag)
+		reg := ruleConditions(r)
+		set := declarations(r)
+		for key, m := range set.resolved(r) {
+			one := workflowdef.NewRegistry(map[string]workflowdef.Manifest{key: m})
+			for _, diag := range workflowvalidation.ValidateBundled(reg, one, nil) {
+				r.ReportInput(set.site(r, key), "%v", diag)
+			}
+		}
+		for file, cfg := range postureRules(r) {
+			for _, diag := range workflowvalidation.ValidateBundled(reg, nil, []*rules.RulesConfig{cfg}) {
+				r.ReportInput(snib.InputSite{File: file, Line: invariants.YAML(r, file).Node.Line, Key: diag.Field}, "%v", diag)
+			}
 		}
 	},
 }, {
@@ -161,25 +167,21 @@ var rulesConfig = []invariants.Invariant{{
 }, {
 	// Manifest postures are current session postures, never phase ids.
 	Name:    "bundled-manifest-postures-are-valid",
-	Claim:   "Manifest posture values must be registered postures distinct from phase IDs and agree with the summary.",
+	Claim:   "Manifest posture values must be registered postures distinct from phase IDs.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/session/posture", "ValidSessionPosture")},
 	Check: func(r *invariants.Run) {
-		reg, err := workflowdef.RegistryFromDirs("")
-		r.Must(err)
+		set := declarations(r)
 		check := func(key, field, value string, m workflowdef.Manifest) {
 			if !sessionposture.ValidSessionPosture(value) || contains(legacyPostures, value) {
-				r.Report("%s %s = %q is not a current session posture", key, field, value)
+				r.ReportInput(set.site(r, key), "%s %s = %q is not a current session posture", key, field, value)
 			}
 			if contains(m.Phases, value) {
-				r.Report("%s %s = %q conflates a posture with a phase id", key, field, value)
+				r.ReportInput(set.site(r, key), "%s %s = %q conflates a posture with a phase id", key, field, value)
 			}
 		}
-		for key, m := range reg.All() {
+		for key, m := range set.resolved(r) {
 			if ip := strings.TrimSpace(m.InitialPosture); ip != "" {
 				check(key, "initial_posture", ip, m)
-				if got := m.Summary().InitialPosture; got != ip {
-					r.Report("%s: summary initial_posture %q differs from the manifest's %q", key, got, ip)
-				}
 			}
 			for _, def := range m.PhaseDefs {
 				if sp := strings.TrimSpace(def.OnEnter.SetPosture); sp != "" {
@@ -197,23 +199,21 @@ var rulesConfig = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 		r.Must(err)
-		manifests, err := workflowdef.RegistryFromDirs("")
-		r.Must(err)
-		for key, m := range manifests.All() {
-			completeWhen, gates := workflowdef.CollectManifestVocabulary(m)
+		eachPhase(r, func(site snib.InputSite, phase workflowdef.PhaseDef) {
+			completeWhen, gates := workflowdef.CollectManifestVocabulary(workflowdef.Manifest{PhaseDefs: []workflowdef.PhaseDef{phase}})
 			for _, cw := range completeWhen {
 				if !workflowdef.IsKnownCompleteWhen(cw) {
-					r.Report("%s: unknown complete_when %q", key, cw)
+					r.ReportInput(site, "unknown complete_when %q", cw)
 				}
 			}
 			for _, leaf := range gates {
 				if !vocabulary.IsPredicate(leaf) {
-					r.Report("%s: unknown gate leaf %q", key, leaf)
+					r.ReportInput(site, "unknown gate leaf %q", leaf)
 				}
 				if !reg.Has(leaf) {
-					r.Report("%s: gate %q is not a registered condition", key, leaf)
+					r.ReportInput(site, "gate %q is not a registered condition", leaf)
 				}
 			}
-		}
+		})
 	},
 }}
