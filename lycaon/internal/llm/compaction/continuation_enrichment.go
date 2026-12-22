@@ -3,6 +3,7 @@ package compaction
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -16,7 +17,7 @@ func (c *SimpleCompactor) Baseline() *SimpleCompactor {
 func (c *SimpleCompactor) EnrichContinuation(ctx context.Context, info SessionInfo, rows []api.Message, record *messageview.Continuation, beforeCall func(context.Context) error) (*messageview.Continuation, error) {
 	info.PriorContinuation = record
 	prefix := ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(rows))
-	summary, sources, err := c.summarizePrefix(ctx, info, prefix, beforeCall)
+	summary, sources, err := c.summarizePrefix(modelcall.WithSessionProducerKind(ctx, modelcall.ProducerCompactionEnrichment), info, prefix, beforeCall)
 	return applySynthesisResult(record, summary, sources, err)
 }
 

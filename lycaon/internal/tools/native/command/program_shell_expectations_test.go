@@ -3,9 +3,9 @@ package command_test
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -61,22 +62,19 @@ func TestProgramShellProcessInspectionAndOwnership(t *testing.T) {
 	foreignPID := strconv.Itoa(foreignCmd.Process.Pid)
 
 	// Launch a session-owned external background job; $! must be its real OS PID
-	// and accepted by kill and wait, while ps aux, ps -ef and pgrep -f list it
-	// as the session's own job and omit the foreign process.
-	// The pipeline's own grep is a session member whose argv contains the
-	// pattern, and under load it can exec before the ps builtin snapshots the
-	// session. Bracketing the pattern's first digit keeps that self-row from
-	// matching, while a listing of the foreign process still matches through
-	// its PID column.
-	prog := fmt.Sprintf(
-		`external -- /bin/sleep 30 & bgpid=$!; `+
-			`external -- /bin/echo "bgpid=$bgpid"; `+
-			`ps aux | grep "[%c]%s"; `+
-			`ps -ef | grep "$bgpid"; `+
-			`pgrep -f -a "sleep 30"; `+
-			`kill "$bgpid"; wait "$bgpid"; external -- /bin/echo "waited=$?"`,
-		foreignPID[0], foreignPID[1:],
-	)
+	// and accepted by kill and wait, while unfiltered ps aux, ps -ef and
+	// pgrep -f -a listings include it in their PID column and omit the foreign
+	// process's PID.
+	prog := `external -- /bin/sleep 30 & bgpid=$!; ` +
+		`external -- /bin/echo "bgpid=$bgpid"; ` +
+		`external -- /bin/echo "===ps-aux==="; ` +
+		`ps aux; ` +
+		`external -- /bin/echo "===ps-ef==="; ` +
+		`ps -ef; ` +
+		`external -- /bin/echo "===pgrep==="; ` +
+		`pgrep -f -a "sleep 30"; ` +
+		`external -- /bin/echo "===end==="; ` +
+		`kill "$bgpid"; wait "$bgpid"; external -- /bin/echo "waited=$?"`
 	out, err := f.call(t, t.Context(), prog)
 	testutil.FailErr(t, "run process inspection and $! lifecycle", err)
 	outcome := decodeOutcome(t, out)
@@ -96,8 +94,31 @@ func TestProgramShellProcessInspectionAndOwnership(t *testing.T) {
 	if pidNum, convErr := strconv.Atoi(bgPID); convErr != nil || pidNum <= 0 {
 		t.Fatalf("expected $! for external background job to be numeric OS PID, got %q", bgPID)
 	}
-	if strings.Contains(outcome.Stdout, foreignPID) {
-		t.Fatalf("a native listing showed foreign process %s: %q", foreignPID, outcome.Stdout)
+	for _, sec := range []struct {
+		name           string
+		startMarker    string
+		endMarker      string
+		pidCol         int
+		expectedHeader string
+	}{
+		{name: "ps aux", startMarker: "===ps-aux===", endMarker: "===ps-ef===", pidCol: 1, expectedHeader: "USER"},
+		{name: "ps -ef", startMarker: "===ps-ef===", endMarker: "===pgrep===", pidCol: 1, expectedHeader: "UID"},
+		{name: "pgrep -f -a", startMarker: "===pgrep===", endMarker: "===end===", pidCol: 0},
+	} {
+		body, secErr := extractLabeledSection(outcome.Stdout, sec.startMarker, sec.endMarker)
+		if secErr != nil {
+			t.Fatalf("%s section: %v in %q", sec.name, secErr, outcome.Stdout)
+		}
+		pids, parseErr := parseProcessListingPIDs(body, sec.pidCol, sec.expectedHeader)
+		if parseErr != nil {
+			t.Fatalf("parse %s PIDs: %v\nsection:\n%s", sec.name, parseErr, body)
+		}
+		if !slices.Contains(pids, bgPID) {
+			t.Fatalf("%s PID column %v missing owned bgpid %s\nsection:\n%s", sec.name, pids, bgPID, body)
+		}
+		if slices.Contains(pids, foreignPID) {
+			t.Fatalf("%s PID column %v unexpectedly contains foreign PID %s\nsection:\n%s", sec.name, pids, foreignPID, body)
+		}
 	}
 	if !strings.Contains(outcome.Stdout, "[session job") {
 		t.Fatalf("expected ps/pgrep output to mark session-owned job in %q", outcome.Stdout)
@@ -163,5 +184,146 @@ func TestProgramPsCustomHeadersAndUnknownField(t *testing.T) {
 	got := decodeOutcome(t, out)
 	if got.Status == 0 || got.Stdout != "" || got.Stderr != "ps: unknown output field: nonsense\n" {
 		t.Fatalf("unknown field outcome: %+v", got)
+	}
+}
+
+func extractLabeledSection(stdout, startMarker, endMarker string) (string, error) {
+	lines := strings.Split(stdout, "\n")
+	startIdx := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == startMarker {
+			startIdx = i + 1
+			break
+		}
+	}
+	if startIdx < 0 {
+		return "", fmt.Errorf("missing start marker %q", startMarker)
+	}
+	for i := startIdx; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == endMarker {
+			return strings.Join(lines[startIdx:i], "\n"), nil
+		}
+	}
+	return "", fmt.Errorf("missing end marker %q after %q", endMarker, startMarker)
+}
+
+func parseProcessListingPIDs(listing string, pidCol int, expectedHeader string) ([]string, error) {
+	var pids []string
+	headerChecked := expectedHeader == ""
+	for _, rawLine := range strings.Split(listing, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) <= pidCol {
+			return nil, fmt.Errorf("row %q has %d columns, want > %d", line, len(fields), pidCol)
+		}
+		if !headerChecked {
+			if fields[0] != expectedHeader || fields[pidCol] != "PID" {
+				return nil, fmt.Errorf("unexpected header %q (want %s ... PID at col %d)", line, expectedHeader, pidCol+1)
+			}
+			headerChecked = true
+			continue
+		}
+		pids = append(pids, fields[pidCol])
+	}
+	if !headerChecked {
+		return nil, fmt.Errorf("missing %s header in empty listing", expectedHeader)
+	}
+	return pids, nil
+}
+
+func TestParseProcessListingPIDs(t *testing.T) {
+	const foreignPID = "71584"
+
+	cases := []struct {
+		name           string
+		listing        string
+		pidCol         int
+		expectedHeader string
+		wantPIDs       []string
+		wantForeign    bool
+	}{
+		{
+			name: "ps aux VSZ substring collision does not match foreign PID",
+			listing: strings.Join([]string{
+				"USER PID %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND",
+				"1000 71601 0.0 0.0 1971584 1280 - S 17:46 0:00 /bin/sleep 30 [session job #1 71601 running]",
+				"1000 71640 0.0 0.0 1971584 1024 - S 17:46 0:00 /bin/sleep 30",
+			}, "\n"),
+			pidCol:         1,
+			expectedHeader: "USER",
+			wantPIDs:       []string{"71601", "71640"},
+			wantForeign:    false,
+		},
+		{
+			name: "ps aux detects foreign PID in PID column",
+			listing: strings.Join([]string{
+				"USER PID %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND",
+				"1000 71601 0.0 0.0 1971584 1280 - S 17:46 0:00 /bin/sleep 30 [session job #1 71601 running]",
+				"1000 71584 0.0 0.0 123456 512 - S 17:46 0:00 /bin/sleep 30",
+			}, "\n"),
+			pidCol:         1,
+			expectedHeader: "USER",
+			wantPIDs:       []string{"71601", "71584"},
+			wantForeign:    true,
+		},
+		{
+			name: "ps -ef ignores foreign PID outside PID column",
+			listing: strings.Join([]string{
+				"UID PID PPID C STIME TTY TIME CMD",
+				"1000 71601 71584 0.0 17:46 - 0:00 /bin/sleep 30 [session job #1 71601 running]",
+			}, "\n"),
+			pidCol:         1,
+			expectedHeader: "UID",
+			wantPIDs:       []string{"71601"},
+			wantForeign:    false,
+		},
+		{
+			name: "ps -ef detects foreign PID in PID column",
+			listing: strings.Join([]string{
+				"UID PID PPID C STIME TTY TIME CMD",
+				"1000 71601 71500 0.0 17:46 - 0:00 /bin/sleep 30 [session job #1 71601 running]",
+				"1000 71584 1 0.0 17:46 - 0:00 /bin/sleep 30",
+			}, "\n"),
+			pidCol:         1,
+			expectedHeader: "UID",
+			wantPIDs:       []string{"71601", "71584"},
+			wantForeign:    true,
+		},
+		{
+			name: "pgrep -a ignores foreign PID in command arguments",
+			listing: strings.Join([]string{
+				"71601 /bin/sleep 71584 [session job]",
+				"71640 /bin/sleep 1971584",
+			}, "\n"),
+			pidCol:      0,
+			wantPIDs:    []string{"71601", "71640"},
+			wantForeign: false,
+		},
+		{
+			name: "pgrep -a detects foreign PID in PID column",
+			listing: strings.Join([]string{
+				"71601 /bin/sleep 30 [session job]",
+				"71584 /bin/sleep 30",
+			}, "\n"),
+			pidCol:      0,
+			wantPIDs:    []string{"71601", "71584"},
+			wantForeign: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseProcessListingPIDs(tc.listing, tc.pidCol, tc.expectedHeader)
+			testutil.FailErr(t, "parse listing PIDs", err)
+			if !slices.Equal(got, tc.wantPIDs) {
+				t.Fatalf("parseProcessListingPIDs() = %v, want %v", got, tc.wantPIDs)
+			}
+			if gotForeign := slices.Contains(got, foreignPID); gotForeign != tc.wantForeign {
+				t.Fatalf("foreign PID %s detected = %v, want %v (pids=%v)", foreignPID, gotForeign, tc.wantForeign, got)
+			}
+		})
 	}
 }

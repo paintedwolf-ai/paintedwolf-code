@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -160,5 +161,63 @@ func TestHandleUpdateApprovalsUpdatesGlobalAndProjectPosture(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("target=%s status=%d body=%s", target, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestHandleUpdateAndGetLimitsPreserveStoredPreferenceAndCapEffectiveCeiling(t *testing.T) {
+	deps := apitestdeps.Deps{}
+	apitestdeps.Fill(t, &deps)
+	h := &Handler{
+		Deps: Deps{
+			Events:   deps.Events,
+			Projects: deps.Projects,
+			Sessions: deps.Sessions,
+			Service:  deps.Settings,
+		},
+		responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler)},
+	}
+
+	// Patch a value above the 524,288 derived ceiling: stored preference is preserved,
+	// effective DTO returned by PATCH and GET is capped at 524,288.
+	patchReq := httptest.NewRequest(http.MethodPatch, "/v1/settings/limits", strings.NewReader(`{"max_tool_result_bytes":2000000}`))
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchRec := httptest.NewRecorder()
+	h.HandleUpdateLimits(patchRec, patchReq)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("PATCH status=%d body=%s", patchRec.Code, patchRec.Body.String())
+	}
+	var patchDTO wire.SettingsLimitsResponse
+	testutil.FailErr(t, "decode PATCH response", json.Unmarshal(patchRec.Body.Bytes(), &patchDTO))
+	if patchDTO.MaxToolResultBytes != 524288 {
+		t.Fatalf("PATCH effective max_tool_result_bytes = %d want 524288", patchDTO.MaxToolResultBytes)
+	}
+	if stored := deps.Settings.Limits.Get(llm.SettingsScopeGlobal, ""); stored.MaxToolResultBytes != 2000000 {
+		t.Fatalf("stored preference max_tool_result_bytes = %d want 2000000", stored.MaxToolResultBytes)
+	}
+
+	getReq := httptest.NewRequest(http.MethodGet, "/v1/settings/limits", nil)
+	getRec := httptest.NewRecorder()
+	h.HandleGetLimits(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET status=%d body=%s", getRec.Code, getRec.Body.String())
+	}
+	var getDTO wire.SettingsLimitsResponse
+	testutil.FailErr(t, "decode GET response", json.Unmarshal(getRec.Body.Bytes(), &getDTO))
+	if getDTO.MaxToolResultBytes != 524288 {
+		t.Fatalf("GET effective max_tool_result_bytes = %d want 524288", getDTO.MaxToolResultBytes)
+	}
+
+	// Smaller positive override remains effective.
+	smallReq := httptest.NewRequest(http.MethodPatch, "/v1/settings/limits", strings.NewReader(`{"max_tool_result_bytes":123456}`))
+	smallReq.Header.Set("Content-Type", "application/json")
+	smallRec := httptest.NewRecorder()
+	h.HandleUpdateLimits(smallRec, smallReq)
+	if smallRec.Code != http.StatusOK {
+		t.Fatalf("PATCH small status=%d body=%s", smallRec.Code, smallRec.Body.String())
+	}
+	var smallDTO wire.SettingsLimitsResponse
+	testutil.FailErr(t, "decode small PATCH response", json.Unmarshal(smallRec.Body.Bytes(), &smallDTO))
+	if smallDTO.MaxToolResultBytes != 123456 {
+		t.Fatalf("small effective max_tool_result_bytes = %d want 123456", smallDTO.MaxToolResultBytes)
 	}
 }

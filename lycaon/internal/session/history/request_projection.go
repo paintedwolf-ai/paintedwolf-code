@@ -24,7 +24,7 @@ func isCompactionHeadRow(row api.Message, viewByID map[string]api.Message) bool 
 
 func isProjectedHistoryMetadata(row api.Message) bool {
 	return isCompactionSummaryOrCheckpoint(row) ||
-		row.ID == historyCoverageNoticeID ||
+		messageview.IsHistoryCoverageNotice(row) ||
 		row.ID == "host-context-trim-notice" ||
 		row.ID == "host-skill-procedure" ||
 		row.ID == "host-skill-pointer"

@@ -74,7 +74,7 @@ var errEmptyDraft = errors.New("lite model returned an empty draft")
 func (s *Handler) draftCommitMessage(ctx context.Context, dir, diff string) (string, error) {
 	summarizer := s.CommitDrafter
 	if summarizer == nil {
-		if !llm.ProviderUtilityCallsEnabled() {
+		if !s.LLMService.UtilityCallsEnabled() {
 			return "", compaction.ErrNoLiteProvider
 		}
 		summarizer = s.LLMService.BindSummarizer(&llm.RegistrySummarizer{

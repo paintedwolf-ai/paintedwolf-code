@@ -28,14 +28,15 @@ func canonicalTailBounds(cfg compaction.CompactionConfig) tailWindowBounds {
 }
 
 func (m *Service) readBoundedCanonicalTail(ctx context.Context, sessionID string, bounds tailWindowBounds) ([]api.Message, error) {
-	tail, _, err := m.readCanonicalTail(ctx, sessionID, bounds, nil)
+	tail, _, _, err := m.readCanonicalTailWithLimit(ctx, sessionID, bounds, nil)
 	return tail, err
 }
 
-// readCanonicalTail reads backward through complete exchanges until stop or a
-// hard bound; truncated reports that a hard bound ended the read. The latest
-// exchange is admitted whole, and a bound never strands a result from its call.
-func (m *Service) readCanonicalTail(ctx context.Context, sessionID string, bounds tailWindowBounds, stop func(api.Message) bool) ([]api.Message, bool, error) {
+// readCanonicalTailWithLimit reads backward through complete exchanges until
+// stop or a hard bound; truncated reports that a hard bound ended the read and
+// limitDim names the binding dimension. The latest exchange is admitted whole,
+// and a bound never strands a result from its call.
+func (m *Service) readCanonicalTailWithLimit(ctx context.Context, sessionID string, bounds tailWindowBounds, stop func(api.Message) bool) ([]api.Message, bool, string, error) {
 	if bounds.maxRows <= 0 {
 		bounds.maxRows = UncompactedLimit
 	}
@@ -44,13 +45,14 @@ func (m *Service) readCanonicalTail(ctx context.Context, sessionID string, bound
 	var rowsCount, usedTokens, usedBytes int
 	needExchange := true
 	stopped, truncated := false, false
+	limitDim := ""
 	for !stopped && !truncated {
 		page, err := m.transcriptStore.ReadMessageWindow(ctx, sessionID, messageview.MessageWindow{
 			BeforeOrd: beforeOrd,
 			Limit:     UncompactedLimit,
 		})
 		if err != nil {
-			return nil, false, err
+			return nil, false, "", err
 		}
 		if len(page) == 0 {
 			break
@@ -65,8 +67,15 @@ func (m *Service) readCanonicalTail(ctx context.Context, sessionID string, bound
 					stopped = true
 					break
 				}
-				if rowsCount >= bounds.maxRows || (bounds.maxTokens > 0 && usedTokens+msgTokens > bounds.maxTokens) || (bounds.maxBytes > 0 && usedBytes+msgBytes > bounds.maxBytes) {
-					truncated = true
+				switch {
+				case rowsCount >= bounds.maxRows:
+					truncated, limitDim = true, cutoffLimitRows
+				case bounds.maxTokens > 0 && usedTokens+msgTokens > bounds.maxTokens:
+					truncated, limitDim = true, cutoffLimitTokens
+				case bounds.maxBytes > 0 && usedBytes+msgBytes > bounds.maxBytes:
+					truncated, limitDim = true, cutoffLimitBytes
+				}
+				if truncated {
 					break
 				}
 			}
@@ -91,7 +100,60 @@ func (m *Service) readCanonicalTail(ctx context.Context, sessionID string, bound
 	if len(out) > 0 && out[0].Ord > 1 {
 		out = out[completeExchangeStart(out, 0):]
 	}
-	return out, truncated, nil
+	return out, truncated, limitDim, nil
+}
+
+// trimCanonicalTail applies the same backward exchange-preserving hard bounds
+// as readCanonicalTailWithLimit directly over an already-captured canonical
+// snapshot.
+func trimCanonicalTail(canonical []api.Message, bounds tailWindowBounds, stop func(api.Message) bool) ([]api.Message, bool) {
+	out, truncated, _ := trimCanonicalTailWithLimit(canonical, bounds, stop)
+	return out, truncated
+}
+
+func trimCanonicalTailWithLimit(canonical []api.Message, bounds tailWindowBounds, stop func(api.Message) bool) ([]api.Message, bool, string) {
+	if len(canonical) == 0 {
+		return nil, false, ""
+	}
+	if bounds.maxRows <= 0 {
+		bounds.maxRows = UncompactedLimit
+	}
+	var rowsCount, usedTokens, usedBytes int
+	needExchange := true
+	truncated := false
+	limitDim := ""
+	admittedStart := len(canonical)
+	for i := len(canonical) - 1; i >= 0; i-- {
+		msgTokens := estimateSingleMessageTokens(canonical[i])
+		msgBytes := estimateSingleMessageBytes(canonical[i])
+		halted := stop != nil && stop(canonical[i])
+		if !needExchange {
+			if halted {
+				break
+			}
+			switch {
+			case rowsCount >= bounds.maxRows:
+				truncated, limitDim = true, cutoffLimitRows
+			case bounds.maxTokens > 0 && usedTokens+msgTokens > bounds.maxTokens:
+				truncated, limitDim = true, cutoffLimitTokens
+			case bounds.maxBytes > 0 && usedBytes+msgBytes > bounds.maxBytes:
+				truncated, limitDim = true, cutoffLimitBytes
+			}
+			if truncated {
+				break
+			}
+		}
+		admittedStart = i
+		needExchange = canonical[i].Role == api.MessageRoleTool || api.DraftRecoveryTarget(canonical[i]) != ""
+		rowsCount++
+		usedTokens += msgTokens
+		usedBytes += msgBytes
+	}
+	out := append([]api.Message(nil), canonical[admittedStart:]...)
+	if len(out) > 0 && out[0].Ord > 1 {
+		out = out[completeExchangeStart(out, 0):]
+	}
+	return out, truncated, limitDim
 }
 
 func (m *Service) readBoundedSuffix(ctx context.Context, sessionID string, afterOrd int64, bounds tailWindowBounds) ([]api.Message, bool, error) {
@@ -160,6 +222,29 @@ func (m *Service) restoreCanonicalTail(ctx context.Context, sess *api.Session, v
 	return tail, true, nil
 }
 
+func restoreCanonicalTailFromCanonical(view *store.CompactionView, canonical []api.Message, currentIntent *api.Message, cfg compaction.CompactionConfig) ([]api.Message, bool) {
+	if view == nil || view.Continuation == nil || view.Continuation.Window <= 0 || cfg.ModelContextWindow <= view.Continuation.Window || cfg.TargetTokens <= 0 {
+		return nil, false
+	}
+	bounds := canonicalTailBounds(cfg)
+	bounds.maxTokens = cfg.TargetTokens
+	bounds.maxBytes = min(4<<20, max(64<<10, cfg.TargetTokens*4))
+	tail, _ := trimCanonicalTail(canonical, bounds, nil)
+	if len(tail) == 0 {
+		return nil, false
+	}
+	if tail[0].Ord <= 1 {
+		return tail, true
+	}
+	if tail[0].Ord > view.Continuation.ThroughOrd {
+		return nil, false
+	}
+	if currentIntent != nil && api.IsUserIntentMessage(*currentIntent) {
+		tail = messageview.PreserveRequestIntent(tail, []api.Message{*currentIntent})
+	}
+	return tail, true
+}
+
 func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Session, view *store.CompactionView, history []api.Message, cfg compaction.CompactionConfig) ([]api.Message, bool) {
 	if view == nil || view.Continuation == nil || view.Continuation.Window <= 0 || cfg.ModelContextWindow <= view.Continuation.Window || cfg.TargetTokens <= 0 {
 		return nil, false
@@ -189,10 +274,10 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 	alloc := workingSetAllocation{rows: len(tail) + 1, tokens: budget, bytes: math.MaxInt / 2}
 	exchangeBounds := indexDraftExchanges(tail)
 	m.cutoffs.update(sess.ID, m.cutoffKey(ctx, sess, cfg, view), tail, func(st *cutoffState) {
-		at, advanced := selectCutoff(tail, alloc, st.tail.ord)
+		at, advanced, dim := selectCutoffWithDimension(tail, alloc, st.tail.ord)
 		tail = tail[at:]
 		if advanced {
-			st.note(cutoffTailAdvanced)
+			st.note(cutoffTailAdvanced, dim)
 		}
 		st.tail = exchangeBounds.mark(tail[0])
 	})

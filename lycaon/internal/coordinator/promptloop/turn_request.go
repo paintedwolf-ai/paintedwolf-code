@@ -125,6 +125,10 @@ func (l *modelTurn) buildTurnRequest(
 	}
 	// Detach the request from mutable history.
 	messages = append([]api.Message(nil), messages...)
+	producerKind := modelcall.ProducerCoordinator
+	if sess != nil && sess.IsWorkerChild() {
+		producerKind = modelcall.ProducerWorker
+	}
 	req := modelcall.CompletionRequest{
 		Messages: messages,
 		Debug: modelcall.RequestDebug{
@@ -140,6 +144,7 @@ func (l *modelTurn) buildTurnRequest(
 			Iteration:         currentModelIteration(st, iterIndex),
 			MaxIterations:     maxIter,
 			WorkflowRevision:  frameValue.WorkflowRevision,
+			ProducerKind:      producerKind,
 			CommandGuidance:   l.buildCommandGuidanceDebug(ctx, sess, reader, frameValue),
 			ReaderFingerprint: reader.Fingerprint(),
 		},
@@ -149,6 +154,7 @@ func (l *modelTurn) buildTurnRequest(
 	}
 	req.Tools = turnTools
 	req.ToolUse = toolUse
+	req.Provenance = modelcall.BuildPromptProvenance(req.Messages, req.Tools, sessionID, sess.AgentType, fmt.Sprintf("wf:%d", frameValue.WorkflowRevision))
 	var policyBinding tools.AgentPolicyBinding
 	if l.Context.Deps.PrepareAgentPolicy != nil {
 		var bindErr error

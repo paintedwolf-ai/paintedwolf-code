@@ -1610,6 +1610,13 @@ CREATE TABLE IF NOT EXISTS compaction_spill_refs (
     PRIMARY KEY (session_id, rel_path)
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE IF NOT EXISTS pending_compaction_spill_refs (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    rel_path TEXT NOT NULL,
+    PRIMARY KEY (session_id, rel_path)
+) STRICT, WITHOUT ROWID;
+
 -- Invocation receipts bind every dispatched tool call to its subsystem owner.
 CREATE TABLE IF NOT EXISTS invocation_receipts (
     id TEXT PRIMARY KEY,
@@ -3093,6 +3100,28 @@ CREATE TABLE IF NOT EXISTS compaction_views (
 CREATE INDEX IF NOT EXISTS idx_compaction_views_covered_message
     ON compaction_views(covered_through_message_id);
 
+-- Bounded durable staged enrichment candidate per session, owning its spills until promotion or discard.
+CREATE TABLE IF NOT EXISTS pending_compaction_enrichments (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    source_generation INTEGER NOT NULL CHECK (source_generation >= 0),
+    episode_id TEXT NOT NULL CHECK (episode_id != ''),
+    chunk_revision INTEGER NOT NULL CHECK (chunk_revision >= 0),
+    covered_through_ord INTEGER NOT NULL CHECK (covered_through_ord >= 0),
+    covered_through_message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+    source_seq INTEGER NOT NULL CHECK (source_seq >= 0),
+    view_json TEXT NOT NULL CHECK (view_json != '' AND json_valid(view_json)),
+    tokens_before INTEGER NOT NULL DEFAULT 0,
+    tokens_after INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    CHECK (
+        (covered_through_ord = 0 AND covered_through_message_id IS NULL) OR
+        (covered_through_ord > 0 AND covered_through_message_id IS NOT NULL)
+    )
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_pending_compaction_enrichments_covered_message
+    ON pending_compaction_enrichments(covered_through_message_id);
+
 -- Bounded memo for the last unproductive session summary; no canonical content.
 CREATE TABLE IF NOT EXISTS compaction_attempts (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -4466,6 +4495,7 @@ CREATE INDEX IF NOT EXISTS idx_invocation_receipts_project_fk ON invocation_rece
 CREATE INDEX IF NOT EXISTS idx_message_attachment_refs_project_blob ON message_attachment_refs(project_id, blob_id);
 CREATE INDEX IF NOT EXISTS idx_message_spill_refs_project_path ON message_spill_refs(project_id, rel_path);
 CREATE INDEX IF NOT EXISTS idx_compaction_spill_refs_project_path ON compaction_spill_refs(project_id, rel_path);
+CREATE INDEX IF NOT EXISTS idx_pending_compaction_spill_refs_project_path ON pending_compaction_spill_refs(project_id, rel_path);
 CREATE INDEX IF NOT EXISTS idx_project_promotions_root_fk ON project_promotions(root_id);
 CREATE INDEX IF NOT EXISTS idx_prompt_attachment_admissions_project_blob ON prompt_attachment_admissions(project_id, blob_id);
 CREATE INDEX IF NOT EXISTS idx_prompt_submissions_project_fk ON prompt_submissions(project_id);

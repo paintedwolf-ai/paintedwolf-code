@@ -83,7 +83,7 @@ func TestRestoredRequestNamesOmittedHistory(t *testing.T) {
 	if len(restored.Messages) != 3 || restored.Messages[0].ID != opener.ID || restored.Messages[1].ID != historyCoverageNoticeID || restored.Messages[2].ID != latest.ID {
 		t.Fatalf("restored history = %+v", restored.Messages)
 	}
-	want, err := omissionNotice(t.Context(), nil, &api.Session{}, historyCoverageNoticeID, 3, 3)
+	want, err := omissionNoticeForRecall(t.Context(), false, historyCoverageNoticeID, 3, 3)
 	testutil.FailErr(t, "render missing interval", err)
 	if restored.Messages[1].Content != want.Content {
 		t.Fatal("omission did not identify missing history")

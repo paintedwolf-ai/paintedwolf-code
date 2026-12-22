@@ -1,0 +1,30 @@
+# Independent YAML allowance manifest for PC03 RE04 host cells.
+# Budgets are pinned independently of candidate serializers and cross-checked
+# against shipped YAML configs (compaction.yaml, prompt-budgets.yaml,
+# file-briefing.yaml, summarize.yaml).
+cells:
+  re04-host-smoke:
+    workload_id: re04_host_smoke
+    window_cell_id: 131k_auto
+    window_source: auto
+    physical_window_tokens: 131072
+    effective_live_budget_tokens: 98304
+    allowed_routes:
+      - /chat/completions
+    expected_coordinator_sends: 2
+    max_input_tokens_per_send: 98304
+    min_recall_handles: 1
+    min_cache_read_tokens: 1
+
+  re04-40call:
+    workload_id: review_short
+    window_cell_id: 131k_explicit
+    window_source: explicit
+    physical_window_tokens: 131072
+    effective_live_budget_tokens: 98304
+    allowed_routes:
+      - /chat/completions
+    expected_coordinator_sends: 40
+    max_input_tokens_per_send: 98304
+    min_recall_handles: 6
+    min_cache_read_tokens: 1

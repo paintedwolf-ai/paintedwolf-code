@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/workscope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -18,6 +19,7 @@ type WaitsDeps struct {
 type Waits struct {
 	depsMu        sync.RWMutex
 	deps          WaitsDeps
+	cacheRefresh  *cacherefresh.Manager
 	sleep         sessionSleeps
 	timerWork     workscope.Group
 	Policy        *HostWakePolicy
@@ -29,6 +31,22 @@ type Waits struct {
 }
 
 func (l *Waits) setDeps(deps WaitsDeps) { l.depsMu.Lock(); l.deps = deps; l.depsMu.Unlock() }
+func (l *Waits) SetCacheRefresh(mgr *cacherefresh.Manager) {
+	if l == nil {
+		return
+	}
+	l.depsMu.Lock()
+	l.cacheRefresh = mgr
+	l.depsMu.Unlock()
+}
+func (l *Waits) cacheRefreshManager() *cacherefresh.Manager {
+	if l == nil {
+		return nil
+	}
+	l.depsMu.RLock()
+	defer l.depsMu.RUnlock()
+	return l.cacheRefresh
+}
 func (l *Waits) loopDeps() WaitsDeps {
 	if l == nil {
 		return WaitsDeps{}
@@ -51,6 +69,9 @@ func (l *Waits) RewindSleep(ctx context.Context, sessionID string) {
 	l.interruptSleep(ctx, sessionID, "session rewind")
 }
 func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string) {
+	if cr := l.cacheRefreshManager(); cr != nil {
+		cr.CancelSession(strings.TrimSpace(sessionID))
+	}
 	l.Subscriptions.interruptParkedProgram(ctx, sessionID, true)
 	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "interrupted", cause)
 	l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), api.WakeReasonPromptInterrupted)
@@ -116,6 +137,9 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, hostTurn b
 		loopLogSleep(sessionID, "turn_complete_wait", "wait() called", time.Time{})
 		return UserTurnContinues
 	}
+	if cr := l.cacheRefreshManager(); cr != nil {
+		cr.CancelSession(strings.TrimSpace(sessionID))
+	}
 	if l.parkForActiveHold(ctx, sessionID) {
 		return UserTurnContinues
 	}
@@ -158,6 +182,9 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, hostTurn b
 func (l *Waits) breakSleep(ctx context.Context, sessionID, reason string, preserveDeadline bool) {
 	if l == nil {
 		return
+	}
+	if cr := l.cacheRefreshManager(); cr != nil {
+		cr.CancelSession(strings.TrimSpace(sessionID))
 	}
 	st := l.sleep.state(sessionID)
 	st.mu.Lock()

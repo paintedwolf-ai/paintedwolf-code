@@ -1,6 +1,9 @@
 package loopwake
 
-import "github.com/lycaon/lycaon/internal/actionoutcome"
+import (
+	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
+)
 
 type LoopEngine struct {
 	Outcomes      actionoutcome.Sessions
@@ -90,4 +93,15 @@ func (l *LoopEngine) SetDeps(deps LoopDeps) {
 	l.Waits.setDeps(WaitsDeps{PublishWaitLease: deps.PublishWaitLease})
 	l.Nudges.setDeps(NudgesDeps{BoardWillForceInject: deps.BoardWillForceInject, CoordinatorFrame: deps.CoordinatorFrame, GetSession: deps.GetSession, HasQueuedKick: deps.HasQueuedKick, OnLoopQuiescent: deps.OnLoopQuiescent, QueueInform: deps.QueueInform})
 	l.Admission.setDeps(AdmissionDeps{GetSession: deps.GetSession, IsCoordinatorSession: deps.IsCoordinatorSession, IsEscalated: deps.IsEscalated, Limits: deps.Limits})
+}
+
+// SetCacheRefresh attaches the host prompt-cache refresh manager so durable
+// host-managed parks transfer transient prefixes and resume/interrupt/close
+// paths immediately settle or cancel them.
+func (l *LoopEngine) SetCacheRefresh(mgr *cacherefresh.Manager) {
+	if l == nil {
+		return
+	}
+	l.Subscriptions.SetCacheRefresh(mgr)
+	l.Waits.SetCacheRefresh(mgr)
 }

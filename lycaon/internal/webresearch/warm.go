@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/webindex"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -56,7 +57,9 @@ type Warmer struct {
 	cfg       *ConfigStore
 	// Plane limits utility-model concurrency.
 	Plane *llm.UtilityPlane
-	Cost  cost.CostTracker
+	// UtilityCallsEnabled checks the host-scoped utility-call policy when set.
+	UtilityCallsEnabled func() bool
+	Cost                cost.CostTracker
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -106,7 +109,11 @@ func (w *Warmer) caps() WarmCaps {
 }
 
 func (w *Warmer) summarizer(projectID, projectDir string) compaction.Summarizer {
-	if w.registry == nil || w.policy == nil || !llm.ProviderUtilityCallsEnabled() {
+	utilityEnabled := llm.ProviderUtilityCallsEnabled
+	if w.UtilityCallsEnabled != nil {
+		utilityEnabled = w.UtilityCallsEnabled
+	}
+	if w.registry == nil || w.policy == nil || !utilityEnabled() {
 		return nil
 	}
 	scope := llm.SettingsScopeGlobal
@@ -125,15 +132,16 @@ func (w *Warmer) summarizer(projectID, projectDir string) compaction.Summarizer 
 		return nil
 	}
 	return &llm.RegistrySummarizer{
-		Registry:   w.registry,
-		Policy:     w.policy,
-		Scope:      scope,
-		ProjectID:  projectID,
-		ProjectDir: projectDir,
-		Cost:       w.Cost,
-		Purpose:    "warm_seed",
-		Class:      llm.UtilityClassOverlay,
-		Plane:      w.Plane,
+		Registry:     w.registry,
+		Policy:       w.policy,
+		Scope:        scope,
+		ProjectID:    projectID,
+		ProjectDir:   projectDir,
+		Cost:         w.Cost,
+		Purpose:      "warm_seed",
+		ProducerKind: modelcall.ProducerWarmSeed,
+		Class:        llm.UtilityClassOverlay,
+		Plane:        w.Plane,
 	}
 }
 

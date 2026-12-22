@@ -1254,6 +1254,26 @@ type PendingCheckpointScopes struct {
 	CreatedAt    string `json:"created_at"`
 }
 
+type PendingCompactionEnrichments struct {
+	SessionID               string         `json:"session_id"`
+	SourceGeneration        int64          `json:"source_generation"`
+	EpisodeID               string         `json:"episode_id"`
+	ChunkRevision           int64          `json:"chunk_revision"`
+	CoveredThroughOrd       int64          `json:"covered_through_ord"`
+	CoveredThroughMessageID sql.NullString `json:"covered_through_message_id"`
+	SourceSeq               int64          `json:"source_seq"`
+	ViewJson                string         `json:"view_json"`
+	TokensBefore            int64          `json:"tokens_before"`
+	TokensAfter             int64          `json:"tokens_after"`
+	CreatedAt               string         `json:"created_at"`
+}
+
+type PendingCompactionSpillRefs struct {
+	SessionID string `json:"session_id"`
+	ProjectID string `json:"project_id"`
+	RelPath   string `json:"rel_path"`
+}
+
 type People struct {
 	ID        string `json:"id"`
 	Role      string `json:"role"`

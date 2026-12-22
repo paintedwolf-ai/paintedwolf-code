@@ -153,6 +153,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		r.WebWarmer.Cost = r.deps.Providers.Costs
 		if r.deps.Providers.Service != nil {
 			r.WebWarmer.Plane = r.deps.Providers.Service.Utility
+			r.WebWarmer.UtilityCallsEnabled = r.deps.Providers.Service.UtilityCallsEnabled
 		}
 		r.deps.Sessions.Manager.Chats.Research.SetWarmer(r.WebWarmer)
 		r.WarmRunner = &webresearch.WarmRunner{

@@ -229,10 +229,12 @@ func sessionWallClockTimeout(sec, defaultSec int) time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
-// ApplyDerivedSessionLimits fills zero continuous-budget fields from
-// ScaleLimitsFromTrueWindow. Non-zero overlay values win.
+// ApplyDerivedSessionLimits applies derived continuous-budget ceilings without
+// mutating stored preferences: zero uses the derived ceiling, and for
+// MaxToolResultBytes any positive configured override is capped at the derived
+// ceiling while smaller explicit overrides remain effective.
 func ApplyDerivedSessionLimits(lim SessionLimits, derived llm.SessionLimitFields) SessionLimits {
-	if lim.MaxToolResultBytes <= 0 {
+	if lim.MaxToolResultBytes <= 0 || (derived.MaxToolResultBytes > 0 && lim.MaxToolResultBytes > derived.MaxToolResultBytes) {
 		lim.MaxToolResultBytes = derived.MaxToolResultBytes
 	}
 	if lim.MaxCoordinatorLoopCycles <= 0 {

@@ -103,7 +103,26 @@ func (l *WaitDeliveries) runWaitResumeAsync(ctx context.Context, sessionID strin
 	})
 }
 func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, winner *waitWinner) {
-	if winner == nil || l.Turns.hostTurnBlocked(ctx, sessionID) || !l.sameWaitWinner(sessionID, winner) || !winner.deliveryActive.CompareAndSwap(false, true) {
+	if winner == nil || winner.retryScheduled.Load() || l.Turns.hostTurnBlocked(ctx, sessionID) || !l.sameWaitWinner(sessionID, winner) {
+		return
+	}
+	if _, loaded := l.Turns.promptActive.LoadOrStore(sessionID, struct{}{}); loaded {
+		return
+	}
+	redrain := false
+	defer func() {
+		if redrain {
+			l.Turns.releasePromptActiveAndRedrain(ctx, sessionID)
+			return
+		}
+		l.Turns.promptActive.Delete(sessionID)
+	}()
+	// Recheck winner identity, retry backoff, and host-turn block after acquiring promptActive.
+	if winner.retryScheduled.Load() || l.Turns.hostTurnBlocked(ctx, sessionID) || !l.sameWaitWinner(sessionID, winner) {
+		redrain = !l.sameWaitWinner(sessionID, winner)
+		return
+	}
+	if !winner.deliveryActive.CompareAndSwap(false, true) {
 		return
 	}
 	defer winner.deliveryActive.Store(false)
@@ -123,6 +142,7 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 			result = actionoutcome.WakeResult(api.WakeReasonLookupFailed)
 		}
 		winner.handoff.Resolve(result)
+		redrain = true
 		return
 	}
 	if !l.Turns.hostTurnBlocked(ctx, sessionID) {

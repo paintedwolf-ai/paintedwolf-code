@@ -159,3 +159,166 @@ func TestSpillRecoveryUsesRetainedByteBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestFitTruncatedToolOutputWithBannerTinyLimitsPreserveIndicator(t *testing.T) {
+	preview := strings.Repeat("狼", 200)
+	const code = "TOOL_OUTPUT_TRUNCATED"
+	const hint = "Full output spilled to tool-output/abc.txt; read with sed -n '1,50p' tool-output/abc.txt."
+	facts := compactSpillFacts{spillPath: "tool-output/abc.txt", commandReachable: true}
+
+	for _, tc := range []struct {
+		name     string
+		maxBytes int
+		wantSub  string
+	}{
+		{"full_banner_plus_body", 512, "Code: TOOL_OUTPUT_TRUNCATED"},
+		{"compact_with_code", 40, "[truncated] Code: TOOL_OUTPUT_TRUNCATED"},
+		{"code_only_tight", 28, "Code: TOOL_OUTPUT_TRUNCATED"},
+		{"marker_only_very_tiny", 16, "[truncated]"},
+		{"sub_marker_tiny", 5, "[trun"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := fitTruncatedToolOutputWithBanner(preview, preview, code, hint, facts, tc.maxBytes)
+			if len(got) > tc.maxBytes {
+				t.Fatalf("len=%d exceeds maxBytes=%d: %q", len(got), tc.maxBytes, got)
+			}
+			if !strings.Contains(got, tc.wantSub) {
+				t.Fatalf("expected %q in %q", tc.wantSub, got)
+			}
+		})
+	}
+}
+
+func TestCompactSpillBannerUsesStructuredReachabilityAndResolvesStoredPayload(t *testing.T) {
+	root := testutil.CheckoutRoot(t)
+	loader, err := oar.NewLoader(filepath.Join(root, "schemas"))
+	testutil.FailErr(t, "create loader", err)
+	rules, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "load policy", err)
+	hintCfg := loadCoordinatorTestHintConfig(t)
+	nextSteps := tools.HintNextStepsResolver(rules)
+
+	extractRel := func(s string) string {
+		prefix := tooloutput.ToolOutputSpillDir + "/"
+		idx := strings.Index(s, prefix)
+		if idx < 0 {
+			return ""
+		}
+		rest := s[idx:]
+		if end := strings.IndexAny(rest, " \t\r\n\"'`;,)("); end >= 0 {
+			return rest[:end]
+		}
+		return rest
+	}
+
+	t.Run("command_unavailable_omits_command_and_locator_resolves_screened_payload", func(t *testing.T) {
+		dataDir := t.TempDir()
+		screened := "token=[REDACTED]\n" + strings.Repeat("safe-line\n", 400)
+		raw := "token=SECRET_RAW\n" + strings.Repeat("safe-line\n", 400)
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(nil))
+		loop := NewPromptLoopForTest(PromptLoopDeps{
+			Closeout: CloseoutDeps{HintConfig: hintCfg, HintNextSteps: nextSteps},
+			Tools:    ToolsDeps{DataDir: dataDir},
+		})
+		got := loop.Tools.truncateToolResultForSession(ctx, "read", toolResultStorageProjection{content: screened}, raw, 512, 0, &api.Session{
+			ID:        "s-nocmd",
+			ProjectID: "proj-nocmd",
+		})
+		if len(got.content) > 512 {
+			t.Fatalf("len=%d exceeds 512 cap", len(got.content))
+		}
+		if strings.Contains(got.content, "SECRET_RAW") || !strings.Contains(got.content, "[REDACTED]") {
+			t.Fatalf("must preserve screened projection without raw secret: %q", got.content)
+		}
+		if strings.Contains(got.content, "sed -n") {
+			t.Fatalf("command-unavailable case must not invent sed command: %q", got.content)
+		}
+		rel := extractRel(got.content)
+		if rel == "" {
+			t.Fatalf("missing host-relative spill locator: %q", got.content)
+		}
+		diskRaw, err := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(dataDir, "proj-nocmd"), rel))
+		testutil.FailErr(t, "read spilled file via recovered locator", err)
+		recovered, err := zstdcodec.Decompress(diskRaw)
+		testutil.FailErr(t, "decompress spilled file", err)
+		if string(recovered) != screened {
+			t.Fatalf("recovered spill len=%d want screened len=%d", len(recovered), len(screened))
+		}
+	})
+
+	t.Run("capped_spill_with_reachable_command_includes_operand_and_resolves_stored_payload", func(t *testing.T) {
+		dataDir := t.TempDir()
+		screened := "token=[REDACTED]\n" + strings.Repeat("capped-line\n", 400) // ~4800 bytes > 1024 spill cap
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "sed" }))
+		loop := NewPromptLoopForTest(PromptLoopDeps{
+			Closeout: CloseoutDeps{HintConfig: hintCfg, HintNextSteps: nextSteps},
+			Tools:    ToolsDeps{DataDir: dataDir},
+		})
+		got := loop.Tools.truncateToolResultForSession(ctx, "command", toolResultStorageProjection{content: screened}, screened, 512, 1024, &api.Session{
+			ID:        "s-capped",
+			ProjectID: "proj-capped",
+		})
+		if len(got.content) > 512 {
+			t.Fatalf("len=%d exceeds 512 cap: %q", len(got.content), got.content)
+		}
+		if !strings.Contains(got.content, "Code: TOOL_OUTPUT_SPILL_CAPPED") {
+			t.Fatalf("expected TOOL_OUTPUT_SPILL_CAPPED code: %q", got.content)
+		}
+		rel := extractRel(got.content)
+		if rel == "" {
+			t.Fatalf("missing host-relative spill locator: %q", got.content)
+		}
+		wantCmd := "sed -n '1,50p' " + rel
+		if !strings.Contains(got.content, wantCmd) {
+			t.Fatalf("expected complete command with file operand %q in %q", wantCmd, got.content)
+		}
+		diskRaw, err := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(dataDir, "proj-capped"), rel))
+		testutil.FailErr(t, "read capped spill via recovered locator", err)
+		recovered, err := zstdcodec.Decompress(diskRaw)
+		testutil.FailErr(t, "decompress capped spill", err)
+		if !strings.Contains(string(recovered), "[REDACTED]") || len(recovered) == 0 {
+			t.Fatalf("recovered capped spill missing screened content: len=%d", len(recovered))
+		}
+	})
+}
+
+// TestTruncateToolResultForSessionStructuredJSONNeverByteCut verifies that the
+// upstream spill/truncation path:
+//  1. fits an already-fitting structured JSON preview cleanly under the compact
+//     banner budget without byte-cutting JSON, and
+//  2. emits an explicit TOOL_RESULT_TOO_LARGE refusal when a small positive body
+//     budget cannot fit the structured JSON object.
+func TestTruncateToolResultForSessionStructuredJSONNeverByteCut(t *testing.T) {
+	dataDir := t.TempDir()
+	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Closeout: CloseoutDeps{HintConfig: loadCoordinatorTestHintConfig(t)},
+		Tools:    ToolsDeps{DataDir: dataDir},
+	})
+	sess := &api.Session{ID: "s-json-spill", ProjectID: "p-json-spill"}
+
+	// 1. Small positive body budget unable to fit structured JSON must fail closed
+	//    with TOOL_RESULT_TOO_LARGE rather than byte-cutting JSON into invalid syntax.
+	unshrinkable := `{"program_id":"00000000-0000-0000-0000-000000000001","state":"completed","status":0,"stdout":"` + strings.Repeat("x", 600) + `"}`
+	gotRefuse := loop.Tools.truncateToolResultForSession(t.Context(), "command", toolResultStorageProjection{content: unshrinkable}, unshrinkable, 240, 0, sess)
+	if gotRefuse.reject == nil || gotRefuse.reject.Code != tooloutput.ToolResultTooLargeCode {
+		t.Fatalf("small positive budget unable to fit JSON must reject with %s, got content=%q reject=%+v",
+			tooloutput.ToolResultTooLargeCode, gotRefuse.content, gotRefuse.reject)
+	}
+
+	// 2. Compact-banner budget where WireSpillToolOutput's fitted JSON already
+	//    fits under compactBudget must emit valid JSON + compact banner <= cap.
+	gotCompact := loop.Tools.truncateToolResultForSession(t.Context(), "command", toolResultStorageProjection{content: unshrinkable}, unshrinkable, 520, 0, sess)
+	if gotCompact.reject != nil {
+		t.Fatalf("unexpected reject at 520-byte cap: %+v", gotCompact.reject)
+	}
+	if len(gotCompact.content) > 520 {
+		t.Fatalf("len=%d exceeds 520 cap: %q", len(gotCompact.content), gotCompact.content)
+	}
+	if !strings.Contains(gotCompact.content, "Code: TOOL_OUTPUT_TRUNCATED") {
+		t.Fatalf("missing TOOL_OUTPUT_TRUNCATED banner: %q", gotCompact.content)
+	}
+	sep := strings.LastIndex(gotCompact.content, "\n\n")
+	if sep <= 0 || !tooloutput.IsStructuredToolJSON(gotCompact.content[:sep]) {
+		t.Fatalf("expected valid structured JSON before banner, got %q", gotCompact.content)
+	}
+}

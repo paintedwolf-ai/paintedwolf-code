@@ -136,7 +136,7 @@ func firstToolBatchEndInTurn(messages []api.Message, from int, tool string) int 
 }
 
 func isCompactedOrOmittedTurnBoundary(msg api.Message) bool {
-	if msg.CompactionCheckpoint || msg.ID == "host-history-coverage" || msg.ID == "host-context-trim-notice" {
+	if msg.CompactionCheckpoint || messageview.IsHistoryCoverageNotice(msg) || msg.ID == "host-context-trim-notice" {
 		return true
 	}
 	return messageview.IsCompactionSummary(msg.ContentParts)

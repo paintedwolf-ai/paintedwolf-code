@@ -21,9 +21,13 @@ import (
 )
 
 // NewService loads catalog, credentials, policy, registry, and router.
-func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.Availability) (*Service, error) {
+func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.Availability, utilityPolicies ...UtilityCallsPolicy) (*Service, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	utilityPolicy := UtilityCallsDefault
+	if len(utilityPolicies) > 0 {
+		utilityPolicy = utilityPolicies[0]
 	}
 	catalog, err := NewProviderCatalog()
 	if err != nil {
@@ -56,7 +60,7 @@ func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.
 	}
 	var refreshCancel context.CancelFunc
 	var refreshDone <-chan struct{}
-	if ProviderUtilityCallsEnabled() {
+	if utilityPolicy.Enabled() {
 		refreshCancel, refreshDone = startModelFeedRefresh(ctx, feed)
 	}
 	router := NewStaticModelRouter(policy).WithLocalDefault(registry.IncludedModel)
@@ -75,6 +79,7 @@ func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.
 		Utility:                utility,
 		Capacity:               NewCapacityGate(catalog.CapacityPolicy()),
 		Refusals:               providerretry.NewModelRefusalGate(),
+		utilityCallsPolicy:     utilityPolicy,
 	}
 	if local != nil && local.Store != nil {
 		if err := local.Store.BindSelectedRoles(svc.initializeLocalRoles); err != nil {
@@ -105,6 +110,15 @@ func startModelFeedRefresh(parent context.Context, feed *modelfeed.Feed) (contex
 func (s *Service) Close(ctx context.Context) error {
 	if s == nil {
 		return nil
+	}
+	if s.CacheRefresh != nil {
+		s.CacheRefresh.Stop()
+		if s.cacheRefreshDone != nil {
+			select {
+			case <-s.cacheRefreshDone:
+			case <-ctx.Done():
+			}
+		}
 	}
 	if s.modelFeedRefreshCancel != nil {
 		s.modelFeedRefreshCancel()
