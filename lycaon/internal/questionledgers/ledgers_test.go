@@ -590,7 +590,7 @@ func TestLateScanAudienceBindingSeparateFromReplayDeduplication(t *testing.T) {
 	seedSession(t, store, "sess-a", "")
 	seedSession(t, store, "sess-b", "")
 	seedSession(t, store, "sess-unauth", "")
-	seedScan(t, store, "scan-late", "sess-a", "complete")
+	seedScanBinding(t, store, "scan-late", "sess-a")
 
 	tx, err := store.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin tx", err)
