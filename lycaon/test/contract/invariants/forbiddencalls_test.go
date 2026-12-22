@@ -153,7 +153,7 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 		"type uncovered struct{}\n" +
 		"func (uncovered) check() bool { return true }\n" +
 		"func probe(epoch, observed watch.Epoch, ptr *watch.Epoch, state, captured editor) bool { return $ }\n"
-	for _, tc := range []struct { seed, control string }{
+	for _, tc := range []struct{ seed, control string }{
 		{"epoch == observed", "ptr != nil"},
 		{"observed != epoch", "nil == ptr"},
 		{"(epoch) == (observed)", "(ptr) != (nil)"},

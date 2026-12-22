@@ -12,17 +12,21 @@ var watchCoverage = []invariants.Invariant{{
 	// A truncated watch stops the epoch moving without reporting it, so epoch
 	// equality is trusted only after consulting repochange.Coverage or
 	// DirWatched at the grain of the claim.
-	Name:    "epoch-fast-paths-consult-watch-coverage",
-	Claim:   "A truncated watch stops the epoch moving without reporting it, so epoch equality is trusted only after consulting repochange.Coverage or DirWatched at the grain of the claim.",
+	Name:  "epoch-fast-paths-consult-watch-coverage",
+	Claim: "A truncated watch stops the epoch moving without reporting it, so epoch equality is trusted only after consulting repochange.Coverage or DirWatched at the grain of the claim.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/repochange", "Epoch"),
 		invariants.Func("internal/repochange", "EpochCurrent"),
 		invariants.Func("internal/repochange", "Coverage"),
 		invariants.Func("internal/repochange", "DirWatched"),
 	},
-	Exempt:  epochTrustExemptions,
+	Exempt: epochTrustExemptions,
 	Check: func(r *invariants.Run) {
-		generation := r.TypedPackage("internal/repochange").Types.Scope().Lookup("Epoch").Type()
+		epoch := r.TypedPackage("internal/repochange").Types.Scope().Lookup("Epoch")
+		if epoch == nil {
+			r.Fatalf("repochange.Epoch is unavailable on this platform")
+		}
+		generation := epoch.Type()
 		var funcs []*epochFunc
 		for _, pkg := range r.TypedPackages(invariants.Source...) {
 			for _, f := range pkg.Files {
@@ -42,24 +46,24 @@ var watchCoverage = []invariants.Invariant{{
 }}
 
 type epochFunc struct {
-	key string
-	id invariants.Identity
+	key        string
+	id         invariants.Identity
 	comparison token.Pos
-	consults bool
-	calls []invariants.Identity
+	consults   bool
+	calls      []invariants.Identity
 }
 
 func inspectEpochFunc(r *invariants.Run, typesInfo *types.Info, file *invariants.GoFile, fn *ast.FuncDecl, generation types.Type) *epochFunc {
 	const watch = "github.com/lycaon/lycaon/internal/repochange"
 	id, _, _ := invariants.IdentityOf(typesInfo.Defs[fn.Name])
-	info := &epochFunc{key: file.Rel+":"+fn.Name.Name, id:id}
+	info := &epochFunc{key: file.Rel + ":" + fn.Name.Name, id: id}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.BinaryExpr:
 			if node.Op != token.EQL && node.Op != token.NEQ {
 				break
 			}
-			if comparesGeneration(r, typesInfo, generation, node) {
+			if comparesGeneration(r, file, typesInfo, generation, node) {
 				info.comparison = node.Pos()
 			}
 		case *ast.CallExpr:
@@ -83,12 +87,13 @@ func inspectEpochFunc(r *invariants.Run, typesInfo *types.Info, file *invariants
 
 // Generation equality includes comparisons of the worktree epoch's fields.
 // A different epoch type or a presence check cannot establish freshness.
-func comparesGeneration(r *invariants.Run, info *types.Info, generation types.Type, expr *ast.BinaryExpr) bool {
+func comparesGeneration(r *invariants.Run, file *invariants.GoFile, info *types.Info, generation types.Type, expr *ast.BinaryExpr) bool {
 	usesGeneration := false
 	for _, operand := range []ast.Expr{expr.X, expr.Y} {
 		typ := info.TypeOf(operand)
 		if typ == nil || typ == types.Typ[types.Invalid] {
-			r.Fatalf("missing type for comparison operand at %v", operand.Pos())
+			r.ReportAt(operand.Pos(), file.Site(operand.Pos())+":unknown-operand", "comparison operand has no resolved type")
+			return false
 		}
 		if info.Types[operand].Value != nil || typ == types.Typ[types.UntypedNil] {
 			return false
@@ -110,26 +115,27 @@ func propagateWatchCoverage(funcs []*epochFunc) {
 	var queue []*epochFunc
 	for _, fn := range funcs {
 		if fn.consults {
-			queue = append(queue,fn)
+			queue = append(queue, fn)
 		}
 		for _, target := range fn.calls {
 			callers[target] = append(callers[target], fn)
 		}
 	}
-	for len(queue)>0 {
-		next:=queue[0]
-		queue=queue[1:]
+	for len(queue) > 0 {
+		next := queue[0]
+		queue = queue[1:]
 		for _, caller := range callers[next.id] {
 			if !caller.consults {
-				caller.consults=true
-				queue=append(queue, caller)
+				caller.consults = true
+				queue = append(queue, caller)
 			}
 		}
 	}
 }
 
-// epochTrustExemptions compare epochs that are not watch-observation freshness.
+// epochTrustExemptions document checks whose callers own watch freshness.
 var epochTrustExemptions = []invariants.Exemption{
+	{Key: "internal/search/code_progress.go:candidatePageScan", Reason: "rejects splicing generations; the sole caller resolves each page via openStore, which checks watch coverage, or a fresh dependency index that reconciles before reading"},
 	{Key: "internal/app/sessions/credential_index.go:current", Reason: "consults repochange.Coverage through the index's injected coverage func"},
 	{Key: "internal/app/sessions/credential_index.go:next", Reason: "consults repochange.Coverage through the index's injected coverage func"},
 	{Key: "internal/briefingstore/store.go:checkEpoch", Reason: "compares SQLite briefing cache_epoch invalidation counter, not filesystem watch state"},
