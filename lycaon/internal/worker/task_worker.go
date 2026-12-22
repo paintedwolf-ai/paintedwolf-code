@@ -106,16 +106,10 @@ func ensureTaskWorker(
 	name string,
 	charter api.WorkerTaskCharter,
 	planned *workerrecords.Worker,
-	resultsAhead *int64,
 ) (workerrecords.WorkerReceipt, bool, error) {
 	if planned != nil {
 		if !reflect.DeepEqual(charter, planned.Charter) {
 			if _, err := deps.WorkerRecords.SetCharter(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "brief"), planned.ID, charter); err != nil {
-				return workerrecords.WorkerReceipt{}, false, err
-			}
-		}
-		if resultsAhead != nil && *resultsAhead != planned.ResultsAhead {
-			if _, err := deps.WorkerRecords.SetResultsAhead(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "results_ahead"), planned.ID, *resultsAhead); err != nil {
 				return workerrecords.WorkerReceipt{}, false, err
 			}
 		}
@@ -126,51 +120,8 @@ func ensureTaskWorker(
 			return workerrecords.WorkerReceipt{}, false, err
 		}
 	}
-	created, err := createTaskWorker(ctx, deps, tctx, task, name, charter, resultsAhead)
+	created, err := createTaskWorker(ctx, deps, tctx, task, name, charter)
 	return created, err == nil, err
-}
-
-func optionalResultsAheadArg(tool string, args map[string]any) (*int64, error) {
-	raw, ok := args["results_ahead"]
-	if !ok || raw == nil {
-		return nil, nil
-	}
-	v, err := parseNonNegativeInt64(raw)
-	if err != nil {
-		return nil, &toolrejection.ToolReject{
-			Code: "TOOL_ARGS_INVALID",
-			Data: map[string]any{"tool": tool, "field": "results_ahead", "reason": "invalid_results_ahead"},
-		}
-	}
-	return &v, nil
-}
-
-func parseNonNegativeInt64(raw any) (int64, error) {
-	switch v := raw.(type) {
-	case float64:
-		if v < 0 || v != float64(int64(v)) {
-			return 0, fmt.Errorf("results_ahead must be a non-negative integer")
-		}
-		return int64(v), nil
-	case int:
-		if v < 0 {
-			return 0, fmt.Errorf("results_ahead must be a non-negative integer")
-		}
-		return int64(v), nil
-	case int64:
-		if v < 0 {
-			return 0, fmt.Errorf("results_ahead must be a non-negative integer")
-		}
-		return v, nil
-	case json.Number:
-		n, err := v.Int64()
-		if err != nil || n < 0 {
-			return 0, fmt.Errorf("results_ahead must be a non-negative integer")
-		}
-		return n, nil
-	default:
-		return 0, fmt.Errorf("results_ahead must be a non-negative integer")
-	}
 }
 
 func workerNameArg(args map[string]any) (string, error) {
@@ -192,7 +143,7 @@ func taskWorkerOp(tctx tools.ToolContext, part string) workerrecords.Op {
 
 // createTaskWorker records the worker a task starts. Without a name the host
 // derives one from the agent.
-func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, name string, charter api.WorkerTaskCharter, resultsAhead *int64) (workerrecords.WorkerReceipt, error) {
+func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, name string, charter api.WorkerTaskCharter) (workerrecords.WorkerReceipt, error) {
 	if strings.TrimSpace(tctx.Identity.ToolCallID) == "" {
 		return workerrecords.WorkerReceipt{}, fmt.Errorf("task requires a tool call identity")
 	}
@@ -212,7 +163,6 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 		Name: name, AgentType: task.AgentType, ScopeMode: mode, Charter: charter,
 		BaseSHA:       baseSHA,
 		WorkflowRunID: task.WorkflowRunID, WorkflowPhase: task.WorkflowPhase, WorkflowWorkID: task.WorkflowWorkID,
-		ResultsAhead: resultsAhead,
 	})
 	if errors.Is(err, workerrecords.ErrNameTaken) {
 		return receipt, &toolrejection.ToolReject{Code: TaskWorkerNameTakenCode, Data: map[string]any{"tool": "task", "worker": name}}

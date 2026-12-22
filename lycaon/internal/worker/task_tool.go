@@ -116,10 +116,6 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err != nil {
 			return "", err
 		}
-		resultsAhead, err := optionalResultsAheadArg("task", args)
-		if err != nil {
-			return "", err
-		}
 		projScope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 		plannedWorker, after, files, err := applyPlannedWorkerTask(ctx, deps, tctx, projScope.ProjectID, identity.WorkflowWorkID, name, scopePtr, files, after)
 		if err != nil {
@@ -183,7 +179,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 
 		task.SourceArgsDigest = sourceDigest
-		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief, plannedWorker, resultsAhead)
+		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief, plannedWorker)
 		if err != nil {
 			return "", err
 		}
@@ -214,9 +210,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			return "", err
 		}
 		effectiveResultsAhead := workerrecords.DefaultResultsAhead
-		if resultsAhead != nil {
-			effectiveResultsAhead = *resultsAhead
-		} else if plannedWorker != nil {
+		if plannedWorker != nil {
 			effectiveResultsAhead = plannedWorker.ResultsAhead
 		}
 		return taskEnqueueOutput(tctx, projScope, task, workerName, effectiveResultsAhead)

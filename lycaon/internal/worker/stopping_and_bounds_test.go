@@ -2,28 +2,23 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func partialDeliveredResult(summary string) api.WorkerResult {
 	return api.WorkerResult{
 		Status:     string(api.WorkerSummaryStatusPartial),
-		Provenance: workerstate.ResultProvenanceCompleteLeg,
+		Provenance: api.WorkerResultProvenanceCompleteLeg,
 		Summary:    summary,
 		CompletionReport: &api.WorkerCompletionReport{
 			LegStatus: "partial",
@@ -435,19 +430,12 @@ func TestResultsAheadBoundsChain(t *testing.T) {
 	})
 }
 
-// Invariant I30: adjust_worker changes results_ahead in any worker state
+// Invariant I30: SetResultsAhead changes results_ahead in any worker state
 // without interrupting a running round, sending a message, accounting for a
 // result, or starting/stopping a round; the next settlement uses the current value.
-func TestAdjustWorkerSettingsWithoutSideEffects(t *testing.T) {
+func TestSetResultsAheadWithoutSideEffects(t *testing.T) {
 	f := newSettlementFixture(t, 4)
 	ops := newOpsForFixture(f)
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops: ops, Queue: f.q, Plan: plantest.New(t, plantest.Deps(f.records)),
-	}))
-	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "adj-1"},
-	}
 
 	claimed := f.seedAndClaim(t, api.WorkerTask{
 		ID:    "job-adj-1",
@@ -455,10 +443,8 @@ func TestAdjustWorkerSettingsWithoutSideEffects(t *testing.T) {
 	}, nil)
 
 	// Lower results_ahead to 0 while round 1 is running: must not interrupt round 1.
-	raw, err := reg.Run(t.Context(), AdjustWorkerTool, map[string]any{"worker": f.worker.Name, "results_ahead": float64(0)}, tctx)
-	testutil.FailErr(t, "adjust_worker while running", err)
-	var receipt workerops.AdjustReceipt
-	testutil.FailErr(t, "decode adjust receipt", json.Unmarshal([]byte(raw), &receipt))
+	receipt, err := ops.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-1"}, f.worker.Name, 0)
+	testutil.FailErr(t, "SetResultsAhead while running", err)
 	if receipt.Worker != f.worker.Name || receipt.ResultsAhead != 0 {
 		t.Fatalf("adjust receipt = %+v, want worker=%s results_ahead=0", receipt, f.worker.Name)
 	}
@@ -470,7 +456,7 @@ func TestAdjustWorkerSettingsWithoutSideEffects(t *testing.T) {
 	msgs, _, err := f.records.HistoryBounded(t.Context(), f.coord, f.worker.WorkerID, 0, 16, 4096)
 	testutil.FailErr(t, "history", err)
 	if len(msgs) != 0 {
-		t.Fatalf("adjust_worker must send no message, got %d", len(msgs))
+		t.Fatalf("SetResultsAhead must send no message, got %d", len(msgs))
 	}
 	// Round frame reflects the updated results_ahead immediately.
 	frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
@@ -487,9 +473,8 @@ func TestAdjustWorkerSettingsWithoutSideEffects(t *testing.T) {
 	}
 
 	// Raising results_ahead while stopped leaves the worker stopped and accounts for nothing.
-	tctx.Identity.ToolCallID = "adj-2"
-	_, err = reg.Run(t.Context(), AdjustWorkerTool, map[string]any{"worker": f.worker.Name, "results_ahead": float64(5)}, tctx)
-	testutil.FailErr(t, "adjust_worker raise while stopped", err)
+	_, err = ops.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-2"}, f.worker.Name, 5)
+	testutil.FailErr(t, "SetResultsAhead raise while stopped", err)
 	rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
 	testutil.FailErr(t, "rounds after raise", err)
 	if len(rounds) != 1 {
@@ -499,23 +484,20 @@ func TestAdjustWorkerSettingsWithoutSideEffects(t *testing.T) {
 	testutil.FailErr(t, "dispositions after raise", err)
 	for _, d := range disps {
 		if d.ResultID == rounds[0].ResultID && d.AccountedAt != "" {
-			t.Fatalf("adjust_worker must not account for results")
+			t.Fatalf("SetResultsAhead must not account for results")
 		}
 	}
 
 	// Works in closed state too ("in any worker state").
 	_, err = f.records.Close(t.Context(), f.coord, workerrecords.Op{ID: "close-w"}, f.worker.WorkerID, "done")
 	testutil.FailErr(t, "close worker", err)
-	tctx.Identity.ToolCallID = "adj-3"
-	_, err = reg.Run(t.Context(), AdjustWorkerTool, map[string]any{"worker": f.worker.Name, "results_ahead": float64(3)}, tctx)
-	testutil.FailErr(t, "adjust_worker while closed", err)
+	_, err = ops.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-3"}, f.worker.Name, 3)
+	testutil.FailErr(t, "SetResultsAhead while closed", err)
 
-	// Negative results_ahead is rejected with TOOL_ARGS_INVALID.
-	tctx.Identity.ToolCallID = "adj-neg"
-	_, err = reg.Run(t.Context(), AdjustWorkerTool, map[string]any{"worker": f.worker.Name, "results_ahead": float64(-1)}, tctx)
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
-		t.Fatalf("negative results_ahead err = %v, want TOOL_ARGS_INVALID", err)
+	// Negative results_ahead is rejected with ErrInvalidResultsAhead.
+	_, err = ops.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-neg"}, f.worker.Name, -1)
+	if !errors.Is(err, workerrecords.ErrInvalidResultsAhead) {
+		t.Fatalf("negative results_ahead err = %v, want ErrInvalidResultsAhead", err)
 	}
 }
 

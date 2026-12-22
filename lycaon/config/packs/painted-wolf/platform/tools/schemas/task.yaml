@@ -86,12 +86,6 @@ schema:
       minLength: 1
       maxLength: 64
       description: "Unique session name; defaults to the agent name."
-    results_ahead:
-      type: integer
-      minimum: 0
-      description: >-
-        How many results the worker may deliver that you have not dealt with and still go on by
-        itself. Zero stops after each part; eight when omitted.
     files:
       description: "Focus files in the worker session; bare paths or `@label/path` for attachments."
       type: array
