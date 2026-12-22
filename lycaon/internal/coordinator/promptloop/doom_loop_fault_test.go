@@ -198,13 +198,13 @@ func TestBatchProgressConsumesInvocationFactsBeforeTranscriptProjection(t *testi
 	}{
 		{"neutral", []string{"update_progress"}, false, false, false},
 		{"advancing", []string{"update_progress"}, true, false, false},
-		{"neutral and rejected", []string{"update_progress", "edit"}, false, true, false},
+		{"neutral and rejected", []string{"update_progress", "write"}, false, true, false},
 		{"parallel neutral", []string{"read", "read"}, false, false, true},
 		{"parallel advancing", []string{"read", "read"}, true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := toolstest.NewRegistry()
-			for _, name := range []string{"update_progress", "read", "edit"} {
+			for _, name := range []string{"update_progress", "read", "write"} {
 				testutil.FailErr(t, "register typed result producer", registry.Register(name, func(_ context.Context, _ map[string]any, call tools.ToolContext) (string, error) {
 					advanced := tc.advanced
 					call.Effects.Out.Facts.WorkflowAdvanced = &advanced
@@ -213,7 +213,7 @@ func TestBatchProgressConsumesInvocationFactsBeforeTranscriptProjection(t *testi
 			}
 			loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{Tools: registry}, Tools: ToolsDeps{
 				BeforeToolRun: func(_ context.Context, _ *api.Session, _ []api.Message, name string, _ map[string]any) (string, bool, error) {
-					if tc.refused && name == "edit" {
+					if tc.refused && name == "write" {
 						return "", false, guidance.NewRefusal("TOOL_ARGS_INVALID", "Rejected fixture")
 					}
 					return "", false, nil

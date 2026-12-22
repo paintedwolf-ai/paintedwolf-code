@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/test/wiring"
 
@@ -122,8 +124,8 @@ func (r *secretSinkRun) outcomes(t *testing.T) []programOutcome {
 	return outcomes
 }
 
-// A host-generated chat value reaches a local file without a card, through both
-// the edit and replace-lines sinks, and never reaches the transcript.
+// A host-generated chat value reaches a local file without a card, through live
+// sed -i managed-write sinks, and never reaches the transcript.
 func TestCommandFileSinksResolveAChatGeneratedReference(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
 	reference := run.generatedReference(t, sess, secretcap.ScopeChat)
@@ -131,9 +133,9 @@ func TestCommandFileSinksResolveAChatGeneratedReference(t *testing.T) {
 	lines := run.seed(t, "lines.env", "first\nkeep\n")
 	run.h.SeedDeliveredEditorReads(t, run.session, "edit.env", "lines.env")
 	run.script.Steps = []wiring.CitableStep{
-		{Command: "edit --path edit.env --old-string TOKEN=old --new-string 'TOKEN=" + reference + "'"},
-		{Command: "replace-lines --path lines.env --start 1 --end 1 --content 'TOKEN=" + reference + "'"},
-		{Command: "edit --path edit.env --old-string 'TOKEN=" + reference + "' --new-string TOKEN=rotated"},
+		{Command: "sed -i 's|^TOKEN=old$|TOKEN=" + reference + "|' edit.env"},
+		{Command: "sed -i '1,1s|^first$|TOKEN=" + reference + "|' lines.env"},
+		{Command: "sed -i 's|^TOKEN=" + reference + "$|TOKEN=rotated|' edit.env"},
 	}
 	_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
 	testutil.FailErr(t, "prompt", err)
@@ -159,7 +161,7 @@ func TestCommandFileSinkKeepsAHeldValueWithoutPresence(t *testing.T) {
 	reference := run.suppliedReference(t, sess)
 	target := run.seed(t, "config.env", "TOKEN=old\n")
 	run.h.SeedDeliveredEditorReads(t, run.session, "config.env")
-	run.script.Steps = []wiring.CitableStep{{Command: "edit --path config.env --old-string TOKEN=old --new-string 'TOKEN=" + reference + "'"}}
+	run.script.Steps = []wiring.CitableStep{{Command: "sed -i 's|^TOKEN=old$|TOKEN=" + reference + "|' config.env"}}
 	_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
 	testutil.FailErr(t, "prompt", err)
 	outcomes := run.outcomes(t)
@@ -185,10 +187,12 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 			reference := run.generatedReference(t, sess, secretcap.ScopeProject)
 			target := run.seed(t, "config.env", "TOKEN=old\n")
 			run.h.SeedDeliveredEditorReads(t, run.session, "config.env")
-			run.script.Steps = []wiring.CitableStep{{Command: "edit --path config.env --old-string TOKEN=old --new-string 'TOKEN=" + reference + "'"}}
+			run.script.Steps = []wiring.CitableStep{{Command: "sed -i 's|^TOKEN=old$|TOKEN=" + reference + "|' config.env"}}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
 			done := make(chan error, 1)
 			go func() {
-				_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
+				_, err := run.h.Sessions.Manager.Submissions.Prompt(ctx, run.session, "write the token")
 				done <- err
 			}()
 			kind := wire.CheckpointKindToolApproval
@@ -199,13 +203,19 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 					testutil.FailErr(t, "prompt", err)
 					run.logResults(t)
 					t.Fatal("the turn ended without a card")
+				case <-ctx.Done():
+					t.Fatalf("timed out waiting for tool_approval card: %v", ctx.Err())
 				default:
 				}
-				pending, err := run.h.Sessions.Checkpoints.ListPending(t.Context(), run.session, &kind)
-				if err != nil || len(pending) == 0 {
+				allPending, err := run.h.Sessions.Checkpoints.ListPending(ctx, run.session, nil)
+				testutil.FailErr(t, "list pending checkpoints", err)
+				if len(allPending) == 0 {
 					return false
 				}
-				card = pending[0]
+				if len(allPending) != 1 || allPending[0].Kind != kind {
+					t.Fatalf("expected exactly 1 tool_approval checkpoint, got %d: %+v", len(allPending), allPending)
+				}
+				card = allPending[0]
 				return true
 			})
 			if run.file(t, target) != "TOKEN=old\n" {
@@ -219,14 +229,14 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 			if !strings.Contains(string(encoded), target) && !strings.Contains(string(encoded), "config.env") {
 				t.Fatalf("card does not name the write target: %s", encoded)
 			}
-			owner := run.h.OwnerCtx(t, t.Context())
+			owner := run.h.OwnerCtx(t, ctx)
 			if approved {
 				_, err = run.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(owner, run.session, card.ID, card.ToolApproval.Plan.RecommendedOptionID)
 			} else {
 				_, err = run.h.Sessions.Checkpoints.ResolveCheckpoint(owner, run.session, card.ID, kind, &hitl.DecisionResult{Approved: false}, nil)
 			}
 			testutil.FailErr(t, "resolve card", err)
-			testutil.FailErr(t, "prompt", <-done)
+			awaitTurnDone(t, ctx, done)
 			want := "TOKEN=old\n"
 			if approved {
 				want = "TOKEN=" + sinkSentinel + "\n"
@@ -250,7 +260,7 @@ func TestCommandSecretReferenceOutsideDeclaredSinksIsRefused(t *testing.T) {
 		"printf 'TOKEN=" + reference + "\\n' | tee piped.env",
 		"cat > heredoc.env <<'EOF'\nTOKEN=" + reference + "\nEOF",
 		"cat > herestring.env <<< 'TOKEN=" + reference + "'",
-		"edit --path '" + reference + "' --old-string keep --new-string changed",
+		"sed -i 's|keep|changed|' '" + reference + "'",
 	}
 	for _, command := range commands {
 		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: command})
@@ -284,7 +294,7 @@ func TestCommandSecretResolutionStaysWithItsOperation(t *testing.T) {
 	first := run.seed(t, "first.env", "TOKEN=old\n")
 	second := run.seed(t, "second.env", "TOKEN=old\n")
 	run.h.SeedDeliveredEditorReads(t, run.session, "first.env", "second.env")
-	run.script.Steps = []wiring.CitableStep{{Command: "edit --path first.env --old-string TOKEN=old --new-string 'TOKEN=" + reference + "' && edit --path second.env --old-string TOKEN=old --new-string TOKEN=plain"}}
+	run.script.Steps = []wiring.CitableStep{{Command: "sed -i 's|^TOKEN=old$|TOKEN=" + reference + "|' first.env && sed -i 's|^TOKEN=old$|TOKEN=plain|' second.env"}}
 	_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write both")
 	testutil.FailErr(t, "prompt", err)
 	run.outcomes(t)
@@ -296,9 +306,9 @@ func TestCommandSecretResolutionStaysWithItsOperation(t *testing.T) {
 	}
 }
 
-// A value line-oriented sinks must refuse reaches a document through jq-edit, which
-// encodes it for the document's format.
-func TestCommandJqEditArgCarriesAValueLineSinksRefuse(t *testing.T) {
+// A value line-oriented sinks must refuse reaches a document through yq -i --arg,
+// which encodes it for the document's format.
+func TestCommandYqEditArgCarriesAValueLineSinksRefuse(t *testing.T) {
 	const multiline = sinkSentinel + "\nsecond line"
 	run, sess := newSecretSinkRun(t)
 	put, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Put(t.Context(), secretcap.PutRequest{
@@ -312,11 +322,11 @@ func TestCommandJqEditArgCarriesAValueLineSinksRefuse(t *testing.T) {
 	document := run.seed(t, "settings.json", "{\"name\":\"svc\"}\n")
 	run.h.SeedDeliveredEditorReads(t, run.session, "settings.json")
 	run.script.Steps = []wiring.CitableStep{
-		{Command: "edit --path lines.env --old-string TOKEN=old --new-string 'TOKEN=" + reference + "'"},
-		{Command: "jq-edit --path settings.json --query '.token = $token' --arg token '" + reference + "'"},
-		{Command: "jq-edit --path settings.json --query '.name = $name' --arg name renamed"},
-		{Command: "jq-edit --path '" + reference + "' --query . --arg token value"},
-		{Command: "jq-edit --path settings.json --query '.x = \"" + reference + "\"'"},
+		{Command: "sed -i 's|^TOKEN=old$|TOKEN=" + reference + "|' lines.env"},
+		{Command: "yq -i --arg token '" + reference + "' '.token = $token' settings.json"},
+		{Command: "yq -i --arg name renamed '.name = $name' settings.json"},
+		{Command: "yq -i --arg token value '.' '" + reference + "'"},
+		{Command: "yq -i '.x = \"" + reference + "\"' settings.json"},
 	}
 	_, err = run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
 	testutil.FailErr(t, "prompt", err)

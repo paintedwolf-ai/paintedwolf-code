@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector: {}
 requires_facts: [paintedwolf.can_find, paintedwolf.can_list_dir, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code]
-when: paintedwolf.operation in ["read", "edit", "write", "replace_lines", "code_rewrite", "jq_edit", "diff"] && paintedwolf.rejection_code == "READ_PATH_NOT_FOUND"
+when: paintedwolf.operation in ["read", "write", "diff"] && paintedwolf.rejection_code == "READ_PATH_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:read

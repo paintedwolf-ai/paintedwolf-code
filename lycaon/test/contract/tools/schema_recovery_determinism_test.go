@@ -65,7 +65,7 @@ func TestSchemaRecoveryDeterminism(t *testing.T) {
 func TestSchemaRecoveryPreservesOperation(t *testing.T) {
 	cfg, err := toolschema.LoadSchemaDirWithOperations(filepath.Join(contractcheck.RepoRoot(t), "lycaon/config/packs/painted-wolf/platform/tools/schemas"))
 	contractcheck.FailErr(t, "load tool schemas", err)
-	for _, tool := range []string{"edit", "replace_lines", "code_rewrite", "read"} {
+	for _, tool := range []string{"command", "restore_version", "read", "grep"} {
 		for _, surface := range []struct {
 			name    string
 			plan    toolsurface.Plan

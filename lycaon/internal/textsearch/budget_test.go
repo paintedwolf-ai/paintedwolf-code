@@ -3,7 +3,6 @@ package textsearch
 import (
 	"context"
 	"errors"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -116,11 +115,5 @@ func TestErrorsNameTheirCodes(t *testing.T) {
 	}
 	if err := m.Groups(ctx, []byte("a"), func([]int) error { return nil }); !errors.Is(err, context.Canceled) || m.CaptureGroups() != 0 {
 		t.Fatalf("empty groups: %v", err)
-	}
-	if _, _, err := (RegexpSelector{Re: regexp.MustCompile("a")}).Select(ctx, []byte("a")); !errors.Is(err, context.Canceled) {
-		t.Fatalf("regexp selector: %v", err)
-	}
-	if span, ok, err := (RegexpSelector{Re: regexp.MustCompile("b")}).Select(t.Context(), []byte("ab")); err != nil || !ok || span != (Span{1, 2}) {
-		t.Fatalf("regexp selector span: %v %v %v", span, ok, err)
 	}
 }

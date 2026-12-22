@@ -169,15 +169,6 @@ func TestResolveAbsNoRoots(t *testing.T) {
 	}
 }
 
-func TestIsUnionDiscoveryPath(t *testing.T) {
-	for _, p := range []string{"", ".", "./", "src/foo"} {
-		want := p == "" || p == "." || p == "./"
-		if got := IsUnionDiscoveryPath(p); got != want {
-			t.Fatalf("IsUnionDiscoveryPath(%q) = %v want %v", p, got, want)
-		}
-	}
-}
-
 func TestActiveRootAndScopeRel(t *testing.T) {
 	roots := []RootRef{{ID: "p", Label: "lycaon", Path: "/tmp/lycaon", IsPrimary: true}}
 	active, err := ActiveRoot(roots, "")

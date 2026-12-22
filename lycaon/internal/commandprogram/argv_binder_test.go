@@ -216,8 +216,8 @@ func TestCatalogBinderReportsWordSpanAndCommandIdentity(t *testing.T) {
 	if _, err := (CatalogBinder{}).Bind(catalogCommand(t, "ls"), nil); err == nil {
 		t.Fatal("empty argv bound")
 	}
-	bound, err := CatalogBinder{}.Bind(catalogCommand(t, "repo-map"), argvFields("survey-repo", "--depth", "2"))
-	if err != nil || bound.Command != "repo-map" {
+	bound, err := CatalogBinder{}.Bind(catalogCommand(t, "grep"), argvFields("egrep", "pattern"))
+	if err != nil || bound.Command != "grep" {
 		t.Fatalf("alias: %v %+v", err, bound)
 	}
 }

@@ -106,7 +106,7 @@ func TestRequestDiscoveryOutageToExactActivation(t *testing.T) {
 
 func TestRequestDiscoveryPartialSelectionAndCancellation(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	registerRequestFixtureTools(t, reg, "read", "write", "edit")
+	registerRequestFixtureTools(t, reg, "read", "write", "delete")
 	activation := tools.NewMemoryActivation()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -119,7 +119,7 @@ func TestRequestDiscoveryPartialSelectionAndCancellation(t *testing.T) {
 	testutil.FailErr(t, "register discovery", tools.RegisterRequestTools(reg, tools.RequestToolsDeps{Activation: activation, Boundary: fakeRequestBoundary{}, Resolve: resolve}))
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "partial"},
-		Turn:     tools.InvocationTurn{TurnToolPlan: toolsurface.Compile([]string{"read", "request_tools"}, []string{"write", "edit"})},
+		Turn:     tools.InvocationTurn{TurnToolPlan: toolsurface.Compile([]string{"read", "request_tools"}, []string{"write", "delete"})},
 	}
 	raw, err := reg.Run(t.Context(), "request_tools", map[string]any{"need": "write and inspect more"}, tctx)
 	testutil.FailErr(t, "partial selection", err)

@@ -134,7 +134,7 @@ func TestLiteralReferenceTextDoesNotNeedAResolver(t *testing.T) {
 		}
 	}
 	// File-writing tools carry literal reference text when resolve_secret_references is false.
-	for _, tool := range []string{"write", "edit", "replace_lines", "jq_edit"} {
+	for _, tool := range []string{"write"} {
 		args := map[string]any{"content": reference, "old_string": reference, "new_string": reference, "resolve_secret_references": false}
 		got, err := (NewExecutor(nil, nil, "")).Secrets.resolveSecretReferences(t.Context(), tool, args, invokedAs(catalogContract(t, tool)))
 		testutil.FailErr(t, "carry literal reference through "+tool+" with resolve_secret_references: false", err)
@@ -270,15 +270,6 @@ func TestSecretFileMutationToolsDeclareFileReferenceSurface(t *testing.T) {
 		{"write",
 			map[string]any{"path": "a.txt", "content": "TOKEN=" + slotReference},
 			map[string]any{"path": slotReference, "content": "plain"}},
-		{"edit",
-			map[string]any{"path": "a.txt", "old_string": "x", "new_string": slotReference},
-			map[string]any{"path": slotReference, "old_string": "x", "new_string": "y"}},
-		{"replace_lines",
-			map[string]any{"path": "a.txt", "operations": []any{map[string]any{"start_line": 1, "end_line": 1, "new_content": slotReference}}},
-			map[string]any{"path": slotReference, "operations": []any{map[string]any{"start_line": 1, "end_line": 1, "new_content": "y"}}}},
-		{"jq_edit",
-			map[string]any{"path": "c.json", "query": ".k = $s", "vars": map[string]any{"s": slotReference}},
-			map[string]any{"path": slotReference, "query": ".k = 1"}},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			if !resolves(t, tc.tool, tc.declared) {
@@ -291,14 +282,17 @@ func TestSecretFileMutationToolsDeclareFileReferenceSurface(t *testing.T) {
 	}
 }
 
-// code_rewrite keeps a reference as literal text in the slot where write
-// resolves it.
-func TestCodeRewriteExcludesSecretReferenceSurface(t *testing.T) {
+// Non-secret-surface tools keep a reference as literal text in slots where
+// write resolves it, and retired code_rewrite has no active catalog contract.
+func TestNonSecretSurfaceToolsExcludeSecretReferenceSurface(t *testing.T) {
 	if !resolves(t, "write", map[string]any{"path": "a.txt", "content": slotReference}) {
 		t.Fatal("control: write did not resolve its reference")
 	}
-	if resolves(t, "code_rewrite", map[string]any{"path": "a.go", "content": slotReference, "rewrite": slotReference}) {
-		t.Fatal("code_rewrite resolved a secret reference")
+	if resolves(t, "read", map[string]any{"path": "a.go", "content": slotReference}) {
+		t.Fatal("read resolved a secret reference")
+	}
+	if _, ok := toolcontract.Lookup("code_rewrite"); ok {
+		t.Fatal("retired code_rewrite still has an active catalog contract")
 	}
 }
 

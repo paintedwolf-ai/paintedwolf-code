@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -62,15 +61,8 @@ func TestWorkerBranchPinnedMutationsApplyAcrossCommandAndFormTool(t *testing.T) 
 	path := filepath.Join(f.Dir, "main.go")
 	testutil.FailErr(t, "seed main.go", os.WriteFile(path, []byte("package main\n\nfunc run() string { return wrap(\"alpha\") }\n"), 0o644))
 
-	outcome := runFormTool(t, f, "code_rewrite", toolreach.CodeRewriteArgv, map[string]any{
-		"path": "main.go", "pattern": "wrap($A)", "rewrite": "unwrap($A)",
-	})
-	if outcome.State != "completed" || outcome.Status != 0 {
-		t.Fatalf("code_rewrite outcome = %+v", outcome)
-	}
-	outcome = callComposedProgram(t, f, `
-edit --path main.go --old-string 'unwrap("alpha")' --new-string 'unwrap("beta")'
-replace-lines --path main.go --start 3 --end 3 --content 'func run() string { return unwrap("gamma") }'
+	outcome := callComposedProgram(t, f, `
+sed -i 's/wrap("alpha")/unwrap("beta")/' main.go
 printf 'package main\n\nfunc run() string { return unwrap("delta") }\n' > main.go
 `)
 	if outcome.State != "completed" || outcome.Status != 0 {

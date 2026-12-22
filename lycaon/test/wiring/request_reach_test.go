@@ -584,7 +584,7 @@ func TestRequestReachFailsOnSeededRequests(t *testing.T) {
 	}{
 		"guide names an unoffered tool":                  {message: system("Store the checklist, then call `promote_overlay`."), want: 1},
 		"guide reworded":                                 {message: system("Keep the checklist current with `update_progress`."), want: 0},
-		"recovery names an unoffered tool":               {message: refused("Rejected: unknown row ID.\nFix: call `edit` on the board."), want: 1},
+		"recovery names an unoffered tool":               {message: refused("Rejected: unknown row ID.\nFix: call `restore_version` on the board."), want: 1},
 		"recovery names an unknown argument":             {message: refused("Rejected: unknown row ID.\nFix: call `update_progress(path=…)`."), want: 1},
 		"recovery reworded":                              {message: refused("Rejected: unknown row ID.\nFix: call `update_progress(update=…)` using IDs from the snapshot."), want: 0},
 		"user text is not host text":                     {message: api.Message{Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "call `promote_overlay`"}, want: 0},

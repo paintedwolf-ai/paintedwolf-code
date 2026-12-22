@@ -4,7 +4,7 @@ kind: policy
 on: tool.rejected
 selector: {}
 requires_facts: [paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.user_guidance]
-when: paintedwolf.operation in ["write", "edit", "replace_lines", "restore_version", "code_rewrite", "jq_edit"] && paintedwolf.rejection_code == "CONTENT_APPLY_REJECTED"
+when: paintedwolf.operation in ["write", "restore_version", "command"] && paintedwolf.rejection_code == "CONTENT_APPLY_REJECTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:content_apply
@@ -18,12 +18,12 @@ instead: Branch on Code; revise the edit or ask — do not resubmit the same byt
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      tool: edit
+      tool: write
       path: src/api/client.ts
       profile: implement
   - id: with_guidance
     vars:
-      tool: edit
+      tool: write
       path: src/api/client.ts
       profile: implement
       user_guidance: Keep the timeout at 5 seconds and add the abort signal only.

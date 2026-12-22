@@ -322,9 +322,12 @@ func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.
 		"sub/project/" + settingsoverlay.Rel(settingsoverlay.FormatFileName),
 		"sub/project/" + settingsoverlay.Rel(settingsoverlay.BasenameIgnores),
 	} {
-		for _, tool := range []string{"write", "edit", "replace_lines"} {
-			if err := eng.EvaluateInvoke(context.Background(), sess, tool, map[string]any{"path": path}); err != nil {
-				t.Errorf("tool %s on %s should be permitted: %v", tool, path, err)
+		if err := eng.EvaluateInvoke(context.Background(), sess, "write", map[string]any{"path": path}); err != nil {
+			t.Errorf("tool write on %s should be permitted: %v", path, err)
+		}
+		for _, retired := range []string{"edit", "replace_lines"} {
+			if err := eng.EvaluateInvoke(context.Background(), sess, retired, map[string]any{"path": path}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
+				t.Errorf("retired tool %s on %s must not bypass ErrFormatInvalid, got %v", retired, path, err)
 			}
 		}
 	}

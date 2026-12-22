@@ -73,9 +73,8 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 				Out: &tools.ToolInvocationOut{},
 			},
 		}
-		windows := &tools.ProgramWindows{}
+		windows := &tools.ProgramWindows{Rows: []tools.ProgramWindow{w}}
 		ctx := tools.WithProgramWindows(t.Context(), windows)
-		tools.RecordProgramWindow(ctx, w)
 		run := &programRun{
 			tc:            tc,
 			parentReceipt: "resp-1",

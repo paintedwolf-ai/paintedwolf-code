@@ -204,7 +204,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), false},
 			{dispatchFloor, false},
 		} {
-			calls := toolvocabtest.ParseCallExamples(s.Names, resolveToolCommandOperationForWitness(t, s, tc.st, "edit"))
+			calls := toolvocabtest.ParseCallExamples(s.Names, resolveToolCommandOperationForWitness(t, s, tc.st, "mkdir"))
 			command := slices.ContainsFunc(calls, func(c toolvocabtest.CallExample) bool { return c.Tool == "command" })
 			load := slices.ContainsFunc(calls, func(c toolvocabtest.CallExample) bool { return c.Tool == "request_tools" })
 			if command != tc.command || (tc.command && load) {

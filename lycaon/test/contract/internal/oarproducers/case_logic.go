@@ -156,7 +156,7 @@ func (l *ruleLogic) Zero(fact string) any {
 // toolFacts are the facts the producer derives from the invoked tool alone.
 var toolFacts = map[string]bool{
 	"tool": true, "paintedwolf.tool_is_task": true, "paintedwolf.tool_is_state": true, "paintedwolf.tool_is_delegation": true,
-	"paintedwolf.tool_is_handoff": true, "paintedwolf.tool_payload_chunkable": true, "paintedwolf.receiving_tool_summarize": true,
+	"paintedwolf.tool_is_handoff": true, "paintedwolf.tool_payload_chunkable": true,
 }
 
 // SelectorFixed holds each atom that reads only tool-derived facts at its

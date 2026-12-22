@@ -72,7 +72,7 @@ func newAskComposedFixture(t *testing.T) *askComposedFixture {
 	gittestsetup.Enable()
 	toolList := []string{
 		"write", "read", "delete", "move", "copy", "mkdir", "chmod", "chown", "extract_archive",
-		"grep", "find", "list_dir", "stat", "wc", "jq", "jq_edit", "http_request",
+		"grep", "find", "list_dir", "stat", "wc", "jq", "http_request",
 		"git_status", "git_diff", "git_log", "git_show", "git_blame", "git_branches",
 		"git_ref", "git_compare", "git_stash_list", "git_commit", "git_checkout", "git_restore", "git_merge", "git_stash",
 	}

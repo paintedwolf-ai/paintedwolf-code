@@ -55,7 +55,7 @@ The raw result may exist only as a request-scoped overlay for the outbound decis
 
 ## Tool-result projection
 
-Tool results commit an honest durable form before assembly sees them. Small results stay inline; large ones keep a bounded summary or index plus an addressable spill. Structured residues are bounded by total bytes, keep exact totals and direct references, and record a reduction only when one happened; failed storage leaves the original intact. Surviving tool bodies are sealed across fitting, so a generic fitter never partly rewrites structured content. A `summarize` pack that exceeds its inline ceiling spills like any other result; packs cite handles and are navigation aids, not proof that their claims are current ([Summarize](summarize.md)).
+Tool results commit an honest durable form before assembly sees them. Small results stay inline; large ones keep a bounded summary or index plus an addressable spill. Structured residues are bounded by total bytes, keep exact totals and direct references, and record a reduction only when one happened; failed storage leaves the original intact. Surviving tool bodies are sealed across fitting, so a generic fitter never partly rewrites structured content. A persisted `summarize` pack that exceeds its inline ceiling spills like any other result; historical packs cite handles and are navigation aids, not proof that their claims are current ([File briefing](summarize.md)).
 
 Tool procedures follow the schemas offered on each request and are rebuilt per call, never stored as history. Deferring a tool postpones its instructions until it is offered without dropping them.
 

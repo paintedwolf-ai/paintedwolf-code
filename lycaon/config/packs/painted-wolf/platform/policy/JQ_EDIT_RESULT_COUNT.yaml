@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector: {}
 requires_facts: [paintedwolf.count, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code]
-when: paintedwolf.operation == "jq_edit" && paintedwolf.rejection_code == "JQ_EDIT_RESULT_COUNT"
+when: paintedwolf.operation in ["jq", "command"] && paintedwolf.rejection_code == "JQ_EDIT_RESULT_COUNT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq_edit
@@ -20,4 +20,4 @@ x-paintedwolf-scenarios:
       count: '3'
       path: config.json
       profile: implement
-      tool: jq_edit
+      tool: jq

@@ -165,7 +165,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	renderCommandSurface := func(t *testing.T, readOnly bool) string {
 		t.Helper()
-		offered := []string{"command", "command_output", "command_stop", "wait", "summarize", "survey_repo", "code_rewrite"}
+		offered := []string{"command", "command_output", "command_stop", "wait", "code_rewrite"}
 		effects := toolcontract.AllCommandEffects()
 		if readOnly {
 			effects = effectSet(t, toolcontract.CommandReadOnly)
@@ -215,7 +215,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	mutatingSurface := renderCommandSurface(t, false)
 	for _, want := range []string{
-		"replace-lines", "code-rewrite", "jq-edit", "kill %1", "kill $!", "`kill`",
+		"kill %1", "kill $!", "`kill`",
 	} {
 		if !strings.Contains(mutatingSurface, want) {
 			t.Fatalf("mutating command-surface.md missing %q:\n%s", want, mutatingSurface)
@@ -250,7 +250,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
-	allTools := []string{"command", "command_output", "command_stop", "source_history", "task", "request_tools", "wait", "summarize", "survey_repo"}
+	allTools := []string{"command", "command_output", "command_stop", "source_history", "task", "request_tools", "wait"}
 
 	renderAsk := func(t *testing.T, floor, deferred []string, rootCount int, hasGit bool) (string, string) {
 		t.Helper()

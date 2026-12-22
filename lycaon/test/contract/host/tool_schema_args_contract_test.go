@@ -55,20 +55,6 @@ func TestStructuralIntelligenceSchemaExtensions(t *testing.T) {
 	assertToolArgs(t, "grep", []toolArgsCase{
 		{name: "structural search", args: map[string]any{"pattern": "foo($A)", "structural": true, "lang": "go"}, accept: true},
 	})
-	assertToolArgs(t, "code_rewrite", []toolArgsCase{
-		{name: "codemod", args: map[string]any{"path": "a.go", "pattern": "foo($A)", "rewrite": "bar($A)", "lang": "go", "dry_run": true}, accept: true},
-		{name: "no target", args: map[string]any{"pattern": "foo($A)", "rewrite": "bar($A)"}},
-	})
-	base := map[string]any{"path": "a.go", "old_string": "a", "new_string": "b"}
-	cases := []toolArgsCase{{name: "text edit", args: base, accept: true}}
-	for _, key := range []string{"symbol", "kind", "insert_before", "insert_after"} {
-		args := map[string]any{key: "x"}
-		for k, v := range base {
-			args[k] = v
-		}
-		cases = append(cases, toolArgsCase{name: "with " + key, args: args})
-	}
-	assertToolArgs(t, "edit", cases)
 }
 
 func TestWebSearchSchemaOmitsProvider(t *testing.T) {

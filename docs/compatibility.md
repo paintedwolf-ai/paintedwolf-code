@@ -100,7 +100,7 @@ Health reports product, store, and schema revisions as distinct facts. Product S
 
 Prefer additive fields. A breaking shape needs an explicit discriminator: advance `overlay_format` in `overlay.yaml`, the desired-state format or the lock format rather than guessing from keys. Retain a bounded older reader only where the format contract requires one. Documents with their own version (such as `ignores.yaml` and `source-scope.yaml`) follow the same rule, and an unknown shape is refused without modification.
 
-Project overlays never hold device credentials or grants. `model-policy.yaml` names two artifacts: the device file is `device-config`, and `{project}/.paintedwolf/model-policy.yaml` is `user-repo` content under the primary root's `overlay_format`. Formats are in [project overlay](project-overlay.md).
+Project overlays hold no device credentials or grants. `model-policy.yaml` names two artifacts: the device file is `device-config`, and `{project}/.paintedwolf/model-policy.yaml` is `user-repo` content under the primary root's `overlay_format` ([project overlay](project-overlay.md)). Ignored `.paintedwolf/survey/` bundles from prior releases load without error.
 
 ## Automated release compatibility
 
@@ -120,11 +120,11 @@ changing a pack version, while a version bump alone does not prove compatibility
 
 ## Prompt overrides
 
-Project and site prompt overrides persist independently of the bundled templates, so changing prompt composition must consider their include paths, slots and template variables. A missing dependency fails rendering; the host never silently omits it. The author-facing rules are on the website's prompts SDK page.
+Project and site prompt overrides persist independently of bundled templates, so composition changes must respect include paths, slots, and template variables; a missing dependency fails rendering. Removed reader variables (`profile_has_summarize`, `profile_has_survey_repo`, `profile_has_code_rewrite`) render `false` with load note `prompts: unknown reader fact <var> in <ref>`. Author rules live on the prompts SDK page.
 
 ### Writer and reader qualification
 
-For a durable artifact, qualify each supported writer against the reader that will reopen its output: keep representative bytes from a published writer and assertions about behavior, and exercise the current writer through publication and a fresh reader. A failed publication must leave recoverable input. When an interpretation changes, document the discriminator and what happens to existing bytes. A document-supplied version selects its grammar; authority always comes from the operation and its current grants.
+For durable artifacts, qualify each writer against its reader with published bytes and behavioral assertions, plus fresh-reader checks. Failed publication leaves recoverable input. Document format discriminators and migration behavior; document versions select grammar, while authority comes from the operation and current grants.
 
 ## Agent-public vocabulary
 

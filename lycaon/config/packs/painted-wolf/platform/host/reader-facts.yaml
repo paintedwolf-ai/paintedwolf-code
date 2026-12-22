@@ -119,9 +119,6 @@ facts:
   - name: profile_command_network_egress
     type: bool
     states: The executor admits command programs that make outbound network requests.
-  - name: profile_has_code_rewrite
-    type: bool
-    states: Structural code rewrite is offered directly or through command.
   - name: python_resolves_secrets
     type: bool
     states: Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch.
@@ -137,12 +134,6 @@ facts:
   - name: profile_has_scan_drilldown
     type: bool
     states: At least one scan drill-down tool is offered on this turn.
-  - name: profile_has_summarize
-    type: bool
-    states: Summarize is offered directly or through command.
-  - name: profile_has_survey_repo
-    type: bool
-    states: Repository survey is offered directly or through command.
   - name: profile_has_terminal_capture
     type: bool
     states: Command admits external execution for one-shot terminal capture.

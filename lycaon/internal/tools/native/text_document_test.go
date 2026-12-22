@@ -95,7 +95,7 @@ func TestNativeWriteNewFileDefaultsToPlainUTF8(t *testing.T) {
 	}
 }
 
-func TestCodeRewritePreservesSelfIdentifyingEncodings(t *testing.T) {
+func TestWriteToolPreservesSelfIdentifyingEncodings(t *testing.T) {
 	t.Parallel()
 	for _, encoding := range implicitTextEncodings {
 		t.Run(encoding, func(t *testing.T) {
@@ -107,14 +107,12 @@ func TestCodeRewritePreservesSelfIdentifyingEncodings(t *testing.T) {
 			if err := os.WriteFile(path, seed, 0o644); err != nil {
 				t.Fatalf("write fixture: %v", err)
 			}
-			rewritten, _, err := RewriteSource(t.Context(), "main.go", "", `fmt.Println($A)`, `log.Info($A)`, seedText)
-			testutil.FailErr(t, "transform source", err)
+			wantText := "package main\n\nfunc main() {\n\tlog.Info(\"hi\")\n}\n"
 			if _, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-				"path": "main.go", "content": rewritten,
+				"path": "main.go", "content": wantText,
 			}, nativefixture.Context(dir)); err != nil {
 				t.Fatalf("rewrite %s: %v", encoding, err)
 			}
-			wantText := "package main\n\nfunc main() {\n\tlog.Info(\"hi\")\n}\n"
 			want := testutil.EncodeTextFixture(t, wantText, encoding)
 			got, err := os.ReadFile(path)
 			if err != nil {

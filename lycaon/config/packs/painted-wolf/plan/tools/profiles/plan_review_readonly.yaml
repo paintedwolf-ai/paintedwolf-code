@@ -2,7 +2,6 @@ id: plan_review_readonly
 description: Read-only plan review — command in read-only mode on plan paths
 command_effects: [read_only]
 tools:
-  summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky
@@ -24,10 +23,6 @@ tools:
   held_stop: true
 deny_tools:
   - write
-  - edit
-  - replace_lines
-  - code_rewrite
-  - jq_edit
   - chmod
   - delete
   - chown
