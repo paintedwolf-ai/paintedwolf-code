@@ -210,16 +210,24 @@ func resolveEffectiveRender(in renderViewArgs, sessionID string, handleStore ren
 	if eff.scale <= 0 && in.Dest != "" {
 		eff.scale = 1.0
 	}
-	if eff.scale > 0 && (eff.scale < 0.1 || eff.scale > 4.0) {
-		return eff, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
-			"reason": "invalid_scale",
-			"scale":  eff.scale,
-			"min":    0.1,
-			"max":    4.0,
-		})
+	if err := validateRenderScale(eff.scale); err != nil {
+		return eff, err
 	}
 
 	return eff, nil
+}
+
+func validateRenderScale(scale float64) error {
+	const minScale, maxScale = 0.1, 4.0
+	if scale > 0 && (scale < minScale || scale > maxScale) {
+		return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
+			"reason": "invalid_scale",
+			"scale":  scale,
+			"min":    minScale,
+			"max":    fmt.Sprint(maxScale),
+		})
+	}
+	return nil
 }
 
 // RenderViewHandler builds the render_view handler for authored mockup rasterization.

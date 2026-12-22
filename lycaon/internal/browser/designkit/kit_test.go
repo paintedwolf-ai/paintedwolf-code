@@ -1,6 +1,7 @@
 package designkit
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,11 +63,11 @@ func TestIconCatalogExpanded(t *testing.T) {
 }
 
 func TestUnknownIconRefsSuggests(t *testing.T) {
-	unknown := UnknownIconRefs(`<use href="#kit-search"/><use href="#kit-not-a-real-icon-zz"/>`)
+	unknown := UnknownIconRefs(`<use href="#kit-search"/><use href="#kit-sear"/>`)
 	if unknown == nil || len(unknown.Unknown) != 1 {
 		t.Fatalf("got %#v", unknown)
 	}
-	if _, ok := unknown.Suggestions[unknown.Unknown[0]]; !ok {
+	if !slices.Contains(unknown.Suggestions, "search") {
 		t.Fatalf("got %#v", unknown)
 	}
 }

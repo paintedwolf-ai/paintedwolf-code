@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browser/preview"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -109,6 +110,11 @@ func TestSVGArtifactViewportRefusalKeepsStructuredBoundsAndNoVisual(t *testing.T
 				var reject *toolrejection.ToolReject
 				if !errors.As(err, &reject) || reject.Code.String() != item.code {
 					t.Fatalf("SVG refusal lost structured code: %v", err)
+				}
+				gc := oar.NewGuardContext()
+				gc.ObservationData = reject.Data
+				if _, err := oar.ProjectActivation(gc); err != nil {
+					t.Fatalf("SVG refusal lost guidance: %v", err)
 				}
 				if item.code == "RENDER_MARKUP_OVERSIZED" && (reject.Data["width"] != browser.MaxViewportDim+1 || reject.Data["height"] != 320 || reject.Data["render_viewport_exceeded"] != true) {
 					t.Fatalf("SVG bounds lost: %v", reject.Data)

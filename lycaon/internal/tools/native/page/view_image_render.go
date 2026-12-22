@@ -34,13 +34,8 @@ func renderSVGView(
 	if scale <= 0 {
 		scale = 1.0
 	}
-	if scale < 0.1 || scale > 4.0 {
-		return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
-			"reason": "invalid_scale",
-			"scale":  scale,
-			"min":    0.1,
-			"max":    4.0,
-		})
+	if err := validateRenderScale(scale); err != nil {
+		return "", err
 	}
 	res := viewImageResult{
 		Path:         displayPath,
