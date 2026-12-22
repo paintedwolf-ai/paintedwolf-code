@@ -427,23 +427,23 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('ro
 		Destination: "session_wake",
 	}
 
-	// 1. Public command Wait through managed binding joins restricted records view + root attachment:
+	// 1. Public command WaitQuery through managed binding joins restricted records view + root attachment:
 	//    MUST return ONLY visible 'pub-1' and NEVER withheld 'secret-1'!
-	res, err := port.Wait(ctx, command.WatchCommandInput{
+	res, ref, err := port.WaitQuery(ctx, queryengine.ParsedBuiltin{
 		Database: "$db/records.db",
 		Attached: map[string]string{"ra": "$db/root-a.db"},
 		SQL:      "SELECT r.id, r.note, ra.tag FROM restricted_items r JOIN ra.root_notes ra ON ra.id = r.id",
 		Mode:     sqlshape.ModeSatisfied,
-	})
-	if err != nil {
-		t.Fatalf("port.Wait: %v", err)
+	}, nil, 2*time.Second)
+	if err != nil || ref != nil {
+		t.Fatalf("port.WaitQuery: ref=%v err=%v", ref, err)
 	}
-	if res.Fire == nil || len(res.Fire.Rows) != 1 || res.Fire.Rows[0].Values[0].Text != "pub-1" || res.Fire.Rows[0].Values[2].Text != "root-a-tag" {
-		t.Fatalf("expected only authorized visible row [pub-1, visible-note, root-a-tag], got %+v", res.Fire)
+	if res.Envelope == nil || len(res.Envelope.Rows) != 1 || res.Envelope.Rows[0].Values[0].Text != "pub-1" || res.Envelope.Rows[0].Values[2].Text != "root-a-tag" {
+		t.Fatalf("expected only authorized visible row [pub-1, visible-note, root-a-tag], got %+v", res.Envelope)
 	}
 
 	// 2. Rebinding root-a (new AttachmentID) MUST invalidate basis!
-	sub, _ := eng.Subscription(res.WatchID)
+	sub, _ := eng.Subscription(res.Envelope.WatchID)
 	snap, err := evaluator.Evaluate(ctx, route, sub)
 	if err != nil {
 		t.Fatalf("Evaluate before rebind: %v", err)
@@ -473,14 +473,13 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('ro
 	attMu.Lock()
 	recordsBound = true
 	attMu.Unlock()
-	_, err = port.Subscribe(ctx, command.WatchCommandInput{
+	if _, subRef, err := port.Subscribe(ctx, queryengine.ParsedBuiltin{
 		Database: "$db/records.db",
 		Attached: map[string]string{"ra": "$db/root-a.db"},
 		SQL:      "SELECT r.id FROM restricted_items r JOIN ra.root_notes ra ON ra.id = r.id WHERE r.id = 'never'",
 		Mode:     sqlshape.ModeSatisfied,
-	})
-	if err != nil {
-		t.Fatalf("port.Subscribe: %v", err)
+	}); err != nil || subRef != nil {
+		t.Fatalf("port.Subscribe: ref=%v err=%v", subRef, err)
 	}
 	eng2 := queryengine.NewEngine(queryengine.Config{
 		BootID:              "boot-frame-2",
@@ -545,7 +544,7 @@ func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.
 		identity:  deviceidentity.Credentials{Token: "tok"},
 		settings:  configuration.Runtime{SessionLimits: settings.DefaultSessionLimits()},
 		security:  &security.Runtime{Matcher: nil},
-		execution: execution.Runtime{Host: &toolhost.Host{Boundary: boundary}},
+		execution: execution.Runtime{Host: &toolhost.Runtime{Boundary: boundary}},
 	}
 	strictStore := queryengine.NewSQLRetainedBodyStoreStrict(store, nil, func(c context.Context, s string) (string, error) {
 		if b.security == nil || b.security.Matcher == nil {
@@ -590,7 +589,7 @@ func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.
 	}
 	// Narrow profile grants for the SAME ID ("coordinator") without touching session Mode or Roots!
 	profMu.Lock()
-	liveProfile.Records = []recordrelations.Kind{recordrelations.KindWork}
+	liveProfile.Records = []recordrelations.Kind{recordrelations.CoordinationKind}
 	liveProfile.CommandScope = recordrelations.CommandScopeRecords
 	profMu.Unlock()
 
