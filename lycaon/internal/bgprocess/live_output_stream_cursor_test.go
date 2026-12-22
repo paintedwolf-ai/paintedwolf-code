@@ -369,7 +369,10 @@ func TestLiveOutputOverlappingCandidatesAndDefaultCatalogBehavior(t *testing.T) 
 			processIOState:      processIOState{buffer: NewRingBuffer(4096), originTool: "terminal_open"},
 		}
 		reg.jobs.mu.Lock()
-		reg.jobs.procs[proc.Handle] = proc
+		if reg.jobs.sessions[proc.SessionID] == nil {
+			reg.jobs.sessions[proc.SessionID] = map[string]*Process{}
+		}
+		reg.jobs.sessions[proc.SessionID][proc.Handle] = proc
 		reg.jobs.mu.Unlock()
 
 		prompt := "Continue? [y/N]: "
