@@ -2,14 +2,11 @@ package forbiddencalls
 
 import (
 	"go/ast"
-	"go/token"
-	"go/types"
 	"path"
 	"regexp"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -50,32 +47,7 @@ var security = []invariants.Invariant{{
 			return !f.IsTest && (strings.Contains(base, "capability") || strings.HasPrefix(base, "socket_"))
 		}, "internal")
 		for _, f := range files {
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				if branch, ok := n.(*ast.IfStmt); ok && branch.Else == nil && rejectsCapabilityBranch(branch.Body) {
-					return false
-				}
-				cmp, ok := n.(*ast.BinaryExpr)
-				if !ok || cmp.Op != token.EQL && cmp.Op != token.NEQ {
-					return true
-				}
-				for _, side := range [][2]ast.Expr{{cmp.X, cmp.Y}, {cmp.Y, cmp.X}} {
-					id, ok := ast.Unparen(side[0]).(*ast.Ident)
-					if !ok {
-						continue
-					}
-					value, status := r.StringValue(f, side[1], invariants.AcceptUse("comparing runtime identifiers does not hardcode a tool"))
-					if status != invariants.StringConstant {
-						continue
-					}
-					// A catalog name is a tool even if the parameter was renamed.
-					// The tool parameter may also carry an extension tool.
-					if id.Name == "tool" || toolcontract.IsCatalog(value) && comparesInput(r, f, id) {
-						r.ReportKey(f.Site(cmp.Pos()), cmp.Pos(), "gates capability preflight on the tool name %q", value)
-						break
-					}
-				}
-				return true
-			})
+			f.Funcs(func(fn *ast.FuncDecl) { checkToolGate(r, f, fn) })
 		}
 	},
 }, {
@@ -126,70 +98,6 @@ var security = []invariants.Invariant{{
 		}
 	},
 }}
-
-// A local discriminator can share a spelling with a tool. For instance,
-// a path permission read from approval details can be "read". Follow
-// renamed input parameters, including direct assignments to locals.
-func comparesInput(r *invariants.Run, f *invariants.GoFile, id *ast.Ident) bool {
-	fn := f.EnclosingFunc(id.Pos())
-	pkg := r.Types().Packages[f.Pkg]
-	if fn == nil || pkg == nil {
-		return false
-	}
-	input := map[types.Object]bool{}
-	for _, field := range fn.Type.Params.List {
-		for _, name := range field.Names {
-			input[pkg.Info.ObjectOf(name)] = true
-		}
-	}
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		assign, ok := n.(*ast.AssignStmt)
-		if !ok || assign.Pos() >= id.Pos() || len(assign.Lhs) != len(assign.Rhs) {
-			return true
-		}
-		for i, lhs := range assign.Lhs {
-			left, ok := lhs.(*ast.Ident)
-			right, direct := ast.Unparen(assign.Rhs[i]).(*ast.Ident)
-			if ok && direct && input[pkg.Info.ObjectOf(right)] {
-				input[pkg.Info.ObjectOf(left)] = true
-			}
-		}
-		return true
-	})
-	return input[pkg.Info.ObjectOf(id)]
-}
-
-func rejectsCapabilityBranch(body *ast.BlockStmt) bool {
-	if len(body.List) != 1 {
-		return false
-	}
-	ret, ok := body.List[0].(*ast.ReturnStmt)
-	if !ok || len(ret.Results) != 1 {
-		return false
-	}
-	call, ok := ret.Results[0].(*ast.CallExpr)
-	if !ok || len(call.Args) != 5 {
-		return false
-	}
-	selector, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || selector.Sel.Name != "rejectBeforeInvoke" {
-		return false
-	}
-	receiver, ok := selector.X.(*ast.Ident)
-	if !ok || receiver.Name != "e" {
-		return false
-	}
-	rejection, ok := call.Args[4].(*ast.UnaryExpr)
-	if !ok || rejection.Op != token.AND {
-		return false
-	}
-	literal, ok := rejection.X.(*ast.CompositeLit)
-	if !ok {
-		return false
-	}
-	kind, ok := literal.Type.(*ast.Ident)
-	return ok && kind.Name == "ToolReject"
-}
 
 func argLooksLikeCommandOrArgv(expr ast.Expr) bool {
 	switch x := expr.(type) {

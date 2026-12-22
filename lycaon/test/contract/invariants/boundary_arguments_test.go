@@ -8,6 +8,10 @@ import (
 
 func TestBoundaryArguments(t *testing.T) {
 	t.Parallel()
+	toolInputs := map[string]string{
+		"lycaon/internal/toolcontract/contract.go": "package toolcontract\n",
+		"lycaon/internal/tools/context.go":          "package tools\ntype ToolContext struct{}\ntype Invocation struct{ ToolName string }\n",
+	}
 	for name, tc := range map[string]argumentCase{
 		"ingest": {
 			"tool-file-ingest-is-size-bounded", "internal/tools/read.go",
@@ -60,26 +64,35 @@ func probe(r chi.Router) { r.$(route, nil) }
 		"tool": {
 			"capability-preflight-never-gates-on-a-tool-name", "internal/toolexecution/capability.go",
 			`package toolexecution
+import "github.com/lycaon/lycaon/internal/tools"
 const command = "com" + "mand"
-func probe(selected, current string) bool { return $ == selected }
-`, "command", "current", 3, map[string]string{
-				"lycaon/internal/toolcontract/contract.go": "package toolcontract\n",
-			},
+func probe(selected, current string, args map[string]any, tc tools.ToolContext) bool { return $ == selected }
+`, "command", "current", 4, toolInputs,
 		},
 		"access": {
 			"capability-preflight-never-gates-on-a-tool-name", "internal/toolexecution/capability.go",
 			`package toolexecution
+import "github.com/lycaon/lycaon/internal/tools"
 type mode string
 const read mode = "read"
-func probe(selected string, details map[string]any) bool {
+func probe(selected string, details map[string]any, tc tools.ToolContext) bool {
  access, _ := details["access"].(string)
  alias := selected
  _, _ = access, alias
  return $ == string(read)
 }
-`, "alias", "access", 8, map[string]string{
-				"lycaon/internal/toolcontract/contract.go": "package toolcontract\n",
-			},
+`, "alias", "access", 9, toolInputs,
+		},
+		"invocation": {
+			"capability-preflight-never-gates-on-a-tool-name", "internal/toolexecution/capability.go",
+			`package toolexecution
+import "github.com/lycaon/lycaon/internal/tools"
+func probe(inv tools.Invocation, access string) bool {
+ var value any = $
+ alias, _ := value.(string)
+ return alias == "read"
+}
+`, "inv.ToolName", "access", 6, toolInputs,
 		},
 		"repository": {
 			"repository-fixtures-stay-centralized", "internal/app/fixture_test.go",
