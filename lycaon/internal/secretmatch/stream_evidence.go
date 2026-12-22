@@ -101,28 +101,12 @@ func (s *streamScreen) streamUncertainSuffix(ctx context.Context, text string) (
 	if origin >= len(text) {
 		return 0, nil
 	}
-	// Only bytes strictly after the last matched secret span remain unredacted
-	// in the tail; a match that already reached streamEnd leaves no unredacted tail.
-	streamEnd := s.base + int64(len(s.buffer))
-	lastHitEnd := int64(0)
-	for _, hit := range s.hits.values {
-		if hit.end > lastHitEnd {
-			lastHitEnd = hit.end
-		}
-	}
-	if lastHitEnd >= streamEnd {
-		return 0, nil
-	}
-	searchStart := origin
-	if lastHitEnd > s.base {
-		if offset := int(lastHitEnd - s.base); offset > searchStart {
-			searchStart = offset
-		}
-	}
-	if searchStart >= len(text) {
-		return 0, nil
-	}
-	body := text[searchStart:]
+	// Evaluate uncertainty over the full unredacted retained raw suffix from
+	// origin (never clamping to lastHitEnd): a completed shorter inner match
+	// can sit inside a longer still-partial candidate whose preceding prefix
+	// would otherwise be exposed. Callers map the earliest uncertain raw offset
+	// to rendered output coordinates via mapInputOffsetToOutput after flush.
+	body := text[origin:]
 	overlap := s.matcher.screenOverlap()
 
 	var work int64
@@ -238,6 +222,30 @@ func (s *streamScreen) streamUncertainSuffix(ctx context.Context, text string) (
 	}
 
 	return min(longest, len(body)), nil
+}
+
+// mapInputOffsetToOutput maps an input byte offset (relative to inputOrigin)
+// into exact rendered output byte coordinates using prunedSpanShift and the
+// ordered replacement spans emitted since s.base. If inputOff falls strictly
+// inside a replacement span, it snaps conservatively to sp.OutputStart so a
+// replacement token is never split.
+func mapInputOffsetToOutput(inputOff, prunedShift int64, spans []StreamSpan) int64 {
+	shift := prunedShift
+	for _, sp := range spans {
+		if sp.InputEnd <= inputOff {
+			shift += (sp.OutputEnd - sp.OutputStart) - (sp.InputEnd - sp.InputStart)
+			continue
+		}
+		if sp.InputStart < inputOff {
+			return sp.OutputStart
+		}
+		break
+	}
+	out := inputOff + shift
+	if out < 0 {
+		return 0
+	}
+	return out
 }
 
 // kmpProperPrefixSuffixLen returns the length of the longest prefix of pat that

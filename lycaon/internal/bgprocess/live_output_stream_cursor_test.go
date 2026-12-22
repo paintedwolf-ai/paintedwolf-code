@@ -256,3 +256,170 @@ func TestLiveOutputInteriorLiteralRuleAcrossJobAndTerminalGenerations(t *testing
 		})
 	}
 }
+
+func TestLiveOutputOverlappingCandidatesAndDefaultCatalogBehavior(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	// 1. Overlapping registered outer secret containing a separately recognized
+	//    inner secret across live job & terminal generations + finalization.
+	t.Run("overlapping_inner_and_outer_candidates", func(t *testing.T) {
+		innerSecret := "AKIAQYJK5TXV4NZR7SGB"
+		outerSecret := "OUTER_PREFIX_" + innerSecret + "_OUTER_SUFFIX"
+
+		matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+		testutil.FailErr(t, "BuildMatcher bundled", err)
+		matcher.SetScreenWindow(1024, 96)
+		matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+			return []secretmatch.HarvestedValue{{
+				Secret:         outerSecret,
+				RuleID:         secretmatch.ManagedRuleID,
+				Title:          secretmatch.ManagedRuleTitle,
+				Source:         secretmatch.SourceRememberedMatch,
+				NonDisclosable: true,
+				Reference:      "{{paintedwolf-secret:018ff2db-85f7-7f31-8da2-b9e81cd1a170}}",
+			}}
+		})
+
+		outDir := t.TempDir()
+		sink := &testLiveOutputSink{dirs: map[string]string{"sess-overlap": outDir}, maxBytes: 1 << 20}
+		reg := newTestLiveReg(4096, sink, captureprojection.New(matcher, nil))
+
+		for _, tc := range []struct {
+			name   string
+			kind   string
+			subdir string
+			leaf   string
+		}{
+			{"job", processKindPipeline, "jobs", "output.txt"},
+			{"pty", processKindPTY, "terminals", "terminal.txt"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				proc := &Process{
+					Handle:              tc.name + "-overlap",
+					SessionID:           "sess-overlap",
+					ProjectID:           "proj-overlap",
+					kind:                tc.kind,
+					running:             true,
+					processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+					processIOState:      processIOState{buffer: NewRingBuffer(4096), originTool: "command"},
+				}
+				dataPath := filepath.Join(outDir, tc.subdir, proc.Handle, tc.leaf)
+				statusPath := filepath.Join(outDir, tc.subdir, proc.Handle, "status.json")
+
+				// Gen 1: safe prefix exceeding overlap, then OUTER_PREFIX_ + innerSecret
+				// (innerSecret matches and is redacted right at streamEnd!).
+				safePrefix := strings.Repeat("s", 120) + "\n"
+				proc.buffer.Append("stdout", []byte(safePrefix+"OUTER_PREFIX_"+innerSecret))
+				testutil.FailErr(t, "gen1 overlap", reg.Output.publishLiveOutput(ctx, proc, false))
+
+				gen1, err := os.ReadFile(dataPath)
+				testutil.FailErr(t, "read gen1", err)
+				if strings.Contains(string(gen1), "OUTER_PREFIX_") || strings.Contains(string(gen1), innerSecret) {
+					t.Fatalf("gen1 leaked outer prefix or inner secret: %q", string(gen1))
+				}
+				st1 := readStatusJSON(t, statusPath)
+				if st1.VisibleEnd == nil || *st1.VisibleEnd > int64(len(safePrefix)) {
+					t.Fatalf("gen1 VisibleEnd=%v exceeded safePrefix len=%d", st1.VisibleEnd, len(safePrefix))
+				}
+
+				// Finalize: complete outerSecret and verify entire outer secret is redacted.
+				proc.buffer.Append("stdout", []byte("_OUTER_SUFFIX\n"))
+				reg.jobs.mu.Lock()
+				proc.running = false
+				proc.hasExit = true
+				proc.exitCode = 0
+				proc.reason = TerminationExited
+				proc.finishedAt = time.Now().UTC()
+				reg.jobs.mu.Unlock()
+				testutil.FailErr(t, "finalize overlap", reg.Output.finalizeLiveOutput(ctx, proc))
+
+				genFinal, err := os.ReadFile(dataPath)
+				testutil.FailErr(t, "read final", err)
+				if strings.Contains(string(genFinal), "OUTER_PREFIX_") || strings.Contains(string(genFinal), innerSecret) || strings.Contains(string(genFinal), "_OUTER_SUFFIX") {
+					t.Fatalf("final output leaked outer secret: %q", string(genFinal))
+				}
+				stFinal := readStatusJSON(t, statusPath)
+				if stFinal.HeldSuffixBytes != 0 || stFinal.VisibleEnd == nil || *stFinal.VisibleEnd != stFinal.CursorEnd || !stFinal.Files[tc.leaf].Complete {
+					t.Fatalf("final status mismatch: %+v", stFinal)
+				}
+			})
+		}
+	})
+
+	// 2. Real default Bundled() (64 KiB overlap) quantification across live
+	//    output file, status.json, activity/output_idle, consuming reader
+	//    (ReadCommandOutput), and finalization.
+	t.Run("default_bundled_catalog_short_prompt_and_fallbacks", func(t *testing.T) {
+		matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+		testutil.FailErr(t, "BuildMatcher default bundled", err)
+
+		outDir := t.TempDir()
+		sink := &testLiveOutputSink{dirs: map[string]string{"sess-default": outDir}, maxBytes: 1 << 20}
+		reg := newTestLiveReg(4096, sink, captureprojection.New(matcher, nil))
+
+		proc := &Process{
+			Handle:              "pty-default-prompt",
+			SessionID:           "sess-default",
+			ProjectID:           "proj-default",
+			kind:                processKindPTY,
+			running:             true,
+			processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+			processIOState:      processIOState{buffer: NewRingBuffer(4096), originTool: "terminal_open"},
+		}
+		reg.jobs.mu.Lock()
+		reg.jobs.procs[proc.Handle] = proc
+		reg.jobs.mu.Unlock()
+
+		prompt := "Continue? [y/N]: "
+		proc.buffer.Append("stdout", []byte(prompt))
+		testutil.FailErr(t, "publish default bundled live", reg.Output.publishLiveOutput(ctx, proc, false))
+
+		dataPath := filepath.Join(outDir, "terminals", proc.Handle, "terminal.txt")
+		statusPath := filepath.Join(outDir, "terminals", proc.Handle, "status.json")
+
+		// Live file is empty (0 bytes) while within default 64 KiB overlap.
+		liveBytes, err := os.ReadFile(dataPath)
+		testutil.FailErr(t, "read live terminal.txt", err)
+		if len(liveBytes) != 0 {
+			t.Fatalf("default Bundled live terminal.txt len = %d, want 0 while held under 64 KiB overlap", len(liveBytes))
+		}
+		// status.json truthfully reports cursor_end=len(prompt), visible_end=0, held_suffix_bytes=len(prompt).
+		stLive := readStatusJSON(t, statusPath)
+		if stLive.CursorEnd != int64(len(prompt)) || stLive.VisibleEnd == nil || *stLive.VisibleEnd != 0 || stLive.HeldSuffixBytes != int64(len(prompt)) || stLive.Files["terminal.txt"].Complete {
+			t.Fatalf("default Bundled live status mismatch: %+v", stLive)
+		}
+		// Consuming reader (ReadCommandOutput) and OutputActivity (wait output_idle)
+		// still see the prompt and monotonic producer activity immediately.
+		cmdSnap, err := reg.Output.ReadCommandOutput(ctx, "sess-default", proc.Handle, 0)
+		testutil.FailErr(t, "ReadCommandOutput fallback", err)
+		if len(cmdSnap.Output.Chunks) == 0 || cmdSnap.Output.Chunks[0].Text != prompt {
+			t.Fatalf("consuming reader fallback mismatch: chunks=%+v", cmdSnap.Output.Chunks)
+		}
+		known, running, hasOutput, lastActivity := reg.OutputActivity("sess-default", proc.Handle)
+		if !known || !running || !hasOutput || lastActivity.IsZero() {
+			t.Fatalf("OutputActivity (output_idle) mismatch: known=%t running=%t hasOutput=%t lastActivity=%v", known, running, hasOutput, lastActivity)
+		}
+
+		// Finalization publishes 100% of the prompt cleanly.
+		reg.jobs.mu.Lock()
+		proc.running = false
+		proc.hasExit = true
+		proc.exitCode = 0
+		proc.reason = TerminationExited
+		proc.finishedAt = time.Now().UTC()
+		reg.jobs.mu.Unlock()
+		testutil.FailErr(t, "finalize default bundled", reg.Output.finalizeLiveOutput(ctx, proc))
+
+		finalBytes, err := os.ReadFile(dataPath)
+		testutil.FailErr(t, "read final terminal.txt", err)
+		if string(finalBytes) != prompt {
+			t.Fatalf("final terminal.txt = %q, want %q", string(finalBytes), prompt)
+		}
+		stFinal := readStatusJSON(t, statusPath)
+		if stFinal.HeldSuffixBytes != 0 || stFinal.VisibleEnd == nil || *stFinal.VisibleEnd != int64(len(prompt)) || !stFinal.Files["terminal.txt"].Complete {
+			t.Fatalf("final default Bundled status mismatch: %+v", stFinal)
+		}
+	})
+}

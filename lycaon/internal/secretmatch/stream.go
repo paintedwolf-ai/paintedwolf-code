@@ -142,6 +142,8 @@ type streamScreen struct {
 	buffer                           []byte
 	bufferCharge                     int64
 	base, catalog, emit, inputOrigin int64
+	recentSpans                      []StreamSpan
+	prunedSpanShift                  int64
 	result                           StreamResult
 }
 
@@ -192,12 +194,17 @@ func (s *streamScreen) advance(ctx context.Context, dst io.Writer, window, overl
 	if err := s.streamEncodedEchoes(ctx, mask.text, harvestUntil); err != nil {
 		return err
 	}
+	var (
+		hasRawUncertain bool
+		rawUncertain    int
+	)
 	if s.policy.TrackUncertainSuffix && eof && end == len(raw) {
 		uncertain, err := s.streamUncertainSuffix(ctx, mask.text)
 		if err != nil {
 			return err
 		}
-		s.result.UncertainSuffixBytes = uncertain
+		hasRawUncertain = true
+		rawUncertain = uncertain
 	}
 	s.catalog = next
 	cutoff := harvestUntil
@@ -217,6 +224,16 @@ func (s *streamScreen) advance(ctx context.Context, dst io.Writer, window, overl
 			return err
 		}
 	}
+	if hasRawUncertain {
+		inputEnd := s.base + int64(len(raw)) - s.inputOrigin
+		inputUncertainStart := max(inputEnd-int64(rawUncertain), 0)
+		outputUncertainStart := mapInputOffsetToOutput(inputUncertainStart, s.prunedSpanShift, s.recentSpans)
+		held := s.result.OutputBytes - outputUncertainStart
+		if held < 0 {
+			held = 0
+		}
+		s.result.UncertainSuffixBytes = int(held)
+	}
 	// Retain left context for complete host reference tokens and word boundaries.
 	retain := min(s.emit, s.catalog) - int64(referenceContextBytes+utf8.UTFMax)
 	for _, n := range s.needles {
@@ -229,6 +246,21 @@ func (s *streamScreen) advance(ctx context.Context, dst io.Writer, window, overl
 		copy(s.buffer, s.buffer[at:])
 		s.buffer = s.buffer[:len(s.buffer)-at]
 		s.base += int64(at)
+		if len(s.recentSpans) > 0 {
+			pruneBefore := s.base - s.inputOrigin
+			kept := 0
+			for _, sp := range s.recentSpans {
+				if sp.InputEnd <= pruneBefore {
+					s.prunedSpanShift += (sp.OutputEnd - sp.OutputStart) - (sp.InputEnd - sp.InputStart)
+					s.memory.release(64)
+					continue
+				}
+				s.recentSpans[kept] = sp
+				kept++
+			}
+			clear(s.recentSpans[kept:])
+			s.recentSpans = s.recentSpans[:kept]
+		}
 	}
 	return nil
 }

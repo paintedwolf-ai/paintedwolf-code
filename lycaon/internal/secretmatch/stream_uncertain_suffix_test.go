@@ -262,3 +262,90 @@ func TestStreamUncertainSuffixCompiledRulesAndDefaultCatalog(t *testing.T) {
 		t.Fatal("expected MaxDecodeDepth=2 to fail closed with hasNonPrefixRules=true")
 	}
 }
+
+func TestStreamUncertainSuffixOverlappingInnerMatchHoldsOuterPrefix(t *testing.T) {
+	t.Parallel()
+
+	innerSecret := "INNER_SECRET_9876543210"
+	outerSecret := "OUTER_PREFIX_" + innerSecret + "_OUTER_SUFFIX"
+	earlierSecret := "EARLIER_SECRET_1234567890"
+
+	matcher := &Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []HarvestedValue {
+		return []HarvestedValue{
+			{
+				Secret:         outerSecret,
+				RuleID:         ManagedRuleID,
+				Title:          ManagedRuleTitle,
+				Source:         SourceRememberedMatch,
+				NonDisclosable: true,
+				Reference:      "{{paintedwolf-secret:018ff2db-85f7-7f31-8da2-b9e81cd1a160}}",
+			},
+			{
+				Secret:         innerSecret,
+				RuleID:         ManagedRuleID,
+				Title:          ManagedRuleTitle,
+				Source:         SourceRememberedMatch,
+				NonDisclosable: true,
+				Reference:      "{{paintedwolf-secret:018ff2db-85f7-7f31-8da2-b9e81cd1a161}}",
+			},
+			{
+				Secret:         earlierSecret,
+				RuleID:         ManagedRuleID,
+				Title:          ManagedRuleTitle,
+				Source:         SourceRememberedMatch,
+				NonDisclosable: true,
+				Reference:      "{{paintedwolf-secret:018ff2db-85f7-7f31-8da2-b9e81cd1a162}}",
+			},
+		}
+	})
+
+	bounds := StreamBounds{
+		InputBytes:   1 << 20,
+		OutputBytes:  1 << 20,
+		MemoryBytes:  StreamMemoryBytes,
+		DetectorWork: StreamDetectorWork,
+	}
+	policy := StreamPolicy{ManagedEchoes: true, TrackUncertainSuffix: true}
+
+	// Gen 1 ends immediately after innerSecret (which matches and is redacted)
+	// while outerSecret is still partial. Preceding "OUTER_PREFIX_" MUST NOT be
+	// released as visible even though innerSecret's hit reached streamEnd.
+	gen1Input := "head=" + earlierSecret + "\nsafe-mid\nOUTER_PREFIX_" + innerSecret
+	var out bytes.Buffer
+	var spans []StreamSpan
+	res1, err := matcher.ScreenBytes(t.Context(), strings.NewReader(gen1Input), &out, "capture.process", policy, bounds, nil, nil, func(_ context.Context, sp StreamSpan) error {
+		spans = append(spans, sp)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("gen1 ScreenBytes failed: %v", err)
+	}
+	if !res1.Redacted || len(spans) < 2 {
+		t.Fatalf("expected earlier and inner secrets redacted with spans, redacted=%t spans=%+v", res1.Redacted, spans)
+	}
+	rendered1 := out.String()
+	visibleLen1 := len(rendered1) - res1.UncertainSuffixBytes
+	if visibleLen1 < 0 || visibleLen1 > len(rendered1) {
+		t.Fatalf("invalid visibleLen1=%d for rendered len=%d uncertain=%d", visibleLen1, len(rendered1), res1.UncertainSuffixBytes)
+	}
+	visible1 := rendered1[:visibleLen1]
+	if strings.Contains(visible1, "OUTER_PREFIX_") || strings.Contains(visible1, innerSecret) || strings.Contains(visible1, earlierSecret) {
+		t.Fatalf("gen1 exposed outer prefix or secret in visible output: visible=%q rendered=%q uncertain=%d", visible1, rendered1, res1.UncertainSuffixBytes)
+	}
+	if !strings.HasSuffix(visible1, "\nsafe-mid\n") {
+		t.Fatalf("gen1 visible output did not stop cleanly before OUTER_PREFIX_: visible=%q", visible1)
+	}
+
+	// Gen 2 completes outerSecret: entire outerSecret is redacted with no leak.
+	out.Reset()
+	gen2Input := gen1Input + "_OUTER_SUFFIX\n"
+	res2, err := matcher.ScreenBytes(t.Context(), strings.NewReader(gen2Input), &out, "capture.process", policy, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("gen2 ScreenBytes failed: %v", err)
+	}
+	rendered2 := out.String()
+	if !res2.Redacted || strings.Contains(rendered2, "OUTER_PREFIX_") || strings.Contains(rendered2, innerSecret) || strings.Contains(rendered2, "_OUTER_SUFFIX") {
+		t.Fatalf("gen2 failed to redact complete outer secret: rendered=%q", rendered2)
+	}
+}
