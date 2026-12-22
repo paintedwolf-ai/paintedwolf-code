@@ -297,6 +297,7 @@ func PrerequisitePending(ctx context.Context, producerState func(context.Context
 			LatestJob:            upstream,
 			LatestRoundUnsettled: state.LatestRoundUnsettled,
 			HasUnlandedChanges:   state.HasUnlandedChanges,
+			LatestChangedState:   state.LatestChangedState,
 		}) {
 			return true, nil
 		}

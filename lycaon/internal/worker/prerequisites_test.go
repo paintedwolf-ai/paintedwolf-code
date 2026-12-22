@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -231,13 +232,13 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 	// Round 1 still has open changes: dependent must stay held (waiting), never blocked.
 	assertDependentState(t, q, queries, records, depID, false, "waiting", false)
 
-	// Shelving Round 1 still holds the dependent (shelved changes have not landed).
+	// Shelving Round 1 still holds the dependent and raises a shelved notice.
 	_, err = queries.SetWorkerResultChangeState(t.Context(), db.SetWorkerResultChangeStateParams{
 		ResultID: "res-r1", WorkerID: workerID, ChangeState: "shelved",
 		OperationID: "shelve-r1", ShelveReason: "hold for review", ChangedAt: db.NullString(now),
 	})
 	testutil.FailErr(t, "shelve r1", err)
-	assertDependentState(t, q, queries, records, depID, false, "waiting", false)
+	assertDependentState(t, q, queries, records, depID, false, "waiting", true)
 
 	// Landing Round 1 satisfies the producer's assignment even though Round 2 is aborted.
 	_, err = queries.DisposeWorkerResultsByJob(t.Context(), db.DisposeWorkerResultsByJobParams{
@@ -254,6 +255,171 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 	}
 
 	assertDependentState(t, q, queries, records, depID, true, "ready", false)
+	claimed, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim released dependent", err)
+	if claimed.ID != depID {
+		t.Fatalf("claimed %s, want dependent %s", claimed.ID, depID)
+	}
+}
+
+// Fourth-review fault 1: round 1 rejected followed by round 2 complete with no
+// changes must hold the dependent as blocked/rejected, not release it. A later
+// round whose changes land releases it.
+func TestRejectedEarlierRoundDoesNotReleaseDependentAfterNoChangeFinalRound(t *testing.T) {
+	database := testdbfixture.Open(t, "workers.db")
+	testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child-p", "coord")
+	svc := NewSQLServices(database, 2)
+	q := svc.Queue
+	records := workerrecords.New(database)
+	queries := db.New(database)
+	now := timelayout.Format(time.Now().UTC())
+
+	rootDir := t.TempDir()
+	writeScope := &api.TaskScope{Mode: api.TaskScopeModeWrite}
+	r1ID, err := q.Enqueue(t.Context(), api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-p",
+		WorkspacePath: rootDir, AgentType: "implementer", Scope: writeScope,
+		Prompt: "round 1", Brief: "round 1",
+	})
+	testutil.FailErr(t, "enqueue r1", err)
+	workerID := seedProducerWorker(t, database, "coord", "child-p", "producer", "write", now)
+	seedRoundRow(t, database, workerID, 1, r1ID, now, true, "cp-1")
+	setJobState(t, database, r1ID, api.WorkerStatusComplete, "complete", api.WorkerMergeStatusRejected, now)
+	seedResultRow(t, database, "res-r1", r1ID, "complete", now)
+	_, err = queries.SetWorkerResultChangeState(t.Context(), db.SetWorkerResultChangeStateParams{
+		ResultID: "res-r1", WorkerID: workerID, ChangeState: "rejected",
+		OperationID: "rej-r1", ChangedAt: db.NullString(now),
+	})
+	testutil.FailErr(t, "reject r1", err)
+
+	r2ID, err := q.Enqueue(t.Context(), api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-p",
+		WorkspacePath: rootDir, AgentType: "implementer", Scope: writeScope,
+		Prompt: "round 2", Brief: "round 2",
+	})
+	testutil.FailErr(t, "enqueue r2", err)
+	seedRoundRow(t, database, workerID, 2, r2ID, now, true, "")
+	setJobState(t, database, r2ID, api.WorkerStatusComplete, "complete", api.WorkerMergeStatusAborted, now)
+	seedResultRow(t, database, "res-r2", r2ID, "complete", now)
+
+	depID, err := q.Enqueue(t.Context(), api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
+		WorkspacePath: rootDir, AgentType: "repo-researcher",
+		Scope:  &api.TaskScope{Mode: api.TaskScopeModeRead},
+		Prompt: "consume", Brief: "consume", AfterWorkers: []string{r1ID},
+	})
+	testutil.FailErr(t, "enqueue dependent", err)
+
+	assertDependentState(t, q, queries, records, depID, false, "blocked", true)
+	blocked, err := queries.ListBlockedWorkerPrerequisites(t.Context())
+	testutil.FailErr(t, "ListBlockedWorkerPrerequisites", err)
+	gotReason := ""
+	for _, b := range blocked {
+		if b.ConsumerID == depID {
+			gotReason = b.Reason
+		}
+	}
+	if gotReason != "rejected" {
+		t.Fatalf("blocked reason = %q, want rejected", gotReason)
+	}
+
+	// Round 3 produces new changes that land, followed by Round 4 with no changes.
+	r3ID, err := q.Enqueue(t.Context(), api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-p",
+		WorkspacePath: rootDir, AgentType: "implementer", Scope: writeScope,
+		Prompt: "round 3", Brief: "round 3",
+	})
+	testutil.FailErr(t, "enqueue r3", err)
+	seedRoundRow(t, database, workerID, 3, r3ID, now, true, "cp-3")
+	setJobState(t, database, r3ID, api.WorkerStatusComplete, "complete", api.WorkerMergeStatusMerged, now)
+	seedResultRow(t, database, "res-r3", r3ID, "complete", now)
+	_, err = queries.SetWorkerResultChangeState(t.Context(), db.SetWorkerResultChangeStateParams{
+		ResultID: "res-r3", WorkerID: workerID, ChangeState: "landed",
+		OperationID: "land-r3", ChangedAt: db.NullString(now),
+	})
+	testutil.FailErr(t, "land r3", err)
+
+	r4ID, err := q.Enqueue(t.Context(), api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-p",
+		WorkspacePath: rootDir, AgentType: "implementer", Scope: writeScope,
+		Prompt: "round 4", Brief: "round 4",
+	})
+	testutil.FailErr(t, "enqueue r4", err)
+	seedRoundRow(t, database, workerID, 4, r4ID, now, true, "")
+	setJobState(t, database, r4ID, api.WorkerStatusComplete, "complete", api.WorkerMergeStatusAborted, now)
+	seedResultRow(t, database, "res-r4", r4ID, "complete", now)
+
+	assertDependentState(t, q, queries, records, depID, true, "ready", false)
+}
+
+// Fourth-review fault 2: a shelved result raises a one-time "shelved" notice
+// instead of holding dependents silently, and landing the shelved result
+// releases the dependent.
+func TestShelvedResultNotifiesOnceAndLandingReleasesDependent(t *testing.T) {
+	database := testdbfixture.Open(t, "workers.db")
+	testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child-p", "coord")
+	svc := NewSQLServices(database, 2)
+	q := svc.Queue
+	queries := db.New(database)
+	now := timelayout.Format(time.Now().UTC())
+
+	rootDir := t.TempDir()
+	writeScope := &api.TaskScope{Mode: api.TaskScopeModeWrite}
+	r1ID, err := q.Enqueue(t.Context(), api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-p",
+		WorkspacePath: rootDir, AgentType: "implementer", Scope: writeScope,
+		Prompt: "round 1", Brief: "round 1",
+	})
+	testutil.FailErr(t, "enqueue r1", err)
+	workerID := seedProducerWorker(t, database, "coord", "child-p", "producer", "write", now)
+	seedRoundRow(t, database, workerID, 1, r1ID, now, true, "cp-1")
+	setJobState(t, database, r1ID, api.WorkerStatusComplete, "complete", api.WorkerMergeStatusPending, now)
+	seedResultRow(t, database, "res-r1", r1ID, "complete", now)
+	_, err = queries.SetWorkerResultChangeState(t.Context(), db.SetWorkerResultChangeStateParams{
+		ResultID: "res-r1", WorkerID: workerID, ChangeState: "shelved",
+		OperationID: "shelve-r1", ShelveReason: "hold for review", ChangedAt: db.NullString(now),
+	})
+	testutil.FailErr(t, "shelve r1", err)
+
+	depID, err := q.Enqueue(t.Context(), api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
+		WorkspacePath: rootDir, AgentType: "repo-researcher",
+		Scope:  &api.TaskScope{Mode: api.TaskScopeModeRead},
+		Prompt: "consume", Brief: "consume", AfterWorkers: []string{r1ID},
+	})
+	testutil.FailErr(t, "enqueue dependent", err)
+
+	var notices []string
+	bp := &BlockedPrerequisites{
+		List: func(ctx context.Context) ([]BlockedPrerequisite, error) {
+			rows, err := queries.ListBlockedWorkerPrerequisites(ctx)
+			out := make([]BlockedPrerequisite, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, Reason: r.Reason})
+			}
+			return out, err
+		},
+		Jobs: q,
+		Notify: func(_ context.Context, _, consumer, _, reason string) {
+			notices = append(notices, consumer+":"+reason)
+		},
+	}
+	bp.Check(t.Context())
+	bp.Check(t.Context())
+	if len(notices) != 1 || notices[0] != depID+":shelved" {
+		t.Fatalf("notices = %v, want [%s:shelved]", notices, depID)
+	}
+
+	// Landing the shelved result clears the block and releases the dependent.
+	_, err = queries.DisposeWorkerResultsByJob(t.Context(), db.DisposeWorkerResultsByJobParams{
+		JobID: r1ID, ChangeState: "landed", OperationID: "land-r1", ChangedAt: db.NullString(now),
+	})
+	testutil.FailErr(t, "land r1", err)
+	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatus(t.Context(), r1ID, api.WorkerMergeStatusMerged))
+
+	bp.Check(t.Context())
 	claimed, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim released dependent", err)
 	if claimed.ID != depID {
@@ -367,8 +533,10 @@ func buildReadinessParityScenarios() []readinessParityScenario {
 				wantBlock := ""
 				if closed && !wantReady {
 					wantBlock = "closed"
-				} else if f.settled && (f.merge == api.WorkerMergeStatusRejected || f.merge == api.WorkerMergeStatusOrphaned) {
+				} else if f.settled && facts.LatestChangedState == "rejected" {
 					wantBlock = "rejected"
+				} else if f.settled && hasShelvedChanges(rounds) {
+					wantBlock = "shelved"
 				}
 				scenarios = append(scenarios, readinessParityScenario{
 					name:      fmt.Sprintf("multi/%s/%s/closed=%v", e.label, f.label, closed),
@@ -572,6 +740,7 @@ func expectedFacts(rounds []assignmentRoundSpec) api.WorkerAssignmentFacts {
 		res = &api.WorkerResult{Status: last.resStatus}
 	}
 	hasUnlanded := false
+	latestChangedState := ""
 	for _, r := range rounds {
 		if !r.settled {
 			continue
@@ -583,6 +752,27 @@ func expectedFacts(rounds []assignmentRoundSpec) api.WorkerAssignmentFacts {
 			(r.merge == api.WorkerMergeStatusPending || r.merge == api.WorkerMergeStatusApplying || r.merge == api.WorkerMergeStatusRebasing) {
 			hasUnlanded = true
 		}
+		if r.checkpoint != "" {
+			switch {
+			case r.changeDisp == "landed":
+				latestChangedState = "landed"
+			case r.changeDisp == "shelved":
+				latestChangedState = "shelved"
+			case r.changeDisp == "rejected" || r.merge == api.WorkerMergeStatusRejected || r.merge == api.WorkerMergeStatusOrphaned:
+				latestChangedState = "rejected"
+			default:
+				latestChangedState = "open"
+			}
+		} else if r.mode == api.TaskScopeModeWrite && r.merge != "" && r.merge != api.WorkerMergeStatusAborted {
+			switch r.merge {
+			case api.WorkerMergeStatusMerged:
+				latestChangedState = "landed"
+			case api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned:
+				latestChangedState = "rejected"
+			default:
+				latestChangedState = "open"
+			}
+		}
 	}
 	return api.WorkerAssignmentFacts{
 		LatestJob: &api.WorkerTask{
@@ -593,7 +783,17 @@ func expectedFacts(rounds []assignmentRoundSpec) api.WorkerAssignmentFacts {
 		},
 		LatestRoundUnsettled: !last.settled,
 		HasUnlandedChanges:   hasUnlanded,
+		LatestChangedState:   latestChangedState,
 	}
+}
+
+func hasShelvedChanges(rounds []assignmentRoundSpec) bool {
+	for _, r := range rounds {
+		if r.settled && r.checkpoint != "" && r.changeDisp == "shelved" {
+			return true
+		}
+	}
+	return false
 }
 
 func seedProducerWorker(t *testing.T, database *db.Store, sessionID, childSessionID, name, scopeMode, now string) string {

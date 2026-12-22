@@ -527,13 +527,20 @@ type WorkerAssignmentFacts struct {
 	LatestJob            *WorkerTask
 	LatestRoundUnsettled bool
 	HasUnlandedChanges   bool
+	// LatestChangedState is the change state of the producer's latest settled
+	// result that changed anything: "", "landed", "open", "shelved", or "rejected".
+	LatestChangedState string
 }
 
 // WorkerAssignmentReady reports whether a producer's assignment is complete
 // and all of its changes have landed, including when its final round changed
-// nothing.
+// nothing. A producer whose latest result that changed anything was not landed
+// (for example, rejected) is not ready even if a later round changed nothing.
 func WorkerAssignmentReady(facts WorkerAssignmentFacts) bool {
 	if facts.LatestRoundUnsettled || facts.HasUnlandedChanges {
+		return false
+	}
+	if facts.LatestChangedState != "" && facts.LatestChangedState != "landed" {
 		return false
 	}
 	return WorkerOutputReady(facts.LatestJob)
@@ -548,8 +555,13 @@ func WorkerAssignmentState(facts WorkerAssignmentFacts) string {
 		return "waiting"
 	}
 	state := WorkerOutputState(facts.LatestJob)
-	if state == "ready" && facts.HasUnlandedChanges {
-		return "waiting"
+	if state == "ready" {
+		if facts.LatestChangedState == "rejected" {
+			return "blocked"
+		}
+		if facts.HasUnlandedChanges || (facts.LatestChangedState != "" && facts.LatestChangedState != "landed") {
+			return "waiting"
+		}
 	}
 	return state
 }

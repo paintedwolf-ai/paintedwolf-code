@@ -489,6 +489,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"pending_overlays": 0,
 		"partial_workers":  1,
 		"in_flight":        "idle",
+		"producer_state":   "shelved",
 	}
 	// Occurrence data for a recipient that mints no read or web handles.
 	extraE := map[string]any{

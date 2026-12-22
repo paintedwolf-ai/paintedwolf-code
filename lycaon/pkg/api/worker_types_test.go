@@ -63,12 +63,32 @@ func TestWorkerAssignmentReadyAndState(t *testing.T) {
 	}{
 		{
 			name:      "final no-change round with all earlier changes landed",
+			facts:     WorkerAssignmentFacts{LatestJob: abortedComplete, LatestChangedState: "landed"},
+			wantReady: true, wantState: "ready",
+		},
+		{
+			name:      "final no-change round with no prior changes",
 			facts:     WorkerAssignmentFacts{LatestJob: abortedComplete},
 			wantReady: true, wantState: "ready",
 		},
 		{
+			name:      "final no-change round after rejected changes is blocked",
+			facts:     WorkerAssignmentFacts{LatestJob: abortedComplete, LatestChangedState: "rejected"},
+			wantReady: false, wantState: "blocked",
+		},
+		{
+			name:      "final no-change round after rejected changes with earlier open changes is blocked",
+			facts:     WorkerAssignmentFacts{LatestJob: abortedComplete, HasUnlandedChanges: true, LatestChangedState: "rejected"},
+			wantReady: false, wantState: "blocked",
+		},
+		{
 			name:      "final no-change round with earlier changes still open or shelved",
-			facts:     WorkerAssignmentFacts{LatestJob: abortedComplete, HasUnlandedChanges: true},
+			facts:     WorkerAssignmentFacts{LatestJob: abortedComplete, HasUnlandedChanges: true, LatestChangedState: "shelved"},
+			wantReady: false, wantState: "waiting",
+		},
+		{
+			name:      "final no-change round with latest changed state open",
+			facts:     WorkerAssignmentFacts{LatestJob: abortedComplete, LatestChangedState: "open"},
 			wantReady: false, wantState: "waiting",
 		},
 		{

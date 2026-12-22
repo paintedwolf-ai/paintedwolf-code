@@ -269,16 +269,18 @@ func (s *Store) RoundByJob(ctx context.Context, jobID string) (Round, bool, erro
 }
 
 // ProducerState describes the assignment facts of the worker that ran a
-// prerequisite job: its latest round job, whether that round is unsettled, and
-// whether any settled result still has changes open or shelved.
+// prerequisite job: its latest round job, whether that round is unsettled,
+// whether any settled result still has changes open or shelved, and the change
+// state of its latest settled result that changed anything.
 type ProducerState struct {
 	LatestJobID          string
 	LatestRoundUnsettled bool
 	HasUnlandedChanges   bool
+	LatestChangedState   string
 }
 
 // ProducerStateForJob reads the assignment state of the worker that ran jobID,
-// or jobID itself with both flags false when it ran no worker round.
+// or jobID itself with empty/false flags when it ran no worker round.
 func (s *Store) ProducerStateForJob(ctx context.Context, jobID string) (ProducerState, error) {
 	return ProducerStateFromQueries(ctx, s.q, jobID)
 }
@@ -293,6 +295,7 @@ func ProducerStateFromQueries(ctx context.Context, q *db.Queries, jobID string) 
 		LatestJobID:          row.LatestJobID,
 		LatestRoundUnsettled: row.LatestRoundUnsettled != 0,
 		HasUnlandedChanges:   row.HasUnlandedChanges != 0,
+		LatestChangedState:   row.LatestChangedState,
 	}, nil
 }
 

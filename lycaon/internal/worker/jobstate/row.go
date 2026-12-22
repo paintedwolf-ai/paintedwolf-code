@@ -112,6 +112,7 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 				LatestJob:            &upstream,
 				LatestRoundUnsettled: row.LatestRoundUnsettled != 0,
 				HasUnlandedChanges:   row.HasUnlandedChanges != 0,
+				LatestChangedState:   row.LatestChangedState,
 			}),
 		})
 	}

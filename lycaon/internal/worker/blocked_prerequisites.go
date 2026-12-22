@@ -8,8 +8,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// BlockedPrerequisite is a waiting job whose producer can no longer supply
-// it. Reason is closed, rejected or failed.
+// BlockedPrerequisite is a waiting job whose producer cannot currently supply
+// it. Reason is closed, rejected, failed, or shelved.
 type BlockedPrerequisite struct {
 	ConsumerJobID string
 	ProducerJobID string
