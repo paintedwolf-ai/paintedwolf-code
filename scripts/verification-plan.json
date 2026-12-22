@@ -840,7 +840,8 @@
       "shared_locks": [
         "go"
       ],
-      "workers": "shared"
+      "workers": "shared",
+      "ceiling": 10
     },
     "test:prompt-cache:qualify": {
       "locks": [
@@ -1273,7 +1274,8 @@
         "go"
       ],
       "floor": 2,
-      "workers": "shared"
+      "workers": "shared",
+      "ceiling": 7
     },
     "arch-lint:report": {
       "locks": [
