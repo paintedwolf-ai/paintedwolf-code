@@ -77,9 +77,6 @@ func IsDurableOutcome(err error) bool {
 	if err == nil {
 		return false
 	}
-	if out, ok := err.(*IntentOutcomeError); ok {
-		return out.Durable
-	}
 	if multi, ok := err.(interface{ Unwrap() []error }); ok {
 		errs := multi.Unwrap()
 		if len(errs) == 0 {
@@ -92,7 +89,8 @@ func IsDurableOutcome(err error) bool {
 		}
 		return true
 	}
-	return false
+	var out *IntentOutcomeError
+	return errors.As(err, &out) && out.Durable
 }
 
 func (e *IntentOutcomeError) Error() string {
