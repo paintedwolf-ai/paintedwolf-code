@@ -843,48 +843,48 @@ func TestHandleAcceptedCloseoutReport_WriterStaleVersionAbortsPromotion(t *testi
 	}
 }
 
+func newBlockedReportLoop(
+	check func() *promptresult.EligibilityDisposition,
+	assertCompletion func(context.Context, *api.Session, promptresult.CompletionBarrierMode) error,
+	promoteCalls *int,
+	resumeCalled *int,
+) *PromptLoop {
+	return NewPromptLoopForTest(PromptLoopDeps{
+		Closeout: CloseoutDeps{
+			AssertCompletion: assertCompletion,
+			CloseoutTrackingDeps: CloseoutTrackingDeps{
+				CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string) *promptresult.EligibilityDisposition {
+					return check()
+				},
+				ResumeCloseoutWork: func(context.Context, string) { *resumeCalled++ },
+			},
+		},
+		Projection: ProjectionDeps{
+			PromoteMessageIfCurrent: func(_ context.Context, _ string, _ string, _ api.Message, _ store.PromotionVersionGuard) error {
+				*promoteCalls++
+				return nil
+			},
+		},
+		Tools: ToolsDeps{
+			PolicyCode: stockPolicyCode,
+		},
+	})
+}
+
+func blockedReportDisposition() *promptresult.EligibilityDisposition {
+	return &promptresult.EligibilityDisposition{
+		Status:               promptresult.EligibilityStatusBlockedReport,
+		BlockReason:          "open_progress",
+		RemedyCode:           "PROGRESS_OPEN_BEFORE_CLOSEOUT",
+		WorkerGeneration:     5,
+		ProgressVersion:      2,
+		PendingProgressCount: 1,
+		PendingRows:          []string{"p2"},
+		SubstantiveKey:       "blocked_report:p2",
+	}
+}
+
 func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t *testing.T) {
-	newLoop := func(
-		check func() *promptresult.EligibilityDisposition,
-		assertCompletion func(context.Context, *api.Session, promptresult.CompletionBarrierMode) error,
-		promoteCalls *int,
-		resumeCalled *int,
-	) *PromptLoop {
-		return NewPromptLoopForTest(PromptLoopDeps{
-			Closeout: CloseoutDeps{
-				AssertCompletion: assertCompletion,
-				CloseoutTrackingDeps: CloseoutTrackingDeps{
-					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string) *promptresult.EligibilityDisposition {
-						return check()
-					},
-					ResumeCloseoutWork: func(context.Context, string) { *resumeCalled++ },
-				},
-			},
-			Projection: ProjectionDeps{
-				PromoteMessageIfCurrent: func(_ context.Context, _ string, _ string, _ api.Message, _ store.PromotionVersionGuard) error {
-					*promoteCalls++
-					return nil
-				},
-			},
-			Tools: ToolsDeps{
-				PolicyCode: stockPolicyCode,
-			},
-		})
-	}
-
-	blockedReportDisp := func() *promptresult.EligibilityDisposition {
-		return &promptresult.EligibilityDisposition{
-			Status:               promptresult.EligibilityStatusBlockedReport,
-			BlockReason:          "open_progress",
-			RemedyCode:           "PROGRESS_OPEN_BEFORE_CLOSEOUT",
-			WorkerGeneration:     5,
-			ProgressVersion:      2,
-			PendingProgressCount: 1,
-			PendingRows:          []string{"p2"},
-			SubstantiveKey:       "blocked_report:p2",
-		}
-	}
-
 	for _, tc := range []struct {
 		name string
 		md   string
@@ -895,7 +895,7 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			promoteCalls, resumeCalled := 0, 0
-			loop := newLoop(blockedReportDisp, nil, &promoteCalls, &resumeCalled)
+			loop := newBlockedReportLoop(blockedReportDisposition, nil, &promoteCalls, &resumeCalled)
 			var archivedCode string
 			drafts := &inPlaceStore{}
 			loop.Projection.Deps.AppendDraftVersion = func(_ context.Context, _, _, _, code string) (int, error) {
@@ -923,7 +923,7 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 	t.Run("valid blocked draft invokes barrier in blocked-report mode and commits", func(t *testing.T) {
 		promoteCalls, resumeCalled, barrierCalls := 0, 0, 0
 		var sawMode promptresult.CompletionBarrierMode
-		loop := newLoop(blockedReportDisp, func(_ context.Context, _ *api.Session, mode promptresult.CompletionBarrierMode) error {
+		loop := newBlockedReportLoop(blockedReportDisposition, func(_ context.Context, _ *api.Session, mode promptresult.CompletionBarrierMode) error {
 			barrierCalls++
 			sawMode = mode
 			return nil
@@ -943,7 +943,7 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 	t.Run("independent gate in barrier beats valid blocked draft", func(t *testing.T) {
 		promoteCalls, resumeCalled, barrierCalls := 0, 0, 0
 		gateRefusal := guidance.NewRefusal(policycode.WorkflowGatesOpenBeforeCloseout, "open gate").WithCause(guidance.ErrCloseoutStopped)
-		loop := newLoop(blockedReportDisp, func(_ context.Context, _ *api.Session, mode promptresult.CompletionBarrierMode) error {
+		loop := newBlockedReportLoop(blockedReportDisposition, func(_ context.Context, _ *api.Session, mode promptresult.CompletionBarrierMode) error {
 			barrierCalls++
 			if mode != promptresult.CompletionBarrierBlockedReport {
 				t.Fatalf("barrier mode = %v, want CompletionBarrierBlockedReport", mode)
@@ -977,9 +977,9 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 	t.Run("stale drift at promotion aborts", func(t *testing.T) {
 		gateChecked := false
 		promoteCalls, resumeCalled := 0, 0
-		loop := newLoop(func() *promptresult.EligibilityDisposition {
+		loop := newBlockedReportLoop(func() *promptresult.EligibilityDisposition {
 			if !gateChecked {
-				return blockedReportDisp()
+				return blockedReportDisposition()
 			}
 			return &promptresult.EligibilityDisposition{
 				Status:               promptresult.EligibilityStatusBlocked,

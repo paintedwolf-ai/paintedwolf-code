@@ -45,9 +45,7 @@ type TerminalOutcome struct {
 	RefusalCode         string
 }
 
-var settlementSecretMatcher = sync.OnceValues(func() (*secretmatch.Matcher, error) {
-	return secretmatch.BuildMatcher()
-})
+var settlementSecretMatcher = sync.OnceValues(secretmatch.BuildMatcher)
 
 // ScreenDisplayText redacts URL credentials and catalog secret patterns before
 // any verification display name or subject is persisted.

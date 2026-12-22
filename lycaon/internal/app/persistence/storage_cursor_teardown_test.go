@@ -70,7 +70,7 @@ func TestRuntimeTeardownReleasesNativeHandlesAcrossReopenAndDistinctStores(t *te
 			Rel:  fmt.Sprintf("model-content/%02x/obj-%d", iteration%256, iteration),
 		}, false, 0o600)
 		testutil.FailErr(t, "open write under project", err)
-		_, err = f.Write([]byte("model content payload"))
+		_, err = f.WriteString("model content payload")
 		testutil.FailErr(t, "write payload", err)
 		testutil.FailErr(t, "close payload", f.Close())
 
