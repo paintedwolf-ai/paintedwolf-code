@@ -27,6 +27,7 @@ export function browserCanOpenPath(path: string): boolean {
 }
 
 export function localPathDestinations(target: LocalPathTarget): LocalPathDestination[] {
+  if (target.origin === "device" && !target.projectId?.trim()) return ["file-manager"];
   return ["file-manager", "editor", ...(target.entryKind === "file"
     ? [...(browserCanOpenPath(target.absolutePath) ? ["browser" as const] : []), "default-application" as const]
     : [])];

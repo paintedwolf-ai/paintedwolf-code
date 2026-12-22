@@ -5,7 +5,7 @@ const invoke = vi.hoisted(() => vi.fn<(command: string) => Promise<unknown>>());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("../runtime.ts", () => ({ isTauriRuntime: () => platform.tauri, tauriPlatform: () => platform.name }));
 
-const { loadFileManagerName, localPathDestinationLabel } = await import("./open-local-path.ts");
+const { loadFileManagerName, localPathDestinationLabel, localPathDestinations, openLocalPath } = await import("./open-local-path.ts");
 
 beforeEach(() => {
   platform.name = "linux";
@@ -36,5 +36,24 @@ describe("file manager label", () => {
     invoke.mockClear();
     await loadFileManagerName();
     expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("device exports", () => {
+  it("routes projectless exports only through native reveal", async () => {
+    for (const projectId of [undefined, "  "]) {
+      for (const absolutePath of ["/exports/report.html", "/exports/archive.zip"]) {
+        const target = { origin: "device", projectId, absolutePath, projectRoots: [absolutePath], entryKind: "file" } as const;
+        expect(localPathDestinations(target)).toEqual(["file-manager"]);
+        invoke.mockClear();
+        for (const destination of localPathDestinations({ ...target, projectId: "attached" })) {
+          if (destination === "file-manager") continue;
+          await expect(openLocalPath(target, destination)).rejects.toThrow();
+        }
+        await openLocalPath(target, "file-manager");
+        expect(invoke).toHaveBeenCalledTimes(1);
+        expect(invoke).toHaveBeenCalledWith("reveal_typed_path_in_file_manager", { absolutePath });
+      }
+    }
   });
 });
