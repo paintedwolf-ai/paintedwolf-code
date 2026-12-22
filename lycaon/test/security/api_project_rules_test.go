@@ -521,8 +521,11 @@ rules:
 	if r := readMsg.ToolResult; r.Tool != "python" || r.Outcome != wire.ToolResultOutcomeCompleted || len(r.Codes) != 0 {
 		t.Fatalf("allowed python read failed = %+v", r)
 	}
-	if !strings.Contains(readMsg.Content, readSentinel) {
-		t.Fatalf("python read content = %q, want %q", readMsg.Content, readSentinel)
+	var pyReadResp portablepython.ToolResponse
+	testutil.FailErr(t, "unmarshal python read response", json.Unmarshal([]byte(readMsg.Content), &pyReadResp))
+	if !pyReadResp.CleanCompletion || pyReadResp.ExitCode != 0 || pyReadResp.Stdout != readSentinel {
+		t.Fatalf("python read response = clean:%v exit:%d stdout:%q, want clean:true exit:0 stdout:%q",
+			pyReadResp.CleanCompletion, pyReadResp.ExitCode, pyReadResp.Stdout, readSentinel)
 	}
 
 	// 3. Control: removing the rule proves direct python write to exact spaced path is viable.
