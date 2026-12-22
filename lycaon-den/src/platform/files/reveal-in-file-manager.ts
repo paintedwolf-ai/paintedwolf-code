@@ -92,20 +92,24 @@ export type RevealInFileManagerOptions = {
   platform?: TauriPlatform | null;
   isTauri?: boolean;
   projectId?: string;
+  worktreeId?: string;
   invokeReveal?: (
     absolutePath: string,
     projectId: string,
+    worktreeId?: string,
   ) => Promise<void>;
 };
 
 async function defaultInvokeReveal(
   absolutePath: string,
   projectId: string,
+  worktreeId?: string,
 ): Promise<void> {
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("reveal_in_file_manager", {
     absolutePath,
     projectId,
+    worktreeId,
   });
 }
 
@@ -142,7 +146,7 @@ export async function revealInFileManager(
 
   const invokeReveal = options?.invokeReveal ?? defaultInvokeReveal;
   try {
-    await invokeReveal(trimmed, projectId);
+    await invokeReveal(trimmed, projectId, options?.worktreeId);
     return { status: "revealed" };
   } catch {
     return { status: "rejected", reason: "spawn_failed" };
