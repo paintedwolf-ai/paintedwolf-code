@@ -60,14 +60,14 @@ func (h *writableRecordsHost) Open(ctx context.Context, op string, ro bool) (*Le
 }
 
 type fakeRequestSettler struct {
-	mu                 sync.Mutex
-	findings           []recordrelations.SharedFindingsRow
-	scanRuns           []recordrelations.ScanRunsRow
-	deferredApplied    []string
-	reservations       map[string]Reservation
-	liveReservations   map[string]bool
-	witnesses          map[string]bool
-	decisions          map[string]SettlementOutcome
+	mu                        sync.Mutex
+	findings                  []recordrelations.SharedFindingsRow
+	scanRuns                  []recordrelations.ScanRunsRow
+	deferredApplied           []string
+	reservations              map[string]Reservation
+	liveReservations          map[string]bool
+	witnesses                 map[string]bool
+	decisions                 map[string]SettlementOutcome
 	approveErr                error
 	validateFn                func(CommitReceipt, []StagedMutation) error
 	commitResErr              error
@@ -76,19 +76,19 @@ type fakeRequestSettler struct {
 	releaseErr                error
 	releaseErrOnce            bool
 	applyCommitErr            error
-	applyCommitErrOnce bool
-	applyDeferredErr   error
-	recordFailErr      error
-	recordFailErrOnce  bool
-	approveCalls       int
-	reserveCalls       int
-	commitResCalls     int
-	applyCommitCalls   int
-	applyDeferredCalls int
-	releaseCalls       int
-	recoveryFailures   []string
-	events             []string
-	heldDuringAppr     bool
+	applyCommitErrOnce        bool
+	applyDeferredErr          error
+	recordFailErr             error
+	recordFailErrOnce         bool
+	approveCalls              int
+	reserveCalls              int
+	commitResCalls            int
+	applyCommitCalls          int
+	applyDeferredCalls        int
+	releaseCalls              int
+	recoveryFailures          []string
+	events                    []string
+	heldDuringAppr            bool
 }
 
 func newFakeRequestSettler() *fakeRequestSettler {

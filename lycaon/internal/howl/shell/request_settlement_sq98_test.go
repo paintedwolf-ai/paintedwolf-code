@@ -658,13 +658,13 @@ func TestCommitBoundaryDirtyRootPreCommitAndPostCommitPromotionFailure(t *testin
 	// Initialize mainPath before injecting the pre-commit publish failure so
 	// bootstrap succeeds and the failure hits the mixed root+records COMMIT.
 	if _, err := Run(t.Context(), Invocation{
-		Args:           []string{mainPath, "SELECT 1"},
-		Broker:         broker,
-		Budget:         h,
-		OperationID:    "dirty-init",
-		AdmitWrite:     func(context.Context, Write) error { return nil },
-		Stdout:         &out,
-		Stderr:         &stderr,
+		Args:        []string{mainPath, "SELECT 1"},
+		Broker:      broker,
+		Budget:      h,
+		OperationID: "dirty-init",
+		AdmitWrite:  func(context.Context, Write) error { return nil },
+		Stdout:      &out,
+		Stderr:      &stderr,
 	}); err != nil {
 		t.Fatalf("init mainPath: %v", err)
 	}

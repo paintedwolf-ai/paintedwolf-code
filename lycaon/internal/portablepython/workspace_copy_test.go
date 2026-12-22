@@ -413,7 +413,7 @@ func TestWorkspaceDevicePythonCloseReopenSettlesDeferredAtOuterEnd(t *testing.T)
 	if settler.applyCalls != 0 {
 		t.Fatalf("close after second connection settled early: applyCalls=%d", settler.applyCalls)
 	}
-	if err := dev.close(); err != nil {
+	if err := dev.close(t.Context()); err != nil {
 		t.Fatalf("workspaceDevice.close: %v", err)
 	}
 	if settler.applyCalls != 2 || strings.Join(settler.applied, ",") != "py-1,py-2" {
