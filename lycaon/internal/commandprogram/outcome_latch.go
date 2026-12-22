@@ -31,6 +31,9 @@ type HostStop struct {
 type OutcomeLatch struct {
 	mu   sync.Mutex
 	stop *HostStop
+	// settled is the pipeline latch a stage latch forwards to once every
+	// stage has settled.
+	settled *OutcomeLatch
 }
 
 func (l *OutcomeLatch) Record(executionID string, result toolcontract.ProducerResult, requiredInputComplete bool) error {
@@ -52,17 +55,46 @@ func (l *OutcomeLatch) Record(executionID string, result toolcontract.ProducerRe
 		kind = StopRequiredInput
 	}
 	if kind != "" {
-		l.mu.Lock()
-		if l.stop == nil {
-			l.stop = &HostStop{Kind: kind, ExecutionID: executionID, Result: result}
-		}
-		l.mu.Unlock()
+		l.hold(HostStop{Kind: kind, ExecutionID: executionID, Result: result})
 	}
 	return err
 }
 
+// hold keeps stop unless a stop is already held.
+func (l *OutcomeLatch) hold(stop HostStop) {
+	l.mu.Lock()
+	if settled := l.settled; settled != nil {
+		l.mu.Unlock()
+		settled.hold(stop)
+		return
+	}
+	if l.stop == nil {
+		l.stop = &stop
+	}
+	l.mu.Unlock()
+}
+
+// settleStages runs once every pipeline stage has settled. The leftmost stage
+// that stopped stops the pipeline, and a stop a stage records later, such as
+// a refused publication, goes to the pipeline.
+func (l *OutcomeLatch) settleStages(stages []*OutcomeLatch) {
+	for _, stage := range stages {
+		stage.mu.Lock()
+		stop := stage.stop
+		stage.settled = l
+		stage.mu.Unlock()
+		if stop != nil {
+			l.hold(*stop)
+		}
+	}
+}
+
 func (l *OutcomeLatch) Stop() (HostStop, bool) {
 	l.mu.Lock()
+	if settled := l.settled; settled != nil {
+		l.mu.Unlock()
+		return settled.Stop()
+	}
 	defer l.mu.Unlock()
 	if l.stop == nil {
 		return HostStop{}, false
