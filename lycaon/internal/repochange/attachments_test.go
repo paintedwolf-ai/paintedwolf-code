@@ -10,6 +10,17 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func newWatcherRegistry() *watcherRegistry {
+	return newWatcherRegistryWithAttachments(&attachmentRegistry{})
+}
+
+func (r *watcherRegistry) SetAttachments(attached Attachments) func() {
+	if r == nil {
+		return func() {}
+	}
+	return r.attachments.set(attached)
+}
+
 func TestWatcherRegistryWatchesOnlyAttachedRootsAndReattaches(t *testing.T) {
 	r := newWatcherRegistry()
 	t.Cleanup(r.CloseAll)

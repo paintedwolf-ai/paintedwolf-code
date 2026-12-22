@@ -41,11 +41,6 @@ type watcherRegistry struct {
 	debounce *debouncer
 }
 
-// newWatcherRegistry returns an empty registry.
-func newWatcherRegistry() *watcherRegistry {
-	return newWatcherRegistryWithAttachments(&attachmentRegistry{})
-}
-
 func newWatcherRegistryWithAttachments(attachments *attachmentRegistry) *watcherRegistry {
 	if attachments == nil {
 		attachments = &attachmentRegistry{}
@@ -58,14 +53,6 @@ func newWatcherRegistryWithAttachments(attachments *attachmentRegistry) *watcher
 		budget:      descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
 		debounce:    newDebouncer(DefaultDebounce),
 	}
-}
-
-// SetAttachments registers an attachment authority on this registry.
-func (r *watcherRegistry) SetAttachments(attached Attachments) func() {
-	if r == nil {
-		return func() {}
-	}
-	return r.attachments.set(attached)
 }
 
 func (r *watcherRegistry) addFenceLocked(key string) *watchFence {
