@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
-	"go/token"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/webresearch"
 )
@@ -24,13 +22,9 @@ func wireProviders(entries []webresearch.CatalogEntry) ([]wireProvider, error) {
 	seen := make(map[string]string)
 	out := make([]wireProvider, 0, len(entries))
 	for _, entry := range entries {
-		suffix := entry.GoConstSuffix
-		if suffix == "" {
-			suffix = snakeToExported(entry.ID)
-		}
-		name := "WebSearchProvider" + suffix
-		if entry.ID == "" || suffix == "" || !token.IsIdentifier(name) {
-			return nil, fmt.Errorf("invalid provider constant %q for %q", name, entry.ID)
+		name, err := entry.ProviderConstant()
+		if err != nil {
+			return nil, err
 		}
 		if other, ok := seen[name]; ok {
 			return nil, fmt.Errorf("providers %q and %q both generate %s", other, entry.ID, name)
@@ -74,20 +68,4 @@ func renderGoProviderIDs(providers []wireProvider) ([]byte, error) {
 		return nil, fmt.Errorf("gofmt generated provider ids: %w\n%s", err, b.String())
 	}
 	return formatted, nil
-}
-
-func snakeToExported(id string) string {
-	parts := strings.Split(id, "_")
-	var b strings.Builder
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		b.WriteString(strings.ToUpper(p[:1]))
-		if len(p) > 1 {
-			b.WriteString(p[1:])
-		}
-	}
-	return b.String()
 }

@@ -2,6 +2,7 @@ package webresearch
 
 import (
 	"fmt"
+	"go/token"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
@@ -72,12 +73,42 @@ type CatalogEntry struct {
 	FamilyParams map[string]string `yaml:"family_params"`
 }
 
+// ProviderConstant resolves the wire identifier shared by the catalog and Go generator.
+func (entry CatalogEntry) ProviderConstant() (string, error) {
+	suffix := entry.GoConstSuffix
+	if suffix == "" {
+		suffix = snakeToExported(entry.ID)
+	}
+	name := "WebSearchProvider" + suffix
+	if entry.ID == "" || suffix == "" || !token.IsIdentifier(name) {
+		return "", &CatalogEntryError{ID: entry.ID, Rule: RuleInvalidProviderConstant}
+	}
+	return name, nil
+}
+
+func snakeToExported(id string) string {
+	parts := strings.Split(id, "_")
+	var b strings.Builder
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		b.WriteString(strings.ToUpper(p[:1]))
+		if len(p) > 1 {
+			b.WriteString(p[1:])
+		}
+	}
+	return b.String()
+}
+
 // CatalogRule names the catalog rule a provider entry violates.
 type CatalogRule string
 
 const (
 	RuleMissingID                         CatalogRule = "missing_id"
 	RuleDirectID                          CatalogRule = "direct_id"
+	RuleInvalidProviderConstant           CatalogRule = "invalid_provider_constant"
 	RuleUnknownKind                       CatalogRule = "unknown_kind"
 	RuleMissingLabel                      CatalogRule = "missing_label"
 	RuleMissingHint                       CatalogRule = "missing_hint"
@@ -137,10 +168,13 @@ func LoadCatalog() (*Catalog, error) {
 		if id == string(api.WebSearchProviderDirect) {
 			return nil, &CatalogEntryError{ID: id, Rule: RuleDirectID}
 		}
+		entry.ID = id
+		if _, err := entry.ProviderConstant(); err != nil {
+			return nil, err
+		}
 		if err := validateCatalogEntry(id, entry); err != nil {
 			return nil, err
 		}
-		entry.ID = id
 		normalized = append(normalized, entry)
 	}
 	return catalogFromEntries(normalized)

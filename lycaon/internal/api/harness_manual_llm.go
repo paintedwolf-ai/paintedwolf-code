@@ -41,13 +41,18 @@ func (s *HarnessControl) handleHarnessLLMPending(w http.ResponseWriter, r *http.
 		httpio.WriteJSON(w, http.StatusOK, harnessPendingDTO{Pending: false})
 		return
 	}
-	dto := harnessPendingDTO{Pending: true, ID: pend.ID, SessionID: pend.SessionID, Model: pend.Model}
+	dto := harnessPendingDTO{
+		Pending:              true,
+		ID:                   pend.ID,
+		SessionID:            pend.SessionID,
+		Model:                pend.Model,
+		Messages:             pend.Messages,
+		CloseoutObservations: pend.CloseoutObservations,
+	}
 	for _, t := range pend.Tools {
 		dto.Tools = append(dto.Tools, t.Name)
 		dto.ToolSchemas = append(dto.ToolSchemas, harnessPendingTool{Name: t.Name, Description: t.Description, Schema: t.ArgsSchema})
 	}
-	dto.Messages = pend.Messages
-	dto.CloseoutObservations = pend.CloseoutObservations
 	httpio.WriteJSON(w, http.StatusOK, dto)
 }
 

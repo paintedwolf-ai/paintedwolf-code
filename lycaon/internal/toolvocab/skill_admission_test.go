@@ -8,7 +8,7 @@ import (
 )
 
 func TestSkillAdmissionKeyCoversExactlyAdmissionInputs(t *testing.T) {
-	var zero skillAdmission
+	var zero SkillAdmission
 	typ := reflect.TypeOf(zero)
 	for i := range typ.NumField() {
 		changed := zero
@@ -23,7 +23,7 @@ func TestSkillAdmissionKeyCoversExactlyAdmissionInputs(t *testing.T) {
 		default:
 			t.Fatalf("admission input %s has unhandled kind %s", typ.Field(i).Name, field.Kind())
 		}
-		if changed.key() == zero.key() {
+		if changed.Key() == zero.Key() {
 			t.Errorf("changing admission input %s left the key unchanged", typ.Field(i).Name)
 		}
 	}
@@ -58,14 +58,14 @@ func TestSkillAdmissionKeyCoversExactlyAdmissionInputs(t *testing.T) {
 		"unread metadata":   mutate(func(sk *skills.Skill) { sk.Metadata["any_of_tools"] = "write" }),
 		"any-of formatting": mutate(func(sk *skills.Skill) { sk.Metadata["paintedwolf.any_of_tools"] = " read ," }),
 	}
-	want := SkillAdmissionKey(base)
+	want := SkillAdmissionOf(base).Key()
 	for name, sk := range inputs {
-		if SkillAdmissionKey(sk) == want {
+		if SkillAdmissionOf(sk).Key() == want {
 			t.Errorf("changing admission input %s left the key unchanged", name)
 		}
 	}
 	for name, sk := range nonInputs {
-		if SkillAdmissionKey(sk) != want {
+		if SkillAdmissionOf(sk).Key() != want {
 			t.Errorf("changing %s, which admission does not read, changed the key", name)
 		}
 	}

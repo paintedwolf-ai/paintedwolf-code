@@ -466,7 +466,7 @@ func ExternalLaunchForm() string {
 	if err != nil {
 		return ""
 	}
-	return lang.externalForm
+	return lang.ProgramSelector()
 }
 
 // IsExternalLaunchForm reports whether name is the external launch form.
