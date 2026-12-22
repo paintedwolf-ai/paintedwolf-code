@@ -265,7 +265,7 @@ func TestIndexedRgFzfSelectionTypesGlobsDecoysAndUnknownKind(t *testing.T) {
 				{ID: "fixture", Tools: toolsMap, ReadGlobs: []string{".", "x*", "sub", "sub/**"}},
 			})
 			env.Runtime.Boundary = b
-			env.Fixture.Boundary = b
+			env.Boundary = b
 		}
 		applyScope(envOn)
 		applyScope(envOff)
