@@ -563,6 +563,12 @@ host_facts:
    type: (string) -> bool
  - name: paintedwolf.database_commits
    type: int
+ - name: paintedwolf.database_committed_steps
+   type: list<string>
+ - name: paintedwolf.database_conflict
+   type: bool
+ - name: paintedwolf.database_discarded
+   type: bool
  - name: paintedwolf.database_discovery
    type: string
  - name: paintedwolf.database_generation
@@ -573,7 +579,13 @@ host_facts:
    type: string
  - name: paintedwolf.database_limit
    type: bool
+ - name: paintedwolf.database_objects
+   type: list<string>
  - name: paintedwolf.database_partial
+   type: bool
+ - name: paintedwolf.database_partial_settlement
+   type: bool
+ - name: paintedwolf.database_plan_invalid
    type: bool
  - name: paintedwolf.database_readonly
    type: bool
@@ -583,8 +595,12 @@ host_facts:
    type: string
  - name: paintedwolf.database_replay
    type: bool
+ - name: paintedwolf.database_restore_available
+   type: bool
  - name: paintedwolf.database_review
    type: bool
+ - name: paintedwolf.database_shape_reason
+   type: string
  - name: paintedwolf.database_stale
    type: bool
  - name: paintedwolf.database_statement

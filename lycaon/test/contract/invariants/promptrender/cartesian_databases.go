@@ -108,7 +108,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 		return nil
 	}
 	sum.databaseProjections[pk] = true
-	lessons := databasePython{programs: map[PythonProgram]int{}}
+	lessons := databasePython{programs: map[PythonProgram]int{}, sqlWrites: map[SQLWriteProgram]int{}}
 	defer func() {
 		if sum.databasePython == nil {
 			sum.databasePython = map[databaseProjection]databasePython{}
@@ -188,7 +188,8 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				first := true
 				visibleDatabases := 0
 				folderKey := ""
-				inline, fallback, query := false, false, false
+				inline, fallback, query, firstWritable, anyWritable := false, false, false, false, false
+				var firstSQLWrite SQLWriteProgram
 				for i, row := range projected {
 					claim, shown := row["database"].(prompts.DatabaseClaim)
 					code := claim.PythonOperand
@@ -207,34 +208,54 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					if disclose && !roots[i].hidden {
 						visibleDatabases++
 					}
+					if shown && claim.Writable {
+						anyWritable = true
+					}
+					if shown && first {
+						firstWritable = claim.Writable
+						if worked && claim.Writable && claim.Example {
+							firstSQLWrite = SQLWriteProgram{Namespace: roots[i].namespace, Basename: roots[i].basename}
+						}
+					}
 					want := shown && first && worked && py && pk.python
 					example := want && len(roots[i].operand) <= 24
 					inline = inline || example
 					fallback = fallback || want && !example
 					if want {
 						lessons.cells++
-						help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename))
+						help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename, claim.Writable))
 						if err != nil {
 							return err
 						}
-						connection, err := engine.Render(ctx, "partials/workspace-python.md", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename))
+						connection, err := engine.Render(ctx, "partials/workspace-python.md", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename, claim.Writable))
 						if err != nil {
 							return err
 						}
 						if strings.TrimSpace(connection) == "" || !strings.Contains(help, connection) || strings.Contains(rendered, connection) != example {
 							return fmt.Errorf("database Python help disagrees with database projection %s axis %d root %d", label, axis, i)
 						}
-						// The cell's taught program is the inline block when shown,
-						// otherwise the one program its help delivers.
+						if !claim.Writable {
+							if err := checkNoWriteFormsInReadOnlyCell(help); err != nil {
+								return fmt.Errorf("database Python help %s axis %d root %d: %w", label, axis, i, err)
+							}
+						}
+						// The cell's taught program(s) are the inline block(s) when shown,
+						// otherwise the program(s) its help delivers.
 						surface, source := PythonStanding, rendered
 						if !example {
 							surface, source = PythonHelp, help
 						}
 						programs := pythonPrograms(source)
-						if len(programs) != 1 {
-							return fmt.Errorf("database Python %s axis %d root %d taught %d programs", label, axis, i, len(programs))
+						wantPrograms := 1
+						if claim.Writable {
+							wantPrograms = 2
 						}
-						lessons.programs[PythonProgram{Surface: surface, Code: programs[0], Namespace: roots[i].namespace, Basename: roots[i].basename}]++
+						if len(programs) != wantPrograms {
+							return fmt.Errorf("database Python %s axis %d root %d taught %d programs, want %d", label, axis, i, len(programs), wantPrograms)
+						}
+						for idx, prog := range programs {
+							lessons.programs[PythonProgram{Surface: surface, Code: prog, Namespace: roots[i].namespace, Basename: roots[i].basename, Writable: idx > 0}]++
+						}
 					}
 					expected := prompts.PythonDatabase{}
 					if example {
@@ -249,21 +270,39 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					}
 					first = first && !shown
 				}
+				if !anyWritable {
+					if err := checkNoWriteFormsInReadOnlyCell(rendered); err != nil {
+						return fmt.Errorf("database read-only cell %s axis %d arm %s: %w", label, axis, arm, err)
+					}
+				}
 				if err := checkPythonFolder(rendered, folderKey); err != nil {
 					return fmt.Errorf("%s: %w", label, err)
 				}
 				taught := !first && worked
 				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample || arm == prompts.DatabaseWithScope)
-				if err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list && visibleDatabases > 1, query, !first && arm == prompts.DatabaseIndex); err != nil {
+				wantSQLWrite := taught && firstWritable && query
+				sqlWrite, err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list && visibleDatabases > 1, query, !first && arm == prompts.DatabaseIndex, wantSQLWrite)
+				if err != nil {
 					return fmt.Errorf("database commands %s axis %d arm %s: %w", label, axis, arm, err)
+				}
+				if wantSQLWrite && sqlWrite != "" {
+					firstSQLWrite.SQL = sqlWrite
+					lessons.sqlWrites[firstSQLWrite]++
 				}
 				// Every lesson naming calls points once to unresolved_calls.
 				calls := !first && !slices.Contains([]prompts.DatabaseDiscovery{prompts.DatabaseIndex, prompts.DatabaseNames, prompts.DatabaseNoCoverage}, arm)
 				if n := strings.Count(rendered, unresolved); n > 1 || (n == 1) != calls {
 					return fmt.Errorf("database %s axis %d arm %s points to unresolved calls %d times", label, axis, arm, n)
 				}
-				if n := len(pythonPrograms(rendered)); (n == 1) != inline || n > 1 {
-					return fmt.Errorf("database Python %s axis %d arm %s rendered %d programs", label, axis, arm, n)
+				wantInline := 0
+				if inline {
+					wantInline = 1
+					if firstWritable {
+						wantInline = 2
+					}
+				}
+				if n := len(pythonPrograms(rendered)); n != wantInline {
+					return fmt.Errorf("database Python %s axis %d arm %s rendered %d programs, want %d", label, axis, arm, n, wantInline)
 				}
 				if strings.Contains(rendered, "sqlite3.connect(") != inline || strings.Contains(rendered, `python(module="portablepython.help", args=["sqlite3"])`) != fallback || (query || strings.Contains(rendered, "`SELECT ")) != ranked {
 					return fmt.Errorf("database disclosure mismatch %s axis %d arm %s %+v", label, axis, arm, route)
@@ -311,13 +350,21 @@ func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngin
 			return fmt.Errorf("root %d visibility disagrees with attachment", i)
 		}
 	}
-	return checkDatabasePrograms(rendered, roots, disclose, false, false, index && hasOperand)
+	_, err = checkDatabasePrograms(rendered, roots, disclose, false, false, index && hasOperand, false)
+	return err
 }
 
 // PythonProgram is one distinct taught program with the operand facts it
 // must reach. Cells that teach identical programs share one execution.
 type PythonProgram struct {
 	Surface, Code, Namespace, Basename string
+	Writable                           bool
+}
+
+// SQLWriteProgram is one distinct taught SQL write command from a writable
+// database cell.
+type SQLWriteProgram struct {
+	Namespace, Basename, SQL string
 }
 
 const (
@@ -336,8 +383,9 @@ func pythonPrograms(text string) []string {
 }
 
 type databasePython struct {
-	cells    int
-	programs map[PythonProgram]int
+	cells     int
+	programs  map[PythonProgram]int
+	sqlWrites map[SQLWriteProgram]int
 }
 
 func (sum *CartesianSummary) addPython(p databasePython) {
@@ -347,5 +395,11 @@ func (sum *CartesianSummary) addPython(p databasePython) {
 			sum.PythonPrograms = map[PythonProgram]int{}
 		}
 		sum.PythonPrograms[program] += n
+	}
+	for writeCmd, n := range p.sqlWrites {
+		if sum.SQLWritePrograms == nil {
+			sum.SQLWritePrograms = map[SQLWriteProgram]int{}
+		}
+		sum.SQLWritePrograms[writeCmd] += n
 	}
 }

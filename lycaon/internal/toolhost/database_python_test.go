@@ -71,7 +71,7 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{Namespace: variable, Order: []string{name}, Validate: func(context.Context) error { checks++; return nil }}, nil
 			},
-			WorkspaceHelp: func(_ context.Context, namespace, basename string) (string, error) {
+			WorkspaceHelp: func(_ context.Context, namespace, basename string, _ bool) (string, error) {
 				renders++
 				if namespace != variable || basename != name {
 					t.Fatal("help rebound to a different scope")

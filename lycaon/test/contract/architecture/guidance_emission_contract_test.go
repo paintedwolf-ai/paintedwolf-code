@@ -112,16 +112,17 @@ func workspacePackDelivery(fn *ast.FuncDecl) bool {
 		return ok && id.Name == pkg && s.Sel.Name == name
 	}
 	facts, ok := call.Args[3].(*ast.CallExpr)
-	if !ok || !names(call, "guidance", "RenderGuidanceWithReach") || !names(facts, "prompts", "WorkspacePythonFacts") || len(facts.Args) != 2 {
+	if !ok || !names(call, "guidance", "RenderGuidanceWithReach") || !names(facts, "prompts", "WorkspacePythonFacts") || len(facts.Args) != 3 {
 		return false
 	}
 	params := fn.Type.Params.List
-	if len(params) != 2 || len(params[1].Names) != len(facts.Args) {
+	if len(params) != 3 || len(params[1].Names) != 2 || len(params[2].Names) != 1 {
 		return false
 	}
+	expected := []string{params[1].Names[0].Name, params[1].Names[1].Name, params[2].Names[0].Name}
 	for i, arg := range facts.Args {
 		id, ok := arg.(*ast.Ident)
-		if !ok || id.Name != params[1].Names[i].Name {
+		if !ok || id.Name != expected[i] {
 			return false
 		}
 	}
@@ -146,11 +147,11 @@ func TestDatabaseGuidanceProducersEmitFactsOnly(t *testing.T) {
 
 func TestDatabaseGuidanceOriginMutations(t *testing.T) {
 	t.Parallel()
-	for _, expr := range []string{"namespace,basename", "basename,namespace", "basename,basename", "delegated(),basename", "namespace,delegated()", "constant,basename", `namespace,"fixture"`, "basename"} {
-		src := `package fixture; func render(ctx Context,namespace,basename string)(string,error){return guidance.RenderGuidanceWithReach(ctx,reach,ref,prompts.WorkspacePythonFacts(` + expr + `))}`
+	for _, expr := range []string{"namespace,basename,writable", "basename,namespace,writable", "basename,basename,writable", "delegated(),basename,writable", "namespace,delegated(),writable", "namespace,basename,delegated()", "constant,basename,writable", `namespace,"fixture",writable`, "namespace,basename,true", "basename"} {
+		src := `package fixture; func render(ctx Context,namespace,basename string,writable bool)(string,error){return guidance.RenderGuidanceWithReach(ctx,reach,ref,prompts.WorkspacePythonFacts(` + expr + `))}`
 		file, err := parser.ParseFile(token.NewFileSet(), "fixture.go", src, parser.SkipObjectResolution)
 		contractcheck.FailErr(t, "parse fixture", err)
-		if workspacePackDelivery(file.Decls[0].(*ast.FuncDecl)) != (expr == "namespace,basename") {
+		if workspacePackDelivery(file.Decls[0].(*ast.FuncDecl)) != (expr == "namespace,basename,writable") {
 			t.Errorf("wrong origin verdict for %s", expr)
 		}
 	}

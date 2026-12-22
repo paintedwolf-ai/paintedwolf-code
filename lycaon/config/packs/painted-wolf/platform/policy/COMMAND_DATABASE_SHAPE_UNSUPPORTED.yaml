@@ -1,0 +1,41 @@
+spec_version: "1.0"
+id: COMMAND_DATABASE_SHAPE_UNSUPPORTED
+kind: policy
+on: tool.rejected
+selector:
+  tools: [command, verify, python]
+requires_facts: [paintedwolf.database_objects, paintedwolf.database_shape_reason, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_DATABASE_SHAPE_UNSUPPORTED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Staged database shape is unsupported
+what: >-
+  The staged database change could not be published because its SQLite shape is unsupported{% if paintedwolf.database_shape_reason %} ({{ paintedwolf.database_shape_reason }}){% endif %}.
+cause: >-
+  {% if paintedwolf.database_shape_reason == "nullable_key" %}A changed row in a table with a declared primary key has NULL in a primary-key column.{% elif paintedwolf.database_shape_reason == "without_rowid_schema_change" %}A WITHOUT ROWID table changed its schema in this invocation.{% elif paintedwolf.database_shape_reason == "cross_table_trigger" %}A trigger on a changed table writes to another table.{% else %}The staged change set uses a SQLite shape that changeset publication cannot reproduce.{% endif %}
+why: Nothing was published to the session database.
+fix: Adjust the table schema or query to avoid the unsupported shape, then run again against the current session database.
+instead: ''
+x-paintedwolf-scenarios:
+  - id: nullable-key
+    vars:
+      tool: python
+      database_shape_reason: nullable_key
+      database_objects: ["notes"]
+    expect_contains:
+      - "Nothing was published to the session database."
+  - id: without-rowid-schema-change
+    vars:
+      tool: python
+      database_shape_reason: without_rowid_schema_change
+      database_objects: ["kv"]
+  - id: cross-table-trigger
+    vars:
+      tool: python
+      database_shape_reason: cross_table_trigger
+      database_objects: ["events"]
+  - id: generic-shape
+    vars:
+      tool: command
+      database_shape_reason: ""

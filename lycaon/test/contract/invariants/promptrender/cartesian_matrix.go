@@ -31,8 +31,9 @@ type CartesianSummary struct {
 	databasePython                map[databaseProjection]databasePython
 	// PythonCells counts eligible cells independently of the program map,
 	// which counts the cells teaching each distinct program.
-	PythonCells    int
-	PythonPrograms map[PythonProgram]int
+	PythonCells      int
+	PythonPrograms   map[PythonProgram]int
+	SQLWritePrograms map[SQLWriteProgram]int
 	// Accumulated across parallel sweeps; merged by mergeAccumulated.
 	Violations                     []string
 	PythonRoutingViolations        []string
@@ -77,7 +78,7 @@ func (sum *CartesianSummary) mergeAccumulated(part *CartesianSummary) {
 	sum.InjectAndGuidanceCount += part.InjectAndGuidanceCount
 	sum.DatabaseCells += part.DatabaseCells
 	sum.DatabaseReuses += part.DatabaseReuses
-	sum.addPython(databasePython{part.PythonCells, part.PythonPrograms})
+	sum.addPython(databasePython{part.PythonCells, part.PythonPrograms, part.SQLWritePrograms})
 	sum.ToolDescriptionCount += part.ToolDescriptionCount
 	sum.OARRuleEvalCount += part.OARRuleEvalCount
 }
