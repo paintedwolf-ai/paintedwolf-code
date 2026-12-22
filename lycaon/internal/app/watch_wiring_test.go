@@ -132,7 +132,10 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 	entered := make(chan struct{})
 	drained := make(chan struct{})
 	ws.SetAmbientWakeGate(watch.AmbientWakeGate{
-		SessionEligible: func(ctx context.Context, _ string) (bool, bool) {
+		SessionEligible: func(ctx context.Context, sessionID string) (bool, bool) {
+			if sessionID != owner.SessionID {
+				t.Errorf("ambient wake for %q, want %q", sessionID, owner.SessionID)
+			}
 			close(entered)
 			<-ctx.Done()
 			close(drained)
@@ -143,13 +146,18 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 			return nil
 		},
 	})
-	ws.Heap().Upsert(watch.KindWatchTimer, "wake-retry:"+owner.SessionID, ws.Clock().Now())
+	ws.Heap().Upsert(watch.KindWakeRetry, owner.SessionID, ws.Clock().Now())
 	schedCtx, cancel := context.WithCancel(t.Context())
 	doneCh := make(chan error, 1)
 	go func() {
 		doneCh <- runWatchScheduler(schedCtx, ws, time.Millisecond)
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-doneCh:
+		cancel()
+		t.Fatalf("scheduler exited before the wake gate: %v", err)
+	}
 	cancel()
 	if err := <-doneCh; !errors.Is(err, context.Canceled) {
 		t.Fatalf("scheduler exit err = %v, want context.Canceled", err)
