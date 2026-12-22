@@ -95,14 +95,13 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 	sessRepo := sessionstore.NewSQL(app.DB).Sessions
 	sessA, err := sessRepo.Create(ctx, wire.CreateSessionRequest{ProjectID: proj1.ID, Posture: wire.SessionPostureBuild}, proj1.ID)
 	testutil.FailErr(t, "create sessA", err)
-	sessB, err := sessRepo.Create(ctx, wire.CreateSessionRequest{
-		ProjectID:       proj1.ID,
-		WorkspaceRootID: rootP1Shared,
-		Posture:         wire.SessionPostureBuild,
-	}, proj1.ID)
+	sessB, err := sessRepo.CreateChild(ctx, sessA, wire.SpawnChildRequest{
+		AgentType: "worker",
+		Prompt:    "scoped to shared root",
+	})
 	testutil.FailErr(t, "create sessB", err)
-	_, err = store.ExecContext(ctx, `UPDATE sessions SET parent_session_id = ? WHERE id = ?`, sessA.ID, sessB.ID)
-	testutil.FailErr(t, "pin sessB as child session", err)
+	_, err = store.ExecContext(ctx, `UPDATE sessions SET workspace_root_id = ? WHERE id = ?`, rootP1Shared, sessB.ID)
+	testutil.FailErr(t, "pin sessB workspace_root_id", err)
 	sessP2, err := sessRepo.Create(ctx, wire.CreateSessionRequest{ProjectID: proj2.ID, Posture: wire.SessionPostureBuild}, proj2.ID)
 	testutil.FailErr(t, "create sessP2", err)
 
