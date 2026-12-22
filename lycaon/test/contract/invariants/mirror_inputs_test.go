@@ -53,7 +53,7 @@ func TestMirrorInputs(t *testing.T) {
 			name: "config-root-names-mirror-across-surfaces", input: config,
 			files: map[string]string{
 				"lycaon-den/src-tauri/src/config_dir.rs": "const DIR_NAME_PROD: &str = \"paintedwolf\";\nconst DIR_NAME_DEV: &str = \"paintedwolf-dev\";\n",
-				"scripts/config-dir.sh": "lycaon_config_dir() { echo paintedwolf; }\nlycaon_overlay_dir() { echo paintedwolf-dev; }\nlycaon_channel_config_dir() { :; }\nOVERLAY_FIXTURE_DIR_NAME=overlay-dir\n",
+				"scripts/config-dir.sh":                  "lycaon_config_dir() { echo paintedwolf; }\nlycaon_overlay_dir() { echo paintedwolf-dev; }\nlycaon_channel_config_dir() { :; }\nOVERLAY_FIXTURE_DIR_NAME=overlay-dir\n",
 			},
 			valid: configNames + "const CONFIG_DIR_NAME_DEV = \"paintedwolf-dev\";\n", invalid: configNames,
 			sites: []invariants.Finding{{File: config, Line: 1, Key: "CONFIG_DIR_NAME_DEV = \"paintedwolf-dev\""}},
@@ -66,13 +66,13 @@ func TestMirrorInputs(t *testing.T) {
 		},
 		{
 			name: "workflow-vocabulary-export-validates", input: snapshot,
-			files: map[string]string{"schemas/workflow_vocabulary.schema.json": "{\"type\":\"object\",\"required\":[\"entries\"]}"},
-			valid: "{\"entries\":[" + strings.TrimSuffix(strings.Repeat("{},", len(vocabulary.ExportCatalog())), ",") + "]}",
+			files:   map[string]string{"schemas/workflow_vocabulary.schema.json": "{\"type\":\"object\",\"required\":[\"entries\"]}"},
+			valid:   "{\"entries\":[" + strings.TrimSuffix(strings.Repeat("{},", len(vocabulary.ExportCatalog())), ",") + "]}",
 			invalid: "{\"entries\":[]}", sites: []invariants.Finding{{File: snapshot, Line: 1, Key: "entries"}},
 		},
 		{
 			name: "generated-client-notices-match-the-catalog", input: client,
-			files: map[string]string{"lycaon/config/packs/painted-wolf/platform/host/client-notices/retry.yaml": "title: Retry\n"},
+			files:   map[string]string{"lycaon/config/packs/painted-wolf/platform/host/client-notices/retry.yaml": "title: Retry\n"},
 			valid:   "  retry: {\n  },\n",
 			invalid: "  retry: {\n  },\n  lost: {\n  },\n",
 			sites:   []invariants.Finding{{File: client, Line: 3, Key: "lost"}},
@@ -80,9 +80,9 @@ func TestMirrorInputs(t *testing.T) {
 		{
 			name: "contribution-shell-vocabularies-match-den", input: focus,
 			files: map[string]string{
-				"lycaon/internal/contribution/vocabulary.go": "package contribution\nvar focusRegions = map[string]bool{\"chat\":true}\nvar workspaceKinds = map[string]bool{\"main\":true}\nvar contextFeatures = map[string]bool{\"files\":true}\nvar settingsSections = map[string]bool{\"editor\":true}\n",
+				"lycaon/internal/contribution/vocabulary.go":    "package contribution\nvar focusRegions = map[string]bool{\"chat\":true}\nvar workspaceKinds = map[string]bool{\"main\":true}\nvar contextFeatures = map[string]bool{\"files\":true}\nvar settingsSections = map[string]bool{\"editor\":true}\n",
 				"lycaon-den/src/shortcuts/peer-view-subject.ts": "export type WorkspaceKind = \"main\";\n",
-				"lycaon-den/shared/app-state-types.ts": "export const CONTEXT_NAV_CATALOG = [\"files\"] as const;\n",
+				"lycaon-den/shared/app-state-types.ts":          "export const CONTEXT_NAV_CATALOG = [\"files\"] as const;\n",
 				"lycaon-den/src/settings/settings-nav-model.ts": "export type SettingsSection = \"editor\";\n",
 			},
 			valid:   "export const FOCUS_REGION_IDS = [\"chat\"] as const;\n",
@@ -111,7 +111,7 @@ func TestMirrorInputs(t *testing.T) {
 		},
 		{
 			name: "web-research-catalog-matches-den", input: catalog,
-			files: map[string]string{"lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml": "providers: [{id: web}]\n"},
+			files:   map[string]string{"lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml": "providers: [{id: web}]\n"},
 			valid:   providers + "const catalog = [{ id: \"web\", roles: [\"results\"] }];\n",
 			invalid: providers + "const catalog = [{ id: \"web\", roles: [\"results\", \"seeds\"] }];\n",
 			sites:   []invariants.Finding{{File: catalog, Line: 2, Key: "seeds"}},
@@ -120,7 +120,7 @@ func TestMirrorInputs(t *testing.T) {
 			name: "event-schemas-follow-the-topic-vocabulary", input: event,
 			files: map[string]string{
 				"docs/openapi/vocab/EventTopic.yaml": "values: [{id: ping, payload: 'events.yaml#/components/schemas/Ping'}]\n",
-				events + "envelope.json": "{}", events + "event-topic.generated.json": "{}", events + "session-status.generated.json": "{}",
+				events + "envelope.json":             "{}", events + "event-topic.generated.json": "{}", events + "session-status.generated.json": "{}",
 			},
 			valid:   `{"title":"Ping","$ref":"../../openapi/components/schemas/events.yaml#/components/schemas/Ping"}`,
 			invalid: `{"title":"Pong","$ref":"../../openapi/components/schemas/events.yaml#/components/schemas/Ping"}`,

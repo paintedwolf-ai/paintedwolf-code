@@ -21,7 +21,7 @@ func TestDetectionInputs(t *testing.T) {
 		"detection: {program: {Image: [example, alias]}, condition: program}\n"
 	pair := func(name string, line int, from, to string) inputPair {
 		return catalogPair(name, rule, line, "example/example", strings.Replace(valid, from, to, 1), valid, map[string]string{
-			pack + "pack.yaml": "id: example\nlabel: Example\ndescription: Example\nequivalents: {example: [alias]}",
+			pack + "pack.yaml":                 "id: example\nlabel: Example\ndescription: Example\nequivalents: {example: [alias]}",
 			"lycaon/internal/extpacks/load.go": "package extpacks\nfunc LoadEffectiveDetectionPacks() {}\n",
 			"lycaon/internal/detectionpack/config.go": "package detectionpack\nfunc LoadCatalog() {}\nfunc EffectFromTags() {}\n" +
 				"type Pack struct { Equivalents map[string][]string }\nconst TagEffectExternal = \"external\"\nconst TagEffectLocal = \"local\"\nconst TagEffectUnrecoverable = \"unrecoverable\"\n",
@@ -43,7 +43,7 @@ func TestDetectionInputs(t *testing.T) {
 
 func TestSandboxNoticeInputs(t *testing.T) {
 	files := map[string]string{
-		"lycaon/internal/isolation/outcome.go": "package isolation\nfunc Outcomes() {}\n",
+		"lycaon/internal/isolation/outcome.go":  "package isolation\nfunc Outcomes() {}\n",
 		hintDir + "WEB_SEARCH_HOST_DENIED.yaml": "message: Host denied",
 	}
 	for _, outcome := range isolation.Outcomes() {

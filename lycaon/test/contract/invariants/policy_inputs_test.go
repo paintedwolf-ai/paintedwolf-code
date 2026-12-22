@@ -47,11 +47,11 @@ func TestPolicyInputs(t *testing.T) {
 	const unit = "id: EXAMPLE\nkind: invariant\nwhen: "
 	checkInputs(t, catalogload.Family, []inputPair{
 		catalogPair("reject-template-vars-are-supplied", hintDir+"EXAMPLE.yaml", 1, "paintedwolf.absent", reject+"absent }}'", reject+"probe }}'", map[string]string{
-			"lycaon/internal/oarcopy/facts.go": "package oarcopy\nfunc FactsFromData() {}\n",
+			"lycaon/internal/oarcopy/facts.go":        "package oarcopy\nfunc FactsFromData() {}\n",
 			"lycaon/internal/toolrejection/reject.go": "package toolrejection\nfunc CompleteFailureMetadata() {}\ntype ToolReject struct{ Code string; Data map[string]any }\nvar rejection = ToolReject{Code:\"EXAMPLE\", Data: map[string]any{\"probe\":true}}\n",
 		}),
 		catalogPair("stock-policy-copy-uses-frozen-bindings", hintDir+"EXAMPLE.yaml", 2, "message", field+"absent }}'", field+"next_steps }}'", map[string]string{
-			"lycaon/internal/oar/check.go": "package oar\nfunc DeclaresCopyFact() {}\n",
+			"lycaon/internal/oar/check.go":    "package oar\nfunc DeclaresCopyFact() {}\n",
 			"lycaon/internal/oarcore/copy.go": "package oarcore\nfunc ParseCopy() {}\n",
 		}),
 		catalogPair("shipped-policy-units-are-reachable", hintDir+"EXAMPLE.yaml", 3, "EXAMPLE", unit+"'false'", unit+"'true'", map[string]string{

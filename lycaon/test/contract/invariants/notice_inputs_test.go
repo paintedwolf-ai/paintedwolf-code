@@ -12,22 +12,22 @@ import (
 )
 
 const (
-	noticeDir   = hostConfig + "user-notices/"
-	apiIDs      = "lycaon/pkg/api/api_error_code_ids.generated.go"
-	apiHandlers = "internal/api/handler.go"
-	defaultCopy = "title: Failed\nmessage: Try again\n"
+	noticeDir    = hostConfig + "user-notices/"
+	apiIDs       = "lycaon/pkg/api/api_error_code_ids.generated.go"
+	apiHandlers  = "internal/api/handler.go"
+	defaultCopy  = "title: Failed\nmessage: Try again\n"
 	notification = "notification: {tier: non_catastrophic, scope: app}\n"
-	noticeCopy = defaultCopy + notification
-	hiddenCopy  = "user_visible: false"
+	noticeCopy   = defaultCopy + notification
+	hiddenCopy   = "user_visible: false"
 )
 
 func noticeFiles() map[string]string {
 	return map[string]string{
 		noticeDir + "defaults.yaml": defaultCopy,
-		apiIDs: "package api\nconst Failed = \"failed\"\nfunc AllApiErrorCodeValues() {}\n",
+		apiIDs:                      "package api\nconst Failed = \"failed\"\nfunc AllApiErrorCodeValues() {}\n",
 		"lycaon/pkg/api/notice_codes.generated.go": "package api\nconst Notice = \"failed\"\n",
-		"lycaon/internal/worker/failure.go": "package worker\nfunc ExecuteFailureCode() string { return \"failed\" }\n",
-		"lycaon/" + apiHandlers: "package api\nfunc promptHostErrorCode() string { return \"failed\" }\nfunc handle(){ Fail(0, \"failed\") }\n",
+		"lycaon/internal/worker/failure.go":        "package worker\nfunc ExecuteFailureCode() string { return \"failed\" }\n",
+		"lycaon/" + apiHandlers:                    "package api\nfunc promptHostErrorCode() string { return \"failed\" }\nfunc handle(){ Fail(0, \"failed\") }\n",
 	}
 }
 

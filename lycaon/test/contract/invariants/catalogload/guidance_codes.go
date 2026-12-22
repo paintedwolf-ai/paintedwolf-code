@@ -155,8 +155,8 @@ var guidanceCodes = []invariants.Invariant{
 	},
 	{
 		// Workflow feedback and coordinator denials carry registered prose.
-		Name: "workflow-feedback-deny-codes-registered",
-		Claim:   "Every workflow feedback denial needs a registered hint with a message.",
+		Name:  "workflow-feedback-deny-codes-registered",
+		Claim: "Every workflow feedback denial needs a registered hint with a message.",
 		Anchors: hintAnchors([]string{"WORKFLOW_GATE_BLOCKED", "WORKFLOW_ADVANCE_INACTIVE", "WORKFLOW_ADVANCE_NOT_COORDINATOR_MODE",
 			"WORKFLOW_TRANSITION_INACTIVE", "WORKFLOW_TRANSITION_UNKNOWN", "WORKFLOW_TRANSITION_ACTOR_DENIED",
 			"WORKFLOW_TRANSITION_NOT_ARMED", "WORKFLOW_DELEGATION_NOT_READY", "DOOM_LOOP_REPEAT", "DOOM_LOOP_REPEAT_WARN"}),

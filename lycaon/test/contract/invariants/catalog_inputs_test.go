@@ -57,7 +57,7 @@ func TestCatalogInputs(t *testing.T) {
 			toolSchemas + "scan_query.yaml": tool, toolSchemas + "scan_compare.yaml": tool,
 		}),
 		catalogPair("scan-tool-catalog-enums-match-the-wire", toolSchemas+"scan_pack.yaml", 1, "unknown", pack+", unknown]}}}}", pack+"]}}}}", map[string]string{
-			"lycaon/pkg/api/scan.go": "package api\nfunc AllScanCategoryValues() {}\nfunc AllFindingLevelValues() {}\n",
+			"lycaon/pkg/api/scan.go":        "package api\nfunc AllScanCategoryValues() {}\nfunc AllFindingLevelValues() {}\n",
 			toolSchemas + "scan_query.yaml": "schema: {properties: {level: {enum: [" + strings.Join(levels, ", ") + "]}}}",
 		}),
 	})
