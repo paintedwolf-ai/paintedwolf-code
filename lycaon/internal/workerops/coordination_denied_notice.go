@@ -2,10 +2,14 @@ package workerops
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -21,7 +25,9 @@ type coordinationDeniedRecord struct {
 // CoordinationDeniedTracker tracks observed coordination-records deny
 // transitions per coordinator session and delivers the host notice once on the
 // next successful coordinator turn, using authoritative worker state counts.
+// When DB is configured, transitions and delivery keys persist across restarts.
 type CoordinationDeniedTracker struct {
+	DB              *db.Store
 	Reader          Reader
 	CheckRuleDenial func(ctx context.Context, projectID, sessionID, rootSessionID, tool string) (*workeradmission.CoordinationRuleDenial, error)
 
@@ -29,7 +35,18 @@ type CoordinationDeniedTracker struct {
 	bySess map[string]*coordinationDeniedRecord
 }
 
-func (t *CoordinationDeniedTracker) stateLocked(sessionID string) *coordinationDeniedRecord {
+func (t *CoordinationDeniedTracker) loadStateLocked(ctx context.Context, sessionID string) (*coordinationDeniedRecord, error) {
+	if t.DB != nil {
+		var rec coordinationDeniedRecord
+		err := t.DB.QueryRowContext(ctx,
+			`SELECT pending_rule_name, pending_rule_scope, delivered_key FROM coordination_denied_notices WHERE session_id = ?`,
+			sessionID,
+		).Scan(&rec.pendingRuleName, &rec.pendingRuleScope, &rec.deliveredKey)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		return &rec, nil
+	}
 	if t.bySess == nil {
 		t.bySess = map[string]*coordinationDeniedRecord{}
 	}
@@ -38,7 +55,23 @@ func (t *CoordinationDeniedTracker) stateLocked(sessionID string) *coordinationD
 		st = &coordinationDeniedRecord{}
 		t.bySess[sessionID] = st
 	}
-	return st
+	return st, nil
+}
+
+func (t *CoordinationDeniedTracker) saveStateLocked(ctx context.Context, sessionID string, st *coordinationDeniedRecord) error {
+	if t.DB == nil {
+		return nil
+	}
+	_, err := t.DB.ExecContext(ctx,
+		`INSERT INTO coordination_denied_notices (session_id, pending_rule_name, pending_rule_scope, delivered_key)
+		 VALUES (?, ?, ?, ?)
+		 ON CONFLICT(session_id) DO UPDATE SET
+		   pending_rule_name = excluded.pending_rule_name,
+		   pending_rule_scope = excluded.pending_rule_scope,
+		   delivered_key = excluded.delivered_key`,
+		sessionID, st.pendingRuleName, st.pendingRuleScope, st.deliveredKey,
+	)
+	return err
 }
 
 func denialKey(ruleName, ruleScope string) string {
@@ -49,9 +82,15 @@ func denialKey(ruleName, ruleScope string) string {
 // so the coordinator is told on its next turn even if open workers finish and
 // close beforehand.
 func (t *CoordinationDeniedTracker) RecordObservedDenial(sessionID string, denial workeradmission.CoordinationRuleDenial) {
+	if err := t.recordObservedDenial(context.Background(), sessionID, denial); err != nil {
+		slog.Warn("persist coordination denied transition", "session_id", sessionID, "error", err)
+	}
+}
+
+func (t *CoordinationDeniedTracker) recordObservedDenial(ctx context.Context, sessionID string, denial workeradmission.CoordinationRuleDenial) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if t == nil || sessionID == "" {
-		return
+		return nil
 	}
 	ruleName := denial.RuleName()
 	ruleScope := strings.TrimSpace(denial.Scope)
@@ -59,18 +98,22 @@ func (t *CoordinationDeniedTracker) RecordObservedDenial(sessionID string, denia
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	st := t.stateLocked(sessionID)
+	st, err := t.loadStateLocked(ctx, sessionID)
+	if err != nil {
+		return err
+	}
 	if st.deliveredKey == key {
-		return
+		return nil
 	}
 	st.pendingRuleName = ruleName
 	st.pendingRuleScope = ruleScope
+	return t.saveStateLocked(ctx, sessionID, st)
 }
 
 // ObserveDenial checks whether a deny rule is currently active while
-// coordinator sessionID has open workers, and records the transition if so.
+// coordinator sessionID has open workers, and persists the transition if so.
 // Call this at worker round settlement or completion so a denial observed
-// before workers close is preserved through settlement.
+// before workers close is preserved through settlement and restarts.
 func (t *CoordinationDeniedTracker) ObserveDenial(ctx context.Context, projectID, sessionID string) error {
 	if t == nil || t.CheckRuleDenial == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
@@ -84,7 +127,7 @@ func (t *CoordinationDeniedTracker) ObserveDenial(ctx context.Context, projectID
 		return err
 	}
 	if running > 0 || open > 0 {
-		t.RecordObservedDenial(sessionID, *denial)
+		return t.recordObservedDenial(ctx, sessionID, *denial)
 	}
 	return nil
 }
@@ -112,14 +155,22 @@ func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Contex
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	st := t.stateLocked(sessionID)
+	st, err := t.loadStateLocked(ctx, sessionID)
+	if err != nil {
+		return inject.CoordinationDeniedNotice{}, "", false, err
+	}
 
 	if denial == nil {
 		// If a denial was observed earlier while workers were open and has not
 		// yet been delivered, still deliver that observed transition once;
 		// otherwise clear the episode so a future denial will notify again.
 		if st.pendingRuleName == "" {
-			st.deliveredKey = ""
+			if st.deliveredKey != "" {
+				st.deliveredKey = ""
+				if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
+					return inject.CoordinationDeniedNotice{}, "", false, err
+				}
+			}
 			return inject.CoordinationDeniedNotice{}, "", false, nil
 		}
 		key := denialKey(st.pendingRuleName, st.pendingRuleScope)
@@ -127,6 +178,9 @@ func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Contex
 			st.pendingRuleName = ""
 			st.pendingRuleScope = ""
 			st.deliveredKey = ""
+			if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
+				return inject.CoordinationDeniedNotice{}, "", false, err
+			}
 			return inject.CoordinationDeniedNotice{}, "", false, nil
 		}
 		return inject.CoordinationDeniedNotice{
@@ -146,8 +200,13 @@ func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Contex
 	if running == 0 && open == 0 && st.pendingRuleName == "" {
 		return inject.CoordinationDeniedNotice{}, "", false, nil
 	}
-	st.pendingRuleName = ruleName
-	st.pendingRuleScope = ruleScope
+	if st.pendingRuleName != ruleName || st.pendingRuleScope != ruleScope {
+		st.pendingRuleName = ruleName
+		st.pendingRuleScope = ruleScope
+		if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
+			return inject.CoordinationDeniedNotice{}, "", false, err
+		}
+	}
 	return inject.CoordinationDeniedNotice{
 		RuleName:       ruleName,
 		RuleScope:      ruleScope,
@@ -158,7 +217,7 @@ func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Contex
 
 // CommitCoordinationDenied marks deliveryKey as delivered after a successful
 // coordinator response so the notice is not repeated on subsequent turns.
-func (t *CoordinationDeniedTracker) CommitCoordinationDenied(_ context.Context, sessionID, deliveryKey string) error {
+func (t *CoordinationDeniedTracker) CommitCoordinationDenied(ctx context.Context, sessionID, deliveryKey string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	deliveryKey = strings.TrimSpace(deliveryKey)
 	if t == nil || sessionID == "" || deliveryKey == "" {
@@ -166,13 +225,16 @@ func (t *CoordinationDeniedTracker) CommitCoordinationDenied(_ context.Context, 
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	st := t.stateLocked(sessionID)
+	st, err := t.loadStateLocked(ctx, sessionID)
+	if err != nil {
+		return err
+	}
 	st.deliveredKey = deliveryKey
 	if denialKey(st.pendingRuleName, st.pendingRuleScope) == deliveryKey {
 		st.pendingRuleName = ""
 		st.pendingRuleScope = ""
 	}
-	return nil
+	return t.saveStateLocked(ctx, sessionID, st)
 }
 
 func (t *CoordinationDeniedTracker) authoritativeCounts(ctx context.Context, sessionID string) (running, open int, err error) {
@@ -192,7 +254,9 @@ func (t *CoordinationDeniedTracker) authoritativeCounts(ctx context.Context, ses
 		if snap.View.State != workerstate.Closed {
 			open++
 		}
-		if snap.View.State == workerstate.Working {
+		// Only actively running rounds count as running: queued (pending),
+		// parked (waiting), and held jobs must not inflate RunningWorkers.
+		if snap.View.State == workerstate.Working && snap.Facts.Latest != nil && !snap.Facts.Latest.Parked && !snap.Facts.Latest.Queued {
 			running++
 		}
 	}

@@ -158,6 +158,8 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 	seedChildSession(t, f, "child-1")
 	seedChildSession(t, f, "child-2")
 	seedChildSession(t, f, "child-3")
+	seedChildSession(t, f, "child-4")
+	seedChildSession(t, f, "child-5")
 
 	startWorker := func(op, name, child, jobID string, status api.WorkerStatus) string {
 		w, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: op + ":w"}, workerrecords.WorkerSpec{
@@ -174,32 +176,38 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 
 	w1 := startWorker("w1", "worker-one", "child-1", "job-w1", api.WorkerStatusRunning)
 	w2 := startWorker("w2", "worker-two", "child-2", "job-w2", api.WorkerStatusRunning)
-	// A third worker whose job is waiting must NOT inflate RunningWorkers.
+	// Waiting (parked), pending (queued), and held jobs must NOT inflate RunningWorkers.
 	w3 := startWorker("w3", "worker-waiting", "child-3", "job-w3", api.WorkerStatusWaiting)
+	w4 := startWorker("w4", "worker-pending", "child-4", "job-w4", api.WorkerStatusPending)
+	w5 := startWorker("w5", "worker-held", "child-5", "job-w5", api.WorkerStatusHeld)
 
 	denied := true
-	tracker := &workerops.CoordinationDeniedTracker{
-		Reader: workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec},
-		CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
-			if !denied {
-				return nil, nil
-			}
-			return &workeradmission.CoordinationRuleDenial{
-				Category: "records",
-				Pattern:  "coordination",
-				UnitID:   "approvals/rules/deny-coordination",
-				Scope:    "project",
-			}, nil
-		},
+	newTracker := func() *workerops.CoordinationDeniedTracker {
+		return &workerops.CoordinationDeniedTracker{
+			DB:     f.db,
+			Reader: workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec},
+			CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+				if !denied {
+					return nil, nil
+				}
+				return &workeradmission.CoordinationRuleDenial{
+					Category: "records",
+					Pattern:  "coordination",
+					UnitID:   "approvals/rules/deny-coordination",
+					Scope:    "project",
+				}, nil
+			},
+		}
 	}
+	tracker := newTracker()
 
 	sess := &api.Session{ID: f.coord.SessionID, ProjectID: testdbseed.DefaultProjectID}
 
-	// 1. Authoritative running count is 2 (excludes waiting job); open is 3.
+	// 1. Authoritative running count is 2 (excludes waiting, pending, held); open is 5.
 	notice, key, ok, err := tracker.PrepareCoordinationDenied(ctx, sess)
 	testutil.FailErr(t, "prepare 1", err)
-	if !ok || notice.RunningWorkers != 2 || notice.OpenWorkers != 3 || notice.RuleName != "approvals/rules/deny-coordination" {
-		t.Fatalf("prepare 1 = (%+v, %q, %t), want running=2 open=3", notice, key, ok)
+	if !ok || notice.RunningWorkers != 2 || notice.OpenWorkers != 5 || notice.RuleName != "approvals/rules/deny-coordination" {
+		t.Fatalf("prepare 1 = (%+v, %q, %t), want running=2 open=5", notice, key, ok)
 	}
 
 	// 2. Without CommitCoordinationDenied (failed turn), next prepare replays it.
@@ -209,42 +217,47 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 		t.Fatalf("uncommitted prepare = (%q, %t), want replay of %q", key2, ok2, key)
 	}
 
-	// 3. After CommitCoordinationDenied (successful turn), notice is NOT repeated while open.
+	// 3. After CommitCoordinationDenied (successful turn), notice is NOT repeated while open,
+	//    even across a tracker restart.
 	testutil.FailErr(t, "commit 1", tracker.CommitCoordinationDenied(ctx, sess.ID, key))
-	_, _, ok3, err := tracker.PrepareCoordinationDenied(ctx, sess)
-	testutil.FailErr(t, "prepare after commit", err)
+	restarted := newTracker()
+	_, _, ok3, err := restarted.PrepareCoordinationDenied(ctx, sess)
+	testutil.FailErr(t, "prepare after commit+restart", err)
 	if ok3 {
-		t.Fatal("notice repeated on subsequent turn after successful commit")
+		t.Fatal("notice repeated on subsequent turn after successful commit and restart")
 	}
 
 	// 4. Lift rule, clear delivered state, then observe denial while workers are open,
-	//    finish and close ALL workers before the coordinator's next turn -> notice STILL delivers once.
+	//    finish and close ALL workers, and restart tracker before the coordinator's next turn ->
+	//    persisted denial transition STILL delivers once and does not duplicate.
 	denied = false
-	_, _, okLift, err := tracker.PrepareCoordinationDenied(ctx, sess)
+	_, _, okLift, err := restarted.PrepareCoordinationDenied(ctx, sess)
 	testutil.FailErr(t, "prepare after lift", err)
 	if okLift {
 		t.Fatal("unexpected notice when rule lifted")
 	}
 
 	denied = true
-	testutil.FailErr(t, "observe denial while open", tracker.ObserveDenial(ctx, sess.ProjectID, sess.ID))
+	testutil.FailErr(t, "observe denial while open", restarted.ObserveDenial(ctx, sess.ProjectID, sess.ID))
 
 	// All workers finish and close before the next coordinator turn.
-	for _, id := range []string{"job-w1", "job-w2", "job-w3"} {
+	for _, id := range []string{"job-w1", "job-w2", "job-w3", "job-w4", "job-w5"} {
 		f.jobs[id] = &api.WorkerTask{ID: id, Status: api.WorkerStatusComplete}
 	}
-	for i, wid := range []string{w1, w2, w3} {
+	for i, wid := range []string{w1, w2, w3, w4, w5} {
 		_, err = f.records.Close(ctx, f.coord, workerrecords.Op{ID: "close-" + string(rune('a'+i))}, wid, "done")
 		testutil.FailErr(t, "close worker", err)
 	}
 
-	noticeAfterClose, keyAfterClose, okAfterClose, err := tracker.PrepareCoordinationDenied(ctx, sess)
-	testutil.FailErr(t, "prepare after all closed", err)
+	// Construct a fresh tracker instance to verify persisted transition survives restart.
+	afterRestart := newTracker()
+	noticeAfterClose, keyAfterClose, okAfterClose, err := afterRestart.PrepareCoordinationDenied(ctx, sess)
+	testutil.FailErr(t, "prepare after all closed and restart", err)
 	if !okAfterClose || noticeAfterClose.RunningWorkers != 0 || noticeAfterClose.OpenWorkers != 0 {
 		t.Fatalf("prepare after close = (%+v, %t), want delivered once with 0 running/0 open", noticeAfterClose, okAfterClose)
 	}
-	testutil.FailErr(t, "commit after close", tracker.CommitCoordinationDenied(ctx, sess.ID, keyAfterClose))
-	_, _, okRepeat, err := tracker.PrepareCoordinationDenied(ctx, sess)
+	testutil.FailErr(t, "commit after close", afterRestart.CommitCoordinationDenied(ctx, sess.ID, keyAfterClose))
+	_, _, okRepeat, err := afterRestart.PrepareCoordinationDenied(ctx, sess)
 	testutil.FailErr(t, "prepare after close commit", err)
 	if okRepeat {
 		t.Fatal("notice repeated after close commit")

@@ -176,8 +176,11 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 		tail = append(tail, msg)
 	}
 	if coordinator && !sess.IsWorkerChild() && deps.Deliveries.CoordinationDenied != nil && deps.Injects != nil {
-		if notice, key, ok, err := deps.Deliveries.CoordinationDenied.PrepareCoordinationDenied(ctx, sess); err != nil {
-			return tail, err
+		notice, key, ok, err := deps.Deliveries.CoordinationDenied.PrepareCoordinationDenied(ctx, sess)
+		if err != nil {
+			// Do not fail the coordinator turn on a transient notice error; leaving
+			// PendingCoordinationDenied unset preserves the persisted transition for retry.
+			slog.WarnContext(ctx, "prepare coordination denied notice", "session_id", sess.ID, "error", err)
 		} else if ok {
 			if block := inject.RenderCoordinationDeniedBlock(ctx, deps.Injects, sess.ID, notice); block != "" {
 				if turn != nil {

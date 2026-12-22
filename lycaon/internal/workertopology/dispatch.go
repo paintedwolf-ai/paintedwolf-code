@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -36,6 +37,22 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	}
 	if batchCopy.Status == orchestration.TopologyBatchAborted {
 		return nil, fmt.Errorf("topology batch %q is aborted", batchID)
+	}
+	if r.CoordinationGate != nil {
+		callerProfile := ""
+		if r.ResolveCallerProfile != nil {
+			callerProfile, _ = r.ResolveCallerProfile(ctx, batchCopy.SessionID)
+		}
+		if err := r.CoordinationGate.CheckStart(ctx, workeradmission.CoordinationStartInput{
+			Tool:          "topology_dispatch",
+			ProjectID:     batchCopy.ProjectID,
+			SessionID:     batchCopy.SessionID,
+			RootSessionID: batchCopy.SessionID,
+			CallerProfile: callerProfile,
+			AgentType:     unitCopy.AgentType,
+		}); err != nil {
+			return nil, err
+		}
 	}
 
 	mode := api.TaskScopeModeRead

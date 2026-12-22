@@ -143,16 +143,52 @@ func TestCoordinationRecordsGateFailsClosedOnUnavailableAuthority(t *testing.T) 
 		})
 	}
 
-	// Rule evaluation error propagates unchanged.
+	// Rule evaluation backend error is classified as ErrCoordinationAuthorityUnavailable
+	// (distinct from explicit COORDINATION_RECORDS_DENIED), preserves cause, and
+	// does not record an observed denial transition.
 	ruleErr := errors.New("approval store unreadable")
+	var observedOnErr int
 	gateErr := &CoordinationRecordsGate{
 		ProfileAllowsCoordination: allowAll,
 		ResolveAgentProfile:       resolveOK,
 		CheckRuleDenial: func(context.Context, string, string, string, string) (*CoordinationRuleDenial, error) {
 			return nil, ruleErr
 		},
+		OnRuleDenied: func(string, CoordinationRuleDenial) {
+			observedOnErr++
+		},
 	}
-	if err := gateErr.CheckInstruct(ctx, CoordinationInstructInput{SessionID: "s1", CallerProfile: "caller", AgentType: "implementer"}); !errors.Is(err, ruleErr) {
-		t.Fatalf("rule eval error = %v, want %v", err, ruleErr)
+	err := gateErr.CheckInstruct(ctx, CoordinationInstructInput{SessionID: "s1", CallerProfile: "caller", AgentType: "implementer"})
+	if !errors.Is(err, ErrCoordinationAuthorityUnavailable) || !errors.Is(err, ruleErr) {
+		t.Fatalf("rule eval error = %v, want ErrCoordinationAuthorityUnavailable wrapping %v", err, ruleErr)
+	}
+	var rej *toolrejection.ToolReject
+	if errors.As(err, &rej) {
+		t.Fatalf("rule eval error returned ToolReject %+v; backend failure must remain distinct from denial", rej)
+	}
+	if observedOnErr != 0 {
+		t.Fatalf("backend failure triggered %d observed denials, want 0", observedOnErr)
+	}
+}
+
+func TestExtractCoordinationRecordsDenialDistinguishesToolDenial(t *testing.T) {
+	// A plain tool:task deny rule must NOT be classified as a coordination records denial.
+	if got := ExtractCoordinationRecordsDenial(true, []CoordinationRuleMatch{
+		{Category: "tool", Pattern: "task", Effect: "deny", UnitID: "approvals/rules/deny-task", Scope: "project"},
+	}); got != nil {
+		t.Fatalf("tool deny rule misclassified as coordination denial: %+v", got)
+	}
+	// A records:coordination deny rule IS extracted, even alongside a tool rule.
+	got := ExtractCoordinationRecordsDenial(true, []CoordinationRuleMatch{
+		{Category: "tool", Pattern: "task", Effect: "deny", UnitID: "approvals/rules/deny-task", Scope: "project"},
+		{Category: "records", Pattern: "coordination", Effect: "deny", UnitID: "approvals/rules/deny-coord", Scope: "project"},
+	})
+	if got == nil || got.RuleName() != "approvals/rules/deny-coord" || got.Category != "records" || got.Pattern != "coordination" {
+		t.Fatalf("records deny extraction = %+v, want approvals/rules/deny-coord", got)
+	}
+	if got := ExtractCoordinationRecordsDenial(false, []CoordinationRuleMatch{
+		{Category: "records", Pattern: "coordination", Effect: "deny"},
+	}); got != nil {
+		t.Fatalf("non-denied result returned denial: %+v", got)
 	}
 }

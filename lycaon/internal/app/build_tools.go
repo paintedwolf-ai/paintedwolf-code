@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
@@ -235,6 +236,13 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}
 	coordGate, coordNotice := b.coordinationRecordsAuthority()
 	workerOps.CoordinationGate = coordGate
+	if b.workerRuntime != nil {
+		b.workerRuntime.ObserveCoordinationDenial = coordNotice.ObserveDenial
+		if b.workerRuntime.Topology != nil {
+			b.workerRuntime.Topology.CoordinationGate = coordGate
+			b.workerRuntime.Topology.ResolveCallerProfile = b.resolveSessionToolProfile
+		}
+	}
 	taskDeps := taskToolDeps(b)
 	taskDeps.Reviews = workerOps
 	taskDeps.CoordinationGate = coordGate
@@ -346,48 +354,75 @@ func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 	}
 }
 
+func (b *serveBuilder) resolveSessionToolProfile(ctx context.Context, sessionID string) (string, bool) {
+	if b.agents == nil || b.agents.Registry == nil {
+		return "", false
+	}
+	agentType := orchestration.ProfileCoordinator
+	if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil && strings.TrimSpace(sessionID) != "" {
+		if sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID); err == nil && sess != nil {
+			if a := strings.TrimSpace(sess.AgentType); a != "" {
+				agentType = a
+			}
+		}
+	}
+	def, err := b.agents.Registry.Get(agentType)
+	if err != nil {
+		return "", false
+	}
+	p := strings.TrimSpace(def.ToolProfile)
+	return p, p != ""
+}
+
+func evaluateCoordinationRuleDenial(ctx context.Context, gate hitl.ApprovalGate, projectID, sessionID, rootSessionID string) (*workeradmission.CoordinationRuleDenial, error) {
+	if gate == nil {
+		return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
+	}
+	// Leave Invocation.Tool empty so tool-category deny rules (e.g. tool: task)
+	// are never misclassified as records:coordination denials.
+	res, err := gate.Evaluate(ctx, hitl.ProposedAction{
+		Scope: hitl.ActionScope{
+			ProjectID:     projectID,
+			SessionID:     sessionID,
+			RootSessionID: rootSessionID,
+		},
+		Resources: hitl.ActionResources{
+			ApprovalCategory: string(settings.ApprovalCategoryRecords),
+			ApprovalSubject:  string(recordrelations.CoordinationKind),
+		},
+	})
+	if err != nil {
+		return nil, &workeradmission.CoordinationAuthorityUnavailableError{
+			Reason: "approval_backend_failed",
+			Cause:  err,
+		}
+	}
+	if res == nil || !res.Denied {
+		return nil, nil
+	}
+	matched := make([]workeradmission.CoordinationRuleMatch, 0, len(res.MatchedRules))
+	for _, m := range res.MatchedRules {
+		matched = append(matched, workeradmission.CoordinationRuleMatch{
+			Category: m.Category,
+			Pattern:  m.Pattern,
+			Effect:   m.Effect,
+			UnitID:   m.UnitID,
+			PackID:   m.PackID,
+			Scope:    m.Scope,
+		})
+	}
+	return workeradmission.ExtractCoordinationRecordsDenial(res.Denied, matched), nil
+}
+
 func (b *serveBuilder) coordinationRecordsAuthority() (*workeradmission.CoordinationRecordsGate, *workerops.CoordinationDeniedTracker) {
-	checkRuleDenial := func(ctx context.Context, projectID, sessionID, rootSessionID, tool string) (*workeradmission.CoordinationRuleDenial, error) {
+	checkRuleDenial := func(ctx context.Context, projectID, sessionID, rootSessionID, _ string) (*workeradmission.CoordinationRuleDenial, error) {
 		if b.execution == nil || b.execution.Host == nil || b.execution.Host.Authority == nil {
 			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
 		}
-		gate := b.execution.Host.Authority.ApprovalGate()
-		if gate == nil {
-			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
-		}
-		res, err := gate.Evaluate(ctx, hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{Tool: tool},
-			Scope: hitl.ActionScope{
-				ProjectID:     projectID,
-				SessionID:     sessionID,
-				RootSessionID: rootSessionID,
-			},
-			Resources: hitl.ActionResources{
-				ApprovalCategory: string(settings.ApprovalCategoryRecords),
-				ApprovalSubject:  string(recordrelations.CoordinationKind),
-			},
-		})
-		if err != nil {
-			return nil, err
-		}
-		if res == nil || !res.Denied {
-			return nil, nil
-		}
-		denial := &workeradmission.CoordinationRuleDenial{
-			Category: string(settings.ApprovalCategoryRecords),
-			Pattern:  string(recordrelations.CoordinationKind),
-		}
-		if len(res.MatchedRules) > 0 {
-			m := res.MatchedRules[0]
-			denial.Category = m.Category
-			denial.Pattern = m.Pattern
-			denial.UnitID = m.UnitID
-			denial.PackID = m.PackID
-			denial.Scope = m.Scope
-		}
-		return denial, nil
+		return evaluateCoordinationRuleDenial(ctx, b.execution.Host.Authority.ApprovalGate(), projectID, sessionID, rootSessionID)
 	}
 	tracker := &workerops.CoordinationDeniedTracker{
+		DB:              b.storage.Database,
 		Reader:          b.boards.WorkerReader(),
 		CheckRuleDenial: checkRuleDenial,
 	}

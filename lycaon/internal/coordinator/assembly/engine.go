@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 
@@ -477,9 +478,10 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 	}
 	if recorder := deps.Deliveries.CoordinationDenied; recorder != nil && turn.PendingCoordinationDenied != "" {
 		if err := recorder.CommitCoordinationDenied(ctx, sessionID, turn.PendingCoordinationDenied); err != nil {
-			return err
+			slog.WarnContext(ctx, "commit coordination denied notice", "session_id", sessionID, "error", err)
+		} else {
+			turn.PendingCoordinationDenied = ""
 		}
-		turn.PendingCoordinationDenied = ""
 	}
 	return nil
 }

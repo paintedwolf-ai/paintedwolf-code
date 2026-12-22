@@ -282,6 +282,13 @@ func (r *Runtime) OnPlanCloseout(ctx context.Context, sessionID, workflowRunID s
 
 // NotifySettledPlanCloseout advances the active workflow run once every planned worker is settled.
 func (r *Runtime) NotifySettledPlanCloseout(ctx context.Context, sessionID string) {
+	if r.ObserveCoordinationDenial != nil && r.deps.Storage.Sessions != nil && r.deps.Storage.Sessions.Sessions != nil {
+		if sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, sessionID); err == nil && sess != nil {
+			if obsErr := r.ObserveCoordinationDenial(ctx, sess.ProjectID, sessionID); obsErr != nil {
+				slog.WarnContext(ctx, "observe coordination denial at round settlement", "session_id", sessionID, "err", obsErr)
+			}
+		}
+	}
 	runID, err := r.Plan.SettledWorkflowRunID(ctx, sessionID)
 	if err != nil {
 		slog.WarnContext(ctx, "check plan closeout", "session_id", sessionID, "err", err)

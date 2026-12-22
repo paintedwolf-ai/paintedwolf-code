@@ -30,20 +30,77 @@ type CoordinationAuthorityUnavailableError struct {
 	Reason  string
 	Profile string
 	Agent   string
+	Cause   error
 }
 
 func (e *CoordinationAuthorityUnavailableError) Error() string {
+	var base string
 	if e.Profile != "" {
-		return fmt.Sprintf("coordination records authority unavailable (%s for profile %q)", e.Reason, e.Profile)
+		base = fmt.Sprintf("coordination records authority unavailable (%s for profile %q)", e.Reason, e.Profile)
+	} else if e.Agent != "" {
+		base = fmt.Sprintf("coordination records authority unavailable (%s for agent %q)", e.Reason, e.Agent)
+	} else {
+		base = fmt.Sprintf("coordination records authority unavailable (%s)", e.Reason)
 	}
-	if e.Agent != "" {
-		return fmt.Sprintf("coordination records authority unavailable (%s for agent %q)", e.Reason, e.Agent)
+	if e.Cause != nil {
+		return fmt.Sprintf("%s: %v", base, e.Cause)
 	}
-	return fmt.Sprintf("coordination records authority unavailable (%s)", e.Reason)
+	return base
 }
 
-func (e *CoordinationAuthorityUnavailableError) Unwrap() error {
-	return ErrCoordinationAuthorityUnavailable
+func (e *CoordinationAuthorityUnavailableError) Unwrap() []error {
+	if e.Cause != nil {
+		return []error{ErrCoordinationAuthorityUnavailable, e.Cause}
+	}
+	return []error{ErrCoordinationAuthorityUnavailable}
+}
+
+// CoordinationRuleMatch describes one matched approval rule evaluated against
+// the records:coordination subject.
+type CoordinationRuleMatch struct {
+	Category string
+	Pattern  string
+	Effect   string
+	UnitID   string
+	PackID   string
+	Scope    string
+}
+
+// ExtractCoordinationRecordsDenial returns a CoordinationRuleDenial only when
+// denied is backed by a records-category deny rule (or an explicit denial with
+// no matched-rule metadata). Plain tool deny rules (category "tool") are
+// ignored so they are never misclassified as coordination-records denials.
+func ExtractCoordinationRecordsDenial(denied bool, matched []CoordinationRuleMatch) *CoordinationRuleDenial {
+	if !denied {
+		return nil
+	}
+	if len(matched) == 0 {
+		return &CoordinationRuleDenial{
+			Category: "records",
+			Pattern:  string(recordrelations.CoordinationKind),
+		}
+	}
+	for _, m := range matched {
+		if strings.TrimSpace(m.Category) != "records" {
+			continue
+		}
+		eff := strings.TrimSpace(m.Effect)
+		if eff != "" && eff != "deny" {
+			continue
+		}
+		pat := strings.TrimSpace(m.Pattern)
+		if pat == "" {
+			pat = string(recordrelations.CoordinationKind)
+		}
+		return &CoordinationRuleDenial{
+			Category: "records",
+			Pattern:  pat,
+			UnitID:   strings.TrimSpace(m.UnitID),
+			PackID:   strings.TrimSpace(m.PackID),
+			Scope:    strings.TrimSpace(m.Scope),
+		}
+	}
+	return nil
 }
 
 // CoordinationRuleDenial identifies the records approval rule that denies the
@@ -191,7 +248,13 @@ func (g *CoordinationRecordsGate) checkRule(ctx context.Context, projectID, sess
 	}
 	denial, err := g.CheckRuleDenial(ctx, projectID, sessionID, rootSessionID, tool)
 	if err != nil {
-		return err
+		if errors.Is(err, ErrCoordinationAuthorityUnavailable) {
+			return err
+		}
+		return &CoordinationAuthorityUnavailableError{
+			Reason: "approval_backend_failed",
+			Cause:  err,
+		}
 	}
 	if denial == nil {
 		return nil

@@ -101,6 +101,7 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 	}))
 
 	rootDir := t.TempDir()
+	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-1", rootDir)
 	baseCtx := func(profile, callID string) tools.ToolContext {
 		return tools.ToolContext{
 			Identity: tools.InvocationIdentity{

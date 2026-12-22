@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -15,12 +16,16 @@ import (
 )
 
 type coordDeniedRecorderStub struct {
-	notice    inject.CoordinationDeniedNotice
-	key       string
-	committed string
+	notice     inject.CoordinationDeniedNotice
+	key        string
+	committed  string
+	prepareErr error
 }
 
 func (s *coordDeniedRecorderStub) PrepareCoordinationDenied(context.Context, *api.Session) (inject.CoordinationDeniedNotice, string, bool, error) {
+	if s.prepareErr != nil {
+		return inject.CoordinationDeniedNotice{}, "", false, s.prepareErr
+	}
 	if s.committed == s.key {
 		return inject.CoordinationDeniedNotice{}, "", false, nil
 	}
@@ -75,6 +80,25 @@ func TestCoordinatorReceivesTypedNoticeOnceWhenCoordinationDeniedWithWorkersRunn
 		}
 		return ""
 	}
+
+	// Turn 0 (transient prepare failure): turn succeeds without losing the turn,
+	// and notice is NOT committed so the next turn retries delivery.
+	rec.prepareErr = errors.New("transient store timeout")
+	eng.BeginPromptTurn(sess.ID, "")
+	msgs0, err := eng.BuildCompletionMessages(context.Background(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "status"}}, nil)
+	if err != nil {
+		t.Fatalf("BuildCompletionMessages under transient prepare error failed turn: %v", err)
+	}
+	if got := findNotice(msgs0); got != "" {
+		t.Fatalf("unexpected notice during prepare error: %q", got)
+	}
+	if err := eng.CommitTurnContext(context.Background(), sess.ID, "resp-0"); err != nil {
+		t.Fatalf("CommitTurnContext after prepare error: %v", err)
+	}
+	if rec.committed != "" {
+		t.Fatalf("notice committed despite prepare failure: %q", rec.committed)
+	}
+	rec.prepareErr = nil
 
 	// Turn 1 (uncommitted): notice is delivered.
 	eng.BeginPromptTurn(sess.ID, "")
