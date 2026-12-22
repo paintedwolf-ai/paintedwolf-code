@@ -1,6 +1,7 @@
 package scratchexport
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -21,7 +22,7 @@ func TestPublishAndRecoverSyncAfterRenameRetainCustodyAndQuota(t *testing.T) {
 		scratchRoot := t.TempDir()
 		hostMetaRoot := t.TempDir()
 		quota := NewSessionQuota(1024)
-		outcomes := &faultyFileOutcomes{FileOutcomes: FileOutcomes{MetaRoot: func(string) string { return hostMetaRoot }}}
+		outcomes := &faultyFileOutcomes{FileOutcomes: FileOutcomes{MetaRoot: func(context.Context, string) (string, error) { return hostMetaRoot, nil }}}
 		pub := &Publisher{
 			Quota:    quota,
 			Outcomes: outcomes,
@@ -82,7 +83,7 @@ func TestPublishAndRecoverSyncAfterRenameRetainCustodyAndQuota(t *testing.T) {
 		scratchRoot := t.TempDir()
 		hostMetaRoot := t.TempDir()
 		quota := NewSessionQuota(1024)
-		outcomes := &faultyFileOutcomes{FileOutcomes: FileOutcomes{MetaRoot: func(string) string { return hostMetaRoot }}}
+		outcomes := &faultyFileOutcomes{FileOutcomes: FileOutcomes{MetaRoot: func(context.Context, string) (string, error) { return hostMetaRoot, nil }}}
 		pub := &Publisher{
 			Quota:     quota,
 			Outcomes:  outcomes,
@@ -136,7 +137,7 @@ func TestPublishAndRecoverSyncAfterRenameRetainCustodyAndQuota(t *testing.T) {
 		unrelated := []byte("existing-unrelated-user-file\n")
 		pub := &Publisher{
 			Quota:    quota,
-			Outcomes: &FileOutcomes{MetaRoot: func(string) string { return hostMetaRoot }},
+			Outcomes: &FileOutcomes{MetaRoot: func(context.Context, string) (string, error) { return hostMetaRoot, nil }},
 			relocateDest: func(_, to fseffect.Location, _ string) error {
 				// Simulate concurrent unrelated file appearing at destination before rename.
 				_ = os.WriteFile(filepath.Join(to.Root, to.Rel), unrelated, 0o600)

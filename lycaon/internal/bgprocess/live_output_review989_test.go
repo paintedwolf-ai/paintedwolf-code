@@ -44,9 +44,9 @@ func TestLiveOutputCatalogSecretSplitAndCursorLeafCompleteness(t *testing.T) {
 	reg := newTestLiveReg(4096, sink, captureprojection.New(matcher, nil))
 	ctx := t.Context()
 
-	// 1. Catalog-detector-only synthetic AWS key split across live ticks in BOTH job and PTY.
-	catalogPart1 := "AKIAIOSFODNN"
-	catalogPart2 := "7EXAMPLE"
+	// 1. Catalog-detector-only synthetic AWS key (non-placeholder) split across live ticks in BOTH job and PTY.
+	catalogPart1 := "AKIAQYJK5TXV"
+	catalogPart2 := "4NZR7SGB"
 	encodedBlob := base64.StdEncoding.EncodeToString([]byte("wrap:" + managedSecret + ":end"))
 
 	for _, tc := range []struct {

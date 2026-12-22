@@ -163,7 +163,7 @@ func (s *streamScreen) streamUncertainSuffix(ctx context.Context, text string) (
 				}
 				b64Tail++
 			}
-			if b64Tail > longest {
+			if b64Tail >= 2 && b64Tail > longest {
 				longest = b64Tail
 			}
 		}
