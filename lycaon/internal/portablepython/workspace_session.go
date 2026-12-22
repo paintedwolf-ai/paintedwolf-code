@@ -29,6 +29,7 @@ type workspaceSession struct {
 	cursor                 *shell.Cursor
 	refusals               map[string]error
 	unhandledRefusal       error
+	terminalReported       bool
 	usage                  WorkspaceUsage
 }
 
@@ -108,33 +109,45 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	var reply workspaceReply
 	var guard *shell.Cursor
 	revoked := false
-	if err == nil && req.Action == "unhandled_refusal" {
+	switch {
+	case s.usage.Requests > 32768:
+		err = errWorkspace
+	case s.terminalReported:
+		// A subsequent workspace request proves the process did not terminate
+		// at the reported exception boundary; revoke causal attribution.
+		s.unhandledRefusal = nil
+		err = errWorkspace
+	case err == nil && req.Action == "terminal_refusal":
 		if refErr, ok := s.refusals[req.Refusal]; ok {
 			s.unhandledRefusal = refErr
+			s.terminalReported = true
+			_ = s.closeReader()
 		} else {
 			err = errWorkspace
 		}
-	} else if validateErr := s.access.Validate(s.ctx); validateErr != nil {
-		// Root or authority revocation ends any open cursor immediately so no
-		// buffered rows can drain, while returning the typed host refusal code.
-		s.failed = true
-		revoked = true
-		_ = s.closeReader()
-		err = validateErr
-	} else if err == nil && s.usage.Requests <= 32768 {
-		reply, guard, err = s.handle(req)
-		if err == nil {
-			if validateErr := s.access.Validate(s.ctx); validateErr != nil {
-				s.failed = true
-				revoked = true
-				_ = s.closeReader()
-				reply = workspaceReply{}
-				guard = nil
-				err = validateErr
+	default:
+		if validateErr := s.access.Validate(s.ctx); validateErr != nil {
+			// Root or authority revocation ends any open cursor immediately so no
+			// buffered rows can drain, while returning the typed host refusal code.
+			s.failed = true
+			revoked = true
+			_ = s.closeReader()
+			err = validateErr
+		} else if err == nil {
+			reply, guard, err = s.handle(req)
+			if err == nil {
+				if validateErr := s.access.Validate(s.ctx); validateErr != nil {
+					s.failed = true
+					revoked = true
+					_ = s.closeReader()
+					reply = workspaceReply{}
+					guard = nil
+					err = validateErr
+				}
 			}
+		} else {
+			err = errWorkspace
 		}
-	} else {
-		err = errWorkspace
 	}
 	isError := false
 	if err != nil {
@@ -149,11 +162,16 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 			s.refusals[refusalToken] = err
 		}
 		reason := s.access.Refusal(err)
+		var code string
+		if s.access.RefusalCode != nil {
+			code = s.access.RefusalCode(err)
+		}
 		if errors.Is(err, shell.ErrPartial) {
 			s.usage.Partial++
 			reason = "partial"
+			code = ""
 		}
-		reply = workspaceReply{Error: reason, Refusal: refusalToken}
+		reply = workspaceReply{Error: reason, Code: code, Refusal: refusalToken}
 		guard = nil
 	}
 	data, err := json.Marshal(reply)

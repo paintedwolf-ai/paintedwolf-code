@@ -9,13 +9,21 @@ import json as _json
 import math as _math
 import os as _os
 import re as _re
-import sys as _sys
 
 from _sqlite3 import DatabaseError, ProgrammingError, Row, connect as _connect
 
 
 class PartialResultError(DatabaseError):
     """The host cannot establish complete coverage, even for an empty result."""
+
+
+class HostRefusalError(DatabaseError):
+    """Managed database refusal carrying the structured host code."""
+
+    def __init__(self, message, host_code="", _refusal=""):
+        super().__init__(message)
+        self.host_code = host_code
+        self._pw_refusal = _refusal
 
 
 _device = "/.pw_workspace/query"
@@ -52,28 +60,12 @@ def _request(action, **fields):
     if result.get("error") == "partial":
         raise PartialResultError("Incomplete analysis. Inspect coverage and diagnostics.")
     if result.get("error"):
-        exc = DatabaseError(result["error"])
-        refusal = result.get("refusal")
-        if type(refusal) is str and refusal:
-            exc._pw_refusal = refusal
-        raise exc
+        code = result.get("code") or ""
+        refusal = result.get("refusal") or ""
+        if code or refusal:
+            raise HostRefusalError(result["error"], host_code=code, _refusal=refusal)
+        raise DatabaseError(result["error"])
     return result
-
-
-_prev_excepthook = _sys.excepthook
-
-
-def _pw_excepthook(exc_type, exc_value, exc_tb):
-    refusal = getattr(exc_value, "_pw_refusal", None)
-    if type(refusal) is str and refusal:
-        try:
-            _request("unhandled_refusal", refusal=refusal)
-        except Exception:
-            pass
-    _prev_excepthook(exc_type, exc_value, exc_tb)
-
-
-_sys.excepthook = _pw_excepthook
 
 
 def _encode(value):

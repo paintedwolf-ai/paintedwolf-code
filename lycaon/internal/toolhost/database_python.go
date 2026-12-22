@@ -107,8 +107,16 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		if err != nil {
 			return none, err
 		}
-		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate, Refusal: databaseGuestRefusal}, nil
+		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate, Refusal: databaseGuestRefusal, RefusalCode: databaseGuestRefusalCode}, nil
 	}
+}
+
+func databaseGuestRefusalCode(err error) string {
+	kind := shell.Kind(err)
+	if errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale) {
+		kind = shell.Stale
+	}
+	return DatabaseStop(kind, err, shell.Result{}).Code
 }
 
 // databaseGuestRefusal is the token a guest exception carries: the database
