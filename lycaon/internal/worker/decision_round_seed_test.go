@@ -23,15 +23,15 @@ func seedTestWorkerRoundForJob(t *testing.T, database db.Handle, jobID string) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	workerID := "w-seed-" + jobID
 	_, err = database.ExecContext(t.Context(), `
-		INSERT INTO workers (id, project_id, session_id, name, agent_type, scope_mode, created_at)
-		VALUES (?, ?, ?, ?, 'implementer', 'write', ?)
+		INSERT INTO workers (id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, 'implementer', 'write', ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING`,
-		workerID, projectID, parentID, workerID, now)
+		workerID, projectID, parentID, workerID, "op-w-"+jobID, now, now)
 	testutil.FailErr(t, "seed worker for decision test", err)
 	_, err = database.ExecContext(t.Context(), `
-		INSERT INTO worker_rounds (worker_id, ordinal, job_id, brief, started_at)
-		VALUES (?, 1, ?, 'work', ?)
+		INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at, brief)
+		VALUES (?, 1, ?, 'local', ?, ?, 'work')
 		ON CONFLICT(worker_id, ordinal) DO NOTHING`,
-		workerID, jobID, now)
+		workerID, jobID, "op-r-"+jobID, now)
 	testutil.FailErr(t, "seed worker round for decision test", err)
 }
