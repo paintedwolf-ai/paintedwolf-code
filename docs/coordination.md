@@ -99,7 +99,7 @@ Each write result has an explicit disposition:
 
 ## Progress and waves
 
-The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker's latest round settles `complete` with no next round admitted and no open or shelved changes remain; a part, blocked, failed, or held upstream never releases it. A continuing part causes no coordinator wake unless subscribed; a completion or stop that needs the coordinator wakes it.
+The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker's latest round settles `complete` with no next round admitted and no open or shelved changes remain; a part, blocked, failed, or held upstream never releases it. A continuing part does not wake the coordinator; a completion or stop that needs the coordinator wakes it.
 
 Kicks and wakes are decided at delivery, not when the worker finished. When a turn opens, the host asks whether the completion is still owed (not acknowledged, not dispositioned, no open decision) and renders the result and live worker counts as they are then. The same question decides whether a queued completion ends a parked wait, so a completion both wakes and informs, or does neither.
 

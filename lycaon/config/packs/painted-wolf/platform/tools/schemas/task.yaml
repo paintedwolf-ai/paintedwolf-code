@@ -1,7 +1,7 @@
 description: >-
   Start parallel workers and return immediately. A worker delivers parts as it goes and carries on
-  until the brief is complete, bounded by results_ahead (default 8). A part wakes you only if you
-  subscribe to it. Dispatch together or during ongoing work. Use inline execution for localized
+  until the brief is complete. A part does not wake you; the worker finishing, or needing you, does.
+  Dispatch together or during ongoing work. Use inline execution for localized
   work. Private write views land by promotion; host workspace version control and publishing belong
   to the coordinator. Returns a worker name; send related follow-ups to that worker.
 schema:
