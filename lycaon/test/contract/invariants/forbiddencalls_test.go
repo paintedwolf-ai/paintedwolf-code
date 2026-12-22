@@ -40,7 +40,10 @@ func TestForbiddenCallsFailClosed(t *testing.T) {
 			"lycaon/internal/app/app_test.go": "package app\n\nimport leak \"go.uber.org/goleak\"\n\nfunc helper() { leak.VerifyNone(nil) }\n",
 		}), want: invariantstest.Violates},
 		"shared helper outside the guard": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
-			"lycaon/internal/testutil/helper.go": "package testutil\n\nimport leak \"go.uber.org/goleak\"\n\nfunc helper() { leak.VerifyNone(nil) }\n",
+			"lycaon/go.mod":                       "module github.com/lycaon/lycaon\n\ngo 1.26\n\nrequire go.uber.org/goleak v0.0.0\n\nreplace go.uber.org/goleak => ./third_party/goleak\n",
+			"lycaon/third_party/goleak/go.mod":    "module go.uber.org/goleak\n\ngo 1.26\n",
+			"lycaon/third_party/goleak/goleak.go": "package goleak\n\nfunc VerifyNone(any) {}\n",
+			"lycaon/internal/testutil/helper.go":  "package testutil\n\nimport leak \"go.uber.org/goleak\"\n\nfunc helper() { leak.VerifyNone(nil) }\n",
 		}), want: invariantstest.Violates},
 		"renamed anchor": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
 			"lycaon/internal/testutil/resourceguard/leakcheck.go": "package resourceguard\n\nfunc VerifyLeaks() {}\n",

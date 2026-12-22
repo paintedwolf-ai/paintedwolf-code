@@ -125,9 +125,7 @@ func (scan *outboxScan) describeTables(tables []string) string {
 
 // scanOf is the outbox call graph of a tree, built once per corpus.
 func scanOf(r *invariants.Run, tree outboxTree) *outboxScan {
-	return invariants.RunPart(r, "outbox scan", func(r *invariants.Run) (*outboxScan, error) {
-		return tree.scan(r)
-	})
+	return invariants.RunPart(r, "outbox scan", tree.scan)
 }
 
 // scan resolves every call in the module's production functions through
