@@ -500,6 +500,9 @@ func (s credentialScanner) walkAnchoredDir(
 		stats.directories.Add(1)
 	}
 	if err := s.seedAnchoredDirectory(ctx, root, dir.info, abs, stats, seeds, flushSeeds); err != nil {
+		if rel != "." && rel != "" && errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
 	subdirs, err := s.streamAnchoredDirEntries(ctx, root, &dir, rel, abs, batch, stats, seen)
@@ -682,7 +685,10 @@ func (s credentialScanner) seedAnchoredDirectory(
 	flushSeeds func(),
 ) error {
 	absInfo, err := s.fs.lstatPath(abs)
-	if err != nil || !absInfo.IsDir() || absInfo.Mode()&os.ModeSymlink != 0 || !os.SameFile(openInfo, absInfo) {
+	if err != nil {
+		return err
+	}
+	if !absInfo.IsDir() || absInfo.Mode()&os.ModeSymlink != 0 || !os.SameFile(openInfo, absInfo) {
 		return errCredentialIdentityMismatch
 	}
 	if !descriptors.RecursiveWatch {

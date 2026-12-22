@@ -17,28 +17,23 @@ var errLedgerCoverage = errors.New("file change ledger exceeded the observation 
 // the range it examined, independent of other branches, roots and alternatives.
 func queryNewLedgerEffects(s *Store, ctx context.Context, watchID string, owner Owner, grant WatchRootGrant, selector awaitstore.Condition, after, through int64) ([]ledgerEffectRow, error) {
 	var selected []ledgerEffectRow
-	inspected := 0
 	for after < through {
-		page, err := ledgerPage(ctx, s, owner.ProjectID, after, through)
+		page, err := ledgerPage(ctx, s, owner.ProjectID, grant, after, through)
 		if err != nil {
 			return nil, err
 		}
 		if len(page) == 0 {
 			break
 		}
-		inspected += len(page)
-		if inspected > MaxReconcileFiles {
-			return nil, errLedgerCoverage
-		}
 		for _, row := range page {
 			after = row.Ordinal
-			if row.BranchID != grant.BranchID {
-				continue
-			}
 			target := row.RootID == grant.RootID && selectorMatchesRelPath(row.Path, selector.Path, selector.Glob)
 			from := row.FromPath != "" && row.FromRootID == grant.RootID && selectorMatchesRelPath(row.FromPath, selector.Path, selector.Glob)
 			if !target && !from {
 				continue
+			}
+			if len(selected) == MaxReconcileFiles {
+				return nil, errLedgerCoverage
 			}
 			if !target {
 				row.Path, row.Op, row.AfterSHA = row.FromPath, "delete", ""
@@ -62,13 +57,15 @@ func queryNewLedgerEffects(s *Store, ctx context.Context, watchID string, owner 
 	return selected, nil
 }
 
-func ledgerPage(ctx context.Context, s *Store, projectID string, after, through int64) ([]ledgerEffectRow, error) {
+func ledgerPage(ctx context.Context, s *Store, projectID string, grant WatchRootGrant, after, through int64) ([]ledgerEffectRow, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.ordinal,o.branch_id,e.root_id,e.path,e.from_root_id,e.from_path,e.op,
         COALESCE(b.content_sha256,''),COALESCE(v.content_sha256,''),o.cause
         FROM source_effects e JOIN source_operations o ON o.id=e.operation_id
         LEFT JOIN source_versions b ON b.id=e.before_version_id
         LEFT JOIN source_versions v ON v.id=e.after_version_id
-        WHERE e.project_id=? AND e.ordinal>? AND e.ordinal<=? ORDER BY e.ordinal LIMIT ?`, projectID, after, through, ledgerPageSize)
+        WHERE e.project_id=? AND e.ordinal>? AND e.ordinal<=?
+          AND o.branch_id=? AND (e.root_id=? OR e.from_root_id=?)
+        ORDER BY e.ordinal LIMIT ?`, projectID, after, through, grant.BranchID, grant.RootID, grant.RootID, ledgerPageSize)
 	if err != nil {
 		return nil, fmt.Errorf("read watch ledger: %w", err)
 	}
