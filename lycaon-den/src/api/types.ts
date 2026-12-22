@@ -11139,11 +11139,6 @@ export interface components {
         };
         /** @enum {string} */
         WorkerMessageSenderRole: "coordinator" | "worker" | "person" | "host";
-        /**
-         * @description Delivery queue state of an unread coordinator instruction on a running round.
-         * @enum {string}
-         */
-        WorkerInstructionStatus: "queued";
         WorkerHistoryRound: {
             ordinal: number;
             /**
@@ -11194,7 +11189,6 @@ export interface components {
             read_at?: string;
             /** @description Why the message could not be shown whole when read_state is blocked. */
             blocked_reason?: components["schemas"]["WorkerMessageBlockReason"];
-            instruction_status?: components["schemas"]["WorkerInstructionStatus"];
             /** Format: date-time */
             created_at: string;
         };
@@ -34513,7 +34507,6 @@ export type WorkerPromotePathStatus = components["schemas"]["WorkerPromotePathSt
 export type WorkerPromoteJobPathStatus = components["schemas"]["WorkerPromoteJobPathStatus"];
 export type WorkerTask = components["schemas"]["WorkerTask"];
 export type WorkerMessageSenderRole = components["schemas"]["WorkerMessageSenderRole"];
-export type WorkerInstructionStatus = components["schemas"]["WorkerInstructionStatus"];
 export type WorkerHistoryRound = components["schemas"]["WorkerHistoryRound"];
 export type WorkerHistoryMessage = components["schemas"]["WorkerHistoryMessage"];
 export type WorkerHistoryResponse = components["schemas"]["WorkerHistoryResponse"];

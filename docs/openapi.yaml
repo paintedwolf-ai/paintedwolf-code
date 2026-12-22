@@ -28957,11 +28957,6 @@ components:
         - worker
         - person
         - host
-    WorkerInstructionStatus:
-      type: string
-      description: Delivery queue state of an unread coordinator instruction on a running round.
-      enum:
-        - queued
     WorkerHistoryRound:
       x-go-generate: true
       type: object
@@ -29071,8 +29066,6 @@ components:
         blocked_reason:
           $ref: '#/components/schemas/WorkerMessageBlockReason'
           description: Why the message could not be shown whole when read_state is blocked.
-        instruction_status:
-          $ref: '#/components/schemas/WorkerInstructionStatus'
         created_at:
           x-go-type: string
           type: string
