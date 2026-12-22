@@ -48,10 +48,21 @@ class DecisionReleaseTests(unittest.TestCase):
         self.manifest.write_text(json.dumps(self.release))
 
     def setup_fixture(self):
+        repo_root = Path(__file__).resolve().parents[1]
         scripts = self.root / "scripts"
         scripts.mkdir()
         for name in ("setup-dev.sh", "stage-decide-heads.py"):
             shutil.copyfile(Path(__file__).with_name(name), scripts / name)
+        (scripts / "bialy").mkdir()
+        shutil.copyfile(
+            repo_root / "scripts" / "bialy" / "decision_head_contract.py",
+            scripts / "bialy" / "decision_head_contract.py",
+        )
+        (self.root / "schemas").mkdir()
+        shutil.copyfile(
+            repo_root / "schemas" / "decision-release-roles.json",
+            self.root / "schemas" / "decision-release-roles.json",
+        )
         (scripts / "ci_policy").mkdir()
         (scripts / "ci_policy/__init__.py").write_text("")
         (scripts / "ci_policy/download.py").write_text(
