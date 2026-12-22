@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -204,10 +205,10 @@ func killAndBoot(t *testing.T, points []string, storeTemplate []byte) []crashPoi
 				run.err = fmt.Errorf("copy empty store template: %w", err)
 				return
 			}
-			if run.kill, run.err = runCrashChild("turn", run.dir, point); run.err != nil || run.kill.code != crashExit {
+			if run.kill, run.err = runCrashChild(t.Context(), "turn", run.dir, point); run.err != nil || run.kill.code != crashExit {
 				return
 			}
-			run.boot, run.err = runCrashChild("boot", run.dir, "")
+			run.boot, run.err = runCrashChild(t.Context(), "boot", run.dir, "")
 		})
 	}
 	wg.Wait()
@@ -400,7 +401,7 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 		return
 	}
 	dir := t.TempDir()
-	clean, err := runCrashChild("turn", dir, "")
+	clean, err := runCrashChild(t.Context(), "turn", dir, "")
 	testutil.FailErr(t, "uninterrupted turn", err)
 	if clean.code != finishedExit {
 		t.Fatalf("uninterrupted turn exited %d\n%s", clean.code, clean.output)
@@ -412,7 +413,7 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	storeTemplate, err := os.ReadFile(filepath.Join(dir, crashStoreTemplate))
 	testutil.FailErr(t, "read reference store template", err)
 	points := readCommitPoints(t, dir)
-	boot, err := runCrashChild("boot", dir, "")
+	boot, err := runCrashChild(t.Context(), "boot", dir, "")
 	testutil.FailErr(t, "boot uninterrupted store", err)
 	reference := readCrashRun(t, dir, boot)
 	notes := crashNotes(t, reference.crashed)
@@ -650,36 +651,15 @@ func disableScanCadence(t *testing.T, dir string) {
 	testutil.FailErr(t, "turn security scanners off", os.WriteFile(filepath.Join(configDir, "security-scanners.yaml"), []byte("enabled: false\n"), 0o600))
 }
 
-// watchBarrier is the directory the turn child creates once its project is
-// watched. A platform stream delivers in order and may report writes made just
-// before it started, as FSEvents does, so the barrier's delivery follows every
-// delivery for the seeded files.
-const watchBarrier = "watched"
-
 // settleProjectWatch starts the project's watch with ensureWatch and returns
-// once every delivery for earlier writes has run its observers, so none of
-// them commits after the tracer is armed.
+// once the platform stream barrier has flushed and every observer delivery for
+// earlier writes has finished, so none of them commits after the tracer is armed.
 func settleProjectWatch(t *testing.T, project string, ensureWatch func()) {
 	t.Helper()
-	delivered := make(chan struct{})
-	var once sync.Once
-	unregister := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.Kind == repochange.WorktreeChanged && slices.Contains(ev.Paths, watchBarrier) {
-			once.Do(func() { close(delivered) })
-		}
-	})
-	defer unregister()
 	ensureWatch()
-	// Creating a directory is a single event on every platform stream.
-	testutil.FailErr(t, "create watch barrier", os.Mkdir(filepath.Join(project, watchBarrier), 0o755))
-	select {
-	case <-delivered:
-	case <-t.Context().Done():
-		t.Fatal("the project watch never delivered its barrier")
+	if status := repochange.SettleRootStatus(t.Context(), project, time.Minute); status != repochange.SettleQuiet {
+		t.Fatalf("settle project watch = %v, want %v", status, repochange.SettleQuiet)
 	}
-	// An earlier batch may still be running observers beside the barrier's;
-	// with no grace this waits for the debouncer to hold no batch for the root.
-	repochange.WaitQuiet(t.Context(), project, 0, time.Hour)
 }
 
 // runBootChild boots the host left on dir twice, as the engine's next two
@@ -774,20 +754,74 @@ type crashChild struct {
 	output string
 }
 
+const (
+	// crashChildGuardTimeout turns a hung child into a failure with a goroutine dump.
+	crashChildGuardTimeout = 3 * time.Minute
+	crashChildDumpGrace    = 5 * time.Second
+)
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // runCrashChild runs this binary in mode on dir; it is safe to call from any
 // goroutine.
-func runCrashChild(mode, dir, killAt string) (crashChild, error) {
+func runCrashChild(ctx context.Context, mode, dir, killAt string) (crashChild, error) {
 	child := exec.Command(os.Args[0], "-test.run=^TestTurnSurvivesKillAtEveryCommitPoint$", "-test.count=1", "-test.v")
 	child.Env = append(os.Environ(), crashModeEnv+"="+mode, crashDirEnv+"="+dir, crashAtEnv+"="+killAt)
-	output, err := child.CombinedOutput()
+	configureCrashChildProcessGroup(child)
+	var output lockedBuffer
+	child.Stdout = &output
+	child.Stderr = &output
+	if err := child.Start(); err != nil {
+		return crashChild{}, fmt.Errorf("start %s child at %q: %w", mode, killAt, err)
+	}
+	pid := child.Process.Pid
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- child.Wait()
+	}()
+	guardCtx, cancel := context.WithTimeout(ctx, crashChildGuardTimeout)
+	defer cancel()
+	var err error
+	select {
+	case err = <-waitDone:
+		killCrashChildProcessGroup(pid)
+	case <-guardCtx.Done():
+		signalCrashChildQuit(pid)
+		dumpTimer := time.NewTimer(crashChildDumpGrace)
+		select {
+		case <-waitDone:
+			dumpTimer.Stop()
+		case <-dumpTimer.C:
+			killCrashChildProcessGroup(pid)
+			_ = child.Process.Kill()
+			<-waitDone
+		}
+		killCrashChildProcessGroup(pid)
+		return crashChild{}, fmt.Errorf("%s child at %q did not exit (%w):\n%s", mode, killAt, guardCtx.Err(), output.String())
+	}
 	var exited *exec.ExitError
 	switch {
 	case err == nil:
-		return crashChild{output: string(output)}, nil
+		return crashChild{output: output.String()}, nil
 	case errors.As(err, &exited):
-		return crashChild{code: exited.ExitCode(), output: string(output)}, nil
+		return crashChild{code: exited.ExitCode(), output: output.String()}, nil
 	}
-	return crashChild{}, fmt.Errorf("%s child at %q: %w\n%s", mode, killAt, err, output)
+	return crashChild{}, fmt.Errorf("%s child at %q: %w\n%s", mode, killAt, err, output.String())
 }
 
 func readCommitPoints(t *testing.T, dir string) []string {
