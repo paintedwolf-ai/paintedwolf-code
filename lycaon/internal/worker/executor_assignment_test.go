@@ -532,27 +532,29 @@ func deliveredResult(legStatus string) api.WorkerResult {
 	}
 }
 
+type settlementInstructionCase struct {
+	name            string
+	resultStatus    string
+	provenance      api.WorkerResultProvenance
+	legStatus       string
+	sendInstruction bool
+	instructionBody string
+	blockIt         bool
+	cancelRequested bool
+	refusal         api.WorkerRoundNextRefused
+	wantNextRound   int64
+	wantStartedBy   api.WorkerRoundStartedBy
+	wantNextRefused api.WorkerRoundNextRefused
+	wantPriorLeg    string
+	wantOutstanding bool
+}
+
 // Invariants I1 (full table at CompleteJob), I5 (stop/cancel wins over
 // outstanding instructions), I7 (settled round with an outstanding instruction
 // either admits a next round holding it or leaves the worker stopped with it
 // still outstanding), and I15 (unshowable instructions start nothing).
 func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
-	cases := []struct {
-		name            string
-		resultStatus    string
-		provenance      api.WorkerResultProvenance
-		legStatus       string
-		sendInstruction bool
-		instructionBody string
-		blockIt         bool
-		cancelRequested bool
-		refusal         api.WorkerRoundNextRefused
-		wantNextRound   int64
-		wantStartedBy   api.WorkerRoundStartedBy
-		wantNextRefused api.WorkerRoundNextRefused
-		wantPriorLeg    string
-		wantOutstanding bool
-	}{
+	cases := []settlementInstructionCase{
 		{
 			name:            "complete with outstanding admits instruction round",
 			legStatus:       "complete",
@@ -638,86 +640,91 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newSettlementFixture(t, 4)
-			if tc.refusal != "" {
-				f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
-					return tc.refusal, nil
-				}
-			}
-			claimed := f.seedAndClaim(t, api.WorkerTask{
-				ID:    "job-1",
-				Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
-			}, nil)
-
-			var sentSeq int64
-			if tc.sendInstruction {
-				body := tc.instructionBody
-				if body == "" {
-					body = "follow-up check"
-				}
-				m, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "msg-1"}, f.worker.WorkerID, workerrecords.MessageSpec{
-					Body: body,
-				})
-				testutil.FailErr(t, "append instruction", err)
-				sentSeq = m.Seq
-				if tc.blockIt {
-					testutil.FailErr(t, "block instruction", f.records.RecordBlock(t.Context(), f.child, f.worker.WorkerID, sentSeq, workerrecords.BlockReasonScreened))
-				}
-			}
-			if tc.cancelRequested {
-				now := timelayout.Format(time.Now().UTC())
-				_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET cancel_requested_at = ? WHERE id = 'job-1'`, now)
-				testutil.FailErr(t, "mark cancel requested", err)
-			}
-
-			res := deliveredResult(tc.legStatus)
-			if tc.resultStatus != "" {
-				res.Status = tc.resultStatus
-			}
-			if tc.provenance != "" {
-				res.Provenance = tc.provenance
-			}
-			comp, err := f.q.store.CompleteJob(t.Context(), "job-1", res, claimed.ClaimToken, "", false, "", "", "")
-			testutil.FailErr(t, "complete job-1", err)
-			if tc.cancelRequested {
-				if comp.Committed {
-					t.Fatal("I5 violated: CompleteJob committed after cancel was requested")
-				}
-				testutil.FailErr(t, "finish canceled job-1", f.q.FinishCanceled(t.Context(), "job-1", &api.WorkerResult{
-					Status: string(api.WorkerStatusCanceled),
-				}))
-			} else if !comp.Committed {
-				t.Fatal("completion did not commit")
-			}
-			if comp.NextRound != tc.wantNextRound || comp.NextRefused != tc.wantNextRefused {
-				t.Fatalf("completion = %+v, want NextRound=%d NextRefused=%q", comp, tc.wantNextRound, tc.wantNextRefused)
-			}
-
-			if tc.wantNextRound > 0 {
-				rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
-				testutil.FailErr(t, "rounds", err)
-				if len(rounds) != 2 || rounds[1].StartedBy != tc.wantStartedBy {
-					t.Fatalf("rounds = %+v, want round 2 started_by=%q", rounds, tc.wantStartedBy)
-				}
-				frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
-				testutil.FailErr(t, "round 2 frame", err)
-				if !ok || frame.Ordinal != 2 || frame.PriorLegStatus != tc.wantPriorLeg {
-					t.Fatalf("frame = %+v (ok=%v), want ordinal=2 prior_leg=%q", frame, ok, tc.wantPriorLeg)
-				}
-				if tc.sendInstruction && (len(frame.Instructions) != 1 || frame.Instructions[0].Seq != sentSeq) {
-					t.Fatalf("round 2 opening instructions = %+v, want seq %d", frame.Instructions, sentSeq)
-				}
-			} else if tc.wantOutstanding {
-				// I7: worker stopped with instruction still outstanding.
-				out, err := f.records.ListOutstanding(t.Context(), f.child, f.worker.WorkerID, workerrecords.OutstandingOptions{
-					Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes,
-				})
-				testutil.FailErr(t, "outstanding after stop", err)
-				if len(out.Messages) != 1 || out.Messages[0].Seq != sentSeq {
-					t.Fatalf("I7 violated: stopped worker outstanding = %+v, want seq %d", out.Messages, sentSeq)
-				}
-			}
+			runSettlementInstructionCase(t, tc)
 		})
+	}
+}
+
+func runSettlementInstructionCase(t *testing.T, tc settlementInstructionCase) {
+	t.Helper()
+	f := newSettlementFixture(t, 4)
+	if tc.refusal != "" {
+		f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+			return tc.refusal, nil
+		}
+	}
+	claimed := f.seedAndClaim(t, api.WorkerTask{
+		ID:    "job-1",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}, nil)
+
+	var sentSeq int64
+	if tc.sendInstruction {
+		body := tc.instructionBody
+		if body == "" {
+			body = "follow-up check"
+		}
+		m, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "msg-1"}, f.worker.WorkerID, workerrecords.MessageSpec{
+			Body: body,
+		})
+		testutil.FailErr(t, "append instruction", err)
+		sentSeq = m.Seq
+		if tc.blockIt {
+			testutil.FailErr(t, "block instruction", f.records.RecordBlock(t.Context(), f.child, f.worker.WorkerID, sentSeq, workerrecords.BlockReasonScreened))
+		}
+	}
+	if tc.cancelRequested {
+		now := timelayout.Format(time.Now().UTC())
+		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET cancel_requested_at = ? WHERE id = 'job-1'`, now)
+		testutil.FailErr(t, "mark cancel requested", err)
+	}
+
+	res := deliveredResult(tc.legStatus)
+	if tc.resultStatus != "" {
+		res.Status = tc.resultStatus
+	}
+	if tc.provenance != "" {
+		res.Provenance = tc.provenance
+	}
+	comp, err := f.q.store.CompleteJob(t.Context(), "job-1", res, claimed.ClaimToken, "", false, "", "", "")
+	testutil.FailErr(t, "complete job-1", err)
+	if tc.cancelRequested {
+		if comp.Committed {
+			t.Fatal("I5 violated: CompleteJob committed after cancel was requested")
+		}
+		testutil.FailErr(t, "finish canceled job-1", f.q.FinishCanceled(t.Context(), "job-1", &api.WorkerResult{
+			Status: string(api.WorkerStatusCanceled),
+		}))
+	} else if !comp.Committed {
+		t.Fatal("completion did not commit")
+	}
+	if comp.NextRound != tc.wantNextRound || comp.NextRefused != tc.wantNextRefused {
+		t.Fatalf("completion = %+v, want NextRound=%d NextRefused=%q", comp, tc.wantNextRound, tc.wantNextRefused)
+	}
+
+	if tc.wantNextRound > 0 {
+		rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "rounds", err)
+		if len(rounds) != 2 || rounds[1].StartedBy != tc.wantStartedBy {
+			t.Fatalf("rounds = %+v, want round 2 started_by=%q", rounds, tc.wantStartedBy)
+		}
+		frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
+		testutil.FailErr(t, "round 2 frame", err)
+		if !ok || frame.Ordinal != 2 || frame.PriorLegStatus != tc.wantPriorLeg {
+			t.Fatalf("frame = %+v (ok=%v), want ordinal=2 prior_leg=%q", frame, ok, tc.wantPriorLeg)
+		}
+		if tc.sendInstruction && (len(frame.Instructions) != 1 || frame.Instructions[0].Seq != sentSeq) {
+			t.Fatalf("round 2 opening instructions = %+v, want seq %d", frame.Instructions, sentSeq)
+		}
+	} else if tc.wantOutstanding {
+		// I7: worker stopped with instruction still outstanding.
+		out, err := f.records.ListOutstanding(t.Context(), f.child, f.worker.WorkerID, workerrecords.OutstandingOptions{
+			Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes,
+		})
+		testutil.FailErr(t, "outstanding after stop", err)
+		if len(out.Messages) != 1 || out.Messages[0].Seq != sentSeq {
+			t.Fatalf("I7 violated: stopped worker outstanding = %+v, want seq %d", out.Messages, sentSeq)
+		}
 	}
 }
 

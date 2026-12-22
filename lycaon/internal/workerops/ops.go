@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Refusal is an operation the worker's state does not admit.
