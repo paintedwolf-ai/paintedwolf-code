@@ -8,7 +8,7 @@ Workspace folders
 {% endif %}
 {% for r in workspace_roots %}{% if r.database.Purpose %}Query source definitions, references and resolved calls with sqlite3 on the listed databases. {% include "partials/workspace-unresolved.md" %}
 {% elif r.database.Namespace %}
-Query session databases with sqlite3{% if r.database.List %} (`ls "${{ r.database.Namespace }}"/*.db`){% endif %}: `.tables`, `.schema calls`. Source is read-only; {% if r.database.Save %}save tables where marked{% else %}TEMP is not saved{% endif %}.{% if r.database.Writable and r.database.Example %} Write: `sqlite3 {{ r.database.Operand }} "CREATE TABLE IF NOT EXISTS notes(item TEXT)"`.{% endif %}
+Query session databases with sqlite3{% if r.database.List %} (`ls "${{ r.database.Namespace }}"/*.db`){% endif %}: `.tables`, `.schema calls`. Source is read-only; {% if r.database.Save %}save tables where marked{% else %}TEMP is not saved{% endif %}.
 {% include "partials/workspace-ranking.md" %}
 sqlite3 status 3 means incomplete evidence or output. Check stderr and receipts. {% include "partials/workspace-unresolved.md" %}
 {% if r.database.PythonOperand.Basename %}{% include "partials/workspace-python-staging.md" with python_staging_writable=r.database.PythonSave %}
@@ -16,11 +16,7 @@ sqlite3 status 3 means incomplete evidence or output. Check stderr and receipts.
 {% include "partials/workspace-python.md" with workspace_operand=r.database.PythonOperand %}
     print(db.execute("SELECT count(*) FROM files").fetchone())
 ```
-{% if r.database.PythonSave %}```python
-{% include "partials/workspace-python.md" with workspace_operand=r.database.PythonOperand %}
-    db.execute("CREATE TABLE IF NOT EXISTS notes(item TEXT)"); db.commit()
-```
-{% endif %}{% elif r.database.PythonHelp %}{% include "partials/workspace-python-staging.md" with python_staging_writable=r.database.PythonSave %} `python(module="portablepython.help", args=["sqlite3"])`.
+{% elif r.database.PythonHelp %}{% include "partials/workspace-python-staging.md" with python_staging_writable=r.database.PythonSave %} `python(module="portablepython.help", args=["sqlite3"])`.
 {% endif %}
 {% else %}{% if r.database.Compact.Callers %}Use sqlite3 on the listed databases to group callers across files. {% endif %}{% if r.database.Compact.Schema %}Inspect `.schema calls` in sqlite3. {% endif %}{% if r.database.Compact.Coverage %}sqlite3 status 3 means results or output may be incomplete. {% include "partials/workspace-unresolved.md" %}{% endif %}{% if r.database.Compact.Ranking %}
 {% include "partials/workspace-ranking.md" %}{% endif %}{% endif %}{% endfor %}

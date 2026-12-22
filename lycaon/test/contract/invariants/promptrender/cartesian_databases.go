@@ -196,8 +196,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				first := true
 				visibleDatabases := 0
 				folderKey := ""
-				inline, fallback, query, firstWritable, firstPythonSave, anyWritable := false, false, false, false, false, false
-				var firstSQLWrite SQLWriteProgram
+				inline, fallback, query, anyWritable := false, false, false, false
 				for i, row := range projected {
 					claim, shown := row["database"].(prompts.DatabaseClaim)
 					code := claim.PythonOperand
@@ -218,13 +217,6 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					}
 					if shown && claim.Writable {
 						anyWritable = true
-					}
-					if shown && first {
-						firstWritable = claim.Writable
-						firstPythonSave = claim.PythonSave
-						if worked && claim.Writable && claim.Example {
-							firstSQLWrite = SQLWriteProgram{Namespace: roots[i].namespace, Basename: roots[i].basename}
-						}
 					}
 					want := shown && first && worked && py && pk.python
 					wantPySave := want && claim.Writable && route.writable
@@ -259,22 +251,27 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 								return fmt.Errorf("database Python help %s axis %d root %d: %w", label, axis, i, err)
 							}
 						}
-						// The cell's taught program(s) are the inline block(s) when shown,
-						// otherwise the program(s) its help delivers.
-						surface, source := PythonStanding, rendered
-						if !example {
-							surface, source = PythonHelp, help
-						}
-						programs := pythonPrograms(source)
-						wantPrograms := 1
+						helpPrograms := pythonPrograms(help)
+						wantHelpPrograms := 1
 						if claim.PythonSave {
-							wantPrograms = 2
+							wantHelpPrograms = 2
 						}
-						if len(programs) != wantPrograms {
-							return fmt.Errorf("database Python %s axis %d root %d taught %d programs, want %d", label, axis, i, len(programs), wantPrograms)
+						if len(helpPrograms) != wantHelpPrograms {
+							return fmt.Errorf("database Python help %s axis %d root %d taught %d programs, want %d", label, axis, i, len(helpPrograms), wantHelpPrograms)
 						}
-						for idx, prog := range programs {
-							lessons.programs[PythonProgram{Surface: surface, Code: prog, Namespace: roots[i].namespace, Basename: roots[i].basename, Writable: idx > 0}]++
+						if example {
+							inlinePrograms := pythonPrograms(rendered)
+							if len(inlinePrograms) != 1 {
+								return fmt.Errorf("database Python %s axis %d root %d taught %d inline programs", label, axis, i, len(inlinePrograms))
+							}
+							lessons.programs[PythonProgram{Surface: PythonStanding, Code: inlinePrograms[0], Namespace: roots[i].namespace, Basename: roots[i].basename}]++
+							if claim.PythonSave {
+								lessons.programs[PythonProgram{Surface: PythonHelp, Code: helpPrograms[1], Namespace: roots[i].namespace, Basename: roots[i].basename, Writable: true}]++
+							}
+						} else {
+							for idx, prog := range helpPrograms {
+								lessons.programs[PythonProgram{Surface: PythonHelp, Code: prog, Namespace: roots[i].namespace, Basename: roots[i].basename, Writable: idx > 0}]++
+							}
 						}
 					}
 					expected := prompts.PythonDatabase{}
@@ -300,29 +297,16 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				}
 				taught := !first && worked
 				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample || arm == prompts.DatabaseWithScope)
-				wantSQLWrite := taught && firstWritable && query
-				sqlWrite, err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list && visibleDatabases > 1, query, !first && arm == prompts.DatabaseIndex, wantSQLWrite)
-				if err != nil {
+				if _, err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list && visibleDatabases > 1, query, !first && arm == prompts.DatabaseIndex, false); err != nil {
 					return fmt.Errorf("database commands %s axis %d arm %s: %w", label, axis, arm, err)
-				}
-				if wantSQLWrite && sqlWrite != "" {
-					firstSQLWrite.SQL = sqlWrite
-					lessons.sqlWrites[firstSQLWrite]++
 				}
 				// Every lesson naming calls points once to unresolved_calls.
 				calls := !first && !slices.Contains([]prompts.DatabaseDiscovery{prompts.DatabaseIndex, prompts.DatabaseNames, prompts.DatabaseNoCoverage}, arm)
 				if n := strings.Count(rendered, unresolved); n > 1 || (n == 1) != calls {
 					return fmt.Errorf("database %s axis %d arm %s points to unresolved calls %d times", label, axis, arm, n)
 				}
-				wantInline := 0
-				if inline {
-					wantInline = 1
-					if firstPythonSave {
-						wantInline = 2
-					}
-				}
-				if n := len(pythonPrograms(rendered)); n != wantInline {
-					return fmt.Errorf("database Python %s axis %d arm %s rendered %d programs, want %d", label, axis, arm, n, wantInline)
+				if n := len(pythonPrograms(rendered)); (n == 1) != inline || n > 1 {
+					return fmt.Errorf("database Python %s axis %d arm %s rendered %d programs", label, axis, arm, n)
 				}
 				if strings.Contains(rendered, "sqlite3.connect(") != inline || strings.Contains(rendered, `python(module="portablepython.help", args=["sqlite3"])`) != fallback || (query || strings.Contains(rendered, "`SELECT ")) != ranked {
 					return fmt.Errorf("database disclosure mismatch %s axis %d arm %s %+v", label, axis, arm, route)

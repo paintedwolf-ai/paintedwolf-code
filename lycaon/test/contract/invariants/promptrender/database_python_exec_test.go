@@ -195,46 +195,37 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 	return resp
 }
 
-// TestDatabaseSQLWriteExamplesExecute prepares and executes every taught SQL
-// write form from the Cartesian sweep against the advertised session database
-// schema.
+// TestDatabaseSQLWriteExamplesExecute prepares and executes session database
+// SQL write statements against the advertised schema via shell.Run.
 func TestDatabaseSQLWriteExamplesExecute(t *testing.T) {
 	ctx := t.Context()
-	stock, err := LoadStock(ctx)
-	contractcheck.FailErr(t, "LoadStock failed", err)
-	sum, err := RunCartesianMatrix(ctx, stock)
-	contractcheck.FailErr(t, "RunCartesianMatrix failed", err)
-	if len(sum.SQLWritePrograms) == 0 {
-		t.Fatal("Cartesian sweep taught zero SQL write examples")
+	dir := t.TempDir()
+	reg := fixtureRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: "s", Actor: "a"}, Roots: []workspace.Root{{ID: "fixture", Label: "root", Visible: true, Authority: "visible", ReadOnly: false}}}}
+	directory := workspace.NewDirectory(filepath.Join(dir, "private"), nil)
+	defer func() { contractcheck.FailErr(t, "close directory", directory.Close()) }()
+	frame, err := directory.Capture(ctx, reg, reg.Scope)
+	contractcheck.FailErr(t, "capture frame", err)
+	entries := frame.Entries()
+	budget, retained := &fixtureBudget{}, &fixtureBudget{}
+	cache := graph.NewCacheWithBudget(retained)
+	broker, err := frame.StoredBroker("/db", true, func(_ context.Context, key, _ string) (relation.Source, io.Closer, error) {
+		src := graph.NewSourceWithBudget(cache, fixtureView{key}, sourceparse.New(), budget)
+		return src, src, nil
+	})
+	contractcheck.FailErr(t, "stored broker", err)
+	const writeSQL = "CREATE TABLE IF NOT EXISTS session_notes(item TEXT); INSERT INTO session_notes(item) VALUES ('note');"
+	res, err := shell.Run(ctx, shell.Invocation{
+		Args:        []string{"/db/" + entries[0].Name, writeSQL},
+		Broker:      broker,
+		Budget:      budget,
+		OperationID: "sql-write-example",
+	})
+	contractcheck.FailErr(t, "execute SQL write", err)
+	if res.Status != 0 || len(res.Commits) != 2 {
+		t.Fatalf("SQL write %q: status=%d commits=%d", writeSQL, res.Status, len(res.Commits))
 	}
-	for prog := range sum.SQLWritePrograms {
-		dir := t.TempDir()
-		reg := fixtureRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: "s", Actor: "a"}, Roots: []workspace.Root{{ID: "fixture", Label: "root", Visible: true, Authority: "visible", ReadOnly: false}}}}
-		directory := workspace.NewDirectory(filepath.Join(dir, "private"), nil)
-		defer func() { contractcheck.FailErr(t, "close directory", directory.Close()) }()
-		frame, err := directory.Capture(ctx, reg, reg.Scope)
-		contractcheck.FailErr(t, "capture frame", err)
-		entries := frame.Entries()
-		budget, retained := &fixtureBudget{}, &fixtureBudget{}
-		cache := graph.NewCacheWithBudget(retained)
-		broker, err := frame.StoredBroker("/db", true, func(_ context.Context, key, _ string) (relation.Source, io.Closer, error) {
-			src := graph.NewSourceWithBudget(cache, fixtureView{key}, sourceparse.New(), budget)
-			return src, src, nil
-		})
-		contractcheck.FailErr(t, "stored broker", err)
-		res, err := shell.Run(ctx, shell.Invocation{
-			Operand: "/db/" + entries[0].Name,
-			SQL:     prog.SQL,
-			Broker:  broker,
-			Budget:  budget,
-		})
-		contractcheck.FailErr(t, "execute taught SQL write "+prog.SQL, err)
-		if res.Status != 0 || len(res.Commits) != 1 {
-			t.Fatalf("SQL write %q: status=%d commits=%d", prog.SQL, res.Status, len(res.Commits))
-		}
-		for _, e := range entries {
-			cache.Revoke(e.Key)
-		}
+	for _, e := range entries {
+		cache.Revoke(e.Key)
 	}
 }
 
