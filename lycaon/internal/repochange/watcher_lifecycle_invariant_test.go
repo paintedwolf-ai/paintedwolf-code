@@ -386,9 +386,9 @@ func TestWatcherRegistryChurnLeavesNoRetainedRetirementState(t *testing.T) {
 	}
 	reg.mu.Lock()
 	activeDirs := len(reg.byDir)
-	activeFences := len(reg.replacing)
+	activeFences := len(reg.fences)
 	reg.mu.Unlock()
 	if activeDirs != 0 || activeFences != 0 {
-		t.Fatalf("retained registry state after churn: byDir=%d replacing=%d, want 0/0", activeDirs, activeFences)
+		t.Fatalf("retained registry state after churn: byDir=%d fences=%d, want 0/0", activeDirs, activeFences)
 	}
 }
