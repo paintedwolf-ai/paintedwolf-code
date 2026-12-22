@@ -443,6 +443,9 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 		case RunPending, RunQueued, RunRunning, RunWaitingForOwner,
 			RunSkippedOverlap, RunSkippedUnchanged, RunSkippedDailyCap, RunSkippedBusy, RunMissed:
 		}
+	}
+	// Exhaustion belongs to the current schedule, even when the run predates a pause.
+	if err == nil {
 		completedOneShot, err = finishExhaustedTx(ctx, tx, sw, now)
 		if err != nil {
 			return err

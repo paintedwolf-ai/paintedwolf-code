@@ -100,6 +100,13 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 	if authorityErr != nil {
 		return RecordedMatch{}, false, authorityErr
 	}
+	if allowed && preReg.Owner.Kind == OwnerJob {
+		retired, err := workerRetired(ctx, tx, preReg.Owner.SessionID, preReg.Owner.WorkerJobID)
+		if err != nil {
+			return RecordedMatch{}, false, err
+		}
+		allowed = !retired
+	}
 	if !allowed {
 		_ = tx.Rollback()
 		return RecordedMatch{}, false, s.MarkSourceLost(ctx, watchID)

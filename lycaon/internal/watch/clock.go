@@ -106,7 +106,7 @@ func NewDeadlineHeap() *DeadlineHeap {
 }
 
 func (d *DeadlineHeap) Upsert(kind DeadlineKind, id string, dueAt time.Time) {
-	if id == "" || dueAt.IsZero() {
+	if (id == "") != (kind == KindStandingRetention) || dueAt.IsZero() {
 		return
 	}
 	dueAt = dueAt.UTC()

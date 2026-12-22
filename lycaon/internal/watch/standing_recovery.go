@@ -133,6 +133,9 @@ func (e *StandingEngine) applyDispatchOutcome(ctx context.Context, id, sid strin
 func (e *StandingEngine) retryDispatchOutcome(ctx context.Context, key string) error {
 	status, id, _ := strings.Cut(key, ":")
 	run, err := getWatchRunByID(ctx, e.store, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

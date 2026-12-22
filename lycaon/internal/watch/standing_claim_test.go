@@ -142,7 +142,8 @@ func TestStandingBusyDoesNotChargeOrDisplaceManual(t *testing.T) {
 		t.Fatalf("pending=%d overlap=%d charged=%d", pending, overlap, charged)
 	}
 	h.onDispatch = nil
-	testutil.FailErr(t, "target idle", h.engine.DispatchProjectRuns(ctx, h.projectID))
+	h.clock.Advance(time.Second)
+	testutil.FailErr(t, "retry without another project event", h.store.AdvanceDue(ctx))
 	testutil.FailErr(t, "late busy callback", h.engine.RequeueBusyRunByID(ctx, run.RunID))
 	var n int
 	testutil.FailErr(t, "check admission", h.db.QueryRowContext(ctx, `SELECT json_array_length(wake_admissions_json) FROM watch_session_state JOIN watch_runs USING(session_id) WHERE run_id=? AND status='running' AND reserved_at IS NULL`, run.RunID).Scan(&n))
