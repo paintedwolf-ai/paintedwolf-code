@@ -30,7 +30,7 @@ The compliance pack contains:
 - `sources/fpdf2/fpdf2-2.9.0.tar.gz` + extracted `LICENSE` and copyright notices
 - `sources/pygal/pygal-3.1.3.tar.gz` + extracted `COPYING` and copyright notices
 - `patches/fpdf2-image_parsing.patch` — exact unified diff of the local WASI compatibility patch applied to `fpdf/image_parsing.py` (replacing absent WASI `_ssl` HTTPS classes with fail-closed refusing stubs and explicitly refusing remote URL image loads with `FPDFResourceAccessError`)
-- `build-scripts/` — `build-image.py`, `image_assets.py`, `ci_policy/` (`__init__.py`, `download.py`), `license_policy/`, `rpds_wasi/`, `wasi-imports.json`, `lock.json`, `stage-bundled.sh`, `LGPL_COMPLIANCE.md`, `bundled-manifest.yaml`
+- `build-scripts/` — `build-image.py`, `image_assets.py`, `standalone-kit.json`, `ci_policy/` (`__init__.py`, `download.py`), `license_policy/`, `rpds_wasi/`, `wasi-imports.json`, `lock.json`, `stage-bundled.sh`, `LGPL_COMPLIANCE.md`, `bundled-manifest.yaml`
 - `THIRD_PARTY_NOTICES.txt` — reconciled closure of all distributions, transitive dependencies, bundled fonts, native WASI libraries, and LGPL guest-library notices
 - `reconciliation-report.json` — automated verification that every `.dist-info` distribution, resource, font, and transitive license in the staged image matches `THIRD_PARTY_NOTICES.txt` and `image-manifest.json`
 - `SHA256SUMS` — cryptographic digests for every file in the compliance pack
