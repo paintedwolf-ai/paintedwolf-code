@@ -87,7 +87,9 @@ func TestCoordinationRecordsGateMatrix(t *testing.T) {
 func TestCoordinationRecordsGateFailsClosedOnUnavailableAuthority(t *testing.T) {
 	ctx := context.Background()
 	allowAll := func(context.Context, string, string) (bool, bool) { return true, true }
-	noRule := func(context.Context, string, string, string, string) (*CoordinationRuleDenial, error) { return nil, nil }
+	noRule := func(context.Context, string, string, string, string) (*CoordinationRuleDenial, error) {
+		return nil, nil
+	}
 	resolveOK := func(string) (string, bool) { return "worker", true }
 
 	cases := []struct {
