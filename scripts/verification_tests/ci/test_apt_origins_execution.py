@@ -352,6 +352,46 @@ class AptOriginsTests(unittest.TestCase):
         )
         self.assertEqual((self.root / "sources.list.d/microsoft-prod.list").read_text(), THIRD_PARTY)
 
+    def test_third_party_uri_with_embedded_managed_url_survives_failover_and_preflight(self):
+        embedded = "https://proxy.example.test/cache/http://azure.archive.ubuntu.com/ubuntu/"
+        deb822_before = (
+            "Types: deb\n"
+            "URIs:\n"
+            f" {embedded}\n"
+            " http://azure.archive.ubuntu.com/ubuntu/\n"
+            "Suites: noble\n"
+            "Components: main\n"
+            "X-Note: mirror of http://ports.ubuntu.com/ubuntu-ports\n"
+            "\n"
+            "Types: deb\n"
+            f"URIs: {embedded}\n"
+            "Suites: noble\n"
+            "Components: main\n"
+        )
+        (self.root / "sources.list.d/ubuntu.sources").write_text(deb822_before)
+        (self.root / "sources.list").write_text(f"deb {embedded} noble main\n")
+        # Neither proxy.example.test nor ports.ubuntu.com (in X-Note) may enter origin_hosts.
+        self.assertEqual(APT.origin_hosts(), {frozenset(["azure.archive.ubuntu.com"])})
+        with patch("sys.stdout", io.StringIO()):
+            changed = APT.use_stage(0)
+        self.assertEqual(changed, [self.root / "sources.list.d/ubuntu.sources"])
+        self.assertEqual((self.root / "sources.list").read_text(), f"deb {embedded} noble main\n")
+        self.assertEqual(
+            self.sources(),
+            "Types: deb\n"
+            "URIs:\n"
+            f" {embedded}\n"
+            " https://archive.ubuntu.com/ubuntu/\n"
+            "Suites: noble\n"
+            "Components: main\n"
+            "X-Note: mirror of http://ports.ubuntu.com/ubuntu-ports\n"
+            "\n"
+            "Types: deb\n"
+            f"URIs: {embedded}\n"
+            "Suites: noble\n"
+            "Components: main\n",
+        )
+
     def test_failure_detection_covers_runner_origin_forms(self):
         output = ("Err:1 mirror+file:/etc/apt/apt-mirrors.txt noble InRelease\n"
                   "Err:2 http://ports.ubuntu.com/ubuntu-ports noble InRelease\n"

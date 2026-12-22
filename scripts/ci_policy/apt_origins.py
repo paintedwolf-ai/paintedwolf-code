@@ -70,98 +70,113 @@ def source_files():
 
 
 LIST_ENTRY = re.compile(r"^(\s*(?:deb|deb-src)\s+(?:\[[^\]]*\]\s+)?)(\S+)(.*)$")
+URI_TOKEN = re.compile(r"\S+")
 
 
 def is_ubuntu_uri(uri):
-    """Whether a single active APT URI belongs to a managed Ubuntu origin family."""
+    """Whether a single active APT URI token starts with a managed Ubuntu origin family."""
     return ORIGIN.match(uri) is not None
+
+
+def rewrite_uri_token(uri, origins):
+    """Rewrite a single URI token only when its start matches a managed Ubuntu origin."""
+    match = ORIGIN.match(uri)
+    return origins[match.lastgroup] + uri[match.end():] if match else uri
+
+
+def rewrite_uri_tokens(text, origins):
+    """Rewrite managed Ubuntu URI tokens in whitespace-separated text, leaving all other tokens intact."""
+    return URI_TOKEN.sub(lambda match: rewrite_uri_token(match.group(0), origins), text)
+
+
+def parse_list_line(raw):
+    """Parse one .list line into (body, ending, code, hash_sep, comment, match, uri_or_none)."""
+    body = raw.rstrip("\r\n")
+    ending = raw[len(body):]
+    code, hash_sep, comment = body.partition("#")
+    match = LIST_ENTRY.match(code)
+    uri = match.group(2) if match and is_ubuntu_uri(match.group(2)) else None
+    return body, ending, code, hash_sep, comment, match, uri
 
 
 def filter_list_entries(text):
     """Return only active deb/deb-src lines targeting an Ubuntu origin, omitting comments and third-party entries."""
     kept = []
     for raw in text.splitlines():
-        active = raw.split("#", 1)[0].strip()
-        if not active:
-            continue
-        match = LIST_ENTRY.match(active)
-        if match and is_ubuntu_uri(match.group(2)):
-            kept.append(active)
+        _, _, code, _, _, _, uri = parse_list_line(raw)
+        if uri is not None:
+            kept.append(code.strip())
     return "\n".join(kept) + "\n" if kept else ""
 
 
 def rewrite_list_entries(text, origins):
-    """Rewrite only active Ubuntu deb/deb-src URIs, leaving comments and third-party lines intact."""
+    """Rewrite only active Ubuntu deb/deb-src URI tokens, leaving comments and third-party lines intact."""
     out = []
     for raw in text.splitlines(keepends=True):
-        body = raw.rstrip("\r\n")
-        ending = raw[len(body):]
-        code, hash_sep, comment = body.partition("#")
-        match = LIST_ENTRY.match(code)
-        if match and is_ubuntu_uri(match.group(2)):
-            rewritten = ORIGIN.sub(lambda found: origins[found.lastgroup], match.group(2), count=1)
+        _, ending, _, hash_sep, comment, match, uri = parse_list_line(raw)
+        if uri is not None:
+            rewritten = rewrite_uri_token(uri, origins)
             out.append(f"{match.group(1)}{rewritten}{match.group(3)}{hash_sep}{comment}{ending}")
         else:
             out.append(raw)
     return "".join(out)
 
 
-def parse_deb822_stanzas(text):
-    """Split a .sources file into stanzas of (field_name, raw_lines) pairs, ignoring comment lines."""
-    stanzas = []
-    current = []
-    for raw in text.splitlines():
+def iter_deb822_blocks(text):
+    """Yield (is_stanza, raw_lines) chunks preserving blank-line separators verbatim."""
+    block = []
+    for raw in text.splitlines(keepends=True):
         if not raw.strip():
-            if current:
-                stanzas.append(current)
-                current = []
-            continue
-        if raw.startswith("#"):
-            continue
-        if raw[0] in (" ", "\t"):
-            if current:
-                current[-1][1].append(raw)
-            continue
-        name, sep, _ = raw.partition(":")
-        if sep:
-            current.append([name.strip(), [raw]])
-    if current:
-        stanzas.append(current)
-    return stanzas
+            if block:
+                yield True, block
+                block = []
+            yield False, [raw]
+        else:
+            block.append(raw)
+    if block:
+        yield True, block
 
 
-def stanza_is_enabled(lines):
-    """Whether a raw Deb822 stanza block is enabled."""
-    current_field = ""
-    enabled_lines = []
-    for raw in lines:
-        stripped = raw.rstrip("\r\n")
-        if stripped.startswith("#"):
+def parse_deb822_block(raw_lines):
+    """Parse one Deb822 stanza into (enabled, ubuntu_uris, all_ubuntu, fields) using one shared interpretation."""
+    fields = []
+    for raw in raw_lines:
+        body = raw.rstrip("\r\n")
+        if body.startswith("#"):
             continue
-        if stripped[0] in (" ", "\t"):
-            if current_field == "enabled":
-                enabled_lines.append(stripped)
+        if body[0] in (" ", "\t"):
+            if fields:
+                fields[-1][1].append(body)
             continue
-        name, sep, value = stripped.partition(":")
+        name, sep, _ = body.partition(":")
         if sep:
-            current_field = name.strip().lower()
-            if current_field == "enabled":
-                enabled_lines = [value]
-    return "\n".join(enabled_lines).strip().lower() not in ("no", "false", "0")
+            fields.append([name.strip(), [body]])
+    enabled = True
+    ubuntu_uris = []
+    all_ubuntu = True
+    for name, lines in fields:
+        lower = name.lower()
+        value = "\n".join([lines[0].partition(":")[2], *lines[1:]]).strip()
+        if lower == "enabled" and value.lower() in ("no", "false", "0"):
+            enabled = False
+        elif lower == "uris":
+            uris = value.split()
+            ubuntu_uris = [uri for uri in uris if is_ubuntu_uri(uri)]
+            all_ubuntu = len(ubuntu_uris) == len(uris)
+    return enabled, ubuntu_uris, all_ubuntu, fields
 
 
 def rewrite_deb822_stanzas(text, origins):
-    """Rewrite Ubuntu URIs only in enabled Deb822 stanzas, leaving comments, disabled, and third-party stanzas intact."""
+    """Rewrite only active Ubuntu URI tokens in enabled Deb822 stanzas, leaving all other text intact."""
     out = []
-    block = []
-
-    def flush():
-        if not block:
-            return
-        if not stanza_is_enabled(block):
+    for is_stanza, block in iter_deb822_blocks(text):
+        if not is_stanza:
             out.extend(block)
-            block.clear()
-            return
+            continue
+        enabled, ubuntu_uris, _, _ = parse_deb822_block(block)
+        if not enabled or not ubuntu_uris:
+            out.extend(block)
+            continue
         in_uris = False
         for raw in block:
             body = raw.rstrip("\r\n")
@@ -170,56 +185,49 @@ def rewrite_deb822_stanzas(text, origins):
                 out.append(raw)
                 continue
             if body[0] in (" ", "\t"):
-                if in_uris:
-                    out.append(ORIGIN.sub(lambda found: origins[found.lastgroup], body) + ending)
-                else:
-                    out.append(raw)
+                out.append((rewrite_uri_tokens(body, origins) + ending) if in_uris else raw)
                 continue
             name, sep, value = body.partition(":")
             in_uris = bool(sep and name.strip().lower() == "uris")
-            if in_uris:
-                out.append(f"{name}:{ORIGIN.sub(lambda found: origins[found.lastgroup], value)}{ending}")
-            else:
-                out.append(raw)
-        block.clear()
-
-    for raw in text.splitlines(keepends=True):
-        if not raw.strip():
-            flush()
-            out.append(raw)
-        else:
-            block.append(raw)
-    flush()
+            out.append(f"{name}:{rewrite_uri_tokens(value, origins)}{ending}" if in_uris else raw)
     return "".join(out)
 
 
 def filter_deb822_stanzas(text):
     """Return only enabled Deb822 stanzas targeting Ubuntu URIs, preserving signing and source options."""
     kept = []
-    for stanza in parse_deb822_stanzas(text):
-        enabled = True
-        ubuntu_uris = []
-        all_ubuntu = True
-        for name, lines in stanza:
-            lower = name.lower()
-            value = "\n".join([lines[0].partition(":")[2], *lines[1:]]).strip()
-            if lower == "enabled" and value.lower() in ("no", "false", "0"):
-                enabled = False
-                break
-            if lower == "uris":
-                uris = value.split()
-                ubuntu_uris = [uri for uri in uris if is_ubuntu_uri(uri)]
-                all_ubuntu = len(ubuntu_uris) == len(uris)
+    for is_stanza, block in iter_deb822_blocks(text):
+        if not is_stanza:
+            continue
+        enabled, ubuntu_uris, all_ubuntu, fields = parse_deb822_block(block)
         if not enabled or not ubuntu_uris:
             continue
         rendered = []
-        for name, lines in stanza:
+        for name, lines in fields:
             if name.lower() == "uris" and not all_ubuntu:
                 rendered.append("URIs: " + " ".join(ubuntu_uris))
             else:
                 rendered.extend(lines)
         kept.append("\n".join(rendered))
     return "\n\n".join(kept) + "\n" if kept else ""
+
+
+def active_ubuntu_uris(path, text):
+    """Return active Ubuntu URI tokens parsed from one source file."""
+    uris = []
+    if path.suffix == ".sources":
+        for is_stanza, block in iter_deb822_blocks(text):
+            if not is_stanza:
+                continue
+            enabled, ubuntu_uris, _, _ = parse_deb822_block(block)
+            if enabled:
+                uris.extend(ubuntu_uris)
+    else:
+        for raw in text.splitlines():
+            _, _, _, _, _, _, uri = parse_list_line(raw)
+            if uri is not None:
+                uris.append(uri)
+    return uris
 
 
 def ubuntu_scoped_sources():
@@ -234,17 +242,17 @@ def ubuntu_scoped_sources():
 
 
 def origin_hosts():
-    """Host groups apt needs for active Ubuntu sources; a group resolves when any of its hosts does."""
+    """Host groups apt needs for active Ubuntu URI tokens; a group resolves when any of its hosts does."""
     groups = set()
-    for _, filtered in ubuntu_scoped_sources():
-        for match in ORIGIN.finditer(filtered):
-            if match.group(0).startswith("mirror+file:"):
+    for path in source_files():
+        for uri in active_ubuntu_uris(path, path.read_text()):
+            if uri.startswith("mirror+file:"):
                 mirrors = APT_ROOT / "apt-mirrors.txt"
                 lines = mirrors.read_text().splitlines() if mirrors.is_file() else []
                 hosts = {urlsplit(line.split()[0]).hostname for line in lines if line.strip() and not line.startswith("#")}
                 groups.add(frozenset(host for host in hosts if host))
             else:
-                groups.add(frozenset([urlsplit(match.group(0)).hostname]))
+                groups.add(frozenset([urlsplit(uri).hostname]))
     return groups
 
 
