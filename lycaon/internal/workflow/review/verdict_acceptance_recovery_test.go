@@ -38,6 +38,24 @@ func TestAcceptedReviewReportRetainsItsSubject(t *testing.T) {
 		accounted = append(accounted, jobs...)
 		return nil
 	}
+	ready := false
+	mgr.Verdicts.WorkerJobsSettled = func(_ context.Context, owner string, jobs []string) (bool, error) {
+		if owner != run.SessionID || len(jobs) != 1 || jobs[0] != task.ID {
+			t.Fatalf("wrong review ownership %s %v", owner, jobs)
+		}
+		return ready, nil
+	}
+	ctx := workflowreview.WithOperationID(t.Context(), "unsettled")
+	_, err = mgr.Verdicts.RecordReviewLoopVerdict(ctx, run.SessionID, map[string]string{"verdict": "SELECTED", "coverage": string(raw)}, nil, nil)
+	if refusal := toolrejection.AsToolReject(err); refusal == nil || refusal.Code != policycode.SubmitVerdictReviewContextChanged || len(accounted) != 0 {
+		t.Fatalf("unsettled review escaped validation: %v jobs=%v", err, accounted)
+	}
+	_, found, err := mgr.Store.Verdicts.GetVerdictOperation(t.Context(), "unsettled")
+	testutil.FailErr(t, "look for unsettled verdict", err)
+	if found {
+		t.Fatal("unsettled verdict entered the outbox")
+	}
+	ready = true
 	out, err := mgr.Verdicts.RecordReviewLoopVerdict(t.Context(), run.SessionID, map[string]string{"verdict": "SELECTED", "coverage": string(raw)}, nil, nil)
 	testutil.FailErr(t, "accept final review", err)
 	if len(accounted) != 1 || accounted[0] != task.ID {
@@ -132,6 +150,7 @@ func TestVerdictAcceptancePrecedesEvidenceAndRecoveryDoesNotRevalidate(t *testin
 			ledger := &failingReviewEvidence{EvidenceStore: inspector.NewJSONLStore(inspector.DefaultEvidenceDir), fail: !race}
 			mgr.Verdicts.EvidenceStore = ledger
 			mgr.Verdicts.EvidenceProjectDir = func(context.Context, string) (string, error) { return dir, nil }
+			mgr.Verdicts.WorkerJobsSettled = func(context.Context, string, []string) (bool, error) { return true, nil }
 			var accountedCalls int
 			var accountedJobs []string
 			mgr.Verdicts.OnVerdictWorkersAccounted = func(_ context.Context, _, _ string, jobIDs []string) error {
@@ -206,6 +225,7 @@ func TestVerdictAcceptancePrecedesEvidenceAndRecoveryDoesNotRevalidate(t *testin
 		dir := t.TempDir()
 		mgr.Verdicts.EvidenceStore = inspector.NewJSONLStore(inspector.DefaultEvidenceDir)
 		mgr.Verdicts.EvidenceProjectDir = func(context.Context, string) (string, error) { return dir, nil }
+		mgr.Verdicts.WorkerJobsSettled = func(context.Context, string, []string) (bool, error) { return true, nil }
 		mgr.Verdicts.OnVerdictWorkersAccounted = nil
 
 		reg := catalogRegistry(t)
