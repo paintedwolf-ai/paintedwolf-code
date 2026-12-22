@@ -153,9 +153,11 @@ func (d rootDispatcher) ensureCohortAssessment(ctx context.Context, generation d
 		if errors.Is(err, scanbase.ErrAssessmentIdentityMismatch) && generation.canonical != request.CanonicalPath {
 			if frozenRoots, hasFrozen, rErr := d.c.fullPasses.RequiredRootsForPass(ctx, cohort.passID); rErr == nil && hasFrozen && len(frozenRoots) > 1 {
 				if _, member := d.c.resolveRootForFrozenPass(ctx, generation.canonical, frozenRoots); member {
-					// Secondary root of a multi-root project pass binds to the
-					// pass's existing assessment without overwriting the primary
-					// root's snapshot identity.
+					if bindErr := d.c.fullPasses.BindPassRootSnapshot(ctx, cohort.passID, generation.canonical, generation.snapshot.ID); bindErr != nil {
+						return assessment, bindErr
+					}
+					// Secondary root of a multi-root project pass binds its
+					// authoritative snapshot into the frozen pass before enqueueing.
 					assessment.draft = nil
 					assessment.multiRootSecondary = true
 					return assessment, nil

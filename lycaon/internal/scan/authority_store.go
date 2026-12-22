@@ -273,38 +273,14 @@ func (s *RunStore) matchesMultiRootPassMember(ctx context.Context, scan api.Code
 	if err != nil || len(validated) <= 1 {
 		return false
 	}
-	var seriesMatch int
-	if err := s.tx.db.QueryRowContext(ctx, `
-		SELECT COUNT(1) FROM scan_series
-		WHERE canonical_path = ? AND (desired_pass_id = ? OR dispatch_pass_id = ?)
-	`, canonical, passID, passID).Scan(&seriesMatch); err != nil {
-		return false
-	}
-	rows, err := s.tx.db.QueryContext(ctx, `
-		SELECT cs.source_snapshot_id
-		FROM code_scans cs
-		JOIN scan_run_facts srf ON srf.scan_id = cs.id
-		WHERE srf.assessment_id = ? AND cs.canonical_path = ?
-	`, passID, canonical)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = rows.Close() }()
-	existingCount := 0
-	for rows.Next() {
-		var pinned string
-		if err := rows.Scan(&pinned); err != nil {
-			return false
-		}
-		existingCount++
-		if pinned != snapshotID {
-			return false
+	// Verify authoritative membership and dispatch-bound snapshot directly from
+	// the pass's frozen required_roots_json rather than mutable scan_series rows.
+	for _, r := range validated {
+		if r.CanonicalPath == canonical {
+			return r.SnapshotID != "" && r.SnapshotID == snapshotID
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return false
-	}
-	return seriesMatch > 0 || existingCount > 0
+	return false
 }
 
 func insertRunFactsTx(ctx context.Context, tx *sql.Tx, scan api.CodeScan, baseSnapshotID string) error {

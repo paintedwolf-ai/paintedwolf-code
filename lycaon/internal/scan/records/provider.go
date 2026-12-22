@@ -21,6 +21,7 @@ var ClosedSeverities = []string{"critical", "high", "medium", "low", "info", "un
 // RootScope binds a root database's scan readers to one root's identity and
 // visibility state.
 type RootScope struct {
+	ProjectID       string
 	RootID          string
 	RootIncarnation string
 	CanonicalPath   string
@@ -122,14 +123,16 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	}
 }
 
-// BindSession attaches the session-level scan_status reader for records.db.
-func (p *Provider) BindSession(readers *recordrelations.Readers, projectRoots []RootScope) {
+// BindSession attaches the session-level scan_status reader for records.db
+// scoped explicitly to projectID and its accessible roots.
+func (p *Provider) BindSession(readers *recordrelations.Readers, projectID string, projectRoots []RootScope) {
 	if readers == nil || p == nil {
 		return
 	}
+	pid := strings.TrimSpace(projectID)
 	roots := append([]RootScope(nil), projectRoots...)
 	readers.ScanStatus = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanStatusRow, error) {
-		return p.readScanStatus(ctx, roots, req)
+		return p.readScanStatus(ctx, pid, roots, req)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -251,6 +252,9 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		reachPtr = &reach
 	}
 	if reachPtr != nil || tc.Host.RecordReaders != nil || tc.Host.RootRecordReaders != nil {
+		// Use the frame's logical RootsGeneration (Epoch) as the root
+		// incarnation, keeping workspace storage authority private.
+		incarnation := strconv.FormatInt(frame.Epoch(), 10)
 		rootByKey := make(map[string]rootLeaseIdentity, len(frame.Entries()))
 		for _, entry := range frame.Entries() {
 			if entry.Records() || entry.Key == "" || entry.RootID() == "" {
@@ -258,7 +262,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			}
 			rootByKey[entry.Key] = rootLeaseIdentity{
 				rootID:      entry.RootID(),
-				incarnation: entry.Incarnation(),
+				incarnation: incarnation,
 			}
 		}
 		return &reachBroker{
