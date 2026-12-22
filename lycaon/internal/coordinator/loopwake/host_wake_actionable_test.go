@@ -92,6 +92,21 @@ func TestHostWakeActionableNeedsDecisionMidBatch(t *testing.T) {
 	}
 }
 
+func TestHostWakeDecisionTracksLatestEvidenceWithinIntent(t *testing.T) {
+	decision := api.Message{WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "a", Status: api.WorkerSummaryStatusNeedsDecision}}
+	for _, next := range []api.Message{
+		{WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "a", Status: api.WorkerSummaryStatusComplete}},
+		{Role: api.MessageRoleAssistant, Visibility: api.MessageVisibilityTranscript, Kind: api.MessageKindCompletionReport},
+		{Role: api.MessageRoleUser, Content: "new request"},
+	} {
+		history := []api.Message{decision, {WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "b", Status: api.WorkerSummaryStatusComplete}}}
+		busy := busyImplementSessionState()
+		if !loopwake.HostWakeActionableFromHistory(history, busy) || loopwake.HostWakeActionableFromHistory(append(history, next), busy) {
+			t.Fatalf("wrong decision lifetime across %+v", next)
+		}
+	}
+}
+
 func TestHostWakeActionableIdleAfterCloseoutNotActionable(t *testing.T) {
 	history := []api.Message{
 		{Role: api.MessageRoleUser, Content: "audit greenfield", Visibility: api.MessageVisibilityTranscript},

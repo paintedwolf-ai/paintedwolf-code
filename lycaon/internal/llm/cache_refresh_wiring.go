@@ -593,6 +593,10 @@ func (p *cacheRefreshForegroundProvider) CloseIdleConnections() {
 }
 
 func (p *cacheRefreshForegroundProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	return p.completeAdmitted(ctx, req, nil)
+}
+
+func (p *cacheRefreshForegroundProvider) completeAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (*modelcall.Completion, error) {
 	if p.service.cacheRefreshSlots != nil && !req.IsCacheRefresh() {
 		capKey := modelcall.CapacityKey(p.inner)
 		if capKey == "" {
@@ -608,7 +612,7 @@ func (p *cacheRefreshForegroundProvider) Complete(ctx context.Context, req model
 	if p.service.CacheRefresh != nil && !req.IsCacheRefresh() {
 		p.service.CacheRefresh.CancelForForeground(req.Debug.SessionID, foregroundAgentKey(req))
 	}
-	comp, err := p.inner.Complete(ctx, req)
+	comp, err := completeWithAdmission(ctx, p.inner, req, adm)
 	if err == nil && comp != nil && !req.IsCacheRefresh() {
 		p.recordForegroundCandidate(req, comp.Usage, started)
 	}
@@ -616,6 +620,10 @@ func (p *cacheRefreshForegroundProvider) Complete(ctx context.Context, req model
 }
 
 func (p *cacheRefreshForegroundProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	return p.streamAdmitted(ctx, req, nil)
+}
+
+func (p *cacheRefreshForegroundProvider) streamAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error) {
 	var release func()
 	if p.service.cacheRefreshSlots != nil && !req.IsCacheRefresh() {
 		capKey := modelcall.CapacityKey(p.inner)
@@ -631,7 +639,7 @@ func (p *cacheRefreshForegroundProvider) Stream(ctx context.Context, req modelca
 	if p.service.CacheRefresh != nil && !req.IsCacheRefresh() {
 		p.service.CacheRefresh.CancelForForeground(req.Debug.SessionID, foregroundAgentKey(req))
 	}
-	ch, err := p.inner.Stream(ctx, req)
+	ch, err := streamWithAdmission(ctx, p.inner, req, adm)
 	if err != nil || req.IsCacheRefresh() || p.service.CacheRefresh == nil {
 		if release != nil {
 			release()

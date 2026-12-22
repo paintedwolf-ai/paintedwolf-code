@@ -36,11 +36,17 @@ func HostWakeActionableFromHistory(
 }
 
 func historyHasNeedsDecision(history []api.Message) bool {
-	for i := len(history) - 1; i >= 0; i-- {
-		ws := history[i].WorkerSummary
-		if ws == nil {
+	seen := make(map[string]bool)
+	for i, since := len(history)-1, api.UserIntentBoundary(history); i >= since; i-- {
+		msg := history[i]
+		if msg.Role == api.MessageRoleAssistant && msg.Visibility == api.MessageVisibilityTranscript && isCloseoutAnswer(msg) {
+			break
+		}
+		ws := msg.WorkerSummary
+		if ws == nil || seen[ws.WorkerID] {
 			continue
 		}
+		seen[ws.WorkerID] = true
 		if ws.Status == api.WorkerSummaryStatusNeedsDecision {
 			return true
 		}
