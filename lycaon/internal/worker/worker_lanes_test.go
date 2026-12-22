@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -630,7 +632,7 @@ func snapshotWorkspaceTree(t *testing.T, root string) workspaceSnapshot {
 func assertTreeByteIdentical(t *testing.T, label string, before, after workspaceSnapshot) {
 	t.Helper()
 	if len(before) != len(after) {
-		t.Fatalf("%s: entry count changed %d -> %d", label, len(before), len(after))
+		t.Fatalf("%s: entry count changed %d -> %d (want=%v got=%v)", label, len(before), len(after), slices.Sorted(maps.Keys(before)), slices.Sorted(maps.Keys(after)))
 	}
 	for rel, b := range before {
 		a, ok := after[rel]

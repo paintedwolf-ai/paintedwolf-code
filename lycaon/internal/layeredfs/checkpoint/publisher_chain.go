@@ -78,7 +78,7 @@ func (p *Publisher) HasChangesSinceParent(ctx context.Context, parentID string, 
 		}
 		return gitState != nil && gitState.ChangedFromInitial, nil
 	}
-	rebased, _, err := p.rebaseEntriesAgainstParent(parentID, entries)
+	rebased, _, err := p.rebaseEntriesAgainstParent(parentID, entries, false)
 	if err != nil {
 		return false, err
 	}
@@ -132,7 +132,7 @@ func (p *Publisher) hashWorkingNode(ce layeredfs.ChangeEntry) (string, error) {
 // lane's initial base). Paths unchanged since parentID are omitted; paths
 // reverted or deleted since parentID are emitted with parentID's final state as
 // their LayerParent base.
-func (p *Publisher) rebaseEntriesAgainstParent(parentID string, current []ManifestEntry) ([]ManifestEntry, []string, error) {
+func (p *Publisher) rebaseEntriesAgainstParent(parentID string, current []ManifestEntry, persistBlobs bool) ([]ManifestEntry, []string, error) {
 	laneChain, err := p.loadLaneCheckpointChain(parentID)
 	if err != nil {
 		return nil, nil, err
@@ -196,14 +196,11 @@ func (p *Publisher) rebaseEntriesAgainstParent(parentID string, current []Manife
 			}
 			out = append(out, entry)
 		case !hasCur && hasPrev:
-			matchesLive, mErr := p.liveEntryMatchesPrev(prev)
-			if mErr != nil {
-				return nil, nil, mErr
+			live, hasLive, lErr := p.readLiveManifestEntry(qp, prev, persistBlobs)
+			if lErr != nil {
+				return nil, nil, lErr
 			}
-			if matchesLive {
-				continue
-			}
-			if prev.Base.Kind == layeredfs.EntryAbsent {
+			if !hasLive {
 				if prev.Deleted || prev.Kind == layeredfs.EntryAbsent {
 					continue
 				}
@@ -220,72 +217,80 @@ func (p *Publisher) rebaseEntriesAgainstParent(parentID string, current []Manife
 				})
 				continue
 			}
-			reverted := ManifestEntry{
-				Path:           qp,
-				Kind:           prev.Base.Kind,
-				Deleted:        false,
-				ContentChanged: true,
-				Final:          changeFinalFromBase(prev.Base),
-			}
-			if sameManifestFinal(prev, reverted) {
+			if sameManifestFinal(prev, live) {
 				continue
 			}
-			reverted.Base = baseCaptureFromParentFinal(prev)
-			reverted.DirectoryReplaced = dirReplacementBetween(prev, reverted)
-			if reverted.Base.Kind == layeredfs.EntryRegular {
-				addBlob(reverted.Base.SHA256)
+			live.Base = baseCaptureFromParentFinal(prev)
+			live.DirectoryReplaced = dirReplacementBetween(prev, live)
+			if live.Base.Kind == layeredfs.EntryRegular {
+				addBlob(live.Base.SHA256)
 			}
-			if reverted.Kind == layeredfs.EntryRegular {
-				addBlob(reverted.Final.SHA256)
+			if live.Kind == layeredfs.EntryRegular {
+				addBlob(live.Final.SHA256)
 			}
-			out = append(out, reverted)
+			out = append(out, live)
 		}
 	}
 	return out, extraBlobs, nil
 }
 
-// liveEntryMatchesPrev checks whether the live view still holds prev's final
-// state for prev.Path (for example, when an earlier checkpoint landed into
-// trunk and a rebuilt workspace now sees that content as untouched trunk).
-func (p *Publisher) liveEntryMatchesPrev(prev ManifestEntry) (bool, error) {
+// readLiveManifestEntry inspects the live view for qp when qp is not in
+// Core.EnumerateChanges (either because the worker reverted it to trunk or
+// because trunk caught up after an earlier landing and rebuild).
+func (p *Publisher) readLiveManifestEntry(qp layeredfs.QualifiedPath, prev ManifestEntry, persistBlobs bool) (ManifestEntry, bool, error) {
 	if p.cfg.Core == nil {
-		return false, nil
+		if prev.Base.Kind == layeredfs.EntryAbsent {
+			return ManifestEntry{}, false, nil
+		}
+		return ManifestEntry{
+			Path:           qp,
+			Kind:           prev.Base.Kind,
+			ContentChanged: true,
+			Final:          changeFinalFromBase(prev.Base),
+		}, true, nil
 	}
-	attr, err := p.cfg.Core.Lstat(prev.Path)
+	attr, err := p.cfg.Core.Lstat(qp)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return prev.Deleted || prev.Kind == layeredfs.EntryAbsent, nil
+			return ManifestEntry{}, false, nil
 		}
-		return false, err
+		return ManifestEntry{}, false, err
 	}
-	if prev.Deleted || prev.Kind == layeredfs.EntryAbsent {
-		return false, nil
-	}
-	if attr.Kind != prev.Kind || attr.Mode.Perm() != prev.Final.Mode.Perm() {
-		return false, nil
+	entry := ManifestEntry{
+		Path:           qp,
+		Kind:           attr.Kind,
+		ContentChanged: true,
+		Final: layeredfs.ChangeFinalAttr{
+			Mode:    attr.Mode,
+			Size:    attr.Size,
+			ModTime: attr.ModTime,
+		},
 	}
 	switch attr.Kind {
 	case layeredfs.EntryRegular:
-		if attr.Size != prev.Final.Size {
-			return false, nil
-		}
-		raw, rErr := p.cfg.Core.ReadFile(prev.Path)
+		raw, rErr := p.cfg.Core.ReadFile(qp)
 		if rErr != nil {
-			return false, rErr
+			return ManifestEntry{}, false, rErr
 		}
 		sum := sha256.Sum256(raw)
-		return hex.EncodeToString(sum[:]) == prev.Final.SHA256, nil
-	case layeredfs.EntrySymlink:
-		target, rErr := p.cfg.Core.Readlink(prev.Path)
-		if rErr != nil {
-			return false, rErr
+		sha := hex.EncodeToString(sum[:])
+		if persistBlobs && p.cfg.Store != nil {
+			if _, _, wErr := p.cfg.Store.WriteBlobBytes(raw); wErr != nil {
+				return ManifestEntry{}, false, wErr
+			}
 		}
-		return target == prev.Final.LinkTarget, nil
+		entry.Final.SHA256 = sha
+		entry.Final.Size = int64(len(raw))
+	case layeredfs.EntrySymlink:
+		target, rErr := p.cfg.Core.Readlink(qp)
+		if rErr != nil {
+			return ManifestEntry{}, false, rErr
+		}
+		entry.Final.LinkTarget = target
 	case layeredfs.EntryDirectory:
-		return true, nil
 	default:
-		return false, nil
 	}
+	return entry, true, nil
 }
 
 // loadLaneCheckpointChain walks parentID back through checkpoints published on
