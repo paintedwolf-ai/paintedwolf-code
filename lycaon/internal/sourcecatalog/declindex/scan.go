@@ -23,7 +23,7 @@ const (
 	defaultDeclForegroundBatchSize = 512
 )
 
-// declRevisionMatches compares a stored revision_key (size:mtime:ctime:mode)
+// declRevisionMatches compares a stored revision_key (size:mtime:ctime:mode[:dev:ino])
 // against a discovered file's RevisionKey.
 func declRevisionMatches(stored string, f DiscoveredFile) bool {
 	if !f.CatalogMetaOnly {

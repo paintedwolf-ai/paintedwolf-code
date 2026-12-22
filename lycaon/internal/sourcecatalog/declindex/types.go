@@ -275,9 +275,9 @@ func sortRows(rows []DeclarationRow) {
 	slices.SortFunc(rows, CompareDeclarationOrder)
 }
 
-// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode).
+// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode[:dev:ino]).
 func FormatRevisionKey(info os.FileInfo, stamp FileStamp) string {
-	return fmt.Sprintf("%d:%d:%d:%x", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()))
+	return fmt.Sprintf("%d:%d:%d:%x%s", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()), fileIdentityKey(info))
 }
 
 // CatalogMetaPrefix formats the (size:mtime:) prefix used by index-discovered files.
