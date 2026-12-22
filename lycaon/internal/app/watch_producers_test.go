@@ -289,20 +289,11 @@ func runGeneratedWatchHistory(
 	const workerName = "impl-worker"
 	now := clock.Now().UTC().Format(time.RFC3339)
 	testutil.FailErr(t, "insert worker", q.InsertWorker(ctx, db.InsertWorkerParams{
-		ID:             workerID,
-		ProjectID:      testdbseed.DefaultProjectID,
-		SessionID:      parent.ID,
-		Name:           workerName,
-		AgentType:      "implementer",
-		ScopeMode:      "write",
-		CharterJson:    `{"goal":"implement"}`,
-		ChildSessionID: db.NullString(childID),
-		FilesJson:      `[]`,
-		CriteriaJson:   `[]`,
-		ResultsAhead:   8,
-		OperationID:    fmt.Sprintf("op-create-%d", seed),
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		ID: workerID, ProjectID: testdbseed.DefaultProjectID, SessionID: parent.ID,
+		Name: workerName, AgentType: "implementer", ScopeMode: "write",
+		CharterJson: `{"goal":"implement"}`, ChildSessionID: db.NullString(childID),
+		FilesJson: `[]`, CriteriaJson: `[]`, ResultsAhead: 8,
+		OperationID: fmt.Sprintf("op-create-%d", seed), CreatedAt: now, UpdatedAt: now,
 	}))
 
 	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: parent.ID}
