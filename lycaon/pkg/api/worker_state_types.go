@@ -53,13 +53,6 @@ const (
 	WorkerMessageSenderHost        WorkerMessageSenderRole = "host"
 )
 
-// WorkerInstructionStatus describes the queue state of an unread coordinator instruction.
-type WorkerInstructionStatus string
-
-const (
-	WorkerInstructionStatusQueued WorkerInstructionStatus = "queued"
-)
-
 // WorkerMessageReadState describes whether a message's complete body reached its recipient's model.
 type WorkerMessageReadState string
 

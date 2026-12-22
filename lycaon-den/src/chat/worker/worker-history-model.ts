@@ -1,7 +1,6 @@
 import type {
   WorkerHistoryMessage,
   WorkerHistoryRound,
-  WorkerInstructionStatus,
   WorkerMessageReadState,
   WorkerMessageSenderRole,
   WorkerReplyState,
@@ -35,43 +34,25 @@ export function workerHistorySenderLabel(role: WorkerMessageSenderRole): string 
   }
 }
 
-export type WorkerMessageBadgeTone = "neutral" | "muted" | "warning";
-
-export type WorkerMessageBadge = {
-  label: string;
-  tone: WorkerMessageBadgeTone;
-};
-
-export function workerInstructionStatusLabel(status: WorkerInstructionStatus): string {
-  switch (status) {
-    case "queued":
-      return "Queued";
-  }
-}
-
-export function workerMessageReadStatePresentation(
-  state: WorkerMessageReadState,
-): WorkerMessageBadge {
+export function workerMessageReadStateLabel(state: WorkerMessageReadState): string {
   switch (state) {
     case "read":
-      return { label: "Read", tone: "muted" };
+      return "Read";
     case "unread":
-      return { label: "Unread", tone: "neutral" };
+      return "Unread";
     case "blocked":
-      return { label: "Could not be shown", tone: "warning" };
+      return "Could not be shown";
   }
 }
 
-export function workerReplyStatePresentation(
-  state: WorkerReplyState,
-): WorkerMessageBadge {
+export function workerReplyStateLabel(state: WorkerReplyState): string {
   switch (state) {
     case "waiting":
-      return { label: "Waiting for a reply", tone: "warning" };
+      return "Waiting for a reply";
     case "answered":
-      return { label: "Answered", tone: "muted" };
+      return "Answered";
     case "ended":
-      return { label: "Ended", tone: "muted" };
+      return "Closed without a reply";
   }
 }
 

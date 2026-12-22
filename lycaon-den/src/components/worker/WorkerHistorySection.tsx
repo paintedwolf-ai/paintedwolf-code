@@ -21,8 +21,8 @@ import {
   resolveHistoryFocusElement,
   workerHistorySectionId,
   workerHistorySenderLabel,
-  workerMessageReadStatePresentation,
-  workerReplyStatePresentation,
+  workerMessageReadStateLabel,
+  workerReplyStateLabel,
   workerRoundDisposition,
   type WorkerHistoryFocusTarget,
 } from "../../chat/worker/worker-history-model.ts";
@@ -85,8 +85,10 @@ export function WorkerHistorySection(props: {
     ].join("|");
   });
 
-  let previousTarget = "";
-  let previousRevision: number | undefined;
+  let appliedTarget = "";
+  let appliedRevision: number | undefined;
+  let historyGeneration = 0;
+  let earlierRequestSeq = 0;
   // Fetch when the request's facts change, not when the roster delivers a new row object.
   const historyRequest = createMemo(() => {
     const pid = projectId();
@@ -99,12 +101,14 @@ export function WorkerHistorySection(props: {
   createEffect(historyRequest, (request) => {
     if (!request) return;
     const { pid, sid, target, revision, client } = request;
-    const switchedWorker = `${pid}|${sid}|${target}` !== previousTarget;
-    const revisionChanged = !switchedWorker && previousRevision !== undefined && revision !== previousRevision;
-    const resetMessages = switchedWorker || revisionChanged;
-    previousTarget = `${pid}|${sid}|${target}`;
-    previousRevision = revision;
+    const targetKey = `${pid}|${sid}|${target}`;
+    const switchedWorker = targetKey !== appliedTarget;
     if (switchedWorker) {
+      appliedTarget = targetKey;
+      appliedRevision = undefined;
+      historyGeneration += 1;
+      earlierRequestSeq += 1;
+      setLoadingEarlier(false);
       setRounds([]);
       props.onRoundsChange?.([]);
       props.onBriefChange?.(undefined);
@@ -122,7 +126,14 @@ export function WorkerHistorySection(props: {
         { signal: controller.signal },
       )
       .then((page) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || targetKey !== appliedTarget) return;
+        const resetMessages = appliedRevision === undefined || revision !== appliedRevision;
+        if (resetMessages) {
+          historyGeneration += 1;
+          earlierRequestSeq += 1;
+          setLoadingEarlier(false);
+        }
+        appliedRevision = revision;
         props.onBriefChange?.(page.brief);
         setRounds((prev) => {
           const next = mergeWorkerHistoryRounds(switchedWorker ? [] : prev, page.rounds ?? []);
@@ -134,8 +145,6 @@ export function WorkerHistorySection(props: {
         );
         if (resetMessages) {
           setBefore(page.before);
-        } else {
-          setBefore((prev) => prev ?? page.before);
         }
         if (switchedWorker) {
           setBeforeRound(page.before_round);
@@ -164,6 +173,9 @@ export function WorkerHistorySection(props: {
     const target = workerTarget();
     const client = getLycaonClient();
     if (!pid || !sid || !target || !client || loadingEarlier() || !hasMoreEarlier()) return;
+    const reqTarget = `${pid}|${sid}|${target}`;
+    const reqGeneration = historyGeneration;
+    const reqSeq = ++earlierRequestSeq;
     setLoadingEarlier(true);
     try {
       const page = await client.getWorkerHistory(pid, {
@@ -173,6 +185,7 @@ export function WorkerHistorySection(props: {
         beforeRound: (beforeRound() ?? 0) > 0 ? beforeRound() : undefined,
         limit: WORKER_HISTORY_PAGE_LIMIT,
       });
+      if (reqGeneration !== historyGeneration || reqTarget !== appliedTarget) return;
       setRounds((prev) => {
         const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
         props.onRoundsChange?.(next);
@@ -181,8 +194,10 @@ export function WorkerHistorySection(props: {
       setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));
       setBefore(page.before);
       setBeforeRound(page.before_round);
+    } catch {
+      // Keep previously loaded rows visible when loading an earlier page fails.
     } finally {
-      setLoadingEarlier(false);
+      if (reqSeq === earlierRequestSeq) setLoadingEarlier(false);
     }
   };
 
@@ -254,11 +269,9 @@ export function WorkerHistorySection(props: {
             <ul class="den-worker-history-list">
               <For each={messages()}>
                 {(msg) => {
-                  const readBadge = () => workerMessageReadStatePresentation(msg.read_state);
-                  const replyBadge = () =>
-                    msg.needs_reply
-                      ? workerReplyStatePresentation(msg.reply_state ?? "waiting")
-                      : undefined;
+                  const readLabel = () => workerMessageReadStateLabel(msg.read_state);
+                  const replyLabel = () =>
+                    msg.reply_state ? workerReplyStateLabel(msg.reply_state) : undefined;
                   return (
                     <li
                       class={["den-worker-history-item", { "den-worker-history-item--highlight": highlightedKey() === `msg:${msg.seq}` }]}
@@ -266,7 +279,6 @@ export function WorkerHistorySection(props: {
                       data-message-seq={msg.seq}
                       data-sender-role={msg.sender_role}
                       data-read-state={msg.read_state}
-                      data-instruction-status={msg.instruction_status}
                       data-needs-reply={msg.needs_reply ? "true" : undefined}
                       data-reply-state={msg.reply_state}
                     >
@@ -279,19 +291,17 @@ export function WorkerHistorySection(props: {
                           class="den-worker-fact-badge"
                           data-testid="worker-message-read-state"
                           data-read-state={msg.read_state}
-                          data-tone={readBadge().tone}
                         >
-                          {readBadge().label}
+                          {readLabel()}
                         </span>
-                        <Show when={replyBadge()} keyed>
-                          {(badge) => (
+                        <Show when={replyLabel()} keyed>
+                          {(label) => (
                             <span
                               class="den-worker-fact-badge"
                               data-testid="worker-message-reply-state"
-                              data-reply-state={msg.reply_state ?? "waiting"}
-                              data-tone={badge.tone}
+                              data-reply-state={msg.reply_state}
                             >
-                              {badge.label}
+                              {label}
                             </span>
                           )}
                         </Show>

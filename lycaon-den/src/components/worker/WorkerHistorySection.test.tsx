@@ -190,7 +190,6 @@ describe("WorkerHistorySection", () => {
             body: "Check retry jitter.",
             read: false,
             read_state: "unread",
-            instruction_status: "queued",
             created_at: "2026-11-15T01:04:00Z",
           },
         ],
@@ -417,5 +416,339 @@ describe("WorkerHistorySection", () => {
     await waitFor(() => expect(onFocusHandled).toHaveBeenCalled());
     expect(reveal).toHaveBeenCalledWith(700 - (62 + 32));
     expect(target.classList.contains("den-worker-history-item--highlight")).toBe(true);
+  });
+
+  it("shows a reply badge only when wire reply_state is present and labels ended as Closed without a reply", async () => {
+    setLycaonClientForTest({
+      getWorkerHistory: vi.fn().mockResolvedValue({
+        worker_id: "rec-1",
+        name: "reviewer-alpha",
+        agent_type: "reviewer",
+        state: "closed",
+        messages: [
+          {
+            seq: 1,
+            sender_role: "worker",
+            round_ordinal: 1,
+            body: "Question without wire reply_state.",
+            needs_reply: true,
+            read: true,
+            read_state: "read",
+            read_at: "2026-11-15T01:01:00Z",
+            created_at: "2026-11-15T01:00:00Z",
+          },
+          {
+            seq: 2,
+            sender_role: "worker",
+            round_ordinal: 1,
+            body: "Question left unanswered on close.",
+            needs_reply: true,
+            reply_state: "ended",
+            read: true,
+            read_state: "read",
+            read_at: "2026-11-15T01:02:00Z",
+            created_at: "2026-11-15T01:01:30Z",
+          },
+        ],
+        rounds: [],
+      } satisfies WorkerHistoryResponse),
+    } as never);
+
+    const view = render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(2));
+    const replyBadges = screen.getAllByTestId("worker-message-reply-state");
+    expect(replyBadges).toHaveLength(1);
+    expect(replyBadges[0].textContent).toBe("Closed without a reply");
+    expect(view.container.querySelector("[data-tone]")).toBeNull();
+  });
+
+  it("maintains an unbroken newest-ending run in current state across refresh failure, abort, revision reset, worker switch, and earlier-page races", async () => {
+    type Deferred = {
+      kind: "refresh" | "earlier";
+      worker: string;
+      before?: number;
+      signal?: AbortSignal;
+      snapshot: WorkerHistoryResponse;
+      resolve: (page: WorkerHistoryResponse) => void;
+      reject: (err: Error) => void;
+    };
+
+    type WorkerStore = {
+      id: string;
+      name: string;
+      revision: number;
+      latestSeq: number;
+      readThrough: number;
+    };
+
+    const pageSize = 2;
+    const makeStore = (id: string, name: string): WorkerStore => ({
+      id,
+      name,
+      revision: 1,
+      latestSeq: 6,
+      readThrough: 2,
+    });
+    const buildPage = (st: WorkerStore, before?: number): WorkerHistoryResponse => {
+      const upper = before && before > 0 ? Math.min(before - 1, st.latestSeq) : st.latestSeq;
+      const lower = Math.max(1, upper - pageSize + 1);
+      const messages = [];
+      for (let seq = lower; seq <= upper; seq += 1) {
+        const isRead = seq <= st.readThrough;
+        messages.push({
+          seq,
+          sender_role: "coordinator" as const,
+          round_ordinal: 1,
+          body: `${st.name} msg ${seq}`,
+          read: isRead,
+          read_state: isRead ? ("read" as const) : ("unread" as const),
+          ...(isRead ? { read_at: `2026-11-15T01:0${seq}:00Z` } : {}),
+          created_at: `2026-11-15T01:00:0${seq}Z`,
+        });
+      }
+      return {
+        worker_id: st.id,
+        name: st.name,
+        agent_type: "reviewer",
+        state: "working",
+        before: lower > 1 ? lower : undefined,
+        messages,
+        rounds: [],
+      };
+    };
+
+    const makeBoardFor = (stores: Record<string, WorkerStore>): BoardView => ({
+      summary: "",
+      repo: { languages: [], file_count: 0, generated_at: "2026-11-15T01:00:00Z" },
+      cost: null,
+      pack_content_hash: "h",
+      detail_level: "status",
+      board: "",
+      board_chars: 0,
+      truncated: false,
+      generated_at: "2026-11-15T01:00:00Z",
+      now_line: "",
+      workers: Object.values(stores).map((st) => ({
+        worker_id: st.id,
+        name: st.name,
+        agent_type: "reviewer",
+        state: "working",
+        round: 1,
+        unread_message_count: 0,
+        replies_waiting: 0,
+        message_history_revision: st.revision,
+      })),
+    });
+
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    };
+
+    const assertSettledInvariant = (view: HTMLElement, st: WorkerStore) => {
+      const items = [...view.querySelectorAll<HTMLElement>('[data-testid="worker-history-message"]')];
+      expect(items.length).toBeGreaterThan(0);
+      const seqs = items.map((el) => Number(el.getAttribute("data-message-seq")));
+      expect(seqs[seqs.length - 1]).toBe(st.latestSeq);
+      for (let i = 1; i < seqs.length; i += 1) {
+        expect(seqs[i]).toBe(seqs[i - 1] + 1);
+      }
+      for (const el of items) {
+        const seq = Number(el.getAttribute("data-message-seq"));
+        expect(el.textContent).toContain(`${st.name} msg ${seq}`);
+        const wantState = seq <= st.readThrough ? "read" : "unread";
+        expect(el.getAttribute("data-read-state")).toBe(wantState);
+      }
+    };
+
+    const scenarios: Array<{
+      name: string;
+      run: (ctx: {
+        stores: Record<string, WorkerStore>;
+        inflight: Deferred[];
+        currentWorker: () => WorkerStore;
+        bumpRevision: (id: string, addMsgs: number, readDelta: number) => void;
+        bumpStatus: () => void;
+        switchWorker: (id: string) => void;
+        clickEarlier: () => void;
+        resolveNext: (kind: "refresh" | "earlier") => Promise<void>;
+        rejectNext: (kind: "refresh" | "earlier") => Promise<void>;
+      }) => Promise<void>;
+    }> = [
+      {
+        name: "lost-reset after failed refresh",
+        run: async (c) => {
+          await c.resolveNext("refresh");
+          c.clickEarlier();
+          await c.resolveNext("earlier");
+          c.bumpRevision("rec-1", 0, 4);
+          await c.rejectNext("refresh");
+          c.bumpStatus();
+          await c.resolveNext("refresh");
+        },
+      },
+      {
+        name: "lost-reset after aborted refresh",
+        run: async (c) => {
+          await c.resolveNext("refresh");
+          c.clickEarlier();
+          await c.resolveNext("earlier");
+          c.bumpRevision("rec-1", 0, 4);
+          c.bumpStatus(); // aborts the revision-bump refresh in flight
+          await c.resolveNext("refresh");
+        },
+      },
+      {
+        name: "late earlier page discarded after revision reset prevents hole",
+        run: async (c) => {
+          await c.resolveNext("refresh"); // 5..6, before 5
+          c.clickEarlier(); // requests 3..4, before 3
+          c.bumpRevision("rec-1", 2, 2); // now 7..8, before 7
+          await c.resolveNext("refresh"); // resets to 7..8
+          await c.resolveNext("earlier"); // late 3..4 must be discarded (no 5..6 hole)
+        },
+      },
+      {
+        name: "late earlier page discarded after worker switch",
+        run: async (c) => {
+          await c.resolveNext("refresh"); // rec-1 5..6
+          c.clickEarlier(); // rec-1 3..4 in flight
+          c.switchWorker("rec-2");
+          await c.resolveNext("refresh"); // rec-2 5..6
+          await c.resolveNext("earlier"); // late rec-1 3..4 must be discarded
+        },
+      },
+      {
+        name: "deterministic pseudo-random interleavings",
+        run: async (c) => {
+          let seed = 0x517cc1b7;
+          const nextRand = () => {
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+            return seed;
+          };
+          await c.resolveNext("refresh");
+          for (let step = 0; step < 30; step += 1) {
+            const op = nextRand() % 7;
+            if (op === 0) {
+              c.clickEarlier();
+            } else if (op === 1) {
+              const id = c.currentWorker().id;
+              c.bumpRevision(id, nextRand() % 3, nextRand() % 2);
+            } else if (op === 2) {
+              c.bumpStatus();
+            } else if (op === 3) {
+              c.switchWorker(c.currentWorker().id === "rec-1" ? "rec-2" : "rec-1");
+            } else if (op === 4) {
+              await c.resolveNext("refresh");
+            } else if (op === 5) {
+              await c.rejectNext("refresh");
+            } else {
+              await c.resolveNext("earlier");
+            }
+          }
+          // Drain all remaining in-flight requests, then trigger one clean refresh to settle.
+          while (c.inflight.length > 0) {
+            const next = c.inflight.shift()!;
+            next.resolve(next.snapshot);
+            await flushMicrotasks();
+          }
+          c.bumpStatus();
+          while (c.inflight.length > 0) {
+            const next = c.inflight.shift()!;
+            next.resolve(next.snapshot);
+            await flushMicrotasks();
+          }
+        },
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const stores: Record<string, WorkerStore> = {
+        "rec-1": makeStore("rec-1", "worker-one"),
+        "rec-2": makeStore("rec-2", "worker-two"),
+      };
+      const inflight: Deferred[] = [];
+      const getWorkerHistory = vi.fn(
+        (
+          _pid: string,
+          query: { sessionId: string; worker: string; before?: number },
+          opts?: { signal?: AbortSignal },
+        ) => {
+          const st = stores[query.worker];
+          const snapshot = buildPage(st, query.before);
+          return new Promise<WorkerHistoryResponse>((resolve, reject) => {
+            const entry: Deferred = {
+              kind: query.before ? "earlier" : "refresh",
+              worker: query.worker,
+              before: query.before,
+              signal: opts?.signal,
+              snapshot,
+              resolve,
+              reject,
+            };
+            inflight.push(entry);
+          });
+        },
+      );
+      setLycaonClientForTest({ getWorkerHistory } as never);
+
+      let statusToggle = false;
+      const makeTask = (st: WorkerStore): WorkerTask => ({
+        ...activeWorker,
+        id: `job-${st.id}`,
+        label: st.name,
+        worker_record_id: st.id,
+        worker_name: st.name,
+        status: statusToggle ? "complete" : "running",
+      });
+      const [task, setTask] = createSignal<WorkerTask>(makeTask(stores["rec-1"]));
+      const [board, setBoard] = createSignal<BoardView>(makeBoardFor(stores));
+
+      const view = render(() => (
+        <WorkerHistorySection worker={task} board={board} onSelect={vi.fn()} />
+      ));
+      await flushMicrotasks();
+
+      await scenario.run({
+        stores,
+        inflight,
+        currentWorker: () => stores[task().worker_record_id!],
+        bumpRevision: (id, addMsgs, readDelta) => {
+          stores[id].latestSeq += addMsgs;
+          stores[id].readThrough = Math.min(stores[id].latestSeq, stores[id].readThrough + readDelta);
+          stores[id].revision += 1;
+          flush(() => setBoard(makeBoardFor(stores)));
+        },
+        bumpStatus: () => {
+          statusToggle = !statusToggle;
+          flush(() => setTask(makeTask(stores[task().worker_record_id!])));
+        },
+        switchWorker: (id) => {
+          flush(() => setTask(makeTask(stores[id])));
+        },
+        clickEarlier: () => {
+          const btn = view.container.querySelector<HTMLButtonElement>('[data-testid="worker-history-load-more"]');
+          if (btn && !btn.disabled) flush(() => fireEvent.click(btn));
+        },
+        resolveNext: async (kind) => {
+          const idx = inflight.findIndex((d) => d.kind === kind && !d.signal?.aborted);
+          if (idx >= 0) {
+            const [item] = inflight.splice(idx, 1);
+            item.resolve(item.snapshot);
+            await flushMicrotasks();
+          }
+        },
+        rejectNext: async (kind) => {
+          const idx = inflight.findIndex((d) => d.kind === kind && !d.signal?.aborted);
+          if (idx >= 0) {
+            const [item] = inflight.splice(idx, 1);
+            item.reject(new Error("transient network error"));
+            await flushMicrotasks();
+          }
+        },
+      });
+
+      assertSettledInvariant(view.container, stores[task().worker_record_id!]);
+      view.unmount();
+    }
   });
 });

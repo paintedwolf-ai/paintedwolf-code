@@ -298,16 +298,16 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		if page.Rounds[1].ResultDisposition != wire.WorkerResultUnaccounted || page.Rounds[1].ResultHandle != res2 {
 			t.Fatalf("round 2 disposition = %+v", page.Rounds[1])
 		}
-		if page.Messages[0].Seq != int(started2.InstructionSeq) || !page.Messages[0].Read || page.Messages[0].ReadState != wire.WorkerMessageReadStateRead || page.Messages[0].ReadAt == "" || page.Messages[0].InstructionStatus != "" {
+		if page.Messages[0].Seq != int(started2.InstructionSeq) || !page.Messages[0].Read || page.Messages[0].ReadState != wire.WorkerMessageReadStateRead || page.Messages[0].ReadAt == "" {
 			t.Fatalf("msg 0 = %+v", page.Messages[0])
 		}
-		if page.Messages[1].Seq != int(notApplied.Seq) || page.Messages[1].Read || page.Messages[1].ReadState != wire.WorkerMessageReadStateUnread || page.Messages[1].ReadAt != "" || page.Messages[1].InstructionStatus != "" {
+		if page.Messages[1].Seq != int(notApplied.Seq) || page.Messages[1].Read || page.Messages[1].ReadState != wire.WorkerMessageReadStateUnread || page.Messages[1].ReadAt != "" {
 			t.Fatalf("msg 1 = %+v", page.Messages[1])
 		}
-		if page.Messages[2].Seq != int(started3.InstructionSeq) || !page.Messages[2].Read || page.Messages[2].ReadState != wire.WorkerMessageReadStateRead || page.Messages[2].ReadAt == "" || page.Messages[2].InstructionStatus != "" {
+		if page.Messages[2].Seq != int(started3.InstructionSeq) || !page.Messages[2].Read || page.Messages[2].ReadState != wire.WorkerMessageReadStateRead || page.Messages[2].ReadAt == "" {
 			t.Fatalf("msg 2 = %+v", page.Messages[2])
 		}
-		if page.Messages[3].Seq != int(queued.Seq) || page.Messages[3].Read || page.Messages[3].ReadState != wire.WorkerMessageReadStateUnread || page.Messages[3].ReadAt != "" || page.Messages[3].InstructionStatus != wire.WorkerInstructionStatusQueued {
+		if page.Messages[3].Seq != int(queued.Seq) || page.Messages[3].Read || page.Messages[3].ReadState != wire.WorkerMessageReadStateUnread || page.Messages[3].ReadAt != "" {
 			t.Fatalf("msg 3 = %+v", page.Messages[3])
 		}
 		if page.Messages[4].Seq != int(wmsg.Seq) || page.Messages[4].SenderRole != wire.WorkerMessageSenderWorker || page.Messages[4].Read || page.Messages[4].ReadState != wire.WorkerMessageReadStateUnread || page.Messages[4].ReplyState != wire.WorkerReplyStateWaiting {

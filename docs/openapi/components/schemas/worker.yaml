@@ -722,11 +722,6 @@ components:
       - worker
       - person
       - host
-    WorkerInstructionStatus:
-      type: string
-      description: Delivery queue state of an unread coordinator instruction on a running round.
-      enum:
-      - queued
     WorkerMessageReadState:
       type: string
       description: Whether a message's complete body reached its recipient's model.
@@ -855,8 +850,6 @@ components:
         blocked_reason:
           $ref: worker.yaml#/components/schemas/WorkerMessageBlockReason
           description: Why the message could not be shown whole when read_state is blocked.
-        instruction_status:
-          $ref: worker.yaml#/components/schemas/WorkerInstructionStatus
         created_at:
           x-go-type: "string"
           type: string

@@ -145,18 +145,6 @@ export function workerUnreadPresentation(
   };
 }
 
-/** Open worker reply requests waiting for a coordinator answer. */
-export function workerRepliesWaitingPresentation(
-  boardWorker?: BoardWorker,
-): WorkerUnreadBadge | undefined {
-  const count = boardWorker?.replies_waiting ?? 0;
-  if (count <= 0) return undefined;
-  return {
-    count,
-    label: count === 1 ? "Waiting for a reply" : `${count} waiting for a reply`,
-  };
-}
-
 /** High-priority state and result line rendered from backend worker facts. */
 export function workerFactActivityLine(
   worker?: WorkerTask,

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  allWorkerInstructionStatuses,
   allWorkerMessageReadStates,
   allWorkerMessageSenderRoles,
   allWorkerReplyStates,
@@ -10,15 +9,13 @@ import {
   mergeWorkerHistoryRounds,
   workerHistorySectionId,
   workerHistorySenderLabel,
-  workerInstructionStatusLabel,
-  workerMessageReadStatePresentation,
-  workerReplyStatePresentation,
+  workerMessageReadStateLabel,
+  workerReplyStateLabel,
   workerRoundDisposition,
-  type WorkerMessageBadge,
 } from "./worker-history-model.ts";
 
 describe("worker-history-model", () => {
-  it("maps every generated sender role, instruction status, read state, and reply state to its label and tone", () => {
+  it("maps every generated sender role, read state, and reply state to its label", () => {
     expect(workerHistorySectionId("job-1")).toBe("worker-history-job-1");
 
     const senderLabels: Record<string, string> = {
@@ -31,30 +28,22 @@ describe("worker-history-model", () => {
       expect(workerHistorySenderLabel(role)).toBe(senderLabels[role]);
     }
 
-    const instructionLabels: Record<string, string> = {
-      queued: "Queued",
-    };
-    expect(allWorkerInstructionStatuses()).toEqual(["queued"]);
-    for (const status of allWorkerInstructionStatuses()) {
-      expect(workerInstructionStatusLabel(status)).toBe(instructionLabels[status]);
-    }
-
-    const readStates: Record<string, WorkerMessageBadge> = {
-      read: { label: "Read", tone: "muted" },
-      unread: { label: "Unread", tone: "neutral" },
-      blocked: { label: "Could not be shown", tone: "warning" },
+    const readStates: Record<string, string> = {
+      read: "Read",
+      unread: "Unread",
+      blocked: "Could not be shown",
     };
     for (const state of allWorkerMessageReadStates()) {
-      expect(workerMessageReadStatePresentation(state)).toEqual(readStates[state]);
+      expect(workerMessageReadStateLabel(state)).toBe(readStates[state]);
     }
 
-    const replyStates: Record<string, WorkerMessageBadge> = {
-      waiting: { label: "Waiting for a reply", tone: "warning" },
-      answered: { label: "Answered", tone: "muted" },
-      ended: { label: "Ended", tone: "muted" },
+    const replyStates: Record<string, string> = {
+      waiting: "Waiting for a reply",
+      answered: "Answered",
+      ended: "Closed without a reply",
     };
     for (const state of allWorkerReplyStates()) {
-      expect(workerReplyStatePresentation(state)).toEqual(replyStates[state]);
+      expect(workerReplyStateLabel(state)).toBe(replyStates[state]);
     }
 
     expect(
@@ -83,7 +72,6 @@ describe("worker-history-model", () => {
           body: "updated",
           read: false,
           read_state: "unread",
-          instruction_status: "queued",
           created_at: "2026-11-15T01:03:00Z",
         },
       ],

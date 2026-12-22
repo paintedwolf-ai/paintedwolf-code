@@ -9,7 +9,6 @@ import type {
   CheckpointStatus,
   MessageKind,
   ApprovalGrantCategory,
-  WorkerInstructionStatus,
   WorkerMessageBlockReason,
   WorkerMessageReadState,
   WorkerMessageSenderRole,
@@ -88,11 +87,6 @@ export function allWorkerResultDispositions(): readonly WorkerResultDisposition[
   return wireEnumValues<WorkerResultDisposition>("WorkerResultDisposition");
 }
 
-/** Every WorkerInstructionStatus on the wire. */
-export function allWorkerInstructionStatuses(): readonly WorkerInstructionStatus[] {
-  return wireEnumValues<WorkerInstructionStatus>("WorkerInstructionStatus");
-}
-
 /** Every WorkerMessageReadState on the wire. */
 export function allWorkerMessageReadStates(): readonly WorkerMessageReadState[] {
   return wireEnumValues<WorkerMessageReadState>("WorkerMessageReadState");
@@ -142,7 +136,6 @@ export const WIRE_ENUM_REGISTRY_NAMES = [
   "WorkerState",
   "WorkerStateReason",
   "WorkerResultDisposition",
-  "WorkerInstructionStatus",
   "WorkerMessageReadState",
   "WorkerMessageBlockReason",
   "WorkerReplyState",
