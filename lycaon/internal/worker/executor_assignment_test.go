@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -70,7 +69,6 @@ func TestExecuteAssignmentHistoryFailureStopsPrompt(t *testing.T) {
 	}
 }
 
-
 type settlementFixture struct {
 	db      db.Handle
 	q       *SQLQueue
@@ -101,11 +99,11 @@ func newSettlementFixture(t *testing.T, maxRunning int) *settlementFixture {
 		coord:   workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
 		child:   workerrecords.Actor{SessionID: "child", Role: workerrecords.RoleWorker, PrincipalID: "child"},
 	}
-	SetSettlementContinuation(q, records, func(ctx context.Context, req SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+	SetSettlementContinuation(q, records, func(ctx context.Context, req SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
 		if f.check != nil {
 			return f.check(ctx, req)
 		}
-		return workerstate.RefusalNone, nil
+		return "", nil
 	})
 	w, err := records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-w"}, workerrecords.WorkerSpec{
 		Name: "w1", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
@@ -141,7 +139,7 @@ func (f *settlementFixture) seedAndClaim(t *testing.T, task api.WorkerTask, revi
 	}
 	testutil.FailErr(t, "insert task", f.q.store.InsertTask(t.Context(), task))
 	_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-" + task.ID}, f.worker.WorkerID, workerrecords.RoundSpec{
-		JobID: task.ID, StartedBy: workerrecords.StartedByDispatch, ExecutionTarget: string(task.ExecutionTarget), ReviewSubject: reviewSubject,
+		JobID: task.ID, StartedBy: api.WorkerRoundStartedByDispatch, ExecutionTarget: string(task.ExecutionTarget), ReviewSubject: reviewSubject,
 	})
 	testutil.FailErr(t, "admit round", err)
 	claimed, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: task.ProjectID, ClaimedBy: "test", ExecutionTarget: task.ExecutionTarget})
@@ -181,7 +179,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 
 	res := api.WorkerResult{
 		Status:     string(api.WorkerSummaryStatusPartial),
-		Provenance: workerstate.ResultProvenanceCompleteLeg,
+		Provenance: api.WorkerResultProvenanceCompleteLeg,
 		Summary:    "part 1 done",
 		CompletionReport: &api.WorkerCompletionReport{
 			LegStatus: "partial",
@@ -201,10 +199,10 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 	if len(rounds) != 2 {
 		t.Fatalf("rounds len = %d, want 2", len(rounds))
 	}
-	if rounds[0].NextRound != 2 || rounds[0].NextRefused != "" || rounds[0].StartedBy != workerrecords.StartedByDispatch {
+	if rounds[0].NextRound != 2 || rounds[0].NextRefused != "" || rounds[0].StartedBy != api.WorkerRoundStartedByDispatch {
 		t.Fatalf("round 1 = %+v", rounds[0])
 	}
-	if rounds[1].Ordinal != 2 || rounds[1].JobID != wantNextID || rounds[1].StartedBy != workerrecords.StartedByContinuation || rounds[1].SettledAt != "" {
+	if rounds[1].Ordinal != 2 || rounds[1].JobID != wantNextID || rounds[1].StartedBy != api.WorkerRoundStartedByContinuation || rounds[1].SettledAt != "" {
 		t.Fatalf("round 2 = %+v", rounds[1])
 	}
 	if rounds[1].ReviewSubject != string(reviewSubj) {
@@ -223,8 +221,8 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 	if !ok || nextTask == nil {
 		t.Fatalf("next task %s missing", wantNextID)
 	}
-	if nextTask.Status != api.WorkerStatusPending || nextTask.SpawnReason != api.SpawnReasonCloseout {
-		t.Fatalf("next task status=%s spawn=%s", nextTask.Status, nextTask.SpawnReason)
+	if nextTask.Status != api.WorkerStatusPending || nextTask.SpawnReason != "" || nextTask.Prompt != "" {
+		t.Fatalf("next task status=%s spawn=%q prompt=%q", nextTask.Status, nextTask.SpawnReason, nextTask.Prompt)
 	}
 	if nextTask.Scope == nil || nextTask.Scope.Mode != api.TaskScopeModeWrite || nextTask.Scope.BaseOverlayID != "base-ov-1" || len(nextTask.Scope.Paths) != 1 || nextTask.Scope.Paths[0] != "pkg/a.go" {
 		t.Fatalf("next task scope = %+v", nextTask.Scope)
@@ -244,7 +242,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 	// RoundFrame for round 2 carries StartedBy=continuation and DeliveredResult=round1.ResultID.
 	frame, hasFrame, err := f.records.RoundFrame(t.Context(), f.child)
 	testutil.FailErr(t, "round frame", err)
-	if !hasFrame || frame.Ordinal != 2 || frame.StartedBy != workerrecords.StartedByContinuation || frame.DeliveredResult != rounds[0].ResultID || frame.PriorLegStatus != "" {
+	if !hasFrame || frame.Ordinal != 2 || frame.StartedBy != api.WorkerRoundStartedByContinuation || frame.DeliveredResult != rounds[0].ResultID || frame.PriorLegStatus != "" {
 		t.Fatalf("round 2 frame = %+v has=%v", frame, hasFrame)
 	}
 
@@ -263,17 +261,17 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 func TestSettlementProvenanceAndBlockedFrame(t *testing.T) {
 	cases := []struct {
 		name       string
-		provenance string
+		provenance api.WorkerResultProvenance
 		legStatus  string
 		status     string
 	}{
 		{"empty_provenance", "", "partial", string(api.WorkerSummaryStatusPartial)},
-		{"cancel_complete_leg", "cancel_complete_leg", "partial", string(api.WorkerSummaryStatusPartial)},
-		{"stopped", "stopped", "partial", string(api.WorkerSummaryStatusFailed)},
-		{"report_missing", "report_missing", "partial", string(api.WorkerSummaryStatusFailed)},
-		{"spend_limit", "spend_limit", "partial", string(api.WorkerSummaryStatusFailed)},
-		{"complete_leg_complete", "complete_leg", "complete", string(api.WorkerSummaryStatusComplete)},
-		{"complete_leg_blocked", "complete_leg", "blocked", string(api.WorkerSummaryStatusPartial)},
+		{"cancel_complete_leg", api.WorkerResultProvenanceCancelCompleteLeg, "partial", string(api.WorkerSummaryStatusPartial)},
+		{"stopped", api.WorkerResultProvenanceStopped, "partial", string(api.WorkerSummaryStatusFailed)},
+		{"report_missing", api.WorkerResultProvenanceReportMissing, "partial", string(api.WorkerSummaryStatusFailed)},
+		{"spend_limit", api.WorkerResultProvenanceSpendLimit, "partial", string(api.WorkerSummaryStatusFailed)},
+		{"complete_leg_complete", api.WorkerResultProvenanceCompleteLeg, "complete", string(api.WorkerSummaryStatusComplete)},
+		{"complete_leg_blocked", api.WorkerResultProvenanceCompleteLeg, "blocked", string(api.WorkerSummaryStatusPartial)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -302,12 +300,12 @@ func TestSettlementProvenanceAndBlockedFrame(t *testing.T) {
 					AgentType: "implementer", Prompt: "unblock", Brief: "Ship the parser", ExecutionTarget: api.ExecutionTargetLocal,
 				}))
 				_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-2"}, f.worker.WorkerID, workerrecords.RoundSpec{
-					JobID: "job-2", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "use fallback",
+					JobID: "job-2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "use fallback",
 				})
 				testutil.FailErr(t, "admit round 2", err)
 				frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
 				testutil.FailErr(t, "frame after blocked", err)
-				if !ok || frame.PriorLegStatus != "blocked" || frame.StartedBy != workerrecords.StartedByInstruction || frame.DeliveredResult != "" {
+				if !ok || frame.PriorLegStatus != "blocked" || frame.StartedBy != api.WorkerRoundStartedByInstruction || frame.DeliveredResult != "" {
 					t.Fatalf("frame after blocked = %+v ok=%v", frame, ok)
 				}
 			}
@@ -320,21 +318,21 @@ func TestSettlementProvenanceAndBlockedFrame(t *testing.T) {
 // settlement; claim-time re-check refuses withdrawn approval; busy slots queue
 // without refusal.
 func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
-	for _, ref := range []workerstate.NextRefusal{
-		workerstate.RefusalSpendLimit,
-		workerstate.RefusalWorkflowStopped,
-		workerstate.RefusalApprovalWithdrawn,
-		workerstate.RefusalWriteOverlap,
+	for _, ref := range []api.WorkerRoundNextRefused{
+		api.WorkerRoundNextRefusedSpendLimit,
+		api.WorkerRoundNextRefusedWorkflowStopped,
+		api.WorkerRoundNextRefusedApprovalWithdrawn,
+		api.WorkerRoundNextRefusedWriteOverlap,
 	} {
 		t.Run("refusal_"+string(ref), func(t *testing.T) {
 			f := newSettlementFixture(t, 4)
-			f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+			f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
 				return ref, nil
 			}
 			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
 			comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
 				Status:           string(api.WorkerSummaryStatusPartial),
-				Provenance:       workerstate.ResultProvenanceCompleteLeg,
+				Provenance:       api.WorkerResultProvenanceCompleteLeg,
 				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
 			}, claimed.ClaimToken, "", false, "", "", "")
 			testutil.FailErr(t, "complete with refusal", err)
@@ -343,7 +341,7 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 			}
 			rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
 			testutil.FailErr(t, "rounds", err)
-			if len(rounds) != 1 || rounds[0].NextRound != 0 || rounds[0].NextRefused != string(ref) {
+			if len(rounds) != 1 || rounds[0].NextRound != 0 || rounds[0].NextRefused != ref {
 				t.Fatalf("rounds = %+v", rounds)
 			}
 		})
@@ -354,11 +352,11 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}, nil)
 		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
 			Status:           string(api.WorkerSummaryStatusPartial),
-			Provenance:       workerstate.ResultProvenanceCompleteLeg,
+			Provenance:       api.WorkerResultProvenanceCompleteLeg,
 			CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
 		}, claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "", "")
 		testutil.FailErr(t, "complete unsealed", err)
-		if !comp.Committed || comp.NextJobID != "" || comp.NextRefused != workerstate.RefusalResultUnsealed {
+		if !comp.Committed || comp.NextJobID != "" || comp.NextRefused != api.WorkerRoundNextRefusedResultUnsealed {
 			t.Fatalf("completion = %+v, want result_unsealed", comp)
 		}
 	})
@@ -366,13 +364,13 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 	t.Run("storage_error_rolls_back", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
 		storageErr := errors.New("sqlite busy")
-		f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
-			return workerstate.RefusalNone, storageErr
+		f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+			return "", storageErr
 		}
 		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
 		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
 			Status:           string(api.WorkerSummaryStatusPartial),
-			Provenance:       workerstate.ResultProvenanceCompleteLeg,
+			Provenance:       api.WorkerResultProvenanceCompleteLeg,
 			CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
 		}, claimed.ClaimToken, "", false, "", "", "")
 		if !errors.Is(err, storageErr) || comp.Committed {
@@ -394,15 +392,15 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
 		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
 			Status:           string(api.WorkerSummaryStatusPartial),
-			Provenance:       workerstate.ResultProvenanceCompleteLeg,
+			Provenance:       api.WorkerResultProvenanceCompleteLeg,
 			CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
 		}, claimed.ClaimToken, "", false, "", "", "")
 		testutil.FailErr(t, "complete", err)
 		testutil.FailErr(t, "mark delivered", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
 
 		// Withdraw approval between admission and claim.
-		f.check = func(context.Context, SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
-			return workerstate.RefusalApprovalWithdrawn, nil
+		f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+			return api.WorkerRoundNextRefusedApprovalWithdrawn, nil
 		}
 		_, err = f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 		if !errors.Is(err, ErrNoPendingJobs) {
@@ -412,6 +410,14 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 		if !ok || nextJob.Status != api.WorkerStatusFailed {
 			t.Fatalf("refused next job = %+v, want failed", nextJob)
 		}
+		if nextJob.Failure == nil || nextJob.Failure.NextRefused != api.WorkerRoundNextRefusedApprovalWithdrawn {
+			t.Fatalf("refused next job failure = %+v, want next_refused=approval_withdrawn", nextJob.Failure)
+		}
+		rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "rounds after claim refusal", err)
+		if len(rounds) != 2 || rounds[0].NextRound != 2 || rounds[0].NextRefused != "" {
+			t.Fatalf("earlier round lost next_round: %+v", rounds)
+		}
 	})
 
 	t.Run("busy_slots_queues_without_refusal", func(t *testing.T) {
@@ -420,7 +426,7 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 		// Occupy the sole slot with another running job after job-1 settles.
 		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
 			Status:           string(api.WorkerSummaryStatusPartial),
-			Provenance:       workerstate.ResultProvenanceCompleteLeg,
+			Provenance:       api.WorkerResultProvenanceCompleteLeg,
 			CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
 		}, claimed.ClaimToken, "", false, "", "", "")
 		testutil.FailErr(t, "complete", err)
@@ -457,16 +463,23 @@ func (r *continuationTrackingRunner) PromptWorker(ctx context.Context, sessionID
 
 func (r *continuationTrackingRunner) PromptWorkerContinuation(ctx context.Context, sessionID, jobID, text string) (*promptresult.Result, error) {
 	r.continuationCalls = append(r.continuationCalls, text)
-	return r.assignmentHistoryRunner.Prompt(ctx, sessionID, text)
+	return r.Prompt(ctx, sessionID, text)
+}
+
+type stubSettlementRounds map[string]bool
+
+func (m stubSettlementRounds) AdmittedBySettlement(_ context.Context, jobID string) (bool, error) {
+	return m[jobID], nil
 }
 
 func TestContinuationEntryStoredOnceAcrossRetries(t *testing.T) {
 	t.Run("first_attempt_submits_host_continuation_entry", func(t *testing.T) {
 		runner := &continuationTrackingRunner{}
 		exec := newTestWorkerExecutor(t, runner)
+		exec.SettlementRounds = stubSettlementRounds{"job-2": true}
 		_, err := exec.Execute(t.Context(), api.WorkerTask{
 			ID: "job-2", ParentSessionID: "parent-1", ChildSessionID: "child-1",
-			SpawnReason: api.SpawnReasonCloseout, Prompt: "", Brief: "Ship the parser",
+			Prompt: "", Brief: "Ship the parser",
 			AgentType: "implementer",
 		}, WorkerRunContext{ProjectDir: "/p"})
 		testutil.FailErr(t, "execute continuation", err)
@@ -484,9 +497,10 @@ func TestContinuationEntryStoredOnceAcrossRetries(t *testing.T) {
 			{ID: "cont-1", Role: api.MessageRoleUser, WorkerID: "job-2", Content: "stored entry", Kind: api.MessageKindWorkerContinuation},
 		}
 		exec := newTestWorkerExecutor(t, runner)
+		exec.SettlementRounds = stubSettlementRounds{"job-2": true}
 		_, err := exec.Execute(t.Context(), api.WorkerTask{
 			ID: "job-2", ParentSessionID: "parent-1", ChildSessionID: "child-1",
-			SpawnReason: api.SpawnReasonCloseout, Prompt: "entry", Brief: "Ship the parser",
+			Prompt: "", Brief: "Ship the parser",
 			AgentType: "implementer", Attempt: 2,
 		}, WorkerRunContext{ProjectDir: "/p"})
 		testutil.FailErr(t, "execute continuation retry", err)

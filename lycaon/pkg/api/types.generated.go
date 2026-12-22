@@ -13005,6 +13005,8 @@ type WorkerFailure struct {
 	Scope NoticeScope `json:"scope,omitempty"`
 	// Which declared resolution produced `tier`/`scope`.
 	Resolution string `json:"resolution,omitempty"`
+	// Policy refusal that prevented a settlement-admitted round from claiming.
+	NextRefused WorkerRoundNextRefused `json:"next_refused,omitempty"`
 }
 
 // WorkerFindingDisposition
@@ -13185,11 +13187,11 @@ type WorkerResult struct {
 	Status           string                  `json:"status,omitempty"`
 	HintCode         string                  `json:"hint_code,omitempty"`
 	// Host-recorded origin of the result.
-	Provenance string `json:"provenance,omitempty"`
+	Provenance WorkerResultProvenance `json:"provenance,omitempty"`
 	// Round ordinal admitted in this round's settlement. Absent when none was.
 	NextRound int `json:"next_round,omitempty"`
 	// Why a round called for at settlement was not admitted. Absent when none was refused.
-	NextRefused    WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	NextRefused WorkerRoundNextRefused `json:"next_refused,omitempty"`
 	PolicyFeedback *WorkerPolicyFeedback  `json:"policy_feedback,omitempty"`
 }
 

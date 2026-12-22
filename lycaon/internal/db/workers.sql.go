@@ -1359,6 +1359,21 @@ func (q *Queries) InsertWorkerWorkspacePreparation(ctx context.Context, arg Inse
 	return err
 }
 
+const isSettlementAdmittedRoundJob = `-- name: IsSettlementAdmittedRoundJob :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
+    WHERE cur.job_id = ?
+) AS INTEGER)
+`
+
+func (q *Queries) IsSettlementAdmittedRoundJob(ctx context.Context, jobID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, isSettlementAdmittedRoundJob, jobID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const latestRoundJobForJob = `-- name: LatestRoundJobForJob :one
 SELECT CAST(COALESCE((SELECT latest.job_id FROM worker_rounds origin
     JOIN worker_rounds latest ON latest.worker_id = origin.worker_id

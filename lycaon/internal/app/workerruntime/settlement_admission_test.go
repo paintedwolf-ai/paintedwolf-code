@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 type unapprovedBlueprints struct{}
@@ -31,7 +31,7 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	ref, err := rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: "missing",
 	})
-	if err != nil || ref != workerstate.RefusalNone {
+	if err != nil || ref != "" {
 		t.Fatalf("without plan = (%q, %v), want none", ref, err)
 	}
 
@@ -47,7 +47,7 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	ref, err = rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: w.WorkerID, ScopeMode: workerrecords.ScopeWrite,
 	})
-	if err != nil || ref != workerstate.RefusalNone {
+	if err != nil || ref != "" {
 		t.Fatalf("plain worker = (%q, %v), want none", ref, err)
 	}
 
@@ -60,7 +60,7 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	ref, err = rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: bp.WorkerID, ScopeMode: workerrecords.ScopeWrite,
 	})
-	if err != nil || ref != workerstate.RefusalApprovalWithdrawn {
+	if err != nil || ref != wire.WorkerRoundNextRefusedApprovalWithdrawn {
 		t.Fatalf("unapproved blueprint worker = (%q, %v), want approval_withdrawn", ref, err)
 	}
 
@@ -68,7 +68,7 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	ref, err = rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: "no-such-worker",
 	})
-	if err == nil || ref != workerstate.RefusalNone {
+	if err == nil || ref != "" {
 		t.Fatalf("missing worker = (%q, %v), want error", ref, err)
 	}
 }
@@ -77,33 +77,33 @@ func TestClassifyAdmissionRefusal(t *testing.T) {
 	cases := []struct {
 		name    string
 		err     error
-		wantRef workerstate.NextRefusal
+		wantRef wire.WorkerRoundNextRefused
 		wantErr bool
 	}{
 		{
 			name:    "blueprint_not_found",
 			err:     &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": "blueprint_not_found"}},
-			wantRef: workerstate.RefusalApprovalWithdrawn,
+			wantRef: wire.WorkerRoundNextRefusedApprovalWithdrawn,
 		},
 		{
 			name:    "plan_not_approved",
 			err:     &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": "plan_not_approved"}},
-			wantRef: workerstate.RefusalApprovalWithdrawn,
+			wantRef: wire.WorkerRoundNextRefusedApprovalWithdrawn,
 		},
 		{
 			name:    "implement_workflow_not_ready",
 			err:     &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": "implement_workflow_not_ready"}},
-			wantRef: workerstate.RefusalApprovalWithdrawn,
+			wantRef: wire.WorkerRoundNextRefusedApprovalWithdrawn,
 		},
 		{
 			name:    "workflow_run_not_runnable",
 			err:     &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": "workflow_run_not_runnable"}},
-			wantRef: workerstate.RefusalWorkflowStopped,
+			wantRef: wire.WorkerRoundNextRefusedWorkflowStopped,
 		},
 		{
 			name:    "blueprint_write_path_overlap",
 			err:     &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": "blueprint_write_path_overlap"}},
-			wantRef: workerstate.RefusalWriteOverlap,
+			wantRef: wire.WorkerRoundNextRefusedWriteOverlap,
 		},
 		{
 			name:    "unknown_reject_reason_returns_error",
@@ -120,7 +120,7 @@ func TestClassifyAdmissionRefusal(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := classifyAdmissionRefusal(tc.err)
 			if tc.wantErr {
-				if err == nil || got != workerstate.RefusalNone {
+				if err == nil || got != "" {
 					t.Fatalf("classifyAdmissionRefusal = (%q, %v), want error", got, err)
 				}
 				return

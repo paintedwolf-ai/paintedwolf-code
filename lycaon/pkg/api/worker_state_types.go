@@ -82,3 +82,15 @@ const (
 	WorkerRoundNextRefusedWriteOverlap       WorkerRoundNextRefused = "write_overlap"
 	WorkerRoundNextRefusedCoordinationDenied WorkerRoundNextRefused = "coordination_denied"
 )
+
+// WorkerResultProvenance names the host-recorded origin of a worker result.
+type WorkerResultProvenance string
+
+const (
+	WorkerResultProvenanceCompleteLeg       WorkerResultProvenance = "complete_leg"
+	WorkerResultProvenanceCancelCompleteLeg WorkerResultProvenance = "cancel_complete_leg"
+	WorkerResultProvenanceDecisionPending   WorkerResultProvenance = "decision_pending"
+	WorkerResultProvenanceStopped           WorkerResultProvenance = "stopped"
+	WorkerResultProvenanceReportMissing     WorkerResultProvenance = "report_missing"
+	WorkerResultProvenanceSpendLimit        WorkerResultProvenance = "spend_limit"
+)

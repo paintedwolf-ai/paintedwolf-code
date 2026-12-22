@@ -28359,7 +28359,7 @@ components:
         hint_code:
           type: string
         provenance:
-          type: string
+          $ref: '#/components/schemas/WorkerResultProvenance'
           description: Host-recorded origin of the result.
         next_round:
           type: integer
@@ -34598,6 +34598,25 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerDiffStat'
+    WorkerResultProvenance:
+      type: string
+      enum:
+        - complete_leg
+        - cancel_complete_leg
+        - decision_pending
+        - stopped
+        - report_missing
+        - spend_limit
+    WorkerRoundNextRefused:
+      type: string
+      enum:
+        - spend_limit
+        - workflow_stopped
+        - approval_withdrawn
+        - results_waiting
+        - result_unsealed
+        - write_overlap
+        - coordination_denied
     WorkerFailure:
       x-go-generate: true
       type: object
@@ -34635,6 +34654,9 @@ components:
         resolution:
           type: string
           description: Which declared resolution produced `tier`/`scope`.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Policy refusal that prevented a settlement-admitted round from claiming.
     ApprovalPathAccess:
       type: string
       enum:

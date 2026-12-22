@@ -260,7 +260,7 @@ func TestStopOrderedOnWorkerRowAndNamedEarlierJob(t *testing.T) {
 		}
 		testutil.FailErr(t, "insert job2", f.q.store.InsertTask(t.Context(), job2))
 		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-after-stop"}, f.worker.WorkerID, workerrecords.RoundSpec{
-			JobID: job2.ID, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "carry on",
+			JobID: job2.ID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "carry on",
 		})
 		testutil.FailErr(t, "admit round after stop", err)
 		w, err = f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
@@ -332,7 +332,7 @@ func TestLimitsBelongToWorkerAcrossRounds(t *testing.T) {
 	}
 	testutil.FailErr(t, "insert job2", f.q.store.InsertTask(t.Context(), job2))
 	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-job2"}, f.worker.WorkerID, workerrecords.RoundSpec{
-		JobID: job2.ID, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "try another way",
+		JobID: job2.ID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "try another way",
 	})
 	testutil.FailErr(t, "admit job2", err)
 	claimed2, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
@@ -391,7 +391,7 @@ func TestResultsAheadBoundsChain(t *testing.T) {
 					claimed, err = f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 					testutil.FailErr(t, fmt.Sprintf("claim round %d", round+1), err)
 				} else {
-					if comp.NextJobID != "" || comp.NextRefused != workerstate.RefusalResultsWaiting {
+					if comp.NextJobID != "" || comp.NextRefused != api.WorkerRoundNextRefusedResultsWaiting {
 						t.Fatalf("round %d: expected results_waiting refusal, got %+v", round, comp)
 					}
 				}
@@ -482,7 +482,7 @@ func TestAdjustWorkerSettingsWithoutSideEffects(t *testing.T) {
 	// Next settlement uses the lowered value (0) and stops with results_waiting.
 	comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", false, "", "", "")
 	testutil.FailErr(t, "complete round 1", err)
-	if comp.NextJobID != "" || comp.NextRefused != workerstate.RefusalResultsWaiting {
+	if comp.NextJobID != "" || comp.NextRefused != api.WorkerRoundNextRefusedResultsWaiting {
 		t.Fatalf("expected results_waiting after lowering to 0, got %+v", comp)
 	}
 

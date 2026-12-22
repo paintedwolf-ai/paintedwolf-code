@@ -42,76 +42,28 @@ type SettlementAdmissionRequest struct {
 // approval, workflow runnability, write overlap) for a settlement-admitted
 // round. A non-empty refusal records next_refused; a non-nil error is a
 // storage/infrastructure failure that rolls settlement back.
-type SettlementAdmissionCheck func(ctx context.Context, req SettlementAdmissionRequest) (workerstate.NextRefusal, error)
+type SettlementAdmissionCheck func(ctx context.Context, req SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error)
 
-// ContinuationEntryFacts are the typed host facts stored once on a
-// continuation job and rendered through the worker-continuation pack template.
-type ContinuationEntryFacts struct {
-	Brief                string   `json:"brief,omitempty"`
-	DeliveredResult      string   `json:"delivered_result,omitempty"`
-	OpeningInstructions  []string `json:"opening_instructions,omitempty"`
-	CarriedSubscriptions []string `json:"carried_subscriptions,omitempty"`
+// ClaimRefusalError records a policy refusal evaluated when claiming a
+// settlement-admitted round so the stored failure carries the refusal value.
+type ClaimRefusalError struct {
+	Refusal api.WorkerRoundNextRefused
 }
 
-// ToMap projects ContinuationEntryFacts to the declared inject.worker_continuation
-// envelope variables.
-func (f ContinuationEntryFacts) ToMap() map[string]any {
-	brief := strings.TrimSpace(f.Brief)
-	var cleaned []string
-	for _, inst := range f.OpeningInstructions {
-		if s := strings.TrimSpace(inst); s != "" {
-			cleaned = append(cleaned, s)
-		}
+func (e *ClaimRefusalError) Error() string {
+	if e == nil || e.Refusal == "" {
+		return "continuation round refused at claim"
 	}
-	var carried []string
-	for _, handle := range f.CarriedSubscriptions {
-		if s := strings.TrimSpace(handle); s != "" {
-			carried = append(carried, s)
-		}
-	}
-	return map[string]any{
-		"has_brief":                  brief != "",
-		"brief":                      brief,
-		"delivered_result":           strings.TrimSpace(f.DeliveredResult),
-		"opening_instruction_count":  len(cleaned),
-		"opening_instructions":       cleaned,
-		"has_carried_subscriptions":  len(carried) > 0,
-		"carried_subscription_count": len(carried),
-		"carried_subscriptions":      carried,
-	}
-}
-
-// MarshalContinuationEntryFacts serializes typed continuation facts for storage
-// on the admitted job.
-func MarshalContinuationEntryFacts(facts ContinuationEntryFacts) string {
-	raw, err := json.Marshal(facts)
-	if err != nil {
-		return "{}"
-	}
-	return string(raw)
-}
-
-// ParseContinuationEntryFacts decodes continuation facts stored on a job,
-// falling back to the job's standing brief when empty.
-func ParseContinuationEntryFacts(raw, fallbackBrief string) ContinuationEntryFacts {
-	var facts ContinuationEntryFacts
-	if s := strings.TrimSpace(raw); s != "" {
-		_ = json.Unmarshal([]byte(s), &facts)
-	}
-	if strings.TrimSpace(facts.Brief) == "" {
-		facts.Brief = strings.TrimSpace(fallbackBrief)
-	}
-	return facts
+	return "continuation round refused at claim: " + string(e.Refusal)
 }
 
 // RenderWorkerContinuationEntry renders the host continuation opening entry
-// from typed facts through the worker-continuation pack template.
+// through the worker-continuation pack template.
 func RenderWorkerContinuationEntry(
 	ctx context.Context,
 	renderer *prompts.InjectRenderer,
 	reader prompts.Reader,
 	sessionID string,
-	facts ContinuationEntryFacts,
 ) (string, error) {
 	if renderer == nil {
 		return "", fmt.Errorf("inject renderer not configured")
@@ -119,7 +71,7 @@ func RenderWorkerContinuationEntry(
 	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerContinuation, anchor.MatchContext{
 		Surface:   "worker",
 		SessionID: sessionID,
-	}, renderer, reader, facts.ToMap())
+	}, renderer, reader, nil)
 	if err != nil {
 		return "", err
 	}
@@ -129,14 +81,14 @@ func RenderWorkerContinuationEntry(
 type settlementOutcome struct {
 	nextJobID   string
 	nextRound   int64
-	nextRefused workerstate.NextRefusal
+	nextRefused api.WorkerRoundNextRefused
 }
 
 func (s *SQLStore) settleWorkerRoundTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	q *db.Queries,
-	jobID, resultID string,
+	jobID, _ string,
 	result api.WorkerResult,
 	mergeStatus api.WorkerMergeStatus,
 	overlayPath, checkpointID, completedAt string,
@@ -168,31 +120,15 @@ func (s *SQLStore) settleWorkerRoundTx(
 	changedFiles := mergeStatus == api.WorkerMergeStatusPending
 	resultSealed := !changedFiles || checkpointID != "" || overlayPath != ""
 
-	unhandled, err := q.CountWorkerUnhandledResults(ctx, w.ID)
-	if err != nil {
-		return settlementOutcome{}, err
-	}
-
-	var opening workerrecords.OutstandingPage
-	if s.records != nil {
-		opening, err = s.records.ListOutstandingWorkerInstructionsTx(ctx, tx, w.ID, workerrecords.MaxFrameInstructions, workerrecords.MaxFrameInstructionBytes)
-		if err != nil {
-			return settlementOutcome{}, err
-		}
-	}
-
 	facts := workerstate.SettlementFacts{
 		JobCanceled:             settledRow.CancelRequestedAt.Valid || result.Status == string(api.WorkerStatusCanceled),
 		JobFailed:               result.Status == string(api.WorkerSummaryStatusFailed),
-		Provenance:              strings.TrimSpace(result.Provenance),
+		Provenance:              api.WorkerResultProvenance(strings.TrimSpace(string(result.Provenance))),
 		LegStatus:               legStatus,
-		OutstandingInstructions: len(opening.Messages),
+		OutstandingInstructions: 0,
 		WorkerClosed:            w.ClosedAt.Valid,
-		StopRequested:           w.StopRequestedAt.Valid,
 		ChangedFiles:            changedFiles,
 		ResultSealed:            resultSealed,
-		ResultsAhead:            int(w.ResultsAhead),
-		UnhandledResults:        int(unhandled),
 	}
 
 	pre := workerstate.DecideSettlement(facts)
@@ -240,12 +176,8 @@ func (s *SQLStore) settleWorkerRoundTx(
 		return settlementOutcome{}, err
 	}
 
-	openingBodies := make([]string, 0, len(opening.Messages))
-	for _, m := range opening.Messages {
-		openingBodies = append(openingBodies, m.Body)
-	}
-	nextTask := buildContinuationTask(settledTask, nextJobID, resultID, openingBodies)
-	if err := insertTask(ctx, q, nextTask); err != nil {
+	nextTask := buildContinuationTask(settledTask, nextJobID)
+	if err := insertTask(ctx, q, nextTask, true); err != nil {
 		return settlementOutcome{}, err
 	}
 
@@ -264,7 +196,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	}
 	receipt, err := s.records.AdmitRoundTx(ctx, tx, hostActor, "settlement:"+jobID, w.ID, workerrecords.RoundSpec{
 		JobID:           nextJobID,
-		StartedBy:       workerrecords.RoundStartedBy(decision.StartedBy),
+		StartedBy:       decision.StartedBy,
 		ExecutionTarget: target,
 		ReviewSubject:   reviewSubject,
 	})
@@ -280,7 +212,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	return settlementOutcome{nextJobID: nextJobID, nextRound: receipt.Ordinal}, nil
 }
 
-func buildContinuationTask(settled *api.WorkerTask, nextJobID, deliveredResultID string, openingInstructions []string) api.WorkerTask {
+func buildContinuationTask(settled *api.WorkerTask, nextJobID string) api.WorkerTask {
 	var scopeCopy *api.TaskScope
 	if settled.Scope != nil {
 		cp := *settled.Scope
@@ -307,9 +239,7 @@ func buildContinuationTask(settled *api.WorkerTask, nextJobID, deliveredResultID
 		RunnerID:        settled.RunnerID,
 		AgentType:       settled.AgentType,
 		Status:          api.WorkerStatusPending,
-		SpawnReason:     api.SpawnReasonCloseout,
 		Brief:           settled.Brief,
-		Prompt:          MarshalContinuationEntryFacts(ContinuationEntryFacts{Brief: settled.Brief, DeliveredResult: deliveredResultID, OpeningInstructions: openingInstructions}),
 		Files:           append([]string(nil), settled.Files...),
 		Scope:           scopeCopy,
 	}

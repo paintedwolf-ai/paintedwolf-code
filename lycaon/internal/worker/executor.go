@@ -54,6 +54,13 @@ type LocalWorkerExecutor struct {
 	Reports              ChangeReportDeps
 	Waits                *awaitstore.Store
 	CarriedSubscriptions func(ctx context.Context, childSessionID, jobID string) []string
+	SettlementRounds     SettlementRoundReader
+}
+
+// SettlementRoundReader reports whether a job runs a round admitted at
+// settlement (an earlier round's next_round names this round).
+type SettlementRoundReader interface {
+	AdmittedBySettlement(ctx context.Context, jobID string) (bool, error)
 }
 
 type WorkerExecutionSessions interface {
@@ -128,14 +135,13 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if err != nil {
 		return api.WorkerResult{}, fmt.Errorf("worker task preamble reader: %w", err)
 	}
-	isContinuation := task.SpawnReason == api.SpawnReasonCloseout
+	isContinuation, err := e.isSettlementAdmitted(ctx, task.ID)
+	if err != nil {
+		return api.WorkerResult{}, fmt.Errorf("worker settlement round lookup: %w", err)
+	}
 	var prompt string
 	if isContinuation {
-		facts := ParseContinuationEntryFacts(task.Prompt, task.Brief)
-		if e.CarriedSubscriptions != nil && strings.TrimSpace(task.ChildSessionID) != "" {
-			facts.CarriedSubscriptions = e.CarriedSubscriptions(ctx, task.ChildSessionID, task.ID)
-		}
-		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, preambleReader, parentID, facts)
+		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, preambleReader, parentID)
 		if err != nil {
 			return api.WorkerResult{}, fmt.Errorf("worker continuation entry: %w", err)
 		}
@@ -242,6 +248,13 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 }
 
 // Retries reuse the job's persisted assignment or continuation entry.
+func (e *LocalWorkerExecutor) isSettlementAdmitted(ctx context.Context, jobID string) (bool, error) {
+	if e.SettlementRounds == nil {
+		return false, nil
+	}
+	return e.SettlementRounds.AdmittedBySettlement(ctx, jobID)
+}
+
 func (e *LocalWorkerExecutor) assignmentForReusedChild(ctx context.Context, childID, jobID, prompt string) (string, error) {
 	messages, err := e.Transcripts.GetWorkerJobMessages(ctx, childID, jobID)
 	if err != nil {
@@ -354,7 +367,7 @@ func ApplyEnqueueDefaults(task *api.WorkerTask, scope project.ProjectScope, cfg 
 	if task == nil {
 		return fmt.Errorf("task required")
 	}
-	if err := normalizeWorkerInstructions(task); err != nil {
+	if err := normalizeWorkerInstructions(task, false); err != nil {
 		return err
 	}
 	if strings.TrimSpace(scope.ProjectID) == "" {
@@ -388,9 +401,9 @@ func ApplyEnqueueDefaults(task *api.WorkerTask, scope project.ProjectScope, cfg 
 	return nil
 }
 
-func normalizeWorkerInstructions(task *api.WorkerTask) error {
+func normalizeWorkerInstructions(task *api.WorkerTask, allowEmptyPrompt bool) error {
 	task.Prompt = strings.TrimSpace(task.Prompt)
-	if task.Prompt == "" && task.SpawnReason != api.SpawnReasonCloseout {
+	if task.Prompt == "" && !allowEmptyPrompt {
 		return fmt.Errorf("worker prompt required")
 	}
 	task.Brief = strings.TrimSpace(task.Brief)

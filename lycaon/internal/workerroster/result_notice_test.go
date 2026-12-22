@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -107,7 +106,7 @@ func TestResultNoticeIncludesNextRoundAndNextRefused(t *testing.T) {
 	_, err = db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
 		SettledAt:    db.NullString(timelayout.Format(time.Now().UTC())),
 		CheckpointID: "cp-refused",
-		NextRefused:  string(workerstate.RefusalResultsWaiting),
+		NextRefused:  string(api.WorkerRoundNextRefusedResultsWaiting),
 		JobID:        "job-refused",
 	})
 	testutil.FailErr(t, "settle next_refused", err)
@@ -117,7 +116,7 @@ func TestResultNoticeIncludesNextRoundAndNextRefused(t *testing.T) {
 	}}
 	notice, ok, err = f.source.ResultNotice(t.Context(), "job-refused")
 	testutil.FailErr(t, "ResultNotice next_refused", err)
-	if !ok || notice["next_refused"] != string(workerstate.RefusalResultsWaiting) {
-		t.Fatalf("next_refused notice = %#v, want next_refused=%q", notice, workerstate.RefusalResultsWaiting)
+	if !ok || notice["next_refused"] != string(api.WorkerRoundNextRefusedResultsWaiting) {
+		t.Fatalf("next_refused notice = %#v, want next_refused=%q", notice, api.WorkerRoundNextRefusedResultsWaiting)
 	}
 }

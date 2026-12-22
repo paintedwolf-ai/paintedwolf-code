@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
-	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func configRoot(t *testing.T) string {
@@ -55,7 +55,7 @@ func TestWorkerResultNoticeRendersEveryShape(t *testing.T) {
 		"continuing part": {"worker": "fixer", "leg_status": "partial", "result_handle": "result-3",
 			"next_round": 2, "changed": []string{"src/b.go"}},
 		"refused next": {"worker": "fixer", "leg_status": "partial", "result_handle": "result-4",
-			"next_refused": string(workerstate.RefusalResultsWaiting), "changed": []string{"src/c.go"}},
+			"next_refused": string(api.WorkerRoundNextRefusedResultsWaiting), "changed": []string{"src/c.go"}},
 		"blocked": {"worker": "fixer", "leg_status": "blocked", "result_handle": "result-5",
 			"changed": []string(nil)},
 		"no result": {"worker": "fixer", "leg_status": "failed", "changed": []string(nil)},

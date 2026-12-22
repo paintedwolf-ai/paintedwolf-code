@@ -51,7 +51,7 @@ func TestWC04RenderMatrix(t *testing.T) {
 			{
 				name: "dispatch/brief-only/fresh/default-0",
 				frame: inject.WorkerRoundFrame{
-					Ordinal: 1, StartedBy: string(workerrecords.StartedByDispatch),
+					Ordinal: 1, StartedBy: string(api.WorkerRoundStartedByDispatch),
 					Charter:      api.WorkerTaskCharter{Goal: "Fix parser."},
 					ResultsAhead: workerrecords.DefaultResultsAhead, UnhandledResults: 0,
 				},
@@ -59,7 +59,7 @@ func TestWC04RenderMatrix(t *testing.T) {
 			{
 				name: "instruction/brief+one/retained-open/prior-blocked/default-1",
 				frame: inject.WorkerRoundFrame{
-					Ordinal: 2, StartedBy: string(workerrecords.StartedByInstruction),
+					Ordinal: 2, StartedBy: string(api.WorkerRoundStartedByInstruction),
 					Charter:      api.WorkerTaskCharter{Goal: "Fix parser."},
 					Instructions: []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Use the helper."}},
 					Workspace:    "retained", PriorChange: "open", EarlierResults: []string{"res-1"},
@@ -69,7 +69,7 @@ func TestWC04RenderMatrix(t *testing.T) {
 			{
 				name: "continuation/brief+two/retained-shelved/delivered/carried-2/at-limit",
 				frame: inject.WorkerRoundFrame{
-					Ordinal: 3, StartedBy: string(workerrecords.StartedByContinuation),
+					Ordinal: 3, StartedBy: string(api.WorkerRoundStartedByContinuation),
 					Charter:      api.WorkerTaskCharter{Goal: "Fix parser."},
 					Instructions: []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Keep API."}, {Worker: "coordinator", Seq: 2, Body: "Add tests."}},
 					Workspace:    "retained", PriorChange: "shelved", EarlierResults: []string{"res-1", "res-2"},
@@ -81,7 +81,7 @@ func TestWC04RenderMatrix(t *testing.T) {
 			{
 				name: "continuation/instructions-only/refreshed-landed/zero-ahead",
 				frame: inject.WorkerRoundFrame{
-					Ordinal: 2, StartedBy: string(workerrecords.StartedByContinuation),
+					Ordinal: 2, StartedBy: string(api.WorkerRoundStartedByContinuation),
 					Instructions:    []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Proceed to part 2."}},
 					Workspace:       "refreshed", PriorChange: "landed", EarlierResults: []string{"res-1"},
 					DeliveredResult: "res-1", PriorLegStatus: "partial",
@@ -91,7 +91,7 @@ func TestWC04RenderMatrix(t *testing.T) {
 			{
 				name: "instruction/brief-only/reset-rejected/high-below",
 				frame: inject.WorkerRoundFrame{
-					Ordinal: 2, StartedBy: string(workerrecords.StartedByInstruction),
+					Ordinal: 2, StartedBy: string(api.WorkerRoundStartedByInstruction),
 					Charter:        api.WorkerTaskCharter{Goal: "Fix parser."},
 					Workspace:      "reset", PriorChange: "rejected", EarlierResults: []string{"res-1"},
 					PriorLegStatus: "complete", ResultsAhead: 20, UnhandledResults: 5,
