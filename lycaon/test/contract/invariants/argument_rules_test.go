@@ -9,6 +9,8 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
+// argumentCase swaps one $ in a module-relative Go file. Support files
+// use repository-relative paths. The ordinary site is file:probe.
 type argumentCase struct {
 	rule, file, source string
 	bad, good          string
@@ -23,11 +25,14 @@ func (tc argumentCase) check(t *testing.T) {
 
 func (tc argumentCase) checkFamily(t *testing.T, family invariants.Family) {
 	t.Helper()
-	tc.checkSite(t, family, "probe")
+	tc.checkKey(t, family, tc.file+":probe")
 }
 
-func (tc argumentCase) checkSite(t *testing.T, family invariants.Family, fn string) {
+func (tc argumentCase) checkKey(t *testing.T, family invariants.Family, key string) {
 	t.Helper()
+	if !strings.Contains(tc.source, "$") || tc.bad == tc.good {
+		t.Fatalf("%s needs a distinct seed and control", tc.rule)
+	}
 	rule := invariantstest.Bare(invariantstest.Rule(t, family, tc.rule))
 	for _, pair := range []struct {
 		value string
@@ -43,7 +48,7 @@ func (tc argumentCase) checkSite(t *testing.T, family invariants.Family, fn stri
 			result := invariants.Evaluate(c, rule)
 			invariantstest.Expect(t, result, pair.want, 1)
 			if pair.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, tc.file+":"+fn)
+				invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, key)
 			}
 		})
 	}
@@ -204,5 +209,5 @@ func toolOutputIndex() {}
 			"lycaon/internal/llm/compaction/tool_wire_compact.go":     "package compaction\n",
 		},
 	}
-	tc.checkSite(t, forbiddencalls.Family, "strategyFor")
+	tc.checkKey(t, forbiddencalls.Family, tc.file+":strategyFor")
 }
