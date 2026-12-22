@@ -111,6 +111,7 @@ type readParseCacheEntry struct {
 func evaluateReadContext(
 	ctx context.Context,
 	in EvaluateInput,
+	available int,
 	priorDelivered map[turnReadKey]lineSet,
 	claimedReads map[turnUnitKey]struct{},
 ) (readCandidate, bool) {
@@ -125,7 +126,7 @@ func evaluateReadContext(
 		if ctx.Err() != nil {
 			return readCandidate{}, false
 		}
-		cand, ok := evaluateReadWindow(ctx, in, w, priorDelivered, claimedReads, invParsed)
+		cand, ok := evaluateReadWindow(ctx, in, w, available, priorDelivered, claimedReads, invParsed)
 		if !ok {
 			continue
 		}
@@ -141,6 +142,7 @@ func evaluateReadWindow(
 	ctx context.Context,
 	in EvaluateInput,
 	w guidance.SourceNavReadWindow,
+	available int,
 	priorDelivered map[turnReadKey]lineSet,
 	claimedReads map[turnUnitKey]struct{},
 	invParsed map[readParseKey]readParseCacheEntry,
@@ -218,7 +220,7 @@ func evaluateReadWindow(
 		return readCandidate{}, false
 	}
 
-	summary := formatReadContextSummary(ctx, rel, w.FirstLine, w.LastLine, unit, variant)
+	summary := formatReadContextSummary(ctx, rel, w.FirstLine, w.LastLine, unit, variant, available)
 	if summary == "" {
 		return readCandidate{}, false
 	}
@@ -332,18 +334,18 @@ func readCandidateLess(a, b readCandidate) bool {
 	return a.lastLine < b.lastLine
 }
 
-func formatReadContextSummary(ctx context.Context, path string, readFirst, readLast int, unit repomap.StructuralUnit, variant string) string {
+func formatReadContextSummary(ctx context.Context, path string, readFirst, readLast int, unit repomap.StructuralUnit, variant string, available int) string {
 	cleanPath := sanitizeDisplay(path)
 	cleanKind := sanitizeDisplay(unit.Kind)
 	cleanName := sanitizeDisplay(unit.Name)
 	if cleanPath == "" || cleanKind == "" {
 		return ""
 	}
-	return fitSummary(ctx, "source-nav/read", map[string]any{
+	return fitSummary(ctx, PolicyReadContext, "source-nav/read", map[string]any{
 		"path": cleanPath, "kind": cleanKind, "name": cleanName,
 		"missing_name": variant == VariantMissingName && cleanName != "",
 		"named":        unit.Named && cleanName != "",
 		"read_first":   readFirst, "read_last": readLast,
 		"first": unit.FirstLine, "last": unit.LastLine, "name_line": unit.NameLine,
-	}, MaxNoteBytes, "")
+	}, available, "")
 }

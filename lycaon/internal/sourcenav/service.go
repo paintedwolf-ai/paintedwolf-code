@@ -86,6 +86,7 @@ type Service struct {
 	sessionGen    map[string]uint64
 	turnGen       map[string]uint64
 	activeTurn    map[string]string
+	retiredTurns  map[string]map[string]struct{}
 	delivered     map[turnReadKey]lineSet
 	emittedReads  map[turnUnitKey]struct{}
 	inFlightReads map[turnUnitKey]uint64
@@ -115,6 +116,7 @@ func NewServiceWithForegroundDeadline(captures *navcapture.CaptureIndex, manifes
 		sessionGen:    make(map[string]uint64),
 		turnGen:       make(map[string]uint64),
 		activeTurn:    make(map[string]string),
+		retiredTurns:  make(map[string]map[string]struct{}),
 		delivered:     make(map[turnReadKey]lineSet),
 		emittedReads:  make(map[turnUnitKey]struct{}),
 		inFlightReads: make(map[turnUnitKey]uint64),
@@ -124,11 +126,33 @@ func NewServiceWithForegroundDeadline(captures *navcapture.CaptureIndex, manifes
 	}
 }
 
+// BeginTurn establishes explicit turn ownership for sessionID, retiring any
+// previously active turn and evicting its per-turn state without relying on
+// lexical ordering of opaque turn IDs. Retired turn IDs are ignored.
+func (s *Service) BeginTurn(sessionID, turnID string) {
+	if s == nil || sessionID == "" || turnID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.sessionGen[sessionID]; !ok {
+		s.sessionGen[sessionID] = s.nextGenerationLocked()
+		s.turnGen[sessionID] = s.nextGenerationLocked()
+	}
+	if s.isRetiredTurnLocked(sessionID, turnID) {
+		return
+	}
+	s.advanceTurnLocked(sessionID, turnID)
+}
+
 func (s *Service) deliveredOnlyPending(in EvaluateInput, deliveredReads []deliveredReadRecord) (PendingNote, bool) {
 	if len(deliveredReads) == 0 {
 		return PendingNote{}, false
 	}
-	sessGen, tGen, _, _, _ := s.snapshotState(in)
+	sessGen, tGen, _, _, _, ok := s.snapshotState(in)
+	if !ok {
+		return PendingNote{}, false
+	}
 	return PendingNote{
 		sessionID:      in.SessionID,
 		turnID:         in.TurnID,
@@ -183,7 +207,11 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	}
 
 	// Snapshot read/area dedup state and generations briefly; release mutex before I/O or parsing.
-	sessGen, tGen, priorDelivered, claimedReads, claimedAreas := s.snapshotState(in)
+	// Late Prepare calls for a retired turn are fenced without disturbing current-turn state.
+	sessGen, tGen, priorDelivered, claimedReads, claimedAreas, ok := s.snapshotState(in)
+	if !ok {
+		return PendingNote{}, false
+	}
 
 	pending := PendingNote{
 		sessionID:      in.SessionID,
@@ -209,7 +237,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 
 	// Priority 1: SOURCE_WRITE_CALLS (changed callable declarations).
 	if evalCtx.Err() == nil && in.policyEnabled(PolicyWriteCalls) && len(in.Observation.Writes) > 0 {
-		if note, ok := evaluateWriteCalls(ctx, evalCtx, in, s.captures, s.manifests, publish); ok && (foregroundActive(evalCtx) || (pending.reach != nil && foregroundActive(ctx))) && strings.TrimSpace(note.Summary) != "" {
+		if note, ok := evaluateWriteCalls(ctx, evalCtx, in, available, s.captures, s.manifests, publish); ok && (foregroundActive(evalCtx) || (pending.reach != nil && foregroundActive(ctx))) && strings.TrimSpace(note.Summary) != "" {
 			pending.Note = note
 			return s.finalize(ctx, evalCtx, pending)
 		}
@@ -218,7 +246,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	discard()
 	// Priority 2: SOURCE_READ_CONTEXT (missing enclosing name > missing boundary).
 	if evalCtx.Err() == nil && in.policyEnabled(PolicyReadContext) && len(in.Observation.Reads) > 0 {
-		if cand, ok := evaluateReadContext(evalCtx, in, priorDelivered, claimedReads); ok && evalCtx.Err() == nil && strings.TrimSpace(cand.summary) != "" {
+		if cand, ok := evaluateReadContext(evalCtx, in, available, priorDelivered, claimedReads); ok && evalCtx.Err() == nil && strings.TrimSpace(cand.summary) != "" {
 			if tok, reserved := s.reserveRead(in.SessionID, sessGen, tGen, cand.unitKey); reserved {
 				unitCopy := cand.unitKey
 				pending.Note = Note{
@@ -239,7 +267,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 
 	// Priority 3: SOURCE_AREA_CONTEXT (first read in an authorized directory per session).
 	if evalCtx.Err() == nil && in.policyEnabled(PolicyAreaContext) && len(in.Observation.AreaReads) > 0 {
-		if note, areaKey, ok := evaluateAreaContext(ctx, evalCtx, in, claimedAreas, s.captures, s.manifests, publish); ok && (foregroundActive(evalCtx) || (pending.reach != nil && foregroundActive(ctx))) && strings.TrimSpace(note.Summary) != "" {
+		if note, areaKey, ok := evaluateAreaContext(ctx, evalCtx, in, available, claimedAreas, s.captures, s.manifests, publish); ok && (foregroundActive(evalCtx) || (pending.reach != nil && foregroundActive(ctx))) && strings.TrimSpace(note.Summary) != "" {
 			if tok, reserved := s.reserveArea(in.SessionID, sessGen, areaKey); reserved {
 				areaCopy := areaKey
 				pending.Note = note
@@ -320,6 +348,7 @@ func (s *Service) ClearSession(sessionID string) {
 	delete(s.sessionGen, sessionID)
 	delete(s.turnGen, sessionID)
 	delete(s.activeTurn, sessionID)
+	delete(s.retiredTurns, sessionID)
 	s.evictSessionTurnDataLocked(sessionID, "")
 	for k := range s.emittedAreas {
 		if k.sessionID == sessionID {
@@ -356,9 +385,14 @@ func (s *Service) snapshotState(in EvaluateInput) (
 	map[turnReadKey]lineSet,
 	map[turnUnitKey]struct{},
 	map[sessionAreaKey]struct{},
+	bool,
 ) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if s.isRetiredTurnLocked(in.SessionID, in.TurnID) {
+		return 0, 0, nil, nil, nil, false
+	}
 
 	sessGen, ok := s.sessionGen[in.SessionID]
 	if !ok {
@@ -397,7 +431,7 @@ func (s *Service) snapshotState(in EvaluateInput) (
 			areas[k] = struct{}{}
 		}
 	}
-	return sessGen, tGen, prior, reads, areas
+	return sessGen, tGen, prior, reads, areas, true
 }
 
 func (s *Service) reserveRead(sessionID string, sessGen, tGen uint64, k turnUnitKey) (uint64, bool) {
@@ -437,13 +471,27 @@ func (s *Service) reserveArea(sessionID string, sessGen uint64, k sessionAreaKey
 	return tok, true
 }
 
-// advanceTurnLocked evicts completed turn state when Prepare observes a new TurnID.
+func (s *Service) isRetiredTurnLocked(sessionID, turnID string) bool {
+	if sessionID == "" || turnID == "" {
+		return false
+	}
+	_, retired := s.retiredTurns[sessionID][turnID]
+	return retired
+}
+
+// advanceTurnLocked evicts completed turn state when Prepare or BeginTurn
+// observes a new TurnID, retiring the previous turn so late calls for it
+// cannot reset current-turn ownership.
 func (s *Service) advanceTurnLocked(sessionID, turnID string) {
 	if sessionID == "" || turnID == "" {
 		return
 	}
 	prev, ok := s.activeTurn[sessionID]
 	if ok && prev != "" && prev != turnID {
+		if s.retiredTurns[sessionID] == nil {
+			s.retiredTurns[sessionID] = make(map[string]struct{})
+		}
+		s.retiredTurns[sessionID][prev] = struct{}{}
 		s.turnGen[sessionID] = s.nextGenerationLocked()
 		s.evictSessionTurnDataLocked(sessionID, turnID)
 	}
@@ -497,14 +545,16 @@ func collectDeliveredReads(in EvaluateInput) []deliveredReadRecord {
 	return out
 }
 
-// finalize fences deadline and session changes that raced publication or a
-// claim. Failed optional work still records any delivered source lines.
+// finalize fences deadline, session, and turn changes that raced publication
+// or a claim. Failed optional work still records any delivered source lines
+// for the still-active turn.
 func (s *Service) finalize(parentCtx, evalCtx context.Context, p PendingNote) (PendingNote, bool) {
 	s.mu.Lock()
 	active := s.sessionGen[p.sessionID] == p.sessionGen
+	turnLive := p.turnID == "" || s.turnGen[p.sessionID] == p.turnGen
 	s.mu.Unlock()
 	live := foregroundActive(evalCtx) || (p.reach != nil && foregroundActive(parentCtx))
-	if active && live && (p.reach == nil || (p.reach.current(s.captures) && strings.Contains(p.Note.Summary, p.reach.view.Path))) {
+	if active && turnLive && live && (p.reach == nil || (p.reach.current(s.captures) && strings.Contains(p.Note.Summary, p.reach.view.Path))) {
 		return p, true
 	}
 	s.Settle(p, false, false)
@@ -512,5 +562,5 @@ func (s *Service) finalize(parentCtx, evalCtx context.Context, p PendingNote) (P
 	p.reach = nil
 	p.areaKey = nil
 	p.readUnit = nil
-	return p, len(p.deliveredReads) > 0
+	return p, active && turnLive && len(p.deliveredReads) > 0
 }

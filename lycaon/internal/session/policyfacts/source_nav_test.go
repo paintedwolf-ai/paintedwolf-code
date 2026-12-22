@@ -77,7 +77,7 @@ func TestSettleSourceNavigationChecksEmittedNoteNotSurroundingOutput(t *testing.
 	outputWithPointer := "command echoed " + pointer + "\n"
 	clippedNote := "Note: callers available (link clipped)"
 	deliveredClipped := outputWithPointer + "\n" + clippedNote
-	deliveredWithPointer := outputWithPointer + "\nNote: see " + pointer
+	deliveredWithPointer := outputWithPointer + "\nNote: callers; see " + pointer
 
 	factsRendered := guidance.ToolResultFacts{}.
 		WithFeedback(sourcenav.PolicyWriteCalls, nil, nil).

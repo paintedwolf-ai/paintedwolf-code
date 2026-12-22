@@ -135,6 +135,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", err
 	}
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
+	recordPythonSourceNavAreaReads(ctx, tc, resp)
 	var terminalReject *toolrejection.ToolReject
 	stopCode := ""
 	if resp.Stop != nil {

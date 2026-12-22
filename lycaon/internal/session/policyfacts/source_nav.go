@@ -94,14 +94,20 @@ func (m *Service) noteLinkDelivered(pending sourcenav.PendingNote, deliveredFact
 	if !pending.HasNote() || !deliveredFacts.HasCode(pending.Note.Policy) || !deliveredFacts.RenderedCode(pending.Note.Policy) {
 		return false
 	}
-	if pending.Note.Pointer == "" {
-		return true
-	}
 	if !strings.HasPrefix(delivered, output) {
 		return false
 	}
 	emittedNote := delivered[len(output):]
-	return strings.Contains(emittedNote, pending.Note.Pointer)
+	if output != "" && !strings.HasPrefix(emittedNote, "\n") {
+		return false
+	}
+	if !strings.Contains(emittedNote, pending.Note.Summary) {
+		return false
+	}
+	if pending.Note.Pointer != "" && !strings.Contains(emittedNote, pending.Note.Pointer) {
+		return false
+	}
+	return true
 }
 
 // AllSourceNavDisabled reports whether every optional source-navigation policy

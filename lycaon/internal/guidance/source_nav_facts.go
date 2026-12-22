@@ -23,6 +23,7 @@ type SourceNavParsedUnits struct {
 	ViewID            string
 	Path              string
 	Revision          string
+	Language          string
 	Units             []SourceNavStructuralUnit
 	UnitsTruncated    bool
 	DeclarationCounts map[string]int

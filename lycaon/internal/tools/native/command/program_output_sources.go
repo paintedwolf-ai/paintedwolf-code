@@ -361,6 +361,14 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 		nav.InvocationID = firstNonEmptyStr(strings.TrimSpace(run.tc.Invocation.ID), strings.TrimSpace(run.tc.Identity.ToolCallID))
 	}
 
+	firstLine, lastLine, clipped := sourcenav.CompleteDeliveredLineInterval(captured, fact.SourceStartByte, fact.SourceEndByte)
+	if clipped {
+		nav.Reads = append(nav.Reads, guidance.SourceNavReadWindow{
+			RootID: root.ID, ViewID: viewID, Path: rel, Revision: pin.SHA256,
+			FirstLine: fact.StartLine, LastLine: fact.EndLine, Clipped: true,
+		})
+		return
+	}
 	dirRel := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
 	if dirRel == "" {
 		dirRel = "."
@@ -376,8 +384,8 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 		dirRel:            dirRel,
 		fileRel:           rel,
 		revision:          pin.SHA256,
-		firstLine:         fact.StartLine,
-		lastLine:          fact.EndLine,
+		firstLine:         firstLine,
+		lastLine:          lastLine,
 		captured:          captured,
 		allowDiskMetadata: allowDiskMetadata,
 	}
@@ -385,6 +393,7 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 	if !completed {
 		return
 	}
+	in.generated = sourcenav.DetectGeneratedSource(result.lang, captured) == sourcenav.GeneratedDeclared
 
 	// Phase 2 (Priority 3: SOURCE_AREA_CONTEXT): always keep area eligibility
 	// intact (including Arm B where SOURCE_READ_CONTEXT is disabled and nested
@@ -401,6 +410,19 @@ func collectOptionalAreaRead(
 	lang string,
 	declaredCallables []string,
 ) {
+	collectOptionalAreaReadWithAllow(ctx, nav, in, lang, declaredCallables, func(areaCtx context.Context, targetAbs string) bool {
+		return run.tc.CheckPathPolicy(areaCtx, targetAbs, false) == nil
+	})
+}
+
+func collectOptionalAreaReadWithAllow(
+	ctx context.Context,
+	nav *guidance.SourceNavObservation,
+	in areaReadInput,
+	lang string,
+	declaredCallables []string,
+	allowRead func(context.Context, string) bool,
+) {
 	areaCtx, areaCancel, ok := optionalNavWorkContext(ctx, nav, sourceNavPrepareHeadroom, maxAreaCaptureBudget)
 	if !ok {
 		if len(declaredCallables) > 0 && in.firstLine >= 1 && in.lastLine >= in.firstLine {
@@ -413,6 +435,7 @@ func collectOptionalAreaRead(
 				FirstLine:         in.firstLine,
 				LastLine:          in.lastLine,
 				ObservedLines:     in.lastLine - in.firstLine + 1,
+				Generated:         in.generated,
 				Language:          lang,
 				DeclaredCallables: declaredCallables,
 			})
@@ -420,8 +443,10 @@ func collectOptionalAreaRead(
 		return
 	}
 	areaStart := time.Now()
-	in.allowRead = func(targetAbs string) bool {
-		return run.tc.CheckPathPolicy(areaCtx, targetAbs, false) == nil
+	if allowRead != nil {
+		in.allowRead = func(targetAbs string) bool {
+			return allowRead(areaCtx, targetAbs)
+		}
 	}
 	area := collectAreaDiskMetadata(areaCtx, in, lang, declaredCallables)
 	nav.CaptureWorkElapsed += time.Since(areaStart)
@@ -466,6 +491,7 @@ type areaReadInput struct {
 	revision          string
 	firstLine         int
 	lastLine          int
+	generated         bool
 	captured          []byte
 	reusedParsed      *guidance.SourceNavParsedUnits
 	allowDiskMetadata bool
@@ -577,21 +603,18 @@ func (pool readParsePool) capture(ctx context.Context, in areaReadInput) (readPa
 }
 
 func parseSourceNavUnits(ctx context.Context, in areaReadInput) (string, []string, *guidance.SourceNavParsedUnits) {
-	lang := ""
-	if g := filekind.GrammarForPath(in.fileRel); g != nil {
-		lang = strings.ToLower(strings.TrimSpace(g.Name))
-	}
 	if len(in.captured) == 0 || ctx.Err() != nil {
-		return lang, nil, nil
+		return "", nil, nil
 	}
 	if in.reusedParsed != nil && !in.reusedParsed.UnitsTruncated {
+		lang := strings.ToLower(strings.TrimSpace(in.reusedParsed.Language))
 		var callables []string
 		if filekind.IsCallableLanguage(lang) {
 			callables = callablesFromParsedUnits(in.reusedParsed.Units, in.firstLine, in.lastLine, lang)
 		}
 		return lang, callables, in.reusedParsed
 	}
-	callables, parsed := extractDeclaredCallablesAndUnits(ctx, in, lang)
+	lang, callables, parsed := extractDeclaredCallablesAndUnits(ctx, in)
 	if !filekind.IsCallableLanguage(lang) {
 		callables = nil
 	}
@@ -631,6 +654,7 @@ func collectAreaDiskMetadata(ctx context.Context, in areaReadInput, lang string,
 		FirstLine:         in.firstLine,
 		LastLine:          in.lastLine,
 		ObservedLines:     observedLines,
+		Generated:         in.generated,
 		DirectFiles:       directFiles,
 		DirectDirs:        directDirs,
 		CountsKnown:       countsKnown,
@@ -738,13 +762,17 @@ func collectAuthorizedDirEntries(
 // names overlapping [in.firstLine, in.lastLine] and retains the successful
 // structural parse bound to exact (rootID, viewID, fileRel, revision) identity
 // for reuse by post-invoke SOURCE_READ_CONTEXT evaluation in the same invocation.
-func extractDeclaredCallablesAndUnits(ctx context.Context, in areaReadInput, lang string) ([]string, *guidance.SourceNavParsedUnits) {
+func extractDeclaredCallablesAndUnits(ctx context.Context, in areaReadInput) (string, []string, *guidance.SourceNavParsedUnits) {
 	if in.firstLine < 1 || in.lastLine < in.firstLine {
-		return nil, nil
+		return "", nil, nil
 	}
 	out := repomap.TagsFromBytes(ctx, in.fileRel, in.captured)
 	if out.Failure != nil || ctx.Err() != nil {
-		return nil, nil
+		return "", nil, nil
+	}
+	lang := strings.ToLower(strings.TrimSpace(out.Language))
+	if lang == "" || out.Skip.NoGrammar > 0 {
+		return "", nil, nil
 	}
 	units := make([]guidance.SourceNavStructuralUnit, len(out.Units))
 	for i, u := range out.Units {
@@ -764,6 +792,7 @@ func extractDeclaredCallablesAndUnits(ctx context.Context, in areaReadInput, lan
 		ViewID:         in.viewID,
 		Path:           in.fileRel,
 		Revision:       in.revision,
+		Language:       lang,
 		Units:          units,
 		UnitsTruncated: out.UnitsTruncated,
 	}
@@ -774,7 +803,7 @@ func extractDeclaredCallablesAndUnits(ctx context.Context, in areaReadInput, lan
 		}
 	}
 	if len(out.Callables) == 0 {
-		return nil, parsed
+		return lang, nil, parsed
 	}
 	seen := make(map[string]struct{}, len(out.Callables))
 	names := make([]string, 0, len(out.Callables))
@@ -795,7 +824,7 @@ func extractDeclaredCallablesAndUnits(ctx context.Context, in areaReadInput, lan
 		seen[norm] = struct{}{}
 		names = append(names, c.Name)
 	}
-	return names, parsed
+	return lang, names, parsed
 }
 
 func callablesFromParsedUnits(units []guidance.SourceNavStructuralUnit, firstLine, lastLine int, lang string) []string {
@@ -872,4 +901,57 @@ func findNearestGuides(ctx context.Context, rootFS *os.Root, viewRoot, dirRel st
 		cur = parent
 	}
 	return guides
+}
+
+// ObservedAreaReadInput describes one authorized, revision-verified workspace
+// read fed through the shared bounded parse pool and directory metadata owner.
+type ObservedAreaReadInput struct {
+	RootID, ViewRoot, ViewID, FileRel, Revision string
+	FirstLine, LastLine                         int
+	Captured                                    []byte
+	AllowDiskMetadata                           bool
+	AllowRead                                   func(ctx context.Context, absPath string) bool
+}
+
+// RecordObservedAreaRead feeds an authorized, revision-verified workspace read
+// (such as a guest-only Python read) through the shared bounded parse pool,
+// content-aware identity, read cache, generated detection, and directory
+// metadata owner used by command reads, without recording a read window.
+func RecordObservedAreaRead(ctx context.Context, nav *guidance.SourceNavObservation, in ObservedAreaReadInput) {
+	if nav == nil || in.FirstLine < 1 || in.LastLine < in.FirstLine || len(in.Captured) == 0 {
+		return
+	}
+	dirRel := filepath.ToSlash(filepath.Dir(filepath.FromSlash(in.FileRel)))
+	if dirRel == "" {
+		dirRel = "."
+	}
+	areaIn := areaReadInput{
+		rootID: in.RootID, viewRoot: filepath.Clean(in.ViewRoot), viewID: in.ViewID,
+		dirRel: dirRel, fileRel: in.FileRel, revision: in.Revision,
+		firstLine: in.FirstLine, lastLine: in.LastLine, captured: in.Captured,
+		allowDiskMetadata: in.AllowDiskMetadata,
+	}
+	parseCtx, cancel, admitted := optionalNavWorkContext(ctx, nav, 0, 0)
+	if !admitted {
+		return
+	}
+	defer cancel()
+	started := time.Now()
+	if source, parsed, ok := nav.LookupReadCache(areaIn.rootID, areaIn.viewID, areaIn.fileRel, areaIn.revision); ok {
+		areaIn.captured, areaIn.reusedParsed = source, parsed
+	}
+	result, completed := commandReadParses.capture(parseCtx, areaIn)
+	nav.CaptureWorkElapsed += time.Since(started)
+	if !readParseActive(parseCtx) {
+		nav.CaptureWorkElapsed = max(nav.CaptureWorkElapsed, sourcenav.DefaultForegroundBudget)
+		return
+	}
+	if !completed {
+		return
+	}
+	if result.units != nil && areaIn.reusedParsed == nil {
+		nav.StoreReadCache(areaIn.rootID, areaIn.viewID, areaIn.fileRel, areaIn.revision, result.source, result.units)
+	}
+	areaIn.generated = sourcenav.DetectGeneratedSource(result.lang, in.Captured) == sourcenav.GeneratedDeclared
+	collectOptionalAreaReadWithAllow(ctx, nav, areaIn, result.lang, result.callables, in.AllowRead)
 }

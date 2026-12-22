@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -122,41 +121,27 @@ func formatAreaHeader(b *strings.Builder, in ReachListInput) {
 	}
 }
 
-// sanitizeDisplay removes control characters, line breaks, and framing
-// metacharacters from untrusted source/path strings before rendering.
+// sanitizeDisplay escapes control characters, bidi/invisible format characters,
+// line/paragraph separators, invalid UTF-8 bytes, and markdown backticks using
+// CT12 inline display rules while preserving valid whitespace.
 func sanitizeDisplay(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	var b strings.Builder
-	b.Grow(len(raw))
-	prevSpace := false
-	for _, r := range raw {
-		if r == '\r' || r == '\n' || r == '\t' || unicode.IsControl(r) || r == '`' {
-			if !prevSpace && b.Len() > 0 {
-				b.WriteByte(' ')
-				prevSpace = true
-			}
-			continue
-		}
-		if unicode.IsSpace(r) {
-			if !prevSpace && b.Len() > 0 {
-				b.WriteByte(' ')
-				prevSpace = true
-			}
-			continue
-		}
-		b.WriteRune(r)
-		prevSpace = false
-	}
-	return strings.TrimSpace(b.String())
+	safe := guidance.SanitizeInlineDisplayToken(raw)
+	return strings.ReplaceAll(safe, "`", `\x60`)
 }
 
 // Each line is one complete alternative from the active pack. Render once
-// per observation. Never truncate a fact or settle a missing primary selector.
-func fitSummary(ctx context.Context, ref string, data map[string]any, limit int, primary string) string {
-	if !foregroundActive(ctx) {
+// per observation and verify each candidate against actual final OAR framing
+// within available bytes (at most MaxNoteBytes). Never truncate a fact or
+// settle a missing primary selector.
+func fitSummary(ctx context.Context, policyCode, ref string, data map[string]any, available int, primary string) string {
+	if !foregroundActive(ctx) || available <= 0 {
 		return ""
+	}
+	if available > MaxNoteBytes {
+		available = MaxNoteBytes
 	}
 	block, err := guidance.RenderGuidance(ctx, ref, data)
 	if err != nil || !foregroundActive(ctx) {
@@ -164,16 +149,24 @@ func fitSummary(ctx context.Context, ref string, data map[string]any, limit int,
 	}
 	for line := range strings.Lines(block) {
 		candidate := strings.TrimSpace(line)
-		if candidate != "" && len(candidate) <= limit && utf8.ValidString(candidate) && strings.Contains(candidate, primary) {
+		if candidate == "" || !utf8.ValidString(candidate) || !strings.Contains(candidate, primary) {
+			continue
+		}
+		framed, err := guidance.RenderPolicyCopy(ctx, policyCode, "warn", map[string]string{"what": candidate}, nil)
+		if err != nil || !foregroundActive(ctx) {
+			return ""
+		}
+		if len(framed) <= available && utf8.ValidString(framed) {
 			return candidate
 		}
 	}
 	return ""
 }
 
-// Leave room for the rendered policy code and tool-result separator.
-func (p PublishedReach) fit(ctx context.Context, ref string, data map[string]any, layouts ...map[string]any) string {
+// fit binds the rendered reach pointer and selects the first layout whose
+// actual final OAR-framed delivery fits within available bytes.
+func (p PublishedReach) fit(ctx context.Context, policyCode, ref string, data map[string]any, available int, layouts ...map[string]any) string {
 	data["pointer"] = p.Path
 	data["options"] = layouts
-	return fitSummary(ctx, ref, data, MaxNoteBytes-48, p.Path)
+	return fitSummary(ctx, policyCode, ref, data, available, p.Path)
 }

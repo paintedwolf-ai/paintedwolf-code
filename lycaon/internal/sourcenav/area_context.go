@@ -142,6 +142,7 @@ func evaluateAreaContext(
 	parentCtx context.Context,
 	evalCtx context.Context,
 	in EvaluateInput,
+	available int,
 	claimedAreas map[sessionAreaKey]struct{},
 	captures *navcapture.CaptureIndex,
 	manifests ManifestProvider,
@@ -246,7 +247,7 @@ func evaluateAreaContext(
 	}
 
 	showCalls := hasReach && (reachRes.DistinctSites > 0 || view.canProgress(req.Manifest, reachRes))
-	summary := formatAreaContextSummary(evalCtx, best, reachRes, showCalls, view)
+	summary := formatAreaContextSummary(evalCtx, best, reachRes, showCalls, view, available)
 	if summary == "" || (view.Path == "" && hasReach && !currentSummary(evalCtx, manifests, captures, req.Manifest, reachRes)) {
 		return Note{}, sessionAreaKey{}, false
 	}
@@ -274,7 +275,7 @@ func areaCandidateBetter(a, b *areaCandidate) bool {
 	return a.key.dir < b.key.dir
 }
 
-func formatAreaContextSummary(ctx context.Context, cand *areaCandidate, reach navcapture.ReachResult, hasReach bool, view PublishedReach) string {
+func formatAreaContextSummary(ctx context.Context, cand *areaCandidate, reach navcapture.ReachResult, hasReach bool, view PublishedReach, available int) string {
 	dir := sanitizeDisplay(cand.key.dir)
 	if dir == "" {
 		return ""
@@ -299,12 +300,12 @@ func formatAreaContextSummary(ctx context.Context, cand *areaCandidate, reach na
 	if cand.countsKnown && showReach {
 		layouts = append(layouts, map[string]any{})
 	}
-	return view.fit(ctx, "source-nav/area", map[string]any{
+	return view.fit(ctx, PolicyAreaContext, "source-nav/area", map[string]any{
 		"dir":       dir,
 		"truncated": cand.countsTruncated,
 		"files":     cand.directFiles, "dirs": cand.directDirs,
 		"reach": showReach, "indexing": reach.DistinctSites == 0,
 		"external": reach.DistinctFiles, "complete": reach.Coverage.Complete,
 		"ambiguous": reach.Ambiguity.Ambiguous,
-	}, layouts...)
+	}, available, layouts...)
 }
