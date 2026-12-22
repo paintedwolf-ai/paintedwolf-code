@@ -228,15 +228,140 @@ func TestReplyReferenceValidationRefusesWithoutStoring(t *testing.T) {
 	}
 }
 
+type replyRequestModel struct {
+	state     workerrecords.ReplyState
+	answerSeq int64
+	forCoord  bool
+}
+
+type replyHistoryModel struct {
+	requests     map[int64]*replyRequestModel
+	replyTargets map[int64][]int64
+}
+
+func newReplyHistoryModel() *replyHistoryModel {
+	return &replyHistoryModel{
+		requests:     map[int64]*replyRequestModel{},
+		replyTargets: map[int64][]int64{},
+	}
+}
+
+func (m *replyHistoryModel) recordMessage(seq int64, needsReply, forCoord bool, targets []int64) {
+	if len(targets) > 0 {
+		cp := append([]int64(nil), targets...)
+		slices.Sort(cp)
+		m.replyTargets[seq] = slices.Compact(cp)
+	}
+	if needsReply {
+		m.requests[seq] = &replyRequestModel{state: workerrecords.ReplyStateWaiting, forCoord: forCoord}
+	}
+	for _, tSeq := range targets {
+		if req := m.requests[tSeq]; req != nil && req.state == workerrecords.ReplyStateWaiting {
+			req.state = workerrecords.ReplyStateAnswered
+			req.answerSeq = seq
+		}
+	}
+}
+
+func (m *replyHistoryModel) endWaiting() {
+	for _, req := range m.requests {
+		if req.state == workerrecords.ReplyStateWaiting {
+			req.state = workerrecords.ReplyStateEnded
+		}
+	}
+}
+
+func (m *replyHistoryModel) assertMessage(t *testing.T, step, surface string, msg workerrecords.Message) {
+	t.Helper()
+	wantTargets := m.replyTargets[msg.Seq]
+	if !slices.Equal(msg.ReplyTo, wantTargets) {
+		t.Fatalf("%s (%s): seq %d ReplyTo = %v, want %v", step, surface, msg.Seq, msg.ReplyTo, wantTargets)
+	}
+	var wantState workerrecords.ReplyState
+	if req := m.requests[msg.Seq]; req != nil {
+		wantState = req.state
+	}
+	if msg.ReplyState != wantState {
+		t.Fatalf("%s (%s): seq %d ReplyState = %q, want %q", step, surface, msg.Seq, msg.ReplyState, wantState)
+	}
+}
+
+func (m *replyHistoryModel) assertAllReadSurfaces(
+	t *testing.T,
+	f *fixture,
+	workerID string,
+	child workerrecords.Actor,
+	step string,
+	roundNum int,
+	running, closed bool,
+) {
+	t.Helper()
+	reqs, err := f.store.ReplyRequests(t.Context(), f.coord, workerID)
+	testutil.FailErr(t, step+" list", err)
+	if len(reqs) != len(m.requests) {
+		t.Fatalf("%s: got %d requests, want %d", step, len(reqs), len(m.requests))
+	}
+	wantWaiting := 0
+	for _, r := range reqs {
+		req, ok := m.requests[r.Seq]
+		if !ok {
+			t.Fatalf("%s: unexpected request seq %d", step, r.Seq)
+		}
+		if r.State != req.state || r.AnswerSeq != req.answerSeq {
+			t.Fatalf("%s: seq %d got (%s, %d), want (%s, %d)", step, r.Seq, r.State, r.AnswerSeq, req.state, req.answerSeq)
+		}
+		if req.forCoord && req.state == workerrecords.ReplyStateWaiting {
+			wantWaiting++
+		}
+	}
+	gotWaiting, err := f.store.RepliesWaitingCount(t.Context(), f.coord, workerID)
+	testutil.FailErr(t, step+" waiting count", err)
+	if gotWaiting != wantWaiting {
+		t.Fatalf("%s: RepliesWaitingCount = %d, want %d", step, gotWaiting, wantWaiting)
+	}
+
+	hist, err := f.store.History(t.Context(), f.coord, workerID, 0, 200)
+	testutil.FailErr(t, step+" history", err)
+	for _, msg := range hist {
+		m.assertMessage(t, step, "history", msg)
+	}
+
+	if !closed {
+		coordOut, err := f.store.ListOutstanding(t.Context(), f.coord, workerID, workerrecords.OutstandingOptions{})
+		testutil.FailErr(t, step+" coord outstanding", err)
+		for _, msg := range coordOut.Messages {
+			m.assertMessage(t, step, "outstanding-coord", msg)
+		}
+		workerOut, err := f.store.ListOutstanding(t.Context(), child, workerID, workerrecords.OutstandingOptions{})
+		testutil.FailErr(t, step+" worker outstanding", err)
+		for _, msg := range workerOut.Messages {
+			m.assertMessage(t, step, "outstanding-worker", msg)
+		}
+		if running {
+			frame, ok, err := f.store.RoundFrame(t.Context(), child)
+			testutil.FailErr(t, step+" round frame", err)
+			if !ok {
+				t.Fatalf("%s: expected running round frame", step)
+			}
+			for _, msg := range frame.Instructions {
+				m.assertMessage(t, step, "opening", msg)
+			}
+		}
+	}
+
+	for ord := int64(1); ord <= int64(roundNum); ord++ {
+		unapplied, err := f.store.NotApplied(t.Context(), f.coord, workerID, ord)
+		testutil.FailErr(t, step+" not applied", err)
+		for _, msg := range unapplied {
+			m.assertMessage(t, step, fmt.Sprintf("unapplied-r%d", ord), msg)
+		}
+	}
+}
+
 // TestInvariantI16ReplyRequestsCloseOnce runs deterministic generated
 // interleavings of messages in both directions, stops, restarts, and closes,
 // asserting that every reply request matches its model state at every step.
 func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
-	type modelReq struct {
-		state     workerrecords.ReplyState
-		answerSeq int64
-		forCoord  bool
-	}
 	for seed := int64(1); seed <= 8; seed++ {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
 			rng := rand.New(rand.NewSource(seed))
@@ -252,101 +377,7 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 			}
 
 			var coordSeqs, workerSeqs []int64
-			model := map[int64]*modelReq{}
-			replyTargets := map[int64][]int64{}
-
-			normalizeTargets := func(targets []int64) []int64 {
-				if len(targets) == 0 {
-					return nil
-				}
-				cp := append([]int64(nil), targets...)
-				slices.Sort(cp)
-				return slices.Compact(cp)
-			}
-
-			assertMsgReply := func(step, surface string, m workerrecords.Message) {
-				t.Helper()
-				wantTargets := replyTargets[m.Seq]
-				if !slices.Equal(m.ReplyTo, wantTargets) {
-					t.Fatalf("%s (%s): seq %d ReplyTo = %v, want %v", step, surface, m.Seq, m.ReplyTo, wantTargets)
-				}
-				var wantState workerrecords.ReplyState
-				if req := model[m.Seq]; req != nil {
-					wantState = req.state
-				}
-				if m.ReplyState != wantState {
-					t.Fatalf("%s (%s): seq %d ReplyState = %q, want %q", step, surface, m.Seq, m.ReplyState, wantState)
-				}
-			}
-
-			checkModel := func(step string, closed bool) {
-				t.Helper()
-				reqs, err := f.store.ReplyRequests(t.Context(), f.coord, w.WorkerID)
-				testutil.FailErr(t, step+" list", err)
-				if len(reqs) != len(model) {
-					t.Fatalf("%s: got %d requests, want %d", step, len(reqs), len(model))
-				}
-				wantWaiting := 0
-				for _, r := range reqs {
-					m, ok := model[r.Seq]
-					if !ok {
-						t.Fatalf("%s: unexpected request seq %d", step, r.Seq)
-					}
-					if r.State != m.state || r.AnswerSeq != m.answerSeq {
-						t.Fatalf("%s: seq %d got (%s, %d), want (%s, %d)", step, r.Seq, r.State, r.AnswerSeq, m.state, m.answerSeq)
-					}
-					if m.forCoord && m.state == workerrecords.ReplyStateWaiting {
-						wantWaiting++
-					}
-				}
-				gotWaiting, err := f.store.RepliesWaitingCount(t.Context(), f.coord, w.WorkerID)
-				testutil.FailErr(t, step+" waiting count", err)
-				if gotWaiting != wantWaiting {
-					t.Fatalf("%s: RepliesWaitingCount = %d, want %d", step, gotWaiting, wantWaiting)
-				}
-
-				// History must return every stored message with matching reply targets and state.
-				hist, err := f.store.History(t.Context(), f.coord, w.WorkerID, 0, 200)
-				testutil.FailErr(t, step+" history", err)
-				for _, m := range hist {
-					assertMsgReply(step, "history", m)
-				}
-
-				if !closed {
-					// Outstanding for coordinator and worker.
-					coordOut, err := f.store.ListOutstanding(t.Context(), f.coord, w.WorkerID, workerrecords.OutstandingOptions{})
-					testutil.FailErr(t, step+" coord outstanding", err)
-					for _, m := range coordOut.Messages {
-						assertMsgReply(step, "outstanding-coord", m)
-					}
-					workerOut, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{})
-					testutil.FailErr(t, step+" worker outstanding", err)
-					for _, m := range workerOut.Messages {
-						assertMsgReply(step, "outstanding-worker", m)
-					}
-
-					// Round opening instructions when a round is running.
-					if running {
-						frame, ok, err := f.store.RoundFrame(t.Context(), child)
-						testutil.FailErr(t, step+" round frame", err)
-						if !ok {
-							t.Fatalf("%s: expected running round frame", step)
-						}
-						for _, m := range frame.Instructions {
-							assertMsgReply(step, "opening", m)
-						}
-					}
-				}
-
-				// Unapplied instructions across all rounds so far.
-				for ord := int64(1); ord <= int64(roundNum); ord++ {
-					unapplied, err := f.store.NotApplied(t.Context(), f.coord, w.WorkerID, ord)
-					testutil.FailErr(t, step+" not applied", err)
-					for _, m := range unapplied {
-						assertMsgReply(step, fmt.Sprintf("unapplied-r%d", ord), m)
-					}
-				}
-			}
+			model := newReplyHistoryModel()
 
 			pickTargets := func(pool []int64) []int64 {
 				if len(pool) == 0 || rng.Intn(3) == 0 {
@@ -370,17 +401,8 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 					})
 					testutil.FailErr(t, "worker msg", err)
 					workerSeqs = append(workerSeqs, rec.Seq)
-					replyTargets[rec.Seq] = normalizeTargets(targets)
-					if needsReply {
-						model[rec.Seq] = &modelReq{state: workerrecords.ReplyStateWaiting, forCoord: true}
-					}
-					for _, tSeq := range targets {
-						if m := model[tSeq]; m != nil && m.state == workerrecords.ReplyStateWaiting {
-							m.state = workerrecords.ReplyStateAnswered
-							m.answerSeq = rec.Seq
-						}
-					}
-				case 2: // Coordinator message (running -> AppendMessage, stopped -> StartRound)
+					model.recordMessage(rec.Seq, needsReply, true, targets)
+				case 2: // Coordinator message (running -> AppendMessage, stopped -> AdmitRound/StartRound)
 					if running {
 						targets := pickTargets(workerSeqs)
 						needsReply := rng.Intn(3) == 0
@@ -388,20 +410,9 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 							Body: fmt.Sprintf("c-%d", step), NeedsReply: needsReply, ReplyTo: targets,
 						})
 						testutil.FailErr(t, "coord msg", err)
-						seq := rec.Seq
-						replyTargets[seq] = normalizeTargets(targets)
-						if needsReply {
-							model[seq] = &modelReq{state: workerrecords.ReplyStateWaiting, forCoord: false}
-						}
-						coordSeqs = append(coordSeqs, seq)
-						for _, tSeq := range targets {
-							if m := model[tSeq]; m != nil && m.state == workerrecords.ReplyStateWaiting {
-								m.state = workerrecords.ReplyStateAnswered
-								m.answerSeq = seq
-							}
-						}
+						coordSeqs = append(coordSeqs, rec.Seq)
+						model.recordMessage(rec.Seq, needsReply, false, targets)
 					} else if len(coordSeqs) > 0 && rng.Intn(2) == 0 {
-						// Open the next round with existing coordinator instructions (including any with ReplyTo / NeedsReply).
 						firstSeq := coordSeqs[rng.Intn(len(coordSeqs))]
 						lastSeq := coordSeqs[len(coordSeqs)-1]
 						roundNum++
@@ -431,7 +442,6 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 				case 4: // Invalid reference attempt (must store nothing)
 					badRef := int64(9999)
 					if len(workerSeqs) > 0 {
-						// Worker replying to its own message.
 						_, err := f.store.AppendMessage(t.Context(), child, nextOp(), w.WorkerID, workerrecords.MessageSpec{
 							Body: "bad", ReplyTo: []int64{workerSeqs[0]},
 						})
@@ -443,22 +453,17 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 						wantErr(t, "invalid future reply", err, workerrecords.ErrReplyUnknown)
 					}
 				}
-				checkModel(fmt.Sprintf("step-%d", step), false)
+				model.assertAllReadSurfaces(t, f, w.WorkerID, child, fmt.Sprintf("step-%d", step), roundNum, running, false)
 			}
 
-			// Close worker and verify remaining waiting requests become ended.
 			if running {
 				f.settle(t, fmt.Sprintf("job-%d", roundNum), "")
 				running = false
 			}
 			_, err := f.store.Close(t.Context(), f.coord, nextOp(), w.WorkerID, "finished")
 			testutil.FailErr(t, "close", err)
-			for _, m := range model {
-				if m.state == workerrecords.ReplyStateWaiting {
-					m.state = workerrecords.ReplyStateEnded
-				}
-			}
-			checkModel("after-close", true)
+			model.endWaiting()
+			model.assertAllReadSurfaces(t, f, w.WorkerID, child, "after-close", roundNum, running, true)
 		})
 	}
 }
