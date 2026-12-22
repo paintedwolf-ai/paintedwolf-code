@@ -34,32 +34,34 @@ func testPreambleReader(t *testing.T) prompts.Reader {
 }
 
 func TestWorkerAssignmentComposition(t *testing.T) {
+	root := t.TempDir()
+	renderer, reader := testInjectRenderer(t), testPreambleReader(t)
 	for _, tc := range []struct {
-		name       string
-		scope      *api.TaskScope
-		assignment string
+		name      string
+		scope     *api.TaskScope
+		hasPrefix bool
 	}{
-		{"no scope", nil, "  inspect files  "},
-		{"unscoped read", &api.TaskScope{Mode: api.TaskScopeModeRead}, "inspect files"},
-		{"write", &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"src/**"}}, "  update files  "},
-		{"scope alone", &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"src/**"}}, "  "},
+		{"no scope", nil, false},
+		{"unscoped read", &api.TaskScope{Mode: api.TaskScopeModeRead}, false},
+		{"scoped read", &api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"src/**"}}, true},
+		{"write", &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"src/**"}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			renderer, reader := testInjectRenderer(t), testPreambleReader(t)
-			got, err := BuildWorkerPrompt(t.Context(), renderer, reader, "session", root, nil, tc.scope, tc.assignment)
-			testutil.FailErr(t, "compose assignment", err)
-			assignment := strings.TrimSpace(tc.assignment)
-			if tc.scope == nil || tc.scope.Mode == api.TaskScopeModeRead {
-				if got != assignment {
-					t.Fatalf("empty scope changed assignment: %q", got)
-				}
-				return
+			compose := func(input string) string {
+				t.Helper()
+				got, err := BuildWorkerPrompt(t.Context(), renderer, reader, "session", root, nil, tc.scope, input)
+				testutil.FailErr(t, "compose assignment", err)
+				return got
 			}
-			preamble, err := RenderWorkerTaskPreamble(t.Context(), renderer, reader, "session", root, nil, tc.scope)
-			testutil.FailErr(t, "render scope", err)
-			if strings.TrimSpace(preamble) == "" || got != strings.TrimSpace(strings.TrimSpace(preamble)+"\n\n"+assignment) {
-				t.Fatalf("scope and assignment were not composed in order: %q", got)
+			prefix := compose("  ")
+			if (strings.TrimSpace(prefix) != "") != tc.hasPrefix {
+				t.Fatalf("unexpected scope projection %q", prefix)
+			}
+			assignment := t.Name() + "\n\n  " + t.TempDir()
+			got := compose("\t" + assignment + "\n")
+			before, ok := strings.CutSuffix(got, assignment)
+			if !ok || strings.TrimSpace(before) != prefix || strings.Contains(before, assignment) {
+				t.Fatalf("assignment %q must follow the unchanged scope exactly once, got %q", assignment, got)
 			}
 		})
 	}
