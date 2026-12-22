@@ -296,5 +296,5 @@ func notifyWorktreeRoot(ctx context.Context, rootPath string, paths ...string) {
 
 func notifyWorktreeRootResync(ctx context.Context, rootPath string) {
 	sourcecatalog.Process().InvalidateRoot(rootPath) //nolint:contextcheck // Catalog refresh outlives the tool call.
-	repochange.NotifyWorktreeChangesDebounced(ctx, rootPath, []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}}, repochange.SourceMutation)
+	repochange.NotifyWorktreeChangesDebouncedWithCause(ctx, rootPath, []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}}, repochange.SourceMutation, repochange.CauseMutationResync)
 }

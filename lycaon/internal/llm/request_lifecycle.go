@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -62,15 +63,52 @@ func (p *lifecycleProvider) generationLimit() int { return p.limit }
 func (p *lifecycleProvider) CapacityGroup() *modelcall.CapacityGroup { return p.capacity }
 
 func (p *lifecycleProvider) start(ctx context.Context, req *modelcall.CompletionRequest) (context.Context, *requestLifecycle) {
+	id := observability.CallIdentityFromContext(ctx)
 	callID := req.Debug.CallID
 	if callID == "" {
-		callID = uuid.NewString()
+		if id.CallID != "" && (req.Debug.Purpose == "" || req.Debug.Purpose == id.Purpose) {
+			callID = id.CallID
+		} else {
+			callID = uuid.NewString()
+		}
 		req.Debug.CallID = callID
 	}
-	trace := &requestLifecycle{started: time.Now(), attrs: []any{
+	if id.CallID != callID {
+		role := observability.CallRoleCoordinator
+		if req.Debug.Purpose != "" && req.Debug.Purpose != "model_turn" {
+			role = observability.CallRoleUtility
+		} else if req.Debug.ParentSessionID != "" {
+			role = observability.CallRoleWorker
+		}
+		id = observability.CallIdentity{
+			SessionID: req.Debug.SessionID,
+			CallID:    callID,
+			Role:      role,
+			Purpose:   req.Debug.Purpose,
+			SpanID:    observability.NextSpanID(),
+		}
+		ctx = observability.WithCallIdentity(ctx, id)
+	}
+	attrs := []any{
 		"call_id", callID, "session_id", req.Debug.SessionID,
 		"provider_id", p.ID(), "model", req.Model, "purpose", req.Debug.Purpose,
-	}}
+	}
+	if id.TurnID != "" {
+		attrs = append(attrs, "turn_id", id.TurnID)
+	}
+	if id.AttemptID != "" {
+		attrs = append(attrs, "attempt_id", id.AttemptID)
+	}
+	if id.Role != "" {
+		attrs = append(attrs, "role", string(id.Role))
+	}
+	if id.ParentSpanID != "" {
+		attrs = append(attrs, "parent_span_id", id.ParentSpanID)
+	}
+	if id.SpanID != "" {
+		attrs = append(attrs, "span_id", id.SpanID)
+	}
+	trace := &requestLifecycle{started: time.Now(), attrs: attrs}
 	ctx = context.WithValue(ctx, requestLifecycleKey{}, trace)
 	trace.record(ctx, "preparing")
 	return ctx, trace

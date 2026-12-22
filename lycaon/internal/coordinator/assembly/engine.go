@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -257,7 +258,9 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 		frame = *turnFrame
 		prompt.seedState(frame.SessionState)
 	} else if coordinator && deps.CoordinatorFrame != nil {
-		frame, err = deps.CoordinatorFrame.BuildCoordinatorTurnFrame(ctx, sess.ID, sess)
+		frameCtx, frameSpan := observability.BeginBlockingPhase(ctx, "assembly_turn_frame", nil)
+		frame, err = deps.CoordinatorFrame.BuildCoordinatorTurnFrame(frameCtx, sess.ID, sess)
+		frameSpan.End(err)
 		if err != nil {
 			return nil, err
 		}
@@ -265,7 +268,9 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	coordinatorSurface := coordinator && (!frame.Machine.Compiled() || frame.Machine.ProfileID == orchestration.ProfileCoordinator)
 	boardBlock := ""
 	if coordinator && !sess.IsWorkerChild() {
-		frame, boardBlock, err = contextAssembler.prepareCoordinatorBoard(ctx, sess, frame, history, turn)
+		boardCtx, boardSpan := observability.BeginBlockingPhase(ctx, "assembly_board", nil)
+		frame, boardBlock, err = contextAssembler.prepareCoordinatorBoard(boardCtx, sess, frame, history, turn)
+		boardSpan.End(err)
 		if err != nil {
 			return nil, err
 		}
@@ -280,7 +285,9 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	if turn != nil {
 		pendingKickIDs = turn.PendingKickIDs
 	}
-	rendered, err := prompt.renderSystemPrefix(ctx, sess, frame, history, turn, deps.ModelVision)
+	prefixCtx, prefixSpan := observability.BeginBlockingPhase(ctx, "assembly_system_prefix", nil)
+	rendered, err := prompt.renderSystemPrefix(prefixCtx, sess, frame, history, turn, deps.ModelVision)
+	prefixSpan.End(err)
 	if err != nil {
 		return nil, err
 	}
@@ -289,10 +296,14 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 
 	// The standing prefix ends after the pre-history injects; its read point
 	// survives a rewritten history.
-	out, prefixIdx := contextAssembler.appendPreHistorySystemInjects(ctx, sess, turn, out, 0)
+	preHistCtx, preHistSpan := observability.BeginBlockingPhase(ctx, "assembly_pre_history_injects", nil)
+	out, prefixIdx := contextAssembler.appendPreHistorySystemInjects(preHistCtx, sess, turn, out, 0)
+	preHistSpan.End(nil)
 	lastStableIdx := prefixIdx
 
-	policyDelivery, err := contextAssembler.agentsMDChainInject(ctx, sess, history, turn)
+	policyCtx, policySpan := observability.BeginBlockingPhase(ctx, "assembly_policy_chain", nil)
+	policyDelivery, err := contextAssembler.agentsMDChainInject(policyCtx, sess, history, turn)
+	policySpan.End(err)
 	if err != nil {
 		return nil, err
 	}
@@ -302,9 +313,11 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 		lastStableIdx = len(out) - 1
 	}
 
+	tailCtx, tailSpan := observability.BeginBlockingPhase(ctx, "assembly_tail_injects", nil)
 	tailInjects, err := contextAssembler.buildTailSystemInjects(
-		ctx, sess, coordinatorSurface, frame, pendingKickIDs, history, turn, tailPolicies,
+		tailCtx, sess, coordinatorSurface, frame, pendingKickIDs, history, turn, tailPolicies,
 	)
+	tailSpan.End(err)
 	if err != nil {
 		return nil, err
 	}
