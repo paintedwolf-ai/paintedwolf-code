@@ -230,8 +230,12 @@ func (h *ackLossHub) Publish(ctx context.Context, topic api.EventTopic, key even
 	return h.inner.Publish(ctx, topic, key, data)
 }
 
-func (h *ackLossHub) Subscribe(sub events.Subscription) (<-chan events.Envelope, func(), error) {
-	return h.inner.Subscribe(sub)
+func (h *ackLossHub) Subscribe(ctx context.Context, sub events.Subscription) (<-chan api.EventEnvelope, func(), error) {
+	return h.inner.Subscribe(ctx, sub)
+}
+
+func (h *ackLossHub) SubscriberCount() int {
+	return h.inner.SubscriberCount()
 }
 
 // TestFindingsAtomicRollbackReopenAndLostAck proves atomic persistence and
