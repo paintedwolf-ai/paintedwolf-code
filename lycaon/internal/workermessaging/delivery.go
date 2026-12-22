@@ -42,15 +42,15 @@ func actorFor(sess *api.Session) workerrecords.Actor {
 	return workerrecords.Actor{SessionID: sess.ID, Role: role, PrincipalID: sess.ID}
 }
 
-// PrepareMessages opens the session's undelivered pages. A worker gets the
-// instructions addressed to it; a coordinator gets fair, byte-bounded slices
-// across its active workers ordered by oldest unread message.
+// PrepareMessages lists the session's outstanding messages for the next
+// request. A worker gets the running round's non-opening instructions; a
+// coordinator gets fair, byte-bounded slices across its active workers ordered
+// by oldest unread message.
 func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (assembly.MessageDelivery, error) {
 	if d == nil || d.Records == nil || sess == nil {
 		return assembly.MessageDelivery{}, nil
 	}
 	actor := actorFor(sess)
-	generation := int64(sess.CompactionGeneration)
 	if sess.IsWorkerChild() {
 		w, err := d.Records.Self(ctx, actor)
 		if errors.Is(err, workerrecords.ErrWorkerNotFound) {
@@ -60,7 +60,11 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 			return assembly.MessageDelivery{}, err
 		}
 		out := assembly.MessageDelivery{Recipient: RecipientWorker}
-		_, err = d.openPage(ctx, actor, w.ID, w.Name, generation, workerrecords.MaxPageMessages, maxCoordinatorBytes, &out)
+		_, err = d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
+			Limit:                workerrecords.MaxPageMessages,
+			MaxBytes:             maxCoordinatorBytes,
+			ExcludeRoundOpenings: true,
+		}, &out)
 		if err != nil {
 			return assembly.MessageDelivery{}, err
 		}
@@ -82,7 +86,10 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 		remWorkers := len(pending) - i
 		lineQuota := max(1, remLines/remWorkers)
 		byteQuota := max(1, remBytes/remWorkers)
-		addedBytes, err := d.openPage(ctx, actor, w.ID, w.Name, generation, lineQuota, byteQuota, &out)
+		addedBytes, err := d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
+			Limit:    lineQuota,
+			MaxBytes: byteQuota,
+		}, &out)
 		if err != nil {
 			return assembly.MessageDelivery{}, err
 		}
@@ -91,12 +98,11 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 	return out, nil
 }
 
-func (d *Delivery) openPage(ctx context.Context, actor workerrecords.Actor, workerID, workerName string, generation int64, limit, maxBytes int, out *assembly.MessageDelivery) (int, error) {
-	page, err := d.Records.OpenPageBounded(ctx, actor, workerID, generation, limit, maxBytes)
-	if err != nil || page.ID == "" {
+func (d *Delivery) collectOutstanding(ctx context.Context, actor workerrecords.Actor, workerID, workerName string, opts workerrecords.OutstandingOptions, out *assembly.MessageDelivery) (int, error) {
+	page, err := d.Records.ListOutstanding(ctx, actor, workerID, opts)
+	if err != nil {
 		return 0, err
 	}
-	out.Pages = append(out.Pages, assembly.MessagePageRef{WorkerID: workerID, PageID: page.ID, Generation: generation})
 	if page.More {
 		out.More = true
 	}
@@ -111,47 +117,68 @@ func (d *Delivery) openPage(ctx context.Context, actor workerrecords.Actor, work
 			Worker: workerName, Seq: m.Seq, ReplyToSeq: replyToSeq, NeedsReply: m.NeedsReply,
 			Body: m.Body, ArtifactRef: m.ArtifactRef,
 		})
+		out.Pending = append(out.Pending, assembly.PendingMessageRead{
+			WorkerID:  workerID,
+			Seq:       m.Seq,
+			Recipient: out.Recipient,
+		})
 	}
 	return addedBytes, nil
 }
 
-// CommitMessages records that the response carrying the pages succeeded.
-func (d *Delivery) CommitMessages(ctx context.Context, sessionID string, delivery assembly.MessageDelivery) error {
-	if d == nil || d.Records == nil {
+// CommitMessages records read facts for the exact messages shown in an
+// answered request.
+func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID string, pending []assembly.PendingMessageRead) error {
+	if d == nil || d.Records == nil || len(pending) == 0 {
 		return nil
 	}
 	role := workerrecords.RoleCoordinator
-	if delivery.Recipient == RecipientWorker {
+	if pending[0].Recipient == RecipientWorker {
 		role = workerrecords.RoleWorker
 	}
 	actor := workerrecords.Actor{SessionID: sessionID, Role: role, PrincipalID: sessionID}
-	for _, page := range delivery.Pages {
-		if err := d.Records.CommitPage(ctx, actor, page.WorkerID, page.Generation, page.PageID); err != nil {
-			return err
-		}
+	refs := make([]workerrecords.MessageRef, 0, len(pending))
+	for _, item := range pending {
+		refs = append(refs, workerrecords.MessageRef{WorkerID: item.WorkerID, Seq: item.Seq})
 	}
-	return nil
+	_, err := d.Records.RecordReads(ctx, actor, refs, workerrecords.ReadSourcePresented, responseID)
+	return err
 }
 
 // RoundFrame reads a worker session's running round for its every request.
-func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (inject.WorkerRoundFrame, bool, error) {
+func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (assembly.WorkerRoundDelivery, bool, error) {
 	if d == nil || d.Records == nil || sess == nil || !sess.IsWorkerChild() {
-		return inject.WorkerRoundFrame{}, false, nil
+		return assembly.WorkerRoundDelivery{}, false, nil
 	}
 	frame, ok, err := d.Records.RoundFrame(ctx, actorFor(sess))
 	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		return inject.WorkerRoundFrame{}, false, nil
+		return assembly.WorkerRoundDelivery{}, false, nil
 	}
 	if err != nil || !ok {
-		return inject.WorkerRoundFrame{}, false, err
+		return assembly.WorkerRoundDelivery{}, false, err
 	}
-	out := inject.WorkerRoundFrame{Ordinal: frame.Ordinal, Charter: frame.Charter, Workspace: frame.Workspace, PriorChange: frame.PriorChange, EarlierResults: frame.EarlierResults}
+	out := assembly.WorkerRoundDelivery{
+		Frame: inject.WorkerRoundFrame{
+			Ordinal:        frame.Ordinal,
+			Charter:        frame.Charter,
+			Workspace:      frame.Workspace,
+			PriorChange:    frame.PriorChange,
+			EarlierResults: frame.EarlierResults,
+		},
+	}
 	for _, m := range frame.Instructions {
 		var replyToSeq int64
 		if len(m.ReplyTo) > 0 {
 			replyToSeq = m.ReplyTo[0]
 		}
-		out.Instructions = append(out.Instructions, inject.WorkerMessageLine{Seq: m.Seq, ReplyToSeq: replyToSeq, Body: m.Body, ArtifactRef: m.ArtifactRef})
+		out.Frame.Instructions = append(out.Frame.Instructions, inject.WorkerMessageLine{
+			Seq: m.Seq, ReplyToSeq: replyToSeq, Body: m.Body, ArtifactRef: m.ArtifactRef,
+		})
+		out.Pending = append(out.Pending, assembly.PendingMessageRead{
+			WorkerID:  frame.WorkerID,
+			Seq:       m.Seq,
+			Recipient: RecipientWorker,
+		})
 	}
 	return out, true, nil
 }
