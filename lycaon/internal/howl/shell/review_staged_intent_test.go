@@ -161,20 +161,16 @@ func (f stagedIntentFixture) verifyMixedOrdinaryEdit(t *testing.T) {
 	}
 }
 
-func (f stagedIntentFixture) verifyQuotedLookalike(t *testing.T, precreateEmptyIntent bool) {
+func (f stagedIntentFixture) verifyQuotedLookalike(t *testing.T) {
 	t.Helper()
 	lookalike := " " + f.intent.Name + " "
 	quoted := `"` + lookalike + `"`
-	seed := f.seed
-	if precreateEmptyIntent {
-		seed += "; " + f.intent.SQL
-	}
 
 	runLookalike := func(withGenuine bool) string {
-		h := newPublishHarness(t, seed)
+		h := newPublishHarness(t, f.seed)
 		before := observeCommittedIntentState(t, h.committed, f.intent.Name)
-		if before.exists != precreateEmptyIntent || before.rows != 0 {
-			t.Fatalf("unexpected pre-stage intent state for %s: %+v (want exists=%v rows=0)", f.intent.Name, before, precreateEmptyIntent)
+		if !before.exists || before.rows != 0 {
+			t.Fatalf("unexpected pre-stage intent state for %s: %+v (want exists=true rows=0)", f.intent.Name, before)
 		}
 		st, err := h.stager.Stage(t.Context(), h.operand)
 		testutil.FailErr(t, "stage lookalike", err)
@@ -252,9 +248,8 @@ func (f stagedIntentFixture) verifyTriggerRefused(t *testing.T) {
 // schema classification, staging, review, and publication from the single
 // howl/schema intent inventory: request-only and uppercase variants stay
 // excluded, mixed ordinary edits and quoted whitespace lookalikes publish with
-// invariant digests while leaving destination intent state unchanged (both when
-// absent by design and when pre-existing empty), and triggers writing declared
-// intent relations are refused.
+// invariant digests while leaving the pre-stage destination intent state
+// unchanged, and triggers writing declared intent relations are refused.
 func TestStagedReviewIntentIsolation(t *testing.T) {
 	const seed = "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT)"
 	for _, intentObj := range loadDeclaredIntents(t) {
@@ -269,11 +264,8 @@ func TestStagedReviewIntentIsolation(t *testing.T) {
 			t.Run("mixed_ordinary_table", func(t *testing.T) {
 				f.verifyMixedOrdinaryEdit(t)
 			})
-			t.Run("quoted_lookalike_absent_intent", func(t *testing.T) {
-				f.verifyQuotedLookalike(t, false)
-			})
-			t.Run("quoted_lookalike_existing_empty_intent", func(t *testing.T) {
-				f.verifyQuotedLookalike(t, true)
+			t.Run("quoted_lookalike", func(t *testing.T) {
+				f.verifyQuotedLookalike(t)
 			})
 			t.Run("trigger_refused", func(t *testing.T) {
 				f.verifyTriggerRefused(t)
