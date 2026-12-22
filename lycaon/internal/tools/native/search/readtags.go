@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -72,7 +74,12 @@ func runReadtags(inv *invocation) error {
 		return inv.usage("--project-tags", "cannot be combined with -t/--tag-file")
 	}
 
-	if !opts.list && !opts.listPseudo && len(opts.names) == 0 {
+	// Reject combining -l/--list with NAME operands before opening input or printing pseudo-tags.
+	if opts.list && len(opts.names) > 0 {
+		return inv.usage("", "choose either an action: finding a tag or listing all")
+	}
+
+	if !opts.list && !opts.listPseudo && !opts.withPseudo && len(opts.names) == 0 {
 		return inv.usage("", "no action specified: specify one of NAME, -l or -D")
 	}
 
@@ -118,9 +125,19 @@ func runReadtags(inv *invocation) error {
 				return err
 			}
 		}
-		if opts.listPseudo && !opts.list && len(opts.names) == 0 {
+		if !opts.list && len(opts.names) == 0 {
 			return nil
 		}
+	}
+
+	if opts.debug && !opts.list && len(opts.names) > 0 {
+		tagSource := "tags"
+		if opts.projectTags {
+			tagSource = "--project-tags"
+		} else if opts.hasTagFile {
+			tagSource = opts.tagFile
+		}
+		_, _ = fmt.Fprintf(inv.stderr, "%s: searching for %q in %q\n", inv.word(), opts.names[len(opts.names)-1], tagSource)
 	}
 
 	selected, err := selectAndTransformTags(pf, opts, ledger)
@@ -159,20 +176,10 @@ func emitReadtagsResults(
 
 	// Apply -Q filter expression.
 	if filterAST != nil {
-		ev := newRTEvaluator(inv.ctx, rtModeFilter, limits, engine, inv.stderr, ledger)
-		defer ev.releaseScratch()
-		filtered := selected[:0]
-		for i := range selected {
-			val, evalErr := ev.eval(filterAST, &selected[i], nil)
-			ev.releaseScratch()
-			if evalErr != nil {
-				return handleReadtagsEvalErr(inv, evalErr)
-			}
-			if val.truthy() {
-				filtered = append(filtered, selected[i])
-			}
+		selected, err = filterReadtagsEntries(inv, selected, filterAST, limits, engine, ledger)
+		if err != nil {
+			return err
 		}
-		selected = filtered
 	}
 
 	var fmtEval *rtEvaluator
@@ -199,7 +206,7 @@ func emitReadtagsResults(
 			return memErr
 		}
 		defer relLine()
-		line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape)
+		line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape, pf.fileEscaped())
 		return inv.out.text(line)
 	}
 
@@ -239,6 +246,23 @@ func emitReadtagsResults(
 	return nil
 }
 
+func filterReadtagsEntries(inv *invocation, selected []tagEntry, filterAST *rtExpr, limits readtagsExprLimits, engine textsearch.POSIXEngine, ledger *rtMemoryLedger) ([]tagEntry, error) {
+	ev := newRTEvaluator(inv.ctx, rtModeFilter, limits, engine, inv.stderr, ledger)
+	defer ev.releaseScratch()
+	filtered := selected[:0]
+	for i := range selected {
+		val, evalErr := ev.eval(filterAST, &selected[i], nil)
+		ev.releaseScratch()
+		if evalErr != nil {
+			return nil, handleReadtagsEvalErr(inv, evalErr)
+		}
+		if val.truthy() {
+			filtered = append(filtered, selected[i])
+		}
+	}
+	return filtered, nil
+}
+
 func compileReadtagsASTs(inv *invocation, opts readtagsOptions, limits readtagsExprLimits, ledger *rtMemoryLedger) (*rtExpr, *rtExpr, *rtExpr, error) {
 	var (
 		filterAST    *rtExpr
@@ -251,20 +275,41 @@ func compileReadtagsASTs(inv *invocation, opts readtagsOptions, limits readtagsE
 		if err != nil {
 			return nil, nil, nil, handleReadtagsExprErr(inv, "filter", opts.filterExpr, err)
 		}
+		emitPrintXExpr(filterAST, inv.stderr)
 	}
 	if opts.sorterExpr != "" {
 		sorterAST, err = parseReadtagsExpr(opts.sorterExpr, limits, ledger)
 		if err != nil {
 			return nil, nil, nil, handleReadtagsExprErr(inv, "sorter", opts.sorterExpr, err)
 		}
+		emitPrintXExpr(sorterAST, inv.stderr)
 	}
 	if opts.formatterExpr != "" {
 		formatterAST, err = parseReadtagsExpr(opts.formatterExpr, limits, ledger)
 		if err != nil {
 			return nil, nil, nil, handleReadtagsExprErr(inv, "formatter", opts.formatterExpr, err)
 		}
+		emitPrintXExpr(formatterAST, inv.stderr)
 	}
 	return filterAST, sorterAST, formatterAST, nil
+}
+
+// emitPrintXExpr prints every (printX EXPR) form once before evaluation,
+// matching Universal Ctags readtags' compile-time printX macro.
+func emitPrintXExpr(expr *rtExpr, stderr io.Writer) {
+	if expr == nil || expr.Kind != rtExprList || len(expr.List) == 0 {
+		return
+	}
+	if expr.List[0].Kind == rtExprSymbol && expr.List[0].Str == "printX" && len(expr.List) == 2 {
+		if stderr != nil {
+			_, _ = fmt.Fprintln(stderr, formatRTExpr(expr.List[1]))
+		}
+		emitPrintXExpr(expr.List[1], stderr)
+		return
+	}
+	for _, child := range expr.List {
+		emitPrintXExpr(child, stderr)
+	}
 }
 
 func selectAndTransformTags(pf *parsedTagFile, opts readtagsOptions, ledger *rtMemoryLedger) ([]tagEntry, error) {
@@ -568,14 +613,21 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 	}
 
 	// Push down exact/prefix lookup safely to the ordered declaration index.
+	// declindex uses a Unicode-lowercased fold_key, which is a sound candidate
+	// superset for readtags' C-locale ASCII-toupper matching whenever targetName
+	// is valid UTF-8 (selectAndTransformTags applies the exact byte-wise residual).
+	// For invalid UTF-8 bytes under -i, omit pushdown so strings.ToLower cannot
+	// substitute U+FFFD and drop raw byte-prefix matches.
 	if !opts.list && !opts.listPseudo && len(opts.names) > 0 {
 		targetName := opts.names[len(opts.names)-1]
-		if opts.prefix {
-			query.Prefix = targetName
-		} else {
-			query.Name = targetName
+		if !opts.icase || utf8.ValidString(targetName) {
+			if opts.prefix {
+				query.Prefix = targetName
+			} else {
+				query.Name = targetName
+			}
+			query.FoldCase = opts.icase
 		}
-		query.FoldCase = opts.icase
 	}
 
 	var trees *sourcecatalog.TreeStores
@@ -612,8 +664,8 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 		PseudoTags: []tagEntry{
 			parsePseudoTagLine("!_TAG_FILE_FORMAT\t2\t/extended format; --format=1 will not append ;\" to lines/"),
 			parsePseudoTagLine("!_TAG_FILE_SORTED\t1\t/0=unsorted, 1=sorted, 2=foldcase/"),
-			parsePseudoTagLine("!_TAG_PROGRAM_NAME\tPainted Wolf Code\t//"),
 			parsePseudoTagLine("!_TAG_PROC_CWD\t" + cwdSlash + "\t//"),
+			parsePseudoTagLine("!_TAG_PROGRAM_NAME\tPainted Wolf Code\t//"),
 		},
 	}
 
