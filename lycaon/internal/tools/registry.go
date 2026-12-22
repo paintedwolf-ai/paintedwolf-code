@@ -318,8 +318,11 @@ type InvocationFiles struct {
 
 // InvocationHost carries host realization and scratch paths.
 type InvocationHost struct {
-	Databases     *workspace.Frame         `json:"-"`
-	RecordReaders *recordrelations.Readers `json:"-"`
+	Databases         *workspace.Frame             `json:"-"`
+	RecordReaders     *recordrelations.Readers     `json:"-"`
+	RecordTopology    *recordrelations.Topology    `json:"-"`
+	DeniedRecordKinds map[recordrelations.Kind]bool `json:"-"`
+	AskedRecordKinds  map[recordrelations.Kind]bool `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.

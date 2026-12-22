@@ -89,6 +89,11 @@ func (b *Boundary) RecordsReach(
 	}, true
 }
 
+// ProfileRecordKinds returns the effective record kinds allowed by p.
+func ProfileRecordKinds(p ToolProfile) map[recordrelations.Kind]bool {
+	return profileKinds(p)
+}
+
 func profileKinds(p ToolProfile) map[recordrelations.Kind]bool {
 	if p.Records == nil {
 		return recordrelations.AllKinds()
