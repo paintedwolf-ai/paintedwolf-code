@@ -11,11 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -251,7 +248,7 @@ func TestNoteRepairRecoveryAcrossRestartAndEviction(t *testing.T) {
 		})
 
 		// Boot 2: reopen SQLite, reconstruct coordinator, and deliver the pending
-		// same-intent repair via LoopWake.
+		// same-intent repair via a grounding retry.
 		t.Run("boot2_reopen_and_publish_pending_retry_same_intent", func(t *testing.T) {
 			script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 				{
@@ -273,17 +270,11 @@ func TestNoteRepairRecoveryAcrossRestartAndEviction(t *testing.T) {
 				t.Fatalf("pending repair did not survive SQLite close+reopen: got %+v want token %q", pending, token)
 			}
 
-			_, err = h2.Sessions.Manager.Submissions.HostTurnWithAdmission(
-				t.Context(), sessionID, store.PromptSubmissionOriginGroundingRetry,
-				promptinput.Input{
-					Text: surface.HostLoopWakeSentinel,
-					HostSignal: &promptinput.HostSignal{
-						Kind: wire.MessageKindHostLoopWake,
-						ID:   string(anchor.LoopWake),
-					},
-				}, nil,
-			)
-			testutil.FailErr(t, "HostTurn same intent for pending repair", err)
+			result, err := h2.Sessions.Manager.Submissions.PromptHostTurn(t.Context(), sessionID, store.PromptSubmissionOriginGroundingRetry, "Retry the pending note repair.")
+			testutil.FailErr(t, "retry same intent after reopen", err)
+			if result == nil {
+				t.Fatal("repair retry was not admitted")
+			}
 
 			rec, err := h2.Store.MidTurnNoteRepairs.GetMidTurnNoteRepairByToken(t.Context(), sessionID, token)
 			testutil.FailErr(t, "load published repair", err)
@@ -315,7 +306,7 @@ func TestNoteRepairRecoveryAcrossRestartAndEviction(t *testing.T) {
 		})
 
 		// Boot 3: reopen SQLite after evidence eviction, reconstruct coordinator, and
-		// replay the accepted same-intent repair via LoopWake.
+		// replay the accepted same-intent repair via a grounding retry.
 		t.Run("boot3_reopen_after_eviction_and_replay_accepted_retry_same_intent", func(t *testing.T) {
 			script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 				{
@@ -332,17 +323,11 @@ func TestNoteRepairRecoveryAcrossRestartAndEviction(t *testing.T) {
 			h3 := BuildForTestAt(t, stateDir, WithLLMClient(script))
 			AttachDefaultAmbient(t, h3, t.Context(), sessionID)
 
-			_, err := h3.Sessions.Manager.Submissions.HostTurnWithAdmission(
-				t.Context(), sessionID, store.PromptSubmissionOriginGroundingRetry,
-				promptinput.Input{
-					Text: surface.HostLoopWakeSentinel,
-					HostSignal: &promptinput.HostSignal{
-						Kind: wire.MessageKindHostLoopWake,
-						ID:   string(anchor.LoopWake),
-					},
-				}, nil,
-			)
-			testutil.FailErr(t, "HostTurn same intent for accepted duplicate replay after eviction", err)
+			result, err := h3.Sessions.Manager.Submissions.PromptHostTurn(t.Context(), sessionID, store.PromptSubmissionOriginGroundingRetry, "Retry the pending note repair.")
+			testutil.FailErr(t, "retry same intent after reopen", err)
+			if result == nil {
+				t.Fatal("repair retry was not admitted")
+			}
 
 			rec, err := h3.Store.MidTurnNoteRepairs.GetMidTurnNoteRepairByToken(t.Context(), sessionID, token)
 			testutil.FailErr(t, "load repair by token after reopen+eviction", err)
