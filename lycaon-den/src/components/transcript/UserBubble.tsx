@@ -53,7 +53,7 @@ export function UserBubble(props: {
   ts?: string;
   viewContext?: ViewContext | null;
   /** Who wrote the message when it was not the person reading. */
-  attribution?: "Coordinator";
+  attribution?: "Coordinator" | "Continuation";
 }) {
   const chatDestination = useChatDestinationScope();
   const { bindTranscriptEntry } = useTranscriptEntry(() => ({

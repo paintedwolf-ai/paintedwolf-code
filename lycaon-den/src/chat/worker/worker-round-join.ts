@@ -17,7 +17,7 @@ export type WorkerRoundJoin = {
   /** How the round was started (`dispatch`, `instruction`, or `continuation`). */
   roundStartedBy: (jobId: string | undefined) => WorkerRoundStartedBy | undefined;
   /** Row attribution label derived from `started_by`. */
-  assignmentAttribution: (jobId: string | undefined) => string;
+  assignmentAttribution: (jobId: string | undefined) => "Coordinator" | "Continuation";
   /** Settled continuation or refusal label derived from `next_round` / `next_refused`. */
   roundNextLabel: (jobId: string | undefined) => string | undefined;
   /** The round's audited evidence, for an answer row that carries none of its own. */
