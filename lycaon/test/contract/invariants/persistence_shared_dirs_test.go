@@ -97,7 +97,7 @@ func TestPersistenceSharedDirsInvariantFailClosed(t *testing.T) {
 			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
 			invariantstest.Expect(t, res, tc.want, 1)
 			if name == "seeded value use of os.Remove" {
-				invariantstest.ExpectSite(t, res.Violations, "internal/blobstore/blobstore.go", 10, "")
+				invariantstest.ExpectSite(t, res.Violations, "internal/blobstore/blobstore.go", 10, "internal/blobstore/blobstore.go:releaseStage")
 			}
 		})
 	}

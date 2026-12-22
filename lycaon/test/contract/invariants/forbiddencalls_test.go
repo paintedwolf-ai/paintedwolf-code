@@ -371,6 +371,8 @@ func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "envelope-only-tools-use-safecmd")
 	base := map[string]string{
+		"lycaon/internal/confine/confine.go":               "package confine\nfunc DefaultConfinement() {}\n",
+		"lycaon/internal/tools/projectpaths/paths.go":      "package projectpaths\nfunc ResolveRead() {}\n",
 		"lycaon/internal/tools/safecmd/safecmd.go":         "package safecmd\n",
 		"lycaon/internal/tools/native/toolkit/toolkit.go":  "package toolkit\n\nfunc PathEscapeReject() {}\n",
 		"lycaon/internal/tools/native/survey/find.go":      "package survey\n",
@@ -385,13 +387,24 @@ func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	})
 	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/survey/find.go", 5, "")
+	invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/survey/find.go", 5, "internal/tools/native/survey/find.go:find")
 }
 
 func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "extension-handlers-submit-one-intent")
 	base := map[string]string{
+		"lycaon/internal/extpacks/mutations.go": `package extpacks
+func PrepareInstallMeta() {}
+func PrepareRemoval() {}
+func PrepareUpdate() {}
+func PrepareReload() {}
+func PrepareLockDesired() {}
+func ApplyMutationToState() {}
+func PrepareMetaMemberMutation() {}
+func EncodeDesired() {}
+func EncodeLock() {}
+`,
 		"lycaon/internal/extpacks/extpacks.go": "package extpacks\n\n" +
 			"func PrepareInstall() {}\n" +
 			"func AcquireIntentLocks() {}\n" +
@@ -406,7 +419,7 @@ func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
 	})
 	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/api/extensionadmin/extensions.go", 5, "")
+	invariantstest.ExpectSite(t, res.Violations, "internal/api/extensionadmin/extensions.go", 5, "internal/api/extensionadmin/extensions.go:handle")
 }
 
 func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
@@ -417,6 +430,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 		files map[string]string
 		file  string
 		line  int
+		key   string
 	}{
 		{
 			name: "pongoplain.Compile value use",
@@ -426,6 +440,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			}),
 			file: "internal/p/p.go",
 			line: 5,
+			key:  "<package>",
 		},
 		{
 			name: "pongo2.FromString value use",
@@ -435,6 +450,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			}),
 			file: "internal/p/p.go",
 			line: 5,
+			key:  "<package>",
 		},
 		{
 			name: "pongo2 Template.Execute value use",
@@ -444,6 +460,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			}),
 			file: "internal/p/p.go",
 			line: 5,
+			key:  "f",
 		},
 		{
 			name: "exec.HostLaunch value use",
@@ -454,6 +471,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/fixture/launch.go",
 			line: 5,
+			key:  "<package>",
 		},
 		{
 			name: "exec.HostLaunch non-constant subject outside forwarder",
@@ -464,6 +482,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/fixture/launch.go",
 			line: 6,
+			key:  "f",
 		},
 		{
 			name: "gitexec.Run value use",
@@ -475,6 +494,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/git/cmd.go",
 			line: 6,
+			key:  "<package>",
 		},
 		{
 			name: "trust-chain os function value use",
@@ -484,6 +504,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/confine/confine.go",
 			line: 5,
+			key:  "CommandWithLaunchMark",
 		},
 		{
 			name: "registerRootOperation value use",
@@ -493,6 +514,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/api/api.go",
 			line: 6,
+			key:  "<package>",
 		},
 		{
 			name: "Waits.EnterSleep value use",
@@ -502,6 +524,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/coordinator/loopwake/waits.go",
 			line: 7,
+			key:  "bad",
 		},
 		{
 			name: "context.WithValue value use",
@@ -513,6 +536,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/fixture/ctx.go",
 			line: 5,
+			key:  "<package>",
 		},
 	}
 	for _, tc := range cases {
@@ -522,7 +546,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			rule.Exempt = nil
 			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
 			invariantstest.Expect(t, res, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, res.Violations, tc.file, tc.line, "")
+			invariantstest.ExpectSite(t, res.Violations, tc.file, tc.line, tc.file+":"+tc.key)
 		})
 	}
 }

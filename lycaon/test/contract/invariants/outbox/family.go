@@ -9,9 +9,9 @@ import (
 // Family is the outbox-closure rule table: every durable transition that
 // carries an event is enqueued inside the transaction that makes it durable.
 var Family = invariants.Family{Name: "outbox-closure", Invariants: []invariants.Invariant{
-	{Name: "mutators-announce-their-transition", Anchors: []invariants.Anchor{outboxDoor}, Exempt: silentMutators, Check: mutatorsAnnounceTheirTransition},
-	{Name: "enqueues-take-a-mutation-transaction", Anchors: []invariants.Anchor{outboxDoor}, Check: enqueuesTakeAMutationTransaction},
-	{Name: "outbox-bearing-stores-are-wired", Anchors: []invariants.Anchor{invariants.Package("internal/app")}, Check: everyOutboxBearingStoreIsWired},
+	{Name: "mutators-announce-their-transition", Claim: "Every event table mutation announces the transition in the transaction making it durable.", Anchors: []invariants.Anchor{outboxDoor}, Exempt: silentMutators, Check: mutatorsAnnounceTheirTransition},
+	{Name: "enqueues-take-a-mutation-transaction", Claim: "EnqueueTx receives a transaction held by its enclosing mutation.", Anchors: []invariants.Anchor{outboxDoor}, Check: enqueuesTakeAMutationTransaction},
+	{Name: "outbox-bearing-stores-are-wired", Claim: "The application wires each concrete store that declares an outbox setter.", Anchors: []invariants.Anchor{invariants.Package("internal/app")}, Check: everyOutboxBearingStoreIsWired},
 }}
 
 var outboxDoor = invariants.Decl("internal/eventoutbox", "Outbox.EnqueueTx")

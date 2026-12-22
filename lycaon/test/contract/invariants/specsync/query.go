@@ -9,8 +9,8 @@ import (
 )
 
 var queryRules = []invariants.Invariant{
-	{Name: "query-parameters-follow-conventions", Anchors: []invariants.Anchor{openAPI}, Check: queryParametersFollowConventions},
-	{Name: "search-endpoints-take-q", Anchors: []invariants.Anchor{openAPI}, Check: searchEndpointsTakeQ},
+	{Name: "query-parameters-follow-conventions", Claim: "Route parameters respect project and session scoping.", Anchors: []invariants.Anchor{openAPI}, Check: queryParametersFollowConventions},
+	{Name: "search-endpoints-take-q", Claim: "Search operations accept the q parameter.", Anchors: []invariants.Anchor{openAPI}, Check: searchEndpointsTakeQ},
 }
 
 const (

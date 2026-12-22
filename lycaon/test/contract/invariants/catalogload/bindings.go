@@ -83,6 +83,7 @@ var bindingClosure = []invariants.Invariant{{
 	// Every binding fires on a catalogued anchor and renders a stock
 	// template, and every catalogued anchor declares its envelope.
 	Name:    "anchor-bindings-close-over-catalog-and-templates",
+	Claim:   "Each anchor binding must identify a declared anchor and any referenced hint or template.",
 	Anchors: []invariants.Anchor{invariants.File("lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml")},
 	Check: func(r *invariants.Run) {
 		var doc struct {
@@ -136,6 +137,7 @@ var bindingClosure = []invariants.Invariant{{
 }, {
 	// Every guidance template is rendered by some inform binding.
 	Name:    "guidance-templates-have-inform-bindings",
+	Claim:   "Guidance templates require matching inform bindings.",
 	Anchors: []invariants.Anchor{invariants.Dir(guidanceDir)},
 	Check: func(r *invariants.Run) {
 		reg := bindings(r)

@@ -38,7 +38,7 @@ func errorCodeInventory(r *invariants.Run) *errorCodes {
 		noticeCodes := generatedConstants(r, "pkg/api/notice_codes.generated.go")
 		inv := &errorCodes{handlers: map[string]bool{}, hostErrors: map[string]bool{}, workerFailures: map[string]bool{}, typed: map[string]bool{}}
 		code := func(expr ast.Expr, constants map[string]string) string {
-			if v, ok := invariants.StringLit(expr); ok {
+			if v, ok := invariants.LiteralString(expr); ok {
 				return v
 			}
 			switch e := expr.(type) {
@@ -177,7 +177,7 @@ func generatedConstants(r *invariants.Run, rel string) map[string]string {
 			value := spec.(*ast.ValueSpec)
 			for i, name := range value.Names {
 				if i < len(value.Values) {
-					if v, ok := invariants.StringLit(value.Values[i]); ok {
+					if v, ok := invariants.LiteralString(value.Values[i]); ok {
 						out[name.Name] = v
 					}
 				}

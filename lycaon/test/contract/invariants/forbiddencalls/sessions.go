@@ -26,6 +26,7 @@ var sessions = []invariants.Invariant{{
 	// Compaction views are published by the history service's three
 	// publication paths only.
 	Name:    "compaction-has-one-writer",
+	Claim:   "Compaction views are published by the history service's three publication paths only.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/session/history", "Service.writeCompactionView")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/session/history.Service.runBackgroundCompactionPage", Reason: "background compaction publishes its page"},
@@ -45,9 +46,7 @@ var sessions = []invariants.Invariant{{
 					site = f.Dir + "." + invariants.FuncName(fn)
 				}
 				r.RefsTo(f, decl, func(ref invariants.Reference) {
-					if !r.Exempt(site) {
-						r.ReportAt(ref.Pos, "%s writes a compaction view outside the history service's publication paths", site)
-					}
+					r.ReportAt(ref.Pos, site, "%s writes a compaction view outside the history service's publication paths", site)
 				}, writeCompaction)
 			}
 		}
@@ -56,6 +55,7 @@ var sessions = []invariants.Invariant{{
 	// Gates branch on machine state, never on prose. Every matcher call is
 	// classified, so a prose branch cannot get in through an unknown one.
 	Name:    "gate-layer-branches-on-machine-state-not-prose",
+	Claim:   "Gates branch on machine state, never on prose.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/gate")},
 	Check: func(r *invariants.Run) {
 		for name := range matcherNeedleArgs {
@@ -65,7 +65,7 @@ var sessions = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, gateProseScope...) {
 			for _, finding := range scanProseNeedles(r, f) {
-				r.ReportAt(finding.pos, "%s", finding.what)
+				r.ReportAt(finding.pos, f.Site(finding.pos), "%s", finding.what)
 			}
 		}
 	},
@@ -73,6 +73,7 @@ var sessions = []invariants.Invariant{{
 	// Loop wake keys on typed facts such as HumanApprovalAwaiting, never a
 	// phase name.
 	Name:    "loop-wake-does-not-key-on-phase-names",
+	Claim:   "Loop wake keys on typed facts such as HumanApprovalAwaiting, never a phase name.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/coordinator/loopwake")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/coordinator/loopwake") {
@@ -81,10 +82,10 @@ var sessions = []invariants.Invariant{{
 				if !ok || bin.Op != token.EQL && bin.Op != token.NEQ {
 					return true
 				}
-				_, xLit := invariants.StringLit(bin.X)
-				_, yLit := invariants.StringLit(bin.Y)
+				_, xLit := invariants.LiteralString(bin.X)
+				_, yLit := invariants.LiteralString(bin.Y)
 				if (isCurrentPhase(bin.X) && yLit) || (isCurrentPhase(bin.Y) && xLit) {
-					r.ReportAt(bin.Pos(), "compares CurrentPhase with a phase name")
+					r.ReportAt(bin.Pos(), f.Site(bin.Pos()), "compares CurrentPhase with a phase name")
 				}
 				return true
 			})
@@ -94,6 +95,7 @@ var sessions = []invariants.Invariant{{
 	// Visual promotion, dedup and report sections decide on machine state:
 	// evidence handles, ids and data presence.
 	Name:    "visual-durable-path-has-no-heuristics",
+	Claim:   "Visual promotion, dedup and report sections decide on machine state: evidence handles, ids and data presence.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/visual"), invariants.Package("internal/report")},
 	Check: func(r *invariants.Run) {
 		matcherTargets := []invariants.Identity{
@@ -117,8 +119,8 @@ var sessions = []invariants.Invariant{{
 				}
 				call := ref.Node.(*ast.CallExpr)
 				for _, arg := range call.Args {
-					if needle, ok := invariants.StringLit(arg); ok && looksLikeProseNeedle(needle) {
-						r.ReportAt(arg.Pos(), "prose matcher strings.%s(%q); branch on machine state", ref.Object.Name, needle)
+					if needle, ok := invariants.LiteralString(arg); ok && looksLikeProseNeedle(needle) {
+						r.ReportAt(arg.Pos(), f.Site(arg.Pos()), "prose matcher strings.%s(%q); branch on machine state", ref.Object.Name, needle)
 					}
 				}
 			}, matcherTargets...)
@@ -165,7 +167,7 @@ func scanProseNeedles(r *invariants.Run, f *invariants.GoFile) []proseFinding {
 				isProse = looksLikeProseRegex
 			}
 			for _, arg := range needleArgs(node, positions) {
-				if needle, ok := invariants.StringLit(arg); ok && isProse(needle) {
+				if needle, ok := invariants.LiteralString(arg); ok && isProse(needle) {
 					out = append(out, proseFinding{arg.Pos(), "prose needle " + pkg + "." + name + "(" + strconv.Quote(needle) +
 						"); branch on machine state or hoist a host-written marker to a named constant"})
 				}
@@ -199,7 +201,7 @@ func proseSliceLiteral(expr ast.Expr) []string {
 	}
 	var prose []string
 	for _, e := range cl.Elts {
-		value, ok := invariants.StringLit(e)
+		value, ok := invariants.LiteralString(e)
 		if !ok {
 			return nil
 		}

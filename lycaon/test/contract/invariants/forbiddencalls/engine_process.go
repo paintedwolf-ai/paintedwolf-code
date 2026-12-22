@@ -23,6 +23,7 @@ var engineProcess = []invariants.Invariant{{
 	// The shell closes the engine's stdout after startup; a later write can
 	// terminate the engine.
 	Name:    "engine-serving-path-never-writes-stdout",
+	Claim:   "The shell closes the engine's stdout after startup, a later write can terminate the engine.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/startupprotocol"), invariants.Func("internal/exec", "runBrokerRelay")},
 	Check: func(r *invariants.Run) {
 		targets := []invariants.Identity{
@@ -40,9 +41,9 @@ var engineProcess = []invariants.Invariant{{
 					if sel, ok := ref.Node.(*ast.SelectorExpr); ok && forwarded[sel] {
 						return
 					}
-					r.ReportAt(ref.Pos, "writes to os.Stdout; engine stdout belongs to the startup protocol")
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "writes to os.Stdout; engine stdout belongs to the startup protocol")
 				case ref.Object.Is("github.com/go-chi/chi/v5/middleware", "Logger"):
-					r.ReportAt(ref.Pos, "chi middleware.Logger binds os.Stdout; use requestLogger()")
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "chi middleware.Logger binds os.Stdout; use requestLogger()")
 				}
 			}, targets...)
 		}
@@ -50,6 +51,7 @@ var engineProcess = []invariants.Invariant{{
 }, {
 	// Environment flags are read through configdir.EnvTruthy, one grammar.
 	Name:    "env-truthy-has-one-spelling",
+	Claim:   "Environment flags are read through configdir.EnvTruthy, one grammar.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/configdir", "EnvTruthy")},
 	Exempt:  []invariants.Exemption{{Key: "internal/gitexec/signing.go:gitConfigTrue", Reason: "git's own config boolean, matched to git"}},
 	Check: func(r *invariants.Run) {
@@ -63,8 +65,8 @@ var engineProcess = []invariants.Invariant{{
 				}
 				lits := map[string]bool{}
 				invariants.StringLits(fn.Body, func(_ *ast.BasicLit, value string) { lits[value] = true })
-				if lits["1"] && lits["true"] && !r.Exempt(f.Rel+":"+fn.Name.Name) {
-					r.ReportAt(fn.Pos(), "%s parses an environment flag; call configdir.EnvTruthy", fn.Name.Name)
+				if lits["1"] && lits["true"] {
+					r.ReportAt(fn.Pos(), f.Rel+":"+fn.Name.Name, "%s parses an environment flag; call configdir.EnvTruthy", fn.Name.Name)
 				}
 			})
 		}
@@ -141,18 +143,24 @@ var timeoutClaims = []struct{ dir, name string }{
 var hostBounds = []invariants.Invariant{{
 	// Tree-sitter parses go through internal/tsparse, which applies the budget.
 	Name:    "parses-go-through-the-bounded-seam",
+	Claim:   "Tree-sitter parses go through internal/tsparse, which applies the budget.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/tsparse", "Parse")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
 			if invariants.Under(f, "internal/tsparse") || !f.Imports(gotreesitterPkg) {
 				continue
 			}
-			r.Calls(f, f.Syntax(), func(call *ast.CallExpr, id invariants.Identity) {
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
+				resolved := r.ResolveCall(f, call)
+				if !resolved.IsResolved() {
+					return
+				}
+				id := resolved.Object
 				switch {
 				case id.Is(gotreesitterPkg, "NewParser"):
-					r.ReportAt(call.Pos(), "gotreesitter.NewParser is unbounded; use tsparse.Parse")
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "gotreesitter.NewParser is unbounded; use tsparse.Parse")
 				case id.Pkg == gotreesitterPkg && contains(parsingTaggerMethods, id.Name):
-					r.ReportAt(call.Pos(), "Tagger.%s parses unbounded; parse with tsparse.Parse and use TagTree", id.Name)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "Tagger.%s parses unbounded; parse with tsparse.Parse and use TagTree", id.Name)
 				}
 			})
 		}
@@ -160,6 +168,7 @@ var hostBounds = []invariants.Invariant{{
 }, {
 	// A function its callers trust to bound itself constructs its deadline.
 	Name:    "bounded-timeout-claims-construct-a-deadline",
+	Claim:   "A function its callers trust to bound itself constructs its deadline.",
 	Anchors: timeoutClaimAnchors(),
 	Check: func(r *invariants.Run) {
 		deadlineTargets := []invariants.Identity{
@@ -176,7 +185,7 @@ var hostBounds = []invariants.Invariant{{
 				}
 			}, deadlineTargets...)
 			if !bounded {
-				r.ReportAt(fn.Pos(), "%s claims an internal timeout but constructs no deadline", claim.name)
+				r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s claims an internal timeout but constructs no deadline", claim.name)
 			}
 		}
 	},
@@ -184,12 +193,13 @@ var hostBounds = []invariants.Invariant{{
 	// Chrome stays in its launcher's process group, so a hard-killed parent's
 	// group sweep reaches it.
 	Name:    "browser-keeps-its-launcher-process-group",
+	Claim:   "Chrome stays in its launcher's process group, so a hard-killed parent's group sweep reaches it.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/browser"), invariants.Package("internal/browserengine")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal/browser", "internal/browserengine") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if sel, ok := n.(*ast.SelectorExpr); ok && contains([]string{"Setpgid", "Pdeathsig", "CREATE_NEW_PROCESS_GROUP"}, sel.Sel.Name) {
-					r.ReportAt(sel.Pos(), "sets %s; chrome stays in its launcher's group", sel.Sel.Name)
+					r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "sets %s; chrome stays in its launcher's group", sel.Sel.Name)
 				}
 				return true
 			})
@@ -199,12 +209,13 @@ var hostBounds = []invariants.Invariant{{
 	// The browser resolves from the environment, the bundle or the managed
 	// cache and refuses otherwise; it never searches PATH.
 	Name:    "browser-never-resolves-from-path",
+	Claim:   "The browser resolves from the environment, the bundle or the managed cache and refuses otherwise, it never searches PATH.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/browser"), invariants.Package("internal/browserengine")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal/browser", "internal/browserengine") {
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if strings.HasSuffix(invariants.CalleeName(call), "LookPath") {
-					r.ReportAt(call.Pos(), "%s searches PATH", invariants.CalleeName(call))
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s searches PATH", invariants.CalleeName(call))
 				}
 			})
 		}
@@ -222,7 +233,8 @@ func timeoutClaimAnchors() []invariants.Anchor {
 var confineHelper = []invariants.Invariant{{
 	// The confinement helper dispatches from init in every build but the
 	// helper's own coverage main, is not exported, and refuses nesting.
-	Name: "helper-dispatch-is-confine-init",
+	Name:  "helper-dispatch-is-confine-init",
+	Claim: "The confinement helper dispatches from init in every build but the helper's own coverage main, is not exported, and refuses nesting.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "runHelperIfInvoked"), invariants.Func("internal/confine/confinetest", "Command"),
 		invariants.Func("internal/confine", "CommandWithLaunchMark")},
 	Check: func(r *invariants.Run) {
@@ -234,7 +246,7 @@ var confineHelper = []invariants.Invariant{{
 			f.Funcs(func(fn *ast.FuncDecl) {
 				switch {
 				case fn.Name.Name == "RunHelperIfInvoked":
-					r.ReportAt(fn.Pos(), "RunHelperIfInvoked is exported; dispatch stays inside confine's init")
+					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "RunHelperIfInvoked is exported; dispatch stays inside confine's init")
 				case fn.Name.Name == "init" && fn.Recv == nil && mentions(fn.Body, "runHelperIfInvoked"):
 					initDispatches = true
 				}
@@ -245,16 +257,17 @@ var confineHelper = []invariants.Invariant{{
 		}
 		command := r.FuncDecl("internal/confine/confinetest", "Command")
 		if !mentions(command.Body, "CommandWithLaunchMark") {
-			r.ReportAt(command.Pos(), "the confinement test command must delegate to CommandWithLaunchMark")
+			r.ReportAt(command.Pos(), "confinetest.Command", "the confinement test command must delegate to CommandWithLaunchMark")
 		}
 		marked := r.FuncDecl("internal/confine", "CommandWithLaunchMark")
 		if !mentions(marked.Body, "IsHelperInvocation") || !mentions(marked.Body, "ErrNestedHelper") {
-			r.ReportAt(marked.Pos(), "CommandWithLaunchMark must refuse IsHelperInvocation with ErrNestedHelper")
+			r.ReportAt(marked.Pos(), marked.Name.Name, "CommandWithLaunchMark must refuse IsHelperInvocation with ErrNestedHelper")
 		}
 	},
 }, {
 	// Automatic confinement is a production opt-in; tests confine explicitly.
 	Name:    "enable-auto-confine-is-production-opt-in",
+	Claim:   "Automatic confinement is a production opt-in, tests confine explicitly.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "EnableAutoConfine")},
 	Check: func(r *invariants.Run) {
 		target := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/confine", Name: "EnableAutoConfine"}
@@ -262,7 +275,7 @@ var confineHelper = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal", "cmd", "pkg", "config", "test") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if f.IsTest {
-					r.ReportAt(ref.Pos, "a test enables automatic confinement")
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "a test enables automatic confinement")
 				} else {
 					production++
 				}

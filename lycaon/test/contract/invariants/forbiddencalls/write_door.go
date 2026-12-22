@@ -13,6 +13,7 @@ var writeDoor = []invariants.Invariant{{
 	// Durable writes go through internal/fseffect, which stages a whole
 	// replacement and commits it atomically.
 	Name:    "durable-writes-go-through-one-door",
+	Claim:   "Durable writes go through internal/fseffect, which stages a whole replacement and commits it atomically.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect")},
 	Exempt:  doorExemptions,
 	Check: func(r *invariants.Run) {
@@ -35,11 +36,8 @@ var writeDoor = []invariants.Invariant{{
 				}
 				found = append(found, ref.Pos)
 			}, writeTargets...)
-			if len(found) == 0 || r.Exempt(f.Rel) {
-				continue
-			}
 			for _, pos := range found {
-				r.ReportAt(pos, "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
+				r.ReportAt(pos, f.Rel, "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
 			}
 		}
 	},
@@ -191,6 +189,7 @@ var runVars = []invariants.Invariant{{
 	// Scaffold vars are written only by the primitive, which loads the run
 	// under its lock immediately before the compare-and-set.
 	Name:    "run-vars-written-by-the-primitive",
+	Claim:   "Scaffold vars are written only by the primitive, which loads the run under its lock immediately before the compare-and-set.",
 	Anchors: []invariants.Anchor{invariants.GoPath(runVarsHome), invariants.Func("internal/workflow/runstate", "Variables."+runVarsCallerHoldsLock)},
 	Exempt: []invariants.Exemption{{
 		Key:    "internal/workflow/approval_service.go",
@@ -214,7 +213,7 @@ var runVars = []invariants.Invariant{{
 				continue
 			}
 			for _, w := range writers {
-				r.ReportAt(w.decl.Pos(), "%s writes vars outside %s", w.name, runVarsHome)
+				r.ReportAt(w.decl.Pos(), f.Site(w.decl.Pos()), "%s writes vars outside %s", w.name, runVarsHome)
 			}
 		}
 		if !home {
@@ -225,13 +224,14 @@ var runVars = []invariants.Invariant{{
 	// A writer that accepts a run could commit against a stale revision; it
 	// takes a RunVarsMutation instead.
 	Name:    "run-vars-primitive-takes-no-run",
+	Claim:   "A writer that accepts a run could commit against a stale revision, it takes a RunVarsMutation instead.",
 	Anchors: []invariants.Anchor{invariants.GoPath(runVarsHome)},
 	Check: func(r *invariants.Run) {
 		f := r.GoFile(runVarsHome)
 		f.Funcs(func(fn *ast.FuncDecl) {
 			for _, param := range fn.Type.Params.List {
 				if star, ok := param.Type.(*ast.StarExpr); ok && invariants.TypeName(star.X) == "WorkflowRun" {
-					r.ReportAt(param.Pos(), "%s accepts a caller-supplied run", fn.Name.Name)
+					r.ReportAt(param.Pos(), f.Site(param.Pos()), "%s accepts a caller-supplied run", fn.Name.Name)
 				}
 			}
 		})

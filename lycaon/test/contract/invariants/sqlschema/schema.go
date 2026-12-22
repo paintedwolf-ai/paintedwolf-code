@@ -4,8 +4,11 @@ import (
 	"go/ast"
 	"go/token"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/paintedwolf-ai/snib"
 
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
@@ -16,19 +19,19 @@ import (
 var schema = invariants.File(invariants.SchemaPath)
 
 var schemaRules = []invariants.Invariant{
-	{Name: "session-delete-has-one-write-path", Anchors: []invariants.Anchor{invariants.Func("internal/db", "DeleteSessionTreeOnly")}, Check: sessionDeleteHasOneWritePath},
-	{Name: "no-trigger-writes-the-event-outbox", Anchors: []invariants.Anchor{schema}, Check: noTriggerWritesTheOutbox},
-	{Name: "event-tables-have-no-inserting-triggers", Anchors: []invariants.Anchor{schema}, Check: eventTablesHaveNoInsertingTriggers},
-	{Name: "record-stamps-are-never-domain-time", Anchors: []invariants.Anchor{schema}, Exempt: stampAgedCaches, Check: recordStampsAreNeverDomainTime},
-	{Name: "no-inline-ddl-in-internal-db", Anchors: []invariants.Anchor{schema}, Exempt: []invariants.Exemption{
+	{Name: "session-delete-has-one-write-path", Claim: "Session deletion statements live in the one deletion implementation.", Anchors: []invariants.Anchor{invariants.Func("internal/db", "DeleteSessionTreeOnly")}, Check: sessionDeleteHasOneWritePath},
+	{Name: "no-trigger-writes-the-event-outbox", Claim: "Only explicit writers populate the event outbox.", Anchors: []invariants.Anchor{schema}, Check: noTriggerWritesTheOutbox},
+	{Name: "event-tables-have-no-inserting-triggers", Claim: "Event tables have no triggers that insert rows.", Anchors: []invariants.Anchor{schema}, Check: eventTablesHaveNoInsertingTriggers},
+	{Name: "record-stamps-are-never-domain-time", Claim: "Domain chronology comes from event timestamps rather than record or file update stamps.", Anchors: []invariants.Anchor{schema}, Exempt: stampAgedCaches, Check: recordStampsAreNeverDomainTime},
+	{Name: "no-inline-ddl-in-internal-db", Claim: "Schema definitions live in migrations and schema files outside Go code.", Anchors: []invariants.Anchor{schema}, Exempt: []invariants.Exemption{
 		{Key: "internal/db/migrations/recovery_format.go", Reason: "registered conversion of two frozen prerelease table layouts into the current schema"},
 		{Key: "internal/db/migrations/authority_kinds.go", Reason: "a registered migration step that rebuilds chat_grants with re-encoded authority rows"},
 		{Key: "internal/db/migrations/retire.go", Reason: "a registered migration step; migrations are where a released schema changes"},
 	}, Check: noInlineDDLInInternalDB},
-	{Name: "person-columns-are-keyed-constrained-and-indexed", Anchors: []invariants.Anchor{schema}, Check: personColumnsAreKeyedConstrainedAndIndexed},
-	{Name: "person-actor-vocabulary-names-the-person", Anchors: []invariants.Anchor{schema}, Exempt: derivedPersonTables, Check: personActorVocabularyNamesThePerson},
-	{Name: "every-table-declares-its-lifetime", Anchors: []invariants.Anchor{schema}, Check: everyTableDeclaresItsLifetime},
-	{Name: "enum-columns-match-go", Anchors: []invariants.Anchor{schema}, Check: enumColumnsMatchGo},
+	{Name: "person-columns-are-keyed-constrained-and-indexed", Claim: "Person columns have foreign keys and leading indexes and constrain nullable references.", Anchors: []invariants.Anchor{schema}, Check: personColumnsAreKeyedConstrainedAndIndexed},
+	{Name: "person-actor-vocabulary-names-the-person", Claim: "Actor values that designate a person have a corresponding person reference.", Anchors: []invariants.Anchor{schema}, Exempt: derivedPersonTables, Check: personActorVocabularyNamesThePerson},
+	{Name: "every-table-declares-its-lifetime", Claim: "Each table declares its lifetime and a cascading reference to its owner when required.", Anchors: []invariants.Anchor{schema}, Check: everyTableDeclaresItsLifetime},
+	{Name: "enum-columns-match-go", Claim: "Schema constraints admit exactly the declared Go enum values.", Anchors: []invariants.Anchor{schema}, Check: enumColumnsMatchGo},
 }
 
 // Session deletion spans rows without shared foreign keys, so one function
@@ -156,7 +159,7 @@ func noInlineDDLInInternalDB(r *invariants.Run) {
 			}
 			for _, ddl := range []string{"ALTER TABLE", "CREATE TABLE", "CREATE INDEX", "DROP COLUMN"} {
 				if strings.Contains(lit.Value, ddl) {
-					r.ReportAt(lit.Pos(), "contains %q; edit schema.sql instead", ddl)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "contains %q; edit schema.sql instead", ddl)
 					break
 				}
 			}
@@ -165,48 +168,71 @@ func noInlineDDLInInternalDB(r *invariants.Run) {
 	}
 }
 
-// enumColumns pair a CHECK-constrained column with the Go values it stores.
-var enumColumns = []struct {
+type enumColumn struct {
 	table, column string
-	values        []string
-}{
-	{"people", "role", wirespec.GoEnumValues(api.PersonRoleOwner)},
-	{"sessions", "posture", wirespec.GoEnumValues(api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureOrchestrate, api.SessionPostureBuild)},
-	{"sessions", "status", wirespec.GoEnumValues(api.SessionStatusPreparing, api.SessionStatusIdle, api.SessionStatusBusy, api.SessionStatusError)},
-	{"messages", "role", wirespec.GoEnumValues(api.MessageRoleUser, api.MessageRoleAssistant, api.MessageRoleTool, api.MessageRoleSystem)},
-	{"worker_jobs", "status", wirespec.GoEnumValues(api.AllWorkerStatusValues()...)},
-	{"worker_jobs", "spawn_reason", wirespec.GoEnumValues(api.SpawnReasonInitial, api.SpawnReasonRetry, api.SpawnReasonHumanRequest, api.SpawnReasonCloseout)},
-	{"worker_jobs", "execution_target", wirespec.GoEnumValues(api.ExecutionTargetLocal, api.ExecutionTargetRunner)},
-	{"code_scans", "status", wirespec.GoEnumValues(api.CodeScanStatusPending, api.CodeScanStatusRunning, api.CodeScanStatusComplete, api.CodeScanStatusFailed, api.CodeScanStatusTimedOut, api.CodeScanStatusCanceled, api.CodeScanStatusSuperseded)},
+	items         []snib.Item
+}
+
+// A column can store only a subset of an enum. Point back to the row
+// selecting that subset, even when the schema is a test fixture.
+func storedValues(table, column string, values []string) enumColumn {
+	_, _, line, _ := runtime.Caller(1)
+	row := enumColumn{table: table, column: column}
+	for _, value := range values {
+		row.items = append(row.items, snib.InputItem(snib.InputSite{
+			File: "lycaon/test/contract/invariants/sqlschema/schema.go", Line: line, Key: value,
+		}))
+	}
+	return row
+}
+
+var enumColumns = []enumColumn{
+	storedValues("people", "role", wirespec.GoEnumValues(api.PersonRoleOwner)),
+	storedValues("sessions", "posture", wirespec.GoEnumValues(api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureOrchestrate, api.SessionPostureBuild)),
+	storedValues("sessions", "status", wirespec.GoEnumValues(api.SessionStatusPreparing, api.SessionStatusIdle, api.SessionStatusBusy, api.SessionStatusError)),
+	storedValues("messages", "role", wirespec.GoEnumValues(api.MessageRoleUser, api.MessageRoleAssistant, api.MessageRoleTool, api.MessageRoleSystem)),
+	storedValues("worker_jobs", "status", wirespec.GoEnumValues(api.AllWorkerStatusValues()...)),
+	storedValues("worker_jobs", "spawn_reason", wirespec.GoEnumValues(api.SpawnReasonInitial, api.SpawnReasonRetry, api.SpawnReasonHumanRequest, api.SpawnReasonCloseout)),
+	storedValues("worker_jobs", "execution_target", wirespec.GoEnumValues(api.ExecutionTargetLocal, api.ExecutionTargetRunner)),
+	storedValues("code_scans", "status", wirespec.GoEnumValues(api.CodeScanStatusPending, api.CodeScanStatusRunning, api.CodeScanStatusComplete, api.CodeScanStatusFailed, api.CodeScanStatusTimedOut, api.CodeScanStatusCanceled, api.CodeScanStatusSuperseded)),
 	// The ledger stores only recorded states; not_observed, unverified and
 	// ignored are derived from absence facts at read time.
-	{"scan_finding_ledger", "state", wirespec.GoEnumValues(api.FindingLedgerOpen, api.FindingLedgerReopened, api.FindingLedgerFixed)},
+	storedValues("scan_finding_ledger", "state", wirespec.GoEnumValues(api.FindingLedgerOpen, api.FindingLedgerReopened, api.FindingLedgerFixed)),
 }
 
 // Each enum column's CHECK lists exactly the Go values it stores.
 func enumColumnsMatchGo(r *invariants.Run) {
 	for _, c := range enumColumns {
-		values, ok := checkValues(tableSQL(r, c.table), c.column)
+		values, ok := checkValues(r, tableSQL(r, c.table), c.column)
 		if !ok {
 			r.Report("%s.%s has no CHECK listing its values", c.table, c.column)
 			continue
 		}
-		r.Diff(c.table+"."+c.column, c.values, values)
+		r.Agree(snib.Side{Name: "stored Go values", Items: c.items}, snib.Side{Name: c.table + "." + c.column, Items: values})
 	}
 }
 
 // checkValues returns the values a CHECK (column IN (…)) admits.
-func checkValues(sql, column string) ([]string, bool) {
+func checkValues(r *invariants.Run, sql, column string) ([]snib.Item, bool) {
+	source := r.Text(invariants.SchemaPath)
 	for _, clause := range checkClauses(sql) {
-		m := regexp.MustCompile(`(?is)\b` + regexp.QuoteMeta(column) + `\s+IN\s*\(([^)]*)\)`).FindStringSubmatch(clause)
+		m := regexp.MustCompile(`(?is)\b` + regexp.QuoteMeta(column) + `\s+IN\s*\(([^)]*)\)`).FindStringSubmatchIndex(clause)
 		if m == nil {
 			continue
 		}
-		var out []string
-		for _, raw := range strings.Split(m[1], ",") {
+		// SQLite normalizes CREATE TABLE's prefix but keeps the definition.
+		body := sql[strings.IndexByte(sql, '('):]
+		if strings.Count(source, body) != 1 || strings.Count(body, clause) != 1 {
+			r.Fatalf("cannot locate the CHECK for %s uniquely in schema.sql", column)
+		}
+		offset := strings.Index(source, body) + strings.Index(body, clause) + m[2]
+		var out []snib.Item
+		for _, raw := range strings.Split(clause[m[2]:m[3]], ",") {
 			if value := strings.Trim(strings.TrimSpace(raw), "'"); value != "" {
-				out = append(out, value)
+				at := offset + strings.Index(raw, value)
+				out = append(out, snib.InputItem(invariants.TextSite(invariants.SchemaPath, source, at, value)))
 			}
+			offset += len(raw) + 1
 		}
 		return out, true
 	}

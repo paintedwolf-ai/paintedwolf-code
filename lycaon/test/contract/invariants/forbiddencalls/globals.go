@@ -15,6 +15,7 @@ var globals = []invariants.Invariant{{
 	// Shipped code exports no slice or map global every importer could
 	// mutate; composites are exposed through copy or lookup functions.
 	Name:    "no-exported-mutable-slice-or-map-globals",
+	Claim:   "Shipped code exports no slice or map global every importer could mutate, composites are exposed through copy or lookup functions.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/app")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
@@ -37,7 +38,7 @@ var globals = []invariants.Invariant{{
 							kind = compositeKind(value.Values[i])
 						}
 						if kind != "" {
-							r.ReportAt(name.Pos(), "exports the mutable %s global %s; unexport it behind a copy or lookup", kind, name.Name)
+							r.ReportAt(name.Pos(), f.Site(name.Pos()), "exports the mutable %s global %s; unexport it behind a copy or lookup", kind, name.Name)
 						}
 					}
 				}
@@ -48,6 +49,7 @@ var globals = []invariants.Invariant{{
 	// A background goroutine in the serving packages is registered with the
 	// wait group shutdown joins.
 	Name:    "background-goroutines-pair-with-shutdown",
+	Claim:   "A background goroutine in the serving packages is registered with the wait group shutdown joins.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/app"), invariants.Package("internal/session/turnadmission")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/app/runners.go", Reason: "startRunners pairs wg.Add with runner goroutines"},
@@ -66,8 +68,8 @@ var globals = []invariants.Invariant{{
 					return
 				}
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
-					if stmt, ok := n.(*ast.GoStmt); ok && !r.Exempt(f.Rel) {
-						r.ReportAt(stmt.Pos(), "%s starts a goroutine without wg.Add; register it with startRunners", fn.Name.Name)
+					if stmt, ok := n.(*ast.GoStmt); ok {
+						r.ReportAt(stmt.Pos(), f.Rel, "%s starts a goroutine without wg.Add; register it with startRunners", fn.Name.Name)
 					}
 					return true
 				})
@@ -109,6 +111,7 @@ var retention = []invariants.Invariant{{
 	// Every store keyed by runtime identity is bounded by type, released on
 	// disposal, or justified as process lifetime.
 	Name:    "retention-closed-set-is-declared",
+	Claim:   "Every store keyed by runtime identity is bounded by type, released on disposal, or justified as process lifetime.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/scopedstore")},
 	Exempt:  retentionAnswers,
 	Check: func(r *invariants.Run) {
@@ -122,7 +125,7 @@ var retention = []invariants.Invariant{{
 				if sel, ok := unwrapSelector(typ); ok && sel == "scopedstore.LRU" || r.Exempt(f.Rel+"#"+name) {
 					return
 				}
-				r.ReportAt(pos, "%s#%s is keyed by runtime identity and declares no retention bound", f.Rel, name)
+				r.ReportAt(pos, f.Site(pos), "%s#%s is keyed by runtime identity and declares no retention bound", f.Rel, name)
 			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				switch node := n.(type) {

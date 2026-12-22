@@ -3,8 +3,8 @@ package specsync
 import (
 	"context"
 	"errors"
-	"maps"
-	"slices"
+
+	"github.com/paintedwolf-ai/snib"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -23,8 +23,16 @@ func wireTerminationReasons(r *invariants.Run) []string {
 }
 
 func backgroundTerminationReasonsMatch(r *invariants.Run) {
+	wireTerminationReasons(r)
 	host := stringConsts(r, "internal/bgprocess", "TerminationReason")
-	r.Diff("background process termination reasons", wireTerminationReasons(r), slices.Collect(maps.Values(host)))
+	var reasons []snib.Item
+	for name, value := range host {
+		reasons = append(reasons, snib.GoItem(value, r.Declaration("internal/bgprocess", name).Pos))
+	}
+	r.Agree(
+		snib.Side{Name: "wire termination reasons", Items: wireSchemas(r).Child(r, "BackgroundProcessTerminationReason", "enum").Items(r)},
+		snib.Side{Name: "background process termination reasons", Items: reasons},
+	)
 }
 
 func heldJobsPreserveStopReasons(r *invariants.Run) {
