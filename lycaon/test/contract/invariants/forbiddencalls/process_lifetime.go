@@ -13,13 +13,14 @@ var processLifetime = []invariants.Invariant{{
 	// send in the streaming path selects on ctx.Done(); a bare send strands
 	// the producer and holds the response body with it.
 	Name:    "stream-producer-sends-stay-cancelable",
+	Claim:   "A collector may abandon a stream on its error path, so every hand-off send in the streaming path selects on ctx.Done(), a bare send strands the producer and holds the response body with it.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/llm/modelcall", "StreamChunk")},
 	Check: func(r *invariants.Run) {
 		channels := 0
 		for _, f := range r.GoFiles(invariants.Production, "internal/llm") {
 			channels += len(streamChunkChannels(f.Syntax()))
 			for _, send := range bareStreamSends(f.Syntax()) {
-				r.ReportAt(send.Pos(), "bare send on a stream-chunk channel; select on ctx.Done()")
+				r.ReportAt(send.Pos(), f.Site(send.Pos()), "bare send on a stream-chunk channel; select on ctx.Done()")
 			}
 		}
 		r.Expect(channels, "stream-chunk channels in internal/llm")
@@ -28,7 +29,15 @@ var processLifetime = []invariants.Invariant{{
 	// Program lookups use the engine's resolved PATH: a GUI-launched engine
 	// inherits a minimal process PATH that misses tools every child can run.
 	Name:    "program-lookups-use-the-resolved-path",
+	Claim:   "Program lookups use the engine's resolved PATH: a GUI-launched engine inherits a minimal process PATH that misses tools every child can run.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "LookPath"), invariants.Func("internal/exec", "EffectivePathValue")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/exec/resolved_path.go:EffectivePathValue", Reason: "process fallback when no engine path is configured"},
+		{Key: "internal/exec/resolved_path.go:<package>", Reason: "binds the executable lookup for the shared resolver"},
+		{Key: "internal/exec/protected_launch_linux.go:init", Reason: "resolves protected launch helpers before startup"},
+		{Key: "internal/exec/protected_launch_linux.go:resolveRelayedProgram", Reason: "resolves the program in the relay environment"},
+		{Key: "internal/confine/helper.go:runHelper", Reason: "resolves the target after entering confinement"},
+	},
 	Check: func(r *invariants.Run) {
 		lookPath := invariants.Identity{Pkg: "os/exec", Name: "LookPath"}
 		envTargets := []invariants.Identity{
@@ -36,22 +45,13 @@ var processLifetime = []invariants.Invariant{{
 			{Pkg: "os", Name: "LookupEnv"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if invariants.Under(f, "internal/exec", "internal/confine") {
-				continue
-			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "os/exec.LookPath searches the process PATH; use internal/exec")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "os/exec.LookPath searches the process PATH; use internal/exec")
 			}, lookPath)
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					// Call-only: value uses (such as an injected lookup) have no argument to inspect.
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
-				if len(call.Args) > 0 {
-					if value, _ := invariants.StringLit(call.Args[0]); value == "PATH" {
-						r.ReportAt(call.Pos(), "os.%s(\"PATH\") reads the process PATH; use exec.EffectivePathValue", ref.Object.Name)
-					}
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("an injected lookup does not select an environment key"), func(call *ast.CallExpr, id invariants.Identity) {
+				key, status := r.StringValue(f, r.Argument(call, 0), invariants.AcceptUse("runtime keys do not hardcode PATH"))
+				if status == invariants.StringConstant && key == "PATH" {
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "os.%s(\"PATH\") reads the process PATH, use exec.EffectivePathValue", id.Name)
 				}
 			}, envTargets...)
 		}
@@ -175,6 +175,7 @@ var workerViews = []invariants.Invariant{{
 	// before exec can hang the engine under GC. Processes start through
 	// internal/exec, whose helper enters the directory after exec.
 	Name:    "worker-view-processes-enter-through-the-launch-helper",
+	Claim:   "Worker view processes use the launch helper to avoid entering an in-process mount before exec.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/exec", "ExecOpts.Dir")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/exec/pipeline.go", Reason: "records the requested directory on a scratch command that is never started; the launch pins it for the helper"},
@@ -184,8 +185,8 @@ var workerViews = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				if setsCommandDir(n) && !r.Exempt(f.Rel) {
-					r.ReportAt(n.Pos(), "sets a raw working directory; start through internal/exec with ExecOpts.Dir")
+				if setsCommandDir(n) {
+					r.ReportAt(n.Pos(), f.Rel, "sets a raw working directory; start through internal/exec with ExecOpts.Dir")
 				}
 				return true
 			})
@@ -196,6 +197,7 @@ var workerViews = []invariants.Invariant{{
 	// server runs in this process, so a blocking flush or page fault there
 	// can stop the engine.
 	Name:    "view-path-consumers-flush-through-fssync",
+	Claim:   "View path consumers flush through internal/fssync and map nothing: the server runs in this process, so a blocking flush or page fault there can stop the engine.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fssync")},
 	Check: func(r *invariants.Run) {
 		dirs := []string{"internal/workspace", "internal/worker", "internal/session", "internal/tools", "internal/toolhost",
@@ -205,7 +207,7 @@ var workerViews = []invariants.Invariant{{
 			// carrying these methods are caught alongside os.File and syscall/unix.
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if name := invariants.CalleeName(call); name == "Sync" && len(call.Args) == 0 || name == "Mmap" {
-					r.ReportAt(call.Pos(), "%s on a view path consumer; flush through internal/fssync and map nothing", name)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s on a view path consumer; flush through internal/fssync and map nothing", name)
 				}
 			})
 		}

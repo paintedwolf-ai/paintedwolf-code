@@ -3,6 +3,7 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -15,12 +16,10 @@ var globals = []invariants.Invariant{{
 	// Shipped code exports no slice or map global every importer could
 	// mutate; composites are exposed through copy or lookup functions.
 	Name:    "no-exported-mutable-slice-or-map-globals",
+	Claim:   "Shipped code exports no slice or map global every importer could mutate, composites are exposed through copy or lookup functions.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/app")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
-			if invariants.Under(f, "internal/testutil") {
-				continue
-			}
 			for _, decl := range f.Syntax().Decls {
 				gen, ok := decl.(*ast.GenDecl)
 				if !ok || gen.Tok != token.VAR {
@@ -37,7 +36,7 @@ var globals = []invariants.Invariant{{
 							kind = compositeKind(value.Values[i])
 						}
 						if kind != "" {
-							r.ReportAt(name.Pos(), "exports the mutable %s global %s; unexport it behind a copy or lookup", kind, name.Name)
+							r.ReportAt(name.Pos(), f.Site(name.Pos()), "exports the mutable %s global %s; unexport it behind a copy or lookup", kind, name.Name)
 						}
 					}
 				}
@@ -48,6 +47,7 @@ var globals = []invariants.Invariant{{
 	// A background goroutine in the serving packages is registered with the
 	// wait group shutdown joins.
 	Name:    "background-goroutines-pair-with-shutdown",
+	Claim:   "A background goroutine in the serving packages is registered with the wait group shutdown joins.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/app"), invariants.Package("internal/session/turnadmission")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/app/runners.go", Reason: "startRunners pairs wg.Add with runner goroutines"},
@@ -66,8 +66,8 @@ var globals = []invariants.Invariant{{
 					return
 				}
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
-					if stmt, ok := n.(*ast.GoStmt); ok && !r.Exempt(f.Rel) {
-						r.ReportAt(stmt.Pos(), "%s starts a goroutine without wg.Add; register it with startRunners", fn.Name.Name)
+					if stmt, ok := n.(*ast.GoStmt); ok {
+						r.ReportAt(stmt.Pos(), f.Rel, "%s starts a goroutine without wg.Add; register it with startRunners", fn.Name.Name)
 					}
 					return true
 				})
@@ -109,6 +109,7 @@ var retention = []invariants.Invariant{{
 	// Every store keyed by runtime identity is bounded by type, released on
 	// disposal, or justified as process lifetime.
 	Name:    "retention-closed-set-is-declared",
+	Claim:   "Every store keyed by runtime identity is bounded by type, released on disposal, or justified as process lifetime.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/scopedstore")},
 	Exempt:  retentionAnswers,
 	Check: func(r *invariants.Run) {
@@ -116,13 +117,21 @@ var retention = []invariants.Invariant{{
 			"internal/settings", "internal/secretharvest"}
 		for _, f := range r.GoFiles(invariants.Production, dirs...) {
 			check := func(name string, typ ast.Expr, pos token.Pos) {
-				if !retentionStoreType(typ) || !retentionIdentityKeyed(name, typ) && !r.Exempt(f.Rel+"#"+name) {
+				if !retentionStoreType(typ) {
 					return
 				}
-				if sel, ok := unwrapSelector(typ); ok && sel == "scopedstore.LRU" || r.Exempt(f.Rel+"#"+name) {
+				if sel, ok := unwrapSelector(typ); ok && sel == "scopedstore.LRU" {
 					return
 				}
-				r.ReportAt(pos, "%s#%s is keyed by runtime identity and declares no retention bound", f.Rel, name)
+				// Some stores have opaque names (subs, timers). Keep their
+				// known retention contracts checked whenever the store exists.
+				key := f.Rel + "#" + name
+				if !retentionIdentityKeyed(name) && !slices.ContainsFunc(retentionAnswers, func(answer invariants.Exemption) bool {
+					return key == answer.Key
+				}) {
+					return
+				}
+				r.ReportAt(pos, key, "%s#%s is keyed by runtime identity and declares no retention bound", f.Rel, name)
 			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				switch node := n.(type) {
@@ -150,10 +159,7 @@ var retention = []invariants.Invariant{{
 	},
 }}
 
-func retentionIdentityKeyed(name string, expr ast.Expr) bool {
-	if sel, ok := unwrapSelector(expr); ok && sel == "scopedstore.LRU" {
-		return true
-	}
+func retentionIdentityKeyed(name string) bool {
 	for _, key := range retentionIdentityKeys {
 		if strings.Contains(name, key) {
 			return true

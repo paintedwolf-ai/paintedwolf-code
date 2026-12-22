@@ -14,11 +14,13 @@ var programFloor = []invariants.Invariant{{
 	// Settings hold no command-name permission floor; the floor is
 	// confinement facts, never a list of program names.
 	Name:    "no-program-name-floor-under-settings",
+	Claim:   "Settings hold no command-name permission floor, the floor is confinement facts, never a list of program names.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/settings")},
 	Check:   func(r *invariants.Run) { checkProgramNameFloor(r, "internal/settings") },
 }, {
 	// Confinement and project code hold no command-name permission floor.
 	Name:    "no-program-name-floor-under-confine-and-project",
+	Claim:   "Confinement and project code hold no command-name permission floor.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/confine"), invariants.Package("internal/project")},
 	Check:   func(r *invariants.Run) { checkProgramNameFloor(r, "internal/confine", "internal/project") },
 }}
@@ -30,11 +32,11 @@ func checkProgramNameFloor(r *invariants.Run, dirs ...string) {
 			switch node := n.(type) {
 			case *ast.CompositeLit:
 				if isProgramNameBoolMap(node) {
-					r.ReportAt(node.Pos(), "a map[string]bool of program names is a command-name floor")
+					r.ReportAt(node.Pos(), f.Site(node.Pos()), "a map[string]bool of program names is a command-name floor")
 				}
 			case *ast.SwitchStmt:
 				if switchOnFilepathBase(node.Tag, locals) && switchHasProgramNameCases(node) {
-					r.ReportAt(node.Pos(), "switches on a program name from filepath.Base")
+					r.ReportAt(node.Pos(), f.Site(node.Pos()), "switches on a program name from filepath.Base")
 				}
 			}
 			return true
@@ -217,7 +219,42 @@ var templates = []invariants.Invariant{{
 	// carries the tag, resource and context ceilings. The watched render
 	// methods are the exported method set of *pongo2.Template.
 	Name:    "pongo-templates-carry-the-host-ceiling",
+	Claim:   "Pongo templates compile and execute under the host resource limits in pongoplain.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/pongoplain", "Compile"), invariants.Func("internal/pongoplain", "Execute")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/pongoplain/conditions.go:compile:Compile", Reason: "compiles a parsed atom for condition replay"},
+		{Key: "internal/pongoplain/conditions.go:observe:ExecuteWriterUnbuffered", Reason: "replays a compiled atom under the observation scope"},
+		{Key: "internal/pongoplain/conditions.go:spaced:TokenIdentifier", Reason: "recognizes adjacent tokens in a condition"},
+		{Key: "internal/pongoplain/conditions.go:spaced:TokenSymbol", Reason: "recognizes adjacent tokens in a condition"},
+		{Key: "internal/pongoplain/conditions.go:tokenSource:TokenString", Reason: "reconstructs quoted condition tokens"},
+		{Key: "internal/pongoplain/execute.go:executeWithHook:ExecuteWriterUnbuffered", Reason: "runs the bounded render with the execution state and writer"},
+		{Key: "internal/pongoplain/expr_pongo_oracle_test.go:TestParserRefusesFormsPongoRefuses:Compile", Reason: "checks malformed expressions against the template parser"},
+		{Key: "internal/pongoplain/pongoplain.go:NewSet:BanFilter", Reason: "builds the restricted template set and installs the profile bans"},
+		{Key: "internal/pongoplain/pongoplain.go:NewSet:BanTag", Reason: "builds the restricted template set and installs the profile bans"},
+		{Key: "internal/pongoplain/pongoplain.go:NewSet:NewSet", Reason: "builds the restricted template set and installs the profile bans"},
+		{Key: "internal/pongoplain/pongoplain.go:init:SetAutoescape", Reason: "sets the plain text escaping policy"},
+		{Key: "internal/pongoplain/tracked_aux_tags.go:Execute:ApplyFilter", Reason: "applies the escape filter to firstof output"},
+		{Key: "internal/pongoplain/tracked_aux_tags.go:parseTrackedAutoescapeTag:TokenIdentifier", Reason: "reads the escape mode"},
+		{Key: "internal/pongoplain/tracked_aux_tags.go:parseTrackedWidthratioTag:TokenIdentifier", Reason: "reads the optional result binding"},
+		{Key: "internal/pongoplain/tracked_aux_tags.go:parseTrackedWidthratioTag:TokenKeyword", Reason: "reads the optional result binding"},
+		{Key: "internal/pongoplain/tracked_bindings.go:Execute:NewChildExecutionContext", Reason: "creates the local context of a with block"},
+		{Key: "internal/pongoplain/tracked_bindings.go:parseTrackedSetTag:TokenIdentifier", Reason: "reads a set assignment"},
+		{Key: "internal/pongoplain/tracked_bindings.go:parseTrackedSetTag:TokenSymbol", Reason: "reads a set assignment"},
+		{Key: "internal/pongoplain/tracked_bindings.go:parseTrackedWithTag:TokenIdentifier", Reason: "reads the bindings of a with block"},
+		{Key: "internal/pongoplain/tracked_bindings.go:parseTrackedWithTag:TokenKeyword", Reason: "reads the bindings of a with block"},
+		{Key: "internal/pongoplain/tracked_bindings.go:parseTrackedWithTag:TokenSymbol", Reason: "reads the bindings of a with block"},
+		{Key: "internal/pongoplain/tracked_include.go:Execute:ExecuteWriterUnbuffered", Reason: "renders the captured include with its inherited budget"},
+		{Key: "internal/pongoplain/tracked_include.go:parseTrackedIncludeTag:TokenIdentifier", Reason: "reads an include path and bindings"},
+		{Key: "internal/pongoplain/tracked_include.go:parseTrackedIncludeTag:TokenString", Reason: "reads an include path and bindings"},
+		{Key: "internal/pongoplain/tracked_include.go:parseTrackedIncludeTag:TokenSymbol", Reason: "reads an include path and bindings"},
+		{Key: "internal/pongoplain/tracked_render_test.go:TestIncludeBindsItsContextAndRefusesUnsafeComposition:NewSet", Reason: "constructs a raw set to test refusal of unsafe composition"},
+		{Key: "internal/pongoplain/tracked_render_test.go:TestTrackedTagsRefuseToRenderOutsideExecute:Execute", Reason: "proves tracked tags reject a direct render"},
+		{Key: "internal/pongoplain/tracked_tags.go:Execute:NewChildExecutionContext", Reason: "creates the loop context"},
+		{Key: "internal/pongoplain/tracked_tags.go:installTrackedControlTags:ReplaceTag", Reason: "installs the host implementations of control tags"},
+		{Key: "internal/pongoplain/tracked_tags.go:parseTrackedForTag:TokenIdentifier", Reason: "reads the loop bindings"},
+		{Key: "internal/pongoplain/tracked_tags.go:parseTrackedForTag:TokenKeyword", Reason: "reads the loop bindings"},
+		{Key: "internal/pongoplain/tracked_tags.go:parseTrackedForTag:TokenSymbol", Reason: "reads the loop bindings"},
+	},
 	Check: func(r *invariants.Run) {
 		render, pongo := pongoTemplateMethods(r)
 		compileTarget := invariants.Identity{Pkg: pongoplainPkg, Name: "Compile"}
@@ -229,28 +266,24 @@ var templates = []invariants.Invariant{{
 			pongoMethodTargets = append(pongoMethodTargets, invariants.Identity{Pkg: pongoPkg, Recv: "TemplateSet", Name: name})
 		}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal", "cmd", "pkg", "config", "test") {
-			inside := invariants.Under(f, "internal/pongoplain")
 			hasPongo := f.Imports(pongoPkg)
-			if f.DotImports(pongoPkg) && !inside {
-				r.Report("%s dot-imports pongo2", f.Rel)
+			for _, imp := range f.Syntax().Imports {
+				if imp.Name == nil || imp.Name.Name != "." {
+					continue
+				}
+				if pkg, ok := invariants.LiteralString(imp.Path); ok && (pkg == pongoPkg || pkg == pongoplainPkg) {
+					r.ReportAt(imp.Pos(), f.Site(imp.Pos())+":"+pkg, "dot-imports %s", pkg)
+				}
+			}
+			if f.DotImports(pongoPkg) {
 				continue
 			}
-			if f.DotImports(pongoplainPkg) {
-				r.Report("%s dot-imports pongoplain", f.Rel)
-			}
-			if !inside {
-				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-					if ref.Use != invariants.RefCall {
-						r.ReportAt(ref.Pos, "pongoplain.Compile used as a value; its arguments cannot be checked")
-						return
-					}
-					call := ref.Node.(*ast.CallExpr)
-					if len(call.Args) == 1 && isAssembledSource(r, f, call.Args[0]) {
-						r.ReportAt(call.Pos(), "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
-					}
-				}, compileTarget)
-			}
-			if inside || !hasPongo {
+			r.CallsTo(f, f.Syntax(), invariants.ReportUse("pongoplain.Compile used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, _ invariants.Identity) {
+				if len(call.Args) == 1 && isAssembledSource(r, f, call.Args[0]) {
+					r.ReportAt(call.Pos(), f.Site(call.Pos())+":Compile", "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
+				}
+			}, compileTarget)
+			if !hasPongo {
 				continue
 			}
 			r.PackageRefs(f, f.Syntax(), pongoPkg, func(ref invariants.Reference) {
@@ -260,22 +293,15 @@ var templates = []invariants.Invariant{{
 				if _, isType := pongo.Scope().Lookup(ref.Object.Name).(*types.TypeName); isType {
 					return
 				}
-				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, "pongo2.%s used as a value outside internal/pongoplain; its arguments cannot be checked", ref.Object.Name)
-					return
-				}
-				r.ReportAt(ref.Pos, "pongo2.%s outside internal/pongoplain carries no tag ceiling", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "pongo2.%s bypasses the template ceiling", ref.Object.Name)
 			})
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, ".%s used as a value; its arguments cannot be checked", ref.Object.Name)
-					return
-				}
-				switch ref.Object.Recv {
+			r.CallsTo(f, f.Syntax(), invariants.ReportUse("template method used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, id invariants.Identity) {
+				key := f.Site(call.Pos()) + ":" + id.Name
+				switch id.Recv {
 				case "Template":
-					r.ReportAt(ref.Pos, ".%s renders outside pongoplain.Execute", ref.Object.Name)
+					r.ReportAt(call.Pos(), key, ".%s renders outside pongoplain.Execute", id.Name)
 				case "TemplateSet":
-					r.ReportAt(ref.Pos, ".%s re-opens a template set after pongoplain built its ceiling", ref.Object.Name)
+					r.ReportAt(call.Pos(), key, ".%s re-opens a template set after pongoplain built its ceiling", id.Name)
 				}
 			}, pongoMethodTargets...)
 		}

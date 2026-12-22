@@ -38,6 +38,7 @@ var providers = []invariants.Invariant{{
 	// The first-party providers ship as kind templates: the declared shape
 	// and no models, which come from live discovery once configured.
 	Name:    "bundled-providers-ship-kind-templates",
+	Claim:   "Each provider template must declare its intended kind and leave model discovery to the provider.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/llm", "LoadProviderConfig")},
 	Check: func(r *invariants.Run) {
 		byID := map[string]llm.ProviderEntry{}
@@ -73,6 +74,7 @@ var providers = []invariants.Invariant{{
 	// Every provider declares a valid retry policy, with capacity statuses
 	// on the capacity policy rather than the throttle list.
 	Name:    "bundled-providers-declare-http-retry",
+	Claim:   "Bundled providers must declare a valid bounded HTTP retry policy.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/llm/providerretry", "ValidateHTTPRetry")},
 	Check: func(r *invariants.Run) {
 		cfg := providerConfig(r)

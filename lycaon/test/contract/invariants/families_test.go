@@ -18,13 +18,13 @@ import (
 // promptrender.TestPromptRenderInvariants.
 var families = []invariants.Family{
 	forbiddencalls.Family,
-	catalogload.Family,
 	specsync.Family,
 	sqlschema.Family,
 	outbox.Family,
+	enumclosure.Family,
+	closure.Family,
+	catalogload.Family,
 	surfacematrix.Family,
 	vendorpin.Family,
-	enumclosure.Family,
 	densource.Family,
-	closure.Family,
 }

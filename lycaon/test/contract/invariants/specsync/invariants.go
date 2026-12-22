@@ -299,9 +299,9 @@ func openAPIOperationIDInvariants(r *invariants.Run) {
 }
 
 var invariantRules = []invariants.Invariant{
-	{Name: "openapi-path-parameters", Anchors: []invariants.Anchor{openAPI}, Check: openAPIPathParameterInvariants},
-	{Name: "openapi-query-parameters", Anchors: []invariants.Anchor{openAPI}, Check: openAPIQueryParameterInvariants},
-	{Name: "openapi-status-codes-and-bodies", Anchors: []invariants.Anchor{openAPI}, Check: openAPIStatusCodeAndBodyInvariants},
-	{Name: "openapi-property-casing", Anchors: []invariants.Anchor{openAPI}, Check: openAPISchemaPropertiesInvariants},
-	{Name: "openapi-operation-ids", Anchors: []invariants.Anchor{openAPI}, Check: openAPIOperationIDInvariants},
+	{Name: "openapi-path-parameters", Claim: "Required path parameters match URL placeholders.", Anchors: []invariants.Anchor{openAPI}, Check: openAPIPathParameterInvariants},
+	{Name: "openapi-query-parameters", Claim: "Query declarations use canonical names.", Anchors: []invariants.Anchor{openAPI}, Check: openAPIQueryParameterInvariants},
+	{Name: "openapi-status-codes-and-bodies", Claim: "Bodies must be present or absent as required by their status codes.", Anchors: []invariants.Anchor{openAPI}, Check: openAPIStatusCodeAndBodyInvariants},
+	{Name: "openapi-property-casing", Claim: "Schema properties use lowercase snake case.", Anchors: []invariants.Anchor{openAPI}, Check: openAPISchemaPropertiesInvariants},
+	{Name: "openapi-operation-ids", Claim: "Operation IDs are unique lower camel case identifiers.", Anchors: []invariants.Anchor{openAPI}, Check: openAPIOperationIDInvariants},
 }

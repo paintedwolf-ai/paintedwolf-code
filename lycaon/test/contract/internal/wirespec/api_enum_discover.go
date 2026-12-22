@@ -24,6 +24,18 @@ func DiscoverAPIStringEnums(repoRoot string) (map[string][]string, error) {
 // APIStringEnums returns the values of each string-typed constant set
 // declared in the pkg/api files.
 func APIStringEnums(files []*ast.File) map[string][]string {
+	values := make(map[string][]string)
+	VisitAPIStringEnums(files, func(name, value string, _ token.Pos) {
+		values[name] = appendUnique(values[name], value)
+	})
+	for k := range values {
+		sort.Strings(values[k])
+	}
+	return values
+}
+
+// VisitAPIStringEnums visits every wire value at its declaration.
+func VisitAPIStringEnums(files []*ast.File, visit func(string, string, token.Pos)) {
 	stringTypes := make(map[string]bool)
 	for _, f := range files {
 		for _, decl := range f.Decls {
@@ -44,7 +56,6 @@ func APIStringEnums(files []*ast.File) map[string][]string {
 		}
 	}
 
-	values := make(map[string][]string)
 	for _, f := range files {
 		for _, decl := range f.Decls {
 			gen, ok := decl.(*ast.GenDecl)
@@ -76,16 +87,11 @@ func APIStringEnums(files []*ast.File) map[string][]string {
 					if val == "" {
 						continue
 					}
-					values[enumType] = appendUnique(values[enumType], val)
+					visit(enumType, val, lit.Pos())
 				}
 			}
 		}
 	}
-
-	for k := range values {
-		sort.Strings(values[k])
-	}
-	return values
 }
 
 func constEnumType(vs *ast.ValueSpec) string {

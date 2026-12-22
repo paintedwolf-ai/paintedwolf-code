@@ -9,14 +9,14 @@ import (
 )
 
 var structRules = []invariants.Invariant{
-	{Name: "wire-structs-match-openapi-and-types", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Check: wireStructsMatch},
-	{Name: "tagged-structs-reach-the-wire", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Check: taggedStructsReachTheWire},
-	{Name: "untagged-structs-are-accounted", Anchors: []invariants.Anchor{apiPkg}, Check: untaggedStructsAccounted},
-	{Name: "embedded-structs-are-accounted", Anchors: []invariants.Anchor{apiPkg}, Check: embeddedStructsAccounted},
-	{Name: "struct-exemptions-are-live", Anchors: []invariants.Anchor{apiPkg}, Check: structExemptionsLive},
-	{Name: "openapi-objects-have-go-types", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Exempt: objectsWithoutGoTypes, Check: objectsHaveGoTypes},
-	{Name: "exported-wire-fields-have-json-tags", Anchors: []invariants.Anchor{apiPkg}, Check: exportedFieldsHaveJSONTags},
-	{Name: "json-tags-are-snake-case", Anchors: []invariants.Anchor{apiPkg}, Check: jsonTagsAreSnakeCase},
+	{Name: "wire-structs-match-openapi-and-types", Claim: "Go, OpenAPI and TypeScript wire objects agree.", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Check: wireStructsMatch},
+	{Name: "tagged-structs-reach-the-wire", Claim: "Tagged structs are reachable through the published schema.", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Check: taggedStructsReachTheWire},
+	{Name: "untagged-structs-are-accounted", Claim: "Untagged structs require a declared classification.", Anchors: []invariants.Anchor{apiPkg}, Check: untaggedStructsAccounted},
+	{Name: "embedded-structs-are-accounted", Claim: "Embedded fields require explicit representation or a declared exception.", Anchors: []invariants.Anchor{apiPkg}, Check: embeddedStructsAccounted},
+	{Name: "struct-exemptions-are-live", Claim: "Each struct exception has a live subject and a reason.", Anchors: []invariants.Anchor{apiPkg}, Check: structExemptionsLive},
+	{Name: "openapi-objects-have-go-types", Claim: "Object schemas have Go types or documented exceptions.", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Exempt: objectsWithoutGoTypes, Check: objectsHaveGoTypes},
+	{Name: "exported-wire-fields-have-json-tags", Claim: "Exported wire fields carry JSON tags.", Anchors: []invariants.Anchor{apiPkg}, Check: exportedFieldsHaveJSONTags},
+	{Name: "json-tags-are-snake-case", Claim: "Wire JSON keys use snake case.", Anchors: []invariants.Anchor{apiPkg}, Check: jsonTagsAreSnakeCase},
 }
 
 // objectsWithoutGoTypes are object schemas no pkg/api struct carries.
@@ -167,7 +167,7 @@ func exportedFieldsHaveJSONTags(r *invariants.Run) {
 	structFields(r, func(f *invariants.GoFile, typeName string, field *ast.Field, json string) {
 		for _, name := range field.Names {
 			if name.IsExported() && json == "" {
-				r.ReportAt(name.Pos(), "%s.%s has no json tag", typeName, name.Name)
+				r.ReportAt(name.Pos(), typeName+"."+name.Name, "%s.%s has no json tag", typeName, name.Name)
 			}
 		}
 	})
@@ -177,7 +177,7 @@ func jsonTagsAreSnakeCase(r *invariants.Run) {
 	structFields(r, func(f *invariants.GoFile, typeName string, field *ast.Field, json string) {
 		key, _, _ := strings.Cut(json, ",")
 		if key != "" && key != "-" && !rxSnakeCase.MatchString(key) {
-			r.ReportAt(field.Pos(), "%s.%s has json key %q, which is not snake_case", typeName, field.Names[0].Name, key)
+			r.ReportAt(field.Pos(), typeName+"."+field.Names[0].Name, "%s.%s has json key %q, which is not snake_case", typeName, field.Names[0].Name, key)
 		}
 	})
 }
