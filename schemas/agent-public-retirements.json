@@ -662,11 +662,6 @@
         "version": 1
       }
     },
-    "rejection_codes": {
-      "COMMAND_PROGRAMS_DISABLED": [
-        "TOOL_NOT_OFFERED"
-      ]
-    },
     "tools": {
       "chmod": [
         "command"
