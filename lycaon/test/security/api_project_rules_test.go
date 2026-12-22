@@ -276,7 +276,7 @@ rules:
 func TestProjectRuleBlocksPytestMutationModeInProductionWiring(t *testing.T) {
 	mock := newScriptedLLM().
 		on("project_rule_pytest_denied",
-			toolStep("", call("pytest-denied", "command", map[string]any{"command": "pytest --version"})),
+			toolStep("", call("pytest-denied", "command", map[string]any{"command": "pytest -q"})),
 			textStep("The project rule blocked pytest mutation mode."),
 		).
 		on("project_rule_read_allowed",

@@ -16,7 +16,7 @@ import (
 // deny tool_is_write, preserving the exact project rule rejection code while
 // allowing workspace reads and scratch writes under the same rule.
 func TestReview989PythonSessionPolicyEnforcesProjectWriteRules(t *testing.T) {
-	reg := conditions.NewConditionRegistry()
+	reg := conditions.NewRegistry()
 	if err := conditions.RegisterCoreConditions(reg, conditions.CoreDeps{}); err != nil {
 		t.Fatalf("register core conditions: %v", err)
 	}

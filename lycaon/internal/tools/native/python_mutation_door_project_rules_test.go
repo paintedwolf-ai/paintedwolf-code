@@ -29,7 +29,6 @@ func TestReview989PythonMutationDoorEnforcesNativeRulesBeforeDiskWrite(t *testin
 
 	var seenOps []toolcontract.BoundOperation
 	deniedTC := tools.ToolContext{}
-	deniedTC.Source.ProjectDir = dir
 	deniedTC.Effects.EvaluateNativeRules = func(_ context.Context, bound toolcontract.BoundOperation, _ map[string]any) error {
 		seenOps = append(seenOps, bound)
 		if bound.Effects().Allows(mutation) {
@@ -101,7 +100,6 @@ func TestReview989PythonMutationDoorEnforcesNativeRulesBeforeDiskWrite(t *testin
 
 	// 5. Negative control: without denial rule, ApplyFile commits cleanly.
 	allowedTC := tools.ToolContext{}
-	allowedTC.Source.ProjectDir = dir
 	allowedDoor := NewPythonMutationDoor(allowedTC, roots).WithOperation("python")
 	if _, err := allowedDoor.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
 		Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "workspace", RelPath: "new.txt"},

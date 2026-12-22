@@ -374,8 +374,8 @@ var _ = sandbox.Boundary{}
 func TestLegacyDeniedToolsAndUnsupportedVariantFailClosed(t *testing.T) {
 	t.Parallel()
 
-	if got, ok := (&managedwrite.Request{Kind: managedwrite.KindGuardedLineReplace, Command: "sed"}).LegacyDeniedTools(); !ok || len(got) != 2 || got[0] != "write" || got[1] != "edit" {
-		t.Fatalf("sed guarded line replace = (%v, %v), want ([write edit], true)", got, ok)
+	if got, ok := (&managedwrite.Request{Kind: managedwrite.KindGuardedLineReplace, Command: "sed"}).LegacyDeniedTools(); !ok || len(got) != 3 || got[0] != "write" || got[1] != "edit" || got[2] != "replace_lines" {
+		t.Fatalf("sed guarded line replace = (%v, %v), want ([write edit replace_lines], true)", got, ok)
 	}
 	if got, ok := (&managedwrite.Request{Kind: managedwrite.KindScalarAssign, Command: "yq"}).LegacyDeniedTools(); !ok || len(got) != 2 || got[0] != "write" || got[1] != "jq_edit" {
 		t.Fatalf("yq scalar assign = (%v, %v), want ([write jq_edit], true)", got, ok)

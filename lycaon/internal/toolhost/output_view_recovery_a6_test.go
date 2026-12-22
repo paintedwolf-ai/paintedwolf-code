@@ -101,7 +101,7 @@ func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
 			SessionOutputViews: failingOutputViewRepairer{err: errors.New("repair db offline"), calls: &calls},
 		},
 	}
-	pyReq, outputReady := buildPortablePythonRequest(t.Context(), nil, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
+	pyReq, outputReady, _ := buildPortablePythonRequest(t.Context(), nil, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
 	if outputReady {
 		t.Fatal("expected outputReady=false on EnsureSessionViews failure")
 	}

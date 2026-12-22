@@ -675,7 +675,7 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 		if runErr != nil || out.Status != 0 {
 			t.Fatalf("yq should succeed when only replace_lines is denied: err=%v raw=%s", runErr, raw)
 		}
-		readOut, readRaw, readErr := h.run(t.Context(), `cat config.yaml`)
+		readOut, readRaw, readErr := h.run(t.Context(), `yq '.database.password' config.yaml`)
 		if readErr != nil || readOut.Status != 0 {
 			t.Fatalf("unrelated read should succeed when only replace_lines is denied: err=%v raw=%s", readErr, readRaw)
 		}
@@ -687,7 +687,7 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 		if runErr != nil || out.Status != 0 {
 			t.Fatalf("sed should succeed when only jq_edit is denied: err=%v raw=%s", runErr, raw)
 		}
-		readOut, readRaw, readErr := h.run(t.Context(), `cat app.env`)
+		readOut, readRaw, readErr := h.run(t.Context(), `sed -n '1p' app.env`)
 		if readErr != nil || readOut.Status != 0 {
 			t.Fatalf("unrelated read should succeed when only jq_edit is denied: err=%v raw=%s", readErr, readRaw)
 		}
