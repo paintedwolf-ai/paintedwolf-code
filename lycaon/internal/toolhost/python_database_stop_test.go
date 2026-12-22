@@ -58,7 +58,7 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 				CommittedSteps: []string{"file:a.txt"},
 			}).ToDatabaseSettlement(),
 			report: &pythonruntime.SettlementReport{
-				Published: []pythonruntime.PublishedArtifact{{Target: pythonruntime.ArtifactTarget{RelPath: "a.txt"}}},
+				Published: []pythonruntime.PublishedChange{{Target: pythonruntime.CanonicalTarget{RelPath: "a.txt"}}},
 			},
 			wantCode:      "COMMAND_DATABASE_STOPPED",
 			wantFlag:      "database_partial_settlement",
@@ -150,8 +150,8 @@ func TestPythonTerminalRejectionPreservesConfirmedDatabaseEffects(t *testing.T) 
 			Reason: "file changed concurrently",
 		},
 		Settlement: &pythonruntime.SettlementReport{
-			Published: []pythonruntime.PublishedArtifact{{Target: pythonruntime.ArtifactTarget{RelPath: "a.txt"}}},
-			Conflicts: []pythonruntime.RevisionConflict{{Target: pythonruntime.ArtifactTarget{RelPath: "b.txt"}, ExpectedRevision: "r1", ActualRevision: "r2"}},
+			Published: []pythonruntime.PublishedChange{{Target: pythonruntime.CanonicalTarget{RelPath: "a.txt"}}},
+			Conflicts: []pythonruntime.RevisionConflict{{Target: pythonruntime.CanonicalTarget{RelPath: "b.txt"}, ExpectedRevision: "r1", ActualRevision: "r2"}},
 		},
 		Databases: &portablepython.DatabaseSettlement{
 			Outcome:          portablepython.DatabasePartialSettlement,

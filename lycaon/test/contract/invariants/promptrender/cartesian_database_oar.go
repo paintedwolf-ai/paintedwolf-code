@@ -158,7 +158,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 				CommittedSteps: []string{"file:out.txt"},
 			},
 			fileReport: &pythonruntime.SettlementReport{
-				Published: []pythonruntime.PublishedArtifact{{Target: pythonruntime.ArtifactTarget{RelPath: "out.txt"}}},
+				Published: []pythonruntime.PublishedChange{{Target: pythonruntime.CanonicalTarget{RelPath: "out.txt"}}},
 			},
 			wantCode: "COMMAND_DATABASE_STOPPED",
 		},

@@ -12,8 +12,7 @@ x-paintedwolf-emit: guard:command_composition_redirect
 message: Staged database shape is unsupported
 what: >-
   The staged database change could not be published because its SQLite shape is unsupported{% if paintedwolf.database_shape_reason %} ({{ paintedwolf.database_shape_reason }}){% endif %}.
-cause: >-
-  {% if paintedwolf.database_shape_reason == "nullable_key" %}A changed row in a table with a declared primary key has NULL in a primary-key column.{% elif paintedwolf.database_shape_reason == "without_rowid_schema_change" %}A WITHOUT ROWID table changed its schema in this invocation.{% elif paintedwolf.database_shape_reason == "cross_table_trigger" %}A trigger on a changed table writes to another table.{% else %}The staged change set uses a SQLite shape that changeset publication cannot reproduce.{% endif %}
+cause: The staged change set uses a SQLite shape that changeset publication cannot reproduce (such as a nullable primary-key column holding NULL, a WITHOUT ROWID schema change, or a cross-table trigger).
 why: Nothing was published to the session database.
 fix: Adjust the table schema or query to avoid the unsupported shape, then run again against the current session database.
 instead: ''
