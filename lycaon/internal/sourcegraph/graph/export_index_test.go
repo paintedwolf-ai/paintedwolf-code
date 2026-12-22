@@ -181,7 +181,7 @@ func makeAtomicTestView(t *testing.T, b *nthFailBudget, base *fileSummary) (*sum
 		goFuncs:    map[goFunction][]pkgDeclEntry{},
 	}
 	v.leftOut.init(false, nil)
-	defs := newPass1DefCollector(nil, &releases)
+	defs := newPass1DefCollector(&releases)
 	if err := v.copyFileExports(t.Context(), nil, base, &releases, defs); err != nil {
 		t.Fatalf("copy base: %v", err)
 	}

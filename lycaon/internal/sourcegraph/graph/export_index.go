@@ -45,15 +45,14 @@ type pass1DefCapture struct {
 }
 
 type pass1DefCollector struct {
-	a         *analysis
 	chargeDst *[]func()
 	byFile    []pass1DefCapture
 	byPath    map[string]int
+	omissions []omission
 }
 
-func newPass1DefCollector(a *analysis, chargeDst *[]func()) *pass1DefCollector {
+func newPass1DefCollector(chargeDst *[]func()) *pass1DefCollector {
 	return &pass1DefCollector{
-		a:         a,
 		chargeDst: chargeDst,
 		byPath:    map[string]int{},
 	}
@@ -310,38 +309,10 @@ func (v *summaryView) copyFileExports(ctx context.Context, s *Source, m *fileSum
 
 	// 5. Definition rows (emitted in pass 1 from the whole summary before release).
 	if defs != nil {
-		defChargeStart := len(*defs.chargeDst)
-		if err := v.charge(ctx, defs.chargeDst, int64(512*len(m.exports.decls))); err != nil {
+		if err := defs.captureFile(ctx, v, m); err != nil {
 			rollback()
 			return err
 		}
-		defChargeEnd := len(*defs.chargeDst)
-		prefix := filePrefix(v.root, f)
-		captured := make([][]any, 0, len(m.exports.decls))
-		for _, b := range m.exports.decls {
-			captured = append(captured, []any{
-				nodeID(prefix, b.index, b.node),
-				b.name,
-				b.qualified,
-				b.kind,
-				f.Path,
-				int64(b.node.Line),
-				int64(b.node.Column),
-				f.Lang,
-			})
-		}
-		defs.byPath[f.Path] = len(defs.byFile)
-		defs.byFile = append(defs.byFile, pass1DefCapture{
-			file:        f,
-			nodes:       m.sites.nodes,
-			recovered:   m.exports.recovered,
-			hasText:     m.exports.hasText,
-			directProof: m.exports.directProof,
-			root:        m.exports.root,
-			rows:        captured,
-			chargeStart: defChargeStart,
-			chargeEnd:   defChargeEnd,
-		})
 		defAdded = true
 	}
 
@@ -349,6 +320,58 @@ func (v *summaryView) copyFileExports(ctx context.Context, s *Source, m *fileSum
 	v.files = append(v.files, ef)
 	v.byPath[f.Path] = ef
 	return nil
+}
+
+func (c *pass1DefCollector) captureFile(ctx context.Context, v *summaryView, m *fileSummary) error {
+	f := m.exports.file
+	defChargeStart := len(*c.chargeDst)
+	if err := v.charge(ctx, c.chargeDst, int64(512*len(m.exports.decls))); err != nil {
+		return err
+	}
+	defChargeEnd := len(*c.chargeDst)
+	prefix := filePrefix(v.root, f)
+	captured := make([][]any, 0, len(m.exports.decls))
+	for _, b := range m.exports.decls {
+		captured = append(captured, []any{
+			nodeID(prefix, b.index, b.node),
+			b.name,
+			b.qualified,
+			b.kind,
+			f.Path,
+			int64(b.node.Line),
+			int64(b.node.Column),
+			f.Lang,
+		})
+	}
+	c.byPath[f.Path] = len(c.byFile)
+	c.byFile = append(c.byFile, pass1DefCapture{
+		file:        f,
+		nodes:       m.sites.nodes,
+		recovered:   m.exports.recovered,
+		hasText:     m.exports.hasText,
+		directProof: m.exports.directProof,
+		root:        m.exports.root,
+		rows:        captured,
+		chargeStart: defChargeStart,
+		chargeEnd:   defChargeEnd,
+	})
+	return nil
+}
+
+func (c *pass1DefCollector) omitFile(f File, reason string) {
+	if c == nil {
+		return
+	}
+	c.omissions = append(c.omissions, omission{f, reason})
+}
+
+func (c *pass1DefCollector) releaseAll() {
+	if c == nil {
+		return
+	}
+	for _, cap := range c.byFile {
+		c.dropFile(cap.file.Path)
+	}
 }
 
 // dropFile removes one file's pass-1 captured definitions from a combined
@@ -377,10 +400,14 @@ func (c *pass1DefCollector) dropFile(path string) {
 	}
 }
 
-// flush emits all non-dropped pass-1 captured definitions into a in path order.
+// flush emits all non-dropped captured definitions and any definition-only
+// omissions into a in path order.
 func (c *pass1DefCollector) flush(v *summaryView, a *analysis) {
 	if c == nil {
 		return
+	}
+	for _, gap := range c.omissions {
+		a.gap(gap.file, "definitions", gap.reason, "parse", nil, nil, nil)
 	}
 	for _, cap := range c.byFile {
 		if cap.dropped {

@@ -331,3 +331,203 @@ func TestMeasurePerFileInventoryBookkeeping(t *testing.T) {
 	runtime.KeepAlive(src)
 	testutil.FailErr(t, "close measure src", src.Close())
 }
+
+// Demand-order and failure-mode invariants across calls -> definitions,
+// combined -> definitions, and callee -> combined under forced eviction,
+// digest movement, and pass-2 rebuild refusal.
+func TestSummaryDemandOrdersAndPass2RebuildRefusal(t *testing.T) {
+	w := padWorkspaceTo(workspace{
+		"a_lib.py": "def helper():\n    return 1\n\ndef self_call():\n    return helper()\n",
+		"z_use.py": "from a_lib import helper\n\ndef use():\n    return helper()\n",
+	}, 34)
+	view := snapshotView{workspace: w, rootID: "d255-order", snapID: "1"}
+
+	// Reference cold definitions and combined snapshots.
+	refCache := graph.NewCacheWithBudget(nil)
+	defer refCache.Close()
+	refDefSrc := graph.NewSourceWithBudget(refCache, view, New(), nil)
+	refDefs, err := refDefSrc.Load(t.Context(), []string{"definitions"})
+	testutil.FailErr(t, "ref definitions", err)
+	testutil.FailErr(t, "close refDefSrc", refDefSrc.Close())
+
+	refBothSrc := graph.NewSourceWithBudget(refCache, view, New(), nil)
+	refBoth, err := refBothSrc.Load(t.Context(), []string{"calls", "definitions"})
+	testutil.FailErr(t, "ref combined", err)
+	testutil.FailErr(t, "close refBothSrc", refBothSrc.Close())
+
+	// 1. calls -> definitions under forced eviction produces identical
+	// definitions, coverage, and diagnostics without counting pass-2 rebuilds.
+	t.Run("calls_then_definitions_under_eviction", func(t *testing.T) {
+		cache := graph.NewCacheWithBudget(&capped{limit: 32 << 10})
+		defer cache.Close()
+		src := graph.NewSourceWithBudget(cache, view, New(), nil)
+		defer src.Close()
+
+		_, err := src.Load(t.Context(), []string{"calls"})
+		testutil.FailErr(t, "calls first", err)
+		before := cache.Stats()
+
+		defsSnap, err := src.Load(t.Context(), []string{"definitions"})
+		testutil.FailErr(t, "definitions second", err)
+		after := cache.Stats()
+		if after.ModulePinned != 0 {
+			t.Fatalf("pinned summaries leaked: %d", after.ModulePinned)
+		}
+		if after.ModuleRebuilds != before.ModuleRebuilds {
+			t.Fatalf("definitions-only load after calls must not increment pass-2 rebuilds: before=%d after=%d", before.ModuleRebuilds, after.ModuleRebuilds)
+		}
+		if !reflect.DeepEqual(defsSnap.Tables["definitions"], refDefs.Tables["definitions"]) {
+			t.Fatalf("calls->definitions rows diverged from cold definitions")
+		}
+		if !reflect.DeepEqual(defsSnap.Tables["coverage"], refDefs.Tables["coverage"]) {
+			t.Fatalf("calls->definitions coverage diverged from cold definitions")
+		}
+	})
+
+	// 2. combined -> definitions under forced eviction produces identical
+	// definitions and coverage.
+	t.Run("combined_then_definitions_under_eviction", func(t *testing.T) {
+		cache := graph.NewCacheWithBudget(&capped{limit: 32 << 10})
+		defer cache.Close()
+		src := graph.NewSourceWithBudget(cache, view, New(), nil)
+		defer src.Close()
+
+		_, err := src.Load(t.Context(), []string{"calls", "definitions"})
+		testutil.FailErr(t, "combined first", err)
+		defsSnap, err := src.Load(t.Context(), []string{"definitions"})
+		testutil.FailErr(t, "definitions second", err)
+		if !reflect.DeepEqual(defsSnap.Tables["definitions"], refDefs.Tables["definitions"]) || !reflect.DeepEqual(defsSnap.Tables["coverage"], refDefs.Tables["coverage"]) {
+			t.Fatalf("combined->definitions diverged from cold definitions")
+		}
+	})
+
+	// 3. callee -> combined under forced eviction and digest movement records
+	// both definitions and calls source_changed gaps cleanly (never silently
+	// omitting definitions).
+	t.Run("callee_then_combined_with_digest_change", func(t *testing.T) {
+		mv := &mutatingReadView{
+			snapshotView: snapshotView{workspace: w, rootID: "d255-cc", snapID: "1"},
+			targetPath:   "a_lib.py",
+			afterFirst:   "def helper():\n    return 99\n",
+		}
+		cache := graph.NewCacheWithBudget(&capped{limit: 32 << 10})
+		defer cache.Close()
+		src := graph.NewSourceWithBudget(cache, mv, New(), nil)
+		defer src.Close()
+
+		// First load callee (reads a_lib.py once in pass 1, then a_lib.py mutates on pass 2).
+		_, err := src.LoadCallee(t.Context(), []string{"calls"}, "a_lib.helper")
+		testutil.FailErr(t, "callee first", err)
+
+		// Now load combined (definitions + calls): a_lib.py has moved digest, so
+		// both definitions and calls must carry source_changed diagnostics for a_lib.py.
+		bothSnap, err := src.Load(t.Context(), []string{"calls", "definitions"})
+		testutil.FailErr(t, "combined second", err)
+
+		var sawDefChanged, sawCallChanged bool
+		for _, row := range bothSnap.Tables["diagnostics"] {
+			if row[0] == "source_changed" && row[4] == "a_lib.py" {
+				if row[2] == "definitions" {
+					sawDefChanged = true
+				}
+				if row[2] == "calls" {
+					sawCallChanged = true
+				}
+			}
+		}
+		if !sawDefChanged || !sawCallChanged {
+			t.Fatalf("callee->combined digest change must record source_changed on both definitions and calls: def=%t call=%t diags=%v", sawDefChanged, sawCallChanged, bothSnap.Tables["diagnostics"])
+		}
+		// Other files' calls to a_lib.helper still resolve via pass-1 exports.
+		var sawUserCall bool
+		for _, row := range bothSnap.Tables["calls"] {
+			if row[2] == "z_use.py" && row[1] == "a_lib.helper" {
+				sawUserCall = true
+			}
+		}
+		if !sawUserCall {
+			t.Fatal("z_use.py call to a_lib.helper lost in callee->combined")
+		}
+	})
+
+	// 4. Cold combined load where pass-2 rebuild hits ErrLimit keeps valid
+	// pass-1 definitions and excludes only that file's calls with resource_limit.
+	t.Run("cold_combined_pass2_rebuild_refusal_preserves_definitions", func(t *testing.T) {
+		// Evict between pass 1 and pass 2 so pass 2 rebuilds a_lib.py.
+		// Fail the first reserve in pass 2 (during readSummaryPass rebuild of a_lib.py).
+		cache := graph.NewCacheWithBudget(&capped{limit: 32 << 10})
+		defer cache.Close()
+
+		// Measure how many transient Reserve calls happen during pass 1 of a
+		// cold combined load by running a probe with the same cache limit.
+		probeCache := graph.NewCacheWithBudget(&capped{limit: 32 << 10})
+		defer probeCache.Close()
+		var pass1Reserves atomic.Int64
+		countBudget := &countingBudget{count: &pass1Reserves}
+		probeSrc := graph.NewSourceWithBudget(probeCache, view, New(), countBudget)
+		_, err := probeSrc.Load(t.Context(), []string{"definitions"})
+		testutil.FailErr(t, "probe pass1 definitions", err)
+		testutil.FailErr(t, "close probe", probeSrc.Close())
+
+		// Now run a cold combined load and inject one ErrLimit right after pass 1
+		// finishes (the very first Reserve of pass 2 rebuild for a_lib.py).
+		failAt := pass1Reserves.Load() + 1
+		inject := &failAtReserveBudget{failAt: failAt}
+		src := graph.NewSourceWithBudget(cache, view, New(), inject)
+		defer src.Close()
+
+		snap, err := src.Load(t.Context(), []string{"calls", "definitions"})
+		testutil.FailErr(t, "cold combined with pass-2 rebuild ErrLimit", err)
+
+		// Pass-1 definitions for a_lib.py must be preserved intact!
+		if !reflect.DeepEqual(snap.Tables["definitions"], refBoth.Tables["definitions"]) {
+			t.Fatalf("pass-2 rebuild refusal dropped valid pass-1 definitions: got %d want %d", len(snap.Tables["definitions"]), len(refBoth.Tables["definitions"]))
+		}
+		// Only a_lib.py's calls are excluded with resource_limit.
+		var sawLibCall, sawUserCall, sawCallLimitDiag, sawDefLimitDiag bool
+		for _, row := range snap.Tables["calls"] {
+			if row[2] == "a_lib.py" {
+				sawLibCall = true
+			}
+			if row[2] == "z_use.py" && row[1] == "a_lib.helper" {
+				sawUserCall = true
+			}
+		}
+		for _, row := range snap.Tables["diagnostics"] {
+			if row[0] == "resource_limit" && row[4] == "a_lib.py" {
+				if row[2] == "calls" {
+					sawCallLimitDiag = true
+				}
+				if row[2] == "definitions" {
+					sawDefLimitDiag = true
+				}
+			}
+		}
+		if sawLibCall || !sawUserCall || !sawCallLimitDiag || sawDefLimitDiag {
+			t.Fatalf("unexpected pass-2 rebuild refusal state: sawLibCall=%t sawUserCall=%t callDiag=%t defDiag=%t", sawLibCall, sawUserCall, sawCallLimitDiag, sawDefLimitDiag)
+		}
+	})
+}
+
+type countingBudget struct {
+	inner peakBudget
+	count *atomic.Int64
+}
+
+func (b *countingBudget) Reserve(ctx context.Context, root string, n int64) (func(), error) {
+	b.count.Add(1)
+	return b.inner.Reserve(ctx, root, n)
+}
+
+type failAtReserveBudget struct {
+	inner  peakBudget
+	calls  atomic.Int64
+	failAt int64
+}
+
+func (b *failAtReserveBudget) Reserve(ctx context.Context, root string, n int64) (func(), error) {
+	if b.calls.Add(1) == b.failAt {
+		return nil, graph.ErrLimit
+	}
+	return b.inner.Reserve(ctx, root, n)
+}

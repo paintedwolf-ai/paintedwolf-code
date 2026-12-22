@@ -200,37 +200,43 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 	var defs *pass1DefCollector
 	if s.compact == nil {
 		if requested["definitions"] {
-			defs = newPass1DefCollector(nil, &s.releases)
+			defs = newPass1DefCollector(&s.releases)
 		}
 		if err := s.summaryInventory(ctx, defs); err != nil {
 			return relation.Snapshot{}, err
 		}
-		if !requested["calls"] {
-			// A demand without calls emits definitions in pass 1 and has no pass 2.
-			a := newAnalysis(rows{}, requested)
-			a.rows["definitions"] = nil
-			a.files(s.compact.inventory, s.compact.partial)
-			for _, gap := range s.compact.omissions {
-				a.omit(gap.file, gap.reason)
-			}
-			defs.flush(s.compact, a)
-			a.finish()
-			if err := s.valid(ctx); err != nil {
-				return relation.Snapshot{}, err
-			}
-			s.compact.projections[which] = a.rows
-			return s.snapshot(a.rows, true, false), nil
+	} else if requested["definitions"] {
+		mark := len(s.releases)
+		defs = newPass1DefCollector(&s.releases)
+		if err := s.collectDefinitionsPass(ctx, s.compact, defs); err != nil {
+			defs.releaseAll()
+			s.rollback(mark)
+			return relation.Snapshot{}, err
 		}
+	}
+
+	if !requested["calls"] {
+		// A demand without calls emits definitions in a single pass and has no pass 2.
+		a := newAnalysis(rows{}, requested)
+		a.rows["definitions"] = nil
+		a.files(s.compact.inventory, s.compact.partial)
+		for _, gap := range s.compact.omissions {
+			a.omit(gap.file, gap.reason)
+		}
+		defs.flush(s.compact, a)
+		a.finish()
+		if err := s.valid(ctx); err != nil {
+			defs.releaseAll()
+			return relation.Snapshot{}, err
+		}
+		s.compact.projections[which] = a.rows
+		return s.snapshot(a.rows, true, false), nil
 	}
 
 	mark := len(s.releases)
 	defer func() {
 		if s.compact.projections[which] == nil {
-			if defs != nil {
-				for _, cap := range defs.byFile {
-					defs.dropFile(cap.file.Path)
-				}
-			}
+			defs.releaseAll()
 			s.rollback(mark)
 		}
 	}()
@@ -243,6 +249,47 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 	}
 	s.compact.projections[which] = built
 	return s.snapshot(built, true, false), nil
+}
+
+// collectDefinitionsPass reads each kept file's summary once in path order to
+// capture definition rows when the export index already exists from an earlier
+// calls or callee-scoped load.
+func (s *Source) collectDefinitionsPass(ctx context.Context, v *summaryView, defs *pass1DefCollector) error {
+	for ord, ef := range v.files {
+		if err := s.checkpoint(ctx, ord); err != nil {
+			return err
+		}
+		k := key{s.id.RootID, s.id.Visibility, s.version, ef.file}
+		e, err := s.readSummaryPass(ctx, k, v.packages, false)
+		if err != nil {
+			switch {
+			case errors.Is(err, errSourceChanged):
+				defs.omitFile(ef.file, "source_changed")
+				continue
+			case errors.Is(err, ErrLimit):
+				defs.omitFile(ef.file, "resource_limit")
+				continue
+			default:
+				return err
+			}
+		}
+		m := e.module
+		if m.exports.file.Digest != ef.file.Digest || m.exports.file.Size != ef.file.Size {
+			s.cache.unpin(e)
+			defs.omitFile(ef.file, "source_changed")
+			continue
+		}
+		err = defs.captureFile(ctx, v, m)
+		s.cache.unpin(e)
+		if err != nil {
+			if errors.Is(err, ErrLimit) {
+				defs.omitFile(ef.file, "resource_limit")
+				continue
+			}
+			return err
+		}
+	}
+	return ctx.Err()
 }
 
 func (s *Source) projectCallee(ctx context.Context, name string) (relation.Snapshot, error) {
@@ -322,32 +369,26 @@ func (s *Source) projectPass2(ctx context.Context, requested demand, callee stri
 	a.leftOut = v.leftOut
 	a.leftOut.emitted = map[namespace]bool{}
 
-	emitDefsInPass2 := requested["definitions"] && defs == nil
 	for ord, ef := range v.files {
 		if err := s.checkpoint(ctx, ord); err != nil {
 			return nil, err
 		}
-		if ef.recovered && !emitDefsInPass2 {
-			if requested["calls"] {
-				a.counts[scope{ef.file.Path, "calls"}] = tally{count: int64(ef.nodes)}
-				a.gap(ef.file, "calls", "parse_recovery", "parse", nil, nil, nil)
-			}
+		if ef.recovered {
+			a.counts[scope{ef.file.Path, "calls"}] = tally{count: int64(ef.nodes)}
+			a.gap(ef.file, "calls", "parse_recovery", "parse", nil, nil, nil)
 			continue
 		}
 		k := key{s.id.RootID, s.id.Visibility, s.version, ef.file}
 		e, err := s.readSummaryPass(ctx, k, v.packages, true)
 		if err != nil {
 			if errors.Is(err, errSourceChanged) {
-				if requested["calls"] {
-					a.gap(ef.file, "calls", "source_changed", "parse", nil, nil, nil)
-				} else if emitDefsInPass2 {
-					a.gap(ef.file, "definitions", "source_changed", "parse", nil, nil, nil)
-				}
+				a.gap(ef.file, "calls", "source_changed", "parse", nil, nil, nil)
 				continue
 			}
 			if errors.Is(err, ErrLimit) {
-				defs.dropFile(ef.file.Path)
-				a.omit(ef.file, "resource_limit")
+				// Pass-2 rebuild refusal excludes only this file's calls; valid
+				// pass-1 definitions and exports stay intact.
+				a.gap(ef.file, "calls", "resource_limit", "parse", nil, nil, nil)
 				continue
 			}
 			return nil, err
@@ -355,14 +396,10 @@ func (s *Source) projectPass2(ctx context.Context, requested demand, callee stri
 		m := e.module
 		if m.exports.file.Digest != ef.file.Digest || m.exports.file.Size != ef.file.Size {
 			s.cache.unpin(e)
-			if requested["calls"] {
-				a.gap(ef.file, "calls", "source_changed", "parse", nil, nil, nil)
-			} else if emitDefsInPass2 {
-				a.gap(ef.file, "definitions", "source_changed", "parse", nil, nil, nil)
-			}
+			a.gap(ef.file, "calls", "source_changed", "parse", nil, nil, nil)
 			continue
 		}
-		err = v.projectFile(ctx, a, requested, emitDefsInPass2, callee, chargeDst, &s.callRowsBuilt, defs, m)
+		err = v.projectFile(ctx, a, requested, callee, chargeDst, &s.callRowsBuilt, defs, m)
 		s.cache.unpin(e)
 		if err != nil {
 			return nil, err
@@ -373,9 +410,8 @@ func (s *Source) projectPass2(ctx context.Context, requested demand, callee stri
 	return a.rows, nil
 }
 
-func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested demand, emitDefs bool, callee string, chargeDst *[]func(), callRowsBuilt *uint64, defs *pass1DefCollector, m *fileSummary) error {
+func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested demand, callee string, chargeDst *[]func(), callRowsBuilt *uint64, defs *pass1DefCollector, m *fileSummary) error {
 	chargeMark := len(*chargeDst)
-	defMark := len(a.rows["definitions"])
 	callMark := len(a.rows["calls"])
 	diagMark := len(a.rows["diagnostics"])
 	clearRows := func(rel string, mark int) {
@@ -385,7 +421,6 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 	}
 	rollbackFile := func() {
 		rollbackSlice(chargeDst, chargeMark)
-		clearRows("definitions", defMark)
 		clearRows("calls", callMark)
 		clearRows("diagnostics", diagMark)
 		for rel := range requested {
@@ -394,34 +429,10 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 		defs.dropFile(m.exports.file.Path)
 		a.omit(m.exports.file, "resource_limit")
 	}
-	if emitDefs {
-		a.counts[scope{m.exports.file.Path, "definitions"}] = tally{count: int64(m.sites.nodes)}
-	}
-	if requested["calls"] {
-		a.counts[scope{m.exports.file.Path, "calls"}] = tally{count: int64(m.sites.nodes)}
-	}
+	a.counts[scope{m.exports.file.Path, "calls"}] = tally{count: int64(m.sites.nodes)}
 	prefix := filePrefix(v.root, m.exports.file)
-	if emitDefs {
-		if err := v.charge(ctx, chargeDst, int64(512*len(m.exports.decls))); err != nil {
-			if errors.Is(err, ErrLimit) {
-				rollbackFile()
-				return nil
-			}
-			return err
-		}
-		for _, b := range m.exports.decls {
-			a.definition(nodeID(prefix, b.index, b.node), b.name, b.qualified, b.kind, m.exports.file, b.node)
-		}
-	}
-	if m.exports.recovered {
-		a.omit(m.exports.file, "parse_recovery")
-		return nil
-	}
 	if m.exports.hasText {
 		a.recordScope(m.exports.file, m.exports.root, nodeID(prefix, 0, m.exports.root), m.exports.directProof)
-	}
-	if !requested["calls"] {
-		return nil
 	}
 	var unresolvedByReason map[string]int
 	if m.sites.unresolved > 0 {
