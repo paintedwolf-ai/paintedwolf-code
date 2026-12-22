@@ -307,17 +307,18 @@ func TestCommitFilesMergeDiscardingSideBranchParityAndControl(t *testing.T) {
 		checkParity(t, "p2-repo-root", repoDir, "sub/target.txt", []string{sideSHA, mergeSHA}, true, sideSHA, mergeSHA)
 		checkParity(t, "p2-subdir-root", subDir, "target.txt", []string{sideSHA, mergeSHA}, true, sideSHA, mergeSHA)
 
-		// Observed failing control: --full-history WITHOUT --show-pulls omits mergeSHA
-		// because mergeSHA is TREESAME to P2, even though it differs from P1!
-		var noShowPullsCtrl bytes.Buffer
+		// Observed failing control: default path-limited rev-list (without
+		// --full-history --show-pulls) omits mergeSHA as TREESAME to P2 even
+		// though mergeSHA differs from P1.
+		var simplifiedCtrl bytes.Buffer
 		_, code, err := gitexec.RunTo(t.Context(), repoDir, []string{
-			"rev-list", "--full-history", mergeSHA, "--", ":(literal)sub/target.txt",
-		}, gitexec.Opts{Profile: gitexec.ProfileHermetic, Offline: true}, &noShowPullsCtrl)
-		testutil.FailErr(t, "control full-history without show-pulls", err)
-		if code != 0 || strings.Contains(noShowPullsCtrl.String(), mergeSHA) {
-			t.Fatalf("control rev-list --full-history (no --show-pulls) did not omit mergeSHA %s: code=%d out=%q", mergeSHA, code, noShowPullsCtrl.String())
+			"rev-list", mergeSHA, "--", ":(literal)sub/target.txt",
+		}, gitexec.Opts{Profile: gitexec.ProfileHermetic, Offline: true}, &simplifiedCtrl)
+		testutil.FailErr(t, "control simplified rev-list on p2 merge", err)
+		if code != 0 || strings.Contains(simplifiedCtrl.String(), mergeSHA) {
+			t.Fatalf("control simplified rev-list did not omit mergeSHA %s: code=%d out=%q", mergeSHA, code, simplifiedCtrl.String())
 		}
-		t.Logf("observed failing control confirmed: rev-list --full-history without --show-pulls omitted mergeSHA %s (got %q)", mergeSHA, strings.TrimSpace(noShowPullsCtrl.String()))
+		t.Logf("observed failing control confirmed: simplified rev-list omitted mergeSHA %s (got %q)", mergeSHA, strings.TrimSpace(simplifiedCtrl.String()))
 	})
 
 	t.Run("distinct_merge_resolution", func(t *testing.T) {
@@ -340,8 +341,8 @@ func TestCommitFilesMergeDiscardingSideBranchParityAndControl(t *testing.T) {
 		runGitFixture(t, repoDir, "commit", "-m", "main edit")
 		mainSHA := runGitFixture(t, repoDir, "rev-parse", "HEAD")
 
-		// Merge without committing, then write a distinct resolution differing from both P1 and P2.
-		_, _, _ = gitexec.Run(t.Context(), repoDir, []string{"merge", "--no-commit", "--no-ff", "side"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
+		// Stage a 2-parent merge without committing, then write a distinct resolution differing from both P1 and P2.
+		runGitFixture(t, repoDir, "merge", "-s", "ours", "--no-commit", "--no-ff", "side")
 		writeFixtureFile(t, filepath.Join(subDir, "target.txt"), []byte("combined distinct resolution\n"))
 		runGitFixture(t, repoDir, "add", "sub/target.txt")
 		runGitFixture(t, repoDir, "commit", "-m", "merge distinct resolution")
