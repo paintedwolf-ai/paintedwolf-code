@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/materialized"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -166,7 +165,7 @@ func TestRebuiltWorkspacePreservesChainedRoundsAndSealsSavedWork(t *testing.T) {
 
 			var adp adapter.Adapter = fx.mountedAdp
 			if tc.materialized {
-				adp = materialized.NewEagerCopyAdapter()
+				adp = adapter.NewEagerCopyAdapter()
 			}
 			view1, err := adp.Prepare(ctx, fx.prepareRequest("view-chain-1"))
 			testutil.FailErr(t, "prepare view1", err)
