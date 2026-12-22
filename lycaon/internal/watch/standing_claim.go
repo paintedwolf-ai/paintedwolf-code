@@ -207,6 +207,7 @@ func (e *StandingEngine) RequeueBusyRunByID(ctx context.Context, runID string) e
 		return err
 	}
 	e.notifyRunCapacity(projectID)
+	e.retryProjectAt(projectID, e.store.clock.Now().Add(time.Second))
 	return nil
 }
 

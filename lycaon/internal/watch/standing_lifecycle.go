@@ -101,6 +101,14 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 		nowStr, watchID); err != nil {
 		return StandingWatch{}, err
 	}
+	current.State, current.IntervalAnchor = StateEnabled, now
+	completed, err := finishExhaustedTx(ctx, tx, current, now)
+	if err != nil {
+		return StandingWatch{}, err
+	}
+	if completed {
+		nextRev++
+	}
 	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", projectID, "", watchID, "", nextRev); err != nil {
 		return StandingWatch{}, err
 	}
