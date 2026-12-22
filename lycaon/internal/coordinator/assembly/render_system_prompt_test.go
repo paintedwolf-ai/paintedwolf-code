@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -13,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
-	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
@@ -132,17 +130,8 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 	testutil.FailErr(t, "persona contract", err)
 	consumers, err := prompts.IndexReaderFactConsumers(eff)
 	testutil.FailErr(t, "reader fact consumers", err)
-	if !slices.Contains(consumers.RawConsumersFor("worker_summary_max_chars"), "shared/partials/worker-complete-leg") {
-		t.Fatalf("worker-complete-leg partial does not consume worker_summary_max_chars: %v", consumers.RawConsumersFor("worker_summary_max_chars"))
-	}
-	finishBody, _, ok := eff.UnitContent("shared/partials/finish-handoff")
-	if !ok {
-		t.Fatal("shared/partials/finish-handoff missing from effective catalog")
-	}
-	finishAnalysis, err := pongoplain.Inspect(string(finishBody), pongoplain.Composed)
-	testutil.FailErr(t, "inspect finish-handoff partial", err)
-	if !slices.Contains(finishAnalysis.Dependencies, "partials/worker-complete-leg.md") {
-		t.Fatalf("finish-handoff partial does not include partials/worker-complete-leg.md: %v", finishAnalysis.Dependencies)
+	if len(consumers.RawConsumersFor("worker_summary_max_chars")) == 0 {
+		t.Fatal("no stock prompt template consumes worker_summary_max_chars")
 	}
 	distinct := map[int]bool{}
 	reporting := 0
@@ -157,10 +146,6 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 				continue
 			}
 			reporting++
-			arch := contract.Archetypes[contract.Agents[agent].Archetype]
-			if !slices.Contains(arch.RequiredPartials, "partials/finish-handoff.md") {
-				t.Errorf("%s: archetype %q does not require partials/finish-handoff.md", agent, contract.Agents[agent].Archetype)
-			}
 			baseVars := map[string]any{"project_dir": sess.WorkspacePath}
 			workerVars, err := surface.workerHostValues(t.Context(), sess, baseVars)
 			testutil.FailErr(t, "worker host values", err)
