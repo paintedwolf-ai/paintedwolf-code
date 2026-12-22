@@ -5,9 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	anchortestsetup "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -18,6 +20,8 @@ import (
 // P3, P6/P23) across their host-fact axes so the rendered matrix can be
 // captured as PR evidence alongside the Cartesian promptrender suite.
 func TestWC04RenderMatrix(t *testing.T) {
+	anchortestsetup.Install()
+	t.Cleanup(func() { anchor.SetDefaultRegistry(nil) })
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configRoot(t)})
 	inj := prompts.NewInjectRenderer(pe)
 	profiles, err := sandbox.LoadToolProfiles()
