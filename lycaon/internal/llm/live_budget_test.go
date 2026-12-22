@@ -298,6 +298,26 @@ func TestPromptSizingLimitsFollowTheCappedBudget(t *testing.T) {
 	}
 }
 
+func TestCappedSessionLimitsDeriveMissingBoundsFromBundle(t *testing.T) {
+	defaults := compaction.DefaultCompactionConfig()
+	for _, pct := range []int{0, 37} {
+		for _, capTokens := range []int{0, 20000} {
+			cfg := compaction.CompactionConfig{LiveBudgetPct: pct, MaxLiveBudgetTokens: capTokens}
+			got := CappedSessionLimits(cfg)
+			if pct == 0 {
+				cfg.LiveBudgetPct = defaults.LiveBudgetPct
+			}
+			if capTokens == 0 {
+				cfg.MaxLiveBudgetTokens = defaults.MaxLiveBudgetTokens
+			}
+			want := ScaleLimitsFromTrueWindow(cfg.MaxLiveBudgetTokens * 100 / cfg.LiveBudgetPct)
+			if got != want {
+				t.Errorf("pre-session limits for pct=%d cap=%d = %+v, want %+v", pct, capTokens, got, want)
+			}
+		}
+	}
+}
+
 func TestLiveBudgetIsCappedAbsolutely(t *testing.T) {
 	policy := ModelPolicy{Coordinator: ModelRef{ProviderID: "fixture", Model: "unlisted-model"}}
 	for _, tc := range []struct {
