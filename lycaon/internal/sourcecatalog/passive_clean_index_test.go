@@ -22,7 +22,8 @@ import (
 // successful wait still requires actual delivery or readiness. With
 // -timeout=0 the test's context controls cancellation.
 func testDeadlineWait(t *testing.T) time.Duration {
-	if deadline, ok := t.Deadline(); ok {
+	t.Helper()
+	if deadline, ok := testutil.WaitDeadline(t); ok {
 		return time.Until(deadline)
 	}
 	return time.Duration(math.MaxInt64)
