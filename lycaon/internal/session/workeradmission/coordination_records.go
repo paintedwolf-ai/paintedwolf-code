@@ -178,7 +178,7 @@ type CoordinationInstructInput struct {
 // evaluation for dispatching or starting a worker.
 func (g *CoordinationRecordsGate) CheckStart(ctx context.Context, in CoordinationStartInput) error {
 	if g == nil {
-		return nil
+		return &CoordinationAuthorityUnavailableError{Reason: "coordination_gate_unavailable"}
 	}
 	tool := strings.TrimSpace(in.Tool)
 	if tool == "" {
@@ -201,7 +201,7 @@ func (g *CoordinationRecordsGate) CheckStart(ctx context.Context, in Coordinatio
 // evaluation for instructing a worker or starting a new round.
 func (g *CoordinationRecordsGate) CheckInstruct(ctx context.Context, in CoordinationInstructInput) error {
 	if g == nil {
-		return nil
+		return &CoordinationAuthorityUnavailableError{Reason: "coordination_gate_unavailable"}
 	}
 	tool := strings.TrimSpace(in.Tool)
 	if tool == "" {

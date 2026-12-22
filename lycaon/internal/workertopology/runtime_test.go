@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -34,6 +35,17 @@ func insertWorkflowRun(t *testing.T, sqlDB *db.Store, runID, sessionID string) {
 	testutil.FailErr(t, "insert workflow_run "+runID, err)
 }
 
+func allowTopologyGate(rt *workertopology.Runtime) {
+	rt.ResolveCallerProfile = func(context.Context, string) (string, bool) { return "coordinator", true }
+	rt.CoordinationGate = &workeradmission.CoordinationRecordsGate{
+		ProfileAllowsCoordination: func(context.Context, string, string) (bool, bool) { return true, true },
+		ResolveAgentProfile:       func(string) (string, bool) { return "worker", true },
+		CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+			return nil, nil
+		},
+	}
+}
+
 func TestRuntimeBatchDispatchReloadAndAbort(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "topology.db")
 	const sessionID = "coord-topo"
@@ -46,6 +58,7 @@ func TestRuntimeBatchDispatchReloadAndAbort(t *testing.T) {
 	queue, tasks := services.Queue, services.Tasks
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	rt := workertopology.New(records, queue, tasks)
+	allowTopologyGate(rt)
 	ctx := t.Context()
 
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
@@ -124,6 +137,7 @@ func TestRuntimeDispatchAndSettleFailedStage(t *testing.T) {
 	services := worker.NewSQLServices(sqlDB, 4)
 	queue, tasks := services.Queue, services.Tasks
 	rt := workertopology.New(records, queue, tasks)
+	allowTopologyGate(rt)
 	ctx := t.Context()
 
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{

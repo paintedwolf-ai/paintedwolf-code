@@ -82,20 +82,22 @@ func tb03NewRoundsFixture(t *testing.T, maxRunning int) *tb03RoundsFixture {
 	records := workerrecords.New(database)
 	decisions := sessiondecisions.NewSQL(database)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    services.Queue.ReleaseAdmitted,
+		Reader:           workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
+		Agents:           prompts.AgentMutationCapable,
+		WakeParked:       func(context.Context, string) error { return nil },
+		Release:          services.Queue.ReleaseAdmitted,
+		CoordinationGate: allowAllWorkerCoordGate(),
 	}
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))
 	testutil.FailErr(t, "tb03 register task", RegisterTaskTool(reg, TaskToolDeps{
-		Queue:         services.Queue,
-		Agents:        orchestrationtest.Registry(t),
-		Workers:       DefaultWorkersConfig(),
-		WorkerRecords: records,
-		Reviews:       ops,
-		Plan:          plan,
+		Queue:            services.Queue,
+		Agents:           orchestrationtest.Registry(t),
+		Workers:          DefaultWorkersConfig(),
+		WorkerRecords:    records,
+		Reviews:          ops,
+		Plan:             plan,
+		CoordinationGate: allowAllWorkerCoordGate(),
 	}))
 	testutil.FailErr(t, "tb03 register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{
 		Ops:     ops,

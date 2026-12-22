@@ -109,13 +109,22 @@ func TestInstructEnforcesAffirmativeEligibilityAfterReplayAndBeforeMutation(t *t
 		t.Fatalf("override instruct missing coordination = %v, want %s", err, workeradmission.CodeCoordinationRecordsProfileRequired)
 	}
 
-	// 4. Empty caller profile fails closed with typed unavailability.
+	// 4. Empty caller profile and nil CoordinationGate both fail closed with typed unavailability.
 	_, err = f.svc.Instruct(ctx, f.coord, workerrecords.Op{ID: "op-empty-caller"}, workerops.Instruction{
 		Worker: "w-inherited", Instructions: "Missing caller profile", CallerProfile: "",
 	}, enqueue)
 	if !errors.Is(err, workeradmission.ErrCoordinationAuthorityUnavailable) {
 		t.Fatalf("empty caller profile = %v, want ErrCoordinationAuthorityUnavailable", err)
 	}
+	savedGate := f.svc.CoordinationGate
+	f.svc.CoordinationGate = nil
+	_, err = f.svc.Instruct(ctx, f.coord, workerrecords.Op{ID: "op-nil-gate"}, workerops.Instruction{
+		Worker: "w-inherited", Instructions: "Nil gate", CallerProfile: "coordinator",
+	}, enqueue)
+	if !errors.Is(err, workeradmission.ErrCoordinationAuthorityUnavailable) {
+		t.Fatalf("nil gate instruct = %v, want ErrCoordinationAuthorityUnavailable", err)
+	}
+	f.svc.CoordinationGate = savedGate
 
 	// 5. Deny rule refuses new instruction, records transition, leaves messages and queue untouched,
 	//    while replaying op-ok STILL returns its original receipt.
@@ -220,7 +229,7 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 
 	// 3. After CommitCoordinationDenied (successful turn), notice is NOT repeated while open,
 	//    even across a tracker restart.
-	testutil.FailErr(t, "commit 1", tracker.CommitCoordinationDenied(ctx, sess.ID, key))
+	testutil.FailErr(t, "commit 1", tracker.CommitCoordinationDenied(ctx, sess.ID, key, "resp-1"))
 	restarted := newTracker()
 	_, _, ok3, err := restarted.PrepareCoordinationDenied(ctx, sess)
 	testutil.FailErr(t, "prepare after commit+restart", err)
@@ -228,9 +237,9 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 		t.Fatal("notice repeated on subsequent turn after successful commit and restart")
 	}
 
-	// 4. Lift rule, clear delivered state, then observe denial while workers are open,
-	//    finish and close ALL workers, and restart tracker before the coordinator's next turn ->
-	//    persisted denial transition STILL delivers once and does not duplicate.
+	// 4. Lift rule (intervening allow), clear active episode, then re-deny under the SAME rule
+	//    while workers are open, finish/settle/close ALL workers, and restart tracker ->
+	//    persisted denial transition mints a NEW durable occurrence ID, delivers once, and does not duplicate.
 	denied = false
 	_, _, okLift, err := restarted.PrepareCoordinationDenied(ctx, sess)
 	testutil.FailErr(t, "prepare after lift", err)
@@ -239,7 +248,7 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 	}
 
 	denied = true
-	testutil.FailErr(t, "observe denial while open", restarted.ObserveDenial(ctx, sess.ProjectID, sess.ID))
+	testutil.FailErr(t, "observe second denial under same rule", restarted.ObserveDenial(ctx, sess.ProjectID, sess.ID))
 
 	// All workers finish, settle their rounds, and close before the next coordinator turn.
 	for _, id := range []string{"job-w1", "job-w2", "job-w3", "job-w4", "job-w5"} {
@@ -262,7 +271,10 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 	if !okAfterClose || noticeAfterClose.RunningWorkers != 0 || noticeAfterClose.OpenWorkers != 0 {
 		t.Fatalf("prepare after close = (%+v, %t), want delivered once with 0 running/0 open", noticeAfterClose, okAfterClose)
 	}
-	testutil.FailErr(t, "commit after close", afterRestart.CommitCoordinationDenied(ctx, sess.ID, keyAfterClose))
+	if keyAfterClose == key {
+		t.Fatalf("second denial under same rule reused occurrence ID %q, want distinct durable occurrence ID", keyAfterClose)
+	}
+	testutil.FailErr(t, "commit after close", afterRestart.CommitCoordinationDenied(ctx, sess.ID, keyAfterClose, "resp-2"))
 	_, _, okRepeat, err := afterRestart.PrepareCoordinationDenied(ctx, sess)
 	testutil.FailErr(t, "prepare after close commit", err)
 	if okRepeat {
@@ -288,8 +300,117 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 	if !memOK || memNotice.RuleName != "approvals/rules/deny-once" {
 		t.Fatalf("lifted observed denial = (%+v, %q, %t), want delivered once", memNotice, memKey, memOK)
 	}
-	testutil.FailErr(t, "commit lifted observed denial", memTracker.CommitCoordinationDenied(ctx, sess.ID, memKey))
+	testutil.FailErr(t, "commit lifted observed denial", memTracker.CommitCoordinationDenied(ctx, sess.ID, memKey, "resp-mem"))
 	if _, _, again, err := memTracker.PrepareCoordinationDenied(ctx, sess); err != nil || again {
 		t.Fatalf("repeat after lifted commit = (%t, %v), want (false, nil)", again, err)
+	}
+
+	// 6. Session cleanup removes persisted store_meta row and in-memory state.
+	testutil.FailErr(t, "forget session", afterRestart.ForgetSession(ctx, sess.ID))
+	var remaining int
+	testutil.FailErr(t, "check store_meta after forget", f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM store_meta WHERE key = ?`, "coordination_denied_notice:"+sess.ID).Scan(&remaining))
+	if remaining != 0 {
+		t.Fatalf("store_meta rows after ForgetSession = %d, want 0", remaining)
+	}
+}
+
+func seedCommittedAssistantMessage(t *testing.T, sqlDB *db.Store, sessionID, msgID string, ord int64) {
+	t.Helper()
+	entryID := "entry-" + msgID
+	testdbseed.InsertSessionEntry(t, sqlDB, entryID, sessionID, ord)
+	_, err := sqlDB.ExecContext(t.Context(), `
+		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, created_at)
+		VALUES (?, ?, ?, 'assistant', 'ok', 'model', 'none', 'trusted', ?)`,
+		msgID, entryID, sessionID, now())
+	testutil.FailErr(t, "insert committed assistant message "+msgID, err)
+}
+
+func TestCoordinationDeniedFailedObservationRetryAndFailedAckReconciliation(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	sess := &api.Session{ID: f.coord.SessionID, ProjectID: testdbseed.DefaultProjectID}
+
+	seedChildSession(t, f, "child-r")
+	w, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "wr:w"}, workerrecords.WorkerSpec{
+		Name: "w-retry", ChildSessionID: "child-r", AgentType: "implementer", ScopeMode: "read",
+	})
+	testutil.FailErr(t, "create w-retry", err)
+	seedChildJob(t, f, "job-r", "child-r", api.WorkerStatusRunning)
+	_, err = f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: "wr:r"}, w.WorkerID, workerrecords.RoundStart{
+		JobID: "job-r", ExecutionTarget: "local", Instruction: "work",
+	})
+	testutil.FailErr(t, "start w-retry", err)
+
+	denied := true
+	newTracker := func() *workerops.CoordinationDeniedTracker {
+		return &workerops.CoordinationDeniedTracker{
+			DB:     f.db,
+			Reader: workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec},
+			CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+				if !denied {
+					return nil, nil
+				}
+				return &workeradmission.CoordinationRuleDenial{
+					Category: "records",
+					Pattern:  "coordination",
+					UnitID:   "approvals/rules/deny-coord",
+					Scope:    "project",
+				}, nil
+			},
+		}
+	}
+	blockWrites := func() {
+		_, err := f.db.ExecContext(ctx, `CREATE TRIGGER fail_store_meta_ins BEFORE INSERT ON store_meta BEGIN SELECT RAISE(ABORT, 'simulated disk busy'); END;`)
+		testutil.FailErr(t, "install insert failure trigger", err)
+		_, err = f.db.ExecContext(ctx, `CREATE TRIGGER fail_store_meta_upd BEFORE UPDATE ON store_meta BEGIN SELECT RAISE(ABORT, 'simulated disk busy'); END;`)
+		testutil.FailErr(t, "install update failure trigger", err)
+	}
+	unblockWrites := func() {
+		_, err := f.db.ExecContext(ctx, `DROP TRIGGER IF EXISTS fail_store_meta_ins`)
+		testutil.FailErr(t, "drop insert trigger", err)
+		_, err = f.db.ExecContext(ctx, `DROP TRIGGER IF EXISTS fail_store_meta_upd`)
+		testutil.FailErr(t, "drop update trigger", err)
+	}
+
+	// 1. Observation persistence fails while worker is open.
+	tracker := newTracker()
+	blockWrites()
+	if err := tracker.ObserveDenial(ctx, sess.ProjectID, sess.ID); err == nil {
+		t.Fatal("ObserveDenial unexpectedly succeeded while store_meta writes were blocked")
+	}
+
+	// Worker finishes/closes AND rule disappears BEFORE persistence recovers.
+	f.jobs["job-r"] = &api.WorkerTask{ID: "job-r", Status: api.WorkerStatusComplete}
+	_, err = db.New(f.db).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now()), JobID: "job-r"})
+	testutil.FailErr(t, "settle job-r", err)
+	_, err = f.records.Close(ctx, f.coord, workerrecords.Op{ID: "close-r"}, w.WorkerID, "done")
+	testutil.FailErr(t, "close w-retry", err)
+	denied = false
+
+	// 2. Independent persistence retry (FlushPending) persists the queued observation
+	//    without needing prompt presentation, and survives a restart.
+	unblockWrites()
+	testutil.FailErr(t, "FlushPending after recovery", tracker.FlushPending(ctx))
+
+	afterObsRestart := newTracker()
+	notice, occID, ok, err := afterObsRestart.PrepareCoordinationDenied(ctx, sess)
+	testutil.FailErr(t, "prepare after flushed observation + restart", err)
+	if !ok || occID == "" || notice.RuleName != "approvals/rules/deny-coord" {
+		t.Fatalf("prepare after flushed observation = (%+v, %q, %t), want delivered once", notice, occID, ok)
+	}
+
+	// 3. Response commits to durable messages table, then CommitCoordinationDenied FAILS.
+	seedCommittedAssistantMessage(t, f.db, sess.ID, "resp-committed-1", 1)
+	blockWrites()
+	if err := afterObsRestart.CommitCoordinationDenied(ctx, sess.ID, occID, "resp-committed-1"); err == nil {
+		t.Fatal("CommitCoordinationDenied unexpectedly succeeded while store_meta writes were blocked")
+	}
+	unblockWrites()
+
+	// 4. Even after a RESTART before FlushPending runs, a fresh tracker reconciles
+	//    against the committed assistant message and does NOT present a duplicate.
+	afterAckRestart := newTracker()
+	if _, _, dup, err := afterAckRestart.PrepareCoordinationDenied(ctx, sess); err != nil || dup {
+		t.Fatalf("prepare after failed ack + restart = (%t, %v), want (false, nil) reconciled via committed response", dup, err)
 	}
 }

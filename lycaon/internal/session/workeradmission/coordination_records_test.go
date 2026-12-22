@@ -98,6 +98,11 @@ func TestCoordinationRecordsGateFailsClosedOnUnavailableAuthority(t *testing.T) 
 		in   CoordinationInstructInput
 	}{
 		{
+			name: "nil_gate_receiver",
+			gate: nil,
+			in:   CoordinationInstructInput{SessionID: "s1", CallerProfile: "caller", AgentType: "implementer"},
+		},
+		{
 			name: "missing_rule_checker",
 			gate: &CoordinationRecordsGate{ProfileAllowsCoordination: allowAll, ResolveAgentProfile: resolveOK},
 			in:   CoordinationInstructInput{SessionID: "s1", CallerProfile: "caller", AgentType: "implementer"},
@@ -143,6 +148,11 @@ func TestCoordinationRecordsGateFailsClosedOnUnavailableAuthority(t *testing.T) 
 				t.Fatalf("CheckInstruct(%s) returned ToolReject %+v; unavailability must remain distinct from profile omission or deny", tc.name, rej)
 			}
 		})
+	}
+
+	var nilGate *CoordinationRecordsGate
+	if err := nilGate.CheckStart(ctx, CoordinationStartInput{SessionID: "s1", CallerProfile: "caller", AgentType: "implementer"}); !errors.Is(err, ErrCoordinationAuthorityUnavailable) {
+		t.Fatalf("nil CheckStart = %v, want ErrCoordinationAuthorityUnavailable", err)
 	}
 
 	// Rule evaluation backend error is classified as ErrCoordinationAuthorityUnavailable

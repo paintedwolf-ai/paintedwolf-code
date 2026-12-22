@@ -95,6 +95,15 @@ func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worke
 	if deps.Plan == nil {
 		deps.Plan = plantest.New(t, plantest.Deps(deps.WorkerRecords))
 	}
+	if deps.CoordinationGate == nil {
+		deps.CoordinationGate = &workeradmission.CoordinationRecordsGate{
+			ProfileAllowsCoordination: func(context.Context, string, string) (bool, bool) { return true, true },
+			ResolveAgentProfile:       func(string) (string, bool) { return "worker", true },
+			CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+				return nil, nil
+			},
+		}
+	}
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register task tool", worker.RegisterTaskTool(reg, deps))
 	return reg

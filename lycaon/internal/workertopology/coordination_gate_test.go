@@ -123,8 +123,37 @@ func TestDispatchUnitEnforcesCoordinationGateAndPreservesAdmittedWork(t *testing
 	}
 	profiles["explore_readonly"] = true
 
-	// 5. Already-admitted leg-1 finishes cleanly even while deny rule is active.
+	// 5. Missing gate, missing resolver, and failed resolution (even with a nonempty
+	//    profile string) all fail closed with ErrCoordinationAuthorityUnavailable and zero mutation.
+	savedGate, savedResolver := rt.CoordinationGate, rt.ResolveCallerProfile
+	rt.CoordinationGate = nil
+	if _, err := rt.DispatchUnit(ctx, batch.ID, units[1].ID); !errors.Is(err, workeradmission.ErrCoordinationAuthorityUnavailable) {
+		t.Fatalf("DispatchUnit nil gate = %v, want ErrCoordinationAuthorityUnavailable", err)
+	}
+	rt.CoordinationGate = savedGate
+	rt.ResolveCallerProfile = nil
+	if _, err := rt.DispatchUnit(ctx, batch.ID, units[1].ID); !errors.Is(err, workeradmission.ErrCoordinationAuthorityUnavailable) {
+		t.Fatalf("DispatchUnit nil resolver = %v, want ErrCoordinationAuthorityUnavailable", err)
+	}
+	rt.ResolveCallerProfile = func(context.Context, string) (string, bool) { return "coordinator", false }
+	if _, err := rt.DispatchUnit(ctx, batch.ID, units[1].ID); !errors.Is(err, workeradmission.ErrCoordinationAuthorityUnavailable) {
+		t.Fatalf("DispatchUnit nonempty unresolved profile = %v, want ErrCoordinationAuthorityUnavailable", err)
+	}
+	u2After, err := rt.GetUnit(ctx, batch.ID, units[1].ID)
+	testutil.FailErr(t, "GetUnit leg-2 after fail-closed checks", err)
+	if u2After.JobID != "" || u2After.Status != api.LegStatusPending {
+		t.Fatalf("fail-closed checks mutated leg-2: %+v", u2After)
+	}
+	u2RoundsAfter, err := records.Rounds(ctx, coordActor, units[1].WorkerID)
+	testutil.FailErr(t, "Rounds leg-2 after fail-closed checks", err)
+	if len(u2RoundsAfter) != 0 {
+		t.Fatalf("fail-closed checks admitted %d rounds, want 0", len(u2RoundsAfter))
+	}
+	rt.ResolveCallerProfile = savedResolver
+
+	// 6. Already-admitted leg-1 finishes cleanly even while deny rule is active (or gate unavailable).
 	denied = true
+	rt.CoordinationGate = nil
 	claimed, err := queue.ClaimNext(ctx, worker.ClaimRequest{
 		ProjectID:       testdbseed.DefaultProjectID,
 		ClaimedBy:       "topology-fixture",

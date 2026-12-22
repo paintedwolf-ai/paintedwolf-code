@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -93,6 +94,14 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: spy, Tasks: spy})
 
 	topoRuntime := workertopology.New(records, queue, tasks)
+	topoRuntime.ResolveCallerProfile = func(context.Context, string) (string, bool) { return "coordinator", true }
+	topoRuntime.CoordinationGate = &workeradmission.CoordinationRecordsGate{
+		ProfileAllowsCoordination: func(context.Context, string, string) (bool, bool) { return true, true },
+		ResolveAgentProfile:       func(string) (string, bool) { return "worker", true },
+		CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+			return nil, nil
+		},
+	}
 	if rec == nil {
 		rec = &recordingWorkers{TopologyWorkers: topoRuntime, order: make([]string, 0, 8)}
 	} else {

@@ -38,21 +38,28 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	if batchCopy.Status == orchestration.TopologyBatchAborted {
 		return nil, fmt.Errorf("topology batch %q is aborted", batchID)
 	}
-	if r.CoordinationGate != nil {
-		callerProfile := ""
-		if r.ResolveCallerProfile != nil {
-			callerProfile, _ = r.ResolveCallerProfile(ctx, batchCopy.SessionID)
+	if r.CoordinationGate == nil {
+		return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "coordination_gate_unavailable"}
+	}
+	if r.ResolveCallerProfile == nil {
+		return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "caller_profile_resolver_unavailable"}
+	}
+	callerProfile, ok := r.ResolveCallerProfile(ctx, batchCopy.SessionID)
+	if !ok || strings.TrimSpace(callerProfile) == "" {
+		return nil, &workeradmission.CoordinationAuthorityUnavailableError{
+			Reason:  "caller_profile_unresolved",
+			Profile: strings.TrimSpace(callerProfile),
 		}
-		if err := r.CoordinationGate.CheckStart(ctx, workeradmission.CoordinationStartInput{
-			Tool:          "topology_dispatch",
-			ProjectID:     batchCopy.ProjectID,
-			SessionID:     batchCopy.SessionID,
-			RootSessionID: batchCopy.SessionID,
-			CallerProfile: callerProfile,
-			AgentType:     unitCopy.AgentType,
-		}); err != nil {
-			return nil, err
-		}
+	}
+	if err := r.CoordinationGate.CheckStart(ctx, workeradmission.CoordinationStartInput{
+		Tool:          "topology_dispatch",
+		ProjectID:     batchCopy.ProjectID,
+		SessionID:     batchCopy.SessionID,
+		RootSessionID: batchCopy.SessionID,
+		CallerProfile: callerProfile,
+		AgentType:     unitCopy.AgentType,
+	}); err != nil {
+		return nil, err
 	}
 
 	mode := api.TaskScopeModeRead

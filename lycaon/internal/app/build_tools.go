@@ -249,6 +249,11 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
 	b.sessions.Manager.Coordinator.Guards.SetAskInstructionCheck(workerOps.CheckAskInstruction)
 	b.sessions.Manager.SetCoordinationDeniedNotice(coordNotice)
+	if b.sessions.Manager.Resources != nil {
+		if err := b.sessions.Manager.Resources.RegisterDisposal("coordination-denied-notice", 55, coordNotice.ForgetSession); err != nil {
+			return fmt.Errorf("coordination denied notice disposal: %w", err)
+		}
+	}
 	if err := worker.RegisterTaskTool(b.execution.Host.Registry, taskDeps); err != nil {
 		return fmt.Errorf("task tool: %w", err)
 	}

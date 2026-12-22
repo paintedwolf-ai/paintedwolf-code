@@ -95,7 +95,7 @@ type SelectionSource interface {
 // coordination-denied host notice and commits delivery once the response succeeds.
 type CoordinationDeniedDeliveryRecorder interface {
 	PrepareCoordinationDenied(ctx context.Context, sess *api.Session) (notice inject.CoordinationDeniedNotice, deliveryKey string, ok bool, err error)
-	CommitCoordinationDenied(ctx context.Context, sessionID, deliveryKey string) error
+	CommitCoordinationDenied(ctx context.Context, sessionID, deliveryKey, responseID string) error
 }
 
 // AssemblyDeps wires prompt message assembly for coordinator and worker turns.
@@ -477,7 +477,7 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 		turn.WatchRequestSeq++
 	}
 	if recorder := deps.Deliveries.CoordinationDenied; recorder != nil && turn.PendingCoordinationDenied != "" {
-		if err := recorder.CommitCoordinationDenied(ctx, sessionID, turn.PendingCoordinationDenied); err != nil {
+		if err := recorder.CommitCoordinationDenied(ctx, sessionID, turn.PendingCoordinationDenied, responseID); err != nil {
 			slog.WarnContext(ctx, "commit coordination denied notice", "session_id", sessionID, "error", err)
 		} else {
 			turn.PendingCoordinationDenied = ""

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -61,6 +62,13 @@ func newFixture(t *testing.T) *fixture {
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
 	f.svc = &workerops.Service{
 		Reader: workerops.Reader{Records: records, Jobs: f.jobs, Decisions: f.dec},
+		CoordinationGate: &workeradmission.CoordinationRecordsGate{
+			ProfileAllowsCoordination: func(context.Context, string, string) (bool, bool) { return true, true },
+			ResolveAgentProfile:       func(string) (string, bool) { return "worker", true },
+			CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+				return nil, nil
+			},
+		},
 		WakeParked: func(_ context.Context, jobID string) error {
 			f.woken = append(f.woken, jobID)
 			return nil
@@ -162,7 +170,7 @@ func TestInstructStartsARoundAndAccountsForTheResult(t *testing.T) {
 	if v := f.state(t); v.State != workerstate.Delivered || v.Reason != workerstate.ReasonUnaccounted {
 		t.Fatalf("before = %+v", v)
 	}
-	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("instruct-1"), workerops.Instruction{
+	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("instruct-1"), workerops.Instruction{CallerProfile: "coordinator",
 		Worker: "surveyor", Instructions: "implement the fix you found", AgentType: "implementer", Goal: "Fix the parser",
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "instruct", err)
@@ -192,13 +200,13 @@ func TestInstructQueuesForARunningRound(t *testing.T) {
 	f.job(t, "job-1", api.WorkerStatusRunning, "")
 	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit", err)
-	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("instruct"), workerops.Instruction{Worker: "surveyor", Instructions: "also read the encoder"}, f.enqueue("unused"))
+	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("instruct"), workerops.Instruction{CallerProfile: "coordinator", Worker: "surveyor", Instructions: "also read the encoder"}, f.enqueue("unused"))
 	testutil.FailErr(t, "instruct", err)
 	if receipt.Outcome != workerops.OutcomeQueued || receipt.Round != 1 || len(f.enqueued) != 0 {
 		t.Fatalf("receipt = %+v enqueued = %d", receipt, len(f.enqueued))
 	}
 	// An agent change waits for the round to end.
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("change"), workerops.Instruction{Worker: "surveyor", Instructions: "implement", AgentType: "implementer"}, f.enqueue("unused"))
+	_, err = f.svc.Instruct(t.Context(), f.coord, op("change"), workerops.Instruction{CallerProfile: "coordinator", Worker: "surveyor", Instructions: "implement", AgentType: "implementer"}, f.enqueue("unused"))
 	var refusal *workerops.Refusal
 	if !errors.As(err, &refusal) || refusal.AgentChange != workerstate.AgentChangeBusy {
 		t.Fatalf("err = %v", err)
@@ -212,13 +220,13 @@ func TestInstructWakesAParkedWorker(t *testing.T) {
 	f.job(t, "job-1", api.WorkerStatusRunning, "")
 	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit", err)
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("running"), workerops.Instruction{Worker: "surveyor", Instructions: "also read the encoder"}, f.enqueue("unused"))
+	_, err = f.svc.Instruct(t.Context(), f.coord, op("running"), workerops.Instruction{CallerProfile: "coordinator", Worker: "surveyor", Instructions: "also read the encoder"}, f.enqueue("unused"))
 	testutil.FailErr(t, "instruct running", err)
 	if len(f.woken) != 0 {
 		t.Fatalf("a running worker was woken: %v", f.woken)
 	}
 	f.jobs["job-1"].Status = api.WorkerStatusWaiting
-	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("parked"), workerops.Instruction{Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
+	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("parked"), workerops.Instruction{CallerProfile: "coordinator", Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
 	testutil.FailErr(t, "instruct parked", err)
 	if receipt.Outcome != workerops.OutcomeQueued || len(f.woken) != 1 || f.woken[0] != "job-1" {
 		t.Fatalf("receipt = %+v woken = %v", receipt, f.woken)
@@ -251,7 +259,7 @@ func TestInstructRefusalsFollowState(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			tc.setup(t, f)
-			_, err := f.svc.Instruct(t.Context(), f.coord, op("instruct"), workerops.Instruction{Worker: "surveyor", Instructions: "go"}, f.enqueue("job-x"))
+			_, err := f.svc.Instruct(t.Context(), f.coord, op("instruct"), workerops.Instruction{CallerProfile: "coordinator", Worker: "surveyor", Instructions: "go"}, f.enqueue("job-x"))
 			var refusal *workerops.Refusal
 			if tc.state == workerstate.Closed {
 				// A closed worker no longer resolves by name for new work.
@@ -272,7 +280,7 @@ func TestInstructRefusalsFollowState(t *testing.T) {
 func TestAgentChangeRefusedWithOpenChanges(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
-	_, err := f.svc.Instruct(t.Context(), f.coord, op("to-write"), workerops.Instruction{Worker: "surveyor", Instructions: "implement", AgentType: "implementer"}, f.enqueue("job-2"))
+	_, err := f.svc.Instruct(t.Context(), f.coord, op("to-write"), workerops.Instruction{CallerProfile: "coordinator", Worker: "surveyor", Instructions: "implement", AgentType: "implementer"}, f.enqueue("job-2"))
 	testutil.FailErr(t, "to write", err)
 	f.settle(t, "job-2", "complete", "checkpoint-2")
 	d, err := f.svc.Shelve(t.Context(), f.coord, op("shelve"), "result-job-2", "waiting on the API freeze")
@@ -283,7 +291,7 @@ func TestAgentChangeRefusedWithOpenChanges(t *testing.T) {
 	if v := f.state(t); v.State != workerstate.Idle || !v.Admits(workerstate.OpPromote) || v.Admits(workerstate.OpShelve) {
 		t.Fatalf("after shelving = %+v", v)
 	}
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("to-read"), workerops.Instruction{Worker: "surveyor", Instructions: "survey", AgentType: "repo-researcher"}, f.enqueue("job-3"))
+	_, err = f.svc.Instruct(t.Context(), f.coord, op("to-read"), workerops.Instruction{CallerProfile: "coordinator", Worker: "surveyor", Instructions: "survey", AgentType: "repo-researcher"}, f.enqueue("job-3"))
 	var refusal *workerops.Refusal
 	if !errors.As(err, &refusal) || refusal.AgentChange != workerstate.AgentChangeOpenChanges {
 		t.Fatalf("err = %v", err)
@@ -300,7 +308,7 @@ func TestShelveNeedsChanges(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.View.State != workerstate.Delivered {
 		t.Fatalf("shelving with nothing open: err = %v", err)
 	}
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("to-write"), workerops.Instruction{Worker: "surveyor", Instructions: "implement", AgentType: "implementer"}, f.enqueue("job-2"))
+	_, err = f.svc.Instruct(t.Context(), f.coord, op("to-write"), workerops.Instruction{CallerProfile: "coordinator", Worker: "surveyor", Instructions: "implement", AgentType: "implementer"}, f.enqueue("job-2"))
 	testutil.FailErr(t, "to write", err)
 	f.settle(t, "job-2", "complete", "checkpoint-2")
 	_, err = f.svc.Shelve(t.Context(), f.coord, op("shelve-1"), "result-job-1", "later")
@@ -340,7 +348,7 @@ func TestHistoryPagesWithoutResolving(t *testing.T) {
 func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
-	in := workerops.Instruction{Worker: "surveyor", Instructions: "look again"}
+	in := workerops.Instruction{CallerProfile: "coordinator", Worker: "surveyor", Instructions: "look again"}
 	first, err := f.svc.Instruct(t.Context(), f.coord, op("instruct"), in, f.enqueue("job-2"))
 	testutil.FailErr(t, "instruct", err)
 	again, err := f.svc.Instruct(t.Context(), f.coord, op("instruct"), in, f.enqueue("job-3"))
@@ -348,9 +356,9 @@ func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 	if again != first || len(f.enqueued) != 1 {
 		t.Fatalf("replay = %+v, first = %+v, enqueued %d", again, first, len(f.enqueued))
 	}
-	queued, err := f.svc.Instruct(t.Context(), f.coord, op("queue"), workerops.Instruction{Worker: "surveyor", Instructions: "and the caller"}, f.enqueue("unused"))
+	queued, err := f.svc.Instruct(t.Context(), f.coord, op("queue"), workerops.Instruction{CallerProfile: "coordinator", Worker: "surveyor", Instructions: "and the caller"}, f.enqueue("unused"))
 	testutil.FailErr(t, "queue", err)
-	replayed, err := f.svc.Instruct(t.Context(), f.coord, op("queue"), workerops.Instruction{Worker: "surveyor", Instructions: "and the caller"}, f.enqueue("unused"))
+	replayed, err := f.svc.Instruct(t.Context(), f.coord, op("queue"), workerops.Instruction{CallerProfile: "coordinator", Worker: "surveyor", Instructions: "and the caller"}, f.enqueue("unused"))
 	testutil.FailErr(t, "replay queued", err)
 	if replayed != queued || queued.JobID != "job-2" {
 		t.Fatalf("queued = %+v, replayed = %+v", queued, replayed)
@@ -466,7 +474,7 @@ func TestConcurrentInstructionsStartOneRound(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			receipts[i], errs[i] = f.svc.Instruct(t.Context(), f.coord, op("concurrent-"+strconv.Itoa(i)), workerops.Instruction{Worker: "surveyor", Instructions: "look again " + strconv.Itoa(i)}, enqueue)
+			receipts[i], errs[i] = f.svc.Instruct(t.Context(), f.coord, op("concurrent-"+strconv.Itoa(i)), workerops.Instruction{CallerProfile: "coordinator", Worker: "surveyor", Instructions: "look again " + strconv.Itoa(i)}, enqueue)
 		}()
 	}
 	wg.Wait()
@@ -504,7 +512,7 @@ func TestReadBoundedParityAndHistoryPagedBounds(t *testing.T) {
 		if i == 1 {
 			f.round(t, jobID, "complete", "")
 		} else {
-			_, err := f.svc.Instruct(t.Context(), f.coord, op(fmt.Sprintf("start-%02d", i)), workerops.Instruction{
+			_, err := f.svc.Instruct(t.Context(), f.coord, op(fmt.Sprintf("start-%02d", i)), workerops.Instruction{CallerProfile: "coordinator",
 				Worker: "surveyor", Instructions: fmt.Sprintf("round %d", i),
 			}, f.enqueue(jobID))
 			testutil.FailErr(t, "instruct round", err)
@@ -537,7 +545,7 @@ func TestReadBoundedParityAndHistoryPagedBounds(t *testing.T) {
 	}
 
 	// Start round 45 and send 60 messages including unread worker messages.
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("start-45"), workerops.Instruction{
+	_, err = f.svc.Instruct(t.Context(), f.coord, op("start-45"), workerops.Instruction{CallerProfile: "coordinator",
 		Worker: "surveyor", Instructions: "round 45",
 	}, f.enqueue("job-45"))
 	testutil.FailErr(t, "start 45", err)
