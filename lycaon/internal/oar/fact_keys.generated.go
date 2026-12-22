@@ -320,7 +320,7 @@ var (
 	KeyJsonUnterminatedStringAt                 = NewFactKey[int64]("paintedwolf.json_unterminated_string_at", oarcore.TypeInt)
 	KeyKept                                     = NewFactKey[string]("paintedwolf.kept", oarcore.TypeString)
 	KeyKeptUnit                                 = NewFactKey[string]("paintedwolf.kept_unit", oarcore.TypeString)
-	KeyKeys                                     = NewFactKey[[]string]("paintedwolf.keys", oarcore.TypeListString)
+	KeyKeys                                     = NewFactKey[string]("paintedwolf.keys", oarcore.TypeString)
 	KeyKind                                     = NewFactKey[string]("paintedwolf.kind", oarcore.TypeString)
 	KeyLabel                                    = NewFactKey[string]("paintedwolf.label", oarcore.TypeString)
 	KeyLargeReadFormsLoadableWithoutSchema      = NewFactKey[bool]("paintedwolf.large_read_forms_loadable_without_schema", oarcore.TypeBool)

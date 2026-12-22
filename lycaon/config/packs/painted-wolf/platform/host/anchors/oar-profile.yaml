@@ -1683,7 +1683,7 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.keys
-   type: list<string>
+   type: string
    diagnostic: true
  - name: paintedwolf.kind
    type: string
