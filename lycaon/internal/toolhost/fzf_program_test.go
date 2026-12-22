@@ -430,7 +430,7 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 		if callErr != nil {
 			var rej *toolrejection.ToolReject
 			if !errors.As(callErr, &rej) {
-				return fmt.Errorf("error %T (%v) is not a structured ToolReject", callErr, callErr)
+				return fmt.Errorf("error %T (%w) is not a structured ToolReject", callErr, callErr)
 			}
 			if out != "" {
 				return fmt.Errorf("expected empty output on ToolReject, got %q", out)
