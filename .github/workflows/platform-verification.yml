@@ -339,6 +339,7 @@ jobs:
             ./internal/repochange \
             ./internal/session/approvalstate \
             ./internal/socketref \
+            ./internal/sourcecatalog/declindex \
             ./internal/systemproxy \
             ./internal/testvolume \
             ./internal/toolhost \

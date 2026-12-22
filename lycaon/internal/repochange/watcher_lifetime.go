@@ -2,8 +2,16 @@ package repochange
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 )
+
+// WatcherLifetimeResource names the engine resource that holds the watcher
+// lifetime. A resource whose work posts changes or ensures roots declares it
+// as a dependency, so the lifetime retires only after that work has drained.
+const WatcherLifetimeResource resourcelifecycle.Dependency = "source-watchers"
 
 type streamLifetimes struct {
 	sync.Mutex
@@ -27,6 +35,45 @@ func (l *streamLifetimes) registryLocked() *watcherRegistry {
 		l.current = newWatcherRegistry()
 	}
 	return l.current
+}
+
+// TryCoverage samples registration state without waiting, starting watchers
+// or probing the filesystem. A background Coverage check must still establish
+// physical root health. Only absolute, pre-resolved roots are accepted.
+func TryCoverage(root string) (WatchCoverage, bool) {
+	return watcherLifetimes.tryCoverage(root)
+}
+
+func (l *streamLifetimes) tryCoverage(root string) (WatchCoverage, bool) {
+	if !filepath.IsAbs(root) || !l.TryLock() {
+		return WatchCoverage{}, false
+	}
+	defer l.Unlock()
+	key := filepath.Clean(root)
+	r := l.current
+	// A retired registry holds no streams, so the root is known unwatched.
+	if l.retired || r == nil {
+		return WatchCoverage{Root: key}, true
+	}
+	if !r.mu.TryLock() {
+		return WatchCoverage{}, false
+	}
+	defer r.mu.Unlock()
+	if r.closed || r.replacing[key] != nil {
+		return WatchCoverage{}, false
+	}
+	w := r.byDir[key]
+	if w == nil {
+		return WatchCoverage{Root: key}, true
+	}
+	if !w.mu.TryLock() {
+		return WatchCoverage{}, false
+	}
+	defer w.mu.Unlock()
+	if w.closed {
+		return WatchCoverage{}, false
+	}
+	return w.coverageLocked(), true
 }
 
 // AcquireWatcherLifetime shares streams until the final engine retires their delivery.

@@ -195,3 +195,12 @@ func directoryStampOf(info os.FileInfo) DirectoryStamp {
 	}
 	return stamp
 }
+
+// entryChangeFloor is the time an entry change would rewrite: only the
+// modification time moves; the creation time stays.
+func entryChangeFloor(s DirectoryStamp) int64 {
+	return s.Modified
+}
+
+// Windows reports no filesystem clock fact, so no stamp is trusted.
+func filesystemSharesKernelClock(string) bool { return false }
