@@ -364,10 +364,10 @@ func (s *FullPassStore) FullPassOwed(ctx context.Context, canonicalPath string) 
 // SessionIDsForPass returns the bound session IDs for passID in deterministic
 // binding order.
 func (s *FullPassStore) SessionIDsForPass(ctx context.Context, passID string) ([]string, error) {
-	if s == nil || s.db == nil || strings.TrimSpace(passID) == "" {
+	if s == nil || s.tx.db == nil || strings.TrimSpace(passID) == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.tx.db.QueryContext(ctx, `
 		SELECT session_id FROM full_pass_session_bindings
 		WHERE pass_id = ?
 		ORDER BY created_at ASC, session_id ASC
