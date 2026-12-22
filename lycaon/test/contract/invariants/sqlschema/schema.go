@@ -19,12 +19,13 @@ import (
 var schema = invariants.File(invariants.SchemaPath)
 
 var schemaRules = []invariants.Invariant{
-	{Name: "session-delete-has-one-write-path", Anchors: []invariants.Anchor{invariants.Func("internal/db", "DeleteSessionTreeOnly")}, Check: sessionDeleteHasOneWritePath},
+	{Name: "session-delete-has-one-write-path", Anchors: []invariants.Anchor{invariants.Func("internal/db", "DeleteSessionTreeOnly")}, Exempt: []invariants.Exemption{
+		{Key: "internal/db/session_delete.go:DeleteSessionTreeOnly", Reason: "owns the transaction that deletes a session and records reclamation"},
+	}, Check: sessionDeleteHasOneWritePath},
 	{Name: "no-trigger-writes-the-event-outbox", Anchors: []invariants.Anchor{schema}, Check: noTriggerWritesTheOutbox},
 	{Name: "event-tables-have-no-inserting-triggers", Anchors: []invariants.Anchor{schema}, Check: eventTablesHaveNoInsertingTriggers},
 	{Name: "record-stamps-are-never-domain-time", Anchors: []invariants.Anchor{schema}, Exempt: stampAgedCaches, Check: recordStampsAreNeverDomainTime},
 	{Name: "no-inline-ddl-in-internal-db", Anchors: []invariants.Anchor{schema}, Exempt: []invariants.Exemption{
-		{Key: "internal/db/migrations/recovery_format.go", Reason: "registered conversion of two frozen prerelease table layouts into the current schema"},
 		{Key: "internal/db/migrations/authority_kinds.go", Reason: "a registered migration step that rebuilds chat_grants with re-encoded authority rows"},
 		{Key: "internal/db/migrations/retire.go", Reason: "a registered migration step; migrations are where a released schema changes"},
 	}, Check: noInlineDDLInInternalDB},
@@ -34,36 +35,21 @@ var schemaRules = []invariants.Invariant{
 	{Name: "enum-columns-match-go", Anchors: []invariants.Anchor{schema}, Check: enumColumnsMatchGo},
 }
 
-// Session deletion spans rows without shared foreign keys, so one function
-// writes it: db.DeleteSessionTree.
+// Session deletion spans rows without shared foreign keys. Only the
+// deletion transaction may issue these statements.
 func sessionDeleteHasOneWritePath(r *invariants.Run) {
-	const door = "lycaon/internal/db/session_delete.go"
-	statements := []*regexp.Regexp{
-		regexp.MustCompile(`(?i)DELETE\s+FROM\s+sessions\s+WHERE`),
-		regexp.MustCompile(`(?i)DELETE\s+FROM\s+evidence_index\s+WHERE\s+session_id\s*=`),
-	}
-	var sources []struct{ rel, text string }
+	statements := regexp.MustCompile(`(?i)DELETE\s+FROM\s+(sessions\s+WHERE|evidence_index\s+WHERE\s+session_id\s*=)`)
 	for _, f := range r.GoFiles(invariants.Production, "internal", "pkg") {
-		sources = append(sources, struct{ rel, text string }{"lycaon/" + f.Rel, string(f.Bytes())})
-	}
-	for _, f := range r.Tree("lycaon/internal", ".sql") {
-		sources = append(sources, struct{ rel, text string }{"lycaon/internal/" + f.Rel, f.Text()})
-	}
-	found := false
-	for _, src := range sources {
-		for _, re := range statements {
-			if !re.MatchString(src.text) {
-				continue
-			}
-			if src.rel == door {
-				found = true
-				continue
-			}
-			r.Report("%s deletes sessions outside db.DeleteSessionTree: %s", src.rel, re)
+		for _, match := range statements.FindAllIndex(f.Bytes(), -1) {
+			pos := r.Go().Fset.File(f.Syntax().Pos()).Pos(match[0])
+			r.ReportKey(f.Site(pos), pos, "deletes sessions outside db.DeleteSessionTreeOnly")
 		}
 	}
-	if !found {
-		r.Report("%s holds no session delete statement", door)
+	for _, f := range r.Tree("lycaon/internal", ".sql") {
+		for _, match := range statements.FindAllStringIndex(f.Text(), -1) {
+			file := "lycaon/internal/" + f.Rel
+			r.ReportInput(invariants.TextSite(file, f.Text(), match[0], file), "deletes sessions outside db.DeleteSessionTreeOnly")
+		}
 	}
 }
 
@@ -149,9 +135,6 @@ func noInlineDDLInInternalDB(r *invariants.Run) {
 		base := f.Rel[strings.LastIndexByte(f.Rel, '/')+1:]
 		return !f.IsTest && !strings.HasSuffix(base, ".sql.go") && base != "models.go"
 	}, "internal/db") {
-		if r.Exempt(f.Rel) {
-			continue
-		}
 		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 			lit, ok := n.(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
@@ -159,7 +142,7 @@ func noInlineDDLInInternalDB(r *invariants.Run) {
 			}
 			for _, ddl := range []string{"ALTER TABLE", "CREATE TABLE", "CREATE INDEX", "DROP COLUMN"} {
 				if strings.Contains(lit.Value, ddl) {
-					r.ReportAt(lit.Pos(), "contains %q; edit schema.sql instead", ddl)
+					r.ReportKey(f.Rel, lit.Pos(), "contains %q, edit schema.sql instead", ddl)
 					break
 				}
 			}

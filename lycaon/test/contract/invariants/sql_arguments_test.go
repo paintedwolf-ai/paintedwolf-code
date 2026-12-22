@@ -94,3 +94,36 @@ func probe(db *sql.DB) { $.QueryContext(nil, "SELECT 1") }
 		t.Run(name, func(t *testing.T) { tc.checkFamily(t, sqlschema.Family) })
 	}
 }
+
+func TestSchemaWriteSites(t *testing.T) {
+	t.Parallel()
+	const file = "internal/db/use.go"
+	for name, tc := range map[string]argumentCase{
+		"DDL": {
+			"no-inline-ddl-in-internal-db", file,
+			`package db
+const statement = "$"
+`, "CREATE TABLE things(id INTEGER)", "SELECT id FROM things", 2, map[string]string{
+				"lycaon/internal/db/schema.sql": "CREATE TABLE things(id INTEGER);\n",
+			},
+		},
+		"session": {
+			"session-delete-has-one-write-path", file,
+			`package db
+func DeleteSessionTreeOnly() {}
+func probe() string { return "$ FROM sessions WHERE id = ?" }
+`, "DELETE", "SELECT id", 3, map[string]string{
+				"lycaon/internal/db/schema.sql": "CREATE TABLE sessions(id INTEGER);\n",
+				"lycaon/pkg/api/a.go":           "package api\n",
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			key := file
+			if name == "session" {
+				key += ":probe"
+			}
+			tc.checkKey(t, sqlschema.Family, key)
+		})
+	}
+}
