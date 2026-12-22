@@ -7,11 +7,24 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+type countingTestExtractor struct {
+	inner testVersionedExtractor
+	calls atomic.Int64
+}
+
+func (e *countingTestExtractor) ParserVersion() string { return e.inner.ParserVersion() }
+
+func (e *countingTestExtractor) ExtractDeclarations(ctx context.Context, path string, content []byte) DeclarationExtraction {
+	e.calls.Add(1)
+	return e.inner.ExtractDeclarations(ctx, path, content)
+}
 
 func TestFormatRevisionKeyDistinguishesRenamedInodeWithSameStamp(t *testing.T) {
 	rootDir := t.TempDir()
@@ -84,7 +97,7 @@ func TestInPlaceSameTickOverwriteExcludedWithoutClockProgress(t *testing.T) {
 	nowNS := time.Now().UnixNano()
 	settledNS := nowNS - int64(5*time.Second)
 	mgr := NewManager(Host{
-		StoreDir: storeDir,
+		DirPath: func() (string, error) { return storeDir, nil },
 		StampOf: func(info os.FileInfo) FileStamp {
 			if os.SameFile(info, settledInfo) {
 				return FileStamp{Modified: settledNS, Changed: settledNS}
@@ -94,7 +107,7 @@ func TestInPlaceSameTickOverwriteExcludedWithoutClockProgress(t *testing.T) {
 	})
 	t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
 
-	ext := &testVersionedExtractor{version: "v1"}
+	ext := &countingTestExtractor{inner: testVersionedExtractor{version: "v1"}}
 	ctx := context.Background()
 	query := Query{
 		ProjectID: "p1",
