@@ -22,7 +22,7 @@ func TestTransactionalWatchRevisionsAcrossAllWritePaths(t *testing.T) {
 	}
 
 	dbPath := filepath.Join(t.TempDir(), "revisions.db")
-	database, err := openCountedWithRevisions("file:"+dbPath+"&_pragma=foreign_keys(on)", nil, revCfg)
+	database, err := openCountedWithRevisions("file:"+dbPath+"?_pragma=foreign_keys(on)", nil, revCfg)
 	testutil.FailErr(t, "open observed store", err)
 	defer func() { _ = database.Close() }()
 	database.SetMaxOpenConns(1)
