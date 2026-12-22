@@ -52,7 +52,7 @@ type InventoryAccountingResult struct {
 	IsSubtotal             bool                    `json:"-"`
 	ScanIDs                []string                `json:"scan_ids"`
 	InventoryRevision      string                  `json:"inventory_revision"`
-	WorkflowRevision       string                  `json:"workflow_revision"`
+	WorkflowRevision       int64                   `json:"workflow_revision"`
 	TotalGroups            int                     `json:"total_groups"`
 	CandidateState         string                  `json:"candidate_state"`
 	CandidateGroups        int                     `json:"candidate_groups"`
