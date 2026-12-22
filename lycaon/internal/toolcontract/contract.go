@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
-	"github.com/lycaon/lycaon/internal/scratchexport"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 // BatchPolicy controls sibling calls in one assistant tool-call slice.
@@ -420,21 +420,21 @@ func saveAsArgsConflict(aName string, aArgs map[string]any, bName string, bArgs 
 	return false
 }
 
-func normalizedSaveAsDest(toolName string, args map[string]any) (scratchexport.DestinationEffect, bool, bool) {
+func normalizedSaveAsDest(toolName string, args map[string]any) (scratch.DestinationEffect, bool, bool) {
 	if args == nil {
-		return scratchexport.DestinationEffect{}, false, true
+		return scratch.DestinationEffect{}, false, true
 	}
-	raw, exists := args[scratchexport.SaveAsArgName]
+	raw, exists := args[scratch.SaveAsArgName]
 	if !exists || raw == nil {
-		return scratchexport.DestinationEffect{}, false, true
+		return scratch.DestinationEffect{}, false, true
 	}
 	s, ok := raw.(string)
 	if !ok {
-		return scratchexport.DestinationEffect{}, true, false
+		return scratch.DestinationEffect{}, true, false
 	}
-	effect, err := scratchexport.BuildDestinationEffect(toolName, s)
+	effect, err := scratch.BuildDestinationEffect(toolName, s)
 	if err != nil {
-		return scratchexport.DestinationEffect{}, true, false
+		return scratch.DestinationEffect{}, true, false
 	}
 	return effect, true, true
 }
@@ -446,7 +446,7 @@ func argsReferenceScratchDest(args map[string]any, canonicalDest string) bool {
 	for _, key := range []string{"path", "dest", "stdin_from", "stdout_to", "stderr_to"} {
 		if s, ok := args[key].(string); ok {
 			if strings.HasPrefix(s, "@scratch/") || strings.HasPrefix(strings.TrimSpace(strings.ReplaceAll(s, "\\", "/")), "@scratch/") {
-				dest, err := scratchexport.NormalizeDestination(s)
+				dest, err := scratch.NormalizeDestination(s)
 				if err != nil || dest.DisplayPath == canonicalDest {
 					return true
 				}
