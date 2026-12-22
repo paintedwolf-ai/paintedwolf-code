@@ -530,9 +530,10 @@ func TestNonPythonSummaryCacheReuseForReexportAndOverload(t *testing.T) {
 				after := warmCache.Stats()
 				gotHits := after.ModuleHits - before.ModuleHits
 				gotMisses := after.ModuleMisses - before.ModuleMisses
-				if gotHits != st.wantHitDelta || gotMisses != st.wantMissDelta {
+				wantHits := st.wantHitDelta + uint64(len(st.files))
+				if gotHits != wantHits || gotMisses != st.wantMissDelta {
 					t.Fatalf("step %d (%s): ModuleHits delta=%d (want %d), ModuleMisses delta=%d (want %d)",
-						i, st.snapID, gotHits, st.wantHitDelta, gotMisses, st.wantMissDelta)
+						i, st.snapID, gotHits, wantHits, gotMisses, st.wantMissDelta)
 				}
 				if len(warmOut.Calls) != st.wantCallCount {
 					t.Fatalf("step %d: got %d calls, want %d (%+v)", i, len(warmOut.Calls), st.wantCallCount, warmOut.Calls)

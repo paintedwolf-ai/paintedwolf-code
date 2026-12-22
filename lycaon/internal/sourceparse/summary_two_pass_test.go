@@ -531,3 +531,41 @@ func (b *failAtReserveBudget) Reserve(ctx context.Context, root string, n int64)
 	}
 	return b.inner.Reserve(ctx, root, n)
 }
+
+// A resolved non-matching call site with unknown_result_use (returned == nil)
+// must still mark the file partial and emit its diagnostic under LoadCallee so
+// a zero-match callee load cannot appear complete.
+func TestCalleeScopedPreservesUnknownResultUseOnNonMatchingSite(t *testing.T) {
+	w := padWorkspaceTo(workspace{
+		"lib.py": "def other():\n    return 1\n\ndef target():\n    return 2\n",
+		"use.py": "from lib import other, target\n\ndef f():\n    return other()\n\ndef g():\n    x = other()\n    return x\n",
+	}, 34)
+	view := snapshotView{workspace: w, rootID: "d249-uru", snapID: "1"}
+	cache := graph.NewCacheWithBudget(nil)
+	defer cache.Close()
+	src := graph.NewSourceWithBudget(cache, view, New(), nil)
+	defer src.Close()
+
+	fullSnap, err := src.Load(t.Context(), []string{"calls"})
+	testutil.FailErr(t, "full calls", err)
+	scopedSnap, err := src.LoadCallee(t.Context(), []string{"calls"}, "lib.target")
+	testutil.FailErr(t, "zero-match callee calls", err)
+
+	countURU := func(diags [][]any) int {
+		n := 0
+		for _, row := range diags {
+			if row[0] == "unknown_result_use" && row[2] == "calls" && row[4] == "use.py" {
+				n++
+			}
+		}
+		return n
+	}
+	fullURU := countURU(fullSnap.Tables["diagnostics"])
+	scopedURU := countURU(scopedSnap.Tables["diagnostics"])
+	if fullURU != scopedURU {
+		t.Fatalf("unknown_result_use count mismatch between full (%d) and zero-match callee (%d)", fullURU, scopedURU)
+	}
+	if !reflect.DeepEqual(scopedSnap.Tables["coverage"], fullSnap.Tables["coverage"]) {
+		t.Fatalf("coverage mismatch between full and zero-match callee")
+	}
+}

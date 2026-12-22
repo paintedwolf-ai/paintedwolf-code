@@ -369,8 +369,8 @@ func (s *Source) projectPass2(ctx context.Context, requested demand, callee stri
 	a.leftOut = v.leftOut
 	a.leftOut.emitted = map[namespace]bool{}
 
-	for ord, ef := range v.files {
-		if err := s.checkpoint(ctx, ord); err != nil {
+	for _, ef := range v.files {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if ef.recovered {
@@ -432,7 +432,7 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 	a.counts[scope{m.exports.file.Path, "calls"}] = tally{count: int64(m.sites.nodes)}
 	prefix := filePrefix(v.root, m.exports.file)
 	if m.exports.hasText {
-		a.recordScope(m.exports.file, m.exports.root, nodeID(prefix, 0, m.exports.root), m.exports.directProof)
+		a.recordScopeFor(m.exports.file, "calls", m.exports.root, nodeID(prefix, 0, m.exports.root), m.exports.directProof)
 	}
 	var unresolvedByReason map[string]int
 	if m.sites.unresolved > 0 {

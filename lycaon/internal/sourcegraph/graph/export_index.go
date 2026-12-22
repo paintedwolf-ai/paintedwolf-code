@@ -7,8 +7,12 @@ import (
 )
 
 // summaryFileChargeBytes is the up-front per-file charge for inventory listing,
-// source, and export-index bookkeeping. Set from grammar-sample measurements.
-const summaryFileChargeBytes int64 = 1024
+// source, and export-index bookkeeping beyond s.list()'s per-file listing charge.
+// Measured over 880 files across all 44 grammar samples (20 copies each):
+// live HeapAlloc delta = 2,262.0 B/file; subtracting s.list() (~607 B/file) and
+// per-entry export charges (~655.3 B/file) leaves ~999.7 B/file of source and
+// export-index bookkeeping, rounded up to 1,088 B/file (17 * 64).
+const summaryFileChargeBytes int64 = 1088
 
 const (
 	exportEntryBaseBytes int64 = 192
@@ -421,7 +425,7 @@ func (c *pass1DefCollector) flush(v *summaryView, a *analysis) {
 		}
 		if cap.hasText {
 			prefix := filePrefix(v.root, cap.file)
-			a.recordScope(cap.file, cap.root, nodeID(prefix, 0, cap.root), cap.directProof)
+			a.recordScopeFor(cap.file, "definitions", cap.root, nodeID(prefix, 0, cap.root), cap.directProof)
 		}
 	}
 }

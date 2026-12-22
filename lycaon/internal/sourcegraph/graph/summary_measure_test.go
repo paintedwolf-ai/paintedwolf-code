@@ -18,6 +18,7 @@ func TestSummaryStructSizeBounds(t *testing.T) {
 		{"summaryDecl", unsafe.Sizeof(summaryDecl{}), 208},
 		{"reexportEntry", unsafe.Sizeof(reexportEntry{}), 72},
 		{"invocation", unsafe.Sizeof(invocation{}), 288},
+		{"exportFile", unsafe.Sizeof(exportFile{}), 448},
 	}
 	for _, c := range checks {
 		if c.got > c.bound {

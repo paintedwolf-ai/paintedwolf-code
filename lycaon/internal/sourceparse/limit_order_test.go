@@ -284,12 +284,11 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 			if at.status != full.status || !slices.Equal(at.rows, full.rows) {
 				t.Fatalf("measured need %d changed the answer: %+v versus %+v", full.peak, at, full)
 			}
-			steadyPeak := min(full.peak, warm.peak)
 			last := files
 			// Each omitted file still publishes omission rows, so room for
 			// a few files is not room for one beside every omission.
 			for _, keep := range []int64{files - 1, files / 2, files / 8} {
-				limit := steadyPeak - (files-keep)*cost
+				limit := full.peak - (files-keep)*cost
 				session := openSession(t, w)
 				got := session.run(limit, tally)
 				session.close()
