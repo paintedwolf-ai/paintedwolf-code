@@ -63,12 +63,17 @@ func (s *Service) executePreview(
 		}, err
 	}
 	rec := pl.Record()
-	s.previewMu.Lock()
+	s.lifecycleMu.Lock()
+	if s.closing {
+		s.lifecycleMu.Unlock()
+		_ = pl.Stop(context.WithoutCancel(ctx))
+		return nil, pythonruntime.ErrRuntimeClosed
+	}
 	if s.activePreviews == nil {
 		s.activePreviews = make(map[string]*pythonadmission.PreviewListener)
 	}
 	s.activePreviews[rec.JobID] = pl
-	s.previewMu.Unlock()
+	s.lifecycleMu.Unlock()
 	resp := &ToolResponse{
 		ExecutionID:       execID,
 		ExitCode:          0,
