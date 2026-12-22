@@ -358,6 +358,17 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	})
 	// A file the person has open is the document, for reads and writes alike.
 	b.sessions.Manager.ToolContext.SetEditorDocuments(editorDocumentsAdapter{service: editorDocuments})
+	var wfVars recordsScaffoldVarsSource
+	if b.workflows != nil && b.workflows.Manager != nil {
+		wfVars = b.workflows.Manager.Policy
+	}
+	b.sessions.Manager.ToolContext.SetRecordReadersForReach(newHostRecordReadersFactory(b.storage.Database, wfVars))
+	if b.sessions.Manager.Coordinator.Scans != nil {
+		b.sessions.Manager.Coordinator.Scans.Arbiter = b.storage.Database
+	}
+	if b.sessions.Manager.Coordinator.Workers != nil {
+		b.sessions.Manager.Coordinator.Workers.EventsDB = b.storage.Database
+	}
 	projectViews := viewstate.New(nil)
 	deps.Source.ProjectViews = projectViews
 	b.sessions.Manager.ViewContexts.SetSources(projectViews, visibleEditorsAdapter{service: editorDocuments})
@@ -410,7 +421,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 	if err := b.sessions.Manager.Workers.Results.ValidateWorkflow(); err != nil {
 		return err
 	}
-	workerOutcomes := &worker.SessionOutcomeBridge{Workers: b.sessions.Manager.Coordinator.Workers, Loop: b.sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges, Results: b.sessions.Manager.Workers.Results, State: b.sessions.Manager.Workers.State, Closure: b.sessions.Manager.Coordinator.ProgressClosure}
+	workerOutcomes := &worker.SessionOutcomeBridge{Workers: b.sessions.Manager.Coordinator.Workers, Loop: b.sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges, Results: b.sessions.Manager.Workers.Results, State: b.sessions.Manager.Workers.State, Closure: b.sessions.Manager.Coordinator.ProgressClosure, Arbiter: b.storage.Database}
 	bindWorkerOutcomeWatches(b, workerOutcomes)
 	var executor worker.WorkerExecutor = b.workerRuntime.Executor
 	if configdir.IsHarnessChannel() {

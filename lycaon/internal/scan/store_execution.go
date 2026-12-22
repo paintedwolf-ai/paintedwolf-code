@@ -224,6 +224,9 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 		}); err != nil {
 			return err
 		}
+		if err := attachTransferredScanAudienceTx(ctx, tx, replacementScanID); err != nil {
+			return err
+		}
 		if err := qtx.TransferAssessmentScanBindings(ctx, db.TransferAssessmentScanBindingsParams{
 			ReplacementID: replacementScanID, SourceID: id,
 		}); err != nil {

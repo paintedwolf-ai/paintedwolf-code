@@ -423,6 +423,89 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (AppendedEven
 	}, nil
 }
 
+// AttachScanAudienceTx binds a newly authorized session to an already-recorded
+// terminal scan_finished event inside the scan-binding transaction. This keeps
+// authorized late scan audience binding strictly separate from AppendEventTx's
+// immutable replay deduplication (event_log_seen).
+//
+// Returns (true, nil) when sessionID was newly attached to the scan's terminal
+// event, or (false, nil) when the scan has no retained active-epoch
+// scan_finished event or sessionID already holds audience for it. Refuses
+// unauthorized sessions not present in session_scan_bindings.
+func AttachScanAudienceTx(ctx context.Context, tx *sql.Tx, scanID, sessionID string) (bool, error) {
+	if tx == nil {
+		return false, errors.New("questionledgers: transaction required")
+	}
+	scanID = strings.TrimSpace(scanID)
+	sessionID = strings.TrimSpace(sessionID)
+	if scanID == "" || sessionID == "" {
+		return false, errors.New("questionledgers: scan_id and session_id required")
+	}
+	var bound int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM session_scan_bindings WHERE scan_id = ? AND session_id = ?`,
+		scanID, sessionID,
+	).Scan(&bound); err != nil {
+		return false, fmt.Errorf("verify scan binding for %s/%s: %w", scanID, sessionID, err)
+	}
+	if bound == 0 {
+		return false, fmt.Errorf("questionledgers: session %q is not bound to scan %q", sessionID, scanID)
+	}
+	epoch, ok, err := ActiveEpochTx(ctx, tx)
+	if err != nil || !ok {
+		return false, err
+	}
+	var globalSeq int64
+	err = tx.QueryRowContext(ctx, `
+		SELECT global_seq FROM event_log
+		WHERE epoch = ? AND kind = 'scan_finished' AND task_id = ?
+		ORDER BY global_seq DESC LIMIT 1`,
+		epoch, scanID,
+	).Scan(&globalSeq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lookup scan_finished event for %s: %w", scanID, err)
+	}
+	var already int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM event_log_audience WHERE global_seq = ? AND session_id = ?`,
+		globalSeq, sessionID,
+	).Scan(&already); err != nil {
+		return false, err
+	}
+	if already > 0 {
+		return false, nil
+	}
+
+	spec, _ := LookupEventKind("scan_finished")
+	for _, bk := range CatalogPermissionBases() {
+		if _, err := EnsureVisibilityBasisTx(ctx, tx, sessionID, epoch, bk); err != nil {
+			return false, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO event_log_audience (global_seq, session_id) VALUES (?, ?)`,
+		globalSeq, sessionID,
+	); err != nil {
+		return false, fmt.Errorf("attach scan audience: %w", err)
+	}
+	bases, err := listVisibilityBasesTx(ctx, tx, sessionID, epoch)
+	if err != nil {
+		return false, err
+	}
+	for _, b := range bases {
+		if !basisContainsPermission(b.basisKey, spec.PermissionKind) {
+			continue
+		}
+		if _, err := allocateVisibleSeqTx(ctx, tx, b.visibleEpoch, globalSeq); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 type visibilityBasisRow struct {
 	basisKey     string
 	visibleEpoch string

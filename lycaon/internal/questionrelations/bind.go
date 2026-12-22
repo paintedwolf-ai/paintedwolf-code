@@ -41,6 +41,15 @@ type ReaderContext struct {
 	// DefaultZone is the resolved IANA zone name for calendar reads without a
 	// zone constraint. Empty or "Local" falls back to "UTC".
 	DefaultZone string
+	// Release, when non-nil, is invoked by BindReaders after the relation read
+	// finishes (for example to roll back a per-read read-only transaction).
+	Release func()
+}
+
+func (rc ReaderContext) release() {
+	if rc.Release != nil {
+		rc.Release()
+	}
 }
 
 func (rc ReaderContext) nowUTC() time.Time {
@@ -74,6 +83,7 @@ func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) 
 		if err != nil {
 			return nil, err
 		}
+		defer rc.release()
 		return ReadTasks(ctx, rc, req)
 	}
 	readers.Events = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.EventsRow, error) {
@@ -81,6 +91,7 @@ func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) 
 		if err != nil {
 			return nil, err
 		}
+		defer rc.release()
 		return ReadEvents(ctx, rc, req)
 	}
 	readers.Requirements = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.RequirementsRow, error) {
@@ -88,6 +99,7 @@ func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) 
 		if err != nil {
 			return nil, err
 		}
+		defer rc.release()
 		return ReadRequirements(ctx, rc, req)
 	}
 	readers.WorkerDetails = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerDetailsRow, error) {
@@ -95,6 +107,7 @@ func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) 
 		if err != nil {
 			return nil, err
 		}
+		defer rc.release()
 		return ReadWorkerDetails(ctx, rc, req)
 	}
 	readers.ScanDetails = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanDetailsRow, error) {
@@ -102,6 +115,7 @@ func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) 
 		if err != nil {
 			return nil, err
 		}
+		defer rc.release()
 		return ReadScanDetails(ctx, rc, req)
 	}
 	readers.DecisionDetails = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.DecisionDetailsRow, error) {
@@ -109,6 +123,7 @@ func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) 
 		if err != nil {
 			return nil, err
 		}
+		defer rc.release()
 		return ReadDecisionDetails(ctx, rc, req)
 	}
 	readers.Elapsed = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
@@ -116,6 +131,7 @@ func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) 
 		if err != nil {
 			return nil, err
 		}
+		defer rc.release()
 		return ReadElapsed(rc), nil
 	}
 	readers.Calendar = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.CalendarRow, error) {
@@ -123,6 +139,7 @@ func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) 
 		if err != nil {
 			return nil, err
 		}
+		defer rc.release()
 		return ReadCalendar(rc, req)
 	}
 }

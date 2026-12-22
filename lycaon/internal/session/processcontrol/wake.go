@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/observability/watchdiag"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -154,6 +155,8 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 			if err == nil && !dec.Granted {
 				return
 			}
+		} else if !m.arbitrateProcessPresentation(ctx, completion.SessionID, occID, questionledgers.ClaimantAmbientPending, string(watch.ClaimFallbackKick), "", false) {
+			return
 		}
 		m.Guidance.Emit(ctx, completion.SessionID, anchor.ProcessFinished, env)
 	}
@@ -195,6 +198,7 @@ func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, 
 
 func (m *Service) claimDirectProcessWait(ctx context.Context, sessionID, occID, handle string, fact watch.ProcessCompletionFact) {
 	if m.watches == nil {
+		m.arbitrateProcessPresentation(ctx, sessionID, occID, questionledgers.ClaimantHostPlan, string(watch.ClaimDirectWait), "direct_wait:"+handle, true)
 		return
 	}
 	dec, _ := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(sessionID), occID, watch.ClaimDirectWait, true, "direct_wait:"+handle)
@@ -202,6 +206,39 @@ func (m *Service) claimDirectProcessWait(ctx context.Context, sessionID, occID, 
 		m.dropQueuedProcessKick(sessionID, handle)
 	}
 	_, _ = m.watches.RecordProcessCompletion(ctx, sessionID, fact)
+}
+
+func (m *Service) arbitrateProcessPresentation(ctx context.Context, sessionID, occID string, kind questionledgers.ClaimantKind, claimantID, receiptID string, markPresented bool) bool {
+	if m.database == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(occID) == "" {
+		return true
+	}
+	tx, err := m.database.BeginTx(ctx, nil)
+	if err != nil {
+		return true
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := questionledgers.ArbitratePresentation(
+		ctx,
+		tx,
+		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: strings.TrimSpace(occID)},
+		sessionID,
+		questionledgers.Claimant{Kind: kind, ID: claimantID, ReceiptID: receiptID},
+	)
+	if err != nil {
+		return true
+	}
+	if !res.Granted {
+		return false
+	}
+	if markPresented {
+		if err := questionledgers.MarkPresentedTx(ctx, tx, res.ArbitrationID, receiptID); err != nil {
+			return true
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return true
+	}
+	return true
 }
 
 func (m *Service) dropQueuedProcessKick(sessionID, handle string) {

@@ -250,8 +250,12 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), nil, nil, top); ok {
 		reachPtr = &reach
 	}
-	if reachPtr != nil || tc.Host.RecordReaders != nil {
-		return &reachBroker{Broker: base, reach: reachPtr, readers: tc.Host.RecordReaders}, nil
+	readers := tc.Host.RecordReaders
+	if readers == nil && reachPtr != nil && tc.Host.RecordReadersForReach != nil {
+		readers = tc.Host.RecordReadersForReach(*reachPtr)
+	}
+	if reachPtr != nil || readers != nil {
+		return &reachBroker{Broker: base, reach: reachPtr, readers: readers}, nil
 	}
 	return base, nil
 }

@@ -223,7 +223,11 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: claimed.ID}); err != nil {
 		return false, err
 	}
-	if err := appendWorkerCompletionEventsTx(ctx, tx, claimed.ID, resultID, string(api.WorkerSummaryStatusFailed), false, ""); err != nil {
+	failMergeStatus := api.WorkerMergeStatus("")
+	if strings.TrimSpace(keptCheckpoint) != "" {
+		failMergeStatus = api.WorkerMergeStatusPending
+	}
+	if err := appendWorkerCompletionEventsTx(ctx, tx, claimed.ID, resultID, string(api.WorkerSummaryStatusFailed), false, failMergeStatus); err != nil {
 		return false, err
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, claimed.ID); err != nil {

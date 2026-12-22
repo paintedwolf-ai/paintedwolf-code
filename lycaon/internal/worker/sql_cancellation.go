@@ -66,7 +66,8 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 			return false, fmt.Errorf("running worker %s missing active attempt", id)
 		}
 	}
-	if err := insertCanceledWorkerResult(ctx, tx, id, claimToken, resultJSON, completedAt); err != nil {
+	resultID := uuid.NewString()
+	if err := insertCanceledWorkerResult(ctx, tx, resultID, id, claimToken, resultJSON, completedAt); err != nil {
 		return false, err
 	}
 	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: id}); err != nil {
@@ -90,7 +91,11 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	if err := q.DeleteWorkerDecisionByJob(ctx, id); err != nil {
 		return false, err
 	}
-	if err := appendWorkerCompletionEventsTx(ctx, tx, id, "cancel:"+id, string(api.WorkerSummaryStatusCanceled), false, ""); err != nil {
+	cancelMergeStatus := api.WorkerMergeStatus("")
+	if strings.TrimSpace(keptCheckpoint) != "" {
+		cancelMergeStatus = api.WorkerMergeStatusPending
+	}
+	if err := appendWorkerCompletionEventsTx(ctx, tx, id, resultID, string(api.WorkerSummaryStatusCanceled), false, cancelMergeStatus); err != nil {
 		return false, err
 	}
 	if _, err := q.CancelWorkerWaitLeases(ctx, db.CancelWorkerWaitLeasesParams{
@@ -109,9 +114,9 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	return true, nil
 }
 
-func insertCanceledWorkerResult(ctx context.Context, tx *sql.Tx, jobID, claimToken string, resultJSON sql.NullString, createdAt string) error {
+func insertCanceledWorkerResult(ctx context.Context, tx *sql.Tx, resultID, jobID, claimToken string, resultJSON sql.NullString, createdAt string) error {
 	return db.New(tx).InsertCanceledWorkerResult(ctx, db.InsertCanceledWorkerResultParams{
-		ID: uuid.NewString(), WorkerJobID: jobID, ClaimToken: claimToken,
+		ID: resultID, WorkerJobID: jobID, ClaimToken: claimToken,
 		ResultJson: resultJSON, CreatedAt: createdAt,
 	})
 }

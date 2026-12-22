@@ -469,3 +469,185 @@ func TestDecisionLogRollbackAtomicity(t *testing.T) {
 		t.Fatalf("rolled-back tx left rows: worker_decision_log=%d event_log=%d", decCount, evCount)
 	}
 }
+
+func TestArbiterGuardedSameClaimantRecoverySingleAckAndSessionDeletion(t *testing.T) {
+	ctx := context.Background()
+	store := openLedgerTestDB(t)
+	seedSession(t, store, "coord-1", "")
+	seedSession(t, store, "worker-1", "coord-1")
+	seedWorkerJob(t, store, "job-rec", "coord-1", "worker-1")
+
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin tx", err)
+	occ := questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "worker_terminal:job-rec"}
+
+	// 1. Claimant reserves presentation, then crashes before MarkPresentedTx.
+	first, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
+		Kind:      questionledgers.ClaimantAmbient,
+		ID:        "worker_outcome:job-rec",
+		ReceiptID: "rcpt-initial",
+	})
+	testutil.FailErr(t, "initial reserve", err)
+	if !first.Granted || first.Recovered {
+		t.Fatalf("initial reserve = %+v, want Granted=true Recovered=false", first)
+	}
+
+	// 2. Different claimant (or empty claimant ID) is denied while reserved.
+	other, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
+		Kind: questionledgers.ClaimantAmbient,
+		ID:   "other_claimant",
+	})
+	testutil.FailErr(t, "other claimant denied", err)
+	if other.Granted {
+		t.Fatalf("other claimant must not steal reservation: %+v", other)
+	}
+	emptyID, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
+		Kind: questionledgers.ClaimantAmbient,
+		ID:   "",
+	})
+	testutil.FailErr(t, "empty claimant denied", err)
+	if emptyID.Granted {
+		t.Fatalf("empty claimant ID must not recover reservation: %+v", emptyID)
+	}
+
+	// 3. Same claimant with matching non-empty (kind, id) recovers reservation.
+	rec, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
+		Kind:      questionledgers.ClaimantAmbient,
+		ID:        "worker_outcome:job-rec",
+		ReceiptID: "rcpt-recovered",
+	})
+	testutil.FailErr(t, "same-claimant recovery", err)
+	if !rec.Granted || !rec.Recovered || rec.ArbitrationID != first.ArbitrationID {
+		t.Fatalf("same-claimant recovery = %+v, want Granted=true Recovered=true same ArbitrationID", rec)
+	}
+
+	// 4. Single acknowledgment: first MarkPresentedTx succeeds; second returns
+	// ErrPresentationAlreadyAcknowledged and preserves the first receipt.
+	testutil.FailErr(t, "first MarkPresentedTx", questionledgers.MarkPresentedTx(ctx, tx, rec.ArbitrationID, "rcpt-final-1"))
+	err = questionledgers.MarkPresentedTx(ctx, tx, rec.ArbitrationID, "rcpt-overwrite-attempt")
+	if !errors.Is(err, questionledgers.ErrPresentationAlreadyAcknowledged) {
+		t.Fatalf("second MarkPresentedTx err = %v, want ErrPresentationAlreadyAcknowledged", err)
+	}
+	if err := questionledgers.MarkPresentedTx(ctx, tx, "missing-arb-id", "rcpt"); !errors.Is(err, questionledgers.ErrArbitrationNotFound) {
+		t.Fatalf("missing arbitration err = %v, want ErrArbitrationNotFound", err)
+	}
+	var storedReceipt string
+	testutil.FailErr(t, "read stored receipt", tx.QueryRowContext(ctx,
+		`SELECT receipt_id FROM presentation_arbitrations WHERE arbitration_id = ?`, rec.ArbitrationID).Scan(&storedReceipt))
+	if storedReceipt != "rcpt-final-1" {
+		t.Fatalf("stored receipt = %q, want rcpt-final-1", storedReceipt)
+	}
+
+	// Same claimant retry AFTER acknowledgment is denied.
+	afterAck, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
+		Kind: questionledgers.ClaimantAmbient,
+		ID:   "worker_outcome:job-rec",
+	})
+	testutil.FailErr(t, "retry after ack", err)
+	if afterAck.Granted || afterAck.State != questionledgers.PresentationPresented {
+		t.Fatalf("retry after ack = %+v, want Granted=false State=presented", afterAck)
+	}
+
+	// Record an event and reference match for coord-1, then delete coord-1 and
+	// verify session deletion cascades arbiter rows and cleans orphaned events.
+	_, err = questionledgers.RecordReferenceMatchTx(ctx, tx, questionledgers.ReferenceMatchInput{
+		Occurrence:           occ,
+		DestinationSessionID: "coord-1",
+		WatchID:              "w-del-1",
+		PresentationID:       rec.ArbitrationID,
+	})
+	testutil.FailErr(t, "record reference match", err)
+	_, err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind:           "notice",
+		TaskID:         "job-rec",
+		SourceRecordID: "notice-del-1",
+	})
+	testutil.FailErr(t, "append notice event", err)
+	testutil.FailErr(t, "commit setup", tx.Commit())
+
+	delTx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin delete tx", err)
+	_, err = delTx.ExecContext(ctx, `DELETE FROM sessions WHERE id IN ('worker-1', 'coord-1')`)
+	testutil.FailErr(t, "delete sessions", err)
+	cleaned, err := questionledgers.CleanupOrphanedEventsTx(ctx, delTx)
+	testutil.FailErr(t, "cleanup orphaned events", err)
+	if cleaned != 1 {
+		t.Fatalf("cleaned orphaned events = %d, want 1", cleaned)
+	}
+	for _, tbl := range []string{"presentation_arbitrations", "presentation_reference_matches", "event_log_audience", "event_log"} {
+		var n int
+		testutil.FailErr(t, "count "+tbl, delTx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tbl).Scan(&n))
+		if n != 0 {
+			t.Fatalf("%s count after session deletion = %d, want 0", tbl, n)
+		}
+	}
+	testutil.FailErr(t, "commit delete tx", delTx.Commit())
+}
+
+func TestLateScanAudienceBindingSeparateFromReplayDeduplication(t *testing.T) {
+	ctx := context.Background()
+	store := openLedgerTestDB(t)
+	seedSession(t, store, "sess-a", "")
+	seedSession(t, store, "sess-b", "")
+	seedSession(t, store, "sess-unauth", "")
+	seedScan(t, store, "scan-late", "sess-a", "complete")
+
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin tx", err)
+
+	// 1. Initial scan_finished records audience for sess-a only.
+	ev1, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind:           "scan_finished",
+		TaskID:         "scan-late",
+		SourceRecordID: "scan-late",
+		TaskOutcome:    string(questionledgers.OutcomeSucceeded),
+	})
+	testutil.FailErr(t, "append scan_finished", err)
+	if !ev1.Inserted || ev1.SessionSeqs["sess-a"] != 1 || ev1.SessionSeqs["sess-b"] != 0 {
+		t.Fatalf("initial scan_finished = %+v", ev1)
+	}
+
+	// 2. Unauthorized session cannot attach via AttachScanAudienceTx.
+	if _, err := questionledgers.AttachScanAudienceTx(ctx, tx, "scan-late", "sess-unauth"); err == nil {
+		t.Fatal("AttachScanAudienceTx must refuse unbound session")
+	}
+
+	// 3. Bind sess-b in session_scan_bindings. Replay of AppendEventTx MUST NOT
+	// widen audience (replay deduplication stays immutable).
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO session_scan_bindings (session_id, scan_id, created_at) VALUES ('sess-b', 'scan-late', ?)`,
+		time.Now().UTC().Format(time.RFC3339Nano))
+	testutil.FailErr(t, "bind sess-b to scan-late", err)
+
+	replay, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind:           "scan_finished",
+		TaskID:         "scan-late",
+		SourceRecordID: "scan-late",
+		TaskOutcome:    string(questionledgers.OutcomeSucceeded),
+	})
+	testutil.FailErr(t, "replay AppendEventTx", err)
+	if replay.Inserted || replay.SessionSeqs["sess-b"] != 0 {
+		t.Fatalf("replay AppendEventTx must stay deduplicated without widening audience: %+v", replay)
+	}
+
+	// 4. Explicit authorized late scan audience binding attaches sess-b once.
+	attached, err := questionledgers.AttachScanAudienceTx(ctx, tx, "scan-late", "sess-b")
+	testutil.FailErr(t, "AttachScanAudienceTx sess-b", err)
+	if !attached {
+		t.Fatal("expected sess-b to be newly attached")
+	}
+	attachedAgain, err := questionledgers.AttachScanAudienceTx(ctx, tx, "scan-late", "sess-b")
+	testutil.FailErr(t, "AttachScanAudienceTx idempotent", err)
+	if attachedAgain {
+		t.Fatal("second AttachScanAudienceTx must be idempotent no-op")
+	}
+
+	var bAud int
+	testutil.FailErr(t, "count sess-b audience", tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM event_log_audience WHERE global_seq = ? AND session_id = 'sess-b'`,
+		ev1.GlobalSeq).Scan(&bAud))
+	if bAud != 1 {
+		t.Fatalf("sess-b audience rows = %d, want 1", bAud)
+	}
+	testutil.FailErr(t, "commit", tx.Commit())
+}

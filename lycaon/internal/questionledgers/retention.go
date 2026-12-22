@@ -145,3 +145,23 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 	}
 	return pruned, nil
 }
+
+// CleanupOrphanedEventsTx deletes non-verification, non-audit event_log rows
+// that no session still references in event_log_audience (for example after
+// session deletion cascades event_log_audience).
+func CleanupOrphanedEventsTx(ctx context.Context, tx *sql.Tx) (int64, error) {
+	if tx == nil {
+		return 0, errors.New("questionledgers: transaction required")
+	}
+	res, err := tx.ExecContext(ctx, `
+		DELETE FROM event_log
+		WHERE is_verification = 0
+		  AND audit_referenced = 0
+		  AND NOT EXISTS (
+		      SELECT 1 FROM event_log_audience a WHERE a.global_seq = event_log.global_seq
+		  )`)
+	if err != nil {
+		return 0, fmt.Errorf("cleanup orphaned event_log rows: %w", err)
+	}
+	return res.RowsAffected()
+}

@@ -18,6 +18,14 @@ import (
 // presentation; agent watches record reference matches instead.
 var ErrAgentPrimaryClaimRefused = errors.New("agent watches cannot claim primary presentation")
 
+// ErrPresentationAlreadyAcknowledged is returned when MarkPresentedTx is called
+// for an arbitration that has already been acknowledged as presented.
+var ErrPresentationAlreadyAcknowledged = errors.New("presentation arbitration already acknowledged")
+
+// ErrArbitrationNotFound is returned when MarkPresentedTx cannot find the
+// requested arbitration_id.
+var ErrArbitrationNotFound = errors.New("presentation arbitration not found")
+
 // PresentationState names the four distinct lifecycle states tracked by the
 // presentation arbiter.
 type PresentationState string
@@ -97,6 +105,7 @@ type Claimant struct {
 type ArbitrationResult struct {
 	ArbitrationID     string
 	Granted           bool
+	Recovered         bool
 	State             PresentationState
 	ExistingClaimant  ClaimantKind
 	ExistingClaimID   string
@@ -198,6 +207,36 @@ func ArbitratePresentation(ctx context.Context, tx *sql.Tx, occurrence Occurrenc
 		}, nil
 	}
 
+	// Guarded same-claimant crash recovery: a reserved arbitration whose
+	// claimant retries with the exact same non-empty (claimant_kind, claimant_id)
+	// before MarkPresentedTx committed may recover its reservation.
+	claimantID := strings.TrimSpace(claimant.ID)
+	if PresentationState(existingState) == PresentationReserved &&
+		ClaimantKind(existingKind) == claimant.Kind &&
+		claimantID != "" && existingClaimantID == claimantID {
+		nextReceipt := strings.TrimSpace(claimant.ReceiptID)
+		if nextReceipt == "" {
+			nextReceipt = existingReceipt
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE presentation_arbitrations
+			SET receipt_id = ?, updated_at = ?
+			WHERE arbitration_id = ? AND state = 'reserved'`,
+			nextReceipt, now, existingID,
+		); err != nil {
+			return ArbitrationResult{}, fmt.Errorf("recover same-claimant reservation: %w", err)
+		}
+		return ArbitrationResult{
+			ArbitrationID:     existingID,
+			Granted:           true,
+			Recovered:         true,
+			State:             PresentationReserved,
+			ExistingClaimant:  ClaimantKind(existingKind),
+			ExistingClaimID:   existingClaimantID,
+			ExistingReceiptID: nextReceipt,
+		}, nil
+	}
+
 	return ArbitrationResult{
 		ArbitrationID:     existingID,
 		Granted:           false,
@@ -209,21 +248,52 @@ func ArbitratePresentation(ctx context.Context, tx *sql.Tx, occurrence Occurrenc
 }
 
 // MarkPresentedTx transitions a reserved presentation arbitration to presented
-// inside tx.
+// inside tx. It enforces single acknowledgment: a second call for an already
+// presented arbitration returns ErrPresentationAlreadyAcknowledged without
+// modifying the stored receipt.
 func MarkPresentedTx(ctx context.Context, tx *sql.Tx, arbitrationID, receiptID string) error {
 	if tx == nil {
 		return errors.New("questionledgers: transaction required")
 	}
+	arbID := strings.TrimSpace(arbitrationID)
+	if arbID == "" {
+		return ErrArbitrationNotFound
+	}
 	now := timelayout.Format(time.Now().UTC())
-	_, err := tx.ExecContext(ctx, `
+	rcpt := strings.TrimSpace(receiptID)
+	res, err := tx.ExecContext(ctx, `
 		UPDATE presentation_arbitrations
 		SET state = 'presented',
 		    receipt_id = CASE WHEN ? != '' THEN ? ELSE receipt_id END,
 		    updated_at = ?
-		WHERE arbitration_id = ?`,
-		strings.TrimSpace(receiptID), strings.TrimSpace(receiptID), now, strings.TrimSpace(arbitrationID),
+		WHERE arbitration_id = ? AND state = 'reserved'`,
+		rcpt, rcpt, now, arbID,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 1 {
+		return nil
+	}
+	var currentState string
+	err = tx.QueryRowContext(ctx,
+		`SELECT state FROM presentation_arbitrations WHERE arbitration_id = ?`,
+		arbID,
+	).Scan(&currentState)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrArbitrationNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if PresentationState(currentState) == PresentationPresented {
+		return ErrPresentationAlreadyAcknowledged
+	}
+	return fmt.Errorf("questionledgers: arbitration %s in non-reserved state %q", arbID, currentState)
 }
 
 // ReferenceMatchInput records an agent watch's reference match without claiming

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,7 +32,7 @@ func (s *RunStore) BindContexts(ctx context.Context, id, assessmentID, workflowR
 			}
 			return err
 		}
-		changed, err := bindScanContextsTx(ctx, qtx, id, assessmentID, workflowRunID, sessionID, time.Now().UTC())
+		changed, err := bindScanContextsTx(ctx, qtx, tx, id, assessmentID, workflowRunID, sessionID, time.Now().UTC())
 		if err != nil {
 			return err
 		}
@@ -90,7 +91,7 @@ func (s *RunStore) BindWorkflowRun(ctx context.Context, scanID, workflowRunID st
 		return fmt.Errorf("scan store not configured")
 	}
 	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
-		changed, err := bindScanContextsTx(ctx, qtx, strings.TrimSpace(scanID), "", workflowRunID, "", time.Now().UTC())
+		changed, err := bindScanContextsTx(ctx, qtx, tx, strings.TrimSpace(scanID), "", workflowRunID, "", time.Now().UTC())
 		if err != nil || !changed {
 			return err
 		}
@@ -109,7 +110,7 @@ func (s *RunStore) MarkWorkflowTerminalNotified(ctx context.Context, scanID, wor
 	})
 }
 
-func bindScanContextsTx(ctx context.Context, qtx *db.Queries, scanID, assessmentID, workflowRunID, sessionID string, at time.Time) (bool, error) {
+func bindScanContextsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID, assessmentID, workflowRunID, sessionID string, at time.Time) (bool, error) {
 	createdAt := timelayout.Format(at)
 	changed := false
 	if assessmentID = strings.TrimSpace(assessmentID); assessmentID != "" {
@@ -137,7 +138,48 @@ func bindScanContextsTx(ctx context.Context, qtx *db.Queries, scanID, assessment
 		if err != nil {
 			return false, err
 		}
+		if rows > 0 && tx != nil {
+			// Authorized late scan binding: if scan_finished was already recorded
+			// for an earlier session, attach this newly bound session without
+			// weakening AppendEventTx's immutable replay deduplication.
+			if _, err := questionledgers.AttachScanAudienceTx(ctx, tx, scanID, sessionID); err != nil {
+				return false, err
+			}
+		}
 		changed = changed || rows > 0
 	}
 	return changed, nil
+}
+
+func attachTransferredScanAudienceTx(ctx context.Context, tx *sql.Tx, scanID string) error {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT DISTINCT session_id FROM session_scan_bindings WHERE scan_id = ?`,
+		scanID,
+	)
+	if err != nil {
+		return err
+	}
+	var sessions []string
+	for rows.Next() {
+		var sid string
+		if err := rows.Scan(&sid); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if sid = strings.TrimSpace(sid); sid != "" {
+			sessions = append(sessions, sid)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, sid := range sessions {
+		if _, err := questionledgers.AttachScanAudienceTx(ctx, tx, scanID, sid); err != nil {
+			return err
+		}
+	}
+	return nil
 }

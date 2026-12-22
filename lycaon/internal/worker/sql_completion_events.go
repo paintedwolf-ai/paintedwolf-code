@@ -12,15 +12,17 @@ import (
 )
 
 func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resultID, summaryStatus string, hasOverlay bool, mergeStatus api.WorkerMergeStatus) error {
-	var parentSessionID, childSessionID string
+	var parentSessionID, childSessionID, legID, delegationID string
 	var round int64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(j.parent_session_id, ''),
 		       COALESCE(j.child_session_id, ''),
+		       COALESCE(j.leg_id, ''),
+		       COALESCE(j.delegation_id, ''),
 		       COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id LIMIT 1), 0)
 		FROM worker_jobs j WHERE j.id = ?`,
 		jobID,
-	).Scan(&parentSessionID, &childSessionID, &round); err != nil {
+	).Scan(&parentSessionID, &childSessionID, &legID, &delegationID, &round); err != nil {
 		return err
 	}
 	if strings.TrimSpace(parentSessionID) == "" && strings.TrimSpace(childSessionID) == "" {
@@ -73,8 +75,24 @@ func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resu
 		}
 	}
 
+	if strings.TrimSpace(legID) != "" || strings.TrimSpace(delegationID) != "" {
+		legSource := strings.TrimSpace(legID)
+		if legSource == "" {
+			legSource = strings.TrimSpace(delegationID)
+		}
+		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+			Kind:           "leg_finished",
+			TaskID:         jobID,
+			Round:          round,
+			SourceRecordID: "leg:" + legSource + ":" + resultID,
+			CreatedAt:      now,
+		}); err != nil {
+			return err
+		}
+	}
+
 	// Capture the final committing high-water mark ONCE after worker_finished,
-	// result_published, and promotion_opened have all been appended.
+	// result_published, promotion_opened, and leg_finished have all been appended.
 	if err := questionledgers.RecordTaskSettledTx(ctx, tx, "worker", jobID); err != nil {
 		return err
 	}

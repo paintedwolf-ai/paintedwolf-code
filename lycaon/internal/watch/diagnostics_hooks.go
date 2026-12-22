@@ -303,9 +303,9 @@ func loadDiagAdmittedPresentationClaims(
 		return nil, nil
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT claim_id, COALESCE(session_id, ''), COALESCE(worker_job_id, ''), producer_occurrence_id, claim_kind, COALESCE(receipt_id, '')
-		 FROM watch_presentation_claims
-		 WHERE session_id = ? AND state = 'admitted'
+		`SELECT arbitration_id, destination_session_id, occurrence_key, claimant_id, COALESCE(receipt_id, '')
+		 FROM presentation_arbitrations
+		 WHERE destination_session_id = ? AND state = 'presented'
 		 ORDER BY created_at DESC
 		 LIMIT ?`,
 		snap.routedSessionID, maxDiagCommittedDeliveriesScan)
@@ -321,9 +321,18 @@ func loadDiagAdmittedPresentationClaims(
 
 	var out []watchdiag.PresentationFact
 	for rows.Next() {
-		var claimID, sessID, jobID, occID, claimKind, receiptID string
-		if err := rows.Scan(&claimID, &sessID, &jobID, &occID, &claimKind, &receiptID); err != nil {
+		var claimID, sessID, occKey, claimKind, receiptID string
+		if err := rows.Scan(&claimID, &sessID, &occKey, &claimKind, &receiptID); err != nil {
 			return nil, err
+		}
+		occID := strings.TrimPrefix(occKey, "task:")
+		jobID := ""
+		if strings.HasPrefix(occID, "job:") {
+			rest := strings.TrimPrefix(occID, "job:")
+			if idx := strings.IndexByte(rest, ':'); idx > 0 {
+				jobID = rest[:idx]
+				occID = rest[idx+1:]
+			}
 		}
 		m, wanted := watchByOcc[occID]
 		if !wanted {
@@ -348,7 +357,7 @@ func loadDiagAdmittedPresentationClaims(
 			TurnID:            receiptID,
 			ClockDomain:       snap.clockDomain,
 			OwningSource: watchdiag.OwningSource{
-				Component:   "watch_presentation_claims",
+				Component:   "presentation_arbitrations",
 				Phase:       "presentation_claim_admitted",
 				ClockDomain: snap.clockDomain,
 				EvidenceRef: claimID,

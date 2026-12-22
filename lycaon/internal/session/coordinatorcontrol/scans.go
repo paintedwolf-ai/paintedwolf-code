@@ -2,11 +2,13 @@ package coordinatorcontrol
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,6 +23,7 @@ type Scans struct {
 	Runtime             *coordinator.Runtime
 	Wait                ScanWaitState
 	Evidence            ScanEvidenceRuns
+	Arbiter             interface{ BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error) }
 	WatchSessions       func(ctx context.Context) ([]string, error)
 	OnWatchScanFinished func(ctx context.Context, sessionID string, scan api.CodeScan) bool
 }
@@ -44,6 +47,11 @@ func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
 		if !m.Wait.Requested(ctx, sessionID, scan.ID) {
 			continue
 		}
+		proceed, ack := m.arbitrateScanPresentation(ctx, sessionID, scan.ID)
+		if !proceed {
+			wokeWait[sessionID] = true
+			continue
+		}
 		wokeWait[sessionID] = true
 		loop.Nudges.NudgeScanFinished(ctx, sessionID, scan.ID, anchor.Envelope{
 			ScanID:            scan.ID,
@@ -51,6 +59,7 @@ func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
 			ScanCategories:    scanCategoriesLabel(scan.Categories),
 			ScanFindingsCount: scan.FindingsCount,
 		})
+		ack()
 	}
 	if m.WatchSessions != nil && m.OnWatchScanFinished != nil {
 		if ids, err := m.WatchSessions(ctx); err == nil {
@@ -63,6 +72,50 @@ func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
 		}
 	}
 }
+func (m *Scans) arbitrateScanPresentation(ctx context.Context, sessionID, scanID string) (bool, func()) {
+	if m.Arbiter == nil {
+		return true, func() {}
+	}
+	tx, err := m.Arbiter.BeginTx(ctx, nil)
+	if err != nil {
+		return true, func() {}
+	}
+	defer func() { _ = tx.Rollback() }()
+	claimID := "scan_wait:" + strings.TrimSpace(scanID)
+	res, err := questionledgers.ArbitratePresentation(
+		ctx,
+		tx,
+		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:" + strings.TrimSpace(scanID)},
+		sessionID,
+		questionledgers.Claimant{
+			Kind:      questionledgers.ClaimantAmbient,
+			ID:        claimID,
+			ReceiptID: claimID,
+		},
+	)
+	if err != nil {
+		return true, func() {}
+	}
+	if err := tx.Commit(); err != nil {
+		return true, func() {}
+	}
+	if !res.Granted {
+		return false, func() {}
+	}
+	arbID := res.ArbitrationID
+	return true, func() {
+		ackTx, ackErr := m.Arbiter.BeginTx(ctx, nil)
+		if ackErr != nil {
+			return
+		}
+		defer func() { _ = ackTx.Rollback() }()
+		if err := questionledgers.MarkPresentedTx(ctx, ackTx, arbID, claimID); err != nil {
+			return
+		}
+		_ = ackTx.Commit()
+	}
+}
+
 func scanCategoriesLabel(categories []api.ScanCategory) string {
 	parts := make([]string, 0, len(categories))
 	for _, c := range categories {

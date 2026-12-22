@@ -5,9 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
-	"time"
 
-	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 )
 
 type PresentationKind string
@@ -38,7 +37,55 @@ type PresentationDecision struct {
 	ExistingReceiptID string
 }
 
-// ClaimPresentation records or transfers a single presentation claim per destination and producer occurrence.
+func presentationOccurrence(owner Owner, occurrenceID string) questionledgers.OccurrenceIdentity {
+	taskID := strings.TrimSpace(occurrenceID)
+	if owner.WorkerJobID != "" {
+		taskID = "job:" + owner.WorkerJobID + ":" + taskID
+	}
+	return questionledgers.OccurrenceIdentity{Kind: "task", TaskID: taskID}
+}
+
+func presentationClaimant(kind PresentationKind, receiptID string) questionledgers.Claimant {
+	switch kind {
+	case ClaimFallbackKick:
+		return questionledgers.Claimant{
+			Kind:      questionledgers.ClaimantAmbientPending,
+			ID:        string(ClaimFallbackKick),
+			ReceiptID: receiptID,
+		}
+	case ClaimDirectWait:
+		return questionledgers.Claimant{
+			Kind:      questionledgers.ClaimantHostPlan,
+			ID:        string(ClaimDirectWait),
+			ReceiptID: receiptID,
+		}
+	default:
+		// ClaimWatchEvidence and ClaimCollectedFrame share one host watch-delivery
+		// claimant identity so queued watch claims promote in place on collection.
+		return questionledgers.Claimant{
+			Kind:      questionledgers.ClaimantHostPlan,
+			ID:        "watch_delivery",
+			ReceiptID: receiptID,
+		}
+	}
+}
+
+func presentationKindFromArbiter(kind questionledgers.ClaimantKind, claimantID string) PresentationKind {
+	switch kind {
+	case questionledgers.ClaimantAmbientPending:
+		return ClaimFallbackKick
+	case questionledgers.ClaimantHostPlan:
+		if claimantID == string(ClaimDirectWait) {
+			return ClaimDirectWait
+		}
+		return ClaimWatchEvidence
+	default:
+		return PresentationKind(claimantID)
+	}
+}
+
+// ClaimPresentation records or transfers a single presentation claim per
+// destination and producer occurrence through questionledgers.ArbitratePresentation.
 func ClaimPresentation(
 	ctx context.Context,
 	s *Store,
@@ -56,15 +103,6 @@ func ClaimPresentation(
 	if owner.SessionID == "" || occurrenceID == "" {
 		return PresentationDecision{Granted: true}, nil
 	}
-	scope := owner.Destination()
-	if owner.WorkerJobID != "" {
-		scope = "job:" + owner.WorkerJobID
-	}
-	nowStr := s.clock.Now().UTC().Format(time.RFC3339Nano)
-	desiredState := "queued"
-	if admitted {
-		desiredState = "admitted"
-	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -72,110 +110,121 @@ func ClaimPresentation(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var existingID, existingKind, existingState, existingReceipt string
-	err = tx.QueryRowContext(ctx, `SELECT claim_id, claim_kind, state, receipt_id
-		FROM watch_presentation_claims
-		WHERE session_id = ? AND destination_scope = ? AND producer_occurrence_id = ?`,
-		owner.SessionID, scope, occurrenceID).Scan(&existingID, &existingKind, &existingState, &existingReceipt)
-	if errors.Is(err, sql.ErrNoRows) {
-		claimID := uuid.NewString()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO watch_presentation_claims
-			(claim_id, session_id, worker_job_id, destination_scope, producer_occurrence_id, claim_kind, state, receipt_id, created_at)
-			VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?)`,
-			claimID, owner.SessionID, owner.WorkerJobID, scope, occurrenceID,
-			string(kind), desiredState, strings.TrimSpace(receiptID), nowStr); err != nil {
-			return PresentationDecision{}, err
-		}
-		if err := tx.Commit(); err != nil {
-			return PresentationDecision{}, err
-		}
-		return PresentationDecision{Granted: true}, nil
-	}
+	occ := presentationOccurrence(owner, occurrenceID)
+	claimant := presentationClaimant(kind, receiptID)
+	res, err := questionledgers.ArbitratePresentation(ctx, tx, occ, owner.SessionID, claimant)
 	if err != nil {
 		return PresentationDecision{}, err
 	}
-
-	if existingState == "admitted" {
+	if !res.Granted {
 		return PresentationDecision{
 			Granted:           false,
-			AlreadyAdmitted:   true,
-			ExistingClaimKind: PresentationKind(existingKind),
-			ExistingReceiptID: existingReceipt,
+			AlreadyAdmitted:   res.State == questionledgers.PresentationPresented,
+			ExistingClaimKind: presentationKindFromArbiter(res.ExistingClaimant, res.ExistingClaimID),
+			ExistingReceiptID: res.ExistingReceiptID,
 		}, nil
 	}
-
-	// A queued fallback kick yields its claim to an explicit watch, collected frame or direct wait.
-	if existingKind == string(ClaimFallbackKick) && kind != ClaimFallbackKick {
-		nextReceipt := strings.TrimSpace(receiptID)
-		if nextReceipt == "" {
-			nextReceipt = existingReceipt
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE watch_presentation_claims
-			SET claim_kind = ?, state = ?, receipt_id = ?
-			WHERE claim_id = ?`,
-			string(kind), desiredState, nextReceipt, existingID); err != nil {
+	if admitted {
+		if err := questionledgers.MarkPresentedTx(ctx, tx, res.ArbitrationID, receiptID); err != nil {
 			return PresentationDecision{}, err
 		}
-		if err := tx.Commit(); err != nil {
-			return PresentationDecision{}, err
-		}
-		return PresentationDecision{Granted: true, TransferredKick: true}, nil
 	}
-
-	// A queued watch claim and collected frame share ownership, and queued claims promote in place.
-	if kind != ClaimFallbackKick && (existingKind == string(kind) ||
-		existingKind == string(ClaimWatchEvidence) ||
-		existingKind == string(ClaimCollectedFrame)) {
-		nextReceipt := strings.TrimSpace(receiptID)
-		if nextReceipt == "" {
-			nextReceipt = existingReceipt
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE watch_presentation_claims
-			SET claim_kind = ?, state = ?, receipt_id = ? WHERE claim_id = ?`,
-			string(kind), desiredState, nextReceipt, existingID); err != nil {
-			return PresentationDecision{}, err
-		}
-		if err := tx.Commit(); err != nil {
-			return PresentationDecision{}, err
-		}
-		return PresentationDecision{Granted: true}, nil
+	if err := tx.Commit(); err != nil {
+		return PresentationDecision{}, err
 	}
-
 	return PresentationDecision{
-		Granted:           false,
-		ExistingClaimKind: PresentationKind(existingKind),
-		ExistingReceiptID: existingReceipt,
+		Granted:         true,
+		TransferredKick: res.SuppressedAmbient,
 	}, nil
 }
 
-// MarkPresentationAdmittedByHandle marks any queued fallback kick for handle admitted with receiptID.
+// MarkPresentationAdmittedByHandle marks any reserved fallback kick for handle
+// presented with receiptID via single-acknowledgment MarkPresentedTx.
 func MarkPresentationAdmittedByHandle(ctx context.Context, s *Store, sessionID, handle, receiptID string) error {
 	if !s.Configured() || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(handle) == "" {
 		return nil
 	}
-	prefix := "process_done:" + strings.TrimSpace(handle)
-	_, err := s.db.ExecContext(ctx, `UPDATE watch_presentation_claims
-		SET state = 'admitted', receipt_id = CASE WHEN ? != '' THEN ? ELSE receipt_id END
-		WHERE session_id = ? AND claim_kind = 'fallback_kick' AND state = 'queued'
-		  AND (producer_occurrence_id = ? OR producer_occurrence_id LIKE ?)`,
-		strings.TrimSpace(receiptID), strings.TrimSpace(receiptID),
-		strings.TrimSpace(sessionID), prefix, prefix+":%")
-	return err
+	prefix := "task:process_done:" + strings.TrimSpace(handle)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT arbitration_id
+		FROM presentation_arbitrations
+		WHERE destination_session_id = ?
+		  AND claimant_kind = 'ambient_pending'
+		  AND state = 'reserved'
+		  AND (occurrence_key = ? OR occurrence_key LIKE ?)`,
+		strings.TrimSpace(sessionID), prefix, prefix+":%",
+	)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := questionledgers.MarkPresentedTx(ctx, tx, id, receiptID); err != nil && !errors.Is(err, questionledgers.ErrPresentationAlreadyAcknowledged) {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
-// MarkPresentationAdmitted marks a queued claim admitted with its receipt ID.
+// MarkPresentationAdmitted marks a reserved presentation arbitration presented
+// with its receipt ID.
 func MarkPresentationAdmitted(ctx context.Context, s *Store, owner Owner, occurrenceID, receiptID string) error {
 	if !s.Configured() {
 		return nil
 	}
 	owner = owner.Normalized()
-	scope := owner.Destination()
-	if owner.WorkerJobID != "" {
-		scope = "job:" + owner.WorkerJobID
+	occurrenceID = strings.TrimSpace(occurrenceID)
+	if owner.SessionID == "" || occurrenceID == "" {
+		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE watch_presentation_claims
-		SET state = 'admitted', receipt_id = CASE WHEN ? != '' THEN ? ELSE receipt_id END
-		WHERE session_id = ? AND destination_scope = ? AND producer_occurrence_id = ?`,
-		strings.TrimSpace(receiptID), strings.TrimSpace(receiptID), owner.SessionID, scope, strings.TrimSpace(occurrenceID))
-	return err
+	occKey, err := presentationOccurrence(owner, occurrenceID).Key()
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var arbID string
+	err = tx.QueryRowContext(ctx, `
+		SELECT arbitration_id
+		FROM presentation_arbitrations
+		WHERE occurrence_key = ? AND destination_session_id = ?`,
+		occKey, owner.SessionID,
+	).Scan(&arbID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := questionledgers.MarkPresentedTx(ctx, tx, arbID, receiptID); err != nil {
+		if errors.Is(err, questionledgers.ErrPresentationAlreadyAcknowledged) {
+			return nil
+		}
+		return err
+	}
+	return tx.Commit()
 }

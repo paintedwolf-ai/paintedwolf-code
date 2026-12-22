@@ -2,15 +2,22 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// PresentationTxDB provides transactional access to presentation_arbitrations.
+type PresentationTxDB interface {
+	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
+}
 
 // SessionOutcomeBridge wakes the session loop after a worker completes or fails.
 type SessionOutcomeBridge struct {
@@ -20,6 +27,7 @@ type SessionOutcomeBridge struct {
 	State                 WorkerCycleWakeState
 	Closure               ProgressClosureArm
 	Inner                 OutcomeProjection
+	Arbiter               PresentationTxDB
 	OnJobRetired          func(ctx context.Context, childSessionID, jobID string)
 	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) bool
 }
@@ -134,8 +142,14 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 	if api.WorkerSummaryLegSucceeded(api.WorkerSummaryStatus(status)) {
 		b.Closure.Arm(ctx, parentID, jobID)
 	}
-	if (strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "") && b.Loop != nil {
+	isLeg := strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != ""
+	if isLeg && b.Loop != nil {
+		proceed, ack := b.arbitrateParentWake(ctx, parentID, jobID, true)
+		if !proceed {
+			return
+		}
 		b.Loop.NudgeLegFinished(ctx, parentID, time.Now().UTC(), task.LegID)
+		ack()
 		return
 	}
 	if !api.WorkerResultStatusReactable(status) {
@@ -144,12 +158,66 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 	if !b.State.ShouldNudge(ctx, parentID, task.ProjectID, jobID) {
 		return
 	}
+	proceed, ack := b.arbitrateParentWake(ctx, parentID, jobID, false)
+	if !proceed {
+		return
+	}
 	b.Workers.AfterTerminal(
 		ctx,
 		parentID,
 		jobID,
 		b.Results.EnvelopeForTerminal(ctx, parentID, jobID),
 	)
+	ack()
+}
+
+func (b *SessionOutcomeBridge) arbitrateParentWake(ctx context.Context, parentID, jobID string, isLeg bool) (bool, func()) {
+	if b.Arbiter == nil {
+		return true, func() {}
+	}
+	occTaskID := "worker_terminal:" + strings.TrimSpace(jobID)
+	claimID := "worker_outcome:" + strings.TrimSpace(jobID)
+	if isLeg {
+		occTaskID = "worker_leg:" + strings.TrimSpace(jobID)
+		claimID = "worker_leg_outcome:" + strings.TrimSpace(jobID)
+	}
+	tx, err := b.Arbiter.BeginTx(ctx, nil)
+	if err != nil {
+		return true, func() {}
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := questionledgers.ArbitratePresentation(
+		ctx,
+		tx,
+		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: occTaskID},
+		parentID,
+		questionledgers.Claimant{
+			Kind:      questionledgers.ClaimantAmbient,
+			ID:        claimID,
+			ReceiptID: claimID,
+		},
+	)
+	if err != nil {
+		return true, func() {}
+	}
+	if err := tx.Commit(); err != nil {
+		return true, func() {}
+	}
+	if !res.Granted {
+		return false, func() {}
+	}
+	arbID := res.ArbitrationID
+	return true, func() {
+		ackTx, ackErr := b.Arbiter.BeginTx(ctx, nil)
+		if ackErr != nil {
+			return
+		}
+		defer func() { _ = ackTx.Rollback() }()
+		if err := questionledgers.MarkPresentedTx(ctx, ackTx, arbID, claimID); err != nil {
+			return
+		}
+		_ = ackTx.Commit()
+	}
 }
 
 type WorkerTerminalEvents interface {

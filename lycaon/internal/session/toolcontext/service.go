@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -48,10 +49,11 @@ type Service struct {
 	observations    *sourceledger.Inventory
 	sourceMutations sourceeffect.Journal
 	checkoutUsage   tools.CheckoutUsageRecorder
-	editorDocuments tools.EditorDocuments
-	CredentialFiles tools.CredentialFiles
-	repoProvider    repoinfo.Provider
-	dataDir         string
+	editorDocuments       tools.EditorDocuments
+	CredentialFiles       tools.CredentialFiles
+	repoProvider          repoinfo.Provider
+	recordReadersForReach func(recordrelations.Reach) *recordrelations.Readers
+	dataDir               string
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionscope.Service, limits *limits.Service, profiles *profiles.Service, captures *checkpointcontrol.Capture, execution *execution.Lifetime) *Service {
@@ -88,3 +90,6 @@ func (m *Service) SetSourceMutations(source sourceeffect.Journal)     { m.source
 func (m *Service) SetCheckoutUsage(usage tools.CheckoutUsageRecorder) { m.checkoutUsage = usage }
 func (m *Service) SetEditorDocuments(documents tools.EditorDocuments) { m.editorDocuments = documents }
 func (m *Service) SetRepoProvider(provider repoinfo.Provider)         { m.repoProvider = provider }
+func (m *Service) SetRecordReadersForReach(factory func(recordrelations.Reach) *recordrelations.Readers) {
+	m.recordReadersForReach = factory
+}

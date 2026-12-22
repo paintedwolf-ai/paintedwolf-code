@@ -2,11 +2,15 @@ package coordinatorcontrol
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/turnadmission"
 	"github.com/lycaon/lycaon/internal/session/turnsettlement"
@@ -26,6 +30,7 @@ type Workers struct {
 	// RoundProvenance resolves a job's worker name, round ordinal, workflow
 	// work ID, and latest sent message seq in one lookup when set.
 	RoundProvenance func(ctx context.Context, jobID string) (worker string, ordinal int64, workID string, latestSent int64, ok bool, err error)
+	EventsDB        interface{ BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error) }
 	OnWatchTerminal func(ctx context.Context, parentID, completingJobID string)
 	OnWatchRunning  func(ctx context.Context, parentID, jobID, workerName, kind, outcome, occID, summary string)
 }
@@ -52,11 +57,34 @@ func (m *Workers) RoundNotice(ctx context.Context, parentID string, facts kick.W
 		return
 	}
 	facts = m.addressed(ctx, facts)
+	m.recordNoticeEvent(ctx, facts)
 	if m.OnWatchRunning != nil {
 		occ := "worker_notice:" + facts.JobID
 		m.OnWatchRunning(ctx, parentID, facts.JobID, facts.Worker, "notice", "notice", occ, "")
 	}
 	m.Runtime.CoordinatorLoop().Nudges.NudgeWorkerRoundNotice(ctx, parentID, facts.JobID, anchor.Envelope{WorkerRoundNotice: &facts})
+}
+
+func (m *Workers) recordNoticeEvent(ctx context.Context, facts kick.WorkerRoundNoticeFacts) {
+	if m.EventsDB == nil || strings.TrimSpace(facts.JobID) == "" {
+		return
+	}
+	tx, err := m.EventsDB.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	sourceID := fmt.Sprintf("notice:%s:%s:%d:%d", strings.TrimSpace(facts.JobID), strings.TrimSpace(facts.Kind), facts.ModelCalls, int64(facts.QuietFor/time.Second))
+	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind:           "notice",
+		TaskID:         strings.TrimSpace(facts.JobID),
+		Round:          facts.RoundOrdinal,
+		SourceRecordID: sourceID,
+		CreatedAt:      time.Now().UTC(),
+	}); err != nil {
+		return
+	}
+	_ = tx.Commit()
 }
 
 // addressed adds what the coordinator knows the round's worker by: its name,
@@ -84,6 +112,7 @@ func (m *Workers) PrerequisiteBlocked(ctx context.Context, parentID, consumerJob
 		return
 	}
 	workerName := m.Names.Name(ctx, consumerJobID)
+	m.recordWorkerBlockedEvent(ctx, consumerJobID, producerJobID, reason)
 	if m.OnWatchRunning != nil {
 		occ := "worker_prereq_blocked:" + consumerJobID + ":" + producerJobID
 		m.OnWatchRunning(ctx, parentID, consumerJobID, workerName, "notice", "notice", occ, reason)
@@ -92,6 +121,32 @@ func (m *Workers) PrerequisiteBlocked(ctx context.Context, parentID, consumerJob
 		"worker": workerName, "producer": m.Names.Name(ctx, producerJobID), "producer_state": reason,
 	}}
 	m.Runtime.CoordinatorLoop().Nudges.NudgeWorkerPrerequisiteBlocked(ctx, parentID, consumerJobID, env)
+}
+
+func (m *Workers) recordWorkerBlockedEvent(ctx context.Context, consumerJobID, producerJobID, reason string) {
+	if m.EventsDB == nil || strings.TrimSpace(consumerJobID) == "" || strings.TrimSpace(producerJobID) == "" {
+		return
+	}
+	tx, err := m.EventsDB.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	consumer := strings.TrimSpace(consumerJobID)
+	producer := strings.TrimSpace(producerJobID)
+	reqID := "dependency:" + consumer + ":" + producer
+	sourceID := "prereq:" + consumer + ":" + producer + ":" + strings.TrimSpace(reason)
+	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind:             "worker_blocked",
+		TaskID:           consumer,
+		RequirementID:    reqID,
+		SourceRecordID:   sourceID,
+		RequirementState: string(questionledgers.ReqBlocked),
+		CreatedAt:        time.Now().UTC(),
+	}); err != nil {
+		return
+	}
+	_ = tx.Commit()
 }
 
 // MessageNeedsReply wakes a coordinator for a running worker's message that
