@@ -63,6 +63,7 @@ def toolchain_env(root=ROOT, base_env=None):
     goroot = result.stdout.strip()
     if not goroot:
         raise ValueError(f"go env GOROOT returned empty path for {compiler}")
+    env["GOROOT"] = goroot
     go_bin = str(Path(goroot) / "bin")
     current_path = env.get("PATH", "")
     path_entries = [entry for entry in current_path.split(os.pathsep) if entry] if current_path else []

@@ -362,10 +362,14 @@ class ReleaseControllerOperationalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory) / "repo"
             (repo / "scripts").mkdir(parents=True)
-            (repo / "packaging").mkdir(parents=True)
+            (repo / "packaging/linux").mkdir(parents=True)
             (repo / "lycaon-den/src-tauri").mkdir(parents=True)
             for script_name in ("sync-den-versions.sh", "release-metadata.py", "release_semver.py", "update_keys.py"):
                 shutil.copy2(real_root / "scripts" / script_name, repo / "scripts" / script_name)
+            shutil.copy2(
+                real_root / "packaging/linux/support-matrix.json",
+                repo / "packaging/linux/support-matrix.json",
+            )
 
             subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
             # Candidate commit H: v1.0.0, build 10, generation 1 key.
