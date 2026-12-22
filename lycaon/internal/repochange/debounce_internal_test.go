@@ -14,7 +14,7 @@ import (
 func TestDebouncerOverflowBecomesStructuralResync(t *testing.T) {
 	t.Cleanup(func() { ResetDebouncerForTest(context.Background()) })
 	dir := t.TempDir()
-	wantDir := canonicalDir(dir)
+	wantDir := dir
 	var mu sync.Mutex
 	var got Event
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
@@ -60,7 +60,7 @@ func TestClassifyWatcherWriteUsesStatFacts(t *testing.T) {
 
 func TestUseDebounceDeliversPendingBurstsAcrossTheSwap(t *testing.T) {
 	dir := t.TempDir()
-	wantDir := canonicalDir(dir)
+	wantDir := dir
 	var mu sync.Mutex
 	var delivered []string
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
@@ -98,7 +98,7 @@ func TestUseDebounceDeliversPendingBurstsAcrossTheSwap(t *testing.T) {
 
 func TestDebouncerDoesNotCoverAnUnpublishedEpochBetweenChanges(t *testing.T) {
 	dir := t.TempDir()
-	wantDir := canonicalDir(dir)
+	wantDir := dir
 	prior := CurrentEpoch(dir)
 	d := newDebouncer(time.Hour)
 	var mu sync.Mutex

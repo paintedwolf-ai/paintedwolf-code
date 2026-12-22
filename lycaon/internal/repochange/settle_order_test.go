@@ -30,8 +30,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 		t.Fatal("initial watcher setup did not reach quiet")
 	}
 
-	key, err := filepath.Abs(root)
-	testutil.FailErr(t, "abs root", err)
+	key := rootKey(root)
 
 	r.mu.Lock()
 	w := r.byDir[key]
@@ -63,7 +62,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 	}
 
 	// Immediately inspect debouncer.pending: every burst file must already be recorded.
-	debounceKey := physicalDir(root)
+	debounceKey := rootKey(root)
 	r.debounce.mu.Lock()
 	ent := r.debounce.pending[debounceKey]
 	var changes map[string]WorktreeChangeKind
