@@ -95,25 +95,25 @@ func TestCloseRootRetiresInFlightEnsureAttachmentCheck(t *testing.T) {
 }
 
 func TestSetAttachmentsSurvivesWatcherLifetimeReset(t *testing.T) {
+	var lifetime streamLifetimes
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve root", err)
-	t.Cleanup(func() { CloseRoot(root) })
 
-	releaseAuthority := SetAttachments(func(context.Context, string) (bool, error) {
+	releaseAuthority := lifetime.attachments.set(func(context.Context, string) (bool, error) {
 		return false, nil
 	})
 	defer releaseAuthority()
 
-	releaseFirst := AcquireWatcherLifetime()
+	releaseFirst := lifetime.acquire()
 	testutil.FailErr(t, "release first lifetime", releaseFirst(t.Context()))
 
-	releaseSecond := AcquireWatcherLifetime()
+	releaseSecond := lifetime.acquire()
 	t.Cleanup(func() {
 		_ = releaseSecond(context.Background())
 	})
 
-	EnsureRoot(t.Context(), root)
-	if cov := Coverage(root); cov.Watching {
+	lifetime.registry().Ensure(t.Context(), root)
+	if cov := lifetime.registry().Coverage(root); cov.Watching {
 		t.Fatalf("unattached root opened a watch after watcher lifetime reset: %+v", cov)
 	}
 }
