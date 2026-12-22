@@ -191,7 +191,13 @@ type Service struct {
 	inlineBudget    int
 	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
-	previewMu       sync.Mutex
+	lifecycleMu     sync.Mutex
+	closing         bool
+	closeOnce       sync.Once
+	closeErr        error
+	inFlight        sync.WaitGroup
+	nextCall        uint64
+	activeCalls     map[uint64]context.CancelFunc
 	activePreviews  map[string]*pythonadmission.PreviewListener
 }
 
@@ -381,37 +387,14 @@ func (s *Service) PackageHelp() string {
 	return pythoncatalog.RenderPackageHelp(s.catalogManifest)
 }
 
-// Close shuts down the compiled Wasm runtime, stops any active supervised
-// preview listeners, and cleans up owned scratch state.
-func (s *Service) Close(ctx context.Context) error {
-	s.previewMu.Lock()
-	previews := make([]*pythonadmission.PreviewListener, 0, len(s.activePreviews))
-	for id, pl := range s.activePreviews {
-		previews = append(previews, pl)
-		delete(s.activePreviews, id)
-	}
-	s.previewMu.Unlock()
-	for _, pl := range previews {
-		_ = pl.Stop(ctx)
-	}
-	var err error
-	if s.runtime != nil {
-		err = s.runtime.Close(ctx)
-	}
-	if s.ownedScratch != "" {
-		_ = os.RemoveAll(s.ownedScratch)
-	}
-	return err
-}
-
 // ActivePreviewJobs returns snapshots of all currently active supervised
 // preview listeners owned by this Service.
 func (s *Service) ActivePreviewJobs() []pythonadmission.PreviewListenerRecord {
 	if s == nil {
 		return nil
 	}
-	s.previewMu.Lock()
-	defer s.previewMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	out := make([]pythonadmission.PreviewListenerRecord, 0, len(s.activePreviews))
 	for id, pl := range s.activePreviews {
 		if !pl.Active() {
@@ -429,16 +412,18 @@ func (s *Service) StopPreviewJob(ctx context.Context, jobID string) error {
 	if s == nil {
 		return errors.New("portable python service is not initialized")
 	}
-	s.previewMu.Lock()
+	s.lifecycleMu.Lock()
 	pl, ok := s.activePreviews[jobID]
-	if ok {
+	if ok && pl != nil {
+		s.inFlight.Add(1)
+		defer s.inFlight.Done()
 		delete(s.activePreviews, jobID)
 	}
-	s.previewMu.Unlock()
+	s.lifecycleMu.Unlock()
 	if !ok || pl == nil {
 		return fmt.Errorf("preview job %q not found", jobID)
 	}
-	return pl.Stop(ctx)
+	return pl.Stop(context.WithoutCancel(ctx))
 }
 
 // AdmissionOptions configures optional per-invocation admission and evidence
@@ -548,6 +533,12 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 	if s == nil || s.runtime == nil {
 		return nil, errors.New("portable python service is not initialized")
 	}
+
+	ctx, release, err := s.admit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 
 	if req.RawArgs != nil {
 		validated, err := pythoncatalog.ValidateDirectToolArgs(req.RawArgs)
