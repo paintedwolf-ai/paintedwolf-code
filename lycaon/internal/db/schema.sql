@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS projects (
     created_at TEXT NOT NULL,
     roots_generation INTEGER NOT NULL DEFAULT 0,
     source_history_ordinal INTEGER NOT NULL DEFAULT 0 CHECK (source_history_ordinal >= 0),
+    source_history_epoch TEXT NOT NULL DEFAULT '',
     session_count INTEGER NOT NULL DEFAULT 0 CHECK (session_count >= 0),
     last_session_activity_at TEXT,
     starred INTEGER NOT NULL DEFAULT 0,
@@ -3574,10 +3575,12 @@ CREATE TABLE IF NOT EXISTS source_effects (
     op TEXT NOT NULL CHECK (op IN ('create', 'write', 'rename', 'delete')),
     entry_kind TEXT NOT NULL CHECK (entry_kind IN ('file', 'directory', 'link')),
     ordinal INTEGER NOT NULL,
+    epoch TEXT NOT NULL DEFAULT '',
+    change_class TEXT NOT NULL DEFAULT '',
     walk_visible INTEGER NOT NULL DEFAULT 1 CHECK (walk_visible IN (0, 1)),
     created_ts TEXT NOT NULL
 ) STRICT;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_source_effects_project_ordinal ON source_effects(project_id, ordinal);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_source_effects_project_ordinal ON source_effects(project_id, epoch, ordinal);
 CREATE INDEX IF NOT EXISTS idx_source_effects_file ON source_effects(file_id, ordinal DESC);
 CREATE INDEX IF NOT EXISTS idx_source_effects_operation ON source_effects(operation_id, ordinal);
 CREATE INDEX IF NOT EXISTS idx_source_effects_session_lens ON source_effects(project_id, ordinal DESC, file_id);

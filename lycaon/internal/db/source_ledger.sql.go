@@ -340,6 +340,17 @@ func (q *Queries) GetDeletedSourcePathHead(ctx context.Context, arg GetDeletedSo
 	return i, err
 }
 
+const getProjectSourceHistoryEpoch = `-- name: GetProjectSourceHistoryEpoch :one
+SELECT source_history_epoch FROM projects WHERE id = ?
+`
+
+func (q *Queries) GetProjectSourceHistoryEpoch(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getProjectSourceHistoryEpoch, id)
+	var source_history_epoch string
+	err := row.Scan(&source_history_epoch)
+	return source_history_epoch, err
+}
+
 const getSessionStartCheckpoint = `-- name: GetSessionStartCheckpoint :one
 SELECT id, project_id, kind, label, parent_id, session_id, turn,
        created_ordinal, created_ts FROM source_checkpoints
@@ -1177,13 +1188,14 @@ func (q *Queries) InsertSourceCommandWindowObject(ctx context.Context, arg Inser
 const insertSourceEffect = `-- name: InsertSourceEffect :exec
 INSERT INTO source_effects (
     id, project_id, operation_id, file_id, before_version_id, after_version_id,
-    root_id, path, from_root_id, from_path, op, entry_kind, ordinal,
-    walk_visible, created_ts
+    root_id, path, from_root_id, from_path, op, entry_kind, ordinal, epoch,
+    change_class, walk_visible, created_ts
 ) VALUES (
     ?1, ?2, ?3, ?4,
     ?5, ?6, ?7,
     ?8, ?9, ?10, ?11,
-    ?12, ?13, ?14, ?15
+    ?12, ?13, ?14,
+    ?15, ?16, ?17
 )
 `
 
@@ -1201,6 +1213,8 @@ type InsertSourceEffectParams struct {
 	Op              string         `json:"op"`
 	EntryKind       string         `json:"entry_kind"`
 	Ordinal         int64          `json:"ordinal"`
+	Epoch           string         `json:"epoch"`
+	ChangeClass     string         `json:"change_class"`
 	WalkVisible     int64          `json:"walk_visible"`
 	CreatedTs       string         `json:"created_ts"`
 }
@@ -1220,6 +1234,8 @@ func (q *Queries) InsertSourceEffect(ctx context.Context, arg InsertSourceEffect
 		arg.Op,
 		arg.EntryKind,
 		arg.Ordinal,
+		arg.Epoch,
+		arg.ChangeClass,
 		arg.WalkVisible,
 		arg.CreatedTs,
 	)
@@ -4928,6 +4944,20 @@ func (q *Queries) RequeueSourceAgentPresentations(ctx context.Context, arg Reque
 		arg.AfterOrdinal,
 		arg.ThroughOrdinal,
 	)
+	return err
+}
+
+const setProjectSourceHistoryEpoch = `-- name: SetProjectSourceHistoryEpoch :exec
+UPDATE projects SET source_history_epoch = ? WHERE id = ?
+`
+
+type SetProjectSourceHistoryEpochParams struct {
+	SourceHistoryEpoch string `json:"source_history_epoch"`
+	ID                 string `json:"id"`
+}
+
+func (q *Queries) SetProjectSourceHistoryEpoch(ctx context.Context, arg SetProjectSourceHistoryEpochParams) error {
+	_, err := q.db.ExecContext(ctx, setProjectSourceHistoryEpoch, arg.SourceHistoryEpoch, arg.ID)
 	return err
 }
 

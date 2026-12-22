@@ -99,6 +99,7 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 type agentMutation struct {
 	Memory          *toolcontract.ProgramMemory
 	MetadataChange  string
+	ChangeClass     string
 	Op              api.SourceChangeOp
 	AbsPath         string
 	FromAbsPath     string
@@ -223,7 +224,7 @@ func agentCommitInputsWithWorkspace(tctx tools.ToolContext, m agentMutation, wor
 		RecordLocation: sourceledger.RecordLocation{RootID: root.ID, Path: path, FromPath: fromPath, FromRootID: fromRootID, EntryKind: sourceledger.EntryKindFile},
 		ProjectID:      tctx.Identity.ProjectID,
 		BranchID:       branch,
-		Op:             m.Op, Origin: api.SourceChangeOriginAgent,
+		Op:             m.Op, ChangeClass: m.ChangeClass, Origin: api.SourceChangeOriginAgent,
 		SessionID: tctx.Identity.SessionID, JobID: tctx.Identity.WorkerJobID, ToolCallID: tctx.Identity.ToolCallID,
 		ToolName:     tctx.Invocation.ToolName,
 		Turn:         tctx.Identity.UserTurn,

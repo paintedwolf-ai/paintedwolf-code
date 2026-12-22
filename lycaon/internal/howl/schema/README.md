@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 6e64af8a3bfdc9964efc32c28dd1597ace34b6bc277a0c6be641e2967973e085
+DDL SHA-256 e65acf40d10f1d1242ec203c8ec54b7b59b92d73c90d14811e3ae7a74a0b7b69
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -295,6 +295,30 @@ CREATE TABLE git_refs(name TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, sha TE
 CREATE TABLE git_status(path TEXT NOT NULL PRIMARY KEY, index_status TEXT NOT NULL, worktree_status TEXT NOT NULL, has_editor_draft INTEGER NOT NULL);
 ```
 
+## source_files
+
+```sql
+CREATE TABLE source_files(root_id TEXT NOT NULL, path TEXT NOT NULL, branch TEXT, current_version_id TEXT, head_version_id TEXT, baseline_version_id TEXT, tip_state TEXT, tip_sha256_12 TEXT, head_path TEXT, baseline_path TEXT, last_actor TEXT, change_count INTEGER NOT NULL, unrecorded INTEGER NOT NULL, settled INTEGER NOT NULL, PRIMARY KEY(root_id,path));
+```
+
+## source_changes
+
+```sql
+CREATE TABLE source_changes(seq INTEGER NOT NULL, epoch TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL, actor TEXT NOT NULL, effect_kind TEXT NOT NULL, change_class TEXT NOT NULL, detail TEXT, turn INTEGER, tool TEXT, cause TEXT, from_path TEXT, git_kind TEXT, git_from_ref TEXT, git_to_ref TEXT, git_from_commit TEXT, git_to_commit TEXT, git_detail TEXT, version_id TEXT, parent_version_id TEXT, version_path TEXT, parent_version_path TEXT, worker_id TEXT, timestamp TEXT NOT NULL, PRIMARY KEY(epoch,seq));
+```
+
+## source_lines
+
+```sql
+CREATE TABLE source_lines(root_id TEXT NOT NULL, path TEXT NOT NULL, start_line INTEGER NOT NULL, end_line INTEGER NOT NULL, actor TEXT NOT NULL, detail TEXT, turn INTEGER, at TEXT, PRIMARY KEY(root_id,path,start_line));
+```
+
+## source_diff
+
+```sql
+CREATE TABLE source_diff(hunk INTEGER NOT NULL, old_line INTEGER, new_line INTEGER, op TEXT NOT NULL, actor TEXT, text TEXT NOT NULL, path TEXT HIDDEN, base_version_id TEXT HIDDEN, head_version_id TEXT HIDDEN);
+```
+
 ## howl.investigations
 
 ```sql
@@ -353,30 +377,6 @@ CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL
 
 ```sql
 CREATE TABLE held_calls(held_id TEXT NOT NULL PRIMARY KEY, tool TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, rejection_codes TEXT, stopped INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL, result_handle TEXT, started_at TEXT NOT NULL, settled_at TEXT);
-```
-
-## records.source_files
-
-```sql
-CREATE TABLE source_files(root_id TEXT NOT NULL, path TEXT NOT NULL, branch TEXT, current_version_id TEXT, head_version_id TEXT, baseline_version_id TEXT, tip_state TEXT, tip_sha256_12 TEXT, head_path TEXT, baseline_path TEXT, last_actor TEXT, change_count INTEGER NOT NULL, unrecorded INTEGER NOT NULL, settled INTEGER NOT NULL, PRIMARY KEY(root_id,path));
-```
-
-## records.source_changes
-
-```sql
-CREATE TABLE source_changes(ordinal INTEGER NOT NULL PRIMARY KEY, root_id TEXT, path TEXT NOT NULL, actor TEXT NOT NULL, effect_kind TEXT NOT NULL, detail TEXT, turn INTEGER, tool TEXT, cause TEXT, from_path TEXT, git_kind TEXT, git_from_ref TEXT, git_to_ref TEXT, git_from_commit TEXT, git_to_commit TEXT, git_detail TEXT, version_id TEXT, parent_version_id TEXT, version_path TEXT, parent_version_path TEXT, worker_id TEXT, timestamp TEXT NOT NULL);
-```
-
-## records.source_lines
-
-```sql
-CREATE TABLE source_lines(root_id TEXT NOT NULL, path TEXT NOT NULL, start_line INTEGER NOT NULL, end_line INTEGER NOT NULL, actor TEXT NOT NULL, detail TEXT, turn INTEGER, at TEXT, PRIMARY KEY(root_id,path,start_line));
-```
-
-## records.source_diff
-
-```sql
-CREATE TABLE source_diff(hunk INTEGER NOT NULL, old_line INTEGER, new_line INTEGER, op TEXT NOT NULL, actor TEXT, text TEXT NOT NULL, path TEXT HIDDEN, base_version_id TEXT HIDDEN, head_version_id TEXT HIDDEN);
 ```
 
 ## records.workers

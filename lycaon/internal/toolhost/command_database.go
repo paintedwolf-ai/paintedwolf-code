@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
@@ -246,12 +248,31 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		IsWorker:     tc.Source.WorkerBranchRoot != "",
 		VisibleRoots: visibleRoots,
 	}
-	var reachPtr *recordrelations.Reach
-	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), nil, nil, top); ok {
+	projectDir := ""
+	for _, r := range tc.Source.Roots {
+		if !r.Outside && r.Path != "" {
+			if r.IsPrimary || projectDir == "" {
+				projectDir = r.Path
+			}
+			if r.IsPrimary {
+				break
+			}
+		}
+	}
+	// Fail closed on record relations whenever effective approval rules or
+	// profile resolution are unavailable (a nil Reach skips enforcement in
+	// howl/shell). Ordinary non-record sourcegraph tables stay governed by
+	// their own read scope.
+	closedReach := recordrelations.Reach{
+		Kinds:    map[recordrelations.Kind]bool{},
+		Topology: top,
+	}
+	reachPtr := &closedReach
+	if reach, ok := boundary.EffectiveRecordsReach(parent, tc.Identity.ProjectID, projectDir, tc.Identity.SessionID, tc.ProfileID(), top); ok {
 		reachPtr = &reach
 	}
-	if reachPtr != nil || tc.Host.RecordReaders != nil {
-		return &reachBroker{Broker: base, reach: reachPtr, readers: tc.Host.RecordReaders}, nil
+	if reachPtr != nil || tc.Host.RecordReaders != nil || tc.Source.History.Files != nil {
+		return &reachBroker{Broker: base, reach: reachPtr, readers: tc.Host.RecordReaders, tc: tc}, nil
 	}
 	return base, nil
 }
@@ -260,6 +281,7 @@ type reachBroker struct {
 	shell.Broker
 	reach   *recordrelations.Reach
 	readers *recordrelations.Readers
+	tc      tools.ToolContext
 }
 
 func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
@@ -271,9 +293,52 @@ func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (
 		lease.Reach = b.reach
 	}
 	if b.readers != nil && lease.RecordReaders == nil {
-		lease.RecordReaders = b.readers
+		copied := *b.readers
+		lease.RecordReaders = &copied
+	}
+	if !lease.Records && lease.RootID != "" {
+		composeRootRecordReaders(lease, b.tc)
 	}
 	return lease, nil
+}
+
+// composeRootRecordReaders is the single root-database record reader composition
+// point for visible roots (source ledger, scans, and Git providers compose here).
+func composeRootRecordReaders(lease *shell.Lease, tc tools.ToolContext) {
+	root, ok := visibleRootByID(tc.Source.Roots, lease.RootID)
+	if !ok {
+		return
+	}
+	if tc.Source.History.Files != nil {
+		if branch, bErr := tc.SourceBranch(root.ID); bErr == nil {
+			if lease.RecordReaders == nil {
+				lease.RecordReaders = &recordrelations.Readers{}
+			}
+			sourcerelations.BindRoot(lease.RecordReaders, sourcerelations.RootConfig{
+				ProjectID:     tc.Identity.ProjectID,
+				SessionID:     tc.Identity.SessionID,
+				Root:          root,
+				AllRoots:      tc.Source.Roots,
+				Branch:        branch,
+				WorkspaceKind: tc.Source.SourceWorkspaceKind,
+				WorkerTree: tools.SourceTree{
+					BaselinePath: tc.Source.WorkerBaselinePath,
+					BranchRoot:   tc.Source.WorkerBranchRoot,
+					Roots:        tc.Source.Roots,
+				},
+				History: tc.Source.History,
+			})
+		}
+	}
+}
+
+func visibleRootByID(roots []projectroot.RootRef, id string) (projectroot.RootRef, bool) {
+	for _, r := range roots {
+		if !r.Outside && r.ID == id {
+			return r, true
+		}
+	}
+	return projectroot.RootRef{}, false
 }
 
 // One invocation can acquire the same verified root more than once. Each

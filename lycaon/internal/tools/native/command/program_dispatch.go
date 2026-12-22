@@ -424,7 +424,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						}
 						return refusedResult(reject.Code), reject
 					}
-					return ExternalStages{ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
+					return ExternalStages{Boundary: d.run.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
 				})
 			}}, nil
 		},

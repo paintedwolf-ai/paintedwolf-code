@@ -454,8 +454,9 @@ func (r *WazeroRuntime) buildModuleConfig(
 			Namespace:   NamespaceWorkspace,
 			Adapter:     inv.Workspace,
 			Observer:    inv.Observer,
-			Latch:       latch,
-			Meter:       meter,
+			Latch:                  latch,
+			Meter:                  meter,
+			MaterializeVersionFile: inv.MaterializeVersionFile,
 		})
 		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 			fsCfg = sysCfg.WithSysFSMount(wsFS, r.workspaceMount)

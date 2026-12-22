@@ -58,6 +58,8 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"records_read", oarcore.TypeListString, FactTierHost, ""},
 	{"records_reader", oarcore.TypeString, FactTierHost, ""},
 	{"records_required", oarcore.TypeString, FactTierHost, ""},
+	{"version_not_retained", oarcore.TypeBool, FactTierHost, ""},
+	{"version_path", oarcore.TypeString, FactTierHost, ""},
 	{"records_save_target", oarcore.TypeString, FactTierHost, ""},
 	{"records_scope", oarcore.TypeString, FactTierHost, ""},
 	{"records_write_target", oarcore.TypeString, FactTierHost, ""},

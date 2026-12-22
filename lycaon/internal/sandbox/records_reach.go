@@ -8,6 +8,41 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
+// RecordsApprovalRuleSource resolves effective records-category approval rule
+// overrides (denied and asked kinds) for a project/session invocation.
+// Returning ok=false signals that approval rules are unavailable.
+type RecordsApprovalRuleSource func(
+	ctx context.Context,
+	projectID, projectDir, sessionID, profileID string,
+) (denied, asked map[recordrelations.Kind]bool, ok bool)
+
+// RecordsApprovalOverrides returns effective records-category deny/ask overrides
+// from the bound invocation approval owner, or ok=false when unavailable.
+func (b *Boundary) RecordsApprovalOverrides(
+	ctx context.Context,
+	projectID, projectDir, sessionID, profileID string,
+) (denied, asked map[recordrelations.Kind]bool, ok bool) {
+	if b == nil || b.recordsRules == nil {
+		return nil, nil, false
+	}
+	return b.recordsRules(ctx, projectID, projectDir, sessionID, profileID)
+}
+
+// EffectiveRecordsReach binds the single effective SD04 records reach decision
+// from both the pinned profile and effective records-category approval rules.
+// Returns ok=false when approval rules or profile resolution are unavailable.
+func (b *Boundary) EffectiveRecordsReach(
+	ctx context.Context,
+	projectID, projectDir, sessionID, profileID string,
+	topology recordrelations.Topology,
+) (recordrelations.Reach, bool) {
+	denied, asked, rulesOK := b.RecordsApprovalOverrides(ctx, projectID, projectDir, sessionID, profileID)
+	if !rulesOK {
+		return recordrelations.Reach{}, false
+	}
+	return b.RecordsReach(ctx, sessionID, profileID, denied, asked, topology)
+}
+
 // ProfileRecordsReach computes the pinned effective record reach for
 // session/profile without caller-supplied approval rule overrides.
 func (b *Boundary) ProfileRecordsReach(

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
@@ -36,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/hostenv"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -354,8 +356,9 @@ func buildPortablePythonRequest(
 	}
 	http.Tool = tc
 	return portablepython.ToolRequest{
-		Databases:          pythonDatabases(ctx, boundary, tc, roots, initiatingTool),
-		WorkspaceHelp:      workspaceHelp,
+		Databases:              pythonDatabases(ctx, boundary, tc, roots, initiatingTool),
+		MaterializeVersionFile: pythonVersionFileMaterializer(boundary, tc),
+		WorkspaceHelp:          workspaceHelp,
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
 		CallID:             tc.Identity.ToolCallID,
@@ -376,6 +379,25 @@ func buildPortablePythonRequest(
 
 func renderWorkspaceHelp(ctx context.Context, namespace, basename string) (string, error) {
 	return guidance.RenderGuidanceWithReach(ctx, toolreach.FromContext(ctx), "enrich/workspace-python", prompts.WorkspacePythonFacts(namespace, basename))
+}
+
+func pythonVersionFileMaterializer(boundary *sandbox.Boundary, tc tools.ToolContext) func(context.Context, string) error {
+	outputDir := strings.TrimSpace(tc.Host.SessionOutputDir)
+	if outputDir == "" {
+		return nil
+	}
+	return func(ctx context.Context, guestRelPath string) error {
+		rel, ok := strings.CutPrefix(guestRelPath, "@"+projectroot.VirtualOutputLabel+"/")
+		if !ok || !strings.HasPrefix(rel, "versions/") {
+			return nil
+		}
+		auth := sourcerelations.ResolveVersionAuthority(ctx, boundary, tc)
+		_, _, err := sourcerelations.MaterializeVersionFile(ctx, tc, auth, outputDir, rel)
+		if vnr, ok := sourcerelations.IsVersionNotRetained(err); ok {
+			return vnr.ToolReject("python")
+		}
+		return err
+	}
 }
 
 func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmission.PolicyEvaluator {

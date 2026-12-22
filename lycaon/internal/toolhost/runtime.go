@@ -159,6 +159,7 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 
 	runtime.Authority.approvalGate = approvalGate
 	runtime.Authority.approvals = cfg.Approvals
+	boundary.SetRecordsApprovalRuleSource(runtime.Authority.RecordsApprovalOverrides)
 	if runtime.Authority.gateHandle != nil {
 		executor.Boundary.SetPathGrantsSource(runtime.Authority.gateHandle.PathGrants)
 	}

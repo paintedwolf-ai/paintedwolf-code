@@ -152,7 +152,7 @@ relations:
       - { field: heldtools.resultPayload.result, column: result_handle }
 
   source_files:
-    database: records
+    database: root
     kind: root
     owner: source_ledger
     evidence: { kind: none }
@@ -203,16 +203,17 @@ relations:
       - { field: surveyreceipt.Receipt.references, drop: receipt }
       - { field: surveyreceipt.Receipt.source, drop: receipt }
   source_changes:
-    database: records
+    database: root
     kind: root
     owner: source_ledger
-    evidence: { kind: provenance, identity: [ordinal], content: [path] }
+    evidence: { kind: provenance, identity: [epoch, seq], content: [path] }
     untrusted: []
     persistable: true
     completeness: ledger_window
     fields:
-      - { field: survey.sourceHistoryResponse.effects, column: ordinal }
+      - { field: survey.sourceHistoryResponse.effects, column: seq }
       - { field: survey.sourceHistoryResponse.version_id, column: version_id }
+      - { field: survey.sourceHistoryEffect.ordinal, column: seq }
       - { field: survey.sourceHistoryEffect.op, column: effect_kind }
       - { field: survey.sourceHistoryEffect.at, column: timestamp }
       - { field: survey.sourceHistoryEffect.git, column: git_kind }
@@ -223,7 +224,7 @@ relations:
       - { field: survey.sourceHistoryGit.to_commit, column: git_to_commit }
       - { field: survey.sourceHistoryGit.detail, column: git_detail }
   source_lines:
-    database: records
+    database: root
     kind: root
     owner: source_ledger
     evidence: { kind: provenance, identity: [root_id, path, start_line], content: [actor] }
@@ -233,7 +234,7 @@ relations:
     fields:
       - { field: survey.sourceHistoryResponse.intervals, column: start_line }
   source_diff:
-    database: records
+    database: root
     kind: root
     owner: source_ledger
     evidence: { kind: provenance, identity: [path, base_version_id, head_version_id, hunk], content: [text] }
@@ -241,9 +242,9 @@ relations:
     persistable: true
     completeness: ledger_window
     requires:
-      - { column: path, from: { relation: source_changes, column: path, order: ordinal } }
-      - { column: base_version_id, from: { relation: source_changes, column: parent_version_id, order: ordinal } }
-      - { column: head_version_id, from: { relation: source_changes, column: version_id, order: ordinal } }
+      - { column: path, from: { relation: source_changes, column: path, order: seq } }
+      - { column: base_version_id, from: { relation: source_changes, column: parent_version_id, order: seq } }
+      - { column: head_version_id, from: { relation: source_changes, column: version_id, order: seq } }
     fields:
       - { field: survey.sourceHistoryResponse.diff, column: text }
       - { field: survey.sourceHistoryResponse.base_version_id, column: base_version_id }

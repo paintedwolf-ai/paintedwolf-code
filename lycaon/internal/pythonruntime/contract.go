@@ -112,8 +112,9 @@ type Invocation struct {
 	Observer          OperationObserver
 	StopLatch         *StopLatch
 	ExtraSysMounts    map[string]experimentalsys.FS
-	HTTPBridgePath    string
-	DatabaseNamespace string
+	HTTPBridgePath         string
+	DatabaseNamespace      string
+	MaterializeVersionFile func(ctx context.Context, guestRelPath string) error
 }
 
 // Validate checks that exactly one execution mode is configured with its
