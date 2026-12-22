@@ -33,9 +33,11 @@ func (Service) EmitEager() {}
 `,
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
+	result := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		helper: `package guidance; import _ "net/http"; func local[T any](T) {}`,
-	})), check), invariantstest.Violates, 1)
+	})), check)
+	invariantstest.Expect(t, result, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, result.Violations, "internal/guidance/helper_linux.go", 1, "internal/guidance/helper_linux.go")
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/scan/output/parse.go": "package output; func Renamed() {}",
 	})), check), invariantstest.MissesAnchor, 0)

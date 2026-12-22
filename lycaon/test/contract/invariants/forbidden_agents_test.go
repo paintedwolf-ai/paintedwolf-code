@@ -160,13 +160,15 @@ func TestLaunchBoundaries(t *testing.T) {
 		source string
 		want   invariantstest.Outcome
 	}{{"package example\n", invariantstest.Violates}, {platform, invariantstest.Passes}} {
-		files := invariantstest.With(adapters, map[string]string{"lycaon/internal/hostos/platform.go": pair.source})
-		c := invariantstest.Fixture(t, files)
-		defer c.Close()
-		result := invariants.Evaluate(c, rule)
-		invariantstest.Expect(t, result, pair.want, 1)
-		if pair.want == invariantstest.Violates {
-			invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/hostos", 0, "hostos")
-		}
+		t.Run(rule.Name+"/"+pair.want.String(), func(t *testing.T) {
+			files := invariantstest.With(adapters, map[string]string{"lycaon/internal/hostos/platform.go": pair.source})
+			c := invariantstest.Fixture(t, files)
+			defer c.Close()
+			result := invariants.Evaluate(c, rule)
+			invariantstest.Expect(t, result, pair.want, 1)
+			if pair.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/hostos", 0, "hostos")
+			}
+		})
 	}
 }

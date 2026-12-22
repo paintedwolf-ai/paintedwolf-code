@@ -140,31 +140,60 @@ func (l *Admission) probe() int { return l.$ }
 	tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":probe")
 }
 
-// Comparing an epoch with nil asks whether one exists; comparing two
-// epochs trusts freshness and needs watch coverage.
+// Only a worktree generation proves watch freshness. An editor replica
+// epoch, telemetry counter or pointer presence check says nothing about it.
 func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	t.Parallel()
-	for expression, freshness := range map[string]bool{
-		"epoch != nil":                         false,
-		"nil == state.epoch":                   false,
-		"(epoch) != (nil)":                     false,
-		"epoch == observed":                    true,
-		"state.epoch != captured.epoch":        true,
-		"repochange.EpochCurrent(root, epoch)": true,
+	const file = "internal/probe/probe.go"
+	const watchAPI = "package repochange\ntype Epoch struct{ Value uint64 }\nfunc CurrentEpoch() Epoch { return Epoch{} }\nfunc EpochCurrent(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n"
+	const imports = "package probe\nimport watch \"github.com/lycaon/lycaon/internal/repochange\"\n"
+	const source = imports +
+		"type editor struct { epoch int }\n" +
+		"type covered struct{}\n" +
+		"func (covered) check() bool { return watch.Coverage() }\n" +
+		"type uncovered struct{}\n" +
+		"func (uncovered) check() bool { return true }\n" +
+		"func probe(epoch, observed watch.Epoch, ptr *watch.Epoch, state, captured editor) bool { return $ }\n"
+	for _, tc := range []struct{ seed, control string }{
+		{"epoch == observed", "ptr != nil"},
+		{"observed != epoch", "nil == ptr"},
+		{"(epoch) == (observed)", "(ptr) != (nil)"},
+		{"epoch == observed", "state.epoch != captured.epoch"},
+		{"epoch.Value == observed.Value", "watch.DirWatched() && epoch.Value == observed.Value"},
+		{"watch.EpochCurrent(observed)", "watch.Coverage() && watch.EpochCurrent(observed)"},
+		{"uncovered{}.check() && epoch == observed", "covered{}.check() && epoch == observed"},
+		{"observed == watch.CurrentEpoch()", "watch.DirWatched() && observed == watch.CurrentEpoch()"},
 	} {
-		t.Run(expression, func(t *testing.T) {
-			t.Parallel()
-			files := map[string]string{
-				"lycaon/internal/repochange/notify.go": "package repochange\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\n",
-				"lycaon/internal/probe/probe.go":       "package probe\n\nfunc probe() {\n\tif " + expression + " {\n\t}\n}\n",
-			}
-			want := invariantstest.Passes
-			if freshness {
-				want = invariantstest.Violates
-			}
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))), want, 1)
-		})
+		test := argumentCase{
+			"epoch-fast-paths-consult-watch-coverage", file, source,
+			tc.seed, tc.control, 8, map[string]string{
+				"lycaon/internal/repochange/notify.go": watchAPI,
+			},
+		}
+		test.run(t, tc.seed+" versus "+tc.control)
 	}
+	t.Run("unknown operand type", func(t *testing.T) {
+		t.Parallel()
+		files := map[string]string{
+			"lycaon/internal/repochange/notify.go": watchAPI,
+			"lycaon/" + file:                       strings.Replace(source, "$", "missing == observed", 1),
+		}
+		rule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Fails, 0)
+	})
+}
+
+func TestInventoryTokenNeedsWatchTrust(t *testing.T) {
+	t.Parallel()
+	tc := argumentCase{
+		"epoch-fast-paths-consult-watch-coverage", "internal/sourceledger/inventory.go",
+		"package sourceledger\nimport snapshot \"github.com/lycaon/lycaon/internal/sourcesnapshot\"\ntype InventoryState struct{ EpochToken string }\nfunc probe(s InventoryState) bool { return s.EpochToken == snapshot.ChangeToken()$ }\n",
+		"", " && snapshot.ChangeTokenTrusted()", 4, map[string]string{
+			"lycaon/internal/repochange/notify.go":    "package repochange\ntype Epoch struct{}\nfunc EpochCurrent(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
+			"lycaon/internal/sourcesnapshot/store.go": "package sourcesnapshot\nimport watch \"github.com/lycaon/lycaon/internal/repochange\"\nfunc ChangeToken() string { return \"stored\" }\nfunc ChangeTokenTrusted() bool { return watch.Coverage() }\n",
+		},
+	}
+	tc.check(t)
 }
 
 // pongoStub stands in for the template module: the render methods of

@@ -135,7 +135,16 @@ func StartDescriptorHelper() {}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule), tc.want, tc.wantCount)
+			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
+			invariantstest.Expect(t, result, tc.want, tc.wantCount)
+			switch tc.name {
+			case "i11_seeded_second_dispatch_bypass":
+				const file = "internal/tools/native/command/bypass.go"
+				invariantstest.ExpectSite(t, result.Violations, file, 5, file+":secondDispatch")
+			case "i13_seeded_direct_read_credit_in_command_runtime":
+				const file = "internal/tools/native/command/delivery.go"
+				invariantstest.ExpectSite(t, result.Violations, file, 5, file+":deliver")
+			}
 		})
 	}
 }
