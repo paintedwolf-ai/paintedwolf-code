@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -75,7 +76,8 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	r.RepoProvider = repoinfo.NewProvider(sourcecatalog.Process().Trees, r.repoCatalogRoot, filepath.Join(enginepaths.RepoOrientationRootUnder(r.deps.Storage.Directory), "v1"))
 	provider := r.RepoProvider
 	r.deps.Resources.Track("repo-provider", 70, func(context.Context) error { return provider.Close() })
-	r.deps.Resources.Track("source-catalog", 86, sourcecatalog.Process().Drain)
+	// Catalog work ensures watched roots until it drains.
+	r.deps.Resources.TrackDependent("source-catalog", 86, sourcecatalog.Process().Drain, repochange.WatcherLifetimeResource)
 	r.deps.Sessions.Manager.SetRepoProvider(r.RepoProvider)
 	r.deps.Workers.SetRepoProvider(r.RepoProvider)
 
