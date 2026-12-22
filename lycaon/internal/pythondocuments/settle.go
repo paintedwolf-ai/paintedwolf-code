@@ -59,15 +59,10 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		return report, nil
 	}
 
-	directories := make(map[CanonicalKey]*survivingMutation)
-	for i := range mutations {
-		if mutations[i].directoryTimes() {
-			directories[mutations[i].key] = &mutations[i]
-		}
-	}
+	directories := trackDirectoryTimes(a.store, a.pins, mutations)
 	settleParentOpID := pythonruntime.ParentOperationID(ctx)
 	for _, m := range mutations {
-		parents := a.pendingParents(ctx, directories, m)
+		parents := directories.pendingParents(ctx, m)
 		res, baseRev, err := a.publishOne(ctx, m)
 		parentOpID := settleParentOpID
 		if parentOpID == "" {
@@ -124,11 +119,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			return report, err
 		}
 
-		for _, parent := range parents {
-			if mt, ok := a.directoryTime(ctx, parent); ok {
-				parent.afterChild = &mt
-			}
-		}
+		directories.childCommitted(ctx, parents)
 		committed := res.CommittedRevision
 		change := pythonruntime.PublishedChange{
 			Target:            m.target,
@@ -210,9 +201,6 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		wFrame := n.writeOriginFrame
 		fcFrame := n.flushCloseFrame
 		n.mu.Unlock()
-
-		var dirTimePost []survivingMutation
-		_ = dirTimePost
 
 		switch kind {
 		case nodeTombstone:
@@ -337,15 +325,15 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 	return out
 }
 
-func (a *OverlayAdapter) pinnedBase(target pythonruntime.CanonicalTarget) DocumentRevision {
-	if pin, ok := a.pins.Get(target); ok {
+func (t *RevisionPinTable) pinnedBase(target pythonruntime.CanonicalTarget) DocumentRevision {
+	if pin, ok := t.Get(target); ok {
 		return pin.BaseRevision
 	}
 	return absentDocumentRevision(target)
 }
 
 func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (PublishResult, DocumentRevision, error) {
-	baseRev := a.pinnedBase(m.target)
+	baseRev := a.pins.pinnedBase(m.target)
 	if m.afterChild != nil {
 		baseRev.ModTimeUnixNano = *m.afterChild
 	}
@@ -376,7 +364,7 @@ func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (P
 		})
 		return res, baseRev, err
 	case pythonruntime.WorkspaceMove:
-		srcBase := a.pinnedBase(*m.source)
+		srcBase := a.pins.pinnedBase(*m.source)
 		res, err := a.store.PublishMove(ctx, PublishMoveRequest{
 			Source:             *m.source,
 			SourceBaseRevision: srcBase,
