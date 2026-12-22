@@ -254,10 +254,10 @@ func (a Policy) record(p *Plan, v Action) bool {
 		return true
 	case sqlite.AuthRead:
 		// SQLite sometimes omits the schema for count(*) or EXISTS.
-		// Every graph-bearing schema is a possible origin in that case.
+		// Every matching schema is a possible origin in that case.
 		if db == "" && (a.Objects[x].Kind == schema.Graph || a.Objects[x].Kind == schema.Record) {
 			for alias := range a.Schemas {
-				if alias != "temp" && alias != "howl" && !a.Sourceless[alias] {
+				if alias != "temp" && alias != "howl" && (a.Objects[x].Kind == schema.Record || !a.Sourceless[alias]) {
 					p.read(Object{alias, x}, y)
 				}
 			}

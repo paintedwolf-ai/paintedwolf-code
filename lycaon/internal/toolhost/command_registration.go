@@ -136,7 +136,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	var terminalReject *toolrejection.ToolReject
 	stopCode := ""
 	if resp.CopyRefused != nil {
-		terminalReject = DatabaseStop(shell.RecordsCopyRefused, resp.CopyRefused, shell.Result{Status: 1})
+		terminalReject = pythonRecordsStop(tc, boundary, shell.RecordsCopyRefused, resp.CopyRefused)
 		stopCode = terminalReject.Code
 	} else if resp.Stop != nil {
 		terminalReject = pythonTerminalRejectionForTurn(resp, tc)
@@ -144,6 +144,9 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		if resp.Stop.Code == pythonruntime.StopDatabaseProtected {
 			terminalReject.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
 		}
+	} else if resp.RecordsRefusal != nil && resp.ExitCode != 0 {
+		terminalReject = pythonRecordsStop(tc, boundary, shell.Kind(resp.RecordsRefusal), resp.RecordsRefusal)
+		stopCode = terminalReject.Code
 	}
 	statePythonCardFactsWithCode(tc.Effects.Out, resp, stopCode)
 	encoded, err := json.Marshal(resp)

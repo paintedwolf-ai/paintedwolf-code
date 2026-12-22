@@ -3,7 +3,7 @@ id: COMMAND_RECORDS_READ_ONLY
 kind: policy
 on: tool.rejected
 selector:
-  tools: [command, verify]
+  tools: [command, verify, python]
 requires_facts: [paintedwolf.database_commits, paintedwolf.database_statement, paintedwolf.database_roots, paintedwolf.database_roots_more, paintedwolf.records_write_target, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_RECORDS_READ_ONLY"
 effect: block

@@ -27,6 +27,7 @@ type workspaceSession struct {
 	copyState              *shell.CopyState
 	connectionID, cursorID string
 	cursor                 *shell.Cursor
+	recordsRefusal         error
 	usage                  WorkspaceUsage
 }
 
@@ -60,8 +61,19 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	}
 	return s
 }
+func (s *workspaceSession) alive() bool {
+	return s.ctx.Err() == nil && !s.latch.Stopped()
+}
 func (s *workspaceSession) valid() bool {
-	return s.ctx.Err() == nil && !s.latch.Stopped() && s.access.Validate(s.ctx) == nil
+	return s.alive() && s.access.Validate(s.ctx) == nil
+}
+func isRecordsRefusal(err error) bool {
+	switch shell.Kind(err) {
+	case shell.RecordsReadOnly, shell.RecordsFilterRequired, shell.RecordsNotAvailable, shell.RecordsCopyRefused:
+		return true
+	default:
+		return false
+	}
 }
 func workspaceID() string {
 	var b [16]byte
@@ -87,16 +99,41 @@ func (s *workspaceSession) closeReader() error {
 func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 	s.usage.Requests++
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{HostWorkCharged: 1 + uint64(len(b)/1024)})
+	if !s.alive() {
+		s.failed = true
+		return nil, nil
+	}
 	req, err := parseWorkspaceFrame(b)
 	var reply workspaceReply
 	var guard *shell.Cursor
-	if err == nil && s.valid() && s.usage.Requests <= 32768 {
+	revoked := false
+	if validateErr := s.access.Validate(s.ctx); validateErr != nil {
+		// Root or authority revocation ends any open cursor immediately so no
+		// buffered rows can drain, while returning the typed host refusal code.
+		s.failed = true
+		revoked = true
+		_ = s.closeReader()
+		err = validateErr
+	} else if err == nil && s.usage.Requests <= 32768 {
 		reply, guard, err = s.handle(req)
+		if err == nil {
+			if validateErr := s.access.Validate(s.ctx); validateErr != nil {
+				s.failed = true
+				revoked = true
+				_ = s.closeReader()
+				reply = workspaceReply{}
+				guard = nil
+				err = validateErr
+			}
+		}
 	} else {
 		err = errWorkspace
 	}
 	if err != nil {
 		s.usage.Refused++
+		if isRecordsRefusal(err) {
+			s.recordsRefusal = err
+		}
 		reason := s.access.Refusal(err)
 		if errors.Is(err, shell.ErrPartial) {
 			s.usage.Partial++
@@ -114,8 +151,13 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{
 		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data)/1024+len(reply.Rows)),
 	})
-	if !s.valid() {
+	if !s.alive() {
 		s.failed = true
+		return nil, nil
+	}
+	if !revoked && reply.Error == "" && !s.valid() {
+		s.failed = true
+		_ = s.closeReader()
 		return nil, nil
 	}
 	s.usage.Bytes += len(data)
