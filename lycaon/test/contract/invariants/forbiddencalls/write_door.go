@@ -16,35 +16,51 @@ var writeDoor = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect")},
 	Exempt:  doorExemptions,
 	Check: func(r *invariants.Run) {
+		writeTargets := []invariants.Identity{
+			{Pkg: "os", Name: "Rename"},
+			{Pkg: "os", Name: "WriteFile"},
+			{Pkg: "os", Name: "Create"},
+			{Pkg: "os", Name: "OpenFile"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
 			if isDoorTestSupport(f) || invariants.Under(f, "internal/fseffect") {
 				continue
 			}
-			var found []*ast.CallExpr
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				if pkg == "os" && (name == "Rename" || name == "WriteFile" || name == "Create" || name == "OpenFile" && openFileWrites(f, call)) {
-					found = append(found, call)
+			var found []token.Pos
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Object.Name == "OpenFile" {
+					if ref.Use == invariants.RefCall && !openFileWrites(r, f, ref.Node.(*ast.CallExpr)) {
+						return
+					}
 				}
-			})
+				found = append(found, ref.Pos)
+			}, writeTargets...)
 			if len(found) == 0 || r.Exempt(f.Rel) {
 				continue
 			}
-			for _, call := range found {
-				r.ReportAt(call.Pos(), "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
+			for _, pos := range found {
+				r.ReportAt(pos, "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
 			}
 		}
 	},
 }}
 
 // openFileWrites reports OpenFile flags that permit a write.
-func openFileWrites(f *invariants.GoFile, call *ast.CallExpr) bool {
+func openFileWrites(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr) bool {
 	if len(call.Args) < 2 {
 		return false
 	}
+	writeFlags := []invariants.Identity{
+		{Pkg: "os", Name: "O_WRONLY"},
+		{Pkg: "os", Name: "O_RDWR"},
+		{Pkg: "os", Name: "O_CREATE"},
+		{Pkg: "os", Name: "O_TRUNC"},
+		{Pkg: "os", Name: "O_APPEND"},
+	}
 	writes := false
-	f.Selectors(call.Args[1], func(_ *ast.SelectorExpr, pkg, name string) {
-		writes = writes || pkg == "os" && contains([]string{"O_WRONLY", "O_RDWR", "O_CREATE", "O_TRUNC", "O_APPEND"}, name)
-	})
+	r.RefsTo(f, call.Args[1], func(invariants.Reference) {
+		writes = true
+	}, writeFlags...)
 	return writes
 }
 

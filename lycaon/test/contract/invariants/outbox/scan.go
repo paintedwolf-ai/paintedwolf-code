@@ -125,7 +125,7 @@ func (scan *outboxScan) describeTables(tables []string) string {
 
 // scanOf is the outbox call graph of a tree, built once per corpus.
 func scanOf(r *invariants.Run, tree outboxTree) *outboxScan {
-	return invariants.Part(r.Corpus, "outbox scan", func() (*outboxScan, error) {
+	return invariants.RunPart(r, "outbox scan", func(r *invariants.Run) (*outboxScan, error) {
 		return tree.scan(r)
 	})
 }
@@ -180,7 +180,7 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 					if !ok {
 						return true
 					}
-					for _, target := range prog.callTargets(pkg.Info, call) {
+					for _, target := range prog.callTargets(r, file, pkg.Info, call) {
 						info.targets = append(info.targets, target)
 						if tree.enqueue[target.FullName()] {
 							direct[info] = true
@@ -358,7 +358,8 @@ func (prog *outboxProgram) indexMethods(pkg *types.Package) {
 }
 
 // callTargets resolves one call to the functions it can run.
-func (prog *outboxProgram) callTargets(info *types.Info, call *ast.CallExpr) []*types.Func {
+func (prog *outboxProgram) callTargets(r *invariants.Run, file *invariants.GoFile, info *types.Info, call *ast.CallExpr) []*types.Func {
+	r.ResolveCall(file, call)
 	fun := ast.Unparen(call.Fun)
 	switch index := fun.(type) {
 	case *ast.IndexExpr:

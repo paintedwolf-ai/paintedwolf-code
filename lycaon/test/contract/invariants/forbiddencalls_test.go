@@ -105,7 +105,7 @@ func TestRuntimeLockFiresOnlyWhileHeld(t *testing.T) {
 	}
 	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "runtime-methods-release-deps-mu-before-engine-calls"))
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	if !strings.Contains(res.Violations[0], "Bad") {
+	if !strings.Contains(res.Violations[0].Message, "Bad") {
 		t.Fatalf("flagged the wrong method: %v", res.Violations)
 	}
 }

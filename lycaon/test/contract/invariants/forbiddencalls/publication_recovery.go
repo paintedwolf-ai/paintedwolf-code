@@ -54,9 +54,14 @@ type recoveryNode struct {
 	root string
 }
 
+type recoveryDecl struct {
+	file *invariants.GoFile
+	fn   *ast.FuncDecl
+}
+
 func checkPublicationRecoveryIsolation(r *invariants.Run) {
 	pkg := r.TypedPackage(nativeCommandDir)
-	decls := map[invariants.Identity]*ast.FuncDecl{}
+	decls := map[invariants.Identity]recoveryDecl{}
 	var queue []recoveryNode
 	seen := map[invariants.Identity]bool{}
 
@@ -74,7 +79,7 @@ func checkPublicationRecoveryIsolation(r *invariants.Run) {
 			if !ok {
 				continue
 			}
-			decls[id] = fn
+			decls[id] = recoveryDecl{file: f, fn: fn}
 			if key := funcKey(fn); recoveryRootNames[key] {
 				seen[id] = true
 				queue = append(queue, recoveryNode{id: id, root: key})
@@ -87,7 +92,7 @@ func checkPublicationRecoveryIsolation(r *invariants.Run) {
 		cur := queue[0]
 		queue = queue[1:]
 		decl := decls[cur.id]
-		if decl == nil || decl.Body == nil {
+		if decl.fn == nil || decl.fn.Body == nil {
 			continue
 		}
 		curKey := identityKey(cur.id)
@@ -98,7 +103,7 @@ func checkPublicationRecoveryIsolation(r *invariants.Run) {
 			}
 			r.ReportAt(call.Pos(), "%s reaches %s via %s", cur.root, reason, curKey)
 		}
-		ast.Inspect(decl.Body, func(n ast.Node) bool {
+		ast.Inspect(decl.fn.Body, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
@@ -107,7 +112,7 @@ func checkPublicationRecoveryIsolation(r *invariants.Run) {
 				report(call, reason)
 				return true
 			}
-			res := pkg.Callee(call)
+			res := r.ResolveCall(decl.file, call)
 			if !res.IsResolved() {
 				return true
 			}

@@ -26,6 +26,7 @@ type (
 	Anchor           = snib.Anchor
 	Exemption        = snib.Exemption
 	Result           = snib.Result
+	Finding          = snib.Finding
 	Run              = snib.Run
 	Corpus           = snib.Corpus
 	Stats            = snib.Stats
@@ -44,6 +45,14 @@ type (
 	ObjectKind       = snib.ObjectKind
 	Identity         = snib.Identity
 	FileCoverage     = snib.FileCoverage
+	RefUse           = snib.RefUse
+	Reference        = snib.Reference
+)
+
+// RefUse values re-exported from snib.
+const (
+	RefCall  = snib.RefCall
+	RefValue = snib.RefValue
 )
 
 // Core evaluation, anchor, and AST helpers re-exported from snib.
@@ -66,6 +75,7 @@ var (
 	StringLits   = snib.StringLits
 	SelectorName = snib.SelectorName
 	CalleeName   = snib.CalleeName
+	CallExprs    = snib.CallExprs
 	ReceiverType = snib.ReceiverType
 	TypeName     = snib.TypeName
 	IdentityOf   = snib.IdentityOf
@@ -74,6 +84,12 @@ var (
 // Part memoizes a derived input on c under name.
 func Part[T any](c *Corpus, name string, load func() (T, error)) T {
 	return snib.Part(c, name, load)
+}
+
+// RunPart memoizes a derived input under name like Part, replaying any
+// unresolved references recorded during loading into every caller's Run.
+func RunPart[T any](r *Run, name string, load func(*Run) (T, error)) T {
+	return snib.RunPart(r, name, load)
 }
 
 // Load returns a corpus rooted at root with paintedwolf-code's layout.

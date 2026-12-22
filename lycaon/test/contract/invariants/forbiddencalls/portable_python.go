@@ -58,6 +58,7 @@ var portablePython = []invariants.Invariant{
 
 type typedFuncBody struct {
 	pkg  *invariants.TypedPackage
+	file *invariants.GoFile
 	decl *ast.FuncDecl
 	fn   *types.Func
 }
@@ -69,7 +70,8 @@ func indexTypedFuncBodies(prog *invariants.Program) map[invariants.Identity]type
 		if pkg == nil || pkg.Info == nil {
 			continue
 		}
-		for _, syntax := range pkg.Syntax() {
+		for i, syntax := range pkg.Syntax() {
+			f := pkg.Files[i]
 			for _, decl := range syntax.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
 				if !ok || fn.Body == nil {
@@ -77,7 +79,7 @@ func indexTypedFuncBodies(prog *invariants.Program) map[invariants.Identity]type
 				}
 				if obj, ok := pkg.Info.Defs[fn.Name].(*types.Func); ok && obj != nil {
 					if id, _, ok := invariants.IdentityOf(obj); ok {
-						index[id] = typedFuncBody{pkg: pkg, decl: fn, fn: obj}
+						index[id] = typedFuncBody{pkg: pkg, file: f, decl: fn, fn: obj}
 					}
 				}
 			}
@@ -287,7 +289,7 @@ func checkPortablePythonGuestHTTP(r *invariants.Run) {
 		ast.Inspect(body.decl.Body, func(n ast.Node) bool {
 			switch node := n.(type) {
 			case *ast.CallExpr:
-				res := body.pkg.Callee(node)
+				res := r.ResolveCall(body.file, node)
 				if !res.IsResolved() {
 					// Check calls through function-typed variables/fields resolving to net/http or net.
 					if reason := checkIndirectRawHTTPCall(body.pkg, node); reason != "" {
@@ -309,10 +311,9 @@ func checkPortablePythonGuestHTTP(r *invariants.Run) {
 					queue = append(queue, callee)
 				}
 			case *ast.SelectorExpr:
-				if obj, ok := body.pkg.Info.Uses[node.Sel].(*types.Var); ok && obj != nil && obj.Pkg() != nil {
-					if obj.Pkg().Path() == "net/http" && (obj.Name() == "DefaultClient" || obj.Name() == "DefaultTransport") {
-						r.ReportAt(node.Pos(), "%s: references net/http.%s bypassing httpaction.Perform", body.fn.FullName(), obj.Name())
-					}
+				if res := r.ResolveSelector(body.file, node); res.IsResolved() && res.Object.Recv == "" &&
+					res.Object.Pkg == "net/http" && (res.Object.Name == "DefaultClient" || res.Object.Name == "DefaultTransport") {
+					r.ReportAt(node.Pos(), "%s: references net/http.%s bypassing httpaction.Perform", body.fn.FullName(), res.Object.Name)
 				}
 			}
 			return true
@@ -399,7 +400,7 @@ func isNativePreopenType(modulePath string, t types.Type) bool {
 // rawHostDirProducers returns every production function that directly or
 // transitively constructs a raw hostDirSysFS (even if its return type is an
 // interface like experimentalsys.FS).
-func rawHostDirProducers(modulePath string, bodies map[invariants.Identity]typedFuncBody) map[invariants.Identity]bool {
+func rawHostDirProducers(r *invariants.Run, modulePath string, bodies map[invariants.Identity]typedFuncBody) map[invariants.Identity]bool {
 	producers := make(map[invariants.Identity]bool)
 	callers := make(map[invariants.Identity][]invariants.Identity)
 
@@ -411,7 +412,7 @@ func rawHostDirProducers(modulePath string, bodies map[invariants.Identity]typed
 		ast.Inspect(body.decl.Body, func(n ast.Node) bool {
 			switch node := n.(type) {
 			case *ast.CallExpr:
-				res := body.pkg.Callee(node)
+				res := r.ResolveCall(body.file, node)
 				if !res.IsResolved() {
 					return true
 				}
@@ -476,7 +477,7 @@ func returnsFSOrHostDir(modulePath string, fn *types.Func) bool {
 	return false
 }
 
-func exprIsRawHostDir(modulePath string, pkg *invariants.TypedPackage, expr ast.Expr, producers map[invariants.Identity]bool, rawVars map[types.Object]bool) bool {
+func exprIsRawHostDir(r *invariants.Run, modulePath string, pkg *invariants.TypedPackage, f *invariants.GoFile, expr ast.Expr, producers map[invariants.Identity]bool, rawVars map[types.Object]bool) bool {
 	if expr == nil {
 		return false
 	}
@@ -486,7 +487,7 @@ func exprIsRawHostDir(modulePath string, pkg *invariants.TypedPackage, expr ast.
 	}
 	switch e := expr.(type) {
 	case *ast.CallExpr:
-		if res := pkg.Callee(e); res.IsResolved() && producers[res.Object] {
+		if res := r.ResolveCall(f, e); res.IsResolved() && producers[res.Object] {
 			return true
 		}
 	case *ast.Ident:
@@ -497,7 +498,7 @@ func exprIsRawHostDir(modulePath string, pkg *invariants.TypedPackage, expr ast.
 	return false
 }
 
-func collectRawHostDirVars(modulePath string, pkg *invariants.TypedPackage, body *ast.BlockStmt, producers map[invariants.Identity]bool) map[types.Object]bool {
+func collectRawHostDirVars(r *invariants.Run, modulePath string, pkg *invariants.TypedPackage, f *invariants.GoFile, body *ast.BlockStmt, producers map[invariants.Identity]bool) map[types.Object]bool {
 	rawVars := make(map[types.Object]bool)
 	if body == nil {
 		return rawVars
@@ -516,7 +517,7 @@ func collectRawHostDirVars(modulePath string, pkg *invariants.TypedPackage, body
 				if !ok {
 					continue
 				}
-				if !exprIsRawHostDir(modulePath, pkg, assign.Rhs[i], producers, rawVars) {
+				if !exprIsRawHostDir(r, modulePath, pkg, f, assign.Rhs[i], producers, rawVars) {
 					continue
 				}
 				obj := pkg.Info.Defs[id]
@@ -538,24 +539,25 @@ func checkPortablePythonWorkspaceMounts(r *invariants.Run) {
 	prog := r.Types()
 	modulePath := r.Go().Module
 	bodies := indexTypedFuncBodies(prog)
-	producers := rawHostDirProducers(modulePath, bodies)
+	producers := rawHostDirProducers(r, modulePath, bodies)
 
 	pkgs := r.TypedPackages("internal/pythonruntime", "internal/portablepython")
 	for _, pkg := range pkgs {
-		for _, syntax := range pkg.Syntax() {
+		for i, syntax := range pkg.Syntax() {
+			f := pkg.Files[i]
 			for _, decl := range syntax.Decls {
 				fnDecl, ok := decl.(*ast.FuncDecl)
 				if !ok || fnDecl.Body == nil {
 					continue
 				}
 				curFn, _ := pkg.Info.Defs[fnDecl.Name].(*types.Func)
-				rawVars := collectRawHostDirVars(modulePath, pkg, fnDecl.Body, producers)
+				rawVars := collectRawHostDirVars(r, modulePath, pkg, f, fnDecl.Body, producers)
 				ast.Inspect(fnDecl.Body, func(n ast.Node) bool {
 					switch node := n.(type) {
 					case *ast.CallExpr:
-						checkMountCall(r, modulePath, pkg, curFn, node, producers, rawVars)
+						checkMountCall(r, modulePath, pkg, f, curFn, node, producers, rawVars)
 					case *ast.CompositeLit:
-						checkPreopenComposite(r, modulePath, pkg, curFn, node, producers, rawVars)
+						checkPreopenComposite(r, modulePath, pkg, f, curFn, node, producers, rawVars)
 					}
 					return true
 				})
@@ -568,12 +570,13 @@ func checkMountCall(
 	r *invariants.Run,
 	modulePath string,
 	pkg *invariants.TypedPackage,
+	f *invariants.GoFile,
 	curFn *types.Func,
 	call *ast.CallExpr,
 	producers map[invariants.Identity]bool,
 	rawVars map[types.Object]bool,
 ) {
-	res := pkg.Callee(call)
+	res := r.ResolveCall(f, call)
 	if !res.IsResolved() {
 		return
 	}
@@ -603,7 +606,7 @@ func checkMountCall(
 		if len(call.Args) < 2 {
 			return
 		}
-		if exprIsRawHostDir(modulePath, pkg, call.Args[0], producers, rawVars) {
+		if exprIsRawHostDir(r, modulePath, pkg, f, call.Args[0], producers, rawVars) {
 			guestPath, ok := resolveConstantGuestPath(pkg, call.Args[1])
 			if !ok || !trustedRawMountRoles[guestPath] {
 				r.ReportAt(call.Pos(), "%s: WithSysFSMount binds raw hostDirSysFS to non-trusted guest path (workspace must use WorkspaceSysFS)", funcNameOrAnon(curFn))
@@ -629,6 +632,7 @@ func checkPreopenComposite(
 	r *invariants.Run,
 	modulePath string,
 	pkg *invariants.TypedPackage,
+	f *invariants.GoFile,
 	curFn *types.Func,
 	lit *ast.CompositeLit,
 	producers map[invariants.Identity]bool,
@@ -669,7 +673,7 @@ func checkPreopenComposite(
 			}
 		}
 	}
-	if !exprIsRawHostDir(modulePath, pkg, fsExpr, producers, rawVars) {
+	if !exprIsRawHostDir(r, modulePath, pkg, f, fsExpr, producers, rawVars) {
 		return
 	}
 	guestPath, ok := resolveConstantGuestPath(pkg, guestPathExpr)
