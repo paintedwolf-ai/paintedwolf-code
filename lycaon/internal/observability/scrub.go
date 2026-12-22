@@ -17,10 +17,10 @@ var secretValueMapNames = map[string]bool{
 func ScrubValue(v any) any {
 	return scrubValue(v, func(name string) bool {
 		return credentialname.Bundled().Matches(credentialname.Field, name)
-	})
+	}, RedactString)
 }
 
-func scrubValue(v any, sensitive func(string) bool) any {
+func scrubValue(v any, sensitive func(string) bool, text func(string) string) any {
 	switch val := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(val))
@@ -33,17 +33,17 @@ func scrubValue(v any, sensitive func(string) bool) any {
 				out[k] = redactValueLeaves(inner)
 				continue
 			}
-			out[k] = scrubValue(inner, sensitive)
+			out[k] = scrubValue(inner, sensitive, text)
 		}
 		return out
 	case []any:
 		out := make([]any, len(val))
 		for i, inner := range val {
-			out[i] = scrubValue(inner, sensitive)
+			out[i] = scrubValue(inner, sensitive, text)
 		}
 		return out
 	case string:
-		return RedactString(val)
+		return text(val)
 	default:
 		return val
 	}

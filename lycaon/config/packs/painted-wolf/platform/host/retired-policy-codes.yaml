@@ -21,6 +21,7 @@ retired_codes:
   BANNER_TASK_QUEUED: {ui_visibility: normal, successors: [COORDINATOR_WORKER_IN_FLIGHT]}
   BANNER_WORKER_INFLIGHT_ROSTER: {ui_visibility: normal, successors: [COORDINATOR_WORKER_IN_FLIGHT]}
   BOARD_EMPTY_SKIP_TO_VERIFY: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.board_empty_skip_to_verify, version: 1}}
+  COMMAND_OUTPUT_READ_UNAVAILABLE: {ui_visibility: benign, successors: [SESSION_OUTPUT_UNAVAILABLE]}
   COORDINATOR_CLOSEOUT_ENVELOPE_ONLY: {ui_visibility: benign, successors: [COORDINATOR_CLOSEOUT_NO_ANSWER]}
   COORDINATOR_DELEGATE_DISPATCH_USE_TASK: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   DECISION_JOB_ID_MISMATCH: {ui_visibility: benign, successors: [DECISION_CHANGED]}

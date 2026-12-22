@@ -40,9 +40,11 @@ var jsonMemberRE = regexp.MustCompile(`("(?:\\.|[^"\\])*")\s*:\s*"(?:\\.|[^"\\])
 func redactCaptureFloor(s string) string {
 	trimmed := strings.TrimSpace(s)
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		decoder := json.NewDecoder(strings.NewReader(trimmed))
+		decoder.UseNumber()
 		var data any
-		if json.Unmarshal([]byte(s), &data) == nil {
-			if raw, err := json.Marshal(scrubValue(data, captureCredential)); err == nil {
+		if json.Valid([]byte(trimmed)) && decoder.Decode(&data) == nil {
+			if raw, err := json.Marshal(scrubValue(data, captureCredential, redactCaptureFloor)); err == nil {
 				return string(raw)
 			}
 		}
