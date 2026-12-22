@@ -56,6 +56,15 @@ type summaryView struct {
 	visited      int
 	packages     pythonPackages
 	leftOut      leftOutIndex
+	releases     []func()
+}
+
+func (v *summaryView) release() {
+	if v == nil {
+		return
+	}
+	v.releaseAllCallees()
+	rollbackSlice(&v.releases, 0)
 }
 
 func (v *summaryView) releaseRecentCallee() {
@@ -90,16 +99,6 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 	if s.compact != nil {
 		return nil
 	}
-	s.compactMark = len(s.releases)
-	mark := s.compactMark
-	defer func() {
-		if s.compact == nil {
-			s.rollback(mark)
-		}
-	}()
-	if err := s.charge(ctx, summaryFileChargeBytes*int64(len(s.inventory))); err != nil {
-		return err
-	}
 	var visible func(File) bool
 	if pv, ok := s.view.(PathVisibility); ok {
 		visible = pv.PathVisible
@@ -117,6 +116,17 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 		goFuncs:     map[goFunction][]pkgDeclEntry{},
 		packages:    packagesOf(s.inventory),
 	}
+	defer func() {
+		if s.compact == nil {
+			v.release()
+		}
+	}()
+	if defs != nil {
+		defs.chargeDst = &v.releases
+	}
+	if err := s.chargeTo(ctx, &v.releases, summaryFileChargeBytes*int64(len(s.inventory))); err != nil {
+		return err
+	}
 	v.leftOut.init(s.partial, visible)
 	if err := s.streamPass1(ctx, v, defs); err != nil {
 		return err
@@ -130,6 +140,36 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 	s.cache.mu.Unlock()
 	s.compact = v
 	return nil
+}
+
+// prefixExportIndex returns the whole-inventory export index for prefix
+// binding, building it with pass 1 if not yet held. Returns nil when the whole
+// inventory is partial or the index does not fit the budget.
+func (s *Source) prefixExportIndex(ctx context.Context) (*summaryView, error) {
+	if s.compact != nil {
+		if s.partial {
+			return nil, nil
+		}
+		return s.compact, nil
+	}
+	if !s.loaded {
+		if err := s.list(ctx); err != nil {
+			if errors.Is(err, ErrLimit) {
+				return nil, nil
+			}
+			return nil, err
+		}
+	}
+	if s.partial {
+		return nil, nil
+	}
+	if err := s.summaryInventory(ctx, nil); err != nil {
+		if errors.Is(err, ErrLimit) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return s.compact, nil
 }
 
 // LoadCallee accepts only a solver-proven literal equality. For inventories of
@@ -155,11 +195,14 @@ func (s *Source) LoadCallee(ctx context.Context, tables []string, name string) (
 		return s.Load(parent, tables)
 	}
 	defer s.mu.Unlock()
+	s.live = nil
+	rollbackSlice(&s.liveReleases, 0)
+	s.dropOtherSubsetsLive(nil)
 	return s.project(ctx, tables, name)
 }
 
 func (s *Source) canProject(tables []string) bool {
-	if len(s.inventory) < 32 || len(tables) == 0 {
+	if s.prefixBind != nil || len(s.inventory) < 32 || len(tables) == 0 {
 		return false
 	}
 	for _, table := range tables {
@@ -200,17 +243,17 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 	var defs *pass1DefCollector
 	if s.compact == nil {
 		if requested["definitions"] {
-			defs = newPass1DefCollector(&s.releases)
+			defs = newPass1DefCollector(nil)
 		}
 		if err := s.summaryInventory(ctx, defs); err != nil {
 			return relation.Snapshot{}, err
 		}
 	} else if requested["definitions"] {
-		mark := len(s.releases)
-		defs = newPass1DefCollector(&s.releases)
+		mark := len(s.compact.releases)
+		defs = newPass1DefCollector(&s.compact.releases)
 		if err := s.compact.collectDefinitionsPass(ctx, s, defs); err != nil {
 			defs.releaseAll()
-			s.rollback(mark)
+			rollbackSlice(&s.compact.releases, mark)
 			return relation.Snapshot{}, err
 		}
 	}
@@ -233,14 +276,14 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 		return s.snapshot(a.rows, true, false), nil
 	}
 
-	mark := len(s.releases)
+	mark := len(s.compact.releases)
 	defer func() {
 		if s.compact.projections[which] == nil {
 			defs.releaseAll()
-			s.rollback(mark)
+			rollbackSlice(&s.compact.releases, mark)
 		}
 	}()
-	built, err := s.compact.projectPass2(ctx, s, requested, "", &s.releases, defs)
+	built, err := s.compact.projectPass2(ctx, s, requested, "", &s.compact.releases, defs)
 	if err != nil {
 		return relation.Snapshot{}, err
 	}

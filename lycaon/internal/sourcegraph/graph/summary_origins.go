@@ -144,19 +144,26 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 			noteLeftOut("go", set)
 			return nil, "origin_left_out"
 		}
+		if cert == uncertainOutsideScope {
+			return nil, "outside_scope"
+		}
 		if cert != certain {
 			return nil, "incomplete_package"
 		}
 		return fns, "lexical_binding"
 
 	case deferPythonChild:
-		var leftOut bool
+		var leftOut, outsideScope bool
 		var leftOutSet string
 		find := func(mod string) pythonModule {
 			kind, cert, set := o.pythonModuleKind(mod)
-			if cert == uncertainLeftOut {
+			switch cert {
+			case uncertainLeftOut:
 				leftOut = true
 				leftOutSet = set
+			case uncertainOutsideScope:
+				outsideScope = true
+			default:
 			}
 			return kind
 		}
@@ -165,12 +172,18 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 				noteLeftOut("python", leftOutSet)
 				return nil, "origin_left_out"
 			}
+			if outsideScope {
+				return nil, "outside_scope"
+			}
 			return nil, "unproven_submodule"
 		}
 		mods, cert, set := o.moduleOrigins("python", ref.module)
 		if cert == uncertainLeftOut {
 			noteLeftOut("python", set)
 			return nil, "origin_left_out"
+		}
+		if cert == uncertainOutsideScope {
+			return nil, "outside_scope"
 		}
 		if cert != certain || len(mods) != 1 {
 			return nil, "unproven_submodule"
@@ -193,6 +206,9 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 		if cert == uncertainLeftOut {
 			noteLeftOut(ref.lang, set)
 			return nil, "origin_left_out"
+		}
+		if cert == uncertainOutsideScope {
+			return nil, "outside_scope"
 		}
 		if cert == uncertainAmbiguous {
 			if has("javascript typescript", ref.lang) {
@@ -246,7 +262,7 @@ func (v *summaryView) moduleOrigins(lang, module string) ([]decl, certainty, str
 	if module == "" {
 		return nil, certain, ""
 	}
-	if set, _, leftOut := v.leftOut.moduleLeftOut(lang, module); leftOut {
+	if set, leftOut := v.leftOut.moduleLeftOut(lang, module); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	docs := v.modules[moduleKey(lang, module)]
@@ -270,7 +286,7 @@ func (v *summaryView) packageOrigins(lang, pkg string) ([]decl, certainty, strin
 	if pkg == "" {
 		return nil, certain, ""
 	}
-	if set, _, leftOut := v.leftOut.packageLeftOut(lang, pkg); leftOut {
+	if set, leftOut := v.leftOut.packageLeftOut(lang, pkg); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	entries := v.pkgEntries[namespace{lang, pkg}]
@@ -285,7 +301,7 @@ func (v *summaryView) packageOrigins(lang, pkg string) ([]decl, certainty, strin
 }
 
 func (v *summaryView) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
-	if set, _, leftOut := v.leftOut.goDirLeftOut(dir); leftOut {
+	if set, leftOut := v.leftOut.goDirLeftOut(dir); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	entries := v.goFuncs[goFunction{dir, pkg, name}]
@@ -327,7 +343,7 @@ func (v *summaryView) originReexport(origin decl, name string) (reexport, bool) 
 }
 
 func (v *summaryView) pythonModuleKind(module string) (pythonModule, certainty, string) {
-	if set, _, leftOut := v.leftOut.pythonLeftOut(); leftOut {
+	if set, leftOut := v.leftOut.pythonLeftOut(); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	candidates := v.modules[moduleKey("python", module)]

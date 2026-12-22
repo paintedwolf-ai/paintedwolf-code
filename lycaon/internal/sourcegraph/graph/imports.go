@@ -228,6 +228,9 @@ func resolveWebOrigin(o origins, noteLeftOut func(lang, set string), lang string
 			noteLeftOut(lang, leftOutSet)
 			return nil, "origin_left_out"
 		}
+		if cert == uncertainOutsideScope {
+			return nil, "outside_scope"
+		}
 		if cert != certain || len(matched) != 1 {
 			return nil, "ambiguous_module"
 		}

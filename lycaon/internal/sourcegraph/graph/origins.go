@@ -6,6 +6,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 const maxLeftOutPaths = 20
@@ -16,6 +18,7 @@ const (
 	certain certainty = iota
 	uncertainAmbiguous
 	uncertainLeftOut
+	uncertainOutsideScope
 )
 
 // paramShape captures the declaring file's parameter facts needed for
@@ -193,7 +196,7 @@ func (l *leftOutIndex) addTracked(ctx context.Context, s *Source, pk pythonPacka
 	return undo, nil
 }
 
-func (l *leftOutIndex) moduleLeftOut(lang, module string) (string, []omission, bool) {
+func (l *leftOutIndex) moduleLeftOut(lang, module string) (string, bool) {
 	if lang == "python" {
 		return l.pythonLeftOut()
 	}
@@ -201,58 +204,58 @@ func (l *leftOutIndex) moduleLeftOut(lang, module string) (string, []omission, b
 	om := l.byModule[k]
 	if l.partial {
 		if len(om) > 0 {
-			return module, om, true
+			return module, true
 		}
-		return "*", nil, true
+		return "*", true
 	}
 	if len(om) > 0 {
-		return module, om, true
+		return module, true
 	}
-	return "", nil, false
+	return "", false
 }
 
-func (l *leftOutIndex) packageLeftOut(lang, pkg string) (string, []omission, bool) {
+func (l *leftOutIndex) packageLeftOut(lang, pkg string) (string, bool) {
 	if lang == "java" || lang == "kotlin" {
 		if om := l.byLang[lang]; len(om) > 0 || l.partial {
-			return "*", om, true
+			return "*", true
 		}
 		if om := l.byPackage[namespace{lang, pkg}]; len(om) > 0 {
-			return pkg, om, true
+			return pkg, true
 		}
 		if dot := strings.LastIndexByte(pkg, '.'); dot > 0 {
 			parent := pkg[:dot]
 			if om := l.byPackage[namespace{lang, parent}]; len(om) > 0 {
-				return parent, om, true
+				return parent, true
 			}
 		}
-		return "", nil, false
+		return "", false
 	}
 	if om := l.byLang[lang]; len(om) > 0 || l.partial {
-		return "*", om, true
+		return "*", true
 	}
-	return "", nil, false
+	return "", false
 }
 
-func (l *leftOutIndex) goDirLeftOut(dir string) (string, []omission, bool) {
+func (l *leftOutIndex) goDirLeftOut(dir string) (string, bool) {
 	om := l.byGoDir[dir]
 	if l.partial {
 		if len(om) > 0 {
-			return dir, om, true
+			return dir, true
 		}
-		return "*", nil, true
+		return "*", true
 	}
 	if len(om) > 0 {
-		return dir, om, true
+		return dir, true
 	}
-	return "", nil, false
+	return "", false
 }
 
-func (l *leftOutIndex) pythonLeftOut() (string, []omission, bool) {
+func (l *leftOutIndex) pythonLeftOut() (string, bool) {
 	om := l.byLang["python"]
 	if l.partial || len(om) > 0 {
-		return "*", om, true
+		return "*", true
 	}
-	return "", nil, false
+	return "", false
 }
 
 func (l *leftOutIndex) omissionsFor(lang, set string) []omission {
@@ -325,6 +328,37 @@ func (l *leftOutIndex) emitDiagnostic(a *analysis, lang, set string) {
 	a.rows.add("diagnostics", "origin_left_out", "resolution", "calls", nullable(lang), nil, nil, nil, nullable(set), detailVal)
 }
 
+func (l *leftOutIndex) mergeOutside(other *leftOutIndex, prefix string) {
+	for lang, list := range other.byLang {
+		for _, o := range list {
+			if !relation.MatchesPrefix(o.file.Path, prefix) {
+				l.byLang[lang] = append(l.byLang[lang], o)
+			}
+		}
+	}
+	for k, list := range other.byPackage {
+		for _, o := range list {
+			if !relation.MatchesPrefix(o.file.Path, prefix) {
+				l.byPackage[k] = append(l.byPackage[k], o)
+			}
+		}
+	}
+	for k, list := range other.byModule {
+		for _, o := range list {
+			if !relation.MatchesPrefix(o.file.Path, prefix) {
+				l.byModule[k] = append(l.byModule[k], o)
+			}
+		}
+	}
+	for dir, list := range other.byGoDir {
+		for _, o := range list {
+			if !relation.MatchesPrefix(o.file.Path, prefix) {
+				l.byGoDir[dir] = append(l.byGoDir[dir], o)
+			}
+		}
+	}
+}
+
 func (a *analysis) prepareOrigins(ctx context.Context, s *Source) error {
 	var visible func(File) bool
 	if s != nil {
@@ -338,6 +372,13 @@ func (a *analysis) prepareOrigins(ctx context.Context, s *Source) error {
 			return err
 		}
 	}
+	if s != nil && s.prefixBind != nil {
+		if s.prefixBind.index != nil {
+			a.leftOut.mergeOutside(&s.prefixBind.index.leftOut, s.prefixBind.prefix)
+		}
+		a.origins = &combinedOrigins{prefix: s.prefixBind.prefix, local: a, index: s.prefixBind.index}
+		return nil
+	}
 	a.origins = a
 	return nil
 }
@@ -350,13 +391,10 @@ func (a *analysis) moduleOrigins(lang, module string) ([]decl, certainty, string
 	if module == "" {
 		return nil, certain, ""
 	}
-	if set, _, leftOut := a.leftOut.moduleLeftOut(lang, module); leftOut {
+	if set, leftOut := a.leftOut.moduleLeftOut(lang, module); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	k := moduleKey(lang, module)
-	if a.excludedModules[k] {
-		return nil, uncertainAmbiguous, ""
-	}
 	docs := a.modules[k]
 	var matched []decl
 	for _, candidate := range docs {
@@ -378,18 +416,15 @@ func (a *analysis) packageOrigins(lang, pkg string) ([]decl, certainty, string) 
 	if pkg == "" {
 		return nil, certain, ""
 	}
-	if set, _, leftOut := a.leftOut.packageLeftOut(lang, pkg); leftOut {
+	if set, leftOut := a.leftOut.packageLeftOut(lang, pkg); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	return a.packages[namespace{lang, pkg}], certain, ""
 }
 
 func (a *analysis) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
-	if set, _, leftOut := a.leftOut.goDirLeftOut(dir); leftOut {
+	if set, leftOut := a.leftOut.goDirLeftOut(dir); leftOut {
 		return nil, uncertainLeftOut, set
-	}
-	if a.excludedGoDirs[dir] {
-		return nil, uncertainAmbiguous, ""
 	}
 	return a.goFunctions[goFunction{dir, pkg, name}], certain, ""
 }
@@ -423,13 +458,10 @@ func (a *analysis) originReexport(origin decl, name string) (reexport, bool) {
 }
 
 func (a *analysis) pythonModuleKind(module string) (pythonModule, certainty, string) {
-	if set, _, leftOut := a.leftOut.pythonLeftOut(); leftOut {
+	if set, leftOut := a.leftOut.pythonLeftOut(); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	k := moduleKey("python", module)
-	if a.excludedModules[k] {
-		return pythonUnknown, uncertainAmbiguous, ""
-	}
 	candidates := a.modules[k]
 	if len(candidates) != 1 || a.writes[module] {
 		return pythonUnknown, certain, ""

@@ -69,7 +69,7 @@ func (p *pass1Stream) consume(ctx context.Context, f File, r acquired) error {
 		p.s.cache.unpin(e)
 		return p.v.recordOmission(ctx, p.s, omission{f, "source_changed"})
 	}
-	err := p.v.copyFileExports(ctx, p.s, e.module, &p.s.releases, p.defs)
+	err := p.v.copyFileExports(ctx, p.s, e.module, &p.v.releases, p.defs)
 	p.s.cache.unpin(e)
 	if err != nil {
 		if errors.Is(err, ErrLimit) {
@@ -114,13 +114,13 @@ func (p *pass1Stream) receive(ctx context.Context) error {
 			p.s.cache.unpin(e)
 			return p.v.recordOmission(ctx, p.s, omission{job.file, "source_changed"})
 		}
-		err := p.v.copyFileExports(ctx, p.s, e.module, &p.s.releases, p.defs)
+		err := p.v.copyFileExports(ctx, p.s, e.module, &p.v.releases, p.defs)
 		if errors.Is(err, ErrLimit) {
 			// Concurrent parses may have crowded a tight budget. Drain them,
 			// switch to sequential mode, and retry copying this file's exports.
 			p.workers = 1
 			files, buffered := p.drainPending()
-			err = p.v.copyFileExports(ctx, p.s, e.module, &p.s.releases, p.defs)
+			err = p.v.copyFileExports(ctx, p.s, e.module, &p.v.releases, p.defs)
 			p.s.cache.unpin(e)
 			if err != nil {
 				if errors.Is(err, ErrLimit) {

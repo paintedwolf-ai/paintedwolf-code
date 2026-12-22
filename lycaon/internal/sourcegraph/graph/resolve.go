@@ -159,6 +159,9 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 				d.analysis.noteLeftOut("go", leftOutSet)
 				return nil, "origin_left_out"
 			}
+			if cert == uncertainOutsideScope {
+				return nil, "outside_scope"
+			}
 			if cert != certain {
 				return nil, "incomplete_package"
 			}
@@ -231,6 +234,9 @@ func (a *analysis) lookupImport(d *document, imp imported, i int, suffix string,
 	if imp.certainty == uncertainLeftOut {
 		a.noteLeftOut(d.unit.file.Lang, imp.leftOutSet)
 		return nil, "origin_left_out"
+	}
+	if imp.certainty == uncertainOutsideScope {
+		return nil, "outside_scope"
 	}
 	if imp.certainty == uncertainAmbiguous {
 		if has("javascript typescript", d.unit.file.Lang) {

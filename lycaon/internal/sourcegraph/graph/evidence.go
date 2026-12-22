@@ -3,7 +3,6 @@ package graph
 import (
 	"cmp"
 	"maps"
-	"path"
 	"slices"
 )
 
@@ -18,25 +17,24 @@ type tally struct {
 
 type analysis struct {
 	// prefix limits analysis to files a path LIKE prefix||'%' can match.
-	prefix          string
-	navigation      *callIndex
-	writes          pythonMutations
-	requirements    GoRequirements
-	origins         origins
-	leftOut         leftOutIndex
-	goFunctions     map[goFunction][]decl
-	excludedModules map[namespace]bool
-	excludedGoDirs  map[string]bool
-	incomplete      bool
-	packages        map[namespace][]decl
-	omissions       []omission
-	request         demand
-	rows            rows
-	counts          map[scope]tally
-	docs            []*document
-	docByPath       map[string]*document
-	modules         map[namespace][]*document
-	pythonPackages  pythonPackages
+	prefix         string
+	extIndex       *summaryView
+	navigation     *callIndex
+	writes         pythonMutations
+	requirements   GoRequirements
+	origins        origins
+	leftOut        leftOutIndex
+	goFunctions    map[goFunction][]decl
+	incomplete     bool
+	packages       map[namespace][]decl
+	omissions      []omission
+	request        demand
+	rows           rows
+	counts         map[scope]tally
+	docs           []*document
+	docByPath      map[string]*document
+	modules        map[namespace][]*document
+	pythonPackages pythonPackages
 }
 
 func newAnalysis(r rows, request demand) *analysis {
@@ -62,23 +60,6 @@ func (a *analysis) files(files []File, partial bool) {
 		a.incomplete = true
 		a.rows.add("diagnostics", "inventory_partial", "inventory", "files", nil, nil, nil, nil, nil, nil)
 		a.omit(File{}, "inventory_partial")
-	}
-}
-
-// exclude leaves a file out of a prefix-scoped analysis. It publishes no rows,
-// and no call may resolve as if the file could not define the module it names.
-func (a *analysis) exclude(f File) {
-	if a.excludedModules == nil {
-		a.excludedModules = map[namespace]bool{}
-	}
-	for _, name := range a.pythonPackages.moduleNames(f) {
-		a.excludedModules[moduleKey(f.Lang, name)] = true
-	}
-	if f.Lang == "go" {
-		if a.excludedGoDirs == nil {
-			a.excludedGoDirs = map[string]bool{}
-		}
-		a.excludedGoDirs[path.Dir(f.Path)] = true
 	}
 }
 
