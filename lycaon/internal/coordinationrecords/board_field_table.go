@@ -16,9 +16,9 @@ type BoardFieldHome struct {
 }
 
 var (
-	allBoardLevels    = []api.BoardDetailLevel{api.BoardDetailStatus, api.BoardDetailCompact, api.BoardDetailFull, api.BoardDetailForensic}
-	workerBoardLevels = []api.BoardDetailLevel{api.BoardDetailCompact, api.BoardDetailFull, api.BoardDetailForensic}
-	forensicOnly      = []api.BoardDetailLevel{api.BoardDetailForensic}
+	allBoardLevels    = []api.BoardDetailLevel{api.BoardDetailLevelStatus, api.BoardDetailLevelCompact, api.BoardDetailLevelFull, api.BoardDetailLevelForensic}
+	workerBoardLevels = []api.BoardDetailLevel{api.BoardDetailLevelCompact, api.BoardDetailLevelFull, api.BoardDetailLevelForensic}
+	forensicOnly      = []api.BoardDetailLevel{api.BoardDetailLevelForensic}
 )
 
 // PackBoardFieldTable is the typed mapping of every field returned by

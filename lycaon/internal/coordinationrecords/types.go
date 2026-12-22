@@ -122,7 +122,7 @@ type Deps struct {
 	Findings          findings.Store
 	Reviews           ReviewSource
 	Costs             CostSource
-	WorkflowResolver  workflowcatalog.Resolver
+	WorkflowResolver  *workflowcatalog.Resolver
 	WorkflowDrafts    workflowdrafts.Store
 	WorkflowTemplates workflowcomposition.TemplateCatalog
 	WorkflowRuns      WorkflowRunSource

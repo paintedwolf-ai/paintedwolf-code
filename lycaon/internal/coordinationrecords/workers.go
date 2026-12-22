@@ -91,21 +91,6 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 	for _, rec := range recs {
 		recByID[rec.ID] = rec
 	}
-	tasks, err := d.Workers.WorkerTasks(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	blueprintByJob := make(map[string]string, len(tasks))
-	for _, t := range tasks {
-		if t.WorkflowWorkID != "" || t.WorkflowRunID != "" {
-			if bp := strings.TrimSpace(t.BlueprintPath); bp != "" {
-				blueprintByJob[t.ID] = bp
-			}
-		} else if bp := strings.TrimSpace(t.BlueprintPath); bp != "" {
-			blueprintByJob[t.ID] = bp
-		}
-	}
-
 	filterID, _ := req.Equal["worker_id"].(string)
 	out := make([]recordrelations.WorkersRow, 0, len(boardWorkers))
 	for _, bw := range boardWorkers {
@@ -157,7 +142,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			ParkedUntil:    strPtr(bw.ParkedUntilAt),
 			LatestTaskId:   strPtr(bw.LatestJobID),
 			ChildSessionId: strPtr(bw.ChildSessionID),
-			BlueprintPath:  strPtr(blueprintByJob[bw.LatestJobID]),
+			BlueprintPath:  strPtr(strings.TrimSpace(rec.BlueprintPath)),
 			UnreadMessages: int64(bw.UnreadMessageCount),
 			AttentionRank:  AttentionRank(string(bw.State)),
 			StartedAt:      startedAt,
@@ -207,7 +192,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 				Seq:          m.Seq,
 				AgentType:    strPtr(w.AgentType),
 				ScopeMode:    strPtr(w.ScopeMode),
-				FromActor:    m.SenderRole,
+				FromActor:    string(m.SenderRole),
 				Text:         strPtr(m.Body),
 				Settled:      boolInt64(r.SettledAt != ""),
 				Changed:      boolInt64(r.CheckpointID != ""),
@@ -236,6 +221,16 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
 	if err != nil {
 		return nil, err
+	}
+	boardWorkers, err := d.Workers.BoardWorkers(ctx, d.effectiveRootSession())
+	if err != nil {
+		return nil, err
+	}
+	readPathsByJob := make(map[string][]string, len(boardWorkers))
+	for _, bw := range boardWorkers {
+		if bw.LatestJobID != "" && len(bw.ReadPaths) > 0 {
+			readPathsByJob[bw.LatestJobID] = bw.ReadPaths
+		}
 	}
 	filterTaskID, _ := req.Equal["task_id"].(string)
 	var out []recordrelations.WorkerReportsRow
@@ -299,6 +294,16 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 	if err != nil {
 		return nil, err
 	}
+	boardWorkers, err := d.Workers.BoardWorkers(ctx, d.effectiveRootSession())
+	if err != nil {
+		return nil, err
+	}
+	readPathsByJob := make(map[string][]string, len(boardWorkers))
+	for _, bw := range boardWorkers {
+		if bw.LatestJobID != "" && len(bw.ReadPaths) > 0 {
+			readPathsByJob[bw.LatestJobID] = bw.ReadPaths
+		}
+	}
 	filterTaskID, _ := req.Equal["task_id"].(string)
 	type key struct{ taskID, rootID, path, kind string }
 	seen := map[key]bool{}
@@ -338,7 +343,7 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			add(task.ID, rootID, "scope", task.Scope.Paths)
 		}
 		add(task.ID, rootID, "file", task.Files)
-		add(task.ID, rootID, "read", task.ReadPaths)
+		add(task.ID, rootID, "read", readPathsByJob[task.ID])
 		add(task.ID, rootID, "touched", task.TouchedPaths)
 		if task.Result != nil && task.Result.CompletionReport != nil {
 			add(task.ID, rootID, "reported", task.Result.CompletionReport.FilesModified)

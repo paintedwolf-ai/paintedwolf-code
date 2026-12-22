@@ -63,10 +63,7 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 	var out []recordrelations.OverlayPathsRow
 
 	for _, task := range tasks {
-		overlayID := strings.TrimSpace(task.OverlayID)
-		if overlayID == "" {
-			overlayID = strings.TrimSpace(task.ResultHandle)
-		}
+		overlayID := strings.TrimSpace(task.ResultHandle)
 		if overlayID == "" {
 			continue
 		}

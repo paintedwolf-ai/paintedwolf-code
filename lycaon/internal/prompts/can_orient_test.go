@@ -10,7 +10,7 @@ import (
 func TestCanOrientFollowsWorkersReachNotPackBoardTool(t *testing.T) {
 	coordProfile := sandbox.ToolProfile{
 		ID:      "coordinator",
-		Tools:   []string{"command"},
+		Tools:   map[string]bool{"command": true},
 		Records: []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind},
 	}
 	reader, err := NewReader(
@@ -26,7 +26,7 @@ func TestCanOrientFollowsWorkersReachNotPackBoardTool(t *testing.T) {
 
 	noCoordProfile := sandbox.ToolProfile{
 		ID:      "limited",
-		Tools:   []string{"command"},
+		Tools:   map[string]bool{"command": true},
 		Records: []recordrelations.Kind{recordrelations.SessionKind},
 	}
 	limited, err := NewReader(

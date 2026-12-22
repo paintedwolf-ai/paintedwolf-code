@@ -186,7 +186,7 @@ func (m *Assignments) View(ctx context.Context, args map[string]any, tctx tools.
 				AssignmentID:      b.ID,
 				WorkID:            b.WorkID,
 				Agent:             b.Agent,
-				Purpose:           b.Purpose,
+				Purpose:           string(b.Purpose),
 				JobStatus:         b.JobStatus,
 				Revision:          b.Subject.Facts.Revision,
 				PredecessorJobIDs: b.PredecessorJobs,
@@ -228,7 +228,7 @@ func (m *Assignments) View(ctx context.Context, args map[string]any, tctx tools.
 		}
 		out = reviewSubjectResult{
 			AssignmentID:     id,
-			Purpose:          binding.Purpose,
+			Purpose:          string(binding.Purpose),
 			CoverageRequired: binding.CoverageRequired,
 			Revision:         binding.Subject.Facts.Revision,
 			Facts:            factsRaw,

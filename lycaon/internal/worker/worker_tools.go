@@ -305,7 +305,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 		}
 		messages := make([]workerHistoryMessage, 0, len(page.Messages))
 		for _, m := range page.Messages {
-			row := workerHistoryMessage{Seq: m.Seq, From: m.SenderRole, Round: m.RoundOrdinal, Text: m.Body}
+			row := workerHistoryMessage{Seq: m.Seq, From: string(m.SenderRole), Round: m.RoundOrdinal, Text: m.Body}
 			if m.NeedsReply {
 				row.NeedsReply = true
 			}
