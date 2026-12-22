@@ -120,6 +120,9 @@ def demand(spec, requested):
         workers = limit if dedicated_host() else max(1, limit // 2)
     elif workers == "all":
         workers = limit
+    ceiling = spec.get("ceiling")
+    if ceiling is not None:
+        workers = min(workers, ceiling)
     return min(requested, workers, limit)
 
 
