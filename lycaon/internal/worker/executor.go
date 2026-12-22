@@ -41,16 +41,16 @@ func (e *LocalWorkerExecutor) AbortWorkerRuntime(ctx context.Context, task api.W
 }
 
 type LocalWorkerExecutor struct {
-	Sessions            WorkerExecutionSessions
-	Prompts             WorkerPromptExecution
-	Transcripts         workercloseout.WorkerSummaryResolver
-	Cancellations       WorkerPromptCancellation
-	Graceful            WorkerGracefulCloseout
-	WorkerCancellations WorkerCancellationRuntime
-	ChildSessions       WorkerChildSessionBinder
-	Workspace           WorkerProjectRoots
-	Injects             *prompts.InjectRenderer
-	TouchPaths          session.WorkerPhaseTouchPathsSource
+	Sessions             WorkerExecutionSessions
+	Prompts              WorkerPromptExecution
+	Transcripts          workercloseout.WorkerSummaryResolver
+	Cancellations        WorkerPromptCancellation
+	Graceful             WorkerGracefulCloseout
+	WorkerCancellations  WorkerCancellationRuntime
+	ChildSessions        WorkerChildSessionBinder
+	Workspace            WorkerProjectRoots
+	Injects              *prompts.InjectRenderer
+	TouchPaths           session.WorkerPhaseTouchPathsSource
 	Reports              ChangeReportDeps
 	Waits                *awaitstore.Store
 	SettlementRounds     SettlementRoundReader
