@@ -8,6 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/rules"
@@ -29,9 +31,11 @@ func (fullHeldRegistry) Run(context.Context, heldcall.Spec, heldcall.Func) (held
 
 func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
+	limits := settings.ApplyDerivedSessionLimits(settings.DefaultSessionLimits(), llm.CappedSessionLimits(compaction.DefaultCompactionConfig()))
+	limits.MaxToolSpillBytes = limits.MaxToolResultBytes
 	reg := tools.NewDefaultRegistry()
 	handler := func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return strings.Repeat("x", 512), nil
+		return strings.Repeat("x", limits.MaxToolSpillBytes+1), nil
 	}
 	for _, name := range []string{"read", "git_show"} {
 		contractcheck.FailErr(t, "register "+name, reg.Register(name, handler))
@@ -42,7 +46,7 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 		Context: promptloop.ContextDeps{
 			Tools: reg,
 			Limits: func(context.Context, *api.Session) settings.SessionLimits {
-				return settings.SessionLimits{MaxToolResultBytes: 64, MaxToolSpillBytes: 128}
+				return limits
 			},
 		},
 		Tools: promptloop.ToolsDeps{HeldCalls: fullHeldRegistry{}, PolicyCode: func(_ context.Context, _, id string) (policycode.Code, bool) {
@@ -54,17 +58,26 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 		Closeout: promptloop.CloseoutDeps{RejectFmt: guidance.NewStaticRejectFormatter(hints)},
 	})
 	const pkg = "github.com/lycaon/lycaon/internal/coordinator/promptloop"
-	var out []rejectinventory.Witness
+	var out refusalWitnesses
+	turn := tools.InvocationTurn{TurnOfferedToolNames: []string{"read"}}
+	binding := rejectinventory.MethodIdentity(turn, "BindingDenial")
+	out.record(t, "missing provider binding", turn.RejectBinding(tools.ToolMeta{Name: "read"}), policycode.ToolNotOffered.String(), binding,
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity(turn, "RejectBinding"), Target: "github.com/lycaon/lycaon/internal/toolrejection.ToolReject"})
 	for _, tc := range []struct {
 		tool, code, decision string
 		turn                 promptloop.ContractTurn
+		sources              []rejectinventory.Source
 	}{
-		{"read", "TOOL_INVOKE_PROSE_TURN", pkg + ".workerProseAllowsTool", promptloop.ContractTurn{ProseFinish: true}},
-		{"read", "TOOL_NOT_OFFERED", "field github.com/lycaon/lycaon/internal/tools.InvocationTurn.TurnOfferedToolNames", promptloop.ContractTurn{OfferedTools: []string{"command"}}},
-		{"write", "COORDINATOR_ORCHESTRATE_WRITE_DENIED", pkg + ".surfaceAllowsTool", promptloop.ContractTurn{Plan: toolsurface.Compile([]string{"read"}, nil)}},
-		{"missing", policycode.ToolOwnerFailed.String(), "(github.com/lycaon/lycaon/internal/tools.ToolRegistry).Definition", promptloop.ContractTurn{}},
-		{"git_show", "HELD_CALL_CAP_REACHED", "errors.As", promptloop.ContractTurn{}},
-		{"read", policycode.ToolResultTooLarge.String(), "(*" + pkg + ".toolBatch).fitToolOutput", promptloop.ContractTurn{}},
+		{"read", "TOOL_INVOKE_PROSE_TURN", pkg + ".workerProseAllowsTool", promptloop.ContractTurn{ProseFinish: true}, nil},
+		{"read", "TOOL_NOT_OFFERED", "field github.com/lycaon/lycaon/internal/tools.InvocationTurn.TurnOfferedToolNames", promptloop.ContractTurn{OfferedTools: []string{"command"}}, nil},
+		{"read", policycode.ToolNotOffered.String(), binding, promptloop.ContractTurn{OfferedTools: turn.TurnOfferedToolNames}, []rejectinventory.Source{{
+			Function: "(*" + pkg + ".toolInvocations).executeToolCall",
+			Target:   "(*" + pkg + ".toolInvocations).rejectToolOccurrence",
+		}}},
+		{"write", "COORDINATOR_ORCHESTRATE_WRITE_DENIED", pkg + ".surfaceAllowsTool", promptloop.ContractTurn{Plan: toolsurface.Compile([]string{"read"}, nil)}, nil},
+		{"missing", policycode.ToolOwnerFailed.String(), "(github.com/lycaon/lycaon/internal/tools.ToolRegistry).Definition", promptloop.ContractTurn{}, nil},
+		{"git_show", "HELD_CALL_CAP_REACHED", "errors.As", promptloop.ContractTurn{}, nil},
+		{"read", policycode.ToolResultTooLarge.String(), "(*" + pkg + ".toolBatch).fitMeasuredToolOutput", promptloop.ContractTurn{}, nil},
 	} {
 		sess := &api.Session{ID: tc.code, AgentType: "coordinator"}
 		call := api.ToolCall{ID: "call", Name: tc.tool}
@@ -74,7 +87,9 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 		if msg.ToolResult == nil || len(msg.ToolResult.Codes) == 0 || msg.ToolResult.Codes[0] != tc.code {
 			t.Fatalf("%s: settled result = %+v", tc.code, msg.ToolResult)
 		}
-		out = append(out, rejectinventory.Witness{Tool: tc.tool, Code: msg.ToolResult.Codes[0], Decision: tc.decision})
+		out = append(out, rejectinventory.Witness{
+			Tool: tc.tool, Code: msg.ToolResult.Codes[0], Decision: tc.decision, Sources: tc.sources,
+		})
 	}
 	return out
 }

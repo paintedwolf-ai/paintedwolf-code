@@ -279,8 +279,8 @@ func (l *toolInvocations) executeToolCall(
 	if !ok {
 		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, policycode.ToolOwnerFailed, nil))
 	}
-	if reject := toolCtx.Turn.RejectBinding(def.Meta); reject != nil {
-		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, reject.Code, nil))
+	if code := toolCtx.Turn.BindingDenial(def.Meta); !code.IsZero() {
+		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, code, nil))
 	}
 	argsDigest, err := invocation.ToolArgsDigest(tc.Name, tc.Args)
 	if err != nil {

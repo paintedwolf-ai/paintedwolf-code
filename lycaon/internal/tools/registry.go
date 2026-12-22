@@ -603,18 +603,26 @@ func (m ToolMeta) BindingIdentity() (string, bool) {
 	return ToolSourceMCP + ":" + id, true
 }
 
-// RejectBinding keeps a replacement provider from inheriting an offered call.
-func (turn InvocationTurn) RejectBinding(meta ToolMeta) *toolrejection.ToolReject {
+// BindingDenial keeps a replacement provider from inheriting an offered call.
+func (turn InvocationTurn) BindingDenial(meta ToolMeta) policycode.Code {
 	if turn.TurnOfferedToolNames == nil && turn.TurnOfferedToolBindings == nil {
-		return nil
+		return policycode.Code{}
 	}
 	id, ok := turn.TurnOfferedToolBindings[meta.Name]
 	current, known := meta.BindingIdentity()
 	if ok && known && id == current {
+		return policycode.Code{}
+	}
+	return policycode.ToolNotOffered
+}
+
+func (turn InvocationTurn) RejectBinding(meta ToolMeta) *toolrejection.ToolReject {
+	code := turn.BindingDenial(meta)
+	if code.IsZero() {
 		return nil
 	}
 	return &toolrejection.ToolReject{
-		Code: policycode.ToolNotOffered, FailureClass: api.FailureClassPolicyRejection, BeforeEffect: true,
+		Code: code, FailureClass: api.FailureClassPolicyRejection, BeforeEffect: true,
 		Data: map[string]any{"tool": meta.Name, "surface": turn.TurnSurfaceID, "tool_loadable": false},
 	}
 }
