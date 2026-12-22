@@ -8,7 +8,11 @@
      'coordinator'
      -- codegen:LLMCaller=coordinator:end
    ) AND session_id = root_id) OR
-   (caller = 'worker' AND parent_session_id = root_id) OR caller = 'summarizer'
+   (caller = 'worker' AND parent_session_id = root_id) OR caller IN (
+     -- codegen:LLMCaller.auxiliary:start
+     'summarizer', 'cache_refresh'
+     -- codegen:LLMCaller.auxiliary:end
+   )
  ) GROUP BY root_id
 ), chats AS (
  SELECT s.id, s.activity_at, s.archived_at,

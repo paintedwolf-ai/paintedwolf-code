@@ -16,20 +16,22 @@ import (
 
 func TestActiveRunSelectionRanksEveryUnsettledStatus(t *testing.T) {
 	t.Parallel()
-	unsettled := WatchRunStatusUnsettledValues()
-	if len(unsettledRunPriority) != len(unsettled) {
-		t.Fatalf("ranked statuses %v must cover exactly %v", unsettledRunPriority, unsettled)
-	}
-	ranked := make(map[int]WatchRunStatus)
-	for _, status := range unsettled {
-		priority := runPriority(status)
-		if priority <= 0 {
-			t.Fatalf("unsettled status %q cannot be selected", status)
+	for _, status := range AllWatchRunStatusValues() {
+		run := WatchRun{RunID: "candidate", Status: status}
+		active := StandingWatchToWire(StandingWatch{}, []WatchRun{run}).ActiveRun
+		if (active != nil) != status.IsUnsettled() {
+			t.Fatalf("status %q projected active run %+v", status, active)
 		}
-		if other, ok := ranked[priority]; ok {
-			t.Fatalf("selection between %q and %q depends on row order", status, other)
+		if status == RunWaitingForOwner {
+			continue
 		}
-		ranked[priority] = status
+		waiting := WatchRun{RunID: "waiting", Status: RunWaitingForOwner}
+		for _, runs := range [][]WatchRun{{run, waiting}, {waiting, run}} {
+			active = StandingWatchToWire(StandingWatch{}, runs).ActiveRun
+			if active == nil || active.RunID != waiting.RunID {
+				t.Fatalf("owner attention lost among %+v: active run %+v", runs, active)
+			}
+		}
 	}
 }
 
