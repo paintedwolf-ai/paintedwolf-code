@@ -18,12 +18,12 @@ x-paintedwolf-scenarios:
   - id: filter
     vars:
       detail: bad args
-      keys: [filter.crypt]
+      keys: filter.crypt
       profile: implement
       tool: git_status
   - id: proxy
     vars:
       detail: bad args
-      keys: [core.gitProxy]
+      keys: core.gitProxy
       profile: implement
       tool: git_diff
