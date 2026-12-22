@@ -1,15 +1,19 @@
 package scan
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PassProof binds one root's host-computed scan total, comparison, or
 // accounting answer to the exact operation, host result digest, scope,
-// audience, pass, baseline, inventory revision, and coverage that produced it.
+// bound recipient audience, pass, baseline, inventory revision, and coverage.
 type PassProof struct {
 	Operation         string
 	ResultDigest      string
@@ -25,15 +29,17 @@ type PassProof struct {
 	Digest            string
 }
 
-// GateExpectation names the exact host operation, audience, baseline,
-// inventory revision, and optional expected per-root result digests that a
-// project-wide workflow gate requires.
+// GateExpectation names the independently owned host operation, bound
+// recipient audience, baseline, inventory revision, and required per-root
+// result digests that a project-wide workflow gate requires. Every frozen
+// required root must have an explicit entry in ExpectedRootResults.
 type GateExpectation struct {
-	Operation           string
-	Audience            string
-	BaselineScanID      string
-	InventoryRevision   string
-	ExpectedRootResults map[string]string
+	Operation             string
+	Audience              string
+	BaselineScanID        string
+	InventoryRevision     string
+	ExpectedRootResults   map[string]string
+	ExpectedRootRevisions map[string]string
 }
 
 // GateProofError describes why a set of per-root proofs does not satisfy a
@@ -50,6 +56,18 @@ func (e *GateProofError) Error() string {
 	return fmt.Sprintf("scan gate proof invalid (%s)", e.Reason)
 }
 
+// BoundAudience binds a proof or gate expectation to a specific recipient
+// scope (session + profile) so two sessions sharing a profile with different
+// reach never share proofs.
+func BoundAudience(sessionID, profileID string) string {
+	sessionID = strings.TrimSpace(sessionID)
+	profileID = strings.TrimSpace(profileID)
+	if sessionID == "" || profileID == "" {
+		return ""
+	}
+	return sessionID + ":" + profileID
+}
+
 // ComputeResultDigest hashes the canonical host-computed answer lines for an
 // operation so a proof cannot be detached from the answer it certifies.
 func ComputeResultDigest(operation string, canonicalRows ...string) string {
@@ -59,6 +77,18 @@ func ComputeResultDigest(operation string, canonicalRows ...string) string {
 		fmt.Fprintf(h, "%d:%s;", len(row), row)
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// ComputePassRootResultDigest produces the deterministic host result digest
+// for a pass's scans on one root.
+func ComputePassRootResultDigest(passID string, scans []api.CodeScan) string {
+	rows := make([]string, 0, len(scans))
+	for _, s := range scans {
+		rows = append(rows, fmt.Sprintf("%s|%s|%s|%s|%s|%d",
+			passID, s.ID, s.ScannerID, s.Status, s.CoverageStatus, s.FindingsCount))
+	}
+	slices.Sort(rows)
+	return ComputeResultDigest("scan_totals_for_pass", rows...)
 }
 
 // ComputeProofDigest hashes the canonical proof fields so a workflow gate can
@@ -91,9 +121,9 @@ func proofBoolToken(b bool) string {
 
 // VerifyProjectWideGate checks that every frozen required root of pass has
 // exactly one complete, unwithheld, non-subtotal host proof bound to the
-// expected operation, host result digest, audience, pass, baseline, and
-// inventory revision. Substituted, duplicate, missing, or agent-computed
-// evidence is rejected.
+// independently owned operation, host result digest, bound recipient audience,
+// pass, baseline, and inventory revision. Missing expected results, optional
+// expectations, substituted, duplicate, or agent-computed evidence are rejected.
 func VerifyProjectWideGate(pass PassRecord, proofs []PassProof, expected GateExpectation) error {
 	if strings.TrimSpace(pass.PassID) == "" || len(pass.RequiredRoots) == 0 {
 		return &GateProofError{Reason: "no_required_roots"}
@@ -101,9 +131,33 @@ func VerifyProjectWideGate(pass PassRecord, proofs []PassProof, expected GateExp
 	if !pass.Complete {
 		return &GateProofError{Reason: "pass_incomplete"}
 	}
+	if strings.TrimSpace(expected.Operation) == "" {
+		return &GateProofError{Reason: "missing_expected_operation"}
+	}
+	if strings.TrimSpace(expected.Audience) == "" {
+		return &GateProofError{Reason: "missing_expected_audience"}
+	}
 	requiredByID := make(map[string]RequiredRoot, len(pass.RequiredRoots))
+	expectedRevByRoot := make(map[string]string, len(pass.RequiredRoots))
 	for _, req := range pass.RequiredRoots {
+		if strings.TrimSpace(req.RootID) == "" {
+			return &GateProofError{Reason: "corrupt_required_root"}
+		}
+		if prev, dup := requiredByID[req.RootID]; dup && prev.Incarnation != req.Incarnation {
+			return &GateProofError{Reason: "contradictory_required_root", RootID: req.RootID}
+		}
 		requiredByID[req.RootID] = req
+		if strings.TrimSpace(expected.ExpectedRootResults[req.RootID]) == "" {
+			return &GateProofError{Reason: "missing_expected_result", RootID: req.RootID}
+		}
+		wantRev := strings.TrimSpace(expected.ExpectedRootRevisions[req.RootID])
+		if wantRev == "" {
+			wantRev = strings.TrimSpace(expected.InventoryRevision)
+		}
+		if wantRev == "" {
+			return &GateProofError{Reason: "missing_expected_revision", RootID: req.RootID}
+		}
+		expectedRevByRoot[req.RootID] = wantRev
 	}
 	byRoot := make(map[string]PassProof, len(proofs))
 	for _, p := range proofs {
@@ -116,13 +170,13 @@ func VerifyProjectWideGate(pass PassRecord, proofs []PassProof, expected GateExp
 		if strings.TrimSpace(p.Operation) == "" || strings.TrimSpace(p.ResultDigest) == "" {
 			return &GateProofError{Reason: "empty_result_digest", RootID: p.RootID}
 		}
-		if expected.Operation != "" && p.Operation != expected.Operation {
+		if p.Operation != expected.Operation {
 			return &GateProofError{Reason: "operation_mismatch", RootID: p.RootID}
 		}
 		if p.Digest == "" || p.Digest != ComputeProofDigest(p) {
 			return &GateProofError{Reason: "invalid_digest", RootID: p.RootID}
 		}
-		if wantResult, ok := expected.ExpectedRootResults[p.RootID]; ok && p.ResultDigest != wantResult {
+		if p.ResultDigest != expected.ExpectedRootResults[p.RootID] {
 			return &GateProofError{Reason: "result_digest_mismatch", RootID: p.RootID}
 		}
 		if p.Audience != expected.Audience {
@@ -134,7 +188,7 @@ func VerifyProjectWideGate(pass PassRecord, proofs []PassProof, expected GateExp
 		if expected.BaselineScanID != "" && p.BaselineScanID != expected.BaselineScanID {
 			return &GateProofError{Reason: "baseline_mismatch", RootID: p.RootID}
 		}
-		if expected.InventoryRevision != "" && p.InventoryRevision != expected.InventoryRevision {
+		if p.InventoryRevision != expectedRevByRoot[p.RootID] {
 			return &GateProofError{Reason: "inventory_revision_mismatch", RootID: p.RootID}
 		}
 		if p.Withheld {
@@ -145,7 +199,10 @@ func VerifyProjectWideGate(pass PassRecord, proofs []PassProof, expected GateExp
 		}
 		byRoot[p.RootID] = p
 	}
-	for _, req := range pass.RequiredRoots {
+	// Verify every frozen required root in deterministic order.
+	sortedReq := append([]RequiredRoot(nil), pass.RequiredRoots...)
+	slices.SortFunc(sortedReq, func(a, b RequiredRoot) int { return cmp.Compare(a.RootID, b.RootID) })
+	for _, req := range sortedReq {
 		p, ok := byRoot[req.RootID]
 		if !ok {
 			return &GateProofError{Reason: "missing_root_proof", RootID: req.RootID}

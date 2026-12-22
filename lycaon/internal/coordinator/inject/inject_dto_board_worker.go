@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -109,7 +110,7 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 	if multiRoot && scope == packboard.InjectScopeFull {
 		lineBudget = boardMultiRootDataBudget
 	}
-	scanBoard := boardScanOptionsFromReader(reader)
+	scanBoard := boardScanOptionsFromReader(reader, snap)
 	orientLines, _ := packboard.FormatInjectBodyScopedWithOptions(snap, scope, packboard.OrientOpts{
 		OmitDelegation: omitDelegation,
 		Now:            now,
@@ -165,23 +166,64 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 	}
 }
 
-func boardScanOptionsFromReader(reader prompts.Reader) packboard.ScanBoardOptions {
-	if !reader.Valid() || !reader.CanReachProgram("sqlite3") {
+func boardScanOptionsFromReader(reader prompts.Reader, snap api.BoardSnapshot) packboard.ScanBoardOptions {
+	if !reader.CanReadRecordRelation(recordrelations.ScanCoverage) {
 		return packboard.ScanBoardOptions{}
 	}
 	facts := reader.Facts()
 	roots, _ := facts["workspace_roots"].([]map[string]any)
-	for _, row := range roots {
-		claim, ok := row["database"].(prompts.DatabaseClaim)
-		if !ok || strings.TrimSpace(claim.Operand) == "" {
+	if len(roots) == 0 {
+		return packboard.ScanBoardOptions{}
+	}
+	chosen := selectScanBoardRoot(roots, facts, snap)
+	if chosen == nil {
+		return packboard.ScanBoardOptions{}
+	}
+	claim, ok := chosen["database"].(prompts.DatabaseClaim)
+	if !ok || strings.TrimSpace(claim.Operand) == "" {
+		return packboard.ScanBoardOptions{}
+	}
+	return packboard.ScanBoardOptions{
+		CanReadRootRecords: true,
+		RootDBOperand:      claim.Operand,
+	}
+}
+
+func selectScanBoardRoot(roots []map[string]any, facts map[string]any, snap api.BoardSnapshot) map[string]any {
+	if targetRootID, _ := facts["scan_root_id"].(string); strings.TrimSpace(targetRootID) != "" {
+		targetRootID = strings.TrimSpace(targetRootID)
+		for _, row := range roots {
+			if id, _ := row["id"].(string); strings.TrimSpace(id) == targetRootID {
+				return row
+			}
+		}
+		return nil
+	}
+	for _, orient := range snap.OrientationRoots {
+		if !orient.IsPrimary {
 			continue
 		}
-		return packboard.ScanBoardOptions{
-			CanReadRootRecords: true,
-			RootDBOperand:      claim.Operand,
+		for _, row := range roots {
+			label, _ := row["label"].(string)
+			variable, _ := row["variable"].(string)
+			if (orient.Variable != "" && strings.TrimSpace(variable) == strings.TrimSpace(orient.Variable)) ||
+				(orient.Label != "" && strings.TrimSpace(label) == strings.TrimSpace(orient.Label)) {
+				return row
+			}
 		}
 	}
-	return packboard.ScanBoardOptions{}
+	for _, row := range roots {
+		if active, _ := row["active"].(bool); active {
+			return row
+		}
+		if primary, _ := row["primary"].(bool); primary {
+			return row
+		}
+	}
+	if len(roots) == 1 {
+		return roots[0]
+	}
+	return nil
 }
 
 func boardRootViews(roots []api.BoardOrientationRoot) ([]BoardOrientationRootView, int) {
@@ -245,8 +287,10 @@ func BoardInjectToMap(data BoardInjectData) (map[string]any, error) {
 		"include_scan_legend": data.IncludeScanLegend,
 		"orientation_roots":   orientationRoots,
 		"root_omitted_count":  data.RootOmittedCount,
-		"workers_omitted":     data.WorkersOmitted,
-		"lines":               lines,
+		"workers_omitted":       data.WorkersOmitted,
+		"lines":                 lines,
+		"can_read_root_records": data.CanReadRootRecords,
+		"scan_coverage_query":   data.ScanCoverageQuery,
 	}
 	return prompts.Vars(data.Reader, occurrence)
 }
