@@ -146,7 +146,8 @@ func TestIdleEnrichmentRecoversOmittedSourcesAboveCapAfterPersistedReload(t *tes
 
 func TestIdleEnrichmentAdvancesAcrossFullExcludedPagesToReachGap(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.MessageSlice = 80
+	cfg.MessageSlice = 8
+	cfg.ChunkMaxPerPass = 3
 	cfg.MaxContinuationSources = 4
 	svc, mem := newCompactionManager(t, cfg)
 	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
@@ -158,11 +159,10 @@ func TestIdleEnrichmentAdvancesAcrossFullExcludedPagesToReachGap(t *testing.T) {
 
 	sess, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	// Seed 319 genuinely excluded workflow-boundary rows followed by an empty
-	// assistant tool-call message right at the 4-page boundary (ord 320), its
-	// tool result on the next page (ord 321), and 4 retained recorded-detail rows.
+	// Place a call at the scan limit and its result on the next page.
+	callIndex := cfg.ChunkMaxPerPass*cfg.MessageSlice - 1
 	var msgs []api.Message
-	for i := 1; i <= 319; i++ {
+	for i := 1; i <= callIndex; i++ {
 		msgs = append(msgs, api.Message{
 			ID:      fmt.Sprintf("excl-%03d", i),
 			Role:    api.MessageRoleUser,
@@ -172,18 +172,18 @@ func TestIdleEnrichmentAdvancesAcrossFullExcludedPagesToReachGap(t *testing.T) {
 	}
 	msgs = append(msgs,
 		api.Message{
-			ID:        "omitted-call-320",
+			ID:        "omitted-call",
 			Role:      api.MessageRoleAssistant,
-			ToolCalls: []api.ToolCall{{ID: "call-320", Name: "read", Args: map[string]any{"path": "gap.go"}}},
+			ToolCalls: []api.ToolCall{{ID: "open-call", Name: "read", Args: map[string]any{"path": "gap.go"}}},
 		},
 		api.Message{
-			ID:         "omitted-res-321",
+			ID:         "omitted-result",
 			Role:       api.MessageRoleTool,
 			Content:    "omitted tool result beyond excluded pages.",
-			ToolResult: &api.ToolResult{ToolCallID: "call-320", Tool: "read", Content: "omitted tool result beyond excluded pages."},
+			ToolResult: &api.ToolResult{ToolCallID: "open-call", Tool: "read", Content: "omitted tool result beyond excluded pages."},
 		},
 	)
-	for i := 322; i <= 325; i++ {
+	for i := range cfg.MaxContinuationSources {
 		msgs = append(msgs, api.Message{
 			ID:      fmt.Sprintf("retained-%03d", i),
 			Role:    api.MessageRoleAssistant,
@@ -201,32 +201,25 @@ func TestIdleEnrichmentAdvancesAcrossFullExcludedPagesToReachGap(t *testing.T) {
 		ThroughOrd:         last.Ord,
 		UnsummarizedGapOrd: rows[0].Ord,
 		Reason:             messageview.ContinuationReasonReferencesOnly,
-		Sources: []messageview.ContinuationSource{
-			{MessageID: rows[321].ID, Ord: rows[321].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
-			{MessageID: rows[322].ID, Ord: rows[322].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
-			{MessageID: rows[323].ID, Ord: rows[323].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
-			{MessageID: rows[324].ID, Ord: rows[324].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
-		},
+	}
+	for _, row := range rows[callIndex+2:] {
+		record.Sources = append(record.Sources, messageview.ContinuationSource{MessageID: row.ID, Ord: row.Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary})
 	}
 	baseline := synthesisTestBaseline(last, record, "published")
 	testutil.FailErr(t, "persist baseline with excluded prefix", mem.Compaction.PutCompactionView(t.Context(), sess.ID, baseline))
 
-	// Pass 1: bounded scan crosses 319 genuinely excluded workflow-boundary rows,
-	// trims before the open tool-call row at ord 320 (never dropping it), and
-	// publishes SummaryThroughOrd=rows[318].Ord, UnsummarizedGapOrd=rows[319].Ord.
+	// Stop before the open call.
 	svc.runBackgroundCompaction(t.Context(), sess.ID)
 	testutil.FailErr(t, "wait pass 1 excluded scan", svc.Runner.WaitContext(t.Context()))
 	view1, ok, err := mem.Compaction.GetCompactionView(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload after pass 1", err)
-	if !ok || view1.Continuation == nil || view1.Continuation.SummaryThroughOrd != rows[318].Ord ||
-		view1.Continuation.UnsummarizedGapOrd != rows[319].Ord ||
+	if !ok || view1.Continuation == nil || view1.Continuation.SummaryThroughOrd != rows[callIndex-1].Ord ||
+		view1.Continuation.UnsummarizedGapOrd != rows[callIndex].Ord ||
 		view1.Continuation.Reason != messageview.ContinuationReasonReferencesOnly || model.calls != 0 {
 		t.Fatalf("pass 1 did not publish bounded cursor advance before tool boundary: view=%+v calls=%d", view1.Continuation, model.calls)
 	}
 
-	// Pass 2: reloads from SQLite, starts at rows[318].Ord, preserves the complete
-	// tool group (rows[319], rows[320]), synthesizes it without re-synthesizing
-	// retained rows 322..325, clears UnsummarizedGapOrd, and publishes summarized coverage.
+	// Reload and synthesize the complete group.
 	svc.runBackgroundCompaction(t.Context(), sess.ID)
 	testutil.FailErr(t, "wait pass 2 gap synthesis", svc.Runner.WaitContext(t.Context()))
 	view2, ok, err := mem.Compaction.GetCompactionView(t.Context(), sess.ID)

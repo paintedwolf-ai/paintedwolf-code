@@ -147,6 +147,9 @@ func reconcileSourceDispositions(sources []messageview.ContinuationSource, summa
 	survivingPages := survivingSummaryPageIDs(summary)
 	evicted := make([]bool, len(sources))
 	for i := range sources {
+		if sources[i].IsTerminalReference() {
+			continue
+		}
 		if len(sources[i].SummaryPages) > 0 {
 			kept := make([]uint64, 0, len(sources[i].SummaryPages))
 			for _, pageID := range sources[i].SummaryPages {
@@ -175,7 +178,7 @@ func reconcileSourceDispositions(sources []messageview.ContinuationSource, summa
 			}
 			continue
 		}
-		if sources[i].Disposition != messageview.ContinuationSourceReference && sources[i].Disposition != messageview.ContinuationSourceDeleted && sources[i].Disposition != messageview.ContinuationSourceExcluded && !ordCoveredBySummary(sources[i].Ord, summary) {
+		if sources[i].Disposition != messageview.ContinuationSourceReference && !ordCoveredBySummary(sources[i].Ord, summary) {
 			sources[i].Disposition = messageview.ContinuationSourceReference
 			sources[i].SummaryEvicted = true
 			evicted[i] = true
