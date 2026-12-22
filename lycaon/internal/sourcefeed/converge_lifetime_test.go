@@ -132,8 +132,8 @@ func TestWatchLifetimeStopJoinsConvergerPublication(t *testing.T) {
 }
 
 type embeddedWatchHost struct {
-	watches WatchLifetime
-	marker  [64]byte
+	projectID string
+	watches   WatchLifetime
 }
 
 type manualConvergerTimer struct {
@@ -204,11 +204,11 @@ func TestWatchLifetimeWaitJoinsRemovedConvergerBeforeHostRelease(t *testing.T) {
 	t.Cleanup(finish)
 
 	stopAndWaitWithBlockedFlush := func() weak.Pointer[embeddedWatchHost] {
-		host := &embeddedWatchHost{}
+		host := &embeddedWatchHost{projectID: "removed-converger-drain"}
 		roots := []RootSpec{{ID: "root", WorkspaceID: "ws", Path: t.TempDir()}}
-		EnsureProjectWatch(t.Context(), &host.watches, "removed-converger-drain", "", roots, func(context.Context, string, ExternalBatch) {})
+		EnsureProjectWatch(t.Context(), &host.watches, host.projectID, "", roots, func(context.Context, string, ExternalBatch) {})
 		watchRegMu.Lock()
-		c := watchers[watchKey{"removed-converger-drain", ""}].changes
+		c := watchers[watchKey{host.projectID, ""}].changes
 		watchRegMu.Unlock()
 
 		scheduled := installManualTimer(c)
@@ -256,11 +256,11 @@ func TestWatchLifetimeWaitJoinsFiredTimerAfterClose(t *testing.T) {
 	t.Cleanup(release)
 
 	stopAndWaitWithFiredTimer := func() weak.Pointer[embeddedWatchHost] {
-		host := &embeddedWatchHost{}
+		host := &embeddedWatchHost{projectID: "fired-timer-drain"}
 		roots := []RootSpec{{ID: "root", WorkspaceID: "ws", Path: t.TempDir()}}
-		EnsureProjectWatch(t.Context(), &host.watches, "fired-timer-drain", "", roots, func(context.Context, string, ExternalBatch) {})
+		EnsureProjectWatch(t.Context(), &host.watches, host.projectID, "", roots, func(context.Context, string, ExternalBatch) {})
 		watchRegMu.Lock()
-		c := watchers[watchKey{"fired-timer-drain", ""}].changes
+		c := watchers[watchKey{host.projectID, ""}].changes
 		watchRegMu.Unlock()
 
 		c.mu.Lock()
@@ -315,7 +315,7 @@ func TestWatchLifetimeConcurrentStopAndWaitDrainsRemovedWatch(t *testing.T) {
 	t.Cleanup(finishFlush)
 
 	runInterleaved := func() weak.Pointer[embeddedWatchHost] {
-		host := &embeddedWatchHost{}
+		host := &embeddedWatchHost{projectID: "concurrent-stop-wait"}
 		var snapshotCalls sync.Mutex
 		calls := 0
 		host.watches.mu.Lock()
@@ -341,9 +341,9 @@ func TestWatchLifetimeConcurrentStopAndWaitDrainsRemovedWatch(t *testing.T) {
 		testutil.AwaitClosed(t, "wait took initial snapshot", firstSnapshotted)
 
 		roots := []RootSpec{{ID: "root", WorkspaceID: "ws", Path: t.TempDir()}}
-		EnsureProjectWatch(t.Context(), &host.watches, "concurrent-stop-wait", "", roots, func(context.Context, string, ExternalBatch) {})
+		EnsureProjectWatch(t.Context(), &host.watches, host.projectID, "", roots, func(context.Context, string, ExternalBatch) {})
 		watchRegMu.Lock()
-		c := watchers[watchKey{"concurrent-stop-wait", ""}].changes
+		c := watchers[watchKey{host.projectID, ""}].changes
 		watchRegMu.Unlock()
 
 		scheduled := installManualTimer(c)
@@ -395,11 +395,11 @@ func TestWatchLifetimeWaitJoinsInFlightStopClose(t *testing.T) {
 	t.Cleanup(finishClose)
 
 	runDuringStopClose := func() weak.Pointer[embeddedWatchHost] {
-		host := &embeddedWatchHost{}
+		host := &embeddedWatchHost{projectID: "inflight-stop-close"}
 		roots := []RootSpec{{ID: "root", WorkspaceID: "ws", Path: t.TempDir()}}
-		EnsureProjectWatch(t.Context(), &host.watches, "inflight-stop-close", "", roots, func(context.Context, string, ExternalBatch) {})
+		EnsureProjectWatch(t.Context(), &host.watches, host.projectID, "", roots, func(context.Context, string, ExternalBatch) {})
 		watchRegMu.Lock()
-		c := watchers[watchKey{"inflight-stop-close", ""}].changes
+		c := watchers[watchKey{host.projectID, ""}].changes
 		watchRegMu.Unlock()
 
 		installManualTimer(c)
