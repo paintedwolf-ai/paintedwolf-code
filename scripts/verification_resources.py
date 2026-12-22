@@ -110,7 +110,10 @@ EXCLUSIVE = {"locks": ["*"], "shared_locks": [], "workers": "all"}
 
 def admission_identity(entry):
     """Only the resource requirements identify interchangeable admissions."""
-    return {"locks": entry["locks"], "shared_locks": entry["shared_locks"], "workers": entry["workers"]}
+    identity = {key: entry[key] for key in ("locks", "shared_locks", "workers")}
+    if "floor" in entry:
+        identity["floor"] = entry["floor"]
+    return identity
 
 
 def profile(stage, catalog):

@@ -37,11 +37,6 @@ type migratedChangedPathSummary struct {
 	Omitted            int                        `json:"omitted,omitempty"`
 }
 
-func (s migratedChangedPathSummary) empty() bool {
-	return s.Files == 0 && s.Deleted == 0 && s.Directories == 0 &&
-		len(s.Groups) == 0 && len(s.Sample) == 0 && s.Omitted == 0
-}
-
 func summarizeMigratedPaths(paths, suggested []string) migratedChangedPathSummary {
 	seen := make(map[string]struct{}, len(paths))
 	kept := make([]string, 0, len(paths))

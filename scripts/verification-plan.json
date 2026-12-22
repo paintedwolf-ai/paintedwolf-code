@@ -2161,7 +2161,6 @@
         "scripts/codegen-den-wire.sh",
         "scripts/repo-snapshot-lock.sh",
         "scripts/snapshot-publish.sh",
-        "lycaon/pkg/api/types_index.generated_test.go",
         "lycaon-den/src/api/operations.generated.ts",
         "lycaon-den/src/api/vocab.generated.ts",
         "lycaon-den/src/api/schema-bounds.generated.ts",
