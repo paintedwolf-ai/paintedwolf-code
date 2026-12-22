@@ -151,7 +151,7 @@ fi
 	testutil.FailErr(t, "close own terminal", err)
 }
 
-func verifyTerminalInputCompletion(t *testing.T, registry *tools.Registry, f *programtest.Fixture, tc tools.ToolContext, handle string, gate *os.File) {
+func verifyTerminalInputCompletion(t *testing.T, registry *tools.DefaultRegistry, f *programtest.Fixture, tc tools.ToolContext, handle string, gate *os.File) {
 	t.Helper()
 	sendRaw, err := registry.Run(t.Context(), terminal.SendToolName, map[string]any{"id": handle, "input": "interactive{Enter}"}, tc)
 	testutil.FailErr(t, "send terminal input", err)
