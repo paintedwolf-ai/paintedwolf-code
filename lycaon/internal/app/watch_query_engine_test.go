@@ -280,6 +280,7 @@ func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.
 	sessions := sessionstore.NewSQL(store)
 	projects := project.NewSQLRegistry(store)
 	testdbseed.InsertProject(t, store, testdbseed.DefaultProjectID)
+	testdbseed.InsertProjectRoot(t, store, testdbseed.DefaultProjectID, t.TempDir())
 
 	sess, err := sessions.Sessions.Create(ctx, wire.CreateSessionRequest{
 		ProjectID: testdbseed.DefaultProjectID,
