@@ -55,7 +55,7 @@ require (
 	github.com/odvcencio/gotreesitter v0.52.0
 	github.com/ossf/osv-schema/bindings/go v0.0.0-20261105212355-7e336cc6dabe
 	github.com/owenrumney/go-sarif/v2 v2.3.3
-	github.com/paintedwolf-ai/snib v0.1.1-0.20261222025841-16655b971744
+	github.com/paintedwolf-ai/snib v0.1.1-0.20261222055747-e11af6db1f64
 	github.com/pandatix/go-cvss v0.6.4
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/phpdave11/gofpdf v1.4.3
