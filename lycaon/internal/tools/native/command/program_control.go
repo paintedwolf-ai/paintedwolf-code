@@ -211,6 +211,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	}
 	outClass := classifyOutputStream(streams.Output)
 	errClass := classifyOutputStream(streams.Error)
+	ctx = withOutputStreamClasses(ctx, outClass, errClass)
 	streams, retain, captureErr := d.run.childOutputs(ctx, request, streams)
 	if captureErr != nil {
 		d.run.finishOpTracker(ctx, tracker, outClass, false, errClass, false)

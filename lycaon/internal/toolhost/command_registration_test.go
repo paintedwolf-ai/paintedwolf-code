@@ -100,6 +100,6 @@ func registerCommandTools(
 	commandOutputTool **command.CommandOutputTool,
 	commandStopTool **command.CommandStopTool,
 ) error {
-	var pyRunner *portablePythonRunner
+	var pyRunner *PortablePythonRunner
 	return registerCommandToolsWithPython(reg, runner, boundary, nil, commandTool, verifyTool, commandOutputTool, commandStopTool, &pyRunner)
 }

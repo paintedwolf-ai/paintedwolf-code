@@ -19,6 +19,29 @@ type outputStreamClass struct {
 	redirectOperator string
 }
 
+func (c outputStreamClass) feedsDownstream() bool {
+	return c.piped || c.redirectPath != ""
+}
+
+type outputStreamClassesKey struct{}
+
+type outputStreamClasses struct {
+	stdout outputStreamClass
+	stderr outputStreamClass
+}
+
+func withOutputStreamClasses(ctx context.Context, outClass, errClass outputStreamClass) context.Context {
+	return context.WithValue(ctx, outputStreamClassesKey{}, outputStreamClasses{stdout: outClass, stderr: errClass})
+}
+
+func outputStreamClassesFromContext(ctx context.Context) (outputStreamClass, outputStreamClass, bool) {
+	if ctx == nil {
+		return outputStreamClass{}, outputStreamClass{}, false
+	}
+	classes, ok := ctx.Value(outputStreamClassesKey{}).(outputStreamClasses)
+	return classes.stdout, classes.stderr, ok
+}
+
 type trackedStagedOutput struct {
 	commandprogram.StagedOutput
 	path     string
@@ -117,10 +140,14 @@ func classifyOutputStream(w io.Writer) outputStreamClass {
 	if w == nil || w == io.Discard {
 		return outputStreamClass{}
 	}
-	if _, ok := locatedRoot(w).(*programStream); ok {
+	root := locatedRoot(w)
+	if root == nil || root == io.Discard {
+		return outputStreamClass{}
+	}
+	if _, ok := root.(*programStream); ok {
 		return outputStreamClass{topLevel: true}
 	}
-	if staged, ok := w.(*trackedStagedOutput); ok {
+	if staged, ok := root.(*trackedStagedOutput); ok {
 		return outputStreamClass{redirectPath: staged.path, redirectOperator: staged.operator}
 	}
 	return outputStreamClass{piped: true}
@@ -198,8 +225,16 @@ func locatedRoot(writer io.Writer) io.Writer {
 		switch w := writer.(type) {
 		case countingMappedWriter:
 			writer = w.counter.w
+		case *countingStreamWriter:
+			writer = w.w
 		case *childStreamView:
 			writer = w.target
+		case interface{ Unwrap() io.Writer }:
+			next := w.Unwrap()
+			if next == nil || next == writer {
+				return writer
+			}
+			writer = next
 		default:
 			return writer
 		}

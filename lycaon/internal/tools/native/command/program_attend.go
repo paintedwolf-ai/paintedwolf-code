@@ -1,10 +1,13 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -164,12 +167,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		}
 	}
 	e.call.detach()
-	if out := e.callTC.Effects.Out; out != nil {
-		program := e.run.tc.Effects.Out
-		out.MergeChild(program, tools.MergeProgram)
-		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
-		out.ProgramRefusal = program.ProgramRefusal
-	}
+	copyProgramEnvelope(e.callTC.Effects.Out, e.run.tc.Effects.Out)
 	r.reviewProgramPathRefusals(callCtx, e.run)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateGitNoRepository(e)
@@ -421,6 +419,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		return programSettlement{}, err
 	}
 	outcome.Refusal = refusal
+	attachPythonStageRuntimes(run.tc.Effects.Out, &outcome)
 	if refusal != nil && outcome.State == "rejected" {
 		run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{
 			Code:            refusal.Code,
@@ -448,6 +447,50 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		releaseFeedback()
 	}
 	return settlement, nil
+}
+
+func copyProgramEnvelope(out, program *tools.ToolInvocationOut) {
+	if out == nil || program == nil {
+		return
+	}
+	out.MergeChild(program, tools.MergeProgram)
+	out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
+	out.ProgramRefusal = program.ProgramRefusal
+	if out.PythonReceiptID == "" && program.PythonReceiptID != "" {
+		out.PythonReceiptID = program.PythonReceiptID
+	}
+}
+
+func attachPythonStageRuntimes(out *tools.ToolInvocationOut, outcome *ProgramOutcome) {
+	if out == nil || outcome == nil {
+		return
+	}
+	out.WithLock(func(o *tools.ToolInvocationOut) {
+		if len(o.Facts.PythonStageRuntimes) == 0 {
+			return
+		}
+		runtimes := append([]guidance.PythonStageRuntimeFact(nil), o.Facts.PythonStageRuntimes...)
+		slices.SortFunc(runtimes, comparePythonStageRuntimeFact)
+		outcome.PythonRuntimes = runtimes
+		if o.PythonReceiptID == "" {
+			for _, rt := range runtimes {
+				if id := strings.TrimSpace(rt.ReceiptID); id != "" {
+					o.PythonReceiptID = id
+					break
+				}
+			}
+		}
+	})
+}
+
+func comparePythonStageRuntimeFact(a, b guidance.PythonStageRuntimeFact) int {
+	if c := cmp.Compare(a.StageExecutionID, b.StageExecutionID); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.ExecutionID, b.ExecutionID); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.ReceiptID, b.ReceiptID)
 }
 
 // programLifetime releases a program's plan and frame once both the tool call
