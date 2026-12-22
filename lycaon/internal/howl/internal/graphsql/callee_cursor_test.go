@@ -71,6 +71,7 @@ func TestCalleeCursorPinsSnapshotAcrossInterleavedQuery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query alpha: %v", err)
 	}
+	defer rowsA.Close()
 	if !rowsA.Next() {
 		t.Fatalf("expected first row for alpha: %v", rowsA.Err())
 	}
@@ -90,12 +91,16 @@ func TestCalleeCursorPinsSnapshotAcrossInterleavedQuery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query beta: %v", err)
 	}
+	defer rowsB.Close()
 	var gotB []string
 	for rowsB.Next() {
 		if err := rowsB.Scan(&caller, &callee); err != nil {
 			t.Fatalf("scan beta: %v", err)
 		}
 		gotB = append(gotB, caller+"|"+callee)
+	}
+	if err := rowsB.Err(); err != nil {
+		t.Fatalf("rowsB err: %v", err)
 	}
 	if err := rowsB.Close(); err != nil {
 		t.Fatalf("close beta: %v", err)
