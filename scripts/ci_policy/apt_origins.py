@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 APT_ROOT = Path(os.environ.get("PW_APT_ROOT", "/etc/apt"))
 ATTEMPT_SECONDS = 100
 RESOLVE_SECONDS = 10
+APT_GET = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get"]
 OPTIONS = ["-o", "Acquire::Retries=1", "-o", "Acquire::http::Timeout=10", "-o", "Acquire::https::Timeout=10"]
 # Every origin serves the same suites, and apt checks them against the Ubuntu archive keys.
 FAMILIES = {
@@ -43,8 +44,8 @@ next_stage = 0
 
 
 def apt_get(*arguments):
-    command = ["sudo", "timeout", "--kill-after=10s", f"{ATTEMPT_SECONDS}s", "env", "DEBIAN_FRONTEND=noninteractive",
-               "apt-get", *OPTIONS, *arguments]
+    """Bound index and archive acquisition to one mirror attempt."""
+    command = ["sudo", "timeout", "--kill-after=10s", f"{ATTEMPT_SECONDS}s", *APT_GET, *OPTIONS, *arguments]
     result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     sys.stdout.write(result.stdout)
     sys.stdout.flush()
@@ -158,11 +159,18 @@ def install(packages, recommends=True):
     if not packages:
         return
     arguments = ["--yes", *([] if recommends else ["--no-install-recommends"]), "install", "--", *packages]
-    result = apt_get(*arguments)
-    if result.returncode != 0 and fail_over():
-        update()
-        result = apt_get(*arguments)
-    if result.returncode != 0:
+    fetch = ["--download-only", *arguments]
+    result = apt_get(*fetch)
+    if result.returncode:
+        if (result.returncode == 124 or ubuntu_failures(result.stdout)) and fail_over():
+            update()
+            result = apt_get(*fetch)
+        if result.returncode:
+            raise RuntimeError(f"apt-get download failed with exit {result.returncode}")
+
+    # Enter dpkg once, outside the mirror timeout, with the same dependency selection.
+    result = subprocess.run(["sudo", *APT_GET, "--no-download", *arguments])
+    if result.returncode:
         raise RuntimeError(f"apt-get install failed with exit {result.returncode}")
 
 
