@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
@@ -56,10 +57,18 @@ func TestBoundedSymbolSemanticsMatchReferenceBeforeCapacity(t *testing.T) {
 
 func TestSymbolCancellationPreservesProgressAndContentChangeInvalidatesIt(t *testing.T) {
 	e, p, leg := symbolProgressFixture(t, 60)
+	root := p.Roots[0]
+	repochangetest.Watch(t, root.Path)
+	settle := func() {
+		t.Helper()
+		repochangetest.SettleWatch(t, root.Path)
+		testutil.FailErr(t, "await stable symbol input", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}))
+	}
+	settle()
 	first, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 	testutil.FailErr(t, "start bounded query", err)
-	if len(first.Hits) >= 60 {
-		t.Fatal("fixture did not cross an outline bound")
+	if len(first.Hits) != 48 {
+		t.Fatalf("first pass hits=%d issues=%+v", len(first.Hits), first.Issues)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -72,14 +81,23 @@ func TestSymbolCancellationPreservesProgressAndContentChangeInvalidatesIt(t *tes
 	if len(complete.Hits) != 60 || len(complete.Issues) != 0 {
 		t.Fatalf("cancellation discarded progress: %+v", complete)
 	}
-	replaceSymbolInput(t, p.Roots[0].Path, "f000.go", "package p\nfunc Replacement() {}\n")
-	for attempt := range 4 {
+	old, err := symbolStamp(t.Context(), p, nil)
+	testutil.FailErr(t, "stamp original declarations", err)
+	replaceSymbolInput(t, root.Path, "f000.go", "package p\nfunc Replacement() {}\n")
+	if symbolEpochsCurrent(old) {
+		t.Fatal("mutation retained old proof before watcher settlement")
+	}
+	settle()
+	for attempt := range 2 {
 		changed, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 		testutil.FailErr(t, "search changed content", err)
 		for _, hit := range changed.Hits {
 			if hit.Path == "f000.go" {
 				t.Fatalf("attempt %d retained invalid declaration: %+v", attempt, hit)
 			}
+		}
+		if attempt == 0 && len(changed.Hits) != 48 {
+			t.Fatalf("expected restarted bounded scan, hits=%d issues=%+v", len(changed.Hits), changed.Issues)
 		}
 		if len(changed.Issues) == 0 {
 			if len(changed.Hits) != 59 {

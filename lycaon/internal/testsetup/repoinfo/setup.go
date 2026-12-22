@@ -32,21 +32,35 @@ func NewProvider(t testing.TB) repoinfo.Provider {
 	return provider
 }
 
-// AwaitBrief accepts settled summaries even when coverage has omissions.
-func AwaitBrief(ctx context.Context, p repoinfo.Provider, projectDir string) (*repoinfo.Brief, error) {
+// AwaitBrief waits for a settled summary, accepting recorded omissions. It
+// joins the provider's scheduled work rather than polling, is bounded only by
+// the test deadline, and fails at once if an unsettled brief has no work that
+// could settle it.
+func AwaitBrief(t testing.TB, p repoinfo.Provider, projectDir string) *repoinfo.Brief {
+	t.Helper()
+	ctx := t.Context()
+	if bounded, ok := t.(interface{ Deadline() (time.Time, bool) }); ok {
+		if deadline, ok := bounded.Deadline(); ok {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, deadline)
+			defer cancel()
+		}
+	}
 	p.Warm(projectDir)
 	for {
+		idle, epoch := !p.Busy(), p.Epoch()
 		brief, err := p.Brief(ctx, projectDir)
 		if err != nil {
-			return nil, err
+			t.Fatalf("read the repository brief for %s: %v", projectDir, err)
 		}
-		if brief != nil && brief.Materialized && !brief.Refreshing {
-			return brief, nil
+		if repoinfo.Settled(brief) {
+			return brief
 		}
-		select {
-		case <-ctx.Done():
-			return brief, ctx.Err()
-		case <-time.After(10 * time.Millisecond):
+		if idle && !p.Busy() && p.Epoch() == epoch {
+			t.Fatalf("the repository brief for %s is unsettled and no background work can settle it before measurement pacing allows: %+v", projectDir, *brief)
+		}
+		if err := p.Wait(ctx); err != nil {
+			t.Fatalf("the repository brief for %s did not settle: %v; last brief %+v", projectDir, err, *brief)
 		}
 	}
 }

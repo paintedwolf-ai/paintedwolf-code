@@ -196,17 +196,6 @@ func (s *structuralCheckpoint) Drained() bool {
 	return s.drained
 }
 
-func (s *structuralCheckpoint) Status() (<-chan struct{}, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.done, s.lastError
-}
-
-func (s *structuralCheckpoint) Active() bool {
-	done, _ := s.Status()
-	return done != nil
-}
-
 // The recursive range fingerprint excludes generation and observation clocks.
 func structuralCheckpointFingerprint(ctx context.Context, generation *structuralGeneration) (pagedview.Fingerprint, error) {
 	root, _, err := generation.directories.Get(ctx, ".")
