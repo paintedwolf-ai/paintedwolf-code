@@ -1,6 +1,7 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -40,6 +41,8 @@ func planOperation(ctx context.Context, dir string, req OperationRequest) (opera
 		default:
 			err = p.checkout(ctx, dir)
 		}
+	case "restore":
+		err = p.restorePaths()
 	case "merge":
 		err = p.merge(ctx, dir)
 	case "stash":
@@ -128,7 +131,11 @@ func (p *operationPlan) merge(ctx context.Context, dir string) error {
 		if message == "" {
 			message = "Merge " + r.Ref
 		}
-		p.args = []string{"merge", flag, "--no-edit", "--no-autostash"}
+		autostashFlag := "--no-autostash"
+		if r.Autostash {
+			autostashFlag = "--autostash"
+		}
+		p.args = []string{"merge", flag, "--no-edit", autostashFlag}
 		if r.NoCommit {
 			p.args = append(p.args, "--no-commit")
 		}
@@ -212,6 +219,14 @@ func (p *operationPlan) run(ctx context.Context, dir string) ([]byte, int, error
 		return gitexec.RunTo(ctx, dir, p.args, p.opts, io.Discard)
 	case "stage":
 		return p.runStage(ctx, dir)
+	case "merge":
+		var stdout bytes.Buffer
+		diag, code, err := gitexec.RunTo(ctx, dir, p.args, p.opts, &stdout)
+		combined := stdout.Bytes()
+		if len(diag) > 0 {
+			combined = append(combined, diag...)
+		}
+		return combined, code, err
 	}
 	return gitexec.Run(ctx, dir, p.args, p.opts)
 }

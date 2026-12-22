@@ -72,7 +72,14 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 		var precondition *git.OperationError
 		if errors.As(err, &precondition) {
 			paths := precondition.Paths[:min(len(precondition.Paths), 80)]
-			return result, &toolrejection.ToolReject{Code: precondition.Code(), Data: map[string]any{"reason": precondition.Reason, "paths": precondition.Paths, "path": strings.Join(paths, ", "), "tool": tool}}
+			data := map[string]any{"reason": precondition.Reason, "paths": precondition.Paths, "path": strings.Join(paths, ", "), "tool": tool}
+			if precondition.ObjectID != "" {
+				data["git_autostash_oid"] = precondition.ObjectID
+			}
+			if precondition.Reason == "merge_autostash_invalid" {
+				data["git_autostash_invalid"] = true
+			}
+			return result, &toolrejection.ToolReject{Code: precondition.Code(), Data: data}
 		}
 		return result, err
 	}

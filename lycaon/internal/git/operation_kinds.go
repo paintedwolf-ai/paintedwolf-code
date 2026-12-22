@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
@@ -25,6 +26,13 @@ var sequenceState = []string{"sequencer", "CHERRY_PICK_HEAD", "REVERT_HEAD", "re
 // operation of its own kind.
 func (r OperationRequest) continuing() bool {
 	return r.Action == "continue" || r.Action == "abort" || r.Action == "skip"
+}
+
+// resolvesConflictSide reports a worktree checkout or restore that selects
+// stage 2 (--ours) or stage 3 (--theirs) from an unmerged index.
+func (r OperationRequest) resolvesConflictSide() bool {
+	return (r.Kind == "restore" || (r.Kind == "checkout" && r.Action == "paths")) &&
+		(r.ConflictSide == "ours" || r.ConflictSide == "theirs")
 }
 
 // validRepositoryPaths admits repository-relative pathspecs; "." is the
@@ -123,8 +131,8 @@ func (p *operationPlan) clean() error {
 	return nil
 }
 
-// checkoutPaths writes paths from the index, or from a pinned commit into
-// both index and work tree (git checkout [REF] -- PATH).
+// checkoutPaths writes paths from the index, from a selected conflict stage,
+// or from a pinned commit into both index and work tree.
 func (p *operationPlan) checkoutPaths(ctx context.Context, dir string) error {
 	r := p.request
 	if len(r.Paths) == 0 {
@@ -133,16 +141,75 @@ func (p *operationPlan) checkoutPaths(ctx context.Context, dir string) error {
 	if err := validRepositoryPaths(r.Paths, true); err != nil {
 		return err
 	}
-	p.args = []string{"checkout", "--no-recurse-submodules"}
-	if r.Ref != "" {
-		oid, err := p.pin(ctx, dir, r.Ref)
-		if err != nil {
-			return err
+	switch r.ConflictSide {
+	case "":
+		p.args = []string{"checkout", "--no-recurse-submodules"}
+		if r.Ref != "" {
+			oid, err := p.pin(ctx, dir, r.Ref)
+			if err != nil {
+				return err
+			}
+			p.args = append(p.args, oid)
 		}
-		p.args = append(p.args, oid)
+	case "ours", "theirs":
+		if r.Ref != "" {
+			return operationRefusal("conflict_side_with_ref")
+		}
+		p.args = []string{"--literal-pathspecs", "checkout", "--no-recurse-submodules", "--" + r.ConflictSide}
+	default:
+		return operationRefusal("invalid_conflict_side")
 	}
 	p.args = append(append(p.args, "--"), r.Paths...)
 	return nil
+}
+
+// restorePaths writes worktree paths from the selected conflict index stage.
+func (p *operationPlan) restorePaths() error {
+	r := p.request
+	if len(r.Paths) == 0 {
+		return operationRefusal("explicit_paths_required")
+	}
+	if err := validRepositoryPaths(r.Paths, true); err != nil {
+		return err
+	}
+	if r.ConflictSide != "ours" && r.ConflictSide != "theirs" {
+		return operationRefusal("invalid_conflict_side")
+	}
+	if r.Ref != "" {
+		return operationRefusal("conflict_side_with_ref")
+	}
+	p.args = append([]string{"--literal-pathspecs", "restore", "--" + r.ConflictSide, "--worktree", "--"}, r.Paths...)
+	return nil
+}
+
+// isStashCommit reports whether oid has Git's stash commit parent graph: two or
+// three parents where the second (index) commit has only the first parent, and
+// an optional third (untracked) commit is a root commit.
+func isStashCommit(ctx context.Context, dir, oid string) bool {
+	out, code, err := gitexec.Run(ctx, dir, []string{"rev-list", "--parents", "-n", "1", "--end-of-options", oid}, hermeticOpts(0))
+	if err != nil || code != 0 {
+		return false
+	}
+	parents := strings.Fields(strings.TrimSpace(string(out)))
+	if len(parents) != 3 && len(parents) != 4 {
+		return false
+	}
+	base, indexCommit := parents[1], parents[2]
+	idxOut, idxCode, idxErr := gitexec.Run(ctx, dir, []string{"rev-list", "--parents", "-n", "1", "--end-of-options", indexCommit}, hermeticOpts(0))
+	if idxErr != nil || idxCode != 0 {
+		return false
+	}
+	idxParents := strings.Fields(strings.TrimSpace(string(idxOut)))
+	if len(idxParents) != 2 || idxParents[1] != base {
+		return false
+	}
+	if len(parents) == 4 {
+		uOut, uCode, uErr := gitexec.Run(ctx, dir, []string{"rev-list", "--parents", "-n", "1", "--end-of-options", parents[3]}, hermeticOpts(0))
+		if uErr != nil || uCode != 0 || len(strings.Fields(strings.TrimSpace(string(uOut)))) != 1 {
+			return false
+		}
+	}
+	return true
 }
 
 // detach checks out a pinned commit with HEAD detached.
@@ -219,7 +286,7 @@ func sequenceInProgress(repo gitrepo.Repo) (string, error) {
 }
 
 // copySequenceState carries the interrupted operation into the rehearsal.
-func (p *preparedOperation) copySequenceState(repo gitrepo.Repo, scratch string) error {
+func (p *preparedOperation) copySequenceState(ctx context.Context, repo gitrepo.Repo, scratch string) error {
 	for _, name := range sequenceState {
 		source := filepath.Join(repo.GitDir, name)
 		info, err := os.Lstat(source)
@@ -248,6 +315,53 @@ func (p *preparedOperation) copySequenceState(repo gitrepo.Repo, scratch string)
 		if err != nil {
 			return err
 		}
+	}
+	if p.request.Kind == "rebase" {
+		return p.bindRebaseHeadRef(ctx, repo, scratch)
+	}
+	return nil
+}
+
+// bindRebaseHeadRef reads the already-copied confined rebase head-name snapshot,
+// binds the live path's validation expectation (including absence) to that
+// snapshot rather than rereading the live file, validates a full branch ref
+// (or detached HEAD), pins it for post-review revalidation, and materializes
+// that branch ref in scratch.
+func (p *preparedOperation) bindRebaseHeadRef(ctx context.Context, repo gitrepo.Repo, scratch string) error {
+	for _, dirName := range []string{"rebase-merge", "rebase-apply"} {
+		copied, err := readRestoreContent(filepath.Join(scratch, ".git", dirName, "head-name"))
+		if err != nil {
+			return err
+		}
+		expected := copied
+		expected.Bytes = nil
+		p.inputs[filepath.Join(repo.GitDir, dirName, "head-name")] = expected
+		if !copied.Exists {
+			continue
+		}
+		headRef := strings.TrimSpace(string(copied.Bytes))
+		if headRef == "detached HEAD" {
+			return nil
+		}
+		branch, ok := strings.CutPrefix(headRef, "refs/heads/")
+		if !ok || branch == "" {
+			return operationRefusal("invalid_rebase_head")
+		}
+		if err := validateGitRef(branch, "branch"); err != nil {
+			return operationRefusal("invalid_rebase_head")
+		}
+		if _, err := restoreGit(ctx, repo.Root, hermeticOpts(0), "check-ref-format", headRef); err != nil {
+			return operationRefusal("invalid_rebase_head")
+		}
+		oid, err := ResolveOptionalObject(ctx, repo.Root, headRef)
+		if err != nil {
+			return err
+		}
+		if oid == "" {
+			return operationRefusal("branch_missing")
+		}
+		p.refs[headRef] = oid
+		return writeScratchRef(scratch, headRef, oid)
 	}
 	return nil
 }

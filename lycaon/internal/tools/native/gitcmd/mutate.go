@@ -76,7 +76,7 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 	case "git commit":
 		res, err = runCommit(ctx, p, scopedTC, dir, repo, out, stderr)
 	case "git restore":
-		res, err = runRestore(ctx, p, scopedTC, dir, repo, stderr)
+		res, err = runRestore(ctx, p, scopedTC, dir, repo, out, stderr)
 	case "git checkout":
 		res, err = runCheckout(ctx, p, scopedTC, dir, repo, out, stderr)
 	case "git switch":
@@ -218,7 +218,26 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
 }
 
-func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, stderr io.Writer) (toolcontract.ProducerResult, error) {
+func conflictSide(bound commandprogram.BoundArgv) string {
+	if has(bound, "--ours") {
+		return "ours"
+	}
+	if has(bound, "--theirs") {
+		return "theirs"
+	}
+	return ""
+}
+
+func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
+	if side := conflictSide(p.Argv); side != "" {
+		paths, err := repoRelPaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values())
+		if err != nil {
+			return settleMutationError(err, toolcontract.NoEffect)
+		}
+		mut := p.mutations()
+		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "restore", ConflictSide: side, Paths: paths})
+		return settleOperate(ctx, p, res, out, stderr, false, err)
+	}
 	source, _ := optionValue(p.Argv, "-s")
 	staged := has(p.Argv, "-S")
 	worktree := has(p.Argv, "-W")
@@ -253,6 +272,22 @@ func runCheckout(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 			ref = "HEAD"
 		}
 		req = git.OperationRequest{Kind: "checkout", Action: "detach", Ref: ref}
+	case conflictSide(p.Argv) != "":
+		if p.Argv.EndOfOptions && len(before) > 0 {
+			return settleMutationError(operandInvalid(p.command.spec, before[0], "--ours or --theirs cannot be used with a REF"), toolcontract.NoEffect)
+		}
+		rawPaths := after
+		if !p.Argv.EndOfOptions {
+			rawPaths = before
+		}
+		if len(rawPaths) == 0 {
+			return settleMutationError(operandInvalid(p.command.spec, p.command.spec.Name, "at least one PATH"), toolcontract.NoEffect)
+		}
+		paths, err := repoRelPaths(ctx, p, dir, repo.Root, rawPaths)
+		if err != nil {
+			return settleMutationError(err, toolcontract.NoEffect)
+		}
+		req = git.OperationRequest{Kind: "checkout", Action: "paths", ConflictSide: conflictSide(p.Argv), Paths: paths}
 	case p.Argv.EndOfOptions && len(after) > 0:
 		if len(before) > 1 {
 			return settleMutationError(operandInvalid(p.command.spec, before[1], "at most one REF before --"), toolcontract.NoEffect)
@@ -319,7 +354,7 @@ func runMerge(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 		mode = "ff_only"
 	}
 	msg, _ := optionValue(p.Argv, "-m")
-	req := git.OperationRequest{Kind: "merge", Action: action, Mode: mode, NoCommit: has(p.Argv, "--no-commit"), Message: msg, Ref: firstOrEmpty(p.Argv.Operands().Values())}
+	req := git.OperationRequest{Kind: "merge", Action: action, Mode: mode, NoCommit: has(p.Argv, "--no-commit"), Autostash: has(p.Argv, "--autostash"), Message: msg, Ref: firstOrEmpty(p.Argv.Operands().Values())}
 	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, req)
 	return settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), err)

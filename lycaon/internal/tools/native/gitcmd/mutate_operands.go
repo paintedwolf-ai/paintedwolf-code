@@ -57,6 +57,17 @@ func commitOperands(spec toolcontract.CommandSpecification, bound commandprogram
 }
 
 func restoreOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
+	if has(bound, "--ours") && has(bound, "--theirs") {
+		return operandInvalid(spec, "--theirs", "either --ours or --theirs, not both")
+	}
+	if has(bound, "--ours") || has(bound, "--theirs") {
+		if has(bound, "-s") {
+			return operandInvalid(spec, "--source", "--ours or --theirs cannot be used with --source")
+		}
+		if has(bound, "-S") {
+			return operandInvalid(spec, "--staged", "--ours or --theirs cannot be used with --staged")
+		}
+	}
 	if len(bound.Operands()) == 0 {
 		return operandInvalid(spec, spec.Name, "at least one PATH")
 	}
@@ -64,8 +75,20 @@ func restoreOperands(spec toolcontract.CommandSpecification, bound commandprogra
 }
 
 func checkoutOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
+	if has(bound, "--ours") && has(bound, "--theirs") {
+		return operandInvalid(spec, "--theirs", "either --ours or --theirs, not both")
+	}
 	if has(bound, "-b") && has(bound, "--detach") {
 		return operandInvalid(spec, "--detach", "either -b BRANCH or --detach, not both")
+	}
+	if has(bound, "--ours") || has(bound, "--theirs") {
+		if has(bound, "-b") || has(bound, "--detach") {
+			return operandInvalid(spec, spec.Name, "--ours or --theirs cannot be used with -b or --detach")
+		}
+		if len(bound.Operands()) == 0 {
+			return operandInvalid(spec, spec.Name, "at least one PATH")
+		}
+		return nil
 	}
 	if has(bound, "-b") || has(bound, "--detach") {
 		if bound.EndOfOptions || len(bound.Operands()) > 1 {
@@ -99,12 +122,15 @@ func mergeOperands(spec toolcontract.CommandSpecification, bound commandprogram.
 	if has(bound, "--continue") && has(bound, "--abort") {
 		return operandInvalid(spec, "--abort", "either --continue or --abort, not both")
 	}
+	if has(bound, "--autostash") && has(bound, "--no-autostash") {
+		return operandInvalid(spec, "--no-autostash", "either --autostash or --no-autostash, not both")
+	}
 	modes := countFlags(bound, "--ff", "--no-ff", "--ff-only")
 	if modes > 1 {
 		return operandInvalid(spec, spec.Name, "at most one merge fast-forward mode")
 	}
 	if has(bound, "--continue") || has(bound, "--abort") {
-		if len(bound.Operands()) > 0 || modes > 0 || has(bound, "--no-commit") {
+		if len(bound.Operands()) > 0 || modes > 0 || has(bound, "--no-commit") || has(bound, "--autostash") || has(bound, "--no-autostash") {
 			return operandInvalid(spec, spec.Name, "--continue or --abort without REF or mode flags")
 		}
 		return nil
@@ -250,7 +276,7 @@ func effectMode(spec toolcontract.CommandSpecification, c *command, bound comman
 		}
 		return "worktree"
 	case "git checkout":
-		if !has(bound, "-b") && !has(bound, "--detach") && (len(c.afterDash) > 0 || (len(c.beforeDash) == 1 && c.beforeDash[0] == ".")) {
+		if has(bound, "--ours") || has(bound, "--theirs") || (!has(bound, "-b") && !has(bound, "--detach") && (len(c.afterDash) > 0 || (len(c.beforeDash) == 1 && c.beforeDash[0] == "."))) {
 			return "paths"
 		}
 		return "switch-or-create"
