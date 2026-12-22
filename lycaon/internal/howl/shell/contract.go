@@ -38,10 +38,15 @@ type Invocation struct {
 	// CopyState optionally shares host-invocation copy-refusal and untrusted
 	// state across multiple connections or readers in one invocation.
 	CopyState *CopyState
-	// SessionID and SessionIncarnation bind durable request reservations and
-	// recovery replay to one session incarnation.
+	// SessionID, SessionIncarnation, and Principal bind durable request
+	// reservations and recovery replay to one session incarnation and actor.
 	SessionID          string
 	SessionIncarnation string
+	Principal          string
+	// RequestState optionally shares invocation-wide commit ordinal allocation
+	// and deferred invocation_end settlement across multiple connections.
+	// When nil, CopyState.RequestState() is used.
+	RequestState *RequestInvocationState
 	// WritableRecords declares the record relations writable in this invocation
 	// (empty in Ask mode or for profiles without write reach).
 	WritableRecords map[string]recordrelations.WriteSpec

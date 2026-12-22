@@ -71,8 +71,14 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	if errors.Is(err, errQuit) {
 		err = nil
 	}
-	if err == nil {
-		err = s.settleInvocationEnd(ctx)
+	if s.reqState != nil && s.store.in.RequestSettler != nil {
+		endOutcomes, endErr := s.reqState.SettleInvocationEnd(context.WithoutCancel(ctx), s.store.in.RequestSettler)
+		if len(endOutcomes) > 0 {
+			s.result.RequestCommits = append(s.result.RequestCommits, endOutcomes...)
+		}
+		if endErr != nil {
+			err = errors.Join(err, endErr)
+		}
 	}
 	if err != nil {
 		err = &StatementError{Index: max(1, s.statements), Err: err}
@@ -150,21 +156,27 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 	}
 	metadataOnly := p.Explain != 0 || (len(p.Tokens) > 0 && strings.EqualFold(p.Tokens[0], "pragma"))
 	nonPersistable := nonPersistableRelations(p, deps)
+	var deferredRecordReads []string
 	if p.Persistent() {
 		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
 			return classify(RecordsCopyRefused, copyErr)
 		}
 	} else if !metadataOnly {
 		for _, rel := range nonPersistable {
+			if _, writable := s.store.policy.WritableRecords[rel]; writable {
+				deferredRecordReads = append(deferredRecordReads, rel)
+				continue
+			}
 			s.copyState.RecordRead(rel)
 		}
 	}
 	if p.HasRequestWrites() {
-		if copyErr := s.checkRequestWriteCopyPreStep(p, nonPersistable); copyErr != nil {
+		extNonPersistable := nonPersistableExcludingTargets(nonPersistable, p.RequestWrites)
+		if copyErr := s.checkRequestWriteCopyPreStep(p, extNonPersistable); copyErr != nil {
 			return copyErr
 		}
 		s.records.SetCopyCheck(func(relation string, cols []string, vals map[string]any) error {
-			return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, s.store.in.IsMintedID, nonPersistable)
+			return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, s.store.in.IsMintedID, extNonPersistable)
 		})
 		defer s.records.SetCopyCheck(nil)
 	}
@@ -184,6 +196,13 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 	if s.pendingRollback {
 		s.pendingRollback = false
 		s.rollbackUncommitted(ctx)
+	}
+	if !metadataOnly && !p.HasRequestWrites() {
+		for _, rel := range deferredRecordReads {
+			if s.records.ReadBaseRows(rel) {
+				s.copyState.RecordRead(rel)
+			}
+		}
 	}
 	if execErr != nil {
 		if auto && p.HasRequestWrites() {
@@ -265,6 +284,23 @@ func nonPersistableRelations(p *admit.Plan, deps proof) []string {
 		add(src.Relation)
 	}
 	slices.Sort(out)
+	return out
+}
+
+func nonPersistableExcludingTargets(rels []string, targets map[admit.Object]bool) []string {
+	if len(rels) == 0 || len(targets) == 0 {
+		return rels
+	}
+	targetNames := make(map[string]bool, len(targets))
+	for o := range targets {
+		targetNames[o.Name] = true
+	}
+	var out []string
+	for _, r := range rels {
+		if !targetNames[r] {
+			out = append(out, r)
+		}
+	}
 	return out
 }
 

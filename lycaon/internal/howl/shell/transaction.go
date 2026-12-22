@@ -157,12 +157,14 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		s.rollbackUncommitted(ctx)
 		return classify(RecordsCopyRefused, ref)
 	}
-	if s.records != nil && s.records.HasStagedMutations() {
-		if err := s.settleStagedRecords(ctx); err != nil {
-			s.rollbackUncommitted(ctx)
-			return err
-		}
+	prepared, err := s.prepareStagedRecords(ctx)
+	if err != nil {
+		s.rollbackUncommitted(ctx)
+		return err
 	}
+	defer func() {
+		s.abortPreparedRecords(ctx, prepared)
+	}()
 	reqs := cloneHostRequests(s.store.tx.requests)
 	if len(reqs) > 0 {
 		if s.store.in.ApplyRequests == nil {
@@ -197,7 +199,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
-		return nil
+		return s.commitPreparedRecords(ctx, prepared)
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
@@ -251,6 +253,9 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		return fmt.Errorf("workspace publication: %w", err)
 	}
 	s.store.releaseWriter()
+	if err := s.commitPreparedRecords(ctx, prepared); err != nil {
+		return err
+	}
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: committed partial generation %d\n", commit.Generation)
 	}

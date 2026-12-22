@@ -47,6 +47,7 @@ type CopyState struct {
 	untrusted      bool
 	nextDiscardID  int
 	discards       map[int]func()
+	reqState       *RequestInvocationState
 }
 
 // NewCopyState creates one host-invocation copy state shared across all
@@ -55,7 +56,22 @@ func NewCopyState() *CopyState {
 	return &CopyState{
 		nonPersistable: map[string]bool{},
 		discards:       map[int]func(){},
+		reqState:       NewRequestInvocationState(),
 	}
+}
+
+// RequestState returns the invocation-scoped commit ordinal and deferred
+// settlement state shared across all connections of this invocation.
+func (cs *CopyState) RequestState() *RequestInvocationState {
+	if cs == nil {
+		return nil
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.reqState == nil {
+		cs.reqState = NewRequestInvocationState()
+	}
+	return cs.reqState
 }
 
 // RecordRead records relation in the invocation copy state if it is a

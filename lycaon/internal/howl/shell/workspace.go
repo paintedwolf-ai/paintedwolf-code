@@ -54,13 +54,13 @@ type session struct {
 	result        Result
 	module        *graphsql.Module
 	records       *recordsql.Module
-	copyState              *CopyState
-	unregister             func()
-	inStep                 bool
-	pendingRollback        bool
-	pendingEndReservations []Reservation
-	deadlineAfter          sqlconn.After
-	release                func()
+	copyState       *CopyState
+	reqState        *RequestInvocationState
+	unregister      func()
+	inStep          bool
+	pendingRollback bool
+	deadlineAfter   sqlconn.After
+	release         func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
@@ -123,9 +123,14 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if cs == nil {
 		cs = NewCopyState()
 	}
+	reqState := in.RequestState
+	if reqState == nil {
+		reqState = cs.RequestState()
+	}
 	s := &session{
 		retired:   map[string]bool{},
 		copyState: cs,
+		reqState:  reqState,
 		store:     workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
 	}
 	s.unregister = cs.RegisterDiscard(func() {

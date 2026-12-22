@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
@@ -140,9 +141,23 @@ func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 		return err
 	}
 	if terminated && !complete {
+		if isTriggerStatement(toks) {
+			return nil
+		}
 		return fail(Unsupported, "unsupported compound statement")
 	}
 	b.text.Reset()
 	b.hasSQL = false
 	return s.statement(ctx, text, toks)
+}
+
+func isTriggerStatement(toks []string) bool {
+	if len(toks) < 2 || admit.Fold(toks[0]) != "create" {
+		return false
+	}
+	t1 := admit.Fold(toks[1])
+	if t1 == "trigger" {
+		return true
+	}
+	return len(toks) >= 3 && (t1 == "temp" || t1 == "temporary") && admit.Fold(toks[2]) == "trigger"
 }

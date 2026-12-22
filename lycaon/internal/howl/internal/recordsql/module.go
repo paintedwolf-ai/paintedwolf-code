@@ -26,9 +26,10 @@ type Module struct {
 	statement context.Context
 	reads     map[string][]recordrelations.ReadRow
 	readCols  map[string]map[string]bool
-	untrusted bool
-	failure   error
-	staging   *stagingState
+	untrusted     bool
+	failure       error
+	staging       *stagingState
+	baseReadCount map[string]int
 	// Calls counts reader calls in the current statement.
 	Calls int
 }
@@ -104,7 +105,17 @@ func (m *Module) Unbind(alias string) {
 // Begin starts a statement: each reader runs at most once per distinct
 // argument set within it.
 func (m *Module) Begin(ctx context.Context) {
-	m.statement, m.reads, m.readCols, m.untrusted, m.Calls, m.failure = ctx, map[string][]recordrelations.ReadRow{}, nil, false, 0, nil
+	m.statement, m.reads, m.readCols, m.untrusted, m.Calls, m.failure, m.baseReadCount = ctx, map[string][]recordrelations.ReadRow{}, nil, false, 0, nil, map[string]int{}
+}
+
+// ReadBaseRows reports whether the current statement read at least one row
+// from the backing host reader for relation (as opposed to only reading back
+// its own staged rows).
+func (m *Module) ReadBaseRows(relation string) bool {
+	if m == nil || m.baseReadCount == nil {
+		return false
+	}
+	return m.baseReadCount[strings.ToLower(relation)] > 0
 }
 
 // SetReadColumns records the authorizer-reported columns read per relation for
@@ -281,6 +292,9 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 				rows = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
 			}
 			t.m.reads[key] = rows
+		}
+		if len(rows) > 0 && t.m.baseReadCount != nil {
+			t.m.baseReadCount[strings.ToLower(t.rel.object.Name)] += len(rows)
 		}
 	}
 	c.rows, c.rowIDs = t.overlayStagedRows(rows)

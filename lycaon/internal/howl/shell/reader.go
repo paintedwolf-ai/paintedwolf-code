@@ -204,9 +204,6 @@ func (r *Reader) Close() error {
 		}
 		r.active = nil
 	}
-	if err == nil && r.parent.Err() == nil {
-		err = r.s.settleInvocationEnd(r.parent)
-	}
 	err = errors.Join(err, r.s.store.leases["main"].Validate(r.parent), r.s.close(r.parent))
 	r.s = nil
 	if err != nil {
