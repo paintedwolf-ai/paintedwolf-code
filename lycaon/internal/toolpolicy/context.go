@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/rules"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -106,6 +107,13 @@ func (f policyFacts) forTool(sess *api.Session, tool string, args map[string]any
 	eval.OverlayRootPaths = slices.Clone(f.overlayRootPaths)
 	eval.PlanProgress = f.planProgress
 	eval.PlanProgress.SkippedPhases = slices.Clone(f.planProgress.SkippedPhases)
+	return eval
+}
+
+func (f policyFacts) forNativeOperation(sess *api.Session, bound toolcontract.BoundOperation, args map[string]any) rules.EvalContext {
+	op := bound
+	eval := f.forTool(sess, op.Definition().ReadOnlyFacts().Identity, args)
+	eval.NativeOperation = &op
 	return eval
 }
 
