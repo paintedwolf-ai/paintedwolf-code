@@ -207,7 +207,7 @@ func (e *SymbolExecutor) searchProjectSlice(ctx context.Context, leg *search.Sym
 	var indexedLookup symbolsearch.IndexedDeclarationLookup
 	var pendingWarm []sourcecatalog.Root
 	if !leg.IncludeDependencies {
-		indexedLookup = indexedDeclarationsForProject(p.ID, filter.DeclarationScope(), leg.ExcludeDirs, func(r sourcecatalog.Root) {
+		indexedLookup = indexedDeclarationsForProject(p.ID, filter.DeclarationScope(), leg, func(r sourcecatalog.Root) {
 			if target.retainProgress {
 				pendingWarm = append(pendingWarm, r)
 			}
@@ -377,17 +377,18 @@ func logSymbolSearchDone(projectID string, result symbolsearch.Result, started t
 	)
 }
 
-func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileScope, excludeDirs []string, onColdRoot func(sourcecatalog.Root)) symbolsearch.IndexedDeclarationLookup {
+func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileScope, leg *search.SymbolPlanLeg, onColdRoot func(sourcecatalog.Root)) symbolsearch.IndexedDeclarationLookup {
 	// A warm inventory proves completeness only within its own scope.
 	// Wider requests must keep the live discovery path, even on zero hits.
 	if scope != (sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience}) {
 		return nil
 	}
 	extractor := projectsource.DefaultDeclarationExtractor()
+	scope = sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}
 	var admits func(string) bool
-	if len(excludeDirs) > 0 {
-		excluded := make([]string, 0, len(excludeDirs))
-		for _, dir := range excludeDirs {
+	if leg != nil && len(leg.ExcludeDirs) > 0 {
+		excluded := make([]string, 0, len(leg.ExcludeDirs))
+		for _, dir := range leg.ExcludeDirs {
 			dir = strings.Trim(strings.ReplaceAll(strings.TrimSpace(dir), "\\", "/"), "/")
 			if dir != "" {
 				excluded = append(excluded, dir)
@@ -405,12 +406,16 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 		}
 	}
 	return func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) ([]symbolsearch.IndexedDeclaration, bool, error) {
-		trees := sourcecatalog.Process().Trees
+		cat := sourcecatalog.Process()
+		trees := cat.Trees
 		if trees == nil {
 			return nil, false, nil
 		}
 		var out []symbolsearch.IndexedDeclaration
 		for _, root := range roots {
+			if leg.TargetsBoundaryPaths(ctx, cat, root.Path) {
+				return nil, false, nil
+			}
 			catRoot := sourcecatalog.Root{ID: root.ID, Path: root.Path}
 			q := sourcecatalog.DeclarationQuery{
 				ProjectID: projectID,

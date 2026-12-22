@@ -343,11 +343,11 @@ func (m *Manager) reconcileStore(
 		}
 	}
 
-	stale, reused := partitionStaleFiles(broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion)
 	maxBytes := req.MaxFileBytes
 	if maxBytes <= 0 {
 		maxBytes = maxDeclarationFileBytes
 	}
+	stale, reused := partitionStaleFiles(broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion, osRoot, opener, maxBytes)
 
 	filesScanned := 0
 	var prePublishErrors []DeclarationFileError
@@ -395,6 +395,9 @@ func partitionStaleFiles(
 	existing map[string]fileRecord,
 	dirty dirtySnapshot,
 	parserVersion string,
+	osRoot *os.Root,
+	opener *rootFileOpener,
+	maxBytes int64,
 ) ([]DiscoveredFile, int) {
 	var stale []DiscoveredFile
 	reused := 0
@@ -407,11 +410,7 @@ func partitionStaleFiles(
 		}
 		rec, ok := existing[f.Path]
 		reqSeq := dirty.requiredSeq(f.Path)
-		if ok &&
-			f.RevisionKey != "" &&
-			rec.parserVersion == parserVersion &&
-			rec.verifiedSeq >= reqSeq &&
-			declRevisionMatches(rec.revisionKey, f) {
+		if ok && canReuseFileRecord(rec, f, reqSeq, parserVersion, osRoot, opener, maxBytes) {
 			reused++
 			continue
 		}

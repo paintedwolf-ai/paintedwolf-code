@@ -204,6 +204,8 @@ type fileRecord struct {
 	errorMsg      string
 	verifiedSeq   uint64
 	writeGen      uint64
+	contentHash   string
+	scannedAt     int64
 }
 
 // fileUpdate describes one scanned file ready for pre-publish recheck and commit.
@@ -214,6 +216,8 @@ type fileUpdate struct {
 	errorMsg    string
 	verifiedSeq uint64
 	writeGen    uint64
+	contentHash string
+	scannedAt   int64
 	rows        []DeclarationRow
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo
@@ -275,9 +279,9 @@ func sortRows(rows []DeclarationRow) {
 	slices.SortFunc(rows, CompareDeclarationOrder)
 }
 
-// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode).
+// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode[:dev:ino]).
 func FormatRevisionKey(info os.FileInfo, stamp FileStamp) string {
-	return fmt.Sprintf("%d:%d:%d:%x", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()))
+	return fmt.Sprintf("%d:%d:%d:%x%s", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()), fileIdentityKey(info))
 }
 
 // CatalogMetaPrefix formats the (size:mtime:) prefix used by index-discovered files.
