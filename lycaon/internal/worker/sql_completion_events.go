@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"time"
 
@@ -22,39 +23,37 @@ func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resu
 	).Scan(&parentSessionID, &childSessionID, &round); err != nil {
 		return err
 	}
-	var visible []string
-	if p := strings.TrimSpace(parentSessionID); p != "" {
-		visible = append(visible, p)
-	}
-	if c := strings.TrimSpace(childSessionID); c != "" {
-		visible = append(visible, c)
-	}
-	if len(visible) == 0 {
+	if strings.TrimSpace(parentSessionID) == "" && strings.TrimSpace(childSessionID) == "" {
 		return nil
 	}
 
+	mapped, err := questionledgers.MapWorkerStatus(summaryStatus)
+	if err != nil {
+		return fmt.Errorf("worker completion event for job %s: %w", jobID, err)
+	}
+	if mapped.State != questionledgers.TaskDone || mapped.Outcome == "" {
+		return fmt.Errorf("worker completion event for job %s: status %q is not terminal", jobID, summaryStatus)
+	}
+
 	now := time.Now().UTC()
-	outcome := mapWorkerSummaryOutcome(summaryStatus)
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind:              "worker_finished",
-		TaskID:            jobID,
-		Round:             round,
-		SourceRecordID:    resultID,
-		TaskOutcome:       outcome,
-		VisibleSessionIDs: visible,
-		CreatedAt:         now,
+		Kind:           "worker_finished",
+		TaskID:         jobID,
+		Round:          round,
+		SourceRecordID: resultID,
+		TaskOutcome:    string(mapped.Outcome),
+		CreatedAt:      now,
 	}); err != nil {
 		return err
 	}
 
-	if hasOverlay && (strings.TrimSpace(summaryStatus) == "" || summaryStatus == string(api.WorkerSummaryStatusComplete)) {
+	if hasOverlay && strings.TrimSpace(summaryStatus) == string(api.WorkerSummaryStatusComplete) {
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-			Kind:              "result_published",
-			TaskID:            jobID,
-			Round:             round,
-			SourceRecordID:    resultID,
-			VisibleSessionIDs: visible,
-			CreatedAt:         now,
+			Kind:           "result_published",
+			TaskID:         jobID,
+			Round:          round,
+			SourceRecordID: resultID,
+			CreatedAt:      now,
 		}); err != nil {
 			return err
 		}
@@ -62,30 +61,16 @@ func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resu
 
 	if mergeStatus == api.WorkerMergeStatusPending && strings.TrimSpace(parentSessionID) != "" {
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-			Kind:              "promotion_opened",
-			TaskID:            jobID,
-			RequirementID:     "promotion:" + resultID,
-			Round:             round,
-			SourceRecordID:    resultID,
-			RequirementState:  "open",
-			VisibleSessionIDs: []string{strings.TrimSpace(parentSessionID)},
-			CreatedAt:         now,
+			Kind:             "promotion_opened",
+			TaskID:           jobID,
+			RequirementID:    "promotion:" + resultID,
+			Round:            round,
+			SourceRecordID:   resultID,
+			RequirementState: string(questionledgers.ReqOpen),
+			CreatedAt:        now,
 		}); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func mapWorkerSummaryOutcome(status string) string {
-	switch strings.TrimSpace(status) {
-	case "", string(api.WorkerSummaryStatusComplete), "completed":
-		return "succeeded"
-	case string(api.WorkerSummaryStatusPartial):
-		return "partial"
-	case string(api.WorkerSummaryStatusCanceled):
-		return "canceled"
-	default:
-		return "failed"
-	}
 }

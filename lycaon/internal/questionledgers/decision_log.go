@@ -102,14 +102,13 @@ func RecordDecisionOpenedTx(ctx context.Context, tx *sql.Tx, in DecisionOpenInpu
 	}
 
 	if _, err := AppendEventTx(ctx, tx, EventInput{
-		Kind:              "decision_opened",
-		TaskID:            jobID,
-		RequirementID:     decisionID,
-		Round:             in.Round,
-		SourceRecordID:    decisionID,
-		RequirementState:  "open",
-		VisibleSessionIDs: []string{parentID, childID},
-		CreatedAt:         ts,
+		Kind:             "decision_opened",
+		TaskID:           jobID,
+		RequirementID:    decisionID,
+		Round:            in.Round,
+		SourceRecordID:   decisionID,
+		RequirementState: string(ReqOpen),
+		CreatedAt:        ts,
 	}); err != nil {
 		return "", err
 	}

@@ -5495,6 +5495,18 @@ CREATE TABLE IF NOT EXISTS event_log_session_seq (
 CREATE INDEX IF NOT EXISTS idx_event_log_session_seq_global
     ON event_log_session_seq(global_seq);
 
+-- Durable idempotency record surviving settled-row pruning so a repeated
+-- producer callback after eviction never re-inserts or widens visibility.
+CREATE TABLE IF NOT EXISTS event_log_seen (
+    epoch TEXT NOT NULL CHECK (epoch != ''),
+    kind TEXT NOT NULL CHECK (kind != ''),
+    task_id_key TEXT NOT NULL DEFAULT '',
+    round INTEGER NOT NULL DEFAULT 0 CHECK (round >= 0),
+    source_record_id TEXT NOT NULL CHECK (source_record_id != ''),
+    global_seq INTEGER NOT NULL CHECK (global_seq > 0),
+    PRIMARY KEY (epoch, kind, task_id_key, round, source_record_id)
+) STRICT, WITHOUT ROWID;
+
 -- Immutable decision requests and lifecycle transitions (opened, answered, cleared).
 CREATE TABLE IF NOT EXISTS worker_decision_log (
     decision_id TEXT NOT NULL CHECK (decision_id != ''),

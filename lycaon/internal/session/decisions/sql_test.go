@@ -72,3 +72,72 @@ func TestSQLAssignsEachJobToOneChild(t *testing.T) {
 		t.Fatal("one job was assigned to two children")
 	}
 }
+
+func TestSQLDecisionIdentityRetryReplacementAndDelayedClear(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertWorkerJob(t, database, "job-1", "child-1")
+	s := NewSQL(database)
+
+	req := api.WorkerDecisionRequest{
+		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Ship A or B?",
+		Options: []string{"A", "B"}, BlockerClass: api.WorkerBlockerDecision,
+	}
+	testutil.FailErr(t, "first put", s.Put(ctx, req))
+	first, ok, err := s.Get(ctx, "child-1")
+	testutil.FailErr(t, "get first", err)
+	if !ok || first.DecisionID == "" {
+		t.Fatalf("first decision missing DecisionID: %+v ok=%v", first, ok)
+	}
+
+	// Idempotent retry must preserve the same decision_id and write no second opened row.
+	testutil.FailErr(t, "retry put", s.Put(ctx, req))
+	retried, ok, err := s.Get(ctx, "child-1")
+	testutil.FailErr(t, "get retried", err)
+	if !ok || retried.DecisionID != first.DecisionID {
+		t.Fatalf("retried DecisionID = %q, want %q", retried.DecisionID, first.DecisionID)
+	}
+	var openedCount int
+	testutil.FailErr(t, "count opened", database.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM worker_decision_log WHERE transition = 'opened' AND job_id = 'job-1'`).Scan(&openedCount))
+	if openedCount != 1 {
+		t.Fatalf("opened count after retry = %d, want 1", openedCount)
+	}
+
+	// Replacement on the same job clears the first decision and links retry_of.
+	req2 := api.WorkerDecisionRequest{
+		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Ship C instead?",
+		Options: []string{"C", "D"}, BlockerClass: api.WorkerBlockerDecision,
+	}
+	testutil.FailErr(t, "replacement put", s.Put(ctx, req2))
+	second, ok, err := s.Get(ctx, "child-1")
+	testutil.FailErr(t, "get second", err)
+	if !ok || second.DecisionID == "" || second.DecisionID == first.DecisionID {
+		t.Fatalf("replacement DecisionID = %q, want distinct from %q", second.DecisionID, first.DecisionID)
+	}
+	var retryOf string
+	testutil.FailErr(t, "read retry_of", database.QueryRowContext(ctx,
+		`SELECT COALESCE(retry_of, '') FROM worker_decision_log WHERE decision_id = ? AND transition = 'opened'`,
+		second.DecisionID).Scan(&retryOf))
+	if retryOf != first.DecisionID {
+		t.Fatalf("retry_of = %q, want %q", retryOf, first.DecisionID)
+	}
+
+	// Failed binding (unknown job) rolls back cleanly without modifying active row or ledger.
+	if err := s.Put(ctx, api.WorkerDecisionRequest{
+		ChildSessionID: "child-1", WorkerID: "job-missing", Question: "Should fail",
+		Options: []string{"X"}, BlockerClass: api.WorkerBlockerDecision,
+	}); err == nil {
+		t.Fatal("put with missing job succeeded, want error")
+	}
+
+	// Delayed clear transitions the exact active decision_id to cleared.
+	testutil.FailErr(t, "delayed clear", s.Clear(ctx, "child-1"))
+	var clearedCount int
+	testutil.FailErr(t, "count cleared", database.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM worker_decision_log WHERE decision_id = ? AND transition = 'cleared'`,
+		second.DecisionID).Scan(&clearedCount))
+	if clearedCount != 1 {
+		t.Fatalf("cleared count for %s = %d, want 1", second.DecisionID, clearedCount)
+	}
+}

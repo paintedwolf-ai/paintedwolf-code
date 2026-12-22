@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
@@ -337,6 +338,11 @@ func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDe
 		}
 		if err := queries.DeleteWorkerDecision(ctx, childSessionID); err != nil {
 			return nil, err
+		}
+		if strings.TrimSpace(current.DecisionID) != "" {
+			if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, current.DecisionID, questionledgers.DecisionAnswered, "", time.Now().UTC()); err != nil {
+				return nil, err
+			}
 		}
 		return []api.Message{message}, nil
 	})

@@ -5,228 +5,294 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/questionledgers"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func openLedgerTestDB(t *testing.T) *db.Store {
 	t.Helper()
-	store, err := db.Open(filepath.Join(t.TempDir(), "store.db"))
-	if err != nil {
-		testutil.FailErr(t, "open db", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	return store
+	return testdbfixture.Open(t, "store.db")
 }
 
 func seedSession(t *testing.T, store *db.Store, sessionID, parentID string) {
 	t.Helper()
-	ctx := context.Background()
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := store.ExecContext(ctx, `
-		INSERT INTO sessions (id, parent_session_id, title, created_at, updated_at)
-		VALUES (?, NULLIF(?, ''), ?, ?, ?)`,
-		sessionID, parentID, "session-"+sessionID, now, now,
-	)
-	if err != nil {
-		testutil.FailErr(t, "seed session", err)
+	testdbseed.InsertSession(t, store, sessionID, testdbseed.DefaultProjectID)
+	if parentID != "" {
+		_, err := store.ExecContext(context.Background(),
+			`UPDATE sessions SET parent_session_id = ? WHERE id = ?`, parentID, sessionID)
+		if err != nil {
+			testutil.FailErr(t, "set parent session", err)
+		}
 	}
 }
 
 func seedWorkerJob(t *testing.T, store *db.Store, jobID, parentID, childID string) {
 	t.Helper()
-	ctx := context.Background()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := store.ExecContext(ctx, `
-		INSERT INTO worker_jobs (id, parent_session_id, child_session_id, agent_type, status, created_at)
-		VALUES (?, ?, NULLIF(?, ''), 'implement', 'running', ?)`,
-		jobID, parentID, childID, now,
+	_, err := store.ExecContext(context.Background(), `
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
+		VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), 'implementer', '', '', 'running', ?)`,
+		jobID, testdbseed.DefaultProjectID, parentID, childID, now,
 	)
 	if err != nil {
 		testutil.FailErr(t, "seed worker job", err)
 	}
 }
 
-func TestEventLogIdempotencyAndGaplessPerSessionSeq(t *testing.T) {
+func seedScanBinding(t *testing.T, store *db.Store, scanID, sessionID string) {
+	t.Helper()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := store.ExecContext(context.Background(), `
+		INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at, reuse_key)
+		VALUES (?, '/tmp/scan', '["security"]', 'complete', ?, ?)`,
+		scanID, now, "rk-"+scanID,
+	)
+	if err != nil {
+		testutil.FailErr(t, "seed code_scan", err)
+	}
+	_, err = store.ExecContext(context.Background(), `
+		INSERT INTO session_scan_bindings (session_id, scan_id, created_at) VALUES (?, ?, ?)`,
+		sessionID, scanID, now,
+	)
+	if err != nil {
+		testutil.FailErr(t, "seed session_scan_binding", err)
+	}
+}
+
+func TestAppendEventRejectsUnknownKindsBlankSourceAndMismatchedShape(t *testing.T) {
 	ctx := context.Background()
 	store := openLedgerTestDB(t)
 	seedSession(t, store, "sess-a", "")
+	seedSession(t, store, "child-a", "sess-a")
+	seedWorkerJob(t, store, "job-1", "sess-a", "child-a")
+
+	tx, err := store.BeginTx(ctx, nil)
+	if err != nil {
+		testutil.FailErr(t, "begin tx", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	cases := []struct {
+		name string
+		in   questionledgers.EventInput
+	}{
+		{"unknown kind", questionledgers.EventInput{Kind: "invented_kind", SourceRecordID: "s1"}},
+		{"blank source_record_id", questionledgers.EventInput{Kind: "notice", TaskID: "job-1"}},
+		{"missing task_outcome on worker_finished", questionledgers.EventInput{Kind: "worker_finished", TaskID: "job-1", SourceRecordID: "r1"}},
+		{"invalid task_outcome", questionledgers.EventInput{Kind: "worker_finished", TaskID: "job-1", SourceRecordID: "r1", TaskOutcome: "bogus"}},
+		{"unexpected task_outcome on notice", questionledgers.EventInput{Kind: "notice", TaskID: "job-1", SourceRecordID: "n1", TaskOutcome: "succeeded"}},
+		{"missing requirement_id on promotion_opened", questionledgers.EventInput{Kind: "promotion_opened", TaskID: "job-1", SourceRecordID: "p1", RequirementState: "open"}},
+		{"unknown worker job topology", questionledgers.EventInput{Kind: "notice", TaskID: "job-missing", SourceRecordID: "n2"}},
+	}
+	for _, tc := range cases {
+		if _, err := questionledgers.AppendEventTx(ctx, tx, tc.in); err == nil {
+			t.Fatalf("case %q: expected error, got nil", tc.name)
+		}
+	}
+}
+
+func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetryAfterPrune(t *testing.T) {
+	ctx := context.Background()
+	store := openLedgerTestDB(t)
+	seedSession(t, store, "sess-a", "")
+	seedSession(t, store, "child-a", "sess-a")
 	seedSession(t, store, "sess-b", "")
+	seedWorkerJob(t, store, "job-a", "sess-a", "child-a")
 
 	tx, err := store.BeginTx(ctx, nil)
 	if err != nil {
 		testutil.FailErr(t, "begin tx", err)
 	}
 	ev1, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind:              "worker_finished",
-		TaskID:            "job-1",
-		Round:             1,
-		SourceRecordID:    "res-1",
-		TaskOutcome:       "succeeded",
-		VisibleSessionIDs: []string{"sess-a"},
+		Kind:           "worker_finished",
+		TaskID:         "job-a",
+		Round:          1,
+		SourceRecordID: "res-1",
+		TaskOutcome:    "succeeded",
 	})
 	if err != nil {
 		testutil.FailErr(t, "append ev1", err)
 	}
-	if !ev1.Inserted || ev1.SessionSeqs["sess-a"] != 1 {
-		t.Fatalf("ev1 = %+v, want Inserted=true seq=1", ev1)
+	if !ev1.Inserted || ev1.SessionSeqs["sess-a"] != 1 || ev1.SessionSeqs["child-a"] != 1 {
+		t.Fatalf("ev1 = %+v, want Inserted=true seq=1 for parent and child", ev1)
+	}
+	if _, leaked := ev1.SessionSeqs["sess-b"]; leaked {
+		t.Fatalf("ev1 leaked to unrelated sess-b: %+v", ev1.SessionSeqs)
 	}
 
-	// Repeated callback with identical idempotency key must not insert a duplicate.
-	ev1Dup, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind:              "worker_finished",
-		TaskID:            "job-1",
-		Round:             1,
-		SourceRecordID:    "res-1",
-		TaskOutcome:       "succeeded",
-		VisibleSessionIDs: []string{"sess-a"},
+	// promotion_opened is coordinator-only (never allocated to child-a).
+	promoEv, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind:             "promotion_opened",
+		TaskID:           "job-a",
+		RequirementID:    "promotion:res-1",
+		Round:            1,
+		SourceRecordID:   "res-1",
+		RequirementState: "open",
 	})
 	if err != nil {
-		testutil.FailErr(t, "append ev1 dup", err)
+		testutil.FailErr(t, "append promotion_opened", err)
 	}
-	if ev1Dup.Inserted || ev1Dup.GlobalSeq != ev1.GlobalSeq || ev1Dup.SessionSeqs["sess-a"] != 1 {
-		t.Fatalf("ev1Dup = %+v, want duplicate suppressed with same global/session seq", ev1Dup)
+	if promoEv.SessionSeqs["sess-a"] != 2 {
+		t.Fatalf("promoEv sess-a seq = %d, want 2", promoEv.SessionSeqs["sess-a"])
+	}
+	if _, childSaw := promoEv.SessionSeqs["child-a"]; childSaw {
+		t.Fatalf("promotion_opened must not be visible to worker child-a: %+v", promoEv.SessionSeqs)
 	}
 
-	// Interleaved events for sess-b must not create gaps in sess-a's seq.
+	// Interleaved events for sess-b must not create gaps in sess-a or child-a.
 	for i := 0; i < 3; i++ {
+		scanID := fmt.Sprintf("scan-b-%d", i)
+		if err := tx.Commit(); err != nil {
+			testutil.FailErr(t, "commit before seedScan", err)
+		}
+		seedScanBinding(t, store, scanID, "sess-b")
+		tx, err = store.BeginTx(ctx, nil)
+		if err != nil {
+			testutil.FailErr(t, "re-begin tx", err)
+		}
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-			Kind:              "scan_finished",
-			TaskID:            fmt.Sprintf("scan-b-%d", i),
-			SourceRecordID:    fmt.Sprintf("scan-b-%d", i),
-			TaskOutcome:       "succeeded",
-			VisibleSessionIDs: []string{"sess-b"},
+			Kind:           "scan_finished",
+			TaskID:         scanID,
+			SourceRecordID: scanID,
+			TaskOutcome:    "succeeded",
 		}); err != nil {
-			testutil.FailErr(t, "append sess-b event", err)
+			testutil.FailErr(t, "append sess-b scan event", err)
 		}
 	}
 
+	// Notice on job-a: sess-a gets seq 3, child-a gets seq 2 (gapless!).
 	ev2, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind:              "notice",
-		TaskID:            "job-1",
-		Round:             1,
-		SourceRecordID:    "notice-1",
-		VisibleSessionIDs: []string{"sess-a"},
+		Kind:           "notice",
+		TaskID:         "job-a",
+		Round:          1,
+		SourceRecordID: "notice-1",
 	})
 	if err != nil {
 		testutil.FailErr(t, "append ev2", err)
 	}
-	if ev2.SessionSeqs["sess-a"] != 2 {
-		t.Fatalf("sess-a second seq = %d, want 2 (gap-free despite sess-b events)", ev2.SessionSeqs["sess-a"])
+	if ev2.SessionSeqs["sess-a"] != 3 || ev2.SessionSeqs["child-a"] != 2 {
+		t.Fatalf("ev2 seqs = %+v, want sess-a=3 child-a=2", ev2.SessionSeqs)
 	}
-	if ev2.GlobalSeq <= ev1.GlobalSeq+3 {
-		t.Fatalf("expected internal global_seq to advance across sess-b events: ev1=%d ev2=%d", ev1.GlobalSeq, ev2.GlobalSeq)
+
+	// Add enough settled notices and prune with limit=1 so ev1 is evicted, then
+	// retry ev1's idempotency key: it must stay immutable (Inserted=false, no new seq).
+	for i := 0; i < 4; i++ {
+		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+			Kind:           "notice",
+			TaskID:         "job-a",
+			Round:          1,
+			SourceRecordID: fmt.Sprintf("settled-%d", i),
+		}); err != nil {
+			testutil.FailErr(t, "append settled", err)
+		}
+	}
+	if _, err := questionledgers.PruneSettledEventsTx(ctx, tx, "sess-a", questionledgers.RetentionOptions{Limit: 1}); err != nil {
+		testutil.FailErr(t, "prune sess-a", err)
+	}
+	if _, err := questionledgers.PruneSettledEventsTx(ctx, tx, "child-a", questionledgers.RetentionOptions{Limit: 1}); err != nil {
+		testutil.FailErr(t, "prune child-a", err)
+	}
+
+	retryAfterPrune, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind:           "worker_finished",
+		TaskID:         "job-a",
+		Round:          1,
+		SourceRecordID: "res-1",
+		TaskOutcome:    "succeeded",
+	})
+	if err != nil {
+		testutil.FailErr(t, "retry after prune", err)
+	}
+	if retryAfterPrune.Inserted || retryAfterPrune.GlobalSeq != ev1.GlobalSeq || len(retryAfterPrune.SessionSeqs) != 0 {
+		t.Fatalf("retryAfterPrune = %+v, want Inserted=false same GlobalSeq and no re-allocated session seqs", retryAfterPrune)
 	}
 	if err := tx.Commit(); err != nil {
 		testutil.FailErr(t, "commit", err)
 	}
 }
 
-func TestEventLogEpochResetComparesByEqualityNeverOrder(t *testing.T) {
-	ctx := context.Background()
-	store := openLedgerTestDB(t)
-	seedSession(t, store, "sess-1", "")
-
-	tx, err := store.BeginTx(ctx, nil)
-	if err != nil {
-		testutil.FailErr(t, "begin tx", err)
-	}
-	firstEpoch, err := questionledgers.ResetEpochTx(ctx, tx, "zzzz-epoch-old")
-	if err != nil {
-		testutil.FailErr(t, "set initial epoch", err)
-	}
-	// Reset to a lexicographically LOWER opaque epoch ID.
-	secondEpoch, err := questionledgers.ResetEpochTx(ctx, tx, "0000-epoch-new")
-	if err != nil {
-		testutil.FailErr(t, "reset epoch", err)
-	}
-	if err := tx.Commit(); err != nil {
-		testutil.FailErr(t, "commit", err)
-	}
-	if secondEpoch == firstEpoch {
-		t.Fatalf("expected distinct epoch after reset, both %q", secondEpoch)
-	}
-	if !(secondEpoch < firstEpoch) {
-		t.Fatalf("control precondition failed: expected %q < %q", secondEpoch, firstEpoch)
-	}
-}
-
-func TestEventLogRetentionPreservesVerificationOpenObligationsAndAudit(t *testing.T) {
+func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 	ctx := context.Background()
 	store := openLedgerTestDB(t)
 	seedSession(t, store, "coord-1", "")
 	seedSession(t, store, "worker-1", "coord-1")
-	seedWorkerJob(t, store, "job-dec", "coord-1", "worker-1")
+	seedWorkerJob(t, store, "job-1", "coord-1", "worker-1")
 
 	tx, err := store.BeginTx(ctx, nil)
 	if err != nil {
 		testutil.FailErr(t, "begin tx", err)
 	}
-	verifEv, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind:              "verification_recorded",
-		SourceRecordID:    "verif-1",
-		IsVerification:    true,
-		VisibleSessionIDs: []string{"coord-1"},
+	oldEpoch, err := questionledgers.ResetEpochTx(ctx, tx, "zzzz-epoch-old")
+	if err != nil {
+		testutil.FailErr(t, "set old epoch", err)
+	}
+	// Write a protected verification row and 5 settled rows in old epoch.
+	oldVerif, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind:           "verification_recorded",
+		SourceRecordID: "verif-old-1",
+		SessionID:      "coord-1",
 	})
 	if err != nil {
-		testutil.FailErr(t, "append verification event", err)
+		testutil.FailErr(t, "append old verif", err)
 	}
-	auditEv, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind:              "notice",
-		SourceRecordID:    "audit-1",
-		AuditReferenced:   true,
-		VisibleSessionIDs: []string{"coord-1"},
-	})
-	if err != nil {
-		testutil.FailErr(t, "append audit event", err)
-	}
-	decID, err := questionledgers.RecordDecisionOpenedTx(ctx, tx, questionledgers.DecisionOpenInput{
-		ParentSessionID: "coord-1",
-		ChildSessionID:  "worker-1",
-		JobID:           "job-dec",
-		Question:        "Proceed?",
-		Options:         []string{"yes", "no"},
-		BlockerClass:    "decision",
-	})
-	if err != nil {
-		testutil.FailErr(t, "record decision opened", err)
-	}
-	// Add 15 settled unreferenced events and prune with bound=5.
-	for i := 0; i < 15; i++ {
+	for i := 0; i < 5; i++ {
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-			Kind:              "notice",
-			SourceRecordID:    fmt.Sprintf("settled-%d", i),
-			VisibleSessionIDs: []string{"coord-1"},
+			Kind:           "notice",
+			TaskID:         "job-1",
+			Round:          1,
+			SourceRecordID: fmt.Sprintf("old-settled-%d", i),
 		}); err != nil {
-			testutil.FailErr(t, "append settled event", err)
+			testutil.FailErr(t, "append old settled", err)
 		}
-	}
-	pruned, err := questionledgers.PruneSettledEventsTx(ctx, tx, "coord-1", questionledgers.RetentionOptions{Limit: 5})
-	if err != nil {
-		testutil.FailErr(t, "prune settled events", err)
-	}
-	if pruned != 10 {
-		t.Fatalf("pruned = %d, want 10 unreferenced settled rows", pruned)
 	}
 
-	// Verify verification, audit, and open-decision events all survived.
-	for name, checkSQL := range map[string]string{
-		"verification": fmt.Sprintf("SELECT COUNT(*) FROM event_log WHERE global_seq = %d", verifEv.GlobalSeq),
-		"audit":        fmt.Sprintf("SELECT COUNT(*) FROM event_log WHERE global_seq = %d", auditEv.GlobalSeq),
-		"decision":     fmt.Sprintf("SELECT COUNT(*) FROM event_log WHERE requirement_id = '%s'", decID),
-	} {
-		var count int
-		if err := tx.QueryRowContext(ctx, checkSQL).Scan(&count); err != nil {
-			testutil.FailErr(t, "check "+name, err)
+	// Reset to a lexicographically LOWER opaque epoch ID.
+	newEpoch, err := questionledgers.ResetEpochTx(ctx, tx, "0000-epoch-new")
+	if err != nil {
+		testutil.FailErr(t, "reset to lower epoch", err)
+	}
+	if newEpoch == oldEpoch || !(newEpoch < oldEpoch) {
+		t.Fatalf("epoch control failed: old=%q new=%q", oldEpoch, newEpoch)
+	}
+
+	// New epoch reuses seq 1, 2, 3.
+	for i := 1; i <= 3; i++ {
+		ev, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+			Kind:           "notice",
+			TaskID:         "job-1",
+			Round:          1,
+			SourceRecordID: fmt.Sprintf("new-settled-%d", i),
+		})
+		if err != nil {
+			testutil.FailErr(t, "append new settled", err)
 		}
-		if count != 1 {
-			t.Fatalf("expected %s event to survive retention pruning, got count=%d", name, count)
+		if ev.SessionSeqs["coord-1"] != int64(i) {
+			t.Fatalf("new epoch seq = %d, want %d", ev.SessionSeqs["coord-1"], i)
 		}
+	}
+
+	// Prune with limit=3: all 3 current-epoch settled rows must survive (prior
+	// epoch rows must NOT count against current epoch's limit), and prior
+	// protected verification row must also survive.
+	pruned, err := questionledgers.PruneSettledEventsTx(ctx, tx, "coord-1", questionledgers.RetentionOptions{Limit: 3})
+	if err != nil {
+		testutil.FailErr(t, "prune new epoch", err)
+	}
+	if pruned != 0 {
+		t.Fatalf("pruned = %d, want 0 (current epoch has 3 settled rows <= limit 3)", pruned)
+	}
+
+	var curCount, oldVerifCount int
+	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log_session_seq WHERE session_id = 'coord-1' AND epoch = ?`, newEpoch).Scan(&curCount)
+	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, oldVerif.GlobalSeq).Scan(&oldVerifCount)
+	if curCount != 3 || oldVerifCount != 1 {
+		t.Fatalf("post-prune counts: current_epoch=%d (want 3), old_verif=%d (want 1)", curCount, oldVerifCount)
 	}
 	if err := tx.Commit(); err != nil {
 		testutil.FailErr(t, "commit", err)

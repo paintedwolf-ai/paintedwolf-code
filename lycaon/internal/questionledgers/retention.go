@@ -9,7 +9,7 @@ import (
 )
 
 // DefaultSettledEventRetentionLimit is the per-session bound on settled
-// event_log rows retained for ordinary event delivery.
+// event_log rows retained for ordinary event delivery within the active epoch.
 const DefaultSettledEventRetentionLimit = 10000
 
 // RetentionOptions configures which event_log rows are pinned by open
@@ -21,16 +21,18 @@ type RetentionOptions struct {
 }
 
 // PruneSettledEventsTx deletes settled event_log_session_seq rows for sessionID
-// beyond the retention bound, and removes orphaned event_log rows no session
-// still references.
+// in the current active epoch beyond the retention bound, and removes orphaned
+// event_log rows no session still references.
 //
-// The following rows are never dropped:
+// Rows from prior epochs are never counted against the current epoch's settled
+// window and protected prior-epoch rows are preserved. Within the active epoch,
+// the following rows are never dropped:
 //   - verification events (is_verification = 1);
 //   - audit-referenced events (audit_referenced = 1);
 //   - events referenced by an open worker decision;
 //   - task completion/result events whose worker result is not yet accounted for;
 //   - events referenced by an active presentation reservation;
-//   - events explicitly pinned in opts.PinnedGlobalSeqs (wait leases, pending watch matches).
+//   - events explicitly pinned in opts.PinnedGlobalSeqs.
 func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opts RetentionOptions) (int64, error) {
 	if tx == nil {
 		return 0, errors.New("questionledgers: transaction required")
@@ -38,6 +40,10 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return 0, errors.New("questionledgers: sessionID required")
+	}
+	activeEpoch, ok, err := ActiveEpochTx(ctx, tx)
+	if err != nil || !ok {
+		return 0, err
 	}
 	limit := opts.Limit
 	if limit <= 0 {
@@ -72,9 +78,9 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 		       ) AS active_reservation
 		FROM event_log_session_seq s
 		JOIN event_log e ON e.global_seq = s.global_seq
-		WHERE s.session_id = ?
+		WHERE s.session_id = ? AND s.epoch = ? AND e.epoch = ?
 		ORDER BY s.seq DESC`,
-		sessionID,
+		sessionID, activeEpoch, activeEpoch,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("query retention candidates: %w", err)
@@ -114,8 +120,8 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 	var pruned int64
 	for _, globalSeq := range pruneSeqs {
 		res, err := tx.ExecContext(ctx,
-			`DELETE FROM event_log_session_seq WHERE session_id = ? AND global_seq = ?`,
-			sessionID, globalSeq,
+			`DELETE FROM event_log_session_seq WHERE session_id = ? AND epoch = ? AND global_seq = ?`,
+			sessionID, activeEpoch, globalSeq,
 		)
 		if err != nil {
 			return pruned, fmt.Errorf("delete event_log_session_seq: %w", err)
@@ -125,10 +131,11 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM event_log
 			WHERE global_seq = ?
+			  AND epoch = ?
 			  AND is_verification = 0
 			  AND audit_referenced = 0
 			  AND NOT EXISTS (SELECT 1 FROM event_log_session_seq WHERE global_seq = event_log.global_seq)`,
-			globalSeq,
+			globalSeq, activeEpoch,
 		); err != nil {
 			return pruned, fmt.Errorf("delete orphaned event_log row: %w", err)
 		}

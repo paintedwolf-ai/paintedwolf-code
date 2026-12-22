@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,21 +11,41 @@ import (
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func openTestDB(t *testing.T) *db.Store {
 	t.Helper()
-	store, err := db.Open(filepath.Join(t.TempDir(), "store.db"))
-	if err != nil {
-		testutil.FailErr(t, "open db", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	return store
+	return testdbfixture.Open(t, "store.db")
 }
 
-func TestKindMappingsExhaustiveAndInjective(t *testing.T) {
+func seedSession(t *testing.T, store *db.Store, sessionID, parentID string) {
+	t.Helper()
+	testdbseed.InsertSession(t, store, sessionID, testdbseed.DefaultProjectID)
+	if parentID != "" {
+		_, err := store.ExecContext(context.Background(),
+			`UPDATE sessions SET parent_session_id = ? WHERE id = ?`, parentID, sessionID)
+		if err != nil {
+			testutil.FailErr(t, "set parent session", err)
+		}
+	}
+}
+
+func idleGuards(idle, pendingInput bool) questionrelations.GuardFacts {
+	return questionrelations.GuardFacts{
+		WorkerCycleIsIdle: func(context.Context, *sql.Tx, string) (bool, error) {
+			return idle, nil
+		},
+		HasPendingUserInput: func(context.Context, string) (bool, error) {
+			return pendingInput, nil
+		},
+	}
+}
+
+func TestKindMappingsExhaustiveInjectiveAndRejectUnknown(t *testing.T) {
 	seenWorker := map[string]string{}
 	for _, st := range api.AllWorkerSummaryStatusValues() {
 		mapped, err := questionrelations.MapWorkerStatus(string(st))
@@ -43,6 +62,12 @@ func TestKindMappingsExhaustiveAndInjective(t *testing.T) {
 		}
 		if mapped.State != questionrelations.TaskDone && mapped.Outcome != "" {
 			t.Fatalf("non-terminal worker status %q has outcome %q", st, mapped.Outcome)
+		}
+	}
+	// Control: empty and unknown statuses must be refused (never invented).
+	for _, bad := range []string{"", "unknown_status"} {
+		if _, err := questionrelations.MapWorkerStatus(bad); err == nil {
+			t.Fatalf("MapWorkerStatus(%q) succeeded, want error", bad)
 		}
 	}
 
@@ -98,14 +123,12 @@ func TestKindMappingsExhaustiveAndInjective(t *testing.T) {
 }
 
 func TestAggregatesPrecedenceAndIncompletePropagation(t *testing.T) {
-	// Empty and all-void requirement aggregates are open with emptyReason, never met.
 	if r := questionrelations.AggregateRequirements(nil, "no_items", false); r.State != questionrelations.ReqOpen || r.Reason != "no_items" {
 		t.Fatalf("empty aggregate = %+v, want open/no_items", r)
 	}
 	if r := questionrelations.AggregateRequirements([]questionrelations.RequirementState{questionrelations.ReqVoid, questionrelations.ReqVoid}, "no_items", false); r.State != questionrelations.ReqOpen || r.Reason != "no_items" {
 		t.Fatalf("all-void aggregate = %+v, want open/no_items", r)
 	}
-	// blocked > unknown > open > met, ignoring void.
 	if r := questionrelations.AggregateRequirements([]questionrelations.RequirementState{questionrelations.ReqMet, questionrelations.ReqUnknown, questionrelations.ReqBlocked, questionrelations.ReqVoid}, "no_items", false); r.State != questionrelations.ReqBlocked || r.Reason != "child_blocked" {
 		t.Fatalf("blocked+unknown aggregate = %+v, want blocked/child_blocked", r)
 	}
@@ -115,14 +138,12 @@ func TestAggregatesPrecedenceAndIncompletePropagation(t *testing.T) {
 	if r := questionrelations.AggregateRequirements([]questionrelations.RequirementState{questionrelations.ReqMet, questionrelations.ReqVoid}, "no_items", false); r.State != questionrelations.ReqMet || r.Reason != "" {
 		t.Fatalf("met+void aggregate = %+v, want met/empty", r)
 	}
-	// Control: incomplete child read never yields met or done.
 	if r := questionrelations.AggregateRequirements([]questionrelations.RequirementState{questionrelations.ReqMet}, "no_items", true); !r.Incomplete || r.State == questionrelations.ReqMet {
 		t.Fatalf("incomplete requirement aggregate = %+v, must be incomplete and not met", r)
 	}
 	if r := questionrelations.AggregateTasks([]questionrelations.TaskChild{{State: questionrelations.TaskDone, Outcome: questionrelations.OutcomeSucceeded}}, true); !r.Incomplete || r.State == questionrelations.TaskDone {
 		t.Fatalf("incomplete task aggregate = %+v, must be incomplete and not done", r)
 	}
-	// Task worst outcome precedence: lost > failed > not_run > canceled > partial > superseded > succeeded.
 	if r := questionrelations.AggregateTasks([]questionrelations.TaskChild{
 		{State: questionrelations.TaskDone, Outcome: questionrelations.OutcomeSucceeded},
 		{State: questionrelations.TaskDone, Outcome: questionrelations.OutcomeNotRun},
@@ -132,15 +153,13 @@ func TestAggregatesPrecedenceAndIncompletePropagation(t *testing.T) {
 	}
 }
 
-func TestAlwaysPresentRequirementsAndPerSessionScans(t *testing.T) {
+func TestAlwaysPresentRequirementsGuardUnavailabilityAndPerSessionScans(t *testing.T) {
 	ctx := context.Background()
 	store := openTestDB(t)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	for _, id := range []string{"sess-a", "sess-b"} {
-		if _, err := store.ExecContext(ctx, `INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, id, id, now, now); err != nil {
-			testutil.FailErr(t, "seed session", err)
-		}
-	}
+	seedSession(t, store, "sess-a", "")
+	seedSession(t, store, "sess-b", "")
+
 	// Insert a running scan bound only to sess-b.
 	if _, err := store.ExecContext(ctx, `
 		INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at, reuse_key)
@@ -158,9 +177,23 @@ func TestAlwaysPresentRequirementsAndPerSessionScans(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	rcA := questionrelations.ReaderContext{
+	// Control: missing WorkerCycleIsIdle or HasPendingUserInput must fail with
+	// ErrGuardUnavailable rather than fabricating met.
+	missingRC := questionrelations.ReaderContext{
 		Tx:    tx,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "sess-a"}},
+	}
+	if _, err := questionrelations.ReadRequirements(ctx, missingRC, recordrelations.Request{Equal: map[string]any{"kind": "workers_idle"}}); !errors.Is(err, questionrelations.ErrGuardUnavailable) {
+		t.Fatalf("missing WorkerCycleIsIdle err = %v, want ErrGuardUnavailable", err)
+	}
+	if _, err := questionrelations.ReadRequirements(ctx, missingRC, recordrelations.Request{Equal: map[string]any{"kind": "user_input"}}); !errors.Is(err, questionrelations.ErrGuardUnavailable) {
+		t.Fatalf("missing HasPendingUserInput err = %v, want ErrGuardUnavailable", err)
+	}
+
+	rcA := questionrelations.ReaderContext{
+		Tx:     tx,
+		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "sess-a"}},
+		Guards: idleGuards(true, false),
 	}
 	reqsA, err := questionrelations.ReadRequirements(ctx, rcA, recordrelations.Request{})
 	if err != nil {
@@ -176,8 +209,9 @@ func TestAlwaysPresentRequirementsAndPerSessionScans(t *testing.T) {
 
 	// Control: sess-b has a running scan so its scans_settled is open.
 	rcB := questionrelations.ReaderContext{
-		Tx:    tx,
-		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "sess-b"}},
+		Tx:     tx,
+		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "sess-b"}},
+		Guards: idleGuards(true, false),
 	}
 	reqsB, err := questionrelations.ReadRequirements(ctx, rcB, recordrelations.Request{Equal: map[string]any{"kind": "scans_settled"}})
 	if err != nil || len(reqsB) != 1 || reqsB[0].State != "open" {
@@ -185,10 +219,86 @@ func TestAlwaysPresentRequirementsAndPerSessionScans(t *testing.T) {
 	}
 }
 
+func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
+	ctx := context.Background()
+	store := openTestDB(t)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	seedSession(t, store, "coord-1", "")
+	seedSession(t, store, "worker-1", "coord-1")
+	if _, err := store.ExecContext(ctx, `
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
+		VALUES ('job-1', ?, 'coord-1', 'worker-1', 'implementer', '', '', 'completed', ?)`,
+		testdbseed.DefaultProjectID, now); err != nil {
+		testutil.FailErr(t, "seed job", err)
+	}
+
+	wtx, err := store.BeginTx(ctx, nil)
+	if err != nil {
+		testutil.FailErr(t, "begin write tx", err)
+	}
+	if _, err := questionledgers.ResetEpochTx(ctx, wtx, "zzzz-old-epoch"); err != nil {
+		testutil.FailErr(t, "set old epoch", err)
+	}
+	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
+		Kind:           "worker_finished",
+		TaskID:         "job-1",
+		Round:          1,
+		SourceRecordID: "res-old",
+		TaskOutcome:    "succeeded",
+	}); err != nil {
+		testutil.FailErr(t, "append old event", err)
+	}
+	newEpoch, err := questionledgers.ResetEpochTx(ctx, wtx, "0000-new-epoch")
+	if err != nil {
+		testutil.FailErr(t, "reset new epoch", err)
+	}
+	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
+		Kind:           "notice",
+		TaskID:         "job-1",
+		Round:          1,
+		SourceRecordID: "notice-new",
+	}); err != nil {
+		testutil.FailErr(t, "append new event", err)
+	}
+	if err := wtx.Commit(); err != nil {
+		testutil.FailErr(t, "commit", err)
+	}
+
+	rtx, err := store.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		testutil.FailErr(t, "begin read tx", err)
+	}
+	defer func() { _ = rtx.Rollback() }()
+
+	rc := questionrelations.ReaderContext{
+		Tx:    rtx,
+		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
+	}
+	// ReadEvents must return only the active epoch (1 row, seq=1), never spanning old epoch.
+	evs, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{})
+	if err != nil {
+		testutil.FailErr(t, "read events", err)
+	}
+	if len(evs) != 1 || evs[0].Epoch != newEpoch || evs[0].Seq != 1 || evs[0].Kind != "notice" {
+		t.Fatalf("ReadEvents = %+v, want 1 row in %q at seq=1", evs, newEpoch)
+	}
+	// Unknown kind filter must be refused.
+	if _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "unknown_kind"}}); err == nil {
+		t.Fatal("ReadEvents accepted unknown kind filter, want error")
+	}
+	// Task watermarks must not pick up old-epoch worker_finished as settled_seq.
+	tasks, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("ReadTasks = (%+v, %v), want 1 task", tasks, err)
+	}
+	if tasks[0].StartedSeq != 1 || tasks[0].SettledSeq != nil {
+		t.Fatalf("task watermarks = (started=%d, settled=%v), want started=1 settled=nil (no cross-epoch bound)", tasks[0].StartedSeq, tasks[0].SettledSeq)
+	}
+}
+
 func TestElapsedAndCalendarTimeRelations(t *testing.T) {
 	base := time.Date(2026, 3, 8, 6, 0, 0, 0, time.UTC)
 
-	// One-shot elapsed read returns 0; subscription-scoped returns wall-clock delta.
 	oneShot := questionrelations.ReadElapsed(questionrelations.ReaderContext{Now: func() time.Time { return base }})
 	if len(oneShot) != 1 || oneShot[0].Ms != 0 {
 		t.Fatalf("one-shot elapsed = %+v, want [{Ms:0}]", oneShot)
@@ -201,7 +311,6 @@ func TestElapsedAndCalendarTimeRelations(t *testing.T) {
 		t.Fatalf("subscription elapsed = %+v, want [{Ms:1500}]", sub)
 	}
 
-	// Calendar shape refusals: range, unconstrained, 2 zones, change mode, 9 time literals.
 	badShapes := []questionrelations.CalendarQueryShape{
 		{Mode: "change", Times: []string{"09:00"}},
 		{Mode: "occurrence", TimeHasRange: true, Times: []string{"09:00"}},
@@ -216,7 +325,6 @@ func TestElapsedAndCalendarTimeRelations(t *testing.T) {
 			t.Fatalf("badShapes[%d] err = %v, want time_shape refusal", i, err)
 		}
 	}
-	// 8 literals is admitted.
 	if _, _, _, err := questionrelations.ValidateCalendarShape(questionrelations.CalendarQueryShape{
 		Mode:  "occurrence",
 		Times: []string{"01:00", "02:00", "03:00", "04:00", "05:00", "06:00", "07:00", "08:00"},
@@ -224,8 +332,6 @@ func TestElapsedAndCalendarTimeRelations(t *testing.T) {
 		t.Fatalf("8 time literals should be admitted, got %v", err)
 	}
 
-	// DST spring-forward gap in America/New_York on 2026-03-08 (02:00..02:59 skipped -> 03:00 EDT = 07:00 UTC).
-	// Multiple skipped minutes coalesce to ONE fire carrying the highest seq.
 	gapRows, err := questionrelations.GenerateCalendarOccurrences(questionrelations.CalendarQueryShape{
 		Mode:  "occurrence",
 		Zones: []string{"America/New_York"},
@@ -237,15 +343,10 @@ func TestElapsedAndCalendarTimeRelations(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "generate spring-forward gap", err)
 	}
-	if len(gapRows) != 1 {
-		t.Fatalf("spring-forward gap rows = %d, want 1 coalesced fire", len(gapRows))
-	}
-	if gapRows[0].Row.Time != "02:45" || gapRows[0].DueAt != time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC) {
-		t.Fatalf("spring-forward coalesced row = %+v, want 02:45 due at 2026-03-08T07:00:00Z", gapRows[0])
+	if len(gapRows) != 1 || gapRows[0].Row.Time != "02:45" || gapRows[0].DueAt != time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC) {
+		t.Fatalf("spring-forward coalesced row = %+v, want single 02:45 due at 2026-03-08T07:00:00Z", gapRows)
 	}
 
-	// DST fall-back in America/New_York on 2026-11-01 (01:30 occurs twice: 05:30 UTC EDT and 06:30 UTC EST).
-	// ResolveLocalWallMinute maps repeated minute to its FIRST instance (05:30 UTC).
 	fallRows, err := questionrelations.GenerateCalendarOccurrences(questionrelations.CalendarQueryShape{
 		Mode:  "occurrence",
 		Zones: []string{"America/New_York"},
@@ -285,12 +386,13 @@ func TestDecisionRequirementVisibilityAndClearing(t *testing.T) {
 	ctx := context.Background()
 	store := openTestDB(t)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	for _, s := range []struct{ id, parent string }{{"coord-1", ""}, {"worker-1", "coord-1"}, {"worker-2", "coord-1"}} {
-		if _, err := store.ExecContext(ctx, `INSERT INTO sessions (id, parent_session_id, title, created_at, updated_at) VALUES (?, NULLIF(?, ''), ?, ?, ?)`, s.id, s.parent, s.id, now, now); err != nil {
-			testutil.FailErr(t, "seed session", err)
-		}
-	}
-	if _, err := store.ExecContext(ctx, `INSERT INTO worker_jobs (id, parent_session_id, child_session_id, agent_type, status, created_at) VALUES ('job-1', 'coord-1', 'worker-1', 'implement', 'needs_decision', ?)`, now); err != nil {
+	seedSession(t, store, "coord-1", "")
+	seedSession(t, store, "worker-1", "coord-1")
+	seedSession(t, store, "worker-2", "coord-1")
+	if _, err := store.ExecContext(ctx, `
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
+		VALUES ('job-1', ?, 'coord-1', 'worker-1', 'implementer', '', '', 'needs_decision', ?)`,
+		testdbseed.DefaultProjectID, now); err != nil {
 		testutil.FailErr(t, "seed job", err)
 	}
 
@@ -317,7 +419,6 @@ func TestDecisionRequirementVisibilityAndClearing(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "begin read tx", err)
 	}
-	// Coordinator sees the open decision; worker-1 sees its own; worker-2 sees none.
 	coordReqs, err := questionrelations.ReadRequirements(ctx, questionrelations.ReaderContext{
 		Tx:    rtx,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
@@ -334,7 +435,6 @@ func TestDecisionRequirementVisibilityAndClearing(t *testing.T) {
 	}
 	_ = rtx.Rollback()
 
-	// Clearing transitions decision to void/cleared while keeping worker_decision_log history.
 	ctxTx, err := store.BeginTx(ctx, nil)
 	if err != nil {
 		testutil.FailErr(t, "begin clear tx", err)
