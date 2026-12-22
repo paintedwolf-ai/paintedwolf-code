@@ -2,6 +2,7 @@ package toolrejection
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/gitexec"
@@ -13,7 +14,7 @@ import (
 func GitFailureObservation(err error) *ToolReject {
 	var unsafe *gitexec.UnsafeRepoConfigError
 	if errors.As(err, &unsafe) {
-		return &ToolReject{Code: unsafe.Code(), Data: map[string]any{"keys": append([]string(nil), unsafe.Keys...)}}
+		return &ToolReject{Code: unsafe.Code(), Data: map[string]any{"keys": strings.Join(unsafe.Keys, ", ")}}
 	}
 	var signing *gitexec.SigningUnsupportedError
 	if errors.As(err, &signing) {
