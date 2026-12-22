@@ -285,7 +285,7 @@ class WatchdogValidationTests(unittest.TestCase):
     def test_invalid_timeout_is_rejected_before_starting_a_watchdog(self):
         script = str(Path(__file__).resolve().parents[2].joinpath("process-group-watchdog.py"))
         for mode in ("--validate", "--deadline"):
-            for value in ("nan", "inf", "0", "-1", "invalid", ""):
+            for value in ("nan", "inf", "0", "-1", "1e300", "9223372036.854775808", "invalid", ""):
                 with self.subTest(mode=mode, value=value):
                     result = subprocess.run([sys.executable, script, mode, value],
                                             capture_output=True, text=True)

@@ -44,7 +44,11 @@ func TestWaitDeadlineLeavesTheRunnersReportLeadBeforeTheTestDeadline(t *testing.
 
 func TestWaitDeadlineIsAbsentWithoutATestDeadline(t *testing.T) {
 	t.Setenv(reportLeadEnv, "2")
-	if _, ok := WaitDeadline(&deadlineTB{TB: t}); ok {
+	tb := &deadlineTB{TB: t}
+	if timeout := WaitTimeout(tb); timeout != 0 || tb.fatal {
+		t.Fatalf("unbounded wait timeout=%v fatal=%v", timeout, tb.fatal)
+	}
+	if _, ok := WaitDeadline(tb); ok {
 		t.Fatal("a test without a deadline reported one")
 	}
 	if _, ok := WaitDeadline(struct{ testing.TB }{t}); ok {
@@ -52,8 +56,15 @@ func TestWaitDeadlineIsAbsentWithoutATestDeadline(t *testing.T) {
 	}
 }
 
+func TestWaitTimeoutRejectsExhaustedDeadline(t *testing.T) {
+	tb := &deadlineTB{TB: t, deadline: time.Unix(0, 0)}
+	if timeout := WaitTimeout(tb); timeout != 0 || !tb.fatal {
+		t.Fatalf("exhausted wait timeout=%v fatal=%v", timeout, tb.fatal)
+	}
+}
+
 func TestWaitDeadlineRejectsAMalformedLead(t *testing.T) {
-	for _, lead := range []string{"soon", "-1", "NaN", "Inf"} {
+	for _, lead := range []string{"soon", "-1", "NaN", "Inf", "1e300", "9223372036.854775808"} {
 		t.Run(lead, func(t *testing.T) {
 			t.Setenv(reportLeadEnv, lead)
 			tb := &deadlineTB{TB: t, deadline: time.Unix(1_000, 0)}
