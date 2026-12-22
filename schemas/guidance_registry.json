@@ -1658,11 +1658,29 @@
       "emit": "guard:mid_turn_note",
       "summary": "[HOST: MESSAGE WITHHELD FROM USER] The update used {{ paintedwolf.offender_count }} visual artifact id(s) as an image source: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}"
     },
-    "MID_TURN_NOTE_UNGROUNDED": {
-      "branch_instruction": "Branch on Code MID_TURN_NOTE_UNGROUNDED; continue from the tool results above without re-running completed tool calls or repeating the same text uncited",
+    "MID_TURN_NOTE_REPAIR_INVALID": {
+      "branch_instruction": "Branch on Code MID_TURN_NOTE_REPAIR_INVALID; continue without repeating the repair header",
       "category": "recoverable",
       "emit": "guard:mid_turn_note",
-      "summary": "[HOST: MESSAGE WITHHELD FROM USER] Your text alongside the last tool calls cited nothing."
+      "summary": "Your [repair-note] correction was rejected; no note was published and no tools ran."
+    },
+    "MID_TURN_NOTE_REPAIR_PUBLISHED": {
+      "branch_instruction": "Branch on Code MID_TURN_NOTE_REPAIR_PUBLISHED; continue from the recorded results",
+      "category": "recoverable",
+      "emit": "guard:mid_turn_note",
+      "summary": "Your corrected mid-turn update has been published to the user."
+    },
+    "MID_TURN_NOTE_REPAIR_STALE": {
+      "branch_instruction": "Branch on Code MID_TURN_NOTE_REPAIR_STALE; continue without repeating the stale repair header",
+      "category": "recoverable",
+      "emit": "guard:mid_turn_note",
+      "summary": "Your [repair-note] token is not active for this turn; no note was published or overwritten."
+    },
+    "MID_TURN_NOTE_UNGROUNDED": {
+      "branch_instruction": "Branch on Code MID_TURN_NOTE_UNGROUNDED;{% if paintedwolf.mid_turn_repair_token %} reply with [repair-note: {{ paintedwolf.mid_turn_repair_token }}] to publish the cited update, or{% endif %} continue from the recorded results",
+      "category": "recoverable",
+      "emit": "guard:mid_turn_note",
+      "summary": "[HOST: MESSAGE WITHHELD FROM USER] Your update was withheld because it cited nothing."
     },
     "MID_TURN_NOTE_URL_ONLY_UNGROUND": {
       "branch_instruction": "Branch on Code MID_TURN_NOTE_URL_ONLY_UNGROUND; continue from the tool results above and observe the page before citing it",

@@ -94,6 +94,7 @@ type turnBatchState struct {
 	turnToolPlan           toolsurface.Plan
 	turnPrograms           *toolreach.ProgramTable
 	deliveryCoverage       map[string]string
+	midTurnRepairPending   bool
 }
 
 type turnCloseoutState struct {
@@ -238,6 +239,12 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 	st.lastAssistantID = assistantMsg.ID
 	st.lastAssistantContent = assistantMsg.Content
 	st.history = append(st.history, assistantMsg)
+
+	if handled, repairOut, err := l.handleMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, st, assistantMsg, completion); err != nil {
+		return out, err
+	} else if handled {
+		return repairOut, nil
+	}
 
 	if completion != nil && len(completion.ToolCalls) > 0 && st.proseTurn(sess, step, maxIter) {
 		offered := workerProseOfferedTools(sess)
@@ -531,6 +538,11 @@ func (l *PromptLoop) finalizePromptLoopRun(
 	}
 	if err := l.Inbox.takePolicyFeedback(ctx, sessionID, st); err != nil {
 		return nil, err
+	}
+	if loopExit != loopExitToolBoundary {
+		if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
+			return nil, err
+		}
 	}
 	if st.lastAssistantID == "" && !st.turnEndedGuidanceReject && loopExit != loopExitSecretWithheld && loopExit != loopExitOutputTruncated && l.Closeout.canCloseWithoutAnswer(sess) {
 		if _, err := l.Closeout.endWithClosing(ctx, sess, sessionID, l.Context.promptTurnSurface(sessionID), st); err != nil {

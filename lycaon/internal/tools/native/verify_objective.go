@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptattach/docext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/objective"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 	"io"
 	"strconv"
@@ -18,29 +19,11 @@ import (
 )
 
 func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[string]any, tc tools.ToolContext) (string, error) {
-	if t.Progress == nil || t.RootSession == nil || tc.Identity.SessionID == "" || tc.Identity.ToolCallID == "" {
-		return "", fmt.Errorf("verification requires a scoped tool invocation")
-	}
-	session := t.RootSession(ctx, tc.Identity.SessionID)
-	if session != tc.Identity.SessionID {
-		return "", fmt.Errorf("verification objective belongs to another session")
-	}
-	snap, err := t.Progress.Snapshot(ctx, session)
+	resolved, err := objective.Resolve(ctx, t.Progress, t.RootSession, tc, "verify", id)
 	if err != nil {
 		return "", err
 	}
-	var objective progress.VerificationObjective
-	var declared time.Time
-	for _, r := range snap.Rows {
-		if r.ID == id && r.Verification != nil {
-			objective = r.Verification.Objective
-			declared = r.Verification.DeclaredAt
-			break
-		}
-	}
-	if objective.ItemID == "" || objective.TurnID != tc.Turn.UserIntentID {
-		return "", fmt.Errorf("verification objective is unavailable in this turn")
-	}
+	objective, declared := resolved.Objective, resolved.DeclaredAt
 	if ref, ok := args["execution_id"].(string); ok && ref != "" {
 		if _, ok := args["command"]; ok {
 			return "", fmt.Errorf("an existing execution cannot start another command")

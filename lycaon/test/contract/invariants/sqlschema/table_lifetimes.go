@@ -173,6 +173,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"managed_secret_uses":             cascadeOwnedBy("managed_secrets"),
 	"managed_secret_versions":         cascadeOwnedBy("managed_secrets"),
 	"managed_token_jar_saves":         cascadeOwnedBy("managed_secrets"),
+	"mid_turn_note_repairs":           cascadeOwnedBy("sessions"),
 	"message_attachment_refs":         cascadeOwnedBy("messages"),
 	"message_spill_refs":              cascadeOwnedBy("messages"),
 	"messages":                        cascadeOwnedBy("sessions"),
@@ -254,4 +255,6 @@ var tableLifetimes = map[string]tableLifetime{
 	"watch_wait_selections":           cascadeOwnedBy("wait_leases"),
 	"watch_session_state":             cascadeOwnedBy("sessions"),
 	"watch_presentation_claims":       cascadeOwnedBy("sessions"),
+	"invocation_program_objectives":   cascadeOwnedBy("sessions"),
+	"verification_settlements":        cascadeOwnedBy("sessions"),
 }

@@ -32970,6 +32970,142 @@ components:
         count:
           type: integer
           description: How many subjects there are; larger than the sample when it was capped.
+    CompletionReportRequestedCheck:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - objective_id
+        - subject
+        - decision
+      description: Primary declared verification objective for the closeout.
+      properties:
+        objective_id:
+          type: string
+          pattern: ^p[1-9][0-9]*$
+        subject:
+          type: string
+        version:
+          type: string
+        assertion:
+          type: string
+        selector:
+          type: string
+        expected:
+          type: string
+        decision:
+          type: string
+          enum:
+            - verified
+            - failed
+            - unverified
+            - skipped
+        reason:
+          type: string
+    CompletionReportVerificationAttempt:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - check_ref
+        - display_name
+        - run_disposition
+        - execution_state
+        - source_match
+        - coverage
+      description: One host-observed verification attempt or check observation.
+      properties:
+        check_ref:
+          type: string
+        tool_call_id:
+          type: string
+          pattern: ^[A-Za-z0-9_.:-]+$
+          description: Host tool-call identifier in the session transcript when this attempt originated from an inspectable tool call; absent otherwise.
+        display_name:
+          type: string
+        objective_id:
+          type: string
+          pattern: ^p[1-9][0-9]*$
+        subject:
+          type: string
+        observed_version:
+          type: string
+        objective_decision:
+          type: string
+          enum:
+            - verified
+            - failed
+            - unverified
+            - skipped
+        run_disposition:
+          type: string
+          enum:
+            - exact
+            - related
+            - configured_project_check
+            - observation
+        execution_state:
+          type: string
+          enum:
+            - unstarted
+            - running
+            - executed
+            - unknown
+        observed_verdict:
+          type: string
+          enum:
+            - passed
+            - failed
+            - unverifiable
+            - skipped
+        exit_code:
+          x-go-pointer: true
+          type: integer
+        assertion_satisfied:
+          x-go-pointer: true
+          type: boolean
+        source_match:
+          type: string
+          enum:
+            - current
+            - different_source
+            - unknown
+        coverage:
+          type: string
+          enum:
+            - declared_objective
+            - related_attempt
+            - project_check
+            - undeclared
+        prior_user_intent:
+          type: boolean
+        detail_ref:
+          type: string
+        stale_reason:
+          type: string
+        refusal_code:
+          type: string
+    CompletionReportVerificationSummary:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - attempts
+        - omitted_count
+      description: |
+        Host-authored verification summary projected from progress objectives, durable verification settlements, and source-check evidence.
+      properties:
+        requested_check:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CompletionReportRequestedCheck'
+        attempts:
+          type: array
+          maxItems: 6
+          items:
+            $ref: '#/components/schemas/CompletionReportVerificationAttempt'
+        omitted_count:
+          type: integer
+          minimum: 0
     CompletionReportMeta:
       x-go-generate: true
       type: object
@@ -33026,6 +33162,11 @@ components:
             $ref: '#/components/schemas/CompletionReportDefect'
           description: |
             Run scope only. The document requirements this report still failed when its repairs ran out and the host stored it as drafted, one per failing requirement. Absent on a report the host accepted; a report that carries defects ends its run as not accepted.
+        verification_summary:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CompletionReportVerificationSummary'
+          description: |
+            Host-authored bounded verification summary captured at closeout. Persisted once on the completion message so reload reads the historical snapshot.
     IndexWarmingMeta:
       x-go-generate: true
       type: object

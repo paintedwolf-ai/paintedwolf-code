@@ -399,6 +399,7 @@ func (b *serveBuilder) wireMCP() error {
 			b.interactions.Processes.Output.SetCaptureProjector(captureProjector)
 		}
 		if recorder, ok := b.sessions.Invocations.(*invocation.SQLRecorder); ok && b.execution.Host != nil && b.execution.Host.Commands != nil {
+			b.sessions.Manager.Verification.SetSettlementReader(recorder.VerificationBindings())
 			programSettings, err := settings.LoadCommandProgramsSettings()
 			if err != nil {
 				return err

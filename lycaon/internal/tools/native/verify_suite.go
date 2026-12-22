@@ -1,21 +1,18 @@
 package native
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/objective"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"maps"
-	"path/filepath"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -26,7 +23,9 @@ func (t *VerifyTool) runObjectiveChecker(ctx context.Context, tc tools.ToolConte
 		return "", fmt.Errorf("verification requires the declared source tree and checker")
 	}
 	program := maps.Clone(args)
-	delete(program, "objective_id")
+	if t.Programs.ProgressStore == nil {
+		delete(program, "objective_id")
+	}
 	if t.DeclaredCommand != nil {
 		if err := rejectDeclaredCommandOverride(t.DeclaredCommand(tc.ActiveRootPath()), program); err != nil {
 			return "", err
@@ -49,6 +48,23 @@ func (t *VerifyTool) runObjectiveChecker(ctx context.Context, tc tools.ToolConte
 		return "", err
 	}
 	if outcome.ProgramID != run.ProgramID || outcome.ProgramID == "" {
+		return raw, nil
+	}
+	if t.Programs.ProgressStore != nil {
+		// ProgramRuntime.Run is the single settlement authority across immediate,
+		// parked, and background completions. Return the settled VerificationRecord
+		// only when this program's own matching child receipt was recorded.
+		childID, matchErr := t.MatchingChild(ctx, o.SessionID, outcome.ProgramID, source, o.Predicate.Checker)
+		if matchErr == nil && childID != "" {
+			if snap, snapErr := t.Progress.Snapshot(ctx, o.SessionID); snapErr == nil {
+				for _, row := range snap.Rows {
+					if row.ID == o.ItemID && row.Verification != nil && verificationHasReceipt(row.Verification, childID) {
+						encoded, encErr := literaljson.Marshal(row.Verification)
+						return string(encoded), encErr
+					}
+				}
+			}
+		}
 		return raw, nil
 	}
 	if id, err := t.MatchingChild(ctx, o.SessionID, outcome.ProgramID, source, o.Predicate.Checker); err == nil {
@@ -79,81 +95,19 @@ func (t *VerifyTool) publishCheckerVerification(ctx context.Context, tc tools.To
 	return t.publishVerification(ctx, actual, obs)
 }
 
-// A final package pass alone also describes a package with no tests. Count
-// only actual run/terminal pairs. Malformed or clipped streams cannot pass.
 func goSuiteObservation(output, selector string) (int, string, bool) {
-	pkg, test, _ := strings.Cut(selector, "::")
-	running := map[string]bool{}
-	finished := map[string]bool{}
-	skipped := 0
-	verdict := ""
-	scanner := bufio.NewScanner(strings.NewReader(output))
-	for scanner.Scan() {
-		var event struct{ Action, Package, Test string }
-		if json.Unmarshal(scanner.Bytes(), &event) != nil {
-			return 0, "", false
-		}
-		if event.Package != pkg {
-			continue
-		}
-		if event.Test == "" {
-			if event.Action == "pass" || event.Action == "fail" {
-				verdict = event.Action
-			}
-			continue
-		}
-		if test != "" && event.Test != test {
-			continue
-		}
-		switch event.Action {
-		case "run":
-			running[event.Test] = true
-		case "pass", "fail", "skip":
-			if !running[event.Test] {
-				return 0, "", false
-			}
-			delete(running, event.Test)
-			if event.Action == "skip" {
-				skipped++
-			} else {
-				finished[event.Test] = event.Action == "pass"
-			}
-		}
-	}
-	if scanner.Err() != nil || verdict == "" || len(running) != 0 {
-		return 0, "", false
-	}
-	if test != "" && len(finished) > 0 {
-		verdict = "pass"
-		if !finished[test] {
-			verdict = "fail"
-		}
-	}
-	for _, passed := range finished {
-		if !passed {
-			verdict = "fail"
-		}
-	}
-	return len(finished), verdict, len(finished) == 0 && skipped > 0
+	return objective.GoSuiteObservation(output, selector)
 }
 
-// goJSONChecker recognizes a literal Go test invocation. A saved or piped
-// stream cannot attest that a test runner executed against this version.
 func goJSONChecker(source string) bool {
-	env, cmd, args, err := argv.SplitCommandLine(source)
-	if err != nil || len(env) != 0 {
-		return false
-	}
-	if cmd == "external" && len(args) > 1 && args[0] == "--" {
-		cmd, args = args[1], args[2:]
-	}
-	if filepath.Base(cmd) != "go" || len(args) < 2 || args[0] != "test" {
-		return false
-	}
-	for _, arg := range args[1:] {
-		if arg == "-exec" || strings.HasPrefix(arg, "-exec=") || arg == "-args" {
-			return false
+	return objective.GoJSONChecker(source)
+}
+
+func verificationHasReceipt(v *progress.VerificationRecord, receiptID string) bool {
+	for _, attempt := range v.History {
+		if attempt.Observation.ReceiptID == receiptID {
+			return true
 		}
 	}
-	return slices.Contains(args[1:], "-json")
+	return false
 }
