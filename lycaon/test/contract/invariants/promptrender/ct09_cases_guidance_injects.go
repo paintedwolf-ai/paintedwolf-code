@@ -78,9 +78,9 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
 		func(wr workerRep) string { return wr.ws.AgentID })
 	startedByValues := []workerrecords.RoundStartedBy{
+		workerrecords.StartedByContinuation,
 		workerrecords.StartedByDispatch,
 		workerrecords.StartedByInstruction,
-		workerrecords.StartedByContinuation,
 	}
 	startedLabels := make([]string, len(startedByValues))
 	for i, s := range startedByValues {
@@ -120,12 +120,11 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("started_by", []string{"started_by"}, startedLabels),
-		indexKnob("brief", []string{"has_brief"}, []string{"brief", "none"}),
-		indexKnob("instructions", []string{"instruction_count"}, []string{"none", "one", "two"}),
+		indexKnob("framing", []string{"has_brief", "instruction_count"}, []string{"brief+two", "brief+one", "brief-only", "instructions-only"}),
 		indexKnob("round", []string{"workspace", "prior_change", "earlier_results"}, roundLabels),
-		indexKnob("delivered", []string{"delivered_result"}, []string{"none", "present"}),
+		indexKnob("delivered", []string{"delivered_result"}, []string{"present", "none"}),
 		indexKnob("prior_verdict", []string{"prior_leg_status"}, []string{"none", "complete", "partial", "blocked"}),
-		indexKnob("carried_subscriptions", []string{"has_carried_subscriptions", "carried_subscription_count", "carried_subscriptions"}, []string{"none", "one", "two"}),
+		indexKnob("carried_subscriptions", []string{"has_carried_subscriptions", "carried_subscription_count", "carried_subscriptions"}, []string{"two", "one", "none"}),
 		indexKnob("bounds", []string{"results_ahead", "unhandled_results", "next_result_reaches_limit"}, boundLabels),
 	}
 	priorVerdicts := []string{"", "complete", "partial", "blocked"}
@@ -147,23 +146,26 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 			if r.workspace != "" {
 				frame.Ordinal, frame.EarlierResults = 2, []string{"res-1"}
 			}
-			if knobValue[int](knobs, set, "delivered") == 1 {
+			if knobValue[int](knobs, set, "delivered") == 0 {
 				frame.DeliveredResult = "res-1"
 			}
-			if knobValue[int](knobs, set, "brief") == 0 {
+			switch knobValue[int](knobs, set, "framing") {
+			case 0:
 				frame.Charter = api.WorkerTaskCharter{Goal: "Fix the parser."}
-			}
-			switch knobValue[int](knobs, set, "instructions") {
+				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}, {Worker: "coordinator", Seq: 2, Body: "Keep the API."}}
 			case 1:
+				frame.Charter = api.WorkerTaskCharter{Goal: "Fix the parser."}
 				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}}
 			case 2:
-				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}, {Worker: "coordinator", Seq: 2, Body: "Keep the API."}}
+				frame.Charter = api.WorkerTaskCharter{Goal: "Fix the parser."}
+			case 3:
+				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}}
 			}
 			switch knobValue[int](knobs, set, "carried_subscriptions") {
+			case 0:
+				frame.CarriedSubscriptions = []string{"watch-1", "watch-2"}
 			case 1:
 				frame.CarriedSubscriptions = []string{"watch-1"}
-			case 2:
-				frame.CarriedSubscriptions = []string{"watch-1", "watch-2"}
 			}
 			block := inject.RenderWorkerRoundBlock(ctx, e.inj, "sess-round", frame)
 			return workerRender(block.Header, wr), nil

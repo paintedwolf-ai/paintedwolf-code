@@ -459,6 +459,10 @@ func legFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 		unit: "guidance/coordinator-leg-finished", recipient: interactions.RecipientCoordinator, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			cr := reps[knobValue[int](knobs, set, "rep")]
+			advance := knobValue[string](knobs, set, "advance")
+			if advance == "coordinator" && !slices.Contains(cr.auth.Offered, "workflow_advance") {
+				return guidanceRender{}, nil
+			}
 			vars := map[string]any{
 				"leg_id":     "leg-1",
 				"round":      1,
@@ -480,7 +484,7 @@ func legFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 				Reader:               cr.auth.Reader,
 				ProgressClosureArmed: openItems > 0,
 				ProgressOpenItems:    openItems,
-				AdvanceWhenGateMet:   knobValue[string](knobs, set, "advance"),
+				AdvanceWhenGateMet:   advance,
 			})
 			if err != nil {
 				return guidanceRender{}, err

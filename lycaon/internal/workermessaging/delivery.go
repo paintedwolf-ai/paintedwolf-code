@@ -171,7 +171,7 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (assembly.
 		},
 	}
 	if d.CarriedSubscriptions != nil {
-		out.CarriedSubscriptions = d.CarriedSubscriptions(ctx, sess.ID, strings.TrimSpace(workercontext.Job(ctx)))
+		out.Frame.CarriedSubscriptions = d.CarriedSubscriptions(ctx, sess.ID, strings.TrimSpace(workercontext.Job(ctx)))
 	}
 	for _, m := range frame.Instructions {
 		out.Frame.Instructions = append(out.Frame.Instructions, inject.WorkerMessageLine{

@@ -1,10 +1,15 @@
 package workerroster_test
 
 import (
+	"database/sql"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -74,23 +79,45 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 
 func TestResultNoticeIncludesNextRoundAndNextRefused(t *testing.T) {
 	f := newFixture(t)
-	wID := f.worker(t, "builder", "implementer")
-	f.admit(t, wID, "job-next", api.WorkerStatusRunning)
-	f.settle(t, wID, "job-next", "cp-next", []string{"src/part.go"})
-
-	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET next_round = 2 WHERE job_id = 'job-next'`)
-	testutil.FailErr(t, "set next_round", err)
+	wNext := f.worker(t, "builder-next", "implementer")
+	f.admit(t, wNext, "job-next", api.WorkerStatusRunning)
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-job-next", "job-next", now())
+	testutil.FailErr(t, "insert next result", err)
+	_, err = db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
+		SettledAt:    db.NullString(timelayout.Format(time.Now().UTC())),
+		CheckpointID: "cp-next",
+		NextRound:    sql.NullInt64{Int64: 2, Valid: true},
+		JobID:        "job-next",
+	})
+	testutil.FailErr(t, "settle next_round", err)
+	f.jobs["job-next"] = &api.WorkerTask{ID: "job-next", ParentSessionID: "coord", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
+		ChangeReport:     &api.WorkerChangeReport{ChangedPaths: []string{"src/part.go"}},
+	}}
 	notice, ok, err := f.source.ResultNotice(t.Context(), "job-next")
 	testutil.FailErr(t, "ResultNotice next_round", err)
 	if !ok || notice["next_round"] != int64(2) {
 		t.Fatalf("next_round notice = %#v, want next_round=2", notice)
 	}
 
-	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET next_round = NULL, next_refused = 'results_waiting' WHERE job_id = 'job-next'`)
-	testutil.FailErr(t, "set next_refused", err)
-	notice, ok, err = f.source.ResultNotice(t.Context(), "job-next")
+	wRefused := f.worker(t, "builder-refused", "implementer")
+	f.admit(t, wRefused, "job-refused", api.WorkerStatusRunning)
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-job-refused", "job-refused", now())
+	testutil.FailErr(t, "insert refused result", err)
+	_, err = db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
+		SettledAt:    db.NullString(timelayout.Format(time.Now().UTC())),
+		CheckpointID: "cp-refused",
+		NextRefused:  string(workerstate.RefusalResultsWaiting),
+		JobID:        "job-refused",
+	})
+	testutil.FailErr(t, "settle next_refused", err)
+	f.jobs["job-refused"] = &api.WorkerTask{ID: "job-refused", ParentSessionID: "coord", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
+		ChangeReport:     &api.WorkerChangeReport{ChangedPaths: []string{"src/part.go"}},
+	}}
+	notice, ok, err = f.source.ResultNotice(t.Context(), "job-refused")
 	testutil.FailErr(t, "ResultNotice next_refused", err)
-	if !ok || notice["next_refused"] != "results_waiting" {
-		t.Fatalf("next_refused notice = %#v, want next_refused=results_waiting", notice)
+	if !ok || notice["next_refused"] != string(workerstate.RefusalResultsWaiting) {
+		t.Fatalf("next_refused notice = %#v, want next_refused=%q", notice, workerstate.RefusalResultsWaiting)
 	}
 }

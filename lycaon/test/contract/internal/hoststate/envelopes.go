@@ -387,12 +387,12 @@ func workerResultSampleObjects() []any {
 		"disposition":   "none",
 		"acknowledged":  false,
 	})
-	for _, ref := range workerstate.AllNextRefusals {
+	for i, ref := range workerstate.AllNextRefusals {
 		out = append(out, map[string]any{
-			"id":            "worker_result-refused-" + string(ref),
+			"id":            fmt.Sprintf("worker_result-refused-%d", i+1),
 			"worker":        "impl-refused",
 			"leg_status":    "partial",
-			"result_handle": "res-refused-" + string(ref),
+			"result_handle": fmt.Sprintf("res-refused-%d", i+1),
 			"disposition":   "pending",
 			"acknowledged":  false,
 			"next_refused":  string(ref),
