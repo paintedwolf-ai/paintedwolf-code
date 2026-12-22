@@ -195,6 +195,24 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 	}}
 }
 
+// NewReadOnlyDatabaseBroker constructs the shared read-only managed database
+// broker (frame.StoredBroker + survey.DatabaseView + graph.NewScopedSource +
+// reachBroker) so watch evaluation shares the exact authoritative source and
+// projection pipeline used by managed sqlite3 and Portable Python reads.
+func NewReadOnlyDatabaseBroker(
+	parent context.Context,
+	tc tools.ToolContext,
+	boundary *sandbox.Boundary,
+	catalog *sourcecatalog.Catalog,
+	memory *toolcontract.ProgramMemory,
+	frame *workspace.Frame,
+	parser *sourceparse.Parser,
+	budget relation.Budget,
+	execution string,
+) (shell.Broker, error) {
+	return databaseBroker(parent, tc, boundary, catalog, memory, frame, parser, budget, execution, false)
+}
+
 // databaseBroker is shared by managed command and Portable Python. It never
 // derives an identity, view or storage decision from the guest environment.
 func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, parser *sourceparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {

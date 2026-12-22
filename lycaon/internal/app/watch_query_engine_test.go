@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	appsessions "github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -29,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/scope"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -55,6 +58,29 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 		t.Fatalf("mkdir rootDir2: %v", err)
 	}
 
+	// Initialize a REAL git repository in rootDir on a non-default branch
+	// ('feature/watch-owner') with a real commit SHA (zero synthetic git refs!).
+	runGit := func(dir string, args ...string) string {
+		out, code, gErr := gitexec.Run(ctx, dir, args, gitexec.Opts{})
+		if gErr != nil || code != 0 {
+			t.Fatalf("git %v failed (code=%d err=%v): %s", args, code, gErr, string(out))
+		}
+		return string(out)
+	}
+	runGit(rootDir, "init")
+	runGit(rootDir, "checkout", "-b", "feature/watch-owner")
+	runGit(rootDir, "config", "user.email", "test@paintedwolf.ai")
+	runGit(rootDir, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(rootDir, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatalf("write README.md: %v", err)
+	}
+	runGit(rootDir, "add", "README.md")
+	runGit(rootDir, "commit", "-m", "initial commit")
+	realHeadSHA := strings.TrimSpace(runGit(rootDir, "rev-parse", "HEAD"))
+	if len(realHeadSHA) != 40 {
+		t.Fatalf("expected 40-char real git HEAD SHA, got %q", realHeadSHA)
+	}
+
 	store, err := db.OpenWithOptions(ctx, dbPath, db.UpgradeHooks{}, db.StoreOptions{
 		FastTestSync: true,
 		WatchRevisions: &db.WatchRevisionConfig{
@@ -67,10 +93,27 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
+	srcLedger := sourceledger.New(store, filepath.Join(dir, "source-content"), sourceledger.Timing{})
+
 	sessions := sessionstore.NewSQL(store)
 	projects := project.NewSQLRegistry(store)
 	testdbseed.InsertProject(t, store, testdbseed.DefaultProjectID)
 	testdbseed.InsertProjectRoot(t, store, testdbseed.DefaultProjectID, rootDir)
+
+	proj, err := projects.Get(ctx, testdbseed.DefaultProjectID)
+	if err != nil || proj == nil || len(proj.Roots) == 0 {
+		t.Fatalf("projects.Get: %+v err=%v", proj, err)
+	}
+	realRootID := ""
+	for _, r := range proj.Roots {
+		if r.Kind != project.RootKindOutside {
+			realRootID = r.ID
+			break
+		}
+	}
+	if realRootID == "" {
+		t.Fatalf("expected non-outside project root")
+	}
 
 	sess1, err := sessions.Sessions.Create(ctx, wire.CreateSessionRequest{
 		ProjectID: testdbseed.DefaultProjectID,
@@ -87,12 +130,19 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 		t.Fatalf("create sess2: %v", err)
 	}
 
-	// Seed findings for BOTH sessions: sess2's row MUST be withheld from sess1!
+	// Seed findings for BOTH sessions + a misleading finding with agent='source_catalog':
+	// sess2's row MUST be withheld, and the misleading finding MUST NOT appear in source_changes!
 	if _, err := store.ExecContext(ctx,
 		`INSERT INTO findings (session_id, agent, summary, body, ref, created_at) VALUES (?1, 'worker', 'visible-finding', 'allowed-body', 'r1', '2026-12-22T00:00:00Z')`,
 		sess1.ID,
 	); err != nil {
 		t.Fatalf("insert visible finding: %v", err)
+	}
+	if _, err := store.ExecContext(ctx,
+		`INSERT INTO findings (session_id, agent, summary, body, ref, created_at) VALUES (?1, 'source_catalog', 'fake-from-findings.go', 'write', 'r3', '2026-12-22T00:00:00Z')`,
+		sess1.ID,
+	); err != nil {
+		t.Fatalf("insert misleading finding: %v", err)
 	}
 	if _, err := store.ExecContext(ctx,
 		`INSERT INTO findings (session_id, agent, summary, body, ref, created_at) VALUES (?1, 'worker', 'withheld-other-session', 'secret-body', 'r2', '2026-12-22T00:00:01Z')`,
@@ -127,7 +177,7 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 
 		b := &serveBuilder{
 			startup:   startupBootstrap{ctx: ctx, resources: res},
-			storage:   persistence.Runtime{Database: store, Sessions: sessions, Projects: projects},
+			storage:   persistence.Runtime{Database: store, Sessions: sessions, Projects: projects, SourceLedger: srcLedger},
 			identity:  deviceidentity.Credentials{Token: "ordinary-assembly-token"},
 			settings:  configuration.Runtime{SessionLimits: settings.DefaultSessionLimits()},
 			security:  &security.Runtime{Matcher: matcher},
@@ -171,10 +221,10 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 	}
 
 	// 1. Projected rows & withheld facts through ordinary assembly (ZERO manual evaluator state!):
-	//    MUST return ONLY sess1's 'visible-finding' and NEVER sess2's 'withheld-other-session'.
+	//    MUST return ONLY sess1's rows and NEVER sess2's 'withheld-other-session'.
 	waitRes, ref, err := port1.WaitQuery(ctx, queryengine.ParsedBuiltin{
 		Database: "$db/records.db",
-		SQL:      "SELECT finding_id, summary FROM shared_findings",
+		SQL:      "SELECT finding_id, summary FROM shared_findings WHERE summary != 'fake-from-findings.go'",
 		Mode:     sqlshape.ModeSatisfied,
 	}, nil, 2*time.Second)
 	if err != nil || ref != nil {
@@ -184,7 +234,16 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 		t.Fatalf("expected only projected sess1 row 'visible-finding', got %+v", waitRes.Envelope)
 	}
 
-	// Withheld relation kind ('sandbox' -> endpoint_readiness) MUST be rejected by recordsql Reach!
+	// Misleading finding with agent='source_catalog' MUST NOT create a source_changes row!
+	if prev, pErr := port1.Preview(ctx, queryengine.ParsedBuiltin{
+		Database: "$db/records.db",
+		SQL:      "SELECT ordinal, path FROM source_changes",
+		Mode:     sqlshape.ModeSatisfied,
+	}); pErr != nil || !prev.Admitted || prev.RowCount != 0 {
+		t.Fatalf("misleading finding must not appear in source_changes: prev=%+v err=%v", prev, pErr)
+	}
+
+	// Withheld relation kinds ('sandbox' -> endpoint_readiness, 'session' -> messages) MUST be refused!
 	if _, withheldRef, wErr := port1.WaitQuery(ctx, queryengine.ParsedBuiltin{
 		Database: "$db/records.db",
 		SQL:      "SELECT target FROM endpoint_readiness",
@@ -192,21 +251,30 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 	}, nil, time.Second); wErr == nil && withheldRef == nil {
 		t.Fatalf("expected withheld relation endpoint_readiness to be refused")
 	}
+	if _, withheldMsgRef, mErr := port1.WaitQuery(ctx, queryengine.ParsedBuiltin{
+		Database: "$db/records.db",
+		SQL:      "SELECT message_id FROM messages",
+		Mode:     sqlshape.ModeSatisfied,
+	}, nil, time.Second); mErr == nil && withheldMsgRef == nil {
+		t.Fatalf("expected withheld relation messages (SessionKind excluded) to be refused")
+	}
 
-	// 2. Authorized root attachment joined with projected records through live frame StoredBroker!
+	// 2. Real git root with non-default HEAD ('feature/watch-owner' + exact 40-char commit SHA)
+	//    joined with projected records through the shared toolhost.NewReadOnlyDatabaseBroker!
 	joinRes, joinRef, err := port1.WaitQuery(ctx, queryengine.ParsedBuiltin{
 		Database: "$db/records.db",
 		Attached: map[string]string{"r": "$db/" + rootEntry.Name},
-		SQL:      "SELECT f.summary, r.name FROM shared_findings f JOIN r.git_refs r ON r.is_head = 1",
+		SQL:      "SELECT f.summary, r.name, r.sha FROM shared_findings f JOIN r.git_refs r ON r.is_head = 1 WHERE f.summary = 'visible-finding'",
 		Mode:     sqlshape.ModeSatisfied,
 	}, nil, 2*time.Second)
 	if err != nil || joinRef != nil {
-		t.Fatalf("port1.WaitQuery(join root attachment): ref=%v err=%v", joinRef, err)
+		t.Fatalf("port1.WaitQuery(join real git root): ref=%v err=%v", joinRef, err)
 	}
 	if joinRes.Envelope == nil || len(joinRes.Envelope.Rows) != 1 ||
 		joinRes.Envelope.Rows[0].Values[0].Text != "visible-finding" ||
-		joinRes.Envelope.Rows[0].Values[1].Text != "refs/heads/main" {
-		t.Fatalf("expected joined projected+root row [visible-finding, refs/heads/main], got %+v", joinRes.Envelope)
+		joinRes.Envelope.Rows[0].Values[1].Text != "refs/heads/feature/watch-owner" ||
+		joinRes.Envelope.Rows[0].Values[2].Text != realHeadSHA {
+		t.Fatalf("expected real git root [visible-finding, refs/heads/feature/watch-owner, %s], got %+v", realHeadSHA, joinRes.Envelope)
 	}
 
 	// 3. Rejection of an old lease after root rebind!
@@ -308,14 +376,18 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 		}
 		waitDone <- wr
 	}()
-	// Give WaitHandle a moment to register its waiter, then insert the source_changes row
-	// and publish the REAL EventTopicSourceChanged event on hub2!
+	// Give WaitHandle a moment to register its waiter, then record a REAL source mutation
+	// via its owner (sourceledger.Store.Record) and publish EventTopicSourceChanged on hub2!
 	time.Sleep(50 * time.Millisecond)
-	if _, err := store.ExecContext(ctx,
-		`INSERT INTO findings (session_id, agent, summary, body, ref, created_at) VALUES (?1, 'source_catalog', 'main.go', 'write', '', '2026-12-22T00:00:05Z')`,
-		sess1.ID,
-	); err != nil {
-		t.Fatalf("insert source_changes row: %v", err)
+	if err := srcLedger.Record(ctx, sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: realRootID, Path: "main.go"},
+		ProjectID:      testdbseed.DefaultProjectID,
+		SessionID:      sess1.ID,
+		Op:             wire.SourceChangeOpWrite,
+		Origin:         wire.SourceChangeOriginAgent,
+		After:          []byte("package main\n"),
+	}); err != nil {
+		t.Fatalf("srcLedger.Record(main.go): %v", err)
 	}
 	if err := hub2.Publish(ctx, wire.EventTopicSourceChanged, events.PublishKey{Project: testdbseed.DefaultProjectID}, map[string]any{"path": "main.go"}); err != nil {
 		t.Fatalf("hub2.Publish(EventTopicSourceChanged): %v", err)
@@ -790,10 +862,13 @@ func TestVerticalPerDatabaseWakeObservedAdvanceRollbackAndFailedWatermark(t *tes
 		t.Fatalf("expected 0 evaluations on wrong/absent database advance, got %d", n)
 	}
 
-	// Verify observedStoreKeysForEvent maps real EventTopicSourceChanged -> source_catalog.
-	keys := observedStoreKeysForEvent(wire.EventTopicSourceChanged)
+	// Verify observedContractsForEvent derives real catalog StoreKeys from recordrelations.All().
+	keys, rootStores := observedContractsForEvent(wire.EventTopicSourceChanged)
 	if len(keys) != 1 || keys[0] != (queryengine.StoreKey{Database: "$db/records.db", Store: "source_catalog", Table: ""}) {
-		t.Fatalf("unexpected observedStoreKeysForEvent(source_changed): %+v", keys)
+		t.Fatalf("unexpected observedContractsForEvent(source_changed) keys: %+v", keys)
+	}
+	if len(rootStores) != 1 || rootStores[0] != "repository" {
+		t.Fatalf("unexpected observedContractsForEvent(source_changed) rootStores: %+v", rootStores)
 	}
 	_ = people.Person{}
 
