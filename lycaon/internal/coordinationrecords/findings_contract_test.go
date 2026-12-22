@@ -226,6 +226,9 @@ func TestFindingsAtomicRollbackReopenAndLostAck(t *testing.T) {
 	if err := sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM event_outbox WHERE facet = 'shared_findings'`).Scan(&outboxCount); err != nil || outboxCount != 0 {
 		t.Fatalf("rollback left %d outbox rows, want 0 (err=%v)", outboxCount, err)
 	}
+	if _, err := sqlDB.ExecContext(t.Context(), `DROP TRIGGER fail_row_two`); err != nil {
+		t.Fatalf("drop trigger: %v", err)
+	}
 
 	// 2. Commit two valid rows atomically, then close and reopen the database (simulated restart).
 	req := findings.BatchApplyRequest{

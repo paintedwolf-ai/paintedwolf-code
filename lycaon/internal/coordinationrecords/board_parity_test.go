@@ -167,6 +167,23 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 	if rows[0].State != "asking" || rows[0].Reason == nil || *rows[0].Reason != "approval_wait" {
 		t.Fatalf("asking worker missing reason: got state=%q reason=%v", rows[0].State, rows[0].Reason)
 	}
+
+	// Decision 276: worker_rounds.reply_to projects singleton ReplyToSeq as canonical JSON array.
+	src.rounds["w-01"] = []workerrecords.Round{{Ordinal: 1}}
+	src.messages["w-01"] = []workerrecords.Message{
+		{Seq: 4, RoundOrdinal: 1, SenderRole: workerrecords.RoleCoordinator, Body: "q", CreatedAt: "2026-12-22T00:00:00Z"},
+		{Seq: 5, RoundOrdinal: 1, SenderRole: workerrecords.RoleWorker, Body: "a", ReplyToSeq: 4, CreatedAt: "2026-12-22T00:01:00Z"},
+	}
+	roundRows, err := readers.WorkerRounds(t.Context(), recordrelations.Request{Equal: map[string]any{"worker_id": "w-01"}})
+	if err != nil || len(roundRows) != 2 {
+		t.Fatalf("read worker_rounds: len=%d err=%v", len(roundRows), err)
+	}
+	if roundRows[0].ReplyTo != nil {
+		t.Fatalf("non-reply message reply_to = %v, want nil", *roundRows[0].ReplyTo)
+	}
+	if roundRows[1].ReplyTo == nil || *roundRows[1].ReplyTo != "[4]" {
+		t.Fatalf("singleton reply_to = %v, want \"[4]\"", roundRows[1].ReplyTo)
+	}
 }
 
 // TestEachWorkerOnceSQLKeysetAndAttentionOrder proves F16 using actual SQLite
