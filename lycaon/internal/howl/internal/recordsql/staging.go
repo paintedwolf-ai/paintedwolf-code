@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -25,12 +26,13 @@ const (
 // StagedMutation is one transaction-scoped request mutation staged through a
 // writable record virtual table.
 type StagedMutation struct {
-	Alias    string
-	Relation string
-	Op       StagedOp
-	RowID    int64
-	IDColumn string
-	MintedID any
+	Alias            string
+	Relation         string
+	Op               StagedOp
+	RowID            int64
+	IDColumn         string
+	ReferenceColumns map[string]recordrelations.Name
+	MintedID         any
 	Columns  []string
 	Values   map[string]any
 	Before   map[string]any
@@ -332,12 +334,13 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 		*rowid = rid
 	}
 	t.m.staging.mutations = append(t.m.staging.mutations, StagedMutation{
-		Alias:    t.alias,
-		Relation: t.rel.object.Name,
-		Op:       StagedInsert,
-		RowID:    rid,
-		IDColumn: spec.IDColumn,
-		MintedID: minted,
+		Alias:            t.alias,
+		Relation:         t.rel.object.Name,
+		Op:               StagedInsert,
+		RowID:            rid,
+		IDColumn:         spec.IDColumn,
+		ReferenceColumns: maps.Clone(spec.ReferenceColumns),
+		MintedID:         minted,
 		Columns:  writtenCols,
 		Values:   values,
 		Settles:  spec.Settles,
@@ -425,12 +428,13 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 		}
 	}
 	t.m.staging.mutations = append(t.m.staging.mutations, StagedMutation{
-		Alias:    t.alias,
-		Relation: t.rel.object.Name,
-		Op:       StagedUpdate,
-		RowID:    oldRowid,
-		IDColumn: spec.IDColumn,
-		Columns:  changedCols,
+		Alias:            t.alias,
+		Relation:         t.rel.object.Name,
+		Op:               StagedUpdate,
+		RowID:            oldRowid,
+		IDColumn:         spec.IDColumn,
+		ReferenceColumns: maps.Clone(spec.ReferenceColumns),
+		Columns:          changedCols,
 		Values:   after,
 		Before:   before,
 		Settles:  spec.Settles,
@@ -461,12 +465,13 @@ func (t *table) Delete(oldRowid int64) error {
 		}
 	}
 	t.m.staging.mutations = append(t.m.staging.mutations, StagedMutation{
-		Alias:    t.alias,
-		Relation: t.rel.object.Name,
-		Op:       StagedDelete,
-		RowID:    oldRowid,
-		IDColumn: spec.IDColumn,
-		Before:   before,
+		Alias:            t.alias,
+		Relation:         t.rel.object.Name,
+		Op:               StagedDelete,
+		RowID:            oldRowid,
+		IDColumn:         spec.IDColumn,
+		ReferenceColumns: maps.Clone(spec.ReferenceColumns),
+		Before:           before,
 		Settles:  spec.Settles,
 		Effect:   spec.Effect,
 	})
@@ -730,12 +735,13 @@ func cloneStagedMutations(in []StagedMutation) []StagedMutation {
 	out := make([]StagedMutation, len(in))
 	for i, m := range in {
 		out[i] = StagedMutation{
-			Alias:    m.Alias,
-			Relation: m.Relation,
-			Op:       m.Op,
-			RowID:    m.RowID,
-			IDColumn: m.IDColumn,
-			MintedID: copyVtabValue(m.MintedID),
+			Alias:            m.Alias,
+			Relation:         m.Relation,
+			Op:               m.Op,
+			RowID:            m.RowID,
+			IDColumn:         m.IDColumn,
+			ReferenceColumns: maps.Clone(m.ReferenceColumns),
+			MintedID:         copyVtabValue(m.MintedID),
 			Columns:  slices.Clone(m.Columns),
 			Values:   cloneValueMap(m.Values),
 			Before:   cloneValueMap(m.Before),

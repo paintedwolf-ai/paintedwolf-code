@@ -1308,3 +1308,227 @@ func TestCommitBoundaryWitnessScopeAndPayloadMismatchRetainsWitness(t *testing.T
 		t.Fatalf("exact retry duplicated work: err=%v applyCalls=%d findings=%+v", err, settler.applyCommitCalls, settler.findings)
 	}
 }
+
+// TestCommitBoundaryReturnedMutationTamperingRejected proves that ReserveAndValidate
+// and CommitReservation returns carrying a conflicting receipt, different op,
+// changed value, or missing deferred subset are rejected without relabeling or
+// applying, preserving pending evidence after a possibly durable transition.
+func TestCommitBoundaryReturnedMutationTamperingRejected(t *testing.T) {
+	h := graphHost(t)
+	settler := newFakeRequestSettler()
+	broker := &writableRecordsHost{testHost: h, readers: settler.readers()}
+	minter := newSequentialMinter("f")
+	var out, stderr bytes.Buffer
+
+	specs := map[string]recordrelations.WriteSpec{
+		"shared_findings": sharedFindingsSpec(),
+		"host_resources":  deferredResourceSpec(),
+	}
+	runMixed := func(opID, summary string) error {
+		_, err := Run(t.Context(), Invocation{
+			Args: []string{recordsPath, fmt.Sprintf(
+				"BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('%s', 'b'); INSERT INTO host_resources(name) VALUES ('def-%s'); COMMIT",
+				summary, summary,
+			)},
+			Broker:             broker,
+			Budget:             h,
+			OperationID:        opID,
+			SessionID:          "sess-1",
+			SessionIncarnation: "inc-1",
+			Principal:          "worker-1",
+			WritableRecords:    specs,
+			IDMinter:           minter,
+			RequestSettler:     settler,
+			Stdout:             &out,
+			Stderr:             &stderr,
+		})
+		return err
+	}
+
+	// 1. ReserveAndValidate returning a conflicting receipt is rejected (never overwritten).
+	settler.reserveMutateFn = func(r Reservation) Reservation {
+		r.Receipt.OperationID = "hijacked-op"
+		return r
+	}
+	if err := runMixed("tamper-reserve-receipt", "r1"); !errors.Is(err, ErrOperationConflict) {
+		t.Fatalf("tampered ReserveAndValidate receipt: err=%v, want ErrOperationConflict", err)
+	}
+	if settler.commitResCalls != 0 || settler.applyCommitCalls != 0 || len(settler.findings) != 0 {
+		t.Fatalf("tampered reserve proceeded: commitRes=%d apply=%d findings=%d", settler.commitResCalls, settler.applyCommitCalls, len(settler.findings))
+	}
+	clear(settler.reservations)
+
+	// 2. CommitReservation returning a different op, changed value, or missing deferred subset.
+	for _, tc := range []struct {
+		name   string
+		mutate func(Reservation) Reservation
+	}{
+		{"different-op", func(r Reservation) Reservation { r.Mutations[0].Op = StagedDelete; return r }},
+		{"changed-value", func(r Reservation) Reservation { r.Mutations[0].Values["summary"] = "tampered"; return r }},
+		{"missing-deferred", func(r Reservation) Reservation { r.Deferred = nil; return r }},
+	} {
+		relBefore := settler.releaseCalls
+		settler.commitMutateFn = tc.mutate
+		err := runMixed("tamper-commit-"+tc.name, tc.name)
+		if !errors.Is(err, ErrOperationConflict) {
+			t.Fatalf("commit %s: err=%v, want ErrOperationConflict", tc.name, err)
+		}
+		if settler.releaseCalls != relBefore {
+			t.Fatalf("commit %s released reservation after possibly durable transition: release=%d, want %d", tc.name, settler.releaseCalls, relBefore)
+		}
+		if settler.applyCommitCalls != 0 || len(settler.findings) != 0 || len(settler.deferredApplied) != 0 {
+			t.Fatalf("commit %s applied effects: apply=%d findings=%d deferred=%d", tc.name, settler.applyCommitCalls, len(settler.findings), len(settler.deferredApplied))
+		}
+	}
+
+	// 3. Recovery path uses the same owner: missing deferred subset on recovery promotion is rejected.
+	for k, r := range settler.reservations {
+		r.Phase = ReservationPrepared
+		settler.reservations[k] = r
+		settler.witnesses[k] = true
+		delete(settler.decisions, k)
+	}
+	settler.commitMutateFn = func(r Reservation) Reservation { r.Deferred = nil; return r }
+	reports, recErr := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-tamper", Fence: "ft-1"})
+	if !errors.Is(recErr, ErrOperationConflict) || len(reports) == 0 {
+		t.Fatalf("recovery missing deferred subset: reports=%+v err=%v, want ErrOperationConflict", reports, recErr)
+	}
+	if settler.applyCommitCalls != 0 || len(settler.findings) != 0 || len(settler.deferredApplied) != 0 {
+		t.Fatalf("recovery missing deferred applied effects: apply=%d findings=%d deferred=%d", settler.applyCommitCalls, len(settler.findings), len(settler.deferredApplied))
+	}
+}
+
+// TestIntentDigestTypedReferenceVsUnrelatedEqualScalar proves that replay and
+// recovery normalize ONLY declared typed ReferenceColumns pointing to an
+// earlier minted parent relation, while preserving unrelated literal scalars
+// even when they equal a minted ID and sit in a column ending in "_id".
+func TestIntentDigestTypedReferenceVsUnrelatedEqualScalar(t *testing.T) {
+	h := graphHost(t)
+	settler := newFakeRequestSettler()
+	broker := &writableRecordsHost{testHost: h, readers: settler.readers()}
+	minter := newSequentialMinter("f")
+	var out, stderr bytes.Buffer
+
+	scanSpec := recordrelations.WriteSpec{
+		Relation:         recordrelations.ScanRuns,
+		Forms:            []recordrelations.WriteForm{recordrelations.WriteFormInsert, recordrelations.WriteFormInsertSelect},
+		HostColumns:      []string{"scan_id", "created_at", "started_at"},
+		IDColumn:         "scan_id",
+		ReferenceColumns: map[string]recordrelations.Name{"pass_id": recordrelations.SharedFindings},
+		Defaults:         map[string]any{"scanner": "s", "coverage_state": "full", "fingerprint_scheme": "v1", "created_at": "2026-12-22T00:00:00Z", "started_at": "2026-12-22T00:00:00Z"},
+		Settles:          recordrelations.SettleCommit,
+		Effect:           recordrelations.EffectHostState,
+	}
+	specs := map[string]recordrelations.WriteSpec{
+		"shared_findings": sharedFindingsSpec(),
+		"scan_runs":       scanSpec,
+	}
+
+	// 1. Genuine typed reference (scan_runs.pass_id -> shared_findings): exact retry
+	// mints a fresh parent ID (f-2 vs f-1) yet produces the same PayloadDigest and replays once.
+	refSQL := "BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('parent', 'b'); " +
+		"INSERT INTO scan_runs(pass_id, state) SELECT finding_id, 'running' FROM shared_findings WHERE summary='parent'; COMMIT"
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := Run(t.Context(), Invocation{
+			Args:               []string{recordsPath, refSQL},
+			Broker:             broker,
+			Budget:             h,
+			OperationID:        "typed-ref-replay",
+			SessionID:          "sess-1",
+			SessionIncarnation: "inc-1",
+			Principal:          "worker-1",
+			WritableRecords:    specs,
+			IDMinter:           minter,
+			RequestSettler:     settler,
+			Stdout:             &out,
+			Stderr:             &stderr,
+		}); err != nil {
+			t.Fatalf("typed-ref attempt %d failed: %v", attempt, err)
+		}
+	}
+	if settler.applyCommitCalls != 1 || len(settler.findings) != 1 {
+		t.Fatalf("typed-ref exact retry did not deduplicate: applyCalls=%d findings=%d", settler.applyCommitCalls, len(settler.findings))
+	}
+
+	// Verify outbox witness round-trip and payload validation preserve the typed reference.
+	settler.commitResErr = errors.New("unavailable")
+	settler.commitResErrOnce = true
+	_, err := Run(t.Context(), Invocation{
+		Args: []string{mainPath, "ATTACH '" + recordsPath + "' AS records; BEGIN; CREATE TABLE main.t_ref(x INT); " +
+			"INSERT INTO records.shared_findings(summary, body) VALUES ('parent-rec', 'b'); " +
+			"INSERT INTO records.scan_runs(pass_id, state) SELECT finding_id, 'running' FROM records.shared_findings WHERE summary='parent-rec'; COMMIT"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "typed-ref-recover",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		AdmitWrite:         func(context.Context, Write) error { return nil },
+		WritableRecords:    specs,
+		IDMinter:           minter,
+		RequestSettler:     settler,
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	if Kind(err) != Uncertain {
+		t.Fatalf("typed-ref dirty commit: kind=%q err=%v, want Uncertain", Kind(err), err)
+	}
+	clear(settler.reservations)
+	if _, err := Run(t.Context(), Invocation{
+		Args:               []string{mainPath, "SELECT count(*) FROM main.t_ref"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "typed-ref-reopen",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		RequestSettler:     settler,
+		Recovery:           &RecoveryConfig{Store: settler, Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot-ref", Fence: "f-ref"}},
+		Stdout:             &out,
+		Stderr:             &stderr,
+	}); err != nil {
+		t.Fatalf("typed-ref witness recovery failed: %v", err)
+	}
+	if settler.applyCommitCalls != 2 || len(settler.findings) != 2 {
+		t.Fatalf("typed-ref witness recovery: applyCalls=%d findings=%d", settler.applyCommitCalls, len(settler.findings))
+	}
+
+	// 2. Unrelated equal scalar in a column ending in "_id" (scan_runs.root_id is NOT in
+	// ReferenceColumns): literal value matching the minted ID is NOT normalized, so a second
+	// run with a different literal in root_id produces a different PayloadDigest -> ErrOperationConflict.
+	literalSQL := "BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('lit-parent', 'b'); " +
+		"INSERT INTO scan_runs(root_id, state) SELECT finding_id, 'running' FROM shared_findings WHERE summary='lit-parent'; COMMIT"
+	if _, err := Run(t.Context(), Invocation{
+		Args:               []string{recordsPath, literalSQL},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "unrelated-equal-scalar",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		WritableRecords:    specs,
+		IDMinter:           minter,
+		RequestSettler:     settler,
+		Stdout:             &out,
+		Stderr:             &stderr,
+	}); err != nil {
+		t.Fatalf("unrelated-equal-scalar initial commit failed: %v", err)
+	}
+	_, err = Run(t.Context(), Invocation{
+		Args:               []string{recordsPath, literalSQL},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "unrelated-equal-scalar",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		WritableRecords:    specs,
+		IDMinter:           minter,
+		RequestSettler:     settler,
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	if !errors.Is(err, ErrOperationConflict) {
+		t.Fatalf("unrelated _id column with different minted scalar must NOT alias: err=%v, want ErrOperationConflict", err)
+	}
+}

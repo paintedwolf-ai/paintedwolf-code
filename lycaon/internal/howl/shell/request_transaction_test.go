@@ -87,6 +87,8 @@ type fakeRequestSettler struct {
 	commitResPersistBeforeErr bool
 	commitResOverrideReceipt  *CommitReceipt
 	commitResOverrideOnce     bool
+	reserveMutateFn           func(Reservation) Reservation
+	commitMutateFn            func(Reservation) Reservation
 	lookupErr                 error
 	lookupErrOnce             bool
 	lookupErrSkip             int
@@ -181,6 +183,11 @@ func (f *fakeRequestSettler) ReserveAndValidate(_ context.Context, receipt Commi
 			return Reservation{}, err
 		}
 	}
+	if f.reserveMutateFn != nil {
+		fn := f.reserveMutateFn
+		f.reserveMutateFn = nil
+		return fn(cloneReservation(res)), nil
+	}
 	return res, nil
 }
 
@@ -225,6 +232,11 @@ func (f *fakeRequestSettler) CommitReservation(_ context.Context, receipt Commit
 		}
 		res.Receipt = ov
 		return res, nil
+	}
+	if f.commitMutateFn != nil {
+		fn := f.commitMutateFn
+		f.commitMutateFn = nil
+		return fn(cloneReservation(res)), nil
 	}
 	return res, nil
 }

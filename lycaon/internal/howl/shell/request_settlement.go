@@ -32,12 +32,13 @@ const (
 // StagedMutation is one normalized, immutable request row staged by a SQL
 // transaction against a writable record relation.
 type StagedMutation struct {
-	ID       string                           `json:"id"`
-	Relation string                           `json:"relation"`
-	Op       StagedOp                         `json:"op"`
-	RowID    int64                            `json:"row_id"`
-	IDColumn string                           `json:"id_column,omitempty"`
-	MintedID any                              `json:"minted_id,omitempty"`
+	ID               string                           `json:"id"`
+	Relation         string                           `json:"relation"`
+	Op               StagedOp                         `json:"op"`
+	RowID            int64                            `json:"row_id"`
+	IDColumn         string                           `json:"id_column,omitempty"`
+	ReferenceColumns map[string]recordrelations.Name  `json:"reference_columns,omitempty"`
+	MintedID         any                              `json:"minted_id,omitempty"`
 	Columns  []string                         `json:"columns,omitempty"`
 	Values   map[string]any                   `json:"values,omitempty"`
 	Before   map[string]any                   `json:"before,omitempty"`
@@ -534,6 +535,15 @@ func (r *requestSettlement) prepare(ctx context.Context) (*preparedRecordCommit,
 	}
 
 	// Step 2 & 3: Reserve (Phase = ReservationPrepared) and validate whole commit.
+	commitMuts, endMuts := partitionStagedMutations(mutations)
+	expected := Reservation{
+		Receipt:      receipt,
+		Phase:        ReservationPrepared,
+		Mutations:    commitMuts,
+		Deferred:     endMuts,
+		CommitDone:   len(commitMuts) == 0,
+		DeferredDone: len(endMuts) == 0,
+	}
 	res, err := settler.ReserveAndValidate(ctx, receipt, cloneStagedMutations(mutations))
 	if err != nil {
 		if _, ok := PlanInvalidRefusal(err); ok {
@@ -544,22 +554,12 @@ func (r *requestSettlement) prepare(ctx context.Context) (*preparedRecordCommit,
 		}
 		return nil, err
 	}
-	res.Receipt = receipt
-	if res.Phase == "" {
-		res.Phase = ReservationPrepared
-	}
 	// Partition commit-settled vs invocation_end-settled mutations if settler left them unified.
-	if len(res.Deferred) == 0 && len(res.Mutations) > 0 {
-		var commitMuts, endMuts []StagedMutation
-		for _, m := range res.Mutations {
-			if m.Settles == recordrelations.SettleInvocationEnd {
-				endMuts = append(endMuts, m)
-			} else {
-				commitMuts = append(commitMuts, m)
-			}
-		}
-		res.Mutations = commitMuts
-		res.Deferred = endMuts
+	if len(res.Deferred) == 0 && len(res.Mutations) > 0 && len(endMuts) > 0 {
+		res.Mutations, res.Deferred = partitionStagedMutations(res.Mutations)
+	}
+	if err := validatePreparedReservation(expected, res); err != nil {
+		return nil, err
 	}
 	return &preparedRecordCommit{receipt: receipt, res: res}, nil
 }
@@ -583,9 +583,33 @@ func (r *requestSettlement) abort(ctx context.Context, prep *preparedRecordCommi
 	return r.in.RequestSettler.ReleaseReservation(context.WithoutCancel(ctx), prep.receipt)
 }
 
+func partitionStagedMutations(in []StagedMutation) (commitMuts, endMuts []StagedMutation) {
+	for _, m := range in {
+		if m.Settles == recordrelations.SettleInvocationEnd {
+			endMuts = append(endMuts, m)
+		} else {
+			commitMuts = append(commitMuts, m)
+		}
+	}
+	return commitMuts, endMuts
+}
+
+func validatePreparedReservation(expected, got Reservation) error {
+	if err := validateReceiptMatch(expected.Receipt, got.Receipt); err != nil {
+		return err
+	}
+	if got.Phase != ReservationPrepared {
+		return classify(Stale, ErrOperationConflict)
+	}
+	if err := validateOrderedMutationsMatch(expected.Mutations, got.Mutations); err != nil {
+		return err
+	}
+	return validateOrderedMutationsMatch(expected.Deferred, got.Deferred)
+}
+
 // promoteReservation performs one validated CommitReservation transition for
-// expected, rejecting any conflicting returned receipt, phase, or claim fence
-// instead of relabeling it.
+// expected, rejecting any conflicting returned receipt, phase, claim fence, or
+// ordered mutation/deferred payload instead of relabeling it.
 func promoteReservation(ctx context.Context, settler RequestSettler, expected Reservation) (Reservation, error) {
 	committed, err := settler.CommitReservation(ctx, expected.Receipt)
 	if err != nil {
@@ -593,10 +617,6 @@ func promoteReservation(ctx context.Context, settler RequestSettler, expected Re
 	}
 	if err := validatePromotedReservation(expected, committed); err != nil {
 		return Reservation{}, err
-	}
-	if len(committed.Mutations) == 0 && len(committed.Deferred) == 0 {
-		committed.Mutations = expected.Mutations
-		committed.Deferred = expected.Deferred
 	}
 	if committed.ClaimOwner == "" {
 		committed.ClaimOwner = expected.ClaimOwner
@@ -620,7 +640,10 @@ func validatePromotedReservation(expected, committed Reservation) error {
 	if expected.ClaimFence != "" && committed.ClaimFence != "" && committed.ClaimFence != expected.ClaimFence {
 		return classify(Stale, ErrOperationConflict)
 	}
-	return nil
+	if err := validateOrderedMutationsMatch(expected.Mutations, committed.Mutations); err != nil {
+		return err
+	}
+	return validateOrderedMutationsMatch(expected.Deferred, committed.Deferred)
 }
 
 // validateWitnessForRecovery validates that a decoded outbox witness agrees

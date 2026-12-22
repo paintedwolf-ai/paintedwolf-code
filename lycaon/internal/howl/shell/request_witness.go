@@ -1,10 +1,12 @@
 package shell
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -18,12 +20,13 @@ import (
 const recordCommitWitnessPrefix = "rcw:"
 
 type witnessMutationEnvelope struct {
-	ID       string                           `json:"id"`
-	Relation string                           `json:"relation"`
-	Op       StagedOp                         `json:"op"`
-	RowID    int64                            `json:"row_id"`
-	IDColumn string                           `json:"id_column,omitempty"`
-	MintedID *outboxScalarValue               `json:"minted_id,omitempty"`
+	ID               string                           `json:"id"`
+	Relation         string                           `json:"relation"`
+	Op               StagedOp                         `json:"op"`
+	RowID            int64                            `json:"row_id"`
+	IDColumn         string                           `json:"id_column,omitempty"`
+	ReferenceColumns map[string]recordrelations.Name  `json:"reference_columns,omitempty"`
+	MintedID         *outboxScalarValue               `json:"minted_id,omitempty"`
 	Columns  []string                         `json:"columns,omitempty"`
 	Values   map[string]outboxScalarValue     `json:"values,omitempty"`
 	Before   map[string]outboxScalarValue     `json:"before,omitempty"`
@@ -51,21 +54,22 @@ func encodeWitnessMutations(in []StagedMutation) ([]witnessMutationEnvelope, err
 			}
 			minted = &sv
 		}
-		vals, err := encodeIntentScalarMap(m.Values, "", nil)
+		vals, err := encodeIntentScalarMap(m.Values, "", nil, nil)
 		if err != nil {
 			return nil, err
 		}
-		before, err := encodeIntentScalarMap(m.Before, "", nil)
+		before, err := encodeIntentScalarMap(m.Before, "", nil, nil)
 		if err != nil {
 			return nil, err
 		}
 		out[i] = witnessMutationEnvelope{
-			ID:       m.ID,
-			Relation: m.Relation,
-			Op:       m.Op,
-			RowID:    m.RowID,
-			IDColumn: m.IDColumn,
-			MintedID: minted,
+			ID:               m.ID,
+			Relation:         m.Relation,
+			Op:               m.Op,
+			RowID:            m.RowID,
+			IDColumn:         m.IDColumn,
+			ReferenceColumns: maps.Clone(m.ReferenceColumns),
+			MintedID:         minted,
 			Columns:  slices.Clone(m.Columns),
 			Values:   vals,
 			Before:   before,
@@ -114,12 +118,13 @@ func decodeWitnessMutations(in []witnessMutationEnvelope) ([]StagedMutation, err
 			return nil, err
 		}
 		out[i] = StagedMutation{
-			ID:       m.ID,
-			Relation: m.Relation,
-			Op:       m.Op,
-			RowID:    m.RowID,
-			IDColumn: m.IDColumn,
-			MintedID: minted,
+			ID:               m.ID,
+			Relation:         m.Relation,
+			Op:               m.Op,
+			RowID:            m.RowID,
+			IDColumn:         m.IDColumn,
+			ReferenceColumns: maps.Clone(m.ReferenceColumns),
+			MintedID:         minted,
 			Columns:  slices.Clone(m.Columns),
 			Values:   vals,
 			Before:   before,
@@ -198,7 +203,7 @@ func validateReceiptMatch(want, got CommitReceipt) error {
 func computeIntentAndIDs(receipt CommitReceipt, items []StagedMutation) ([]string, string, error) {
 	encoded := make([]typedIntentRecord, len(items))
 	ids := make([]string, len(items))
-	mintedPlaceholders := map[string]string{}
+	mintedByRelation := map[string]map[string]string{}
 	mintedCount := 0
 	for i, m := range items {
 		var encMinted *outboxScalarValue
@@ -213,16 +218,20 @@ func computeIntentAndIDs(receipt CommitReceipt, items []StagedMutation) ([]strin
 		if m.Op == StagedInsert && m.MintedID != nil {
 			excludeCol = m.IDColumn
 		}
-		encVals, err := encodeIntentScalarMap(m.Values, excludeCol, mintedPlaceholders)
+		encVals, err := encodeIntentScalarMap(m.Values, excludeCol, m.ReferenceColumns, mintedByRelation)
 		if err != nil {
 			return nil, "", err
 		}
-		encBefore, err := encodeIntentScalarMap(m.Before, "", mintedPlaceholders)
+		encBefore, err := encodeIntentScalarMap(m.Before, "", m.ReferenceColumns, mintedByRelation)
 		if err != nil {
 			return nil, "", err
 		}
 		if m.Op == StagedInsert && encMinted != nil {
-			mintedPlaceholders[scalarPlaceholderKey(*encMinted)] = fmt.Sprintf("$minted:%d", mintedCount)
+			relKey := admit.Fold(m.Relation)
+			if mintedByRelation[relKey] == nil {
+				mintedByRelation[relKey] = map[string]string{}
+			}
+			mintedByRelation[relKey][scalarPlaceholderKey(*encMinted)] = fmt.Sprintf("$minted:%s:%d", relKey, mintedCount)
 			mintedCount++
 		}
 		settles := m.Settles
@@ -333,27 +342,95 @@ type typedIntentRecord struct {
 	Effect   recordrelations.EffectClass      `json:"effect,omitempty"`
 }
 
-func encodeIntentScalarMap(in map[string]any, excludeCol string, mintedPlaceholders map[string]string) (map[string]outboxScalarValue, error) {
+func encodeIntentScalarMap(
+	in map[string]any,
+	excludeCol string,
+	refCols map[string]recordrelations.Name,
+	mintedByRelation map[string]map[string]string,
+) (map[string]outboxScalarValue, error) {
 	if len(in) == 0 {
 		return nil, nil
 	}
 	out := make(map[string]outboxScalarValue, len(in))
 	for k, v := range in {
-		if excludeCol != "" && admit.Fold(k) == admit.Fold(excludeCol) {
+		folded := admit.Fold(k)
+		if excludeCol != "" && folded == admit.Fold(excludeCol) {
 			continue
 		}
 		sv, err := encodeOutboxScalar(v)
 		if err != nil {
 			return nil, err
 		}
-		if len(mintedPlaceholders) > 0 && strings.HasSuffix(admit.Fold(k), "_id") {
-			if ph, ok := mintedPlaceholders[scalarPlaceholderKey(sv)]; ok {
-				sv = outboxScalarValue{Kind: "minted_ref", Text: ph}
+		if len(refCols) > 0 && len(mintedByRelation) > 0 {
+			if targetRel, ok := refCols[folded]; ok {
+				if byKey := mintedByRelation[admit.Fold(string(targetRel))]; len(byKey) > 0 {
+					if ph, matched := byKey[scalarPlaceholderKey(sv)]; matched {
+						sv = outboxScalarValue{Kind: "minted_ref", Text: ph}
+					}
+				}
 			}
 		}
 		out[k] = sv
 	}
 	return out, nil
+}
+
+func validateOrderedMutationsMatch(want, got []StagedMutation) error {
+	if len(want) != len(got) {
+		return classify(Stale, ErrOperationConflict)
+	}
+	for i := range want {
+		if !stagedMutationEqual(want[i], got[i]) {
+			return classify(Stale, ErrOperationConflict)
+		}
+	}
+	return nil
+}
+
+func stagedMutationEqual(a, b StagedMutation) bool {
+	return a.ID == b.ID &&
+		a.Relation == b.Relation &&
+		a.Op == b.Op &&
+		a.RowID == b.RowID &&
+		a.IDColumn == b.IDColumn &&
+		a.Settles == b.Settles &&
+		a.Effect == b.Effect &&
+		slices.Equal(a.Columns, b.Columns) &&
+		maps.Equal(a.ReferenceColumns, b.ReferenceColumns) &&
+		scalarValueEqual(a.MintedID, b.MintedID) &&
+		scalarMapEqual(a.Values, b.Values) &&
+		scalarMapEqual(a.Before, b.Before)
+}
+
+func scalarMapEqual(a, b map[string]any) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || !scalarValueEqual(va, vb) {
+			return false
+		}
+	}
+	return true
+}
+
+func scalarValueEqual(a, b any) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	ab, aok := a.([]byte)
+	bb, bok := b.([]byte)
+	if aok && bok {
+		return bytes.Equal(ab, bb)
+	}
+	if aok || bok {
+		return false
+	}
+	return a == b
 }
 
 func scalarPlaceholderKey(sv outboxScalarValue) string {
@@ -405,11 +482,12 @@ func convertStagedMutations(receipt CommitReceipt, raw []recordsql.StagedMutatio
 			settles = recordrelations.SettleCommit
 		}
 		out[i] = StagedMutation{
-			Relation: m.Relation,
-			Op:       StagedOp(m.Op),
-			RowID:    m.RowID,
-			IDColumn: m.IDColumn,
-			MintedID: minted,
+			Relation:         m.Relation,
+			Op:               StagedOp(m.Op),
+			RowID:            m.RowID,
+			IDColumn:         m.IDColumn,
+			ReferenceColumns: maps.Clone(m.ReferenceColumns),
+			MintedID:         minted,
 			Columns:  slices.Clone(m.Columns),
 			Values:   vals,
 			Before:   before,
@@ -452,12 +530,13 @@ func cloneStagedMutations(in []StagedMutation) []StagedMutation {
 		before, _ := cloneScalarMap(m.Before)
 		minted, _ := cloneScalarValue(m.MintedID)
 		out[i] = StagedMutation{
-			ID:       m.ID,
-			Relation: m.Relation,
-			Op:       m.Op,
-			RowID:    m.RowID,
-			IDColumn: m.IDColumn,
-			MintedID: minted,
+			ID:               m.ID,
+			Relation:         m.Relation,
+			Op:               m.Op,
+			RowID:            m.RowID,
+			IDColumn:         m.IDColumn,
+			ReferenceColumns: maps.Clone(m.ReferenceColumns),
+			MintedID:         minted,
 			Columns:  slices.Clone(m.Columns),
 			Values:   vals,
 			Before:   before,
