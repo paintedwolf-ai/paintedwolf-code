@@ -661,14 +661,24 @@ func TestToolhostFzfFilterModeCatalogFlags(t *testing.T) {
 }
 
 func TestToolhostFzfSortOptionalNumericBindingAndClassification(t *testing.T) {
-	catalog, err := toolcontract.LoadLanguageV1()
+	catalog, err := toolcontract.LanguageV1()
 	testutil.FailErr(t, "load language catalog", err)
+	var fzfSpec toolcontract.CommandSpecification
+	for _, cmd := range catalog.Commands {
+		if cmd.Name == "fzf" {
+			fzfSpec = cmd
+			break
+		}
+	}
+	if fzfSpec.Name != "fzf" {
+		t.Fatal("catalog has no fzf command")
+	}
 	cases := []struct {
-		name         string
-		argv         []string
-		wantValues   []string
-		wantFilter   string
-		wantSortZero bool
+		name       string
+		argv       []string
+		wantValues []string
+		wantFilter string
+		wantNoSort bool
 	}{
 		{"long_attached", []string{"fzf", "--sort=0", "-f", "a"}, []string{"0"}, "a", true},
 		{"long_separate", []string{"fzf", "--sort", "0", "-f", "a"}, []string{"0"}, "a", true},
@@ -683,8 +693,8 @@ func TestToolhostFzfSortOptionalNumericBindingAndClassification(t *testing.T) {
 			for i, w := range tc.argv {
 				fields[i] = commandprogram.Field{Value: w}
 			}
-			bound, bindErr := commandprogram.BindArgv(catalog, fields)
-			testutil.FailErr(t, "BindArgv "+tc.name, bindErr)
+			bound, bindErr := (commandprogram.CatalogBinder{}).Bind(fzfSpec, fields)
+			testutil.FailErr(t, "Bind "+tc.name, bindErr)
 			var gotSort []string
 			var gotFilter string
 			for _, item := range bound.Items {
@@ -703,7 +713,7 @@ func TestToolhostFzfSortOptionalNumericBindingAndClassification(t *testing.T) {
 				}
 			}
 			if !slices.Equal(gotSort, tc.wantValues) || gotFilter != tc.wantFilter {
-				t.Fatalf("BindArgv(%v): sort=%v filter=%q, want sort=%v filter=%q",
+				t.Fatalf("Bind(%v): sort=%v filter=%q, want sort=%v filter=%q",
 					tc.argv, gotSort, gotFilter, tc.wantValues, tc.wantFilter)
 			}
 			classified, clsErr := commandmode.ClassifyFzfInvocation(tc.argv, map[string]string{}, nil, true)
@@ -712,9 +722,9 @@ func TestToolhostFzfSortOptionalNumericBindingAndClassification(t *testing.T) {
 				t.Fatalf("ClassifyFzfInvocation(%v) = (known=%v, mode=%q), want (true, read-only)",
 					tc.argv, classified.Known, classified.Mode)
 			}
-			if gotZero := classified.Options.Sort == 0; gotZero != tc.wantSortZero {
-				t.Fatalf("ClassifyFzfInvocation(%v) Options.Sort=%d, wantZero=%v",
-					tc.argv, classified.Options.Sort, tc.wantSortZero)
+			if classified.Options.NoSort != tc.wantNoSort {
+				t.Fatalf("ClassifyFzfInvocation(%v) Options.NoSort=%v, want %v",
+					tc.argv, classified.Options.NoSort, tc.wantNoSort)
 			}
 		})
 	}
