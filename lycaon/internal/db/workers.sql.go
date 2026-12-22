@@ -565,9 +565,39 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
 FROM workers WHERE id = ?
 `
 
-func (q *Queries) GetWorker(ctx context.Context, id string) (Workers, error) {
+type GetWorkerRow struct {
+	ID                string         `json:"id"`
+	ProjectID         string         `json:"project_id"`
+	SessionID         string         `json:"session_id"`
+	Name              string         `json:"name"`
+	AgentType         string         `json:"agent_type"`
+	ScopeMode         string         `json:"scope_mode"`
+	CharterJson       string         `json:"charter_json"`
+	ChildSessionID    sql.NullString `json:"child_session_id"`
+	DelegationID      sql.NullString `json:"delegation_id"`
+	LegID             sql.NullString `json:"leg_id"`
+	WorkflowRunID     sql.NullString `json:"workflow_run_id"`
+	WorkflowPhase     string         `json:"workflow_phase"`
+	WorkflowWorkID    string         `json:"workflow_work_id"`
+	BlueprintPath     string         `json:"blueprint_path"`
+	BlueprintRevision string         `json:"blueprint_revision"`
+	BaseSha           string         `json:"base_sha"`
+	FilesJson         string         `json:"files_json"`
+	CriteriaJson      string         `json:"criteria_json"`
+	ClosedAt          sql.NullString `json:"closed_at"`
+	ClosedReason      string         `json:"closed_reason"`
+	NextRoundOrdinal  int64          `json:"next_round_ordinal"`
+	NextMessageSeq    int64          `json:"next_message_seq"`
+	ResultsAhead      int64          `json:"results_ahead"`
+	StopRequestedAt   sql.NullString `json:"stop_requested_at"`
+	OperationID       string         `json:"operation_id"`
+	CreatedAt         string         `json:"created_at"`
+	UpdatedAt         string         `json:"updated_at"`
+}
+
+func (q *Queries) GetWorker(ctx context.Context, id string) (GetWorkerRow, error) {
 	row := q.db.QueryRowContext(ctx, getWorker, id)
-	var i Workers
+	var i GetWorkerRow
 	err := row.Scan(
 		&i.ID,
 		&i.ProjectID,
@@ -609,9 +639,39 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
 FROM workers WHERE child_session_id = ?
 `
 
-func (q *Queries) GetWorkerByChildSession(ctx context.Context, childSessionID sql.NullString) (Workers, error) {
+type GetWorkerByChildSessionRow struct {
+	ID                string         `json:"id"`
+	ProjectID         string         `json:"project_id"`
+	SessionID         string         `json:"session_id"`
+	Name              string         `json:"name"`
+	AgentType         string         `json:"agent_type"`
+	ScopeMode         string         `json:"scope_mode"`
+	CharterJson       string         `json:"charter_json"`
+	ChildSessionID    sql.NullString `json:"child_session_id"`
+	DelegationID      sql.NullString `json:"delegation_id"`
+	LegID             sql.NullString `json:"leg_id"`
+	WorkflowRunID     sql.NullString `json:"workflow_run_id"`
+	WorkflowPhase     string         `json:"workflow_phase"`
+	WorkflowWorkID    string         `json:"workflow_work_id"`
+	BlueprintPath     string         `json:"blueprint_path"`
+	BlueprintRevision string         `json:"blueprint_revision"`
+	BaseSha           string         `json:"base_sha"`
+	FilesJson         string         `json:"files_json"`
+	CriteriaJson      string         `json:"criteria_json"`
+	ClosedAt          sql.NullString `json:"closed_at"`
+	ClosedReason      string         `json:"closed_reason"`
+	NextRoundOrdinal  int64          `json:"next_round_ordinal"`
+	NextMessageSeq    int64          `json:"next_message_seq"`
+	ResultsAhead      int64          `json:"results_ahead"`
+	StopRequestedAt   sql.NullString `json:"stop_requested_at"`
+	OperationID       string         `json:"operation_id"`
+	CreatedAt         string         `json:"created_at"`
+	UpdatedAt         string         `json:"updated_at"`
+}
+
+func (q *Queries) GetWorkerByChildSession(ctx context.Context, childSessionID sql.NullString) (GetWorkerByChildSessionRow, error) {
 	row := q.db.QueryRowContext(ctx, getWorkerByChildSession, childSessionID)
-	var i Workers
+	var i GetWorkerByChildSessionRow
 	err := row.Scan(
 		&i.ID,
 		&i.ProjectID,
@@ -658,9 +718,39 @@ type GetWorkerByNameParams struct {
 	Name      string `json:"name"`
 }
 
-func (q *Queries) GetWorkerByName(ctx context.Context, arg GetWorkerByNameParams) (Workers, error) {
+type GetWorkerByNameRow struct {
+	ID                string         `json:"id"`
+	ProjectID         string         `json:"project_id"`
+	SessionID         string         `json:"session_id"`
+	Name              string         `json:"name"`
+	AgentType         string         `json:"agent_type"`
+	ScopeMode         string         `json:"scope_mode"`
+	CharterJson       string         `json:"charter_json"`
+	ChildSessionID    sql.NullString `json:"child_session_id"`
+	DelegationID      sql.NullString `json:"delegation_id"`
+	LegID             sql.NullString `json:"leg_id"`
+	WorkflowRunID     sql.NullString `json:"workflow_run_id"`
+	WorkflowPhase     string         `json:"workflow_phase"`
+	WorkflowWorkID    string         `json:"workflow_work_id"`
+	BlueprintPath     string         `json:"blueprint_path"`
+	BlueprintRevision string         `json:"blueprint_revision"`
+	BaseSha           string         `json:"base_sha"`
+	FilesJson         string         `json:"files_json"`
+	CriteriaJson      string         `json:"criteria_json"`
+	ClosedAt          sql.NullString `json:"closed_at"`
+	ClosedReason      string         `json:"closed_reason"`
+	NextRoundOrdinal  int64          `json:"next_round_ordinal"`
+	NextMessageSeq    int64          `json:"next_message_seq"`
+	ResultsAhead      int64          `json:"results_ahead"`
+	StopRequestedAt   sql.NullString `json:"stop_requested_at"`
+	OperationID       string         `json:"operation_id"`
+	CreatedAt         string         `json:"created_at"`
+	UpdatedAt         string         `json:"updated_at"`
+}
+
+func (q *Queries) GetWorkerByName(ctx context.Context, arg GetWorkerByNameParams) (GetWorkerByNameRow, error) {
 	row := q.db.QueryRowContext(ctx, getWorkerByName, arg.SessionID, arg.Name)
-	var i Workers
+	var i GetWorkerByNameRow
 	err := row.Scan(
 		&i.ID,
 		&i.ProjectID,
@@ -1523,15 +1613,45 @@ type ListSessionBlueprintWorkersParams struct {
 	BlueprintPath string `json:"blueprint_path"`
 }
 
-func (q *Queries) ListSessionBlueprintWorkers(ctx context.Context, arg ListSessionBlueprintWorkersParams) ([]Workers, error) {
+type ListSessionBlueprintWorkersRow struct {
+	ID                string         `json:"id"`
+	ProjectID         string         `json:"project_id"`
+	SessionID         string         `json:"session_id"`
+	Name              string         `json:"name"`
+	AgentType         string         `json:"agent_type"`
+	ScopeMode         string         `json:"scope_mode"`
+	CharterJson       string         `json:"charter_json"`
+	ChildSessionID    sql.NullString `json:"child_session_id"`
+	DelegationID      sql.NullString `json:"delegation_id"`
+	LegID             sql.NullString `json:"leg_id"`
+	WorkflowRunID     sql.NullString `json:"workflow_run_id"`
+	WorkflowPhase     string         `json:"workflow_phase"`
+	WorkflowWorkID    string         `json:"workflow_work_id"`
+	BlueprintPath     string         `json:"blueprint_path"`
+	BlueprintRevision string         `json:"blueprint_revision"`
+	BaseSha           string         `json:"base_sha"`
+	FilesJson         string         `json:"files_json"`
+	CriteriaJson      string         `json:"criteria_json"`
+	ClosedAt          sql.NullString `json:"closed_at"`
+	ClosedReason      string         `json:"closed_reason"`
+	NextRoundOrdinal  int64          `json:"next_round_ordinal"`
+	NextMessageSeq    int64          `json:"next_message_seq"`
+	ResultsAhead      int64          `json:"results_ahead"`
+	StopRequestedAt   sql.NullString `json:"stop_requested_at"`
+	OperationID       string         `json:"operation_id"`
+	CreatedAt         string         `json:"created_at"`
+	UpdatedAt         string         `json:"updated_at"`
+}
+
+func (q *Queries) ListSessionBlueprintWorkers(ctx context.Context, arg ListSessionBlueprintWorkersParams) ([]ListSessionBlueprintWorkersRow, error) {
 	rows, err := q.db.QueryContext(ctx, listSessionBlueprintWorkers, arg.SessionID, arg.BlueprintPath)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Workers
+	var items []ListSessionBlueprintWorkersRow
 	for rows.Next() {
-		var i Workers
+		var i ListSessionBlueprintWorkersRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ProjectID,
@@ -1583,15 +1703,45 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
 FROM workers WHERE session_id = ? ORDER BY created_at, id
 `
 
-func (q *Queries) ListSessionWorkers(ctx context.Context, sessionID string) ([]Workers, error) {
+type ListSessionWorkersRow struct {
+	ID                string         `json:"id"`
+	ProjectID         string         `json:"project_id"`
+	SessionID         string         `json:"session_id"`
+	Name              string         `json:"name"`
+	AgentType         string         `json:"agent_type"`
+	ScopeMode         string         `json:"scope_mode"`
+	CharterJson       string         `json:"charter_json"`
+	ChildSessionID    sql.NullString `json:"child_session_id"`
+	DelegationID      sql.NullString `json:"delegation_id"`
+	LegID             sql.NullString `json:"leg_id"`
+	WorkflowRunID     sql.NullString `json:"workflow_run_id"`
+	WorkflowPhase     string         `json:"workflow_phase"`
+	WorkflowWorkID    string         `json:"workflow_work_id"`
+	BlueprintPath     string         `json:"blueprint_path"`
+	BlueprintRevision string         `json:"blueprint_revision"`
+	BaseSha           string         `json:"base_sha"`
+	FilesJson         string         `json:"files_json"`
+	CriteriaJson      string         `json:"criteria_json"`
+	ClosedAt          sql.NullString `json:"closed_at"`
+	ClosedReason      string         `json:"closed_reason"`
+	NextRoundOrdinal  int64          `json:"next_round_ordinal"`
+	NextMessageSeq    int64          `json:"next_message_seq"`
+	ResultsAhead      int64          `json:"results_ahead"`
+	StopRequestedAt   sql.NullString `json:"stop_requested_at"`
+	OperationID       string         `json:"operation_id"`
+	CreatedAt         string         `json:"created_at"`
+	UpdatedAt         string         `json:"updated_at"`
+}
+
+func (q *Queries) ListSessionWorkers(ctx context.Context, sessionID string) ([]ListSessionWorkersRow, error) {
 	rows, err := q.db.QueryContext(ctx, listSessionWorkers, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Workers
+	var items []ListSessionWorkersRow
 	for rows.Next() {
-		var i Workers
+		var i ListSessionWorkersRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ProjectID,
@@ -2156,15 +2306,45 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
 FROM workers WHERE workflow_run_id = ? ORDER BY created_at, id
 `
 
-func (q *Queries) ListWorkflowRunWorkers(ctx context.Context, workflowRunID sql.NullString) ([]Workers, error) {
+type ListWorkflowRunWorkersRow struct {
+	ID                string         `json:"id"`
+	ProjectID         string         `json:"project_id"`
+	SessionID         string         `json:"session_id"`
+	Name              string         `json:"name"`
+	AgentType         string         `json:"agent_type"`
+	ScopeMode         string         `json:"scope_mode"`
+	CharterJson       string         `json:"charter_json"`
+	ChildSessionID    sql.NullString `json:"child_session_id"`
+	DelegationID      sql.NullString `json:"delegation_id"`
+	LegID             sql.NullString `json:"leg_id"`
+	WorkflowRunID     sql.NullString `json:"workflow_run_id"`
+	WorkflowPhase     string         `json:"workflow_phase"`
+	WorkflowWorkID    string         `json:"workflow_work_id"`
+	BlueprintPath     string         `json:"blueprint_path"`
+	BlueprintRevision string         `json:"blueprint_revision"`
+	BaseSha           string         `json:"base_sha"`
+	FilesJson         string         `json:"files_json"`
+	CriteriaJson      string         `json:"criteria_json"`
+	ClosedAt          sql.NullString `json:"closed_at"`
+	ClosedReason      string         `json:"closed_reason"`
+	NextRoundOrdinal  int64          `json:"next_round_ordinal"`
+	NextMessageSeq    int64          `json:"next_message_seq"`
+	ResultsAhead      int64          `json:"results_ahead"`
+	StopRequestedAt   sql.NullString `json:"stop_requested_at"`
+	OperationID       string         `json:"operation_id"`
+	CreatedAt         string         `json:"created_at"`
+	UpdatedAt         string         `json:"updated_at"`
+}
+
+func (q *Queries) ListWorkflowRunWorkers(ctx context.Context, workflowRunID sql.NullString) ([]ListWorkflowRunWorkersRow, error) {
 	rows, err := q.db.QueryContext(ctx, listWorkflowRunWorkers, workflowRunID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Workers
+	var items []ListWorkflowRunWorkersRow
 	for rows.Next() {
-		var i Workers
+		var i ListWorkflowRunWorkersRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ProjectID,
