@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"testing"
 
@@ -175,7 +176,7 @@ func TestIndexedRgCandidateAdmitterAccountsLiveMetadataWork(t *testing.T) {
 	w := &walker{inv: inv}
 	dir, err := w.operand(".", false)
 	testutil.FailErr(t, "bind root dir", err)
-	sel := &selection{hidden: true, noIgnore: true, types: []string{"js"}}
+	sel := &selection{rg: true, hidden: true, noIgnore: true, types: []*regexp.Regexp{regexp.MustCompile(`\.js$`)}}
 	admitter := newIndexedRgCandidateAdmitter(inv, w, sel, dir, h.root, "", nil)
 	onLiveBindErr := func(bindErr error) (bool, string, error) {
 		if errors.Is(bindErr, fs.ErrNotExist) {
