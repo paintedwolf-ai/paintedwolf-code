@@ -458,7 +458,7 @@ describe("WorkerHistorySection", () => {
     await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(2));
     const replyBadges = screen.getAllByTestId("worker-message-reply-state");
     expect(replyBadges).toHaveLength(1);
-    expect(replyBadges[0].textContent).toBe("Closed without a reply");
+    expect(replyBadges[0]?.textContent).toBe("Closed without a reply");
     expect(view.container.querySelector("[data-tone]")).toBeNull();
   });
 
@@ -550,7 +550,7 @@ describe("WorkerHistorySection", () => {
       const seqs = items.map((el) => Number(el.getAttribute("data-message-seq")));
       expect(seqs[seqs.length - 1]).toBe(st.latestSeq);
       for (let i = 1; i < seqs.length; i += 1) {
-        expect(seqs[i]).toBe(seqs[i - 1] + 1);
+        expect(seqs[i]).toBe(seqs[i - 1]! + 1);
       }
       for (const el of items) {
         const seq = Number(el.getAttribute("data-message-seq"));
@@ -666,6 +666,11 @@ describe("WorkerHistorySection", () => {
         "rec-1": makeStore("rec-1", "worker-one"),
         "rec-2": makeStore("rec-2", "worker-two"),
       };
+      const storeOf = (id: string): WorkerStore => {
+        const found = stores[id];
+        if (!found) throw new Error(`unknown worker store ${id}`);
+        return found;
+      };
       const inflight: Deferred[] = [];
       const getWorkerHistory = vi.fn(
         (
@@ -673,7 +678,7 @@ describe("WorkerHistorySection", () => {
           query: { sessionId: string; worker: string; before?: number },
           opts?: { signal?: AbortSignal },
         ) => {
-          const st = stores[query.worker];
+          const st = storeOf(query.worker);
           const snapshot = buildPage(st, query.before);
           return new Promise<WorkerHistoryResponse>((resolve, reject) => {
             const entry: Deferred = {
@@ -700,7 +705,7 @@ describe("WorkerHistorySection", () => {
         worker_name: st.name,
         status: statusToggle ? "complete" : "running",
       });
-      const [task, setTask] = createSignal<WorkerTask>(makeTask(stores["rec-1"]));
+      const [task, setTask] = createSignal<WorkerTask>(makeTask(storeOf("rec-1")));
       const [board, setBoard] = createSignal<BoardView>(makeBoardFor(stores));
 
       const view = render(() => (
@@ -711,19 +716,20 @@ describe("WorkerHistorySection", () => {
       await scenario.run({
         stores,
         inflight,
-        currentWorker: () => stores[task().worker_record_id!],
+        currentWorker: () => storeOf(task().worker_record_id!),
         bumpRevision: (id, addMsgs, readDelta) => {
-          stores[id].latestSeq += addMsgs;
-          stores[id].readThrough = Math.min(stores[id].latestSeq, stores[id].readThrough + readDelta);
-          stores[id].revision += 1;
+          const st = storeOf(id);
+          st.latestSeq += addMsgs;
+          st.readThrough = Math.min(st.latestSeq, st.readThrough + readDelta);
+          st.revision += 1;
           flush(() => setBoard(makeBoardFor(stores)));
         },
         bumpStatus: () => {
           statusToggle = !statusToggle;
-          flush(() => setTask(makeTask(stores[task().worker_record_id!])));
+          flush(() => setTask(makeTask(storeOf(task().worker_record_id!))));
         },
         switchWorker: (id) => {
-          flush(() => setTask(makeTask(stores[id])));
+          flush(() => setTask(makeTask(storeOf(id))));
         },
         clickEarlier: () => {
           const btn = view.container.querySelector<HTMLButtonElement>('[data-testid="worker-history-load-more"]');
@@ -733,21 +739,25 @@ describe("WorkerHistorySection", () => {
           const idx = inflight.findIndex((d) => d.kind === kind && !d.signal?.aborted);
           if (idx >= 0) {
             const [item] = inflight.splice(idx, 1);
-            item.resolve(item.snapshot);
-            await flushMicrotasks();
+            if (item) {
+              item.resolve(item.snapshot);
+              await flushMicrotasks();
+            }
           }
         },
         rejectNext: async (kind) => {
           const idx = inflight.findIndex((d) => d.kind === kind && !d.signal?.aborted);
           if (idx >= 0) {
             const [item] = inflight.splice(idx, 1);
-            item.reject(new Error("transient network error"));
-            await flushMicrotasks();
+            if (item) {
+              item.reject(new Error("transient network error"));
+              await flushMicrotasks();
+            }
           }
         },
       });
 
-      assertSettledInvariant(view.container, stores[task().worker_record_id!]);
+      assertSettledInvariant(view.container, storeOf(task().worker_record_id!));
       view.unmount();
     }
   });
