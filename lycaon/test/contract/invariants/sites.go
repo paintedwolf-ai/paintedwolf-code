@@ -3,6 +3,7 @@ package invariants
 import (
 	"fmt"
 	"go/token"
+	"strconv"
 	"strings"
 
 	"github.com/paintedwolf-ai/snib"
@@ -39,6 +40,14 @@ func YAML(r *Run, path string) Document {
 
 func (d Document) Child(r *Run, keys ...string) Document {
 	for _, key := range keys {
+		if d.Node.Kind == yaml.SequenceNode {
+			i, err := strconv.Atoi(key)
+			if err != nil || i < 0 || i >= len(d.Node.Content) {
+				r.Fatalf("%s:%d has no index %q", d.File, d.Node.Line, key)
+			}
+			d.Node = d.Node.Content[i]
+			continue
+		}
 		if d.Node.Kind != yaml.MappingNode {
 			r.Fatalf("%s:%d is not a mapping", d.File, d.Node.Line)
 		}

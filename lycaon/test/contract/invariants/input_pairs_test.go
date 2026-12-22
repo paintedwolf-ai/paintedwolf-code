@@ -24,7 +24,7 @@ func checkInputs(t *testing.T, family invariants.Family, pairs []inputPair) {
 			for _, tc := range []struct {
 				body string
 				want invariantstest.Outcome
-			}{{pair.valid, invariantstest.Passes}, {pair.invalid, invariantstest.Violates}} {
+			}{{pair.invalid, invariantstest.Violates}, {pair.valid, invariantstest.Passes}} {
 				files := invariantstest.With(pair.files, map[string]string{pair.input: tc.body})
 				c := invariantstest.Fixture(t, files)
 				res := invariants.Evaluate(c, rule)
