@@ -21,15 +21,7 @@ import (
 )
 
 func TestWorkerNeedsCoordinatorTable(t *testing.T) {
-	refusals := []api.WorkerRoundNextRefused{
-		api.WorkerRoundNextRefusedSpendLimit,
-		api.WorkerRoundNextRefusedWorkflowStopped,
-		api.WorkerRoundNextRefusedApprovalWithdrawn,
-		api.WorkerRoundNextRefusedResultsWaiting,
-		api.WorkerRoundNextRefusedResultUnsealed,
-		api.WorkerRoundNextRefusedWriteOverlap,
-		api.WorkerRoundNextRefusedCoordinationDenied,
-	}
+	refusals := api.AllWorkerRoundNextRefusedValues()
 	// Complete never needs the coordinator.
 	if workeroutcomes.WorkerNeedsCoordinator(api.WorkerSummaryStatusComplete, "complete", 0, "") {
 		t.Fatal("complete must not need coordinator")
