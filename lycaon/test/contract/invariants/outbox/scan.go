@@ -41,6 +41,7 @@ var lycaonOutbox = outboxTree{
 
 type outboxFunc struct {
 	key    string
+	pos    token.Pos
 	pkg    string
 	tables map[string]bool
 	// queryLayer marks functions of the sqlc package: they are queries, and
@@ -74,12 +75,6 @@ func (f *outboxFunc) tableNames(event map[string]bool) []string {
 	return out
 }
 
-type enqueueSite struct {
-	where  string
-	arg    string
-	heldTx bool
-}
-
 type outboxScan struct {
 	funcs           []*outboxFunc
 	announces       map[*outboxFunc]bool
@@ -94,13 +89,13 @@ type outboxScan struct {
 // silentMutators lists functions that write an event-carrying table without
 // enqueueing the transition themselves, through a callee, or under a caller
 // that does.
-func (scan *outboxScan) silentMutators() map[string][]string {
-	out := map[string][]string{}
+func (scan *outboxScan) silentMutators() map[string]*outboxFunc {
+	out := map[string]*outboxFunc{}
 	for _, fn := range scan.funcs {
 		if fn.queryLayer || !fn.mutatesEventTable(scan.eventTables) || scan.announces[fn] || scan.callerAnnounces[fn] {
 			continue
 		}
-		out[fn.key] = fn.tableNames(scan.eventTables)
+		out[fn.key] = fn
 	}
 	return out
 }
@@ -167,12 +162,11 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 					return nil, fmt.Errorf("%s: %s has no function object", rel, fn.Name.Name)
 				}
 				info := &outboxFunc{
-					key: rel + ":" + fn.Name.Name, pkg: obj.Pkg().Path(), tables: map[string]bool{},
+					key: rel + ":" + fn.Name.Name, pos: fn.Pos(), pkg: obj.Pkg().Path(), tables: map[string]bool{},
 					queryLayer: obj.Pkg().Path() == tree.dbPackage,
 					txScoped:   tree.takesTransaction(obj),
 				}
 				byObj[obj] = info
-				held := heldTransactions(fn)
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
 					call, ok := n.(*ast.CallExpr)
 					if !ok {
@@ -182,7 +176,7 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 						info.targets = append(info.targets, target)
 						if tree.enqueue[target.FullName()] {
 							direct[info] = true
-							scan.enqueueSites = append(scan.enqueueSites, enqueueTxSite(prog.fset, rel, call, held))
+							scan.enqueueSites = append(scan.enqueueSites, enqueueTxSite(info.key, call, pkg.Info, fn))
 						}
 						if tree.isQuery(target) {
 							for _, table := range queries[target.Name()] {
@@ -307,7 +301,6 @@ func isQueriesMethod(fn *types.Func) bool {
 
 // outboxProgram indexes the type-checked module for call resolution.
 type outboxProgram struct {
-	fset    *token.FileSet
 	scanned []*invariants.TypedPackage
 	// byMethod indexes the module's concrete named types by method name.
 	byMethod map[string][]*types.Named
@@ -322,7 +315,7 @@ type implKey struct {
 // program indexes the module's internal and pkg packages; the scan covers
 // internal.
 func (tree outboxTree) program(typed *invariants.Program) *outboxProgram {
-	prog := &outboxProgram{fset: typed.Fset, byMethod: map[string][]*types.Named{}, impls: map[implKey][]*types.Func{}}
+	prog := &outboxProgram{byMethod: map[string][]*types.Named{}, impls: map[implKey][]*types.Func{}}
 	for _, path := range typed.Order {
 		pkg := typed.Packages[path]
 		if !strings.HasPrefix(path, tree.module+"/internal/") && !strings.HasPrefix(path, tree.module+"/pkg/") {
@@ -416,92 +409,6 @@ func (prog *outboxProgram) implementations(iface *types.Interface, method string
 	}
 	prog.impls[key] = out
 	return out
-}
-
-// heldTransactions names the *sql.Tx values a function holds: its own
-// parameters, and locals it began itself.
-func heldTransactions(fn *ast.FuncDecl) map[string]bool {
-	held := map[string]bool{}
-	if fn.Type.Params != nil {
-		for _, param := range fn.Type.Params.List {
-			if !isSQLTxType(param.Type) {
-				continue
-			}
-			for _, name := range param.Names {
-				held[name.Name] = true
-			}
-		}
-	}
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		assign, ok := n.(*ast.AssignStmt)
-		if !ok || len(assign.Lhs) == 0 || len(assign.Rhs) != 1 {
-			return true
-		}
-		call, ok := assign.Rhs[0].(*ast.CallExpr)
-		if !ok || outboxCallName(call) != "BeginTx" {
-			return true
-		}
-		if id, ok := assign.Lhs[0].(*ast.Ident); ok {
-			held[id.Name] = true
-		}
-		return true
-	})
-	// A closure taking a tx parameter holds it too.
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		lit, ok := n.(*ast.FuncLit)
-		if !ok || lit.Type.Params == nil {
-			return true
-		}
-		for _, param := range lit.Type.Params.List {
-			if !isSQLTxType(param.Type) {
-				continue
-			}
-			for _, name := range param.Names {
-				held[name.Name] = true
-			}
-		}
-		return true
-	})
-	return held
-}
-
-func isSQLTxType(expr ast.Expr) bool {
-	star, ok := expr.(*ast.StarExpr)
-	if !ok {
-		return false
-	}
-	sel, ok := star.X.(*ast.SelectorExpr)
-	return ok && sel.Sel != nil && sel.Sel.Name == "Tx"
-}
-
-func enqueueTxSite(fset *token.FileSet, rel string, call *ast.CallExpr, held map[string]bool) enqueueSite {
-	site := enqueueSite{where: fmt.Sprintf("%s:%d", rel, fset.Position(call.Pos()).Line), arg: "<missing>"}
-	if len(call.Args) < 2 {
-		return site
-	}
-	switch arg := call.Args[1].(type) {
-	case *ast.Ident:
-		site.arg = arg.Name
-		site.heldTx = held[arg.Name]
-	case *ast.SelectorExpr:
-		site.arg = arg.Sel.Name
-		site.heldTx = held[arg.Sel.Name]
-	default:
-		site.arg = fmt.Sprintf("%T", arg)
-	}
-	return site
-}
-
-func outboxCallName(call *ast.CallExpr) string {
-	switch fun := call.Fun.(type) {
-	case *ast.Ident:
-		return fun.Name
-	case *ast.SelectorExpr:
-		if fun.Sel != nil {
-			return fun.Sel.Name
-		}
-	}
-	return ""
 }
 
 // isOutboxTestSupport drops fixture seeding, which writes the same tables to

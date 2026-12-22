@@ -6,12 +6,25 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
+	"github.com/lycaon/lycaon/test/contract/invariants/closure"
+	"github.com/lycaon/lycaon/test/contract/invariants/densource"
+	"github.com/lycaon/lycaon/test/contract/invariants/enumclosure"
+	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
+	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
+	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
+	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
+	"github.com/lycaon/lycaon/test/contract/invariants/surfacematrix"
+	"github.com/lycaon/lycaon/test/contract/invariants/vendorpin"
+	"github.com/paintedwolf-ai/snib/snibtest"
 )
 
 func TestMain(m *testing.M) {
+	gittestsetup.Enable()
 	// Production readers consult the process's active catalog. The invariants judge
 	// the stock catalog, so it is active before any rule runs.
 	stock, err := promptrender.LoadStock(context.Background())
@@ -20,7 +33,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	extpacks.SetActive(stock.Catalog)
-	code := m.Run()
+	code := snibtest.Run(m, catalogload.Family, closure.Family, densource.Family, enumclosure.Family, forbiddencalls.Family, specsync.Family, sqlschema.Family, vendorpin.Family, outbox.Family, surfacematrix.Family)
 	if corpus, err := invariants.Shared(); err == nil {
 		if stats := corpus.Stats(); stats.GoParses > 1 || stats.TypeChecks > 1 {
 			println("invariants: the Go corpus loaded more than once:", stats.GoParses, "parses,", stats.TypeChecks, "type-checks")
@@ -40,42 +53,5 @@ func TestMain(m *testing.M) {
 func TestInvariants(t *testing.T) {
 	corpus, err := invariants.Shared()
 	contractcheck.FailErr(t, "invariants.Shared failed", err)
-	runFamily := func(family invariants.Family) {
-		t.Run(family.Name, func(t *testing.T) {
-			if len(family.Invariants) == 0 {
-				t.Fatal("family has no rules")
-			}
-			seen := map[string]bool{}
-			for _, rule := range family.Invariants {
-				if seen[rule.Name] {
-					t.Errorf("rule %s is declared twice", rule.Name)
-					continue
-				}
-				seen[rule.Name] = true
-				t.Run(rule.Name, func(t *testing.T) {
-					if res := invariants.Evaluate(corpus, rule); res.Failed() {
-						t.Error(res.String())
-					}
-				})
-			}
-		})
-	}
-	typedFamilies := map[string]bool{
-		"closure":         true,
-		"enum-closure":    true,
-		"forbidden-calls": true,
-		"outbox-closure":  true,
-		"spec-sync":       true,
-		"sql-schema":      true,
-	}
-	for _, family := range families {
-		if typedFamilies[family.Name] {
-			runFamily(family)
-		}
-	}
-	for _, family := range families {
-		if !typedFamilies[family.Name] {
-			runFamily(family)
-		}
-	}
+	snibtest.Check(t, corpus, families...)
 }
