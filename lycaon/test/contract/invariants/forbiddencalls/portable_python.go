@@ -26,8 +26,8 @@ var portablePython = []invariants.Invariant{
 		//   - internal/httpaction.Perform
 		// Staging artifact fetch (pythonruntime.FetchEngineArtifact, image_stage)
 		// is unreachable from guest dispatch and therefore passes cleanly.
-		Name:    "portable-python-guest-http-uses-mediated-bridge",
-		Claim:   "Guest HTTP enters the mediated bridge so host network policy applies.",
+		Name:  "portable-python-guest-http-uses-mediated-bridge",
+		Claim: "Guest HTTP enters the mediated bridge so host network policy applies.",
 		Anchors: []invariants.Anchor{
 			invariants.Func("internal/portablepython", "Service.ExecuteTool"),
 			invariants.Func("internal/portablepython", "NewGuestHTTPBridgeFS"),
@@ -46,8 +46,8 @@ var portablePython = []invariants.Invariant{
 		//   - "/usr/local/lib" (read-only stdlib)
 		//   - DefaultGuestPackagesMount ("/packages", read-only bundled packages)
 		//   - DefaultGuestScratchMount ("/tmp", private per-invocation scratch)
-		Name:    "portable-python-workspace-mounts-use-mediated-fs",
-		Claim:   "Guest workspace mounts use the mediated filesystem on both runtime paths.",
+		Name:  "portable-python-workspace-mounts-use-mediated-fs",
+		Claim: "Guest workspace mounts use the mediated filesystem on both runtime paths.",
 		Anchors: []invariants.Anchor{
 			invariants.Func("internal/pythonruntime", "NewWorkspaceSysFS"),
 			invariants.Func("internal/pythonruntime", "WazeroRuntime.buildModuleConfig"),
