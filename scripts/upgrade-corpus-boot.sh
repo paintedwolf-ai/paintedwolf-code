@@ -214,7 +214,10 @@ boot_one() {
   if ! upgrade_store_health_matches "${body}" "${baseline}"; then
     echo "fixture ${name}: health disagrees with the current baseline: ${body}" >&2
     cat "${log}" >&2 || true
-    if [[ "${status}" == recovery ]] && jq -e '.compatible == false and .schema_version == .store_schema_version' <<<"${baseline}" >/dev/null; then
+    if [[ "${status}" == recovery ]] && jq -e --argjson health "${body}" '
+        .compatible == false and .schema_version == .store_schema_version and
+        .recovery_reason == "schema_mismatch" and .recovery_reason == $health.recovery_reason
+      ' <<<"${baseline}" >/dev/null; then
       finish 67
       return $?
     fi
