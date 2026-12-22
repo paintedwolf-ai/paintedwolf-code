@@ -32,19 +32,58 @@ type symbolProgressCache struct {
 }
 
 type symbolProgressEntry struct {
-	retained  bool
-	gate      chan struct{}
-	users     int
-	used      time.Time
-	stamp     string
-	state     symbolsearch.Progress
-	discovery projectsource.DeclarationSearch
+	retained   bool
+	gate       chan struct{}
+	users      int
+	used       time.Time
+	generation uint64
+	stamp      string
+	state      symbolsearch.Progress
+	discovery  projectsource.DeclarationSearch
 }
 
 func (e *symbolProgressEntry) reset(stamp string, discovery projectsource.DeclarationSearch) {
+	e.generation++
 	e.state = symbolsearch.Progress{}
 	e.discovery = discovery
 	e.stamp = stamp
+}
+
+// resetIfCompleted clears a retained entry that finished its project slice once
+// the enclosing federated leg has no remaining resumable project work. It never
+// waits past ctx (the leg budget) and only clears the exact progress generation
+// that the settling leg owned, so competing requests never lose newer or reused
+// progress on contention.
+func (e *symbolProgressEntry) resetIfCompleted(ctx context.Context, generation uint64) {
+	if e == nil || generation == 0 || ctx.Err() != nil {
+		return
+	}
+	select {
+	case <-e.gate:
+	case <-ctx.Done():
+		return
+	}
+	defer func() { e.gate <- struct{}{} }()
+	if e.generation == generation && e.state.Complete() {
+		e.reset("", nil)
+	}
+}
+
+func hasResumableDeclarationGap(gaps []projectsource.DeclarationGap) bool {
+	for _, gap := range gaps {
+		switch gap.Reason {
+		case projectsource.DeclarationPending,
+			projectsource.DeclarationTimeBudget,
+			projectsource.DeclarationCatalogWarming,
+			projectsource.DeclarationCatalogIncomplete,
+			projectsource.DeclarationCatalogRefreshing,
+			projectsource.DeclarationIndexWarming:
+			return true
+		default:
+			continue
+		}
+	}
+	return false
 }
 
 // revalidateRetainedMatches re-observes retained match files through the

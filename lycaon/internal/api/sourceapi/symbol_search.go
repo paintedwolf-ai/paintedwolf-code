@@ -62,11 +62,13 @@ type symbolProject struct {
 
 // symbolProjectResult is one project's answer.
 type symbolProjectResult struct {
-	hits          []search.Hit
-	limited       bool
-	coverage      projectsource.DeclarationCoverage
-	filesOutlined int
-	err           error
+	hits                []search.Hit
+	limited             bool
+	coverage            projectsource.DeclarationCoverage
+	filesOutlined       int
+	err                 error
+	completedEntry      *symbolProgressEntry
+	completedGeneration uint64
 }
 
 // Run searches each project's roots concurrently under the leg's wall clock
@@ -87,6 +89,7 @@ func (e *SymbolExecutor) Run(ctx context.Context, leg search.PlanLeg) (search.Ex
 	legCtx, cancel, allocation := e.bindLegBudget(ctx, leg.Symbol.Budget)
 	defer cancel()
 
+	deferCompletedReset := len(projects) > 1
 	results := make([]symbolProjectResult, len(projects))
 	sem := make(chan struct{}, symbolProjectWorkers)
 	var wg sync.WaitGroup
@@ -101,12 +104,15 @@ func (e *SymbolExecutor) Run(ctx context.Context, leg search.PlanLeg) (search.Ex
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			results[i] = e.searchProject(legCtx, leg.Symbol, filter, p, allocation)
+			results[i] = e.searchProjectSlice(legCtx, leg.Symbol, filter, p, allocation, deferCompletedReset)
 		}()
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return search.ExecutorReport{}, err
+	}
+	if deferCompletedReset {
+		e.settleFederatedProgress(legCtx, legCtx.Err() != nil, projects, results)
 	}
 
 	report := search.ExecutorReport{Symbol: search.SymbolLegReport{Projects: len(projects)}}
@@ -146,7 +152,21 @@ func (e *SymbolExecutor) Run(ctx context.Context, leg search.PlanLeg) (search.Ex
 	return report, nil
 }
 
-func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPlanLeg, filter search.SymbolFilter, target symbolProject, allocation search.SymbolAllocation) symbolProjectResult {
+func (e *SymbolExecutor) settleFederatedProgress(ctx context.Context, legTimedOut bool, projects []symbolProject, results []symbolProjectResult) {
+	for i, result := range results {
+		if !projects[i].retainProgress {
+			continue
+		}
+		if (result.err != nil && legTimedOut) || hasResumableDeclarationGap(result.coverage.Gaps) {
+			return
+		}
+	}
+	for _, result := range results {
+		result.completedEntry.resetIfCompleted(ctx, result.completedGeneration)
+	}
+}
+
+func (e *SymbolExecutor) searchProjectSlice(ctx context.Context, leg *search.SymbolPlanLeg, filter search.SymbolFilter, target symbolProject, allocation search.SymbolAllocation, deferCompletedReset bool) symbolProjectResult {
 	p, err := e.registry.Get(ctx, target.id)
 	if err != nil {
 		return symbolProjectResult{err: err}
@@ -156,6 +176,11 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		return symbolProjectResult{err: err}
 	}
 	defer release()
+	// Every slice execution claims a fresh monotonic generation so an earlier
+	// federated leg's deferred cleanup can never clear state that a later
+	// request reset, advanced, or reused at the same source stamp.
+	entry.generation++
+	sliceGeneration := entry.generation
 	rootFilters := make(map[string]search.SymbolFilter, len(p.Roots))
 	for _, root := range p.Roots {
 		rootFilters[root.ID] = filter.ForRoot(ctx, sourcecatalog.Process(), root.Path, leg.IncludeDependencies)
@@ -243,10 +268,20 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 	if e.beforeRetain != nil {
 		e.beforeRetain()
 	}
+	var completedEntry *symbolProgressEntry
+	var completedGeneration uint64
 	if !result.Incomplete {
 		// Completed searches do not retain disposable resume state; subsequent
 		// requests re-validate live file bytes instead of replaying stale hits.
-		entry.reset("", nil)
+		// In a multi-project federated leg, defer clearing completed retained
+		// entries until no retained project still has resumable work, so
+		// out-of-phase projects do not reset and oscillate indefinitely.
+		if deferCompletedReset && entry.retained {
+			completedEntry = entry
+			completedGeneration = sliceGeneration
+		} else {
+			entry.reset("", nil)
+		}
 	}
 	if !entry.retained {
 		for i, gap := range result.Coverage.Gaps {
@@ -256,9 +291,12 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		}
 	}
 	logSymbolSearchDone(target.id, result, started)
-	out := symbolProjectResult{limited: result.Limited, coverage: result.Coverage}
-	for _, pass := range result.Passes {
-		out.filesOutlined += pass.Files
+	out := symbolProjectResult{
+		limited:             result.Limited,
+		coverage:            result.Coverage,
+		filesOutlined:       result.FilesOutlined,
+		completedEntry:      completedEntry,
+		completedGeneration: completedGeneration,
 	}
 	for _, match := range result.Symbols {
 		highlights := make([]search.TextRange, 0, len(match.Highlights))
@@ -312,6 +350,7 @@ func logSymbolSearchDone(projectID string, result symbolsearch.Result, started t
 	observability.LogLatency("search", "symbol search done", started,
 		"project_id", projectID,
 		"symbols", len(result.Symbols),
+		"files_outlined", result.FilesOutlined,
 		"limited", result.Limited,
 		"incomplete", result.Incomplete,
 		"passes", strings.Join(passes, " "),
