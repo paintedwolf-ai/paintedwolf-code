@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -24,17 +25,18 @@ var (
 )
 
 func parseFormat(explicit string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(explicit)) {
-	case "", "auto":
+	formats := []string{"auto", "json", "yaml", "toml"}
+	format := strings.ToLower(strings.TrimSpace(explicit))
+	if format == "" {
 		return "auto", nil
-	case "json", "yaml", "toml":
-		return strings.ToLower(strings.TrimSpace(explicit)), nil
-	default:
-		return "", safecmd.Reject(policycode.JqFormatInvalid, map[string]any{
-			"format":  explicit,
-			"allowed": []string{"auto", "json", "yaml", "toml"},
-		})
 	}
+	if slices.Contains(formats, format) {
+		return format, nil
+	}
+	return "", safecmd.Reject(policycode.JqFormatInvalid, map[string]any{
+		"format":  explicit,
+		"allowed": strings.Join(formats, ", "),
+	})
 }
 
 // DetectFormat resolves an explicit format, or the path's extension; auto

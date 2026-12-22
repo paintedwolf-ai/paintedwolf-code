@@ -1670,6 +1670,9 @@ host_facts:
  - name: paintedwolf.job_id
    type: string
    diagnostic: true
+ - name: paintedwolf.kept_unit
+   type: string
+   diagnostic: true
  - name: paintedwolf.kept
    type: string
    diagnostic: true

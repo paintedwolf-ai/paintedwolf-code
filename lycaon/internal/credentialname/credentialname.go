@@ -7,6 +7,7 @@ package credentialname
 import (
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Match is how a catalog entry compares with a normalized name.
@@ -67,6 +68,22 @@ func (c Catalog) Names(ctx Context) []string {
 	return out
 }
 
+// Split camel-case words while keeping adjacent capitals in one acronym.
+func wordSegments(name string) string {
+	runes := []rune(name)
+	var words strings.Builder
+	for i, r := range runes {
+		if i > 0 && unicode.IsUpper(r) {
+			prev := runes[i-1]
+			if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && i+1 < len(runes) && unicode.IsLower(runes[i+1])) {
+				words.WriteByte('_')
+			}
+		}
+		words.WriteRune(r)
+	}
+	return "_" + Normalize(words.String()) + "_"
+}
+
 // Matches reports whether name, appearing in ctx, carries a credential.
 func (c Catalog) Matches(ctx Context, name string) bool {
 	n := Normalize(name)
@@ -74,6 +91,7 @@ func (c Catalog) Matches(ctx Context, name string) bool {
 		return false
 	}
 	segments := "_" + n + "_"
+	words := wordSegments(name)
 	for _, e := range c.entries {
 		if !slices.Contains(e.In, ctx) {
 			continue
@@ -84,7 +102,8 @@ func (c Catalog) Matches(ctx Context, name string) bool {
 				return true
 			}
 		case MatchToken:
-			if strings.Contains(segments, "_"+e.Name+"_") {
+			token := "_" + e.Name + "_"
+			if strings.Contains(segments, token) || strings.Contains(words, token) {
 				return true
 			}
 		}

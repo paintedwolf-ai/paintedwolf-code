@@ -238,7 +238,7 @@ func assetContentType(rel string, body []byte) (string, *browserengine.RejectErr
 		if !assetRasterMIMEs[base] {
 			return "", assetReject(policycode.RenderAssetType, rel, map[string]any{
 				"detected": base,
-				"allowed":  []string{"png", "jpeg", "webp", "gif", "svg", "css"},
+				"allowed":  "png, jpeg, webp, gif, svg, css",
 			})
 		}
 		return sniffed, nil
