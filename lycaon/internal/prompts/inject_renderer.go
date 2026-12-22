@@ -14,6 +14,7 @@ import (
 var structuralInjectAllowlist = []string{
 	"agents-md",
 	"blueprint",
+	"coordination-denied",
 	"execution-state",
 	"scan-guidance-ephemeral",
 	"synthesis-evidence",
