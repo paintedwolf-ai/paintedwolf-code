@@ -2,6 +2,7 @@ package designkit
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -124,13 +125,17 @@ func IconsReferencedInMarkup(markup string) []string {
 // UnknownIconRefs reports unknown #kit-* names with suggestions, or nil.
 func UnknownIconRefs(markup string) *UnknownIcons {
 	var unknown []string
-	suggestions := map[string][]string{}
+	suggestions := []string{}
 	for _, name := range IconsReferencedInMarkup(markup) {
 		if _, ok := iconByName[name]; ok {
 			continue
 		}
 		unknown = append(unknown, name)
-		suggestions[name] = SuggestIcons(name, 5)
+		for _, candidate := range SuggestIcons(name, 5) {
+			if !slices.Contains(suggestions, candidate) {
+				suggestions = append(suggestions, candidate)
+			}
+		}
 	}
 	if len(unknown) == 0 {
 		return nil
@@ -141,5 +146,5 @@ func UnknownIconRefs(markup string) *UnknownIcons {
 // UnknownIcons lists unknown kit icon tokens and suggested catalog names.
 type UnknownIcons struct {
 	Unknown     []string
-	Suggestions map[string][]string
+	Suggestions []string
 }
