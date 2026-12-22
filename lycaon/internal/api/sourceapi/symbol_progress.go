@@ -166,6 +166,8 @@ type symbolSourceStamp struct {
 	Revision    uint64
 	Instance    uint64
 	Epoch       repochange.Epoch
+	Continuity  uint64
+	Watched     bool
 	ValidatedAt time.Time
 }
 
@@ -183,7 +185,12 @@ func symbolStamp(ctx context.Context, p *project.Project, rootIDs []string) (str
 		if err != nil {
 			return "", err
 		}
-		stamps = append(stamps, symbolSourceStamp{Root: root.Path, Revision: status.Revision, Instance: status.Instance, Epoch: repochange.CurrentEpoch(root.Path), ValidatedAt: status.ValidatedAt})
+		watch := repochange.Coverage(root.Path)
+		stamps = append(stamps, symbolSourceStamp{
+			Root: root.Path, Revision: status.Revision, Instance: status.Instance,
+			Epoch: repochange.CurrentEpoch(root.Path), ValidatedAt: status.ValidatedAt,
+			Continuity: watch.Continuity(), Watched: watch.Complete,
+		})
 	}
 	body, err := json.Marshal(stamps)
 	return string(body), err
@@ -273,12 +280,14 @@ func symbolEpochsCurrent(stamp string) bool {
 		return false
 	}
 	for _, source := range sources {
-		if !repochange.EpochCurrent(source.Root, source.Epoch) {
+		watch := repochange.Coverage(source.Root)
+		if !repochange.EpochCurrent(source.Root, source.Epoch) || source.Continuity != watch.Continuity() ||
+			source.Watched != watch.Complete || (source.Watched && source.Continuity == 0) {
 			return false
 		}
 		// Incomplete watches trust an observed generation only within the catalog
 		// reconciliation interval; discovery coverage gaps remain independent.
-		if !repochange.Coverage(source.Root).Complete &&
+		if !watch.Complete &&
 			(source.ValidatedAt.IsZero() || time.Since(source.ValidatedAt) > repochange.CoverageRevalidationInterval) {
 			return false
 		}

@@ -21808,6 +21808,8 @@ components:
         continuation; retrying the same query advances it.
         `symbol_budget`: a terminal declaration resource bound stopped discovery,
         so more declarations may match; retrying alone does not resolve it.
+        `watch_unproven`: a resumed multi-page scan continued without complete
+        ordered watch coverage, so changes on earlier pages may not be reflected.
       enum:
         - result_limit
         - executor_error
@@ -21822,6 +21824,7 @@ components:
         - index_warming
         - symbol_pending
         - symbol_budget
+        - watch_unproven
     SearchIssue:
       x-go-generate: true
       type: object
