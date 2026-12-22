@@ -36,10 +36,11 @@ release rehearsal children receive only the
 ./task gitengine:fetch   # in each fresh worktree, before tests that use Git
 ```
 
-Verification copies staged inputs into its captured tree without fetching missing
-ones, so prepare each fresh worktree first. Hosted and offline hosts use
-`./task setup-dev -- --ci-inputs` (`./task --summary setup-dev` lists modes).
-Run `./task` from the repository root; with direnv, setup allows `.envrc`.
+Setup installs Den dependencies and distribution tools. Verification checks
+prerequisites and copies staged inputs without fetching; prepare worktrees first.
+Hosted and offline hosts use `./task setup-dev -- --ci-inputs`
+(`./task --summary setup-dev` lists modes). With direnv, setup authorizes `.envrc`;
+run `./task` from repo root.
 
 ### Apple silicon hosts
 
