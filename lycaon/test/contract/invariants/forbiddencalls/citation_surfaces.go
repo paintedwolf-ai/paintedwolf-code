@@ -19,8 +19,8 @@ var citationSurfaces = []invariants.Invariant{{
 	// evidence.ResolveObservation, citationmd.Parse) is either a registered
 	// citation surface in the I1 surface table or an explicitly reasoned
 	// non-surface exemption.
-	Name: "citation-resolution-callers-are-registered-surfaces",
-	Claim:   "Citation resolution runs only at registered surfaces and documented exceptions.",
+	Name:  "citation-resolution-callers-are-registered-surfaces",
+	Claim: "Citation resolution runs only at registered surfaces and documented exceptions.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/evidence", "Resolve"),
 		invariants.Func("internal/evidence", "ResolveObservation"),
