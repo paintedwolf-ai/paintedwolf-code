@@ -651,6 +651,10 @@ func (s *Service) attachWorkspaceSettlement(
 			if access.StepHook == nil {
 				access.StepHook = req.Settlement.StepHook
 			}
+			if access.Screen == nil {
+				screener := s.executionScreener(execCtx, req)
+				access.Screen = screener.ScreenText
+			}
 			session := newWorkspaceSession(execCtx, access, stopLatch, observer)
 			if session == nil {
 				return nil, nil, errors.New("initialize database workspace session: invalid or unauthorized database configuration")

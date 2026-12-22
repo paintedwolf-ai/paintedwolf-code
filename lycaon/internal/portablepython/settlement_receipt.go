@@ -18,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
@@ -218,6 +219,42 @@ func (d SettlementDecision) ToDatabaseSettlement() *DatabaseSettlement {
 		Objects:             append([]string(nil), d.Objects...),
 		CommittedSteps:      append([]string(nil), d.CommittedSteps...),
 	}
+}
+
+func stagedFileEffectsFromMutations(mutations []pythondocuments.StagedFileMutation) []shell.StagedFileEffect {
+	if len(mutations) == 0 {
+		return nil
+	}
+	out := make([]shell.StagedFileEffect, 0, len(mutations))
+	for _, m := range mutations {
+		eff := shell.StagedFileEffect{
+			Op:               m.Operation,
+			RootID:           m.Target.RootID,
+			Path:             m.Target.RelPath,
+			Content:          m.Data,
+			ExpectedRevision: fmt.Sprintf("%t:%s:%s", m.BaseRevision.Absent, m.BaseRevision.DiskSHA256, m.BaseRevision.DocumentRevision),
+		}
+		if m.Source != nil {
+			eff.OldPath = m.Source.RelPath
+		}
+		out = append(out, eff)
+	}
+	return out
+}
+
+func copyReviewRecord(r shell.StagedReviewRecord) *shell.StagedReviewRecord {
+	if r.Digest == "" {
+		return nil
+	}
+	cp := r
+	return &cp
+}
+
+func rootOperationID(execID, rootName string, total int) string {
+	if total > 1 {
+		return execID + ":" + rootName
+	}
+	return execID
 }
 
 type inflightSlot struct {

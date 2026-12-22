@@ -67,7 +67,7 @@ func (b *broker) Stage(ctx context.Context, operand string) (shell.Staging, erro
 	if err != nil {
 		return nil, err
 	}
-	if !b.disk || e.root.ReadOnly {
+	if !b.disk || e.root.ReadOnly || e.Records() {
 		return nil, shell.ErrReadOnlyRoot
 	}
 	d := b.frame.area.directory

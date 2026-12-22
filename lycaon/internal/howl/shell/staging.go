@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
 )
 
@@ -52,7 +53,7 @@ func (s *workspaceStore) check(p *admit.Plan) sqlite.AuthorizerFn {
 	}
 	return func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 		if origin == "" && p.Persistent() {
-			if p.Writes[admit.Object{DB: "main", Name: admit.Fold(y)}] {
+			if p.Writes[admit.Object{DB: "main", Name: schema.Fold(y)}] {
 				if c, wx, wy, wdb := sqlite.SessionTableInfo("main", y); code == c && x == wx && y == wy && db == wdb {
 					return sqlite.AuthorizerOK
 				}
@@ -157,7 +158,7 @@ func readAgentSequences(ctx context.Context, c *sql.Conn, policy admit.Policy) (
 		if err := rows.Scan(&name, &seq); err != nil {
 			return nil, err
 		}
-		if policy.Reserved(name) {
+		if policy.Reserved(name) || schema.IsIntentTable(name) {
 			continue
 		}
 		out[name] = seq
@@ -182,7 +183,7 @@ func (s *workspaceStore) recordDroppedTables(ctx context.Context) error {
 		if s.tx.dropped == nil {
 			s.tx.dropped = map[string]bool{}
 		}
-		s.tx.dropped[admit.Fold(name)] = true
+		s.tx.dropped[schema.Fold(name)] = true
 	}
 	return rows.Err()
 }

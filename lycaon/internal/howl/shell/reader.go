@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 // Reader exposes a single serialized workspace connection to host
@@ -146,7 +147,7 @@ func (r *Reader) BeginImplicit(text string) error {
 	if err != nil || len(toks) == 0 {
 		return fail(Syntax, "invalid SQL")
 	}
-	switch admit.Fold(toks[0]) {
+	switch schema.Fold(toks[0]) {
 	case "insert", "update", "delete", "replace":
 	default:
 		return nil
@@ -244,7 +245,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	if err != nil || len(toks) == 0 {
 		return nil, fail(Syntax, "invalid SQL")
 	}
-	switch admit.Fold(toks[0]) {
+	switch schema.Fold(toks[0]) {
 	case ".", ";":
 		return nil, fail(Unsupported, "unsupported reader operation")
 	}

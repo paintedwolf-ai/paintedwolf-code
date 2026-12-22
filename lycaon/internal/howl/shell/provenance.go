@@ -142,7 +142,7 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 				used[o.Name] = true
 			}
 		}
-		s.tracing.views[admit.Fold(name)] = used
+		s.tracing.views[schema.Fold(name)] = used
 	}
 	for o := range plan.Reads {
 		if o.DB == "howl" {
@@ -330,7 +330,7 @@ func (s *workspaceStore) record(ctx context.Context, p *admit.Plan, deps proof) 
 			}
 		}
 		for name, kind := range objects {
-			if !written[admit.Fold(name)] {
+			if !written[schema.Fold(name)] {
 				if !p.DDL {
 					continue
 				}

@@ -1,6 +1,9 @@
 package admit
 
-import "modernc.org/sqlite"
+import (
+	"github.com/lycaon/lycaon/internal/howl/schema"
+	"modernc.org/sqlite"
+)
 
 // Effect uses only SQLite's prepared actions for write classification. Tokens
 // refine the scope of a proven single target. Unknown forms (including CTEs
@@ -11,11 +14,11 @@ func (p *Plan) Effect(o Object, tableDDL []string) (string, bool) {
 	for a := range p.actions {
 		switch a.Code {
 		case sqlite.AuthAlterTable:
-			if Fold(a.X) == o.DB && Fold(a.Y) == o.Name {
+			if schema.Fold(a.X) == o.DB && schema.Fold(a.Y) == o.Name {
 				seen[a.Code] = true
 			}
 		default:
-			if Fold(a.Database) == o.DB && Fold(a.X) == o.Name {
+			if schema.Fold(a.Database) == o.DB && schema.Fold(a.X) == o.Name {
 				seen[a.Code] = true
 			}
 		}
@@ -60,7 +63,7 @@ func (p *Plan) Effect(o Object, tableDDL []string) (string, bool) {
 
 func keyword(tokens []string, word string) bool {
 	for _, t := range tokens {
-		if Fold(t) == word {
+		if schema.Fold(t) == word {
 			return true
 		}
 	}
@@ -70,12 +73,12 @@ func keyword(tokens []string, word string) bool {
 func (p *Plan) scope(o Object, verb string) string {
 	unknown := verb + " (up to all rows)"
 	t := p.Tokens
-	if len(t) < 3 || Fold(t[0]) != verb {
+	if len(t) < 3 || schema.Fold(t[0]) != verb {
 		return unknown
 	}
 	i := 1
 	if verb == "delete" {
-		if Fold(t[i]) != "from" {
+		if schema.Fold(t[i]) != "from" {
 			return unknown
 		}
 		i++
@@ -91,7 +94,7 @@ func (p *Plan) scope(o Object, verb string) string {
 	}
 	depth := 0
 	for _, token := range t[i+1:] {
-		switch Fold(token) {
+		switch schema.Fold(token) {
 		case "(":
 			depth++
 		case ")":

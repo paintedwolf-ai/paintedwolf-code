@@ -153,7 +153,9 @@ type Write struct {
 	Objects             []string
 	Parameters          map[string]any
 	PriorRows           map[string]int64
+	ResultingRows       map[string]int64
 	Destructive         bool
+	Review              *StagedReviewRecord
 }
 
 // Previews belongs to the host. Enqueue must deduplicate by PlanID across

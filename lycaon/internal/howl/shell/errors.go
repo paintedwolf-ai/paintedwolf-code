@@ -191,10 +191,10 @@ func (s *session) lookupFailure(tokens []string, err error) error {
 	if len(tokens) == 5 && tokens[4] == ";" {
 		tokens = tokens[:4]
 	}
-	if len(tokens) != 4 || admit.Fold(tokens[0]) != "select" || admit.Fold(tokens[2]) != "from" {
+	if len(tokens) != 4 || schema.Fold(tokens[0]) != "select" || schema.Fold(tokens[2]) != "from" {
 		return err
 	}
-	col, name := admit.Fold(tokens[1]), admit.Fold(tokens[3])
+	col, name := schema.Fold(tokens[1]), schema.Fold(tokens[3])
 	if (col != "*" && !lookupName(col)) || !lookupName(name) {
 		return err
 	}

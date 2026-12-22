@@ -2,7 +2,9 @@ package sessionadmin
 
 import (
 	"context"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
@@ -36,10 +38,60 @@ func databasePlan(item workspace.Review) wire.DatabasePlan {
 	return wire.DatabasePlan{ProposalID: item.Intent.PlanID, Digest: item.Digest, Operation: op, State: item.State, Reason: item.Reason, Files: len(item.Bases)}
 }
 
+func stagedReviewPlan(r *shell.StagedReviewRecord) wire.DatabaseStagedReview {
+	if r == nil {
+		return wire.DatabaseStagedReview{}
+	}
+	out := wire.DatabaseStagedReview{
+		RootID:          r.RootID,
+		BaseGeneration:  r.BaseGeneration,
+		InvocationBases: maps.Clone(r.InvocationBases),
+		Destructive:     r.Destructive,
+		Digest:          r.Digest,
+		ScreenedCount:   r.ScreenedCount,
+		Sample:          make([]wire.DatabaseReviewSampleTable, 0, len(r.Sample)),
+		FileEffects:     make([]wire.DatabaseReviewFileEffect, 0, len(r.FileEffects)),
+	}
+	for _, s := range r.Sample {
+		rows := make([][]any, len(s.Rows))
+		for i, row := range s.Rows {
+			rows[i] = slices.Clone(row)
+		}
+		out.Sample = append(out.Sample, wire.DatabaseReviewSampleTable{
+			Table:       s.Table,
+			Columns:     slices.Clone(s.Columns),
+			Rows:        rows,
+			TotalRows:   s.TotalRows,
+			SampledRows: s.SampledRows,
+			Truncated:   s.Truncated,
+		})
+	}
+	for _, fe := range r.FileEffects {
+		out.FileEffects = append(out.FileEffects, wire.DatabaseReviewFileEffect{
+			Op:       fe.Op,
+			RootID:   fe.RootID,
+			Path:     fe.Path,
+			OldPath:  fe.OldPath,
+			Bytes:    fe.Bytes,
+			Screened: fe.Screened,
+		})
+	}
+	return out
+}
+
 func writePlan(c workspace.WriteChallenge, state string) wire.DatabasePlan {
 	plan := wire.DatabasePlan{ProposalID: c.ID, Digest: c.Digest, Operation: "SQL", State: state, Generation: c.Generation, ParameterCount: c.Parameters}
 	for _, impact := range c.Impacts {
-		plan.Impacts = append(plan.Impacts, wire.DatabaseImpact{Table: impact.Table, Effect: impact.Effect, ExistingRows: impact.Rows})
+		plan.Impacts = append(plan.Impacts, wire.DatabaseImpact{
+			Table:         impact.Table,
+			Effect:        impact.Effect,
+			ExistingRows:  impact.Rows,
+			ResultingRows: impact.ResultingRows,
+		})
+	}
+	if c.Review != nil {
+		plan.Files = len(c.Review.FileEffects)
+		plan.Review = stagedReviewPlan(c.Review)
 	}
 	return plan
 }

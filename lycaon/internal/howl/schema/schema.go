@@ -36,6 +36,39 @@ const (
 	Intent
 )
 
+// Fold implements SQLite's ASCII case-insensitive identifier comparison,
+// preserving all whitespace and non-ASCII bytes.
+func Fold(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
+}
+
+// intentTables is the single authoritative set of declared typed intent
+// request relations in the reference schema. Schema discovery and staged
+// change-set exclusions both derive from this owner.
+var intentTables = map[string]bool{
+	"rename_requests":   true,
+	"retarget_requests": true,
+}
+
+// IsIntentTable reports whether name is a declared typed intent request
+// relation using SQLite's exact ASCII case-folding identifier rule (preserving
+// quoted whitespace so lookalikes such as " rename_requests " remain ordinary
+// tables).
+func IsIntentTable(name string) bool {
+	return intentTables[Fold(name)]
+}
+
 type Column struct {
 	Name, Type string
 	Required   bool
@@ -144,7 +177,7 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 			obj.Kind = View
 		case namespace == "howl":
 			obj.Kind = Catalog
-		case obj.Name == "rename_requests" || obj.Name == "retarget_requests":
+		case IsIntentTable(obj.Name):
 			obj.Kind = Intent
 		case typ == "table":
 			obj.Kind = Graph

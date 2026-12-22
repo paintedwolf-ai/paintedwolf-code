@@ -198,7 +198,7 @@ func storedColumns(ctx context.Context, from *sql.Conn, name string) ([]string, 
 		if err := cols.Scan(&col, &hidden); err != nil {
 			return nil, err
 		}
-		used[admit.Fold(col)] = true
+		used[schema.Fold(col)] = true
 		if hidden == 0 {
 			names = append(names, quote(col))
 		}
@@ -253,14 +253,14 @@ func createTable(ctx context.Context, to *sql.Conn, name string, policy admit.Po
 		if err != nil {
 			return nil, err
 		}
-		if len(toks) < 3 || admit.Fold(toks[0]) != "create" || admit.Fold(toks[1]) != kind && !(kind == "index" && admit.Fold(toks[1]) == "unique" && admit.Fold(toks[2]) == "index") {
+		if len(toks) < 3 || schema.Fold(toks[0]) != "create" || schema.Fold(toks[1]) != kind && !(kind == "index" && schema.Fold(toks[1]) == "unique" && schema.Fold(toks[2]) == "index") {
 			return nil, errors.New("invalid image declaration")
 		}
 		plan, err := policy.Compile(to, text, toks)
 		if err != nil {
 			return nil, err
 		}
-		if !plan.Writes[admit.Object{DB: "main", Name: admit.Fold(name)}] || plan.Intent != "" || !plan.DDL {
+		if !plan.Writes[admit.Object{DB: "main", Name: schema.Fold(name)}] || plan.Intent != "" || !plan.DDL {
 			return nil, errors.New("unexpected image destination")
 		}
 		if err := sqlconn.Authorize(to, plan.Check); err != nil {

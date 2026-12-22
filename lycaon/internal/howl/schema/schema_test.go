@@ -29,10 +29,25 @@ func TestManifest(t *testing.T) {
 			}
 		}
 	}
-	for name, kind := range map[string]Kind{"calls": Graph, "dependencies": View, "base_calls": Graph, "howl.investigations": Catalog, "rename_requests": Intent} {
+	for name, kind := range map[string]Kind{"calls": Graph, "dependencies": View, "base_calls": Graph, "howl.investigations": Catalog, "rename_requests": Intent, "retarget_requests": Intent} {
 		if names[name].Kind != kind {
 			t.Errorf("wrong ownership for %s", name)
 		}
+	}
+	for _, o := range objects {
+		if o.Kind == Intent && (!IsIntentTable(o.Name) || !IsIntentTable(strings.ToUpper(o.Name))) {
+			t.Errorf("declared intent table %s missing or misclassified", o.Name)
+		}
+		if o.Kind == Intent {
+			for _, lookalike := range []string{" " + o.Name, o.Name + " ", " " + o.Name + " ", "\t" + o.Name} {
+				if IsIntentTable(lookalike) {
+					t.Errorf("quoted whitespace lookalike %q misclassified as intent", lookalike)
+				}
+			}
+		}
+	}
+	if IsIntentTable("calls") || IsIntentTable("items") {
+		t.Errorf("ordinary or graph table misclassified as intent")
 	}
 	objects[0].Columns[0].Name = "edited"
 	again, err := Objects()

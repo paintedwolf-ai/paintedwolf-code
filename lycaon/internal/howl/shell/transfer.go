@@ -131,7 +131,7 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 		if s.store.policy.Reserved(t.Table) {
 			return errors.New("reserved destination")
 		}
-		p := &admit.Plan{SQL: "IMPORT " + quote(t.Table) + " " + t.Tag, Writes: map[admit.Object]bool{{DB: "main", Name: admit.Fold(t.Table)}: true}}
+		p := &admit.Plan{SQL: "IMPORT " + quote(t.Table) + " " + t.Tag, Writes: map[admit.Object]bool{{DB: "main", Name: schema.Fold(t.Table)}: true}}
 		releaseImage, err := in.Budget.Reserve(ctx, s.store.leases["main"].RootID, int64(2*len(b)))
 		if err != nil {
 			return err
@@ -142,7 +142,7 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 			if err != nil {
 				return err
 			}
-			if m.RootID != t.RootID || m.Generation != t.Generation || admit.Fold(m.Table) != admit.Fold(t.Table) {
+			if m.RootID != t.RootID || m.Generation != t.Generation || schema.Fold(m.Table) != schema.Fold(t.Table) {
 				return errors.New("transfer scope mismatch")
 			}
 			var collision bool
