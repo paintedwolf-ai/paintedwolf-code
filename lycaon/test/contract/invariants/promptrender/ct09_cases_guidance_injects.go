@@ -115,42 +115,26 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 }
 
 // workerContinuationCases renders worker.RenderWorkerContinuationEntry over
-// hoststate.WorkerStates and the Cartesian product of brief, delivered result,
-// and opening instructions.
+// hoststate.WorkerStates.
 func workerContinuationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
 		func(wr workerRep) string { return wr.ws.AgentID })
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
-		indexKnob("brief", []string{"has_brief", "brief"}, []string{"none", "present"}),
-		indexKnob("delivered", []string{"delivered_result"}, []string{"none", "present"}),
-		indexKnob("opening", []string{"opening_instruction_count", "opening_instructions"}, []string{"none", "one", "two"}),
 		indexKnob("carried_subscriptions", []string{"has_carried_subscriptions", "carried_subscription_count", "carried_subscriptions"}, []string{"none", "one", "two"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/worker-continuation", recipient: interactions.RecipientWorker, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			wr := reps[knobValue[int](knobs, set, "rep")]
-			var facts worker.ContinuationEntryFacts
-			if knobValue[int](knobs, set, "brief") == 1 {
-				facts.Brief = "Ship the parser."
-			}
-			if knobValue[int](knobs, set, "delivered") == 1 {
-				facts.DeliveredResult = "res-1"
-			}
-			switch knobValue[int](knobs, set, "opening") {
-			case 1:
-				facts.OpeningInstructions = []string{"Keep the public signature."}
-			case 2:
-				facts.OpeningInstructions = []string{"Keep the public signature.", "Cover empty input."}
-			}
+			var carried []string
 			switch knobValue[int](knobs, set, "carried_subscriptions") {
 			case 1:
-				facts.CarriedSubscriptions = []string{"watch-1"}
+				carried = []string{"watch-1"}
 			case 2:
-				facts.CarriedSubscriptions = []string{"watch-1", "watch-2"}
+				carried = []string{"watch-1", "watch-2"}
 			}
-			text, err := worker.RenderWorkerContinuationEntry(ctx, e.inj, "wsess-cont", facts)
+			text, err := worker.RenderWorkerContinuationEntry(ctx, e.inj, wr.auth.Reader, "wsess-cont", carried)
 			if err != nil {
 				return guidanceRender{}, err
 			}

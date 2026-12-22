@@ -364,20 +364,14 @@ func TestContinuationEntryFactsCarriedSubscriptions(t *testing.T) {
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testpath.ModuleRoot()})
 	inj := prompts.NewInjectRenderer(pe)
 
-	withoutSubs, err := RenderWorkerContinuationEntry(t.Context(), inj, "sess-1", ContinuationEntryFacts{
-		Brief:           "Keep going.",
-		DeliveredResult: "res-1",
-	})
+	reader := testPreambleReader(t)
+	withoutSubs, err := RenderWorkerContinuationEntry(t.Context(), inj, reader, "sess-1", nil)
 	testutil.FailErr(t, "render without carried subscriptions", err)
 	if strings.Contains(withoutSubs, "watch-1") {
 		t.Fatalf("expected no subscription handles when none carried, got %q", withoutSubs)
 	}
 
-	withSubs, err := RenderWorkerContinuationEntry(t.Context(), inj, "sess-1", ContinuationEntryFacts{
-		Brief:                "Keep going.",
-		DeliveredResult:      "res-1",
-		CarriedSubscriptions: []string{"watch-1", "watch-2"},
-	})
+	withSubs, err := RenderWorkerContinuationEntry(t.Context(), inj, reader, "sess-1", []string{"watch-1", "watch-2"})
 	testutil.FailErr(t, "render with carried subscriptions", err)
 	if !strings.Contains(withSubs, "`watch-1`, `watch-2`") {
 		t.Fatalf("expected carried subscription handles in continuation entry, got %q", withSubs)

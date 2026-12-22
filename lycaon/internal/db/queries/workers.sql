@@ -552,3 +552,10 @@ WHERE m.worker_id = sqlc.arg(worker_id)
       FROM worker_message_deliveries md
       WHERE md.worker_id = m.worker_id AND md.recipient_session_id = sqlc.arg(recipient_session_id)
   ), 0);
+
+-- name: IsSettlementAdmittedRoundJob :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
+    WHERE cur.job_id = ?
+) AS INTEGER);

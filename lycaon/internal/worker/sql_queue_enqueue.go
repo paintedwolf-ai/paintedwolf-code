@@ -3,14 +3,14 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -140,15 +140,28 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 		if task == nil {
 			return nil, fmt.Errorf("worker queue: claim returned no task")
 		}
-		if task.SpawnReason == api.SpawnReasonContinuation && q.store.settlementCheck != nil {
-			refusal, checkErr := q.recheckContinuationAdmission(ctx, task)
-			if checkErr != nil {
-				_, _ = q.Retry(ctx, task, checkErr)
-				return nil, checkErr
+		if q.store.settlementCheck != nil && q.store.records != nil {
+			admitted, recErr := q.store.records.AdmittedBySettlement(ctx, task.ID)
+			if recErr != nil {
+				if _, retryErr := q.Retry(ctx, task, recErr); retryErr != nil {
+					return nil, errors.Join(recErr, fmt.Errorf("retry continuation claim after record error: %w", retryErr))
+				}
+				return nil, recErr
 			}
-			if refusal != workerstate.RefusalNone {
-				_, _ = q.Fail(ctx, task, fmt.Errorf("continuation round refused at claim: %s", refusal))
-				continue
+			if admitted {
+				refusal, checkErr := recheckContinuationAdmission(ctx, q.store, task)
+				if checkErr != nil {
+					if _, retryErr := q.Retry(ctx, task, checkErr); retryErr != nil {
+						return nil, errors.Join(checkErr, fmt.Errorf("retry refused continuation claim: %w", retryErr))
+					}
+					return nil, checkErr
+				}
+				if refusal != "" {
+					if _, failErr := q.Fail(ctx, task, &ClaimRefusalError{Refusal: refusal}); failErr != nil {
+						return nil, fmt.Errorf("fail refused continuation claim: %w", failErr)
+					}
+					continue
+				}
 			}
 		}
 		q.changes.board(ctx, *task, task.ProjectID)
@@ -156,16 +169,16 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 	}
 }
 
-func (q *SQLQueue) recheckContinuationAdmission(ctx context.Context, task *api.WorkerTask) (workerstate.NextRefusal, error) {
-	if q.store.records == nil {
-		return workerstate.RefusalNone, nil
+func recheckContinuationAdmission(ctx context.Context, store *SQLStore, task *api.WorkerTask) (api.WorkerRoundNextRefused, error) {
+	if store == nil || store.records == nil {
+		return "", nil
 	}
-	round, ok, err := q.store.records.RoundByJob(ctx, task.ID)
+	round, ok, err := store.records.RoundByJob(ctx, task.ID)
 	if err != nil || !ok {
-		return workerstate.RefusalNone, err
+		return "", err
 	}
 	scope := task.EffectiveScope()
-	return q.store.settlementCheck(ctx, SettlementAdmissionRequest{
+	return store.settlementCheck(ctx, SettlementAdmissionRequest{
 		ParentSessionID: task.ParentSessionID,
 		ChildSessionID:  task.ChildSessionID,
 		ProjectID:       task.ProjectID,
