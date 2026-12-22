@@ -29,10 +29,11 @@ func openHostRecordsTestDB(t *testing.T) *db.Store {
 	t.Helper()
 	store := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, store, "coord-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, store, "child-1", testdbseed.DefaultProjectID)
-	_, err := store.ExecContext(t.Context(),
-		`UPDATE sessions SET parent_session_id = 'coord-1' WHERE id = 'child-1'`)
-	testutil.FailErr(t, "bind child parent", err)
+	_, err := store.ExecContext(t.Context(), `
+		INSERT INTO sessions (id, project_id, owner_person_id, posture, parent_session_id, title, created_at, updated_at, activity_at)
+		SELECT 'child-1', project_id, owner_person_id, posture, id, 'worker', created_at, updated_at, activity_at
+		FROM sessions WHERE id = 'coord-1'`)
+	testutil.FailErr(t, "seed child session", err)
 	return store
 }
 
@@ -63,7 +64,7 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 	}
 
 	// 2. Pending user input flips user_input to open via real scaffoldvars.HasPendingUserInput.
-	wf.vars = map[string]any{"feedback_pending": true}
+	wf.vars = map[string]any{"user_feedback": map[string]any{"phase-1": map[string]any{"pending": true}}}
 	reqs, err = readers.Requirements(ctx, recordrelations.Request{Equal: map[string]any{"kind": "user_input"}})
 	testutil.FailErr(t, "read user_input open", err)
 	if len(reqs) != 1 || reqs[0].State != "open" {

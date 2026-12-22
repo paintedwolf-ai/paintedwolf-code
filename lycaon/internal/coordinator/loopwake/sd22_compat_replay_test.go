@@ -99,7 +99,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
 		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 			run:  &api.WorkflowRun{ID: "run-02", Status: api.WorkflowRunStatusRunning},
-			vars: map[string]any{"feedback_pending": true},
+			vars: map[string]any{"user_feedback": map[string]any{"phase-1": map[string]any{"pending": true}}},
 		})
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s02", map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}})
@@ -129,10 +129,13 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 	t.Run("04_until_complete", func(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s04") })
-		loop.SetDeps(busyWaitLoopDeps())
+		deps := busyWaitLoopDeps()
+		deps.ProcessState = func(string, string) (bool, bool) { return true, true }
+		deps.ProcessRunning = func(string, []string) bool { return true }
+		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s04", map[string]any{
 			"until_complete": true,
-			"conditions":     []any{map[string]any{"kind": "all_workers_idle"}},
+			"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{"bg-4"}}},
 		})
 		testutil.FailErr(t, "wait", err)
 		if !res.UntilComplete || res.TimeoutMS != MaxWaitSeconds*1000 {
@@ -186,12 +189,14 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		assertRecord(t, "budget_request", compatReplayRecord{"budget_requested", 0, 1, max(0, wakes-1)}, compatReplayRecord{"budget_requested", 0, 1, 0})
 	})
 
-	// 7. Overlay priority over a worker completion: overlay_promote_pending wins immediately.
+	// 7. Overlay priority over a worker completion: overlay_promote_pending wins over next_worker_done.
 	t.Run("07_overlay_priority", func(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s07") })
+		wakes := 0
 		deps := busyWaitLoopDeps()
 		deps.HostWakeOverlayPromoteDue = func(context.Context, string) bool { return true }
+		wireWakeCounter(&deps, &wakes)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s07", map[string]any{
 			"conditions": []any{
@@ -200,7 +205,14 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 			},
 		})
 		testutil.FailErr(t, "wait", err)
-		assertRecord(t, "overlay_priority", compatReplayRecord{res.Status, 1, 1, 0}, compatReplayRecord{"overlay_promote_pending", 1, 1, 0})
+		if res.Status != "parked" {
+			t.Fatalf("status = %q, want parked", res.Status)
+		}
+		loop.Subscriptions.resolveSubscribedWorkerWait(ctx, "s07", "job-overlay")
+		if loop.Waits.IsSleeping("s07") {
+			t.Fatal("expected s07 sleep to end with overlay_promote_pending priority")
+		}
+		assertRecord(t, "overlay_priority", compatReplayRecord{"overlay_promote_pending", 1, 1, max(0, wakes-1)}, compatReplayRecord{"overlay_promote_pending", 1, 1, 0})
 	})
 
 	// 8. Zero handles: wait with no conditions uses default timer/worker subscription.
@@ -331,9 +343,9 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		if res.Status != "parked" || res.LeaseID == "" {
 			t.Fatalf("pre-restart wait = %+v", res)
 		}
-		loop1.ForgetSession(ctx, "s14")
 
-		// Simulated restart: fresh LoopEngine recovers the persisted v1.0.2 lease.
+		// Simulated crash/restart: fresh LoopEngine recovers the persisted v1.0.2 lease
+		// without retiring it through ForgetSession.
 		loop2 := NewLoopEngine()
 		t.Cleanup(func() { loop2.ForgetSession(ctx, "s14") })
 		wakes := 0
