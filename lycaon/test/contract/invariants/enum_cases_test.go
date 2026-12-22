@@ -53,7 +53,7 @@ var diagnosticSeverity = map[int]int{DiagOne: 1}
 		{
 			"provider-discovery-strategies-have-rationale",
 			map[string]string{
-				"internal/llm/providerprofile/profile.go":       "package providerprofile\ntype DiscoveryStrategy string\nconst Listed DiscoveryStrategy = \"listed\"\nconst Manual DiscoveryStrategy = \"manual\"\n",
+				"internal/llm/providerprofile/profile.go":           "package providerprofile\ntype DiscoveryStrategy string\nconst Listed DiscoveryStrategy = \"listed\"\nconst Manual DiscoveryStrategy = \"manual\"\n",
 				"test/contract/invariants/enumclosure/discovery.go": "package enumclosure\nvar discoveryKeepSet = map[string]string{\"listed\": \"catalog\"}\n",
 			},
 			"test/contract/invariants/enumclosure/discovery.go", "\"catalog\"", "\"catalog\", \"manual\": \"user selected\"",
