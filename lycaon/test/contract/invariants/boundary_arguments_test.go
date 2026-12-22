@@ -66,6 +66,21 @@ func probe(selected, current string) bool { return $ == selected }
 				"lycaon/internal/toolcontract/contract.go": "package toolcontract\n",
 			},
 		},
+		"access": {
+			"capability-preflight-never-gates-on-a-tool-name", "internal/toolexecution/capability.go",
+			`package toolexecution
+type mode string
+const read mode = "read"
+func probe(selected string, details map[string]any) bool {
+ access, _ := details["access"].(string)
+ alias := selected
+ _, _ = access, alias
+ return $ == string(read)
+}
+`, "alias", "access", 8, map[string]string{
+				"lycaon/internal/toolcontract/contract.go": "package toolcontract\n",
+			},
+		},
 		"repository": {
 			"repository-fixtures-stay-centralized", "internal/app/fixture_test.go",
 			`package app

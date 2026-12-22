@@ -3,6 +3,7 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"go/types"
 	"path"
 	"regexp"
 	"strings"
@@ -68,7 +69,7 @@ var security = []invariants.Invariant{{
 					}
 					// A catalog name is a tool even if the parameter was renamed.
 					// The tool parameter may also carry an extension tool.
-					if id.Name == "tool" || toolcontract.IsCatalog(value) {
+					if id.Name == "tool" || toolcontract.IsCatalog(value) && comparesInput(r, f, id) {
 						r.ReportKey(f.Site(cmp.Pos()), cmp.Pos(), "gates capability preflight on the tool name %q", value)
 						break
 					}
@@ -125,6 +126,38 @@ var security = []invariants.Invariant{{
 		}
 	},
 }}
+
+// A local discriminator can share a spelling with a tool. For instance,
+// a path permission read from approval details can be "read". Follow
+// renamed input parameters, including direct assignments to locals.
+func comparesInput(r *invariants.Run, f *invariants.GoFile, id *ast.Ident) bool {
+	fn := f.EnclosingFunc(id.Pos())
+	pkg := r.Types().Packages[f.Pkg]
+	if fn == nil || pkg == nil {
+		return false
+	}
+	input := map[types.Object]bool{}
+	for _, field := range fn.Type.Params.List {
+		for _, name := range field.Names {
+			input[pkg.Info.ObjectOf(name)] = true
+		}
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok || assign.Pos() >= id.Pos() || len(assign.Lhs) != len(assign.Rhs) {
+			return true
+		}
+		for i, lhs := range assign.Lhs {
+			left, ok := lhs.(*ast.Ident)
+			right, direct := ast.Unparen(assign.Rhs[i]).(*ast.Ident)
+			if ok && direct && input[pkg.Info.ObjectOf(right)] {
+				input[pkg.Info.ObjectOf(left)] = true
+			}
+		}
+		return true
+	})
+	return input[pkg.Info.ObjectOf(id)]
+}
 
 func rejectsCapabilityBranch(body *ast.BlockStmt) bool {
 	if len(body.List) != 1 {
