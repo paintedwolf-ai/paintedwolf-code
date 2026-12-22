@@ -328,6 +328,77 @@ func TestWasmLoopFuelMeteringAtLimitAndOverLimit(t *testing.T) {
 	}
 }
 
+func TestMeteredModulePreparationRunsOutsideInvocationTimeout(t *testing.T) {
+	ctx := context.Background()
+	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
+		WasmBytes: wasmCountedLoopModule(5),
+	})
+	testutil.FailErr(t, "new wazero runtime for metered preparation", err)
+	defer rt.Close(ctx)
+
+	var sawHook bool
+	var sawDeadline bool
+	rt.prepareMeteredHook = func(prepCtx context.Context) {
+		sawHook = true
+		_, sawDeadline = prepCtx.Deadline()
+	}
+
+	res, err := rt.Execute(ctx, Invocation{
+		ExecutionID: "loop-metered-prep-outside-timeout",
+		Mode:        ModeCode,
+		Code:        "pass",
+		Limits: ResourceLimits{
+			MaxGuestWork: 5,
+			Timeout:      2 * time.Second,
+		},
+	})
+	testutil.FailErr(t, "execute over-limit loop with timeout", err)
+	if !sawHook {
+		t.Fatal("expected metered module preparation hook to run")
+	}
+	if sawDeadline {
+		t.Fatal("metered module preparation inherited the per-invocation timeout deadline")
+	}
+	if res.CleanCompletion {
+		t.Fatal("over-limit loop must not report CleanCompletion=true")
+	}
+	if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
+		t.Fatalf("expected StopWorkLimitExceeded, got %+v", res.Stop)
+	}
+
+	t.Run("pre-canceled parent context skips metered compilation", func(t *testing.T) {
+		rtCanceled, err := NewWazeroRuntime(ctx, RuntimeConfig{
+			WasmBytes: wasmCountedLoopModule(5),
+		})
+		testutil.FailErr(t, "new wazero runtime for canceled parent", err)
+		defer rtCanceled.Close(ctx)
+
+		compiled := false
+		rtCanceled.prepareMeteredHook = func(context.Context) {
+			compiled = true
+		}
+
+		canceledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		resCanceled, err := rtCanceled.Execute(canceledCtx, Invocation{
+			ExecutionID: "loop-metered-canceled-parent",
+			Mode:        ModeCode,
+			Code:        "pass",
+			Limits: ResourceLimits{
+				MaxGuestWork: 5,
+				Timeout:      2 * time.Second,
+			},
+		})
+		testutil.FailErr(t, "execute with pre-canceled parent", err)
+		if compiled {
+			t.Fatal("pre-canceled parent context should not trigger metered module compilation")
+		}
+		if resCanceled.Stop == nil || resCanceled.Stop.Code != StopCancelled {
+			t.Fatalf("expected StopCancelled, got %+v", resCanceled.Stop)
+		}
+	})
+}
+
 // wasmCountedLoopModule builds a Wasm module whose _start loops `iters` times
 // using a single in-function loop (no function calls inside the loop).
 func wasmCountedLoopModule(iters byte) []byte {
