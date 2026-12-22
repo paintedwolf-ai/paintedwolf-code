@@ -393,11 +393,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	lifetime := &programLifetime{release: e.release}
 	defer lifetime.callerDone()
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
-		var invErr error
-		if e.settleInvocation != nil {
-			invErr = e.settleInvocation(context.WithoutCancel(ctx))
-		}
-		settled <- errors.Join(invErr, r.settleProgram(ctx, run, result, evaluated, stopped))
+		settled <- errors.Join(e.invokeSettlement(ctx), r.settleProgram(ctx, run, result, evaluated, stopped))
 		lifetime.settled()
 	})
 	var settleErr error
@@ -416,10 +412,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, evalErr)
 	if feedbackErr != nil || settleErr != nil {
 		releaseFeedback()
-		if settleErr != nil {
-			return programSettlement{}, errors.Join(evalErr, feedbackErr, settleErr)
-		}
-		return programSettlement{}, feedbackErr
+		return programSettlement{}, errors.Join(settleEvalErr(evalErr, settleErr), feedbackErr, settleErr)
 	}
 	// Settlement and bounded result projection survive cancellation; they cannot
 	// start another program operation.
@@ -456,6 +449,20 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		releaseFeedback()
 	}
 	return settlement, nil
+}
+
+func (e *programEvaluation) invokeSettlement(ctx context.Context) error {
+	if e.settleInvocation == nil {
+		return nil
+	}
+	return e.settleInvocation(context.WithoutCancel(ctx))
+}
+
+func settleEvalErr(evalErr, settleErr error) error {
+	if settleErr == nil {
+		return nil
+	}
+	return evalErr
 }
 
 // programLifetime releases a program's plan and frame once both the tool call
