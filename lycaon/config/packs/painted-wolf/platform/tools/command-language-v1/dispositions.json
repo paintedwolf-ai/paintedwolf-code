@@ -377,7 +377,7 @@
       "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
       "cleanup": "Offered on no surface or profile. Command programs bind this operation contract; the name keeps its meaning in receipts and history.",
       "selected_disposition": "Implement comprehensive find command frontend",
-      "behavior_change_or_retention": "Implement full find predicate grammar (-name, -iname, -path, -regex, -type, -maxdepth, -mindepth, -size, -empty, -prune, -print0, -exec ... {} +/\\;, -delete via recoverable rm) over the source catalog; retain survey_repo as a Bialy-loadable domain tool",
+      "behavior_change_or_retention": "Implement full find predicate grammar (-name, -iname, -path, -regex, -type, -maxdepth, -mindepth, -size, -empty, -prune, -print0, -exec ... {} +/\\;, -delete via recoverable rm) over the source catalog; survey_repo was retired into command built-ins (repo_map)",
       "existing_semantic_difference": "Bounded catalog discovery with paging/distribution; no general find action language",
       "implementing_issues": [
         "P05",
@@ -928,8 +928,8 @@
       "source": "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/list_dir.yaml",
       "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
       "cleanup": "Offered on no surface or profile. Command programs bind this operation contract; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Implement comprehensive ls and retain Bialy-loadable survey_repo",
-      "behavior_change_or_retention": "Implement literal ls (-l, -a, -A, -1, -d, -R, -h, -F, -t, -S, -r) and tree (-L, -a, -d, -f, -I, -P, --gitignore, --noreport, -J) over the search walk; retain survey_repo (repo_map) as a Bialy-loadable domain tool and command built-in",
+      "selected_disposition": "Implement comprehensive ls and tree with repo_map command built-in",
+      "behavior_change_or_retention": "Implement literal ls (-l, -a, -A, -1, -d, -R, -h, -F, -t, -S, -r) and tree (-L, -a, -d, -f, -I, -P, --gitignore, --noreport, -J) over the search walk; survey_repo was retired into the repo_map command built-in",
       "existing_semantic_difference": "Targeted entries or unscoped repository map/orientation",
       "implementing_issues": [
         "P12",

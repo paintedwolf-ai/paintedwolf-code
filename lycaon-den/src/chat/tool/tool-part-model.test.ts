@@ -206,6 +206,36 @@ describe("tool-part-model", () => {
     expect(disagreeing("ok", "rejected").status).toBe("error");
   });
 
+  it("preserves recorded SURVEY_INVENTORY_WARMING refusal feedback on historical tool replay", () => {
+    const content =
+      "Rejected: source inventory is still warming; wait briefly and retry.\nCode: SURVEY_INVENTORY_WARMING";
+    const part = toolPartFromCall(
+      { id: "tc-warming", name: "survey_repo", args: { path: "lycaon/internal" } },
+      {
+        id: "msg-warming",
+        role: "tool",
+        origin: "tool" as const,
+        authority: "none" as const,
+        trust_tier: "untrusted" as const,
+        content,
+        tool_result: {
+          content,
+          outcome: "rejected",
+          codes: ["SURVEY_INVENTORY_WARMING"],
+          ui_visibility: "benign",
+        },
+        created_at: "t",
+      },
+      "msg-asst",
+    );
+    expect(part.tool).toBe("survey_repo");
+    expect(part.status).toBe("error");
+    expect(part.output).toBe(content);
+    expect(part.output).toContain("SURVEY_INVENTORY_WARMING");
+    expect(part.output).not.toContain("TOOL_NOT_OFFERED");
+    expect(part.title).toBe("lycaon/internal");
+  });
+
   it("uses invocation receipts as the result authority", () => {
     const result: Message = {
       id: "msg-tool",

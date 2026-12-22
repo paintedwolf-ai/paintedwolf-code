@@ -104,52 +104,28 @@ func TestInspectFileScanCap(t *testing.T) {
 	}
 }
 
-func TestInspectEditUsesNewStringOnly(t *testing.T) {
+// Each active content authoring surface selects its own argument to scan,
+// and active command/terminal replacements cover minted credentials while
+// retired edit-family tool names are absent from live surfaces.
+func TestInspectCoversActiveContentAndCommandSurfaces(t *testing.T) {
 	ins := testInspector(t)
-	hits := ins.Inspect("edit", map[string]any{
-		"old_string": "MYSQL_PASSWORD=password",
-		"new_string": "APP_ENV=dev",
-	})
-	if len(hits) != 0 {
-		t.Fatalf("old_string must not be inspected: assignments=%v", assignments(hits))
-	}
-	hits = ins.Inspect("edit", map[string]any{
-		"old_string": "APP_ENV=dev",
-		"new_string": "MYSQL_PASSWORD=password",
-	})
-	if !hasAssignment(hits, "MYSQL_PASSWORD") {
-		t.Fatalf("new_string mint must hit: assignments=%v", assignments(hits))
-	}
-}
-
-func TestInspectReplaceLinesUsesNewContentOnly(t *testing.T) {
-	ins := testInspector(t)
-	hits := ins.Inspect("replace_lines", map[string]any{
-		"new_content": "password: hunter2\n",
+	hits := ins.Inspect("write", map[string]any{
+		"path":    "conf.yaml",
+		"content": "auth:\n  password: hunter2\n",
 	})
 	if !hasAssignment(hits, "password") {
-		t.Fatalf("replace_lines new_content must hit: assignments=%v", assignments(hits))
+		t.Fatalf("write must scan its content argument: assignments=%v", assignments(hits))
 	}
-}
-
-// Each content surface selects its own argument to scan.
-func TestInspectCoversEveryContentAuthoringTool(t *testing.T) {
-	ins := testInspector(t)
-	for tool, arg := range map[string]string{
-		"write":         "content",
-		"edit":          "new_string",
-		"replace_lines": "new_content",
-		"code_rewrite":  "rewrite",
-	} {
-		t.Run(tool, func(t *testing.T) {
-			hits := ins.Inspect(tool, map[string]any{
-				"path": "conf.yaml",
-				arg:    "auth:\n  password: hunter2\n",
-			})
-			if !hasAssignment(hits, "password") {
-				t.Fatalf("%s must scan its %s argument: assignments=%v", tool, arg, assignments(hits))
-			}
-		})
+	cmdHits := ins.Inspect("command", map[string]any{
+		"command": "MYSQL_PASSWORD=password ./app",
+	})
+	if !hasAssignment(cmdHits, "MYSQL_PASSWORD") {
+		t.Fatalf("command replacement must scan minted credentials: assignments=%v", assignments(cmdHits))
+	}
+	for _, retired := range []string{"edit", "replace_lines", "code_rewrite"} {
+		if _, ok := ins.catalog.Surfaces[retired]; ok {
+			t.Errorf("retired tool %q must not remain in live secret-mint surfaces", retired)
+		}
 	}
 }
 

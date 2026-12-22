@@ -1,6 +1,7 @@
 package workeroutcomes
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -21,6 +22,37 @@ func TestPeerRejectionFeedRecordsPathNotFound(t *testing.T) {
 	}
 	if notes[0].Ref != "lycaon-den/src/hooks" {
 		t.Fatalf("ref = %q", notes[0].Ref)
+	}
+}
+
+func TestPeerRejectionFeedNeverLeaksEscapeOrOutsidePaths(t *testing.T) {
+	feed := NewPeerRejectionFeed()
+	// SURVEY_PATH_ESCAPE must never echo raw content or leak the denied path in Ref or Summary.
+	feed.RecordPeerToolReject("root-1", "job-a", "SURVEY_PATH_ESCAPE", "Rejected: /private/secret/outside.txt escapes root\nCode: SURVEY_PATH_ESCAPE", guidance.ToolResultFacts{
+		Feedback: []api.ToolFeedback{
+			{Code: "SURVEY_PATH_ESCAPE", Details: map[string]any{"path": "/private/secret/outside.txt"}},
+		},
+	})
+	// READ_PATH_NOT_FOUND without an authorized project-relative path must not fall back to raw content.
+	feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", "Rejected: /etc/shadow missing", guidance.ToolResultFacts{
+		Feedback: []api.ToolFeedback{
+			{Code: "READ_PATH_NOT_FOUND", Details: map[string]any{"path": "/etc/shadow"}},
+		},
+	})
+	feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", "Rejected: ../outside missing", guidance.ToolResultFacts{
+		Feedback: []api.ToolFeedback{
+			{Code: "READ_PATH_NOT_FOUND", Details: map[string]any{"path": "../outside"}},
+		},
+	})
+	notes := feed.RecentForRoot("root-1", 5)
+	if len(notes) != 1 {
+		t.Fatalf("len = %d want 1 (only sanitized SURVEY_PATH_ESCAPE note), got %+v", len(notes), notes)
+	}
+	if notes[0].Ref != "SURVEY_PATH_ESCAPE" {
+		t.Fatalf("SURVEY_PATH_ESCAPE ref = %q, want code only", notes[0].Ref)
+	}
+	if strings.Contains(notes[0].Summary, "outside.txt") || strings.Contains(notes[0].Summary, "/private") {
+		t.Fatalf("SURVEY_PATH_ESCAPE leaked denied path in summary: %q", notes[0].Summary)
 	}
 }
 
