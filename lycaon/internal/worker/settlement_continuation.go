@@ -222,11 +222,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 		return settlementOutcome{}, err
 	}
 
-	openingBodies := make([]string, 0, len(opening.Messages))
-	for _, m := range opening.Messages {
-		openingBodies = append(openingBodies, m.Body)
-	}
-	nextTask := buildContinuationTask(settledTask, nextJobID, resultID, openingBodies)
+	nextTask := buildContinuationTask(settledTask, nextJobID, resultID)
 	if err := insertTask(ctx, q, nextTask); err != nil {
 		return settlementOutcome{}, err
 	}
@@ -262,7 +258,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	return settlementOutcome{nextJobID: nextJobID, nextRound: receipt.Ordinal}, nil
 }
 
-func buildContinuationTask(settled *api.WorkerTask, nextJobID, deliveredResultID string, openingInstructions []string) api.WorkerTask {
+func buildContinuationTask(settled *api.WorkerTask, nextJobID, deliveredResultID string) api.WorkerTask {
 	var scopeCopy *api.TaskScope
 	if settled.Scope != nil {
 		cp := *settled.Scope
@@ -291,7 +287,7 @@ func buildContinuationTask(settled *api.WorkerTask, nextJobID, deliveredResultID
 		Status:          api.WorkerStatusPending,
 		SpawnReason:     api.SpawnReasonCloseout,
 		Brief:           settled.Brief,
-		Prompt:          MarshalContinuationEntryFacts(ContinuationEntryFacts{Brief: settled.Brief, DeliveredResult: deliveredResultID, OpeningInstructions: openingInstructions}),
+		Prompt:          MarshalContinuationEntryFacts(ContinuationEntryFacts{Brief: settled.Brief, DeliveredResult: deliveredResultID}),
 		Files:           append([]string(nil), settled.Files...),
 		Scope:           scopeCopy,
 	}

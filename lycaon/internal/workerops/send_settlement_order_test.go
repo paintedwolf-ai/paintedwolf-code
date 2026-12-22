@@ -179,3 +179,72 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 		}
 	}
 }
+
+type settlingOnFirstGetReader struct {
+	jobs   workerops.JobReader
+	once   sync.Once
+	settle func()
+}
+
+func (r *settlingOnFirstGetReader) Get(jobID string) (*api.WorkerTask, bool) {
+	t, ok := r.jobs.Get(jobID)
+	r.once.Do(r.settle)
+	return t, ok
+}
+
+// Invariant I17 (exact interleaving): when settlement commits between
+// Instruct's state read and AppendMessage, Instruct observes ErrNoRunningRound,
+// re-reads settled state, and starts round 2 with the receipt naming round 2.
+func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
+	_, q, records, svc, coord, _, workerID := newOrderedFixture(t)
+
+	_, err := q.Enqueue(t.Context(), api.WorkerTask{
+		ID: "job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		Prompt: "work", Brief: "initial brief", ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue job-1", err)
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-1"}, workerID, workerrecords.RoundSpec{
+		JobID: "job-1", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit round 1", err)
+	claimed, err := q.ClaimNext(t.Context(), worker.ClaimRequest{
+		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "claim job-1", err)
+
+	var completeErr error
+	svc.Reader.Jobs = &settlingOnFirstGetReader{
+		jobs: q,
+		settle: func() {
+			_, completeErr = q.Complete(t.Context(), claimed, api.WorkerResult{
+				Status:           string(api.WorkerSummaryStatusComplete),
+				Provenance:       workerstate.ResultProvenanceCompleteLeg,
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", Brief: "done"},
+			})
+		},
+	}
+
+	enqueuer := func(ctx context.Context, rj workerops.RoundJob) (string, string, error) {
+		_, err := q.Enqueue(ctx, api.WorkerTask{
+			ID: "job-2", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+			AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+			Prompt: rj.Instructions, Brief: rj.Worker.Charter.Goal, ExecutionTarget: api.ExecutionTargetLocal,
+		})
+		return "job-2", "local", err
+	}
+
+	receipt, err := svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst-race"}, workerops.Instruction{
+		Worker: "surveyor", Instructions: "check fallback", Goal: "updated brief",
+	}, enqueuer)
+	testutil.FailErr(t, "complete during resolve", completeErr)
+	testutil.FailErr(t, "instruct after mid-call settle", err)
+	if receipt.Outcome != workerops.OutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" {
+		t.Fatalf("receipt = %+v, want started round 2 job-2", receipt)
+	}
+	msgs, err := records.History(t.Context(), coord, workerID, 0, 10)
+	testutil.FailErr(t, "history", err)
+	if len(msgs) != 1 || msgs[0].RoundOrdinal != 2 || msgs[0].Seq != receipt.InstructionSeq {
+		t.Fatalf("stored messages = %+v, want round 2 seq %d", msgs, receipt.InstructionSeq)
+	}
+}
