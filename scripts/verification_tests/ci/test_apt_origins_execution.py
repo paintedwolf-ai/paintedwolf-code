@@ -268,6 +268,130 @@ class AptOriginsTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertFalse(any(arg.startswith("Dir::Etc::source") for arg in self.calls[0]))
 
+    def test_unresolvable_inactive_ubuntu_source_does_not_block_active_update(self):
+        # Active source uses mirrors.edge.kernel.org; dead commented/disabled sources reference unresolvable hosts.
+        (self.root / "sources.list.d/ubuntu.sources").write_text(
+            "# Old origin: http://azure.archive.ubuntu.com/ubuntu/\n"
+            "Types: deb\n"
+            "URIs: https://mirrors.edge.kernel.org/ubuntu/\n"
+            "Suites: noble\n"
+            "Components: main\n"
+            "\n"
+            "Types: deb\n"
+            "Enabled: no\n"
+            "URIs: http://ports.ubuntu.com/ubuntu-ports/\n"
+            "Suites: noble\n"
+            "Components: main\n")
+        (self.root / "sources.list").write_text("# deb http://security.ubuntu.com/ubuntu noble-security main\n")
+        self.unresolvable = {"azure.archive.ubuntu.com", "ports.ubuntu.com", "security.ubuntu.com"}
+        self.assertEqual(APT.unresolved(), [])
+        with self.apt((0, "")), patch("sys.stdout", io.StringIO()):
+            APT.update()
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("https://mirrors.edge.kernel.org/ubuntu/", self.sources())
+
+    def test_failover_rewrites_only_active_ubuntu_entries_and_preserves_inactive_and_third_party(self):
+        list_before = (
+            "# deb http://azure.archive.ubuntu.com/ubuntu noble main\n"
+            "deb [arch=amd64] http://azure.archive.ubuntu.com/ubuntu noble main # keep comment\n"
+            "deb [arch=amd64] https://packages.microsoft.com/ubuntu/24.04/prod noble main\n"
+        )
+        deb822_before = (
+            "# comment http://azure.archive.ubuntu.com/ubuntu/\n"
+            "Types: deb\n"
+            "URIs:\n"
+            " http://azure.archive.ubuntu.com/ubuntu/\n"
+            " https://packages.microsoft.com/ubuntu/24.04/prod/\n"
+            "Suites: noble\n"
+            "Components: main\n"
+            "\n"
+            "Types: deb\n"
+            "Enabled:\n"
+            " no\n"
+            "URIs: http://azure.archive.ubuntu.com/ubuntu/\n"
+            "Suites: noble-proposed\n"
+            "Components: main\n"
+            "\n"
+            "Types: deb\n"
+            "URIs: https://packages.example.test/ubuntu/\n"
+            "Suites: noble\n"
+            "Components: main\n"
+        )
+        (self.root / "sources.list").write_text(list_before)
+        (self.root / "sources.list.d/ubuntu.sources").write_text(deb822_before)
+        with patch("sys.stdout", io.StringIO()):
+            changed = APT.use_stage(0)
+        self.assertEqual(changed, [self.root / "sources.list", self.root / "sources.list.d/ubuntu.sources"])
+        self.assertEqual(
+            (self.root / "sources.list").read_text(),
+            "# deb http://azure.archive.ubuntu.com/ubuntu noble main\n"
+            "deb [arch=amd64] https://archive.ubuntu.com/ubuntu noble main # keep comment\n"
+            "deb [arch=amd64] https://packages.microsoft.com/ubuntu/24.04/prod noble main\n",
+        )
+        self.assertEqual(
+            self.sources(),
+            "# comment http://azure.archive.ubuntu.com/ubuntu/\n"
+            "Types: deb\n"
+            "URIs:\n"
+            " https://archive.ubuntu.com/ubuntu/\n"
+            " https://packages.microsoft.com/ubuntu/24.04/prod/\n"
+            "Suites: noble\n"
+            "Components: main\n"
+            "\n"
+            "Types: deb\n"
+            "Enabled:\n"
+            " no\n"
+            "URIs: http://azure.archive.ubuntu.com/ubuntu/\n"
+            "Suites: noble-proposed\n"
+            "Components: main\n"
+            "\n"
+            "Types: deb\n"
+            "URIs: https://packages.example.test/ubuntu/\n"
+            "Suites: noble\n"
+            "Components: main\n",
+        )
+        self.assertEqual((self.root / "sources.list.d/microsoft-prod.list").read_text(), THIRD_PARTY)
+
+    def test_third_party_uri_with_embedded_managed_url_survives_failover_and_preflight(self):
+        embedded = "https://proxy.example.test/cache/http://azure.archive.ubuntu.com/ubuntu/"
+        deb822_before = (
+            "Types: deb\n"
+            "URIs:\n"
+            f" {embedded}\n"
+            " http://azure.archive.ubuntu.com/ubuntu/\n"
+            "Suites: noble\n"
+            "Components: main\n"
+            "X-Note: mirror of http://ports.ubuntu.com/ubuntu-ports\n"
+            "\n"
+            "Types: deb\n"
+            f"URIs: {embedded}\n"
+            "Suites: noble\n"
+            "Components: main\n"
+        )
+        (self.root / "sources.list.d/ubuntu.sources").write_text(deb822_before)
+        (self.root / "sources.list").write_text(f"deb {embedded} noble main\n")
+        # Neither proxy.example.test nor ports.ubuntu.com (in X-Note) may enter origin_hosts.
+        self.assertEqual(APT.origin_hosts(), {frozenset(["azure.archive.ubuntu.com"])})
+        with patch("sys.stdout", io.StringIO()):
+            changed = APT.use_stage(0)
+        self.assertEqual(changed, [self.root / "sources.list.d/ubuntu.sources"])
+        self.assertEqual((self.root / "sources.list").read_text(), f"deb {embedded} noble main\n")
+        self.assertEqual(
+            self.sources(),
+            "Types: deb\n"
+            "URIs:\n"
+            f" {embedded}\n"
+            " https://archive.ubuntu.com/ubuntu/\n"
+            "Suites: noble\n"
+            "Components: main\n"
+            "X-Note: mirror of http://ports.ubuntu.com/ubuntu-ports\n"
+            "\n"
+            "Types: deb\n"
+            f"URIs: {embedded}\n"
+            "Suites: noble\n"
+            "Components: main\n",
+        )
+
     def test_failure_detection_covers_runner_origin_forms(self):
         output = ("Err:1 mirror+file:/etc/apt/apt-mirrors.txt noble InRelease\n"
                   "Err:2 http://ports.ubuntu.com/ubuntu-ports noble InRelease\n"
