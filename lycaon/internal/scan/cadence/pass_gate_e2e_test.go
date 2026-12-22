@@ -196,12 +196,20 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 		t.Fatal("historical pass not returned")
 	}
 
-	// Failing control 6: corrupt required_roots_json fails closed (never ignored).
+	// Failing control 6: corrupt (wrong JSON shape) and contradictory
+	// required_roots_json fail closed with ErrCorruptPassRoots (never ignored).
 	_, err = reopened.ExecContext(ctx,
-		`UPDATE security_full_passes SET required_roots_json = '{corrupt' WHERE id = 'hist-1'`,
+		`UPDATE security_full_passes SET required_roots_json = '{"not":"an-array"}' WHERE id = 'hist-1'`,
 	)
 	testutil.FailErr(t, "corrupt required_roots_json", err)
 	if _, err := store.FullPasses.ListAllPasses(ctx); !errors.Is(err, scanbase.ErrCorruptPassRoots) {
 		t.Fatalf("corrupt required_roots_json err = %v, want ErrCorruptPassRoots", err)
+	}
+	_, err = reopened.ExecContext(ctx,
+		`UPDATE security_full_passes SET required_roots_json = '[{"root_id":"root-app","incarnation":"inc-1"},{"root_id":"root-app","incarnation":"inc-2"}]' WHERE id = 'hist-1'`,
+	)
+	testutil.FailErr(t, "contradictory required_roots_json", err)
+	if _, err := store.FullPasses.ListAllPasses(ctx); !errors.Is(err, scanbase.ErrCorruptPassRoots) {
+		t.Fatalf("contradictory required_roots_json err = %v, want ErrCorruptPassRoots", err)
 	}
 }
