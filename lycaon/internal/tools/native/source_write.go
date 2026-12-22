@@ -560,7 +560,7 @@ func recoverableRemoval(tctx tools.ToolContext, m agentMutation) (sourceeffect.R
 }
 
 func chmodAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mode os.FileMode) error {
-	return applyAgentMetadataChange(ctx, tctx, target, fmt.Sprintf("Set file permissions to %04o.", mode.Perm()), func() error {
+	return applyAgentMetadataChange(ctx, tctx, target, fmt.Sprintf("Set file permissions to %04o.", mode.Perm()), sourceledger.ChangeClassPermissionChange, func() error {
 		_, err := fseffect.UpdateMode(fseffect.ModeUpdateRequest{
 			Location: target.Location, Update: func(os.FileMode) os.FileMode { return mode },
 		})
@@ -571,7 +571,7 @@ func chmodAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 // timesAgentPath sets access and modification times through the reviewed
 // metadata path; a nil time is left unchanged.
 func timesAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, access, modify *time.Time) error {
-	return applyAgentMetadataChange(ctx, tctx, target, timesDescription(access, modify), func() error {
+	return applyAgentMetadataChange(ctx, tctx, target, timesDescription(access, modify), "", func() error {
 		_, err := fseffect.ChangeTimes(fseffect.TimesRequest{Location: target.Location, Access: access, Modify: modify})
 		return err
 	})
@@ -589,13 +589,13 @@ func timesDescription(access, modify *time.Time) string {
 }
 
 func chownAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, uid, gid int) error {
-	return applyAgentMetadataChange(ctx, tctx, target, fmt.Sprintf("Set file owner to uid %d and gid %d.", uid, gid), func() error {
+	return applyAgentMetadataChange(ctx, tctx, target, fmt.Sprintf("Set file owner to uid %d and gid %d.", uid, gid), "", func() error {
 		_, err := fseffect.ChangeOwnership(fseffect.OwnershipRequest{Location: target.Location, UID: uid, GID: gid})
 		return err
 	})
 }
 
-func applyAgentMetadataChange(ctx context.Context, tctx tools.ToolContext, target mutationTarget, metadataChange string, apply func() error) error {
+func applyAgentMetadataChange(ctx context.Context, tctx tools.ToolContext, target mutationTarget, metadataChange, changeClass string, apply func() error) error {
 	// Metadata belongs to the inode, which a hard link shares with names the
 	// host cannot see or review.
 	if info, err := os.Lstat(target.Abs); err == nil && info.Mode().IsRegular() && fspath.ObserveFile(info).Links > 1 {
@@ -605,7 +605,7 @@ func applyAgentMetadataChange(ctx context.Context, tctx tools.ToolContext, targe
 	if err != nil {
 		return err
 	}
-	mutation := agentMutation{Op: api.SourceChangeOpWrite, AbsPath: target.Abs,
+	mutation := agentMutation{Op: api.SourceChangeOpWrite, ChangeClass: changeClass, AbsPath: target.Abs,
 		Before: evidence.content, BeforeSHA256: evidence.sha256, BeforeSize: evidence.size,
 		After: evidence.content, AfterSHA256: evidence.sha256, AfterSize: evidence.size, IsDir: evidence.isDir, MetadataChange: metadataChange}
 	if err := reviewAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, true); err != nil {

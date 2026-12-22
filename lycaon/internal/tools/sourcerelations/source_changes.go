@@ -5,25 +5,43 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 )
 
-const sourceChangesDefaultLimit = 10000
+// SourceChangesSnapshot carries the authoritative snapshot revision (Epoch, Ordinal)
+// together with the ordered source_changes rows read from that single snapshot.
+type SourceChangesSnapshot struct {
+	Epoch   string
+	Ordinal int64
+	Rows    []recordrelations.SourceChangesRow
+}
 
 func (b *rootBinder) readSourceChanges(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceChangesRow, error) {
+	snap, err := b.readSourceChangesSnapshot(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return snap.Rows, nil
+}
+
+func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordrelations.Request) (SourceChangesSnapshot, error) {
 	b.settleWait(ctx)
 	pathFilter, _ := req.Equal["path"].(string)
 	epochFilter, _ := req.Equal["epoch"].(string)
 
-	effects, epoch, err := b.loadRootEffects(ctx)
+	snap, err := b.loadRootEffects(ctx, pathFilter)
 	if err != nil {
-		return nil, err
+		return SourceChangesSnapshot{}, err
 	}
-	gitTransitions := b.loadGitTransitions(ctx, effects)
+	// Preserve ordinary SQL filter semantics: a WHERE epoch = '<other>' predicate
+	// returns zero rows without failing the query when the snapshot epoch differs.
+	if epochFilter != "" && snap.Epoch != "" && epochFilter != snap.Epoch {
+		return SourceChangesSnapshot{Epoch: snap.Epoch, Ordinal: snap.Ordinal}, nil
+	}
+	gitTransitions := b.loadGitTransitions(ctx, snap.Effects)
 
-	rows := make([]recordrelations.SourceChangesRow, 0, len(effects))
-	for _, eff := range effects {
+	rows := make([]recordrelations.SourceChangesRow, 0, len(snap.Effects))
+	for _, eff := range snap.Effects {
 		if eff.RootID != b.cfg.Root.ID {
 			continue
 		}
@@ -32,7 +50,7 @@ func (b *rootBinder) readSourceChanges(ctx context.Context, req recordrelations.
 		}
 		effEpoch := eff.Epoch
 		if effEpoch == "" {
-			effEpoch = epoch
+			effEpoch = snap.Epoch
 		}
 		if epochFilter != "" && effEpoch != epochFilter {
 			continue
@@ -87,33 +105,35 @@ func (b *rootBinder) readSourceChanges(ctx context.Context, req recordrelations.
 			Timestamp:         eff.TS.UTC().Format(StampTimeLayout),
 		})
 	}
-	return rows, nil
+	return SourceChangesSnapshot{
+		Epoch:   snap.Epoch,
+		Ordinal: snap.Ordinal,
+		Rows:    rows,
+	}, nil
 }
 
-func (b *rootBinder) loadRootEffects(ctx context.Context) ([]sourceledger.Effect, string, error) {
-	if qr, ok := b.cfg.History.Files.(RootEffectsReader); ok {
-		snap, err := qr.QueryRootEffects(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, "", 0, sourceChangesDefaultLimit)
-		if isHistoryMissing(err) {
-			return nil, "", nil
-		}
-		if err != nil {
-			return nil, "", fmt.Errorf("source_changes query: %w", err)
-		}
-		return snap.Effects, snap.Epoch, nil
+// loadRootEffects reads the full retained range for this root from the
+// authoritative single-snapshot RootEffectsReader (no epochless fallback and
+// no silent 10,000-row prefix truncation).
+func (b *rootBinder) loadRootEffects(ctx context.Context, pathFilter string) (sourceledger.RootEffectsSnapshot, error) {
+	qr, ok := b.cfg.History.Files.(RootEffectsReader)
+	if !ok {
+		return sourceledger.RootEffectsSnapshot{}, fmt.Errorf("source_changes requires authoritative RootEffectsReader")
 	}
-	rootBranches := map[string]sourcebranch.ID{b.cfg.Root.ID: b.cfg.Branch}
-	effects, err := b.cfg.History.Files.EffectsBetweenOnBranch(ctx, b.cfg.ProjectID, rootBranches, 0, 0, sourceFilesEffectCap)
+	snap, err := qr.QueryRootEffects(ctx, sourceledger.RootEffectsQuery{
+		ProjectID: b.cfg.ProjectID,
+		Branch:    b.cfg.Branch,
+		RootID:    b.cfg.Root.ID,
+		Path:      pathFilter,
+		PageSize:  0, // full retained range within one snapshot
+	})
 	if isHistoryMissing(err) {
-		return nil, "", nil
+		return sourceledger.RootEffectsSnapshot{}, nil
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("source_changes effects: %w", err)
+		return sourceledger.RootEffectsSnapshot{}, fmt.Errorf("source_changes query: %w", err)
 	}
-	// EffectsBetweenOnBranch returns newest-first; reverse to ascending seq order.
-	for i, j := 0, len(effects)-1; i < j; i, j = i+1, j-1 {
-		effects[i], effects[j] = effects[j], effects[i]
-	}
-	return effects, "", nil
+	return snap, nil
 }
 
 func (b *rootBinder) loadGitTransitions(ctx context.Context, effects []sourceledger.Effect) map[string]sourceledger.GitTransition {

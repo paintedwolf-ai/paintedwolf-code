@@ -18,10 +18,11 @@ func (b *rootBinder) readSourceLines(ctx context.Context, req recordrelations.Re
 	if pathFilter != "" {
 		paths = []string{pathFilter}
 	} else {
-		effects, _, err := b.loadRootEffects(ctx)
+		snap, err := b.loadRootEffects(ctx, "")
 		if err != nil {
 			return nil, err
 		}
+		effects := snap.Effects
 		seen := make(map[string]struct{}, len(effects))
 		for _, eff := range effects {
 			if eff.RootID != b.cfg.Root.ID || eff.Path == "" {

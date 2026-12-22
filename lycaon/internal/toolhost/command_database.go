@@ -276,30 +276,40 @@ func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (
 		copied := *b.readers
 		lease.RecordReaders = &copied
 	}
-	if !lease.Records && lease.RootID != "" && b.tc.Source.History.Files != nil {
-		if root, ok := visibleRootByID(b.tc.Source.Roots, lease.RootID); ok {
-			if branch, bErr := b.tc.SourceBranch(root.ID); bErr == nil {
-				if lease.RecordReaders == nil {
-					lease.RecordReaders = &recordrelations.Readers{}
-				}
-				sourcerelations.BindRoot(lease.RecordReaders, sourcerelations.RootConfig{
-					ProjectID:     b.tc.Identity.ProjectID,
-					SessionID:     b.tc.Identity.SessionID,
-					Root:          root,
-					AllRoots:      b.tc.Source.Roots,
-					Branch:        branch,
-					WorkspaceKind: b.tc.Source.SourceWorkspaceKind,
-					WorkerTree: tools.SourceTree{
-						BaselinePath: b.tc.Source.WorkerBaselinePath,
-						BranchRoot:   b.tc.Source.WorkerBranchRoot,
-						Roots:        b.tc.Source.Roots,
-					},
-					History: b.tc.Source.History,
-				})
-			}
-		}
+	if !lease.Records && lease.RootID != "" {
+		composeRootRecordReaders(lease, b.tc)
 	}
 	return lease, nil
+}
+
+// composeRootRecordReaders is the single root-database record reader composition
+// point for visible roots (source ledger, scans, and Git providers compose here).
+func composeRootRecordReaders(lease *shell.Lease, tc tools.ToolContext) {
+	root, ok := visibleRootByID(tc.Source.Roots, lease.RootID)
+	if !ok {
+		return
+	}
+	if tc.Source.History.Files != nil {
+		if branch, bErr := tc.SourceBranch(root.ID); bErr == nil {
+			if lease.RecordReaders == nil {
+				lease.RecordReaders = &recordrelations.Readers{}
+			}
+			sourcerelations.BindRoot(lease.RecordReaders, sourcerelations.RootConfig{
+				ProjectID:     tc.Identity.ProjectID,
+				SessionID:     tc.Identity.SessionID,
+				Root:          root,
+				AllRoots:      tc.Source.Roots,
+				Branch:        branch,
+				WorkspaceKind: tc.Source.SourceWorkspaceKind,
+				WorkerTree: tools.SourceTree{
+					BaselinePath: tc.Source.WorkerBaselinePath,
+					BranchRoot:   tc.Source.WorkerBranchRoot,
+					Roots:        tc.Source.Roots,
+				},
+				History: tc.Source.History,
+			})
+		}
+	}
 }
 
 func visibleRootByID(roots []projectroot.RootRef, id string) (projectroot.RootRef, bool) {

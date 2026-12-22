@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -563,30 +562,20 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
 	var histMeta *sourcerelations.VersionMeta
 	if toolOutput && op == sandbox.PathOpRead && strings.HasPrefix(scopeRel, "versions/") {
-		var reachPtr *recordrelations.Reach
-		if b != nil {
-			visibleRoots := make(map[string]bool, len(tctx.Source.Roots))
-			for _, r := range tctx.Source.Roots {
-				if !r.Outside && r.ID != "" {
-					visibleRoots[r.ID] = true
-				}
-			}
-			top := recordrelations.Topology{
-				SessionID:    tctx.Identity.SessionID,
-				IsWorker:     tctx.Source.WorkerBranchRoot != "",
-				VisibleRoots: visibleRoots,
-			}
-			if reach, ok := b.RecordsReach(ctx, tctx.Identity.SessionID, tctx.ProfileID(), nil, nil, top); ok {
-				reachPtr = &reach
-			}
-		}
+		reachPtr := sourcerelations.ResolveVersionReach(ctx, b, tctx)
 		if _, meta, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, reachPtr, dir, scopeRel); mErr != nil {
 			if vnr, ok := sourcerelations.IsVersionNotRetained(mErr); ok {
 				return Resolved{}, true, vnr.ToolReject("read")
 			}
-			if !errors.Is(mErr, os.ErrNotExist) {
-				return Resolved{}, true, mErr
+			if errors.Is(mErr, os.ErrNotExist) {
+				// Reserve @output/versions/ against generic @output/ fallback so a
+				// newly ineligible reader never reads a previously materialized file.
+				return Resolved{}, true, &toolrejection.ToolReject{
+					Code: "READ_PATH_NOT_FOUND",
+					Data: map[string]any{"path": display, "tool": "read"},
+				}
 			}
+			return Resolved{}, true, mErr
 		} else {
 			m := meta
 			histMeta = &m

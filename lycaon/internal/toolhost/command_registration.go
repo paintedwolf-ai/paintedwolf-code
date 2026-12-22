@@ -26,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -392,23 +391,7 @@ func pythonVersionFileMaterializer(boundary *sandbox.Boundary, tc tools.ToolCont
 		if !ok || !strings.HasPrefix(rel, "versions/") {
 			return nil
 		}
-		var reachPtr *recordrelations.Reach
-		if boundary != nil {
-			visibleRoots := make(map[string]bool, len(tc.Source.Roots))
-			for _, r := range tc.Source.Roots {
-				if !r.Outside && r.ID != "" {
-					visibleRoots[r.ID] = true
-				}
-			}
-			top := recordrelations.Topology{
-				SessionID:    tc.Identity.SessionID,
-				IsWorker:     tc.Source.WorkerBranchRoot != "",
-				VisibleRoots: visibleRoots,
-			}
-			if reach, ok := boundary.RecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), nil, nil, top); ok {
-				reachPtr = &reach
-			}
-		}
+		reachPtr := sourcerelations.ResolveVersionReach(ctx, boundary, tc)
 		_, _, err := sourcerelations.MaterializeVersionFile(ctx, tc, reachPtr, outputDir, rel)
 		if vnr, ok := sourcerelations.IsVersionNotRetained(err); ok {
 			return vnr.ToolReject("python")
