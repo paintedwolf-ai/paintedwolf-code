@@ -368,12 +368,12 @@ func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "envelope-only-tools-use-safecmd")
 	base := map[string]string{
-		"lycaon/internal/tools/safecmd/safecmd.go":          "package safecmd\n",
-		"lycaon/internal/tools/native/toolkit/toolkit.go":   "package toolkit\n\nfunc PathEscapeReject() {}\n",
-		"lycaon/internal/tools/native/survey/find.go":       "package survey\n",
-		"lycaon/internal/tools/native/survey/find_walk.go":  "package survey\n",
-		"lycaon/internal/tools/native/survey/grep.go":       "package survey\n",
-		"lycaon/internal/tools/native/jq/decode.go":         "package jq\n",
+		"lycaon/internal/tools/safecmd/safecmd.go":         "package safecmd\n",
+		"lycaon/internal/tools/native/toolkit/toolkit.go":  "package toolkit\n\nfunc PathEscapeReject() {}\n",
+		"lycaon/internal/tools/native/survey/find.go":      "package survey\n",
+		"lycaon/internal/tools/native/survey/find_walk.go": "package survey\n",
+		"lycaon/internal/tools/native/survey/grep.go":      "package survey\n",
+		"lycaon/internal/tools/native/jq/decode.go":        "package jq\n",
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
 
