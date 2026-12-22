@@ -379,7 +379,7 @@ type settlementObsKey struct{}
 type settlementStopEnv struct {
 	svc      *portablepython.Service
 	block    *toolfeedback.BlockPlane
-	reach    toolreach.Reach
+	reach    toolreach.Request
 	frame    *workspace.Frame
 	broker   shell.Broker
 	budget   *settlementFixtureBudget
@@ -467,6 +467,14 @@ func newSettlementStopEnv(t *testing.T) *settlementStopEnv {
 	}
 }
 
+func refusalDetails(t *testing.T, refusal *guidance.Refusal) map[string]any {
+	t.Helper()
+	if len(refusal.Facts.Feedback) != 1 || refusal.Facts.Feedback[0].Code != refusal.Code() {
+		t.Fatalf("unexpected refusal feedback envelope: code=%q feedback=%+v", refusal.Code(), refusal.Facts.Feedback)
+	}
+	return refusal.Facts.Feedback[0].Details
+}
+
 func (e *settlementStopEnv) evaluateDelivery(t *testing.T, code string, stop *toolrejection.ToolReject) (*guidance.Refusal, *settlementObservation) {
 	t.Helper()
 	obs := &settlementObservation{recorder: &oar.RuleBranchRecorder{}}
@@ -479,8 +487,8 @@ func (e *settlementStopEnv) evaluateDelivery(t *testing.T, code string, stop *to
 	if refusal.Facts.Outcome != api.ToolResultOutcomeRejected || !errors.Is(refusal, stop) {
 		t.Fatalf("refusal outcome/cause mismatch: facts=%+v err=%v", refusal.Facts, err)
 	}
-	if refusal.Facts.Details[oar.PolicyAnchorDetailKey] != oar.AnchorToolRejected {
-		t.Fatalf("policy anchor = %v, want %s", refusal.Facts.Details[oar.PolicyAnchorDetailKey], oar.AnchorToolRejected)
+	if d := refusalDetails(t, refusal); d[oar.PolicyAnchorDetailKey] != oar.AnchorToolRejected {
+		t.Fatalf("policy anchor = %v, want %s", d[oar.PolicyAnchorDetailKey], oar.AnchorToolRejected)
 	}
 	return refusal, obs
 }
@@ -549,8 +557,9 @@ func assertRuleBranchTaken(t *testing.T, obs *settlementObservation, ruleID, bra
 
 func assertSuppressedDatabaseStoppedDelivery(t *testing.T, refusal *guidance.Refusal, obs *settlementObservation) {
 	t.Helper()
-	if !slices.Equal(refusal.Facts.Codes, []string{"COMMAND_DATABASE_STOPPED"}) || refusal.Facts.Details[oar.PolicyRuleDetailKey] != "COMMAND_DATABASE_STOPPED" {
-		t.Fatalf("unexpected matched rule/code: codes=%v rule=%v", refusal.Facts.Codes, refusal.Facts.Details[oar.PolicyRuleDetailKey])
+	d := refusalDetails(t, refusal)
+	if !slices.Equal(refusal.Facts.Codes, []string{"COMMAND_DATABASE_STOPPED"}) || d[oar.PolicyRuleDetailKey] != "COMMAND_DATABASE_STOPPED" {
+		t.Fatalf("unexpected matched rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
 	}
 	assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "when", 1, 0)
 	assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "next_steps[0]", 0, 1)
@@ -558,7 +567,7 @@ func assertSuppressedDatabaseStoppedDelivery(t *testing.T, refusal *guidance.Ref
 	if len(obs.steps) != 1 || obs.steps[0].ruleID != "COMMAND_DATABASE_STOPPED" || obs.steps[0].resolved.Err != nil || len(obs.steps[0].resolved.Calls) != 0 {
 		t.Fatalf("expected exactly one scoped next-step evaluation with 0 suppressed calls, got %+v", obs.steps)
 	}
-	if nextCalls, hasNext := refusal.Facts.Details[api.ToolFeedbackNextCalls]; hasNext {
+	if nextCalls, hasNext := d[api.ToolFeedbackNextCalls]; hasNext {
 		t.Fatalf("suppressed settlement stop must not emit next_calls: %+v", nextCalls)
 	}
 }
@@ -608,8 +617,9 @@ func TestPythonDatabaseSettlementStopFromProductionSettlement(t *testing.T) {
 			NoFallback: true,
 		}
 		refusal, obs := env.evaluateDelivery(t, "db.execute('SELECT * FROM missing')", stop)
-		if !slices.Equal(refusal.Facts.Codes, []string{"COMMAND_DATABASE_STOPPED"}) || refusal.Facts.Details[oar.PolicyRuleDetailKey] != "COMMAND_DATABASE_STOPPED" {
-			t.Fatalf("unexpected positive control rule/code: codes=%v rule=%v", refusal.Facts.Codes, refusal.Facts.Details[oar.PolicyRuleDetailKey])
+		d := refusalDetails(t, refusal)
+		if !slices.Equal(refusal.Facts.Codes, []string{"COMMAND_DATABASE_STOPPED"}) || d[oar.PolicyRuleDetailKey] != "COMMAND_DATABASE_STOPPED" {
+			t.Fatalf("unexpected positive control rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
 		}
 		assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "when", 1, 0)
 		assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "next_steps[0]", 1, 0)
@@ -620,8 +630,8 @@ func TestPythonDatabaseSettlementStopFromProductionSettlement(t *testing.T) {
 		if call.Tool != "command" || call.Program != "sqlite3" || call.Partial {
 			t.Fatalf("positive control emitted unexpected recovery call: %+v", call)
 		}
-		if _, hasNext := refusal.Facts.Details[api.ToolFeedbackNextCalls]; !hasNext {
-			t.Fatalf("positive control refusal missing typed %s detail: %+v", api.ToolFeedbackNextCalls, refusal.Facts.Details)
+		if _, hasNext := d[api.ToolFeedbackNextCalls]; !hasNext {
+			t.Fatalf("positive control refusal missing typed %s detail: %+v", api.ToolFeedbackNextCalls, d)
 		}
 	})
 
@@ -676,11 +686,11 @@ db2.close()
 			t.Fatalf("got %+v, want %s", stop, shell.CodeShapeUnsupported)
 		}
 		refusal, obs := env.evaluateDelivery(t, code, stop)
-		if !slices.Equal(refusal.Facts.Codes, []string{shell.CodeShapeUnsupported}) || refusal.Facts.Details[oar.PolicyRuleDetailKey] != shell.CodeShapeUnsupported {
-			t.Fatalf("unexpected shape rule/code: codes=%v rule=%v", refusal.Facts.Codes, refusal.Facts.Details[oar.PolicyRuleDetailKey])
+		d := refusalDetails(t, refusal)
+		if !slices.Equal(refusal.Facts.Codes, []string{shell.CodeShapeUnsupported}) || d[oar.PolicyRuleDetailKey] != shell.CodeShapeUnsupported {
+			t.Fatalf("unexpected shape rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
 		}
 		assertRuleBranchTaken(t, obs, shell.CodeShapeUnsupported, "when", 1, 0)
-		d := refusal.Facts.Details
 		if d["database_commits"] != int64(0) || d["database_published_files"] != int64(0) || d["program_completed_effects"] != int64(0) || d["program_uncertain_effects"] != int64(0) || d["program_effects_final"] != true || d["database_shape_reason"] != string(shell.ShapeNullableKey) {
 			t.Fatalf("unexpected delivered shape facts: %+v", d)
 		}
@@ -747,7 +757,7 @@ for name in (%q, %q):
 		stop := PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
 		refusal, obs := env.evaluateDelivery(t, code, stop)
 		assertSuppressedDatabaseStoppedDelivery(t, refusal, obs)
-		d := refusal.Facts.Details
+		d := refusalDetails(t, refusal)
 		if d["database_partial_settlement"] != true || d["database_commits"] != int64(1) || d["database_published_files"] != int64(0) || d["program_completed_effects"] != int64(1) || d["program_uncertain_effects"] != int64(0) || d["program_effects_final"] != true || d["database_restore_available"] != true {
 			t.Fatalf("confirmed first-root commit facts lost in delivered refusal: %+v", d)
 		}
@@ -814,7 +824,7 @@ with open("/workspace/doc.txt", "w") as f:
 		stop := PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
 		refusal, obs := env.evaluateDelivery(t, code, stop)
 		assertSuppressedDatabaseStoppedDelivery(t, refusal, obs)
-		d := refusal.Facts.Details
+		d := refusalDetails(t, refusal)
 		if d["database_partial_settlement"] != true || d["database_commits"] != int64(1) || d["database_kind"] != "file_conflict" || d["database_restore_available"] != true || d["database_overlay_pending"] == true || d["program_completed_effects"] != int64(1) || d["program_effects_final"] != true {
 			t.Fatalf("confirmed commit/file-conflict facts unexpected in delivered refusal: %+v", d)
 		}
@@ -868,7 +878,7 @@ db.close()
 		stop := PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
 		refusal, obs := env.evaluateDelivery(t, code, stop)
 		assertSuppressedDatabaseStoppedDelivery(t, refusal, obs)
-		d := refusal.Facts.Details
+		d := refusalDetails(t, refusal)
 		if d["database_uncertain"] != true || d["database_commits"] != int64(1) || d["program_effects_final"] != false || d["program_completed_effects"] != int64(1) || d["program_uncertain_effects"] != int64(1) || d["database_restore_available"] != true {
 			t.Fatalf("confirmed/uncertain facts lost on interruption: %+v", d)
 		}
