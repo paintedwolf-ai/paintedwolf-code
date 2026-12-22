@@ -76,13 +76,15 @@ func build45WorkerFixture() *stubWorkerSource {
 			About:              fmt.Sprintf("task %d", i),
 			UnreadMessageCount: i % 4,
 			UpdatedAt:          updated,
+			ReadPaths:          []string{fmt.Sprintf("src/f%02d.go", i)},
 		})
 		src.records = append(src.records, workerrecords.Worker{
-			ID:        wid,
-			Name:      fmt.Sprintf("worker-%02d", i),
-			AgentType: "implement",
-			ScopeMode: "write",
-			CreatedAt: "2026-12-22T00:00:00Z",
+			ID:            wid,
+			Name:          fmt.Sprintf("worker-%02d", i),
+			AgentType:     "implement",
+			ScopeMode:     "write",
+			BlueprintPath: bp,
+			CreatedAt:     "2026-12-22T00:00:00Z",
 		})
 		src.tasks = append(src.tasks, api.WorkerTask{
 			ID:              jobID,
@@ -90,9 +92,7 @@ func build45WorkerFixture() *stubWorkerSource {
 			WorkerName:      fmt.Sprintf("worker-%02d", i),
 			AgentType:       "implement",
 			WorkspaceRootID: "root-a",
-			BlueprintPath:   bp,
-			OverlayID:       fmt.Sprintf("ov-%02d", i),
-			ReadPaths:       []string{fmt.Sprintf("src/f%02d.go", i)},
+			ResultHandle:    fmt.Sprintf("ov-%02d", i),
 			TouchedPaths:    []string{fmt.Sprintf("src/f%02d.go", i)},
 			Result: &api.WorkerResult{
 				Status: "complete",

@@ -17,15 +17,15 @@ func TestOverlapsPerRoot(t *testing.T) {
 	src := &stubWorkerSource{
 		tasks: []api.WorkerTask{
 			{
-				ID: "job-a", WorkerRecordID: "w-a", OverlayID: "ov-a", WorkspaceRootID: "root-1",
+				ID: "job-a", WorkerRecordID: "w-a", ResultHandle: "ov-a", WorkspaceRootID: "root-1",
 				Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"main.go", "shared.go"}}},
 			},
 			{
-				ID: "job-b", WorkerRecordID: "w-b", OverlayID: "ov-b", WorkspaceRootID: "root-2",
+				ID: "job-b", WorkerRecordID: "w-b", ResultHandle: "ov-b", WorkspaceRootID: "root-2",
 				Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"main.go"}}},
 			},
 			{
-				ID: "job-c", WorkerRecordID: "w-c", OverlayID: "ov-c", WorkspaceRootID: "root-1",
+				ID: "job-c", WorkerRecordID: "w-c", ResultHandle: "ov-c", WorkspaceRootID: "root-1",
 				Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"shared.go"}}},
 			},
 		},
