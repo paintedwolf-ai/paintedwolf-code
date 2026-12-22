@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/paintedwolf-ai/snib"
+
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -36,12 +38,12 @@ var toolCatalog = []invariants.Invariant{{
 		r.Expect(len(native), "native tools")
 		for _, name := range native {
 			if _, ok := schemas.Tools[name]; !ok {
-				r.Report("native tool %s has no schema in tools/schemas", name)
+				r.ReportInput(snib.InputSite{File: schemasDir + "/" + name + ".yaml", Key: "native:" + name}, "native tool %s has no schema in tools/schemas", name)
 			}
 		}
 		for name := range schemas.Tools {
 			if !contains(native, name) && !cfg.HasOperation(name) && !r.Exempt(name) {
-				r.Report("tools/schemas entry %s is in no native manifest", name)
+				r.ReportInput(schemaSite(r, name), "tools/schemas entry %s is in no native manifest", name)
 			}
 		}
 	},
@@ -52,11 +54,8 @@ var toolCatalog = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Dir(schemasDir), invariants.Func("internal/sandbox", "LoadToolProfiles")},
 	Check: func(r *invariants.Run) {
 		schemas := toolSchemas(r)
-		profiles, err := sandbox.LoadToolProfiles()
-		r.Must(err)
-		r.Expect(len(profiles), "tool profiles")
 		names := map[string]bool{}
-		for _, p := range profiles {
+		for _, p := range profileFiles(r) {
 			for name, allowed := range p.Tools {
 				if allowed {
 					names[name] = true
@@ -71,7 +70,7 @@ var toolCatalog = []invariants.Invariant{{
 				continue
 			}
 			if _, ok := schemas.Tools[name]; !ok {
-				r.Report("tool profiles name %s, which has no tools/schemas entry", name)
+				r.ReportInput(snib.InputSite{File: schemasDir + "/" + name + ".yaml", Key: name}, "tool profiles name %s, which has no tools/schemas entry", name)
 			}
 		}
 	},
@@ -88,10 +87,12 @@ var toolCatalog = []invariants.Invariant{{
 		cited := 0
 		files := append(r.Glob("lycaon/config/packs/*/*/policy/*.yaml"), r.Glob("lycaon/config/packs/*/*/host/next-steps/*.yaml")...)
 		for _, rel := range files {
-			for _, m := range policyHandle.FindAllStringSubmatch(r.Text(rel), -1) {
+			text := r.Text(rel)
+			for _, m := range policyHandle.FindAllStringSubmatchIndex(text, -1) {
+				name := text[m[2]:m[3]]
 				cited++
-				if _, known := kinds[m[1]]; !known && binding.ToolKind(m[1]) != "" {
-					r.Report("%s names tool %s# as an evidence handle; its kind is %s#", rel, m[1], binding.ToolKind(m[1]))
+				if _, known := kinds[name]; !known && binding.ToolKind(name) != "" {
+					r.ReportInput(invariants.TextSite(rel, text, m[2], name), "%s names tool %s# as an evidence handle; its kind is %s#", rel, name, binding.ToolKind(name))
 				}
 			}
 		}
@@ -117,12 +118,27 @@ var toolCatalog = []invariants.Invariant{{
 			}
 			partials++
 			if !included["partials/"+path.Base(f.Rel)] {
-				r.Report("%s/%s has no include site", packRoot, f.Rel)
+				r.ReportInput(snib.InputSite{File: packRoot + "/" + f.Rel, Key: path.Base(f.Rel)}, "%s/%s has no include site", packRoot, f.Rel)
 			}
 		}
 		r.Expect(partials, "prompt partials")
 	},
 }}
+
+func schemaSite(r *invariants.Run, name string) snib.InputSite {
+	files := invariants.Part(r.Corpus, "schema files", func() (map[string]string, error) {
+		out := map[string]string{}
+		root := path.Dir(schemasDir)
+		for _, f := range r.Tree(root, ".yaml", ".yml") {
+			if dir := path.Dir(f.Rel); dir == "schemas" || dir == "operation-schemas" {
+				out[strings.TrimSuffix(path.Base(f.Rel), path.Ext(f.Rel))] = root + "/" + f.Rel
+			}
+		}
+		return out, nil
+	})
+	file := files[name]
+	return snib.InputSite{File: file, Line: invariants.YAML(r, file).Node.Line, Key: name}
+}
 
 func toolSchemas(r *invariants.Run) *toolschema.Config {
 	set, err := toolschema.LoadSchemaDir(r.Path(schemasDir))
@@ -144,6 +160,24 @@ func contains(items []string, item string) bool {
 		}
 	}
 	return false
+}
+
+func profileFiles(r *invariants.Run) map[string]sandbox.ToolProfile {
+	return invariants.Part(r.Corpus, "profile declarations", func() (map[string]sandbox.ToolProfile, error) {
+		scopes, err := sandbox.LoadPathScopes()
+		if err != nil {
+			return nil, err
+		}
+		profiles := map[string]sandbox.ToolProfile{}
+		for _, path := range r.Glob(packRoot + "/*/tools/profiles/*.yaml") {
+			profile, err := sandbox.ParseToolProfile(r.Bytes(path), scopes)
+			if err != nil {
+				return nil, err
+			}
+			profiles[path] = profile
+		}
+		return profiles, nil
+	})
 }
 
 // schemaOnlyTools have schemas but register at serve boot, outside the
