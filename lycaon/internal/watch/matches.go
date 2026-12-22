@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 )
 
@@ -71,7 +72,7 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 	}
 	// Worktree validation can invoke git. Keep it outside the writer transaction.
 	watchID = strings.TrimSpace(watchID)
-	checked, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id=?`, watchID))
+	checked, err := loadRegistrationByIDTx(ctx, s.db, watchID)
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
@@ -482,7 +483,7 @@ func compactBufferedMatchesTx(ctx context.Context, tx *sql.Tx, reg Registration,
 	return err
 }
 
-func loadRegistrationByIDTx(ctx context.Context, tx *sql.Tx, watchID string) (Registration, error) {
+func loadRegistrationByIDTx(ctx context.Context, tx db.DBTX, watchID string) (Registration, error) {
 	return scanRegistration(tx.QueryRowContext(ctx,
 		`SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id = ?`, watchID))
 }

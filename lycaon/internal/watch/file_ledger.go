@@ -58,7 +58,7 @@ func queryNewLedgerEffects(s *Store, ctx context.Context, watchID string, owner 
 }
 
 func ledgerPage(ctx context.Context, s *Store, projectID string, grant WatchRootGrant, after, through int64) ([]ledgerEffectRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.ordinal,o.branch_id,e.root_id,e.path,e.from_root_id,e.from_path,e.op,
+	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.ordinal,e.root_id,e.path,e.from_root_id,e.from_path,e.op,
         COALESCE(b.content_sha256,''),COALESCE(v.content_sha256,''),o.cause
         FROM source_effects e JOIN source_operations o ON o.id=e.operation_id
         LEFT JOIN source_versions b ON b.id=e.before_version_id
@@ -73,7 +73,7 @@ func ledgerPage(ctx context.Context, s *Store, projectID string, grant WatchRoot
 	var page []ledgerEffectRow
 	for rows.Next() {
 		var r ledgerEffectRow
-		if err := rows.Scan(&r.EffectID, &r.Ordinal, &r.BranchID, &r.RootID, &r.Path, &r.FromRootID, &r.FromPath, &r.Op,
+		if err := rows.Scan(&r.EffectID, &r.Ordinal, &r.RootID, &r.Path, &r.FromRootID, &r.FromPath, &r.Op,
 			&r.BeforeSHA, &r.AfterSHA, &r.Cause); err != nil {
 			return nil, err
 		}
