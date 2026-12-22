@@ -135,6 +135,10 @@ func (b stubBroker) Guard(_ context.Context, _ []string, publish func() error) e
 }
 
 func (b stubBroker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, error) {
+	var src relation.Source
+	if !b.recordsOnly {
+		src = stubGraphSource{}
+	}
 	return &shell.Lease{
 		Acquire:       func(context.Context) (func(), error) { return func() {}, nil },
 		Publish:       func(context.Context, int64, func() error) error { return nil },
@@ -144,7 +148,7 @@ func (b stubBroker) Open(_ context.Context, operand string, _ bool) (*shell.Leas
 		ReadOnly:      true,
 		Records:       b.recordsOnly,
 		RootID:        operand,
-		Source:        stubGraphSource{},
+		Source:        src,
 		RecordReaders: b.readers,
 		Authorize:     func(context.Context, string) error { return nil },
 		Validate:      func(context.Context) error { return nil },
