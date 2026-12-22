@@ -2147,11 +2147,11 @@
   },
   "capacity": {
     "hosted": {
-      "jobs": 20,
+      "jobs": 24,
       "macos": 5
     },
     "max_parallel": {
-      "fast": 4,
+      "fast": 8,
       "integration": 12,
       "check": 3,
       "nightly": 3,
