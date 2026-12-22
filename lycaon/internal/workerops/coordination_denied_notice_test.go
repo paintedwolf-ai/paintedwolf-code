@@ -25,18 +25,19 @@ func TestInstructEnforcesAffirmativeEligibilityAfterReplayAndBeforeMutation(t *t
 	f := newFixture(t)
 	ctx := t.Context()
 
-	w, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "w1"}, workerrecords.WorkerSpec{
+	seedChildSession(t, f, "child-inh")
+	w, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "w-inh"}, workerrecords.WorkerSpec{
 		Name:           "w-inherited",
-		ChildSessionID: "child",
+		ChildSessionID: "child-inh",
 		AgentType:      "ok-worker",
 		ScopeMode:      "read",
 	})
 	testutil.FailErr(t, "create worker", err)
-	_, err = f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: "r1"}, w.WorkerID, workerrecords.RoundStart{
-		JobID: "job-1", ExecutionTarget: "local", Instruction: "start",
+	_, err = f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: "r-inh"}, w.WorkerID, workerrecords.RoundStart{
+		JobID: "job-inh", ExecutionTarget: "local", Instruction: "start",
 	})
 	testutil.FailErr(t, "start round", err)
-	f.jobs["job-1"] = &api.WorkerTask{ID: "job-1", Status: api.WorkerStatusRunning}
+	f.jobs["job-inh"] = &api.WorkerTask{ID: "job-inh", Status: api.WorkerStatusRunning}
 
 	denied := false
 	profiles := map[string]bool{"coordinator": true, "ok_profile": true, "missing_coord": false}
@@ -142,6 +143,10 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 
+	// Close the fixture's default worker so this test controls every open worker explicitly.
+	_, err := f.records.Close(ctx, f.coord, workerrecords.Op{ID: "close-default"}, f.workerID, "fixture setup")
+	testutil.FailErr(t, "close default fixture worker", err)
+
 	seedChildSession(t, f, "child-1")
 	seedChildSession(t, f, "child-2")
 	seedChildSession(t, f, "child-3")
@@ -159,10 +164,10 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 		return w.WorkerID
 	}
 
-	w1 := startWorker("w1", "worker-one", "child-1", "job-1", api.WorkerStatusRunning)
-	w2 := startWorker("w2", "worker-two", "child-2", "job-2", api.WorkerStatusRunning)
+	w1 := startWorker("w1", "worker-one", "child-1", "job-w1", api.WorkerStatusRunning)
+	w2 := startWorker("w2", "worker-two", "child-2", "job-w2", api.WorkerStatusRunning)
 	// A third worker whose job is waiting must NOT inflate RunningWorkers.
-	w3 := startWorker("w3", "worker-waiting", "child-3", "job-3", api.WorkerStatusWaiting)
+	w3 := startWorker("w3", "worker-waiting", "child-3", "job-w3", api.WorkerStatusWaiting)
 
 	denied := true
 	tracker := &workerops.CoordinationDeniedTracker{
@@ -217,7 +222,7 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 	testutil.FailErr(t, "observe denial while open", tracker.ObserveDenial(ctx, sess.ProjectID, sess.ID))
 
 	// All workers finish and close before the next coordinator turn.
-	for _, id := range []string{"job-1", "job-2", "job-3"} {
+	for _, id := range []string{"job-w1", "job-w2", "job-w3"} {
 		f.jobs[id] = &api.WorkerTask{ID: id, Status: api.WorkerStatusComplete}
 	}
 	for i, wid := range []string{w1, w2, w3} {

@@ -17,7 +17,7 @@ cause: >-
 why: >-
   Every coordinator and worker in a coordination topology must read coordination records.
 fix: >-
-  {% if paintedwolf.rejection_reason == "worker_profile_missing_coordination" %}Choose an agent whose tool profile includes coordination records, or update the profile's records list.{% else %}Complete the work without dispatching workers, or switch to a coordinator profile whose records list includes coordination.{% endif %}
+  {% if paintedwolf.agent_type %}Choose an agent whose tool profile includes coordination records, or update the profile's records list.{% else %}Complete the work without dispatching workers, or switch to a coordinator profile whose records list includes coordination.{% endif %}
 instead: ''
 x-paintedwolf-scenarios:
   - id: coordinator-profile-missing-coordination

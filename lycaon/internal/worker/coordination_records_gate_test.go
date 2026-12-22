@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
@@ -106,7 +107,7 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 			},
 			Source: tools.InvocationSource{
 				ActiveRootID: "root-1",
-				Roots:        []api.ProjectRootRef{{ID: "root-1", Path: rootDir}},
+				Roots:        []projectroot.RootRef{{ID: "root-1", Label: "root", Path: rootDir, IsPrimary: true}},
 			},
 		}
 	}
