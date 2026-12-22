@@ -67,6 +67,57 @@ CREATE INDEX IF NOT EXISTS decl_by_fold ON decl_rows(fold_key, path, line, kind,
 CREATE INDEX IF NOT EXISTS decl_by_path ON decl_rows(path);
 `
 
+const dropDerivedSchema = `
+DROP TABLE IF EXISTS decl_rows;
+DROP TABLE IF EXISTS decl_files;
+DROP TABLE IF EXISTS decl_meta;
+DROP TABLE IF EXISTS decl_incarnation;
+`
+
+var requiredDeclFilesColumns = []string{
+	"path",
+	"revision_key",
+	"parser_version",
+	"state",
+	"error_msg",
+	"verified_seq",
+	"write_gen",
+	"content_hash",
+	"scanned_at",
+}
+
+func declFilesSchemaCompatible(ctx context.Context, tx *sql.Tx) (bool, error) {
+	rows, err := tx.QueryContext(ctx, "PRAGMA table_info(decl_files)")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	present := make(map[string]struct{}, len(requiredDeclFilesColumns))
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		present[name] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if len(present) == 0 {
+		return true, nil
+	}
+	for _, col := range requiredDeclFilesColumns {
+		if _, ok := present[col]; !ok {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // openDB opens and initializes a declaration SQLite database in a single DDL transaction.
 func openDB(ctx context.Context, file string) (*sql.DB, error) {
 	return connectDB(ctx, file, true)
@@ -99,6 +150,19 @@ func connectDB(ctx context.Context, file string, initialize bool) (*sql.DB, erro
 	if err != nil {
 		_ = db.Close()
 		return nil, err
+	}
+	compatible, err := declFilesSchemaCompatible(ctx, tx)
+	if err != nil {
+		_ = tx.Rollback()
+		_ = db.Close()
+		return nil, err
+	}
+	if !compatible {
+		if _, err := tx.ExecContext(ctx, dropDerivedSchema); err != nil {
+			_ = tx.Rollback()
+			_ = db.Close()
+			return nil, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		_ = tx.Rollback()
@@ -238,6 +302,33 @@ func loadFilesForPaths(ctx context.Context, db *sql.DB, paths []string) (map[str
 		out[rec.path] = rec
 	}
 	return out, nil
+}
+
+// settleScannedAt advances scanned_at for unchanged racily-clean files whose
+// content digest was verified after the kernel clock moved past their stamp,
+// guarded by write_gen and revision_key so concurrent scans are never clobbered.
+func settleScannedAt(ctx context.Context, db *sql.DB, settled []settledScan) error {
+	if len(settled) == 0 {
+		return nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.PrepareContext(ctx,
+		`UPDATE decl_files SET scanned_at = ?
+		 WHERE path = ? AND write_gen = ? AND revision_key = ? AND scanned_at < ?`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+	for _, s := range settled {
+		if _, err := stmt.ExecContext(ctx, s.scannedAt, s.path, s.writeGen, s.revisionKey, s.scannedAt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // applyUpdates atomically replaces per-file declarations and removes tombstoned

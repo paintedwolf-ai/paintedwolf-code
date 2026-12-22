@@ -10,11 +10,18 @@ import (
 	"time"
 )
 
-// racilyCleanCoarseGrain bounds the kernel coarse-clock step (e.g. Linux
-// CONFIG_HZ=100 10 ms jiffies with safety margin) within which an in-place
-// overwrite with restored mtime can keep the exact same dev, inode, size,
-// mtime, ctime, and mode.
-const racilyCleanCoarseGrain = int64(20 * time.Millisecond)
+type settledScan struct {
+	path        string
+	writeGen    uint64
+	revisionKey string
+	scannedAt   int64
+}
+
+type reuseOutcome struct {
+	reused    bool
+	verified  bool
+	settledAt int64
+}
 
 func contentDigestHex(data []byte) string {
 	sum := sha256.Sum256(data)
@@ -31,75 +38,113 @@ func declRevisionMatches(stored string, f DiscoveredFile) bool {
 	return strings.HasPrefix(stored, f.RevisionKey)
 }
 
-// parseRevisionChangedUnixNano extracts the metadata change timestamp (field 2,
-// falling back to mtime field 1 if ctime is zero) from a structured
-// FormatRevisionKey value. Synthetic keys (e.g. "rev1") return (0, false).
-func parseRevisionChangedUnixNano(revKey string) (int64, bool) {
+// parseRevisionTimesUnixNano extracts mtime (field 1) and ctime (field 2) from
+// a structured FormatRevisionKey value (size:mtime:ctime:mode[:dev:ino]).
+func parseRevisionTimesUnixNano(revKey string) (mtime int64, ctime int64, ok bool) {
 	p1 := strings.IndexByte(revKey, ':')
 	if p1 <= 0 {
-		return 0, false
+		return 0, 0, false
 	}
 	rest := revKey[p1+1:]
 	p2 := strings.IndexByte(rest, ':')
 	if p2 <= 0 {
-		return 0, false
+		return 0, 0, false
 	}
 	mtimeStr := rest[:p2]
 	rest = rest[p2+1:]
 	p3 := strings.IndexByte(rest, ':')
 	if p3 <= 0 {
-		return 0, false
+		return 0, 0, false
 	}
 	ctimeStr := rest[:p3]
-	if ctime, err := strconv.ParseInt(ctimeStr, 10, 64); err == nil && ctime > 0 {
-		return ctime, true
+	mVal, err := strconv.ParseInt(mtimeStr, 10, 64)
+	if err != nil {
+		return 0, 0, false
 	}
-	if mtime, err := strconv.ParseInt(mtimeStr, 10, 64); err == nil && mtime > 0 {
-		return mtime, true
+	cVal, err := strconv.ParseInt(ctimeStr, 10, 64)
+	if err != nil {
+		return 0, 0, false
 	}
-	return 0, false
+	return mVal, cVal, true
 }
 
-// isRacilyClean reports whether rec's file change timestamp was within one
-// filesystem clock grain of the scan that recorded it, meaning an in-place
-// overwrite with restored mtime could collide on dev, inode, size, mtime,
-// ctime, and mode without advancing any metadata field.
-func isRacilyClean(rec fileRecord) bool {
-	if rec.contentHash == "" {
-		return false
+// racyReference aligns observed to stamp's resolution: a whole-second stamp
+// compares against the observed second so a later edit in that same second
+// still counts as racily clean.
+func racyReference(stamp, observed int64) int64 {
+	if stamp%int64(time.Second) == 0 {
+		return (observed / int64(time.Second)) * int64(time.Second)
 	}
-	ts, ok := parseRevisionChangedUnixNano(rec.revisionKey)
-	if !ok {
-		return false
+	return observed
+}
+
+// isRacilyCleanAt reports whether a revision key observed at observedAt lacks
+// a trustworthy proof that no same-tick edit could collide on its metadata.
+// Ambiguous evidence (untrusted filesystem clock, missing ctime, missing
+// observation time, or same-tick/whole-second overlap) always fails closed.
+func isRacilyCleanAt(revKey string, observedAt int64, catalogMetaOnly, sharesKernelClock bool) bool {
+	if !sharesKernelClock || observedAt <= 0 {
+		return true
 	}
-	grain := racilyCleanCoarseGrain
-	if ts%int64(time.Second) == 0 {
-		grain = int64(time.Second)
+	mtime, ctime, ok := parseRevisionTimesUnixNano(revKey)
+	if !ok || ctime <= 0 {
+		return true
 	}
-	return rec.scannedAt <= 0 || rec.scannedAt-ts < grain
+	if ctime >= racyReference(ctime, observedAt) {
+		return true
+	}
+	if catalogMetaOnly && (mtime <= 0 || mtime >= racyReference(mtime, observedAt)) {
+		return true
+	}
+	return false
+}
+
+// isRacilyClean reports whether rec requires content verification before reuse.
+func isRacilyClean(rec fileRecord, catalogMetaOnly, sharesKernelClock bool) bool {
+	return isRacilyCleanAt(rec.revisionKey, rec.scannedAt, catalogMetaOnly, sharesKernelClock)
 }
 
 // verifyRacilyCleanContent verifies that the live file's bytes still match the
-// stored SHA-256 digest so unchanged racily-clean files are reused without
-// re-parsing while same-tick in-place overwrites are caught immediately.
-func verifyRacilyCleanContent(osRoot *os.Root, opener *rootFileOpener, relPath, wantHash string, maxBytes int64) bool {
-	if osRoot == nil || wantHash == "" {
-		return false
+// stored SHA-256 digest. It captures verifyObservedAt before opening/reading so
+// unchanged records can be settled once the kernel clock has advanced past
+// their stamp without risking false settlement on a concurrent same-tick write.
+func verifyRacilyCleanContent(
+	osRoot *os.Root,
+	opener *rootFileOpener,
+	relPath string,
+	rec fileRecord,
+	catalogMetaOnly bool,
+	sharesKernelClock bool,
+	stampOf func(os.FileInfo) FileStamp,
+	now func() time.Time,
+	maxBytes int64,
+) (matched bool, verified bool, settledAt int64) {
+	if osRoot == nil || rec.contentHash == "" {
+		return false, false, 0
 	}
+	verifyObservedAt := now().UnixNano()
 	f, err := openRegularInRoot(osRoot, opener, filepath.FromSlash(relPath))
 	if err != nil {
-		return false
+		return false, false, 0
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return false
+		return false, true, 0
 	}
 	data, err := readFileBounded(f, info.Size(), maxBytes)
 	if err != nil || int64(len(data)) > maxBytes {
-		return false
+		return false, true, 0
 	}
-	return contentDigestHex(data) == wantHash
+	if contentDigestHex(data) != rec.contentHash {
+		return false, true, 0
+	}
+	if sharesKernelClock && stampOf != nil &&
+		FormatRevisionKey(info, stampOf(info)) == rec.revisionKey &&
+		!isRacilyCleanAt(rec.revisionKey, verifyObservedAt, catalogMetaOnly, sharesKernelClock) {
+		settledAt = verifyObservedAt
+	}
+	return true, true, settledAt
 }
 
 // canReuseFileRecord is the single revision authority deciding whether a stored
@@ -111,16 +156,22 @@ func canReuseFileRecord(
 	parserVersion string,
 	osRoot *os.Root,
 	opener *rootFileOpener,
+	sharesKernelClock bool,
+	stampOf func(os.FileInfo) FileStamp,
+	now func() time.Time,
 	maxBytes int64,
-) bool {
+) reuseOutcome {
 	if f.RevisionKey == "" ||
 		rec.parserVersion != parserVersion ||
 		rec.verifiedSeq < reqSeq ||
 		!declRevisionMatches(rec.revisionKey, f) {
-		return false
+		return reuseOutcome{}
 	}
-	if !isRacilyClean(rec) {
-		return true
+	if !isRacilyClean(rec, f.CatalogMetaOnly, sharesKernelClock) {
+		return reuseOutcome{reused: true}
 	}
-	return verifyRacilyCleanContent(osRoot, opener, f.Path, rec.contentHash, maxBytes)
+	matched, verified, settledAt := verifyRacilyCleanContent(
+		osRoot, opener, f.Path, rec, f.CatalogMetaOnly, sharesKernelClock, stampOf, now, maxBytes,
+	)
+	return reuseOutcome{reused: matched, verified: verified, settledAt: settledAt}
 }

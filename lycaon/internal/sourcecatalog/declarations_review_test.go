@@ -695,21 +695,24 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	const totalFiles = 100_000
 	tx, err := db.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin bulk tx", err)
+	settledStampNS := time.Now().Add(-2 * time.Hour).UnixNano()
+	settledScanNS := time.Now().Add(-time.Hour).UnixNano()
+	settledRev := fmt.Sprintf("10:%d:%d:0644", settledStampNS, settledStampNS)
 	insFile, err := tx.PrepareContext(ctx,
-		`INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg, verified_seq, write_gen)
-		 VALUES(?, 'rev1', 'scale-v1', 'complete', '', 0, 1)`)
+		`INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg, verified_seq, write_gen, content_hash, scanned_at)
+		 VALUES(?, ?, 'scale-v1', 'complete', '', 0, 1, 'settled-digest', ?)`)
 	testutil.FailErr(t, "prepare insFile", err)
 	defer func() { _ = insFile.Close() }()
 	insRow, err := tx.PrepareContext(ctx,
 		`INSERT INTO decl_rows(name, fold_key, kind, path, line, ordinal, revision_key)
-		 VALUES(?, ?, 'function', ?, 3, 0, 'rev1')`)
+		 VALUES(?, ?, 'function', ?, 3, 0, ?)`)
 	testutil.FailErr(t, "prepare insRow", err)
 	defer func() { _ = insRow.Close() }()
 
 	files := make([]declindex.DiscoveredFile, 0, totalFiles)
 	for i := range totalFiles {
 		rel := fmt.Sprintf("d%03d/f%06d.go", i/100, i)
-		files = append(files, declindex.DiscoveredFile{Path: rel, RevisionKey: "rev1"})
+		files = append(files, declindex.DiscoveredFile{Path: rel, RevisionKey: settledRev})
 		var name string
 		switch {
 		case i < 10:
@@ -723,10 +726,10 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 		default:
 			name = fmt.Sprintf("OrdinarySym_%06d", i)
 		}
-		if _, err := insFile.ExecContext(ctx, rel); err != nil {
+		if _, err := insFile.ExecContext(ctx, rel, settledRev, settledScanNS); err != nil {
 			testutil.FailErr(t, "exec insFile", err)
 		}
-		if _, err := insRow.ExecContext(ctx, name, strings.ToLower(name), rel); err != nil {
+		if _, err := insRow.ExecContext(ctx, name, strings.ToLower(name), rel, settledRev); err != nil {
 			testutil.FailErr(t, "exec insRow", err)
 		}
 	}
@@ -753,8 +756,8 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	}
 	verified, err := cat.Trees.declManager().Enumerate(ctx, rootKey("p-100k", root), seed)
 	testutil.FailErr(t, "verify bulk seed", err)
-	if verified.FilesReused != totalFiles || verified.FilesScanned != 0 || verified.Incomplete {
-		t.Fatalf("seed reused %d scanned %d incomplete %v", verified.FilesReused, verified.FilesScanned, verified.Incomplete)
+	if verified.FilesReused != totalFiles || verified.FilesScanned != 0 || verified.FilesVerified != 0 || verified.Incomplete {
+		t.Fatalf("seed reused %d scanned %d verified %d incomplete %v", verified.FilesReused, verified.FilesScanned, verified.FilesVerified, verified.Incomplete)
 	}
 
 	checkWarmDeclarationQueries(t, ctx, cat, root, ext)
@@ -771,9 +774,9 @@ func checkWarmDeclarationQueries(t *testing.T, ctx context.Context, cat *Catalog
 			Extractor: ext,
 		})
 		testutil.FailErr(t, "warm 100k 10-hit", qErr)
-		if res.Incomplete || res.TreeWalks != 0 || res.FilesScanned != 0 || ext.calls.Load() != 0 {
-			t.Fatalf("warm 100k opened files or walked (call %d): incomplete=%v walks=%d scanned=%d extCalls=%d",
-				i, res.Incomplete, res.TreeWalks, res.FilesScanned, ext.calls.Load())
+		if res.Incomplete || res.TreeWalks != 0 || res.FilesScanned != 0 || res.FilesVerified != 0 || ext.calls.Load() != 0 {
+			t.Fatalf("warm 100k opened files or walked (call %d): incomplete=%v walks=%d scanned=%d verified=%d extCalls=%d",
+				i, res.Incomplete, res.TreeWalks, res.FilesScanned, res.FilesVerified, ext.calls.Load())
 		}
 		if len(res.Rows) != 10 || res.RowsExamined != 10 {
 			t.Fatalf("10-hit query (call %d) returned %d rows (examined=%d), want 10 and 10", i, len(res.Rows), res.RowsExamined)
