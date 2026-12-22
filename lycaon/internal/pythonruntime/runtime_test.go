@@ -67,6 +67,47 @@ func TestStopLatchAndSealedWriter(t *testing.T) {
 	}
 }
 
+func TestStopLatchPublishesCauseBeforeSealers(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	latch := NewStopLatch(cancel)
+	stamping, resume := make(chan struct{}), make(chan struct{})
+	latch.now = func() time.Time {
+		close(stamping)
+		<-resume
+		return time.Unix(1, 0)
+	}
+	sealed := make(chan *TerminalStop, 3)
+	seal := func() {
+		sealed <- latch.Stop()
+		if latch.Trigger(TerminalStop{Code: policycode.PythonCancelled}) {
+			t.Error("a sealer replaced the first stop")
+		}
+	}
+	latch.RegisterSealer(seal)
+	done := make(chan bool, 1)
+	go func() { done <- latch.Trigger(TerminalStop{Code: policycode.PythonWorkLimitExceeded}) }()
+	<-stamping
+	premature := latch.Stopped()
+	registered := make(chan struct{})
+	go func() {
+		latch.RegisterSealer(seal)
+		close(registered)
+	}()
+	close(resume)
+	<-registered
+	won := <-done
+	latch.RegisterSealer(seal)
+	if premature || !won || ctx.Err() == nil || len(sealed) != 3 {
+		t.Fatalf("premature=%v won=%v cancelled=%v sealed=%d", premature, won, ctx.Err(), len(sealed))
+	}
+	for range 3 {
+		if cause := <-sealed; cause == nil || cause.Code != policycode.PythonWorkLimitExceeded || cause.LatchedAt.IsZero() {
+			t.Fatalf("sealer observed incomplete cause: %+v", cause)
+		}
+	}
+}
+
 func TestSealedWriterOutputLimit(t *testing.T) {
 	_, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -197,6 +238,41 @@ func TestImportAudit(t *testing.T) {
 	imported := undeclaredReport.Undeclared[0]
 	if imported.Disposition != ImportDenied || imported.Authority != "none" || imported.FailureMode == "" {
 		t.Fatalf("undeclared import report lacks the host denial decision: %+v", imported)
+	}
+}
+
+func TestWasmAuditPrecedesCompilation(t *testing.T) {
+	ctx := t.Context()
+	policy := DefaultWASIImportPolicy()
+	for _, name := range []string{"proc_exit", "sock_accept", "proc_raise"} {
+		raw := wasmModuleWithImport("wasi_snapshot_preview1", name)
+		oracle, err := AuditModuleImports(ctx, raw, policy)
+		testutil.FailErr(t, "compile audit oracle", err)
+		rt, err := NewWazeroRuntime(ctx, RuntimeConfig{WasmBytes: raw, EnforceImportAudit: true})
+		if !oracle.Passed {
+			if err == nil || rt != nil {
+				t.Fatalf("admitted denied import %s", name)
+			}
+			continue
+		}
+		testutil.FailErr(t, "audit import", err)
+		if rt.compiled != nil || rt.compiledMetered != nil || !slices.Equal(oracle.Observed, rt.ImportAudit().Observed) {
+			t.Fatalf("unexpected constructor audit for %s", name)
+		}
+		testutil.FailErr(t, "close uncompiled runtime", rt.Close(ctx))
+		if _, err := rt.Execute(ctx, Invocation{}); !errors.Is(err, ErrRuntimeClosed) {
+			t.Fatalf("closed runtime admission: %v", err)
+		}
+	}
+	valid := wasmModuleWithImport("env", "test")
+	for _, raw := range [][]byte{
+		wasmModuleWithImport("env", string([]byte{0xff})),
+		append(valid, wasmSection(2, []byte{0})...),
+		append(wasmStartModule(1, nil)[:8], wasmSection(2, []byte{0, 1})...),
+	} {
+		if _, err := ParseWasmImportedFunctions(raw); err == nil {
+			t.Fatal("accepted malformed import section")
+		}
 	}
 }
 

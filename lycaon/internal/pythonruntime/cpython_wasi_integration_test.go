@@ -339,6 +339,11 @@ print("ALL_BUNDLED_OK")
 			t.Fatalf("stdout = %q, want ALL_BUNDLED_OK", stdout.String())
 		}
 	})
+}
+
+func TestCPythonWASIFuel(t *testing.T) {
+	rt, _, _ := loadRealCPythonRuntime(t, true)
+	ctx := t.Context()
 
 	t.Run("deterministic Wasm fuel stops pure-Python loop without timeout", func(t *testing.T) {
 		ws := newMemWorkspaceAdapter(nil)
