@@ -1,13 +1,13 @@
 package workerroster_test
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -15,11 +15,12 @@ import (
 
 func TestRosterTracksEarlierUnresolvedCountAndPerResultOps(t *testing.T) {
 	f := newFixture(t)
-	w := f.worker(t, "builder", "implementer", "write")
+	w := f.worker(t, "builder", "implementer")
 	// Round 1: open changes.
-	f.round(t, w, "job-1", true, "complete", "cp-1", api.WorkerStatusComplete)
+	f.admit(t, w, "job-1", api.WorkerStatusComplete)
+	f.settle(t, w, "job-1", "cp-1", []string{"a.go"})
 	// Round 2: running (unsettled).
-	f.round(t, w, "job-2", false, "", "", api.WorkerStatusRunning)
+	f.admit(t, w, "job-2", api.WorkerStatusRunning)
 
 	roster, err := f.source.Build(t.Context(), "coord")
 	testutil.FailErr(t, "build roster", err)
@@ -41,11 +42,9 @@ func TestRosterTracksEarlierUnresolvedCountAndPerResultOps(t *testing.T) {
 	// - offers preview_overlay and promote_overlay
 	// - does not offer reject_overlay or shelve_overlay
 	// - shows count of earlier unresolved results and worker_history query
-	profiles, err := sandbox.LoadToolProfiles()
-	testutil.FailErr(t, "LoadToolProfiles", err)
-	reader, err := prompts.DeclaredReader(profiles, prompts.CoordinatorProfileID)
+	reader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
 	testutil.FailErr(t, "DeclaredReader", err)
-	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testutil.ConfigRoot(t)}))
+	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: filepath.Join("..", "..")}))
 	block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "coord", inject.TurnStateInjectInput{
 		Reader:  reader,
 		Workers: roster.Vars(),

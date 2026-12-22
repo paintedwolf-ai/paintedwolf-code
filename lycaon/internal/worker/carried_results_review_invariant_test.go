@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/obligation"
+	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"

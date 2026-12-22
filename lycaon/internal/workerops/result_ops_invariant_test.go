@@ -24,7 +24,9 @@ func TestPerResultOperationsMatchAdmissionAcrossMixedHistory(t *testing.T) {
 		f := newFixture(t)
 		// Round 1: landed changes, accounted.
 		f.round(t, "job-1", "complete", "cp-1")
-		_, err := f.records.SetChange(t.Context(), f.coord, op("land-1"), "result-job-1", workerrecords.Change{State: workerrecords.ChangeLanded})
+		_, err := f.db.ExecContext(t.Context(), `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES ('lc-1', 'job-1', '/tmp/proj', ?)`, now())
+		testutil.FailErr(t, "insert landed change", err)
+		_, err = f.records.SetChange(t.Context(), f.coord, op("land-1"), "result-job-1", workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "lc-1"})
 		testutil.FailErr(t, "land round 1", err)
 		_, err = f.records.AccountResult(t.Context(), f.coord, op("acct-1"), "result-job-1")
 		testutil.FailErr(t, "account round 1", err)
