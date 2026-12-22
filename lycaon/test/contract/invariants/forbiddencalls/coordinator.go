@@ -141,13 +141,13 @@ var coordinatorWaits = []invariants.Invariant{{
 	Claim:   "The sleep deadline moves only where the lease moves with it.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/coordinator/loopwake")},
 	Exempt: []invariants.Exemption{
-		{Key: "enterSleep", Reason: "arms the sleep and opens its lease"},
-		{Key: "breakSleep", Reason: "ends the sleep and closes its lease"},
-		{Key: "DisarmTimerBackstop", Reason: "disarms the backstop and moves the lease with it"},
+		{Key: "internal/coordinator/loopwake/wait_timer.go:enterSleep", Reason: "arms the sleep and opens its lease"},
+		{Key: "internal/coordinator/loopwake/wait_lifecycle.go:breakSleep", Reason: "ends the sleep and closes its lease"},
+		{Key: "internal/coordinator/loopwake/wait_lifecycle.go:DisarmTimerBackstop", Reason: "disarms the backstop and moves the lease with it"},
 	},
 	Check: func(r *invariants.Run) {
 		pkg := r.TypedPackage("internal/coordinator/loopwake")
-		for _, file := range pkg.Syntax() {
+		for i, file := range pkg.Syntax() {
 			for _, decl := range file.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
 				if !ok || fn.Body == nil {
@@ -160,7 +160,7 @@ var coordinatorWaits = []invariants.Invariant{{
 					}
 					for _, lhs := range assign.Lhs {
 						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "until" && isSleepState(pkg.Info.Selections[sel]) {
-							r.ReportAt(assign.Pos(), fn.Name.Name, "%s writes the sleep deadline outside the lease funnel", fn.Name.Name)
+							r.ReportAt(assign.Pos(), pkg.Files[i].Site(assign.Pos()), "%s writes the sleep deadline outside the lease funnel", fn.Name.Name)
 						}
 					}
 					return true

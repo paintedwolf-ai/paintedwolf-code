@@ -15,6 +15,9 @@ var gitDoor = []invariants.Invariant{{
 	Name:    "git-one-door",
 	Claim:   "Every git subprocess goes through gitexec: no PATH lookup, no fixed binary path, no direct exec, and no scoped config writes.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/gitexec")},
+	Exempt: []invariants.Exemption{
+		{Key: "test/contract/invariants/forbiddencalls/git.go:<package>", Reason: "the check names the forbidden path to detect and report it"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {

@@ -390,7 +390,7 @@ func TestSharedAnalysisRepeatedRunsPreserveFindingsAndLoadOnce(t *testing.T) {
 	corpus := invariantstest.Fixture(t, files)
 
 	gcRule := invariantstest.Rule(t, forbiddencalls.Family, "contract-suites-avoid-forced-gc")
-	pongoRule := invariantstest.Rule(t, forbiddencalls.Family, "pongo-templates-carry-the-host-ceiling")
+	pongoRule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "pongo-templates-carry-the-host-ceiling"))
 	memoRule := invariantstest.Rule(t, forbiddencalls.Family, "shared-once-memo-results-stay-immutable")
 
 	type snapshot struct {

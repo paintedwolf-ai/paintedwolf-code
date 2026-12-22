@@ -12,9 +12,9 @@ import (
 
 func boundaryTree(more map[string]string) map[string]string {
 	return invariantstest.With(map[string]string{
-		"lycaon/cmd/app/main.go": "package main\nfunc main(){}\n",
-		"lycaon/pkg/api/wire.go": "package api\n",
-		"lycaon/config/config.go": "package config\n",
+		"lycaon/cmd/app/main.go":     "package main\nfunc main(){}\n",
+		"lycaon/pkg/api/wire.go":     "package api\n",
+		"lycaon/config/config.go":    "package config\n",
 		"lycaon/test/check/check.go": "package check\n",
 	}, more)
 }
@@ -60,13 +60,13 @@ func TestPromptBoundaries(t *testing.T) {
 	const clock = "import \"time\"\nfunc probe(){ _ = time.$ }\n"
 	const floor = "func probe(){ _ = map[string]bool{\"git\":true,\"$\":true} }\n"
 	checkBoundaries(t, []argumentCase{
-		{"retrieval-marker-has-one-implementation", "internal/app/use.go", "package app\nfunc probe(){ _ = \"$\" }\n", "⟪", "<", 2, map[string]string{mark:frame}},
+		{"retrieval-marker-has-one-implementation", "internal/app/use.go", "package app\nfunc probe(){ _ = \"$\" }\n", "⟪", "<", 2, map[string]string{mark: frame}},
 		{"tool-handlers-do-not-mark-their-own-output", "internal/tools/handler.go", "package tools\nimport d \"github.com/lycaon/lycaon/internal/datamark\"\nfunc probe(){ _ = d.$ }\n", "Frame", "Read", 3, map[string]string{
-			mark:frame, "lycaon/internal/webresearch/read.go":"package webresearch\n", "lycaon/internal/mcp/read.go":"package mcp\n",
+			mark: frame, "lycaon/internal/webresearch/read.go": "package webresearch\n", "lycaon/internal/mcp/read.go": "package mcp\n",
 		}},
-		{"prompt-rendering-has-no-wall-clock-calls", "internal/prompts/read.go", "package prompts\n"+clock, "Now()", "Time{}", 3, nil},
-		{"stable-prefix-has-no-silent-invalidators", "internal/coordinator/assembly/tripartite_prompt.go", "package assembly\n"+clock, "Now()", "Time{}", 3, map[string]string{
-			"lycaon/internal/coordinator/assembly/targets.go": "package assembly\ntype turnContextAssembler struct{}\nfunc (turnContextAssembler) prependTransitionInject(){}\nfunc (turnContextAssembler) appendPreHistorySystemInjects(){}\nfunc markPromptCacheBreakpoints(){}\n",
+		{"prompt-rendering-has-no-wall-clock-calls", "internal/prompts/read.go", "package prompts\n" + clock, "Now()", "Time{}", 3, nil},
+		{"stable-prefix-has-no-silent-invalidators", "internal/coordinator/assembly/tripartite_prompt.go", "package assembly\n" + clock, "Now()", "Time{}", 3, map[string]string{
+			"lycaon/internal/coordinator/assembly/targets.go":             "package assembly\ntype turnContextAssembler struct{}\nfunc (turnContextAssembler) prependTransitionInject(){}\nfunc (turnContextAssembler) appendPreHistorySystemInjects(){}\nfunc markPromptCacheBreakpoints(){}\n",
 			"lycaon/internal/coordinator/inject/execution_mode_prompt.go": "package inject\n",
 		}},
 		{"worker-planning-does-not-spawn-through-sessions", "internal/workerplan/run.go", "package workerplan\nfunc probe(s interface{ Prompt(); Send() }){ s.$() }\n", "Prompt", "Send", 2, map[string]string{
@@ -77,10 +77,10 @@ func TestPromptBoundaries(t *testing.T) {
 			"lycaon/internal/workflow/review/fanout_evidence.go": "package review\n", "lycaon/internal/session/closeoutassembly/synthesis_evidence.go": "package closeoutassembly\n",
 		}},
 		{"workflow-version-is-not-branched-on", "internal/app/use.go", "package app\nfunc probe(m struct{Version string}){ _ = m.Version == \"$\" }\n", "1.0", "", 2, map[string]string{
-			"lycaon/internal/workflow/definition/manifest.go": "package definition\n", "lycaon/internal/coordinator/anchor/binding.go":"package anchor\n",
+			"lycaon/internal/workflow/definition/manifest.go": "package definition\n", "lycaon/internal/coordinator/anchor/binding.go": "package anchor\n",
 		}},
-		{"no-program-name-floor-under-settings", "internal/settings/floor.go", "package settings\n"+floor, "tar", "mcp.tar", 2, nil},
-		{"no-program-name-floor-under-confine-and-project", "internal/confine/floor.go", "package confine\n"+floor, "tar", "mcp.tar", 2, map[string]string{
+		{"no-program-name-floor-under-settings", "internal/settings/floor.go", "package settings\n" + floor, "tar", "mcp.tar", 2, nil},
+		{"no-program-name-floor-under-confine-and-project", "internal/confine/floor.go", "package confine\n" + floor, "tar", "mcp.tar", 2, map[string]string{
 			"lycaon/internal/project/project.go": "package project\n",
 		}},
 	})
@@ -94,15 +94,15 @@ func TestCoordinatorBoundaries(t *testing.T) {
 			"package anchor\ntype MatchContext struct{Workflow, Phase string}\nfunc RunMatch(){}\nfunc probe(){ _ = MatchContext{$:\"one\"} }\n", "Workflow", "Phase", 4, nil},
 		{"publish-message-append-uses-the-stamped-copy", "internal/session/store/store.go",
 			"package store\nimport \"github.com/lycaon/lycaon/internal/events\"\ntype sqlTranscript struct{}\nfunc (sqlTranscript) AppendMessages(int,int,...int){}\nfunc probe(s sqlTranscript,p events.Publisher, m int, msgs []int){ s.AppendMessages(1,2,m); p.PublishMessageAppend(1,2,3,$) }\n",
-			"m", "msgs[0]", 5, map[string]string{"lycaon/internal/events/messages.go":"package events\ntype Publisher struct{}\nfunc (Publisher) PublishMessageAppend(int,int,int,int){}\n"}},
+			"m", "msgs[0]", 5, map[string]string{"lycaon/internal/events/messages.go": "package events\ntype Publisher struct{}\nfunc (Publisher) PublishMessageAppend(int,int,int,int){}\n"}},
 	})
 	sleep := argumentCase{"sleep-deadline-writes-stay-in-the-lease-funnel", "internal/coordinator/loopwake/deadline.go",
 		"package loopwake\ntype state struct{armed bool; until, start int}\nfunc probe(s *state){ s.$ = 0 }\n", "until", "start", 3, nil}
-	sleep.checkKey(t, forbiddencalls.Family, "probe")
+	sleep.check(t)
 	lock := argumentCase{"runtime-methods-release-deps-mu-before-engine-calls", "internal/coordinator/runtime.go",
 		"package coordinator\nimport \"sync\"\ntype engine struct{}\nfunc (engine) Call(){}\ntype Runtime struct{ depsMu sync.Mutex; assembler, kicks, board, loop engine }\nfunc (r *Runtime) probe(){ r.depsMu.Lock(); $ }\n",
 		"r.loop.Call(); r.depsMu.Unlock()", "r.depsMu.Unlock(); r.loop.Call()", 6, nil}
-	lock.checkKey(t, forbiddencalls.Family, lock.file+":probe")
+	lock.check(t)
 }
 
 func TestAgentBoundaries(t *testing.T) {
@@ -112,19 +112,19 @@ func TestAgentBoundaries(t *testing.T) {
 	const app = "internal/app/setup.go"
 	checkBoundaries(t, []argumentCase{
 		{"agent-adapters-reach-files-through-the-door", "internal/tools/native/files.go", "package native\nimport \"os\"\nfunc probe(){ _ = os.$ }\n", "ReadFile", "TempDir", 3, map[string]string{
-			"lycaon/internal/fseffect/open.go":"package fseffect\n", "lycaon/internal/tools/projectpaths/paths.go":"package projectpaths\n",
-			"lycaon/internal/httpaction/client.go":"package httpaction\n", "lycaon/internal/commandprogram/tool.go":"package commandprogram\n",
+			"lycaon/internal/fseffect/open.go": "package fseffect\n", "lycaon/internal/tools/projectpaths/paths.go": "package projectpaths\n",
+			"lycaon/internal/httpaction/client.go": "package httpaction\n", "lycaon/internal/commandprogram/tool.go": "package commandprogram\n",
 		}},
 		{"prompts-load-tool-profiles-through-declared-profiles", "internal/prompts/profile.go",
 			"package prompts\nimport s \"github.com/lycaon/lycaon/internal/sandbox\"\nfunc declaredToolProfiles(){}\nfunc probe(){ $() }\n",
-			"s.LoadToolProfiles", "declaredToolProfiles", 4, map[string]string{"lycaon/internal/sandbox/profile.go":"package sandbox\nfunc LoadToolProfiles(){}\nfunc LoadToolProfilesWithCatalog(){}\n"}},
+			"s.LoadToolProfiles", "declaredToolProfiles", 4, map[string]string{"lycaon/internal/sandbox/profile.go": "package sandbox\nfunc LoadToolProfiles(){}\nfunc LoadToolProfilesWithCatalog(){}\n"}},
 		{"session-execution-never-calls-declared-reader", "internal/session/prompts.go",
 			"package session\nimport p \"github.com/lycaon/lycaon/internal/prompts\"\nfunc probe(){ _ = p.$ }\n", "DeclaredReader", "Reader", 3, map[string]string{
-			"lycaon/internal/prompts/reader.go":"package prompts\nfunc DeclaredReader(){}\nfunc Reader(){}\n", "lycaon/internal/coordinator/core.go":"package coordinator\n",
-			"lycaon/internal/app/sessions/read.go":"package sessions\n", "lycaon/internal/toolexecution/tool.go":"package toolexecution\n",
-		}},
+				"lycaon/internal/prompts/reader.go": "package prompts\nfunc DeclaredReader(){}\nfunc Reader(){}\n", "lycaon/internal/coordinator/core.go": "package coordinator\n",
+				"lycaon/internal/app/sessions/read.go": "package sessions\n", "lycaon/internal/toolexecution/tool.go": "package toolexecution\n",
+			}},
 		{"reach-marks-produced-by-reader-held", app, "package app\nimport tc \"github.com/lycaon/lycaon/internal/toolcontract\"\nfunc probe(){ _ = tc.$ }\n", "ReachMarks", "ReachCommandMutation", 3, boundaryTree(map[string]string{
-			"lycaon/internal/toolcontract/reach.go":"package toolcontract\nfunc ReachMarks(){}\nconst ReachCommandMutation = 1\nconst ReachCommandExternalExec = 2\nconst ReachCommandNetworkEgress = 3\n",
+			"lycaon/internal/toolcontract/reach.go": "package toolcontract\nfunc ReachMarks(){}\nconst ReachCommandMutation = 1\nconst ReachCommandExternalExec = 2\nconst ReachCommandNetworkEgress = 3\n",
 		})},
 	})
 	for _, tc := range []argumentCase{
@@ -137,10 +137,10 @@ func TestAgentBoundaries(t *testing.T) {
 
 func TestLaunchBoundaries(t *testing.T) {
 	checkBoundaries(t, []argumentCase{
-		{"agent-effects-through-their-doors", "internal/tools/native/tool.go", "package native\nimport \"net/http\"\nfunc probe(){ _ = http.$ }\n", "DefaultClient","StatusOK",3, map[string]string{
-			"lycaon/internal/exec/launch.go":"package exec\nfunc HostLaunch(){}\n", "lycaon/internal/gitexec/git.go":"package gitexec\nfunc WithHostPurpose(){}\n",
-			"lycaon/internal/outboundhttp/client.go":"package outboundhttp\n", "lycaon/internal/toolexecution/use.go":"package toolexecution\n",
-			"lycaon/internal/webresearch/use.go":"package webresearch\n","lycaon/internal/httpaction/use.go":"package httpaction\n","lycaon/internal/commandprogram/use.go":"package commandprogram\n",
+		{"agent-effects-through-their-doors", "internal/tools/native/tool.go", "package native\nimport \"net/http\"\nfunc probe(){ _ = http.$ }\n", "DefaultClient", "StatusOK", 3, map[string]string{
+			"lycaon/internal/exec/launch.go": "package exec\nfunc HostLaunch(){}\n", "lycaon/internal/gitexec/git.go": "package gitexec\nfunc WithHostPurpose(){}\n",
+			"lycaon/internal/outboundhttp/client.go": "package outboundhttp\n", "lycaon/internal/toolexecution/use.go": "package toolexecution\n",
+			"lycaon/internal/webresearch/use.go": "package webresearch\n", "lycaon/internal/httpaction/use.go": "package httpaction\n", "lycaon/internal/commandprogram/use.go": "package commandprogram\n",
 		}},
 	})
 	dirs := func(names []string, body string) map[string]string {
@@ -150,19 +150,23 @@ func TestLaunchBoundaries(t *testing.T) {
 		}
 		return files
 	}
-	consumers := dirs([]string{"app/localmodels","browser","commandsurface","commandprogram","logview","portablepython","projectroot","pythonruntime","tools","toolhost"}, "package example\n")
-	consumer := argumentCase{"command-environment-platform-code-lives-in-adapters", "internal/tools/platform.go", "package example\nimport \"runtime\"\nfunc probe(){ _ = runtime.$ }\n","GOOS","Version",3,consumers}
+	consumers := dirs([]string{"app/localmodels", "browser", "commandsurface", "commandprogram", "logview", "portablepython", "projectroot", "pythonruntime", "tools", "toolhost"}, "package example\n")
+	consumer := argumentCase{"command-environment-platform-code-lives-in-adapters", "internal/tools/platform.go", "package example\nimport \"runtime\"\nfunc probe(){ _ = runtime.$ }\n", "GOOS", "Version", 3, consumers}
 	consumer.check(t)
 	const platform = "package example\nimport \"runtime\"\nvar _ = runtime.GOOS\n"
-	adapters := dirs([]string{"confine", "configlayout", "exec", "fseffect", "fspath", "gitcredential", "hostos", "hostprocess", "httpclient", "lineage", "nixgeneration", "osprocess", "pythonnative", "socketref"},platform)
+	adapters := dirs([]string{"confine", "configlayout", "exec", "fseffect", "fspath", "gitcredential", "hostos", "hostprocess", "httpclient", "lineage", "nixgeneration", "osprocess", "pythonnative", "socketref"}, platform)
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "platform-adapter-declaration-is-current")
-	for _, pair := range []struct{ source string; want invariantstest.Outcome }{{"package example\n",invariantstest.Violates},{platform,invariantstest.Passes}} {
-		files := invariantstest.With(adapters,map[string]string{"lycaon/internal/hostos/platform.go":pair.source})
-		c := invariantstest.Fixture(t,files)
-		result := invariants.Evaluate(c,rule)
-		invariantstest.Expect(t,result,pair.want,1)
+	for _, pair := range []struct {
+		source string
+		want   invariantstest.Outcome
+	}{{"package example\n", invariantstest.Violates}, {platform, invariantstest.Passes}} {
+		files := invariantstest.With(adapters, map[string]string{"lycaon/internal/hostos/platform.go": pair.source})
+		c := invariantstest.Fixture(t, files)
+		defer c.Close()
+		result := invariants.Evaluate(c, rule)
+		invariantstest.Expect(t, result, pair.want, 1)
 		if pair.want == invariantstest.Violates {
-			invariantstest.ExpectSite(t,result.Violations,"lycaon/internal/hostos",0,"hostos")
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/hostos", 0, "hostos")
 		}
 	}
 }

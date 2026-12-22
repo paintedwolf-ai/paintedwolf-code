@@ -18,6 +18,9 @@ var debugCapture = []invariants.Invariant{{
 	Name:    "debug-capture-names-live-in-debugpaths",
 	Claim:   "Capture filenames and their redirect variables are spelled once, in internal/debugpaths.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files"), invariants.Decl("internal/debugpaths", "FullDebugEnv")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/debugpaths/debugpaths.go:<package>", Reason: "the debug capture catalog declares the names and switches"},
+	},
 	Check: func(r *invariants.Run) {
 		names := map[string]bool{debugpaths.FullDebugEnv: true, debugpaths.SessionDirEnv: true}
 		files := debugpaths.Files()
@@ -84,6 +87,9 @@ var debugSwitch = []invariants.Invariant{{
 	Name:    "no-direct-debug-toggle-getenv",
 	Claim:   "Debug toggles are read through debugpaths, never os.Getenv.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/debugpaths", "FullDebugEnv")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/debugpaths/debugpaths.go:FullDebugEnabled", Reason: "reads the main switch for the shared debug gate"},
+	},
 	Check: func(r *invariants.Run) {
 		getenv := invariants.Identity{Pkg: "os", Name: "Getenv"}
 		for _, pkg := range r.TypedPackages("internal", "cmd", "pkg", "config") {
@@ -112,6 +118,9 @@ var overlayDir = []invariants.Invariant{{
 	Name:    "overlay-dir-name-has-one-definition",
 	Claim:   "Protected settings paths share one overlay directory definition.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/settingsoverlay", "DirName"), invariants.GoPath("internal/settingsoverlay/basenames.go")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/settingsoverlay/basenames.go:DirName", Reason: "defines the overlay directory name"},
+	},
 	Check: func(r *invariants.Run) {
 		name := settingsoverlay.DirName()
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
@@ -136,6 +145,9 @@ var frontendText = []invariants.Invariant{{
 	Name:    "host-markers-have-one-spelling",
 	Claim:   "Host markers have one spelling in internal/hostmarker so producers and consumers agree.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/hostmarker")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/hostmarker/hostmarker.go:<package>", Reason: "defines the markers shared by producers and consumers"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			for _, marker := range guardedMarkers {

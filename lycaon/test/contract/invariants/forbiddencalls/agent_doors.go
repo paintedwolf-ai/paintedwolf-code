@@ -155,6 +155,8 @@ const extpacksPkg = "github.com/lycaon/lycaon/internal/extpacks"
 // the workflow manifest registry are device-scoped and have no session to
 // resolve a turn view from.
 var deviceCatalogBoundaries = []invariants.Exemption{
+	{Key: "internal/extpacks/active.go", Reason: "CatalogForConsumers resolves the device catalog"},
+	{Key: "internal/extpacks/extpacks.go", Reason: "DiscoverStock uses the active device catalog for authoring tools"},
 	{Key: "internal/app/configuration/catalog.go", Reason: "device catalog composition"},
 	{Key: "internal/app/build_server.go", Reason: "server composition"},
 	{Key: "internal/app/workflows/build.go", Reason: "the device-scoped workflow registry"},
@@ -258,6 +260,11 @@ var extensionTransactions = []invariants.Invariant{{
 	Claim:   "After resolve, loaders compile from the catalog's captured unit bytes, so a catalog revision binds what they load.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "DiscoverStockContent"), invariants.Func("internal/extpacks", "KindDirs")},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/extpacks/discover_all.go", Reason: "assembles candidate content before resolve"},
+		{Key: "internal/extpacks/discover_state.go", Reason: "builds the candidate from device state"},
+		{Key: "internal/extpacks/load.go", Reason: "resolves the stock catalog from bundled content"},
+		{Key: "internal/extpacks/package_transaction.go", Reason: "looks up a stock version while preparing the package transaction"},
+		{Key: "internal/extpacks/release_resolver.go", Reason: "checks stock requirements during resolution"},
 		{Key: "internal/prompts/bundled_layout.go", Reason: "reserved `_` template includes have no unit id"},
 		{Key: "internal/prompts/persona_contract.go", Reason: "reserved persona-contract definition"},
 		{Key: "internal/workflowvalidate/checks_closure.go", Reason: "author-ref existence probe"},
@@ -288,6 +295,9 @@ var promptReader = []invariants.Invariant{{
 		invariants.Func("internal/prompts", "declaredToolProfiles"),
 		invariants.Func("internal/sandbox", "LoadToolProfiles"),
 		invariants.Func("internal/sandbox", "LoadToolProfilesWithCatalog"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/prompts/reader_facts.go:declaredToolProfiles", Reason: "loads the declared profiles for the prompt reader"},
 	},
 	Check: func(r *invariants.Run) {
 		targets := []invariants.Identity{
@@ -324,6 +334,11 @@ var promptReader = []invariants.Invariant{{
 		invariants.Decl("internal/toolcontract", "ReachCommandMutation"),
 		invariants.Decl("internal/toolcontract", "ReachCommandExternalExec"),
 		invariants.Decl("internal/toolcontract", "ReachCommandNetworkEgress"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/prompts/reader.go:readerProfileHeldSet", Reason: "composes the command marks in the held tool set"},
+		{Key: "internal/prompts/reader_test.go:TestReaderHeldComposesOfferedToolsAndReachMarks", Reason: "computes the expected marks for the held set"},
+		{Key: "internal/toolcontract/command_reach.go:ReachMarks", Reason: "defines the mark set shared with the prompt reader"},
 	},
 	Check: func(r *invariants.Run) {
 		reachMarksTarget := invariants.Identity{Pkg: toolcontractPkg, Name: "ReachMarks"}

@@ -39,6 +39,9 @@ var prompts = []invariants.Invariant{{
 	Name:    "retrieval-marker-has-one-implementation",
 	Claim:   "The retrieval delimiter has one implementation, a second would be a second boundary for the model to learn.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/datamark", "Frame")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/datamark/datamark.go:Frame", Reason: "constructs the shared retrieval frame"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			if offset := bytes.IndexAny(f.Bytes(), "⟪⟫"); offset >= 0 {
@@ -209,6 +212,15 @@ var workflowVersion = []invariants.Invariant{{
 	Name:    "workflow-version-is-not-branched-on",
 	Claim:   "Workflow version is metadata and does not select execution behavior.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/workflow/definition"), invariants.Package("internal/coordinator/anchor")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/eval/toolusage/generate.go:startWorkflowRequest", Reason: "checks that the harness started the requested workflow"},
+		{Key: "internal/eval/toolusage/suite_workflow_execution.go:runWorkflowScenario", Reason: "checks that the scenario ran the requested workflow"},
+		{Key: "internal/releasecontract/pack_versions.go:checkPackFactFloor", Reason: "validates release version floors"},
+		{Key: "internal/releasecontract/release_check.go:checkReleasedWorkflow", Reason: "validates changes to released workflow manifests"},
+		{Key: "internal/timelinearchive/timelinearchivetest/archive.go:Unpack", Reason: "validates a timeline archive format version"},
+		{Key: "internal/workflow/definition/manifest_tier.go:ValidateAmbientAttachBijection", Reason: "verifies the ambient workflow binding against the manifest"},
+		{Key: "internal/workflow/invoke_child.go:InvokeChild", Reason: "matches an existing child run to the requested workflow identity"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {

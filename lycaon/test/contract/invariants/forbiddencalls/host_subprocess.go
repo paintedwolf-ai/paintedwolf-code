@@ -220,8 +220,8 @@ func platformDirAnchors(dirs []string) []invariants.Anchor {
 }
 
 type platformFinding struct {
-	pos token.Pos
-	key string
+	pos  token.Pos
+	key  string
 	what string
 }
 
