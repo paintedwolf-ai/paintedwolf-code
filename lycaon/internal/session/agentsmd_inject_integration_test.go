@@ -155,14 +155,14 @@ func TestSessionWarmIncludesAgentsMDIndex(t *testing.T) {
 
 func TestManagerEffectiveLimitsUsesProjectOverlay(t *testing.T) {
 	projectDir := t.TempDir()
-	lycaonDir := filepath.Join(projectDir, settingsoverlay.DirName())
-	if err := os.MkdirAll(lycaonDir, 0o755); err != nil {
+	limitsPath := settingsoverlay.ProjectOverlayPath(projectDir, settingsoverlay.BasenameLimits)
+	if err := os.MkdirAll(filepath.Dir(limitsPath), 0o755); err != nil {
 		testutil.FailErr(t, "create directory", err)
 	}
 	overlay := settings.SessionLimits{MaxIterations: 2, SpendCeilingEnabled: true, SessionSpendCeilingUSD: 1}
 	data, err := yaml.Marshal(overlay)
 	testutil.FailErr(t, "yaml.Marshal failed", err)
-	if err := os.WriteFile(filepath.Join(lycaonDir, settingsoverlay.BasenameLimits), data, 0o600); err != nil {
+	if err := os.WriteFile(limitsPath, data, 0o600); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
 
