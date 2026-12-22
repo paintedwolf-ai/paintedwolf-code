@@ -1,5 +1,7 @@
 steps:
-  - tool: "command"
+  - when: 'paintedwolf.database_discovery != ""'
+    program: ["sqlite3", "-readonly", "{{ paintedwolf.database_discovery }}", "SELECT scan_id, scanner, state FROM scan_runs ORDER BY started_at DESC LIMIT 20"]
+    operands: [2]
     complete: true
-    say: "Otherwise query `scan_runs` in the root database (`SELECT scan_id, scanner, state FROM scan_runs ORDER BY started_at DESC LIMIT 20`), or use `per_scan[].scan_id` from a `scan_pack` result, then retry with the full scan ID."
+    say: "Otherwise list scans in the root database with {% if load %}{{ load }}, then {% endif %}{{ call }}, or use `per_scan[].scan_id` from a `scan_pack` result, then retry with the full scan ID."
     otherwise: "Otherwise use `per_scan[].scan_id` from a `scan_pack` result, then retry with the full scan ID."
