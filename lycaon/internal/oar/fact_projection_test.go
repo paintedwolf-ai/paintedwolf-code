@@ -261,8 +261,8 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 			seenFixes[fix] = route
 			fixes[route] = fix
 		}
-		if len(fixes) != len(routes) {
-			t.Fatalf("verified %d routes, want %d", len(fixes), len(routes))
+		if len(fixes) != len(pythonOutsideReadRoutes) {
+			t.Fatalf("verified %d routes, want %d", len(fixes), len(pythonOutsideReadRoutes))
 		}
 	})
 
