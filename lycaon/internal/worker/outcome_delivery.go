@@ -275,11 +275,7 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 			return fmt.Errorf("deliver completion for %s: %w", task.ID, err)
 		}
 	case api.WorkerStatusFailed:
-		msg := strings.TrimSpace(task.Error)
-		if task.Failure != nil && strings.TrimSpace(task.Failure.Message) != "" {
-			msg = strings.TrimSpace(task.Failure.Message)
-		}
-		if err := p.Outcomes.OnWorkerFailed(ctx, task.ID, errors.New(msg)); err != nil {
+		if err := p.Outcomes.OnWorkerFailed(ctx, task.ID, errors.New(strings.TrimSpace(task.Error))); err != nil {
 			return fmt.Errorf("deliver failure for %s: %w", task.ID, err)
 		}
 	case api.WorkerStatusCanceled:

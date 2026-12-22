@@ -30,22 +30,30 @@ var processLifetime = []invariants.Invariant{{
 	Name:    "program-lookups-use-the-resolved-path",
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "LookPath"), invariants.Func("internal/exec", "EffectivePathValue")},
 	Check: func(r *invariants.Run) {
+		lookPath := invariants.Identity{Pkg: "os/exec", Name: "LookPath"}
+		envTargets := []invariants.Identity{
+			{Pkg: "os", Name: "Getenv"},
+			{Pkg: "os", Name: "LookupEnv"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			if invariants.Under(f, "internal/exec", "internal/confine") {
 				continue
 			}
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg == "os/exec" && name == "LookPath" {
-					r.ReportAt(sel.Pos(), "os/exec.LookPath searches the process PATH; use internal/exec")
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "os/exec.LookPath searches the process PATH; use internal/exec")
+			}, lookPath)
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall {
+					// Call-only: value uses (such as an injected lookup) have no argument to inspect.
+					return
 				}
-			})
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				if pkg == "os" && (name == "Getenv" || name == "LookupEnv") && len(call.Args) > 0 {
+				call := ref.Node.(*ast.CallExpr)
+				if len(call.Args) > 0 {
 					if value, _ := invariants.StringLit(call.Args[0]); value == "PATH" {
-						r.ReportAt(call.Pos(), "os.%s(\"PATH\") reads the process PATH; use exec.EffectivePathValue", name)
+						r.ReportAt(call.Pos(), "os.%s(\"PATH\") reads the process PATH; use exec.EffectivePathValue", ref.Object.Name)
 					}
 				}
-			})
+			}, envTargets...)
 		}
 	},
 }}
@@ -193,7 +201,9 @@ var workerViews = []invariants.Invariant{{
 		dirs := []string{"internal/workspace", "internal/worker", "internal/session", "internal/tools", "internal/toolhost",
 			"internal/layeredfs/consumer", "internal/api/sourceapi"}
 		for _, f := range r.GoFiles(invariants.Production, dirs...) {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
+			// Match zero-arg Sync and Mmap by name so interfaces and other types
+			// carrying these methods are caught alongside os.File and syscall/unix.
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if name := invariants.CalleeName(call); name == "Sync" && len(call.Args) == 0 || name == "Mmap" {
 					r.ReportAt(call.Pos(), "%s on a view path consumer; flush through internal/fssync and map nothing", name)
 				}
