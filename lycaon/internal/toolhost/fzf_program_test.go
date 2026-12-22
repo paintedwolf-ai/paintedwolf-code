@@ -695,3 +695,99 @@ func TestToolhostFzfSortOptionalNumericBindingAndClassification(t *testing.T) {
 		})
 	}
 }
+
+func TestToolhostFzfPipelineRefusalPreservedAcrossStageOrderings(t *testing.T) {
+	t.Setenv("PATH", "")
+
+	cases := []struct {
+		name     string
+		stage1   string
+		wantCode string
+		wantPath string
+	}{
+		{
+			name:     "with_shell_option_unsupported",
+			stage1:   "fzf --with-shell 'sh -c' -f crsbr",
+			wantCode: "COMMAND_OPTION_UNSUPPORTED",
+		},
+		{
+			name:     "missing_option_file_not_found",
+			stage1:   "FZF_DEFAULT_OPTS_FILE=missing.opts fzf -f alpha",
+			wantCode: "READ_PATH_NOT_FOUND",
+			wantPath: "missing.opts",
+		},
+	}
+
+	for _, tc := range cases {
+		for _, stage1First := range []bool{false, true} {
+			orderName := "stage0_first"
+			if stage1First {
+				orderName = "stage1_refuses_first"
+			}
+			t.Run(tc.name+"/"+orderName, func(t *testing.T) {
+				env := newPipeSemanticsEnv(t)
+				testutil.FailErr(t, "write in.txt", os.WriteFile(filepath.Join(env.Dir, "in.txt"), []byte("crossbar.ts\n"), 0o600))
+				if stage1First {
+					installFzfStage0ClosedPipeBarrier(env)
+				}
+				out, err := env.Call(t, t.Context(), "{ cat in.txt; printf 'crossbar.ts\\n'; } | "+tc.stage1)
+				if err != nil {
+					var rej *toolrejection.ToolReject
+					if !errors.As(err, &rej) || rej.Code != tc.wantCode {
+						t.Fatalf("%s/%s: err = %v, want structured %s", tc.name, orderName, err, tc.wantCode)
+					}
+					if tc.wantPath != "" {
+						if gotPath, _ := rej.Data["path"].(string); gotPath != tc.wantPath {
+							t.Fatalf("%s/%s: path = %q, want %q", tc.name, orderName, gotPath, tc.wantPath)
+						}
+					}
+					return
+				}
+				res := decodePipeOutcome(t, out)
+				if res.Status == 0 || res.Stdout != "" || res.Refusal == nil || res.Refusal.Code != tc.wantCode {
+					t.Fatalf("%s/%s: outcome = %+v, want refusal %s with empty stdout", tc.name, orderName, res, tc.wantCode)
+				}
+				if tc.wantPath != "" {
+					if gotPath, _ := res.Refusal.Details["path"].(string); gotPath != tc.wantPath {
+						t.Fatalf("%s/%s: refusal path = %q, want %q", tc.name, orderName, gotPath, tc.wantPath)
+					}
+				}
+			})
+		}
+	}
+}
+
+func installFzfStage0ClosedPipeBarrier(env *pipeSemanticsEnv) {
+	baseOwners := env.Runtime.Owners
+	env.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := baseOwners(tc, paths, memory, admission)
+		if err != nil {
+			return owners, err
+		}
+		orig := owners.Natives["cat"]
+		origPrepare := orig.Prepare
+		orig.Prepare = func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := origPrepare(ctx, frame, dispatch, request)
+			if err != nil {
+				return prepared, err
+			}
+			prepared.Invoke = func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				chunk := make([]byte, 4096)
+				for {
+					if _, werr := streams.Output.Write(chunk); werr != nil || ctx.Err() != nil {
+						break
+					}
+				}
+				return toolcontract.ProducerResult{
+					Status:          0,
+					Terminal:        toolcontract.ProducerCompleted,
+					Complete:        true,
+					EffectCertainty: toolcontract.NoEffect,
+				}, nil
+			}
+			return prepared, nil
+		}
+		owners.Natives["cat"] = orig
+		return owners, nil
+	}
+}
