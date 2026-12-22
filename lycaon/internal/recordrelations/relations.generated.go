@@ -47,10 +47,10 @@ const (
 var compiled = []Relation{
 	{Name: CommandResults, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "command_execution", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"command"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"rerun_key", "command", "exit_status", "stdout_digest", "stderr_digest", "run_outcome", "runs", "observed_at"}, Arguments: nil},
 	{Name: EndpointReadiness, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "loopback_probe", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"target"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"target", "protocol", "method", "probe_generation", "ready", "status", "observed_at"}, Arguments: nil},
-	{Name: GitCommitFiles, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"sha", "path", "status", "old_path", "added", "deleted"}, Arguments: nil},
-	{Name: GitCommits, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"subject"}, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"sha", "author_time", "commit_time", "subject", "parent_count", "first_parent"}, Arguments: nil},
-	{Name: GitRefs, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"name", "kind", "sha", "is_head"}, Arguments: nil},
-	{Name: GitStatus, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"path", "index_status", "worktree_status", "has_editor_draft"}, Arguments: nil},
+	{Name: GitCommitFiles, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "sha", "path", "status", "old_path", "added", "deleted"}, Arguments: nil},
+	{Name: GitCommits, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"subject"}, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "sha", "author_time", "commit_time", "subject", "parent_count", "first_parent"}, Arguments: nil},
+	{Name: GitRefs, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "name", "kind", "sha", "is_head"}, Arguments: nil},
+	{Name: GitStatus, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "path", "index_status", "worktree_status", "has_editor_draft"}, Arguments: nil},
 	{Name: Grants, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"name", "state", "scope", "ask_required"}, Arguments: nil},
 	{Name: HeldCalls, Database: "records", Kind: "session", Owner: "held_calls", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"held_id", "tool", "state", "outcome", "rejection_codes", "stopped", "elapsed_ms", "result_handle", "started_at", "settled_at"}, Arguments: nil},
 	{Name: HostResources, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "kind", "name", "status", "host_support", "connection_mode", "access_policy", "required_grant"}, Arguments: nil},
@@ -122,6 +122,7 @@ func (r EndpointReadinessRow) isUntrusted() bool { return r.RowUntrusted }
 
 // GitCommitFilesRow is one row of git_commit_files.
 type GitCommitFilesRow struct {
+	RootId  string
 	Sha     string
 	Path    string
 	Status  string
@@ -131,12 +132,13 @@ type GitCommitFilesRow struct {
 }
 
 func (r GitCommitFilesRow) values() []any {
-	return []any{r.Sha, r.Path, r.Status, text(r.OldPath), integer(r.Added), integer(r.Deleted)}
+	return []any{r.RootId, r.Sha, r.Path, r.Status, text(r.OldPath), integer(r.Added), integer(r.Deleted)}
 }
 func (r GitCommitFilesRow) isUntrusted() bool { return false }
 
 // GitCommitsRow is one row of git_commits.
 type GitCommitsRow struct {
+	RootId      string
 	Sha         string
 	AuthorTime  string
 	CommitTime  string
@@ -148,23 +150,25 @@ type GitCommitsRow struct {
 }
 
 func (r GitCommitsRow) values() []any {
-	return []any{r.Sha, r.AuthorTime, r.CommitTime, r.Subject, r.ParentCount, text(r.FirstParent)}
+	return []any{r.RootId, r.Sha, r.AuthorTime, r.CommitTime, r.Subject, r.ParentCount, text(r.FirstParent)}
 }
 func (r GitCommitsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // GitRefsRow is one row of git_refs.
 type GitRefsRow struct {
+	RootId string
 	Name   string
 	Kind   string
 	Sha    string
 	IsHead int64
 }
 
-func (r GitRefsRow) values() []any     { return []any{r.Name, r.Kind, r.Sha, r.IsHead} }
+func (r GitRefsRow) values() []any     { return []any{r.RootId, r.Name, r.Kind, r.Sha, r.IsHead} }
 func (r GitRefsRow) isUntrusted() bool { return false }
 
 // GitStatusRow is one row of git_status.
 type GitStatusRow struct {
+	RootId         string
 	Path           string
 	IndexStatus    string
 	WorktreeStatus string
@@ -172,7 +176,7 @@ type GitStatusRow struct {
 }
 
 func (r GitStatusRow) values() []any {
-	return []any{r.Path, r.IndexStatus, r.WorktreeStatus, r.HasEditorDraft}
+	return []any{r.RootId, r.Path, r.IndexStatus, r.WorktreeStatus, r.HasEditorDraft}
 }
 func (r GitStatusRow) isUntrusted() bool { return false }
 

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -43,6 +44,12 @@ type DatabaseView struct {
 }
 
 func (v *DatabaseView) Identity() graph.Identity { return v.IdentityValue }
+
+// HasGitRepository reports whether this root resides in a Git repository.
+func (v *DatabaseView) HasGitRepository(context.Context) bool {
+	_, ok := gitrepo.Discover(v.Root.Path)
+	return ok
+}
 func (v *DatabaseView) validateScope(ctx context.Context) error {
 	scope, err := v.Boundary.CompileReadScope(ctx, v.Root.Path, v.Tools.ProfileID())
 	if err != nil || scope.Key != v.Scope.Key {

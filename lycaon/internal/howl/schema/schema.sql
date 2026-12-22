@@ -50,10 +50,10 @@ CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL,
 -- platform relation catalog, tools/record-relations.yaml. Git relations live in
 -- each root database; the rest live in the reserved records database, which this
 -- reference attaches as records. HIDDEN columns are table-valued arguments.
-CREATE TABLE git_commits(sha TEXT NOT NULL PRIMARY KEY, author_time TEXT NOT NULL, commit_time TEXT NOT NULL, subject TEXT NOT NULL, parent_count INTEGER NOT NULL, first_parent TEXT);
-CREATE TABLE git_commit_files(sha TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, old_path TEXT, added INTEGER, deleted INTEGER, PRIMARY KEY(sha,path));
-CREATE TABLE git_refs(name TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, sha TEXT NOT NULL, is_head INTEGER NOT NULL);
-CREATE TABLE git_status(path TEXT NOT NULL PRIMARY KEY, index_status TEXT NOT NULL, worktree_status TEXT NOT NULL, has_editor_draft INTEGER NOT NULL);
+CREATE TABLE git_commits(root_id TEXT NOT NULL, sha TEXT NOT NULL, author_time TEXT NOT NULL, commit_time TEXT NOT NULL, subject TEXT NOT NULL, parent_count INTEGER NOT NULL, first_parent TEXT, PRIMARY KEY(root_id,sha));
+CREATE TABLE git_commit_files(root_id TEXT NOT NULL, sha TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, old_path TEXT, added INTEGER, deleted INTEGER, PRIMARY KEY(root_id,sha,path));
+CREATE TABLE git_refs(root_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, sha TEXT NOT NULL, is_head INTEGER NOT NULL, PRIMARY KEY(root_id,name));
+CREATE TABLE git_status(root_id TEXT NOT NULL, path TEXT NOT NULL, index_status TEXT NOT NULL, worktree_status TEXT NOT NULL, has_editor_draft INTEGER NOT NULL, PRIMARY KEY(root_id,path));
 ATTACH DATABASE ':memory:' AS records;
 CREATE TABLE records.messages(message_id TEXT NOT NULL PRIMARY KEY, ord INTEGER NOT NULL, role TEXT NOT NULL, kind TEXT, worker_id TEXT, created_at TEXT NOT NULL, source_seq INTEGER NOT NULL, body TEXT NOT NULL);
 CREATE TABLE records.message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, kind TEXT NOT NULL, tool TEXT, handle_id TEXT, arguments TEXT, body TEXT, PRIMARY KEY(message_id,part_ord));
