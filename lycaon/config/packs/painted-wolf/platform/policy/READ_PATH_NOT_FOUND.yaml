@@ -9,14 +9,21 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:read
 message: read path does not exist
-what: '{{ tool }} could not open {{ paintedwolf.path }} — path does not exist in the attached folders.'
-cause: The path must name an existing file; directories and out-of-scope paths are rejected separately.
-why: Structured rejects include optional suggestions so agents can fix typos without guessing from free-form errors.
-fix: '{% if paintedwolf.can_list_dir %}Inspect the intended parent with the offered directory listing.{% endif %}{% if paintedwolf.can_find %} Use the offered file search to resolve the intended filename.{% endif %} Correct a demonstrated path mistake within the attached folders, then retry {{ tool }}. Do not create an empty substitute for missing input.'
-instead: Correct the path from observed evidence, or report the missing input
+what: '{% if paintedwolf.version_not_retained %}{{ tool }} could not open {{ paintedwolf.version_path }} — the source ledger did not retain bytes for that version of {{ paintedwolf.path }}.{% else %}{{ tool }} could not open {{ paintedwolf.path }} — path does not exist in the attached folders.{% endif %}'
+cause: '{% if paintedwolf.version_not_retained %}Version files exist only for versions whose bytes the ledger retained; absent, directory, evicted, or withheld versions have no file.{% else %}The path must name an existing file; directories and out-of-scope paths are rejected separately.{% endif %}'
+why: '{% if paintedwolf.version_not_retained %}Querying source_changes shows which recorded versions of this file have a retained version_path.{% else %}Structured rejects include optional suggestions so agents can fix typos without guessing from free-form errors.{% endif %}'
+fix: '{% if paintedwolf.version_not_retained %}Query source_changes for {{ paintedwolf.path }} where version_path IS NOT NULL to list the versions that have readable files.{% else %}{% if paintedwolf.can_list_dir %}Inspect the intended parent with the offered directory listing.{% endif %}{% if paintedwolf.can_find %} Use the offered file search to resolve the intended filename.{% endif %} Correct a demonstrated path mistake within the attached folders, then retry {{ tool }}. Do not create an empty substitute for missing input.{% endif %}'
+instead: '{% if paintedwolf.version_not_retained %}List retained versions in source_changes for this path{% else %}Correct the path from observed evidence, or report the missing input{% endif %}'
 x-paintedwolf-scenarios:
   - id: default
     vars:
       path: src/missing.go
       profile: explore_readonly
       tool: read
+  - id: version_not_retained
+    vars:
+      path: src/server.go
+      profile: explore_readonly
+      tool: read
+      version_not_retained: true
+      version_path: "@output/versions/v-old/app/src/server.go"

@@ -620,8 +620,9 @@ func (r *NativeEngineRuntime) buildPreopens(
 			Namespace:   NamespaceWorkspace,
 			Adapter:     inv.Workspace,
 			Observer:    inv.Observer,
-			Latch:       latch,
-			Meter:       meter,
+			Latch:                  latch,
+			Meter:                  meter,
+			MaterializeVersionFile: inv.MaterializeVersionFile,
 		})
 		out = append(out, nativePreopen{guestPath: r.workspaceMount, fs: wsFS})
 	}

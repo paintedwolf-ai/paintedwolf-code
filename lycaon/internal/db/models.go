@@ -1319,6 +1319,7 @@ type Projects struct {
 	CreatedAt             string         `json:"created_at"`
 	RootsGeneration       int64          `json:"roots_generation"`
 	SourceHistoryOrdinal  int64          `json:"source_history_ordinal"`
+	SourceHistoryEpoch    string         `json:"source_history_epoch"`
 	SessionCount          int64          `json:"session_count"`
 	LastSessionActivityAt sql.NullString `json:"last_session_activity_at"`
 	Starred               int64          `json:"starred"`
@@ -1875,6 +1876,8 @@ type SourceEffects struct {
 	Op              string         `json:"op"`
 	EntryKind       string         `json:"entry_kind"`
 	Ordinal         int64          `json:"ordinal"`
+	Epoch           string         `json:"epoch"`
+	ChangeClass     string         `json:"change_class"`
 	WalkVisible     int64          `json:"walk_visible"`
 	CreatedTs       string         `json:"created_ts"`
 }

@@ -15,10 +15,12 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
 
 // Resolved anchors a model path under an attached or approved root.
@@ -33,6 +35,9 @@ type Resolved struct {
 	Compressed bool
 	// ToolOutput identifies retained observations under the host's spill roots.
 	ToolOutput bool
+	// HistoricalVersion identifies a materialized @output/versions/ file.
+	// It is never credited as the current working file.
+	HistoricalVersion *sourcerelations.VersionMeta
 }
 
 // EffectLocation returns descriptor-relative path authority.
@@ -556,6 +561,37 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		}
 	}
 	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
+	var histMeta *sourcerelations.VersionMeta
+	if toolOutput && op == sandbox.PathOpRead && strings.HasPrefix(scopeRel, "versions/") {
+		var reachPtr *recordrelations.Reach
+		if b != nil {
+			visibleRoots := make(map[string]bool, len(tctx.Source.Roots))
+			for _, r := range tctx.Source.Roots {
+				if !r.Outside && r.ID != "" {
+					visibleRoots[r.ID] = true
+				}
+			}
+			top := recordrelations.Topology{
+				SessionID:    tctx.Identity.SessionID,
+				IsWorker:     tctx.Source.WorkerBranchRoot != "",
+				VisibleRoots: visibleRoots,
+			}
+			if reach, ok := b.RecordsReach(ctx, tctx.Identity.SessionID, tctx.ProfileID(), nil, nil, top); ok {
+				reachPtr = &reach
+			}
+		}
+		if _, meta, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, reachPtr, dir, scopeRel); mErr != nil {
+			if vnr, ok := sourcerelations.IsVersionNotRetained(mErr); ok {
+				return Resolved{}, true, vnr.ToolReject("read")
+			}
+			if !errors.Is(mErr, os.ErrNotExist) {
+				return Resolved{}, true, mErr
+			}
+		} else {
+			m := meta
+			histMeta = &m
+		}
+	}
 	if host := strings.TrimSpace(tctx.Host.HostDataDir); toolOutput && host != "" && dir == filepath.Clean(host) && tooloutput.IsAgentWireSpillRel(scopeRel) {
 		// Spill files keep the host-data identity their bare spelling uses.
 		rootID = hostDataRootID
@@ -563,7 +599,7 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		toolOutput = strings.HasPrefix(scopeRel, tooloutput.ToolOutputSpillDir+"/") ||
 			strings.HasPrefix(scopeRel, tooloutput.PromoteSpillDir+"/")
 	}
-	return Resolved{Abs: abs, DisplayPath: display, ScopeRel: scopeRel, Root: projectroot.RootRef{ID: rootID, Label: area, Path: filepath.Clean(dir)}, External: true, Compressed: compressed, ToolOutput: toolOutput}, true, nil
+	return Resolved{Abs: abs, DisplayPath: display, ScopeRel: scopeRel, Root: projectroot.RootRef{ID: rootID, Label: area, Path: filepath.Clean(dir)}, External: true, Compressed: compressed, ToolOutput: toolOutput, HistoricalVersion: histMeta}, true, nil
 }
 
 // sessionRel selects the host directory that owns an operand's exact path.

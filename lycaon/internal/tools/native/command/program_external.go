@@ -7,7 +7,9 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,10 +23,12 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
 
 // ExternalStages launches literal argv under the admitted boundary.
@@ -114,6 +118,9 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
 	}
 	defer cleanupProcSubst()
+	if err := materializeExternalVersionArgs(ctx, tctx, launchArgv); err != nil {
+		return externalLaunchFailure(err, refusedResult("COMMAND_RECORDS_NOT_AVAILABLE")), err
+	}
 	if _, err := tools.SaveLaunchDrafts(ctx, tctx); err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
@@ -438,4 +445,51 @@ func reachedNetworkURLs(hosts []confine.EgressHost) []string {
 		urls = appendUniqueProvenanceStrings(urls, u.String())
 	}
 	return urls
+}
+
+// materializeExternalVersionArgs writes each @output/versions/ file explicitly
+// named in an installed program's expanded arguments before launch. Paths the
+// program computes for itself are never pre-materialized.
+func materializeExternalVersionArgs(ctx context.Context, tctx tools.ToolContext, argv []string) error {
+	outputDir := strings.TrimSpace(tctx.Host.SessionOutputDir)
+	if outputDir == "" || tctx.Source.History.Files == nil || len(argv) <= 1 {
+		return nil
+	}
+	cleanOutput := filepath.Clean(outputDir)
+	for _, arg := range argv[1:] {
+		rel, ok := extractOutputVersionRel(cleanOutput, arg)
+		if !ok {
+			continue
+		}
+		_, _, err := sourcerelations.MaterializeVersionFile(ctx, tctx, nil, cleanOutput, rel)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if _, notRetained := sourcerelations.IsVersionNotRetained(err); notRetained {
+			continue
+		}
+		return err
+	}
+	return nil
+}
+
+func extractOutputVersionRel(cleanOutputDir, arg string) (string, bool) {
+	if area, rel, ok := projectroot.SessionAddress(arg); ok && area == projectroot.VirtualOutputLabel {
+		if strings.HasPrefix(rel, "versions/") {
+			return rel, true
+		}
+		return "", false
+	}
+	if !filepath.IsAbs(arg) {
+		return "", false
+	}
+	rel, err := filepath.Rel(cleanOutputDir, filepath.Clean(arg))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	slash := filepath.ToSlash(rel)
+	if strings.HasPrefix(slash, "versions/") {
+		return slash, true
+	}
+	return "", false
 }

@@ -49,6 +49,7 @@ type TxBatchCache struct {
 	freshOperations   bool
 	currentOrdinal    map[string]int64
 	dirtyOrdinal      map[string]bool
+	projectEpoch      map[string]string
 
 	operations    []db.InsertSourceOperationParams
 	files         []db.InsertSourceFileParams
@@ -71,6 +72,7 @@ func NewTxBatchCache(freshOperations bool) *TxBatchCache {
 		freshOperations:   freshOperations,
 		currentOrdinal:    make(map[string]int64),
 		dirtyOrdinal:      make(map[string]bool),
+		projectEpoch:      make(map[string]string),
 	}
 }
 
@@ -271,11 +273,11 @@ func (c *TxBatchCache) flushBufferedInserts(ctx context.Context, tx *sql.Tx) err
 	}
 	if len(c.effects) > 0 {
 		if err := execChunkedInsert(ctx, tx,
-			`INSERT INTO source_effects (id, project_id, operation_id, file_id, before_version_id, after_version_id, root_id, path, from_root_id, from_path, op, entry_kind, ordinal, walk_visible, created_ts) VALUES `,
-			`(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ``, 15, 128, len(c.effects),
+			`INSERT INTO source_effects (id, project_id, operation_id, file_id, before_version_id, after_version_id, root_id, path, from_root_id, from_path, op, entry_kind, ordinal, epoch, change_class, walk_visible, created_ts) VALUES `,
+			`(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ``, 17, 128, len(c.effects),
 			func(i int, args []any) []any {
 				e := c.effects[i]
-				return append(args, e.ID, e.ProjectID, e.OperationID, e.FileID, e.BeforeVersionID, e.AfterVersionID, e.RootID, e.Path, e.FromRootID, e.FromPath, e.Op, e.EntryKind, e.Ordinal, e.WalkVisible, e.CreatedTs)
+				return append(args, e.ID, e.ProjectID, e.OperationID, e.FileID, e.BeforeVersionID, e.AfterVersionID, e.RootID, e.Path, e.FromRootID, e.FromPath, e.Op, e.EntryKind, e.Ordinal, e.Epoch, e.ChangeClass, e.WalkVisible, e.CreatedTs)
 			}); err != nil {
 			return err
 		}

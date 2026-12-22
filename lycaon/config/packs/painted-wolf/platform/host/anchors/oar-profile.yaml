@@ -623,6 +623,10 @@ host_facts:
    type: bool
  - name: paintedwolf.database_unresolved_calls
    type: int
+ - name: paintedwolf.version_not_retained
+   type: bool
+ - name: paintedwolf.version_path
+   type: string
  - name: paintedwolf.database_visible
    type: list<string>
  - name: paintedwolf.database_visible_more
