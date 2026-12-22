@@ -27,12 +27,16 @@ func redactJSONSpans(source string) string {
 	return c.out.String()
 }
 
-func (c *captureJSON) replace(start int, value string) {
+func (c *captureJSON) replace(start int, value string) error {
 	end := int(c.decoder.InputOffset())
-	encoded, _ := json.Marshal(value)
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
 	c.out.WriteString(c.source[c.copied:start])
 	c.out.Write(encoded)
 	c.copied = end
+	return nil
 }
 
 func (c *captureJSON) value(maskStrings bool) error {
@@ -60,7 +64,7 @@ func (c *captureJSON) value(maskStrings bool) error {
 			safe = redactCaptureFloor(v)
 		}
 		if safe != v {
-			c.replace(offset+strings.IndexByte(c.source[offset:], '"'), safe)
+			return c.replace(offset+strings.IndexByte(c.source[offset:], '"'), safe)
 		}
 	}
 	return err
@@ -77,8 +81,7 @@ func (c *captureJSON) member(maskStrings bool) error {
 		if err := c.decoder.Decode(&raw); err != nil {
 			return err
 		}
-		c.replace(int(c.decoder.InputOffset())-len(raw), redacted)
-		return nil
+		return c.replace(int(c.decoder.InputOffset())-len(raw), redacted)
 	}
 	return c.value(maskStrings || secretValueMapNames[strings.ToLower(strings.TrimSpace(name))])
 }
