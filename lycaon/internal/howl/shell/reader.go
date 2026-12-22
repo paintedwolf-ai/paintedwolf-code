@@ -57,6 +57,11 @@ func OpenSession(ctx context.Context, in Invocation, readOnly bool) (*Reader, er
 	if err = sqlconn.LimitRows(s.store.c, ReaderRowLimit); err != nil {
 		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
 	}
+	if !readOnly {
+		if err = s.store.deliverIntents(ctx); err != nil {
+			return nil, &diagnostic{errors.Join(err, s.close(ctx))}
+		}
+	}
 	child, cancel := context.WithCancel(ctx)
 	return &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}, nil
 }

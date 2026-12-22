@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -24,8 +25,10 @@ func (e *CopyRefusedError) Error() string {
 
 // HostRequest represents a staged host-owned request (such as a plan edit,
 // acknowledgement, or shared finding) inside an open transaction. Requests
-// apply only when their transaction commits and are discarded on refusal.
+// persist in main.howl_outbox in the committing SQLite transaction with a
+// stable deterministic ID and are discarded on rollback or refusal.
 type HostRequest struct {
+	ID      string
 	Table   string
 	Columns []string
 	Payload map[string]any
@@ -251,17 +254,56 @@ func LookupWritableColumn(table, column string) WritableColumnSpec {
 	return WritableColumnSpec{Table: t, Column: c, Domain: CopyDomainProtected}
 }
 
-func cloneScalarValue(v any) any {
-	if b, ok := v.([]byte); ok {
-		return slices.Clone(b)
+func cloneScalarValue(v any) (any, bool) {
+	switch x := v.(type) {
+	case nil:
+		return nil, true
+	case string:
+		return x, true
+	case bool:
+		return x, true
+	case int:
+		return int64(x), true
+	case int8:
+		return int64(x), true
+	case int16:
+		return int64(x), true
+	case int32:
+		return int64(x), true
+	case int64:
+		return x, true
+	case uint:
+		if uint64(x) > math.MaxInt64 {
+			return nil, false
+		}
+		return int64(x), true
+	case uint8:
+		return int64(x), true
+	case uint16:
+		return int64(x), true
+	case uint32:
+		return int64(x), true
+	case uint64:
+		if x > math.MaxInt64 {
+			return nil, false
+		}
+		return int64(x), true
+	case float32:
+		return float64(x), true
+	case float64:
+		return x, true
+	case []byte:
+		return slices.Clone(x), true
+	default:
+		return nil, false
 	}
-	return v
 }
 
 // freezeHostRequest validates 1-to-1 key identity between req.Columns and
-// req.Payload under the shared SQLite ASCII fold, rejecting duplicate folded
-// keys or unvalidated payload entries, and returns an immutable copy with
-// freshly allocated Columns and Payload.
+// req.Payload under the shared SQLite ASCII fold, constrains every payload
+// value to the supported SQLite scalar domain (with owned []byte copies),
+// rejects duplicate folded keys or unvalidated payload entries, and returns an
+// immutable copy with freshly allocated Columns and Payload.
 func freezeHostRequest(req HostRequest) (HostRequest, bool) {
 	if req.Table == "" || len(req.Columns) == 0 || len(req.Payload) != len(req.Columns) {
 		return HostRequest{}, false
@@ -288,12 +330,17 @@ func freezeHostRequest(req HostRequest) (HostRequest, bool) {
 		if _, dup := frozenPayload[fk]; dup {
 			return HostRequest{}, false
 		}
-		frozenPayload[fk] = cloneScalarValue(v)
+		cloned, ok := cloneScalarValue(v)
+		if !ok {
+			return HostRequest{}, false
+		}
+		frozenPayload[fk] = cloned
 	}
 	if len(frozenPayload) != len(foldedCols) {
 		return HostRequest{}, false
 	}
 	return HostRequest{
+		ID:      req.ID,
 		Table:   admit.Fold(req.Table),
 		Columns: foldedCols,
 		Payload: frozenPayload,
@@ -307,12 +354,15 @@ func cloneHostRequests(reqs []HostRequest) []HostRequest {
 	out := make([]HostRequest, len(reqs))
 	for i, r := range reqs {
 		cp := HostRequest{
+			ID:      r.ID,
 			Table:   r.Table,
 			Columns: slices.Clone(r.Columns),
 			Payload: make(map[string]any, len(r.Payload)),
 		}
 		for k, v := range r.Payload {
-			cp.Payload[k] = cloneScalarValue(v)
+			if cloned, ok := cloneScalarValue(v); ok {
+				cp.Payload[k] = cloned
+			}
 		}
 		out[i] = cp
 	}
@@ -325,12 +375,8 @@ func validContentFreeValue(spec WritableColumnSpec, val any, isMintedID func(tab
 		s, ok := val.(string)
 		return ok && slices.Contains(spec.Allowed, s)
 	case CopyDomainInteger:
-		switch val.(type) {
-		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-			return true
-		default:
-			return false
-		}
+		_, ok := val.(int64)
+		return ok
 	case CopyDomainMintedID:
 		id, ok := val.(string)
 		if !ok || id == "" || isMintedID == nil {
@@ -342,17 +388,7 @@ func validContentFreeValue(spec WritableColumnSpec, val any, isMintedID func(tab
 	}
 }
 
-// IsContentFreeHostRequest reports whether req has a strict 1-to-1 column-to-
-// payload mapping under the shared SQLite ASCII fold, every written column
-// belongs to a non-protected domain in the authoritative registry, and every
-// payload value passes domain validation (closed enum membership, integer type,
-// or genuinely host-minted ID). Unknown columns, duplicate folded keys,
-// Unicode lookalikes, and unvalidated payload keys default to protected.
-func IsContentFreeHostRequest(req HostRequest, isMintedID func(table, column, id string) bool) bool {
-	frozen, ok := freezeHostRequest(req)
-	if !ok {
-		return false
-	}
+func isContentFreeFrozenRequest(frozen HostRequest, isMintedID func(table, column, id string) bool) bool {
 	for _, col := range frozen.Columns {
 		spec := LookupWritableColumn(frozen.Table, col)
 		if spec.Domain == CopyDomainProtected {
@@ -365,6 +401,34 @@ func IsContentFreeHostRequest(req HostRequest, isMintedID func(table, column, id
 	return true
 }
 
+// IsContentFreeHostRequest reports whether req has a strict 1-to-1 column-to-
+// payload mapping under the shared SQLite ASCII fold, every written column
+// belongs to a non-protected domain in the authoritative registry, and every
+// payload value is a supported scalar passing domain validation (closed enum
+// membership, integer type, or genuinely host-minted ID). Unknown columns,
+// duplicate folded keys, Unicode lookalikes, unsupported reference types, and
+// unvalidated payload keys default to protected.
+func IsContentFreeHostRequest(req HostRequest, isMintedID func(table, column, id string) bool) bool {
+	frozen, ok := freezeHostRequest(req)
+	if !ok {
+		return false
+	}
+	return isContentFreeFrozenRequest(frozen, isMintedID)
+}
+
+func (cs *CopyState) checkFrozenHostRequest(frozen HostRequest, isMintedID func(table, column, id string) bool, extraNonPersistable []string) error {
+	if cs == nil {
+		return nil
+	}
+	if isContentFreeFrozenRequest(frozen, isMintedID) {
+		if ref, ok := cs.Refused(); ok {
+			return ref
+		}
+		return nil
+	}
+	return cs.CheckWrite(frozen.Table, extraNonPersistable)
+}
+
 // CheckHostRequest enforces the saved-copy rule for a host request write
 // using the authoritative WritableColumnSpecs contract and value/ID
 // validation. Content-free writes whose values validate are permitted after a
@@ -374,11 +438,9 @@ func (cs *CopyState) CheckHostRequest(req HostRequest, isMintedID func(table, co
 	if cs == nil {
 		return nil
 	}
-	if IsContentFreeHostRequest(req, isMintedID) {
-		if ref, ok := cs.Refused(); ok {
-			return ref
-		}
-		return nil
+	frozen, ok := freezeHostRequest(req)
+	if !ok {
+		return cs.CheckWrite(admit.Fold(req.Table), extraNonPersistable)
 	}
-	return cs.CheckWrite(req.Table, extraNonPersistable)
+	return cs.checkFrozenHostRequest(frozen, isMintedID, extraNonPersistable)
 }
