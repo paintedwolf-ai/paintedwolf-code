@@ -22,5 +22,6 @@ func WiringWorkerExecutor(h *Harness) *worker.LocalWorkerExecutor {
 	if h.Workflows.Manager != nil {
 		exec.SetPhaseTouchPaths(h.Workflows.Manager.Ambient)
 	}
+	exec.SettlementRounds = h.Workers.Records
 	return exec
 }
