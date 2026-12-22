@@ -310,7 +310,15 @@ func renderCompactionUserPrompt(ctx context.Context, info SessionInfo, rows []ma
 		content, _, _, _ := projectCompactionMessage(rows[0])
 		current = content
 	}
+	fields := make([]map[string]any, 0, len(compactionSummaryFields))
+	for _, spec := range compactionSummaryFields {
+		fields = append(fields, map[string]any{
+			"name": spec.name, "min": spec.minItems, "max": spec.maxItems,
+		})
+	}
 	data := map[string]any{
+		"summary_fields":     fields,
+		"max_item_chars":     compactionSummaryItemMaxChars,
 		"current_request":    current,
 		"prior_continuation": prior,
 		"recent_messages":    rows,
