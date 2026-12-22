@@ -257,23 +257,29 @@ var person = []invariants.Invariant{{
 		invariants.Func("internal/api", "registerRootOperation"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/api/harness_control.go", Reason: "harness control plane for driven test stacks"},
-		{Key: "internal/api/harness_preparation.go", Reason: "harness control plane for driven test stacks"},
+		{Key: "internal/api/harness_control.go:registerHarnessRoutes", Reason: "harness control plane for driven test stacks"},
+		{Key: "internal/api/harness_preparation.go:registerHarnessPreparation", Reason: "harness preparation for driven test stacks"},
+		{Key: "internal/api/routes.go:registerV1Operation", Reason: "records the person action before dispatch"},
+		{Key: "internal/api/routes.go:registerRootOperation", Reason: "root-operations-are-reads checks the method of each supplied operation"},
 	},
 	Check: func(r *invariants.Run) {
-		if !callsMethod(r.FuncDecl("internal/api", "Server.registerV1Operation").Body, "recordPersonAction") {
-			r.Report("registerV1Operation must wrap every handler with recordPersonAction")
+		decl := r.Declaration("internal/api", "Server.registerV1Operation")
+		fn := r.FuncDecl("internal/api", "Server.registerV1Operation")
+		records := false
+		r.CallsTo(decl.File, fn.Body, invariants.AcceptUse("only a call establishes recording"), func(*ast.CallExpr, invariants.Identity) {
+			records = true
+		}, invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/api", Recv: "Server", Name: "recordPersonAction"})
+		if !records {
+			r.ReportKey(decl.File.Site(fn.Pos())+":record", fn.Pos(), "registerV1Operation must wrap every handler with recordPersonAction")
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
 			if f.Dir != "internal/api" {
 				continue
 			}
-			f.Funcs(func(fn *ast.FuncDecl) {
-				if fn.Name.Name == "registerV1Operation" || fn.Name.Name == "registerRootOperation" ||
-					!registersStateChangingRoute(fn.Body) || r.Exempt(f.Rel) {
-					return
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
+				if registersStateChangingRoute(r, f, call) {
+					r.ReportKey(f.Site(call.Pos()), call.Pos(), "registers a state-changing route outside registerV1Operation")
 				}
-				r.Report("%s:%s registers a state-changing route outside registerV1Operation", f.Rel, fn.Name.Name)
 			})
 		}
 	},
@@ -297,7 +303,7 @@ var person = []invariants.Invariant{{
 				for _, elt := range lit.Elts {
 					if kv, ok := elt.(*ast.KeyValueExpr); ok {
 						if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Method" {
-							methods[value.Names[0].Name], _ = invariants.StringLit(kv.Value)
+							methods[value.Names[0].Name], _ = r.StringValue(f, kv.Value, invariants.AcceptUse("root registrations reject any method that cannot be proved GET"))
 						}
 					}
 				}
@@ -322,41 +328,23 @@ var person = []invariants.Invariant{{
 	},
 }}
 
-// callsMethod reports a call to any receiver's method name below body.
-func callsMethod(body ast.Node, name string) bool {
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		if call, ok := n.(*ast.CallExpr); ok {
-			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == name {
-				found = true
-			}
-		}
-		return !found
-	})
-	return found
-}
-
-// registersStateChangingRoute finds a router registration of a literal
-// route with a state-changing method, or a non-GET Method registration.
-func registersStateChangingRoute(body ast.Node) bool {
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || found {
-			return !found
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || len(call.Args) < 2 {
-			return true
-		}
-		first, _ := invariants.StringLit(call.Args[0])
-		switch sel.Sel.Name {
-		case "Post", "Put", "Patch", "Delete":
-			found = strings.HasPrefix(first, "/")
-		case "Method", "MethodFunc":
-			found = !strings.EqualFold(first, "GET")
-		}
-		return !found
-	})
-	return found
+// A non-GET or unknown method may change state. Check the receiver first:
+// a store's Put or Delete is not a route registration.
+func registersStateChangingRoute(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr) bool {
+	name := invariants.CalleeName(call)
+	if !contains([]string{"Post", "Put", "Patch", "Delete", "Method", "MethodFunc"}, name) {
+		return false
+	}
+	id := r.ResolveCall(f, call).Object
+	if id.Pkg != "github.com/go-chi/chi/v5" || id.Recv != "Router" && id.Recv != "Mux" {
+		return false
+	}
+	first, status := r.StringValue(f, r.Argument(call, 0), invariants.AcceptUse("unknown methods and paths are treated as possible mutations below"))
+	if status != invariants.StringConstant {
+		return true
+	}
+	if name == "Method" || name == "MethodFunc" {
+		return !strings.EqualFold(first, "GET")
+	}
+	return strings.HasPrefix(first, "/")
 }

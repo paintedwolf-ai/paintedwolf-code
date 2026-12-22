@@ -133,19 +133,13 @@ var testInfrastructure = []invariants.Invariant{{
 			if invariants.Under(f, "internal/git", "internal/testutil/gittest") {
 				continue
 			}
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					return
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a command constructor value names no repository operation"), func(call *ast.CallExpr, id invariants.Identity) {
+				first := 0
+				if id.Name == "CommandContext" {
+					first++
 				}
-				call := ref.Node.(*ast.CallExpr)
-				hasGit, hasInit := false, false
-				for _, arg := range call.Args {
-					value, _ := invariants.StringLit(arg)
-					hasGit = hasGit || value == "git"
-					hasInit = hasInit || value == "init"
-				}
-				if hasGit && hasInit {
-					r.ReportAt(call.Pos(), "runs git init; use internal/testutil/gittest")
+				if initializesRepository(r, f, call, first) {
+					r.ReportKey(f.Site(call.Pos()), call.Pos(), "runs git init, use internal/testutil/gittest")
 				}
 			},
 				invariants.Identity{Pkg: "os/exec", Name: "Command"},
@@ -171,6 +165,32 @@ var testInfrastructure = []invariants.Invariant{{
 	}},
 	Check: checkHostStateAuthorityHolds,
 }}
+
+func initializesRepository(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr, first int) bool {
+	dynamic := invariants.AcceptUse("only fixed git init invocations identify fixture construction")
+	program, _ := r.StringValue(f, r.Argument(call, first), dynamic)
+	if path.Base(program) != "git" {
+		return false
+	}
+	args := call.Args[first+1:]
+	if call.Ellipsis.IsValid() {
+		list := ast.Unparen(args[0])
+		if id, ok := list.(*ast.Ident); ok {
+			list = localSingleAssignments(f.Syntax())[id.Name]
+		}
+		lit, ok := list.(*ast.CompositeLit)
+		if !ok {
+			return false
+		}
+		args = lit.Elts
+	}
+	for _, arg := range args {
+		if value, _ := r.StringValue(f, arg, dynamic); value == "init" {
+			return true
+		}
+	}
+	return false
+}
 
 const hoststateImportPath = "github.com/lycaon/lycaon/test/contract/internal/hoststate"
 
@@ -577,30 +597,17 @@ func goPaths(rels []string) []invariants.Anchor {
 }
 
 var toolIngest = []invariants.Invariant{{
-	// A tool reads a whole file only after bounding it: a stat of its size
-	// or a spill to disk in the same function.
+	// A whole-file read needs a size check on that file before the read.
 	Name:    "tool-file-ingest-is-size-bounded",
 	Anchors: []invariants.Anchor{invariants.Package("internal/tools")},
 	Check: func(r *invariants.Run) {
 		readFile := invariants.Identity{Pkg: "os", Name: "ReadFile"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
-			f.Funcs(func(fn *ast.FuncDecl) {
-				var slurps []token.Pos
-				bounded := false
-				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
-					slurps = append(slurps, ref.Pos)
-				}, readFile)
-				invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
-					if callee := invariants.CalleeName(call); callee == "Size" || strings.HasSuffix(callee, "SpillBytes") {
-						bounded = true
-					}
-				})
-				for _, pos := range slurps {
-					if !bounded {
-						r.ReportAt(pos, "%s reads a whole file without bounding its size", fn.Name.Name)
-					}
+			r.CallsTo(f, f.Syntax(), invariants.ReportUse("os.ReadFile used as a value cannot prove a size bound"), func(call *ast.CallExpr, _ invariants.Identity) {
+				if !boundedRead(r, f, call) {
+					r.ReportKey(f.Site(call.Pos()), call.Pos(), "reads a whole file without bounding its size")
 				}
-			})
+			}, readFile)
 		}
 	},
 }}

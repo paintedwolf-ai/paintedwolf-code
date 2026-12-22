@@ -228,15 +228,38 @@ var userText = []invariants.Invariant{{
 					name := invariants.CalleeName(call)
 					probes = probes || slices.Contains(userTextProbes, name) && len(call.Args) > 0 &&
 						isUserText(r, f, call.Args[0], params) && !probesNewline(name, call)
-					sinks = sinks || name == "Emit"
+					sinks = sinks || deliversGuidance(r, f, call)
 				})
 				if probes && sinks {
-					r.ReportAt(fn.Pos(), "%s probes user text and reaches a behavior sink", fn.Name.Name)
+					r.ReportKey(f.Site(fn.Pos()), fn.Pos(), "%s probes user text and reaches a behavior sink", fn.Name.Name)
 				}
 			})
 		}
 	},
 }}
+
+// Interface methods, bound method values and renamed adapters share the
+// declared anchor ID and Envelope types. A metrics Emit has neither.
+func deliversGuidance(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr) bool {
+	pkg := r.Types().Packages[f.Pkg]
+	if pkg == nil {
+		return false
+	}
+	fn := pkg.Info.TypeOf(call.Fun)
+	if fn == nil {
+		return false
+	}
+	sig, ok := fn.Underlying().(*types.Signature)
+	if !ok || sig.Params().Len() < 2 {
+		return false
+	}
+	params := sig.Params()
+	isAnchor := func(i int, name string) bool {
+		t, ok := types.Unalias(params.At(i).Type()).(*types.Named)
+		return ok && t.Obj().Pkg() != nil && t.Obj().Pkg().Path() == "github.com/lycaon/lycaon/internal/coordinator/anchor" && t.Obj().Name() == name
+	}
+	return isAnchor(params.Len()-2, "ID") && isAnchor(params.Len()-1, "Envelope")
+}
 
 func probesNewline(name string, call *ast.CallExpr) bool {
 	if name != "Contains" || len(call.Args) < 2 {

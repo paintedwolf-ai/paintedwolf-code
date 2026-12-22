@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -56,9 +57,20 @@ var security = []invariants.Invariant{{
 				if !ok || cmp.Op != token.EQL && cmp.Op != token.NEQ {
 					return true
 				}
-				if id, ok := cmp.X.(*ast.Ident); ok && id.Name == "tool" {
-					if lit, ok := invariants.StringLit(cmp.Y); ok {
-						r.ReportAt(cmp.Pos(), "gates capability preflight on the tool name %q", lit)
+				for _, side := range [][2]ast.Expr{{cmp.X, cmp.Y}, {cmp.Y, cmp.X}} {
+					id, ok := ast.Unparen(side[0]).(*ast.Ident)
+					if !ok {
+						continue
+					}
+					value, status := r.StringValue(f, side[1], invariants.AcceptUse("comparing runtime identifiers does not hardcode a tool"))
+					if status != invariants.StringConstant {
+						continue
+					}
+					// A catalog name is a tool even if the parameter was renamed.
+					// The tool parameter may also carry an extension tool.
+					if id.Name == "tool" || toolcontract.IsCatalog(value) {
+						r.ReportKey(f.Site(cmp.Pos()), cmp.Pos(), "gates capability preflight on the tool name %q", value)
+						break
 					}
 				}
 				return true
