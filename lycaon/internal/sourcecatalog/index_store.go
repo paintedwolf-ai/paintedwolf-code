@@ -99,12 +99,13 @@ type indexStore struct {
 	projections int
 	// holders counts open views that keep this root resident between reads;
 	// guarded by mu. Eviction passes over a held store.
-	holders         int
-	work            atomicWorkCounters
-	diagCancel      context.CancelFunc
-	diagDone        chan struct{}
-	diagHook        func()
-	diagBeforeAdmit func()
+	holders                int
+	work                   atomicWorkCounters
+	diagCancel             context.CancelFunc
+	diagDone               chan struct{}
+	diagHook               func()
+	diagBeforeAdmit        func()
+	walkBeforePublishFinal func()
 }
 
 // walkPolicy snapshots the latest policy without taking the store's lifecycle lock.

@@ -157,6 +157,12 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 		return err
 	}
 	w.store.mu.Lock()
+	beforeFinal := w.store.walkBeforePublishFinal
+	w.store.mu.Unlock()
+	if beforeFinal != nil {
+		beforeFinal()
+	}
+	w.store.mu.Lock()
 	// Counted before the complete generation becomes visible to readers.
 	catalogWalksCompleted.Inc(w.store.root.ID)
 	w.store.publishFinalLocked(status, epoch)
