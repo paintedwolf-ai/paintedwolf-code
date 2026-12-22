@@ -2,10 +2,12 @@ package browser
 
 import (
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 
@@ -218,31 +220,37 @@ func normalizeAssetPath(urlPath string) (string, *browserengine.RejectError) {
 	return rel, nil
 }
 
+var sanitizedAssets = map[string]struct {
+	mime     string
+	sanitize func([]byte) *browserengine.RejectError
+}{
+	".svg": {"image/svg+xml", sanitizeSVGAsset},
+	".css": {"text/css; charset=utf-8", sanitizeCSSAsset},
+}
+
 // assetContentType gates served bytes: raster images by content sniff, SVG and
 // CSS by extension plus serve-time sanitize.
 func assetContentType(rel string, body []byte) (string, *browserengine.RejectError) {
-	switch strings.ToLower(path.Ext(rel)) {
-	case ".svg":
-		if rej := sanitizeSVGAsset(body); rej != nil {
+	if asset, ok := sanitizedAssets[strings.ToLower(path.Ext(rel))]; ok {
+		if rej := asset.sanitize(body); rej != nil {
 			return "", assetReject(rej.Code, rel, rej.Data)
 		}
-		return "image/svg+xml", nil
-	case ".css":
-		if rej := sanitizeCSSAsset(body); rej != nil {
-			return "", assetReject(rej.Code, rel, rej.Data)
-		}
-		return "text/css; charset=utf-8", nil
-	default:
-		sniffed := http.DetectContentType(body)
-		base := strings.TrimSpace(strings.SplitN(sniffed, ";", 2)[0])
-		if !assetRasterMIMEs[base] {
-			return "", assetReject(policycode.RenderAssetType, rel, map[string]any{
-				"detected": base,
-				"allowed":  "png, jpeg, webp, gif, svg, css",
-			})
-		}
-		return sniffed, nil
+		return asset.mime, nil
 	}
+	sniffed := http.DetectContentType(body)
+	base := strings.TrimSpace(strings.SplitN(sniffed, ";", 2)[0])
+	if !assetRasterMIMEs[base] {
+		allowed := slices.Collect(maps.Keys(assetRasterMIMEs))
+		for _, asset := range sanitizedAssets {
+			allowed = append(allowed, asset.mime)
+		}
+		slices.Sort(allowed)
+		return "", assetReject(policycode.RenderAssetType, rel, map[string]any{
+			"detected": base,
+			"allowed":  strings.Join(allowed, ", "),
+		})
+	}
+	return sniffed, nil
 }
 
 func assetReject(code policycode.Code, rel string, data map[string]any) *browserengine.RejectError {
