@@ -52,6 +52,7 @@ func surfaceClosure(r *invariants.Run, surface string, raised map[string]bool, c
 var noticeClosure = []invariants.Invariant{{
 	// Every raised API error code is declared, and every declared code raised.
 	Name:    "api-error-codes-close-over-the-ledger",
+	Claim:   "Production API error codes and ledger entries must refer to each other.",
 	Anchors: []invariants.Anchor{invariants.Func("pkg/api", "AllApiErrorCodeValues")},
 	Check: func(r *invariants.Run) {
 		emitted := errorCodeInventory(r).emitted()
@@ -72,12 +73,14 @@ var noticeClosure = []invariants.Invariant{{
 	},
 }, {
 	Name:    "user-notice-host-error-closure",
+	Claim:   "Host error emissions and visible notices must agree.",
 	Anchors: []invariants.Anchor{invariants.Named("internal/api", "promptHostErrorCode")},
 	Check: func(r *invariants.Run) {
 		surfaceClosure(r, "host_error", errorCodeInventory(r).hostErrors, usernotice.HostErrorCodes(notices(r)), func(string) bool { return false })
 	},
 }, {
 	Name:    "user-notice-worker-failure-closure",
+	Claim:   "Worker failure emissions and visible notices must agree.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/worker", "ExecuteFailureCode")},
 	Check: func(r *invariants.Run) {
 		surfaceClosure(r, "worker_failure", errorCodeInventory(r).workerFailures, noticeSurfaceCodes(notices(r), "worker_failure"), func(string) bool { return false })
@@ -86,6 +89,7 @@ var noticeClosure = []invariants.Invariant{{
 	// HTTP notices are raised by handlers or handed to them as typed values;
 	// a few are raised outside writeError by design.
 	Name:    "user-notice-http-closure",
+	Claim:   "HTTP error emissions and visible notices must agree.",
 	Anchors: []invariants.Anchor{invariants.Dir(noticesDir)},
 	Exempt: []invariants.Exemption{
 		{Key: "outbound_secret_denied", Reason: "tool-reject facing notice; the path is tool_approval and a structured reject"},
@@ -101,6 +105,7 @@ var noticeClosure = []invariants.Invariant{{
 	// The ledger and the notice catalog list the same codes, beyond the
 	// notices raised outside the API.
 	Name:    "user-notice-ledger-is-documented",
+	Claim:   "The error code vocabulary and notice catalog must agree outside declared exceptions.",
 	Anchors: []invariants.Anchor{invariants.Func("pkg/api", "AllApiErrorCodeValues")},
 	Exempt: append([]invariants.Exemption{
 		{Key: "session_aborted", Reason: "documented user_visible:false; a host abort is not surfaced on the notice rail"},
@@ -127,6 +132,7 @@ var noticeClosure = []invariants.Invariant{{
 }, {
 	// A probe's code has a visible preflight notice.
 	Name:    "preflight-probe-codes-have-actionable-notices",
+	Claim:   "Every preflight code must have a visible preflight notice.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/preflight")},
 	Check: func(r *invariants.Run) {
 		cfg := notices(r)
@@ -141,6 +147,7 @@ var noticeClosure = []invariants.Invariant{{
 	// Every notice on the preflight surface is raised by a probe and scoped
 	// to the app, the only scope readiness renders.
 	Name:    "preflight-notices-are-raised-and-app-scoped",
+	Claim:   "Preflight notices must be raised by an app-scoped probe.",
 	Anchors: []invariants.Anchor{invariants.Dir(noticesDir)},
 	Check: func(r *invariants.Run) {
 		cfg := notices(r)
@@ -160,6 +167,7 @@ var noticeClosure = []invariants.Invariant{{
 }, {
 	// An egress failure the user should see has a visible notice.
 	Name:    "egress-failure-codes-have-notices",
+	Claim:   "Each egress failure code must have an appropriate notice.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/egressclass", "All")},
 	Check: func(r *invariants.Run) {
 		cfg := notices(r)
@@ -175,6 +183,7 @@ var noticeClosure = []invariants.Invariant{{
 }, {
 	// The demo workflows ship in the bundled catalog.
 	Name:    "bundled-catalog-ships-the-demo-workflows",
+	Claim:   "The bundled catalog must include each supported demo workflow revision.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "RegistryFromDirs")},
 	Check: func(r *invariants.Run) {
 		all := manifests(r)

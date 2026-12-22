@@ -13,6 +13,7 @@ const providerProfileDir = "internal/llm/providerprofile"
 
 var discoveryRule = invariants.Invariant{
 	Name:    "provider-discovery-strategies-have-rationale",
+	Claim:   "Declared discovery strategies and documented nonempty rationales correspond one to one.",
 	Anchors: []invariants.Anchor{invariants.Decl(providerProfileDir, "DiscoveryStrategy")},
 	Check: func(r *invariants.Run) {
 		declared := stringEnumValues(r, providerProfileDir, "DiscoveryStrategy")

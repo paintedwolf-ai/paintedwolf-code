@@ -37,6 +37,7 @@ var prompts = []invariants.Invariant{{
 	// The retrieval delimiter has one implementation; a second would be a
 	// second boundary for the model to learn.
 	Name:    "retrieval-marker-has-one-implementation",
+	Claim:   "The retrieval delimiter has one implementation, a second would be a second boundary for the model to learn.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/datamark", "Frame")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
@@ -49,6 +50,7 @@ var prompts = []invariants.Invariant{{
 	// Marking happens where content becomes a message; a handler that marks
 	// its own output caches a nonce and is wrapped twice.
 	Name:    "tool-handlers-do-not-mark-their-own-output",
+	Claim:   "Marking happens where content becomes a message, a handler that marks its own output caches a nonce and is wrapped twice.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/datamark", "Frame")},
 	Check: func(r *invariants.Run) {
 		frame := invariants.Identity{Pkg: datamarkPkg, Name: "Frame"}
@@ -62,6 +64,7 @@ var prompts = []invariants.Invariant{{
 	// Surface ids and mode refs come from the flow catalog; coordinator code
 	// names them only where the catalog is loaded and evaluated.
 	Name:    "coordinator-flow-surface-literal-containment",
+	Claim:   "Surface ids and mode refs come from the flow catalog, coordinator code names them only where the catalog is loaded and evaluated.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/coordinator/surface")},
 	Exempt:  surfaceLiteralFiles(),
 	Check: func(r *invariants.Run) {
@@ -77,6 +80,7 @@ var prompts = []invariants.Invariant{{
 	// The stable prompt prefix is cache-keyed: no clock, randomness or fresh
 	// ids, and no map iteration order.
 	Name:    "stable-prefix-has-no-silent-invalidators",
+	Claim:   "The stable prompt prefix is cache-keyed: no clock, randomness or fresh ids, and no map iteration order.",
 	Anchors: stablePrefixAnchors(),
 	Check: func(r *invariants.Run) {
 		scan := func(f *invariants.GoFile, fn *ast.FuncDecl) {
@@ -151,6 +155,7 @@ var promptInputs = []invariants.Invariant{{
 	// The prompt cache keys on rendered content; a render that reads the
 	// clock misses every time. A timestamp is an explicit parameter.
 	Name:    "prompt-rendering-has-no-wall-clock-calls",
+	Claim:   "The prompt cache keys on rendered content, a render that reads the clock misses every time.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/prompts")},
 	Check: func(r *invariants.Run) {
 		wallClockTargets := []invariants.Identity{
@@ -168,6 +173,7 @@ var promptInputs = []invariants.Invariant{{
 	// Worker planning spawns and prompts children through its ports, not
 	// the session service directly.
 	Name:    "worker-planning-does-not-spawn-through-sessions",
+	Claim:   "Worker planning spawns and prompts children through its ports, not the session service directly.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/workerplan"), invariants.Package("internal/workertopology")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/workerplan", "internal/workertopology") {
@@ -184,6 +190,7 @@ var promptInputs = []invariants.Invariant{{
 	// Synthesis reads the whole worker union; summarizing or compacting it
 	// first drops evidence the verdict cites.
 	Name:    "synthesis-evidence-is-not-summarized",
+	Claim:   "Synthesis reads the whole worker union, summarizing or compacting it first drops evidence the verdict cites.",
 	Anchors: goPaths(synthesisEvidenceFiles),
 	Check: func(r *invariants.Run) {
 		for _, rel := range synthesisEvidenceFiles {
@@ -199,6 +206,7 @@ var promptInputs = []invariants.Invariant{{
 
 var workflowVersion = []invariants.Invariant{{
 	Name:    "workflow-version-is-not-branched-on",
+	Claim:   "Workflow version is metadata and does not select execution behavior.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/workflow/definition"), invariants.Package("internal/coordinator/anchor")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {

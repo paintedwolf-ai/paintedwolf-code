@@ -23,6 +23,7 @@ var groundingEscalation = []invariants.Invariant{{
 	// mode-aware paths, and AmbientGroundingCoordinator.IsEscalated itself
 	// must guard on EscalateMode so advisory modes (warn/flag) never refuse.
 	Name: "blocking-escalation-reads-are-mode-aware",
+	Claim:   "Blocking escalation reads respect mode so advisory modes do not block.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/grounding", "StateStore.IsEscalated"),
 		invariants.Func("internal/coordinator/grounding", "AmbientGroundingCoordinator.IsEscalated"),

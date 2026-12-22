@@ -18,6 +18,7 @@ var hostDoors = []invariants.Invariant{{
 	// tree holds other writers' work, so whole-tree dirtiness is read only
 	// where it is narrowed to session authorship.
 	Name:    "dirty-tree-reaches-commits-only-through-authorship",
+	Claim:   "A commit's paths come from what this session wrote: a shared working tree holds other writers' work, so whole-tree dirtiness is read only where it is narrowed to session authorship.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/tools/native/git_commit_staging.go")},
 	Exempt:  []invariants.Exemption{{Key: "internal/tools/native/git_commit_staging.go", Reason: "narrows whole-tree dirtiness to session authorship"}},
 	Check: func(r *invariants.Run) {
@@ -36,6 +37,7 @@ var hostDoors = []invariants.Invariant{{
 	// Boot, wipe and recovery never write model policy: device configuration
 	// survives them.
 	Name:    "device-config-write-door",
+	Claim:   "Boot, wipe and recovery never write model policy: device configuration survives them.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/app"), invariants.Package("internal/bootrecovery"), invariants.Package("internal/db")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/app", "internal/bootrecovery", "internal/db") {
@@ -53,6 +55,7 @@ var hostDoors = []invariants.Invariant{{
 }, {
 	// Dotted-path reads of workflow variables go through conditions.DotPathGet.
 	Name:    "dot-path-reads-have-one-authority",
+	Claim:   "Dotted-path reads of workflow variables go through conditions.DotPathGet.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/conditions", "DotPathGet")},
 	Exempt:  []invariants.Exemption{{Key: "internal/detectionpack/action_semantics.go:lookupArgPath", Reason: "Sigma rule field lookup over model-authored tool arguments"}},
 	Check: func(r *invariants.Run) {
@@ -70,6 +73,7 @@ var hostDoors = []invariants.Invariant{{
 }, {
 	// HTTP clients carry deadlines: httpclient.Bounded, Streaming or Download.
 	Name:    "no-unbounded-http-clients",
+	Claim:   "HTTP clients carry deadlines: httpclient.Bounded, Streaming or Download.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/httpclient")},
 	Check: func(r *invariants.Run) {
 		unboundedHTTP := []invariants.Identity{
@@ -164,6 +168,7 @@ var egressSeams = []invariants.Invariant{{
 	// Web research reaches providers through the guarded transport, which
 	// resolves, admits and pins every address.
 	Name:    "provider-http-uses-the-egress-guard",
+	Claim:   "Web research reaches providers through the guarded transport, which resolves, admits and pins every address.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/egress", "PinnedTransport"), invariants.Package("internal/webresearch")},
 	Check: func(r *invariants.Run) {
 		const webresearchPkg = "github.com/lycaon/lycaon/internal/webresearch"
@@ -193,6 +198,7 @@ var egressSeams = []invariants.Invariant{{
 	// The argv tokenizer and renderer share one whitespace vocabulary,
 	// defined in internal/argv/whitespace.go.
 	Name:    "argv-has-one-whitespace-vocabulary",
+	Claim:   "The argv tokenizer and renderer share one whitespace vocabulary, defined in internal/argv/whitespace.go.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/argv/whitespace.go")},
 	Check: func(r *invariants.Run) {
 		whitespaceTargets := []invariants.Identity{
@@ -225,6 +231,7 @@ var egressSeams = []invariants.Invariant{{
 	// A suite that qualifies installed bytes is not an HTTP journey, so a
 	// security digest never selects or skips around it.
 	Name:    "installed-helper-suite-is-not-a-security-journey",
+	Claim:   "A suite that qualifies installed bytes is not an HTTP journey, so a security digest never selects or skips around it.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/test/security")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Tests, "test/security") {

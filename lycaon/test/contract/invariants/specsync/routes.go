@@ -10,11 +10,11 @@ import (
 )
 
 var routeRules = []invariants.Invariant{
-	{Name: "routes-match-the-server-both-ways", Anchors: []invariants.Anchor{openAPI, routeDoor}, Check: routesMatchTheServer},
-	{Name: "routes-have-operation-ids", Anchors: []invariants.Anchor{openAPI}, Check: routesHaveOperationIDs},
-	{Name: "bearer-security-scheme", Anchors: []invariants.Anchor{openAPI}, Check: bearerSecurityScheme},
-	{Name: "route-security", Anchors: []invariants.Anchor{openAPI}, Check: routeSecurity},
-	{Name: "client-methods-are-operations", Anchors: []invariants.Anchor{openAPI, invariants.File(clientPath)}, Check: clientMethodsAreOperations},
+	{Name: "routes-match-the-server-both-ways", Claim: "Non-stub routes and registered handlers agree in both directions.", Anchors: []invariants.Anchor{openAPI, routeDoor}, Check: routesMatchTheServer},
+	{Name: "routes-have-operation-ids", Claim: "Every documented route carries an operation ID.", Anchors: []invariants.Anchor{openAPI}, Check: routesHaveOperationIDs},
+	{Name: "bearer-security-scheme", Claim: "The root security scheme requires an HTTP bearer token.", Anchors: []invariants.Anchor{openAPI}, Check: bearerSecurityScheme},
+	{Name: "route-security", Claim: "Only health may omit bearer authentication.", Anchors: []invariants.Anchor{openAPI}, Check: routeSecurity},
+	{Name: "client-methods-are-operations", Claim: "Each client method must correspond to an operation.", Anchors: []invariants.Anchor{openAPI, invariants.File(clientPath)}, Check: clientMethodsAreOperations},
 }
 
 const clientPath = "lycaon-den/src/api/client.ts"

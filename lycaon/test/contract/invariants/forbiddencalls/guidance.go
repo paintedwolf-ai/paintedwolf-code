@@ -16,6 +16,7 @@ var guidanceEmission = []invariants.Invariant{{
 	// Agent feedback is emitted through registered hint codes and templates,
 	// never as inline prose.
 	Name: "guidance-no-inline-emission",
+	Claim:   "Agent feedback is emitted through registered hint codes and templates, never as inline prose.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/coordinator/kick", "KickEngine.QueuePendingText"),
 		invariants.Func("internal/guidance", "FormatCoordinatorNudge"),
@@ -32,6 +33,7 @@ var guidanceEmission = []invariants.Invariant{{
 }, {
 	// Tool envelope packages carry hints by registered code.
 	Name:    "tool-envelope-no-inline-hint-consts",
+	Claim:   "Tool envelope packages carry hints by registered code.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/guidance", "EnvelopeHintMessage")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/scan", "internal/repomap") {
@@ -67,6 +69,7 @@ var catalogCopy = []invariants.Invariant{{
 	// Production Go renders catalog copy instead of restating it: nothing
 	// renders both, so two copies drift apart unnoticed.
 	Name:    "production-go-holds-no-catalog-copy",
+	Claim:   "Production Go renders catalog copy instead of restating it: nothing renders both, so two copies drift apart unnoticed.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/guidance/host_markers.go", Reason: "the single spelling of markers the host writes and reads back; the catalog and the constant are one vocabulary"},
@@ -151,6 +154,7 @@ func normalizeCopy(text string) string {
 var prose = []invariants.Invariant{{
 	// The MCP CallTool error bridge reads the declared code field.
 	Name:    "mcp-error-bridge-reads-codes",
+	Claim:   "The MCP CallTool error bridge reads the declared code field.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/mcp/call_envelope.go")},
 	Check: func(r *invariants.Run) {
 		f := r.GoFile("internal/mcp/call_envelope.go")
@@ -174,6 +178,7 @@ var userTextParams = []string{"userPrompt", "userMessage", "message", "text"}
 var userText = []invariants.Invariant{{
 	// Errors are classified by sentinel and errors.Is, never by their text.
 	Name:    "no-error-text-parsing-in-coordinator-packages",
+	Claim:   "Errors are classified by sentinel and errors.Is, never by their text.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/session"), invariants.Package("internal/coordinator/loopwake"), invariants.Package("internal/workflow")},
 	Check: func(r *invariants.Run) {
 		errType := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
@@ -215,6 +220,7 @@ var userText = []invariants.Invariant{{
 }, {
 	// A string probe of the user's text never feeds a behavior sink.
 	Name:    "no-user-text-probe-to-behavior-sink",
+	Claim:   "A string probe of the user's text never feeds a behavior sink.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/session"), invariants.Package("internal/workflow")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, coordinatorScanRoots...) {

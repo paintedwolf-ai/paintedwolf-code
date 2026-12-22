@@ -13,6 +13,7 @@ var processLaunch = []invariants.Invariant{{
 	// Process starts carry launch attribution through the typed door in
 	// internal/exec; only exec and confine start natively.
 	Name:    "process-launches-use-the-typed-door",
+	Claim:   "Process starts carry launch attribution through the typed door in internal/exec, only exec and confine start natively.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "PrepareCommand"), invariants.Decl("internal/exec", "ExecOpts.Launch")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
@@ -48,6 +49,7 @@ var processLaunch = []invariants.Invariant{{
 }, {
 	// Every engine launch entry point routes through the protected broker.
 	Name: "engine-launch-doors-route-through-the-broker",
+	Claim:   "Every engine launch entry point routes through the protected broker.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/exec", "relayThroughBroker"),
 		invariants.GoPath("internal/exec/pipeline.go"),

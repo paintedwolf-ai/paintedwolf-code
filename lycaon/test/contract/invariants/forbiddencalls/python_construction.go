@@ -10,6 +10,7 @@ import (
 
 var pythonConstruction = []invariants.Invariant{{
 	Name: "portable-python-runtime-construction-verifies-the-image",
+	Claim:   "Portable Python runtime construction verifies its image before use.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/pythonruntime", "NewVerifiedRuntime"),
 		invariants.Func("internal/portablepython", "NewService"),
@@ -17,6 +18,7 @@ var pythonConstruction = []invariants.Invariant{{
 	Check: checkPythonRuntimeConstruction,
 }, {
 	Name:    "portable-python-verification-result-is-construction-local",
+	Claim:   "Image verification cannot be reused outside its runtime construction.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/pythonruntime", "verifyImageInternal")},
 	Check:   checkPythonVerificationScope,
 }}

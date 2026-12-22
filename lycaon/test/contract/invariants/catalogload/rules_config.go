@@ -47,6 +47,7 @@ var legacyPostures = []string{"plan", "implement", "delegation", "security"}
 var rulesConfig = []invariants.Invariant{{
 	// A posture rule's when keys are implemented and its posture is valid.
 	Name:    "rule-yaml-when-keys-are-implemented",
+	Claim:   "Every YAML condition key must have a registered implementation and valid value.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/rules", "RegisterRuleConditions")},
 	Check: func(r *invariants.Run) {
 		reg := ruleConditions(r)
@@ -70,6 +71,7 @@ var rulesConfig = []invariants.Invariant{{
 	// A rule's canonical when string parses, stays in the whitelist and
 	// names only known keys.
 	Name:    "rule-canonical-when-matches-the-when-keys",
+	Claim:   "Canonical conditions must use declared keys and permitted operators.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/rules", "CanonicalWhenLeaves"), invariants.Func("internal/boolexpr", "ValidateWhitelist")},
 	Check: func(r *invariants.Run) {
 		reg := ruleConditions(r)
@@ -108,6 +110,7 @@ var rulesConfig = []invariants.Invariant{{
 }, {
 	// Workflows reference only implemented plan predicates.
 	Name:    "bundled-workflows-reference-implemented-predicates",
+	Claim:   "Bundled workflow conditions must resolve to implemented predicates.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/validation", "ValidateBundled")},
 	Check: func(r *invariants.Run) {
 		manifests, err := workflowdef.RegistryFromDirs("")
@@ -121,6 +124,7 @@ var rulesConfig = []invariants.Invariant{{
 }, {
 	// A workflow agent declares its tools policy.
 	Name:    "workflow-agents-declare-a-tools-policy",
+	Claim:   "Workflow agents must explicitly declare their tool policy.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf")},
 	Check: func(r *invariants.Run) {
 		seen := 0
@@ -147,6 +151,7 @@ var rulesConfig = []invariants.Invariant{{
 }, {
 	// Manifest postures are current session postures, never phase ids.
 	Name:    "bundled-manifest-postures-are-valid",
+	Claim:   "Manifest posture values must be registered postures distinct from phase IDs and agree with the summary.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/session/posture", "ValidSessionPosture")},
 	Check: func(r *invariants.Run) {
 		reg, err := workflowdef.RegistryFromDirs("")
@@ -177,6 +182,7 @@ var rulesConfig = []invariants.Invariant{{
 	// Every gate leaf a bundled manifest uses is a registered condition, and
 	// every complete_when and gate is in the workflow vocabulary.
 	Name:    "bundled-manifest-vocabulary-is-registered",
+	Claim:   "Completion predicates and gate leaves must have registered meanings.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "CollectManifestVocabulary")},
 	Check: func(r *invariants.Run) {
 		reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})

@@ -253,9 +253,9 @@ func openAPISourceFragmentsAllLive(r *invariants.Run) {
 }
 
 var sourceRules = []invariants.Invariant{
-	{Name: "openapi-sources-have-no-orphan-definitions", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceNoOrphanDefinitions},
-	{Name: "openapi-source-refs-resolve", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceRefsResolve},
-	{Name: "openapi-source-fragments-are-live", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceFragmentsAllLive},
+	{Name: "openapi-sources-have-no-orphan-definitions", Claim: "Source definitions are reachable from the root.", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceNoOrphanDefinitions},
+	{Name: "openapi-source-refs-resolve", Claim: "Every source reference resolves to a definition.", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceRefsResolve},
+	{Name: "openapi-source-fragments-are-live", Claim: "Each source fragment contributes a reachable definition.", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceFragmentsAllLive},
 }
 
 var sourceRoot = invariants.File("docs/openapi/" + openAPISourceRoot)

@@ -29,13 +29,13 @@ import (
 // reachInvariants verify that rendered guidance names only the tools,
 // command programs, schema fields, and subjects its reader is offered.
 var reachInvariants = []invariants.Invariant{
-	{Name: "coordinator-kicks-name-only-offered-tools", Anchors: []invariants.Anchor{kickRenderer}, Check: coordinatorKicksNameOnlyOffered},
-	{Name: "phase-kicks-name-only-their-surface-tools", Anchors: []invariants.Anchor{kickRenderer, phaseSurfaceResolver}, Check: phaseKicksNameOnlyTheirSurface},
-	{Name: "worker-kicks-name-only-offered-tools", Anchors: []invariants.Anchor{kickRenderer}, Check: workerKicksNameOnlyOffered},
-	{Name: "worker-personas-name-only-offered-tools", Anchors: []invariants.Anchor{personaRenderer}, Check: workerPersonasNameOnlyOffered},
-	{Name: "skills-name-only-offered-tools", Anchors: []invariants.Anchor{invariants.Func("internal/toolvocab", "SkillToolsOfferedForReader")}, Check: skillsNameOnlyOffered},
-	{Name: "reject-copy-names-only-schema-fields", Anchors: []invariants.Anchor{invariants.Func("internal/guidance", "NewStaticRejectFormatter")}, Check: rejectCopyNamesOnlySchemaFields},
-	{Name: "phase-exits-are-callable-on-their-surface", Anchors: []invariants.Anchor{phaseSurfaceResolver, invariants.Func("internal/workflow/presentation", "ProjectPhaseExit")}, Check: phaseExitsAreCallable},
+	{Name: "coordinator-kicks-name-only-offered-tools", Claim: "Coordinator instructions name only available tools so every suggested action can run.", Anchors: []invariants.Anchor{kickRenderer}, Check: coordinatorKicksNameOnlyOffered},
+	{Name: "phase-kicks-name-only-their-surface-tools", Claim: "Phase instructions name only tools available on that surface so each step is actionable.", Anchors: []invariants.Anchor{kickRenderer, phaseSurfaceResolver}, Check: phaseKicksNameOnlyTheirSurface},
+	{Name: "worker-kicks-name-only-offered-tools", Claim: "Worker instructions name only offered tools so workers can follow them.", Anchors: []invariants.Anchor{kickRenderer}, Check: workerKicksNameOnlyOffered},
+	{Name: "worker-personas-name-only-offered-tools", Claim: "Worker personas describe only available tools so workers can follow their instructions.", Anchors: []invariants.Anchor{personaRenderer}, Check: workerPersonasNameOnlyOffered},
+	{Name: "skills-name-only-offered-tools", Claim: "Skills name only granted tools so their steps are actionable.", Anchors: []invariants.Anchor{invariants.Func("internal/toolvocab", "SkillToolsOfferedForReader")}, Check: skillsNameOnlyOffered},
+	{Name: "reject-copy-names-only-schema-fields", Claim: "Static rejection cards must refer to accepted schema fields.", Anchors: []invariants.Anchor{invariants.Func("internal/guidance", "NewStaticRejectFormatter")}, Check: rejectCopyNamesOnlySchemaFields},
+	{Name: "phase-exits-are-callable-on-their-surface", Claim: "Every manifest phase exit channel must be present in its surface plan.", Anchors: []invariants.Anchor{phaseSurfaceResolver, invariants.Func("internal/workflow/presentation", "ProjectPhaseExit")}, Check: phaseExitsAreCallable},
 }
 
 var phaseSurfaceResolver = invariants.Func("internal/workflow/definition", "ResolveSurfaceBinding")

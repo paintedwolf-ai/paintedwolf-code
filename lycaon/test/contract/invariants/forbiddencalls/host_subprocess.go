@@ -75,6 +75,7 @@ var hostSubprocess = []invariants.Invariant{{
 	// Host subprocesses come from a closed, reasoned inventory, and none
 	// shells out for an operation implemented natively.
 	Name:    "host-subprocess-inventory",
+	Claim:   "Host subprocesses come from a closed, reasoned inventory, and none shells out for an operation implemented natively.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "HostLaunch")},
 	Exempt:  approvedHostLaunches,
 	Check: func(r *invariants.Run) {
@@ -193,6 +194,7 @@ var (
 var platform = []invariants.Invariant{{
 	// The command environment's platform code lives in the declared adapters.
 	Name:    "command-environment-platform-code-lives-in-adapters",
+	Claim:   "The command environment's platform code lives in the declared adapters.",
 	Anchors: platformDirAnchors(platformConsumers),
 	Check: func(r *invariants.Run) {
 		for _, finding := range platformFindings(r, platformConsumers) {
@@ -203,6 +205,7 @@ var platform = []invariants.Invariant{{
 	// Every declared adapter exists outside the consumers and carries
 	// platform code, so declaring a consumer cannot satisfy the rule.
 	Name:    "platform-adapter-declaration-is-current",
+	Claim:   "Every declared adapter exists outside the consumers and carries platform code, so declaring a consumer cannot satisfy the rule.",
 	Anchors: platformDirAnchors(platformAdapters),
 	Check: func(r *invariants.Run) {
 		for _, adapter := range platformAdapters {

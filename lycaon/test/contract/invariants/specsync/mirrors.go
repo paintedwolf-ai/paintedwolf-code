@@ -40,17 +40,17 @@ const (
 )
 
 var mirrorRules = []invariants.Invariant{
-	{Name: "config-root-names-mirror-across-surfaces", Anchors: []invariants.Anchor{invariants.File("lycaon-den/shared/brand.ts"), invariants.File("lycaon-den/src-tauri/src/config_dir.rs"), invariants.File("scripts/config-dir.sh")}, Check: configRootNamesMirror},
-	{Name: "operations-declare-person-action", Anchors: []invariants.Anchor{openAPI}, Check: operationsDeclarePersonAction},
-	{Name: "workflow-vocabulary-export-validates", Anchors: []invariants.Anchor{invariants.File(vocabularySchemaPath), invariants.File(vocabularyCatalogPath)}, Check: workflowVocabularyValidates},
-	{Name: "generated-client-notices-match-the-catalog", Anchors: []invariants.Anchor{invariants.File(clientNoticesPath)}, Check: generatedClientNoticesMatch},
-	{Name: "contribution-shell-vocabularies-match-den", Anchors: []invariants.Anchor{invariants.Decl("internal/contribution", "focusRegions")}, Check: contributionVocabulariesMatchDen},
-	{Name: "den-types-are-generated-only", Anchors: []invariants.Anchor{denTypes}, Check: denTypesAreGeneratedOnly},
-	{Name: "api-error-codes-map-to-one-status", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesMapToOneStatus},
-	{Name: "api-error-codes-are-snake-case", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesAreSnakeCase},
-	{Name: "startup-phases-agree", Anchors: []invariants.Anchor{invariants.File(rustStartupPath), invariants.File(tsStartupPath)}, Check: startupPhasesAgree},
-	{Name: "web-research-catalog-matches-den", Anchors: []invariants.Anchor{invariants.File(webResearchCatalogPath)}, Check: webResearchCatalogMatchesDen},
-	{Name: "event-schemas-follow-the-topic-vocabulary", Anchors: []invariants.Anchor{invariants.File(eventTopicVocabPath), invariants.Dir(eventSchemasDir)}, Check: eventSchemasFollowTopics},
+	{Name: "config-root-names-mirror-across-surfaces", Claim: "Configuration root names must agree across surfaces.", Anchors: []invariants.Anchor{invariants.File("lycaon-den/shared/brand.ts"), invariants.File("lycaon-den/src-tauri/src/config_dir.rs"), invariants.File("scripts/config-dir.sh")}, Check: configRootNamesMirror},
+	{Name: "operations-declare-person-action", Claim: "Writes declare a person action policy and reads omit it.", Anchors: []invariants.Anchor{openAPI}, Check: operationsDeclarePersonAction},
+	{Name: "workflow-vocabulary-export-validates", Claim: "The workflow export and shipped snapshot satisfy the schema and agree on entry count.", Anchors: []invariants.Anchor{invariants.File(vocabularySchemaPath), invariants.File(vocabularyCatalogPath)}, Check: workflowVocabularyValidates},
+	{Name: "generated-client-notices-match-the-catalog", Claim: "Client notice constants match their catalog.", Anchors: []invariants.Anchor{invariants.File(clientNoticesPath)}, Check: generatedClientNoticesMatch},
+	{Name: "contribution-shell-vocabularies-match-den", Claim: "Contribution vocabularies must match the Den shell.", Anchors: []invariants.Anchor{invariants.Decl("internal/contribution", "focusRegions")}, Check: contributionVocabulariesMatchDen},
+	{Name: "den-types-are-generated-only", Claim: "Den wire types come from the generated module.", Anchors: []invariants.Anchor{denTypes}, Check: denTypesAreGeneratedOnly},
+	{Name: "api-error-codes-map-to-one-status", Claim: "Each API error maps to one status matching the generated table.", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesMapToOneStatus},
+	{Name: "api-error-codes-are-snake-case", Claim: "API error codes use lowercase snake case.", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesAreSnakeCase},
+	{Name: "startup-phases-agree", Claim: "Host, Rust and TypeScript agree on startup phase order.", Anchors: []invariants.Anchor{invariants.File(rustStartupPath), invariants.File(tsStartupPath)}, Check: startupPhasesAgree},
+	{Name: "web-research-catalog-matches-den", Claim: "Den providers and roles match the research catalog.", Anchors: []invariants.Anchor{invariants.File(webResearchCatalogPath)}, Check: webResearchCatalogMatchesDen},
+	{Name: "event-schemas-follow-the-topic-vocabulary", Claim: "Generated event schemas match topics and payload references.", Anchors: []invariants.Anchor{invariants.File(eventTopicVocabPath), invariants.Dir(eventSchemasDir)}, Check: eventSchemasFollowTopics},
 }
 
 // The config directory names and overlay helpers configdir defines are
