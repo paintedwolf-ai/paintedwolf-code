@@ -16,7 +16,7 @@ import (
 
 // Reopen the source after SQL commit. The graph validates the snapshot and
 // binding set; the host independently acquires exact destination revisions.
-func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.Broker, revisions native.ExecutionRevisions, allow bool) (*workspace.Reviews, error) {
+func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.Broker, revisions native.ExecutionRevisions, allow bool, tool string) (*workspace.Reviews, error) {
 	var propose workspace.Propose
 	if allow && !tc.Source.ReadOnly && !tc.Source.AskMode {
 		propose = func(ctx context.Context, in relation.Intent) (_ relation.Preview, _ []string, proposalErr error) {
@@ -54,7 +54,14 @@ func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.B
 			return preview, bases, lease.Validate(ctx)
 		}
 	}
-	return tc.Host.Databases.Reviews(entry.Key, projectpaths.DatabaseBudget{Memory: revisions.Memory}, propose)
+	reviews, err := tc.Host.Databases.Reviews(entry.Key, projectpaths.DatabaseBudget{Memory: revisions.Memory}, propose)
+	if err != nil {
+		return nil, err
+	}
+	if allow && !tc.Source.ReadOnly && !tc.Source.AskMode && tc.Source.SourceMutations != nil && tool != "" {
+		reviews.WithPublish(revisions.PublishAgentDatabaseChanges(tc, entry, tool)).WithObserve(native.ObserveReviewedPublication(tc, entry))
+	}
+	return reviews, nil
 }
 
 // PersonDatabaseReviews opens a fresh graph view for a stored intent after
@@ -67,5 +74,5 @@ func PersonDatabaseReviews(ctx context.Context, tc tools.ToolContext, entry work
 	if err != nil {
 		return nil, err
 	}
-	return databaseReviews(tc, entry, broker, revisions, true)
+	return databaseReviews(tc, entry, broker, revisions, true, "")
 }

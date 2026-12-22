@@ -52,7 +52,6 @@ func openReader(ctx context.Context, in Invocation, readonly bool) (*Reader, err
 		return nil, fail(Admission, "single database required")
 	}
 	in.Stdout, in.Stderr = io.Discard, io.Discard
-	in.Previews = nil
 	in.AdmitWrite = nil
 	s, err := openWorkspace(ctx, in, in.Args[0], readonly)
 	if err != nil {
@@ -60,6 +59,13 @@ func openReader(ctx context.Context, in Invocation, readonly bool) (*Reader, err
 	}
 	if !readonly && !s.store.isStaged() {
 		return nil, &diagnostic{errors.Join(fail(Admission, errNotStaged.Error()), s.close(ctx))}
+	}
+	if !readonly {
+		if err := s.store.deliverIntents(ctx); err != nil {
+			if !IsDurableOutcome(err) {
+				return nil, &diagnostic{errors.Join(err, s.close(ctx))}
+			}
+		}
 	}
 	child, cancel := context.WithCancel(ctx)
 	r := &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}

@@ -29,10 +29,46 @@ func TestManifest(t *testing.T) {
 			}
 		}
 	}
-	for name, kind := range map[string]Kind{"calls": Graph, "dependencies": View, "base_calls": Graph, "howl.investigations": Catalog, "rename_requests": Intent} {
+	for name, kind := range map[string]Kind{"calls": Graph, "dependencies": View, "base_calls": Graph, "howl.investigations": Catalog} {
 		if names[name].Kind != kind {
 			t.Errorf("wrong ownership for %s", name)
 		}
+	}
+	declared := IntentTables()
+	if len(declared) == 0 {
+		t.Fatal("IntentTables must not be empty")
+	}
+	declaredSet := map[string]IntentTable{}
+	for _, intent := range declared {
+		declaredSet[intent.Name] = intent
+		if names[intent.Name].Kind != Intent {
+			t.Errorf("declared intent %s not classified as Intent (got %v)", intent.Name, names[intent.Name].Kind)
+		}
+		if !IsIntentTable(intent.Name) || !IsIntentTable(strings.ToUpper(intent.Name)) {
+			t.Errorf("IsIntentTable(%q) = false", intent.Name)
+		}
+		if IntentRequiresSnapshot(intent.Name) != intent.RequiresSnapshot {
+			t.Errorf("IntentRequiresSnapshot(%q) mismatch", intent.Name)
+		}
+	}
+	for _, o := range objects {
+		if o.Kind == Intent {
+			if _, ok := declaredSet[o.Name]; !ok {
+				t.Errorf("schema Intent object %s missing from IntentTables", o.Name)
+			}
+		}
+	}
+	for _, lookalike := range []string{"notes", " rename_requests ", "rename_requests ", " apply_requests", "rename_reque\u017fts", "apply_reque\u017fts"} {
+		if IsIntentTable(lookalike) || IntentRequiresSnapshot(lookalike) {
+			t.Errorf("non-intent identifier %q must not classify as an intent table", lookalike)
+		}
+	}
+	if FoldIdentifier("RENAME_REQUESTS") != "rename_requests" || FoldIdentifier(" rename_requests ") != " rename_requests " || FoldIdentifier("rename_reque\u017fts") != "rename_reque\u017fts" {
+		t.Error("FoldIdentifier must apply SQLite ASCII-only folding preserving whitespace and non-ASCII runes")
+	}
+	declared[0].Name = "mutated"
+	if IntentTables()[0].Name == "mutated" {
+		t.Error("IntentTables mutation escaped caller")
 	}
 	objects[0].Columns[0].Name = "edited"
 	again, err := Objects()

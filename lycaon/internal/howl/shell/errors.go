@@ -59,6 +59,58 @@ func classify(kind ErrorKind, err error) error {
 	}
 	return &failure{kind, err}
 }
+
+// IntentOutcomeError reports a non-applied edit plan outcome (refused, failed,
+// or partial) so commit/statement callers fail like an ordinary refused write.
+// Durable is true only when the terminal outcome has been durably persisted in
+// the review ledger and may be acknowledged out of howl_outbox.
+type IntentOutcomeError struct {
+	PlanID, State, Reason string
+	MovedSources          []string
+	Durable               bool
+	Err                   error
+}
+
+func (e *IntentOutcomeError) durableOutcome() bool { return e != nil && e.Durable }
+
+// IsDurableOutcome reports whether err consists solely of durably persisted
+// IntentOutcomeError values with no transient or storage error anywhere in its
+// wrapped or joined error tree.
+func IsDurableOutcome(err error) bool {
+	if err == nil {
+		return false
+	}
+	if outcome, ok := err.(interface{ durableOutcome() bool }); ok {
+		return outcome.durableOutcome()
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		found := false
+		for _, sub := range multi.Unwrap() {
+			if sub == nil {
+				continue
+			}
+			found = true
+			if !IsDurableOutcome(sub) {
+				return false
+			}
+		}
+		return found
+	}
+	if single, ok := err.(interface{ Unwrap() error }); ok {
+		return IsDurableOutcome(single.Unwrap())
+	}
+	return false
+}
+
+func (e *IntentOutcomeError) Error() string {
+	if e.Reason != "" {
+		return fmt.Sprintf("edit request %s: %s", e.State, e.Reason)
+	}
+	return fmt.Sprintf("edit request %s", e.State)
+}
+
+func (e *IntentOutcomeError) Unwrap() error { return e.Err }
+
 func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(msg)) }
 func Kind(err error) ErrorKind {
 	if err == nil {
@@ -76,6 +128,13 @@ func Kind(err error) ErrorKind {
 	var duplicate *AlreadyCommittedError
 	if errors.As(err, &duplicate) {
 		return AlreadyPublished
+	}
+	var outcome *IntentOutcomeError
+	if errors.As(err, &outcome) {
+		if outcome.State == "partial" {
+			return Uncertain
+		}
+		return Admission
 	}
 	var wrapped *failure
 	if errors.As(err, &wrapped) {

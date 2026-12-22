@@ -78,7 +78,7 @@ func TestReader(t *testing.T) {
 		}
 		testutil.FailErr(t, "close formatted statement", c.Close())
 	}
-	for _, q := range []string{"SELECT 1;\n SELECT 2;\n", "SELECT 1;\tDELETE FROM local", "SELECT 1;\x00SELECT 2", "ATTACH '/db/peer.db' AS p", ".tables", "CREATE TABLE t(n)", "SELECT ?", "SELECT :missing", "SELECT 1; SELECT 2", "DELETE FROM calls", "INSERT INTO rename_requests VALUES('s','i','a')"} {
+	for _, q := range []string{"SELECT 1;\n SELECT 2;\n", "SELECT 1;\tDELETE FROM local", "SELECT 1;\x00SELECT 2", "ATTACH '/db/peer.db' AS p", ".tables", "CREATE TABLE t(n)", "SELECT ?", "SELECT :missing", "SELECT 1; SELECT 2", "DELETE FROM calls", "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('s','i','a')"} {
 		if _, err = r.Execute(q, Parameters{}); err == nil {
 			t.Errorf("admitted %s", q)
 		}

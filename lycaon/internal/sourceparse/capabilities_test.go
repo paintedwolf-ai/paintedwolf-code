@@ -8,54 +8,11 @@ import (
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-var editable = map[string]struct{ path, source string }{
-	"circom":     {"a.circom", "function old(){ return 1; } function other(){ return 2; } function run(){ return old(); }"},
-	"clojure":    {"a.clj", "(defn old [] 1) (defn other [] 2) (defn run [] (old))"},
-	"commonlisp": {"a.lisp", "(labels ((old () 1) (other () 2)) (old))"},
-	"elixir":     {"a.ex", "defmodule Cost do\n def old(), do: 1\n def other(), do: 2\n def run(), do: old()\nend"},
-	"julia":      {"a.jl", "old() = 1\nother() = 2\nrun() = old()\n"},
-	"ocaml":      {"a.ml", "let old () = 1\nlet other () = 2\nlet run () = old ()\n"},
-	"ql":         {"a.ql", "predicate old() { 1 = 1 } predicate other() { 1 = 2 } predicate run() { old() }"},
-	"scheme":     {"a.scm", "(letrec ((old (lambda () 1)) (other (lambda () 2))) (old))"},
-	"vue":        {"a.vue", "<script setup>function old(){return 1} function other(){return 2} function run(){return old()}</script>"},
-	"apex":       {"A.cls", "class A { static Integer old(){return 1;} static Integer other(){return 2;} static Integer run(){return old();} }"},
-	"bash":       {"a.sh", "old(){ (( 1 )); }\nother(){ (( 2 )); }\nold\n"},
-	"c_sharp":    {"A.cs", "class A { static int old()=>1; static int other()=>2; static int run()=>old(); }"},
-	"cpp":        {"a.cpp", "static int old(){return 1;} static int other(){return 2;} int run(){return old();}"},
-	"dart":       {"a.dart", "int old()=>1; int other()=>2; int run()=>old();"},
-	"groovy":     {"A.groovy", "class A { static int old(){return 1}\nstatic int other(){return 2}\nstatic int run(){return old()} }"},
-	"hack":       {"a.hack", "<?hh\nfunction old(): int {return 1;} function other(): int {return 2;} function run(): int {return old();}"},
-	"java":       {"A.java", "class A { static int old(){return 1;} static int other(){return 2;} static int run(){return old();} }"},
-	"jsonnet":    {"a.jsonnet", "local old() = 1, other() = 2; old()"},
-	"kotlin":     {"A.kt", "fun old() = 1\nfun other() = 2\nfun run() = old()"},
-	"lua":        {"a.lua", "local function old() return 1 end\nlocal function other() return 2 end\nlocal function run() return old() end"},
-	"move":       {"a.move", "module 0x1::A { fun old(): u64 { 1 } fun other(): u64 { 2 } fun run(): u64 { old() } }"},
-	"perl":       {"a.pl", "sub old { return 1; } sub other { return 2; } sub run { return old(); }"},
-	"php":        {"a.php", "<?php function old(){return 1;} function other(){return 2;} function run(){return old();}"},
-	"powershell": {"a.ps1", "function old { 1 }\nfunction other { 2 }\nold\n"},
-	"r":          {"a.r", "old <- function() 1\nother <- function() 2\nrun <- function() old()"},
-	"ruby":       {"a.rb", "def old; 1; end\ndef other; 2; end\ndef run; old(); end\n"},
-	"scala":      {"A.scala", "object A { def old() = 1; def other() = 2; def run() = old() }"},
-	"solidity":   {"a.sol", "library A { function old() internal pure returns(uint){return 1;} function other() internal pure returns(uint){return 2;} function run() internal pure returns(uint){return old();} }"},
-	"swift":      {"a.swift", "func old() -> Int { 1 }\nfunc other() -> Int { 2 }\nfunc run() -> Int { old() }"},
-	"c":          {"a.c", "static int old(){return 1;} static int other(){return 2;} int run(){return old();}"},
-	"cairo":      {"a.cairo", "fn old() -> felt252 { 1 }\nfn other() -> felt252 { 2 }\nfn run() -> felt252 { old() }\n"},
-	"go":         {"a.go", "package a\nfunc old() int{return 1}\nfunc other() int{return 2}\nfunc run() int{return old()}\n"},
-	"javascript": {"a.js", "function old(){return 1} function other(){return 2} function run(){return old()}"},
-	"python":     {"a.py", "def old(): return 1\ndef other(): return 2\ndef run(): return old()\n"},
-	"rust":       {"a.rs", "fn old()->i32{1} fn other()->i32{2} fn run()->i32{old()}"},
-	"typescript": {"a.ts", "function old():number{return 1} function other():number{return 2} function run():number{return old()}"},
-	"xml":        {"a.xml", `<a xmlns:old="urn:a" xmlns:other="urn:b"><old:x/></a>`},
-	"proto":      {"a.proto", `syntax="proto3"; message old {} message other {} message Run { old item = 1; }`},
-	"html":       {"a.html", `<label for="old">Name</label><input id="old"><input id="other">`},
-	"hcl":        {"a.tf", "locals {\n old = 1\n other = 2\n}\noutput \"value\" { value = local.old }\n"},
-	"json":       {"a.json", `{"old":1,"other":2}`},
-	"dockerfile": {"Dockerfile", "FROM alpine AS old\nFROM alpine AS other\nCOPY --from=old /a /b\n"},
-	"yaml":       {"a.yaml", "a: &old 1\nb: *old\nc: &other 2\n"},
-}
+var editable = grammar.Editable
 
 func TestExecutableEditObligations(t *testing.T) {
 	p := New()
@@ -96,14 +53,14 @@ func TestExecutableEditObligations(t *testing.T) {
 				if !t.Failed() {
 					return
 				}
-				syn, err := New().Parse(t.Context(), graph.File{Path: tc.path, Lang: lang}, []byte(tc.source))
+				syn, err := New().Parse(t.Context(), graph.File{Path: tc.Path, Lang: lang}, []byte(tc.Source))
 				var details strings.Builder
 				for _, n := range syn.Nodes {
 					details.WriteString(n.Field + "=" + n.Kind + " ")
 				}
 				t.Logf("selection projection: %v malformed=%t %s", err, syn.Malformed, details.String())
 			}()
-			w := workspace{tc.path: tc.source}
+			w := workspace{tc.Path: tc.Source}
 			src := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
 			defer src.Close()
 			facts, err := src.Load(t.Context(), []string{"calls"})
@@ -121,12 +78,12 @@ func TestExecutableEditObligations(t *testing.T) {
 					t.Fatalf("no unique call: %v", facts.Tables["calls"])
 				}
 				req.Retarget = []relation.Retarget{{SiteID: facts.Tables["calls"][0][5].(string), ExpectedCalleeID: defs["old"], ReplacementID: defs["other"]}}
-				want = []int{strings.LastIndex(tc.source, "old")}
+				want = []int{strings.LastIndex(tc.Source, "old")}
 			} else {
 				req.Rename = &relation.Rename{DefinitionID: defs["old"], NewName: "fresh"}
-				want = []int{strings.Index(tc.source, "old")}
+				want = []int{strings.Index(tc.Source, "old")}
 				if lang != "json" {
-					want = append(want, strings.LastIndex(tc.source, "old"))
+					want = append(want, strings.LastIndex(tc.Source, "old"))
 				}
 			}
 			plan, err := src.Preview(t.Context(), req)
@@ -135,7 +92,7 @@ func TestExecutableEditObligations(t *testing.T) {
 				t.Fatalf("unsafe or missing edits: %+v defs=%v diagnostics=%v", plan, defs, facts.Tables["diagnostics"])
 			}
 			for i, h := range plan.Hunks {
-				if h.Path != tc.path || h.Start != want[i] || h.Original != "old" || h.Replacement != replacement {
+				if h.Path != tc.Path || h.Start != want[i] || h.Original != "old" || h.Replacement != replacement {
 					t.Errorf("wrong edit %v", h)
 				}
 			}
@@ -154,7 +111,7 @@ func TestExecutableEditObligations(t *testing.T) {
 			}
 			rejected, err := src.Preview(t.Context(), req)
 			testutil.FailErr(t, "preview conflict", err)
-			if rejected.Reason == "" || len(rejected.Hunks) > 0 || w[tc.path] != tc.source {
+			if rejected.Reason == "" || len(rejected.Hunks) > 0 || w[tc.Path] != tc.Source {
 				t.Fatalf("unsafe proposal %+v", rejected)
 			}
 		})

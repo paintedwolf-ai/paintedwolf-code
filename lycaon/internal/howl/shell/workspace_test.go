@@ -142,7 +142,7 @@ func TestReadOnlyAuthority(t *testing.T) {
 			before, err = os.ReadFile(path)
 			testutil.FailErr(t, "read file", err)
 		}
-		for _, op := range []string{"CREATE TABLE bad(n)", "INSERT INTO rename_requests VALUES('s','d','a')", "CREATE TABLE peer.bad(n)", "DROP TABLE saved", "UPDATE saved SET n=3"} {
+		for _, op := range []string{"CREATE TABLE bad(n)", "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('s','d','a')", "CREATE TABLE peer.bad(n)", "DROP TABLE saved", "UPDATE saved SET n=3"} {
 			var out bytes.Buffer
 			text := "ATTACH '/db/peer.db' AS peer; CREATE TEMP TABLE q AS SELECT a.caller FROM calls a JOIN peer.calls b ON b.caller=a.caller; SELECT caller FROM q;"
 			want := "x\n"

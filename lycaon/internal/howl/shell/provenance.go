@@ -214,7 +214,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 			deps.merge(src)
 		}
 	}
-	if p.Intent != "" && !slices.Contains(demands["main"], "snapshot") {
+	if schema.IntentRequiresSnapshot(p.Intent) && !slices.Contains(demands["main"], "snapshot") {
 		demands["main"] = append(demands["main"], "snapshot")
 	}
 	if catalog || capabilities || plans {

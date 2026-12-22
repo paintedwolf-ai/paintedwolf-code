@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 995e90e384faac1c8567428465cd0e54cb7b1ce1496c81db504b97dda598a002
+DDL SHA-256 2d197e20c2f767613c54a3e7f2187aa8ea1e71d80258f3af4077b43a0070da77
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -260,13 +260,19 @@ CREATE TABLE changed_values(change_id TEXT NOT NULL, value_id TEXT NOT NULL, rol
 ## rename_requests
 
 ```sql
-CREATE TABLE rename_requests(snapshot_id TEXT NOT NULL, definition_id TEXT NOT NULL, new_name TEXT NOT NULL);
+CREATE TABLE rename_requests(snapshot_id TEXT NOT NULL, definition_id TEXT NOT NULL, new_name TEXT NOT NULL, preview INTEGER NOT NULL DEFAULT 0);
 ```
 
 ## retarget_requests
 
 ```sql
-CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL, expected_callee_id TEXT NOT NULL, replacement_id TEXT NOT NULL);
+CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL, expected_callee_id TEXT NOT NULL, replacement_id TEXT NOT NULL, preview INTEGER NOT NULL DEFAULT 0);
+```
+
+## apply_requests
+
+```sql
+CREATE TABLE apply_requests(plan_id TEXT NOT NULL, digest TEXT NOT NULL);
 ```
 
 ## howl.investigations

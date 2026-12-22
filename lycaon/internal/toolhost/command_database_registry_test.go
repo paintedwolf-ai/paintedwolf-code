@@ -439,11 +439,11 @@ func (j *databaseJourney) restrictedPeer(t *testing.T, ctx context.Context, sess
 	f, service, peer := j.f, j.service, j.peer
 	// A committed request is not a write grant. The restricted profile can
 	// keep notes and ask for a plan, but cannot prepare a product change.
-	raw, err := f.Call(t, ctx, `sqlite3 "$db/peer.db" "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Changed' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Other'"`)
+	raw, err := f.Call(t, ctx, `sqlite3 "$db/peer.db" "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'Changed',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Other'"`)
 	testutil.FailErr(t, "submit restricted destination", err)
 	var proposed command.ProgramOutcome
 	testutil.FailErr(t, "restricted request", json.Unmarshal([]byte(raw), &proposed))
-	if proposed.Status != 0 || proposed.CompletedEffects != 1 {
+	if proposed.Status == 0 || proposed.CompletedEffects != 1 {
 		t.Fatalf("request receipt %s", raw)
 	}
 	raw, err = f.Call(t, ctx, `sqlite3 "$db/peer.db" "SELECT state,reason,changed_files,(SELECT count(*) FROM howl.edit_hunks) FROM howl.edit_plans"`)
@@ -513,7 +513,7 @@ func (j *databaseJourney) publication(t *testing.T, ctx context.Context, sess *a
 		}
 		return result
 	}
-	if run("INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Next' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Callee'").CompletedEffects == 0 {
+	if run("INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'Next',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Callee'").CompletedEffects == 0 {
 		t.Fatal("request lacked a receipt")
 	}
 	if got := run("SELECT state,(SELECT count(*) FROM howl.edit_hunks) FROM howl.edit_plans").Stdout; got != "ready|2\n" {
