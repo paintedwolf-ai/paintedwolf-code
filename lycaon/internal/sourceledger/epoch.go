@@ -9,7 +9,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -388,13 +390,17 @@ func ensureProjectEpochDB(ctx context.Context, q *db.Queries, projectID string) 
 // and is in the actual visible lineage of branch.
 //   - Trunk readers see only trunk versions.
 //   - Worker readers see versions on their own branch, or trunk versions that are
-//     actually in the worker branch's shared pre-fork ancestry (never post-fork trunk
-//     edits and never sibling worker branches).
+//     positively proved to be in the worker's shared pre-fork ancestry via either
+//     branch-local lineage or the worker's frozen workspace baseline manifest.
+//     When positive membership and lineage cannot be proved (missing baseline,
+//     post-fork trunk edit, or pruned anchor), the version is withheld.
 func (s *History) IsVersionVisibleOnBranch(
 	ctx context.Context,
 	projectID string,
 	branch sourcebranch.ID,
 	rootID, relPath, versionID string,
+	baselinePath string,
+	roots []projectroot.RootRef,
 ) (bool, error) {
 	if s == nil || s.sqlDB == nil {
 		return false, fmt.Errorf("ledger not configured")
@@ -405,15 +411,12 @@ func (s *History) IsVersionVisibleOnBranch(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var (
-		vProject, vFile, vBranch, vRoot, vPath string
-		vSeq                                   int64
-	)
+	var vProject, vFile, vBranch, vRoot, vPath string
 	err = tx.QueryRowContext(ctx, `
-		SELECT project_id, file_id, branch_id, root_id, path, seq
+		SELECT project_id, file_id, branch_id, root_id, path
 		FROM source_versions
 		WHERE id = ?
-	`, versionID).Scan(&vProject, &vFile, &vBranch, &vRoot, &vPath, &vSeq)
+	`, versionID).Scan(&vProject, &vFile, &vBranch, &vRoot, &vPath)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -436,36 +439,68 @@ func (s *History) IsVersionVisibleOnBranch(
 	}
 
 	// Target is a trunk version viewed from a worker branch.
-	// Case 1: The worker branch has versions for this file; walk its actual
-	// parent_version_id / derived_from_version_id lineage chain.
+	// Path 1: The worker branch has recorded versions for this file; walk its
+	// actual parent_version_id / derived_from_version_id lineage chain.
 	var branchHeadID string
 	err = tx.QueryRowContext(ctx, `
 		SELECT id FROM source_versions
 		WHERE project_id = ? AND branch_id = ? AND file_id = ?
 		ORDER BY seq DESC LIMIT 1
 	`, projectID, branch.String(), vFile).Scan(&branchHeadID)
-	if err == nil && branchHeadID != "" {
-		return versionInLineageTx(ctx, tx, projectID, branchHeadID, versionID)
-	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("lookup branch file head: %w", err)
 	}
-
-	// Case 2: The worker branch has not modified this file. Require the trunk
-	// version to predate the worker branch's earliest branch-local version (fork point),
-	// refusing post-fork trunk edits.
-	var minBranchSeq sql.NullInt64
-	err = tx.QueryRowContext(ctx, `
-		SELECT MIN(seq) FROM source_versions
-		WHERE project_id = ? AND branch_id = ?
-	`, projectID, branch.String()).Scan(&minBranchSeq)
-	if err != nil {
-		return false, fmt.Errorf("lookup branch fork seq: %w", err)
+	if err == nil && branchHeadID != "" {
+		ok, walkErr := versionInLineageTx(ctx, tx, projectID, branchHeadID, versionID)
+		if walkErr != nil {
+			return false, walkErr
+		}
+		if ok {
+			return true, nil
+		}
 	}
-	if minBranchSeq.Valid && vSeq > minBranchSeq.Int64 {
+
+	// Path 2: Prove positive file membership and lineage against the worker's
+	// frozen workspace baseline manifest. Withhold whenever the baseline is
+	// absent, does not contain the file, or its anchored trunk version is no
+	// longer retained (for example after pruning).
+	if strings.TrimSpace(baselinePath) == "" {
 		return false, nil
 	}
-	return true, nil
+	reader, err := workspacebaseline.Open(ctx, baselinePath, workspacebaseline.ContentStore(baselinePath))
+	if err != nil {
+		return false, nil
+	}
+	defer func() { _ = reader.Close() }()
+
+	entry, exists, err := reader.LookupIdentity(ctx, roots, rootID, relPath)
+	if err != nil || !exists || entry.Deleted || entry.Opaque || entry.SHA256 == "" {
+		return false, nil
+	}
+
+	// Anchor on the earliest retained trunk version for this file matching the
+	// frozen baseline digest so later post-fork edits or reverts can never
+	// widen visibility past the fork snapshot.
+	var baselineAnchorID string
+	err = tx.QueryRowContext(ctx, `
+		SELECT id FROM source_versions
+		WHERE project_id = ?
+		  AND file_id = ?
+		  AND branch_id = ?
+		  AND root_id = ?
+		  AND path = ?
+		  AND state = 'content'
+		  AND content_sha256 = ?
+		ORDER BY seq ASC
+		LIMIT 1
+	`, projectID, vFile, sourcebranch.Trunk.String(), rootID, relPath, entry.SHA256).Scan(&baselineAnchorID)
+	if errors.Is(err, sql.ErrNoRows) || baselineAnchorID == "" {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lookup baseline trunk anchor: %w", err)
+	}
+	return versionInLineageTx(ctx, tx, projectID, baselineAnchorID, versionID)
 }
 
 func versionInLineageTx(ctx context.Context, tx *sql.Tx, projectID, startID, targetID string) (bool, error) {

@@ -31,6 +31,7 @@ type Boundary struct {
 	cfg            Config
 	profiles       map[string]ToolProfile
 	profileSource  ProfileSource
+	recordsRules   RecordsApprovalRuleSource
 	pathScopes     PathScopeRegistry
 	mergeReconcile MergeReconcileAllowlister
 }
@@ -66,6 +67,15 @@ func (b *Boundary) SetProfileSource(src ProfileSource) {
 		return
 	}
 	b.profileSource = src
+}
+
+// SetRecordsApprovalRuleSource installs the effective records-category approval
+// rule resolver bound to the invocation owner. Nil clears it.
+func (b *Boundary) SetRecordsApprovalRuleSource(src RecordsApprovalRuleSource) {
+	if b == nil {
+		return
+	}
+	b.recordsRules = src
 }
 
 func (b *Boundary) lookupProfile(ctx context.Context, profileID string) (ToolProfile, bool) {

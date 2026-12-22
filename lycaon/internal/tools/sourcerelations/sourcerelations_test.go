@@ -60,6 +60,7 @@ func newLedgerFixture(t *testing.T) (*sourceledger.Store, db.Handle, string, too
 type staticBoundary struct {
 	reach       recordrelations.Reach
 	profileOK   bool
+	rulesOK     bool
 	denied      map[recordrelations.Kind]bool
 	asked       map[recordrelations.Kind]bool
 	deniedPaths map[string]bool
@@ -89,8 +90,11 @@ func (s staticBoundary) RecordsReach(_ context.Context, _, _ string, denied, ask
 	return out, true
 }
 
-func (s staticBoundary) RecordsApprovalOverrides(_ context.Context, _, _ string) (map[recordrelations.Kind]bool, map[recordrelations.Kind]bool) {
-	return s.denied, s.asked
+func (s staticBoundary) RecordsApprovalOverrides(_ context.Context, _, _, _, _ string) (map[recordrelations.Kind]bool, map[recordrelations.Kind]bool, bool) {
+	if !s.rulesOK {
+		return nil, nil, false
+	}
+	return s.denied, s.asked, true
 }
 
 func (s staticBoundary) AssertReadScope(_ context.Context, _, relPath, _ string) error {
@@ -110,6 +114,7 @@ func positiveAuth(rootIDs ...string) sourcerelations.VersionAuthority {
 			Kinds:    recordrelations.AllKinds(),
 			Topology: recordrelations.Topology{VisibleRoots: vis},
 		},
+		AssertReadScope: func(context.Context, string, string, string) error { return nil },
 	}
 }
 
@@ -223,14 +228,31 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 			Kinds:    recordrelations.AllKinds(),
 			Topology: recordrelations.Topology{VisibleRoots: map[string]bool{}},
 		},
+		AssertReadScope: func(context.Context, string, string, string) error { return nil },
 	}
 	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, emptyScope, outputDir, relPath)
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected os.ErrNotExist for explicit empty visible scope, got %v", err)
 	}
+	//    (c2) unavailable approval rules or missing read-scope provider -> COMMAND_RECORDS_NOT_AVAILABLE
+	unavailableRules := staticBoundary{
+		profileOK: true,
+		rulesOK:   false,
+		reach:     recordrelations.Reach{Kinds: recordrelations.AllKinds()},
+	}
+	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, unavailableRules, tctx), outputDir, relPath)
+	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE when approval rules are unavailable, got %v", err)
+	}
+	missingScope := sourcerelations.VersionAuthority{Reach: auth.Reach}
+	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, missingScope, outputDir, relPath)
+	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE when AssertReadScope is nil, got %v", err)
+	}
 	//    (d) denied path inside a visible root -> os.ErrNotExist
 	deniedPathBoundary := staticBoundary{
 		profileOK:   true,
+		rulesOK:     true,
 		reach:       recordrelations.Reach{Kinds: recordrelations.AllKinds()},
 		deniedPaths: map[string]bool{"src/server.go": true},
 	}
@@ -241,6 +263,7 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 	//    (e) approval rule revocation (deny or ask on RootKind) -> COMMAND_RECORDS_NOT_AVAILABLE
 	revokedByRule := staticBoundary{
 		profileOK: true,
+		rulesOK:   true,
 		reach:     recordrelations.Reach{Kinds: recordrelations.AllKinds()},
 		denied:    map[recordrelations.Kind]bool{recordrelations.RootKind: true},
 	}
@@ -250,6 +273,7 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 	}
 	askedByRule := staticBoundary{
 		profileOK: true,
+		rulesOK:   true,
 		reach:     recordrelations.Reach{Kinds: recordrelations.AllKinds()},
 		asked:     map[recordrelations.Kind]bool{recordrelations.RootKind: true},
 	}
@@ -377,9 +401,10 @@ func TestVersionFilesBranchLineageAndConfinedExternalCleanup(t *testing.T) {
 		t.Fatalf("worker-a unexpectedly read sibling worker-b version")
 	}
 
-	// Installed-program staging + confined cleanup (never chmods symlinks!).
-	allowAll := staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
-	denyRoot := staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true}}}
+	// Installed-program staging + confined cleanup (never chmods symlinks or
+	// follows a replaced staging directory!).
+	allowAll := staticBoundary{profileOK: true, rulesOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
+	denyRoot := staticBoundary{profileOK: true, rulesOK: true, reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true}}}
 
 	_, _, err = sourcerelations.StageExternalVersionArgs(ctx, denyRoot, trunkTC, []string{"diff", "@output/versions/" + trunkPreFork.VersionID + "/app/src/shared.go"})
 	var tr *toolrejection.ToolReject
@@ -394,7 +419,7 @@ func TestVersionFilesBranchLineageAndConfinedExternalCleanup(t *testing.T) {
 	})
 	testutil.FailErr(t, "stage launch 1", err)
 
-	// Simulate program replacing a staged entry with a symlink to an unrelated 0444 file.
+	// Attack 1: Simulate program replacing a staged entry with a symlink to an unrelated 0444 file.
 	victim := filepath.Join(t.TempDir(), "unrelated.txt")
 	testutil.FailErr(t, "write victim", os.WriteFile(victim, []byte("keep-readonly"), 0o444))
 	testutil.FailErr(t, "remove staged file", os.Remove(argv1[1]))
@@ -408,6 +433,37 @@ func TestVersionFilesBranchLineageAndConfinedExternalCleanup(t *testing.T) {
 	if victimInfo.Mode().Perm() != 0o444 {
 		t.Fatalf("cleanup altered unrelated symlink target mode: got %04o want 0444", victimInfo.Mode().Perm())
 	}
+
+	// Attack 2: Simulate program swapping the entire staging directory itself with a
+	// symlink to an unrelated directory containing a 0444 file. Guarded cleanup MUST
+	// refuse to touch the unrelated directory's contents or modes!
+	argvSwap, cleanupSwap, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, trunkTC, []string{
+		"cat",
+		"@output/versions/head/app/src/shared.go",
+	})
+	testutil.FailErr(t, "stage swap launch", err)
+	stageDir := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(argvSwap[1])))))
+	unrelatedDir := t.TempDir()
+	unrelatedFile := filepath.Join(unrelatedDir, "precious.txt")
+	testutil.FailErr(t, "write unrelated file", os.WriteFile(unrelatedFile, []byte("do-not-delete"), 0o444))
+	movedStage := stageDir + ".moved"
+	testutil.FailErr(t, "move original stageDir", os.Rename(stageDir, movedStage))
+	testutil.FailErr(t, "replace stageDir with symlink to unrelated dir", os.Symlink(unrelatedDir, stageDir))
+
+	cleanupSwap()
+
+	gotUnrelated, err := os.ReadFile(unrelatedFile)
+	testutil.FailErr(t, "unrelated file after swapped stageDir cleanup", err)
+	if string(gotUnrelated) != "do-not-delete" {
+		t.Fatalf("unrelated file corrupted: %q", string(gotUnrelated))
+	}
+	unrelatedInfo, err := os.Lstat(unrelatedFile)
+	testutil.FailErr(t, "stat unrelated file", err)
+	if unrelatedInfo.Mode().Perm() != 0o444 {
+		t.Fatalf("unrelated file mode altered: got %04o want 0444", unrelatedInfo.Mode().Perm())
+	}
+	_ = os.Remove(stageDir)
+	_ = os.RemoveAll(movedStage)
 
 	// Launch 2 names only head; earlier version path is absent from launch 2's staging dir.
 	argv2, cleanup2, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, trunkTC, []string{
