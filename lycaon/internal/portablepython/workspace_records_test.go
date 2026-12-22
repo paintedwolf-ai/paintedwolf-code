@@ -147,9 +147,9 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 	rootReaders := &recordrelations.Readers{
 		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
 			return []recordrelations.ScanFindingsRow{
-				{FindingId: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Message: "issue 1"},
-				{FindingId: "f2", ScanId: "scan-1", Severity: "high", RuleId: "R2", Message: "issue 2"},
-				{FindingId: "f3", ScanId: "scan-1", Severity: "low", RuleId: "R3", Message: "issue 3"},
+				{Fingerprint: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Summary: "issue 1"},
+				{Fingerprint: "f2", ScanId: "scan-1", Severity: "high", RuleId: "R2", Summary: "issue 2"},
+				{Fingerprint: "f3", ScanId: "scan-1", Severity: "low", RuleId: "R3", Summary: "issue 3"},
 			}, nil
 		},
 	}
@@ -207,7 +207,7 @@ with sqlite3.connect(db_dir / "records.db") as conn:
 	if resp.DocumentEvidence != nil && len(resp.DocumentEvidence.Publications()) != 0 {
 		t.Fatalf("unexpected document publications from read-only records query: %+v", resp.DocumentEvidence.Publications())
 	}
-	if resp.EvidenceSummary != nil && len(resp.EvidenceSummary.FilesRead) != 0 {
+	if resp.EvidenceSummary != nil && len(resp.EvidenceSummary.ReadGroups) != 0 {
 		t.Fatalf("rows fetched in Python must earn no file/record credit: %+v", resp.EvidenceSummary)
 	}
 
@@ -374,9 +374,9 @@ func TestWorkspaceRecordsRootRemovalEndsOpenCursor(t *testing.T) {
 		rootReaders: &recordrelations.Readers{
 			ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
 				return []recordrelations.ScanFindingsRow{
-					{FindingId: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Message: "first"},
-					{FindingId: "f2", ScanId: "scan-1", Severity: "high", RuleId: "R2", Message: "second"},
-					{FindingId: "f3", ScanId: "scan-1", Severity: "high", RuleId: "R3", Message: "third"},
+					{Fingerprint: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Summary: "first"},
+					{Fingerprint: "f2", ScanId: "scan-1", Severity: "high", RuleId: "R2", Summary: "second"},
+					{Fingerprint: "f3", ScanId: "scan-1", Severity: "high", RuleId: "R3", Summary: "third"},
 				}, nil
 			},
 		},
@@ -395,7 +395,7 @@ from pathlib import Path
 db_dir = Path(os.environ["db"])
 conn = sqlite3.connect(db_dir / "records.db")
 conn.execute("ATTACH DATABASE ? AS app", (str(db_dir / "root.db"),))
-cur = conn.execute("SELECT finding_id FROM app.scan_findings ORDER BY finding_id")
+cur = conn.execute("SELECT fingerprint FROM app.scan_findings ORDER BY fingerprint")
 first = cur.fetchone()
 assert first == ("f1",), f"expected f1, got {first}"
 print("FIRST:", first[0])
