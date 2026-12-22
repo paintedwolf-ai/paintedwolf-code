@@ -72,13 +72,13 @@ func TestRouteInputs(t *testing.T) {
 func TestHandlerInputs(t *testing.T) {
 	const spec = "paths: {/task: {post: {operationId: saveTask, responses: "
 	const notices = "lycaon/config/packs/painted-wolf/platform/host/user-notices/"
-	checkInputs(t, specsync.Family, []inputPair{{
+	base := inputPair{
 		name: "handlers-emit-only-declared-errors",
 		files: map[string]string{
 			"lycaon/pkg/api/api.go": `package api
 type ApiErrorCode string
 const Invalid ApiErrorCode = "invalid_request"
-type ErrorResponse struct{ Code ApiErrorCode }
+type ErrorResponse struct{ Code ApiErrorCode; Details map[string]any }
 `,
 			"lycaon/internal/api/operations.generated.go": `package api
 type operation struct{ ID, Method, Path string }
@@ -91,6 +91,7 @@ func (s *Server) registerV1Operation(_ operation, _ func()) {}
 func (s *Server) setupRoutes() { s.registerV1Operation(save, handle) }
 func send(wire.ErrorResponse) {}
 func handle() { send(wire.ErrorResponse{Code: wire.Invalid}) }
+func dynamic() string { return "reason" }
 `,
 			notices + "defaults.yaml":        "title: Failed\nmessage: Failed\nsuggested_action: Retry\n",
 			notices + "invalid_request.yaml": "user_visible: false\n",
@@ -99,5 +100,24 @@ func handle() { send(wire.ErrorResponse{Code: wire.Invalid}) }
 		valid:   spec + "{'400': {}}}}}\n",
 		invalid: spec + "{'200': {}}}}}\n",
 		sites:   []invariants.Finding{{File: "internal/api/server.go", Line: 5, Key: "saveTask"}},
-	}})
+	}
+	const server = "internal/api/server.go"
+	const source = "lycaon/" + server
+	body := base.files[source]
+	base.files[base.input] = base.valid
+	derived := func(needle, replacement, key string, line int) inputPair {
+		return inputPair{name: base.name, files: base.files, input: source, valid: body, invalid: strings.Replace(body, needle, replacement, 1),
+			sites: []invariants.Finding{{File: server, Line: line, Key: key}}}
+	}
+	const notice = notices + "invalid_request.yaml"
+	const httpNotice = noticeCopy + "surfaces: [http]\n"
+	checkInputs(t, specsync.Family, []inputPair{
+		base,
+		derived("save, handle)", "save, handle); s.registerV1Operation(operation{}, handle)", "registration:setupRoutes", 5),
+		derived("wire.Invalid", "wire.ApiErrorCode(dynamic())", "code:handle", 7),
+		derived("wire.Invalid", `wire.Invalid, Details: map[string]any{"reason": "required"}`, "invalid_request.reason", 5),
+		derived("wire.Invalid", `wire.Invalid, Details: map[string]any{dynamic(): "required"}`, "details:handle", 7),
+		{name: base.name, files: base.files, input: notice, valid: httpNotice, invalid: httpNotice + "context_schema: {optional: [reason]}",
+			sites: []invariants.Finding{{File: notice, Line: 1, Key: "invalid_request.reason"}}},
+	})
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/clientnotice"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -58,4 +59,9 @@ func TestEmbeddedConfigMatchesCheckout(t *testing.T) {
 			t.Errorf("embedded %s differs from the checkout", path)
 		}
 	}
+}
+
+func TestBundledClientNotices(t *testing.T) {
+	_, err := clientnotice.Load()
+	contractcheck.FailErr(t, "load bundled client notices", err)
 }

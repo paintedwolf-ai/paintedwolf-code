@@ -30,9 +30,9 @@ func notices(r *invariants.Run) *usernotice.Config {
 	})
 }
 
-// noticeSite returns the declared unit, or the absent file when a producer
+// NoticeSite returns the declared unit, or the absent file when a producer
 // has no matching notice. Both YAML extensions are supported by the loader.
-func noticeSite(r *invariants.Run, code string) snib.InputSite {
+func NoticeSite(r *invariants.Run, code string) snib.InputSite {
 	files := invariants.Part(r.Corpus, "notice paths", func() (map[string]string, error) {
 		paths := map[string]string{}
 		for _, f := range r.Tree(noticesDir, ".yaml", ".yml") {
@@ -56,7 +56,7 @@ func surfaceClosure(r *invariants.Run, surface string, raised map[string]token.P
 	r.Expect(len(raised), "codes raised on "+surface)
 	for code := range raised {
 		entry, ok := cfg.UserNotices[code]
-		site := noticeSite(r, code)
+		site := NoticeSite(r, code)
 		site.Key = "raised:" + code
 		switch {
 		case !ok:
@@ -69,7 +69,7 @@ func surfaceClosure(r *invariants.Run, surface string, raised map[string]token.P
 	}
 	for _, code := range claimed {
 		if !raised[code].IsValid() && !alsoRaised(code) {
-			r.ReportInput(noticeSite(r, code), "notice %s claims surface %s, which never raises it", code, surface)
+			r.ReportInput(NoticeSite(r, code), "notice %s claims surface %s, which never raises it", code, surface)
 		}
 	}
 }
@@ -150,7 +150,7 @@ var noticeClosure = []invariants.Invariant{{
 		}
 		for code := range cfg.UserNotices {
 			if !declared[code] {
-				r.ReportInput(noticeSite(r, code), "user notice %s is not in the ApiErrorCode vocabulary", code)
+				r.ReportInput(NoticeSite(r, code), "user notice %s is not in the ApiErrorCode vocabulary", code)
 			}
 		}
 	},
@@ -164,7 +164,7 @@ var noticeClosure = []invariants.Invariant{{
 		for _, code := range preflightProbeCodes {
 			entry, ok := cfg.UserNotices[code]
 			if !ok || !entry.IsUserVisible() || !entry.HasSurface("preflight") {
-				r.ReportInput(noticeSite(r, code), "preflight code %s needs a user-visible notice on surfaces: [preflight]", code)
+				r.ReportInput(NoticeSite(r, code), "preflight code %s needs a user-visible notice on surfaces: [preflight]", code)
 			}
 		}
 	},
@@ -178,12 +178,12 @@ var noticeClosure = []invariants.Invariant{{
 		cfg := notices(r)
 		for _, code := range noticeSurfaceCodes(cfg, "preflight") {
 			if !contains(preflightProbeCodes, code) {
-				r.ReportInput(noticeSite(r, code), "notice %s claims surfaces: [preflight], which no probe raises", code)
+				r.ReportInput(NoticeSite(r, code), "notice %s claims surfaces: [preflight], which no probe raises", code)
 			}
 			if entry := cfg.UserNotices[code]; entry.Notification != nil {
 				for _, res := range entry.Notification.Normalized() {
 					if res.Scope != usernotice.ScopeApp {
-						r.ReportInput(noticeSite(r, code), "preflight notice %s resolution %s is scoped %s; readiness renders app scope only", code, res.ID, res.Scope)
+						r.ReportInput(NoticeSite(r, code), "preflight notice %s resolution %s is scoped %s; readiness renders app scope only", code, res.ID, res.Scope)
 					}
 				}
 			}
@@ -201,7 +201,7 @@ var noticeClosure = []invariants.Invariant{{
 				continue
 			}
 			if entry, ok := cfg.UserNotices[c.NoticeCode]; !ok || !entry.IsUserVisible() {
-				r.ReportInput(noticeSite(r, c.NoticeCode), "egress class %s notice %s needs a user-visible row in host/user-notices", c.ID, c.NoticeCode)
+				r.ReportInput(NoticeSite(r, c.NoticeCode), "egress class %s notice %s needs a user-visible row in host/user-notices", c.ID, c.NoticeCode)
 			}
 		}
 	},

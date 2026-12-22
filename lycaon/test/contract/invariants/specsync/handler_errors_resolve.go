@@ -226,7 +226,7 @@ func (p *handlerErrorProgram) resolveReturns(out *codeSet, common *ssa.CallCommo
 	}
 	for _, target := range targets {
 		if len(target.Blocks) == 0 {
-			out.unresolved[fmt.Sprintf("%s (returned by %s, which has no body)", p.position(common.Pos()), target)] = true
+			out.unresolved[p.bodyless(common, target)] = true
 			continue
 		}
 		for _, block := range target.Blocks {
@@ -293,10 +293,14 @@ func (p *handlerErrorProgram) resolveCaptured(out *codeSet, free *ssa.FreeVar, f
 	}
 }
 
-func (p *handlerErrorProgram) site(v ssa.Value, fn *ssa.Function) string {
+func (p *handlerErrorProgram) site(v ssa.Value, fn *ssa.Function) handlerIssue {
 	pos := fn.Pos()
 	if v != nil && v.Pos().IsValid() {
 		pos = v.Pos()
 	}
-	return fmt.Sprintf("%s (%T in %s)", p.position(pos), v, fn.Name())
+	return handlerIssue{pos, fn.Name(), fmt.Sprintf("%s (%T in %s)", p.position(pos), v, fn.Name())}
+}
+
+func (p *handlerErrorProgram) bodyless(common *ssa.CallCommon, target *ssa.Function) handlerIssue {
+	return handlerIssue{common.Pos(), target.Name(), fmt.Sprintf("%s (returned by %s, which has no body)", p.position(common.Pos()), target)}
 }

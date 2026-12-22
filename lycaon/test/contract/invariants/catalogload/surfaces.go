@@ -166,7 +166,7 @@ var surfaces = []invariants.Invariant{{
 			blob := strings.Join([]string{entry.Title, entry.Message, entry.SuggestedAction}, "\n")
 			conditional := strings.Contains(blob, "{% if") || strings.Contains(blob, "{%- if")
 			if !entry.UsesDefaults() && entry.IsUserVisible() && conditional && len(entry.Scenarios) == 0 {
-				r.ReportInput(noticeSite(r, code), "notice %s has conditional copy and no scenarios", code)
+				r.ReportInput(NoticeSite(r, code), "notice %s has conditional copy and no scenarios", code)
 			}
 		}
 	},
