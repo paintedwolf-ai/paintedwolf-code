@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
 	"github.com/lycaon/lycaon/internal/session/promptsource"
 	"github.com/lycaon/lycaon/internal/session/scope"
@@ -185,11 +184,11 @@ func (m *Host) SetWatchDelivery(delivery assembly.WatchDeliveryRecorder) {
 	m.Coordinator.Assembly.WatchDelivery = delivery
 }
 
-// SetCoordinationDeniedNotice sets the host notice provider rendered when a
-// records deny rule on coordination is active while workers remain open.
-func (m *Host) SetCoordinationDeniedNotice(source func(ctx context.Context, sess *api.Session) (inject.CoordinationDeniedNotice, bool, error)) {
+// SetCoordinationDeniedNotice sets the host notice provider delivered once on
+// the next successful coordinator turn when coordination records are denied.
+func (m *Host) SetCoordinationDeniedNotice(recorder assembly.CoordinationDeniedDeliveryRecorder) {
 	if m == nil || m.Coordinator.Assembly == nil {
 		return
 	}
-	m.Coordinator.Assembly.CoordinationDenied = source
+	m.Coordinator.Assembly.CoordinationDenied = recorder
 }

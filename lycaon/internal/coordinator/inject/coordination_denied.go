@@ -9,7 +9,7 @@ import (
 )
 
 // CoordinationDeniedNotice carries host facts for a coordinator when a records
-// deny rule on coordination is active while workers remain open.
+// deny rule on coordination is observed while workers are open.
 type CoordinationDeniedNotice struct {
 	RuleName       string
 	RuleScope      string
@@ -20,7 +20,7 @@ type CoordinationDeniedNotice struct {
 // RenderCoordinationDeniedBlock renders the coordinator host notice through the
 // inject.coordination_denied anchor.
 func RenderCoordinationDeniedBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, notice CoordinationDeniedNotice) string {
-	if renderer == nil || strings.TrimSpace(notice.RuleName) == "" || (notice.RunningWorkers <= 0 && notice.OpenWorkers <= 0) {
+	if renderer == nil || strings.TrimSpace(notice.RuleName) == "" {
 		return ""
 	}
 	vars := map[string]any{

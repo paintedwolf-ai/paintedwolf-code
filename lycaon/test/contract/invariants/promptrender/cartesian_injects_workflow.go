@@ -313,6 +313,7 @@ func renderStructuralInjectVariants(
 		{"coordination-denied", map[string]any{"rule_name": "approvals/rules/no-workers", "rule_scope": "project", "running_workers": 1, "open_workers": 1}},
 		{"coordination-denied", map[string]any{"rule_name": "records:coordination", "rule_scope": "", "running_workers": 0, "open_workers": 1}},
 		{"coordination-denied", map[string]any{"rule_name": "records:coordination", "rule_scope": "device", "running_workers": 0, "open_workers": 2}},
+		{"coordination-denied", map[string]any{"rule_name": "records:coordination", "rule_scope": "project", "running_workers": 0, "open_workers": 0}},
 	}
 	for i, tc := range cases {
 		out, err := injRenderer.Render(ctx, tc.ref, tc.data)

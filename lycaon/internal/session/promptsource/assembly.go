@@ -52,9 +52,9 @@ type Assembly struct {
 	Notes    *workeroutcomes.Notes
 	// MessageDelivery delivers coordinator and worker messages into requests.
 	MessageDelivery assembly.MessageDeliveryRecorder
-	// CoordinationDenied reports when a records deny rule on coordination is
-	// active while workers remain open for a coordinator session.
-	CoordinationDenied func(ctx context.Context, sess *api.Session) (inject.CoordinationDeniedNotice, bool, error)
+	// CoordinationDenied delivers the coordinator's coordination-denied notice
+	// once on the next successful turn.
+	CoordinationDenied assembly.CoordinationDeniedDeliveryRecorder
 	// WatchDelivery reserves and commits collected watch observations per request.
 	WatchDelivery assembly.WatchDeliveryRecorder
 	// WorkerRoster lists a coordinator's workers for its requests.
@@ -84,9 +84,8 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		Agents:                m.Profiles.Agents,
 		Workflows:             m.Workflow.Manifests,
 		CoordinatorFrame:      m.Frame,
-		CoordinationDenied:    m.CoordinationDenied,
 		Workers:               assembly.Workers{Leg: m.WorkerContext, Roster: m.WorkerRoster, Branch: m.Workspaces.OnWorkerBranch},
-		Deliveries:            assembly.Deliveries{SiblingNotes: m.Notes, Messages: m.MessageDelivery, Watches: m.WatchDelivery},
+		Deliveries:            assembly.Deliveries{SiblingNotes: m.Notes, Messages: m.MessageDelivery, Watches: m.WatchDelivery, CoordinationDenied: m.CoordinationDenied},
 		PeerReservations:      m.Workspaces,
 		ImplementSessionState: m.State.ForSession,
 		ExecutionModes:        rt.ExecutionModeStore(),

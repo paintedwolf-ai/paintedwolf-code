@@ -9,9 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -39,8 +37,6 @@ type WorkerToolDeps struct {
 	Plan             *workerplan.Service
 	BindWorkflowTask func(context.Context, tools.ToolContext, string, *api.WorkerTask) error
 	ComposePrompt    func(context.Context, tools.ToolContext, string, api.WorkerTaskCharter, *api.WorkerTask) (string, error)
-	Agents           orchestration.AgentRegistry
-	CoordinationGate *workeradmission.CoordinationRecordsGate
 }
 
 // RegisterWorkerTools registers instruct_worker, shelve_overlay and
@@ -83,30 +79,18 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			return "", err
 		}
 		in := workerops.Instruction{
-			AskMode: tctx.Source.AskMode,
-			Worker:  strings.TrimSpace(stringArg(args["worker"])), Instructions: strings.TrimSpace(stringArg(args["instructions"])),
-			Goal: strings.TrimSpace(stringArg(args["brief"])), AgentType: strings.TrimSpace(stringArg(args["agent_type"])),
+			AskMode:       tctx.Source.AskMode,
+			Worker:        strings.TrimSpace(stringArg(args["worker"])),
+			Instructions:  strings.TrimSpace(stringArg(args["instructions"])),
+			Goal:          strings.TrimSpace(stringArg(args["brief"])),
+			AgentType:     strings.TrimSpace(stringArg(args["agent_type"])),
+			Tool:          InstructWorkerTool,
+			ProjectID:     tctx.Identity.ProjectID,
+			RootSessionID: tctx.ChatSessionID(),
+			CallerProfile: tctx.ProfileID(),
 		}
 		if in.Worker == "" || in.Instructions == "" {
 			return "", fmt.Errorf("worker and instructions are required")
-		}
-		targetProfile := ""
-		if in.AgentType != "" && deps.Agents != nil {
-			if def, gErr := deps.Agents.Get(in.AgentType); gErr == nil {
-				targetProfile = def.ToolProfile
-			}
-		}
-		if err := deps.CoordinationGate.CheckInstruct(ctx, workeradmission.CoordinationInstructInput{
-			Tool:          InstructWorkerTool,
-			ProjectID:     tctx.Identity.ProjectID,
-			SessionID:     tctx.Identity.SessionID,
-			RootSessionID: tctx.ChatSessionID(),
-			CallerProfile: tctx.ProfileID(),
-			WorkerProfile: targetProfile,
-			Worker:        in.Worker,
-			AgentType:     in.AgentType,
-		}); err != nil {
-			return "", err
 		}
 		var started api.WorkerTask
 		receipt, err := deps.Ops.Instruct(ctx, coordinatorActor(tctx), op, in, roundEnqueuer(deps, tctx, args, &started))
@@ -150,24 +134,6 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		agent, mode := w.AgentType, w.ScopeMode
 		if job.AgentType != "" {
 			agent, mode = job.AgentType, job.ScopeMode
-		}
-		workerProfile := ""
-		if agent != "" && deps.Agents != nil {
-			if def, gErr := deps.Agents.Get(agent); gErr == nil {
-				workerProfile = def.ToolProfile
-			}
-		}
-		if err := deps.CoordinationGate.CheckInstruct(ctx, workeradmission.CoordinationInstructInput{
-			Tool:          InstructWorkerTool,
-			ProjectID:     tctx.Identity.ProjectID,
-			SessionID:     tctx.Identity.SessionID,
-			RootSessionID: tctx.ChatSessionID(),
-			CallerProfile: tctx.ProfileID(),
-			WorkerProfile: workerProfile,
-			Worker:        w.Name,
-			AgentType:     agent,
-		}); err != nil {
-			return "", "", err
 		}
 		prompt := job.Instructions
 		charter := w.Charter

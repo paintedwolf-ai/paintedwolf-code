@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -37,7 +36,6 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -235,13 +233,14 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 			return err
 		},
 	}
-	coordGate := b.coordinationRecordsGate()
+	coordGate, coordNotice := b.coordinationRecordsAuthority()
+	workerOps.CoordinationGate = coordGate
 	taskDeps := taskToolDeps(b)
 	taskDeps.Reviews = workerOps
 	taskDeps.CoordinationGate = coordGate
 	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
 	b.sessions.Manager.Coordinator.Guards.SetAskInstructionCheck(workerOps.CheckAskInstruction)
-	b.sessions.Manager.SetCoordinationDeniedNotice(b.coordinationDeniedNotice(coordGate))
+	b.sessions.Manager.SetCoordinationDeniedNotice(coordNotice)
 	if err := worker.RegisterTaskTool(b.execution.Host.Registry, taskDeps); err != nil {
 		return fmt.Errorf("task tool: %w", err)
 	}
@@ -251,7 +250,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("answer_decision tool: %w", err)
 	}
 	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{
-		Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment, Agents: b.agents.Registry, CoordinationGate: coordGate,
+		Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment,
 	}); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
 	}
@@ -347,11 +346,55 @@ func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 	}
 }
 
-func (b *serveBuilder) coordinationRecordsGate() *workeradmission.CoordinationRecordsGate {
-	return &workeradmission.CoordinationRecordsGate{
+func (b *serveBuilder) coordinationRecordsAuthority() (*workeradmission.CoordinationRecordsGate, *workerops.CoordinationDeniedTracker) {
+	checkRuleDenial := func(ctx context.Context, projectID, sessionID, rootSessionID, tool string) (*workeradmission.CoordinationRuleDenial, error) {
+		if b.execution == nil || b.execution.Host == nil || b.execution.Host.Authority == nil {
+			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
+		}
+		gate := b.execution.Host.Authority.ApprovalGate()
+		if gate == nil {
+			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
+		}
+		res, err := gate.Evaluate(ctx, hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: tool},
+			Scope: hitl.ActionScope{
+				ProjectID:     projectID,
+				SessionID:     sessionID,
+				RootSessionID: rootSessionID,
+			},
+			Resources: hitl.ActionResources{
+				ApprovalCategory: string(settings.ApprovalCategoryRecords),
+				ApprovalSubject:  string(recordrelations.CoordinationKind),
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+		if res == nil || !res.Denied {
+			return nil, nil
+		}
+		denial := &workeradmission.CoordinationRuleDenial{
+			Category: string(settings.ApprovalCategoryRecords),
+			Pattern:  string(recordrelations.CoordinationKind),
+		}
+		if len(res.MatchedRules) > 0 {
+			m := res.MatchedRules[0]
+			denial.Category = m.Category
+			denial.Pattern = m.Pattern
+			denial.UnitID = m.UnitID
+			denial.PackID = m.PackID
+			denial.Scope = m.Scope
+		}
+		return denial, nil
+	}
+	tracker := &workerops.CoordinationDeniedTracker{
+		Reader:          b.boards.WorkerReader(),
+		CheckRuleDenial: checkRuleDenial,
+	}
+	gate := &workeradmission.CoordinationRecordsGate{
 		ProfileAllowsCoordination: func(ctx context.Context, sessionID, profileID string) (bool, bool) {
 			if b.execution == nil || b.execution.Host == nil || b.execution.Host.Boundary == nil {
-				return true, false
+				return false, false
 			}
 			reach, ok := b.execution.Host.Boundary.ProfileRecordsReach(ctx, sessionID, profileID, recordrelations.Topology{})
 			if !ok {
@@ -359,85 +402,20 @@ func (b *serveBuilder) coordinationRecordsGate() *workeradmission.CoordinationRe
 			}
 			return reach.AllowedKind(recordrelations.CoordinationKind), true
 		},
-		CheckRuleDenial: func(ctx context.Context, projectID, sessionID, rootSessionID, tool string) (*workeradmission.CoordinationRuleDenial, error) {
-			if b.execution == nil || b.execution.Host == nil || b.execution.Host.Authority == nil {
-				return nil, nil
+		ResolveAgentProfile: func(agentType string) (string, bool) {
+			if b.agents == nil || b.agents.Registry == nil {
+				return "", false
 			}
-			gate := b.execution.Host.Authority.ApprovalGate()
-			if gate == nil {
-				return nil, nil
+			def, err := b.agents.Registry.Get(agentType)
+			if err != nil {
+				return "", false
 			}
-			res, err := gate.Evaluate(ctx, hitl.ProposedAction{
-				Invocation: hitl.ActionInvocation{Tool: tool},
-				Scope: hitl.ActionScope{
-					ProjectID:     projectID,
-					SessionID:     sessionID,
-					RootSessionID: rootSessionID,
-				},
-				Resources: hitl.ActionResources{
-					ApprovalCategory: string(settings.ApprovalCategoryRecords),
-					ApprovalSubject:  string(recordrelations.CoordinationKind),
-				},
-			})
-			if err != nil || res == nil || !res.Denied {
-				return nil, err
-			}
-			denial := &workeradmission.CoordinationRuleDenial{
-				Category: string(settings.ApprovalCategoryRecords),
-				Pattern:  string(recordrelations.CoordinationKind),
-			}
-			if len(res.MatchedRules) > 0 {
-				m := res.MatchedRules[0]
-				denial.Category = m.Category
-				denial.Pattern = m.Pattern
-				denial.UnitID = m.UnitID
-				denial.PackID = m.PackID
-				denial.Scope = m.Scope
-			}
-			return denial, nil
+			return def.ToolProfile, def.ToolProfile != ""
 		},
+		CheckRuleDenial: checkRuleDenial,
+		OnRuleDenied:    tracker.RecordObservedDenial,
 	}
-}
-
-func (b *serveBuilder) coordinationDeniedNotice(gate *workeradmission.CoordinationRecordsGate) func(ctx context.Context, sess *wire.Session) (inject.CoordinationDeniedNotice, bool, error) {
-	return func(ctx context.Context, sess *wire.Session) (inject.CoordinationDeniedNotice, bool, error) {
-		if gate == nil || gate.CheckRuleDenial == nil || sess == nil || sess.IsWorkerChild() {
-			return inject.CoordinationDeniedNotice{}, false, nil
-		}
-		denial, err := gate.CheckRuleDenial(ctx, sess.ProjectID, sess.ID, sess.ID, "task")
-		if err != nil || denial == nil {
-			return inject.CoordinationDeniedNotice{}, false, err
-		}
-		running, open := 0, 0
-		if b.workerRuntime != nil && b.workerRuntime.Tasks != nil {
-			tasks, tErr := b.workerRuntime.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending, wire.WorkerStatusRunning, wire.WorkerStatusWaiting, wire.WorkerStatusHeld)
-			if tErr != nil {
-				return inject.CoordinationDeniedNotice{}, false, tErr
-			}
-			running = len(tasks)
-		}
-		if b.boards != nil && b.boards.WorkerRecords != nil {
-			actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
-			workers, wErr := b.boards.WorkerRecords.Workers(ctx, actor)
-			if wErr != nil {
-				return inject.CoordinationDeniedNotice{}, false, wErr
-			}
-			for _, w := range workers {
-				if w.ClosedAt == "" {
-					open++
-				}
-			}
-		}
-		if running == 0 && open == 0 {
-			return inject.CoordinationDeniedNotice{}, false, nil
-		}
-		return inject.CoordinationDeniedNotice{
-			RuleName:       denial.RuleName(),
-			RuleScope:      denial.Scope,
-			RunningWorkers: running,
-			OpenWorkers:    open,
-		}, true, nil
-	}
+	return gate, tracker
 }
 
 func (b *serveBuilder) wireMCP() error {

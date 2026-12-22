@@ -1,0 +1,239 @@
+package workerops_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func seedChildSession(t *testing.T, f *fixture, id string) {
+	t.Helper()
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'repo-researcher', ?, ?, ?, 'coord', NULL)`, id, testdbseed.DefaultProjectID, now(), now(), now())
+	testutil.FailErr(t, "insert child session "+id, err)
+}
+
+func TestInstructEnforcesAffirmativeEligibilityAfterReplayAndBeforeMutation(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+
+	w, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "w1"}, workerrecords.WorkerSpec{
+		Name:           "w-inherited",
+		ChildSessionID: "child",
+		AgentType:      "ok-worker",
+		ScopeMode:      "read",
+	})
+	testutil.FailErr(t, "create worker", err)
+	_, err = f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: "r1"}, w.WorkerID, workerrecords.RoundStart{
+		JobID: "job-1", ExecutionTarget: "local", Instruction: "start",
+	})
+	testutil.FailErr(t, "start round", err)
+	f.jobs["job-1"] = &api.WorkerTask{ID: "job-1", Status: api.WorkerStatusRunning}
+
+	denied := false
+	profiles := map[string]bool{"coordinator": true, "ok_profile": true, "missing_coord": false}
+	agentProfiles := map[string]string{"ok-worker": "ok_profile", "bad-worker": "missing_coord"}
+
+	var observedDenials int
+	f.svc.CoordinationGate = &workeradmission.CoordinationRecordsGate{
+		ProfileAllowsCoordination: func(_ context.Context, _, profileID string) (bool, bool) {
+			allowed, ok := profiles[profileID]
+			return allowed, ok
+		},
+		ResolveAgentProfile: func(agentType string) (string, bool) {
+			p, ok := agentProfiles[agentType]
+			return p, ok
+		},
+		CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+			if !denied {
+				return nil, nil
+			}
+			return &workeradmission.CoordinationRuleDenial{
+				Category: "records",
+				Pattern:  "coordination",
+				UnitID:   "approvals/rules/no-coord",
+				Scope:    "project",
+			}, nil
+		},
+		OnRuleDenied: func(string, workeradmission.CoordinationRuleDenial) {
+			observedDenials++
+		},
+	}
+
+	var enqueues int
+	enqueue := func(context.Context, workerops.RoundJob) (string, string, error) {
+		enqueues++
+		return "job-new", "local", nil
+	}
+
+	// 1. Direct call bypassing tool wrappers succeeds when eligible.
+	first, err := f.svc.Instruct(ctx, f.coord, workerrecords.Op{ID: "op-ok"}, workerops.Instruction{
+		Worker: "w-inherited", Instructions: "First note", CallerProfile: "coordinator",
+	}, enqueue)
+	testutil.FailErr(t, "eligible instruct", err)
+
+	// 2. Default instruction (no AgentType override) checks inherited worker profile.
+	profiles["ok_profile"] = false
+	_, err = f.svc.Instruct(ctx, f.coord, workerrecords.Op{ID: "op-inherited-omitted"}, workerops.Instruction{
+		Worker: "w-inherited", Instructions: "Should refuse", CallerProfile: "coordinator",
+	}, enqueue)
+	var rej *toolrejection.ToolReject
+	if !errors.As(err, &rej) || rej.Code != workeradmission.CodeCoordinationRecordsProfileRequired || rej.Data["records_profile"] != "ok_profile" {
+		t.Fatalf("default instruct with inherited profile missing coordination = %v, want %s", err, workeradmission.CodeCoordinationRecordsProfileRequired)
+	}
+	profiles["ok_profile"] = true
+
+	// 3. Agent override checks override profile before any mutation.
+	_, err = f.svc.Instruct(ctx, f.coord, workerrecords.Op{ID: "op-override-omitted"}, workerops.Instruction{
+		Worker: "w-inherited", Instructions: "Switch agent", AgentType: "bad-worker", CallerProfile: "coordinator",
+	}, enqueue)
+	if !errors.As(err, &rej) || rej.Code != workeradmission.CodeCoordinationRecordsProfileRequired || rej.Data["records_profile"] != "missing_coord" {
+		t.Fatalf("override instruct missing coordination = %v, want %s", err, workeradmission.CodeCoordinationRecordsProfileRequired)
+	}
+
+	// 4. Empty caller profile fails closed with typed unavailability.
+	_, err = f.svc.Instruct(ctx, f.coord, workerrecords.Op{ID: "op-empty-caller"}, workerops.Instruction{
+		Worker: "w-inherited", Instructions: "Missing caller profile", CallerProfile: "",
+	}, enqueue)
+	if !errors.Is(err, workeradmission.ErrCoordinationAuthorityUnavailable) {
+		t.Fatalf("empty caller profile = %v, want ErrCoordinationAuthorityUnavailable", err)
+	}
+
+	// 5. Deny rule refuses new instruction, records transition, leaves messages and queue untouched,
+	//    while replaying op-ok STILL returns its original receipt.
+	denied = true
+	_, err = f.svc.Instruct(ctx, f.coord, workerrecords.Op{ID: "op-denied"}, workerops.Instruction{
+		Worker: "w-inherited", Instructions: "Blocked", Goal: "Must not mutate charter", CallerProfile: "coordinator",
+	}, enqueue)
+	if !errors.As(err, &rej) || rej.Code != workeradmission.CodeCoordinationRecordsDenied || observedDenials != 1 {
+		t.Fatalf("denied instruct = %v observed=%d, want %s", err, observedDenials, workeradmission.CodeCoordinationRecordsDenied)
+	}
+	replayed, err := f.svc.Instruct(ctx, f.coord, workerrecords.Op{ID: "op-ok"}, workerops.Instruction{
+		Worker: "w-inherited", Instructions: "First note", CallerProfile: "coordinator",
+	}, enqueue)
+	testutil.FailErr(t, "replay after deny rule", err)
+	if replayed.InstructionSeq != first.InstructionSeq {
+		t.Fatalf("replay seq = %d, want %d", replayed.InstructionSeq, first.InstructionSeq)
+	}
+	if enqueues != 0 {
+		t.Fatalf("refused instructions triggered %d enqueues, want 0", enqueues)
+	}
+	msgs, err := f.records.ListMessages(ctx, f.coord, w.WorkerID)
+	testutil.FailErr(t, "list messages", err)
+	if len(msgs) != 2 {
+		t.Fatalf("messages count = %d, want 2 (refusals must leave messages unchanged)", len(msgs))
+	}
+	gotW, err := f.records.Worker(ctx, f.coord, w.WorkerID)
+	testutil.FailErr(t, "worker after refusal", err)
+	if gotW.Charter.Goal == "Must not mutate charter" {
+		t.Fatal("refused instruction mutated worker charter")
+	}
+}
+
+func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+
+	seedChildSession(t, f, "child-1")
+	seedChildSession(t, f, "child-2")
+	seedChildSession(t, f, "child-3")
+
+	startWorker := func(op, name, child, jobID string, status api.WorkerStatus) string {
+		w, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: op + ":w"}, workerrecords.WorkerSpec{
+			Name: name, ChildSessionID: child, AgentType: "implementer", ScopeMode: "read",
+		})
+		testutil.FailErr(t, "create "+name, err)
+		_, err = f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: op + ":r"}, w.WorkerID, workerrecords.RoundStart{
+			JobID: jobID, ExecutionTarget: "local", Instruction: "work",
+		})
+		testutil.FailErr(t, "start "+name, err)
+		f.jobs[jobID] = &api.WorkerTask{ID: jobID, Status: status}
+		return w.WorkerID
+	}
+
+	w1 := startWorker("w1", "worker-one", "child-1", "job-1", api.WorkerStatusRunning)
+	w2 := startWorker("w2", "worker-two", "child-2", "job-2", api.WorkerStatusRunning)
+	// A third worker whose job is waiting must NOT inflate RunningWorkers.
+	w3 := startWorker("w3", "worker-waiting", "child-3", "job-3", api.WorkerStatusWaiting)
+
+	denied := true
+	tracker := &workerops.CoordinationDeniedTracker{
+		Reader: workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec},
+		CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+			if !denied {
+				return nil, nil
+			}
+			return &workeradmission.CoordinationRuleDenial{
+				Category: "records",
+				Pattern:  "coordination",
+				UnitID:   "approvals/rules/deny-coordination",
+				Scope:    "project",
+			}, nil
+		},
+	}
+
+	sess := &api.Session{ID: f.coord.SessionID, ProjectID: testdbseed.DefaultProjectID}
+
+	// 1. Authoritative running count is 2 (excludes waiting job); open is 3.
+	notice, key, ok, err := tracker.PrepareCoordinationDenied(ctx, sess)
+	testutil.FailErr(t, "prepare 1", err)
+	if !ok || notice.RunningWorkers != 2 || notice.OpenWorkers != 3 || notice.RuleName != "approvals/rules/deny-coordination" {
+		t.Fatalf("prepare 1 = (%+v, %q, %t), want running=2 open=3", notice, key, ok)
+	}
+
+	// 2. Without CommitCoordinationDenied (failed turn), next prepare replays it.
+	_, key2, ok2, err := tracker.PrepareCoordinationDenied(ctx, sess)
+	testutil.FailErr(t, "prepare replay", err)
+	if !ok2 || key2 != key {
+		t.Fatalf("uncommitted prepare = (%q, %t), want replay of %q", key2, ok2, key)
+	}
+
+	// 3. After CommitCoordinationDenied (successful turn), notice is NOT repeated while open.
+	testutil.FailErr(t, "commit 1", tracker.CommitCoordinationDenied(ctx, sess.ID, key))
+	_, _, ok3, err := tracker.PrepareCoordinationDenied(ctx, sess)
+	testutil.FailErr(t, "prepare after commit", err)
+	if ok3 {
+		t.Fatal("notice repeated on subsequent turn after successful commit")
+	}
+
+	// 4. Lift rule, clear delivered state, then observe denial while workers are open,
+	//    finish and close ALL workers before the coordinator's next turn -> notice STILL delivers once.
+	denied = false
+	_, _, okLift, err := tracker.PrepareCoordinationDenied(ctx, sess)
+	testutil.FailErr(t, "prepare after lift", err)
+	if okLift {
+		t.Fatal("unexpected notice when rule lifted")
+	}
+
+	denied = true
+	testutil.FailErr(t, "observe denial while open", tracker.ObserveDenial(ctx, sess.ProjectID, sess.ID))
+
+	// All workers finish and close before the next coordinator turn.
+	for _, id := range []string{"job-1", "job-2", "job-3"} {
+		f.jobs[id] = &api.WorkerTask{ID: id, Status: api.WorkerStatusComplete}
+	}
+	for i, wid := range []string{w1, w2, w3} {
+		_, err = f.records.Close(ctx, f.coord, workerrecords.Op{ID: "close-" + string(rune('a'+i))}, wid, "done")
+		testutil.FailErr(t, "close worker", err)
+	}
+
+	noticeAfterClose, keyAfterClose, okAfterClose, err := tracker.PrepareCoordinationDenied(ctx, sess)
+	testutil.FailErr(t, "prepare after all closed", err)
+	if !okAfterClose || noticeAfterClose.RunningWorkers != 0 || noticeAfterClose.OpenWorkers != 0 {
+		t.Fatalf("prepare after close = (%+v, %t), want delivered once with 0 running/0 open", noticeAfterClose, okAfterClose)
+	}
+	testutil.FailErr(t, "commit after close", tracker.CommitCoordinationDenied(ctx, sess.ID, keyAfterClose))
+	_, _, okRepeat, err := tracker.PrepareCoordinationDenied(ctx, sess)
+	testutil.FailErr(t, "prepare after close commit", err)
+	if okRepeat {
+		t.Fatal("notice repeated after close commit")
+	}
+}

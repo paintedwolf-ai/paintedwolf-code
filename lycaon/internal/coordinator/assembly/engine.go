@@ -90,13 +90,21 @@ type SelectionSource interface {
 	FullCatalog(string) bool
 }
 
+// CoordinationDeniedDeliveryRecorder prepares the coordinator's typed
+// coordination-denied host notice and commits delivery once the response succeeds.
+type CoordinationDeniedDeliveryRecorder interface {
+	PrepareCoordinationDenied(ctx context.Context, sess *api.Session) (notice inject.CoordinationDeniedNotice, deliveryKey string, ok bool, err error)
+	CommitCoordinationDenied(ctx context.Context, sessionID, deliveryKey string) error
+}
+
 // AssemblyDeps wires prompt message assembly for coordinator and worker turns.
 // Deliveries are the pages a request carries that commit only after its
 // response succeeds, so a failed request shows them again.
 type Deliveries struct {
-	SiblingNotes SiblingNoteDeliveryRecorder
-	Messages     MessageDeliveryRecorder
-	Watches      WatchDeliveryRecorder
+	SiblingNotes       SiblingNoteDeliveryRecorder
+	Messages           MessageDeliveryRecorder
+	Watches            WatchDeliveryRecorder
+	CoordinationDenied CoordinationDeniedDeliveryRecorder
 }
 
 // WorkerRosterSource returns a coordinator session's bounded worker roster.
@@ -127,7 +135,6 @@ type AssemblyDeps struct {
 	Agents                  AgentProfileResolver
 	Workflows               WorkflowManifestSource
 	CoordinatorFrame        inject.CoordinatorTurnFrameSource
-	CoordinationDenied      func(ctx context.Context, sess *api.Session) (inject.CoordinationDeniedNotice, bool, error)
 	Workers                 Workers
 	Deliveries              Deliveries
 	PeerReservations        PeerReservationSource
@@ -467,6 +474,12 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 		}
 		turn.PendingWatches = inject.WatchDelivery{}
 		turn.WatchRequestSeq++
+	}
+	if recorder := deps.Deliveries.CoordinationDenied; recorder != nil && turn.PendingCoordinationDenied != "" {
+		if err := recorder.CommitCoordinationDenied(ctx, sessionID, turn.PendingCoordinationDenied); err != nil {
+			return err
+		}
+		turn.PendingCoordinationDenied = ""
 	}
 	return nil
 }

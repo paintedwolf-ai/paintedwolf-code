@@ -53,6 +53,13 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 			}
 			return reach.AllowedKind(recordrelations.CoordinationKind), true
 		},
+		ResolveAgentProfile: func(agentType string) (string, bool) {
+			def, gErr := regAgents.Get(agentType)
+			if gErr != nil {
+				return "", false
+			}
+			return def.ToolProfile, def.ToolProfile != ""
+		},
 		CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
 			if !denied {
 				return nil, nil
@@ -69,10 +76,11 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 	services := worker.NewSQLServices(sqlDB, 4)
 	records := workerrecords.New(sqlDB)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks},
-		Agents:     func(string) (bool, bool) { return false, true },
-		Release:    services.Queue.ReleaseAdmitted,
-		WakeParked: func(context.Context, string) error { return nil },
+		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks},
+		Agents:           func(string) (bool, bool) { return false, true },
+		Release:          services.Queue.ReleaseAdmitted,
+		WakeParked:       func(context.Context, string) error { return nil },
+		CoordinationGate: gate,
 	}
 	plan := plantest.New(t, plantest.Deps(records))
 	reg := tools.NewDefaultRegistry()
@@ -86,13 +94,11 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 		CoordinationGate: gate,
 	}))
 	testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{
-		Ops:              ops,
-		Queue:            services.Queue,
-		Tasks:            services.Tasks,
-		Workers:          worker.DefaultWorkersConfig(),
-		Plan:             plan,
-		Agents:           regAgents,
-		CoordinationGate: gate,
+		Ops:     ops,
+		Queue:   services.Queue,
+		Tasks:   services.Tasks,
+		Workers: worker.DefaultWorkersConfig(),
+		Plan:    plan,
 	}))
 
 	rootDir := t.TempDir()

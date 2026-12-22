@@ -2,6 +2,8 @@ package workeradmission
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -16,6 +18,33 @@ const (
 	// worker when the coordinator or worker profile omits coordination records.
 	CodeCoordinationRecordsProfileRequired = "COORDINATION_RECORDS_PROFILE_REQUIRED"
 )
+
+// ErrCoordinationAuthorityUnavailable reports that coordination eligibility
+// could not be verified because the profile boundary, agent catalog, or
+// approval gate was unavailable or returned an unresolved profile.
+var ErrCoordinationAuthorityUnavailable = errors.New("coordination records authority unavailable")
+
+// CoordinationAuthorityUnavailableError is a typed unavailability error
+// distinct from a known profile omission or a records deny rule.
+type CoordinationAuthorityUnavailableError struct {
+	Reason  string
+	Profile string
+	Agent   string
+}
+
+func (e *CoordinationAuthorityUnavailableError) Error() string {
+	if e.Profile != "" {
+		return fmt.Sprintf("coordination records authority unavailable (%s for profile %q)", e.Reason, e.Profile)
+	}
+	if e.Agent != "" {
+		return fmt.Sprintf("coordination records authority unavailable (%s for agent %q)", e.Reason, e.Agent)
+	}
+	return fmt.Sprintf("coordination records authority unavailable (%s)", e.Reason)
+}
+
+func (e *CoordinationAuthorityUnavailableError) Unwrap() error {
+	return ErrCoordinationAuthorityUnavailable
+}
 
 // CoordinationRuleDenial identifies the records approval rule that denies the
 // coordination kind.
@@ -47,15 +76,22 @@ func (d CoordinationRuleDenial) RuleName() string {
 	return cat + ":" + pat
 }
 
-// CoordinationRecordsGate enforces coordination record eligibility for worker
-// starts and instructions across both tool calls and future record writes.
+// CoordinationRecordsGate enforces affirmative coordination record eligibility
+// for worker starts, instructions, and continuations across both tool calls
+// and record writes.
 type CoordinationRecordsGate struct {
 	// ProfileAllowsCoordination reports whether profileID includes the
-	// coordination record kind for sessionID.
-	ProfileAllowsCoordination func(ctx context.Context, sessionID, profileID string) (bool, bool)
-	// CheckRuleDenial reports whether an active records approval rule denies
-	// the coordination kind for the given scope.
+	// coordination record kind for sessionID. ok=false indicates an unknown or
+	// unavailable profile and fails closed with CoordinationAuthorityUnavailableError.
+	ProfileAllowsCoordination func(ctx context.Context, sessionID, profileID string) (allowed bool, ok bool)
+	// ResolveAgentProfile resolves an agent type to its tool profile ID.
+	ResolveAgentProfile func(agentType string) (profileID string, ok bool)
+	// CheckRuleDenial evaluates active records approval rules for the
+	// coordination kind. Returning an error fails closed.
 	CheckRuleDenial func(ctx context.Context, projectID, sessionID, rootSessionID, tool string) (*CoordinationRuleDenial, error)
+	// OnRuleDenied records an observed denial transition for sessionID so the
+	// coordinator notice survives even if open workers finish before the next turn.
+	OnRuleDenied func(sessionID string, denial CoordinationRuleDenial)
 }
 
 // CoordinationStartInput describes a worker start or dispatch to check.
@@ -81,47 +117,77 @@ type CoordinationInstructInput struct {
 	AgentType     string
 }
 
-// CheckStart enforces coordination record rules and profile eligibility for
-// dispatching or starting a worker.
+// CheckStart enforces affirmative coordination record eligibility and rule
+// evaluation for dispatching or starting a worker.
 func (g *CoordinationRecordsGate) CheckStart(ctx context.Context, in CoordinationStartInput) error {
 	if g == nil {
 		return nil
 	}
-	if err := g.checkRule(ctx, in.ProjectID, in.SessionID, in.RootSessionID, in.Tool, ""); err != nil {
+	tool := strings.TrimSpace(in.Tool)
+	if tool == "" {
+		tool = "task"
+	}
+	if err := g.checkRule(ctx, in.ProjectID, in.SessionID, in.RootSessionID, tool, ""); err != nil {
 		return err
 	}
-	if err := g.checkProfile(ctx, in.SessionID, in.CallerProfile, in.Tool, "", "coordinator_profile_missing_coordination"); err != nil {
+	if err := g.checkProfile(ctx, in.SessionID, in.CallerProfile, tool, "", "coordinator_profile_missing_coordination", "caller_profile_unresolved"); err != nil {
 		return err
 	}
-	if err := g.checkProfile(ctx, in.SessionID, in.WorkerProfile, in.Tool, in.AgentType, "worker_profile_missing_coordination"); err != nil {
+	workerProfile, err := g.resolveWorkerProfile(in.WorkerProfile, in.AgentType)
+	if err != nil {
 		return err
 	}
-	return nil
+	return g.checkProfile(ctx, in.SessionID, workerProfile, tool, in.AgentType, "worker_profile_missing_coordination", "worker_profile_unresolved")
 }
 
-// CheckInstruct enforces coordination record rules and profile eligibility for
-// instructing a worker or starting a new round.
+// CheckInstruct enforces affirmative coordination record eligibility and rule
+// evaluation for instructing a worker or starting a new round.
 func (g *CoordinationRecordsGate) CheckInstruct(ctx context.Context, in CoordinationInstructInput) error {
 	if g == nil {
 		return nil
 	}
-	if err := g.checkRule(ctx, in.ProjectID, in.SessionID, in.RootSessionID, in.Tool, in.Worker); err != nil {
+	tool := strings.TrimSpace(in.Tool)
+	if tool == "" {
+		tool = "instruct_worker"
+	}
+	if err := g.checkRule(ctx, in.ProjectID, in.SessionID, in.RootSessionID, tool, in.Worker); err != nil {
 		return err
 	}
-	if err := g.checkProfile(ctx, in.SessionID, in.CallerProfile, in.Tool, "", "coordinator_profile_missing_coordination"); err != nil {
+	if err := g.checkProfile(ctx, in.SessionID, in.CallerProfile, tool, "", "coordinator_profile_missing_coordination", "caller_profile_unresolved"); err != nil {
 		return err
 	}
-	if strings.TrimSpace(in.WorkerProfile) != "" {
-		if err := g.checkProfile(ctx, in.SessionID, in.WorkerProfile, in.Tool, in.AgentType, "worker_profile_missing_coordination"); err != nil {
-			return err
-		}
+	workerProfile, err := g.resolveWorkerProfile(in.WorkerProfile, in.AgentType)
+	if err != nil {
+		return err
 	}
-	return nil
+	return g.checkProfile(ctx, in.SessionID, workerProfile, tool, in.AgentType, "worker_profile_missing_coordination", "worker_profile_unresolved")
+}
+
+func (g *CoordinationRecordsGate) resolveWorkerProfile(explicitProfile, agentType string) (string, error) {
+	if p := strings.TrimSpace(explicitProfile); p != "" {
+		return p, nil
+	}
+	agentType = strings.TrimSpace(agentType)
+	if agentType == "" {
+		return "", &CoordinationAuthorityUnavailableError{Reason: "worker_agent_unresolved"}
+	}
+	if g.ResolveAgentProfile == nil {
+		return "", &CoordinationAuthorityUnavailableError{Reason: "agent_catalog_unavailable", Agent: agentType}
+	}
+	p, ok := g.ResolveAgentProfile(agentType)
+	p = strings.TrimSpace(p)
+	if !ok || p == "" {
+		return "", &CoordinationAuthorityUnavailableError{Reason: "worker_profile_unresolved", Agent: agentType}
+	}
+	return p, nil
 }
 
 func (g *CoordinationRecordsGate) checkRule(ctx context.Context, projectID, sessionID, rootSessionID, tool, worker string) error {
 	if g.CheckRuleDenial == nil {
-		return nil
+		return &CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
+	}
+	if strings.TrimSpace(rootSessionID) == "" {
+		rootSessionID = sessionID
 	}
 	denial, err := g.CheckRuleDenial(ctx, projectID, sessionID, rootSessionID, tool)
 	if err != nil {
@@ -129,6 +195,9 @@ func (g *CoordinationRecordsGate) checkRule(ctx context.Context, projectID, sess
 	}
 	if denial == nil {
 		return nil
+	}
+	if g.OnRuleDenied != nil && strings.TrimSpace(sessionID) != "" {
+		g.OnRuleDenied(sessionID, *denial)
 	}
 	cat := strings.TrimSpace(denial.Category)
 	if cat == "" {
@@ -163,23 +232,26 @@ func (g *CoordinationRecordsGate) checkRule(ctx context.Context, projectID, sess
 	}
 }
 
-func (g *CoordinationRecordsGate) checkProfile(ctx context.Context, sessionID, profileID, tool, agentType, reason string) error {
+func (g *CoordinationRecordsGate) checkProfile(ctx context.Context, sessionID, profileID, tool, agentType, omissionReason, unresolvedReason string) error {
 	if g.ProfileAllowsCoordination == nil {
-		return nil
+		return &CoordinationAuthorityUnavailableError{Reason: "profile_boundary_unavailable"}
 	}
 	profileID = strings.TrimSpace(profileID)
 	if profileID == "" {
-		return nil
+		return &CoordinationAuthorityUnavailableError{Reason: unresolvedReason, Agent: strings.TrimSpace(agentType)}
 	}
 	allowed, ok := g.ProfileAllowsCoordination(ctx, sessionID, profileID)
-	if !ok || allowed {
+	if !ok {
+		return &CoordinationAuthorityUnavailableError{Reason: "profile_unavailable", Profile: profileID, Agent: strings.TrimSpace(agentType)}
+	}
+	if allowed {
 		return nil
 	}
 	data := map[string]any{
 		"tool":             tool,
 		"records_kind":     string(recordrelations.CoordinationKind),
 		"records_profile":  profileID,
-		"rejection_reason": reason,
+		"rejection_reason": omissionReason,
 	}
 	if s := strings.TrimSpace(agentType); s != "" {
 		data["agent_type"] = s

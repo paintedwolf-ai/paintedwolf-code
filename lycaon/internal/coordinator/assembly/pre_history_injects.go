@@ -175,11 +175,14 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	if msg, ok := e.watchDeliveryInject(turn); ok {
 		tail = append(tail, msg)
 	}
-	if coordinator && !sess.IsWorkerChild() && deps.CoordinationDenied != nil && deps.Injects != nil {
-		if notice, ok, err := deps.CoordinationDenied(ctx, sess); err != nil {
+	if coordinator && !sess.IsWorkerChild() && deps.Deliveries.CoordinationDenied != nil && deps.Injects != nil {
+		if notice, key, ok, err := deps.Deliveries.CoordinationDenied.PrepareCoordinationDenied(ctx, sess); err != nil {
 			return tail, err
 		} else if ok {
 			if block := inject.RenderCoordinationDeniedBlock(ctx, deps.Injects, sess.ID, notice); block != "" {
+				if turn != nil {
+					turn.PendingCoordinationDenied = key
+				}
 				tail = append(tail, api.Message{
 					Role: api.MessageRoleSystem, Content: block,
 					Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
