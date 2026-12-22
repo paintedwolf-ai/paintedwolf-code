@@ -30,6 +30,7 @@ const (
 // task charter, the instructions the round received, and on a later round
 // how its workspace was prepared and what became of its last changes.
 type RoundFrame struct {
+	WorkerID     string
 	Ordinal      int64
 	Charter      api.WorkerTaskCharter
 	Instructions []Message
@@ -45,6 +46,9 @@ type RoundFrame struct {
 
 func cloneRoundFrame(f RoundFrame) RoundFrame {
 	f.Instructions = append([]Message(nil), f.Instructions...)
+	for i := range f.Instructions {
+		f.Instructions[i].ReplyTo = append([]int64(nil), f.Instructions[i].ReplyTo...)
+	}
 	f.EarlierResults = append([]string(nil), f.EarlierResults...)
 	f.Charter = normalizeCharter(f.Charter)
 	return f
@@ -202,14 +206,17 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if cached, ok := s.frameCache.get(rev); ok {
 		return cached, true, nil
 	}
-	frame := RoundFrame{Ordinal: current.Ordinal, Charter: w.Charter}
-	rows, err := s.q.ListRoundInstructionsAfter(ctx, db.ListRoundInstructionsAfterParams{
-		WorkerID: w.ID, RoundOrdinal: nullInt(current.Ordinal), AfterSeq: 0,
+	frame := RoundFrame{WorkerID: w.ID, Ordinal: current.Ordinal, Charter: w.Charter}
+	rows, err := s.q.ListWorkerRoundOpeningMessages(ctx, db.ListWorkerRoundOpeningMessagesParams{
+		WorkerID: w.ID, Round: current.Ordinal,
 	})
 	if err != nil {
 		return RoundFrame{}, false, err
 	}
 	frame.Instructions = boundRoundInstructions(rows)
+	if err := attachReplyMetadata(ctx, s.q, w.ID, frame.Instructions); err != nil {
+		return RoundFrame{}, false, err
+	}
 	if current.Ordinal > 1 {
 		ids, err := s.q.ListRecentSettledWorkerResultIDsBefore(ctx, db.ListRecentSettledWorkerResultIDsBeforeParams{
 			WorkerID: w.ID, BeforeOrdinal: current.Ordinal, PageLimit: MaxFrameEarlierResults,

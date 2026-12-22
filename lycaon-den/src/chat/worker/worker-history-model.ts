@@ -1,8 +1,9 @@
 import type {
   WorkerHistoryMessage,
   WorkerHistoryRound,
-  WorkerInstructionStatus,
+  WorkerMessageReadState,
   WorkerMessageSenderRole,
+  WorkerReplyState,
 } from "../../api/types.ts";
 import {
   workerDispositionPresentation,
@@ -33,14 +34,25 @@ export function workerHistorySenderLabel(role: WorkerMessageSenderRole): string 
   }
 }
 
-export function workerInstructionStatusLabel(status: WorkerInstructionStatus): string {
-  switch (status) {
-    case "applied":
-      return "Applied";
-    case "queued":
-      return "Queued";
-    case "not_applied":
-      return "Not applied";
+export function workerMessageReadStateLabel(state: WorkerMessageReadState): string {
+  switch (state) {
+    case "read":
+      return "Read";
+    case "unread":
+      return "Unread";
+    case "blocked":
+      return "Could not be shown";
+  }
+}
+
+export function workerReplyStateLabel(state: WorkerReplyState): string {
+  switch (state) {
+    case "waiting":
+      return "Waiting for a reply";
+    case "answered":
+      return "Answered";
+    case "ended":
+      return "Closed without a reply";
   }
 }
 
