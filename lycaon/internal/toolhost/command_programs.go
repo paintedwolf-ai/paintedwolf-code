@@ -50,6 +50,7 @@ type programOwnerTools struct {
 	// spills wraps each program's textutil spill storage when set.
 	spills   func(textutil.SpillStorage) textutil.SpillStorage
 	startSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
+	clock    commandprogram.Clock
 }
 
 func directProgramOutputAdmission(current *tools.ToolContext) tools.CommandOutputAdmission {
@@ -84,6 +85,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 	if err != nil {
 		return nil, err
 	}
+	queryOwners.Clock = t.clock
 	searchOwners, err := search.NewOwners(revisions, recorder, search.DeleteRemover{Delete: t.operations.Delete})
 	if err != nil {
 		return nil, err

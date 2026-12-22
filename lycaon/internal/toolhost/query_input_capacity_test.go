@@ -5,9 +5,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/guidancetest"
 )
@@ -139,5 +142,40 @@ func TestCommandQueryStreamsBeyondCapturedInputCapacity(t *testing.T) {
 	}
 	if held := memory().InUse(); held.Working != 0 || held.State > 64<<10 {
 		t.Fatalf("larger query leases remain %+v", held)
+	}
+}
+
+type advanceOnQueryTimerClock struct {
+	*programtest.ManualClock
+	advance time.Duration
+	fired   atomic.Bool
+}
+
+func (c *advanceOnQueryTimerClock) AfterFunc(d time.Duration, f func()) func() bool {
+	stop := c.ManualClock.AfterFunc(d, f)
+	if d == time.Second && c.fired.CompareAndSwap(false, true) {
+		c.ManualClock.Advance(c.advance)
+	}
+	return stop
+}
+
+func TestCommandQueryElapsedBudgetUsesRuntimeClock(t *testing.T) {
+	clock := &advanceOnQueryTimerClock{
+		ManualClock: programtest.NewManualClock(),
+		advance:     1500 * time.Millisecond,
+	}
+	env := newPipeSemanticsEnvWithClock(t, clock)
+
+	path := filepath.Join(env.Dir, "one.json")
+	testutil.FailErr(t, "write fixture", os.WriteFile(path, []byte("0\n"), 0o600))
+
+	out, err := env.Call(t, t.Context(), `jq . one.json`)
+	testutil.FailErr(t, "env.Call failed", err)
+	result := decodePipeOutcome(t, out)
+	if !clock.fired.Load() {
+		t.Fatal("jq did not arm query_elapsed_ms on Runtime.Clock")
+	}
+	if result.Refusal == nil || result.Refusal.Code != "COMMAND_LIMIT_EXCEEDED" {
+		t.Fatalf("query elapsed refusal = %+v (refusal=%+v), want COMMAND_LIMIT_EXCEEDED", result, result.Refusal)
 	}
 }
