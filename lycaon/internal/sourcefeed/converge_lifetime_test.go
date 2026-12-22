@@ -12,17 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func firePending(t *testing.T, c *changeConverger) <-chan struct{} {
-	t.Helper()
-	c.mu.Lock()
-	c.stopTimerLocked()
-	generation := c.generation
-	c.mu.Unlock()
-	done := make(chan struct{})
-	go func() { defer close(done); c.fire(t.Context(), generation) }()
-	return done
-}
-
 func requireConvergerBusy(t *testing.T, c *changeConverger) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -46,32 +35,33 @@ func TestChangeConvergerWaitIncludesQueuedAndOverlappingPublication(t *testing.T
 			<-second
 		}
 	})
+	scheduled := installManualTimer(c)
 	t.Cleanup(func() { c.close(t.Context()) })
 	t.Cleanup(releaseFirst)
 	t.Cleanup(releaseSecond)
 	root := RootSpec{ID: "root"}
 	c.queue(t.Context(), root, "first")
 	requireConvergerBusy(t, c)
-	firstDone := firePending(t, c)
-	if path := <-entered; path != "first" {
+	firstDone := fireScheduled(t, scheduled)
+	if path := testutil.Receive(t, "first flush path", entered); path != "first" {
 		t.Fatal(path)
 	}
 	requireConvergerBusy(t, c)
 	c.queue(t.Context(), root, "second")
-	secondDone := firePending(t, c)
-	if path := <-entered; path != "second" {
+	secondDone := fireScheduled(t, scheduled)
+	if path := testutil.Receive(t, "second flush path", entered); path != "second" {
 		t.Fatal(path)
 	}
 	releaseFirst()
-	<-firstDone
+	testutil.AwaitClosed(t, "first flush exited", firstDone)
 	requireConvergerBusy(t, c)
 	releaseSecond()
-	<-secondDone
+	testutil.AwaitClosed(t, "second flush exited", secondDone)
 	testutil.FailErr(t, "wait for overlapping publications", c.wait(t.Context()))
 	c.queue(t.Context(), root, "third")
 	requireConvergerBusy(t, c)
-	<-firePending(t, c)
-	if path := <-entered; path != "third" {
+	testutil.AwaitClosed(t, "third flush exited", fireScheduled(t, scheduled))
+	if path := testutil.Receive(t, "third flush path", entered); path != "third" {
 		t.Fatal(path)
 	}
 	testutil.FailErr(t, "wait for reused converger", c.wait(t.Context()))
@@ -82,13 +72,14 @@ func TestChangeConvergerCloseJoinsPendingPublication(t *testing.T) {
 	finish := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(finish)
 	c := newChangeConverger(time.Hour, time.Hour, func(context.Context, pendingExternalBatch) { close(entered); <-release })
+	installManualTimer(c)
 	c.queueResync(t.Context())
 	closed := make(chan struct{})
 	go func() { defer close(closed); c.close(t.Context()) }()
-	<-entered
+	testutil.AwaitClosed(t, "close publication entered", entered)
 	requireConvergerBusy(t, c)
 	finish()
-	<-closed
+	testutil.AwaitClosed(t, "converger closed", closed)
 	testutil.FailErr(t, "wait for close publication", c.wait(t.Context()))
 	c.queueResync(t.Context())
 	testutil.FailErr(t, "wait after closed admission", c.wait(t.Context()))
@@ -97,6 +88,7 @@ func TestChangeConvergerCloseJoinsPendingPublication(t *testing.T) {
 func TestWatchLifetimeWaitIncludesQueuedBatch(t *testing.T) {
 	lifetime := &WatchLifetime{}
 	c := newChangeConverger(time.Hour, time.Hour, func(context.Context, pendingExternalBatch) {})
+	scheduled := installManualTimer(c)
 	key := watchKey{"queued-lifetime", ""}
 	watchRegMu.Lock()
 	watchers[key] = &projectWatch{lifetime: lifetime, changes: c}
@@ -108,7 +100,7 @@ func TestWatchLifetimeWaitIncludesQueuedBatch(t *testing.T) {
 	if err := lifetime.Wait(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("queued lifetime wait = %v", err)
 	}
-	<-firePending(t, c)
+	testutil.AwaitClosed(t, "queued batch flushed", fireScheduled(t, scheduled))
 	testutil.FailErr(t, "drain queued watch lifetime", lifetime.Wait(t.Context()))
 }
 
@@ -123,9 +115,10 @@ func TestWatchLifetimeStopJoinsConvergerPublication(t *testing.T) {
 	watchRegMu.Lock()
 	c := watchers[watchKey{"queued-stop", ""}].changes
 	watchRegMu.Unlock()
+	scheduled := installManualTimer(c)
 	c.queueResync(t.Context())
-	done := firePending(t, c)
-	<-entered
+	done := fireScheduled(t, scheduled)
+	testutil.AwaitClosed(t, "stopped watch callback entered", entered)
 	lifetime.Stop(t.Context())
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -133,7 +126,7 @@ func TestWatchLifetimeStopJoinsConvergerPublication(t *testing.T) {
 		t.Fatalf("stopping lifetime lost publication = %v", err)
 	}
 	finish()
-	<-done
+	testutil.AwaitClosed(t, "stopped watch flush exited", done)
 	testutil.FailErr(t, "drain stopped watch lifetime", lifetime.Wait(t.Context()))
 	testutil.FailErr(t, "drain stopped converger", c.wait(t.Context()))
 }
