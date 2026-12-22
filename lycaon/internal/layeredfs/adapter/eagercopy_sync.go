@@ -174,7 +174,7 @@ func (s *statCapture) capture(ctx context.Context, view *PreparedView) error {
 				return err
 			}
 		}
-		if err := s.removeAbsentCoreEntries(view.Core, r.RootID, seen); err != nil {
+		if err := s.reconcileCoreEntries(view.Core, r.RootID, r.WorkspacePath, seen, &visits); err != nil {
 			return err
 		}
 		for _, v := range visits {
@@ -189,10 +189,11 @@ func (s *statCapture) capture(ctx context.Context, view *PreparedView) error {
 	return nil
 }
 
-// removeAbsentCoreEntries unlinks non-deleted private entries in Core (such as
-// entries applied during checkpoint reconstruction before any stat scan) that
-// are no longer present in the materialized workspace.
-func (s *statCapture) removeAbsentCoreEntries(core *layeredfs.Core, rootID string, seen map[layeredfs.QualifiedPath]struct{}) error {
+// reconcileCoreEntries aligns Core's private entries (such as those applied
+// during checkpoint reconstruction before any stat scan) with disk: unlinks
+// private entries absent from disk, and forces a visit for any path with a
+// Core whiteout that is now present on disk.
+func (s *statCapture) reconcileCoreEntries(core *layeredfs.Core, rootID, workDir string, seen map[layeredfs.QualifiedPath]struct{}, visits *[]statVisit) error {
 	if core == nil {
 		return nil
 	}
@@ -200,12 +201,29 @@ func (s *statCapture) removeAbsentCoreEntries(core *layeredfs.Core, rootID strin
 	if err != nil {
 		return err
 	}
+	visited := make(map[layeredfs.QualifiedPath]struct{}, len(*visits))
+	for _, v := range *visits {
+		visited[v.qp] = struct{}{}
+	}
 	var missing []layeredfs.ChangeEntry
 	for _, ce := range changes {
-		if ce.Path.RootID != rootID || ce.Deleted || ce.Kind == layeredfs.EntryAbsent || layeredfs.IsGitMetadataPath(ce.Path.Rel) {
+		if ce.Path.RootID != rootID || layeredfs.IsGitMetadataPath(ce.Path.Rel) {
 			continue
 		}
-		if _, ok := seen[ce.Path]; !ok {
+		_, onDisk := seen[ce.Path]
+		if ce.Deleted || ce.Kind == layeredfs.EntryAbsent {
+			if onDisk {
+				if _, already := visited[ce.Path]; !already {
+					full := filepath.Join(workDir, filepath.FromSlash(ce.Path.Rel))
+					if info, lErr := os.Lstat(full); lErr == nil {
+						_ = s.noteVisit(visits, ce.Path, full, info)
+						visited[ce.Path] = struct{}{}
+					}
+				}
+			}
+			continue
+		}
+		if !onDisk {
 			missing = append(missing, ce)
 		}
 	}
