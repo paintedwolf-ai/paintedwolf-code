@@ -116,6 +116,11 @@ func TestInlineByteCapBatchCapAndCompactionPreservesFailureThenRecovery(t *testi
 	if len(batch.Matches) == 0 || len(batch.Matches) >= MaxBufferedMatches {
 		t.Fatalf("expected bounded partial batch, got %d matches", len(batch.Matches))
 	}
+	after, err := store.Inspect(t.Context(), owner, rcpt.Handle)
+	testutil.FailErr(t, "inspect partial delivery", err)
+	if batch.OverflowNotice == nil || after.Overflow != nil || after.PendingMatches == 0 {
+		t.Fatal("partial delivery should acknowledge compaction and preserve remaining matches")
+	}
 	totalBytes := 0
 	for _, m := range batch.Matches {
 		totalBytes += len(m.Evidence)

@@ -175,6 +175,7 @@ type RegisterReceipt struct {
 
 // OverflowSummary preserves aggregate match counts and state transitions across compaction.
 type OverflowSummary struct {
+	WatchID        string   `json:"watch_id"`
 	CompactedCount int      `json:"compacted_count"`
 	FirstSeq       int      `json:"first_seq"`
 	LastSeq        int      `json:"last_seq"`

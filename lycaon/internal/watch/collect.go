@@ -123,9 +123,8 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 		if err != nil {
 			return CollectedBatch{}, false, err
 		}
-		if allowed && overflow == nil && reg.Lifecycle.Overflow != nil {
-			cp := *reg.Lifecycle.Overflow
-			overflow = &cp
+		if allowed && overflow != nil && reg.Lifecycle.Overflow != nil {
+			continue
 		}
 		tookFromWatch := false
 		for _, m := range pending {
@@ -155,6 +154,9 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 			tookFromWatch = true
 		}
 		if tookFromWatch {
+			if allowed && reg.Lifecycle.Overflow != nil {
+				overflow = reg.Lifecycle.Overflow
+			}
 			watchIDs = append(watchIDs, reg.WatchID)
 			if ds := extractDecisionStatusMap(reg.Cursors); allowed && len(ds) > 0 {
 				if decisionStatus == nil {
@@ -293,6 +295,9 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 	}
 	var batch CollectedBatch
 	if err := json.Unmarshal([]byte(payloadJSON), &batch); err != nil {
+		return err
+	}
+	if err := acknowledgeOverflowTx(ctx, tx, batch.Overflow); err != nil {
 		return err
 	}
 	for _, m := range batch.Matches {
