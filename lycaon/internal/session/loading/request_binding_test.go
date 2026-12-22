@@ -57,4 +57,23 @@ func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 	if _, ok = s.WorkerRequest(child, "job", "", nil); ok {
 		t.Fatal("assignment crossed parent session")
 	}
+
+	// Continuation jobs leave Prompt empty; WorkerRequest returns the worker's
+	// standing brief from its records even when job.Brief holds a work ID or
+	// LegID is set.
+	child.ParentSessionID = "parent"
+	cont := &Service{workerQueue: requestWorker{&api.WorkerTask{
+		ID: "job-cont", ParentSessionID: "parent", ChildSessionID: "child",
+		AgentType: "implementer", Brief: "work-unit-42", LegID: "leg-1", Prompt: "",
+	}}}
+	cont.SetWorkerBriefs(func(jobID string) (string, bool) {
+		if jobID == "job-cont" {
+			return "Implement the parser cleanly", true
+		}
+		return "", false
+	})
+	text, ok = cont.WorkerRequest(child, "job-cont", "", nil)
+	if !ok || text != "Implement the parser cleanly" {
+		t.Fatalf("continuation worker request = (%q, %v), want standing brief", text, ok)
+	}
 }

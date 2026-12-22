@@ -60,14 +60,14 @@ func validRoundStartedBy(b api.WorkerRoundStartedBy) bool {
 type RoundSpec struct {
 	JobID               string                   `json:"job_id"`
 	StartedBy           api.WorkerRoundStartedBy `json:"started_by,omitempty"`
-	InstructionFirstSeq int64           `json:"instruction_first_seq,omitempty"`
-	InstructionLastSeq  int64           `json:"instruction_last_seq,omitempty"`
-	ExecutionTarget     string          `json:"execution_target"`
-	ReviewSubject       json.RawMessage `json:"review_subject,omitempty"`
-	Instruction         string          `json:"instruction,omitempty"`
-	Goal                string          `json:"goal,omitempty"`
-	AgentType           string          `json:"agent_type,omitempty"`
-	ScopeMode           string          `json:"scope_mode,omitempty"`
+	InstructionFirstSeq int64                    `json:"instruction_first_seq,omitempty"`
+	InstructionLastSeq  int64                    `json:"instruction_last_seq,omitempty"`
+	ExecutionTarget     string                   `json:"execution_target"`
+	ReviewSubject       json.RawMessage          `json:"review_subject,omitempty"`
+	Instruction         string                   `json:"instruction,omitempty"`
+	Goal                string                   `json:"goal,omitempty"`
+	AgentType           string                   `json:"agent_type,omitempty"`
+	ScopeMode           string                   `json:"scope_mode,omitempty"`
 }
 
 // RoundReceipt names an admitted round and, when admission wrote a starting
