@@ -594,18 +594,22 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 	}
 
 	// Losing the specific root ("root-a") while retaining another ("root-b") removes
-	// the recovery proposal for a root-bound relation.
+	// the recovery proposal for a root-bound entry.
 	t.Run("losing specific root removes recovery while another root remains", func(t *testing.T) {
 		evidence.ClearUncreditedRecords(f.Session)
 		scanRel, ok := recordrelations.Lookup("scan_findings")
 		if !ok {
 			t.Fatal("scan_findings missing from catalog")
 		}
+		scanQuery := shell.DirectRecordQueryForDatabase(scanRel, scanRel.Database, "$db/records.db")
+		if scanQuery == "" {
+			t.Fatal("DirectRecordQueryForDatabase(scan_findings) returned empty query")
+		}
 		evidence.RecordUncreditedRecord(f.Session, evidence.UncreditedRecordEntry{
 			Relation:     "scan_findings",
 			EvidenceKind: "scan",
 			Reason:       "aggregated",
-			DirectQuery:  shell.DirectRecordQueryForDatabase(scanRel, recordrelations.RootDatabase, "$db/root.db"),
+			DirectQuery:  scanQuery,
 			RootID:       "root-a",
 			ProgramID:    "prog-root-a",
 			Turn:         0,
