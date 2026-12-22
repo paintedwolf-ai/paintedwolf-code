@@ -1206,6 +1206,7 @@ func TestDispatchAdmissionRefusedBeforeDispatch(t *testing.T) {
 			reg := newScreenTestRegistry(t, screen, driver)
 			plane := NewUtilityPlane()
 			reg.SetUtilityPlane(plane)
+			reg.SetForegroundDecorator((&Service{}).WrapForegroundProvider)
 			decorated, err := reg.Get(driver.ID())
 			testutil.FailErr(t, "get decorated", err)
 
@@ -1244,6 +1245,7 @@ func TestDispatchAdmissionRefusedBeforeDispatch(t *testing.T) {
 			reg := newScreenTestRegistry(t, NewModelSecretScreen(modelScreenMatcher(t), nil), driver)
 			plane := NewUtilityPlane()
 			reg.SetUtilityPlane(plane)
+			reg.SetForegroundDecorator((&Service{}).WrapForegroundProvider)
 			decorated, err := reg.Get(driver.ID())
 			testutil.FailErr(t, "get decorated", err)
 
@@ -1298,6 +1300,7 @@ func TestDispatchAdmissionOneCallOneAttempt(t *testing.T) {
 			reg := newScreenTestRegistry(t, NewModelSecretScreen(modelScreenMatcher(t), nil), driver)
 			plane := NewUtilityPlane()
 			reg.SetUtilityPlane(plane)
+			reg.SetForegroundDecorator((&Service{}).WrapForegroundProvider)
 			decorated, err := reg.Get(driver.ID())
 			testutil.FailErr(t, "get decorated", err)
 
@@ -1350,6 +1353,7 @@ func TestDispatchAdmissionOneCallSeveralAttempts(t *testing.T) {
 			registerProviderWithRetryEntry(t, reg, driver, retryInterruptedOncePolicy())
 			plane := NewUtilityPlane()
 			reg.SetUtilityPlane(plane)
+			reg.SetForegroundDecorator((&Service{}).WrapForegroundProvider)
 			decorated, err := reg.Get(driver.ID())
 			testutil.FailErr(t, "get decorated", err)
 
@@ -1482,6 +1486,7 @@ func TestDispatchAdmissionNoAdmissionAttachedWaitsForLane(t *testing.T) {
 			reg := newScreenTestRegistry(t, NewModelSecretScreen(modelScreenMatcher(t), nil), driver)
 			plane := NewUtilityPlane()
 			reg.SetUtilityPlane(plane)
+			reg.SetForegroundDecorator((&Service{}).WrapForegroundProvider)
 			decorated, err := reg.Get(driver.ID())
 			testutil.FailErr(t, "get decorated", err)
 
