@@ -5,6 +5,7 @@ import {
   workerHistorySectionId,
   workerHistorySenderLabel,
   workerInstructionStatusLabel,
+  workerRoundAdmitsOperation,
   workerRoundDisposition,
   workerRoundNextLabel,
   workerRoundNextRefusedLabel,
@@ -36,6 +37,11 @@ describe("worker-history-model", () => {
     expect(workerRoundNextRefusedLabel("result_unsealed")).toBe("Stopped: result unsealed");
     expect(workerRoundNextRefusedLabel("write_overlap")).toBe("Stopped: write overlap");
     expect(workerRoundNextRefusedLabel("coordination_denied")).toBe("Stopped: coordination denied");
+
+    expect(workerRoundAdmitsOperation({ operations: ["preview", "promote", "review"] }, "preview")).toBe(true);
+    expect(workerRoundAdmitsOperation({ operations: ["preview", "promote", "review"] }, "reject")).toBe(false);
+    expect(workerRoundAdmitsOperation({ operations: [] }, "account")).toBe(false);
+    expect(workerRoundAdmitsOperation({}, "promote")).toBe(false);
 
     expect(
       workerRoundDisposition(

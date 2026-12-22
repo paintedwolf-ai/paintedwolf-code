@@ -3,6 +3,7 @@ import type {
   WorkerHistoryRound,
   WorkerInstructionStatus,
   WorkerMessageSenderRole,
+  WorkerResultOperation,
   WorkerRoundNextRefused,
   WorkerRoundStartedBy,
 } from "../../api/types.ts";
@@ -76,6 +77,13 @@ export function workerRoundNextLabel(
     return workerRoundNextRefusedLabel(round.next_refused);
   }
   return undefined;
+}
+
+export function workerRoundAdmitsOperation(
+  round: Pick<WorkerHistoryRound, "operations">,
+  op: WorkerResultOperation,
+): boolean {
+  return Boolean(round.operations?.includes(op));
 }
 
 export function mergeWorkerHistoryMessages(

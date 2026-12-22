@@ -747,6 +747,15 @@ components:
       - result_unsealed
       - write_overlap
       - coordination_denied
+    WorkerResultOperation:
+      type: string
+      enum:
+      - preview
+      - promote
+      - reject
+      - shelve
+      - review
+      - account
     WorkerHistoryRound:
       x-go-generate: true
       type: object
@@ -796,6 +805,11 @@ components:
         next_refused:
           $ref: worker.yaml#/components/schemas/WorkerRoundNextRefused
           description: Why a round called for at settlement was not admitted. Absent when none was refused.
+        operations:
+          type: array
+          items:
+            $ref: worker.yaml#/components/schemas/WorkerResultOperation
+          description: Result operations the host admits on this round's result now. Absent when the round has no settled result or admits none.
         result:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerResult

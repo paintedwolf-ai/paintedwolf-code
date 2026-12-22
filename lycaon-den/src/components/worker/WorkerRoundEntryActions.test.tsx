@@ -196,6 +196,24 @@ describe("History round entry actions", () => {
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
   });
+
+  it("keeps file, job ID, and evidence actions available when round operations are empty and reflects operations metadata", async () => {
+    const job = round(1, { operations: [] });
+    const withOps = round(2, { operations: ["preview", "promote", "review"] });
+    renderDrawer(liveWorker(withOps), history([job, withOps]));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(2));
+
+    const r1Actions = within(roundEntry(job.worker_id)).getByTestId("worker-round-actions");
+    expect(r1Actions.getAttribute("data-operations")).toBeNull();
+    expect(within(r1Actions).getByTestId("worker-detail-copy-job-id")).toBeTruthy();
+    expect(within(r1Actions).getByTestId("worker-detail-open-evidence")).toBeTruthy();
+
+    const r2Actions = within(roundEntry(withOps.worker_id)).getByTestId("worker-round-actions");
+    expect(r2Actions.getAttribute("data-operations")).toBe("preview,promote,review");
+    expect(within(r2Actions).getByTestId("worker-detail-show-in-files")).toBeTruthy();
+    expect(within(r2Actions).getByTestId("worker-detail-copy-job-id")).toBeTruthy();
+    expect(within(r2Actions).getByTestId("worker-detail-open-evidence")).toBeTruthy();
+  });
 });
 
 describe("Worker drawer sections across worker states", () => {

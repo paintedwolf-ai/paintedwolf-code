@@ -522,8 +522,8 @@ describe("ChatView surface", () => {
   it("stops live workers via worker-addressed stopWorker when worker_record_id is present", () => {
     const cancelWorker = vi.fn(async () => undefined);
     const stopWorker = vi.fn(async () => ({ worker_id: "rec-42", worker_name: "scout" }));
-    const { store } = mountChat({ client: { cancelWorker, stopWorker } });
-    store.actions.setWorkers([
+    const { appStore } = mountChat({ client: { cancelWorker, stopWorker } });
+    appStore.actions.setWorkers([
       {
         id: "job-42",
         worker_record_id: "rec-42",

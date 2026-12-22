@@ -83,3 +83,15 @@ const (
 	WorkerRoundNextRefusedWriteOverlap       WorkerRoundNextRefused = "write_overlap"
 	WorkerRoundNextRefusedCoordinationDenied WorkerRoundNextRefused = "coordination_denied"
 )
+
+// WorkerResultOperation names an operation the host admits on a settled round's result.
+type WorkerResultOperation string
+
+const (
+	WorkerResultOpPreview WorkerResultOperation = "preview"
+	WorkerResultOpPromote WorkerResultOperation = "promote"
+	WorkerResultOpReject  WorkerResultOperation = "reject"
+	WorkerResultOpShelve  WorkerResultOperation = "shelve"
+	WorkerResultOpReview  WorkerResultOperation = "review"
+	WorkerResultOpAccount WorkerResultOperation = "account"
+)

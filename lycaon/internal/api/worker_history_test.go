@@ -293,8 +293,20 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		if page.Rounds[0].ResultDisposition != wire.WorkerResultShelved || page.Rounds[0].ShelveReason != "defer until API freeze" {
 			t.Fatalf("round 1 disposition = %+v", page.Rounds[0])
 		}
+		// Round 1 has shelved changes and round 3 is still running, so preview/promote/review are admitted (not reject/shelve); already accounted by shelve.
+		wantR1Ops := []wire.WorkerResultOperation{wire.WorkerResultOpPreview, wire.WorkerResultOpPromote, wire.WorkerResultOpReview}
+		if fmt.Sprint(page.Rounds[0].Operations) != fmt.Sprint(wantR1Ops) {
+			t.Fatalf("round 1 operations = %v, want %v", page.Rounds[0].Operations, wantR1Ops)
+		}
 		if page.Rounds[1].ResultDisposition != wire.WorkerResultUnaccounted || page.Rounds[1].ResultHandle != res2 {
 			t.Fatalf("round 2 disposition = %+v", page.Rounds[1])
+		}
+		wantR2Ops := []wire.WorkerResultOperation{wire.WorkerResultOpAccount}
+		if fmt.Sprint(page.Rounds[1].Operations) != fmt.Sprint(wantR2Ops) {
+			t.Fatalf("round 2 operations = %v, want %v", page.Rounds[1].Operations, wantR2Ops)
+		}
+		if len(page.Rounds[2].Operations) != 0 {
+			t.Fatalf("unsettled round 3 operations = %v, want empty", page.Rounds[2].Operations)
 		}
 		if page.Messages[0].Seq != int(started2.InstructionSeq) || page.Messages[0].InstructionStatus != wire.WorkerInstructionStatusApplied {
 			t.Fatalf("msg 0 = %+v", page.Messages[0])
@@ -586,6 +598,15 @@ func TestWorkerHistoryWireMatchesStoreAndStaysTrueAfterClose(t *testing.T) {
 		}
 		if page.Rounds[2].StartedBy != wire.WorkerRoundStartedByInstruction || page.Rounds[2].NextRound != 0 || page.Rounds[2].NextRefused != "" {
 			t.Fatalf("round 3 = %+v", page.Rounds[2])
+		}
+		if wantState == wire.WorkerStateClosed {
+			for i, rd := range page.Rounds {
+				if len(rd.Operations) != 0 {
+					t.Fatalf("closed round %d operations = %v, want empty", i+1, rd.Operations)
+				}
+			}
+		} else if fmt.Sprint(page.Rounds[0].Operations) != fmt.Sprint([]wire.WorkerResultOperation{wire.WorkerResultOpAccount}) {
+			t.Fatalf("delivered round 1 operations = %v, want [account]", page.Rounds[0].Operations)
 		}
 	}
 

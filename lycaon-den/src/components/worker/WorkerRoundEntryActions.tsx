@@ -126,6 +126,7 @@ export function WorkerRoundEntryActions(props: Props) {
         role="group"
         aria-label={`Round ${props.round.ordinal} actions`}
         data-testid="worker-round-actions"
+        data-operations={props.round.operations?.length ? props.round.operations.join(",") : undefined}
       >
         <Show when={canShowInFiles()}>
           <Show when={!hasPrivateWorkspace()}>

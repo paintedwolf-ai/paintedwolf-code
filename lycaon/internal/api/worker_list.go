@@ -232,13 +232,9 @@ func (s *Workers) resolveHistoryWorker(ctx context.Context, actor workerrecords.
 
 func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.Actor, page workerops.HistoryPage) (wire.WorkerHistoryResponse, error) {
 	records := s.workerOps.Reader.Records
-	disps, err := records.Dispositions(ctx, actor, page.Worker.ID)
+	snap, err := s.workerOps.Reader.Read(ctx, actor, page.Worker)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
-	}
-	dispMap := make(map[string]workerrecords.Disposition, len(disps))
-	for _, d := range disps {
-		dispMap[d.ResultID] = d
 	}
 	coordDelivered, err := records.DeliveredThrough(ctx, actor, page.Worker.ID, actor.SessionID)
 	if err != nil {
@@ -252,7 +248,11 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	rounds := make([]wire.WorkerHistoryRound, 0, len(page.Rounds))
 	for _, r := range page.Rounds {
 		roundsByOrd[r.Ordinal] = r
-		rounds = append(rounds, s.projectHistoryRound(ctx, actor, r, dispMap))
+		projected, pErr := s.projectHistoryRound(ctx, actor, snap, r)
+		if pErr != nil {
+			return wire.WorkerHistoryResponse{}, pErr
+		}
+		rounds = append(rounds, projected)
 	}
 	messages := make([]wire.WorkerHistoryMessage, 0, len(page.Messages))
 	for i := len(page.Messages) - 1; i >= 0; i-- {
@@ -280,7 +280,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	}, nil
 }
 
-func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.Actor, r workerrecords.Round, dispMap map[string]workerrecords.Disposition) wire.WorkerHistoryRound {
+func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot, r workerrecords.Round) (wire.WorkerHistoryRound, error) {
 	out := wire.WorkerHistoryRound{
 		Ordinal:             int(r.Ordinal),
 		WorkerID:            r.JobID,
@@ -299,7 +299,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 	}
 	if r.SettledAt != "" && r.ResultID != "" {
 		out.ResultHandle = r.ResultID
-		d := dispMap[r.ResultID]
+		d := snap.Dispositions[r.ResultID]
 		out.ShelveReason = d.ShelveReason
 		switch {
 		case d.ChangeState != "":
@@ -310,6 +310,16 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 			out.ResultDisposition = wire.WorkerResultAccounted
 		default:
 			out.ResultDisposition = wire.WorkerResultUnaccounted
+		}
+		ops, err := s.workerOps.Reader.ResultOps(ctx, snap, r.ResultID)
+		if err != nil {
+			return wire.WorkerHistoryRound{}, err
+		}
+		if len(ops) > 0 {
+			out.Operations = make([]wire.WorkerResultOperation, len(ops))
+			for i, op := range ops {
+				out.Operations[i] = wire.WorkerResultOperation(op)
+			}
 		}
 	}
 	parentSessionID := actor.SessionID
@@ -326,7 +336,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		}
 	}
 	out.WorkerSummary = s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)
-	return out
+	return out, nil
 }
 
 func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, jobID, sourceToolCallID string) *wire.WorkerSummaryMeta {
