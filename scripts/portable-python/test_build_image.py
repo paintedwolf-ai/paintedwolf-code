@@ -243,24 +243,34 @@ class BuildImageTests(unittest.TestCase):
                     check=True,
                     stdout=subprocess.DEVNULL,
                 )
-                # Incomplete packaged kits must fail closed instead of borrowing parent copies.
+                # Incomplete packaged kits must fail closed instead of borrowing parent copies,
+                # both with PYTHONPATH cleared and with parent_scripts explicitly on PYTHONPATH.
+                parent_pythonpath_env = {**no_pythonpath_env, "PYTHONPATH": str(parent_scripts)}
                 for missing in ("license_policy", "ci_policy", "wasi-imports.json"):
-                    with self.subTest(missing_packaged_dependency=missing):
-                        incomplete = parent_scripts / f"incomplete-{missing.replace('.', '-')}"
-                        shutil.copytree(kit, incomplete)
-                        target = incomplete / missing
-                        if target.is_dir():
-                            shutil.rmtree(target)
-                        else:
-                            target.unlink()
-                        result = subprocess.run(
-                            [sys.executable, "-B", str(incomplete / BUILDER.name), "--help"],
-                            cwd=checkout_like,
-                            env=no_pythonpath_env,
-                            capture_output=True,
-                            text=True,
-                        )
-                        self.assertNotEqual(result.returncode, 0, f"incomplete kit missing {missing} unexpectedly succeeded")
+                    incomplete = parent_scripts / f"incomplete-{missing.replace('.', '-')}"
+                    shutil.copytree(kit, incomplete)
+                    target = incomplete / missing
+                    if target.is_dir():
+                        shutil.rmtree(target)
+                    else:
+                        target.unlink()
+                    for env_name, env in (
+                        ("no_pythonpath", no_pythonpath_env),
+                        ("parent_pythonpath", parent_pythonpath_env),
+                    ):
+                        with self.subTest(missing_packaged_dependency=missing, env=env_name):
+                            result = subprocess.run(
+                                [sys.executable, "-B", str(incomplete / BUILDER.name), "--help"],
+                                cwd=checkout_like,
+                                env=env,
+                                capture_output=True,
+                                text=True,
+                            )
+                            self.assertNotEqual(
+                                result.returncode,
+                                0,
+                                f"incomplete kit missing {missing} ({env_name}) unexpectedly succeeded",
+                            )
             self.assertEqual(int.from_bytes(initial_tar[4:8], "little"), 0)
             self.assertFalse(initial_tar[3] & 0x08)
             self.assertEqual(initial_tar, (standalone_out / "portable-python-image.tar.gz").read_bytes())

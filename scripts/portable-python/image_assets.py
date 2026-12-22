@@ -4,6 +4,8 @@ for scripts/portable-python/build-image.py.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import importlib
 import json
 import sys
 import tarfile
@@ -14,6 +16,36 @@ STANDALONE_MARKER = "standalone-kit.json"
 STANDALONE_LAYOUT = {"layout": "standalone"}
 
 
+@dataclass(frozen=True)
+class BuilderLayout:
+    script_dir: Path
+    standalone: bool
+    policy_dir: Path
+
+    def load_module(self, module_name: str, required_files: tuple[str, ...]) -> Any:
+        if self.standalone:
+            root = self.script_dir.resolve()
+            for rel in required_files:
+                if not (root / rel).is_file():
+                    raise ModuleNotFoundError(
+                        f"standalone builder kit at {root} is missing {rel}",
+                        name=module_name,
+                    )
+            root_str = str(root)
+            if not sys.path or sys.path[0] != root_str:
+                sys.path.insert(0, root_str)
+            module = importlib.import_module(module_name)
+            origin = getattr(module, "__file__", None)
+            if Path(__file__).resolve().parent == root:
+                if origin is None or not Path(origin).resolve().is_relative_to(root):
+                    raise ImportError(
+                        f"standalone builder kit expected {module_name} inside {root}, got {origin!r}",
+                        name=module_name,
+                    )
+            return module
+        return importlib.import_module(module_name)
+
+
 def write_standalone_marker(scripts_dir: Path) -> Path:
     """Write the explicit packaged-kit layout marker into a standalone builder directory."""
     marker = scripts_dir / STANDALONE_MARKER
@@ -21,31 +53,42 @@ def write_standalone_marker(scripts_dir: Path) -> Path:
     return marker
 
 
-def resolve_builder_layout(script_dir: Path) -> Path:
-    """Configure sys.path and return the WASI import policy directory.
+def resolve_builder_layout(script_dir: Path) -> BuilderLayout:
+    """Configure sys.path and return the builder layout for script_dir.
 
     Packaged kits carry an explicit standalone-kit.json marker and resolve all
     imports and policy inputs strictly inside script_dir. Source checkouts omit
     the marker and resolve shared scripts from script_dir.parent.
     """
-    marker = script_dir / STANDALONE_MARKER
+    resolved_dir = script_dir.resolve()
+    marker = resolved_dir / STANDALONE_MARKER
     if marker.is_file():
         data = json.loads(marker.read_text(encoding="utf-8"))
         if data != STANDALONE_LAYOUT:
             raise ValueError(f"invalid standalone kit marker: {marker}")
-        if str(script_dir) not in sys.path:
-            sys.path.insert(0, str(script_dir))
-        return script_dir
-    if len(script_dir.parents) < 2:
-        raise FileNotFoundError(f"missing {STANDALONE_MARKER} in {script_dir}")
-    for path in (str(script_dir.parent), str(script_dir)):
+        dir_str = str(resolved_dir)
+        if not sys.path or sys.path[0] != dir_str:
+            sys.path.insert(0, dir_str)
+        return BuilderLayout(script_dir=resolved_dir, standalone=True, policy_dir=resolved_dir)
+    if len(resolved_dir.parents) < 2:
+        raise FileNotFoundError(f"missing {STANDALONE_MARKER} in {resolved_dir}")
+    for path in (str(resolved_dir.parent), str(resolved_dir)):
         if path not in sys.path:
             sys.path.insert(0, path)
-    return script_dir.parents[1] / "lycaon/internal/pythonruntime"
+    return BuilderLayout(
+        script_dir=resolved_dir,
+        standalone=False,
+        policy_dir=resolved_dir.parents[1] / "lycaon/internal/pythonruntime",
+    )
 
 
-resolve_builder_layout(Path(__file__).resolve().parent)
-from license_policy import GuestLicense, guest_license  # noqa: E402
+BUILDER_LAYOUT = resolve_builder_layout(Path(__file__).resolve().parent)
+_license_policy = BUILDER_LAYOUT.load_module(
+    "license_policy",
+    ("license_policy/__init__.py", "license_policy/blueoak-copyleft.json"),
+)
+GuestLicense = _license_policy.GuestLicense
+guest_license = _license_policy.guest_license
 
 
 def install_bundled_fonts(
