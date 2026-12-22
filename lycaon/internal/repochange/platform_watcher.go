@@ -4,15 +4,16 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync/atomic"
 
 	"github.com/fsnotify/fsnotify"
 )
 
 var errAnchoredWatchUnsupported = errors.New("identity-bound watch registration unsupported by backend")
 
-// platformWatcher is the fsnotify surface the registry needs, so macOS can use
+// PlatformWatcher is the fsnotify surface the registry needs, so macOS can use
 // recursive FSEvents instead of kqueue's descriptor-per-entry watches.
-type platformWatcher interface {
+type PlatformWatcher interface {
 	Add(string) error
 	Remove(string) error
 	Close() error
@@ -21,6 +22,18 @@ type platformWatcher interface {
 	EventChannel() <-chan fsnotify.Event
 	ResyncChannel() <-chan struct{}
 	ErrorChannel() <-chan error
+}
+
+// WatcherFactoryForTest returns nil for roots using the platform stream.
+var WatcherFactoryForTest atomic.Pointer[func(string) PlatformWatcher]
+
+func openPlatformWatcher(root string) (PlatformWatcher, error) {
+	if factory := WatcherFactoryForTest.Load(); factory != nil {
+		if w := (*factory)(root); w != nil {
+			return w, nil
+		}
+	}
+	return newPlatformWatcher(root)
 }
 
 // anchoredPlatformWatcher installs a directory watch bound directly to an

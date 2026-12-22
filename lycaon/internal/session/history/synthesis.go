@@ -165,10 +165,6 @@ func (e continuationEnrichment) checkSnapshot(ctx context.Context, info compacti
 	return err
 }
 
-func (m *Service) publishSynthesisWithRevision(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) error {
-	return m.continuationEnricher().publishWithRevision(ctx, info, snapshot, enriched, chunkRevision)
-}
-
 func (e continuationEnrichment) publishWithRevision(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) error {
 	if err := e.checkSnapshot(ctx, info, snapshot); err != nil {
 		return err

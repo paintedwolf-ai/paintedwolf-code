@@ -2,7 +2,6 @@ package observability
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -33,15 +32,6 @@ type LocalPreparationStalledError struct {
 
 func (e *LocalPreparationStalledError) Error() string {
 	return fmt.Sprintf("local preparation stalled in phase %q after %s without progress", e.Phase.String(), e.NoProgressFor.Round(time.Second))
-}
-
-// AsLocalPreparationStalled extracts a LocalPreparationStalledError from err.
-func AsLocalPreparationStalled(err error) (*LocalPreparationStalledError, bool) {
-	var target *LocalPreparationStalledError
-	if errors.As(err, &target) && target != nil {
-		return target, true
-	}
-	return nil, false
 }
 
 // PrepProgressState describes one monotonic state transition on a foreground

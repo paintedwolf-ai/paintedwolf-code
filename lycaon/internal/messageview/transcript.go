@@ -108,13 +108,6 @@ type WorkerSummaryProjection struct {
 	Ord           int64
 }
 
-// TranscriptMessagesWithOrigins projects a slice of messages, resolving each
-// tool result's call_origin from its owning assistant message in msgs or from
-// extraAssistantOrigins (keyed by assistant message ID) across page edges.
-func TranscriptMessagesWithOrigins(msgs []api.Message, extraAssistantOrigins map[string]api.MessageOrigin) []api.Message {
-	return TranscriptMessagesWithContext(msgs, extraAssistantOrigins, nil)
-}
-
 // TranscriptMessagesWithContext projects a slice of messages, resolving each
 // tool result's call_origin and worker completion summary across page edges.
 func TranscriptMessagesWithContext(

@@ -34,7 +34,7 @@ func tieredMessages() []api.Message {
 
 // Each boundary carries the lifetime its tier takes.
 func TestProjectPromptCacheExplicitBreakpointsCarryTierLifetimes(t *testing.T) {
-	proj := ProjectPromptCache(modelcall.CompletionRequest{Messages: tieredMessages()}, explicitPolicy, modelinfo.ModelCapabilities{})
+	proj := ProjectPromptCacheForRoute("", modelcall.CompletionRequest{Messages: tieredMessages()}, explicitPolicy, modelinfo.ModelCapabilities{})
 	want := []PromptCacheBreakpoint{
 		{Index: 0, Tier: api.PromptCacheTierStanding, Lifetime: time.Hour},
 		{Index: 2, Tier: api.PromptCacheTierHistory, Lifetime: 5 * time.Minute},
@@ -90,7 +90,7 @@ func TestProjectPromptCacheAutomaticFollowsTheModelRule(t *testing.T) {
 		{Profiles: []string{"router"}, Prefixes: []string{"anthropic/"}, Marker: &marker},
 	})
 	req := modelcall.CompletionRequest{Model: "anthropic/claude-sonnet-5", Messages: tieredMessages(), Debug: modelcall.RequestDebug{SessionID: "sess-or"}}
-	proj := ProjectPromptCache(req, automaticPolicy, modelinfo.ModelCapabilities{})
+	proj := ProjectPromptCacheForRoute("", req, automaticPolicy, modelinfo.ModelCapabilities{})
 	if proj.PromptCacheKey != "sess-or" || proj.SessionAffinityHeader != "x-session-id" || proj.SessionAffinityValue != "sess-or" {
 		t.Fatalf("routing = %+v", proj)
 	}
@@ -98,7 +98,7 @@ func TestProjectPromptCacheAutomaticFollowsTheModelRule(t *testing.T) {
 		t.Fatalf("markers = %+v", proj)
 	}
 	req.Model = "deepseek/deepseek-v4"
-	if proj := ProjectPromptCache(req, automaticPolicy, modelinfo.ModelCapabilities{}); proj.Marker != providerprofile.PromptCacheMarkerNone || len(proj.Breakpoints) != 0 || proj.PromptCacheKey != "sess-or" {
+	if proj := ProjectPromptCacheForRoute("", req, automaticPolicy, modelinfo.ModelCapabilities{}); proj.Marker != providerprofile.PromptCacheMarkerNone || len(proj.Breakpoints) != 0 || proj.PromptCacheKey != "sess-or" {
 		t.Fatalf("unmatched model = %+v", proj)
 	}
 }
@@ -109,11 +109,11 @@ func TestProjectPromptCacheCatalogMarkerReadsTheRouteFact(t *testing.T) {
 	policy := providerprofile.PromptCachePolicy{Profile: "litellm", Mode: providerprofile.PromptCacheAutomaticPrefix, Marker: providerprofile.PromptCacheMarkerCatalog}
 	req := modelcall.CompletionRequest{Model: "claude-alias", Messages: tieredMessages(), Debug: modelcall.RequestDebug{SessionID: "sess-lite"}}
 	supported := modelinfo.ModelCapabilities{PromptCaching: modelinfo.Evidence(modelinfo.CapabilitySupported, "litellm")}
-	proj := ProjectPromptCache(req, policy, supported)
+	proj := ProjectPromptCacheForRoute("", req, policy, supported)
 	if proj.Marker != providerprofile.PromptCacheMarkerCacheControl || proj.PromptCacheKey != "" || proj.SessionAffinityHeader != "" {
 		t.Fatalf("supported route = %+v", proj)
 	}
-	if proj := ProjectPromptCache(req, policy, modelinfo.ModelCapabilities{}); proj.Marker != providerprofile.PromptCacheMarkerNone || len(proj.Breakpoints) != 0 {
+	if proj := ProjectPromptCacheForRoute("", req, policy, modelinfo.ModelCapabilities{}); proj.Marker != providerprofile.PromptCacheMarkerNone || len(proj.Breakpoints) != 0 {
 		t.Fatalf("no catalog fact must send nothing: %+v", proj)
 	}
 }
@@ -121,10 +121,10 @@ func TestProjectPromptCacheCatalogMarkerReadsTheRouteFact(t *testing.T) {
 func TestProjectPromptCacheLocalAndNone(t *testing.T) {
 	req := modelcall.CompletionRequest{Messages: tieredMessages()}
 	local := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheLocalKV, KeepAlive: "24h"}
-	if proj := ProjectPromptCache(req, local, modelinfo.ModelCapabilities{}); proj.KeepAlive != "24h" || len(proj.Breakpoints) != 0 {
+	if proj := ProjectPromptCacheForRoute("", req, local, modelinfo.ModelCapabilities{}); proj.KeepAlive != "24h" || len(proj.Breakpoints) != 0 {
 		t.Fatalf("local = %+v", proj)
 	}
-	if proj := ProjectPromptCache(req, providerprofile.PromptCachePolicy{}, modelinfo.ModelCapabilities{}); proj.KeepAlive != "" || len(proj.Breakpoints) != 0 {
+	if proj := ProjectPromptCacheForRoute("", req, providerprofile.PromptCachePolicy{}, modelinfo.ModelCapabilities{}); proj.KeepAlive != "" || len(proj.Breakpoints) != 0 {
 		t.Fatalf("unattached policy sent controls: %+v", proj)
 	}
 }

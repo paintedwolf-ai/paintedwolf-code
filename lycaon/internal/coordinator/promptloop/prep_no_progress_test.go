@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -200,7 +201,7 @@ func TestPrepNoProgressCancelPreventsLateTransport(t *testing.T) {
 			testutil.AwaitClosed(t, phase+" dependency canceled", canceled)
 			releaseOnce()
 			err := awaitTurn(t, done)
-			if stalled, ok := observability.AsLocalPreparationStalled(err); !ok || stalled.Owner.JobSeq != 9 {
+			if stalled, ok := errors.AsType[*observability.LocalPreparationStalledError](err); !ok || stalled == nil || stalled.Owner.JobSeq != 9 {
 				t.Fatalf("turn error = %v, want the local preparation stall", err)
 			}
 			if got := directClient.dispatches.Load() + screened.dispatches.Load(); got != 0 {

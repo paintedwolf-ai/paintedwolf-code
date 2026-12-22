@@ -129,7 +129,7 @@ func TestCompletionCuePlacedInDynamicSectionBeforeBoard(t *testing.T) {
 	if len(bps) != 2 || bps[0].Tier != api.PromptCacheTierStanding || bps[1].Tier != api.PromptCacheTierHistory {
 		t.Fatalf("unexpected cache-prefix boundaries: %+v", bps)
 	}
-	sysBlocks, wireMsgs := anthropic.ProjectMessages(req.Messages, bps, false, h.sess.ID, "anthropic", "claude-sonnet-4-5")
+	sysBlocks, wireMsgs := anthropic.ProjectMessagesWith(nil, req.Messages, bps, false, h.sess.ID, "anthropic", "claude-sonnet-4-5")
 	wireTools := anthropic.ProjectTools(req.Tools)
 	wirePayload, err := json.Marshal(map[string]any{
 		"system":   sysBlocks,

@@ -30,7 +30,7 @@ func TestPromptCacheMarksOnlyStandingAndHistoryBoundaries(t *testing.T) {
 			History:  providerprofile.CacheDuration(5 * time.Minute),
 		},
 	}
-	proj := ProjectPromptCache(req, explicitPolicy, modelinfo.ModelCapabilities{})
+	proj := ProjectPromptCacheForRoute("", req, explicitPolicy, modelinfo.ModelCapabilities{})
 	if len(proj.Breakpoints) != 2 || proj.Breakpoints[0].Index != 0 || proj.Breakpoints[1].Index != 1 {
 		t.Fatalf("expected standing + history breakpoints only, got %+v", proj.Breakpoints)
 	}
@@ -40,7 +40,7 @@ func TestPromptCacheMarksOnlyStandingAndHistoryBoundaries(t *testing.T) {
 		Mode:   providerprofile.PromptCacheAutomaticPrefix,
 		Marker: providerprofile.PromptCacheMarkerCacheControl,
 	}
-	proxyProj := ProjectPromptCache(req, proxyPolicy, modelinfo.ModelCapabilities{})
+	proxyProj := ProjectPromptCacheForRoute("", req, proxyPolicy, modelinfo.ModelCapabilities{})
 	if len(proxyProj.Breakpoints) != 2 || proxyProj.Breakpoints[0].Index != 0 || proxyProj.Breakpoints[1].Index != 1 {
 		t.Fatalf("expected standing + history boundaries only on proxy, got %+v", proxyProj.Breakpoints)
 	}

@@ -137,5 +137,21 @@ func awaitDeliveryHeld(ctx context.Context, entered <-chan struct{}, release fun
 // the root is watched.
 func ControlStream(t testing.TB, root string) {
 	t.Helper()
-	t.Cleanup(repochange.ControlStreamForTest(root))
+	key := repochange.PhysicalKey(root)
+	controlledMu.Lock()
+	defer controlledMu.Unlock()
+	controlledRoots[key]++
+	factory := controlledWatcher
+	repochange.WatcherFactoryForTest.Store(&factory)
+	t.Cleanup(func() {
+		controlledMu.Lock()
+		defer controlledMu.Unlock()
+		controlledRoots[key]--
+		if controlledRoots[key] == 0 {
+			delete(controlledRoots, key)
+		}
+		if len(controlledRoots) == 0 {
+			repochange.WatcherFactoryForTest.Store(nil)
+		}
+	})
 }
