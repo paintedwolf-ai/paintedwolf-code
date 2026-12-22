@@ -75,7 +75,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		}
 		// Every message belongs to the round it was sent during. A coordinator
 		// instructs a running round here; a stopped worker starts one with
-		// StartRound instead.
+		// AdmitRound instead.
 		recipient := RoleWorker
 		var round sql.NullInt64
 		r, err := q.GetUnsettledWorkerRound(ctx, w.ID)

@@ -74,7 +74,7 @@ type WorkerSummaryOutcome struct {
 	HintCode       string
 	PolicyFeedback *api.WorkerPolicyFeedback
 	Grounding      *api.CitationGrounding
-	Provenance     string
+	Provenance     api.WorkerResultProvenance
 }
 
 // HostTurnRunner runs closeout and synthesis after the primary worker Prompt.
@@ -100,7 +100,7 @@ func FinalizeWorkerSummaryForChild(
 	defer func() {
 		// A closeout prompt can itself request a decision.
 		if err == nil && opts.decisionPending(ctx, childSessionID) {
-			outcome = WorkerSummaryOutcome{Status: string(api.WorkerSummaryStatusNeedsDecision), Provenance: "decision_pending"}
+			outcome = WorkerSummaryOutcome{Status: string(api.WorkerSummaryStatusNeedsDecision), Provenance: api.WorkerResultProvenanceDecisionPending}
 		}
 	}()
 
@@ -108,7 +108,7 @@ func FinalizeWorkerSummaryForChild(
 	if opts.decisionPending(ctx, childSessionID) {
 		return WorkerSummaryOutcome{
 			Status:     string(api.WorkerSummaryStatusNeedsDecision),
-			Provenance: "decision_pending",
+			Provenance: api.WorkerResultProvenanceDecisionPending,
 		}, nil
 	}
 
@@ -164,7 +164,7 @@ func FinalizeWorkerSummaryForCanceled(
 				}
 				if accepted, _, ok := workercompletion.AcceptedWorkerReport(messages, opts.WorkerJobID); ok {
 					outcome := acceptedWorkerOutcome(accepted)
-					outcome.Provenance = "cancel_complete_leg"
+					outcome.Provenance = api.WorkerResultProvenanceCancelCompleteLeg
 					return canceledWorkerOutcome(outcome, cancelReason), nil
 				}
 			}
@@ -173,7 +173,7 @@ func FinalizeWorkerSummaryForCanceled(
 	return WorkerSummaryOutcome{
 		Status:     string(api.WorkerSummaryStatusFailed),
 		Report:     workercompletion.WorkerCompletionReport{RemainingRisk: AppendRemainingRisk(nil, cancelReason)},
-		Provenance: "stopped",
+		Provenance: api.WorkerResultProvenanceStopped,
 	}, nil
 }
 
@@ -213,7 +213,7 @@ func AppendRemainingRisk(list []string, value string) []string {
 func acceptedWorkerOutcome(accepted *api.WorkerReportAcceptance) WorkerSummaryOutcome {
 	report := workercompletion.ReportFromWire(accepted.Report)
 	report.DeclaredLegStatus = report.LegStatus
-	return WorkerSummaryOutcome{Status: StateFromLegStatus(report.LegStatus), Summary: report.Brief, Report: report, Grounding: accepted.Grounding, Provenance: "complete_leg"}
+	return WorkerSummaryOutcome{Status: StateFromLegStatus(report.LegStatus), Summary: report.Brief, Report: report, Grounding: accepted.Grounding, Provenance: api.WorkerResultProvenanceCompleteLeg}
 }
 
 func StateFromLegStatus(status string) string {
@@ -239,9 +239,9 @@ func missingReportOutcome(ctx context.Context, childSessionID, agentType string,
 	if err != nil {
 		return WorkerSummaryOutcome{}, err
 	}
-	provenance := "report_missing"
+	provenance := api.WorkerResultProvenanceReportMissing
 	if opts.SpendLimitReached {
-		provenance = "spend_limit"
+		provenance = api.WorkerResultProvenanceSpendLimit
 	}
 	return WorkerSummaryOutcome{
 		Status:         string(api.WorkerSummaryStatusFailed),

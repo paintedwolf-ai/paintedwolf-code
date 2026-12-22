@@ -3,13 +3,14 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -131,15 +132,61 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 	q.mu.Lock()
 	maxRunning := q.maxRunning
 	q.mu.Unlock()
-	task, err := q.store.ClaimNext(ctx, req, maxRunning, q)
-	if err != nil {
-		return nil, err
+	for {
+		task, err := q.store.ClaimNext(ctx, req, maxRunning, q)
+		if err != nil {
+			return nil, err
+		}
+		if task == nil {
+			return nil, fmt.Errorf("worker queue: claim returned no task")
+		}
+		if q.store.settlementCheck != nil && q.store.records != nil {
+			admitted, recErr := q.store.records.AdmittedBySettlement(ctx, task.ID)
+			if recErr != nil {
+				if _, retryErr := q.Retry(ctx, task, &claimAdmissionError{err: recErr}); retryErr != nil {
+					return nil, errors.Join(recErr, fmt.Errorf("retry continuation claim after record error: %w", retryErr))
+				}
+				continue
+			}
+			if admitted {
+				refusal, checkErr := recheckContinuationAdmission(ctx, q.store, task)
+				if checkErr != nil {
+					if _, retryErr := q.Retry(ctx, task, &claimAdmissionError{err: checkErr}); retryErr != nil {
+						return nil, errors.Join(checkErr, fmt.Errorf("retry refused continuation claim: %w", retryErr))
+					}
+					continue
+				}
+				if refusal != "" {
+					if _, failErr := q.Fail(ctx, task, &ClaimRefusalError{Refusal: refusal}); failErr != nil {
+						return nil, fmt.Errorf("fail refused continuation claim: %w", failErr)
+					}
+					continue
+				}
+			}
+		}
+		q.changes.board(ctx, *task, task.ProjectID)
+		return task, nil
 	}
-	if task == nil {
-		return nil, fmt.Errorf("worker queue: claim returned no task")
+}
+
+func recheckContinuationAdmission(ctx context.Context, store *SQLStore, task *api.WorkerTask) (api.WorkerRoundNextRefused, error) {
+	if store == nil || store.records == nil {
+		return "", nil
 	}
-	q.changes.board(ctx, *task, task.ProjectID)
-	return task, nil
+	round, ok, err := store.records.RoundByJob(ctx, task.ID)
+	if err != nil || !ok {
+		return "", err
+	}
+	scope := task.EffectiveScope()
+	return store.settlementCheck(ctx, SettlementAdmissionRequest{
+		ParentSessionID: task.ParentSessionID,
+		ChildSessionID:  task.ChildSessionID,
+		ProjectID:       task.ProjectID,
+		WorkerID:        round.WorkerID,
+		ScopeMode:       string(scope.Mode),
+		WritePaths:      append([]string(nil), scope.Paths...),
+		WorkflowRunID:   task.WorkflowRunID,
+	})
 }
 
 // Cancel aborts or settles a canceled worker.

@@ -19,6 +19,7 @@ import (
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/casegen"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -109,6 +110,27 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 			}
 			block := inject.RenderWorkerRoundBlock(ctx, e.inj, "sess-round", frame)
 			return e.unscopedRender(block.Header), nil
+		},
+	}}, nil
+}
+
+// workerContinuationCases renders worker.RenderWorkerContinuationEntry over
+// hoststate.WorkerStates.
+func workerContinuationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
+	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
+		func(wr workerRep) string { return wr.ws.AgentID })
+	knobs := []casegen.Knob{
+		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
+	}
+	return []guidanceCase{{
+		unit: "guidance/worker-continuation", recipient: interactions.RecipientWorker, knobs: knobs,
+		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
+			wr := reps[knobValue[int](knobs, set, "rep")]
+			text, err := worker.RenderWorkerContinuationEntry(ctx, e.inj, wr.auth.Reader, "wsess-cont")
+			if err != nil {
+				return guidanceRender{}, err
+			}
+			return workerRender(text, wr), nil
 		},
 	}}, nil
 }

@@ -15,13 +15,16 @@ import (
 // delivery and through compaction, until the round delivers.
 type WorkerRoundFrame struct {
 	Ordinal      int64
+	StartedBy    string
 	Charter      api.WorkerTaskCharter
 	Instructions []WorkerMessageLine
 	// Workspace and PriorChange describe a later round's starting point.
 	Workspace   string
 	PriorChange string
 	// EarlierResults are the worker's settled results, oldest first.
-	EarlierResults []string
+	EarlierResults  []string
+	DeliveredResult string
+	PriorLegStatus  string
 }
 
 // RenderWorkerRoundBlock renders host framing for the round and, as a
