@@ -3,6 +3,7 @@
 package repochange
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,7 +31,7 @@ func TestFSEventsWatcherIsRecursiveWithoutPerFileDescriptors(t *testing.T) {
 	testutil.FailErr(t, "add root", w.Add(root))
 	testutil.FailErr(t, "add nested", w.Add(nested))
 	after := resourceguard.DescriptorCount(t)
-	// O(1) descriptors for the recursive root stream + private same-volume sentinel dir (vs 1,000 files).
+	// O(1) descriptors for the recursive root stream (vs 1,000 files).
 	if delta := after - before; delta > 32 {
 		t.Fatalf("FSEvents opened %d descriptors for a 1,000-file tree", delta)
 	}
@@ -81,18 +82,81 @@ func TestFSEventsWatcherCloseDoesNotDependOnConsumerDrain(t *testing.T) {
 	testutil.AwaitClosed(t, "Close returns with the consumer undrained", closed)
 }
 
+func TestFSEventsWatcherResyncBeforeTargetEventDoesNotBlock(t *testing.T) {
+	root := t.TempDir()
+	resolved, err := resolveWatchPath(root)
+	testutil.FailErr(t, "resolve root", err)
+
+	w := &fseventsPlatformWatcher{
+		root:    root,
+		events:  make(chan fsnotify.Event),
+		resync:  make(chan struct{}),
+		errors:  make(chan error, 1),
+		done:    make(chan struct{}),
+		wake:    make(chan struct{}, 1),
+		watched: make(map[string]struct{}),
+		roots:   []fseventsWatchRoot{{logical: root, resolved: resolved}},
+	}
+	w.wg.Add(1)
+	go w.deliver()
+	t.Cleanup(func() { _ = w.Close() })
+
+	target := filepath.Join(root, "after_resync.go")
+	w.enqueue(fseventsDelivery{resync: true})
+	w.enqueue(fseventsDelivery{event: fsnotify.Event{Name: target, Op: fsnotify.Create}})
+
+	// Verify strict FIFO delivery order: resync arrives before the subsequent event,
+	// and draining both channels delivers the target without blocking.
+	ctx, _ := settleTestBudget(t)
+	select {
+	case _, ok := <-w.ResyncChannel():
+		if !ok {
+			t.Fatal("resync channel closed unexpectedly")
+		}
+	case ev := <-w.EventChannel():
+		t.Fatalf("event %+v overtook preceding resync", ev)
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for resync delivery: %v", ctx.Err())
+	}
+	wantWatcherEventCtx(t, ctx, w, target)
+
+	// Enqueue a second resync followed by a distinct target and hand it directly
+	// to wantWatcherEventCtx without pre-draining the resync, exercising the test
+	// reader's own ResyncChannel drain path.
+	target2 := filepath.Join(root, "after_second_resync.go")
+	w.enqueue(fseventsDelivery{resync: true})
+	w.enqueue(fseventsDelivery{event: fsnotify.Event{Name: target2, Op: fsnotify.Create}})
+	wantWatcherEventCtx(t, ctx, w, target2)
+}
+
 func wantWatcherEvent(t *testing.T, w platformWatcher, target string) {
 	t.Helper()
+	wantWatcherEventCtx(t, t.Context(), w, target)
+}
+
+func wantWatcherEventCtx(t *testing.T, ctx context.Context, w platformWatcher, target string) {
+	t.Helper()
 	var seen []fsnotify.Event
+	resyncs := 0
 	for {
 		select {
-		case event := <-w.EventChannel():
-			seen = append(seen, event)
+		case event, ok := <-w.EventChannel():
+			if !ok {
+				t.Fatalf("event channel closed before event for %q; resyncs=%d received=%+v", target, resyncs, seen)
+			}
+			if len(seen) < 64 {
+				seen = append(seen, event)
+			}
 			if event.Name == target && event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename) != 0 {
 				return
 			}
-		case <-t.Context().Done():
-			t.Fatalf("no event for %q; received %+v", target, seen)
+		case _, ok := <-w.ResyncChannel():
+			if !ok {
+				t.Fatalf("resync channel closed before event for %q; resyncs=%d received=%+v", target, resyncs, seen)
+			}
+			resyncs++
+		case <-ctx.Done():
+			t.Fatalf("context ended before event for %q (%v); resyncs=%d received=%+v", target, ctx.Err(), resyncs, seen)
 		}
 	}
 }

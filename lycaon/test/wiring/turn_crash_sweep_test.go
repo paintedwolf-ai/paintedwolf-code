@@ -678,8 +678,12 @@ func settleProjectWatch(t *testing.T, project string, ensureWatch func()) {
 		t.Fatal("the project watch never delivered its barrier")
 	}
 	// An earlier batch may still be running observers beside the barrier's;
-	// with no grace this waits for the debouncer to hold no batch for the root.
-	repochange.WaitQuiet(t.Context(), project, 0, time.Hour)
+	// settle waits for every pending and in-flight delivery for the root to finish.
+	switch status := repochange.SettleRootStatus(t.Context(), project, time.Hour); status {
+	case repochange.SettleQuiet, repochange.SettleUnproven:
+	default:
+		t.Fatalf("the project watch did not settle cleanly: status=%v", status)
+	}
 }
 
 // runBootChild boots the host left on dir twice, as the engine's next two

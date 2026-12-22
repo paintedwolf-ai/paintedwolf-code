@@ -12,7 +12,8 @@ func (s *Watch) Stop(ctx context.Context) {
 	s.watches.Stop(ctx)
 }
 
-// Wait joins watch installation and copied observer delivery before store release.
+// Wait joins watch installation, the inventory passes it starts and copied
+// observer delivery before store release.
 func (s *Watch) Wait(ctx context.Context) error {
 	if s == nil {
 		return nil

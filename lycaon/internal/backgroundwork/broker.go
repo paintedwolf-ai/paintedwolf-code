@@ -110,6 +110,8 @@ type Broker struct {
 	// aging is the timer that re-dispatches queued work as it ages. It runs
 	// only while something is waiting.
 	aging *time.Timer
+	// demand holds proactive steps behind user-visible work.
+	demand foregroundDemand
 }
 
 // New constructs a broker. Missing and non-positive totals disable a resource.

@@ -126,9 +126,5 @@ func (d *ProgramDispatcher) noteOutputRefusal(bound toolcontract.BoundOperation,
 	if toolrejection.AsToolReject(err) == nil {
 		return
 	}
-	d.shared.mu.Lock()
-	defer d.shared.mu.Unlock()
-	if d.shared.rejected == nil {
-		d.shared.rejected = &nativeRejection{operation: bound, cause: err}
-	}
+	d.recordRejection(bound, err)
 }
