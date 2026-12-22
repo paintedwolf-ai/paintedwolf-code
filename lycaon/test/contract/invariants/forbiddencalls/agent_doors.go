@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/types"
 	"slices"
+	"strconv"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -90,43 +91,35 @@ var agentDoors = []invariants.Invariant{{
 		invariants.Package("internal/outboundhttp"),
 	},
 	Exempt: []invariants.Exemption{{
-		Key:    "internal/webresearch/credentials.go",
+		Key:    "internal/webresearch/credentials.go:github.com/lycaon/lycaon/internal/credentialstore",
 		Reason: "reads the user's configured search provider key for the provider request the host makes",
 	}},
 	Check: func(r *invariants.Run) {
 		credentials := []string{"github.com/lycaon/lycaon/internal/gitcredential", "github.com/lycaon/lycaon/internal/credentialstore"}
 		for _, f := range r.GoFiles(invariants.Production, agentReachablePackages...) {
-			var found []string
-			for _, p := range credentials {
-				if f.Imports(p) {
-					found = append(found, "imports "+p)
+			for _, imp := range f.Syntax().Imports {
+				pkg, err := strconv.Unquote(imp.Path.Value)
+				r.Must(err)
+				if slices.Contains(credentials, pkg) {
+					r.ReportAt(imp.Pos(), f.Rel+":"+pkg, "imports %s; use credentials only through scoped services", pkg)
 				}
-			}
-			for _, p := range agentForbiddenPkgs {
-				if f.DotImports(p) {
-					found = append(found, "dot-imports "+p)
+				if imp.Name != nil && imp.Name.Name == "." && slices.Contains(agentForbiddenPkgs, pkg) {
+					r.ReportAt(imp.Pos(), f.Site(imp.Pos()), "dot-imports %s", pkg)
 				}
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				found = append(found, "uses "+ref.Object.String())
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "uses %s; launch through confined launch plans and reach the network through outboundhttp", ref.Object.String())
 			}, agentForbiddenTargets...)
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if lit, ok := n.(*ast.CompositeLit); ok {
 					if name := invariants.TypeName(lit.Type); name == "Client" || name == "Transport" || name == "Dialer" {
 						if id, ok := r.Qualified(f, lit.Type); ok && slices.Contains(agentForbiddenBuilds[id.Pkg], id.Name) {
-							found = append(found, "builds "+id.String())
+							r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "builds %s; use outboundhttp", id.String())
 						}
 					}
 				}
 				return true
 			})
-			if len(found) == 0 || r.Exempt(f.Rel) {
-				continue
-			}
-			for _, use := range found {
-				r.Report("%s %s: launch through confined launch plans, reach the network through outboundhttp, "+
-					"use credentials only through scoped services", f.Rel, use)
-			}
 		}
 	},
 }, {
@@ -142,13 +135,15 @@ var agentDoors = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, agentAdapterPackages...) {
-			if f.DotImports("os") {
-				r.Report("%s dot-imports os", f.Rel)
+			for _, imp := range f.Syntax().Imports {
+				if imp.Name != nil && imp.Name.Name == "." {
+					if name, ok := invariants.LiteralString(imp.Path); ok && name == "os" {
+						r.ReportAt(imp.Pos(), f.Site(imp.Pos()), "dot-imports os")
+					}
+				}
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if !r.Exempt(f.Site(ref.Pos)) {
-					r.Report("%s uses os.%s: go through ProgramPaths, projectpaths or fseffect", f.Site(ref.Pos), ref.Object.Name)
-				}
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "uses os.%s; go through ProgramPaths, projectpaths or fseffect", ref.Object.Name)
 			}, rawFilesystemTargets...)
 		}
 	},
