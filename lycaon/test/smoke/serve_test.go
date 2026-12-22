@@ -10,12 +10,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,12 +36,7 @@ func runSmokeTests(m *testing.M) int {
 	testing.Init()
 	flag.Parse()
 
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		fmt.Fprintln(os.Stderr, "runtime.Caller failed")
-		return 1
-	}
-	smokeModuleRoot = filepath.Join(filepath.Dir(file), "..", "..")
+	smokeModuleRoot = testpath.ModuleRoot()
 
 	// Build the serve binary once and share it. The smoke tests that use it are
 	// skipped in short mode, so skip the build there too.

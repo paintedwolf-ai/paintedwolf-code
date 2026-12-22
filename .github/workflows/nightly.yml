@@ -3,7 +3,7 @@ run-name: Nightly ${{ inputs.source-sha || github.sha }}
 
 on:
   schedule:
-    - cron: "0 21 * * *"
+    - cron: "7 2 * * *"
   workflow_dispatch:
     inputs:
       suite:

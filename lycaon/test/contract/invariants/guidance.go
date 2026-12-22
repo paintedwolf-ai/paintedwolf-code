@@ -27,13 +27,13 @@ func (s *GuidanceEmission) HasEmissionSite(code string) bool {
 	return len(s.HintCodeRefs[code]) > 0
 }
 
-// GuidanceEmission returns the emission inventory, built once.
-func (c *Corpus) GuidanceEmission() *GuidanceEmission {
+// GuidanceEmissionOf returns the emission inventory, built once per corpus.
+func GuidanceEmissionOf(c *Corpus) *GuidanceEmission {
 	g := c.Go()
 	cfg := HintConfig(c)
-	return part(c, "guidance emission", func() (*GuidanceEmission, error) {
+	return Part(c, "guidance emission", func() (*GuidanceEmission, error) {
 		out := &GuidanceEmission{HintCodeRefs: map[string][]string{}}
-		for _, f := range g.files {
+		for _, f := range g.Files() {
 			if f.IsTest {
 				continue
 			}
@@ -73,7 +73,7 @@ func appendUnique(items []string, item string) []string {
 
 // HintConfig returns the stock hint registry, loaded once.
 func HintConfig(c *Corpus) *guidance.HintConfig {
-	return part(c, "hint registry", func() (*guidance.HintConfig, error) {
+	return Part(c, "hint registry", func() (*guidance.HintConfig, error) {
 		cfg, err := guidance.LoadHintConfigStock()
 		if err == nil && len(cfg.HintCodes) == 0 {
 			err = fmt.Errorf("the hint registry is empty")

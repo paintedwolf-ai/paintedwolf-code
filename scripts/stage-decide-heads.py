@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
-"""Validate and stage a complete decision release from a local artifact directory."""
+"""Prepare pinned decision heads during setup or stage a verified local bundle."""
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import struct
+import sys
 import tempfile
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import download_file
 
 REQUIRED = {"turn-load", "unit-rank", "code-rank"}
 ALLOWED = REQUIRED | {"web-rank"}
@@ -38,7 +46,7 @@ def metadata(path):
         return json.loads(source.read(length)).get("__metadata__", {})
 
 
-def stage(manifest_path, source, destination):
+def read_manifest(manifest_path):
     manifest = json.loads(manifest_path.read_text())
     heads = manifest.get("heads", {})
     if manifest.get("version") != 1 or not REQUIRED <= heads.keys() <= ALLOWED:
@@ -55,33 +63,45 @@ def stage(manifest_path, source, destination):
         raise ValueError("manifest must pin the preload catalog and option texts")
     if preload.get("encoding") not in ("joint", "independent") or any(not isinstance(preload.get(k), int) or preload[k] <= 0 for k in ("max_len", "head_tokens")):
         raise ValueError("manifest must identify the preload encoding and token budgets")
+    for name, pin in heads.items():
+        if not re.fullmatch(r"[0-9a-f]{64}", pin.get("sha256", "")):
+            raise ValueError(f"{name}: invalid pinned SHA256")
+    return manifest
+
+
+def verify(manifest, source, prepared=None):
+    preload = manifest["preload"]
+    for name, pin in manifest["heads"].items():
+        expected = pin["sha256"]
+        artifact = source / f"{name}.safetensors"
+        if not artifact.is_file():
+            raise ValueError(f"{artifact}: required head missing; restore the release bundle or set BIALY_HEADS_DIR")
+        if prepared is not None:
+            shutil.copyfile(artifact, prepared / artifact.name)
+            artifact = prepared / artifact.name
+        actual = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        if actual != expected:
+            raise ValueError(f"{name}: SHA256 {actual} does not match release {expected}")
+        header = metadata(artifact)
+        if header.get("format") != "pw-decide-head/1" or header.get("model") != manifest["backbone"]["model"]:
+            raise ValueError(f"{name}: head format or backbone differs from the release")
+        if name == "turn-load":
+            if header.get("corpus") != preload["catalog_revision"]:
+                raise ValueError("turn-load: training corpus differs from the release vocabulary")
+            if header.get("tool_encoding", "joint") != preload["encoding"] or header.get("max_len") != str(preload["max_len"]) or header.get("head_max_len") != str(preload["head_tokens"]):
+                raise ValueError("turn-load: encoding differs from the release vocabulary")
+        if header.get("label") != pin.get("label"):
+            raise ValueError(f"{name}: head label differs from the release")
+
+
+def stage(manifest_path, source, destination):
+    manifest = read_manifest(manifest_path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Verify the copied bytes before replacing any existing staged release.
     with tempfile.TemporaryDirectory(prefix=".decide-heads-", dir=destination.parent) as tmp:
         prepared = Path(tmp) / "heads"
         prepared.mkdir()
-        for name, pin in heads.items():
-            expected = pin.get("sha256", "")
-            if not re.fullmatch(r"[0-9a-f]{64}", expected):
-                raise ValueError(f"{name}: invalid pinned SHA256")
-            artifact = source / f"{name}.safetensors"
-            if not artifact.is_file():
-                raise ValueError(f"{artifact}: required head missing; restore the release bundle or set BIALY_HEADS_DIR")
-            copied = prepared / artifact.name
-            shutil.copyfile(artifact, copied)
-            actual = hashlib.sha256(copied.read_bytes()).hexdigest()
-            if actual != expected:
-                raise ValueError(f"{name}: SHA256 {actual} does not match release {expected}")
-            header = metadata(copied)
-            if header.get("format") != "pw-decide-head/1" or header.get("model") != manifest["backbone"]["model"]:
-                raise ValueError(f"{name}: head format or backbone differs from the release")
-            if name == "turn-load":
-                if header.get("corpus") != preload["catalog_revision"]:
-                    raise ValueError("turn-load: training corpus differs from the release vocabulary")
-                if header.get("tool_encoding", "joint") != preload["encoding"] or header.get("max_len") != str(preload["max_len"]) or header.get("head_max_len") != str(preload["head_tokens"]):
-                    raise ValueError("turn-load: encoding differs from the release vocabulary")
-            if header.get("label") != pin.get("label"):
-                raise ValueError(f"{name}: head label differs from the release")
+        verify(manifest, source, prepared)
         (prepared / "release.json").write_text(json.dumps(manifest, indent=2) + "\n")
         if destination.exists():
             shutil.rmtree(destination)
@@ -89,16 +109,68 @@ def stage(manifest_path, source, destination):
     return manifest["release"]
 
 
+def provision(manifest_path, cache):
+    """Only setup may fetch. An explicit local bundle must stand on its own."""
+    manifest = read_manifest(manifest_path)
+    override = os.environ.get("BIALY_HEADS_DIR")
+    if override:
+        verify(manifest, Path(override))
+        return manifest["release"]
+
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    with cache.with_suffix(".lock").open("a") as lock:
+        if os.name != "nt":
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            verify(manifest, cache)
+        except ValueError:
+            download_heads(manifest, cache)
+    return manifest["release"]
+
+
+def download_heads(manifest, cache):
+    origin = manifest["source"]["heads"]
+    if not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_-]+", origin["repo"]):
+        raise ValueError("invalid heads repository")
+    with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
+        download = Path(tmp)
+        for name, pin in manifest["heads"].items():
+            url = f"https://huggingface.co/{origin['repo']}/resolve/{origin['revision']}/{name}.safetensors"
+            download_file(
+                url,
+                download / f"{name}.safetensors",
+                sha256=pin["sha256"],
+                https_only=True,
+                socket_timeout=60.0,
+                total_timeout=600.0,
+            )
+        verify(manifest, download)
+        (download / "release.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        # Keep unrelated local heads. Never publish bytes from an incomplete download.
+        cache.mkdir(exist_ok=True)
+        for name in manifest["heads"]:
+            artifact = download / f"{name}.safetensors"
+            artifact.replace(cache / artifact.name)
+        (download / "release.json").replace(cache / "release.json")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("manifest", "source", "destination"):
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--source", type=Path)
+    mode.add_argument("--provision", action="store_true")
+    for name in ("manifest", "destination"):
         parser.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args()
     try:
-        release = stage(args.manifest, args.source, args.destination)
+        if args.provision:
+            release = provision(args.manifest, args.destination)
+        else:
+            release = stage(args.manifest, args.source, args.destination)
     except (ValueError, OSError) as error:
         parser.exit(1, f"stage-decide-heads: {error}\n")
-    print(f"stage-decide-heads: verified {release} at {args.destination}")
+    print(f"stage-decide-heads: verified {release}")
 
 
 if __name__ == "__main__":

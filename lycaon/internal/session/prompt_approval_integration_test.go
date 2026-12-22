@@ -5,7 +5,6 @@ package session_test
 import (
 	"context"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -35,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -76,11 +76,7 @@ func TestPromptAskWriteApproveRunsTool(t *testing.T) {
 	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
 	gate := settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources())
 
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Join(filepath.Dir(file), "..", "..")
+	root := testpath.ModuleRoot()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
 	sandboxCfg, err := sandbox.LoadConfig()
@@ -204,11 +200,7 @@ func TestPromptAskWriteRejectSurfacesApprovalDenied(t *testing.T) {
 	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
 	gate := settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources())
 
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Join(filepath.Dir(file), "..", "..")
+	root := testpath.ModuleRoot()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
 	sandboxCfg, err := sandbox.LoadConfig()

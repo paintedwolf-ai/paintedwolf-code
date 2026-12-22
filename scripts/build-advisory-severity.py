@@ -10,10 +10,14 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+_SCRIPTS_DIR = str(ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import fetch_bytes
 OUTPUT_FILE = ROOT / "lycaon" / "config" / "runtime" / "scanners" / "advisory-severity.json"
 
 # NVD metric families in preference order, with the catalog type each carries.
@@ -39,12 +43,19 @@ def primary_metric(entries: list[dict]) -> dict | None:
 def fetch_cve_cvss(cve_id: str) -> dict | None:
     """Fetch the preferred CVSS vector for one CVE from NVD."""
     url = f"https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={cve_id}"
-    req = urllib.request.Request(url, headers={"User-Agent": "PaintedWolf-SeveritySync/1.0"})
+    def check_status(resp) -> None:
+        if getattr(resp, "status", 200) != 200:
+            raise ValueError(f"unexpected HTTP status {resp.status}")
+
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310
-            if resp.status != 200:
-                return None
-            data = json.loads(resp.read().decode("utf-8"))
+        raw = fetch_bytes(
+            url,
+            headers={"User-Agent": "PaintedWolf-SeveritySync/1.0"},
+            socket_timeout=15.0,
+            total_timeout=60.0,
+            on_response=check_status,
+        )
+        data = json.loads(raw.decode("utf-8"))
     except Exception as err:
         print(f"Failed to fetch {cve_id}: {err}", file=sys.stderr)
         return None

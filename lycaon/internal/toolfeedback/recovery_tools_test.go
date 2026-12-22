@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -325,11 +324,7 @@ func TestBinaryReadRecoveryRequiresOfferedViewerAndSupportedFormat(t *testing.T)
 }
 
 func TestNextStepsRulesRenderNonEmptyRemediesWithoutReach(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	repoRoot := filepath.Join(filepath.Dir(file), "..", "..", "..")
+	repoRoot := testutil.CheckoutRoot(t)
 	loader, err := oar.NewLoader(filepath.Join(repoRoot, "schemas"))
 	testutil.FailErr(t, "oar.NewLoader", err)
 	rs, err := loader.LoadEffectivePolicy()
