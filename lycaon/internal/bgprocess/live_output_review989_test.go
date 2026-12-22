@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -18,10 +19,11 @@ import (
 func TestLiveOutputCatalogSecretSplitAndCursorLeafCompleteness(t *testing.T) {
 	t.Parallel()
 
-	// Real catalog detector with ZERO harvested needles (Item 26) + managed secret
-	// encoded echo across chunks + multibyte UTF-8 & independent leaf completeness (Item 27a-b).
-	matcher, err := secretmatch.New()
-	testutil.FailErr(t, "new catalog matcher", err)
+	// Real catalog detector with ZERO harvested needles for catalog secret (Item 26)
+	// + managed secret encoded echo across chunks + multibyte UTF-8 & independent
+	// leaf completeness (Items 27a-b).
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "BuildMatcher bundled", err)
 	managedSecret := "pw_synth_encoded_secret_989_xyz"
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{{
@@ -35,10 +37,11 @@ func TestLiveOutputCatalogSecretSplitAndCursorLeafCompleteness(t *testing.T) {
 	})
 
 	outDir := t.TempDir()
-	sink := &stubLiveSink{outputDir: outDir, maxBytes: 1 << 20}
-	reg := NewRegistry()
-	reg.SetLiveOutputSink(sink)
-	reg.SetOutputProjector(matcher)
+	sink := &testLiveOutputSink{
+		dirs:     map[string]string{"sess-989": outDir},
+		maxBytes: 1 << 20,
+	}
+	reg := newTestLiveReg(4096, sink, captureprojection.New(matcher, nil))
 	ctx := t.Context()
 
 	// 1. Catalog-detector-only synthetic AWS key split across live ticks in BOTH job and PTY.
@@ -65,7 +68,7 @@ func TestLiveOutputCatalogSecretSplitAndCursorLeafCompleteness(t *testing.T) {
 				processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
 				processIOState:      processIOState{buffer: NewRingBuffer(4096), originTool: "command"},
 			}
-			proc.confinement.RecordNetwork([]confine.EgressHost{{Host: "example.invalid", Count: 1}})
+			proc.program.network = []confine.EgressHost{{Host: "example.invalid", Allowed: true}}
 			dataPath := filepath.Join(outDir, tc.subdir, proc.Handle, tc.leaf)
 			statusPath := filepath.Join(outDir, tc.subdir, proc.Handle, "status.json")
 

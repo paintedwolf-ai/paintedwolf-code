@@ -68,8 +68,8 @@ func TestResolveOutputViewRepairFailureNeverLeaksHostPath(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tctx := tools.ToolContext{
-				Identity: tools.IdentityContext{SessionID: "sess-1"},
-				Host: tools.HostContext{
+				Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+				Host: tools.InvocationHost{
 					SessionOutputDir:   outputDir,
 					SessionOutputViews: syntheticFailingRepairer{err: tc.repairErr},
 				},

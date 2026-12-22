@@ -88,10 +88,7 @@ func TestStreamUncertainSuffixLinearBoundedAndCancelable(t *testing.T) {
 func TestStreamUncertainSuffixCatalogAndEncodedAcrossBoundaries(t *testing.T) {
 	t.Parallel()
 
-	m, err := New()
-	if err != nil {
-		t.Fatalf("New matcher: %v", err)
-	}
+	m := loadBundled(t)
 	bounds := StreamBounds{
 		InputBytes:   1 << 20,
 		OutputBytes:  1 << 20,
