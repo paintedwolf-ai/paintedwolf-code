@@ -632,8 +632,8 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 	seedSession(t, store, "worker-1", "coord-1")
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := store.ExecContext(ctx, `
-		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_mode, status, prompt, brief, created_at)
-		VALUES ('job-1', ?, 'coord-1', 'worker-1', 'implementer', 'read', 'complete', 'p', 'b', ?)`,
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-1', ?, 'coord-1', 'worker-1', 'implementer', 'complete', 'p', 'b', ?)`,
 		testdbseed.DefaultProjectID, now,
 	)
 	if err != nil {
@@ -776,8 +776,8 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 
 	// Job starts BEFORE child_session_id is bound.
 	_, err := store.ExecContext(ctx, `
-		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_mode, status, prompt, brief, created_at)
-		VALUES ('job-late', ?, 'coord-1', NULL, 'implementer', 'read', 'running', 'p', 'b', ?)`,
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-late', ?, 'coord-1', NULL, 'implementer', 'running', 'p', 'b', ?)`,
 		testdbseed.DefaultProjectID, now,
 	)
 	if err != nil {
