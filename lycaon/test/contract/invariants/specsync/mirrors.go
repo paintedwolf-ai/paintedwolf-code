@@ -16,7 +16,6 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
 
-	"github.com/lycaon/lycaon/internal/clientnotice"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -75,7 +74,7 @@ func configRootNamesMirror(r *invariants.Run) {
 		text := r.Text(path)
 		for _, needle := range needles {
 			if !strings.Contains(text, needle) {
-				r.Report("%s does not spell %s", path, needle)
+				r.ReportInput(snib.InputSite{File: path, Line: 1, Key: needle}, "%s does not spell %s", path, needle)
 			}
 		}
 	}
@@ -102,11 +101,11 @@ func operationsDeclarePersonAction(r *invariants.Run) {
 			switch strings.ToUpper(method) {
 			case "GET", "HEAD", "OPTIONS":
 				if op.PersonAction != "" {
-					r.Report("%s: a read is never recorded as a person action", label)
+					r.ReportInput(routeSite(r, path, method), "%s: a read is never recorded as a person action", label)
 				}
 			default:
 				if op.PersonAction != "record" && op.PersonAction != "none" {
-					r.Report("%s: declare x-person-action: record or none", label)
+					r.ReportInput(routeSite(r, path, method), "%s: declare x-person-action: record or none", label)
 				}
 			}
 		}
@@ -138,7 +137,11 @@ func workflowVocabularyValidates(r *invariants.Run) {
 		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 		must(r, "decode "+label, err)
 		if err := sch.Validate(doc); err != nil {
-			r.Report("%s does not satisfy %s: %v", label, vocabularySchemaPath, err)
+			file := vocabularyCatalogPath
+			if label == "the live export" {
+				file = vocabularySchemaPath
+			}
+			r.ReportInput(snib.InputSite{File: file, Line: 1, Key: label}, "%s does not satisfy %s: %v", label, vocabularySchemaPath, err)
 		}
 	}
 	var snapshot struct {
@@ -146,7 +149,7 @@ func workflowVocabularyValidates(r *invariants.Run) {
 	}
 	must(r, "decode "+vocabularyCatalogPath, json.Unmarshal(committed, &snapshot))
 	if len(snapshot.Entries) != len(entries) {
-		r.Report("%s holds %d entries, the export %d; regenerate it", vocabularyCatalogPath, len(snapshot.Entries), len(entries))
+		r.ReportInput(snib.InputSite{File: vocabularyCatalogPath, Line: 1, Key: "entries"}, "%s holds %d entries, the export %d; regenerate it", vocabularyCatalogPath, len(snapshot.Entries), len(entries))
 	}
 }
 
@@ -155,12 +158,11 @@ var clientNoticeKey = regexp.MustCompile(`(?m)^  ([a-z0-9_]+): \{$`)
 
 // The generated client notices hold exactly the catalog's kinds.
 func generatedClientNoticesMatch(r *invariants.Run) {
-	cat, err := clientnotice.Load()
-	must(r, "load client notices", err)
 	const notices = "lycaon/config/packs/painted-wolf/platform/host/client-notices/"
 	var kinds, generated []snib.Item
-	for _, n := range cat.Notices {
-		kinds = append(kinds, snib.InputItem(snib.InputSite{File: notices + n.Kind + ".yaml", Key: n.Kind}))
+	for _, path := range r.Glob(notices + "*.yaml") {
+		key := strings.TrimSuffix(strings.TrimPrefix(path, notices), ".yaml")
+		kinds = append(kinds, snib.InputItem(snib.InputSite{File: path, Key: key}))
 	}
 	text := r.Text(clientNoticesPath)
 	for _, m := range clientNoticeKey.FindAllStringSubmatchIndex(text, -1) {
@@ -251,19 +253,20 @@ func stringItems(file, text string, start, end int) []snib.Item {
 func denTypesAreGeneratedOnly(r *invariants.Run) {
 	text := r.Text(denTypesPath)
 	if !strings.Contains(text, denTypesMarker) {
-		r.Report("%s lacks %q; regenerate with ./task codegen:den-types", denTypesPath, denTypesMarker)
+		r.ReportInput(snib.InputSite{File: denTypesPath, Line: 1, Key: "marker"}, "%s lacks %q; regenerate with ./task codegen:den-types", denTypesPath, denTypesMarker)
 	}
 	if !strings.Contains(text, `export type Session = components["schemas"]["Session"]`) {
-		r.Report("%s lacks the flat Session alias codegen emits", denTypesPath)
+		r.ReportInput(snib.InputSite{File: denTypesPath, Line: 1, Key: "Session"}, "%s lacks the flat Session alias codegen emits", denTypesPath)
 	}
 	for _, path := range r.Glob("lycaon-den/src/api/types*.ts") {
 		if path != denTypesPath && !strings.HasSuffix(path, ".test.ts") {
-			r.Report("%s mirrors wire types by hand beside %s", path, denTypesPath)
+			r.ReportInput(snib.InputSite{File: path, Key: path}, "%s mirrors wire types by hand beside %s", path, denTypesPath)
 		}
 	}
 }
 
 type apiErrorVocabEntry struct {
+	Site   snib.InputSite
 	ID     string
 	Status []int
 	Keys   []string
@@ -290,6 +293,7 @@ func apiErrorVocab(r *invariants.Run) []apiErrorVocabEntry {
 				entry.Status = append(entry.Status, status)
 			}
 		}
+		entry.Site = snib.InputSite{File: apiErrorVocabPath, Line: node.Line, Key: entry.ID}
 		out = append(out, entry)
 	}
 	return out
@@ -301,27 +305,27 @@ func apiErrorCodesMapToOneStatus(r *invariants.Run) {
 	vocab := apiErrorVocab(r)
 	for _, entry := range vocab {
 		if len(entry.Status) != 1 {
-			r.Report("%s declares %d statuses; exactly one is required", entry.ID, len(entry.Status))
+			r.ReportInput(entry.Site, "%s declares %d statuses; exactly one is required", entry.ID, len(entry.Status))
 			continue
 		}
 		status := entry.Status[0]
 		if status < 400 || status > 599 {
-			r.Report("%s declares non-error status %d", entry.ID, status)
+			r.ReportInput(entry.Site, "%s declares non-error status %d", entry.ID, status)
 		}
 		if got := wire.ApiErrorCode(entry.ID).HTTPStatus(); got != status {
-			r.Report("%s: generated HTTPStatus() = %d, the vocabulary says %d", entry.ID, got, status)
+			r.ReportInput(entry.Site, "%s: generated HTTPStatus() = %d, the vocabulary says %d", entry.ID, got, status)
 		}
 		if status == 404 && entry.ID != "not_found" && !strings.HasSuffix(entry.ID, "_not_found") {
-			r.Report("%s answers 404 but is not named <resource>_not_found", entry.ID)
+			r.ReportInput(entry.Site, "%s answers 404 but is not named <resource>_not_found", entry.ID)
 		}
 		for _, key := range entry.Keys {
 			if key == "deprecated" || key == "successor" {
-				r.Report("%s carries %s; retired codes are deleted, not deprecated", entry.ID, key)
+				r.ReportInput(entry.Site, "%s carries %s; retired codes are deleted, not deprecated", entry.ID, key)
 			}
 		}
 	}
 	if len(vocab) != len(wire.AllApiErrorCodeValues()) {
-		r.Report("the vocabulary lists %d codes but Go declares %d", len(vocab), len(wire.AllApiErrorCodeValues()))
+		r.ReportInput(snib.InputSite{File: apiErrorVocabPath, Line: 1, Key: "values"}, "the vocabulary lists %d codes but Go declares %d", len(vocab), len(wire.AllApiErrorCodeValues()))
 	}
 }
 
@@ -330,7 +334,7 @@ var snakeCode = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
 func apiErrorCodesAreSnakeCase(r *invariants.Run) {
 	for _, entry := range apiErrorVocab(r) {
 		if !snakeCode.MatchString(entry.ID) {
-			r.Report("error code %q is not lowercase snake_case", entry.ID)
+			r.ReportInput(entry.Site, "error code %q is not lowercase snake_case", entry.ID)
 		}
 	}
 }
@@ -354,7 +358,7 @@ func startupPhasesAgree(r *invariants.Run) {
 		rust = append(rust, snakeCase(v[1]))
 	}
 	if !slices.Equal(rust, want) {
-		r.Report("Rust startup phases %v, want %v", rust, want)
+		r.ReportInput(invariants.TextSite(rustStartupPath, r.Text(rustStartupPath), strings.Index(r.Text(rustStartupPath), enum[0]), "StartupPhase"), "Rust startup phases %v, want %v", rust, want)
 	}
 	list := regexp.MustCompile(`(?s)ENGINE_STARTUP_PHASES = \[(.*?)\] as const`).FindStringSubmatch(r.Text(tsStartupPath))
 	if list == nil {
@@ -365,7 +369,7 @@ func startupPhasesAgree(r *invariants.Run) {
 		ts = append(ts, q[1])
 	}
 	if visible := want[:len(want)-1]; !slices.Equal(ts, visible) {
-		r.Report("TypeScript startup phases %v, want %v", ts, visible)
+		r.ReportInput(invariants.TextSite(tsStartupPath, r.Text(tsStartupPath), strings.Index(r.Text(tsStartupPath), list[0]), "ENGINE_STARTUP_PHASES"), "TypeScript startup phases %v, want %v", ts, visible)
 	}
 }
 
@@ -388,8 +392,6 @@ var (
 // The generated Den catalog holds the YAML catalog's providers, roles and
 // default-enabled flags.
 func webResearchCatalogMatchesDen(r *invariants.Run) {
-	cat, err := webresearch.LoadCatalog()
-	must(r, "load the web research catalog", err)
 	den := r.Text(webResearchCatalogPath)
 	const path = "lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml"
 	providers := invariants.YAML(r, path).Child(r, "providers")
@@ -409,11 +411,10 @@ func webResearchCatalogMatchesDen(r *invariants.Run) {
 	for _, m := range denCatalogRole.FindAllStringSubmatchIndex(den, -1) {
 		roles[den[m[2]:m[3]]] = stringItems(webResearchCatalogPath, den, m[4], m[5])
 	}
-	for _, entry := range cat.Entries() {
-		row, exists := sources[entry.ID]
-		if !exists {
-			r.Fatalf("missing source for provider %s", entry.ID)
-		}
+	for _, id := range sortedNames(sources) {
+		row := sources[id]
+		var entry webresearch.CatalogEntry
+		must(r, "decode provider "+id, row.Node.Decode(&entry))
 		got, ok := roles[entry.ID]
 		if !ok {
 			r.ReportInput(snib.InputSite{File: path, Line: row.Node.Line, Key: entry.ID}, "WEB_RESEARCH_CATALOG has no entry %s", entry.ID)
@@ -425,7 +426,7 @@ func webResearchCatalogMatchesDen(r *invariants.Run) {
 		}
 		r.Agree(snib.Side{Name: entry.ID + " roles", Items: want}, snib.Side{Name: "Den roles", Items: got})
 		if entry.DefaultEnabled && !strings.Contains(denEntry(den, entry.ID), "default_enabled: true") {
-			r.Report("WEB_RESEARCH_CATALOG entry %s lacks default_enabled: true", entry.ID)
+			r.ReportInput(snib.InputSite{File: path, Line: row.Node.Line, Key: entry.ID}, "WEB_RESEARCH_CATALOG entry %s lacks default_enabled: true", entry.ID)
 		}
 	}
 }
@@ -465,7 +466,7 @@ func eventSchemasFollowTopics(r *invariants.Run) {
 		want = append(want, snib.InputItem(snib.InputSite{File: row.File, Line: row.Child(r, "id").Node.Line, Key: topic.ID + ".json"}))
 		_, payload, ok := strings.Cut(topic.Payload, schemaRefPrefix)
 		if !ok {
-			r.Report("topic %s has payload ref %q outside %s", topic.ID, topic.Payload, schemaRefPrefix)
+			r.ReportInput(snib.InputSite{File: row.File, Line: row.Node.Line, Key: topic.ID}, "topic %s has payload ref %q outside %s", topic.ID, topic.Payload, schemaRefPrefix)
 			continue
 		}
 		var schema struct {
@@ -475,7 +476,7 @@ func eventSchemasFollowTopics(r *invariants.Run) {
 		path := eventSchemasDir + "/" + topic.ID + ".json"
 		must(r, "decode "+path, json.Unmarshal(r.Bytes(path), &schema))
 		if wantRef := "../../openapi/components/schemas/" + topic.Payload; schema.Title != payload || schema.Ref != wantRef {
-			r.Report("%s has title %q and $ref %q, want %q and %q", path, schema.Title, schema.Ref, payload, wantRef)
+			r.ReportInput(snib.InputSite{File: path, Line: 1, Key: topic.ID}, "%s has title %q and $ref %q, want %q and %q", path, schema.Title, schema.Ref, payload, wantRef)
 		}
 	}
 	for _, path := range r.Glob(eventSchemasDir + "/*.json") {

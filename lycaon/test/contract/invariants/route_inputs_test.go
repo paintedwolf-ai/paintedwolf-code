@@ -68,3 +68,36 @@ func TestRouteInputs(t *testing.T) {
 		},
 	})
 }
+
+func TestHandlerInputs(t *testing.T) {
+	const spec = "paths: {/task: {post: {operationId: saveTask, responses: "
+	const notices = "lycaon/config/packs/painted-wolf/platform/host/user-notices/"
+	checkInputs(t, specsync.Family, []inputPair{{
+		name: "handlers-emit-only-declared-errors",
+		files: map[string]string{
+			"lycaon/pkg/api/api.go": `package api
+type ApiErrorCode string
+const Invalid ApiErrorCode = "invalid_request"
+type ErrorResponse struct{ Code ApiErrorCode }
+`,
+			"lycaon/internal/api/operations.generated.go": `package api
+type operation struct{ ID, Method, Path string }
+var save = operation{ID:"saveTask", Method:"POST", Path:"/task"}
+`,
+			"lycaon/internal/api/server.go": `package api
+import wire "github.com/lycaon/lycaon/pkg/api"
+type Server struct{}
+func (s *Server) registerV1Operation(_ operation, _ func()) {}
+func (s *Server) setupRoutes() { s.registerV1Operation(save, handle) }
+func send(wire.ErrorResponse) {}
+func handle() { send(wire.ErrorResponse{Code: wire.Invalid}) }
+`,
+			notices + "defaults.yaml": "title: Failed\nmessage: Failed\nsuggested_action: Retry\n",
+			notices + "invalid_request.yaml": "user_visible: false\n",
+		},
+		input:   "docs/openapi.yaml",
+		valid:   spec + "{'400': {}}}}}\n",
+		invalid: spec + "{'200': {}}}}}\n",
+		sites:   []invariants.Finding{{File: "internal/api/server.go", Line: 5, Key: "saveTask"}},
+	}})
+}

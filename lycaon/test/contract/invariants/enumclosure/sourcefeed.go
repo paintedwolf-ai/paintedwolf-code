@@ -57,14 +57,15 @@ func checkEmitDoors(r *invariants.Run) {
 	declared := stringEnumValues(r, sourcefeedDir, "EmitDoor")
 	feedPkg := r.TypedPackage(sourcefeedDir).Types.Path()
 	seen := map[emitSite]bool{}
-	pos := r.Declaration("test/contract/invariants/enumclosure", "emitterSites").Node.Pos()
 	var registered []snib.Item
 	for _, door := range sortedKeys(emitterSites) {
-		registered = append(registered, snib.GoItem(string(door), pos))
 		sites := emitterSites[door]
 		r.Expect(len(sites), "emit sites for "+string(door))
-		for _, site := range sites {
+		for i, site := range sites {
 			decl := r.Declaration(site.dir, site.function)
+			if i == 0 {
+				registered = append(registered, snib.GoItem(string(door), decl.Pos))
+			}
 			fn := decl.Node.(*ast.FuncDecl)
 			found, checked := seen[site]
 			if !checked {

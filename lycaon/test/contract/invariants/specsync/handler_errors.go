@@ -73,13 +73,15 @@ func handlersEmitOnlyDeclaredErrors(r *invariants.Run) {
 	for _, h := range handlers {
 		id := operations[h.operation].OperationID
 		if id == "" {
-			r.Report("%s: registered with no generated operation", h.operation)
+			r.ReportKey(h.operation, h.site, "%s: registered with no generated operation", h.operation)
 			continue
 		}
 		for _, site := range h.unresolved {
 			unresolved[site] = append(unresolved[site], id)
 		}
-		reportAll(r, undeclaredErrorViolations(id, h, declared[id], vocabularyStatus))
+		for _, message := range undeclaredErrorViolations(id, h, declared[id], vocabularyStatus) {
+			r.ReportKey(id, h.site, "%s", message)
+		}
 	}
 	for site, ids := range unresolved {
 		r.Report("%s: error code at %s does not resolve to a vocabulary constant (%d operations)", ids[0], site, len(ids))

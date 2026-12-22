@@ -34,6 +34,7 @@ type handlerErrorTree struct {
 
 // handlerErrors is what one registered handler can answer.
 type handlerErrors struct {
+	site      token.Pos
 	operation string // the operation variable's name
 	handler   string
 	roots     []*ssa.Function
@@ -516,7 +517,7 @@ func (p *handlerErrorProgram) registration(call *ssa.Call) (*handlerErrors, erro
 	sort.Strings(unresolved)
 	module := strings.TrimSuffix(p.tree.httpLayer, "/internal/api") + "/"
 	handler := strings.ReplaceAll(strings.TrimSuffix(root.String(), "$bound"), module, "")
-	return &handlerErrors{operation: operation, handler: handler, roots: roots, codes: codes.codes, unresolved: unresolved}, nil
+	return &handlerErrors{site: call.Pos(), operation: operation, handler: handler, roots: roots, codes: codes.codes, unresolved: unresolved}, nil
 }
 
 // handlerRoots are the functions a handler argument runs: the function value
