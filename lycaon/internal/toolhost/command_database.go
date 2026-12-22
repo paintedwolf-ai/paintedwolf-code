@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -250,16 +251,42 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), nil, nil, top); ok {
 		reachPtr = &reach
 	}
-	if reachPtr != nil || tc.Host.RecordReaders != nil {
-		return &reachBroker{Broker: base, reach: reachPtr, readers: tc.Host.RecordReaders}, nil
+	if reachPtr != nil || tc.Host.RecordReaders != nil || tc.Host.RootRecordReaders != nil {
+		// Use the frame's logical RootsGeneration (Epoch) as the root
+		// incarnation, keeping workspace storage authority private.
+		incarnation := strconv.FormatInt(frame.Epoch(), 10)
+		rootByKey := make(map[string]rootLeaseIdentity, len(frame.Entries()))
+		for _, entry := range frame.Entries() {
+			if entry.Records() || entry.Key == "" || entry.RootID() == "" {
+				continue
+			}
+			rootByKey[entry.Key] = rootLeaseIdentity{
+				rootID:      entry.RootID(),
+				incarnation: incarnation,
+			}
+		}
+		return &reachBroker{
+			Broker:      base,
+			reach:       reachPtr,
+			readers:     tc.Host.RecordReaders,
+			rootReaders: tc.Host.RootRecordReaders,
+			rootByKey:   rootByKey,
+		}, nil
 	}
 	return base, nil
 }
 
+type rootLeaseIdentity struct {
+	rootID      string
+	incarnation string
+}
+
 type reachBroker struct {
 	shell.Broker
-	reach   *recordrelations.Reach
-	readers *recordrelations.Readers
+	reach       *recordrelations.Reach
+	readers     *recordrelations.Readers
+	rootReaders func(rootID, incarnation string) *recordrelations.Readers
+	rootByKey   map[string]rootLeaseIdentity
 }
 
 func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
@@ -270,8 +297,17 @@ func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (
 	if b.reach != nil {
 		lease.Reach = b.reach
 	}
-	if b.readers != nil && lease.RecordReaders == nil {
-		lease.RecordReaders = b.readers
+	if lease.RecordReaders == nil {
+		if lease.Records {
+			lease.RecordReaders = b.readers
+		} else if b.rootReaders != nil {
+			// Resolve the authenticated logical root ID and incarnation from the
+			// frame entry keyed by the opaque storage key; never pass the opaque
+			// key itself as a logical root ID.
+			if ident, ok := b.rootByKey[lease.RootID]; ok && ident.rootID != "" {
+				lease.RecordReaders = b.rootReaders(ident.rootID, ident.incarnation)
+			}
+		}
 	}
 	return lease, nil
 }

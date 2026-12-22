@@ -5,7 +5,55 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 )
+
+type statementScopeKey struct{}
+
+// StatementScope identifies one SQL statement execution so record readers can
+// share bounded per-statement state (never across reused caller contexts) and
+// report scoped truncation or incompleteness back to the SQL shell.
+type StatementScope struct {
+	mu         sync.Mutex
+	incomplete string
+}
+
+// WithStatementScope attaches a fresh StatementScope to ctx for one statement.
+func WithStatementScope(ctx context.Context) (context.Context, *StatementScope) {
+	s := &StatementScope{}
+	return context.WithValue(ctx, statementScopeKey{}, s), s
+}
+
+// StatementScopeFrom returns the active SQL StatementScope, or nil outside a statement.
+func StatementScopeFrom(ctx context.Context) *StatementScope {
+	if ctx == nil {
+		return nil
+	}
+	s, _ := ctx.Value(statementScopeKey{}).(*StatementScope)
+	return s
+}
+
+// MarkIncomplete records a scoped incompleteness reason on the current statement.
+func (s *StatementScope) MarkIncomplete(reason string) {
+	if s == nil || reason == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.incomplete == "" {
+		s.incomplete = reason
+	}
+	s.mu.Unlock()
+}
+
+// IncompleteReason returns the first scoped incompleteness reason recorded on s.
+func (s *StatementScope) IncompleteReason() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.incomplete
+}
 
 // Relation is the compiled form of one catalog entry and its DDL columns.
 type Relation struct {
@@ -72,6 +120,16 @@ func (e *FilterRequiredError) Error() string {
 
 // ErrNoReader reports a relation whose reader is not bound in this session.
 var ErrNoReader = errors.New("record relation has no reader")
+
+// CodedError is implemented by domain-typed reader failures (such as
+// SCAN_COMPARE_*, SCAN_PASS_NOT_FOUND, SCAN_NOT_FOUND, SCAN_NOT_COMPLETE,
+// SCAN_ACCOUNTING_NOT_IN_WORKFLOW) that surface through the command database
+// stop channel with their typed code and facts.
+type CodedError interface {
+	error
+	RejectCode() string
+	RejectData() map[string]any
+}
 
 // Example is a query of the right shape for a relation that requires a value:
 // each required value comes from the newest row of its declared source.

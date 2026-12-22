@@ -100,6 +100,13 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = "COMMAND_RECORDS_COPY_REFUSED"
+	case shell.RecordsCoded:
+		if coded, ok := shell.RecordsCodedReject(err); ok {
+			code = coded.RejectCode()
+			for k, v := range coded.RejectData() {
+				data[k] = v
+			}
+		}
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 }

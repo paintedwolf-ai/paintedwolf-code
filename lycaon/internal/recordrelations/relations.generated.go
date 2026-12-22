@@ -6,42 +6,46 @@ import "context"
 
 // Relation names, one per catalog entry.
 const (
-	CommandResults    Name = "command_results"
-	EndpointReadiness Name = "endpoint_readiness"
-	GitCommitFiles    Name = "git_commit_files"
-	GitCommits        Name = "git_commits"
-	GitRefs           Name = "git_refs"
-	GitStatus         Name = "git_status"
-	Grants            Name = "grants"
-	HeldCalls         Name = "held_calls"
-	HostResources     Name = "host_resources"
-	ListeningPorts    Name = "listening_ports"
-	MessageParts      Name = "message_parts"
-	Messages          Name = "messages"
-	ObservationLines  Name = "observation_lines"
-	Observations      Name = "observations"
-	OverlayPaths      Name = "overlay_paths"
-	Processes         Name = "processes"
-	ReviewAssignments Name = "review_assignments"
-	ReviewRuns        Name = "review_runs"
-	ReviewSubjects    Name = "review_subjects"
-	SandboxRoots      Name = "sandbox_roots"
-	ScanAccounting    Name = "scan_accounting"
-	ScanComparison    Name = "scan_comparison"
-	ScanCoverage      Name = "scan_coverage"
-	ScanFindings      Name = "scan_findings"
-	ScanGroups        Name = "scan_groups"
-	ScanRuns          Name = "scan_runs"
-	ScanTotals        Name = "scan_totals"
-	ScanTotalsForPass Name = "scan_totals_for_pass"
-	SharedFindings    Name = "shared_findings"
-	SourceChanges     Name = "source_changes"
-	SourceDiff        Name = "source_diff"
-	SourceFiles       Name = "source_files"
-	SourceLines       Name = "source_lines"
-	SystemInfo        Name = "system_info"
-	WorkerRounds      Name = "worker_rounds"
-	Workers           Name = "workers"
+	CommandResults        Name = "command_results"
+	EndpointReadiness     Name = "endpoint_readiness"
+	GitCommitFiles        Name = "git_commit_files"
+	GitCommits            Name = "git_commits"
+	GitRefs               Name = "git_refs"
+	GitStatus             Name = "git_status"
+	Grants                Name = "grants"
+	HeldCalls             Name = "held_calls"
+	HostResources         Name = "host_resources"
+	ListeningPorts        Name = "listening_ports"
+	MessageParts          Name = "message_parts"
+	Messages              Name = "messages"
+	ObservationLines      Name = "observation_lines"
+	Observations          Name = "observations"
+	OverlayPaths          Name = "overlay_paths"
+	Processes             Name = "processes"
+	ReviewAssignments     Name = "review_assignments"
+	ReviewRuns            Name = "review_runs"
+	ReviewSubjects        Name = "review_subjects"
+	SandboxRoots          Name = "sandbox_roots"
+	ScanAccounting        Name = "scan_accounting"
+	ScanComparison        Name = "scan_comparison"
+	ScanCoverage          Name = "scan_coverage"
+	ScanCurrentAssessment Name = "scan_current_assessment"
+	ScanFindings          Name = "scan_findings"
+	ScanGroups            Name = "scan_groups"
+	ScanLatestAttempt     Name = "scan_latest_attempt"
+	ScanPasses            Name = "scan_passes"
+	ScanRuns              Name = "scan_runs"
+	ScanStatus            Name = "scan_status"
+	ScanTotals            Name = "scan_totals"
+	ScanTotalsForPass     Name = "scan_totals_for_pass"
+	SharedFindings        Name = "shared_findings"
+	SourceChanges         Name = "source_changes"
+	SourceDiff            Name = "source_diff"
+	SourceFiles           Name = "source_files"
+	SourceLines           Name = "source_lines"
+	SystemInfo            Name = "system_info"
+	WorkerRounds          Name = "worker_rounds"
+	Workers               Name = "workers"
 )
 
 var compiled = []Relation{
@@ -65,14 +69,18 @@ var compiled = []Relation{
 	{Name: ReviewRuns, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"run_id", "phase", "revision", "work_ids", "questions", "review_prerequisite"}, Arguments: nil},
 	{Name: ReviewSubjects, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"assignment_id", "purpose", "coverage_required", "revision", "facts", "candidate", "subject"}, Arguments: nil},
 	{Name: SandboxRoots, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"path", "access", "source"}, Arguments: nil},
-	{Name: ScanAccounting, Database: "records", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "inventory_revision", Requires: []Require{{Column: "selector", From: Source{Relation: "scan_groups", Column: "group_id", Order: "group_id"}}, {Column: "inventory_revision", From: Source{Relation: "scan_groups", Column: "inventory_revision", Order: "group_id"}}}, Columns: []string{"group_id", "status", "selected", "candidate", "locationless", "mixed_locations", "workflow_revision"}, Arguments: []string{"selector", "inventory_revision"}},
-	{Name: ScanComparison, Database: "records", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"new_scan_id", "fingerprint"}, Content: []string{"change_kind"}}, Untrusted: nil, Persistable: true, Completeness: "delivery_only", Requires: []Require{{Column: "new_scan_id", From: Source{Relation: "scan_runs", Column: "scan_id", Order: "started_at"}}}, Columns: []string{"change_kind", "fingerprint", "severity", "rule_id", "path", "line"}, Arguments: []string{"new_scan_id", "old_scan_id"}},
-	{Name: ScanCoverage, Database: "records", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"detail"}, Persistable: true, Completeness: "delivery_only", Requires: nil, Columns: []string{"scan_id", "scanner", "path", "line", "warning_kind", "construct", "rule_id", "detail"}, Arguments: nil},
-	{Name: ScanFindings, Database: "records", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"scan_id", "fingerprint"}, Content: []string{"rule_id", "summary"}}, Untrusted: []string{"summary"}, Persistable: true, Completeness: "delivery_only", Requires: nil, Columns: []string{"fingerprint", "scan_id", "scanner", "kind", "rule_id", "code", "advisory_id", "level", "severity", "severity_rank", "state", "root_id", "path", "line", "end_line", "summary", "introduced_at", "introduced_scan_id", "fixed_at"}, Arguments: nil},
-	{Name: ScanGroups, Database: "records", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"message"}, Persistable: true, Completeness: "delivery_only", Requires: nil, Columns: []string{"group_id", "scan_id", "rule_id", "kind", "scanner", "level", "message", "state", "finding_count", "inventory_revision"}, Arguments: nil},
-	{Name: ScanRuns, Database: "records", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"error"}, Persistable: true, Completeness: "delivery_only", Requires: nil, Columns: []string{"scan_id", "pass_id", "scanner", "root_id", "canonical_path", "state", "coverage_state", "fingerprint_scheme", "target_kind", "failure_code", "error", "head_sha", "source_snapshot_id", "replacement_scan_id", "workflow_run_id", "created_at", "started_at", "completed_at"}, Arguments: nil},
-	{Name: ScanTotals, Database: "records", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"scan_id", "severity", "state", "scanner"}, Content: []string{"finding_count"}}, Untrusted: nil, Persistable: true, Completeness: "delivery_only", Requires: []Require{{Column: "scan_id", From: Source{Relation: "scan_runs", Column: "scan_id", Order: "started_at"}}}, Columns: []string{"severity", "state", "finding_count", "scanner", "pass_phase"}, Arguments: []string{"scan_id"}},
-	{Name: ScanTotalsForPass, Database: "records", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"pass_id", "scan_id", "severity", "state", "scanner"}, Content: []string{"finding_count"}}, Untrusted: nil, Persistable: true, Completeness: "delivery_only", Requires: []Require{{Column: "pass_id", From: Source{Relation: "scan_runs", Column: "pass_id", Order: "started_at"}}}, Columns: []string{"scan_id", "severity", "state", "finding_count", "scanner", "pass_phase"}, Arguments: []string{"pass_id"}},
+	{Name: ScanAccounting, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "inventory_revision", Requires: []Require{{Column: "selector", From: Source{Relation: "scan_groups", Column: "group_id", Order: "group_id"}}, {Column: "inventory_revision", From: Source{Relation: "scan_groups", Column: "inventory_revision", Order: "group_id"}}}, Columns: []string{"root_id", "group_id", "status", "selected", "candidate", "locationless", "mixed_locations", "workflow_revision", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"selector", "inventory_revision"}},
+	{Name: ScanComparison, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"new_scan_id", "fingerprint"}, Content: []string{"change_kind"}}, Untrusted: nil, Persistable: true, Completeness: "delivery_only", Requires: []Require{{Column: "new_scan_id", From: Source{Relation: "scan_runs", Column: "scan_id", Order: "started_at"}}}, Columns: []string{"root_id", "change_kind", "fingerprint", "severity", "rule_id", "path", "line", "baseline_scan_id", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"new_scan_id", "old_scan_id"}},
+	{Name: ScanCoverage, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"detail"}, Persistable: true, Completeness: "delivery_only", Requires: nil, Columns: []string{"scan_id", "scanner", "path", "line", "start_column", "warning_kind", "construct", "rule_id", "detail"}, Arguments: nil},
+	{Name: ScanCurrentAssessment, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "delivery_only", Requires: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
+	{Name: ScanFindings, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"scan_id", "fingerprint"}, Content: []string{"rule_id", "summary"}}, Untrusted: []string{"summary"}, Persistable: true, Completeness: "delivery_only", Requires: nil, Columns: []string{"fingerprint", "scan_id", "scanner", "kind", "rule_id", "code", "advisory_id", "level", "severity", "severity_rank", "state", "root_id", "path", "line", "start_column", "end_line", "end_column", "artifact_digest", "scan_revision", "dataflow", "summary", "introduced_at", "introduced_scan_id", "fixed_at"}, Arguments: nil},
+	{Name: ScanGroups, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"message"}, Persistable: true, Completeness: "delivery_only", Requires: nil, Columns: []string{"group_id", "scan_id", "rule_id", "kind", "scanner", "level", "message", "state", "finding_count", "location_count", "advisory_id", "inventory_revision"}, Arguments: nil},
+	{Name: ScanLatestAttempt, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "delivery_only", Requires: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
+	{Name: ScanPasses, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "delivery_only", Requires: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
+	{Name: ScanRuns, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"error"}, Persistable: true, Completeness: "delivery_only", Requires: nil, Columns: []string{"scan_id", "pass_id", "scanner", "root_id", "canonical_path", "state", "coverage_state", "fingerprint_scheme", "target_kind", "target_paths", "deleted_paths", "categories", "scan_scope", "finding_set_id", "execution_fingerprint", "source_capture_quality", "source_admission_mode", "findings_stored", "findings_merged", "failure_code", "error", "head_sha", "source_snapshot_id", "replacement_scan_id", "workflow_run_id", "delegation_id", "session_id", "trigger", "detail_pruned_at", "long_running_at", "created_at", "started_at", "completed_at"}, Arguments: nil},
+	{Name: ScanStatus, Database: "records", Kind: "session", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"pass_id", "started_at", "state", "complete", "current_assessment", "latest_attempt", "severity", "open_count"}, Arguments: nil},
+	{Name: ScanTotals, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"scan_id", "severity", "state", "scanner"}, Content: []string{"finding_count"}}, Untrusted: nil, Persistable: true, Completeness: "delivery_only", Requires: []Require{{Column: "scan_id", From: Source{Relation: "scan_runs", Column: "scan_id", Order: "started_at"}}}, Columns: []string{"root_id", "severity", "state", "finding_count", "scanner", "pass_phase", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"scan_id"}},
+	{Name: ScanTotalsForPass, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"pass_id", "scan_id", "severity", "state", "scanner"}, Content: []string{"finding_count"}}, Untrusted: nil, Persistable: true, Completeness: "delivery_only", Requires: []Require{{Column: "pass_id", From: Source{Relation: "scan_runs", Column: "pass_id", Order: "started_at"}}}, Columns: []string{"root_id", "scan_id", "severity", "state", "finding_count", "scanner", "pass_phase", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"pass_id"}},
 	{Name: SharedFindings, Database: "records", Kind: "coordination", Owner: "findings", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"body"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"finding_id", "seq", "worker_id", "agent", "summary", "body", "ref", "created_at"}, Arguments: nil},
 	{Name: SourceChanges, Database: "records", Kind: "root", Owner: "source_ledger", ExecutionCapability: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"ordinal"}, Content: []string{"path"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Requires: nil, Columns: []string{"ordinal", "root_id", "path", "actor", "effect_kind", "detail", "turn", "tool", "cause", "from_path", "git_kind", "git_from_ref", "git_to_ref", "git_from_commit", "git_to_commit", "git_detail", "version_id", "parent_version_id", "version_path", "parent_version_path", "worker_id", "timestamp"}, Arguments: nil},
 	{Name: SourceDiff, Database: "records", Kind: "root", Owner: "source_ledger", ExecutionCapability: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"path", "base_version_id", "head_version_id", "hunk"}, Content: []string{"text"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Requires: []Require{{Column: "path", From: Source{Relation: "source_changes", Column: "path", Order: "ordinal"}}, {Column: "base_version_id", From: Source{Relation: "source_changes", Column: "parent_version_id", Order: "ordinal"}}, {Column: "head_version_id", From: Source{Relation: "source_changes", Column: "version_id", Order: "ordinal"}}}, Columns: []string{"hunk", "old_line", "new_line", "op", "actor", "text"}, Arguments: []string{"path", "base_version_id", "head_version_id"}},
@@ -417,6 +425,7 @@ func (r SandboxRootsRow) isUntrusted() bool { return false }
 
 // ScanAccountingRow is one row of scan_accounting.
 type ScanAccountingRow struct {
+	RootId           string
 	GroupId          string
 	Status           string
 	Selected         int64
@@ -424,25 +433,35 @@ type ScanAccountingRow struct {
 	Locationless     int64
 	MixedLocations   int64
 	WorkflowRevision *string
+	ScopeComplete    int64
+	Withheld         int64
+	IsSubtotal       int64
+	ProofDigest      string
 }
 
 func (r ScanAccountingRow) values() []any {
-	return []any{r.GroupId, r.Status, r.Selected, r.Candidate, r.Locationless, r.MixedLocations, text(r.WorkflowRevision)}
+	return []any{r.RootId, r.GroupId, r.Status, r.Selected, r.Candidate, r.Locationless, r.MixedLocations, text(r.WorkflowRevision), r.ScopeComplete, r.Withheld, r.IsSubtotal, r.ProofDigest}
 }
 func (r ScanAccountingRow) isUntrusted() bool { return false }
 
 // ScanComparisonRow is one row of scan_comparison.
 type ScanComparisonRow struct {
-	ChangeKind  string
-	Fingerprint string
-	Severity    string
-	RuleId      string
-	Path        *string
-	Line        *int64
+	RootId         string
+	ChangeKind     string
+	Fingerprint    string
+	Severity       string
+	RuleId         string
+	Path           *string
+	Line           *int64
+	BaselineScanId string
+	ScopeComplete  int64
+	Withheld       int64
+	IsSubtotal     int64
+	ProofDigest    string
 }
 
 func (r ScanComparisonRow) values() []any {
-	return []any{r.ChangeKind, r.Fingerprint, r.Severity, r.RuleId, text(r.Path), integer(r.Line)}
+	return []any{r.RootId, r.ChangeKind, r.Fingerprint, r.Severity, r.RuleId, text(r.Path), integer(r.Line), r.BaselineScanId, r.ScopeComplete, r.Withheld, r.IsSubtotal, r.ProofDigest}
 }
 func (r ScanComparisonRow) isUntrusted() bool { return false }
 
@@ -452,6 +471,7 @@ type ScanCoverageRow struct {
 	Scanner     string
 	Path        *string
 	Line        *int64
+	StartColumn *int64
 	WarningKind string
 	Construct   *string
 	RuleId      *string
@@ -461,9 +481,23 @@ type ScanCoverageRow struct {
 }
 
 func (r ScanCoverageRow) values() []any {
-	return []any{r.ScanId, r.Scanner, text(r.Path), integer(r.Line), r.WarningKind, text(r.Construct), text(r.RuleId), text(r.Detail)}
+	return []any{r.ScanId, r.Scanner, text(r.Path), integer(r.Line), integer(r.StartColumn), r.WarningKind, text(r.Construct), text(r.RuleId), text(r.Detail)}
 }
 func (r ScanCoverageRow) isUntrusted() bool { return r.RowUntrusted }
+
+// ScanCurrentAssessmentRow is one row of scan_current_assessment.
+type ScanCurrentAssessmentRow struct {
+	PassId        string
+	StartedAt     string
+	RequiredRoots string
+	State         string
+	Complete      int64
+}
+
+func (r ScanCurrentAssessmentRow) values() []any {
+	return []any{r.PassId, r.StartedAt, r.RequiredRoots, r.State, r.Complete}
+}
+func (r ScanCurrentAssessmentRow) isUntrusted() bool { return false }
 
 // ScanFindingsRow is one row of scan_findings.
 type ScanFindingsRow struct {
@@ -481,7 +515,12 @@ type ScanFindingsRow struct {
 	RootId           *string
 	Path             *string
 	Line             *int64
+	StartColumn      *int64
 	EndLine          *int64
+	EndColumn        *int64
+	ArtifactDigest   *string
+	ScanRevision     *string
+	Dataflow         *string
 	Summary          string
 	IntroducedAt     *string
 	IntroducedScanId *string
@@ -491,7 +530,7 @@ type ScanFindingsRow struct {
 }
 
 func (r ScanFindingsRow) values() []any {
-	return []any{r.Fingerprint, r.ScanId, r.Scanner, r.Kind, r.RuleId, text(r.Code), text(r.AdvisoryId), r.Level, r.Severity, r.SeverityRank, r.State, text(r.RootId), text(r.Path), integer(r.Line), integer(r.EndLine), r.Summary, text(r.IntroducedAt), text(r.IntroducedScanId), text(r.FixedAt)}
+	return []any{r.Fingerprint, r.ScanId, r.Scanner, r.Kind, r.RuleId, text(r.Code), text(r.AdvisoryId), r.Level, r.Severity, r.SeverityRank, r.State, text(r.RootId), text(r.Path), integer(r.Line), integer(r.StartColumn), integer(r.EndLine), integer(r.EndColumn), text(r.ArtifactDigest), text(r.ScanRevision), text(r.Dataflow), r.Summary, text(r.IntroducedAt), text(r.IntroducedScanId), text(r.FixedAt)}
 }
 func (r ScanFindingsRow) isUntrusted() bool { return r.RowUntrusted }
 
@@ -506,71 +545,143 @@ type ScanGroupsRow struct {
 	Message           *string
 	State             string
 	FindingCount      int64
+	LocationCount     int64
+	AdvisoryId        *string
 	InventoryRevision *string
 	// RowUntrusted marks whether this row carries untrusted content.
 	RowUntrusted bool
 }
 
 func (r ScanGroupsRow) values() []any {
-	return []any{r.GroupId, r.ScanId, r.RuleId, text(r.Kind), text(r.Scanner), text(r.Level), text(r.Message), r.State, r.FindingCount, text(r.InventoryRevision)}
+	return []any{r.GroupId, r.ScanId, r.RuleId, text(r.Kind), text(r.Scanner), text(r.Level), text(r.Message), r.State, r.FindingCount, r.LocationCount, text(r.AdvisoryId), text(r.InventoryRevision)}
 }
 func (r ScanGroupsRow) isUntrusted() bool { return r.RowUntrusted }
 
+// ScanLatestAttemptRow is one row of scan_latest_attempt.
+type ScanLatestAttemptRow struct {
+	PassId        string
+	StartedAt     string
+	RequiredRoots string
+	State         string
+	Complete      int64
+}
+
+func (r ScanLatestAttemptRow) values() []any {
+	return []any{r.PassId, r.StartedAt, r.RequiredRoots, r.State, r.Complete}
+}
+func (r ScanLatestAttemptRow) isUntrusted() bool { return false }
+
+// ScanPassesRow is one row of scan_passes.
+type ScanPassesRow struct {
+	PassId        string
+	StartedAt     string
+	RequiredRoots string
+	State         string
+	Complete      int64
+}
+
+func (r ScanPassesRow) values() []any {
+	return []any{r.PassId, r.StartedAt, r.RequiredRoots, r.State, r.Complete}
+}
+func (r ScanPassesRow) isUntrusted() bool { return false }
+
 // ScanRunsRow is one row of scan_runs.
 type ScanRunsRow struct {
-	ScanId            string
-	PassId            *string
-	Scanner           string
-	RootId            *string
-	CanonicalPath     *string
-	State             string
-	CoverageState     string
-	FingerprintScheme string
-	TargetKind        *string
-	FailureCode       *string
-	Error             *string
-	HeadSha           *string
-	SourceSnapshotId  *string
-	ReplacementScanId *string
-	WorkflowRunId     *string
-	CreatedAt         *string
-	StartedAt         string
-	CompletedAt       *string
+	ScanId               string
+	PassId               *string
+	Scanner              string
+	RootId               *string
+	CanonicalPath        *string
+	State                string
+	CoverageState        string
+	FingerprintScheme    string
+	TargetKind           *string
+	TargetPaths          *string
+	DeletedPaths         *string
+	Categories           *string
+	ScanScope            *string
+	FindingSetId         *string
+	ExecutionFingerprint *string
+	SourceCaptureQuality *string
+	SourceAdmissionMode  *string
+	FindingsStored       *int64
+	FindingsMerged       *int64
+	FailureCode          *string
+	Error                *string
+	HeadSha              *string
+	SourceSnapshotId     *string
+	ReplacementScanId    *string
+	WorkflowRunId        *string
+	DelegationId         *string
+	SessionId            *string
+	Trigger              *string
+	DetailPrunedAt       *string
+	LongRunningAt        *string
+	CreatedAt            *string
+	StartedAt            string
+	CompletedAt          *string
 	// RowUntrusted marks whether this row carries untrusted content.
 	RowUntrusted bool
 }
 
 func (r ScanRunsRow) values() []any {
-	return []any{r.ScanId, text(r.PassId), r.Scanner, text(r.RootId), text(r.CanonicalPath), r.State, r.CoverageState, r.FingerprintScheme, text(r.TargetKind), text(r.FailureCode), text(r.Error), text(r.HeadSha), text(r.SourceSnapshotId), text(r.ReplacementScanId), text(r.WorkflowRunId), text(r.CreatedAt), r.StartedAt, text(r.CompletedAt)}
+	return []any{r.ScanId, text(r.PassId), r.Scanner, text(r.RootId), text(r.CanonicalPath), r.State, r.CoverageState, r.FingerprintScheme, text(r.TargetKind), text(r.TargetPaths), text(r.DeletedPaths), text(r.Categories), text(r.ScanScope), text(r.FindingSetId), text(r.ExecutionFingerprint), text(r.SourceCaptureQuality), text(r.SourceAdmissionMode), integer(r.FindingsStored), integer(r.FindingsMerged), text(r.FailureCode), text(r.Error), text(r.HeadSha), text(r.SourceSnapshotId), text(r.ReplacementScanId), text(r.WorkflowRunId), text(r.DelegationId), text(r.SessionId), text(r.Trigger), text(r.DetailPrunedAt), text(r.LongRunningAt), text(r.CreatedAt), r.StartedAt, text(r.CompletedAt)}
 }
 func (r ScanRunsRow) isUntrusted() bool { return r.RowUntrusted }
 
+// ScanStatusRow is one row of scan_status.
+type ScanStatusRow struct {
+	PassId            string
+	StartedAt         string
+	State             string
+	Complete          int64
+	CurrentAssessment int64
+	LatestAttempt     int64
+	Severity          string
+	OpenCount         int64
+}
+
+func (r ScanStatusRow) values() []any {
+	return []any{r.PassId, r.StartedAt, r.State, r.Complete, r.CurrentAssessment, r.LatestAttempt, r.Severity, r.OpenCount}
+}
+func (r ScanStatusRow) isUntrusted() bool { return false }
+
 // ScanTotalsRow is one row of scan_totals.
 type ScanTotalsRow struct {
-	Severity     *string
-	State        *string
-	FindingCount int64
-	Scanner      *string
-	PassPhase    *string
+	RootId        string
+	Severity      *string
+	State         *string
+	FindingCount  int64
+	Scanner       *string
+	PassPhase     *string
+	ScopeComplete int64
+	Withheld      int64
+	IsSubtotal    int64
+	ProofDigest   string
 }
 
 func (r ScanTotalsRow) values() []any {
-	return []any{text(r.Severity), text(r.State), r.FindingCount, text(r.Scanner), text(r.PassPhase)}
+	return []any{r.RootId, text(r.Severity), text(r.State), r.FindingCount, text(r.Scanner), text(r.PassPhase), r.ScopeComplete, r.Withheld, r.IsSubtotal, r.ProofDigest}
 }
 func (r ScanTotalsRow) isUntrusted() bool { return false }
 
 // ScanTotalsForPassRow is one row of scan_totals_for_pass.
 type ScanTotalsForPassRow struct {
-	ScanId       string
-	Severity     *string
-	State        *string
-	FindingCount int64
-	Scanner      *string
-	PassPhase    *string
+	RootId        string
+	ScanId        string
+	Severity      *string
+	State         *string
+	FindingCount  int64
+	Scanner       *string
+	PassPhase     *string
+	ScopeComplete int64
+	Withheld      int64
+	IsSubtotal    int64
+	ProofDigest   string
 }
 
 func (r ScanTotalsForPassRow) values() []any {
-	return []any{r.ScanId, text(r.Severity), text(r.State), r.FindingCount, text(r.Scanner), text(r.PassPhase)}
+	return []any{r.RootId, r.ScanId, text(r.Severity), text(r.State), r.FindingCount, text(r.Scanner), text(r.PassPhase), r.ScopeComplete, r.Withheld, r.IsSubtotal, r.ProofDigest}
 }
 func (r ScanTotalsForPassRow) isUntrusted() bool { return false }
 
@@ -740,42 +851,46 @@ func (r WorkersRow) isUntrusted() bool { return false }
 // Readers binds one reader per relation. A reader is called once per
 // statement and returns the rows this actor may see.
 type Readers struct {
-	CommandResults    func(context.Context, Request) ([]CommandResultsRow, error)
-	EndpointReadiness func(context.Context, Request) ([]EndpointReadinessRow, error)
-	GitCommitFiles    func(context.Context, Request) ([]GitCommitFilesRow, error)
-	GitCommits        func(context.Context, Request) ([]GitCommitsRow, error)
-	GitRefs           func(context.Context, Request) ([]GitRefsRow, error)
-	GitStatus         func(context.Context, Request) ([]GitStatusRow, error)
-	Grants            func(context.Context, Request) ([]GrantsRow, error)
-	HeldCalls         func(context.Context, Request) ([]HeldCallsRow, error)
-	HostResources     func(context.Context, Request) ([]HostResourcesRow, error)
-	ListeningPorts    func(context.Context, Request) ([]ListeningPortsRow, error)
-	MessageParts      func(context.Context, Request) ([]MessagePartsRow, error)
-	Messages          func(context.Context, Request) ([]MessagesRow, error)
-	ObservationLines  func(context.Context, Request) ([]ObservationLinesRow, error)
-	Observations      func(context.Context, Request) ([]ObservationsRow, error)
-	OverlayPaths      func(context.Context, Request) ([]OverlayPathsRow, error)
-	Processes         func(context.Context, Request) ([]ProcessesRow, error)
-	ReviewAssignments func(context.Context, Request) ([]ReviewAssignmentsRow, error)
-	ReviewRuns        func(context.Context, Request) ([]ReviewRunsRow, error)
-	ReviewSubjects    func(context.Context, Request) ([]ReviewSubjectsRow, error)
-	SandboxRoots      func(context.Context, Request) ([]SandboxRootsRow, error)
-	ScanAccounting    func(context.Context, Request) ([]ScanAccountingRow, error)
-	ScanComparison    func(context.Context, Request) ([]ScanComparisonRow, error)
-	ScanCoverage      func(context.Context, Request) ([]ScanCoverageRow, error)
-	ScanFindings      func(context.Context, Request) ([]ScanFindingsRow, error)
-	ScanGroups        func(context.Context, Request) ([]ScanGroupsRow, error)
-	ScanRuns          func(context.Context, Request) ([]ScanRunsRow, error)
-	ScanTotals        func(context.Context, Request) ([]ScanTotalsRow, error)
-	ScanTotalsForPass func(context.Context, Request) ([]ScanTotalsForPassRow, error)
-	SharedFindings    func(context.Context, Request) ([]SharedFindingsRow, error)
-	SourceChanges     func(context.Context, Request) ([]SourceChangesRow, error)
-	SourceDiff        func(context.Context, Request) ([]SourceDiffRow, error)
-	SourceFiles       func(context.Context, Request) ([]SourceFilesRow, error)
-	SourceLines       func(context.Context, Request) ([]SourceLinesRow, error)
-	SystemInfo        func(context.Context, Request) ([]SystemInfoRow, error)
-	WorkerRounds      func(context.Context, Request) ([]WorkerRoundsRow, error)
-	Workers           func(context.Context, Request) ([]WorkersRow, error)
+	CommandResults        func(context.Context, Request) ([]CommandResultsRow, error)
+	EndpointReadiness     func(context.Context, Request) ([]EndpointReadinessRow, error)
+	GitCommitFiles        func(context.Context, Request) ([]GitCommitFilesRow, error)
+	GitCommits            func(context.Context, Request) ([]GitCommitsRow, error)
+	GitRefs               func(context.Context, Request) ([]GitRefsRow, error)
+	GitStatus             func(context.Context, Request) ([]GitStatusRow, error)
+	Grants                func(context.Context, Request) ([]GrantsRow, error)
+	HeldCalls             func(context.Context, Request) ([]HeldCallsRow, error)
+	HostResources         func(context.Context, Request) ([]HostResourcesRow, error)
+	ListeningPorts        func(context.Context, Request) ([]ListeningPortsRow, error)
+	MessageParts          func(context.Context, Request) ([]MessagePartsRow, error)
+	Messages              func(context.Context, Request) ([]MessagesRow, error)
+	ObservationLines      func(context.Context, Request) ([]ObservationLinesRow, error)
+	Observations          func(context.Context, Request) ([]ObservationsRow, error)
+	OverlayPaths          func(context.Context, Request) ([]OverlayPathsRow, error)
+	Processes             func(context.Context, Request) ([]ProcessesRow, error)
+	ReviewAssignments     func(context.Context, Request) ([]ReviewAssignmentsRow, error)
+	ReviewRuns            func(context.Context, Request) ([]ReviewRunsRow, error)
+	ReviewSubjects        func(context.Context, Request) ([]ReviewSubjectsRow, error)
+	SandboxRoots          func(context.Context, Request) ([]SandboxRootsRow, error)
+	ScanAccounting        func(context.Context, Request) ([]ScanAccountingRow, error)
+	ScanComparison        func(context.Context, Request) ([]ScanComparisonRow, error)
+	ScanCoverage          func(context.Context, Request) ([]ScanCoverageRow, error)
+	ScanCurrentAssessment func(context.Context, Request) ([]ScanCurrentAssessmentRow, error)
+	ScanFindings          func(context.Context, Request) ([]ScanFindingsRow, error)
+	ScanGroups            func(context.Context, Request) ([]ScanGroupsRow, error)
+	ScanLatestAttempt     func(context.Context, Request) ([]ScanLatestAttemptRow, error)
+	ScanPasses            func(context.Context, Request) ([]ScanPassesRow, error)
+	ScanRuns              func(context.Context, Request) ([]ScanRunsRow, error)
+	ScanStatus            func(context.Context, Request) ([]ScanStatusRow, error)
+	ScanTotals            func(context.Context, Request) ([]ScanTotalsRow, error)
+	ScanTotalsForPass     func(context.Context, Request) ([]ScanTotalsForPassRow, error)
+	SharedFindings        func(context.Context, Request) ([]SharedFindingsRow, error)
+	SourceChanges         func(context.Context, Request) ([]SourceChangesRow, error)
+	SourceDiff            func(context.Context, Request) ([]SourceDiffRow, error)
+	SourceFiles           func(context.Context, Request) ([]SourceFilesRow, error)
+	SourceLines           func(context.Context, Request) ([]SourceLinesRow, error)
+	SystemInfo            func(context.Context, Request) ([]SystemInfoRow, error)
+	WorkerRounds          func(context.Context, Request) ([]WorkerRoundsRow, error)
+	Workers               func(context.Context, Request) ([]WorkersRow, error)
 }
 
 func (r *Readers) reader(name Name) reader {
@@ -826,12 +941,20 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(r.ScanComparison)
 	case ScanCoverage:
 		return adapt(r.ScanCoverage)
+	case ScanCurrentAssessment:
+		return adapt(r.ScanCurrentAssessment)
 	case ScanFindings:
 		return adapt(r.ScanFindings)
 	case ScanGroups:
 		return adapt(r.ScanGroups)
+	case ScanLatestAttempt:
+		return adapt(r.ScanLatestAttempt)
+	case ScanPasses:
+		return adapt(r.ScanPasses)
 	case ScanRuns:
 		return adapt(r.ScanRuns)
+	case ScanStatus:
+		return adapt(r.ScanStatus)
 	case ScanTotals:
 		return adapt(r.ScanTotals)
 	case ScanTotalsForPass:
