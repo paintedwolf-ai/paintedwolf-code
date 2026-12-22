@@ -5,13 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
@@ -124,8 +126,24 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 		},
 	}))
 	surface := testPromptSurface(engine)
-	contract, err := prompts.LoadPersonaContract()
+	eff, err := extpacks.CatalogForConsumers()
+	testutil.FailErr(t, "effective catalog", err)
+	contract, err := prompts.LoadPersonaContractWithCatalog(eff)
 	testutil.FailErr(t, "persona contract", err)
+	consumers, err := prompts.IndexReaderFactConsumers(eff)
+	testutil.FailErr(t, "reader fact consumers", err)
+	if !slices.Contains(consumers.RawConsumersFor("worker_summary_max_chars"), "shared/partials/worker-complete-leg") {
+		t.Fatalf("worker-complete-leg partial does not consume worker_summary_max_chars: %v", consumers.RawConsumersFor("worker_summary_max_chars"))
+	}
+	finishBody, _, ok := eff.UnitContent("shared/partials/finish-handoff")
+	if !ok {
+		t.Fatal("shared/partials/finish-handoff missing from effective catalog")
+	}
+	finishAnalysis, err := pongoplain.Inspect(string(finishBody), pongoplain.Composed)
+	testutil.FailErr(t, "inspect finish-handoff partial", err)
+	if !slices.Contains(finishAnalysis.Dependencies, "partials/worker-complete-leg.md") {
+		t.Fatalf("finish-handoff partial does not include partials/worker-complete-leg.md: %v", finishAnalysis.Dependencies)
+	}
 	distinct := map[int]bool{}
 	reporting := 0
 	for _, agent := range contract.WorkerAgentIDs() {
@@ -139,13 +157,20 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 				continue
 			}
 			reporting++
+			arch := contract.Archetypes[contract.Agents[agent].Archetype]
+			if !slices.Contains(arch.RequiredPartials, "partials/finish-handoff.md") {
+				t.Errorf("%s: archetype %q does not require partials/finish-handoff.md", agent, contract.Agents[agent].Archetype)
+			}
+			baseVars := map[string]any{"project_dir": sess.WorkspacePath}
+			workerVars, err := surface.workerHostValues(t.Context(), sess, baseVars)
+			testutil.FailErr(t, "worker host values", err)
+			if got, ok := workerVars["worker_summary_max_chars"].(int); !ok || got != enforced {
+				t.Errorf("%s, window %d: worker_summary_max_chars = %v, want enforced brief limit %d", agent, windows[parent.Model], workerVars["worker_summary_max_chars"], enforced)
+			}
 			pe, _, err := surface.projectPromptsSnapshot(t.Context(), sess)
 			testutil.FailErr(t, "prompt snapshot", err)
-			out, err := surface.renderSystemPromptWithEngine(t.Context(), pe, sess, inject.CoordinatorTurnFrame{}, nil, "", map[string]any{"project_dir": sess.WorkspacePath})
+			_, err = surface.renderSystemPromptWithEngine(t.Context(), pe, sess, inject.CoordinatorTurnFrame{}, nil, "", baseVars)
 			testutil.FailErr(t, "render worker prompt", err)
-			if !strings.Contains(out, "**"+strconv.Itoa(enforced)+"**") {
-				t.Errorf("%s, window %d: worker prompt does not render the enforced brief limit %d", agent, windows[parent.Model], enforced)
-			}
 		}
 	}
 	if reporting == 0 {
