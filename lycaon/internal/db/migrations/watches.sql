@@ -280,3 +280,12 @@ CREATE TABLE IF NOT EXISTS watch_query_retrievals (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_watch_query_retrievals_watch ON watch_query_retrievals(watch_id, consumed);
+
+CREATE TABLE IF NOT EXISTS watch_query_pending_deliveries (
+    presentation_id TEXT PRIMARY KEY CHECK (presentation_id != ''),
+    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
+    envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
+    created_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_watch_query_pending_deliveries_watch ON watch_query_pending_deliveries(watch_id);

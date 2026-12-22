@@ -522,9 +522,13 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		return RegisterResult{}, evalRefusal, evalErr
 	}
 
-	// Commit evaluation cursor, pins, retrieval, and presentation reservation atomically.
+	// Commit evaluation cursor, pins, retrieval, and actual pending delivery atomically.
+	var regPending []DeliveryEnvelope
+	if fire != nil {
+		regPending = []DeliveryEnvelope{*fire}
+	}
 	if e.store != nil {
-		if err := e.store.CommitEvaluationAtomic(ctx, sub, retEntry); err != nil {
+		if err := e.store.CommitEvaluationAtomic(ctx, sub, retEntry, regPending); err != nil {
 			// Do not expose success ahead of durable persistence; roll back registration.
 			e.mu.Lock()
 			delete(e.subsByID, sub.WatchID)
@@ -811,10 +815,6 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
-	var uncommitted []struct {
-		sub *Subscription
-		env DeliveryEnvelope
-	}
 	authorizedIDs := map[string]bool{}
 	restoredCount := 0
 
@@ -864,30 +864,6 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 		if !sub.ExpiresAt.IsZero() && sub.State != StateTerminal {
 			e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
 		}
-		if sub.PresentationReservedID != "" && sub.PresentationReservedID != sub.PresentationCommittedID {
-			pres := PresentationReference
-			if sub.Class == ClassHost {
-				pres = PresentationPrimary
-			}
-			uncommitted = append(uncommitted, struct {
-				sub *Subscription
-				env DeliveryEnvelope
-			}{
-				sub: sub,
-				env: DeliveryEnvelope{
-					Handle:            sub.Handle,
-					WatchID:           sub.WatchID,
-					StatementHash:     sub.StatementHash,
-					Mode:              ana.Mode,
-					Reason:            DeliverySatisfied,
-					PositionToken:     opaquePositionToken(sub.Position, sub.LastEvalID),
-					Complete:          sub.Complete,
-					PresentationClass: pres,
-					PresentationID:    sub.PresentationReservedID,
-					DeliveredAt:       e.clock.Now(),
-				},
-			})
-		}
 		if sub.State != StateTerminal && sub.State != StatePaused {
 			sub.PendingEval = true
 			sub.HasExternalAdvance = true
@@ -897,7 +873,6 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 
 	e.mu.Lock()
 	for _, ret := range retrievals {
-		// Only attach retrievals whose owning subscription was restored and authorized.
 		if authorizedIDs[ret.WatchID] {
 			e.retrievals[ret.Handle] = ret
 		}
@@ -918,10 +893,23 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 		})
 	}
 
-	for _, u := range uncommitted {
-		if err := e.emitOrPark(ctx, u.sub, u.env); err != nil {
+	// Recover actual persisted pending deliveries independently of whether a
+	// completed one-shot watch already transitioned to StateTerminal.
+	pendingDeliveries, pErr := e.store.LoadPendingDeliveries(ctx)
+	if pErr != nil {
+		return restoredCount, pErr
+	}
+	for _, rec := range pendingDeliveries {
+		owner := rec.Subscription
+		if existing, ok := e.Subscription(owner.WatchID); ok {
+			owner = existing
+		}
+		if err := e.emitOrPark(ctx, owner, rec.Envelope); err != nil {
+			// Leave pending delivery in watch_query_pending_deliveries for retry.
 			e.mu.Lock()
-			u.sub.PendingEval = true
+			if owner.State != StateTerminal {
+				owner.PendingEval = true
+			}
 			e.mu.Unlock()
 		}
 	}

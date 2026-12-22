@@ -130,14 +130,31 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	sub.PendingCausalIDs = nil
 	sub.HasExternalAdvance = false
 
-	// Causal cycle check (SD21 §12): if all triggering advances carried our own ID, terminate.
+	restorePending := func() {
+		e.mu.Lock()
+		if sub.State != StateTerminal {
+			restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached, hasExternal, causalSet)
+		}
+		e.mu.Unlock()
+	}
+
+	// Causal cycle check (SD21 §12): persist cancellation BEFORE mutating live sub.
 	if len(causalSet) > 0 && !hasExternal && slices.Contains(causalSet, sub.WatchID) {
+		e.mu.Unlock()
+		if e.store != nil {
+			if err := e.store.CancelAtomic(ctx, sub.WatchID, TerminalFeedsOwnDelivery); err != nil {
+				restorePending()
+				return
+			}
+		}
+		e.mu.Lock()
+		if sub.State == StateTerminal {
+			e.mu.Unlock()
+			return
+		}
 		e.terminateLocked(sub, TerminalFeedsOwnDelivery)
 		env := e.buildTerminalEnvelopeLocked(sub, TerminalFeedsOwnDelivery)
 		e.mu.Unlock()
-		if e.store != nil {
-			_ = e.store.CancelAtomic(ctx, sub.WatchID, TerminalFeedsOwnDelivery)
-		}
 		if e.onDelivery != nil {
 			_ = e.onDelivery(env)
 		}
@@ -298,7 +315,11 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		cand.Position = snap.Position.Clone()
 		cand.Complete = snap.Complete
 		if cand.Analysis.Mode == sqlshape.ModeChange && snap.Complete {
-			_ = e.commitChangeBaseline(cand, snap)
+			if bErr := e.commitChangeBaseline(cand, snap); bErr != nil {
+				e.mu.Unlock()
+				restorePending()
+				return
+			}
 		}
 		if cand.Analysis.Mode == sqlshape.ModeSatisfied && cand.Armed {
 			if rows, holds := satisfiedRows(snap); holds {
@@ -332,7 +353,11 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		if cand.State == StateWaitingForCompleteness || cand.State == StateReconciling {
 			cand.State = StateArmed
 			if cand.Analysis.Mode == sqlshape.ModeChange {
-				_ = e.commitChangeBaseline(cand, snap)
+				if bErr := e.commitChangeBaseline(cand, snap); bErr != nil {
+					e.mu.Unlock()
+					restorePending()
+					return
+				}
 				break
 			}
 		}
@@ -359,7 +384,13 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 
 		case sqlshape.ModeChange:
 			env, retEntry, cErr := e.evalChangeCommitLocked(cand, snap, causalSet)
-			if cErr == nil && env != nil {
+			if cErr != nil {
+				// Never advance baseline or position on key/digest failure; restore full pending facts!
+				e.mu.Unlock()
+				restorePending()
+				return
+			}
+			if env != nil {
 				envelopes = append(envelopes, *env)
 				if retEntry != nil {
 					retEntries = append(retEntries, retEntry)
@@ -385,19 +416,22 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	}
 	e.mu.Unlock()
 
-	// Persist isolated candidate BEFORE publishing to live sub!
+	// Persist isolated candidate + retrieval + actual pending delivery envelopes BEFORE publishing!
 	var firstRet *RetrievalEntry
 	if len(retEntries) > 0 {
 		firstRet = retEntries[0]
 	}
 	if e.store != nil {
-		if err := e.store.CommitEvaluationAtomic(ctx, cand, firstRet); err != nil {
-			// Persistence failed: live sub stays untouched; retain pending work for retry!
-			e.mu.Lock()
-			if sub.State != StateTerminal {
-				sub.PendingEval = true
+		if err := e.store.CommitEvaluationAtomic(ctx, cand, firstRet, envelopes); err != nil {
+			if errors.Is(err, ErrSubscriptionTerminal) {
+				// Durable row was already canceled/terminated; sync live state and emit nothing.
+				e.mu.Lock()
+				e.terminateLocked(sub, TerminalCanceled)
+				e.mu.Unlock()
+				return
 			}
-			e.mu.Unlock()
+			// Persistence failed: live sub stays untouched; restore FULL pending facts!
+			restorePending()
 			return
 		}
 	}
@@ -730,4 +764,40 @@ func resolveKeyIndices(columns, keyCols []string) []int {
 		}
 	}
 	return indices
+}
+
+// restorePendingFactsLocked restores consumed pending route, visibility,
+// catalog, deadline, and causal-ancestry facts on failure without overwriting
+// any newer advance that arrived concurrently while the attempt was in flight.
+func restorePendingFactsLocked(
+	sub *Subscription,
+	visReason VisibilityReason,
+	newRoute *RouteContext,
+	catVer int64,
+	dueReached bool,
+	hasExternal bool,
+	causalSet []string,
+) {
+	sub.PendingEval = true
+	if visReason != "" && sub.PendingVisReason == "" {
+		sub.PendingVisReason = visReason
+		sub.PendingNewRoute = newRoute
+	}
+	if catVer > sub.PendingCatalogVer {
+		sub.PendingCatalogVer = catVer
+	}
+	if dueReached {
+		sub.PendingDueReached = true
+	}
+	if hasExternal {
+		sub.HasExternalAdvance = true
+	}
+	if len(causalSet) > 0 {
+		if sub.PendingCausalIDs == nil {
+			sub.PendingCausalIDs = map[string]bool{}
+		}
+		for _, id := range causalSet {
+			sub.PendingCausalIDs[id] = true
+		}
+	}
 }

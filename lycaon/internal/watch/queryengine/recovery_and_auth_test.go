@@ -93,6 +93,12 @@ CREATE TABLE watch_query_retrievals (
     pinned_count INTEGER NOT NULL DEFAULT 0 CHECK (pinned_count >= 0),
     expires_at TEXT NOT NULL,
     consumed INTEGER NOT NULL DEFAULT 0 CHECK (consumed IN (0, 1))
+) STRICT, WITHOUT ROWID;
+CREATE TABLE watch_query_pending_deliveries (
+    presentation_id TEXT PRIMARY KEY CHECK (presentation_id != ''),
+    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
+    envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
+    created_at TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;`)
 	if err != nil {
 		t.Fatalf("create tables: %v", err)
@@ -276,11 +282,21 @@ func TestDurableRestartRecoveryLostHintsAndPresentationBoundary(t *testing.T) {
 		t.Fatalf("nonpersistable content leaked to SQLite: %q", storedRowsJSON)
 	}
 
-	// Simulate crash BEFORE presentation commit by resetting presentation_committed_id = ''
+	// Simulate crash BEFORE presentation commit by re-inserting pending delivery + clearing committed_id
 	// AND insert a durable wake_work row (lost wake hint!).
 	_, err = database.ExecContext(t.Context(), `UPDATE watch_query_subscriptions SET presentation_committed_id = '' WHERE watch_id = 'w-dur'`)
 	if err != nil {
 		t.Fatalf("simulate uncommitted presentation: %v", err)
+	}
+	_, err = database.ExecContext(t.Context(), `
+INSERT INTO watch_query_pending_deliveries (presentation_id, watch_id, envelope_json, created_at)
+VALUES (?1, 'w-dur', ?2, ?3)`,
+		del1[0].PresentationID,
+		`{"handle":"watch#dur","watch_id":"w-dur","mode":"occurrence","reason":"occurrences","presentation_id":"`+del1[0].PresentationID+`","presentation_class":"reference","retrieval_handle":"`+rh+`","complete":true}`,
+		clk.Now().Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		t.Fatalf("insert pending delivery: %v", err)
 	}
 	_, err = database.ExecContext(t.Context(), `INSERT INTO watch_wake_work (store, table_name, revision, advance_kind, causal_watch_ids_json, created_at) VALUES ('main', 'event_log', 2, 'data', '[]', ?)`, clk.Now().Format(time.RFC3339Nano))
 	if err != nil {
