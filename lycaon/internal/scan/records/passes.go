@@ -45,7 +45,7 @@ func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]PassR
 	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" {
 		return nil, nil
 	}
-	passes, err := p.Passes.ListPassesForRoot(ctx, scope.RootID)
+	passes, err := p.Passes.ListPassesForScope(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation)
 	if err != nil {
 		return nil, err
 	}

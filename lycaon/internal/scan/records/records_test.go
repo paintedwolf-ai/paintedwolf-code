@@ -2,9 +2,11 @@ package records_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -96,37 +98,75 @@ func (s *stubPassStore) PassScans(_ context.Context, passID string) ([]api.CodeS
 	return append([]api.CodeScan(nil), s.passScans[passID]...), nil
 }
 
-func (s *stubPassStore) PassIDsForScan(_ context.Context, scanID string) ([]string, error) {
-	var out []string
-	for pid, scans := range s.passScans {
-		for _, sc := range scans {
-			if sc.ID == scanID {
-				out = append(out, pid)
-				break
-			}
-		}
-	}
-	return out, nil
-}
-
-func (s *stubPassStore) ListPassesForRoot(_ context.Context, rootID string) ([]scanrecords.PassRecord, error) {
+func (s *stubPassStore) ListPassesForScope(_ context.Context, projectID, rootID, incarnation string) ([]scanrecords.PassRecord, error) {
+	source := s.passes
 	if s.rootScope != nil {
-		return s.rootScope[rootID], nil
+		source = s.rootScope[rootID]
 	}
 	var out []scanrecords.PassRecord
-	for _, p := range s.passes {
+	for _, p := range source {
+		if p.ProjectID != projectID {
+			continue
+		}
 		for _, rr := range p.RequiredRoots {
-			if rr.RootID == rootID {
+			if rr.RootID == rootID && (incarnation == "" || rr.Incarnation == incarnation) {
 				out = append(out, p)
 				break
 			}
 		}
 	}
+	slices.SortFunc(out, func(a, b scanrecords.PassRecord) int {
+		if c := cmp.Compare(b.StartedAt, a.StartedAt); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.StartOrder, a.StartOrder); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.PassID, a.PassID)
+	})
 	return out, nil
 }
 
-func (s *stubPassStore) ListAllPasses(_ context.Context) ([]scanrecords.PassRecord, error) {
-	return s.passes, nil
+func (s *stubPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, scanID string) (string, bool, error) {
+	passes, err := s.ListPassesForScope(ctx, projectID, rootID, incarnation)
+	if err != nil {
+		return "", false, err
+	}
+	for _, p := range passes {
+		for _, sc := range s.passScans[p.PassID] {
+			if sc.ID == scanID {
+				return p.PassID, true, nil
+			}
+		}
+	}
+	return "", false, nil
+}
+
+func (s *stubPassStore) ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, _ bool) ([]api.CodeScan, bool, error) {
+	passes, err := s.ListPassesForScope(ctx, projectID, rootID, incarnation)
+	if err != nil {
+		return nil, false, err
+	}
+	if limit <= 0 {
+		limit = 500
+	}
+	seen := make(map[string]bool)
+	var out []api.CodeScan
+	for _, p := range passes {
+		for _, sc := range s.passScans[p.PassID] {
+			if sc.CanonicalPath != canonicalPath || seen[sc.ID] {
+				continue
+			}
+			seen[sc.ID] = true
+			sc.AssessmentID = p.PassID
+			out = append(out, sc)
+		}
+	}
+	truncated := len(out) > limit
+	if truncated {
+		out = out[:limit]
+	}
+	return out, truncated, nil
 }
 
 func (s *stubPassStore) FullPass(_ context.Context, passID string) (*scanbase.FullPass, error) {
@@ -190,13 +230,13 @@ func (b stubBroker) Open(_ context.Context, operand string, _ bool) (*shell.Leas
 	}, nil
 }
 
-func runSQL(ctx context.Context, readers *recordrelations.Readers, recordsOnly bool, sqlText string) (string, error) {
+func runSQLResult(ctx context.Context, readers *recordrelations.Readers, recordsOnly bool, sqlText string) (string, shell.Result, error) {
 	var out bytes.Buffer
 	operand := "root-a.db"
 	if recordsOnly {
 		operand = "records.db"
 	}
-	_, err := shell.Run(ctx, shell.Invocation{
+	res, err := shell.Run(ctx, shell.Invocation{
 		Args:   []string{"-readonly", operand, sqlText},
 		Stdin:  strings.NewReader(""),
 		Stdout: &out,
@@ -204,7 +244,12 @@ func runSQL(ctx context.Context, readers *recordrelations.Readers, recordsOnly b
 		Broker: stubBroker{readers: readers, recordsOnly: recordsOnly},
 		Budget: stubBudget{},
 	})
-	return strings.TrimSpace(out.String()), err
+	return strings.TrimSpace(out.String()), res, err
+}
+
+func runSQL(ctx context.Context, readers *recordrelations.Readers, recordsOnly bool, sqlText string) (string, error) {
+	out, _, err := runSQLResult(ctx, readers, recordsOnly, sqlText)
+	return out, err
 }
 
 func TestScanRelationsParityAndCodedErrors(t *testing.T) {

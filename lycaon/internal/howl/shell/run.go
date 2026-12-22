@@ -198,7 +198,14 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 		}
 	}
 	s.store.retainViews()
-	if reason := s.result.recordSources(deps); reason != "" {
+	reason := s.result.recordSources(deps)
+	if recReason := s.records.IncompleteReason(); recReason != "" {
+		s.result.IncompleteEvidence = true
+		if reason == "" {
+			reason = recReason
+		}
+	}
+	if reason != "" {
 		s.result.UnresolvedCalls += s.unresolved
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: incomplete evidence: %.120s%s\n", s.statements, reason, UnresolvedNote(s.unresolved))
 	}

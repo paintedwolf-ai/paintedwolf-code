@@ -14,14 +14,15 @@ import (
 )
 
 // statementPasses returns the authorized passes and pass-ID index for scope,
-// sharing bounded work across repeated callbacks within one SQL statement.
+// sharing bounded work only within an explicit SQL statement lifetime.
 func (p *Provider) statementPasses(ctx context.Context, scope RootScope, cache *statementScopeCache) ([]PassRecord, map[string]bool, error) {
 	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" || scope.CanonicalPath == "" {
 		return nil, nil, nil
 	}
-	if cache != nil {
+	stmt := recordrelations.StatementScopeFrom(ctx)
+	if cache != nil && stmt != nil {
 		cache.mu.Lock()
-		if cache.loaded && cache.ctx == ctx {
+		if cache.stmt == stmt && cache.passesLoaded {
 			passes, allowed := cache.passes, cache.allowedPasses
 			cache.mu.Unlock()
 			return passes, allowed, nil
@@ -36,61 +37,81 @@ func (p *Provider) statementPasses(ctx context.Context, scope RootScope, cache *
 	for _, pass := range passes {
 		allowed[pass.PassID] = true
 	}
-	if cache != nil {
+	if cache != nil && stmt != nil {
 		cache.mu.Lock()
-		cache.ctx = ctx
+		if cache.stmt != stmt {
+			cache.stmt = stmt
+			cache.scanPass = make(map[string]resolvedScanPass)
+		}
 		cache.passes = passes
 		cache.allowedPasses = allowed
-		cache.loaded = true
+		cache.passesLoaded = true
 		cache.mu.Unlock()
 	}
 	return passes, allowed, nil
 }
 
-// matchAuthorizedPassForScan performs a lightweight owner-side membership check
-// via PassIDsForScan without hydrating findings or unrelated passes.
+// matchAuthorizedPassForScan queries the durable owner directly for the single
+// deterministic authorized pass binding scanID without listing all passes or
+// hydrating findings. Results are shared only within an explicit SQL statement
+// lifetime.
 func (p *Provider) matchAuthorizedPassForScan(ctx context.Context, scope RootScope, cache *statementScopeCache, scanID string) (string, bool, error) {
-	_, allowed, err := p.statementPasses(ctx, scope, cache)
-	if err != nil || len(allowed) == 0 {
-		return "", false, err
+	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" || scope.CanonicalPath == "" || strings.TrimSpace(scanID) == "" {
+		return "", false, nil
 	}
-	passIDs, err := p.Passes.PassIDsForScan(ctx, scanID)
+	stmt := recordrelations.StatementScopeFrom(ctx)
+	if cache != nil && stmt != nil {
+		cache.mu.Lock()
+		if cache.stmt == stmt {
+			if hit, ok := cache.scanPass[scanID]; ok {
+				cache.mu.Unlock()
+				return hit.passID, hit.ok, nil
+			}
+		}
+		cache.mu.Unlock()
+	}
+	passID, ok, err := p.Passes.ResolveScanPassForScope(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scanID)
 	if err != nil {
 		return "", false, err
 	}
-	for _, pid := range passIDs {
-		if allowed[pid] {
-			return pid, true, nil
+	if cache != nil && stmt != nil {
+		cache.mu.Lock()
+		if cache.stmt != stmt {
+			cache.stmt = stmt
+			cache.passes = nil
+			cache.allowedPasses = nil
+			cache.passesLoaded = false
+			cache.scanPass = make(map[string]resolvedScanPass)
 		}
+		if cache.scanPass == nil {
+			cache.scanPass = make(map[string]resolvedScanPass)
+		}
+		cache.scanPass[scanID] = resolvedScanPass{passID: passID, ok: ok}
+		cache.mu.Unlock()
 	}
-	return "", false, nil
+	return passID, ok, nil
 }
 
-// listRootScans scopes to authorized passes BEFORE reading scans so newer
-// foreign-project scans sharing CanonicalPath can never displace authorized
-// rows at a page boundary.
-func (p *Provider) listRootScans(ctx context.Context, scope RootScope, cache *statementScopeCache) ([]api.CodeScan, error) {
-	passes, _, err := p.statementPasses(ctx, scope, cache)
-	if err != nil || len(passes) == 0 {
+// listRootScans scopes to authorized passes at the durable owner BEFORE
+// applying the scan page limit so newer foreign-project scans sharing
+// CanonicalPath can never displace authorized rows. When legitimate authorized
+// scans exceed the limit, it marks the active SQL statement incomplete.
+func (p *Provider) listRootScans(ctx context.Context, scope RootScope, hydrateFindings bool) ([]api.CodeScan, error) {
+	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" || scope.CanonicalPath == "" {
+		return nil, nil
+	}
+	limit := p.ScopedScanLimit
+	if limit <= 0 {
+		limit = 500
+	}
+	scans, truncated, err := p.Passes.ListScopedScans(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, limit, hydrateFindings)
+	if err != nil {
 		return nil, err
 	}
-	seen := make(map[string]bool)
-	var out []api.CodeScan
-	for _, pass := range passes {
-		passScans, pErr := p.Passes.PassScans(ctx, pass.PassID)
-		if pErr != nil {
-			return nil, pErr
-		}
-		for _, s := range passScans {
-			if s.CanonicalPath != scope.CanonicalPath || seen[s.ID] {
-				continue
-			}
-			seen[s.ID] = true
-			s.AssessmentID = pass.PassID
-			out = append(out, s)
-		}
+	if truncated {
+		recordrelations.StatementScopeFrom(ctx).MarkIncomplete("scan_inventory_truncated")
 	}
-	return out, nil
+	return scans, nil
 }
 
 func (p *Provider) loadScopedScanByID(ctx context.Context, scope RootScope, cache *statementScopeCache, scanID string) (*api.CodeScan, error) {
@@ -122,7 +143,7 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *sta
 			scans = []api.CodeScan{*rec}
 		}
 	} else {
-		scans, err = p.listRootScans(ctx, scope, cache)
+		scans, err = p.listRootScans(ctx, scope, false)
 		if err != nil {
 			return nil, err
 		}
@@ -203,7 +224,7 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, cache 
 		}
 		targetScans = []api.CodeScan{*rec}
 	} else {
-		scans, err := p.listRootScans(ctx, scope, cache)
+		scans, err := p.listRootScans(ctx, scope, true)
 		if err != nil {
 			return nil, err
 		}
@@ -311,7 +332,7 @@ func (p *Provider) readScanGroups(ctx context.Context, scope RootScope, cache *s
 		}
 		scans = []api.CodeScan{*rec}
 	} else {
-		listed, err := p.listRootScans(ctx, scope, cache)
+		listed, err := p.listRootScans(ctx, scope, true)
 		if err != nil {
 			return nil, err
 		}
@@ -374,7 +395,7 @@ func (p *Provider) readScanCoverage(ctx context.Context, scope RootScope, cache 
 		}
 		scans = []api.CodeScan{*rec}
 	} else {
-		listed, err := p.listRootScans(ctx, scope, cache)
+		listed, err := p.listRootScans(ctx, scope, true)
 		if err != nil {
 			return nil, err
 		}
