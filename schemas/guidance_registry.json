@@ -1071,6 +1071,78 @@
       "emit": "guard:find",
       "summary": "find walk root {{ paintedwolf.path }} does not exist."
     },
+    "FZF_AUTHORITY_REVOKED": {
+      "branch_instruction": "Start a fresh fzf command under an active session",
+      "category": "recoverable",
+      "emit": "guard:fzf_authority_revoked",
+      "summary": "`{{ tool }}()` stopped the interactive fzf session because its host authority was revoked."
+    },
+    "FZF_CLIPBOARD_REFUSED": {
+      "branch_instruction": "Run fzf without clipboard actions or request clipboard approval",
+      "category": "recoverable",
+      "emit": "guard:fzf_clipboard_refused",
+      "summary": "`{{ tool }}()` refused an fzf clipboard action because clipboard authority was not granted."
+    },
+    "FZF_EFFECT_REFUSED": {
+      "branch_instruction": "Use a read-only fzf invocation or request explicit approval",
+      "category": "recoverable",
+      "emit": "guard:fzf_effect_refused",
+      "summary": "`{{ tool }}()` refused an effectful fzf action because the required host authority was not granted."
+    },
+    "FZF_EXEC_REFUSED": {
+      "branch_instruction": "Run fzf without child command actions or request execution approval",
+      "category": "recoverable",
+      "emit": "guard:fzf_exec_refused",
+      "summary": "`{{ tool }}()` refused an fzf child command action because subprocess execution was not granted."
+    },
+    "FZF_FILE_BUDGET_EXCEEDED": {
+      "branch_instruction": "Reduce the fzf file size and retry",
+      "category": "recoverable",
+      "emit": "guard:fzf_file_budget_exceeded",
+      "summary": "`{{ tool }}()` refused an fzf file operation because it exceeded the host byte budget."
+    },
+    "FZF_HISTORY_REFUSED": {
+      "branch_instruction": "Run fzf without history persistence or request history approval",
+      "category": "recoverable",
+      "emit": "guard:fzf_history_refused",
+      "summary": "`{{ tool }}()` refused fzf history file access because history persistence was not granted."
+    },
+    "FZF_LISTEN_REFUSED": {
+      "branch_instruction": "Run fzf without `--listen` or request an authorized listener",
+      "category": "recoverable",
+      "emit": "guard:fzf_listen_refused",
+      "summary": "`{{ tool }}()` refused the fzf listen endpoint because the listen grant or platform socket support is unavailable."
+    },
+    "FZF_OPTS_FILE_REFUSED": {
+      "branch_instruction": "Pass explicit fzf flags or use an authorized option file",
+      "category": "recoverable",
+      "emit": "guard:fzf_opts_file_refused",
+      "summary": "`{{ tool }}()` refused to read the requested fzf option file."
+    },
+    "FZF_POPUP_REFUSED": {
+      "branch_instruction": "Run fzf in standard interactive or filter mode instead",
+      "category": "recoverable",
+      "emit": "guard:fzf_popup_refused",
+      "summary": "`{{ tool }}()` refused the fzf popup request because popup authority was not granted."
+    },
+    "FZF_TERMINAL_REQUIRED": {
+      "branch_instruction": "Run fzf with `--filter \u003cquery\u003e` for non-interactive command execution",
+      "category": "recoverable",
+      "emit": "guard:fzf_terminal_required",
+      "summary": "`{{ tool }}()` refused interactive fzf because no terminal session is attached."
+    },
+    "FZF_WALKER_LIMIT": {
+      "branch_instruction": "Scope the directory or pipe filtered paths into fzf",
+      "category": "recoverable",
+      "emit": "guard:fzf_walker_limit",
+      "summary": "`{{ tool }}()` stopped the fzf default walker because it exceeded the host entry budget."
+    },
+    "FZF_WALKER_REFUSED": {
+      "branch_instruction": "Specify an authorized workspace directory for fzf",
+      "category": "recoverable",
+      "emit": "guard:fzf_walker_refused",
+      "summary": "`{{ tool }}()` refused the fzf default walker because the requested root is not authorized."
+    },
     "GIT_BISECT_DIRTY_TREE": {
       "branch_instruction": "Leave the current changes in place; commit or stash them only if that is part of the task.",
       "category": "recoverable",

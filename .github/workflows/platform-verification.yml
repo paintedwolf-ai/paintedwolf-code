@@ -344,6 +344,7 @@ jobs:
             ./internal/testvolume \
             ./internal/toolhost \
             ./internal/tools/native/command \
+            ./internal/tools/native/fzfhost \
             ./internal/workspace \
             ./test/smoke
 

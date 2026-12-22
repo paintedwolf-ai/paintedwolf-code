@@ -206,17 +206,25 @@ func runFzfEffect(inv *invocation, classified commandmode.FzfClassification) err
 			Error:  inv.stderr,
 		},
 		ToolContext: inv.tc,
+		Paths:       inv.paths,
 		Dispatch:    inv.dispatch,
+		RunFilter: func(_ context.Context) error {
+			return runFzfFilter(inv, classified.Options)
+		},
 	})
 	return applyFzfPortResult(inv, res, err)
 }
 
 func applyFzfPortResult(inv *invocation, res toolcontract.ProducerResult, err error) error {
+	if res.EffectCertainty != "" {
+		inv.effects = res.EffectCertainty
+	}
 	if err != nil {
 		return err
 	}
-	inv.status = res.Status
-	inv.effects = res.EffectCertainty
+	if res.Status >= 0 {
+		inv.status = res.Status
+	}
 	if res.PublicationBasis == toolcontract.NativeComparisonPublication {
 		inv.noMatchPublishes = true
 	}

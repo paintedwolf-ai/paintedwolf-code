@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/fzfhost"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -119,6 +120,42 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 		observeCommittedWorkerWrite(ctx, tctx, target.Abs, mutation.AfterSHA256, int64(len(after)))
 	}
 	return finishAgentMutation(ctx, tctx, mutation, journal, err)
+}
+
+// WriteFzfHistory publishes one fzf --history revision through the attributed
+// workspace write door: profile and worker write scope, review, journal and
+// policy checks, then mutation recording and change notification. The history
+// base and live session authority are rechecked immediately before commit.
+// The write settles inside the fzf session, so scope denials map as a
+// program's do.
+func WriteFzfHistory(ctx context.Context, tctx tools.ToolContext, w fzfhost.HistoryWrite) error {
+	target := w.Target
+	if err := assertResolvedProfileWriteScope(ctx, w.Boundary, tctx, target, target.DisplayPath, w.Tool); err != nil {
+		return ProgramWriteScopeReject(ctx, w.Boundary, tctx, tctx.ProfileID(), w.Tool, err)
+	}
+	if err := beforeWorkerMutation(ctx, tctx, target.DisplayPath); err != nil {
+		return err
+	}
+	_, err := applyAgentStream(ctx, tctx, agentStreamRequest{
+		Target: resolvedMutationTarget(target),
+		Source: bytes.NewReader(w.Content),
+		Mode:   newFileMode(w.Mode),
+		BeforeCommit: func(current fseffect.Target, _ fseffect.Result) error {
+			if err := verifyRawBase(current, target.DisplayPath, w.BaseSHA256); err != nil {
+				return err
+			}
+			return w.Admit()
+		},
+	})
+	if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == "TEXT_WRITE_CONFLICT" {
+		return fzfhost.ErrHistoryChanged
+	}
+	if err != nil {
+		return err
+	}
+	projectpaths.RecordResolvedMutation(ctx, tctx, target)
+	afterSuccessfulMutationResolved(ctx, tctx, target)
+	return nil
 }
 
 // newFileMode is a request's creation mode; zero leaves the ordinary mode.

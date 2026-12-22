@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // FzfTerminalRequest carries a bound, classified interactive fzf invocation to
@@ -36,7 +37,9 @@ type FzfEffectRequest struct {
 	Classification commandmode.FzfClassification
 	Streams        commandprogram.Streams
 	ToolContext    tools.ToolContext
+	Paths          *projectpaths.ProgramPaths
 	Dispatch       commandprogram.Dispatch
+	RunFilter      func(context.Context) error
 }
 
 // FzfEffectPort is the typed seam IS09 implements for effect-capable fzf
