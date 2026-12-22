@@ -157,10 +157,11 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 		var leftOutSet string
 		find := func(mod string) pythonModule {
 			kind, cert, set := o.pythonModuleKind(mod)
-			if cert == uncertainLeftOut {
+			switch cert {
+			case uncertainLeftOut:
 				leftOut = true
 				leftOutSet = set
-			} else if cert == uncertainOutsideScope {
+			case uncertainOutsideScope:
 				outsideScope = true
 			}
 			return kind
@@ -260,7 +261,7 @@ func (v *summaryView) moduleOrigins(lang, module string) ([]decl, certainty, str
 	if module == "" {
 		return nil, certain, ""
 	}
-	if set, _, leftOut := v.leftOut.moduleLeftOut(lang, module); leftOut {
+	if set, leftOut := v.leftOut.moduleLeftOut(lang, module); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	docs := v.modules[moduleKey(lang, module)]
@@ -284,7 +285,7 @@ func (v *summaryView) packageOrigins(lang, pkg string) ([]decl, certainty, strin
 	if pkg == "" {
 		return nil, certain, ""
 	}
-	if set, _, leftOut := v.leftOut.packageLeftOut(lang, pkg); leftOut {
+	if set, leftOut := v.leftOut.packageLeftOut(lang, pkg); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	entries := v.pkgEntries[namespace{lang, pkg}]
@@ -299,7 +300,7 @@ func (v *summaryView) packageOrigins(lang, pkg string) ([]decl, certainty, strin
 }
 
 func (v *summaryView) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
-	if set, _, leftOut := v.leftOut.goDirLeftOut(dir); leftOut {
+	if set, leftOut := v.leftOut.goDirLeftOut(dir); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	entries := v.goFuncs[goFunction{dir, pkg, name}]
@@ -341,7 +342,7 @@ func (v *summaryView) originReexport(origin decl, name string) (reexport, bool) 
 }
 
 func (v *summaryView) pythonModuleKind(module string) (pythonModule, certainty, string) {
-	if set, _, leftOut := v.leftOut.pythonLeftOut(); leftOut {
+	if set, leftOut := v.leftOut.pythonLeftOut(); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	candidates := v.modules[moduleKey("python", module)]

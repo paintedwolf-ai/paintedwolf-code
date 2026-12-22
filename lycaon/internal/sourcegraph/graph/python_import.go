@@ -94,10 +94,11 @@ func (d *document) lookupChild(imp imported, i int, suffix string, deferred *def
 	var leftOutSet string
 	find := func(mod string) pythonModule {
 		kind, cert, set := d.analysis.origins.pythonModuleKind(mod)
-		if cert == uncertainLeftOut {
+		switch cert {
+		case uncertainLeftOut:
 			leftOut = true
 			leftOutSet = set
-		} else if cert == uncertainOutsideScope {
+		case uncertainOutsideScope:
 			outsideScope = true
 		}
 		return kind

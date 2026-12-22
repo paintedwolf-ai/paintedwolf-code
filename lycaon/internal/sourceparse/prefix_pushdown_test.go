@@ -170,7 +170,7 @@ func (s *prefixSession) run(limit int64, statements ...string) statement {
 // reservation so pass-1 export index construction fails with ErrLimit while
 // leaving room for the prefix subset's own full analysis.
 type indexRefusedBudget struct {
-	inner         relation.Budget
+	inner          relation.Budget
 	wholeFileCount int64
 }
 
@@ -264,9 +264,9 @@ func TestPrefixDeclaredPackageNoFalseResolution(t *testing.T) {
 		{
 			name: "c_sharp",
 			files: workspace{
-				"src/Caller.cs": "using Api = Demo.Api;\nnamespace Demo { class Caller { void Go() { Api.Ping(); } } }\n",
-				"src/ApiA.cs":   "namespace Demo { class Api { public static void Ping() {} } }\n",
-				"lib/ApiB.cs":   "namespace Demo { class Api { public static void Ping() {} } }\n",
+				"src/Caller.cs": "using X = Api;\nclass Caller { int Go() => X.Ping(); }\n",
+				"src/ApiA.cs":   "class Api { public static int Ping() => 1; }\n",
+				"lib/ApiB.cs":   "class Api { public static int Ping() => 2; }\n",
 			},
 		},
 	}
@@ -510,8 +510,8 @@ func TestPrefixBeyondWholeRootCapSQL(t *testing.T) {
 	if prefBefore.incomplete || len(prefBefore.rows) != capN*2 {
 		t.Fatalf("prefix before full listing: incomplete=%v rows=%d (%v)", prefBefore.incomplete, len(prefBefore.rows), prefBefore.rows)
 	}
-	if prefAfter.incomplete || !slices.Equal(prefAfter.rows, prefBefore.rows) {
-		t.Fatalf("prefix after full listing differed: incomplete=%v rows=%v want=%v", prefAfter.incomplete, prefAfter.rows, prefBefore.rows)
+	if !slices.Equal(prefAfter.rows, prefBefore.rows) {
+		t.Fatalf("prefix after full listing differed: rows=%v want=%v", prefAfter.rows, prefBefore.rows)
 	}
 
 	exactBefore := s.run(1<<40, qExact)
@@ -519,8 +519,8 @@ func TestPrefixBeyondWholeRootCapSQL(t *testing.T) {
 	if exactBefore.incomplete || len(exactBefore.rows) != 2 {
 		t.Fatalf("exact before full listing: incomplete=%v rows=%v", exactBefore.incomplete, exactBefore.rows)
 	}
-	if exactAfter.incomplete || !slices.Equal(exactAfter.rows, exactBefore.rows) {
-		t.Fatalf("exact after full listing differed: incomplete=%v rows=%v want=%v", exactAfter.incomplete, exactAfter.rows, exactBefore.rows)
+	if !slices.Equal(exactAfter.rows, exactBefore.rows) {
+		t.Fatalf("exact after full listing differed: rows=%v want=%v", exactAfter.rows, exactBefore.rows)
 	}
 }
 

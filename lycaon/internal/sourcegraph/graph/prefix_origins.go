@@ -30,7 +30,7 @@ func (c *combinedOrigins) moduleOrigins(lang, module string) ([]decl, certainty,
 	if module == "" {
 		return nil, certain, ""
 	}
-	if set, _, leftOut := c.local.leftOut.moduleLeftOut(lang, module); leftOut {
+	if set, leftOut := c.local.leftOut.moduleLeftOut(lang, module); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	if c.index == nil {
@@ -71,7 +71,7 @@ func (c *combinedOrigins) packageOrigins(lang, pkg string) ([]decl, certainty, s
 	if pkg == "" {
 		return nil, certain, ""
 	}
-	if set, _, leftOut := c.local.leftOut.packageLeftOut(lang, pkg); leftOut {
+	if set, leftOut := c.local.leftOut.packageLeftOut(lang, pkg); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	if c.index == nil {
@@ -95,7 +95,7 @@ func (c *combinedOrigins) packageOrigins(lang, pkg string) ([]decl, certainty, s
 }
 
 func (c *combinedOrigins) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
-	if set, _, leftOut := c.local.leftOut.goDirLeftOut(dir); leftOut {
+	if set, leftOut := c.local.leftOut.goDirLeftOut(dir); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	if c.index == nil {
@@ -142,7 +142,7 @@ func (c *combinedOrigins) originReexport(origin decl, name string) (reexport, bo
 }
 
 func (c *combinedOrigins) pythonModuleKind(module string) (pythonModule, certainty, string) {
-	if set, _, leftOut := c.local.leftOut.pythonLeftOut(); leftOut {
+	if set, leftOut := c.local.leftOut.pythonLeftOut(); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	if c.index == nil {

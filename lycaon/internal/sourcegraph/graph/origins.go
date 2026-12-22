@@ -196,7 +196,7 @@ func (l *leftOutIndex) addTracked(ctx context.Context, s *Source, pk pythonPacka
 	return undo, nil
 }
 
-func (l *leftOutIndex) moduleLeftOut(lang, module string) (string, []omission, bool) {
+func (l *leftOutIndex) moduleLeftOut(lang, module string) (string, bool) {
 	if lang == "python" {
 		return l.pythonLeftOut()
 	}
@@ -204,58 +204,58 @@ func (l *leftOutIndex) moduleLeftOut(lang, module string) (string, []omission, b
 	om := l.byModule[k]
 	if l.partial {
 		if len(om) > 0 {
-			return module, om, true
+			return module, true
 		}
-		return "*", nil, true
+		return "*", true
 	}
 	if len(om) > 0 {
-		return module, om, true
+		return module, true
 	}
-	return "", nil, false
+	return "", false
 }
 
-func (l *leftOutIndex) packageLeftOut(lang, pkg string) (string, []omission, bool) {
+func (l *leftOutIndex) packageLeftOut(lang, pkg string) (string, bool) {
 	if lang == "java" || lang == "kotlin" {
 		if om := l.byLang[lang]; len(om) > 0 || l.partial {
-			return "*", om, true
+			return "*", true
 		}
 		if om := l.byPackage[namespace{lang, pkg}]; len(om) > 0 {
-			return pkg, om, true
+			return pkg, true
 		}
 		if dot := strings.LastIndexByte(pkg, '.'); dot > 0 {
 			parent := pkg[:dot]
 			if om := l.byPackage[namespace{lang, parent}]; len(om) > 0 {
-				return parent, om, true
+				return parent, true
 			}
 		}
-		return "", nil, false
+		return "", false
 	}
 	if om := l.byLang[lang]; len(om) > 0 || l.partial {
-		return "*", om, true
+		return "*", true
 	}
-	return "", nil, false
+	return "", false
 }
 
-func (l *leftOutIndex) goDirLeftOut(dir string) (string, []omission, bool) {
+func (l *leftOutIndex) goDirLeftOut(dir string) (string, bool) {
 	om := l.byGoDir[dir]
 	if l.partial {
 		if len(om) > 0 {
-			return dir, om, true
+			return dir, true
 		}
-		return "*", nil, true
+		return "*", true
 	}
 	if len(om) > 0 {
-		return dir, om, true
+		return dir, true
 	}
-	return "", nil, false
+	return "", false
 }
 
-func (l *leftOutIndex) pythonLeftOut() (string, []omission, bool) {
+func (l *leftOutIndex) pythonLeftOut() (string, bool) {
 	om := l.byLang["python"]
 	if l.partial || len(om) > 0 {
-		return "*", om, true
+		return "*", true
 	}
-	return "", nil, false
+	return "", false
 }
 
 func (l *leftOutIndex) omissionsFor(lang, set string) []omission {
@@ -391,7 +391,7 @@ func (a *analysis) moduleOrigins(lang, module string) ([]decl, certainty, string
 	if module == "" {
 		return nil, certain, ""
 	}
-	if set, _, leftOut := a.leftOut.moduleLeftOut(lang, module); leftOut {
+	if set, leftOut := a.leftOut.moduleLeftOut(lang, module); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	k := moduleKey(lang, module)
@@ -416,14 +416,14 @@ func (a *analysis) packageOrigins(lang, pkg string) ([]decl, certainty, string) 
 	if pkg == "" {
 		return nil, certain, ""
 	}
-	if set, _, leftOut := a.leftOut.packageLeftOut(lang, pkg); leftOut {
+	if set, leftOut := a.leftOut.packageLeftOut(lang, pkg); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	return a.packages[namespace{lang, pkg}], certain, ""
 }
 
 func (a *analysis) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
-	if set, _, leftOut := a.leftOut.goDirLeftOut(dir); leftOut {
+	if set, leftOut := a.leftOut.goDirLeftOut(dir); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	return a.goFunctions[goFunction{dir, pkg, name}], certain, ""
@@ -458,7 +458,7 @@ func (a *analysis) originReexport(origin decl, name string) (reexport, bool) {
 }
 
 func (a *analysis) pythonModuleKind(module string) (pythonModule, certainty, string) {
-	if set, _, leftOut := a.leftOut.pythonLeftOut(); leftOut {
+	if set, leftOut := a.leftOut.pythonLeftOut(); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	k := moduleKey("python", module)
