@@ -626,10 +626,10 @@ func TestDecisionRequirementVisibilityAndClearing(t *testing.T) {
 // and fresh read transactions.
 func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 	ctx := t.Context()
-	store := openTestStore(t)
+	store := openTestDB(t)
 
-	testdbseed.InsertSession(t, store, "coord-1", testdbseed.DefaultProjectID)
-	insertChildSession(t, store, "worker-1", "coord-1", testdbseed.DefaultProjectID)
+	seedSession(t, store, "coord-1", "")
+	seedSession(t, store, "worker-1", "coord-1")
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := store.ExecContext(ctx, `
 		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_mode, status, prompt, brief, created_at)
@@ -691,7 +691,7 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 	// Restricted reader: coordination only (session withheld).
 	restrictedReach := recordrelations.Reach{
 		Topology: recordrelations.Topology{SessionID: "coord-1"},
-		Allowed:  map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true},
+		Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true},
 	}
 
 	rtx, err := store.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -768,10 +768,10 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 // child's started_seq reflects its true binding boundary rather than 0.
 func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 	ctx := t.Context()
-	store := openTestStore(t)
+	store := openTestDB(t)
 
-	testdbseed.InsertSession(t, store, "coord-1", testdbseed.DefaultProjectID)
-	insertChildSession(t, store, "worker-reused", "coord-1", testdbseed.DefaultProjectID)
+	seedSession(t, store, "coord-1", "")
+	seedSession(t, store, "worker-reused", "coord-1")
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 
 	// Job starts BEFORE child_session_id is bound.
