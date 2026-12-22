@@ -49,17 +49,24 @@ func (l *streamLifetimes) tryCoverage(root string) (WatchCoverage, bool) {
 		return WatchCoverage{}, false
 	}
 	defer l.Unlock()
-	key := filepath.Clean(root)
+	abs := filepath.Clean(root)
 	r := l.current
 	// A retired registry holds no streams, so the root is known unwatched.
 	if l.retired || r == nil {
-		return WatchCoverage{Root: key}, true
+		return WatchCoverage{Root: abs}, true
 	}
 	if !r.mu.TryLock() {
 		return WatchCoverage{}, false
 	}
 	defer r.mu.Unlock()
-	if r.closed || r.replacing[key] != nil {
+	if r.closed {
+		return WatchCoverage{}, false
+	}
+	key := abs
+	if bound, ok := r.aliases[abs]; ok {
+		key = bound
+	}
+	if r.replacing[key] != nil {
 		return WatchCoverage{}, false
 	}
 	w := r.byDir[key]
