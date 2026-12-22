@@ -25,15 +25,22 @@ func TestSessionOutputHasIndependentStorageAndOneCleanupLifetime(t *testing.T) {
 	if !info.IsDir() || info.Mode().Perm() != 0700 {
 		t.Fatalf("output directory mode=%v", info.Mode())
 	}
+	testutil.FailErr(t, "write scratch file", os.WriteFile(filepath.Join(dirs.Scratch, "note.txt"), []byte("tmp\n"), 0o600))
 	testutil.FailErr(t, "publish output", scratch.PublishCommandOutput(dirs.Output, scratch.CommandOutput{ProgramID: "program", Stream: "stdout"}, strings.NewReader("saved\n")))
+	testutil.FailErr(t, "publish result output", scratch.PublishResultOutput(dirs.Output, scratch.ResultOutput{HostID: "res-1", Extension: "json"}, strings.NewReader(`{"ok":true}`)))
 	bytes, err := os.ReadFile(filepath.Join(dirs.Output, "program.stdout"))
 	testutil.FailErr(t, "read published copy", err)
 	if string(bytes) != "saved\n" {
 		t.Fatalf("copy=%q", bytes)
 	}
+	resBytes, err := os.ReadFile(filepath.Join(dirs.Output, "results", "res-1", "body.json"))
+	testutil.FailErr(t, "read published result copy", err)
+	if string(resBytes) != `{"ok":true}` {
+		t.Fatalf("result copy=%q", resBytes)
+	}
 	present, size, err := folders.Inventory(t.Context())
-	testutil.FailErr(t, "inventory both areas", err)
-	if !present || size != 6 {
+	testutil.FailErr(t, "inventory scratch area", err)
+	if !present || size != 4 {
 		t.Fatalf("inventory=%v/%d", present, size)
 	}
 	holds, releases := 0, 0
@@ -44,13 +51,25 @@ func TestSessionOutputHasIndependentStorageAndOneCleanupLifetime(t *testing.T) {
 		}
 		return func() { releases++ }, true
 	})
-	testutil.FailErr(t, "reclaim both areas", err)
+	testutil.FailErr(t, "reclaim scratch only", err)
 	if len(kept) != 0 || holds != 1 || releases != 1 {
 		t.Fatalf("cleanup kept=%v holds=%d releases=%d", kept, holds, releases)
 	}
+	if _, err := os.Stat(dirs.Scratch); !os.IsNotExist(err) {
+		t.Fatalf("scratch folder survived reclaim: %q %v", dirs.Scratch, err)
+	}
+	// Scratch clearing must not touch host-owned output views.
+	if _, err := os.Stat(filepath.Join(dirs.Output, "program.stdout")); err != nil {
+		t.Fatalf("command output view was removed by scratch reclaim: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dirs.Output, "results", "res-1", "body.json")); err != nil {
+		t.Fatalf("result output view was removed by scratch reclaim: %v", err)
+	}
+	// Session deletion removes both scratch and output views.
+	testutil.FailErr(t, "remove session folders", folders.Remove("chat"))
 	for _, dir := range []string{dirs.Scratch, dirs.Output} {
 		if _, err := os.Stat(dir); !os.IsNotExist(err) {
-			t.Fatalf("session folder survived: %q %v", dir, err)
+			t.Fatalf("session folder survived deletion: %q %v", dir, err)
 		}
 	}
 }

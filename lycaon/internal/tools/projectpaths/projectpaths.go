@@ -557,6 +557,14 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		toolOutput = strings.HasPrefix(scopeRel, tooloutput.ToolOutputSpillDir+"/") ||
 			strings.HasPrefix(scopeRel, tooloutput.PromoteSpillDir+"/")
 	}
+	if rootID == projectroot.VirtualOutputLabel && op == sandbox.PathOpRead && scopeRel != "" && tctx.Host.SessionOutputViews != nil {
+		if err := tctx.Host.SessionOutputViews.VerifyAndRepairView(ctx, tctx.Identity.SessionID, filepath.Clean(dir), scopeRel); err != nil {
+			return Resolved{}, false, &toolrejection.ToolReject{
+				Code: tools.CommandOutputReadUnavailableCode,
+				Data: map[string]any{"path": display, "reason": err.Error()},
+			}
+		}
+	}
 	return Resolved{Abs: abs, DisplayPath: display, ScopeRel: scopeRel, Root: projectroot.RootRef{ID: rootID, Label: area, Path: filepath.Clean(dir)}, External: true, Compressed: compressed, ToolOutput: toolOutput}, true, nil
 }
 

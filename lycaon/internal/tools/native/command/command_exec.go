@@ -336,6 +336,11 @@ func (b commandForegroundConfine) close(ctx context.Context) []confine.EgressHos
 // program itself, so they need no user capability. release closes its action
 // lease.
 func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, commandLine string, services []confine.HostService) (exec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
+	if tctx.Host.SessionOutputViews != nil && strings.TrimSpace(tctx.Host.SessionOutputDir) != "" {
+		if err := tctx.Host.SessionOutputViews.EnsureSessionViews(ctx, tctx.Identity.SessionID, tctx.Host.SessionOutputDir); err != nil {
+			return exec.LaunchPlan{}, nil, err
+		}
+	}
 	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, services, commandLine, subject, true)
 	if err != nil {
 		return exec.LaunchPlan{}, nil, err

@@ -7,6 +7,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/outputviews"
 )
 
 func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store) error {
@@ -14,11 +15,26 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 		Name: "agent-wait-leases", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 		Run: func(ctx context.Context) error { return loopwake.RecoverWaitLeases(ctx, subscriptions, store) },
 	}
+	var outputViews *outputviews.Manager
+	if b.storage.Database != nil && b.storage.Directory != "" {
+		outputViews = outputviews.New(b.storage.Database, b.storage.Directory, outputviews.DefaultMaxSessionOutputBytes)
+		if b.sessions != nil && b.sessions.Manager != nil {
+			if b.sessions.Manager.ToolContext != nil {
+				b.sessions.Manager.ToolContext.SetOutputViews(outputViews)
+			}
+			if b.sessions.Manager.Coordinator.Tools != nil {
+				b.sessions.Manager.Coordinator.Tools.OutputViews = outputViews
+			}
+		}
+	}
 	if commands := b.execution.Host.Commands; commands != nil {
 		commands.SetProgramParking(loopwake.ProgramParking{Subscriptions: subscriptions})
 		commands.SetProgramEffects(b.sessions.Manager.Runner.Transcript)
 		commands.SetProgramPostTool(b.sessions.Manager.ToolPolicy.AfterTool)
 		subscriptions.SetLostProgramResult(commands.ProgramReceiptResult)
+		if outputViews != nil {
+			outputViews.SetCommandRepairer(commands)
+		}
 		publications := bootrecovery.Entry{
 			Name: "command-output-publications", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 			After: []string{"tool-invocations"},
@@ -30,6 +46,19 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 			return err
 		}
 		leases.After = []string{publications.Name}
+	}
+	if outputViews != nil {
+		viewsRecovery := bootrecovery.Entry{
+			Name: "session-output-views", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+			After: append([]string(nil), leases.After...),
+			Run: func(ctx context.Context) error {
+				return outputViews.RecoverPending(ctx, b.programOutputDirectory)
+			},
+		}
+		if err := b.registerRecovery(viewsRecovery); err != nil {
+			return err
+		}
+		leases.After = []string{viewsRecovery.Name}
 	}
 	return b.registerRecovery(leases)
 }

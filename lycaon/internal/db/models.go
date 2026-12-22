@@ -1624,6 +1624,25 @@ type SessionModelLimits struct {
 	ExhaustedAttemptID sql.NullString `json:"exhausted_attempt_id"`
 }
 
+type SessionOutputViews struct {
+	HostID         string `json:"host_id"`
+	SessionID      string `json:"session_id"`
+	ProjectID      string `json:"project_id"`
+	OccurrenceKey  string `json:"occurrence_key"`
+	ToolName       string `json:"tool_name"`
+	ToolCallID     string `json:"tool_call_id"`
+	RelPath        string `json:"rel_path"`
+	BlobRelPath    string `json:"blob_rel_path"`
+	BlobSha256     string `json:"blob_sha256"`
+	Representation string `json:"representation"`
+	Complete       int64  `json:"complete"`
+	RetainedBytes  int64  `json:"retained_bytes"`
+	OriginalBytes  int64  `json:"original_bytes"`
+	Origin         string `json:"origin"`
+	Materialized   int64  `json:"materialized"`
+	CreatedAt      string `json:"created_at"`
+}
+
 type SessionProgress struct {
 	SessionID       string `json:"session_id"`
 	WorkflowRunID   string `json:"workflow_run_id"`

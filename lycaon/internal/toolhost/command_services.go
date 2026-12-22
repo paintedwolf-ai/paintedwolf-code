@@ -345,6 +345,22 @@ func (r *CommandServices) RecoverProgramPublications(ctx context.Context, output
 	return nil
 }
 
+// RepairCommandOutputView verifies and repairs one command stream view under @output.
+func (r *CommandServices) RepairCommandOutputView(ctx context.Context, sessionID, outputDir, relPath string) error {
+	if programs := r.programs(); programs != nil {
+		return programs.RepairCommandOutputView(ctx, sessionID, outputDir, relPath)
+	}
+	return nil
+}
+
+// EnsureCommandOutputViews verifies and repairs command stream views for sessionID.
+func (r *CommandServices) EnsureCommandOutputViews(ctx context.Context, sessionID, outputDir string) error {
+	if programs := r.programs(); programs != nil {
+		return programs.EnsureCommandOutputViews(ctx, sessionID, outputDir)
+	}
+	return nil
+}
+
 // setProgramExecutor binds the executor that admits each native child.
 func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 	if programs := r.programs(); programs != nil {
@@ -367,6 +383,7 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 // admission and draining its registered jobs.
 func (r *CommandServices) DisposeProgramSession(ctx context.Context, sessionID string) error {
 	if programs := r.programs(); programs != nil {
+		programs.ForgetCommandOutputCache(sessionID)
 		return programs.Supervisor.DisposeSession(ctx, sessionID)
 	}
 	return nil

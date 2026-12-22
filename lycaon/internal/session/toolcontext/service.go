@@ -50,6 +50,7 @@ type Service struct {
 	checkoutUsage   tools.CheckoutUsageRecorder
 	editorDocuments tools.EditorDocuments
 	CredentialFiles tools.CredentialFiles
+	outputViews     tools.SessionOutputViewRepairer
 	repoProvider    repoinfo.Provider
 	dataDir         string
 }
@@ -87,4 +88,9 @@ func (m *Service) SetSourceLedger(source sourceledger.Recorder, outsideReads sou
 func (m *Service) SetSourceMutations(source sourceeffect.Journal)     { m.sourceMutations = source }
 func (m *Service) SetCheckoutUsage(usage tools.CheckoutUsageRecorder) { m.checkoutUsage = usage }
 func (m *Service) SetEditorDocuments(documents tools.EditorDocuments) { m.editorDocuments = documents }
-func (m *Service) SetRepoProvider(provider repoinfo.Provider)         { m.repoProvider = provider }
+func (m *Service) SetOutputViews(views tools.SessionOutputViewRepairer) {
+	if m != nil {
+		m.outputViews = views
+	}
+}
+func (m *Service) SetRepoProvider(provider repoinfo.Provider) { m.repoProvider = provider }
