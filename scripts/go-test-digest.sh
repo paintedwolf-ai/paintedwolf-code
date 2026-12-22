@@ -244,10 +244,9 @@ import json, os, sys
 pkgs = [p for p in json.loads(os.environ["PW_TEST_NESTED_PACKAGES"]) if isinstance(p, str) and p]
 if not pkgs:
     sys.exit(1)
-record = {"packages": sorted(set(pkgs)), "bounds": {"GO_TEST_P": int(sys.argv[1]), "GOMAXPROCS": int(sys.argv[2])}}
 with open(os.environ["PW_TEST_NESTED_PACKAGE_STARTS"], "a", encoding="utf-8") as stream:
-    stream.write(json.dumps(record, separators=(",", ":")) + "\n")
-' "${P_PKGS}" "${EFFECTIVE_GOMAXPROCS}"; then
+    stream.write(json.dumps({"packages": sorted(set(pkgs))}, separators=(",", ":")) + "\n")
+'; then
     export PW_TEST_STAGE_EVENTS="${PW_TEST_NESTED_STAGE_EVENTS}"
     export PW_TEST_PACKAGE_STARTS="${PW_TEST_NESTED_PACKAGE_STARTS}"
     GO_RAW="${PW_TEST_NESTED_STAGE_RAW}"
