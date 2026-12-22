@@ -34,7 +34,7 @@ func durableWorkerAdmissionLookup(database *db.Store) func(ctx context.Context, 
 			FROM watch_matches wm
 			JOIN watch_deliveries wd ON wd.delivery_id = wm.delivery_id
 			WHERE wd.session_id = ?
-			  AND wm.occurrence_id = ?
+			  AND wm.source_occurrence_id = ?
 			  AND wd.state = 'committed'
 			LIMIT 1`,
 			parentSessionID, occID,
@@ -78,7 +78,7 @@ func durableScanAdmissionLookup(database *db.Store) func(ctx context.Context, se
 			FROM watch_matches wm
 			JOIN watch_deliveries wd ON wd.delivery_id = wm.delivery_id
 			WHERE wd.session_id = ?
-			  AND wm.occurrence_id = ?
+			  AND wm.source_occurrence_id = ?
 			  AND wd.state = 'committed'
 			LIMIT 1`,
 			strings.TrimSpace(sessionID), occID,
