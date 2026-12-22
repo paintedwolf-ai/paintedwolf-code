@@ -241,4 +241,25 @@ func TestTurnStateOrientationFollowsPerResultOps(t *testing.T) {
 			t.Fatalf("turn-state offered %s while working:\n%s", forbid, block)
 		}
 	}
+
+	// Delivered worker with open changes admits all four overlay tools.
+	deliveredBlock, err := inject.RenderTurnStateBlock(t.Context(), renderer, "p9-delivered", inject.TurnStateInjectInput{
+		Reader: coordReader,
+		Workers: []map[string]any{{
+			"name":               "builder",
+			"agent":              "implementer",
+			"scope_mode":         "write",
+			"state":              "delivered",
+			"about":              "Second round",
+			"result_handle":      "result-job-2",
+			"result_disposition": "open",
+			"result_ops":         []string{"preview", "promote", "reject", "shelve", "review"},
+		}},
+	})
+	testutil.FailErr(t, "RenderTurnStateBlock delivered", err)
+	for _, want := range []string{"`preview_overlay`", "`promote_overlay`", "`reject_overlay`", "`shelve_overlay`"} {
+		if !strings.Contains(deliveredBlock, want) {
+			t.Fatalf("delivered turn-state missing %q:\n%s", want, deliveredBlock)
+		}
+	}
 }

@@ -45,7 +45,8 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 			occ["workers_"+state] = true
 		}
 		if rawOps, hasOps := w["result_ops"]; hasOps {
-			for _, op := range stringSlice(rawOps) {
+			ops, _ := rawOps.([]string)
+			for _, op := range ops {
 				switch op {
 				case "preview":
 					occ["has_admitted_result_changes"] = true
@@ -75,21 +76,4 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 		return "", err
 	}
 	return strings.TrimSpace(block), nil
-}
-
-func stringSlice(raw any) []string {
-	switch v := raw.(type) {
-	case []string:
-		return v
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			if s, ok := item.(string); ok {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
 }
