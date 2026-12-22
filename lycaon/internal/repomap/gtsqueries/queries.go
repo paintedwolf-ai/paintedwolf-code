@@ -283,7 +283,7 @@ var tagsQueries = map[string]string{
 (type_synomym (name) @name) @definition.type
 `,
 	"ocaml": `
-(value_definition (let_binding (value_name) @name)) @definition.function
+(value_definition (let_binding pattern: (value_name) @name) @definition.function)
 (type_definition (type_binding (type_constructor) @name)) @definition.type
 (module_definition (module_binding (module_name) @name)) @definition.module
 (class_definition (class_binding (class_name) @name)) @definition.class

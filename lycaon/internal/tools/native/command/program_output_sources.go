@@ -584,7 +584,7 @@ func parseSourceNavUnits(ctx context.Context, in areaReadInput) (string, []strin
 	if len(in.captured) == 0 || ctx.Err() != nil {
 		return lang, nil, nil
 	}
-	if in.reusedParsed != nil {
+	if in.reusedParsed != nil && !in.reusedParsed.UnitsTruncated {
 		var callables []string
 		if filekind.IsCallableLanguage(lang) {
 			callables = callablesFromParsedUnits(in.reusedParsed.Units, in.firstLine, in.lastLine, lang)
@@ -760,11 +760,12 @@ func extractDeclaredCallablesAndUnits(ctx context.Context, in areaReadInput, lan
 		}
 	}
 	parsed := &guidance.SourceNavParsedUnits{
-		RootID:   in.rootID,
-		ViewID:   in.viewID,
-		Path:     in.fileRel,
-		Revision: in.revision,
-		Units:    units,
+		RootID:         in.rootID,
+		ViewID:         in.viewID,
+		Path:           in.fileRel,
+		Revision:       in.revision,
+		Units:          units,
+		UnitsTruncated: out.UnitsTruncated,
 	}
 	parsed.DeclarationCounts = make(map[string]int, len(out.Definitions))
 	for _, def := range out.Definitions {

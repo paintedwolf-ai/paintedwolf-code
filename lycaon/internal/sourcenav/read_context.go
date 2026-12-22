@@ -103,6 +103,11 @@ type readParseKey struct {
 	revision string
 }
 
+type readParseCacheEntry struct {
+	units     []repomap.StructuralUnit
+	truncated bool
+}
+
 func evaluateReadContext(
 	ctx context.Context,
 	in EvaluateInput,
@@ -114,7 +119,7 @@ func evaluateReadContext(
 	}
 	var best readCandidate
 	hasBest := false
-	invParsed := make(map[readParseKey][]repomap.StructuralUnit)
+	invParsed := make(map[readParseKey]readParseCacheEntry)
 
 	for _, w := range in.Observation.Reads {
 		if ctx.Err() != nil {
@@ -138,7 +143,7 @@ func evaluateReadWindow(
 	w guidance.SourceNavReadWindow,
 	priorDelivered map[turnReadKey]lineSet,
 	claimedReads map[turnUnitKey]struct{},
-	invParsed map[readParseKey][]repomap.StructuralUnit,
+	invParsed map[readParseKey]readParseCacheEntry,
 ) (readCandidate, bool) {
 	if w.Clipped || w.FirstLine < 1 || w.LastLine < w.FirstLine {
 		return readCandidate{}, false
@@ -156,8 +161,8 @@ func evaluateReadWindow(
 	}
 	rel := filepath.ToSlash(w.Path)
 
-	units, ok := resolveReadWindowUnits(ctx, w, rel, invParsed)
-	if !ok || len(units) == 0 {
+	units, truncated, ok := resolveReadWindowUnits(ctx, w, rel, invParsed)
+	if !ok || truncated || len(units) == 0 {
 		return readCandidate{}, false
 	}
 
@@ -237,11 +242,11 @@ func resolveReadWindowUnits(
 	ctx context.Context,
 	w guidance.SourceNavReadWindow,
 	rel string,
-	invParsed map[readParseKey][]repomap.StructuralUnit,
-) ([]repomap.StructuralUnit, bool) {
+	invParsed map[readParseKey]readParseCacheEntry,
+) ([]repomap.StructuralUnit, bool, bool) {
 	key := readParseKey{rootID: w.RootID, viewID: w.ViewID, path: rel, revision: w.Revision}
-	if units, ok := invParsed[key]; ok {
-		return units, true
+	if cached, ok := invParsed[key]; ok {
+		return cached.units, cached.truncated, true
 	}
 	if p := w.ParsedUnits; p != nil &&
 		p.RootID == w.RootID &&
@@ -261,18 +266,18 @@ func resolveReadWindowUnits(
 				Named:     u.Named,
 			}
 		}
-		invParsed[key] = units
-		return units, true
+		invParsed[key] = readParseCacheEntry{units: units, truncated: p.UnitsTruncated}
+		return units, p.UnitsTruncated, true
 	}
 	if ctx.Err() != nil {
-		return nil, false
+		return nil, false, false
 	}
 	out := repomap.TagsFromBytes(ctx, rel, w.SourceBytes)
 	if out.Failure != nil || ctx.Err() != nil {
-		return nil, false
+		return nil, false, false
 	}
-	invParsed[key] = out.Units
-	return out.Units, true
+	invParsed[key] = readParseCacheEntry{units: out.Units, truncated: out.UnitsTruncated}
+	return out.Units, out.UnitsTruncated, true
 }
 
 func selectInnermostUnit(units []repomap.StructuralUnit, firstLine, lastLine int) (repomap.StructuralUnit, bool) {

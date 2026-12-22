@@ -159,7 +159,7 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 	}
 
 	sub.eligible = sync.OnceValue(func() int {
-		return countRemainingEligible(sub.build.manifest.Files, family, req.ExcludeRootID, sub.excludePath, sub.excludeSubtree)
+		return countRemainingEligible(context.Background(), sub.build.manifest.Files, family, req.ExcludeRootID, sub.excludePath, sub.excludeSubtree)
 	})
 	req.addExcludedDeclarations(sub.visibleDecls, sub.normTargets)
 	sub.req.ExcludedDeclarations = nil
@@ -376,13 +376,8 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 		if rel == "" {
 			continue
 		}
-		lang := strings.ToLower(strings.TrimSpace(file.Language))
-		if lang == "" {
-			if entry := filekind.GrammarForPath(rel); entry != nil {
-				lang = strings.ToLower(entry.Name)
-			}
-		}
-		if filekind.LanguageFamily(lang) != build.family {
+		lang, eligible, _ := classifyReachFile(ctx, file, rel, build.family)
+		if !eligible {
 			excludedFam++
 			continue
 		}
@@ -506,10 +501,10 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		outcome.skipWhy = "size_cap"
 		return outcome, false, false
 	}
-	contentID, hasPin := pinnedContentIdentity(file)
-	if !hasPin {
+	contentID, pinErr := pinnedContentIdentity(file)
+	if pinErr != "" {
 		outcome.skipped = true
-		outcome.skipWhy = "missing_pin"
+		outcome.skipWhy = pinErr
 		return outcome, false, false
 	}
 	outcome.contentID = contentID
@@ -539,16 +534,7 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 			return outcome, false, true
 		}
 		outcome.skipped = true
-		switch {
-		case errors.Is(parseErr, errReadQuota):
-			outcome.skipWhy = "quota_cap"
-		case errors.Is(parseErr, ErrStalePin):
-			outcome.skipWhy = "stale_pin"
-		case errors.Is(parseErr, ErrSizeCapExceeded):
-			outcome.skipWhy = "size_cap"
-		default:
-			outcome.skipWhy = "missing_pin"
-		}
+		outcome.skipWhy = classifyCaptureError(parseErr)
 		return outcome, false, false
 	}
 	if captured.ParseIncomplete || captured.ParseFailed {

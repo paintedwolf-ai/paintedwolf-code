@@ -97,8 +97,21 @@ func callReferences(
 		if _, isDef := defNames[bs]; isDef {
 			continue
 		}
-		if langName == "scheme" && tree != nil && lang != nil && isSchemeNonCallList(lang, tree.RootNode(), src, t.Range.StartByte, t.Range.EndByte) {
-			continue
+		if tree != nil && lang != nil {
+			switch langName {
+			case "scheme":
+				if isSchemeNonCallList(lang, tree.RootNode(), src, t.Range.StartByte, t.Range.EndByte) {
+					continue
+				}
+			case "clojure":
+				if isClojureNonCallList(lang, tree.RootNode(), src, t.Range.StartByte, t.Range.EndByte) {
+					continue
+				}
+			case "commonlisp":
+				if isCommonLispNonCallList(lang, tree.RootNode(), src, t.Range.StartByte, t.Range.EndByte) {
+					continue
+				}
+			}
 		}
 		key := dedupKey{start: bs.start, end: bs.end, name: name}
 		if _, dup := seen[key]; dup {
@@ -206,6 +219,90 @@ func schemeListHeadSymbol(lang *gotreesitter.Language, listNode *gotreesitter.No
 	}
 	first := listNode.NamedChild(0)
 	if first == nil || first.Type(lang) != "symbol" {
+		return ""
+	}
+	return strings.TrimSpace(first.Text(src))
+}
+
+// isClojureNonCallList reports whether a Clojure list_lit sits inside quoted
+// data (e.g. '(foo 1), `(foo 1), (quote (foo 1))) rather than an executable
+// invocation. Calls inside unquote/unquote-splicing are retained.
+func isClojureNonCallList(lang *gotreesitter.Language, root *gotreesitter.Node, src []byte, startByte, endByte uint32) bool {
+	node := findNodeByByteSpan(root, startByte, endByte)
+	if node == nil {
+		return false
+	}
+	unquoted := false
+	for curr := node.Parent(); curr != nil; curr = curr.Parent() {
+		switch curr.Type(lang) {
+		case "quoting_lit":
+			return true
+		case "unquoting_lit", "unquote_splicing_lit":
+			unquoted = true
+		case "syn_quoting_lit":
+			if !unquoted {
+				return true
+			}
+			unquoted = false
+		case "list_lit":
+			if symLitHead(lang, curr, src) == "quote" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isCommonLispNonCallList reports whether a Common Lisp list_lit sits inside
+// quoted data, a defun parameter list, or a let/let* binding list/pair rather
+// than an executable invocation. Executable initializers inside let bindings
+// and calls inside unquote are retained.
+func isCommonLispNonCallList(lang *gotreesitter.Language, root *gotreesitter.Node, src []byte, startByte, endByte uint32) bool {
+	node := findNodeByByteSpan(root, startByte, endByte)
+	if node == nil {
+		return false
+	}
+	unquoted := false
+	for prev, curr := node, node.Parent(); curr != nil; prev, curr = curr, curr.Parent() {
+		switch curr.Type(lang) {
+		case "quoting_lit":
+			return true
+		case "unquoting_lit", "unquote_splicing_lit":
+			unquoted = true
+		case "syn_quoting_lit":
+			if !unquoted {
+				return true
+			}
+			unquoted = false
+		case "defun_header":
+			return true
+		case "list_lit":
+			head := strings.ToLower(symLitHead(lang, curr, src))
+			if head == "quote" {
+				return true
+			}
+			if prev == node {
+				if (head == "let" || head == "let*" || head == "lambda") && curr.NamedChildCount() >= 2 && curr.NamedChild(1) == node {
+					return true
+				}
+				if gp := curr.Parent(); gp != nil && gp.Type(lang) == "list_lit" {
+					gpHead := strings.ToLower(symLitHead(lang, gp, src))
+					if (gpHead == "let" || gpHead == "let*") && gp.NamedChildCount() >= 2 && gp.NamedChild(1) == curr {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func symLitHead(lang *gotreesitter.Language, listNode *gotreesitter.Node, src []byte) string {
+	if listNode == nil || listNode.NamedChildCount() == 0 {
+		return ""
+	}
+	first := listNode.NamedChild(0)
+	if first == nil || first.Type(lang) != "sym_lit" {
 		return ""
 	}
 	return strings.TrimSpace(first.Text(src))

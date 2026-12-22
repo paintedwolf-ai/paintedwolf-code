@@ -68,9 +68,9 @@ func extractStructuralUnits(
 	tree *gotreesitter.Tree,
 	src []byte,
 	defs []DefinitionSpan,
-) ([]StructuralUnit, embeddedAnalysis) {
+) ([]StructuralUnit, bool, embeddedAnalysis) {
 	if tree == nil || lang == nil || tree.RootNode() == nil {
-		return nil, embeddedAnalysis{}
+		return nil, false, embeddedAnalysis{}
 	}
 	type byteSpan struct {
 		start int
@@ -86,6 +86,8 @@ func extractStructuralUnits(
 
 	var units []StructuralUnit
 	var embedded embeddedAnalysis
+	emittedDefSpans := make(map[byteSpan]struct{}, len(defs))
+	walkTruncated := false
 	root := tree.RootNode()
 
 	var walk func(node *gotreesitter.Node, keyPrefix string)
@@ -93,7 +95,7 @@ func extractStructuralUnits(
 		if node == nil || !node.IsNamed() || node.HasError() && node.IsError() || node.IsMissing() {
 			return
 		}
-		if len(units) >= maxStructuralUnits {
+		if walkTruncated {
 			return
 		}
 		kind := node.Type(lang)
@@ -112,7 +114,8 @@ func extractStructuralUnits(
 		}
 
 		nextPrefix := keyPrefix
-		def, hasDef := defBySpan[byteSpan{start: startByte, end: endByte}]
+		span := byteSpan{start: startByte, end: endByte}
+		def, hasDef := defBySpan[span]
 		isRoot := node == root
 
 		// Derive qualified key names for nested JSON/YAML mapping pairs.
@@ -139,6 +142,10 @@ func extractStructuralUnits(
 		}
 
 		if shouldEmitStructuralUnit(isRoot, lang, node, src, kind, node.NamedChildCount(), firstLine, lastLine, hasDef) {
+			if len(units) >= maxStructuralUnits {
+				walkTruncated = true
+				return
+			}
 			unit := StructuralUnit{
 				Kind:      kind,
 				FirstLine: firstLine,
@@ -154,21 +161,29 @@ func extractStructuralUnits(
 					unit.NameLine = firstLine
 				}
 				unit.Named = true
+				emittedDefSpans[span] = struct{}{}
 			}
 			units = append(units, unit)
 		}
 
 		for i := 0; i < int(node.NamedChildCount()); i++ {
 			walk(node.NamedChild(i), nextPrefix)
+			if walkTruncated {
+				return
+			}
 		}
 	}
 
 	walk(root, "")
 
 	// Ensure any tagged definition that wasn't matched to a CST node by exact byte
-	// span is still represented.
+	// span is still represented, without re-adding bare duplicates for spans
+	// already emitted (e.g. qualified JSON/YAML mapping pairs).
 	for _, d := range defs {
 		if d.Name == "" || d.FirstLine <= 0 {
+			continue
+		}
+		if _, already := emittedDefSpans[byteSpan{start: d.StartByte, end: d.EndByte}]; already {
 			continue
 		}
 		units = append(units, StructuralUnit{
@@ -184,7 +199,8 @@ func extractStructuralUnits(
 	}
 	units = append(units, embedded.units...)
 
-	return normalizeStructuralUnits(units), embedded
+	normalized, normTruncated := normalizeStructuralUnits(units)
+	return normalized, walkTruncated || normTruncated, embedded
 }
 
 // grammarCommentKinds is the single authoritative set of inert CST comment node
@@ -273,10 +289,11 @@ func declarativePairKey(lang *gotreesitter.Language, node *gotreesitter.Node, sr
 }
 
 // normalizeStructuralUnits deduplicates equal line spans, preferring named
-// constructs over anonymous wrappers, and sorts deterministically.
-func normalizeStructuralUnits(units []StructuralUnit) []StructuralUnit {
+// constructs over anonymous wrappers and qualified names over bare duplicates
+// at the same byte span, while preserving distinct declarations sharing a line.
+func normalizeStructuralUnits(units []StructuralUnit) ([]StructuralUnit, bool) {
 	if len(units) == 0 {
-		return nil
+		return nil, false
 	}
 	sort.Slice(units, func(i, j int) bool {
 		a, b := units[i], units[j]
@@ -298,6 +315,15 @@ func normalizeStructuralUnits(units []StructuralUnit) []StructuralUnit {
 		if a.Kind != b.Kind {
 			return a.Kind < b.Kind
 		}
+		// Prefer qualified names (e.g. "outer.key") over bare duplicates at the same span.
+		aQual := strings.Contains(a.Name, ".")
+		bQual := strings.Contains(b.Name, ".")
+		if aQual != bQual {
+			return aQual
+		}
+		if len(a.Name) != len(b.Name) {
+			return len(a.Name) > len(b.Name)
+		}
 		return a.Name < b.Name
 	})
 
@@ -305,12 +331,26 @@ func normalizeStructuralUnits(units []StructuralUnit) []StructuralUnit {
 		first int
 		last  int
 	}
+	type namedSpanKey struct {
+		start int
+		end   int
+		kind  string
+	}
 	seenNamed := make(map[lineSpan]map[string]struct{})
+	seenNamedSpan := make(map[namedSpanKey]struct{})
 	seenAnon := make(map[lineSpan]struct{})
-	out := make([]StructuralUnit, 0, len(units))
+	out := make([]StructuralUnit, 0, min(len(units), maxStructuralUnits))
+	truncated := false
 	for _, u := range units {
 		ls := lineSpan{first: u.FirstLine, last: u.LastLine}
 		if u.Named {
+			if u.EndByte > u.StartByte {
+				sk := namedSpanKey{start: u.StartByte, end: u.EndByte, kind: u.Kind}
+				if _, dup := seenNamedSpan[sk]; dup {
+					continue
+				}
+				seenNamedSpan[sk] = struct{}{}
+			}
 			names := seenNamed[ls]
 			if names == nil {
 				names = make(map[string]struct{})
@@ -321,6 +361,10 @@ func normalizeStructuralUnits(units []StructuralUnit) []StructuralUnit {
 				continue
 			}
 			names[key] = struct{}{}
+			if len(out) >= maxStructuralUnits {
+				truncated = true
+				break
+			}
 			out = append(out, u)
 		} else {
 			if _, hasNamed := seenNamed[ls]; hasNamed {
@@ -330,13 +374,14 @@ func normalizeStructuralUnits(units []StructuralUnit) []StructuralUnit {
 				continue
 			}
 			seenAnon[ls] = struct{}{}
+			if len(out) >= maxStructuralUnits {
+				truncated = true
+				break
+			}
 			out = append(out, u)
 		}
-		if len(out) >= maxStructuralUnits {
-			break
-		}
 	}
-	return out
+	return out, truncated
 }
 
 func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language, elem *gotreesitter.Node, src []byte, elemKind string) embeddedAnalysis {

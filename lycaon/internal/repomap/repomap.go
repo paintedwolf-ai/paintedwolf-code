@@ -58,12 +58,13 @@ type taggerCache struct {
 }
 
 type tagParseResult struct {
-	tags      []gotreesitter.Tag
-	calls     []CallReference
-	units     []StructuralUnit
-	callables []CallableFact
-	noTagger  bool
-	failure   *tsparse.Failure
+	tags           []gotreesitter.Tag
+	calls          []CallReference
+	units          []StructuralUnit
+	unitsTruncated bool
+	callables      []CallableFact
+	noTagger       bool
+	failure        *tsparse.Failure
 }
 
 func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []byte) (result tagParseResult) {
@@ -87,9 +88,10 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 	defer slot.mu.Unlock()
 	lang := entry.Language()
 	var (
-		calls     []CallReference
-		units     []StructuralUnit
-		callables []CallableFact
+		calls          []CallReference
+		units          []StructuralUnit
+		unitsTruncated bool
+		callables      []CallableFact
 	)
 	raw, err := tagWithRecover(slot.tg, func() (*gotreesitter.Tree, error) {
 		return tsparse.Parse(ctx, lang, src, tsparse.Analysis)
@@ -97,7 +99,7 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 		defs := definitionSpans(rawTags)
 		calls = callReferences(entry.Name, lang, tree, src, rawTags, defs)
 		var embedded embeddedAnalysis
-		units, embedded = extractStructuralUnits(ctx, entry.Name, lang, tree, src, defs)
+		units, unitsTruncated, embedded = extractStructuralUnits(ctx, entry.Name, lang, tree, src, defs)
 		callables = extractCallableFacts(entry.Name, lang, tree, src, defs)
 		if len(embedded.calls) > 0 {
 			calls = append(calls, embedded.calls...)
@@ -118,7 +120,7 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 		}
 		return tagParseResult{failure: failure}
 	}
-	return tagParseResult{tags: raw, calls: calls, units: units, callables: callables}
+	return tagParseResult{tags: raw, calls: calls, units: units, unitsTruncated: unitsTruncated, callables: callables}
 }
 
 func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {

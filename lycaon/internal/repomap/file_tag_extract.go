@@ -13,14 +13,15 @@ import (
 
 // FileTagOutcome contains definitions or analysis failures for one source file.
 type FileTagOutcome struct {
-	Tags        []Tag
-	Definitions []DefinitionSpan
-	Calls       []CallReference
-	Units       []StructuralUnit
-	Callables   []CallableFact
-	Language    string
-	Failure     *tsparse.Failure
-	Skip        SkipStats
+	Tags           []Tag
+	Definitions    []DefinitionSpan
+	Calls          []CallReference
+	Units          []StructuralUnit
+	UnitsTruncated bool
+	Callables      []CallableFact
+	Language       string
+	Failure        *tsparse.Failure
+	Skip           SkipStats
 }
 
 func definitionTags(rel, langName string, raw []gotreesitter.Tag) []Tag {
@@ -125,19 +126,21 @@ func tagSourceWithGrammar(ctx context.Context, rel string, src []byte, entry gra
 	tags := definitionTags(rel, entry.Name, parsed.tags)
 	if len(tags) == 0 {
 		return FileTagOutcome{
-			Calls:     parsed.calls,
-			Units:     parsed.units,
-			Callables: parsed.callables,
-			Language:  entry.Name,
-			Skip:      SkipStats{NoTags: 1},
+			Calls:          parsed.calls,
+			Units:          parsed.units,
+			UnitsTruncated: parsed.unitsTruncated,
+			Callables:      parsed.callables,
+			Language:       entry.Name,
+			Skip:           SkipStats{NoTags: 1},
 		}
 	}
 	return FileTagOutcome{
-		Tags:        tags,
-		Definitions: defs,
-		Calls:       parsed.calls,
-		Units:       parsed.units,
-		Callables:   parsed.callables,
-		Language:    entry.Name,
+		Tags:           tags,
+		Definitions:    defs,
+		Calls:          parsed.calls,
+		Units:          parsed.units,
+		UnitsTruncated: parsed.unitsTruncated,
+		Callables:      parsed.callables,
+		Language:       entry.Name,
 	}
 }

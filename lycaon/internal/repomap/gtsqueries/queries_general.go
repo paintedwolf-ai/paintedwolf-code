@@ -10,10 +10,19 @@ var generalTagsQueries = map[string]string{
 (enum_declaration name: (identifier) @name) @definition.type
 (constructor_declaration name: (identifier) @name) @definition.constructor
 (method_invocation name: (identifier) @name) @reference.call
+(object_creation_expression type: (type_identifier) @name) @reference.call
+(object_creation_expression type: (generic_type (type_identifier) @name)) @reference.call
 `,
 	"c": `
 (function_definition
   declarator: (function_declarator declarator: (identifier) @name)) @definition.function
+(function_definition
+  declarator: (pointer_declarator
+    declarator: (function_declarator declarator: (identifier) @name))) @definition.function
+(function_definition
+  declarator: (pointer_declarator
+    declarator: (pointer_declarator
+      declarator: (function_declarator declarator: (identifier) @name)))) @definition.function
 (struct_specifier name: (type_identifier) @name) @definition.type
 (union_specifier name: (type_identifier) @name) @definition.type
 (enum_specifier name: (type_identifier) @name) @definition.type
@@ -39,11 +48,44 @@ var generalTagsQueries = map[string]string{
 (invocation_expression
   function: (member_access_expression
     name: (identifier) @name)) @reference.call
+(object_creation_expression
+  type: (identifier) @name) @reference.call
+(object_creation_expression
+  type: (generic_name (identifier) @name)) @reference.call
+(object_creation_expression
+  type: (qualified_name name: (identifier) @name)) @reference.call
 `,
 	"cpp": `
 (function_definition
   declarator: (function_declarator
     declarator: [(identifier) (field_identifier)] @name)) @definition.function
+(function_definition
+  declarator: (function_declarator
+    declarator: (qualified_identifier
+      name: [(identifier) (field_identifier) (destructor_name)] @name))) @definition.function
+(function_definition
+  declarator: (function_declarator
+    declarator: (qualified_identifier
+      name: (qualified_identifier
+        name: [(identifier) (field_identifier) (destructor_name)] @name)))) @definition.function
+(function_definition
+  declarator: (pointer_declarator
+    declarator: (function_declarator
+      declarator: [(identifier) (field_identifier)] @name))) @definition.function
+(function_definition
+  declarator: (pointer_declarator
+    declarator: (function_declarator
+      declarator: (qualified_identifier
+        name: [(identifier) (field_identifier)] @name)))) @definition.function
+(function_definition
+  declarator: (reference_declarator
+    (function_declarator
+      declarator: [(identifier) (field_identifier)] @name))) @definition.function
+(function_definition
+  declarator: (reference_declarator
+    (function_declarator
+      declarator: (qualified_identifier
+        name: [(identifier) (field_identifier)] @name)))) @definition.function
 (class_specifier name: (type_identifier) @name) @definition.class
 (struct_specifier name: (type_identifier) @name) @definition.type
 (union_specifier name: (type_identifier) @name) @definition.type
@@ -108,6 +150,9 @@ var generalTagsQueries = map[string]string{
 (enum_declaration name: (identifier) @name) @definition.type
 (constructor_declaration name: (identifier) @name) @definition.constructor
 (method_invocation name: (identifier) @name) @reference.call
+(object_creation_expression type: (type_identifier) @name) @reference.call
+(object_creation_expression type: (generic_type (type_identifier) @name)) @reference.call
+(object_creation_expression type: (scoped_type_identifier (type_identifier) @name .)) @reference.call
 `,
 	"javascript": `
 (function_declaration name: (identifier) @name) @definition.function
@@ -244,6 +289,10 @@ var generalTagsQueries = map[string]string{
   (#match? @_def "^(def|defp|defmacro|defmacrop|defguard|defguardp)$")) @definition.function
 (call
   target: (identifier) @_def
+  (arguments (binary_operator left: (call target: (identifier) @name)))
+  (#match? @_def "^(def|defp|defmacro|defmacrop|defguard|defguardp)$")) @definition.function
+(call
+  target: (identifier) @_def
   (arguments (identifier) @name)
   (#match? @_def "^(def|defp|defmacro|defmacrop|defguard|defguardp)$")) @definition.function
 (call
@@ -254,7 +303,12 @@ var generalTagsQueries = map[string]string{
 `,
 	"julia": `
 (function_definition (signature (call_expression (identifier) @name))) @definition.function
+(function_definition (signature (where_expression (call_expression (identifier) @name)))) @definition.function
+(function_definition (signature (typed_expression (call_expression (identifier) @name)))) @definition.function
+(function_definition (signature (where_expression (typed_expression (call_expression (identifier) @name))))) @definition.function
 (assignment (call_expression (identifier) @name)) @definition.function
+(assignment (where_expression (call_expression (identifier) @name))) @definition.function
+(assignment (typed_expression (call_expression (identifier) @name))) @definition.function
 (struct_definition (type_head (identifier) @name)) @definition.type
 (call_expression (identifier) @name) @reference.call
 (call_expression (field_expression (identifier) . (identifier) @name)) @reference.call
