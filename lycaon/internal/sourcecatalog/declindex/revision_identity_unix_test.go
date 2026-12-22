@@ -189,6 +189,11 @@ func TestObserveBeforeReadCatchesSameTickRewriteAfterStall(t *testing.T) {
 			}()
 			t.Cleanup(func() {
 				releaseBarrier()
+				select {
+				case <-joined:
+					return
+				default:
+				}
 				testutil.AwaitClosed(t, "wait for scan goroutine", joined)
 			})
 

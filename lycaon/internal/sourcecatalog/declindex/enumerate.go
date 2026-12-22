@@ -382,7 +382,7 @@ func (m *Manager) reconcileStore(
 			}
 		}
 		scanned, scanVerified, rev, pubErrs, pubReasons, scanErr := scanBatches(
-			ctx, m, store, osRoot, opener, db, parserVersion, scanGen, dirty.seq, len(existing) == 0,
+			ctx, m, store, osRoot, opener, db, parserVersion, scanGen, dirty.seq, len(existing) == 0, existing,
 			req.Boundary, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes, req.BackgroundWarm, sharesKernelClock,
 		)
 		filesScanned = scanned

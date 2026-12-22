@@ -38,6 +38,7 @@ func scanBatches(
 	scanGen uint64,
 	verifiedSeq uint64,
 	existingEmpty bool,
+	priorExisting map[string]fileRecord,
 	boundary BoundaryFunc,
 	scope Scope,
 	admits func(string) bool,
@@ -177,7 +178,7 @@ func scanBatches(
 		}
 
 		updates, chunkScanned, chunkVerified, cancelErr := scanChunk(
-			ctx, osRoot, opener, chunk, currentFiles, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, m.now, sharesKernelClock, scanWorkers,
+			ctx, osRoot, opener, chunk, currentFiles, priorExisting, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, m.now, sharesKernelClock, scanWorkers,
 		)
 		scanned += chunkScanned
 		verifiedReads += chunkVerified
@@ -202,6 +203,7 @@ func scanChunk(
 	opener *rootFileOpener,
 	chunk []DiscoveredFile,
 	currentFiles map[string]fileRecord,
+	priorExisting map[string]fileRecord,
 	parserVersion string,
 	verifiedSeq uint64,
 	scanGen uint64,
@@ -221,12 +223,14 @@ func scanChunk(
 				return updates, scanned, verifiedReads, err
 			}
 			if rec, ok := currentFiles[f.Path]; ok {
-				out := canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, sharesKernelClock, stampOf, now, maxBytes)
-				if out.verified {
-					verifiedReads++
-				}
-				if out.reused {
-					continue
+				if prev, hadPrev := priorExisting[f.Path]; !hadPrev || rec.writeGen > prev.writeGen {
+					out := canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, sharesKernelClock, stampOf, now, maxBytes)
+					if out.verified {
+						verifiedReads++
+					}
+					if out.reused {
+						continue
+					}
 				}
 			}
 			u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, now, verifiedSeq, scanGen, maxBytes)
@@ -259,12 +263,14 @@ func scanChunk(
 				}
 				f := chunk[i]
 				if rec, ok := currentFiles[f.Path]; ok {
-					out := canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, sharesKernelClock, stampOf, now, maxBytes)
-					if out.verified {
-						verifiedReads.Add(1)
-					}
-					if out.reused {
-						continue
+					if prev, hadPrev := priorExisting[f.Path]; !hadPrev || rec.writeGen > prev.writeGen {
+						out := canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, sharesKernelClock, stampOf, now, maxBytes)
+						if out.verified {
+							verifiedReads.Add(1)
+						}
+						if out.reused {
+							continue
+						}
 					}
 				}
 				u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, now, verifiedSeq, scanGen, maxBytes)
