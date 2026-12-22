@@ -1,0 +1,1917 @@
+{
+  "schema_version": "1",
+  "command": "readtags",
+  "upstream_version": "v6.2.0",
+  "upstream_tag_object": "9abe0b8f9de660280a93ed6d4f9beb6a5d8f5b84",
+  "upstream_commit": "74ff528625fa9d2240e685a3b6e6eaf63c1f8430",
+  "options": [
+    {
+      "canonical": "--help",
+      "spellings": [
+        "-h",
+        "--help"
+      ],
+      "arity": 0,
+      "category": "action",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A12-opt-help",
+      "fixture_id": "oracle-readtags-help"
+    },
+    {
+      "canonical": "--help-expression",
+      "spellings": [
+        "-H",
+        "--help-expression"
+      ],
+      "arity": 1,
+      "category": "action",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A12-opt-help-expr",
+      "fixture_id": "oracle-readtags-help-expression"
+    },
+    {
+      "canonical": "--version",
+      "spellings": [
+        "-v",
+        "--version"
+      ],
+      "arity": 0,
+      "category": "action",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A12-opt-version",
+      "fixture_id": "oracle-readtags-version"
+    },
+    {
+      "canonical": "--list",
+      "spellings": [
+        "-l",
+        "--list"
+      ],
+      "arity": 0,
+      "category": "action",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A06-opt-list",
+      "fixture_id": "oracle-readtags-list"
+    },
+    {
+      "canonical": "--list-pseudo-tags",
+      "spellings": [
+        "-D",
+        "--list-pseudo-tags"
+      ],
+      "arity": 0,
+      "category": "action",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A06-opt-pseudo",
+      "fixture_id": "oracle-readtags-list-pseudo-tags"
+    },
+    {
+      "canonical": "--debug",
+      "spellings": [
+        "-d",
+        "--debug"
+      ],
+      "arity": 0,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A12-opt-debug",
+      "fixture_id": "oracle-readtags-debug"
+    },
+    {
+      "canonical": "--escape-output",
+      "spellings": [
+        "-E",
+        "--escape-output"
+      ],
+      "arity": 0,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A06-opt-escape",
+      "fixture_id": "oracle-readtags-escape-output"
+    },
+    {
+      "canonical": "--extension-fields",
+      "spellings": [
+        "-e",
+        "--extension-fields"
+      ],
+      "arity": 0,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A06-opt-ext",
+      "fixture_id": "oracle-readtags-extension-fields"
+    },
+    {
+      "canonical": "--icase-match",
+      "spellings": [
+        "-i",
+        "--icase-match"
+      ],
+      "arity": 0,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A06-opt-icase",
+      "fixture_id": "oracle-readtags-icase-match"
+    },
+    {
+      "canonical": "--line-number",
+      "spellings": [
+        "-n",
+        "--line-number"
+      ],
+      "arity": 0,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A06-opt-line",
+      "fixture_id": "oracle-readtags-line-number"
+    },
+    {
+      "canonical": "--prefix-match",
+      "spellings": [
+        "-p",
+        "--prefix-match"
+      ],
+      "arity": 0,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A06-opt-prefix",
+      "fixture_id": "oracle-readtags-prefix-match"
+    },
+    {
+      "canonical": "--with-pseudo-tags",
+      "spellings": [
+        "-P",
+        "--with-pseudo-tags"
+      ],
+      "arity": 0,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A06-opt-with-pseudo",
+      "fixture_id": "oracle-readtags-with-pseudo-tags"
+    },
+    {
+      "canonical": "--tag-file",
+      "spellings": [
+        "-t",
+        "--tag-file"
+      ],
+      "arity": 1,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A06-opt-tag-file",
+      "fixture_id": "oracle-readtags-tag-file"
+    },
+    {
+      "canonical": "--override-sort-detection",
+      "spellings": [
+        "-s",
+        "--override-sort-detection"
+      ],
+      "arity": 1,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A12-opt-sort-override",
+      "fixture_id": "oracle-readtags-override-sort-detection"
+    },
+    {
+      "canonical": "--canonicalize-input",
+      "spellings": [
+        "-C",
+        "--canonicalize-input"
+      ],
+      "arity": 0,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A12-opt-canonicalize",
+      "fixture_id": "oracle-readtags-canonicalize-input"
+    },
+    {
+      "canonical": "--absolute-input",
+      "spellings": [
+        "-A",
+        "--absolute-input"
+      ],
+      "arity": 0,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A12-opt-absolute",
+      "fixture_id": "oracle-readtags-absolute-input"
+    },
+    {
+      "canonical": "--filter",
+      "spellings": [
+        "-Q",
+        "--filter"
+      ],
+      "arity": 1,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A12-opt-filter",
+      "fixture_id": "oracle-readtags-filter"
+    },
+    {
+      "canonical": "--sorter",
+      "spellings": [
+        "-S",
+        "--sorter"
+      ],
+      "arity": 1,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A12-opt-sorter",
+      "fixture_id": "oracle-readtags-sorter"
+    },
+    {
+      "canonical": "--formatter",
+      "spellings": [
+        "-F",
+        "--formatter"
+      ],
+      "arity": 1,
+      "category": "option",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "universal-ctags/ctags@v6.2.0:man/readtags.1",
+      "comparison_id": "A12-opt-formatter",
+      "fixture_id": "oracle-readtags-formatter"
+    },
+    {
+      "canonical": "--project-tags",
+      "spellings": [
+        "--project-tags"
+      ],
+      "arity": 0,
+      "category": "portable_extension",
+      "owner": "IS07",
+      "modes": [
+        "read-only"
+      ],
+      "upstream_ref": "paintedwolf-indexed-command-search:architecture.md#declarations-and-readtags",
+      "comparison_id": "A07-opt-project-tags",
+      "fixture_id": "A06-project-tags-attached"
+    }
+  ],
+  "dsl_terms": {
+    "filter": [
+      {
+        "term": "#/PATTERN/",
+        "description": "(#/patter/ <string>) -> <boolean>; regular expression matching",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-PATTERN",
+        "fixture_id": "oracle-readtags-dsl-filter-PATTERN-db9686"
+      },
+      {
+        "term": "#/PATTERN/i",
+        "description": "(#/patter/i <string>) -> <boolean>; in case insensitive way",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-PATTERN_i",
+        "fixture_id": "oracle-readtags-dsl-filter-PATTERN_i-698ddd"
+      },
+      {
+        "term": "null?",
+        "description": "(null? <any>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-null",
+        "fixture_id": "oracle-readtags-dsl-filter-null-10de71"
+      },
+      {
+        "term": "begin",
+        "description": "(begin <any:0> ... <any:n>) -> <any:n>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-begin",
+        "fixture_id": "oracle-readtags-dsl-filter-begin-e6f07d"
+      },
+      {
+        "term": "begin0",
+        "description": "(begin0 <any:0> ... <any:n>) -> <any:0>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-begin0",
+        "fixture_id": "oracle-readtags-dsl-filter-begin0-249faf"
+      },
+      {
+        "term": "and",
+        "description": "(and <any> ...) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-and",
+        "fixture_id": "oracle-readtags-dsl-filter-and-620111"
+      },
+      {
+        "term": "or",
+        "description": "(or <any> ...) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-or",
+        "fixture_id": "oracle-readtags-dsl-filter-or-717551"
+      },
+      {
+        "term": "if",
+        "description": "(if <any:cond> <any:true> <any:false>) -> <any:true>|<any:false>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-if",
+        "fixture_id": "oracle-readtags-dsl-filter-if-935f68"
+      },
+      {
+        "term": "cond",
+        "description": "(cond (<any:cond0> ... <any:expr0>) ... (<any:condN> ... <any:exprN>)) -> <any:exprI>|false",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-cond",
+        "fixture_id": "oracle-readtags-dsl-filter-cond-0ab2dd"
+      },
+      {
+        "term": "not",
+        "description": "(not <any>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-not",
+        "fixture_id": "oracle-readtags-dsl-filter-not-254bb9"
+      },
+      {
+        "term": "eq?",
+        "description": "(eq? <any> <any>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-eq",
+        "fixture_id": "oracle-readtags-dsl-filter-eq-126fc8"
+      },
+      {
+        "term": "<",
+        "description": "(< <integer> <integer>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "oracle-readtags-dsl-filter-op-dabd3a"
+      },
+      {
+        "term": ">",
+        "description": "(> <integer> <integer>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "oracle-readtags-dsl-filter-op-62b67e"
+      },
+      {
+        "term": "<=",
+        "description": "(<= <integer> <integer>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "oracle-readtags-dsl-filter-op-b60080"
+      },
+      {
+        "term": ">=",
+        "description": "(>= <integer> <integer>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "oracle-readtags-dsl-filter-op-92a00d"
+      },
+      {
+        "term": "prefix?",
+        "description": "(prefix? <string:target> <string:prefix>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-prefix",
+        "fixture_id": "oracle-readtags-dsl-filter-prefix-4b49cd"
+      },
+      {
+        "term": "suffix?",
+        "description": "(suffix? <string:target> <string:suffix>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-suffix",
+        "fixture_id": "oracle-readtags-dsl-filter-suffix-7e216c"
+      },
+      {
+        "term": "substr?",
+        "description": "(substr? <string:target> <string:substr>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-substr",
+        "fixture_id": "oracle-readtags-dsl-filter-substr-54a5b2"
+      },
+      {
+        "term": "member",
+        "description": "(member <any> <list>) -> #f|<list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-member",
+        "fixture_id": "oracle-readtags-dsl-filter-member-e31ab6"
+      },
+      {
+        "term": "downcase",
+        "description": "(downcase <string>|<list>) -> <string>|<list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-downcase",
+        "fixture_id": "oracle-readtags-dsl-filter-downcase-42cdb6"
+      },
+      {
+        "term": "upcase",
+        "description": "(upcase <string>|<list>) -> <string>|<list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-upcase",
+        "fixture_id": "oracle-readtags-dsl-filter-upcase-ef469c"
+      },
+      {
+        "term": "tr",
+        "description": "(tr <string:target> <string:c0c1>) -> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-tr",
+        "fixture_id": "oracle-readtags-dsl-filter-tr-7817bb"
+      },
+      {
+        "term": "length",
+        "description": "(length <string>) -> <integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-length",
+        "fixture_id": "oracle-readtags-dsl-filter-length-0f82ac"
+      },
+      {
+        "term": "+",
+        "description": "(+ <integer> <integer>) -> <integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "oracle-readtags-dsl-filter-op-a318c2"
+      },
+      {
+        "term": "-",
+        "description": "(- <integer> <integer>) -> <integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "oracle-readtags-dsl-filter-op-3973e0"
+      },
+      {
+        "term": "concat",
+        "description": "(concat <string> ...) -> <string>; an alias for string-append",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-concat",
+        "fixture_id": "oracle-readtags-dsl-filter-concat-4d671f"
+      },
+      {
+        "term": "string-append",
+        "description": "(string-append <string> ...) -> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-string_append",
+        "fixture_id": "oracle-readtags-dsl-filter-string_append-e38c58"
+      },
+      {
+        "term": "string->regexp",
+        "description": "((string->regexp <string:pattern>) <string:target>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-string_regexp",
+        "fixture_id": "oracle-readtags-dsl-filter-string_regexp-844666"
+      },
+      {
+        "term": "regexp-quote",
+        "description": "(regexp-quote <string>) -> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-regexp_quote",
+        "fixture_id": "oracle-readtags-dsl-filter-regexp_quote-ff1594"
+      },
+      {
+        "term": "print",
+        "description": "(print OBJ) -> OBJ",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-print",
+        "fixture_id": "oracle-readtags-dsl-filter-print-ce953a"
+      },
+      {
+        "term": "printX",
+        "description": "(printX EXPR) -> EXPR; do the same as `print' but this works before evaluating",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-printX",
+        "fixture_id": "oracle-readtags-dsl-filter-printX-9f9242"
+      },
+      {
+        "term": "true",
+        "description": "-> #t",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-true",
+        "fixture_id": "oracle-readtags-dsl-filter-true-b5bea4"
+      },
+      {
+        "term": "false",
+        "description": "-> #f",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-false",
+        "fixture_id": "oracle-readtags-dsl-filter-false-fcbcf1"
+      },
+      {
+        "term": "nil",
+        "description": "-> ()",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-nil",
+        "fixture_id": "oracle-readtags-dsl-filter-nil-5da3a4"
+      },
+      {
+        "term": "$",
+        "description": "($ <string:field>) -> <string>|#f",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-op",
+        "fixture_id": "oracle-readtags-dsl-filter-op-09fc96"
+      },
+      {
+        "term": "$name",
+        "description": "-> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-name",
+        "fixture_id": "oracle-readtags-dsl-filter-name-38a304"
+      },
+      {
+        "term": "$input",
+        "description": "-> <string>; input file name",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-input",
+        "fixture_id": "oracle-readtags-dsl-filter-input-e2b7d9"
+      },
+      {
+        "term": "$pattern",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-pattern",
+        "fixture_id": "oracle-readtags-dsl-filter-pattern-63db38"
+      },
+      {
+        "term": "$line",
+        "description": "-> #f|<integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-line",
+        "fixture_id": "oracle-readtags-dsl-filter-line-02da16"
+      },
+      {
+        "term": "$access",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-access",
+        "fixture_id": "oracle-readtags-dsl-filter-access-604d27"
+      },
+      {
+        "term": "$end",
+        "description": "-> #f|<integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-end",
+        "fixture_id": "oracle-readtags-dsl-filter-end-942890"
+      },
+      {
+        "term": "$extras",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-extras",
+        "fixture_id": "oracle-readtags-dsl-filter-extras-b86f64"
+      },
+      {
+        "term": "$file",
+        "description": "-> <boolean>; whether the scope is limited in the file or not.",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-file",
+        "fixture_id": "oracle-readtags-dsl-filter-file-0a5904"
+      },
+      {
+        "term": "$inherits",
+        "description": "-> <list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-inherits",
+        "fixture_id": "oracle-readtags-dsl-filter-inherits-ceab25"
+      },
+      {
+        "term": "$nth",
+        "description": "-> #f|<integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-nth",
+        "fixture_id": "oracle-readtags-dsl-filter-nth-9ee603"
+      },
+      {
+        "term": "$kind",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-kind",
+        "fixture_id": "oracle-readtags-dsl-filter-kind-e4bc76"
+      },
+      {
+        "term": "$language",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-language",
+        "fixture_id": "oracle-readtags-dsl-filter-language-e3bab4"
+      },
+      {
+        "term": "$scope",
+        "description": "-> #f|<string>; $scope-kind:$scope-name",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-scope",
+        "fixture_id": "oracle-readtags-dsl-filter-scope-22a85d"
+      },
+      {
+        "term": "$scope-kind",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-scope_kind",
+        "fixture_id": "oracle-readtags-dsl-filter-scope_kind-bf9b0c"
+      },
+      {
+        "term": "$scope-name",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-scope_name",
+        "fixture_id": "oracle-readtags-dsl-filter-scope_name-b66739"
+      },
+      {
+        "term": "$signature",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-signature",
+        "fixture_id": "oracle-readtags-dsl-filter-signature-d81307"
+      },
+      {
+        "term": "$typeref",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-typeref",
+        "fixture_id": "oracle-readtags-dsl-filter-typeref-707464"
+      },
+      {
+        "term": "$typeref-kind",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-typeref_kind",
+        "fixture_id": "oracle-readtags-dsl-filter-typeref_kind-c756e2"
+      },
+      {
+        "term": "$typeref-name",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-typeref_name",
+        "fixture_id": "oracle-readtags-dsl-filter-typeref_name-9cef87"
+      },
+      {
+        "term": "$roles",
+        "description": "-> <list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-roles",
+        "fixture_id": "oracle-readtags-dsl-filter-roles-43398c"
+      },
+      {
+        "term": "$xpath",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H filter",
+        "comparison_id": "A12-dsl-filter-xpath",
+        "fixture_id": "oracle-readtags-dsl-filter-xpath-ea53c4"
+      }
+    ],
+    "sorter": [
+      {
+        "term": "#/PATTERN/",
+        "description": "(#/patter/ <string>) -> <boolean>; regular expression matching",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-PATTERN",
+        "fixture_id": "oracle-readtags-dsl-sorter-PATTERN-db9686"
+      },
+      {
+        "term": "#/PATTERN/i",
+        "description": "(#/patter/i <string>) -> <boolean>; in case insensitive way",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-PATTERN_i",
+        "fixture_id": "oracle-readtags-dsl-sorter-PATTERN_i-698ddd"
+      },
+      {
+        "term": "null?",
+        "description": "(null? <any>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-null",
+        "fixture_id": "oracle-readtags-dsl-sorter-null-10de71"
+      },
+      {
+        "term": "begin",
+        "description": "(begin <any:0> ... <any:n>) -> <any:n>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-begin",
+        "fixture_id": "oracle-readtags-dsl-sorter-begin-e6f07d"
+      },
+      {
+        "term": "begin0",
+        "description": "(begin0 <any:0> ... <any:n>) -> <any:0>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-begin0",
+        "fixture_id": "oracle-readtags-dsl-sorter-begin0-249faf"
+      },
+      {
+        "term": "and",
+        "description": "(and <any> ...) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-and",
+        "fixture_id": "oracle-readtags-dsl-sorter-and-620111"
+      },
+      {
+        "term": "or",
+        "description": "(or <any> ...) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-or",
+        "fixture_id": "oracle-readtags-dsl-sorter-or-717551"
+      },
+      {
+        "term": "if",
+        "description": "(if <any:cond> <any:true> <any:false>) -> <any:true>|<any:false>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-if",
+        "fixture_id": "oracle-readtags-dsl-sorter-if-935f68"
+      },
+      {
+        "term": "cond",
+        "description": "(cond (<any:cond0> ... <any:expr0>) ... (<any:condN> ... <any:exprN>)) -> <any:exprI>|false",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-cond",
+        "fixture_id": "oracle-readtags-dsl-sorter-cond-0ab2dd"
+      },
+      {
+        "term": "not",
+        "description": "(not <any>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-not",
+        "fixture_id": "oracle-readtags-dsl-sorter-not-254bb9"
+      },
+      {
+        "term": "eq?",
+        "description": "(eq? <any> <any>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-eq",
+        "fixture_id": "oracle-readtags-dsl-sorter-eq-126fc8"
+      },
+      {
+        "term": "<",
+        "description": "(< <integer> <integer>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "oracle-readtags-dsl-sorter-op-dabd3a"
+      },
+      {
+        "term": ">",
+        "description": "(> <integer> <integer>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "oracle-readtags-dsl-sorter-op-62b67e"
+      },
+      {
+        "term": "<=",
+        "description": "(<= <integer> <integer>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "oracle-readtags-dsl-sorter-op-b60080"
+      },
+      {
+        "term": ">=",
+        "description": "(>= <integer> <integer>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "oracle-readtags-dsl-sorter-op-92a00d"
+      },
+      {
+        "term": "prefix?",
+        "description": "(prefix? <string:target> <string:prefix>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-prefix",
+        "fixture_id": "oracle-readtags-dsl-sorter-prefix-4b49cd"
+      },
+      {
+        "term": "suffix?",
+        "description": "(suffix? <string:target> <string:suffix>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-suffix",
+        "fixture_id": "oracle-readtags-dsl-sorter-suffix-7e216c"
+      },
+      {
+        "term": "substr?",
+        "description": "(substr? <string:target> <string:substr>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-substr",
+        "fixture_id": "oracle-readtags-dsl-sorter-substr-54a5b2"
+      },
+      {
+        "term": "member",
+        "description": "(member <any> <list>) -> #f|<list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-member",
+        "fixture_id": "oracle-readtags-dsl-sorter-member-e31ab6"
+      },
+      {
+        "term": "downcase",
+        "description": "(downcase <string>|<list>) -> <string>|<list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-downcase",
+        "fixture_id": "oracle-readtags-dsl-sorter-downcase-42cdb6"
+      },
+      {
+        "term": "upcase",
+        "description": "(upcase <string>|<list>) -> <string>|<list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-upcase",
+        "fixture_id": "oracle-readtags-dsl-sorter-upcase-ef469c"
+      },
+      {
+        "term": "tr",
+        "description": "(tr <string:target> <string:c0c1>) -> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-tr",
+        "fixture_id": "oracle-readtags-dsl-sorter-tr-7817bb"
+      },
+      {
+        "term": "length",
+        "description": "(length <string>) -> <integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-length",
+        "fixture_id": "oracle-readtags-dsl-sorter-length-0f82ac"
+      },
+      {
+        "term": "+",
+        "description": "(+ <integer> <integer>) -> <integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "oracle-readtags-dsl-sorter-op-a318c2"
+      },
+      {
+        "term": "-",
+        "description": "(- <integer> <integer>) -> <integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "oracle-readtags-dsl-sorter-op-3973e0"
+      },
+      {
+        "term": "concat",
+        "description": "(concat <string> ...) -> <string>; an alias for string-append",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-concat",
+        "fixture_id": "oracle-readtags-dsl-sorter-concat-4d671f"
+      },
+      {
+        "term": "string-append",
+        "description": "(string-append <string> ...) -> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-string_append",
+        "fixture_id": "oracle-readtags-dsl-sorter-string_append-e38c58"
+      },
+      {
+        "term": "string->regexp",
+        "description": "((string->regexp <string:pattern>) <string:target>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-string_regexp",
+        "fixture_id": "oracle-readtags-dsl-sorter-string_regexp-844666"
+      },
+      {
+        "term": "regexp-quote",
+        "description": "(regexp-quote <string>) -> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-regexp_quote",
+        "fixture_id": "oracle-readtags-dsl-sorter-regexp_quote-ff1594"
+      },
+      {
+        "term": "print",
+        "description": "(print OBJ) -> OBJ",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-print",
+        "fixture_id": "oracle-readtags-dsl-sorter-print-ce953a"
+      },
+      {
+        "term": "printX",
+        "description": "(printX EXPR) -> EXPR; do the same as `print' but this works before evaluating",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-printX",
+        "fixture_id": "oracle-readtags-dsl-sorter-printX-9f9242"
+      },
+      {
+        "term": "true",
+        "description": "-> #t",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-true",
+        "fixture_id": "oracle-readtags-dsl-sorter-true-b5bea4"
+      },
+      {
+        "term": "false",
+        "description": "-> #f",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-false",
+        "fixture_id": "oracle-readtags-dsl-sorter-false-fcbcf1"
+      },
+      {
+        "term": "nil",
+        "description": "-> ()",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-nil",
+        "fixture_id": "oracle-readtags-dsl-sorter-nil-5da3a4"
+      },
+      {
+        "term": "$",
+        "description": "($ <string:field>) -> <string>|#f",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "oracle-readtags-dsl-sorter-op-09fc96"
+      },
+      {
+        "term": "$name",
+        "description": "-> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-name",
+        "fixture_id": "oracle-readtags-dsl-sorter-name-38a304"
+      },
+      {
+        "term": "$input",
+        "description": "-> <string>; input file name",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-input",
+        "fixture_id": "oracle-readtags-dsl-sorter-input-e2b7d9"
+      },
+      {
+        "term": "$pattern",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-pattern",
+        "fixture_id": "oracle-readtags-dsl-sorter-pattern-63db38"
+      },
+      {
+        "term": "$line",
+        "description": "-> #f|<integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-line",
+        "fixture_id": "oracle-readtags-dsl-sorter-line-02da16"
+      },
+      {
+        "term": "$access",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-access",
+        "fixture_id": "oracle-readtags-dsl-sorter-access-604d27"
+      },
+      {
+        "term": "$end",
+        "description": "-> #f|<integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-end",
+        "fixture_id": "oracle-readtags-dsl-sorter-end-942890"
+      },
+      {
+        "term": "$extras",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-extras",
+        "fixture_id": "oracle-readtags-dsl-sorter-extras-b86f64"
+      },
+      {
+        "term": "$file",
+        "description": "-> <boolean>; whether the scope is limited in the file or not.",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-file",
+        "fixture_id": "oracle-readtags-dsl-sorter-file-0a5904"
+      },
+      {
+        "term": "$inherits",
+        "description": "-> <list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-inherits",
+        "fixture_id": "oracle-readtags-dsl-sorter-inherits-ceab25"
+      },
+      {
+        "term": "$nth",
+        "description": "-> #f|<integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-nth",
+        "fixture_id": "oracle-readtags-dsl-sorter-nth-9ee603"
+      },
+      {
+        "term": "$kind",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-kind",
+        "fixture_id": "oracle-readtags-dsl-sorter-kind-e4bc76"
+      },
+      {
+        "term": "$language",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-language",
+        "fixture_id": "oracle-readtags-dsl-sorter-language-e3bab4"
+      },
+      {
+        "term": "$scope",
+        "description": "-> #f|<string>; $scope-kind:$scope-name",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-scope",
+        "fixture_id": "oracle-readtags-dsl-sorter-scope-22a85d"
+      },
+      {
+        "term": "$scope-kind",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-scope_kind",
+        "fixture_id": "oracle-readtags-dsl-sorter-scope_kind-bf9b0c"
+      },
+      {
+        "term": "$scope-name",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-scope_name",
+        "fixture_id": "oracle-readtags-dsl-sorter-scope_name-b66739"
+      },
+      {
+        "term": "$signature",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-signature",
+        "fixture_id": "oracle-readtags-dsl-sorter-signature-d81307"
+      },
+      {
+        "term": "$typeref",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-typeref",
+        "fixture_id": "oracle-readtags-dsl-sorter-typeref-707464"
+      },
+      {
+        "term": "$typeref-kind",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-typeref_kind",
+        "fixture_id": "oracle-readtags-dsl-sorter-typeref_kind-c756e2"
+      },
+      {
+        "term": "$typeref-name",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-typeref_name",
+        "fixture_id": "oracle-readtags-dsl-sorter-typeref_name-9cef87"
+      },
+      {
+        "term": "$roles",
+        "description": "-> <list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-roles",
+        "fixture_id": "oracle-readtags-dsl-sorter-roles-43398c"
+      },
+      {
+        "term": "$xpath",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-xpath",
+        "fixture_id": "oracle-readtags-dsl-sorter-xpath-ea53c4"
+      },
+      {
+        "term": "<>",
+        "description": "(<> <any:a> <any:b>) -> -1|0|1; compare a b. The types of a and b must be the same.",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "oracle-readtags-dsl-sorter-op-24295a"
+      },
+      {
+        "term": "*-",
+        "description": "(*- <interger:n>) -> -<integer:n>; filp the result of comparison.",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "oracle-readtags-dsl-sorter-op-3660c5"
+      },
+      {
+        "term": "<or>",
+        "description": "(<or> <any> ...) -> -1|0|1; evaluate arguments left to right till one of them returns -1 or 1.",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-or",
+        "fixture_id": "oracle-readtags-dsl-sorter-or-3c6a05"
+      },
+      {
+        "term": "&",
+        "description": "(& <string:field>) -> <string>|#f",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-op",
+        "fixture_id": "oracle-readtags-dsl-sorter-op-951dce"
+      },
+      {
+        "term": "&name",
+        "description": "-> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-name",
+        "fixture_id": "oracle-readtags-dsl-sorter-name-ee9724"
+      },
+      {
+        "term": "&input",
+        "description": "-> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-input",
+        "fixture_id": "oracle-readtags-dsl-sorter-input-16d8ef"
+      },
+      {
+        "term": "&pattern",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-pattern",
+        "fixture_id": "oracle-readtags-dsl-sorter-pattern-11a7c3"
+      },
+      {
+        "term": "&line",
+        "description": "-> #f|<integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-line",
+        "fixture_id": "oracle-readtags-dsl-sorter-line-1cb446"
+      },
+      {
+        "term": "&access",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-access",
+        "fixture_id": "oracle-readtags-dsl-sorter-access-9972c5"
+      },
+      {
+        "term": "&end",
+        "description": "-> #f|<integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-end",
+        "fixture_id": "oracle-readtags-dsl-sorter-end-d585ab"
+      },
+      {
+        "term": "&extras",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-extras",
+        "fixture_id": "oracle-readtags-dsl-sorter-extras-da9545"
+      },
+      {
+        "term": "&file",
+        "description": "-> <boolean>; whether the scope is limited in the file or not.",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-file",
+        "fixture_id": "oracle-readtags-dsl-sorter-file-177fb7"
+      },
+      {
+        "term": "&inherits",
+        "description": "-> <list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-inherits",
+        "fixture_id": "oracle-readtags-dsl-sorter-inherits-db5cd0"
+      },
+      {
+        "term": "&kind",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-kind",
+        "fixture_id": "oracle-readtags-dsl-sorter-kind-4d0ebd"
+      },
+      {
+        "term": "&language",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-language",
+        "fixture_id": "oracle-readtags-dsl-sorter-language-429dd2"
+      },
+      {
+        "term": "&nth",
+        "description": "-> #f|<integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-nth",
+        "fixture_id": "oracle-readtags-dsl-sorter-nth-1fe93d"
+      },
+      {
+        "term": "&scope",
+        "description": "-> #f|<string>; $scope-kind:$scope-name",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-scope",
+        "fixture_id": "oracle-readtags-dsl-sorter-scope-eef854"
+      },
+      {
+        "term": "&scope-kind",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-scope_kind",
+        "fixture_id": "oracle-readtags-dsl-sorter-scope_kind-df9f43"
+      },
+      {
+        "term": "&scope-name",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-scope_name",
+        "fixture_id": "oracle-readtags-dsl-sorter-scope_name-75668e"
+      },
+      {
+        "term": "&signature",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-signature",
+        "fixture_id": "oracle-readtags-dsl-sorter-signature-ff4e2d"
+      },
+      {
+        "term": "&typeref",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-typeref",
+        "fixture_id": "oracle-readtags-dsl-sorter-typeref-af1483"
+      },
+      {
+        "term": "&typeref-kind",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-typeref_kind",
+        "fixture_id": "oracle-readtags-dsl-sorter-typeref_kind-91b266"
+      },
+      {
+        "term": "&typeref-name",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-typeref_name",
+        "fixture_id": "oracle-readtags-dsl-sorter-typeref_name-32001f"
+      },
+      {
+        "term": "&roles",
+        "description": "-> <list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-roles",
+        "fixture_id": "oracle-readtags-dsl-sorter-roles-5016b2"
+      },
+      {
+        "term": "&xpath",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H sorter",
+        "comparison_id": "A12-dsl-sorter-xpath",
+        "fixture_id": "oracle-readtags-dsl-sorter-xpath-17718e"
+      }
+    ],
+    "formatter": [
+      {
+        "term": "#/PATTERN/",
+        "description": "(#/patter/ <string>) -> <boolean>; regular expression matching",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-PATTERN",
+        "fixture_id": "oracle-readtags-dsl-formatter-PATTERN-db9686"
+      },
+      {
+        "term": "#/PATTERN/i",
+        "description": "(#/patter/i <string>) -> <boolean>; in case insensitive way",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-PATTERN_i",
+        "fixture_id": "oracle-readtags-dsl-formatter-PATTERN_i-698ddd"
+      },
+      {
+        "term": "null?",
+        "description": "(null? <any>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-null",
+        "fixture_id": "oracle-readtags-dsl-formatter-null-10de71"
+      },
+      {
+        "term": "begin",
+        "description": "(begin <any:0> ... <any:n>) -> <any:n>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-begin",
+        "fixture_id": "oracle-readtags-dsl-formatter-begin-e6f07d"
+      },
+      {
+        "term": "begin0",
+        "description": "(begin0 <any:0> ... <any:n>) -> <any:0>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-begin0",
+        "fixture_id": "oracle-readtags-dsl-formatter-begin0-249faf"
+      },
+      {
+        "term": "and",
+        "description": "(and <any> ...) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-and",
+        "fixture_id": "oracle-readtags-dsl-formatter-and-620111"
+      },
+      {
+        "term": "or",
+        "description": "(or <any> ...) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-or",
+        "fixture_id": "oracle-readtags-dsl-formatter-or-717551"
+      },
+      {
+        "term": "if",
+        "description": "(if <any:cond> <any:true> <any:false>) -> <any:true>|<any:false>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-if",
+        "fixture_id": "oracle-readtags-dsl-formatter-if-935f68"
+      },
+      {
+        "term": "cond",
+        "description": "(cond (<any:cond0> ... <any:expr0>) ... (<any:condN> ... <any:exprN>)) -> <any:exprI>|false",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-cond",
+        "fixture_id": "oracle-readtags-dsl-formatter-cond-0ab2dd"
+      },
+      {
+        "term": "not",
+        "description": "(not <any>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-not",
+        "fixture_id": "oracle-readtags-dsl-formatter-not-254bb9"
+      },
+      {
+        "term": "eq?",
+        "description": "(eq? <any> <any>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-eq",
+        "fixture_id": "oracle-readtags-dsl-formatter-eq-126fc8"
+      },
+      {
+        "term": "<",
+        "description": "(< <integer> <integer>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "oracle-readtags-dsl-formatter-op-dabd3a"
+      },
+      {
+        "term": ">",
+        "description": "(> <integer> <integer>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "oracle-readtags-dsl-formatter-op-62b67e"
+      },
+      {
+        "term": "<=",
+        "description": "(<= <integer> <integer>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "oracle-readtags-dsl-formatter-op-b60080"
+      },
+      {
+        "term": ">=",
+        "description": "(>= <integer> <integer>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "oracle-readtags-dsl-formatter-op-92a00d"
+      },
+      {
+        "term": "prefix?",
+        "description": "(prefix? <string:target> <string:prefix>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-prefix",
+        "fixture_id": "oracle-readtags-dsl-formatter-prefix-4b49cd"
+      },
+      {
+        "term": "suffix?",
+        "description": "(suffix? <string:target> <string:suffix>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-suffix",
+        "fixture_id": "oracle-readtags-dsl-formatter-suffix-7e216c"
+      },
+      {
+        "term": "substr?",
+        "description": "(substr? <string:target> <string:substr>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-substr",
+        "fixture_id": "oracle-readtags-dsl-formatter-substr-54a5b2"
+      },
+      {
+        "term": "member",
+        "description": "(member <any> <list>) -> #f|<list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-member",
+        "fixture_id": "oracle-readtags-dsl-formatter-member-e31ab6"
+      },
+      {
+        "term": "downcase",
+        "description": "(downcase <string>|<list>) -> <string>|<list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-downcase",
+        "fixture_id": "oracle-readtags-dsl-formatter-downcase-42cdb6"
+      },
+      {
+        "term": "upcase",
+        "description": "(upcase <string>|<list>) -> <string>|<list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-upcase",
+        "fixture_id": "oracle-readtags-dsl-formatter-upcase-ef469c"
+      },
+      {
+        "term": "tr",
+        "description": "(tr <string:target> <string:c0c1>) -> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-tr",
+        "fixture_id": "oracle-readtags-dsl-formatter-tr-7817bb"
+      },
+      {
+        "term": "length",
+        "description": "(length <string>) -> <integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-length",
+        "fixture_id": "oracle-readtags-dsl-formatter-length-0f82ac"
+      },
+      {
+        "term": "+",
+        "description": "(+ <integer> <integer>) -> <integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "oracle-readtags-dsl-formatter-op-a318c2"
+      },
+      {
+        "term": "-",
+        "description": "(- <integer> <integer>) -> <integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "oracle-readtags-dsl-formatter-op-3973e0"
+      },
+      {
+        "term": "concat",
+        "description": "(concat <string> ...) -> <string>; an alias for string-append",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-concat",
+        "fixture_id": "oracle-readtags-dsl-formatter-concat-4d671f"
+      },
+      {
+        "term": "string-append",
+        "description": "(string-append <string> ...) -> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-string_append",
+        "fixture_id": "oracle-readtags-dsl-formatter-string_append-e38c58"
+      },
+      {
+        "term": "string->regexp",
+        "description": "((string->regexp <string:pattern>) <string:target>) -> <boolean>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-string_regexp",
+        "fixture_id": "oracle-readtags-dsl-formatter-string_regexp-844666"
+      },
+      {
+        "term": "regexp-quote",
+        "description": "(regexp-quote <string>) -> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-regexp_quote",
+        "fixture_id": "oracle-readtags-dsl-formatter-regexp_quote-ff1594"
+      },
+      {
+        "term": "print",
+        "description": "(print OBJ) -> OBJ",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-print",
+        "fixture_id": "oracle-readtags-dsl-formatter-print-ce953a"
+      },
+      {
+        "term": "printX",
+        "description": "(printX EXPR) -> EXPR; do the same as `print' but this works before evaluating",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-printX",
+        "fixture_id": "oracle-readtags-dsl-formatter-printX-9f9242"
+      },
+      {
+        "term": "true",
+        "description": "-> #t",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-true",
+        "fixture_id": "oracle-readtags-dsl-formatter-true-b5bea4"
+      },
+      {
+        "term": "false",
+        "description": "-> #f",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-false",
+        "fixture_id": "oracle-readtags-dsl-formatter-false-fcbcf1"
+      },
+      {
+        "term": "nil",
+        "description": "-> ()",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-nil",
+        "fixture_id": "oracle-readtags-dsl-formatter-nil-5da3a4"
+      },
+      {
+        "term": "$",
+        "description": "($ <string:field>) -> <string>|#f",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-op",
+        "fixture_id": "oracle-readtags-dsl-formatter-op-09fc96"
+      },
+      {
+        "term": "$name",
+        "description": "-> <string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-name",
+        "fixture_id": "oracle-readtags-dsl-formatter-name-38a304"
+      },
+      {
+        "term": "$input",
+        "description": "-> <string>; input file name",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-input",
+        "fixture_id": "oracle-readtags-dsl-formatter-input-e2b7d9"
+      },
+      {
+        "term": "$pattern",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-pattern",
+        "fixture_id": "oracle-readtags-dsl-formatter-pattern-63db38"
+      },
+      {
+        "term": "$line",
+        "description": "-> #f|<integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-line",
+        "fixture_id": "oracle-readtags-dsl-formatter-line-02da16"
+      },
+      {
+        "term": "$access",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-access",
+        "fixture_id": "oracle-readtags-dsl-formatter-access-604d27"
+      },
+      {
+        "term": "$end",
+        "description": "-> #f|<integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-end",
+        "fixture_id": "oracle-readtags-dsl-formatter-end-942890"
+      },
+      {
+        "term": "$extras",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-extras",
+        "fixture_id": "oracle-readtags-dsl-formatter-extras-b86f64"
+      },
+      {
+        "term": "$file",
+        "description": "-> <boolean>; whether the scope is limited in the file or not.",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-file",
+        "fixture_id": "oracle-readtags-dsl-formatter-file-0a5904"
+      },
+      {
+        "term": "$inherits",
+        "description": "-> <list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-inherits",
+        "fixture_id": "oracle-readtags-dsl-formatter-inherits-ceab25"
+      },
+      {
+        "term": "$nth",
+        "description": "-> #f|<integer>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-nth",
+        "fixture_id": "oracle-readtags-dsl-formatter-nth-9ee603"
+      },
+      {
+        "term": "$kind",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-kind",
+        "fixture_id": "oracle-readtags-dsl-formatter-kind-e4bc76"
+      },
+      {
+        "term": "$language",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-language",
+        "fixture_id": "oracle-readtags-dsl-formatter-language-e3bab4"
+      },
+      {
+        "term": "$scope",
+        "description": "-> #f|<string>; $scope-kind:$scope-name",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-scope",
+        "fixture_id": "oracle-readtags-dsl-formatter-scope-22a85d"
+      },
+      {
+        "term": "$scope-kind",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-scope_kind",
+        "fixture_id": "oracle-readtags-dsl-formatter-scope_kind-bf9b0c"
+      },
+      {
+        "term": "$scope-name",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-scope_name",
+        "fixture_id": "oracle-readtags-dsl-formatter-scope_name-b66739"
+      },
+      {
+        "term": "$signature",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-signature",
+        "fixture_id": "oracle-readtags-dsl-formatter-signature-d81307"
+      },
+      {
+        "term": "$typeref",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-typeref",
+        "fixture_id": "oracle-readtags-dsl-formatter-typeref-707464"
+      },
+      {
+        "term": "$typeref-kind",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-typeref_kind",
+        "fixture_id": "oracle-readtags-dsl-formatter-typeref_kind-c756e2"
+      },
+      {
+        "term": "$typeref-name",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-typeref_name",
+        "fixture_id": "oracle-readtags-dsl-formatter-typeref_name-9cef87"
+      },
+      {
+        "term": "$roles",
+        "description": "-> <list>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-roles",
+        "fixture_id": "oracle-readtags-dsl-formatter-roles-43398c"
+      },
+      {
+        "term": "$xpath",
+        "description": "-> #f|<string>",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-xpath",
+        "fixture_id": "oracle-readtags-dsl-formatter-xpath-ea53c4"
+      },
+      {
+        "term": "list",
+        "description": "(list <any> ...) -> (<any> ...)",
+        "owner": "IS07",
+        "upstream_ref": "universal-ctags/ctags@v6.2.0:readtags -H formatter",
+        "comparison_id": "A12-dsl-formatter-list",
+        "fixture_id": "oracle-readtags-dsl-formatter-list-a33039"
+      }
+    ]
+  },
+  "host_policy_differences": [
+    {
+      "id": "policy-readtags-input-authority",
+      "feature": "default tags / -t FILE",
+      "existing_rule": "filesystem_read_authority",
+      "trigger": "Opening physical tags file requires normal command read authority; tag rows grant no permission to open referenced targets",
+      "allowed_fixture": "A08-readtags-file-allowed",
+      "denied_fixture": "A08-readtags-file-denied",
+      "owner": "IS07"
+    },
+    {
+      "id": "policy-readtags-project-tags",
+      "feature": "--project-tags",
+      "existing_rule": "attached_checkout_and_read_authority",
+      "trigger": "Rejects combination with -t before opening; outside an attached checkout returns source-unavailable error",
+      "allowed_fixture": "A06-project-tags-attached",
+      "denied_fixture": "A06-project-tags-outside-and-conflict",
+      "owner": "IS07"
+    },
+    {
+      "id": "policy-readtags-resource-bounds",
+      "feature": "-Q / -S / -F expression & regex evaluation",
+      "existing_rule": "evaluation_memory_bytes_and_regex_work_steps",
+      "trigger": "Explicit-stack expression reader and POSIXEngine enforce token, node, depth, regex step, and spill limits",
+      "allowed_fixture": "A12-dsl-at-limit",
+      "denied_fixture": "A12-dsl-over-limit",
+      "owner": "IS07"
+    }
+  ]
+}
