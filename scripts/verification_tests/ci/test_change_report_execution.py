@@ -15,6 +15,7 @@ import budgets
 import change_report
 import coverage_changes
 import coverage_policy
+from ci_policy import step_summary
 
 
 def git(root, *args):
@@ -95,6 +96,26 @@ class ChangeScopeTests(unittest.TestCase):
         self.assertNotIn("::info", out.getvalue())
         self.assertIn("### Coverage: failed", summary.read_text())
         self.assertIn("- go: context", summary.read_text())
+
+    def test_summary_shares_bytes_across_reports_without_losing_annotations(self):
+        summary = self.root / "summary.md"
+        out = io.StringIO()
+        notices = [change_report.Finding("notice", "suite", f"結果 {index}") for index in range(100)]
+        error = change_report.Finding("error", "suite", "missing coverage")
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": str(summary)}), \
+                patch.object(step_summary, "STEP_SUMMARY_MAX_BYTES", 512), redirect_stdout(out):
+            change_report.emit(self.root, "First", "前", [], False)
+            first = summary.read_bytes()
+            for _ in range(3):
+                change_report.emit(self.root, "Next", "後", [*notices, error], True)
+                raw = summary.read_bytes()
+                self.assertLessEqual(len(raw), step_summary.STEP_SUMMARY_MAX_BYTES)
+                self.assertTrue(raw.startswith(first))
+                text = raw.decode("utf-8")
+                self.assertLess(text.index(error.text), text.index(notices[0].text))
+                self.assertNotIn(notices[-1].text, text)
+        self.assertEqual(out.getvalue().count("::notice "), 3 * len(notices))
+        self.assertEqual(out.getvalue().count(notices[-1].text), 6)
 
 
 def report(findings, untouched=None, notes=(), warnings=()):

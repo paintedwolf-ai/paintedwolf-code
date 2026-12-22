@@ -8,6 +8,7 @@ import time
 
 from artifact_paths import artifact_root
 from ci_policy.evidence import failure_signature
+from ci_policy.step_summary import STEP_SUMMARY_MAX_BYTES, append_summary
 from ci_policy import memory_budgets, retained_go_failures
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -15,7 +16,6 @@ EXCERPT_LINES = 60
 TOP_MEMORY_PACKAGES = 10
 KIB = 1024
 MIB = 1024 * 1024
-STEP_SUMMARY_MAX_BYTES = 256 * KIB
 EXCERPT_MAX_BYTES = 16 * KIB
 EXCERPT_LINE_MAX_BYTES = 4 * KIB
 LINE_TRUNCATED_SUFFIX = " ... [line truncated]"
@@ -353,6 +353,5 @@ def report(status):
     for failure in found:
         print("\n".join([annotation(failure), *excerpt(failure), ""]), flush=True)
     measured, unavailable_count = package_memory(root)
-    summary_text = render_summary(status, record, found, measured, unavailable_count)
-    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as output:
-        output.write(summary_text)
+    append_summary(os.environ["GITHUB_STEP_SUMMARY"], lambda remaining: render_summary(
+        status, record, found, measured, unavailable_count, max_bytes=remaining))
