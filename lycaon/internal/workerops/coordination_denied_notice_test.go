@@ -441,15 +441,16 @@ func TestCoordinationDeniedFailedObservationRetryAndFailedAckReconciliation(t *t
 	seedCommittedAssistantMessage(t, f.db, sess.ID, "resp-match", 2)
 	testutil.FailErr(t, "record req-match provenance", afterObsRestart.RecordCoordinationDeniedResponse(ctx, sess.ID, "req-match", "resp-match"))
 
-	badSpoolFile := filepath.Join(t.TempDir(), "not-a-dir")
-	testutil.FailErr(t, "create blocking spool file", os.WriteFile(badSpoolFile, []byte("x"), 0o600))
+	readOnlySpool := filepath.Join(t.TempDir(), "ro-spool")
+	testutil.FailErr(t, "create read-only spool dir", os.MkdirAll(readOnlySpool, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(readOnlySpool, 0o700) })
 	failingTracker := newTracker()
-	failingTracker.SpoolDir = badSpoolFile
+	failingTracker.SpoolDir = readOnlySpool
 	canceledCtx, cancel := context.WithCancel(ctx)
 	cancel()
 	lookupAndSpoolErr := failingTracker.CommitCoordinationDenied(canceledCtx, sess.ID, occID, "req-match", "resp-match")
-	if lookupAndSpoolErr == nil || !errors.Is(lookupAndSpoolErr, context.Canceled) {
-		t.Fatalf("lookup+spool failure = %v, want context.Canceled surfaced alongside spool error", lookupAndSpoolErr)
+	if lookupAndSpoolErr == nil || !errors.Is(lookupAndSpoolErr, context.Canceled) || !errors.Is(lookupAndSpoolErr, os.ErrPermission) {
+		t.Fatalf("lookup+spool failure = %v, want both context.Canceled and permission error surfaced", lookupAndSpoolErr)
 	}
 
 	afterAckRestart := newTracker()

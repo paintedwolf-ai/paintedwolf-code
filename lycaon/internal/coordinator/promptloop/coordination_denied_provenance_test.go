@@ -24,11 +24,11 @@ func (s *scriptedStreamLLM) Complete(_ context.Context, _ modelcall.CompletionRe
 	return &modelcall.Completion{Content: s.reply, FinishReason: "stop"}, nil
 }
 
-func (s *scriptedStreamLLM) Stream(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamEvent, error) {
+func (s *scriptedStreamLLM) Stream(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	s.dispatched = append(s.dispatched, req)
-	ch := make(chan modelcall.StreamEvent, 2)
-	ch <- modelcall.StreamEvent{Delta: s.reply}
-	ch <- modelcall.StreamEvent{Done: true, FinishReason: "stop"}
+	ch := make(chan modelcall.StreamChunk, 2)
+	ch <- modelcall.StreamChunk{Content: s.reply}
+	ch <- modelcall.StreamChunk{Done: true, FinishReason: "stop"}
 	close(ch)
 	return ch, nil
 }
