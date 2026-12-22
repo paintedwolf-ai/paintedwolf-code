@@ -67,36 +67,127 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 	return nil
 }
 
-// recordPassRootProof persists the durable per-root proof for a pass when all
-// scanners for that root reach a terminal state.
+// recordPassRootProof persists the durable per-root proof for each bound
+// recipient when all scanners for that root reach a terminal state. If
+// persistence fails transiently, the pass is queued for durable reconciliation.
 func (p seriesPlanner) recordPassRootProof(ctx context.Context, scan api.CodeScan) {
-	if p.c.RootIdentity == nil {
+	if err := p.c.recordProofsForPassPath(ctx, scan.AssessmentID, scan.CanonicalPath, scan.SessionID, false); err != nil {
+		slog.WarnContext(ctx, "record pass root proof; queued for reconciliation",
+			"pass_id", scan.AssessmentID, "path", scan.CanonicalPath, "error", err)
+		if p.c.pendingProofPasses == nil {
+			p.c.pendingProofPasses = make(map[string]bool)
+		}
+		p.c.pendingProofPasses[scan.AssessmentID] = true
+	}
+}
+
+// ReconcilePassRootProofs durably recomputes and persists any missing per-root
+// recipient proofs for passID from authoritative durable scan and binding rows.
+// Existing proofs are never overwritten so tampered/withheld proofs stay intact.
+func (c *Service) ReconcilePassRootProofs(ctx context.Context, passID string) error {
+	if c == nil || c.fullPasses == nil || strings.TrimSpace(passID) == "" {
+		return nil
+	}
+	passScans, err := c.fullPasses.PassScans(ctx, passID)
+	if err != nil {
+		return err
+	}
+	paths := make(map[string]bool)
+	for _, sc := range passScans {
+		if sc.CanonicalPath != "" {
+			paths[sc.CanonicalPath] = true
+		}
+	}
+	var firstErr error
+	for cp := range paths {
+		if err := c.recordProofsForPassPath(ctx, passID, cp, "", true); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func (c *Service) reconcilePendingProofs(ctx context.Context) {
+	c.mu.Lock()
+	if len(c.pendingProofPasses) == 0 {
+		c.mu.Unlock()
 		return
 	}
-	root, ok := p.c.RootIdentity(ctx, scan.CanonicalPath)
+	pending := make([]string, 0, len(c.pendingProofPasses))
+	for id := range c.pendingProofPasses {
+		pending = append(pending, id)
+	}
+	c.mu.Unlock()
+
+	for _, passID := range pending {
+		if err := c.ReconcilePassRootProofs(ctx, passID); err == nil {
+			c.mu.Lock()
+			delete(c.pendingProofPasses, passID)
+			c.mu.Unlock()
+		}
+	}
+}
+
+func (c *Service) resolveRootForFrozenPass(ctx context.Context, canonicalPath string, frozen []scanbase.RequiredRoot) (scanbase.RequiredRoot, bool) {
+	if len(frozen) == 0 {
+		if c.RootIdentity != nil {
+			return c.RootIdentity(ctx, "", canonicalPath)
+		}
+		return scanbase.RequiredRoot{}, false
+	}
+	frozenByID := make(map[string]scanbase.RequiredRoot, len(frozen))
+	for _, r := range frozen {
+		frozenByID[r.RootID] = r
+	}
+	if c.RootIdentities != nil {
+		var matched []scanbase.RequiredRoot
+		for _, cand := range c.RootIdentities(ctx, canonicalPath) {
+			if fr, ok := frozenByID[cand.RootID]; ok {
+				matched = append(matched, fr)
+			}
+		}
+		if len(matched) == 1 {
+			return matched[0], true
+		}
+		return scanbase.RequiredRoot{}, false
+	}
+	if c.RootIdentity != nil {
+		if cand, ok := c.RootIdentity(ctx, "", canonicalPath); ok {
+			if fr, exists := frozenByID[cand.RootID]; exists {
+				return fr, true
+			}
+		}
+	}
+	return scanbase.RequiredRoot{}, false
+}
+
+func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonicalPath, fallbackSessionID string, missingOnly bool) error {
+	frozenRoots, hasFrozen, err := c.fullPasses.RequiredRootsForPass(ctx, passID)
+	if err != nil {
+		return err
+	}
+	root, ok := c.resolveRootForFrozenPass(ctx, canonicalPath, frozenRoots)
 	if !ok || root.RootID == "" {
-		return
+		if hasFrozen {
+			return nil
+		}
+		return nil
 	}
-	fullPass, err := p.c.fullPasses.FullPass(ctx, scan.AssessmentID)
-	if err != nil || fullPass == nil {
-		return
+	passScans, err := c.fullPasses.PassScans(ctx, passID)
+	if err != nil {
+		return err
 	}
 	var rootScans []api.CodeScan
-	allTerminal := len(fullPass.Members) > 0
-	allComplete := allTerminal
-	for _, m := range fullPass.Members {
-		if m.Phase != api.FullPassMemberStarted || m.Scan == nil {
-			allTerminal = false
-			allComplete = false
+	allTerminal := true
+	allComplete := true
+	for _, sc := range passScans {
+		if sc.CanonicalPath != canonicalPath {
 			continue
 		}
-		if m.Scan.CanonicalPath != scan.CanonicalPath {
-			continue
-		}
-		rootScans = append(rootScans, *m.Scan)
-		switch m.Scan.Status {
+		rootScans = append(rootScans, sc)
+		switch sc.Status {
 		case api.CodeScanStatusComplete:
-			if m.Scan.CoverageStatus != api.ScanCoverageComplete {
+			if sc.CoverageStatus != api.ScanCoverageComplete {
 				allComplete = false
 			}
 		case api.CodeScanStatusPending, api.CodeScanStatusRunning:
@@ -107,52 +198,99 @@ func (p seriesPlanner) recordPassRootProof(ctx context.Context, scan api.CodeSca
 		}
 	}
 	if !allTerminal || len(rootScans) == 0 {
-		return
+		return nil
 	}
-	resultDigest := scanbase.ComputePassRootResultDigest(scan.AssessmentID, rootScans)
+	resultDigest := scanbase.ComputePassRootResultDigest(passID, rootScans)
 	invRev, err := scanfindings.InventoryRevision(rootScans)
 	if err != nil {
-		invRev = ""
+		return err
 	}
-	sessionID := strings.TrimSpace(scan.SessionID)
-	if sessionID == "" {
-		if boundSessions, sErr := p.c.fullPasses.SessionIDsForPass(ctx, scan.AssessmentID); sErr == nil && len(boundSessions) > 0 {
-			sessionID = boundSessions[0]
+	boundSessions, err := c.fullPasses.SessionIDsForPass(ctx, passID)
+	if err != nil {
+		return err
+	}
+	if sid := strings.TrimSpace(fallbackSessionID); sid != "" {
+		seen := false
+		for _, existing := range boundSessions {
+			if existing == sid {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			boundSessions = append(boundSessions, sid)
 		}
 	}
-	audience := ""
-	if p.c.ProofAudience != nil {
-		audience = p.c.ProofAudience(ctx, sessionID, scan.AssessmentID)
-	} else if sessionID != "" {
-		audience = scanbase.BoundAudience(sessionID, "workflow")
+	if len(boundSessions) == 0 {
+		return nil
 	}
-	proof := scanbase.PassProof{
-		Operation:         "scan_totals_for_pass",
-		ResultDigest:      resultDigest,
-		Audience:          audience,
-		PassID:            scan.AssessmentID,
-		RootID:            root.RootID,
-		RootIncarnation:   root.Incarnation,
-		InventoryRevision: invRev,
-		ScopeComplete:     allComplete,
-		Withheld:          false,
-		IsSubtotal:        !allComplete,
+	existingByAudience := map[string]bool{}
+	if missingOnly {
+		existingProofs, lErr := c.fullPasses.ListPassRootProofs(ctx, passID)
+		if lErr != nil {
+			return lErr
+		}
+		for _, ep := range existingProofs {
+			if ep.RootID == root.RootID {
+				existingByAudience[ep.Audience] = true
+			}
+		}
 	}
-	proof.Digest = scanbase.ComputeProofDigest(proof)
-	if err := p.c.fullPasses.RecordPassRootProof(ctx, scanbase.PassRootProof{
-		PassID:            scan.AssessmentID,
-		RootID:            root.RootID,
-		Incarnation:       root.Incarnation,
-		Operation:         proof.Operation,
-		ResultDigest:      proof.ResultDigest,
-		InventoryRevision: proof.InventoryRevision,
-		Audience:          proof.Audience,
-		Complete:          allComplete,
-		Withheld:          false,
-		ProofDigest:       proof.Digest,
-	}); err != nil {
-		slog.WarnContext(ctx, "record pass root proof", "pass_id", scan.AssessmentID, "root_id", root.RootID, "error", err)
+	var firstErr error
+	for _, sid := range boundSessions {
+		audience := ""
+		if c.ProofAudience != nil {
+			audience = c.ProofAudience(ctx, sid, passID)
+		} else {
+			audience = scanbase.BoundAudience(sid, "workflow")
+		}
+		if audience == "" {
+			continue
+		}
+		if missingOnly && existingByAudience[audience] {
+			continue
+		}
+		visible := c.RootVisible == nil || c.RootVisible(ctx, sid, root.RootID)
+		withheld := !visible
+		scopeComplete := allComplete && visible
+		proof := scanbase.PassProof{
+			Operation:         "scan_totals_for_pass",
+			ResultDigest:      resultDigest,
+			Audience:          audience,
+			PassID:            passID,
+			RootID:            root.RootID,
+			RootIncarnation:   root.Incarnation,
+			InventoryRevision: invRev,
+			ScopeComplete:     scopeComplete,
+			Withheld:          withheld,
+			IsSubtotal:        !scopeComplete || withheld,
+		}
+		proof.Digest = scanbase.ComputeProofDigest(proof)
+		row := scanbase.PassRootProof{
+			PassID:            passID,
+			RootID:            root.RootID,
+			Incarnation:       root.Incarnation,
+			Operation:         proof.Operation,
+			ResultDigest:      proof.ResultDigest,
+			InventoryRevision: proof.InventoryRevision,
+			Audience:          proof.Audience,
+			Complete:          scopeComplete,
+			Withheld:          withheld,
+			ProofDigest:       proof.Digest,
+		}
+		if c.ProofPersistHook != nil {
+			if hookErr := c.ProofPersistHook(ctx, row); hookErr != nil {
+				if firstErr == nil {
+					firstErr = hookErr
+				}
+				continue
+			}
+		}
+		if err := c.fullPasses.RecordPassRootProof(ctx, row); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
+	return firstErr
 }
 
 // An empty registry result can indicate a read failure; unknown selection preserves the series.

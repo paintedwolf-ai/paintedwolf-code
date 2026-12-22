@@ -361,6 +361,22 @@ func (s *FullPassStore) FullPassOwed(ctx context.Context, canonicalPath string) 
 
 // FullPassOwedForSession reports whether a full pass the session requested still has
 // scanners waiting to start or finish.
+// PassScans returns all durable code_scans rows linked to passID across all roots.
+func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.CodeScan, error) {
+	if s == nil || s.tx.queries == nil || strings.TrimSpace(passID) == "" {
+		return nil, nil
+	}
+	rows, err := s.tx.queries.ListFullPassScans(ctx, strings.TrimSpace(passID))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.CodeScan, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, *codeScanFromRow(row))
+	}
+	return out, nil
+}
+
 // SessionIDsForPass returns the bound session IDs for passID in deterministic
 // binding order.
 func (s *FullPassStore) SessionIDsForPass(ctx context.Context, passID string) ([]string, error) {
@@ -488,9 +504,11 @@ var ErrNoScannerAvailable = errors.New("no selected scanner is available for thi
 
 // FullScanContext binds a full pass to who asked for it.
 type FullScanContext struct {
-	SessionID     string
-	WorkflowRunID string
-	RequiredRoots []RequiredRoot
+	SessionID           string
+	WorkflowRunID       string
+	ProjectID           string
+	RequiredRoots       []RequiredRoot
+	AdditionalRootPaths []string
 }
 
 type FullScanRequester interface {

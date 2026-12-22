@@ -13,5 +13,5 @@ CREATE TABLE IF NOT EXISTS scan_pass_root_proofs (
     withheld INTEGER NOT NULL DEFAULT 0 CHECK (withheld IN (0, 1)),
     proof_digest TEXT NOT NULL DEFAULT '',
     recorded_at TEXT NOT NULL,
-    PRIMARY KEY (pass_id, root_id)
+    PRIMARY KEY (pass_id, root_id, audience)
 ) STRICT, WITHOUT ROWID;

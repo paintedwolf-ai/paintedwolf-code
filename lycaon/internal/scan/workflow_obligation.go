@@ -50,10 +50,12 @@ type WorkflowObligation struct {
 	Full     FullScanRequester
 	Runs     WorkflowRunLookup
 	Projects      ProjectDirLookup
-	History       FindingHistoryReader
-	Params        func(ctx context.Context, workflowRunID, phase, kind string) (map[string]any, error)
-	RootForPath   RootPathIdentity
-	ProofAudience WorkflowProofAudience
+	History         FindingHistoryReader
+	Params          func(ctx context.Context, workflowRunID, phase, kind string) (map[string]any, error)
+	RootForPath     RootPathIdentity
+	RootsForPath    func(ctx context.Context, canonicalPath string) []string
+	ProofAudience   WorkflowProofAudience
+	ReconcileProofs func(ctx context.Context, passID string) error
 }
 
 // FindingHistoryReader counts what a project's deltas introduced.
@@ -113,6 +115,7 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 	if run != nil {
 		bind.WorkflowRunID = run.ID
 		bind.SessionID = strings.TrimSpace(run.SessionID)
+		bind.ProjectID = strings.TrimSpace(run.ProjectID)
 	}
 	scanners := ListSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
 	if len(scanners) == 0 {
@@ -318,76 +321,26 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 	return out, nil
 }
 
-// verifyPassGateOnCompletion checks durable per-root proofs against the pass's
-// frozen required roots and independently computed per-root expectations before
-// allowing a workflow scan obligation to complete.
+// verifyPassGateOnCompletion checks durable per-root proofs for every pass
+// bound to the workflow run against its frozen required roots and independently
+// computed per-root expectations before allowing completion. Missing listers or
+// pass records fail closed; genuine historical rows without frozen required
+// roots remain distinguishable.
 func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, workflowRunID string, passes []FullPass, scans []api.CodeScan) error {
 	if len(passes) == 0 {
 		return nil
 	}
 	lister, ok := o.Passes.(PassRecordLister)
 	if !ok {
-		return nil
+		return &GateProofError{Reason: "pass_records_unavailable"}
 	}
-	passID := passes[0].ID
 	records, err := lister.ListAllPasses(ctx)
 	if err != nil {
 		return err
 	}
-	var passRec *PassRecord
-	for i := range records {
-		if records[i].PassID == passID {
-			passRec = &records[i]
-			break
-		}
-	}
-	if passRec == nil || !passRec.HasFrozenRoots {
-		// Historical rows without frozen required roots do not carry multi-root
-		// proof requirements.
-		return nil
-	}
-	storedProofs, err := lister.ListPassRootProofs(ctx, passID)
-	if err != nil {
-		return err
-	}
-	proofs := make([]PassProof, 0, len(storedProofs))
-	for _, sp := range storedProofs {
-		proofs = append(proofs, PassProof{
-			Operation:         sp.Operation,
-			ResultDigest:      sp.ResultDigest,
-			Audience:          sp.Audience,
-			PassID:            sp.PassID,
-			RootID:            sp.RootID,
-			RootIncarnation:   sp.Incarnation,
-			InventoryRevision: sp.InventoryRevision,
-			ScopeComplete:     sp.Complete,
-			Withheld:          sp.Withheld,
-			IsSubtotal:        !sp.Complete || sp.Withheld,
-			Digest:            sp.ProofDigest,
-		})
-	}
-	scansByRoot := map[string][]api.CodeScan{}
-	for _, sc := range scans {
-		if sc.AssessmentID != passID {
-			continue
-		}
-		if o.RootForPath != nil {
-			if rootID, found := o.RootForPath(ctx, sc.CanonicalPath); found && rootID != "" {
-				scansByRoot[rootID] = append(scansByRoot[rootID], sc)
-			}
-		}
-	}
-	expectedResults := make(map[string]string, len(passRec.RequiredRoots))
-	expectedRevisions := make(map[string]string, len(passRec.RequiredRoots))
-	for _, req := range passRec.RequiredRoots {
-		if rootScans := scansByRoot[req.RootID]; len(rootScans) > 0 {
-			expectedResults[req.RootID] = ComputePassRootResultDigest(passID, rootScans)
-			rev, revErr := scanfindings.InventoryRevision(rootScans)
-			if revErr != nil {
-				return revErr
-			}
-			expectedRevisions[req.RootID] = rev
-		}
+	recordByID := make(map[string]PassRecord, len(records))
+	for _, r := range records {
+		recordByID[r.PassID] = r
 	}
 	audience := ""
 	if o.ProofAudience != nil {
@@ -397,12 +350,124 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 			audience = BoundAudience(run.SessionID, "workflow")
 		}
 	}
-	return VerifyProjectWideGate(*passRec, proofs, GateExpectation{
-		Operation:             "scan_totals_for_pass",
-		Audience:              audience,
-		ExpectedRootResults:   expectedResults,
-		ExpectedRootRevisions: expectedRevisions,
-	})
+	for _, fp := range passes {
+		passID := fp.ID
+		passRec, exists := recordByID[passID]
+		if !exists {
+			return &GateProofError{Reason: "pass_record_missing"}
+		}
+		if !passRec.HasFrozenRoots {
+			// Genuine historical row without frozen required roots.
+			continue
+		}
+		storedProofs, err := lister.ListPassRootProofs(ctx, passID)
+		if err != nil {
+			return err
+		}
+		// If a transient persistence error left proofs missing for this recipient
+		// on a settled pass, invoke durable reconciliation once and re-read.
+		if o.ReconcileProofs != nil && countProofsForAudience(storedProofs, audience) < len(passRec.RequiredRoots) {
+			if rErr := o.ReconcileProofs(ctx, passID); rErr == nil {
+				if refreshed, lErr := lister.ListPassRootProofs(ctx, passID); lErr == nil {
+					storedProofs = refreshed
+				}
+				if refreshedRecs, lErr := lister.ListAllPasses(ctx); lErr == nil {
+					for _, r := range refreshedRecs {
+						if r.PassID == passID {
+							passRec = r
+							break
+						}
+					}
+				}
+			}
+		}
+		// Filter strictly to the requesting recipient's bound audience so another
+		// recipient's proof cannot satisfy this workflow gate.
+		proofs := make([]PassProof, 0, len(passRec.RequiredRoots))
+		for _, sp := range storedProofs {
+			if audience != "" && sp.Audience != audience {
+				continue
+			}
+			proofs = append(proofs, PassProof{
+				Operation:         sp.Operation,
+				ResultDigest:      sp.ResultDigest,
+				Audience:          sp.Audience,
+				PassID:            sp.PassID,
+				RootID:            sp.RootID,
+				RootIncarnation:   sp.Incarnation,
+				InventoryRevision: sp.InventoryRevision,
+				ScopeComplete:     sp.Complete,
+				Withheld:          sp.Withheld,
+				IsSubtotal:        !sp.Complete || sp.Withheld,
+				Digest:            sp.ProofDigest,
+			})
+		}
+		frozenSet := make(map[string]bool, len(passRec.RequiredRoots))
+		for _, req := range passRec.RequiredRoots {
+			frozenSet[req.RootID] = true
+		}
+		scansByRoot := map[string][]api.CodeScan{}
+		for _, sc := range scans {
+			if sc.AssessmentID != passID {
+				continue
+			}
+			if rootID, found := o.resolveScanRootForPass(ctx, sc.CanonicalPath, frozenSet); found {
+				scansByRoot[rootID] = append(scansByRoot[rootID], sc)
+			}
+		}
+		expectedResults := make(map[string]string, len(passRec.RequiredRoots))
+		expectedRevisions := make(map[string]string, len(passRec.RequiredRoots))
+		for _, req := range passRec.RequiredRoots {
+			if rootScans := scansByRoot[req.RootID]; len(rootScans) > 0 {
+				expectedResults[req.RootID] = ComputePassRootResultDigest(passID, rootScans)
+				rev, revErr := scanfindings.InventoryRevision(rootScans)
+				if revErr != nil {
+					return revErr
+				}
+				expectedRevisions[req.RootID] = rev
+			}
+		}
+		if err := VerifyProjectWideGate(passRec, proofs, GateExpectation{
+			Operation:             "scan_totals_for_pass",
+			Audience:              audience,
+			ExpectedRootResults:   expectedResults,
+			ExpectedRootRevisions: expectedRevisions,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func countProofsForAudience(proofs []PassRootProof, audience string) int {
+	n := 0
+	for _, p := range proofs {
+		if audience == "" || p.Audience == audience {
+			n++
+		}
+	}
+	return n
+}
+
+func (o *WorkflowObligation) resolveScanRootForPass(ctx context.Context, canonicalPath string, frozenSet map[string]bool) (string, bool) {
+	if o.RootsForPath != nil {
+		var matched []string
+		for _, cand := range o.RootsForPath(ctx, canonicalPath) {
+			if frozenSet[cand] {
+				matched = append(matched, cand)
+			}
+		}
+		if len(matched) == 1 {
+			return matched[0], true
+		}
+		return "", false
+	}
+	if o.RootForPath != nil {
+		if rootID, ok := o.RootForPath(ctx, canonicalPath); ok && frozenSet[rootID] {
+			return rootID, true
+		}
+	}
+	return "", false
 }
 
 func WorkflowEvidenceDigest(ledger WorkflowRunScanLister) func(ctx context.Context, workflowRunID string) string {

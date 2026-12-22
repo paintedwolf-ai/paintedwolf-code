@@ -84,40 +84,33 @@ func (b *serveBuilder) wireScan() error {
 		b.worker.merge.Scans = b.scanning.Cadence
 	}
 	if b.scanning.Cadence != nil && b.storage.Projects != nil {
-		b.scanning.Cadence.RootResolver = func(ctx context.Context, canonicalPath string) ([]scanbase.RequiredRoot, error) {
+		b.scanning.Cadence.RootResolver = func(ctx context.Context, projectID, canonicalPath string) ([]scanbase.RequiredRoot, error) {
 			projects, err := b.storage.Projects.List(ctx)
 			if err != nil {
 				return nil, err
 			}
-			for _, p := range projects {
-				matched := false
-				roots := make([]scanbase.RequiredRoot, 0, len(p.Roots))
-				for _, r := range p.Roots {
-					cp, cErr := scanbase.CanonicalPath(r.Path)
-					if cErr != nil {
-						cp = r.Path
+			if projectID != "" {
+				for _, p := range projects {
+					if p.ID != projectID {
+						continue
 					}
-					if cp == canonicalPath {
-						matched = true
+					roots := make([]scanbase.RequiredRoot, 0, len(p.Roots))
+					for _, r := range p.Roots {
+						if r.ID != "" {
+							roots = append(roots, scanbase.RequiredRoot{
+								RootID:      r.ID,
+								Incarnation: strconv.Itoa(p.RootsGeneration),
+							})
+						}
 					}
-					if r.ID != "" {
-						roots = append(roots, scanbase.RequiredRoot{
-							RootID:      r.ID,
-							Incarnation: strconv.Itoa(p.RootsGeneration),
-						})
-					}
-				}
-				if matched {
 					return roots, nil
 				}
+				return nil, nil
 			}
-			return nil, nil
-		}
-		b.scanning.Cadence.RootIdentity = func(ctx context.Context, canonicalPath string) (scanbase.RequiredRoot, bool) {
-			projects, err := b.storage.Projects.List(ctx)
-			if err != nil {
-				return scanbase.RequiredRoot{}, false
-			}
+			// Without an explicit requesting project, resolve only the single
+			// matching root when ownership is unambiguous; never guess the first
+			// project when multiple projects share canonicalPath.
+			var matched []scanbase.RequiredRoot
 			for _, p := range projects {
 				for _, r := range p.Roots {
 					cp, cErr := scanbase.CanonicalPath(r.Path)
@@ -125,23 +118,85 @@ func (b *serveBuilder) wireScan() error {
 						cp = r.Path
 					}
 					if cp == canonicalPath && r.ID != "" {
-						return scanbase.RequiredRoot{
+						matched = append(matched, scanbase.RequiredRoot{
 							RootID:      r.ID,
 							Incarnation: strconv.Itoa(p.RootsGeneration),
-						}, true
+						})
 					}
 				}
 			}
+			if len(matched) == 1 {
+				return matched, nil
+			}
+			return nil, nil
+		}
+		b.scanning.Cadence.RootIdentity = func(ctx context.Context, projectID, canonicalPath string) (scanbase.RequiredRoot, bool) {
+			projects, err := b.storage.Projects.List(ctx)
+			if err != nil {
+				return scanbase.RequiredRoot{}, false
+			}
+			var matched []scanbase.RequiredRoot
+			for _, p := range projects {
+				if projectID != "" && p.ID != projectID {
+					continue
+				}
+				for _, r := range p.Roots {
+					cp, cErr := scanbase.CanonicalPath(r.Path)
+					if cErr != nil {
+						cp = r.Path
+					}
+					if cp == canonicalPath && r.ID != "" {
+						matched = append(matched, scanbase.RequiredRoot{
+							RootID:      r.ID,
+							Incarnation: strconv.Itoa(p.RootsGeneration),
+						})
+					}
+				}
+			}
+			if len(matched) == 1 {
+				return matched[0], true
+			}
 			return scanbase.RequiredRoot{}, false
+		}
+		b.scanning.Cadence.RootIdentities = func(ctx context.Context, canonicalPath string) []scanbase.RequiredRoot {
+			projects, err := b.storage.Projects.List(ctx)
+			if err != nil {
+				return nil
+			}
+			var out []scanbase.RequiredRoot
+			for _, p := range projects {
+				for _, r := range p.Roots {
+					cp, cErr := scanbase.CanonicalPath(r.Path)
+					if cErr != nil {
+						cp = r.Path
+					}
+					if cp == canonicalPath && r.ID != "" {
+						out = append(out, scanbase.RequiredRoot{
+							RootID:      r.ID,
+							Incarnation: strconv.Itoa(p.RootsGeneration),
+						})
+					}
+				}
+			}
+			return out
 		}
 		b.scanning.Cadence.ProofAudience = func(_ context.Context, sessionID, _ string) string {
 			return scanbase.BoundAudience(sessionID, "workflow")
 		}
 		if b.scanning.Obligation != nil {
 			b.scanning.Obligation.RootForPath = func(ctx context.Context, canonicalPath string) (string, bool) {
-				root, ok := b.scanning.Cadence.RootIdentity(ctx, canonicalPath)
+				root, ok := b.scanning.Cadence.RootIdentity(ctx, "", canonicalPath)
 				return root.RootID, ok
 			}
+			b.scanning.Obligation.RootsForPath = func(ctx context.Context, canonicalPath string) []string {
+				roots := b.scanning.Cadence.RootIdentities(ctx, canonicalPath)
+				out := make([]string, 0, len(roots))
+				for _, r := range roots {
+					out = append(out, r.RootID)
+				}
+				return out
+			}
+			b.scanning.Obligation.ReconcileProofs = b.scanning.Cadence.ReconcilePassRootProofs
 		}
 	}
 	scanProvider := &scanrecords.Provider{

@@ -29,13 +29,13 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	testutil.FailErr(t, "CanonicalPath", err)
 
 	svc, store := newTestCadenceOn(t, clock, rawDB)
-	svc.RootResolver = func(_ context.Context, cp string) ([]scanbase.RequiredRoot, error) {
+	svc.RootResolver = func(_ context.Context, _, cp string) ([]scanbase.RequiredRoot, error) {
 		if cp == canonical {
 			return []scanbase.RequiredRoot{{RootID: "root-app", Incarnation: "inc-1"}}, nil
 		}
 		return nil, nil
 	}
-	svc.RootIdentity = func(_ context.Context, cp string) (scanbase.RequiredRoot, bool) {
+	svc.RootIdentity = func(_ context.Context, _, cp string) (scanbase.RequiredRoot, bool) {
 		if cp == canonical {
 			return scanbase.RequiredRoot{RootID: "root-app", Incarnation: "inc-1"}, true
 		}
