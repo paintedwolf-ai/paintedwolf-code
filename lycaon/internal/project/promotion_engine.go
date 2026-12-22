@@ -47,6 +47,34 @@ func (e *PromotionStepError) Error() string { return e.Err.Error() }
 
 func (e *PromotionStepError) Unwrap() error { return e.Err }
 
+type promotionStoreError struct {
+	op  string
+	err error
+}
+
+func (e *promotionStoreError) Error() string {
+	return fmt.Sprintf("%s: %v", e.op, e.err)
+}
+
+func (e *promotionStoreError) Unwrap() error { return e.err }
+
+func wrapPromotionStoreError(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrPromotionPhase) || errors.Is(err, ErrPromotionNotFound) || errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return &promotionStoreError{op: op, err: err}
+}
+
+func isPromotionStoreFailure(err error) bool {
+	var storeErr *promotionStoreError
+	return errors.As(err, &storeErr) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded)
+}
+
 func promotionRecoveryCode(err error) PromotionRecoveryCode {
 	switch {
 	case errors.Is(err, ErrPromotionDraftChanged):
@@ -99,6 +127,9 @@ func (e *PromotionEngine) Run(ctx context.Context, projectID string) (*Project, 
 				promotion.SourceSHA256, promotion.ManifestSHA256, code, err.Error(),
 			); advErr != nil && !errors.Is(advErr, ErrPromotionPhase) && !errors.Is(advErr, ErrPromotionNotFound) {
 				return nil, fmt.Errorf("record promotion failure (%w): %w", err, advErr)
+			}
+			if isPromotionStoreFailure(err) {
+				return nil, err
 			}
 			return nil, &PromotionStepError{Phase: promotion.Phase, Code: code, Err: err}
 		}
@@ -188,7 +219,7 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	_, err = e.registry.AdvancePromotion(
 		ctx, promotion.ProjectID, PromotionQueued, PromotionStaged, sourceDigest, digest, PromotionRecoveryNone, "",
 	)
-	return err
+	return wrapPromotionStoreError("advance promotion to staged", err)
 }
 
 func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) error {
@@ -252,7 +283,7 @@ func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) err
 		ctx, promotion.ProjectID, PromotionStaged, PromotionInstalled,
 		promotion.SourceSHA256, digest, PromotionRecoveryNone, "",
 	)
-	return err
+	return wrapPromotionStoreError("advance promotion to installed", err)
 }
 
 func (e *PromotionEngine) commit(ctx context.Context, promotion *Promotion) (*Project, error) {
@@ -266,13 +297,17 @@ func (e *PromotionEngine) commit(ctx context.Context, promotion *Promotion) (*Pr
 	if digest != promotion.ManifestSHA256 {
 		return nil, fmt.Errorf("installed workspace changed before commit")
 	}
-	return e.registry.CommitPromotion(ctx, promotion.ProjectID)
+	p, err := e.registry.CommitPromotion(ctx, promotion.ProjectID)
+	if err != nil {
+		return nil, wrapPromotionStoreError("commit promotion", err)
+	}
+	return p, nil
 }
 
 func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*Project, error) {
 	p, err := e.registry.Get(ctx, promotion.ProjectID)
 	if err != nil {
-		return nil, err
+		return nil, wrapPromotionStoreError("load committed promotion project", err)
 	}
 	root, ok := rootByID(p.Roots, promotion.RootID)
 	if !ok || root.Kind != RootKindAttached || !SamePath(root.Path, promotion.DestinationPath) {
@@ -286,7 +321,7 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 		return nil, err
 	}
 	if err := e.registry.DeletePromotion(ctx, promotion.ProjectID, residual); err != nil {
-		return nil, err
+		return nil, wrapPromotionStoreError("delete promotion", err)
 	}
 	p.Promotion = nil
 	p.PromotionResidual = residual
@@ -338,7 +373,7 @@ func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Pr
 		}
 		if strings.TrimSpace(promotion.DraftIdentity) == "" {
 			if err := e.registry.RecordPromotionDraftIdentity(ctx, promotion.ProjectID, identityBefore); err != nil {
-				return nil, err
+				return nil, wrapPromotionStoreError("record promotion draft identity", err)
 			}
 			promotion.DraftIdentity = identityBefore
 		}
@@ -369,7 +404,7 @@ func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Pr
 	}
 	if !promotion.DraftMoved {
 		if err := e.registry.MarkPromotionDraftMoved(ctx, promotion.ProjectID); err != nil {
-			return nil, err
+			return nil, wrapPromotionStoreError("mark promotion draft moved", err)
 		}
 		promotion.DraftMoved = true
 	}

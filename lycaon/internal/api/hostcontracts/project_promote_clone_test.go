@@ -389,3 +389,105 @@ type failingStoreRegistry struct {
 func (r failingStoreRegistry) ListPromotions(context.Context) ([]project.Promotion, error) {
 	return nil, r.err
 }
+
+type failingPromotionOpRegistry struct {
+	project.Registry
+	targetProjectID string
+	commitErr       error
+	deleteErr       error
+}
+
+func (r failingPromotionOpRegistry) CommitPromotion(ctx context.Context, projectID string) (*project.Project, error) {
+	if projectID == r.targetProjectID && r.commitErr != nil {
+		return nil, r.commitErr
+	}
+	return r.Registry.CommitPromotion(ctx, projectID)
+}
+
+func (r failingPromotionOpRegistry) DeletePromotion(ctx context.Context, projectID string, residual *project.PromotionResidual) error {
+	if projectID == r.targetProjectID && r.deleteErr != nil {
+		return r.deleteErr
+	}
+	return r.Registry.DeletePromotion(ctx, projectID, residual)
+}
+
+func TestPromotionRecoveryPropagatesCommitAndDeleteRegistryFailuresWithBusyPeer(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		commitErr error
+		deleteErr error
+	}{
+		{name: "CommitPromotion_fails_while_bookkeeping_succeeds", commitErr: sql.ErrConnDone},
+		{name: "DeletePromotion_fails_while_bookkeeping_succeeds", deleteErr: sql.ErrConnDone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			ctx := t.Context()
+			srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+			engine := srv.Admin.Project.Promotion.PromotionEngine()
+
+			pFail, err := reg.Create(ctx, project.CreateParams{Draft: true})
+			testutil.FailErr(t, "create failing project", err)
+			failSource := pFail.Roots[0].Path
+			testutil.FailErr(t, "seed failing draft", os.WriteFile(filepath.Join(failSource, "fail.txt"), []byte("fail"), 0o600))
+			_, err = engine.Create(ctx, pFail.ID, t.TempDir(), false)
+			testutil.FailErr(t, "queue failing promotion", err)
+
+			pBusy, err := reg.Create(ctx, project.CreateParams{Draft: true})
+			testutil.FailErr(t, "create busy project", err)
+			busySource := pBusy.Roots[0].Path
+			testutil.FailErr(t, "seed busy draft", os.WriteFile(filepath.Join(busySource, "busy.txt"), []byte("busy"), 0o600))
+			_, err = engine.Create(ctx, pBusy.ID, t.TempDir(), false)
+			testutil.FailErr(t, "queue busy promotion", err)
+
+			// Seed an orphan draft sibling to prove destructive follow-on does not run.
+			orphanPath := filepath.Join(filepath.Dir(failSource), "orphan-must-survive")
+			testutil.FailErr(t, "seed orphan", os.MkdirAll(orphanPath, 0o700))
+
+			// Hold pBusy in mutation gate (mixed causes: recoverable busy + structural store error).
+			testutil.FailErr(t, "lock busy project", srv.Admin.Project.Promotion.MutationGate.BeginMutation(pBusy.ID))
+			locked := true
+			defer func() {
+				if locked {
+					srv.Admin.Project.Promotion.MutationGate.EndMutation(pBusy.ID)
+				}
+			}()
+
+			origRegistry := srv.Admin.Project.Promotion.Registry
+			srv.Admin.Project.Promotion.Registry = failingPromotionOpRegistry{
+				Registry:        origRegistry,
+				targetProjectID: pFail.ID,
+				commitErr:       tc.commitErr,
+				deleteErr:       tc.deleteErr,
+			}
+
+			recErr := srv.Admin.Project.Promotion.RecoverPromotions(ctx)
+			if !errors.Is(recErr, sql.ErrConnDone) {
+				t.Fatalf("RecoverPromotions error = %v, want sql.ErrConnDone", recErr)
+			}
+			var stepErr *project.PromotionStepError
+			if errors.As(recErr, &stepErr) {
+				t.Fatalf("RecoverPromotions wrapped structural store failure as PromotionStepError: %v", recErr)
+			}
+			// Zero destructive follow-on: orphan draft must survive because ReconcileDraftRoots was skipped.
+			if _, statErr := os.Lstat(orphanPath); statErr != nil {
+				t.Fatalf("orphan draft was removed during structural store failure: %v", statErr)
+			}
+			// Busy peer remained safely deferred and untouched.
+			if data, readErr := os.ReadFile(filepath.Join(busySource, "busy.txt")); readErr != nil || string(data) != "busy" {
+				t.Fatalf("busy project draft altered: %q err=%v", data, readErr)
+			}
+
+			// Restore healthy registry and release busy project: busy project recovers independently.
+			srv.Admin.Project.Promotion.Registry = origRegistry
+			srv.Admin.Project.Promotion.MutationGate.EndMutation(pBusy.ID)
+			locked = false
+			srv.Admin.Project.Promotion.TryRunPromotion(ctx, pBusy.ID)
+			doneBusy, err := reg.Get(ctx, pBusy.ID)
+			testutil.FailErr(t, "get recovered busy project", err)
+			if doneBusy.IsDraft || doneBusy.Promotion != nil {
+				t.Fatalf("busy project did not recover independently: %#v", doneBusy)
+			}
+		})
+	}
+}

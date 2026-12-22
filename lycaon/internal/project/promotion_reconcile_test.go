@@ -166,3 +166,58 @@ func TestPromotionEngineIsolatesInvalidPathsAndPropagatesStoreFailure(t *testing
 		t.Fatalf("structural store failure was wrapped as PromotionStepError: %v", err)
 	}
 }
+
+type failCommitOrDeleteRegistry struct {
+	Registry
+	commitErr error
+	deleteErr error
+}
+
+func (r *failCommitOrDeleteRegistry) CommitPromotion(ctx context.Context, projectID string) (*Project, error) {
+	if r.commitErr != nil {
+		return nil, r.commitErr
+	}
+	return r.Registry.CommitPromotion(ctx, projectID)
+}
+
+func (r *failCommitOrDeleteRegistry) DeletePromotion(ctx context.Context, projectID string, residual *PromotionResidual) error {
+	if r.deleteErr != nil {
+		return r.deleteErr
+	}
+	return r.Registry.DeletePromotion(ctx, projectID, residual)
+}
+
+func TestPromotionEnginePropagatesCommitAndDeleteStoreFailuresWhenBookkeepingSucceeds(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		commitErr error
+		deleteErr error
+		wantPhase PromotionPhase
+	}{
+		{name: "CommitPromotion", commitErr: sql.ErrConnDone, wantPhase: PromotionInstalled},
+		{name: "DeletePromotion", deleteErr: sql.ErrConnDone, wantPhase: PromotionCommitted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t, nil)
+			wrapped := &failCommitOrDeleteRegistry{
+				Registry:  reg,
+				commitErr: tc.commitErr,
+				deleteErr: tc.deleteErr,
+			}
+			engine := NewPromotionEngine(wrapped, nil)
+			_, err := engine.Run(t.Context(), f.projectID)
+			if !errors.Is(err, sql.ErrConnDone) {
+				t.Fatalf("%s failure = %v, want sql.ErrConnDone", tc.name, err)
+			}
+			var stepErr *PromotionStepError
+			if errors.As(err, &stepErr) {
+				t.Fatalf("%s structural store failure was wrapped as PromotionStepError: %v", tc.name, err)
+			}
+			held, getErr := reg.Get(t.Context(), f.projectID)
+			testutil.FailErr(t, "get project after registry failure", getErr)
+			if held.Promotion == nil || held.Promotion.Phase != tc.wantPhase || held.Promotion.LastError == "" {
+				t.Fatalf("promotion after %s failure = %#v, want phase=%q with recorded LastError", tc.name, held.Promotion, tc.wantPhase)
+			}
+		})
+	}
+}
