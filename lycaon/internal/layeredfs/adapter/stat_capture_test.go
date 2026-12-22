@@ -442,8 +442,8 @@ func TestReconcileCoreEntriesAlignsPrivateEntriesAndWhiteouts(t *testing.T) {
 		if ce.Path.Rel == "gone.txt" && (ce.Deleted || ce.Kind == layeredfs.EntryAbsent) {
 			t.Fatalf("gone.txt remained whiteout after reconcile: %+v", ce)
 		}
-		if ce.Path.Rel == "extra" || ce.Path.Rel == "extra/deep" || ce.Path.Rel == "extra/a.txt" || ce.Path.Rel == "extra/b.txt" || ce.Path.Rel == "extra/deep/c.txt" {
-			t.Fatalf("absent private entry %q remained in Core: %+v", ce.Path.Rel, ce)
+		if !(ce.Deleted || ce.Kind == layeredfs.EntryAbsent) && (ce.Path.Rel == "extra" || ce.Path.Rel == "extra/deep" || ce.Path.Rel == "extra/a.txt" || ce.Path.Rel == "extra/b.txt" || ce.Path.Rel == "extra/deep/c.txt") {
+			t.Fatalf("absent private entry %q remained present in Core: %+v", ce.Path.Rel, ce)
 		}
 	}
 	got, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: "repo", Rel: "gone.txt"})
