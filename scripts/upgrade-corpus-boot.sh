@@ -225,8 +225,12 @@ boot_one() {
   http_code="$(curl -s -o /dev/null -w '%{http_code}' \
     -H "Authorization: Bearer ${token}" \
     "${base}/v1/projects/${project_id}")"
-  if [[ "${http_code}" != "200" ]]; then
+  if [[ "${http_code}" == "404" ]]; then
     echo "fixture ${name}: seeded project missing — re-seed with upgrade:corpus:seed" >&2
+    finish 66
+    return $?
+  elif [[ "${http_code}" != "200" ]]; then
+    echo "fixture ${name}: project lookup failed (HTTP ${http_code})" >&2
     finish 1
     return 1
   fi
@@ -243,13 +247,13 @@ boot_one() {
 
   local msgs tool_hit
   msgs="$(curl -sf -H "Authorization: Bearer ${token}" \
-    "${base}/v1/sessions/${session_id}/messages")"
+    "${base}/v1/sessions/${session_id}/messages")" || { finish 1; return 1; }
   tool_hit="$(jq -r --arg id "${tool_id}" \
-    '.messages[]? | select(.id==$id and .role=="tool") | .id' <<<"${msgs}" | head -n1)"
+    'first(.messages[] | select(.id==$id and .role=="tool") | .id) // empty' <<<"${msgs}")" || { finish 1; return 1; }
   if [[ -z "${tool_hit}" ]]; then
     echo "fixture ${name}: tool_result missing — seed recipe incomplete" >&2
-    finish 1
-    return 1
+    finish 65
+    return $?
   fi
 
   python3 "${ROOT}/scripts/upgrade-corpus-semantics.py" verify --base "${base}" \
