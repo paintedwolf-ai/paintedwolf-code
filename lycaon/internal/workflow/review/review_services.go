@@ -48,6 +48,7 @@ type Verdicts struct {
 	VerdictGrounding          func(context.Context, string, []api.CitationGroundingCitedEvidence, []string, []string) (guidance.VerdictGroundingEval, error)
 	OnGateEvidencePersisted   func(context.Context, string, string, evidence.Record)
 	OnReviewLoopHeld          ReviewLoopHeldHook
+	WorkerJobsSettled         func(ctx context.Context, sessionID string, jobs []string) (bool, error)
 	OnVerdictWorkersAccounted func(ctx context.Context, sessionID, toolCallID string, jobIDs []string) error
 }
 
