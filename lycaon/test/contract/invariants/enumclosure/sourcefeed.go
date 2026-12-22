@@ -35,6 +35,7 @@ var emitterSites = map[sourcefeed.EmitDoor][]emitSite{
 
 var emitDoorRule = invariants.Invariant{
 	Name:    "source-feed-doors-have-emit-sites",
+	Claim:   "Each source feed door has registered emitters that call its declared emission API.",
 	Anchors: emitDoorAnchors(),
 	Check:   checkEmitDoors,
 }

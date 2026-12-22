@@ -14,6 +14,7 @@ var coordinator = []invariants.Invariant{{
 	// A match context carries a workflow only through anchor.RunMatch, which
 	// binds the workflow version.
 	Name:    "match-context-workflow-through-run-match",
+	Claim:   "A match context carries a workflow only through anchor.RunMatch, which binds the workflow version.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/coordinator/anchor", "MatchContext.Workflow"), invariants.Func("internal/coordinator/anchor", "RunMatch")},
 	Exempt:  []invariants.Exemption{{Key: "internal/coordinator/anchor/binding.go:RunMatch", Reason: "the binding constructor itself"}},
 	Check: func(r *invariants.Run) {
@@ -57,6 +58,7 @@ var transcriptPublish = []invariants.Invariant{{
 	// AppendMessages stamps ord and seq onto its variadic slice; publishing
 	// the pre-stamp value would pin the card at the top of the transcript.
 	Name:    "publish-message-append-uses-the-stamped-copy",
+	Claim:   "AppendMessages stamps ord and seq onto its variadic slice, publishing the pre-stamp value would pin the card at the top of the transcript.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/events", "Publisher.PublishMessageAppend"), invariants.Func("internal/session/store", "sqlTranscript.AppendMessages")},
 	Check: func(r *invariants.Run) {
 		publishAppend := invariants.Identity{
@@ -106,6 +108,7 @@ var sleepMovers = []string{
 var coordinatorWaits = []invariants.Invariant{{
 	// Every armed sleep names who ends it.
 	Name:    "enter-sleep-names-its-mover",
+	Claim:   "Every armed sleep names who ends it.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/loopwake", "Waits.EnterSleep"), invariants.Decl("internal/coordinator/loopwake", "SleepMoverHost")},
 	Check: func(r *invariants.Run) {
 		enterSleep := invariants.Identity{
@@ -135,6 +138,7 @@ var coordinatorWaits = []invariants.Invariant{{
 }, {
 	// The sleep deadline moves only where the lease moves with it.
 	Name:    "sleep-deadline-writes-stay-in-the-lease-funnel",
+	Claim:   "The sleep deadline moves only where the lease moves with it.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/coordinator/loopwake")},
 	Exempt: []invariants.Exemption{
 		{Key: "enterSleep", Reason: "arms the sleep and opens its lease"},
@@ -196,6 +200,7 @@ var runtimeLock = []invariants.Invariant{{
 	// Runtime methods snapshot an engine field under depsMu and call it after
 	// Unlock: an engine call re-enters Runtime and would deadlock.
 	Name:    "runtime-methods-release-deps-mu-before-engine-calls",
+	Claim:   "Runtime methods snapshot an engine field under depsMu and call it after Unlock: an engine call re-enters Runtime and would deadlock.",
 	Anchors: runtimeLockAnchors(),
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/coordinator" }, "internal/coordinator") {

@@ -13,6 +13,7 @@ var toolSchemaArgs = []invariants.Invariant{{
 	// Every tool and every schema property, nested and $defs fragments
 	// included, carries a description the model can read.
 	Name:    "tool-schema-properties-are-described",
+	Claim:   "Each tool argument property must declare its description.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/toolschema", "LoadSchemaDirWithOperations")},
 	Check: func(r *invariants.Run) {
 		cfg, err := toolschema.LoadSchemaDirWithOperations(r.Path(schemasDir))

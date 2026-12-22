@@ -87,6 +87,7 @@ const (
 var cartesianInvariants = []invariants.Invariant{
 	{
 		Name: "host-state-matrix-names-only-offered",
+		Claim:   "Host state instructions name only offered tools so guidance follows the current permissions.",
 		Anchors: []invariants.Anchor{
 			personaRenderer,
 			kickRenderer,
@@ -96,6 +97,7 @@ var cartesianInvariants = []invariants.Invariant{
 	},
 	{
 		Name: "python-routing-follows-projected-authority",
+		Claim:   "Python guidance reflects projected authority so restricted commands are never advertised.",
 		Anchors: []invariants.Anchor{
 			invariants.Func("internal/toolfeedback", "publishPythonOARFacts"),
 		},
@@ -107,6 +109,7 @@ var cartesianInvariants = []invariants.Invariant{
 	},
 	{
 		Name: "stock-templates-and-oar-have-no-dead-or-vacuous-branches",
+		Claim:   "All templates named by stock selectors must ship.",
 		Anchors: []invariants.Anchor{
 			invariants.Decl("internal/pongoplain", "BranchRecorder"),
 			invariants.Decl("internal/oar", "RuleBranchRecorder"),
@@ -115,6 +118,7 @@ var cartesianInvariants = []invariants.Invariant{
 	},
 	{
 		Name: "stock-skills-delivered-under-stock-profiles",
+		Claim:   "Each bundled skill reaches its intended profile so the role can use it.",
 		Anchors: []invariants.Anchor{
 			invariants.Func("internal/toolvocab", "SkillToolsOfferedForReader"),
 		},
@@ -122,6 +126,7 @@ var cartesianInvariants = []invariants.Invariant{
 	},
 	{
 		Name: "coordinating-read-only-never-names-mutations-or-false-return",
+		Claim:   "Read-only coordinator guidance excludes mutations and unavailable returns so it respects the active contract.",
 		Anchors: []invariants.Anchor{
 			personaRenderer,
 			kickRenderer,

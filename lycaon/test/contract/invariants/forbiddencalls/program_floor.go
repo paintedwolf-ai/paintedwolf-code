@@ -14,11 +14,13 @@ var programFloor = []invariants.Invariant{{
 	// Settings hold no command-name permission floor; the floor is
 	// confinement facts, never a list of program names.
 	Name:    "no-program-name-floor-under-settings",
+	Claim:   "Settings hold no command-name permission floor, the floor is confinement facts, never a list of program names.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/settings")},
 	Check:   func(r *invariants.Run) { checkProgramNameFloor(r, "internal/settings") },
 }, {
 	// Confinement and project code hold no command-name permission floor.
 	Name:    "no-program-name-floor-under-confine-and-project",
+	Claim:   "Confinement and project code hold no command-name permission floor.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/confine"), invariants.Package("internal/project")},
 	Check:   func(r *invariants.Run) { checkProgramNameFloor(r, "internal/confine", "internal/project") },
 }}
@@ -217,6 +219,7 @@ var templates = []invariants.Invariant{{
 	// carries the tag, resource and context ceilings. The watched render
 	// methods are the exported method set of *pongo2.Template.
 	Name:    "pongo-templates-carry-the-host-ceiling",
+	Claim:   "Pongo templates compile and execute under the host resource limits in pongoplain.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/pongoplain", "Compile"), invariants.Func("internal/pongoplain", "Execute")},
 	Check: func(r *invariants.Run) {
 		render, pongo := pongoTemplateMethods(r)

@@ -547,8 +547,8 @@ github.com/owenrumney/go-sarif/v2 v2.3.3 h1:ubWDJcF5i3L/EIOER+ZyQ03IfplbSU1BLOE2
 github.com/owenrumney/go-sarif/v2 v2.3.3/go.mod h1:MSqMMx9WqlBSY7pXoOZWgEsVB4FDNfhcaXDA1j6Sr+w=
 github.com/package-url/packageurl-go v0.1.7 h1:iFWg6tzAjLA6F/qX3M5nZaiMHJgc+p2zxVyr/fY+sZY=
 github.com/package-url/packageurl-go v0.1.7/go.mod h1:nKAWB8E6uk1MHqiS/lQb9pYBGH2+mdJ2PJc2s50dQY0=
-github.com/paintedwolf-ai/snib v0.2.1-0.20261222161901-1283c0e99120 h1:paZfvhArC98EzGy+KoE8EVA2XFu2jWLnXK8P3q/IjFw=
-github.com/paintedwolf-ai/snib v0.2.1-0.20261222161901-1283c0e99120/go.mod h1:E+O8eQ/9+DwTwTNFo7+Hmc9jrL9uFaaM5+Xaq6F5DbA=
+github.com/paintedwolf-ai/snib v0.2.1-0.20261222162015-bf903fae9105 h1:8fd3GiQwUtzUnwjIOI7e8Hn2aLHaz3YyBk16g4tF9tg=
+github.com/paintedwolf-ai/snib v0.2.1-0.20261222162015-bf903fae9105/go.mod h1:E+O8eQ/9+DwTwTNFo7+Hmc9jrL9uFaaM5+Xaq6F5DbA=
 github.com/pandatix/go-cvss v0.6.4 h1:9w2RCO/Q4UTiJyEgpCHRiVc6CfrsFEnkoX+OtATqKio=
 github.com/pandatix/go-cvss v0.6.4/go.mod h1:/ukvQnYlrKl3o/DVp7/GO2UZyZheuo/maOK0U1nBEhQ=
 github.com/pdfcpu/pdfcpu v0.16.2 h1:x6Y+jOn4Ieu3TZ+B3eNgjS9aLsybm3azz6pEMiZfE2Q=

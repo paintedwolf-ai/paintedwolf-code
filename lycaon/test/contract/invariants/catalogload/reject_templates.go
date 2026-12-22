@@ -21,6 +21,7 @@ var rejectTemplates = []invariants.Invariant{{
 	// A reject template interpolates only facts its literal emission sites
 	// supply; anything else renders empty.
 	Name:    "reject-template-vars-are-supplied",
+	Claim:   "Unconditional rejection variables must come from facts supplied at each applicable emission.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/toolrejection", "CompleteFailureMetadata"), invariants.Func("internal/oarcopy", "FactsFromData")},
 	Check: func(r *invariants.Run) {
 		emissions := map[string][]map[string]bool{}
@@ -97,6 +98,7 @@ var rejectTemplates = []invariants.Invariant{{
 	// A coordinator kick fires on a structural cause, never on reading the
 	// user's words.
 	Name:    "kick-trigger-classes-are-structural",
+	Claim:   "Kick triggers must have a structural class.",
 	Anchors: []invariants.Anchor{invariants.File("lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml")},
 	Check: func(r *invariants.Run) {
 		kicks := 0

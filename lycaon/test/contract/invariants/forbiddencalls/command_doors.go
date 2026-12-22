@@ -35,6 +35,7 @@ var commandDoors = []invariants.Invariant{{
 	// exclusively through ExternalStages.Launch so launch-input verification,
 	// confinement, and policy gates cannot be bypassed by a second dispatch path.
 	Name: "command-external-starts-through-launch-door",
+	Claim:   "External command stages launch through ExternalStages.Launch to preserve execution policy.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/tools/native/command", "ExternalStages.Launch"),
 		invariants.Func("internal/exec", "StartPipelineAsync"),
@@ -59,6 +60,7 @@ var commandDoors = []invariants.Invariant{{
 	// BB10 I13: Portable Command evaluator and runtime packages never credit
 	// editor read bases directly; only the delivery helpers may grant read credit.
 	Name: "command-read-credit-through-delivery-bridge",
+	Claim:   "Only delivery helpers may credit editor reads so undelivered content never changes the read base.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/tools", "RememberCommandSourceDelivery"),
 		invariants.Decl("internal/tools", "EditorDocuments"),

@@ -83,6 +83,7 @@ var agentDoors = []invariants.Invariant{{
 	// Agent code launches through confined launch plans, reaches the network
 	// through outboundhttp and holds credentials only through scoped services.
 	Name: "agent-effects-through-their-doors",
+	Claim:   "Agent code launches through confined launch plans, reaches the network through outboundhttp and holds credentials only through scoped services.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/exec", "HostLaunch"),
 		invariants.Func("internal/gitexec", "WithHostPurpose"),
@@ -132,6 +133,7 @@ var agentDoors = []invariants.Invariant{{
 	// Agent adapters read and change files through ProgramPaths, projectpaths
 	// or fseffect instead of reopening a pathname.
 	Name:    "agent-adapters-reach-files-through-the-door",
+	Claim:   "Agent adapters read and change files through ProgramPaths, projectpaths or fseffect instead of reopening a pathname.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect"), invariants.Package("internal/tools/projectpaths")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/tools/native/command/command_not_found.go:resolvableNeighbours", Reason: "lists PATH directories for command-not-found suggestions; names only, never project content"},
@@ -172,6 +174,7 @@ var catalogReach = []invariants.Invariant{{
 	// Below the device boundaries, code reaches the catalog through a turn
 	// View or WithCatalog.
 	Name:    "extpacks-active-only-at-device-boundaries",
+	Claim:   "Below the device boundaries, code reaches the catalog through a turn View or WithCatalog.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "Active")},
 	Exempt:  deviceCatalogBoundaries,
 	Check: func(r *invariants.Run) {
@@ -188,6 +191,7 @@ var catalogReach = []invariants.Invariant{{
 }, {
 	// A catalog or view is an explicit parameter, never a context value.
 	Name:    "no-context-carried-catalog-or-view",
+	Claim:   "A catalog or view is an explicit parameter, never a context value.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "EffectiveCatalog"), invariants.Decl("internal/catalogview", "View")},
 	Check: func(r *invariants.Run) {
 		withValue := invariants.Identity{Pkg: "context", Name: "WithValue"}
@@ -246,6 +250,7 @@ var packWalkTargets = []invariants.Identity{
 
 var extensionTransactions = []invariants.Invariant{{
 	Name:    "extension-handlers-submit-one-intent",
+	Claim:   "Extension handlers submit one intent so related writes settle together.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/api/extensionadmin/extensions.go"), invariants.Func("internal/extpacks", "PrepareInstall"), invariants.Func("internal/extpacks", "AcquireIntentLocks")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/api/extensionadmin") {
@@ -258,6 +263,7 @@ var extensionTransactions = []invariants.Invariant{{
 	// After resolve, loaders compile from the catalog's captured unit bytes,
 	// so a catalog revision binds what they load.
 	Name:    "pack-content-loaders-compile-from-catalog-bytes",
+	Claim:   "After resolve, loaders compile from the catalog's captured unit bytes, so a catalog revision binds what they load.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "DiscoverStockContent"), invariants.Func("internal/extpacks", "KindDirs")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/prompts/bundled_layout.go", Reason: "reserved `_` template includes have no unit id"},
@@ -292,6 +298,7 @@ var reachMarks = []string{"ReachCommandMutation", "ReachCommandExternalExec", "R
 var promptReader = []invariants.Invariant{{
 	// In internal/prompts only declaredToolProfiles loads tool profiles from disk.
 	Name: "prompts-load-tool-profiles-through-declared-profiles",
+	Claim:   "In internal/prompts only declaredToolProfiles loads tool profiles from disk.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/prompts", "declaredToolProfiles"),
 		invariants.Func("internal/sandbox", "LoadToolProfiles"),
@@ -316,6 +323,7 @@ var promptReader = []invariants.Invariant{{
 }, {
 	// Session and execution packages receive a reader; they never build one.
 	Name:    "session-execution-never-calls-declared-reader",
+	Claim:   "Session and execution packages receive a reader, they never build one.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/prompts", "DeclaredReader")},
 	Check: func(r *invariants.Run) {
 		target := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/prompts", Name: "DeclaredReader"}
@@ -328,6 +336,7 @@ var promptReader = []invariants.Invariant{{
 }, {
 	// Reach marks are produced only by Reader.Held.
 	Name: "reach-marks-produced-by-reader-held",
+	Claim:   "Reach marks are produced only by Reader.Held.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/toolcontract", "ReachMarks"),
 		invariants.Decl("internal/toolcontract", "ReachCommandMutation"),

@@ -41,6 +41,7 @@ var publicationRecovery = []invariants.Invariant{{
 	// Publication recovery replays sealed output publication only; it must not
 	// reach ordinary program execution or process-launch entry points.
 	Name: "publication-recovery-never-reexecutes-or-launches",
+	Claim:   "Publication recovery replays sealed output publication only, it must not reach ordinary program execution or process-launch entry points.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(nativeCommandDir, "ProgramRuntime.RecoverProgramPublications"),
 		invariants.Func(nativeCommandDir, "ProgramRuntime.recoverProgramPublication"),

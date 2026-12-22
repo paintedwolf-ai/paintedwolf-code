@@ -28,15 +28,15 @@ import (
 
 // Family is the closure rule table.
 var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invariant{
-	{Name: "capture-scripts-name-only-catalog-files", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
-	{Name: "evidence-producers-match-fingerprint-arms", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
-	{Name: "summarize-caps-are-read", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
+	{Name: "capture-scripts-name-only-catalog-files", Claim: "Capture scripts use the debug catalog names so redirects reach the intended files.", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
+	{Name: "evidence-producers-match-fingerprint-arms", Claim: "Every evidence producer has a matching fingerprint branch so its records can be identified.", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
+	{Name: "summarize-caps-are-read", Claim: "Production code reads each active summary cap so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
 		{Key: "Version", Reason: "the schema version LoadCaps checks"},
 	}, Check: summarizeCapsAreRead},
-	{Name: "event-topics-have-publish-sites", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
-	{Name: "scanner-assets-live-where-the-host-reads-them", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
-	{Name: "launch-workflows-are-in-the-product-catalog", Anchors: []invariants.Anchor{invariants.Decl("internal/workflow/catalog", "Resolver.ListResolved")}, Check: launchWorkflowsAreInTheProductCatalog},
-	{Name: "ambient-attach-is-a-bijection", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ValidateAmbientAttachBijection")}, Check: ambientAttachIsABijection},
+	{Name: "event-topics-have-publish-sites", Claim: "Every event topic has a production publisher so subscribers do not wait for an impossible event.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
+	{Name: "scanner-assets-live-where-the-host-reads-them", Claim: "Runtime scanner assets stay outside guidance packs so the host can find them after installation.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
+	{Name: "launch-workflows-are-in-the-product-catalog", Claim: "Launchable workflows declare their triggers and topology in the catalog so users can start them from the command menu.", Anchors: []invariants.Anchor{invariants.Decl("internal/workflow/catalog", "Resolver.ListResolved")}, Check: launchWorkflowsAreInTheProductCatalog},
+	{Name: "ambient-attach-is-a-bijection", Claim: "Only implement@1.0.0 declares session creation attachment and ambient manifests correspond one to one with the registry.", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ValidateAmbientAttachBijection")}, Check: ambientAttachIsABijection},
 }}
 
 var scriptWord = regexp.MustCompile(`[A-Za-z0-9._/-]+`)

@@ -26,14 +26,14 @@ const (
 )
 
 var enumRules = []invariants.Invariant{
-	{Name: "background-termination-reasons-match-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.Decl("internal/bgprocess", "TerminationReason")}, Check: backgroundTerminationReasonsMatch},
-	{Name: "held-jobs-preserve-stop-reasons-across-registration", Anchors: []invariants.Anchor{openAPI, invariants.Decl("internal/tools/native/command", "ProgramSupervisor.StartJob")}, Check: heldJobsPreserveStopReasons},
+	{Name: "background-termination-reasons-match-the-wire", Claim: "Termination constants and wire values must agree.", Anchors: []invariants.Anchor{openAPI, invariants.Decl("internal/bgprocess", "TerminationReason")}, Check: backgroundTerminationReasonsMatch},
+	{Name: "held-jobs-preserve-stop-reasons-across-registration", Claim: "Held jobs preserve their stop reason across registration so callers receive the original cause.", Anchors: []invariants.Anchor{openAPI, invariants.Decl("internal/tools/native/command", "ProgramSupervisor.StartJob")}, Check: heldJobsPreserveStopReasons},
 
-	{Name: "string-enums-match-openapi-and-types", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Check: stringEnumsMatch},
-	{Name: "redaction-sources-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
-	{Name: "scanner-slots-match-go", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath)}, Check: scannerSlotsMatchGo},
-	{Name: "wait-triggers-agree", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitLabelsPath)}, Check: waitTriggersAgree},
-	{Name: "verdict-coverage-matches-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml")}, Check: verdictCoverageMatchesTheWire},
+	{Name: "string-enums-match-openapi-and-types", Claim: "Published enums have matching Go, OpenAPI and TypeScript members.", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Check: stringEnumsMatch},
+	{Name: "redaction-sources-match-the-wire", Claim: "Internal redaction sources have wire values.", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
+	{Name: "scanner-slots-match-go", Claim: "Scanner labels and order match Go declarations.", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath)}, Check: scannerSlotsMatchGo},
+	{Name: "wait-triggers-agree", Claim: "Wait kinds agree across the schema, triggers and Den labels.", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitLabelsPath)}, Check: waitTriggersAgree},
+	{Name: "verdict-coverage-matches-the-wire", Claim: "Verdict coverage properties and required sets agree with the wire.", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml")}, Check: verdictCoverageMatchesTheWire},
 }
 
 func wireSchemas(r *invariants.Run) invariants.Document {

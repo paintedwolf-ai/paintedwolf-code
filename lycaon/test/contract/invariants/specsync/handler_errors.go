@@ -32,6 +32,7 @@ const (
 
 var handlerErrorRules = []invariants.Invariant{{
 	Name:    "handlers-emit-only-declared-errors",
+	Claim:   "Handler errors and details match operation declarations and notice contexts.",
 	Anchors: []invariants.Anchor{openAPI, routeDoor, invariants.Dir(userNoticesDir)},
 	Check:   handlersEmitOnlyDeclaredErrors,
 }}

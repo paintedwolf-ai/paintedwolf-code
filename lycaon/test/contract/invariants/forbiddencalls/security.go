@@ -14,6 +14,7 @@ var security = []invariants.Invariant{{
 	// Every protected settings file joined under the overlay directory is a
 	// registered basename, so the floor covers it.
 	Name:    "settings-overlay-basenames-are-registered",
+	Claim:   "Every protected settings file joined under the overlay directory is a registered basename, so the floor covers it.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/settingsoverlay", "SettingsOverlayBasenames")},
 	Check: func(r *invariants.Run) {
 		registered := settingsoverlay.SettingsOverlayBasenames()
@@ -40,6 +41,7 @@ var security = []invariants.Invariant{{
 }, {
 	// Capability preflight gates on Contract.Supports, never a tool name.
 	Name:    "capability-preflight-never-gates-on-a-tool-name",
+	Claim:   "Capability preflight gates on Contract.Supports, never a tool name.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/toolcontract")},
 	Check: func(r *invariants.Run) {
 		files := r.GoFiles(func(f *invariants.GoFile) bool {
@@ -54,6 +56,7 @@ var security = []invariants.Invariant{{
 	// Equivalence classes document a pack; the matcher, selection and rule
 	// code never read them, so they cannot widen a match.
 	Name: "detection-pack-matcher-ignores-equivalents",
+	Claim:   "Equivalence classes document a pack and stay out of match selection so they cannot widen a match.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/detectionpack", "Pack.Equivalents"),
 		invariants.GoPath("internal/detectionpack/matcher.go"),
@@ -75,6 +78,7 @@ var security = []invariants.Invariant{{
 	// Command matching belongs to detection packs and the human rule matcher;
 	// settings code adds no new command or argv pattern matching.
 	Name:    "settings-adds-no-command-matchers",
+	Claim:   "Command matching stays in detection packs and the human rule matcher so settings cannot create a second policy.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/settings", "MatchCommandPattern")},
 	Check: func(r *invariants.Run) {
 		matcherTargets := []invariants.Identity{
@@ -126,6 +130,7 @@ var approvalMint = []invariants.Invariant{{
 	// A tool_approval checkpoint is minted on reviewed seams only, so one
 	// gate decides every interruption.
 	Name:    "approvals-have-one-mint-seam",
+	Claim:   "A tool_approval checkpoint is minted on reviewed seams only, so one gate decides every interruption.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/hitl", "CheckpointRequest"), invariants.Decl("pkg/api", "CheckpointKindToolApproval")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/toolexecution/executor_tool_approval.go", Reason: "the executor's raise-and-wait seam"},
@@ -168,6 +173,7 @@ var runnerNeutrality = []invariants.Invariant{{
 	// The command runner treats every program alike: no package-manager
 	// environment or classifier, in code or in comments that would guide one.
 	Name:    "exec-command-runner-has-no-package-manager-special-cases",
+	Claim:   "The command runner treats every program alike: no package-manager environment or classifier, in code or in comments that would guide one.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/exec"), invariants.Package("internal/hostcmd")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/exec", "internal/hostcmd") {
@@ -182,6 +188,7 @@ var runnerNeutrality = []invariants.Invariant{{
 	// Sensitive-path classification resolves symlinks first, through
 	// (*sensitivepath.Catalog).ClassifyResolved.
 	Name:    "sensitive-path-classification-has-one-source",
+	Claim:   "Sensitive-path classification resolves symlinks first, through (*sensitivepath.Catalog).ClassifyResolved.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sensitivepath", "Catalog.ClassifyResolved")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
@@ -206,6 +213,7 @@ var trustChain = []invariants.Invariant{{
 	// The confined launch pipeline has three inputs. A profile read from the
 	// environment, a staged file or an unknown flag would be a fourth.
 	Name:    "trust-chain-has-closed-inputs",
+	Claim:   "The confined launch pipeline has three inputs.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "CommandWithLaunchMark"), invariants.Func("internal/confine", "runHelper")},
 	Check: func(r *invariants.Run) {
 		osTargets := []invariants.Identity{

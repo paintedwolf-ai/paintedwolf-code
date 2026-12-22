@@ -13,6 +13,7 @@ var processLifetime = []invariants.Invariant{{
 	// send in the streaming path selects on ctx.Done(); a bare send strands
 	// the producer and holds the response body with it.
 	Name:    "stream-producer-sends-stay-cancelable",
+	Claim:   "A collector may abandon a stream on its error path, so every hand-off send in the streaming path selects on ctx.Done(), a bare send strands the producer and holds the response body with it.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/llm/modelcall", "StreamChunk")},
 	Check: func(r *invariants.Run) {
 		channels := 0
@@ -28,6 +29,7 @@ var processLifetime = []invariants.Invariant{{
 	// Program lookups use the engine's resolved PATH: a GUI-launched engine
 	// inherits a minimal process PATH that misses tools every child can run.
 	Name:    "program-lookups-use-the-resolved-path",
+	Claim:   "Program lookups use the engine's resolved PATH: a GUI-launched engine inherits a minimal process PATH that misses tools every child can run.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "LookPath"), invariants.Func("internal/exec", "EffectivePathValue")},
 	Check: func(r *invariants.Run) {
 		lookPath := invariants.Identity{Pkg: "os/exec", Name: "LookPath"}
@@ -169,6 +171,7 @@ var workerViews = []invariants.Invariant{{
 	// before exec can hang the engine under GC. Processes start through
 	// internal/exec, whose helper enters the directory after exec.
 	Name:    "worker-view-processes-enter-through-the-launch-helper",
+	Claim:   "Worker view processes use the launch helper to avoid entering an in-process mount before exec.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/exec", "ExecOpts.Dir")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/exec/pipeline.go", Reason: "records the requested directory on a scratch command that is never started; the launch pins it for the helper"},
@@ -190,6 +193,7 @@ var workerViews = []invariants.Invariant{{
 	// server runs in this process, so a blocking flush or page fault there
 	// can stop the engine.
 	Name:    "view-path-consumers-flush-through-fssync",
+	Claim:   "View path consumers flush through internal/fssync and map nothing: the server runs in this process, so a blocking flush or page fault there can stop the engine.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fssync")},
 	Check: func(r *invariants.Run) {
 		dirs := []string{"internal/workspace", "internal/worker", "internal/session", "internal/tools", "internal/toolhost",

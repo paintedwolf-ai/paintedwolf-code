@@ -26,6 +26,7 @@ var sessions = []invariants.Invariant{{
 	// Compaction views are published by the history service's three
 	// publication paths only.
 	Name:    "compaction-has-one-writer",
+	Claim:   "Compaction views are published by the history service's three publication paths only.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/session/history", "Service.writeCompactionView")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/session/history.Service.runBackgroundCompactionPage", Reason: "background compaction publishes its page"},
@@ -54,6 +55,7 @@ var sessions = []invariants.Invariant{{
 	// Gates branch on machine state, never on prose. Every matcher call is
 	// classified, so a prose branch cannot get in through an unknown one.
 	Name:    "gate-layer-branches-on-machine-state-not-prose",
+	Claim:   "Gates branch on machine state, never on prose.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/gate")},
 	Check: func(r *invariants.Run) {
 		for name := range matcherNeedleArgs {
@@ -71,6 +73,7 @@ var sessions = []invariants.Invariant{{
 	// Loop wake keys on typed facts such as HumanApprovalAwaiting, never a
 	// phase name.
 	Name:    "loop-wake-does-not-key-on-phase-names",
+	Claim:   "Loop wake keys on typed facts such as HumanApprovalAwaiting, never a phase name.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/coordinator/loopwake")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/coordinator/loopwake") {
@@ -99,6 +102,7 @@ var sessions = []invariants.Invariant{{
 	// Visual promotion, dedup and report sections decide on machine state:
 	// evidence handles, ids and data presence.
 	Name:    "visual-durable-path-has-no-heuristics",
+	Claim:   "Visual promotion, dedup and report sections decide on machine state: evidence handles, ids and data presence.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/visual"), invariants.Package("internal/report")},
 	Check: func(r *invariants.Run) {
 		matcherTargets := []invariants.Identity{

@@ -18,9 +18,9 @@ import (
 var Family = invariants.Family{Name: "enum-closure", Invariants: []invariants.Invariant{
 	discoveryRule,
 	emitDoorRule,
-	{Name: "extension-diagnostics-are-registered-and-graded", Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "allDiagnosticCodes"), invariants.Decl("internal/extpacks", "diagnosticSeverity")}, Check: extensionDiagnosticsRegisteredAndGraded},
-	{Name: "worker-promote-outcomes-are-emitted", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "WorkerPromotePathOutcome")}, Check: workerPromoteOutcomesAreEmitted},
-	{Name: "worker-promote-reasons-are-referenced", Anchors: []invariants.Anchor{invariants.Package("pkg/api")}, Check: workerPromoteReasonsAreReferenced},
+	{Name: "extension-diagnostics-are-registered-and-graded", Claim: "Every extension diagnostic has a registration and severity so clients can display it consistently.", Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "allDiagnosticCodes"), invariants.Decl("internal/extpacks", "diagnosticSeverity")}, Check: extensionDiagnosticsRegisteredAndGraded},
+	{Name: "worker-promote-outcomes-are-emitted", Claim: "Workers emit each declared promotion outcome so clients handle only reachable results.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "WorkerPromotePathOutcome")}, Check: workerPromoteOutcomesAreEmitted},
+	{Name: "worker-promote-reasons-are-referenced", Claim: "Worker or session code uses each promotion reason so the public vocabulary tracks real outcomes.", Anchors: []invariants.Anchor{invariants.Package("pkg/api")}, Check: workerPromoteReasonsAreReferenced},
 }}
 
 // consts returns the constants of a package that keep selects, by name.

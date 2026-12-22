@@ -14,7 +14,7 @@ import (
 // Family is the surface-matrix rule table.
 var Family = invariants.Family{Name: "surface-matrix", Invariants: []invariants.Invariant{
 	Surfaces("coordinator-surfaces-carry-their-tools", surfaces),
-	{Name: "synthesis-is-not-a-routing-superset", Anchors: []invariants.Anchor{surfaceCompiler}, Check: synthesisIsNotARoutingSuperset},
+	{Name: "synthesis-is-not-a-routing-superset", Claim: "Synthesis excludes routing-only tools so the two roles keep distinct authority.", Anchors: []invariants.Anchor{surfaceCompiler}, Check: synthesisIsNotARoutingSuperset},
 	Profiles("tool-profiles-carry-their-tools", profiles),
 }}
 
@@ -100,7 +100,7 @@ func immediate(r *invariants.Run, id string) []string {
 // Surfaces is a rule that each row's surface carries its required tools and
 // none of its forbidden ones.
 func Surfaces(name string, rows []SurfaceRow) invariants.Invariant {
-	return invariants.Invariant{Name: name, Anchors: []invariants.Anchor{surfaceCompiler}, Check: func(r *invariants.Run) {
+	return invariants.Invariant{Name: name, Claim: "Each coordinator surface offers only the tools allowed for its role so it cannot exceed its authority.", Anchors: []invariants.Anchor{surfaceCompiler}, Check: func(r *invariants.Run) {
 		for _, row := range rows {
 			tools := immediate(r, row.ID)
 			if len(tools) == 0 {
@@ -164,7 +164,7 @@ var profiles = []ProfileRow{
 
 // Profiles is a rule that each row's tool profile matches it.
 func Profiles(name string, rows []ProfileRow) invariants.Invariant {
-	return invariants.Invariant{Name: name, Anchors: []invariants.Anchor{profileLoader}, Check: func(r *invariants.Run) {
+	return invariants.Invariant{Name: name, Claim: "Each profile grants the declared tools and command effects so callers can rely on its access boundary.", Anchors: []invariants.Anchor{profileLoader}, Check: func(r *invariants.Run) {
 		loaded, err := sandbox.LoadToolProfiles()
 		r.Must(err)
 		byID := map[string]sandbox.ToolProfile{}

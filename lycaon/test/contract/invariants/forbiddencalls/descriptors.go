@@ -19,6 +19,7 @@ var catalogSQLiteTargets = []invariants.Identity{
 // pool from an uncharged open silently bypasses physical connection ownership.
 var descriptorAdmission = []invariants.Invariant{{
 	Name:    "catalog-sqlite-opens-use-admission",
+	Claim:   "Catalog SQLite opens use descriptor admission so concurrent opens stay bounded.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/db", "OpenCatalog")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/sourcecatalog") {
@@ -82,6 +83,7 @@ func (door admissionDoor) rule() invariants.Invariant {
 	dir := "internal/" + door.dir
 	return invariants.Invariant{
 		Name:    "descriptor-open-after-admission-" + strings.ReplaceAll(door.owner, ".", "-"),
+		Claim:   door.owner + " must reserve descriptor capacity before opening a resource so concurrent work stays within the host limit.",
 		Anchors: []invariants.Anchor{invariants.Func(dir, door.owner)},
 		Check: func(r *invariants.Run) {
 			pkg := r.TypedPackage(dir)
