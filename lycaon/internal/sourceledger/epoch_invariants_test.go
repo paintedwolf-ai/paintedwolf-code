@@ -16,7 +16,7 @@ import (
 func openEpochTestStore(t *testing.T, projectID string) *Store {
 	t.Helper()
 	ctx := t.Context()
-	sqlDB, err := db.Open(ctx, filepath.Join(t.TempDir(), "epoch.db"))
+	sqlDB, err := db.Open(filepath.Join(t.TempDir(), "epoch.db"))
 	testutil.FailErr(t, "open db", err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC).Format(time.RFC3339)

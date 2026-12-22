@@ -24,7 +24,7 @@ func newLedgerFixture(t *testing.T) (*sourceledger.Store, string, tools.ToolCont
 	t.Helper()
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "app.db")
-	sqlDB, err := db.Open(ctx, dbPath)
+	sqlDB, err := db.Open(dbPath)
 	testutil.FailErr(t, "open db", err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
@@ -157,7 +157,7 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 	}
 
 	// 5. Changed visibility after a successful read must refuse the cached file.
-	withheld := &recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.KindSession: true}}
+	withheld := &recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true}}
 	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, withheld, outputDir, relPath)
 	var tr *toolrejection.ToolReject
 	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
@@ -257,8 +257,8 @@ func TestVersionFilesBranchIsolationAndExternalSubsetStaging(t *testing.T) {
 	}
 
 	// Installed-program staging: launch 1 stages two versions, launch 2 stages only a subset.
-	allowAll := staticReachEval{reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.KindRoot: true}}}
-	denyRoot := staticReachEval{reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.KindSession: true}}}
+	allowAll := staticReachEval{reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.RootKind: true}}}
+	denyRoot := staticReachEval{reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true}}}
 
 	// Withheld root kind refuses installed launch before staging.
 	_, _, err = sourcerelations.StageExternalVersionArgs(ctx, denyRoot, trunkTC, []string{"diff", "@output/versions/" + trunkHead.VersionID + "/app/src/shared.go"})
