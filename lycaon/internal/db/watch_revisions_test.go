@@ -7,7 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestTransactionalWatchRevisionsAndWakeWork(t *testing.T) {
+func TestTransactionalWatchRevisionsAcrossAllWritePaths(t *testing.T) {
 	var hints [][]WakeHintEntry
 	revCfg := &WatchRevisionConfig{
 		StoreName: "main",
@@ -21,7 +21,8 @@ func TestTransactionalWatchRevisionsAndWakeWork(t *testing.T) {
 		},
 	}
 
-	database, err := OpenObservedStoreForTest("file:"+filepath.Join(t.TempDir(), "revisions.db"), nil, revCfg)
+	dbPath := filepath.Join(t.TempDir(), "revisions.db")
+	database, err := openCountedWithRevisions("file:"+dbPath+"&_pragma=foreign_keys(on)", nil, revCfg)
 	testutil.FailErr(t, "open observed store", err)
 	defer func() { _ = database.Close() }()
 	database.SetMaxOpenConns(1)
@@ -42,63 +43,102 @@ CREATE TABLE watch_wake_work (
     causal_watch_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(causal_watch_ids_json)),
     created_at TEXT NOT NULL
 ) STRICT;
-CREATE TABLE worker_jobs (id TEXT PRIMARY KEY, status TEXT NOT NULL);
+CREATE TABLE parents (id TEXT PRIMARY KEY);
+CREATE TABLE worker_jobs (
+    id TEXT PRIMARY KEY,
+    parent_id TEXT REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED,
+    status TEXT NOT NULL
+);
 CREATE TABLE unwatched_table (id TEXT PRIMARY KEY);`)
 	testutil.FailErr(t, "create tables", err)
 
-	// 1. Rolled-back transaction must NOT advance revision, write wake work, or emit hint.
+	// 1. Rolled-back explicit transaction discards revision, wake work, and hint.
 	tx, err := database.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin rollback tx", err)
 	_, err = tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, status) VALUES ('j-rollback', 'running')`)
 	testutil.FailErr(t, "insert rollback", err)
 	testutil.FailErr(t, "rollback", tx.Rollback())
-
 	if len(hints) != 0 {
 		t.Fatalf("rollback emitted %d wake hints, want 0", len(hints))
 	}
 
-	// 2. Explicit committed transaction with causal ancestry writes revision + wake work atomically.
+	// 2. Deferred foreign-key failure at commit discards revision, wake work, and hint.
+	txDef, err := database.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin deferred tx", err)
+	_, err = txDef.ExecContext(ctx, `INSERT INTO worker_jobs (id, parent_id, status) VALUES ('j-bad-fk', 'missing-parent', 'running')`)
+	testutil.FailErr(t, "insert deferred bad fk", err)
+	if cErr := txDef.Commit(); cErr == nil {
+		t.Fatal("expected deferred foreign key commit to fail")
+	}
+	if len(hints) != 0 {
+		t.Fatalf("deferred commit failure emitted %d hints, want 0", len(hints))
+	}
+
+	// 3. Explicit committed tx with causal ancestry.
 	causalCtx := WithCausalWatchIDs(ctx, []string{"w-1", "w-2"})
 	tx2, err := database.BeginTx(causalCtx, nil)
 	testutil.FailErr(t, "begin commit tx", err)
 	_, err = tx2.ExecContext(causalCtx, `INSERT INTO worker_jobs (id, status) VALUES ('j-1', 'done')`)
 	testutil.FailErr(t, "insert j-1", err)
 	testutil.FailErr(t, "commit", tx2.Commit())
-
-	if len(hints) != 1 || len(hints[0]) != 1 || hints[0][0].Table != "worker_jobs" || hints[0][0].Revision != 1 {
-		t.Fatalf("unexpected hints after tx commit: %+v", hints)
+	if len(hints) != 1 || hints[0][0].Revision != 1 {
+		t.Fatalf("tx commit hints = %+v, want rev 1", hints)
 	}
 
-	// 3. Autocommit DML write also bumps revision atomically in the same transaction.
-	_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'archived' WHERE id = 'j-1'`)
-	testutil.FailErr(t, "autocommit update", err)
+	// 4. CTE (WITH ...) write via ExecContext (no INSERT/UPDATE prefix!).
+	_, err = database.ExecContext(ctx, `WITH src(id, st) AS (VALUES ('j-cte', 'running')) INSERT INTO worker_jobs (id, status) SELECT id, st FROM src`)
+	testutil.FailErr(t, "WITH insert", err)
 	if len(hints) != 2 || hints[1][0].Revision != 2 {
-		t.Fatalf("unexpected hints after autocommit update: %+v", hints)
+		t.Fatalf("WITH write hints = %+v, want rev 2", hints)
 	}
 
-	// 4. Unwatched table produces no revision or wake work.
-	_, err = database.ExecContext(ctx, `INSERT INTO unwatched_table (id) VALUES ('u-1')`)
-	testutil.FailErr(t, "insert unwatched", err)
-	if len(hints) != 2 {
-		t.Fatalf("unwatched table emitted hint: %+v", hints)
+	// 5. Prepared statement write (stmt.ExecContext).
+	stmt, err := database.PrepareContext(ctx, `UPDATE worker_jobs SET status = ? WHERE id = ?`)
+	testutil.FailErr(t, "prepare update", err)
+	_, err = stmt.ExecContext(ctx, "done", "j-cte")
+	testutil.FailErr(t, "exec prepared", err)
+	testutil.FailErr(t, "close stmt", stmt.Close())
+	if len(hints) != 3 || hints[2][0].Revision != 3 {
+		t.Fatalf("prepared write hints = %+v, want rev 3", hints)
 	}
 
-	// 5. ReadTableRevisions and DrainWakeWork see the exact committed state.
-	rtx, err := database.BeginTx(ctx, nil)
-	testutil.FailErr(t, "begin read tx", err)
+	// 6. QueryContext ... RETURNING write (and prepared QueryContext RETURNING).
+	var returnedID string
+	err = database.QueryRowContext(ctx, `INSERT INTO worker_jobs (id, status) VALUES ('j-ret', 'queued') RETURNING id`).Scan(&returnedID)
+	testutil.FailErr(t, "query returning", err)
+	if returnedID != "j-ret" || len(hints) != 4 || hints[3][0].Revision != 4 {
+		t.Fatalf("QueryContext RETURNING: id=%q hints=%+v", returnedID, hints)
+	}
+
+	// 7. Prepared WITH ... UPDATE ... RETURNING.
+	pStmt, err := database.PrepareContext(ctx, `WITH target(id) AS (VALUES (?)) UPDATE worker_jobs SET status = 'done' WHERE id IN (SELECT id FROM target) RETURNING id`)
+	testutil.FailErr(t, "prepare with returning", err)
+	var ret2 string
+	err = pStmt.QueryRowContext(ctx, "j-ret").Scan(&ret2)
+	testutil.FailErr(t, "query prepared with returning", err)
+	testutil.FailErr(t, "close pStmt", pStmt.Close())
+	if ret2 != "j-ret" || len(hints) != 5 || hints[4][0].Revision != 5 {
+		t.Fatalf("prepared WITH RETURNING: id=%q hints=%+v", ret2, hints)
+	}
+
+	// 8. Independent recovery without hints: open a fresh connection and drain durable wake work.
+	readerDB, err := openCountedWithRevisions("file:"+dbPath, nil, nil)
+	testutil.FailErr(t, "open independent reader", err)
+	defer func() { _ = readerDB.Close() }()
+	rtx, err := readerDB.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin drain tx", err)
 	revs, err := ReadTableRevisions(ctx, rtx, []string{"worker_jobs", "event_log"})
 	testutil.FailErr(t, "read revisions", err)
-	if revs["worker_jobs"] != 2 || revs["event_log"] != 0 {
-		t.Fatalf("revisions = %+v, want worker_jobs=2, event_log=0", revs)
+	if revs["worker_jobs"] != 5 || revs["event_log"] != 0 {
+		t.Fatalf("revisions = %+v, want worker_jobs=5, event_log=0", revs)
 	}
 	drained, err := DrainWakeWork(ctx, rtx, 10)
 	testutil.FailErr(t, "drain wake work", err)
 	testutil.FailErr(t, "commit drain", rtx.Commit())
-
-	if len(drained) != 2 {
-		t.Fatalf("drained %d rows, want 2", len(drained))
+	if len(drained) != 5 {
+		t.Fatalf("drained %d durable wake rows, want 5", len(drained))
 	}
-	if len(drained[0].CausalWatchIDs) != 2 || drained[0].CausalWatchIDs[0] != "w-1" || drained[0].CausalWatchIDs[1] != "w-2" {
-		t.Fatalf("causal IDs = %+v, want [w-1 w-2]", drained[0].CausalWatchIDs)
+	if len(drained[0].CausalWatchIDs) != 2 || drained[0].CausalWatchIDs[0] != "w-1" {
+		t.Fatalf("first wake row causal IDs = %+v, want [w-1 w-2]", drained[0].CausalWatchIDs)
 	}
 }

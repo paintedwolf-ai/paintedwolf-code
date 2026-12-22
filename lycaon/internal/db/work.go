@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"io"
 	"reflect"
 	"sync/atomic"
 
@@ -259,44 +260,72 @@ func (c *workConn) query(ctx context.Context, run func() (driver.Rows, error)) (
 }
 
 func (c *workConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	if !c.inTx && c.revTracker != nil && isAutocommitDML(query) {
-		return c.execAutocommitObserved(ctx, query, args)
-	}
-	if c.inTx && c.revTracker != nil {
-		if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
-			c.txCausalIDs = append(c.txCausalIDs, ids...)
-		}
-	}
-	return c.exec(ctx, func() (driver.Result, error) { return c.inner.ExecContext(ctx, query, args) })
+	return c.execWithOwner(ctx, query, func() (driver.Result, error) {
+		return c.inner.ExecContext(ctx, query, args)
+	})
 }
 
-func (c *workConn) execAutocommitObserved(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+func (c *workConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	return c.queryWithOwner(ctx, query, func() (driver.Rows, error) {
+		return c.inner.QueryContext(ctx, query, args)
+	})
+}
+
+func (c *workConn) execWithOwner(ctx context.Context, query string, run func() (driver.Result, error)) (driver.Result, error) {
+	if c.inTx {
+		if c.revTracker != nil {
+			if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
+				c.txCausalIDs = append(c.txCausalIDs, ids...)
+			}
+		}
+		return c.exec(ctx, run)
+	}
+	if c.revTracker == nil || isConnectionControlSQL(query) {
+		return c.exec(ctx, run)
+	}
 	tx, err := c.inner.BeginTx(ctx, driver.TxOptions{})
 	if err != nil {
 		return nil, err
 	}
 	c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
-	res, err := c.exec(ctx, func() (driver.Result, error) { return c.inner.ExecContext(ctx, query, args) })
+	res, err := c.exec(ctx, run)
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, err
 	}
-	hints, fErr := c.flushWatchedRevisions(ctx, causalWatchIDsFromContext(ctx))
-	if fErr != nil {
-		_ = tx.Rollback()
-		return nil, fErr
-	}
-	if err := tx.Commit(); err != nil {
+	if err := c.commitObservedTx(ctx, tx, causalWatchIDsFromContext(ctx)); err != nil {
 		return nil, err
-	}
-	if len(hints) > 0 && c.revTracker.onWakeHint != nil {
-		c.revTracker.onWakeHint(hints)
 	}
 	return res, nil
 }
 
-func (c *workConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	return c.query(ctx, func() (driver.Rows, error) { return c.inner.QueryContext(ctx, query, args) })
+func (c *workConn) queryWithOwner(ctx context.Context, query string, run func() (driver.Rows, error)) (driver.Rows, error) {
+	if c.inTx {
+		if c.revTracker != nil {
+			if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
+				c.txCausalIDs = append(c.txCausalIDs, ids...)
+			}
+		}
+		return c.query(ctx, run)
+	}
+	if c.revTracker == nil || isConnectionControlSQL(query) {
+		return c.query(ctx, run)
+	}
+	tx, err := c.inner.BeginTx(ctx, driver.TxOptions{})
+	if err != nil {
+		return nil, err
+	}
+	c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
+	rows, err := c.query(ctx, run)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	wr := rows.(*workRows)
+	wr.autoTx = tx
+	wr.autoCtx = ctx
+	wr.autoCausalIDs = causalWatchIDsFromContext(ctx)
+	return wr, nil
 }
 
 func (c *workConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
@@ -304,7 +333,7 @@ func (c *workConn) PrepareContext(ctx context.Context, query string) (driver.Stm
 	if err != nil {
 		return nil, err
 	}
-	return &workStmt{inner: stmt, conn: c}, nil
+	return &workStmt{inner: stmt, conn: c, query: query}, nil
 }
 
 func (c *workConn) Prepare(query string) (driver.Stmt, error) {
@@ -332,19 +361,9 @@ type workTx struct {
 }
 
 func (t *workTx) Commit() error {
-	hints, err := t.conn.flushWatchedRevisions(t.ctx, t.conn.txCausalIDs)
+	causalIDs := t.conn.txCausalIDs
 	t.conn.txCausalIDs = nil
-	if err != nil {
-		_ = t.inner.Rollback()
-		return err
-	}
-	if err := t.inner.Commit(); err != nil {
-		return err
-	}
-	if len(hints) > 0 && t.conn.revTracker != nil && t.conn.revTracker.onWakeHint != nil {
-		t.conn.revTracker.onWakeHint(hints)
-	}
-	return nil
+	return t.conn.commitObservedTx(t.ctx, t.inner, causalIDs)
 }
 
 func (t *workTx) Rollback() error {
@@ -365,19 +384,20 @@ func (c *workConn) NewBackup(dst string) (*sqlite.Backup, error) { return c.inne
 type workStmt struct {
 	inner driver.Stmt
 	conn  *workConn
+	query string
 }
 
 func (s *workStmt) Close() error  { return s.inner.Close() }
 func (s *workStmt) NumInput() int { return s.inner.NumInput() }
 
 func (s *workStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	return s.conn.exec(ctx, func() (driver.Result, error) {
+	return s.conn.execWithOwner(ctx, s.query, func() (driver.Result, error) {
 		return s.inner.(driver.StmtExecContext).ExecContext(ctx, args)
 	})
 }
 
 func (s *workStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
-	return s.conn.query(ctx, func() (driver.Rows, error) {
+	return s.conn.queryWithOwner(ctx, s.query, func() (driver.Rows, error) {
 		return s.inner.(driver.StmtQueryContext).QueryContext(ctx, args)
 	})
 }
@@ -407,6 +427,10 @@ type workRows struct {
 	changedBefore int64
 	returned      int64
 	closed        bool
+	autoTx        driver.Tx
+	autoCtx       context.Context
+	autoCausalIDs []string
+	nextErr       error
 }
 
 func (r *workRows) Columns() []string { return r.inner.Columns() }
@@ -415,6 +439,8 @@ func (r *workRows) Next(dest []driver.Value) error {
 	err := r.inner.Next(dest)
 	if err == nil {
 		r.returned++
+	} else if err != io.EOF {
+		r.nextErr = err
 	}
 	return err
 }
@@ -424,6 +450,15 @@ func (r *workRows) Close() error {
 	if !r.closed {
 		r.closed = true
 		r.conn.note(r.tally, r.changedBefore, r.returned)
+		if r.autoTx != nil {
+			tx := r.autoTx
+			r.autoTx = nil
+			if err != nil || r.nextErr != nil {
+				_ = tx.Rollback()
+			} else if cErr := r.conn.commitObservedTx(r.autoCtx, tx, r.autoCausalIDs); cErr != nil {
+				err = cErr
+			}
+		}
 	}
 	return err
 }

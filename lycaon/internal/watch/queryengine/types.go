@@ -302,6 +302,7 @@ type DeliveryEnvelope struct {
 	Untrusted         bool               `json:"untrusted,omitempty"`
 	RetrievalHandle   string             `json:"retrieval_handle,omitempty"`
 	PresentationClass PresentationClass  `json:"presentation_class"`
+	PresentationID    string             `json:"presentation_id,omitempty"`
 	CausalWatchIDs    []string           `json:"causal_watch_ids,omitempty"`
 	DeliveredAt       time.Time          `json:"delivered_at"`
 }

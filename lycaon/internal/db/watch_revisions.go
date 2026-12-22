@@ -128,6 +128,62 @@ func (rt *revisionTracker) watchedFromWrites(writes []TableWrite) []string {
 	return out
 }
 
+// isConnectionControlSQL reports statements that SQLite forbids inside an
+// explicit transaction (PRAGMA, VACUUM, ATTACH, DETACH, or explicit tx control).
+// Every other statement (including WITH writes, prepared writes, and RETURNING
+// queries) runs under the common transaction owner driven by the PreUpdateHook
+// write set.
+func isConnectionControlSQL(query string) bool {
+	s := strings.TrimSpace(query)
+	for {
+		if strings.HasPrefix(s, "--") {
+			if idx := strings.IndexByte(s, '\n'); idx >= 0 {
+				s = strings.TrimSpace(s[idx+1:])
+				continue
+			}
+			return false
+		}
+		if strings.HasPrefix(s, "/*") {
+			if idx := strings.Index(s, "*/"); idx >= 0 {
+				s = strings.TrimSpace(s[idx+2:])
+				continue
+			}
+			return false
+		}
+		break
+	}
+	upper := strings.ToUpper(s)
+	for _, kw := range []string{"PRAGMA", "VACUUM", "ATTACH", "DETACH", "BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"} {
+		if strings.HasPrefix(upper, kw) {
+			if len(upper) == len(kw) || upper[len(kw)] == ' ' || upper[len(kw)] == '\t' || upper[len(kw)] == '\n' || upper[len(kw)] == ';' || upper[len(kw)] == '(' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// commitObservedTx is the single common transaction commit owner used by
+// explicit BeginTx commits and implicit autocommit Exec/Query/Prepared paths.
+// It flushes revision bumps and durable wake-work rows from the actual
+// PreUpdateHook write set BEFORE committing, rolls back atomically on any
+// failure (including deferred constraint failures), and emits wake hints ONLY
+// after Commit returns nil.
+func (c *workConn) commitObservedTx(ctx context.Context, tx driver.Tx, causalIDs []string) error {
+	hints, err := c.flushWatchedRevisions(ctx, causalIDs)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if len(hints) > 0 && c.revTracker != nil && c.revTracker.onWakeHint != nil {
+		c.revTracker.onWakeHint(hints)
+	}
+	return nil
+}
+
 // flushWatchedRevisions writes the revision bump and durable wake-work row for
 // every watched table in the current open transaction, BEFORE COMMIT.
 func (c *workConn) flushWatchedRevisions(ctx context.Context, causalIDs []string) ([]WakeHintEntry, error) {
@@ -144,7 +200,10 @@ func (c *workConn) flushWatchedRevisions(ctx context.Context, causalIDs []string
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	causalJSON := "[]"
 	if len(causalIDs) > 0 {
-		if b, err := json.Marshal(causalIDs); err == nil {
+		dedup := append([]string(nil), causalIDs...)
+		slices.Sort(dedup)
+		dedup = slices.Compact(dedup)
+		if b, err := json.Marshal(dedup); err == nil {
 			causalJSON = string(b)
 		}
 	}
@@ -200,32 +259,6 @@ VALUES (?1, ?2, ?3, 'data', ?4, ?5)`,
 		})
 	}
 	return hints, nil
-}
-
-func isAutocommitDML(query string) bool {
-	s := strings.TrimSpace(query)
-	for {
-		if strings.HasPrefix(s, "--") {
-			if idx := strings.IndexByte(s, '\n'); idx >= 0 {
-				s = strings.TrimSpace(s[idx+1:])
-				continue
-			}
-			return false
-		}
-		if strings.HasPrefix(s, "/*") {
-			if idx := strings.Index(s, "*/"); idx >= 0 {
-				s = strings.TrimSpace(s[idx+2:])
-				continue
-			}
-			return false
-		}
-		break
-	}
-	upper := strings.ToUpper(s)
-	return strings.HasPrefix(upper, "INSERT") ||
-		strings.HasPrefix(upper, "UPDATE") ||
-		strings.HasPrefix(upper, "DELETE") ||
-		strings.HasPrefix(upper, "REPLACE")
 }
 
 // ReadTableRevisions reads the current revisions for tables inside an existing
@@ -292,10 +325,4 @@ LIMIT ?`, limit)
 		}
 	}
 	return out, nil
-}
-
-// OpenObservedStoreForTest opens a standalone SQLite store with transactional
-// watch revision tracking enabled (used by subscription engine tests).
-func OpenObservedStoreForTest(dsn string, observe CommitObserver, revCfg *WatchRevisionConfig) (*sql.DB, error) {
-	return openCountedWithRevisions(dsn, observe, revCfg)
 }

@@ -1,7 +1,6 @@
 package sqlshape
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 )
@@ -10,15 +9,12 @@ func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, 
 	out.BranchCount = len(ast.Branches)
 	out.BranchReadRelations = make([][]string, len(ast.Branches))
 
-	// Occurrence mode checks.
 	if req.Mode == ModeOccurrence {
 		checkOccurrenceAST(req, ast, specs, out, rc)
 	}
-
-	// Change mode compound checks: keyed/updated cannot span UNION ALL.
 	if req.Mode == ModeChange && len(ast.Branches) > 1 {
 		if len(req.Keys) > 0 || slices.Contains(req.On, TransitionUpdated) {
-			rc.add(Refusal{Reason: RefusalUnprovable, Detail: "keyed change watches require a single SELECT"})
+			rc.add(Refusal{Reason: RefusalUnprovable})
 		}
 	}
 
@@ -33,40 +29,29 @@ func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, 
 		}
 		out.BranchReadRelations[bi] = branchRels
 
-		// Check expressions for functions, clock columns, snapshot_scoped IDs, aggregates.
-		checkBranchExpressions(req, br, aliases, specs, catalog, out, rc)
-
-		// Question relation kind fixing & column applicability.
+		checkBranchExpressions(req, br, aliases, specs, out, rc)
 		checkBranchQuestionKinds(req, br, aliases, specs, catalog, out, rc)
-
-		// Named-target relations (e.g. endpoint_readiness).
 		checkBranchTargets(req, br, aliases, specs, catalog, out, rc)
-
-		// Generated calendar shape & never_due check.
-		checkBranchCalendar(req, br, aliases, specs, catalog, out, rc)
+		checkBranchCalendar(req, br, specs, catalog, out, rc)
 	}
 
-	// Projected columns from branch 0.
 	if len(ast.Branches) > 0 {
 		out.ProjectedColumns = projectedNames(ast.Branches[0])
 	}
 
-	// Outer ORDER BY / LIMIT checks.
 	out.HasLimit = ast.HasLimit
 	for _, oi := range ast.OrderBy {
 		if col, ok := oi.Expr.(ColumnRef); ok {
 			out.OrderByColumns = append(out.OrderByColumns, strings.ToLower(col.Column))
 		}
-		// Ordering by a clock column is refused with time_shape.
 		if len(ast.Branches) > 0 {
 			aliases := branchAliases(ast.Branches[0])
 			if isClockColumnRef(oi.Expr, aliases, specs) {
-				rc.add(Refusal{Reason: RefusalTimeShape, Detail: "ORDER BY clock column is not allowed"})
+				rc.add(Refusal{Reason: RefusalTimeShape})
 			}
 		}
 	}
 
-	// Change mode key uniqueness, stability, and LIMIT order stability.
 	if req.Mode == ModeChange {
 		checkChangeMode(req, ast, specs, out, rc)
 	}
@@ -74,16 +59,16 @@ func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, 
 
 func checkOccurrenceAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
 	if len(ast.Branches) != 1 {
-		rc.add(Refusal{Reason: RefusalOccurrenceShape, Detail: "compound queries are not allowed in occurrence mode"})
+		rc.add(Refusal{Reason: RefusalOccurrenceShape})
 		return
 	}
 	br := ast.Branches[0]
 	if br.From == nil || len(br.Joins) > 0 || br.Distinct || len(br.GroupBy) > 0 || br.Having != nil || len(br.OrderBy) > 0 || br.HasLimit || br.HasOffset || ast.HasLimit || ast.HasOffset || len(ast.OrderBy) > 0 {
-		rc.add(Refusal{Reason: RefusalOccurrenceShape, Detail: "occurrence mode requires a single SELECT over one relation without joins, DISTINCT, GROUP BY, ORDER BY, or LIMIT"})
+		rc.add(Refusal{Reason: RefusalOccurrenceShape})
 		return
 	}
 	if branchHasSubqueryOrAggregate(br) {
-		rc.add(Refusal{Reason: RefusalOccurrenceShape, Detail: "occurrence mode does not allow subqueries or aggregates"})
+		rc.add(Refusal{Reason: RefusalOccurrenceShape})
 		return
 	}
 	relName := strings.ToLower(br.From.Name)
@@ -92,16 +77,15 @@ func checkOccurrenceAST(req AnalyzeRequest, ast *QueryAST, specs map[string]Rela
 		return
 	}
 	if spec.Kind != RelationOccurrence {
-		rc.add(Refusal{Reason: RefusalOccurrenceSource, Relation: relName, Detail: "relation is not an occurrence relation"})
+		rc.add(Refusal{Reason: RefusalOccurrenceSource, Relation: relName})
 		return
 	}
 	for _, inp := range spec.RevisionInputs {
 		if inp.Contract == ContractObserved {
-			rc.add(Refusal{Reason: RefusalOccurrenceSource, Relation: relName, Detail: "occurrence mode cannot read an observed source"})
+			rc.add(Refusal{Reason: RefusalOccurrenceSource, Relation: relName})
 			return
 		}
 	}
-	// Augment projection with occurrence_key (seq) and epoch when omitted.
 	if spec.OccurrenceKey != "" && spec.EpochColumn != "" && !projectionHasStar(br) {
 		hasSeq := projectionHasColumn(br, spec.OccurrenceKey)
 		hasEpoch := projectionHasColumn(br, spec.EpochColumn)
@@ -120,9 +104,8 @@ func checkOccurrenceAST(req AnalyzeRequest, ast *QueryAST, specs map[string]Rela
 	}
 }
 
-func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, catalog CatalogView, out *Analysis, rc *refusalCollector) {
+func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
 	hasAggregate := false
-	// Walk projections
 	for _, item := range br.Columns {
 		if item.Star {
 			checkStarSnapshotScoped(item.TableStar, aliases, specs, rc)
@@ -131,7 +114,7 @@ func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[st
 		walkExpr(item.Expr, func(e Expr) {
 			switch n := e.(type) {
 			case ClockKeywordExpr:
-				rc.add(Refusal{Reason: RefusalClockDependent, Detail: n.Keyword})
+				rc.add(Refusal{Reason: RefusalClockDependent})
 			case FuncCallExpr:
 				if fspec, ok := LookupFunction(n.Name); ok && fspec.Aggregate {
 					hasAggregate = true
@@ -140,12 +123,11 @@ func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[st
 			case ColumnRef:
 				checkSnapshotScopedRef(n, aliases, specs, rc)
 				if isClockColumnRef(n, aliases, specs) && req.Mode != ModeSatisfied {
-					rc.add(Refusal{Reason: RefusalTimeShape, Column: n.Column, Detail: "clock columns may only be projected in satisfied mode"})
+					rc.add(Refusal{Reason: RefusalTimeShape, Column: n.Column})
 				}
 			}
 		})
 	}
-	// Check bare columns accompanying an aggregate without GROUP BY.
 	if hasAggregate {
 		groupSet := map[string]bool{}
 		for _, g := range br.GroupBy {
@@ -155,38 +137,33 @@ func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[st
 			if item.Star {
 				continue
 			}
-			if col, ok := item.Expr.(ColumnRef); ok {
-				if !groupSet[strings.ToLower(col.Column)] {
-					rc.add(Refusal{Reason: RefusalOrderSensitive, Column: col.Column, Detail: "bare column accompanies an aggregate"})
-				}
+			if col, ok := item.Expr.(ColumnRef); ok && !groupSet[strings.ToLower(col.Column)] {
+				rc.add(Refusal{Reason: RefusalOrderSensitive, Column: col.Column})
 			}
 		}
 	}
-	// Walk JOIN ON clauses (clock column in join is refused with time_shape)
 	for _, j := range br.Joins {
 		walkExpr(j.On, func(e Expr) {
 			if c, ok := e.(ColumnRef); ok {
 				checkSnapshotScopedRef(c, aliases, specs, rc)
 				if isClockColumnRef(c, aliases, specs) {
-					rc.add(Refusal{Reason: RefusalTimeShape, Column: c.Column, Detail: "clock column cannot be used in JOIN ON"})
+					rc.add(Refusal{Reason: RefusalTimeShape, Column: c.Column})
 				}
 			}
 		})
 	}
-	// Walk GROUP BY (clock column in GROUP BY is refused with time_shape)
 	for _, g := range br.GroupBy {
 		checkSnapshotScopedRef(g, aliases, specs, rc)
 		if isClockColumnRef(g, aliases, specs) {
-			rc.add(Refusal{Reason: RefusalTimeShape, Column: g.Column, Detail: "clock column cannot be used in GROUP BY"})
+			rc.add(Refusal{Reason: RefusalTimeShape, Column: g.Column})
 		}
 	}
-	// Walk WHERE
 	if br.Where != nil {
 		checkWhereClockUsage(req, br.Where, aliases, specs, out, rc)
 		walkExpr(br.Where, func(e Expr) {
 			switch n := e.(type) {
 			case ClockKeywordExpr:
-				rc.add(Refusal{Reason: RefusalClockDependent, Detail: n.Keyword})
+				rc.add(Refusal{Reason: RefusalClockDependent})
 			case FuncCallExpr:
 				checkFuncCallExpr(n, aliases, specs, rc)
 			case ColumnRef:
@@ -194,92 +171,18 @@ func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[st
 			}
 		})
 	}
-	// Walk HAVING
 	if br.Having != nil {
 		walkExpr(br.Having, func(e Expr) {
 			switch n := e.(type) {
 			case ClockKeywordExpr:
-				rc.add(Refusal{Reason: RefusalClockDependent, Detail: n.Keyword})
+				rc.add(Refusal{Reason: RefusalClockDependent})
 			case FuncCallExpr:
 				checkFuncCallExpr(n, aliases, specs, rc)
 			case ColumnRef:
 				checkSnapshotScopedRef(n, aliases, specs, rc)
 				if isClockColumnRef(n, aliases, specs) {
-					rc.add(Refusal{Reason: RefusalTimeShape, Column: n.Column, Detail: "clock column cannot be used in HAVING"})
+					rc.add(Refusal{Reason: RefusalTimeShape, Column: n.Column})
 				}
-			}
-		})
-	}
-	_ = catalog
-}
-
-func checkWhereClockUsage(req AnalyzeRequest, where Expr, aliases map[string]string, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
-	switch n := where.(type) {
-	case BinaryExpr:
-		if n.Op == "AND" || n.Op == "OR" {
-			checkWhereClockUsage(req, n.Left, aliases, specs, out, rc)
-			checkWhereClockUsage(req, n.Right, aliases, specs, out, rc)
-			return
-		}
-		lRel, lSpec, lOK := lookupClockColumn(n.Left, aliases, specs)
-		rRel, rSpec, rOK := lookupClockColumn(n.Right, aliases, specs)
-		if lOK && rOK {
-			rc.add(Refusal{Reason: RefusalTimeShape, Column: lSpec.Column, Detail: "clock column cannot be compared with another clock column"})
-			return
-		}
-		if lOK || rOK {
-			op := n.Op
-			other := n.Right
-			rel, cspec := lRel, lSpec
-			if rOK {
-				rel, cspec = rRel, rSpec
-				other = n.Left
-				op = flipComparisonOp(op)
-			}
-			if op != ">=" && op != ">" && op != "<" && op != "<=" {
-				rc.add(Refusal{Reason: RefusalTimeShape, Column: cspec.Column, Detail: "clock column requires >=, >, <, or <= comparison"})
-				return
-			}
-			val, ok := resolveLiteralOrParam(other, req.Params)
-			if !ok {
-				rc.add(Refusal{Reason: RefusalTimeShape, Column: cspec.Column, Detail: "clock column must be compared with a literal or bound parameter"})
-				return
-			}
-			out.ClockComparisons = append(out.ClockComparisons, ClockComparison{
-				Relation:            rel,
-				Column:              cspec.Column,
-				Op:                  op,
-				Value:               val,
-				Clock:               cspec.Clock,
-				StoredInstantColumn: cspec.StoredInstantColumn,
-			})
-			return
-		}
-		// If a clock column appears nested inside arithmetic/expression, refuse time_shape.
-		walkExpr(n.Left, func(e Expr) {
-			if isClockColumnRef(e, aliases, specs) {
-				rc.add(Refusal{Reason: RefusalTimeShape, Detail: "clock column inside expression is not allowed"})
-			}
-		})
-		walkExpr(n.Right, func(e Expr) {
-			if isClockColumnRef(e, aliases, specs) {
-				rc.add(Refusal{Reason: RefusalTimeShape, Detail: "clock column inside expression is not allowed"})
-			}
-		})
-	case UnaryExpr:
-		if n.Op == "NOT" {
-			checkWhereClockUsage(req, n.Expr, aliases, specs, out, rc)
-			return
-		}
-		walkExpr(n.Expr, func(e Expr) {
-			if isClockColumnRef(e, aliases, specs) {
-				rc.add(Refusal{Reason: RefusalTimeShape, Detail: "clock column inside unary expression is not allowed"})
-			}
-		})
-	default:
-		walkExpr(where, func(e Expr) {
-			if isClockColumnRef(e, aliases, specs) {
-				rc.add(Refusal{Reason: RefusalTimeShape, Detail: "clock column must appear in a >=, >, <, or <= comparison"})
 			}
 		})
 	}
@@ -307,54 +210,7 @@ func checkFuncCallExpr(fn FuncCallExpr, aliases map[string]string, specs map[str
 			return
 		}
 		if !orderByCoversUniqueKey(fn.OrderBy, aliases, specs) {
-			rc.add(Refusal{Reason: RefusalOrderSensitive, Function: fn.Name, Detail: "order-sensitive aggregate requires in-aggregate ORDER BY over a unique key"})
-		}
-	}
-}
-
-func checkTemporalFunc(fn FuncCallExpr, rc *refusalCollector) {
-	// strftime(format, time-value, modifiers...) has format at index 0, time-value at index 1.
-	timeIdx := 0
-	if fn.Name == "strftime" {
-		timeIdx = 1
-	}
-	if len(fn.Args) <= timeIdx {
-		rc.add(Refusal{Reason: RefusalClockDependent, Function: fn.Name, Detail: "omitted time value reads current clock"})
-		return
-	}
-	tv := fn.Args[timeIdx]
-	lit, ok := tv.(LiteralExpr)
-	if !ok {
-		rc.add(Refusal{Reason: RefusalUnprovable, Function: fn.Name, Detail: "temporal time value must be a literal"})
-		return
-	}
-	switch lit.Value.Type {
-	case ParamInteger, ParamReal:
-		// numeric literal is deterministic
-	case ParamText:
-		if isCurrentTimeSpelling(lit.Value.Text) {
-			rc.add(Refusal{Reason: RefusalClockDependent, Function: fn.Name, Detail: "'now' reads current clock"})
-			return
-		}
-	default:
-		rc.add(Refusal{Reason: RefusalUnprovable, Function: fn.Name, Detail: "temporal time value must be a numeric or string literal"})
-		return
-	}
-	// Check modifiers.
-	for i := timeIdx + 1; i < len(fn.Args); i++ {
-		modLit, ok := fn.Args[i].(LiteralExpr)
-		if !ok || modLit.Value.Type != ParamText {
-			rc.add(Refusal{Reason: RefusalUnprovable, Function: fn.Name, Detail: "temporal modifier must be a string literal"})
-			return
-		}
-		m := strings.ToLower(strings.TrimSpace(modLit.Value.Text))
-		if m == "localtime" || m == "utc" {
-			rc.add(Refusal{Reason: RefusalClockDependent, Function: fn.Name, Detail: fmt.Sprintf("modifier %q depends on host time zone", m)})
-			return
-		}
-		if !isDeterministicTemporalModifier(m) {
-			rc.add(Refusal{Reason: RefusalUnprovable, Function: fn.Name, Detail: fmt.Sprintf("modifier %q is not in deterministic modifier set", m)})
-			return
+			rc.add(Refusal{Reason: RefusalOrderSensitive, Function: fn.Name})
 		}
 	}
 }
@@ -370,8 +226,7 @@ func isProvenIntegerExpr(e Expr, aliases map[string]string, specs map[string]Rel
 		if rel == "" {
 			return false
 		}
-		spec := specs[rel]
-		return slices.Contains(spec.IntegerColumns, strings.ToLower(n.Column))
+		return slices.Contains(specs[rel].IntegerColumns, strings.ToLower(n.Column))
 	default:
 		return false
 	}
@@ -414,8 +269,7 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 		foundKind := false
 		boundIDAttempted := false
 		for _, c := range conjuncts {
-			if col, vals, matched := matchColumnEqOrIn(c, alias, rel, "kind", aliases, specs, req.Params); matched {
-				_ = col
+			if _, vals, matched := matchColumnEqOrIn(c, alias, rel, "kind", aliases, specs, req.Params); matched {
 				for _, v := range vals {
 					if v.Type == ParamText && v.Text != "" {
 						kinds = append(kinds, v.Text)
@@ -432,7 +286,7 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 							kinds = append(kinds, resolvedKind)
 							foundKind = true
 						} else {
-							rc.add(Refusal{Reason: RefusalTargetUnbound, Relation: rel, Detail: "no visible row matches bound id"})
+							rc.add(Refusal{Reason: RefusalTargetUnbound, Relation: rel, Column: "id"})
 						}
 					}
 				}
@@ -449,7 +303,6 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 				out.FixedKinds[rel] = append(out.FixedKinds[rel], k)
 			}
 		}
-		// Check column_not_applicable on WHERE and HAVING predicates.
 		whereCols := collectReferencedColumns(br.Where, alias, rel, aliases, specs)
 		whereCols = append(whereCols, collectReferencedColumns(br.Having, alias, rel, aliases, specs)...)
 		for _, k := range kinds {
@@ -463,7 +316,7 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 						Reason:   RefusalColumnNotApplicable,
 						Relation: rel,
 						Column:   col,
-						Detail:   fmt.Sprintf("column %q is not applicable to kind %q", col, k),
+						Kind:     k,
 					})
 				}
 			}
@@ -499,76 +352,8 @@ func checkBranchTargets(req AnalyzeRequest, br *SelectBranch, aliases map[string
 			for _, t := range targets {
 				res := catalog.CheckTarget(rel, t)
 				if !res.Permitted {
-					rc.add(Refusal{Reason: RefusalTargetNotPermitted, Relation: rel, Detail: res.Detail})
+					rc.add(Refusal{Reason: RefusalTargetNotPermitted, Relation: rel, Column: targetCol})
 				}
-			}
-		}
-	}
-}
-
-func checkBranchCalendar(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, catalog CatalogView, out *Analysis, rc *refusalCollector) {
-	for _, tr := range branchTables(br) {
-		rel := strings.ToLower(tr.Name)
-		spec, ok := specs[rel]
-		if !ok || !spec.Generated {
-			continue
-		}
-		// Calendar requires named `time = <lit|param>` (never a range) and at most one `zone`.
-		conjuncts := topLevelConjuncts(br.Where)
-		hasTimeEq := false
-		zoneValues := map[string]bool{}
-		var preds []CalendarPredicate
-		for _, c := range conjuncts {
-			bin, ok := c.(BinaryExpr)
-			if !ok {
-				continue
-			}
-			col, isCol := bin.Left.(ColumnRef)
-			other := bin.Right
-			op := bin.Op
-			if !isCol {
-				if rc2, ok2 := bin.Right.(ColumnRef); ok2 {
-					col = rc2
-					other = bin.Left
-					op = flipComparisonOp(op)
-					isCol = true
-				}
-			}
-			if !isCol {
-				continue
-			}
-			colName := strings.ToLower(col.Column)
-			val, valOK := resolveLiteralOrParam(other, req.Params)
-			if !valOK {
-				rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel, Column: colName, Detail: "calendar predicate requires literal or bound parameter"})
-				continue
-			}
-			if colName == "time" {
-				if op != "=" {
-					rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel, Column: "time", Detail: "calendar time must be named with =, never a range"})
-					continue
-				}
-				hasTimeEq = true
-			}
-			if colName == "zone" && op == "=" && val.Type == ParamText {
-				zoneValues[val.Text] = true
-			}
-			preds = append(preds, CalendarPredicate{Column: colName, Op: op, Value: val})
-		}
-		if !hasTimeEq {
-			rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel, Column: "time", Detail: "calendar requires an explicit time = 'HH:MM' predicate"})
-		}
-		if len(zoneValues) > 1 {
-			rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel, Column: "zone", Detail: "calendar allows at most one zone"})
-		}
-		out.CalendarPredicates = append(out.CalendarPredicates, preds...)
-		if catalog != nil && hasTimeEq && len(zoneValues) <= 1 {
-			horizon := req.HorizonDays
-			if horizon <= 0 {
-				horizon = 400
-			}
-			if !catalog.HasCalendarDueInstant(preds, horizon) {
-				rc.add(Refusal{Reason: RefusalNeverDue, Relation: rel, Detail: fmt.Sprintf("no matching calendar instant within %d days", horizon)})
 			}
 		}
 	}
@@ -576,7 +361,7 @@ func checkBranchCalendar(req AnalyzeRequest, br *SelectBranch, aliases map[strin
 
 func checkChangeMode(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
 	if len(req.Keys) == 0 && slices.Contains(req.On, TransitionUpdated) {
-		rc.add(Refusal{Reason: RefusalTransitionKey, Detail: "updated transition requires --key"})
+		rc.add(Refusal{Reason: RefusalTransitionKey})
 		return
 	}
 	if len(req.Keys) > 0 && len(ast.Branches) == 1 {
@@ -587,7 +372,6 @@ func checkChangeMode(req AnalyzeRequest, ast *QueryAST, specs map[string]Relatio
 		}
 		out.KeyColumns = keyCols
 
-		// Reject snapshot_scoped IDs in --key.
 		aliases := branchAliases(br)
 		for _, kc := range keyCols {
 			for _, rel := range aliases {
@@ -596,23 +380,17 @@ func checkChangeMode(req AnalyzeRequest, ast *QueryAST, specs map[string]Relatio
 				}
 			}
 		}
-
-		// Prove key uniqueness:
-		// 1) GROUP BY exactly on key columns; OR
-		// 2) key contains a catalog unique key of EVERY relation in FROM + JOIN.
 		proven, stability, disclosure := proveKeyUniqueness(br, keyCols, specs)
 		if !proven {
-			rc.add(Refusal{Reason: RefusalTransitionKey, Detail: "key columns are not proven unique in the result"})
+			rc.add(Refusal{Reason: RefusalTransitionKey})
 		} else {
 			out.KeyStability = stability
 			out.KeyDisclosure = disclosure
 		}
 	}
-
-	// LIMIT in change mode needs total order over projected columns (or unique key when keyed).
 	if ast.HasLimit {
 		if !orderIsTotal(out.OrderByColumns, out.ProjectedColumns, out.KeyColumns) {
-			rc.add(Refusal{Reason: RefusalUnstableOrder, Detail: "LIMIT in change mode requires ORDER BY covering all projected columns or a proven unique key"})
+			rc.add(Refusal{Reason: RefusalUnstableOrder})
 		}
 	}
 }
@@ -622,7 +400,6 @@ func proveKeyUniqueness(br *SelectBranch, keyCols []string, specs map[string]Rel
 	for _, k := range keyCols {
 		keySet[k] = true
 	}
-	// Check exact GROUP BY on key columns.
 	if len(br.GroupBy) > 0 && len(br.GroupBy) == len(keyCols) {
 		allMatch := true
 		for _, g := range br.GroupBy {
@@ -635,7 +412,6 @@ func proveKeyUniqueness(br *SelectBranch, keyCols []string, specs map[string]Rel
 			return true, KeyStable, KeyDisclosureHashed
 		}
 	}
-	// Check that key contains a declared unique key of EVERY table in FROM + JOIN.
 	tables := branchTables(br)
 	if len(tables) == 0 {
 		return false, "", ""
@@ -684,10 +460,7 @@ func orderIsTotal(orderCols, projectedCols, keyCols []string) bool {
 	return allColsInSet(projectedCols, orderSet)
 }
 
-// checkFullSQL applies full-SQL checks when ParseStrict declined (CTEs, windows,
-// correlated subqueries, INTERSECT/EXCEPT, etc. in satisfied or keyless change mode).
-func checkFullSQL(req AnalyzeRequest, tokens []Token, specs map[string]RelationSpec, catalog CatalogView, readCols map[string]map[string]bool, out *Analysis, rc *refusalCollector) {
-	// Snapshot-scoped columns in authorizer read set.
+func checkFullSQL(req AnalyzeRequest, tokens []Token, specs map[string]RelationSpec, readCols map[string]map[string]bool, out *Analysis, rc *refusalCollector) {
 	for rel, cols := range readCols {
 		spec, ok := specs[rel]
 		if !ok {
@@ -705,15 +478,13 @@ func checkFullSQL(req AnalyzeRequest, tokens []Token, specs map[string]RelationS
 			rc.add(Refusal{Reason: RefusalTargetUnbound, Relation: rel})
 		}
 	}
-	// Detect top-level LIMIT without ORDER BY in change mode.
 	if req.Mode == ModeChange {
 		hasLimit, hasOrder := scanTopLevelLimitOrder(tokens)
 		out.HasLimit = hasLimit
 		if hasLimit && !hasOrder {
-			rc.add(Refusal{Reason: RefusalUnstableOrder, Detail: "LIMIT in change mode requires total ORDER BY"})
+			rc.add(Refusal{Reason: RefusalUnstableOrder})
 		}
 	}
-	_ = catalog
 }
 
 func scanTopLevelLimitOrder(tokens []Token) (hasLimit, hasOrder bool) {
@@ -742,8 +513,6 @@ func scanTopLevelLimitOrder(tokens []Token) (hasLimit, hasOrder bool) {
 	}
 	return hasLimit, hasOrder
 }
-
-// --- Small AST helpers ---
 
 func branchTables(br *SelectBranch) []TableRef {
 	var out []TableRef
@@ -787,7 +556,6 @@ func resolveColumnRelation(c ColumnRef, aliases map[string]string, specs map[str
 	if found != "" {
 		return found
 	}
-	// If single relation in branch, default to it.
 	unique := map[string]bool{}
 	for _, rel := range aliases {
 		unique[rel] = true
@@ -818,8 +586,7 @@ func lookupClockColumn(e Expr, aliases map[string]string, specs map[string]Relat
 	if rel == "" {
 		return "", ClockColumnSpec{}, false
 	}
-	spec := specs[rel]
-	for _, cc := range spec.ClockColumns {
+	for _, cc := range specs[rel].ClockColumns {
 		if strings.EqualFold(cc.Column, col.Column) {
 			return rel, cc, true
 		}
@@ -837,9 +604,8 @@ func checkSnapshotScopedRef(c ColumnRef, aliases map[string]string, specs map[st
 	if rel == "" {
 		return
 	}
-	spec := specs[rel]
 	col := strings.ToLower(c.Column)
-	if slices.Contains(spec.SnapshotScoped, col) {
+	if slices.Contains(specs[rel].SnapshotScoped, col) {
 		rc.add(Refusal{Reason: RefusalSnapshotScopedID, Relation: rel, Column: col})
 	}
 }

@@ -68,16 +68,19 @@ type PreviewResult struct {
 
 // RetrievalEntry stores omitted rows for a delivery's lifetime.
 type RetrievalEntry struct {
-	Handle      string
-	WatchID     string
-	ProjectID   string
-	SessionID   string
-	Persistable bool
-	BootID      string
-	Rows        []Row
-	PinnedCount int
-	ExpiresAt   time.Time
-	Consumed    bool
+	Handle                string
+	WatchID               string
+	ProjectID             string
+	SessionID             string
+	OwnerID               string
+	Role                  string
+	VisibilityFingerprint string
+	Persistable           bool
+	BootID                string
+	Rows                  []Row
+	PinnedCount           int
+	ExpiresAt             time.Time
+	Consumed              bool
 }
 
 // ErrEvidenceExpired is returned when reading a retrieval handle whose lifetime ended.
@@ -137,11 +140,13 @@ type Subscription struct {
 	HasExternalAdvance bool
 
 	// Delivery parking & retention counts (SD21 §13).
-	DeliveryParked bool
-	ParkedEnvelopes []DeliveryEnvelope
-	PinnedCount    int
-	Counts         RetentionCounts
-	EvaluationCount int64
+	DeliveryParked          bool
+	ParkedEnvelopes         []DeliveryEnvelope
+	PinnedCount             int
+	Counts                  RetentionCounts
+	EvaluationCount         int64
+	PresentationReservedID  string
+	PresentationCommittedID string
 }
 
 // Engine is the one shared query subscription engine for host plans, agent
@@ -154,6 +159,7 @@ type Engine struct {
 	catalog      sqlshape.CatalogView
 	evaluator    SourceEvaluator
 	keyProvider  HostKeyProvider
+	store        DurableStore
 	onDelivery   func(DeliveryEnvelope)
 
 	subsByID     map[string]*Subscription
@@ -182,6 +188,7 @@ type Config struct {
 	Catalog     sqlshape.CatalogView
 	Evaluator   SourceEvaluator
 	KeyProvider HostKeyProvider
+	Store       DurableStore
 	OnDelivery  func(DeliveryEnvelope)
 	PinQuota    int // defaults to PerProjectPinQuota (50,000)
 }
@@ -211,6 +218,7 @@ func NewEngine(cfg Config) *Engine {
 		catalog:      cfg.Catalog,
 		evaluator:    cfg.Evaluator,
 		keyProvider:  cfg.KeyProvider,
+		store:        cfg.Store,
 		onDelivery:   cfg.OnDelivery,
 		subsByID:     map[string]*Subscription{},
 		subsByHandle: map[string]*Subscription{},
@@ -260,7 +268,6 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 				Refusal: &sqlshape.Refusal{
 					Code:   "WATCH_QUERY_UNWATCHABLE",
 					Reason: sqlshape.RefusalBudget,
-					Detail: ee.Error(),
 				},
 			}, nil
 		}
@@ -269,7 +276,6 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 			Refusal: &sqlshape.Refusal{
 				Code:   "WATCH_QUERY_UNWATCHABLE",
 				Reason: sqlshape.RefusalInvalidSQL,
-				Detail: evalErr.Error(),
 			},
 		}, nil
 	}
@@ -464,16 +470,16 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		}
 	}
 
-	// Step 2: initial reconciling evaluation.
-	fire, evalRefusal, evalErr := e.runReconcilingEval(ctx, sub)
-	if evalRefusal != nil || evalErr != nil {
-		// Release observed interest and pin on failed registration (SD21 §7).
-		if analysis.HasObservedInput {
-			_ = e.evaluator.ReleaseObservedInterest(ctx, in.WatchID)
+	// Step 1b: Persist registration, watermark, and initial pin BEFORE reconciliation
+	// so any advance arriving during reconciliation is preserved and never lost.
+	if e.store != nil {
+		if err := e.store.SaveSubscription(ctx, sub); err != nil {
+			if analysis.HasObservedInput {
+				_ = e.evaluator.ReleaseObservedInterest(ctx, in.WatchID)
+			}
+			return RegisterResult{}, nil, err
 		}
-		return RegisterResult{}, evalRefusal, evalErr
 	}
-
 	e.mu.Lock()
 	e.subsByID[sub.WatchID] = sub
 	e.subsByHandle[sub.Handle] = sub
@@ -485,6 +491,33 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	} else {
 		e.orderAgent = append(e.orderAgent, sub.WatchID)
 	}
+	e.mu.Unlock()
+
+	// Step 2: initial reconciling evaluation (every candidate validates before publication).
+	fire, evalRefusal, evalErr := e.runReconcilingEval(ctx, sub)
+	if evalRefusal != nil || evalErr != nil {
+		// Transactionally remove registration, release pins, and release observed interest.
+		e.mu.Lock()
+		delete(e.subsByID, sub.WatchID)
+		delete(e.subsByHandle, sub.Handle)
+		if in.InvocationID != "" {
+			delete(e.byInvocation, invKey)
+		}
+		e.releaseSubscriptionPinsLocked(sub)
+		e.mu.Unlock()
+		if e.store != nil {
+			_ = e.store.DeleteSubscription(ctx, sub.WatchID)
+		}
+		if analysis.HasObservedInput {
+			_ = e.evaluator.ReleaseObservedInterest(ctx, in.WatchID)
+		}
+		return RegisterResult{}, evalRefusal, evalErr
+	}
+
+	if e.store != nil {
+		_ = e.store.SaveSubscription(ctx, sub)
+	}
+	e.mu.Lock()
 	if !sub.ExpiresAt.IsZero() && sub.State != StateTerminal {
 		e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
 	}
@@ -493,8 +526,8 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	}
 	e.mu.Unlock()
 
-	if fire != nil && e.onDelivery != nil {
-		e.onDelivery(*fire)
+	if fire != nil {
+		e.emitOrPark(ctx, sub, *fire)
 	}
 
 	return RegisterResult{
@@ -714,9 +747,112 @@ func (e *Engine) pickPendingAgentsLocked(curStep int64) []string {
 	return picked
 }
 
+// RestoreFromStore restores all active subscriptions, durable retrievals,
+// pin counts, and uncommitted presentation reservations into a fresh Engine,
+// drains durable watch_wake_work rows (recovering lost wake hints), and
+// schedules every live subscription for boot reconciliation without replaying
+// already-delivered occurrences.
+func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
+	if e.store == nil {
+		return 0, nil
+	}
+	subs, retrievals, err := e.store.LoadActive(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	var uncommitted []struct {
+		sub *Subscription
+		env DeliveryEnvelope
+	}
+
+	e.mu.Lock()
+	for _, sub := range subs {
+		if e.evaluator != nil {
+			if auth, aErr := e.evaluator.Authorize(ctx, sub.Route, sub.Request); aErr == nil {
+				if ana, ref := sqlshape.Analyze(sub.Request, e.catalog, auth); ref == nil {
+					sub.Analysis = ana
+					sub.StatementHash = StatementHash(ana.NormalizedSQL, ana.Mode, sub.Request.Params, sub.Request.Attached)
+				}
+			}
+		}
+		e.subsByID[sub.WatchID] = sub
+		e.subsByHandle[sub.Handle] = sub
+		if sub.InvocationID != "" {
+			e.byInvocation[sub.Route.SessionID+"\x00"+sub.InvocationID] = sub.WatchID
+		}
+		if sub.Class == ClassHost {
+			e.orderHost = append(e.orderHost, sub.WatchID)
+		} else {
+			e.orderAgent = append(e.orderAgent, sub.WatchID)
+		}
+		if sub.PinnedCount > 0 {
+			e.projectPins[sub.Route.ProjectID] += sub.PinnedCount
+		}
+		if !sub.ExpiresAt.IsZero() && sub.State != StateTerminal {
+			e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
+		}
+		// Uncommitted presentation reservation: present once on recovery (SD21 §10).
+		if sub.PresentationReservedID != "" && sub.PresentationReservedID != sub.PresentationCommittedID {
+			pres := PresentationReference
+			if sub.Class == ClassHost {
+				pres = PresentationPrimary
+			}
+			mode := sub.Request.Mode
+			if sub.Analysis != nil {
+				mode = sub.Analysis.Mode
+			}
+			uncommitted = append(uncommitted, struct {
+				sub *Subscription
+				env DeliveryEnvelope
+			}{
+				sub: sub,
+				env: DeliveryEnvelope{
+					Handle:            sub.Handle,
+					WatchID:           sub.WatchID,
+					StatementHash:     sub.StatementHash,
+					Mode:              mode,
+					Reason:            DeliverySatisfied,
+					PositionToken:     opaquePositionToken(sub.Position, sub.LastEvalID),
+					Complete:          sub.Complete,
+					PresentationClass: pres,
+					PresentationID:    sub.PresentationReservedID,
+					DeliveredAt:       e.clock.Now(),
+				},
+			})
+		}
+		// New boot identity schedules reconciling evaluation once without replaying occurrences.
+		if sub.State != StateTerminal && sub.State != StatePaused {
+			sub.PendingEval = true
+			sub.HasExternalAdvance = true
+		}
+	}
+	for _, ret := range retrievals {
+		e.retrievals[ret.Handle] = ret
+	}
+	e.mu.Unlock()
+
+	// Drain durable wake work written before crash/restart (lost-hint recovery).
+	if wakeRows, wErr := e.store.DrainWakeWork(ctx, 512); wErr == nil {
+		for _, wr := range wakeRows {
+			e.SignalAdvance(AdvanceEvent{
+				Kind:           AdvanceKind(wr.AdvanceKind),
+				Store:          StoreKey{Store: wr.Store, Table: wr.Table},
+				Revision:       wr.Revision,
+				CausalWatchIDs: wr.CausalWatchIDs,
+			})
+		}
+	}
+
+	for _, u := range uncommitted {
+		e.emitOrPark(ctx, u.sub, u.env)
+	}
+	return len(subs), nil
+}
+
 // RecoverOnBoot assigns a new boot identity and schedules every live
 // subscription to evaluate once against its committed state without replaying
-// occurrences or dropping pins (SD21 §3, §10).
+// occurrences or dropping pins.
 func (e *Engine) RecoverOnBoot(newBootID string) int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -742,93 +878,6 @@ func (e *Engine) Subscription(watchID string) (*Subscription, bool) {
 	defer e.mu.Unlock()
 	sub, ok := e.subsByID[watchID]
 	return sub, ok
-}
-
-// ReadRetrievalHandle retrieves omitted rows for handle, checking lifetime and
-// non-persistable boot validity, and releases pins on read (SD21 §13).
-func (e *Engine) ReadRetrievalHandle(handle string, sessionID string) ([]Row, error) {
-	e.mu.Lock()
-	entry, ok := e.retrievals[handle]
-	if !ok || entry.Consumed {
-		e.mu.Unlock()
-		return nil, ErrEvidenceExpired
-	}
-	if !e.clock.Now().Before(entry.ExpiresAt) {
-		e.expireRetrievalLocked(entry)
-		projectID := entry.ProjectID
-		e.mu.Unlock()
-		e.drainParkedDeliveries(projectID)
-		return nil, ErrEvidenceExpired
-	}
-	if !entry.Persistable && entry.BootID != e.bootID {
-		e.expireRetrievalLocked(entry)
-		projectID := entry.ProjectID
-		e.mu.Unlock()
-		e.drainParkedDeliveries(projectID)
-		return nil, ErrEvidenceExpired
-	}
-	if entry.SessionID != "" && sessionID != "" && entry.SessionID != sessionID {
-		e.mu.Unlock()
-		return nil, ErrEvidenceExpired
-	}
-	rows := slices.Clone(entry.Rows)
-	entry.Consumed = true
-	released := entry.PinnedCount
-	entry.PinnedCount = 0
-	if released > 0 {
-		e.projectPins[entry.ProjectID] -= released
-		if e.projectPins[entry.ProjectID] < 0 {
-			e.projectPins[entry.ProjectID] = 0
-		}
-		if sub, ok := e.subsByID[entry.WatchID]; ok {
-			sub.PinnedCount -= released
-			if sub.PinnedCount < 0 {
-				sub.PinnedCount = 0
-			}
-		}
-	}
-	projectID := entry.ProjectID
-	e.mu.Unlock()
-
-	if released > 0 {
-		e.drainParkedDeliveries(projectID)
-	}
-	return rows, nil
-}
-
-func (e *Engine) expireRetrievalLocked(entry *RetrievalEntry) {
-	entry.Consumed = true
-	if entry.PinnedCount > 0 {
-		e.projectPins[entry.ProjectID] -= entry.PinnedCount
-		if e.projectPins[entry.ProjectID] < 0 {
-			e.projectPins[entry.ProjectID] = 0
-		}
-		if sub, ok := e.subsByID[entry.WatchID]; ok {
-			sub.PinnedCount -= entry.PinnedCount
-			if sub.PinnedCount < 0 {
-				sub.PinnedCount = 0
-			}
-		}
-		entry.PinnedCount = 0
-	}
-}
-
-func (e *Engine) releaseSubscriptionPinsLocked(sub *Subscription) int {
-	released := sub.PinnedCount
-	sub.PinnedCount = 0
-	for _, entry := range e.retrievals {
-		if entry.WatchID == sub.WatchID && !entry.Consumed {
-			entry.Consumed = true
-			entry.PinnedCount = 0
-		}
-	}
-	if released > 0 {
-		e.projectPins[sub.Route.ProjectID] -= released
-		if e.projectPins[sub.Route.ProjectID] < 0 {
-			e.projectPins[sub.Route.ProjectID] = 0
-		}
-	}
-	return released
 }
 
 // ProjectPinCount returns the current number of pinned occurrences for projectID.

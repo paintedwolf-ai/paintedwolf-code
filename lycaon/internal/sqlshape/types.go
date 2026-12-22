@@ -189,23 +189,27 @@ func RefusalRank(r RefusalReason) int {
 }
 
 // Refusal is a structured admission refusal carrying WATCH_QUERY_UNWATCHABLE.
+// It carries typed facts only; packs own all user- and model-facing prose.
 type Refusal struct {
-	Code          string             `json:"code"`
-	Reason        RefusalReason      `json:"reason"`
-	Relation      string             `json:"relation,omitempty"`
-	CatalogReason NonWatchableReason `json:"catalog_reason,omitempty"`
-	Column        string             `json:"column,omitempty"`
-	Function      string             `json:"function,omitempty"`
-	Detail        string             `json:"detail,omitempty"`
-	Suggestion    string             `json:"suggestion,omitempty"`
+	Code           string             `json:"code"`
+	Reason         RefusalReason      `json:"reason"`
+	Relation       string             `json:"relation,omitempty"`
+	CatalogReason  NonWatchableReason `json:"catalog_reason,omitempty"`
+	Column         string             `json:"column,omitempty"`
+	Function       string             `json:"function,omitempty"`
+	Kind           string             `json:"kind,omitempty"`
+	ExpectedParams int                `json:"expected_params,omitempty"`
+	GotParams      int                `json:"got_params,omitempty"`
+	HorizonDays    int                `json:"horizon_days,omitempty"`
+	Suggestion     string             `json:"suggestion,omitempty"`
 }
 
 func (r *Refusal) Error() string {
 	if r == nil {
 		return ""
 	}
-	if r.Detail != "" {
-		return fmt.Sprintf("%s (%s): %s", r.Code, r.Reason, r.Detail)
+	if r.Relation != "" {
+		return fmt.Sprintf("%s (%s: %s)", r.Code, r.Reason, r.Relation)
 	}
 	return fmt.Sprintf("%s (%s)", r.Code, r.Reason)
 }

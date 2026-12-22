@@ -5460,3 +5460,71 @@ CREATE TABLE IF NOT EXISTS watch_wake_work (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_watch_wake_work_store_table ON watch_wake_work(store, table_name, id);
+
+CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
+    watch_id TEXT PRIMARY KEY CHECK (watch_id != ''),
+    handle TEXT NOT NULL CHECK (handle != ''),
+    invocation_id TEXT NOT NULL DEFAULT '',
+    schedule_class TEXT NOT NULL CHECK (schedule_class IN ('host', 'agent')),
+    project_id TEXT NOT NULL CHECK (project_id != ''),
+    session_id TEXT NOT NULL DEFAULT '',
+    owner_id TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT '',
+    visibility_fingerprint TEXT NOT NULL DEFAULT '',
+    workspace_id TEXT NOT NULL DEFAULT '',
+    baseline_id TEXT NOT NULL DEFAULT '',
+    catalog_version INTEGER NOT NULL DEFAULT 0 CHECK (catalog_version >= 0),
+    sql_text TEXT NOT NULL CHECK (sql_text != ''),
+    normalized_sql TEXT NOT NULL CHECK (normalized_sql != ''),
+    mode TEXT NOT NULL CHECK (mode IN ('satisfied', 'change', 'occurrence')),
+    params_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(params_json)),
+    attached_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(attached_json)),
+    on_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(on_json)),
+    keys_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(keys_json)),
+    since TEXT NOT NULL DEFAULT '',
+    repeat INTEGER NOT NULL DEFAULT 0 CHECK (repeat IN (0, 1)),
+    expires_at TEXT NOT NULL DEFAULT '',
+    standing INTEGER NOT NULL DEFAULT 0 CHECK (standing IN (0, 1)),
+    state TEXT NOT NULL CHECK (state IN ('reconciling', 'waiting_for_completeness', 'armed', 'paused', 'terminal')),
+    terminal_reason TEXT NOT NULL DEFAULT '',
+    position_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(position_json)),
+    complete INTEGER NOT NULL DEFAULT 0 CHECK (complete IN (0, 1)),
+    armed INTEGER NOT NULL DEFAULT 1 CHECK (armed IN (0, 1)),
+    multiset_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(multiset_json)),
+    keyed_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(keyed_json)),
+    result_digest TEXT NOT NULL DEFAULT '',
+    occurrence_epoch TEXT NOT NULL DEFAULT '',
+    examined_through INTEGER NOT NULL DEFAULT 0 CHECK (examined_through >= 0),
+    delivered_through INTEGER NOT NULL DEFAULT 0 CHECK (delivered_through >= 0),
+    pending_occ_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(pending_occ_json)),
+    consecutive_sql_failures INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_sql_failures >= 0),
+    contention_retry_idx INTEGER NOT NULL DEFAULT 0 CHECK (contention_retry_idx >= 0),
+    anchor_time TEXT NOT NULL,
+    last_eval_id INTEGER NOT NULL DEFAULT 0 CHECK (last_eval_id >= 0),
+    last_boot_id TEXT NOT NULL DEFAULT '',
+    pinned_count INTEGER NOT NULL DEFAULT 0 CHECK (pinned_count >= 0),
+    retention_counts_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(retention_counts_json)),
+    presentation_reserved_id TEXT NOT NULL DEFAULT '',
+    presentation_committed_id TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_watch_query_subscriptions_project ON watch_query_subscriptions(project_id, state);
+
+CREATE TABLE IF NOT EXISTS watch_query_retrievals (
+    handle TEXT PRIMARY KEY CHECK (handle != ''),
+    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL CHECK (project_id != ''),
+    session_id TEXT NOT NULL CHECK (session_id != ''),
+    owner_id TEXT NOT NULL CHECK (owner_id != ''),
+    role TEXT NOT NULL DEFAULT '',
+    visibility_fingerprint TEXT NOT NULL DEFAULT '',
+    persistable INTEGER NOT NULL CHECK (persistable IN (0, 1)),
+    boot_id TEXT NOT NULL CHECK (boot_id != ''),
+    rows_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(rows_json)),
+    pinned_count INTEGER NOT NULL DEFAULT 0 CHECK (pinned_count >= 0),
+    expires_at TEXT NOT NULL,
+    consumed INTEGER NOT NULL DEFAULT 0 CHECK (consumed IN (0, 1))
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_watch_query_retrievals_watch ON watch_query_retrievals(watch_id, consumed);

@@ -408,9 +408,10 @@ func TestBuiltinParsingResumeAndEarlyWake(t *testing.T) {
 		t.Fatalf("ParseWaitArgs query: %+v ref=%+v err=%v", q, ref, err)
 	}
 
-	// Parked reason from typed facts
-	if got := DeriveParkedReason(ParkedReasonInput{Kind: BuiltinQueryWait, Database: "$db/records.db", Relations: []string{"tasks"}}); got != "Waiting on tasks in records.db" {
-		t.Fatalf("DeriveParkedReason = %q", got)
+	// Parked reason facts derived strictly from typed facts (Den/packs own UI prose)
+	facts := BuildParkedReasonFacts(BuiltinQueryWait, "$db/records.db", []string{"tasks"}, "", 0, nil)
+	if facts.Kind != BuiltinQueryWait || facts.DatabaseName != "records.db" || len(facts.Relations) != 1 || facts.Relations[0] != "tasks" {
+		t.Fatalf("BuildParkedReasonFacts = %+v", facts)
 	}
 
 	// Resume command preserves timeout, params, and remainder; screened omits SQL
@@ -492,9 +493,10 @@ func TestCapacityParkingAndEvidenceExpiredAfterBoot(t *testing.T) {
 		OnDelivery:  func(env DeliveryEnvelope) { deliveries = append(deliveries, env) },
 		PinQuota:    2,
 	})
+	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
 	_, _, err := eng.Register(t.Context(), RegisterInput{
 		WatchID: "w-occ", Handle: "watch#occ", Repeat: true,
-		Route:   RouteContext{ProjectID: "p1", SessionID: "s1", VisibilityFingerprint: "v1"},
+		Route:   route,
 		Request: sqlshape.AnalyzeRequest{SQL: "SELECT seq, epoch, kind FROM events WHERE kind = 'decision_opened'", Mode: sqlshape.ModeOccurrence},
 	})
 	if err != nil {
@@ -507,7 +509,7 @@ func TestCapacityParkingAndEvidenceExpiredAfterBoot(t *testing.T) {
 
 	// After boot, non-persistable handle returns ErrEvidenceExpired.
 	eng.RecoverOnBoot("boot-2")
-	_, readErr := eng.ReadRetrievalHandle(rh, "s1")
+	_, readErr := eng.ReadRetrievalHandle(t.Context(), rh, route)
 	if !errors.Is(readErr, ErrEvidenceExpired) {
 		t.Fatalf("got %v, want ErrEvidenceExpired", readErr)
 	}

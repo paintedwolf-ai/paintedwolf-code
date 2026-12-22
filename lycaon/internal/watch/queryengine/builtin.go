@@ -182,7 +182,6 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 				return ParsedBuiltin{}, &sqlshape.Refusal{
 					Code:   "WATCH_QUERY_UNWATCHABLE",
 					Reason: sqlshape.RefusalParameters,
-					Detail: "--param requires an SQL literal",
 				}, nil
 			}
 			i++
@@ -191,7 +190,6 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 				return ParsedBuiltin{}, &sqlshape.Refusal{
 					Code:   "WATCH_QUERY_UNWATCHABLE",
 					Reason: sqlshape.RefusalParameters,
-					Detail: err.Error(),
 				}, nil
 			}
 			out.Params = append(out.Params, pv)
@@ -211,7 +209,6 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 					Code:     "WATCH_QUERY_UNWATCHABLE",
 					Reason:   sqlshape.RefusalCrossDatabase,
 					Relation: alias,
-					Detail:   "duplicate --attach alias",
 				}, nil
 			}
 			out.Attached[alias] = dbOp
@@ -314,43 +311,37 @@ func looksLikeSQL(s string) bool {
 	return strings.HasPrefix(upper, "SELECT") || strings.HasPrefix(upper, "WITH")
 }
 
-// ParkedReasonInput carries strictly typed facts for DeriveParkedReason (SD21 §1d).
-// Never pass raw model text or SQL literals here.
-type ParkedReasonInput struct {
-	Kind      BuiltinKind
-	Database  string   // listed database operand (e.g. "$db/records.db")
-	Relations []string // resolved read-set relations from authorizer
-	Handle    string
-	Sleep     time.Duration
-	JobIDs    []string
+// ParkedReasonFacts carries strictly typed facts for Den/pack rendering of
+// completion.reason. Den-only UI text stays on the Den/pack surface.
+type ParkedReasonFacts struct {
+	Kind         BuiltinKind `json:"kind"`
+	DatabaseName string      `json:"database_name,omitempty"`
+	Relations    []string    `json:"relations,omitempty"`
+	Handle       string      `json:"handle,omitempty"`
+	SleepSeconds int64       `json:"sleep_seconds,omitempty"`
+	JobIDs       []string    `json:"job_ids,omitempty"`
 }
 
-// DeriveParkedReason produces a sentence-case reason string for Den strictly
-// from typed facts (SD21 §1d).
-func DeriveParkedReason(in ParkedReasonInput) string {
-	switch in.Kind {
-	case BuiltinQueryWait:
-		dbName := filepath.Base(in.Database)
+// BuildParkedReasonFacts derives structured facts from typed command/analyzer
+// state only (never raw model text or SQL literals).
+func BuildParkedReasonFacts(kind BuiltinKind, database string, relations []string, handle string, sleep time.Duration, jobIDs []string) ParkedReasonFacts {
+	facts := ParkedReasonFacts{
+		Kind:      kind,
+		Relations: relations,
+		Handle:    handle,
+		JobIDs:    jobIDs,
+	}
+	if kind == BuiltinQueryWait {
+		dbName := filepath.Base(database)
 		if dbName == "" || dbName == "." {
 			dbName = "records.db"
 		}
-		if len(in.Relations) > 0 {
-			return fmt.Sprintf("Waiting on %s in %s", strings.Join(in.Relations, ", "), dbName)
-		}
-		return fmt.Sprintf("Waiting on %s", dbName)
-	case BuiltinHandleWait:
-		return fmt.Sprintf("Waiting on %s", in.Handle)
-	case BuiltinBashJobWait:
-		if len(in.JobIDs) > 0 {
-			return fmt.Sprintf("Waiting on jobs %s", strings.Join(in.JobIDs, ", "))
-		}
-		return "Waiting on background jobs"
-	default:
-		if in.Sleep > 0 {
-			return fmt.Sprintf("Sleeping for %s", in.Sleep.Round(time.Second))
-		}
-		return "Waiting"
+		facts.DatabaseName = dbName
 	}
+	if sleep > 0 {
+		facts.SleepSeconds = int64(sleep.Round(time.Second).Seconds())
+	}
+	return facts
 }
 
 // BuildResumeCommand renders the exact command to resume an interrupted parked

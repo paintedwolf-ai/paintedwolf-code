@@ -1,7 +1,6 @@
 package sqlshape
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 )
@@ -25,13 +24,9 @@ func (c *refusalCollector) add(r Refusal) {
 	}
 }
 
-func (c *refusalCollector) has(reason RefusalReason) bool {
-	return c.best != nil && c.best.Reason == reason
-}
-
 // Analyze runs the three separate admission judgments (May it run?, Is it
 // observable?, Is the mode supported?) and returns either an admitted Analysis
-// or a single highest-precedence Refusal.
+// or a single highest-precedence structured Refusal with no inline prose.
 func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*Analysis, *Refusal) {
 	if req.Mode == "" {
 		req.Mode = ModeSatisfied
@@ -40,12 +35,11 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 		req.Since = SinceStart
 	}
 
-	// Judgment 1a: compilation must succeed first.
+	// Judgment 1a: SQLite compilation must succeed first.
 	if !auth.Compiled {
 		return nil, &Refusal{
 			Code:   refusalCodeUnwatchable,
 			Reason: RefusalInvalidSQL,
-			Detail: auth.CompileError,
 		}
 	}
 
@@ -54,14 +48,13 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 		return nil, &Refusal{
 			Code:   refusalCodeUnwatchable,
 			Reason: RefusalInvalidSQL,
-			Detail: lexErr.Error(),
 		}
 	}
 
 	var rc refusalCollector
 	hasClockKW := tokensHaveClockKeyword(tokens)
 	if hasClockKW {
-		rc.add(Refusal{Reason: RefusalClockDependent, Detail: "current-time keywords are not allowed; use elapsed, calendar, or process_details.quiet_ms"})
+		rc.add(Refusal{Reason: RefusalClockDependent})
 	}
 
 	// Parameter count check.
@@ -71,12 +64,108 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 	}
 	if expectedParams != len(req.Params) {
 		rc.add(Refusal{
-			Reason: RefusalParameters,
-			Detail: fmt.Sprintf("statement has %d parameter placeholder(s), got %d --param value(s)", expectedParams, len(req.Params)),
+			Reason:         RefusalParameters,
+			ExpectedParams: expectedParams,
+			GotParams:      len(req.Params),
 		})
 	}
 
-	// Authorizer structural checks.
+	// Authorizer structural checks (Judgment 1b).
+	checkAuthorizerStructure(req, auth, &rc)
+
+	// Build read set from authorizer SQLITE_READ + watchfunctions Reads.
+	readCols := map[string]map[string]bool{}
+	readSchemas := map[string]string{}
+	var readOrder []string
+	addRead := func(schema, rel, col string) {
+		key := strings.ToLower(rel)
+		if _, exists := readCols[key]; !exists {
+			readCols[key] = map[string]bool{}
+			readSchemas[key] = strings.ToLower(schema)
+			readOrder = append(readOrder, key)
+		}
+		if col != "" {
+			readCols[key][strings.ToLower(col)] = true
+		}
+	}
+	for _, rd := range auth.Reads {
+		addRead(rd.Schema, rd.Relation, rd.Column)
+	}
+
+	// Single function-semantics owner connected to SQLite authorizer functions.
+	hasTemporalFunc := classifyAuthorizerFunctions(auth.Functions, addRead, &rc)
+
+	if len(readOrder) == 0 && !hasClockKW && !hasTemporalFunc {
+		rc.add(Refusal{Reason: RefusalNoChangeSource})
+	}
+
+	// Resolve catalog specs for every read relation.
+	specs, hasClockRel, hasGeneratedRel, hasObservedInput := resolveCatalogSpecs(req, readOrder, readSchemas, catalog, &rc)
+
+	// Strict-grammar parse for keyed, occurrence, or clock/temporal statements.
+	ast, strictErr := ParseStrict(tokens)
+	needsStrict := req.Mode == ModeOccurrence ||
+		len(req.Keys) > 0 ||
+		slices.Contains(req.On, TransitionUpdated) ||
+		hasClockRel || hasGeneratedRel || hasTemporalFunc
+
+	if needsStrict && strictErr != nil {
+		if req.Mode == ModeOccurrence {
+			rc.add(Refusal{Reason: RefusalOccurrenceShape})
+		} else {
+			rc.add(Refusal{Reason: RefusalUnprovable})
+		}
+	}
+
+	analysis := &Analysis{
+		NormalizedSQL:    NormalizeSQL(tokens),
+		EvaluatedSQL:     req.SQL,
+		Mode:             req.Mode,
+		StrictTier:       needsStrict,
+		ReadRelations:    readOrder,
+		ReadColumns:      map[string][]string{},
+		FixedKinds:       map[string][]string{},
+		BoundTargets:     map[string][]ParamValue{},
+		BoundIDs:         map[string][]ParamValue{},
+		HasClockInput:    hasClockRel || hasGeneratedRel,
+		HasObservedInput: hasObservedInput,
+		Transitions:      normalizeTransitions(req),
+	}
+	for rel, cols := range readCols {
+		list := make([]string, 0, len(cols))
+		for c := range cols {
+			list = append(list, c)
+		}
+		slices.Sort(list)
+		analysis.ReadColumns[rel] = list
+	}
+
+	// Judgments 2 & 3: Observability and mode shape checks.
+	if ast != nil {
+		checkAST(req, ast, specs, catalog, analysis, &rc)
+	} else {
+		checkFullSQL(req, tokens, specs, readCols, analysis, &rc)
+	}
+
+	// Static direct feedback check against destination delivery_effects.
+	if catalog != nil && req.Destination != "" {
+		checkDeliveryEffects(req.Destination, readOrder, analysis.FixedKinds, catalog, &rc)
+	}
+
+	if rc.best != nil {
+		return nil, rc.best
+	}
+
+	analysis.RevisionInputs = collectRevisionInputs(readOrder, specs, analysis.FixedKinds)
+	for _, inp := range analysis.RevisionInputs {
+		if inp.Contract == ContractObserved {
+			analysis.HasObservedInput = true
+		}
+	}
+	return analysis, nil
+}
+
+func checkAuthorizerStructure(req AnalyzeRequest, auth AuthorizerFacts, rc *refusalCollector) {
 	if len(auth.Removed) > 0 {
 		rc.add(Refusal{Reason: RefusalRelationRemoved, Relation: auth.Removed[0]})
 	}
@@ -101,29 +190,11 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 			CatalogReason: NonWatchableWithheld,
 		})
 	}
+}
 
-	// Build read set from authorizer SQLITE_READ + watchfunctions Reads.
-	readCols := map[string]map[string]bool{}
-	readSchemas := map[string]string{}
-	var readOrder []string
-	addRead := func(schema, rel, col string) {
-		key := strings.ToLower(rel)
-		if _, exists := readCols[key]; !exists {
-			readCols[key] = map[string]bool{}
-			readSchemas[key] = strings.ToLower(schema)
-			readOrder = append(readOrder, key)
-		}
-		if col != "" {
-			readCols[key][strings.ToLower(col)] = true
-		}
-	}
-	for _, rd := range auth.Reads {
-		addRead(rd.Schema, rd.Relation, rd.Column)
-	}
-
-	// Check authorizer functions against watchfunctions catalog.
-	hasTemporalFunc := false
-	for _, fnName := range auth.Functions {
+func classifyAuthorizerFunctions(funcs []string, addRead func(schema, rel, col string), rc *refusalCollector) bool {
+	hasTemporal := false
+	for _, fnName := range funcs {
 		spec, ok := LookupFunction(fnName)
 		if !ok {
 			rc.add(Refusal{Reason: RefusalUndeclaredFunction, Function: fnName})
@@ -135,26 +206,28 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 		case FuncClockDependent:
 			rc.add(Refusal{Reason: RefusalClockDependent, Function: fnName})
 		case FuncTemporal:
-			hasTemporalFunc = true
+			hasTemporal = true
 		}
 		for _, extraRel := range spec.Reads {
 			addRead("main", extraRel, "")
 		}
 	}
+	return hasTemporal
+}
 
-	if len(readOrder) == 0 {
-		// SD21 §4: empty read set with clock_dependent use reports clock_dependent.
-		if !hasClockKW && !hasTemporalFunc {
-			rc.add(Refusal{Reason: RefusalNoChangeSource})
-		}
-	}
-
-	// Resolve catalog specs for every read relation.
+func resolveCatalogSpecs(
+	req AnalyzeRequest,
+	readOrder []string,
+	readSchemas map[string]string,
+	catalog CatalogView,
+	rc *refusalCollector,
+) (map[string]RelationSpec, bool, bool, bool) {
 	specs := map[string]RelationSpec{}
 	allImmutable := len(readOrder) > 0
 	hasClockRel := false
 	hasGeneratedRel := false
 	hasObservedInput := false
+
 	for _, rel := range readOrder {
 		if catalog == nil {
 			rc.add(Refusal{Reason: RefusalRelationNotWatchable, Relation: rel, CatalogReason: NonWatchableUndeclared})
@@ -204,72 +277,7 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 	if allImmutable && len(readOrder) > 0 {
 		rc.add(Refusal{Reason: RefusalImmutableSource, Relation: readOrder[0]})
 	}
-
-	// Try strict-grammar parse.
-	ast, strictErr := ParseStrict(tokens)
-	needsStrict := req.Mode == ModeOccurrence ||
-		len(req.Keys) > 0 ||
-		slices.Contains(req.On, TransitionUpdated) ||
-		hasClockRel || hasGeneratedRel || hasTemporalFunc
-
-	if needsStrict && strictErr != nil {
-		if req.Mode == ModeOccurrence {
-			rc.add(Refusal{Reason: RefusalOccurrenceShape, Detail: strictErr.Error()})
-		} else {
-			rc.add(Refusal{Reason: RefusalUnprovable, Detail: strictErr.Error()})
-		}
-	}
-
-	analysis := &Analysis{
-		NormalizedSQL:    NormalizeSQL(tokens),
-		EvaluatedSQL:     req.SQL,
-		Mode:             req.Mode,
-		StrictTier:       needsStrict,
-		ReadRelations:    readOrder,
-		ReadColumns:      map[string][]string{},
-		FixedKinds:       map[string][]string{},
-		BoundTargets:     map[string][]ParamValue{},
-		BoundIDs:         map[string][]ParamValue{},
-		HasClockInput:    hasClockRel || hasGeneratedRel,
-		HasObservedInput: hasObservedInput,
-		Transitions:      normalizeTransitions(req),
-	}
-	for rel, cols := range readCols {
-		list := make([]string, 0, len(cols))
-		for c := range cols {
-			list = append(list, c)
-		}
-		slices.Sort(list)
-		analysis.ReadColumns[rel] = list
-	}
-
-	// Run AST-based observability and mode checks when parsed.
-	if ast != nil {
-		checkAST(req, ast, specs, catalog, analysis, &rc)
-	} else {
-		// Full-SQL mode: validate snapshot_scoped columns, question kinds,
-		// delivery effects, and change-mode LIMIT order from tokens/authorizer.
-		checkFullSQL(req, tokens, specs, catalog, readCols, analysis, &rc)
-	}
-
-	// Static direct feedback check against destination delivery_effects.
-	if catalog != nil && req.Destination != "" {
-		checkDeliveryEffects(req.Destination, readOrder, analysis.FixedKinds, catalog, &rc)
-	}
-
-	// Special precedence rule (SD21 §4): empty read set + clock_dependent -> clock_dependent.
-	if rc.best != nil {
-		return nil, rc.best
-	}
-
-	// Assemble revision inputs from resolved specs (or fixed kinds for question relations).
-	analysis.RevisionInputs = collectRevisionInputs(readOrder, specs, analysis.FixedKinds)
-	for _, inp := range analysis.RevisionInputs {
-		if inp.Contract == ContractObserved {
-			analysis.HasObservedInput = true
-		}
-	}
-	return analysis, nil
+	return specs, hasClockRel, hasGeneratedRel, hasObservedInput
 }
 
 func normalizeTransitions(req AnalyzeRequest) []Transition {
@@ -312,7 +320,7 @@ func checkDeliveryEffects(dest string, readOrder []string, fixedKinds map[string
 			}
 			for _, k := range fixedKinds[rel] {
 				if strings.EqualFold(k, eff.Kind) {
-					rc.add(Refusal{Reason: RefusalFeedsOwnDelivery, Relation: rel, Detail: "kind " + k})
+					rc.add(Refusal{Reason: RefusalFeedsOwnDelivery, Relation: rel, Kind: k})
 					return
 				}
 			}

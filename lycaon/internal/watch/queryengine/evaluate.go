@@ -2,9 +2,7 @@ package queryengine
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -25,29 +23,45 @@ func (e *Engine) watchKeyFor(watchID string) ([]byte, error) {
 }
 
 func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*DeliveryEnvelope, *sqlshape.Refusal, error) {
-	snap, err := e.evaluator.Evaluate(ctx, sub.Route, sub)
-	if err != nil {
-		var ee *EvalError
-		if errors.As(err, &ee) && ee.Code == EvalErrBudget {
-			return nil, &sqlshape.Refusal{Code: "WATCH_QUERY_UNWATCHABLE", Reason: sqlshape.RefusalBudget, Detail: ee.Error()}, nil
-		}
-		return nil, &sqlshape.Refusal{Code: "WATCH_QUERY_UNWATCHABLE", Reason: sqlshape.RefusalInvalidSQL, Detail: err.Error()}, nil
-	}
-	sub.EvaluationCount++
-
-	valid, err := e.evaluator.ValidateBasis(ctx, sub.Route, snap)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !valid {
-		// Retry once during registration.
+	// Every candidate snapshot MUST validate before publication (never accept an unvalidated retry).
+	const maxRegValidationAttempts = 2
+	var snap EvalSnapshot
+	validated := false
+	for attempt := 0; attempt < maxRegValidationAttempts; attempt++ {
+		var err error
 		snap, err = e.evaluator.Evaluate(ctx, sub.Route, sub)
 		if err != nil {
-			return nil, &sqlshape.Refusal{Code: "WATCH_QUERY_UNWATCHABLE", Reason: sqlshape.RefusalInvalidSQL, Detail: err.Error()}, nil
+			var ee *EvalError
+			if errors.As(err, &ee) && ee.Code == EvalErrBudget {
+				return nil, &sqlshape.Refusal{Code: "WATCH_QUERY_UNWATCHABLE", Reason: sqlshape.RefusalBudget}, nil
+			}
+			return nil, &sqlshape.Refusal{Code: "WATCH_QUERY_UNWATCHABLE", Reason: sqlshape.RefusalInvalidSQL}, nil
 		}
+		e.mu.Lock()
 		sub.EvaluationCount++
+		e.mu.Unlock()
+
+		valid, vErr := e.evaluator.ValidateBasis(ctx, sub.Route, snap)
+		if vErr != nil {
+			return nil, nil, vErr
+		}
+		if valid {
+			validated = true
+			break
+		}
+	}
+	if !validated {
+		// Neither candidate validated: keep StateReconciling and schedule contention retry; publish nothing.
+		e.mu.Lock()
+		sub.State = StateReconciling
+		sub.Contended = true
+		sub.PendingEval = true
+		e.mu.Unlock()
+		return nil, nil, nil
 	}
 
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if !snap.Complete && len(snap.Branches) == 0 {
 		sub.State = StateWaitingForCompleteness
 		sub.Position = snap.Position.Clone()
@@ -58,11 +72,12 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 	sub.Position = snap.Position.Clone()
 	sub.Complete = snap.Complete
 	sub.State = StateArmed
+	e.evalSeq++
+	sub.LastEvalID = e.evalSeq
 	e.updateDueTime(sub, snap)
 
 	switch sub.Analysis.Mode {
 	case sqlshape.ModeChange:
-		// Registration sets the baseline; change mode NEVER fires on registration (SD21 §5).
 		if err := e.commitChangeBaseline(sub, snap); err != nil {
 			return nil, nil, err
 		}
@@ -223,6 +238,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		snap.Complete != sub.Complete ||
 		sub.LastBootID != e.bootID ||
 		dueReached ||
+		sub.State == StateReconciling ||
 		sub.State == StateWaitingForCompleteness ||
 		(sub.Analysis.Mode == sqlshape.ModeOccurrence && (snap.HasMorePages || len(sub.PendingOccRows) > 0 || snap.OccurrenceEpoch != sub.OccurrenceEpoch))
 
@@ -263,14 +279,20 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 					e.terminateLocked(sub, TerminalCompleted)
 				}
 				e.mu.Unlock()
-				e.emitOrPark(sub, env)
+				if e.store != nil {
+					_ = e.store.SaveSubscription(ctx, sub)
+				}
+				e.emitOrPark(ctx, sub, env)
 				return
 			}
 		}
 		env := e.buildEnvelope(sub, snap, DeliveryBasisChanged, nil, nil, nil, causalSet)
 		env.VisibilityReason = visReason
 		e.mu.Unlock()
-		e.emitOrPark(sub, env)
+		if e.store != nil {
+			_ = e.store.SaveSubscription(ctx, sub)
+		}
+		e.emitOrPark(ctx, sub, env)
 		return
 	}
 
@@ -279,15 +301,21 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		sub.Position = snap.Position.Clone()
 		sub.Complete = false
 		e.mu.Unlock()
+		if e.store != nil {
+			_ = e.store.SaveSubscription(ctx, sub)
+		}
 		return
 	}
 	sub.Position = snap.Position.Clone()
 	sub.Complete = snap.Complete
-	if sub.State == StateWaitingForCompleteness {
+	if sub.State == StateWaitingForCompleteness || sub.State == StateReconciling {
 		sub.State = StateArmed
 		if sub.Analysis.Mode == sqlshape.ModeChange {
 			_ = e.commitChangeBaseline(sub, snap)
 			e.mu.Unlock()
+			if e.store != nil {
+				_ = e.store.SaveSubscription(ctx, sub)
+			}
 			return
 		}
 	}
@@ -333,8 +361,11 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	}
 	e.mu.Unlock()
 
+	if e.store != nil {
+		_ = e.store.SaveSubscription(ctx, sub)
+	}
 	for _, env := range envelopes {
-		e.emitOrPark(sub, env)
+		e.emitOrPark(ctx, sub, env)
 	}
 }
 
@@ -586,147 +617,6 @@ func (e *Engine) buildTerminalEnvelopeLocked(sub *Subscription, reason TerminalR
 	}
 }
 
-func (e *Engine) buildEnvelope(
-	sub *Subscription,
-	snap EvalSnapshot,
-	reason DeliveryReason,
-	rows []Row,
-	change *ChangeDescription,
-	overflow *OverflowNotice,
-	causalSet []string,
-) DeliveryEnvelope {
-	pres := PresentationReference
-	if sub.Class == ClassHost {
-		pres = PresentationPrimary
-	}
-	inlineRows, omittedRows := splitInlineRows(rows, MaxInlineBytes)
-	untrusted := false
-	persistable := true
-	for _, r := range rows {
-		if r.Untrusted {
-			untrusted = true
-		}
-		if !r.Persistable {
-			persistable = false
-		}
-	}
-	env := DeliveryEnvelope{
-		Handle:            sub.Handle,
-		WatchID:           sub.WatchID,
-		StatementHash:     sub.StatementHash,
-		Mode:              sub.Analysis.Mode,
-		Reason:            reason,
-		PositionToken:     opaquePositionToken(snap.Position, sub.LastEvalID),
-		Complete:          snap.Complete,
-		TotalCount:        len(rows),
-		DeliveredCount:    len(inlineRows),
-		OmittedCount:      len(omittedRows),
-		Change:            change,
-		Overflow:          overflow,
-		Rows:              inlineRows,
-		Untrusted:         untrusted,
-		PresentationClass: pres,
-		CausalWatchIDs:    appendSelfCausal(causalSet, sub.WatchID),
-		DeliveredAt:       e.clock.Now(),
-	}
-
-	if len(omittedRows) > 0 {
-		e.handleSeq++
-		rh := fmt.Sprintf("ret_%s_%d", sub.WatchID, e.handleSeq)
-		env.RetrievalHandle = rh
-		pinned := 0
-		if sub.Analysis.Mode == sqlshape.ModeOccurrence {
-			pinned = len(omittedRows)
-		}
-		e.retrievals[rh] = &RetrievalEntry{
-			Handle:      rh,
-			WatchID:     sub.WatchID,
-			ProjectID:   sub.Route.ProjectID,
-			SessionID:   sub.Route.SessionID,
-			Persistable: persistable,
-			BootID:      e.bootID,
-			Rows:        omittedRows,
-			PinnedCount: pinned,
-			ExpiresAt:   e.clock.Now().Add(DefaultHandleLifetime),
-		}
-	}
-	return env
-}
-
-// emitOrPark delivers env immediately unless the project's occurrence pin quota
-// is exceeded, in which case it parks the delivery without blocking evaluation (SD21 §13).
-func (e *Engine) emitOrPark(sub *Subscription, env DeliveryEnvelope) {
-	e.mu.Lock()
-	if env.RetrievalHandle != "" {
-		if entry, ok := e.retrievals[env.RetrievalHandle]; ok && entry.PinnedCount > 0 {
-			proj := sub.Route.ProjectID
-			if e.projectPins[proj]+entry.PinnedCount > e.pinQuota {
-				sub.DeliveryParked = true
-				sub.ParkedEnvelopes = append(sub.ParkedEnvelopes, env)
-				if !slices.Contains(e.parkedQueue[proj], sub.WatchID) {
-					e.parkedQueue[proj] = append(e.parkedQueue[proj], sub.WatchID)
-				}
-				e.mu.Unlock()
-				return
-			}
-			e.projectPins[proj] += entry.PinnedCount
-			sub.PinnedCount += entry.PinnedCount
-		}
-	}
-	e.mu.Unlock()
-
-	if e.onDelivery != nil {
-		e.onDelivery(env)
-	}
-}
-
-// drainParkedDeliveries releases parked deliveries in FIFO order when pins are
-// freed — without raising a source advance or running any extra evaluation (SD21 §13).
-func (e *Engine) drainParkedDeliveries(projectID string) {
-	var ready []DeliveryEnvelope
-	e.mu.Lock()
-	queue := e.parkedQueue[projectID]
-	var remaining []string
-	for _, watchID := range queue {
-		sub := e.subsByID[watchID]
-		if sub == nil || sub.State == StateTerminal {
-			continue
-		}
-		var stillParked []DeliveryEnvelope
-		for _, env := range sub.ParkedEnvelopes {
-			needed := 0
-			if env.RetrievalHandle != "" {
-				if entry, ok := e.retrievals[env.RetrievalHandle]; ok {
-					needed = entry.PinnedCount
-				}
-			}
-			if needed > 0 && e.projectPins[projectID]+needed > e.pinQuota {
-				stillParked = append(stillParked, env)
-				continue
-			}
-			if needed > 0 {
-				e.projectPins[projectID] += needed
-				sub.PinnedCount += needed
-			}
-			ready = append(ready, env)
-		}
-		sub.ParkedEnvelopes = stillParked
-		if len(stillParked) > 0 {
-			remaining = append(remaining, watchID)
-		} else {
-			sub.DeliveryParked = false
-		}
-	}
-	e.parkedQueue[projectID] = remaining
-	e.mu.Unlock()
-
-	for _, env := range ready {
-		if e.onDelivery != nil {
-			e.onDelivery(env)
-		}
-	}
-}
-
 func (e *Engine) updateDueTime(sub *Subscription, snap EvalSnapshot) {
 	if !sub.Analysis.HasClockInput {
 		sub.DueAt = nil
@@ -748,7 +638,6 @@ func (e *Engine) updateDueTime(sub *Subscription, snap EvalSnapshot) {
 }
 
 func satisfiedRows(snap EvalSnapshot) ([]Row, bool) {
-	// Per-branch completeness for UNION / UNION ALL in satisfied mode (SD21 §8).
 	if len(snap.Branches) > 0 {
 		var combined []Row
 		for _, br := range snap.Branches {
@@ -776,26 +665,4 @@ func resolveKeyIndices(columns, keyCols []string) []int {
 		}
 	}
 	return indices
-}
-
-func splitInlineRows(rows []Row, limitBytes int) (inline, omitted []Row) {
-	used := 0
-	for i, r := range rows {
-		b, _ := json.Marshal(r.Values)
-		if used+len(b) > limitBytes && i > 0 {
-			return rows[:i], rows[i:]
-		}
-		used += len(b)
-	}
-	return rows, nil
-}
-
-func appendSelfCausal(existing []string, selfID string) []string {
-	out := make([]string, 0, len(existing)+1)
-	out = append(out, existing...)
-	if !slices.Contains(out, selfID) {
-		out = append(out, selfID)
-	}
-	slices.Sort(out)
-	return out
 }
