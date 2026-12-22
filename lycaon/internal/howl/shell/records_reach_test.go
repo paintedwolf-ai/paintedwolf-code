@@ -555,7 +555,7 @@ func TestRecordsReachRevocationAbortsOpenCursor(t *testing.T) {
 			return []recordrelations.ObservationsRow{
 				{HandleId: "h1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: "2026-12-20T00:00:00Z"},
 				{HandleId: "h2", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: "2026-12-20T00:00:01Z"},
-			}, nil
+			}, nil, nil
 		},
 	}
 	reach := &recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{SessionID: "s1"}}
