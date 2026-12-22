@@ -30,7 +30,7 @@ func p9TurnStateMatrixInputs(reader prompts.Reader) []inject.TurnStateInjectInpu
 	}
 	for _, wv := range workerVariants {
 		for _, hasCP := range []bool{false, true} {
-			for _, change := range workerstate.ResultChanges() {
+			for _, change := range workerstate.AllResultChanges {
 				for _, accounted := range []bool{false, true} {
 					for _, inFlight := range []bool{false, true} {
 						ops := workerstate.DeriveResult(wv.facts, workerstate.ResultFacts{
