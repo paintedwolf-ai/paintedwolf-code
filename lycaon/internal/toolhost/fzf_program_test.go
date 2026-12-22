@@ -510,7 +510,7 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 	outsideOpts := filepath.Join(outsideDir, "outside.opts")
 	testutil.FailErr(t, "write outside.opts", os.WriteFile(outsideOpts, []byte("--tac\n"), 0o600))
 	outOutside, outsideErr := env.Call(t, t.Context(), fmt.Sprintf(`printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=%q fzf -f alpha`, outsideOpts))
-	if err := checkStructuredPathRefusal(outOutside, outsideErr, "ROOT_NOT_ATTACHED", outsideOpts); err != nil {
+	if err := checkStructuredPathRefusal(outOutside, outsideErr, "SURVEY_PATH_ESCAPE", outsideOpts); err != nil {
 		t.Fatalf("outside option file: %v", err)
 	}
 }
