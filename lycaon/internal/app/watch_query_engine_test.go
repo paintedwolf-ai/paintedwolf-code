@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -47,6 +48,12 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 	scratchDir := filepath.Join(dir, "scratch")
 	rootDir := filepath.Join(dir, "repo-root")
 	rootDir2 := filepath.Join(dir, "repo-root-2")
+	if err := os.MkdirAll(rootDir, 0o755); err != nil {
+		t.Fatalf("mkdir rootDir: %v", err)
+	}
+	if err := os.MkdirAll(rootDir2, 0o755); err != nil {
+		t.Fatalf("mkdir rootDir2: %v", err)
+	}
 
 	store, err := db.OpenWithOptions(ctx, dbPath, db.UpgradeHooks{}, db.StoreOptions{
 		FastTestSync: true,
@@ -214,10 +221,15 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 	if err := oldBinding.ValidateLease(ctx); err != nil {
 		t.Fatalf("oldBinding.ValidateLease before rebind: %v", err)
 	}
-	// Rebind project roots (attach a second root + bump roots_generation, advancing frame epoch).
-	testdbseed.InsertProjectRoot(t, store, testdbseed.DefaultProjectID, rootDir2)
+	// Rebind project root (point existing root to rootDir2 + bump roots_generation, invalidating old lease!).
+	if _, err := store.ExecContext(ctx, `UPDATE project_roots SET path = ?1 WHERE project_id = ?2`, rootDir2, testdbseed.DefaultProjectID); err != nil {
+		t.Fatalf("rebind project_roots: %v", err)
+	}
 	if _, err := store.ExecContext(ctx, `UPDATE projects SET roots_generation = roots_generation + 1 WHERE id = ?`, testdbseed.DefaultProjectID); err != nil {
 		t.Fatalf("bump roots_generation: %v", err)
+	}
+	if err := oldBinding.ValidateLease(ctx); err == nil {
+		t.Fatalf("expected oldBinding.ValidateLease to reject stale lease after root rebind")
 	}
 	eval1 := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
 		hostDB:      store,
