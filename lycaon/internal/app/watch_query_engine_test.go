@@ -1090,8 +1090,8 @@ INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority
 	}
 	absSub, absRef, err := port.Subscribe(ctx, queryengine.ParsedBuiltin{
 		Database: "$db/records.db",
-		SQL:      "SELECT ordinal FROM source_changes WHERE path = 'nonexistent.go'",
-		Mode:     sqlshape.ModeAbsence,
+		SQL:      "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM source_changes WHERE path = 'nonexistent.go')",
+		Mode:     sqlshape.ModeSatisfied,
 	})
 	if err != nil || absRef != nil {
 		t.Fatalf("Subscribe(ModeAbsence on incomplete source_changes): ref=%v err=%v", absRef, err)
@@ -1113,8 +1113,8 @@ INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority
 	// Watch path: evaluating git_refs on non-git root MUST fail with an error, NOT empty success!
 	if res, ref, gErr := port.WaitQuery(ctx, queryengine.ParsedBuiltin{
 		Database: "$db/" + nonGitEntry.Name,
-		SQL:      "SELECT name, sha FROM git_refs",
-		Mode:     sqlshape.ModeAbsence,
+		SQL:      "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM git_refs)",
+		Mode:     sqlshape.ModeSatisfied,
 	}, nil, time.Second); gErr == nil && ref == nil && res.Envelope != nil {
 		t.Fatalf("failed git root read must NOT succeed or prove absence: res=%+v", res)
 	}
