@@ -314,7 +314,7 @@ func TestDurableRestartRecoveryLostHintsAndPresentationBoundary(t *testing.T) {
 INSERT INTO watch_query_pending_deliveries (presentation_id, watch_id, envelope_json, created_at)
 VALUES (?1, 'w-dur', ?2, ?3)`,
 		del1[0].PresentationID,
-		`{"handle":"watch#dur","watch_id":"w-dur","mode":"occurrence","reason":"occurrences","presentation_id":"`+del1[0].PresentationID+`","presentation_class":"reference","retrieval_handle":"`+rh+`","complete":true}`,
+		`{"handle":"watch#dur","watch_id":"w-dur","mode":"occurrence","reason":"occurrences","visibility_fingerprint":"`+route.VisibilityFingerprint+`","presentation_id":"`+del1[0].PresentationID+`","presentation_class":"reference","retrieval_handle":"`+rh+`","complete":true}`,
 		clk.Now().Format(time.RFC3339Nano),
 	)
 	if err != nil {

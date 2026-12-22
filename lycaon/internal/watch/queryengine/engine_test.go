@@ -419,13 +419,13 @@ func TestBuiltinParsingResumeAndEarlyWake(t *testing.T) {
 		t.Fatalf("BuildParkedReasonFacts = %+v", facts)
 	}
 
-	// Resume command preserves timeout, params, and remainder; screened omits SQL
+	// Resume command preserves timeout, params, and remainder using literal single-quoting; screened omits SQL
 	resumed := BuildResumeCommand(q, 6*time.Minute, "&& npm test", false)
-	if resumed != `timeout 360s wait --param 1 "$db/records.db" "SELECT count(*) FROM tasks WHERE kind = 'worker' HAVING count(*) >= ?" && npm test` {
+	if resumed != `timeout 360s wait --param 1 '$db/records.db' 'SELECT count(*) FROM tasks WHERE kind = '\''worker'\'' HAVING count(*) >= ?' && npm test` {
 		t.Fatalf("BuildResumeCommand = %q", resumed)
 	}
 	screened := BuildResumeCommand(q, 6*time.Minute, "&& npm test", true)
-	if screened != `timeout 360s wait "$db/records.db" && npm test` {
+	if screened != `timeout 360s wait '$db/records.db' && npm test` {
 		t.Fatalf("screened BuildResumeCommand = %q", screened)
 	}
 
