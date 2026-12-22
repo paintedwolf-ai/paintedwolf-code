@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 // forbiddenHostLaunchSubjects are host operations implemented natively.
@@ -82,9 +83,6 @@ var hostSubprocess = []invariants.Invariant{{
 			forwarderTargets = append(forwarderTargets, id)
 		}
 		for _, f := range files {
-			if invariants.Under(f, "internal/exec", "internal/confine") {
-				continue
-			}
 			var forwarderBodies []*ast.BlockStmt
 			f.Funcs(func(fn *ast.FuncDecl) {
 				id := invariants.Identity{Pkg: f.Pkg, Recv: invariants.ReceiverType(fn), Name: fn.Name.Name}
@@ -189,7 +187,7 @@ var platform = []invariants.Invariant{{
 	Anchors: platformDirAnchors(platformConsumers),
 	Check: func(r *invariants.Run) {
 		for _, finding := range platformFindings(r, platformConsumers) {
-			r.Report("%s: platform difference outside the adapters %s", finding, strings.Join(platformAdapters, ", "))
+			r.ReportAt(finding.pos, finding.key, "%s: platform difference outside the adapters %s", finding.what, strings.Join(platformAdapters, ", "))
 		}
 	},
 }, {
@@ -200,13 +198,14 @@ var platform = []invariants.Invariant{{
 	Anchors: platformDirAnchors(platformAdapters),
 	Check: func(r *invariants.Run) {
 		for _, adapter := range platformAdapters {
+			site := snib.InputSite{File: "lycaon/internal/" + adapter, Key: adapter}
 			for _, consumer := range platformConsumers {
 				if adapter == consumer || strings.HasPrefix(adapter, consumer+"/") {
-					r.Report("%s: declared adapter lies inside consumer %s", adapter, consumer)
+					r.ReportInput(site, "%s: declared adapter lies inside consumer %s", adapter, consumer)
 				}
 			}
 			if len(platformFindings(r, []string{adapter})) == 0 {
-				r.Report("%s: declared adapter carries no platform code", adapter)
+				r.ReportInput(site, "%s: declared adapter carries no platform code", adapter)
 			}
 		}
 	},
@@ -220,24 +219,33 @@ func platformDirAnchors(dirs []string) []invariants.Anchor {
 	return out
 }
 
+type platformFinding struct {
+	pos  token.Pos
+	key  string
+	what string
+}
+
 // platformFindings lists platform-suffixed or platform-constrained files and
 // runtime.GOOS or GOARCH checks below internal/<root>.
-func platformFindings(r *invariants.Run, roots []string) []string {
+func platformFindings(r *invariants.Run, roots []string) []platformFinding {
 	dirs := make([]string, 0, len(roots))
 	for _, root := range roots {
 		dirs = append(dirs, "internal/"+root)
 	}
-	var findings []string
+	var findings []platformFinding
 	for _, f := range r.GoFiles(invariants.Production, dirs...) {
+		add := func(pos token.Pos, message string) {
+			findings = append(findings, platformFinding{pos, f.Site(pos), message})
+		}
 		if platformFileSuffix(path.Base(f.Rel)) {
-			findings = append(findings, f.Rel+": platform-suffixed file")
+			add(f.Syntax().Package, "platform-suffixed file")
 		}
 		syntax := f.Syntax()
 		if platformBuildConstraint(syntax) {
-			findings = append(findings, f.Rel+": platform build constraint")
+			add(syntax.FileStart, "platform build constraint")
 		}
 		r.RefsTo(f, syntax, func(ref invariants.Reference) {
-			findings = append(findings, fmt.Sprintf("%s: runtime.%s check", r.Go().Position(ref.Pos), ref.Object.Name))
+			add(ref.Pos, "runtime."+ref.Object.Name+" check")
 		},
 			invariants.Identity{Pkg: "runtime", Name: "GOOS"},
 			invariants.Identity{Pkg: "runtime", Name: "GOARCH"},
@@ -247,15 +255,15 @@ func platformFindings(r *invariants.Run, roots []string) []string {
 			case *ast.BinaryExpr:
 				if node.Op == token.EQL || node.Op == token.NEQ {
 					if osLit, ok := platformOSStringLiteral(node.X); ok {
-						findings = append(findings, fmt.Sprintf("%s: hardcoded target OS comparison %q", r.Go().Position(node.Pos()), osLit))
+						add(node.Pos(), fmt.Sprintf("hardcoded target OS comparison %q", osLit))
 					} else if osLit, ok := platformOSStringLiteral(node.Y); ok {
-						findings = append(findings, fmt.Sprintf("%s: hardcoded target OS comparison %q", r.Go().Position(node.Pos()), osLit))
+						add(node.Pos(), fmt.Sprintf("hardcoded target OS comparison %q", osLit))
 					}
 				}
 			case *ast.CaseClause:
 				for _, expr := range node.List {
 					if osLit, ok := platformOSStringLiteral(expr); ok {
-						findings = append(findings, fmt.Sprintf("%s: hardcoded target OS case %q", r.Go().Position(expr.Pos()), osLit))
+						add(expr.Pos(), fmt.Sprintf("hardcoded target OS case %q", osLit))
 					}
 				}
 			}

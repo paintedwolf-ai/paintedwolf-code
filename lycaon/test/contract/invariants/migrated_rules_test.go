@@ -98,7 +98,7 @@ import (
 
 func TestGitDoorChecksPackageInitializers(t *testing.T) {
 	t.Parallel()
-	check := invariantstest.Rule(t, forbiddencalls.Family, "git-one-door")
+	check := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "git-one-door"))
 	files := map[string]string{
 		"lycaon/internal/gitexec/git.go": "package gitexec",
 		"lycaon/internal/extpacks/git.go": `package extpacks

@@ -213,8 +213,12 @@ func TestPongoCeilingCatchesEachRoute(t *testing.T) {
 		"source concatenated":          {src: plainImport + "func f(when string) { _, _ = pongoplain.Compile(\"{% if \" + when + \" %}1{% endif %}\"); _ = fmt.Sprint() }\n", want: invariantstest.Violates},
 		"source formatted":             {src: plainImport + "func f(when string) { _, _ = pongoplain.Compile(fmt.Sprintf(\"{%% if %s %%}1{%% endif %%}\", when)) }\n", want: invariantstest.Violates},
 		"the ceiling builds sets": {
+			path: "lycaon/internal/pongoplain/pongoplain.go",
+			src:  pongoImport + "func NewSet(l any) { set := pongo2.NewSet(\"x\", l); _ = set }\n", want: invariantstest.Passes,
+		},
+		"a second set constructor in the adapter": {
 			path: "lycaon/internal/pongoplain/sets.go",
-			src:  pongoImport + "func f(l any) { set := pongo2.NewSet(\"x\", l); _ = set }\n", want: invariantstest.Passes,
+			src:  pongoImport + "func f(l any) { set := pongo2.NewSet(\"x\", l); _ = set }\n", want: invariantstest.Violates,
 		},
 		"authored body passed through": {src: plainImport + "func f(body string) { _, _ = pongoplain.Compile(body); _ = fmt.Sprint() }\n", want: invariantstest.Passes},
 		"bounded execution":            {src: mixedImport + "func f(t *pongo2.Template) { _, _ = pongoplain.Execute(nil, t, nil) }\n", want: invariantstest.Passes},
@@ -228,7 +232,20 @@ func TestPongoCeilingCatchesEachRoute(t *testing.T) {
 				path, pkg = "lycaon/internal/p/p.go", "p"
 			}
 			files := invariantstest.With(pongoStub, map[string]string{path: "package " + pkg + "\n\n" + tc.src})
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "pongo-templates-carry-the-host-ceiling")), tc.want, 1)
+			rule := invariantstest.Rule(t, forbiddencalls.Family, "pongo-templates-carry-the-host-ceiling")
+			fixture := invariantstest.Bare(rule)
+			if tc.path != "" && tc.want == invariantstest.Passes {
+				for _, e := range rule.Exempt {
+					if e.Key == "internal/pongoplain/pongoplain.go:NewSet:NewSet" {
+						fixture.Exempt = append(fixture.Exempt, e)
+					}
+				}
+			}
+			result := invariants.Evaluate(invariantstest.Fixture(t, files), fixture)
+			invariantstest.Expect(t, result, tc.want, 1)
+			if tc.path != "" && tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, "internal/pongoplain/sets.go", 4, "internal/pongoplain/sets.go:f")
+			}
 		})
 	}
 }
