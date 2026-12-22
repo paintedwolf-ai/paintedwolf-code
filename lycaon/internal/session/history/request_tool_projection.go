@@ -31,6 +31,13 @@ func projectRecordedToolBodies(ctx context.Context, recallAvailable bool, rows [
 	return out
 }
 
+// Overflow can tighten older exchanges without dropping the active turn's newest output.
+func projectOlderToolBodies(ctx context.Context, recallAvailable bool, rows []api.Message) []api.Message {
+	start := latestExchangeStart(rows)
+	older := projectRecordedToolBodies(ctx, recallAvailable, rows[:start])
+	return append(older, rows[start:]...)
+}
+
 // projectToolBodiesThrough replays a held projection on every oversized body up to through.
 func projectToolBodiesThrough(ctx context.Context, recallAvailable bool, rows []api.Message, through int64) []api.Message {
 	out := append([]api.Message(nil), rows...)
