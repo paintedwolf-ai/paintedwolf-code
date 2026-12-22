@@ -602,16 +602,9 @@ func (ev *rtEvaluator) evalBuiltin(op string, vals []rtVal, left *tagEntry, righ
 		}
 		return rtBool(false), nil
 
-	case "print":
+	case "print", "println":
 		if len(vals) != 1 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: print")
-		}
-		_, _ = fmt.Fprintln(ev.stderr, vals[0].debugString())
-		return vals[0], nil
-
-	case "println":
-		if len(vals) != 1 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: println")
+			return rtVal{}, ev.errf("wrong-number-of-arguments: %s", op)
 		}
 		_, _ = fmt.Fprintln(ev.stderr, vals[0].debugString())
 		return vals[0], nil
@@ -628,28 +621,7 @@ func (ev *rtEvaluator) evalBuiltin(op string, vals []rtVal, left *tagEntry, righ
 		return rtList(vals, false), nil
 
 	case "$", "&":
-		if op == "&" && ev.mode != rtModeSorter {
-			return rtVal{}, ev.errf("unbound operator: &")
-		}
-		if len(vals) < 1 || len(vals) > 2 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: %s", op)
-		}
-		if vals[0].Kind != rtValString {
-			return rtVal{}, ev.errf("string-required: %s", op)
-		}
-		entry := left
-		if op == "&" {
-			entry = right
-		}
-		if entry != nil {
-			if v, ok := tagEntryField(*entry, vals[0].Str); ok {
-				return rtString(v), nil
-			}
-		}
-		if len(vals) == 2 {
-			return vals[1], nil
-		}
-		return rtBool(false), nil
+		return ev.evalFieldLookup(op, vals, left, right)
 
 	case "<>":
 		if ev.mode != rtModeSorter {
@@ -679,6 +651,31 @@ func (ev *rtEvaluator) evalBuiltin(op string, vals []rtVal, left *tagEntry, righ
 		return rtVal{}, ev.errf("unbound operator: %s", op)
 	}
 	return rtVal{}, ev.errf("unbound operator: %s", op)
+}
+
+func (ev *rtEvaluator) evalFieldLookup(op string, vals []rtVal, left *tagEntry, right *tagEntry) (rtVal, error) {
+	if op == "&" && ev.mode != rtModeSorter {
+		return rtVal{}, ev.errf("unbound operator: &")
+	}
+	if len(vals) < 1 || len(vals) > 2 {
+		return rtVal{}, ev.errf("wrong-number-of-arguments: %s", op)
+	}
+	if vals[0].Kind != rtValString {
+		return rtVal{}, ev.errf("string-required: %s", op)
+	}
+	entry := left
+	if op == "&" {
+		entry = right
+	}
+	if entry != nil {
+		if v, ok := tagEntryField(*entry, vals[0].Str); ok {
+			return rtString(v), nil
+		}
+	}
+	if len(vals) == 2 {
+		return vals[1], nil
+	}
+	return rtBool(false), nil
 }
 
 func (ev *rtEvaluator) evalStringBuiltin(op string, vals []rtVal) (rtVal, bool, error) {

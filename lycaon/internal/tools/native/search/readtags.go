@@ -139,20 +139,10 @@ func runReadtags(inv *invocation) error {
 
 	// Apply -Q filter expression.
 	if filterAST != nil {
-		ev := newRTEvaluator(inv.ctx, rtModeFilter, limits, engine, inv.stderr, ledger)
-		defer ev.releaseScratch()
-		filtered := selected[:0]
-		for i := range selected {
-			val, evalErr := ev.eval(filterAST, &selected[i], nil)
-			ev.releaseScratch()
-			if evalErr != nil {
-				return handleReadtagsEvalErr(inv, evalErr)
-			}
-			if val.truthy() {
-				filtered = append(filtered, selected[i])
-			}
+		selected, err = filterReadtagsEntries(inv, selected, filterAST, limits, engine, ledger)
+		if err != nil {
+			return err
 		}
-		selected = filtered
 	}
 
 	var fmtEval *rtEvaluator
@@ -217,6 +207,23 @@ func runReadtags(inv *invocation) error {
 		}
 	}
 	return nil
+}
+
+func filterReadtagsEntries(inv *invocation, selected []tagEntry, filterAST *rtExpr, limits readtagsExprLimits, engine textsearch.POSIXEngine, ledger *rtMemoryLedger) ([]tagEntry, error) {
+	ev := newRTEvaluator(inv.ctx, rtModeFilter, limits, engine, inv.stderr, ledger)
+	defer ev.releaseScratch()
+	filtered := selected[:0]
+	for i := range selected {
+		val, evalErr := ev.eval(filterAST, &selected[i], nil)
+		ev.releaseScratch()
+		if evalErr != nil {
+			return nil, handleReadtagsEvalErr(inv, evalErr)
+		}
+		if val.truthy() {
+			filtered = append(filtered, selected[i])
+		}
+	}
+	return filtered, nil
 }
 
 func compileReadtagsASTs(inv *invocation, opts readtagsOptions, limits readtagsExprLimits, ledger *rtMemoryLedger) (*rtExpr, *rtExpr, *rtExpr, error) {
