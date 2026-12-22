@@ -372,13 +372,21 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (AppendedEven
 		return AppendedEvent{}, fmt.Errorf("insert event_log_seen: %w", err)
 	}
 
+	allBases := CatalogPermissionBases()
 	sessionSeqs := make(map[string]int64, len(visibleSessions))
 	for _, sessionID := range visibleSessions {
-		// Ensure full-catalog visibility basis exists before adding the new
-		// audience row so it is backfilled cleanly and then receives this event.
-		fullVisEpoch, err := EnsureVisibilityBasisTx(ctx, tx, sessionID, epoch, fullBasis)
-		if err != nil {
-			return AppendedEvent{}, err
+		// Ensure every catalog-derived visibility basis exists before adding
+		// the new audience row so each basis is stably numbered on first use
+		// and survives pruning, SQL kind filters, and restarts.
+		var fullVisEpoch string
+		for _, bk := range allBases {
+			ve, err := EnsureVisibilityBasisTx(ctx, tx, sessionID, epoch, bk)
+			if err != nil {
+				return AppendedEvent{}, err
+			}
+			if bk == fullBasis {
+				fullVisEpoch = ve
+			}
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO event_log_audience (global_seq, session_id) VALUES (?, ?)`,

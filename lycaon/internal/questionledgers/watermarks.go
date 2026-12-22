@@ -34,10 +34,12 @@ func RecordTaskStartedTx(ctx context.Context, tx *sql.Tx, taskKind, taskID strin
 		return err
 	}
 
-	fullBasis, _ := CanonicalBasis(nil)
+	allBases := CatalogPermissionBases()
 	for _, sessionID := range sessions {
-		if _, err := EnsureVisibilityBasisTx(ctx, tx, sessionID, epoch, fullBasis); err != nil {
-			return err
+		for _, bk := range allBases {
+			if _, err := EnsureVisibilityBasisTx(ctx, tx, sessionID, epoch, bk); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO task_event_watermarks (task_id, task_kind, session_id, ledger_epoch, started_global_seq, settled_global_seq)
@@ -96,10 +98,12 @@ func RecordTaskSettledTx(ctx context.Context, tx *sql.Tx, taskKind, taskID strin
 		return err
 	}
 
-	fullBasis, _ := CanonicalBasis(nil)
+	allBases := CatalogPermissionBases()
 	for _, sessionID := range sessions {
-		if _, err := EnsureVisibilityBasisTx(ctx, tx, sessionID, epoch, fullBasis); err != nil {
-			return err
+		for _, bk := range allBases {
+			if _, err := EnsureVisibilityBasisTx(ctx, tx, sessionID, epoch, bk); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO task_event_watermarks (task_id, task_kind, session_id, ledger_epoch, started_global_seq, settled_global_seq)
@@ -134,10 +138,8 @@ func RecordTaskSettledTx(ctx context.Context, tx *sql.Tx, taskKind, taskID strin
 }
 
 // ReadTaskWatermarkTx reads the durable (started_seq, settled_seq) bounds for
-// (taskID, sessionID, ledgerEpoch, basisKey). If the visibility basis is
-// materialized, it reads directly from task_visible_watermarks (surviving
-// retention pruning); otherwise it projects task_event_watermarks onto the
-// reader's basis in read-only mode.
+// (taskID, sessionID, ledgerEpoch, basisKey) strictly from the materialized
+// task_visible_watermarks table so bounds never shift under retention pruning.
 func ReadTaskWatermarkTx(ctx context.Context, tx *sql.Tx, taskID, sessionID, ledgerEpoch, basisKey string) (int64, *int64, error) {
 	if tx == nil || ledgerEpoch == "" || basisKey == "" {
 		return 0, nil, nil
@@ -149,56 +151,28 @@ func ReadTaskWatermarkTx(ctx context.Context, tx *sql.Tx, taskID, sessionID, led
 	if err != nil {
 		return 0, nil, err
 	}
-	if ok {
-		var started int64
-		var settled sql.NullInt64
-		err := tx.QueryRowContext(ctx, `
-			SELECT started_seq, settled_seq
-			FROM task_visible_watermarks
-			WHERE task_id = ? AND session_id = ? AND visible_epoch = ?`,
-			taskID, sessionID, visEpoch,
-		).Scan(&started, &settled)
-		if err == nil {
-			if !settled.Valid {
-				return started, nil, nil
-			}
-			v := settled.Int64
-			return started, &v, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return 0, nil, err
-		}
+	if !ok {
+		return 0, nil, nil
 	}
-
-	// Fallback for a read-only transaction reading a basis not yet materialized:
-	// project task_event_watermarks against retained events in basisKey.
-	var startedGSeq int64
-	var settledGSeq sql.NullInt64
+	var started int64
+	var settled sql.NullInt64
 	err = tx.QueryRowContext(ctx, `
-		SELECT started_global_seq, settled_global_seq
-		FROM task_event_watermarks
-		WHERE task_id = ? AND session_id = ? AND ledger_epoch = ?`,
-		taskID, sessionID, ledgerEpoch,
-	).Scan(&startedGSeq, &settledGSeq)
+		SELECT started_seq, settled_seq
+		FROM task_visible_watermarks
+		WHERE task_id = ? AND session_id = ? AND visible_epoch = ?`,
+		taskID, sessionID, visEpoch,
+	).Scan(&started, &settled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil, nil
 	}
 	if err != nil {
 		return 0, nil, err
 	}
-
-	startedSeq, err := countBasisEventsUpToTx(ctx, tx, sessionID, ledgerEpoch, basisKey, startedGSeq)
-	if err != nil {
-		return 0, nil, err
+	if !settled.Valid {
+		return started, nil, nil
 	}
-	if !settledGSeq.Valid {
-		return startedSeq, nil, nil
-	}
-	settledSeq, err := countBasisEventsUpToTx(ctx, tx, sessionID, ledgerEpoch, basisKey, settledGSeq.Int64)
-	if err != nil {
-		return 0, nil, err
-	}
-	return startedSeq, &settledSeq, nil
+	v := settled.Int64
+	return started, &v, nil
 }
 
 func backfillTaskVisibleWatermarksTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerEpoch, visEpoch string) error {
@@ -282,31 +256,6 @@ func visibleEpochHighWaterTx(ctx context.Context, tx *sql.Tx, visibleEpoch strin
 		return 0, nil
 	}
 	return nextSeq - 1, nil
-}
-
-func countBasisEventsUpToTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerEpoch, basisKey string, maxGlobalSeq int64) (int64, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT e.kind
-		FROM event_log_audience a
-		JOIN event_log e ON e.global_seq = a.global_seq
-		WHERE a.session_id = ? AND e.epoch = ? AND e.global_seq <= ?`,
-		sessionID, ledgerEpoch, maxGlobalSeq,
-	)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = rows.Close() }()
-	var count int64
-	for rows.Next() {
-		var kind string
-		if err := rows.Scan(&kind); err != nil {
-			return 0, err
-		}
-		if spec, ok := LookupEventKind(kind); ok && basisContainsPermission(basisKey, spec.PermissionKind) {
-			count++
-		}
-	}
-	return count, rows.Err()
 }
 
 func resolveTaskAudienceTx(ctx context.Context, tx *sql.Tx, taskKind, taskID string) ([]string, error) {

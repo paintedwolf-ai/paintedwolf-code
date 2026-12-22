@@ -332,12 +332,14 @@ func TestWEATB03_W06_03_CancelDuringDecisionHold(t *testing.T) {
 	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, "tb03-child-decision"))
 
 	decisions := sessiondecisions.NewSQL(database)
-	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "tb03-child-decision",
 		WorkerID:       jobID,
 		Question:       "Choose architecture option",
 		Options:        []string{"A", "B"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 
 	won, err := q.Complete(t.Context(), claimed, api.WorkerResult{
 		Status:  string(api.WorkerSummaryStatusNeedsDecision),

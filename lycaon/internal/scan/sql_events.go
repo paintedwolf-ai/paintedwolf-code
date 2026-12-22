@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,6 +43,28 @@ func (s *transactions) emitScanTx(ctx context.Context, tx *sql.Tx, id string) er
 	}
 	if err := publishScanSummary(ctx, qtx, scan); err != nil {
 		return err
+	}
+	var boundSessions int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM session_scan_bindings WHERE scan_id = ?`, scan.ID).Scan(&boundSessions); err != nil {
+		return err
+	}
+	if boundSessions > 0 {
+		if err := questionledgers.RecordTaskStartedTx(ctx, tx, "scan", scan.ID); err != nil {
+			return err
+		}
+		if mapping, mapErr := questionledgers.MapScanStatus(scan.Status); mapErr == nil && mapping.State == questionledgers.TaskDone {
+			if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+				Kind:           "scan_finished",
+				TaskID:         scan.ID,
+				SourceRecordID: scan.ID,
+				TaskOutcome:    string(mapping.Outcome),
+			}); err != nil {
+				return err
+			}
+			if err := questionledgers.RecordTaskSettledTx(ctx, tx, "scan", scan.ID); err != nil {
+				return err
+			}
+		}
 	}
 	if s.outbox == nil {
 		return nil

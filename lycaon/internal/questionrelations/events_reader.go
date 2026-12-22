@@ -58,16 +58,18 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 		return nil, nil
 	}
 
-	// If this visibility basis is materialized in event_log_visibility_epochs,
-	// read directly from event_log_visible_seq so seq values survive pruning.
+	// Every catalog-derived visibility basis is materialized at write time in
+	// event_log_visibility_epochs / event_log_visible_seq so seq is assigned
+	// strictly by the reader's permission basis before any SQL kind filter and
+	// never shifts under pruning or restart.
 	materializedEpoch, materialized, err := questionledgers.LookupVisibilityBasisTx(ctx, rc.Tx, sessionID, activeLedgerEpoch, basisKey)
 	if err != nil {
 		return nil, err
 	}
-	if materialized {
-		return readMaterializedEventsTx(ctx, rc.Tx, materializedEpoch, activeLedgerEpoch, allowedKinds)
+	if !materialized {
+		return nil, nil
 	}
-	return readProjectedEventsTx(ctx, rc.Tx, sessionID, activeLedgerEpoch, visEpoch, allowedKinds, kindFilter)
+	return readMaterializedEventsTx(ctx, rc.Tx, materializedEpoch, activeLedgerEpoch, allowedKinds)
 }
 
 func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeLedgerEpoch string, allowedKinds []string) ([]recordrelations.EventsRow, error) {
@@ -115,66 +117,6 @@ func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeL
 			RequirementState: nullStrPtr(reqState),
 			Reason:           nullStrPtr(reason),
 		})
-	}
-	return out, rows.Err()
-}
-
-// readProjectedEventsTx serves a read-only transaction whose visibility basis
-// has not yet been materialized in event_log_visibility_epochs, assigning
-// gap-free seq across all basis-permitted events in global_seq order and then
-// applying any ordinary kind filter without renumbering.
-func readProjectedEventsTx(ctx context.Context, tx *sql.Tx, sessionID, activeLedgerEpoch, visEpoch string, allowedKinds []string, kindFilter string) ([]recordrelations.EventsRow, error) {
-	allowedSet := make(map[string]bool, len(allowedKinds))
-	for _, k := range allowedKinds {
-		allowedSet[k] = true
-	}
-
-	rows, err := tx.QueryContext(ctx, `
-		SELECT e.kind, e.task_id, e.requirement_id,
-		       e.task_outcome, e.requirement_state, e.reason
-		FROM event_log_audience a
-		JOIN event_log e ON e.global_seq = a.global_seq
-		WHERE a.session_id = ? AND e.epoch = ?
-		ORDER BY e.global_seq ASC`,
-		sessionID, activeLedgerEpoch,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("project events: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out []recordrelations.EventsRow
-	var seq int64
-	for rows.Next() {
-		var kind string
-		var taskID, reqID, taskOutcome, reqState, reason sql.NullString
-		if err := rows.Scan(&kind, &taskID, &reqID, &taskOutcome, &reqState, &reason); err != nil {
-			return nil, err
-		}
-		if _, ok := questionledgers.LookupEventKind(kind); !ok {
-			return nil, fmt.Errorf("questionrelations: unknown stored event kind %q", kind)
-		}
-		if !allowedSet[kind] && kindFilter == "" {
-			continue
-		}
-		// Advance basis seq for every event permitted by the reader's basis,
-		// regardless of an ordinary WHERE kind = ? filter.
-		if kindFilter == "" || allowedSet[kind] {
-			seq++
-			if kindFilter != "" && kind != kindFilter {
-				continue
-			}
-			out = append(out, recordrelations.EventsRow{
-				Seq:              seq,
-				Epoch:            visEpoch,
-				Kind:             kind,
-				TaskId:           nullStrPtr(taskID),
-				RequirementId:    nullStrPtr(reqID),
-				TaskOutcome:      nullStrPtr(taskOutcome),
-				RequirementState: nullStrPtr(reqState),
-				Reason:           nullStrPtr(reason),
-			})
-		}
 	}
 	return out, rows.Err()
 }

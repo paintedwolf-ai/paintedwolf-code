@@ -29,9 +29,11 @@ func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 		"job-1", testdbseed.DefaultProjectID, "parent-1", "child-1", time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "insert worker job", err)
 	decisions := sessiondecisions.NewSQL(database)
-	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Choose one", Options: []string{"A", "B"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	_, err = database.ExecContext(t.Context(), `
 		CREATE TRIGGER reject_decision_message BEFORE INSERT ON messages
 		BEGIN SELECT RAISE(ABORT, 'reject decision message'); END`)
@@ -95,7 +97,9 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 	decision := api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Choose one", Options: []string{"A", "B"},
 	}
-	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), decision))
+	if _, putErr := decisions.Put(t.Context(), decision); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	decision, ok, err := decisions.Get(t.Context(), "child-1")
 	testutil.FailErr(t, "reload normalized decision", err)
 	if !ok {

@@ -336,6 +336,31 @@ func CanonicalBasis(allowed func(permKind string) bool) (string, []string) {
 	return strings.Join(perms, ","), perms
 }
 
+// CatalogPermissionBases returns every non-empty canonical permission basis
+// derived dynamically from CatalogPermissionKinds so all effective reader
+// visibility projections are materialized and maintained deterministically
+// without hand-enumerated subsets.
+func CatalogPermissionBases() []string {
+	kinds := CatalogPermissionKinds()
+	n := len(kinds)
+	if n == 0 {
+		return nil
+	}
+	total := (1 << n) - 1
+	out := make([]string, 0, total)
+	for mask := 1; mask <= total; mask++ {
+		var parts []string
+		for i := 0; i < n; i++ {
+			if mask&(1<<i) != 0 {
+				parts = append(parts, kinds[i])
+			}
+		}
+		out = append(out, strings.Join(parts, ","))
+	}
+	sortStrings(out)
+	return out
+}
+
 func basisContainsPermission(basisKey, permKind string) bool {
 	for _, part := range strings.Split(basisKey, ",") {
 		if strings.TrimSpace(part) == permKind {

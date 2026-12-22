@@ -12,9 +12,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// DecisionRecorder persists a worker's pending decision.
+// DecisionRecorder persists a worker's pending decision and returns the
+// accepted request (including its minted or preserved decision_id) directly
+// from the committing transaction.
 type DecisionRecorder interface {
-	Put(context.Context, api.WorkerDecisionRequest) error
+	Put(context.Context, api.WorkerDecisionRequest) (api.WorkerDecisionRequest, error)
 }
 
 // RequestDecisionDeps wires request_decision, including optional artifact attachment.
@@ -117,16 +119,14 @@ func DecisionHandler(deps RequestDecisionDeps) tools.ToolHandler {
 		if recorder == nil {
 			return "", fmt.Errorf("decision store required")
 		}
-		if err := recorder.Put(ctx, api.WorkerDecisionRequest{
+		accepted, err := recorder.Put(ctx, api.WorkerDecisionRequest{
 			ChildSessionID: child, WorkerID: jobID, Question: question, Options: options, BlockerClass: blockerClass,
 			ArtifactID: artifactID, ArtifactIDs: artifactIDs,
-		}); err != nil {
+		})
+		if err != nil {
 			return "", fmt.Errorf("store decision: %w", err)
 		}
-		var decisionID string
-		if stored, ok, getErr := recorder.Get(ctx, child); getErr == nil && ok {
-			decisionID = strings.TrimSpace(stored.DecisionID)
-		}
+		decisionID := strings.TrimSpace(accepted.DecisionID)
 		body := map[string]any{
 			"status":        "decision_requested",
 			"question":      question,

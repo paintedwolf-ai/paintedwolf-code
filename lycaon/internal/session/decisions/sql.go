@@ -42,19 +42,20 @@ func (s *SQL) SetWatchHooks(onPut func(ctx context.Context, decision api.WorkerD
 	s.onClear = onClear
 }
 
-func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error {
+func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.WorkerDecisionRequest, error) {
 	if s == nil || s.queries == nil || s.db == nil {
-		return fmt.Errorf("decision store not configured")
+		return api.WorkerDecisionRequest{}, fmt.Errorf("decision store not configured")
 	}
 	decision, err := normalizeDecision(decision)
 	if err != nil {
-		return err
+		return api.WorkerDecisionRequest{}, err
 	}
+	decision.DecisionID = strings.TrimSpace(decision.DecisionID)
 
 	now := time.Now().UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return api.WorkerDecisionRequest{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -74,19 +75,19 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error
 		decision.WorkerID,
 	).Scan(&parentSessionID, &jobChildSessionID, &workerChildSessionID, &round)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("decision job %s missing authoritative worker round binding", decision.WorkerID)
+		return api.WorkerDecisionRequest{}, fmt.Errorf("decision job %s missing authoritative worker round binding", decision.WorkerID)
 	}
 	if err != nil {
-		return fmt.Errorf("verify decision job %s: %w", decision.WorkerID, err)
+		return api.WorkerDecisionRequest{}, fmt.Errorf("verify decision job %s: %w", decision.WorkerID, err)
 	}
 	if round <= 0 {
-		return fmt.Errorf("decision job %s has invalid round %d", decision.WorkerID, round)
+		return api.WorkerDecisionRequest{}, fmt.Errorf("decision job %s has invalid round %d", decision.WorkerID, round)
 	}
 	if strings.TrimSpace(jobChildSessionID) != decision.ChildSessionID {
-		return fmt.Errorf("decision job %s does not belong to child session %s", decision.WorkerID, decision.ChildSessionID)
+		return api.WorkerDecisionRequest{}, fmt.Errorf("decision job %s does not belong to child session %s", decision.WorkerID, decision.ChildSessionID)
 	}
 	if strings.TrimSpace(workerChildSessionID) != "" && strings.TrimSpace(workerChildSessionID) != decision.ChildSessionID {
-		return fmt.Errorf("decision worker does not match child session %s", decision.ChildSessionID)
+		return api.WorkerDecisionRequest{}, fmt.Errorf("decision worker does not match child session %s", decision.ChildSessionID)
 	}
 	ledgerParentID := strings.TrimSpace(parentSessionID)
 	if ledgerParentID == "" {
@@ -100,29 +101,29 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error
 	case getErr == nil:
 		existing, _, decErr := decodeStoredDecision(existingRow.ChildSessionID, existingRow.JobID, existingRow.DecisionJson)
 		if decErr != nil {
-			return decErr
+			return api.WorkerDecisionRequest{}, decErr
 		}
 		if sameDecisionRequest(existing, decision) {
 			if err := tx.Commit(); err != nil {
-				return err
+				return api.WorkerDecisionRequest{}, err
 			}
 			if s.onPut != nil {
 				s.onPut(ctx, existing)
 			}
-			return nil
+			return existing, nil
 		}
 		// Replacing an active decision clears the superseded decision first.
 		if strings.TrimSpace(existing.DecisionID) == "" {
-			return fmt.Errorf("active decision for child %s missing decision_id", decision.ChildSessionID)
+			return api.WorkerDecisionRequest{}, fmt.Errorf("active decision for child %s missing decision_id", decision.ChildSessionID)
 		}
 		if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, existing.DecisionID, questionledgers.DecisionCleared, "", now); err != nil {
-			return err
+			return api.WorkerDecisionRequest{}, err
 		}
 		if existing.WorkerID == decision.WorkerID {
 			retryOf = existing.DecisionID
 		}
 	case !db.IsNoRows(getErr):
-		return getErr
+		return api.WorkerDecisionRequest{}, getErr
 	}
 
 	if strings.TrimSpace(decision.DecisionID) == "" {
@@ -130,13 +131,13 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error
 	}
 	raw, err := json.Marshal(decision)
 	if err != nil {
-		return fmt.Errorf("encode decision: %w", err)
+		return api.WorkerDecisionRequest{}, fmt.Errorf("encode decision: %w", err)
 	}
 	if err := q.UpsertWorkerDecision(ctx, db.UpsertWorkerDecisionParams{
 		ChildSessionID: decision.ChildSessionID, JobID: decision.WorkerID,
 		DecisionJson: string(raw), CreatedAt: timelayout.Format(now),
 	}); err != nil {
-		return err
+		return api.WorkerDecisionRequest{}, err
 	}
 
 	artifactIDs := append([]string(nil), decision.ArtifactIDs...)
@@ -156,16 +157,16 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error
 		RetryOf:         retryOf,
 		CreatedAt:       now,
 	}); err != nil {
-		return err
+		return api.WorkerDecisionRequest{}, err
 	}
 
 	if err := tx.Commit(); err != nil {
-		return err
+		return api.WorkerDecisionRequest{}, err
 	}
 	if s.onPut != nil {
 		s.onPut(ctx, decision)
 	}
-	return nil
+	return decision, nil
 }
 
 func sameDecisionRequest(existing, incoming api.WorkerDecisionRequest) bool {
@@ -209,66 +210,10 @@ func (s *SQL) GetByJob(ctx context.Context, jobID string) (api.WorkerDecisionReq
 	return decodeStoredDecision(row.ChildSessionID, row.JobID, row.DecisionJson)
 }
 
-// ClearDecision clears the active decision for childSessionID only if its
-// decision_id matches expectedDecisionID inside the transaction (CAS). A
-// delayed clear of a superseded decision returns (false, nil) and leaves the
-// current replacement open. Corrupt active data fails with an error.
-func (s *SQL) ClearDecision(ctx context.Context, childSessionID, expectedDecisionID string) (bool, error) {
-	if s == nil || s.queries == nil || s.db == nil {
-		return false, fmt.Errorf("decision store not configured")
-	}
-	childID := strings.TrimSpace(childSessionID)
-	expectedID := strings.TrimSpace(expectedDecisionID)
-	if childID == "" || expectedID == "" {
-		return false, fmt.Errorf("decision clear requires child_session_id and expected decision_id")
-	}
-
-	now := time.Now().UTC()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	q := s.queries.WithTx(tx)
-	row, getErr := q.GetWorkerDecision(ctx, childID)
-	if db.IsNoRows(getErr) {
-		return false, nil
-	}
-	if getErr != nil {
-		return false, getErr
-	}
-	active, _, decErr := decodeStoredDecision(row.ChildSessionID, row.JobID, row.DecisionJson)
-	if decErr != nil {
-		return false, decErr
-	}
-	if strings.TrimSpace(active.DecisionID) == "" {
-		return false, fmt.Errorf("active decision for child %s missing decision_id", childID)
-	}
-	if strings.TrimSpace(active.DecisionID) != expectedID {
-		// Delayed clear for a different/superseded request: leave active open.
-		return false, nil
-	}
-
-	if err := q.DeleteWorkerDecision(ctx, childID); err != nil {
-		return false, err
-	}
-	if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, expectedID, questionledgers.DecisionCleared, "", now); err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	if s.onClear != nil {
-		s.onClear(ctx, childID)
-	}
-	return true, nil
-}
-
 // Clear performs deliberate child-session teardown, clearing any active
 // decision for childSessionID. Corrupt active data fails with an error rather
-// than being silently discarded. For request-specific cancellation, use
-// ClearDecision with the expected decision_id.
+// than being silently discarded. Request-specific cancellation and resolution
+// guard the exact decision_id inside their own committing transactions.
 func (s *SQL) Clear(ctx context.Context, childSessionID string) error {
 	if s == nil || s.queries == nil || s.db == nil {
 		return fmt.Errorf("decision store not configured")

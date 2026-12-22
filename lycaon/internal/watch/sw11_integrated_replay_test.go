@@ -102,12 +102,14 @@ func TestSW11IntegratedBuildFileWorkerAndRestartWalkthrough(t *testing.T) {
 	// External bundler write on trunk + independent worker decision.
 	testutil.FailErr(t, "write trunk v1", os.WriteFile(filepath.Join(trunkDir, "generated.js"), []byte("bundle-v1\n"), 0o644))
 	testutil.FailErr(t, "notify trunk v1", store.NotifyWorkspaceChange(t.Context(), testdbseed.DefaultProjectID, trunkDir))
-	testutil.FailErr(t, "open worker decision", decStore.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := decStore.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "worker-child-sw11",
 		WorkerID:       "job-sw11",
 		Question:       "Approve schema v2?",
 		Options:        []string{"yes", "no"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "open worker decision", putErr)
+	}
 
 	// Selecting the returned file condition delivers immediately while worker decision receipt remains independent.
 	selFile, err := store.SelectOrPark(t.Context(), SelectRequest{

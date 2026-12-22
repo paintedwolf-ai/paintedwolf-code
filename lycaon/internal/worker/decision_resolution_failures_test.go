@@ -25,9 +25,11 @@ func decisionFailureFixture(t *testing.T) (*db.Store, *SQLDecisionResolver, api.
 		VALUES ('job', ?, 'parent', 'child', 'implementer', 'held', 'work', 'work', ?)`, testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "seed held job", err)
 	decisions := sessiondecisions.NewSQL(database)
-	testutil.FailErr(t, "store decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child", WorkerID: "job", Question: "Choose", Options: []string{"A", "B"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "store decision", putErr)
+	}
 	decision, _, err := decisions.Get(t.Context(), "child")
 	testutil.FailErr(t, "read normalized decision", err)
 	testutil.FailErr(t, "record delivered outcome", db.New(database).MarkWorkerOutcomeDelivered(t.Context(), db.MarkWorkerOutcomeDeliveredParams{

@@ -146,9 +146,11 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 		job, probe.owner.ProjectID, probe.owner.SessionID, child)
 	testutil.FailErr(t, "seed running worker", err)
 	receipt := probe.register(t, awaitstore.Condition{Kind: "worker_decision_needed"}, watch.Authority{})
-	testutil.FailErr(t, "publish worker decision", built.Sessions.Decisions.Put(ctx, api.WorkerDecisionRequest{
+	if _, putErr := built.Sessions.Decisions.Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: child, WorkerID: job, Question: "Choose an option", Options: []string{"continue", "stop"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "publish worker decision", putErr)
+	}
 	probe.expectMatch(t, receipt, "worker_decision_needed")
 
 	notice := probe.register(t, awaitstore.Condition{Kind: "next_worker_done", Handles: []string{job}}, watch.Authority{})
