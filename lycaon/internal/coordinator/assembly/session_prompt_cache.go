@@ -11,6 +11,13 @@ import (
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
+// CoordinationDeniedDelivery binds one coordination-denied occurrence to the
+// delivered request that carried its rendered host block.
+type CoordinationDeniedDelivery struct {
+	OccurrenceID string
+	RequestID    string
+}
+
 // TurnAssemblyScratch holds ephemeral prompt assembly state for one Prompt turn.
 type TurnAssemblyScratch struct {
 	Iteration                  int
@@ -20,7 +27,7 @@ type TurnAssemblyScratch struct {
 	PendingKickIDs             []string
 	PendingMessages            MessageDelivery
 	PendingWatches             inject.WatchDelivery
-	PendingCoordinationDenied  string
+	PendingCoordinationDenied  CoordinationDeniedDelivery
 	WatchRequestSeq            int
 	StablePrompt               string
 	StablePromptKey            string

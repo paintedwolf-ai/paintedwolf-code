@@ -19,48 +19,64 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+var (
+	// ErrCoordinationRequestMismatch reports an acknowledgment whose request ID
+	// was not bound to the named denial occurrence.
+	ErrCoordinationRequestMismatch = errors.New("coordination denied request does not match occurrence")
+	// ErrCoordinationResponseNotCommitted reports an acknowledgment whose
+	// response ID is not a committed assistant message for the session.
+	ErrCoordinationResponseNotCommitted = errors.New("coordination denied response is not committed")
+)
+
+// CoordinationDeniedOccurrence is one durable observed denial transition.
+type CoordinationDeniedOccurrence struct {
+	ID        string `json:"id"`
+	RuleName  string `json:"rule_name"`
+	RuleScope string `json:"rule_scope,omitempty"`
+	RuleKey   string `json:"rule_key"`
+}
+
+// CoordinationDeniedDeliveryRecord records one committed occurrence delivery.
+type CoordinationDeniedDeliveryRecord struct {
+	OccurrenceID string `json:"occurrence_id"`
+	RequestID    string `json:"request_id"`
+	ResponseID   string `json:"response_id"`
+	RuleKey      string `json:"rule_key,omitempty"`
+}
+
+// CoordinationDeniedSnapshot exposes typed state for verification and diagnostics.
+type CoordinationDeniedSnapshot struct {
+	ActiveRuleKey string
+	Pending       []CoordinationDeniedOccurrence
+	BoundRequests map[string]string
+	Delivered     []CoordinationDeniedDeliveryRecord
+}
+
 type coordinationDeniedRecord struct {
-	ActiveRuleKey       string `json:"active_rule_key,omitempty"`
-	PendingOccurrence   string `json:"pending_occurrence,omitempty"`
-	PendingRuleName     string `json:"pending_rule_name,omitempty"`
-	PendingRuleScope    string `json:"pending_rule_scope,omitempty"`
-	Presented           bool   `json:"presented,omitempty"`
-	PresentedBaselineID string `json:"presented_baseline_id,omitempty"`
-	DeliveredOccurrence string `json:"delivered_occurrence,omitempty"`
-	DeliveredResponseID string `json:"delivered_response_id,omitempty"`
+	ActiveRuleKey string                             `json:"active_rule_key,omitempty"`
+	Pending       []CoordinationDeniedOccurrence     `json:"pending,omitempty"`
+	BoundRequests map[string]string                  `json:"bound_requests,omitempty"`
+	Delivered     []CoordinationDeniedDeliveryRecord `json:"delivered,omitempty"`
 }
 
-type dirtyCoordinationObservation struct {
-	ruleKey      string
-	occurrenceID string
-	ruleName     string
-	ruleScope    string
-}
+const (
+	coordinationDeniedMetaPrefix = "coordination_denied_notice:"
+	maxDeliveredHistory          = 32
+)
 
-type dirtyCoordinationAck struct {
-	occurrenceID string
-	responseID   string
-}
-
-const coordinationDeniedMetaPrefix = "coordination_denied_notice:"
-
-// CoordinationDeniedTracker tracks observed coordination-records deny
-// transitions per coordinator session with a durable occurrence identity,
-// reconciles against committed assistant responses, and retries failed
-// persistence independently of prompt presentation.
+// CoordinationDeniedTracker tracks ordered coordination-records deny transitions
+// per coordinator session, binds each occurrence to the delivered request that
+// carried its rendered block, reconciles idempotently against the matching
+// committed response, and spools failed persistence durably for restart-safe retry.
 type CoordinationDeniedTracker struct {
 	DB              *db.Store
+	SpoolDir        string
 	Reader          Reader
 	CheckRuleDenial func(ctx context.Context, projectID, sessionID, rootSessionID, tool string) (*workeradmission.CoordinationRuleDenial, error)
-	// LatestAssistantMessageID overrides the committed-response lookup used to
-	// reconcile failed delivery acknowledgments. When nil and DB is set, the
-	// tracker reads directly from the durable messages table.
-	LatestAssistantMessageID func(ctx context.Context, sessionID string) (string, error)
 
-	mu                sync.Mutex
-	bySess            map[string]*coordinationDeniedRecord
-	dirtyObservations map[string]dirtyCoordinationObservation
-	dirtyAcks         map[string]dirtyCoordinationAck
+	mu          sync.Mutex
+	bySess      map[string]*coordinationDeniedRecord
+	dirtyEvents []coordinationDeniedEvent
 }
 
 func (t *CoordinationDeniedTracker) loadStateLocked(ctx context.Context, sessionID string) (*coordinationDeniedRecord, error) {
@@ -98,7 +114,7 @@ func (t *CoordinationDeniedTracker) saveStateLocked(ctx context.Context, session
 		return nil
 	}
 	key := coordinationDeniedMetaPrefix + sessionID
-	if st.ActiveRuleKey == "" && st.PendingOccurrence == "" && st.DeliveredOccurrence == "" {
+	if st.ActiveRuleKey == "" && len(st.Pending) == 0 && len(st.BoundRequests) == 0 && len(st.Delivered) == 0 {
 		_, err := t.DB.ExecContext(ctx, `DELETE FROM store_meta WHERE key = ?`, key)
 		return err
 	}
@@ -114,127 +130,120 @@ func (t *CoordinationDeniedTracker) saveStateLocked(ctx context.Context, session
 	return err
 }
 
-func (t *CoordinationDeniedTracker) latestAssistantID(ctx context.Context, sessionID string) (string, error) {
-	if t.LatestAssistantMessageID != nil {
-		return t.LatestAssistantMessageID(ctx, sessionID)
+func (t *CoordinationDeniedTracker) responseCommitted(ctx context.Context, sessionID, responseID string) (bool, error) {
+	responseID = strings.TrimSpace(responseID)
+	if responseID == "" {
+		return false, nil
 	}
 	if t.DB == nil {
-		return "", nil
+		return true, nil
 	}
-	var id string
-	err := t.DB.QueryRowContext(ctx, `
-		SELECT m.id
-		FROM messages m
-		JOIN session_entries e ON e.id = m.entry_id
-		WHERE m.session_id = ? AND m.role = 'assistant'
-		ORDER BY e.ord DESC
-		LIMIT 1`,
-		sessionID,
-	).Scan(&id)
+	var exists int
+	err := t.DB.QueryRowContext(ctx,
+		`SELECT 1 FROM messages WHERE id = ? AND session_id = ? AND role = 'assistant' LIMIT 1`,
+		responseID, sessionID,
+	).Scan(&exists)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return false, nil
 	}
-	return id, err
+	if err != nil {
+		return false, err
+	}
+	return exists == 1, nil
 }
 
 func denialKey(ruleName, ruleScope string) string {
 	return strings.TrimSpace(ruleName) + "|" + strings.TrimSpace(ruleScope)
 }
 
-func (t *CoordinationDeniedTracker) queueDirtyObservationLocked(sessionID string, obs dirtyCoordinationObservation) {
-	if t.dirtyObservations == nil {
-		t.dirtyObservations = map[string]dirtyCoordinationObservation{}
-	}
-	t.dirtyObservations[sessionID] = obs
-}
-
-func (t *CoordinationDeniedTracker) queueDirtyAckLocked(sessionID string, ack dirtyCoordinationAck) {
-	if t.dirtyAcks == nil {
-		t.dirtyAcks = map[string]dirtyCoordinationAck{}
-	}
-	t.dirtyAcks[sessionID] = ack
-}
-
-func applyObservation(st *coordinationDeniedRecord, obs dirtyCoordinationObservation) bool {
-	if st.ActiveRuleKey == obs.ruleKey && (st.PendingOccurrence != "" || st.DeliveredOccurrence != "") {
+func applyObserveOccurrence(st *coordinationDeniedRecord, occ CoordinationDeniedOccurrence) bool {
+	if st.ActiveRuleKey == occ.RuleKey {
 		return false
 	}
-	if st.PendingOccurrence != "" && st.PendingRuleName == obs.ruleName && st.PendingRuleScope == obs.ruleScope {
-		return false
+	for _, p := range st.Pending {
+		if p.ID == occ.ID {
+			st.ActiveRuleKey = occ.RuleKey
+			return false
+		}
 	}
-	st.ActiveRuleKey = obs.ruleKey
-	st.PendingOccurrence = obs.occurrenceID
-	st.PendingRuleName = obs.ruleName
-	st.PendingRuleScope = obs.ruleScope
-	st.Presented = false
-	st.PresentedBaselineID = ""
+	st.ActiveRuleKey = occ.RuleKey
+	st.Pending = append(st.Pending, occ)
 	return true
 }
 
-func applyAck(st *coordinationDeniedRecord, ack dirtyCoordinationAck) {
-	st.DeliveredOccurrence = ack.occurrenceID
-	if ack.responseID != "" {
-		st.DeliveredResponseID = ack.responseID
+func applyCommittedAck(st *coordinationDeniedRecord, occurrenceID, requestID, responseID string) bool {
+	for _, d := range st.Delivered {
+		if d.OccurrenceID == occurrenceID && d.RequestID == requestID && d.ResponseID == responseID {
+			return true
+		}
 	}
-	if st.PendingOccurrence == ack.occurrenceID {
-		st.PendingOccurrence = ""
-		st.PendingRuleName = ""
-		st.PendingRuleScope = ""
-		st.Presented = false
-		st.PresentedBaselineID = ""
+	if st.BoundRequests == nil || st.BoundRequests[requestID] != occurrenceID {
+		return false
 	}
+	var ruleKey string
+	kept := st.Pending[:0]
+	for _, p := range st.Pending {
+		if p.ID == occurrenceID {
+			ruleKey = p.RuleKey
+			continue
+		}
+		kept = append(kept, p)
+	}
+	st.Pending = kept
+	for req, occ := range st.BoundRequests {
+		if occ == occurrenceID {
+			delete(st.BoundRequests, req)
+		}
+	}
+	st.Delivered = append(st.Delivered, CoordinationDeniedDeliveryRecord{
+		OccurrenceID: occurrenceID,
+		RequestID:    requestID,
+		ResponseID:   responseID,
+		RuleKey:      ruleKey,
+	})
+	if len(st.Delivered) > maxDeliveredHistory {
+		st.Delivered = st.Delivered[len(st.Delivered)-maxDeliveredHistory:]
+	}
+	return true
 }
 
-func (t *CoordinationDeniedTracker) flushSessionLocked(ctx context.Context, sessionID string) error {
-	obs, hasObs := t.dirtyObservations[sessionID]
-	ack, hasAck := t.dirtyAcks[sessionID]
-	if !hasObs && !hasAck {
-		return nil
-	}
-	st, err := t.loadStateLocked(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	if hasObs {
-		applyObservation(st, obs)
-	}
-	if hasAck {
-		applyAck(st, ack)
-	}
-	if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
-		return err
-	}
-	delete(t.dirtyObservations, sessionID)
-	delete(t.dirtyAcks, sessionID)
-	return nil
-}
-
-// FlushPending retries any unpersisted denial observations or delivery
-// acknowledgments independently of prompt presentation.
+// FlushPending replays any spooled transitions into store_meta independently of
+// prompt presentation. Safe to call after a process restart.
 func (t *CoordinationDeniedTracker) FlushPending(ctx context.Context) error {
 	if t == nil {
 		return nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	seen := map[string]bool{}
-	var errs []error
-	for sid := range t.dirtyObservations {
-		seen[sid] = true
-	}
-	for sid := range t.dirtyAcks {
-		seen[sid] = true
-	}
-	for sid := range seen {
-		if err := t.flushSessionLocked(ctx, sid); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
+	return t.replayEventsLocked(ctx)
 }
 
-// ForgetSession removes persisted and in-memory coordination-denied state when
-// a coordinator session is deleted or disposed.
+// Snapshot returns the session's typed coordination-denied delivery state.
+func (t *CoordinationDeniedTracker) Snapshot(ctx context.Context, sessionID string) (CoordinationDeniedSnapshot, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if t == nil || sessionID == "" {
+		return CoordinationDeniedSnapshot{}, nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st, err := t.loadStateLocked(ctx, sessionID)
+	if err != nil {
+		return CoordinationDeniedSnapshot{}, err
+	}
+	bound := make(map[string]string, len(st.BoundRequests))
+	for k, v := range st.BoundRequests {
+		bound[k] = v
+	}
+	return CoordinationDeniedSnapshot{
+		ActiveRuleKey: st.ActiveRuleKey,
+		Pending:       append([]CoordinationDeniedOccurrence(nil), st.Pending...),
+		BoundRequests: bound,
+		Delivered:     append([]CoordinationDeniedDeliveryRecord(nil), st.Delivered...),
+	}, nil
+}
+
+// ForgetSession removes persisted store_meta state, spooled events, and
+// in-memory state when a coordinator session is deleted or disposed.
 func (t *CoordinationDeniedTracker) ForgetSession(ctx context.Context, sessionID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if t == nil || sessionID == "" {
@@ -243,8 +252,15 @@ func (t *CoordinationDeniedTracker) ForgetSession(ctx context.Context, sessionID
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.bySess, sessionID)
-	delete(t.dirtyObservations, sessionID)
-	delete(t.dirtyAcks, sessionID)
+	if events, err := t.loadSpoolLocked(); err == nil && len(events) > 0 {
+		var kept []coordinationDeniedEvent
+		for _, ev := range events {
+			if ev.SessionID != sessionID {
+				kept = append(kept, ev)
+			}
+		}
+		_ = t.rewriteSpoolLocked(kept)
+	}
 	if t.DB == nil {
 		return nil
 	}
@@ -252,12 +268,11 @@ func (t *CoordinationDeniedTracker) ForgetSession(ctx context.Context, sessionID
 	return err
 }
 
-// RecordObservedDenial preserves an observed denial transition for sessionID
-// so the coordinator is told on its next turn even if open workers finish and
-// close beforehand. Persistence failures are retained for independent retry.
+// RecordObservedDenial preserves an observed denial transition for sessionID,
+// spooling durably if store_meta persistence fails.
 func (t *CoordinationDeniedTracker) RecordObservedDenial(sessionID string, denial workeradmission.CoordinationRuleDenial) {
 	if err := t.recordObservedDenial(context.Background(), sessionID, denial); err != nil {
-		slog.Warn("persist coordination denied transition (queued for retry)", "session_id", sessionID, "error", err)
+		slog.Warn("persist coordination denied transition (spooled for retry)", "session_id", sessionID, "error", err)
 	}
 }
 
@@ -268,42 +283,41 @@ func (t *CoordinationDeniedTracker) recordObservedDenial(ctx context.Context, se
 	}
 	ruleName := denial.RuleName()
 	ruleScope := strings.TrimSpace(denial.Scope)
-	ruleKey := denialKey(ruleName, ruleScope)
+	occ := CoordinationDeniedOccurrence{
+		ID:        uuid.NewString(),
+		RuleName:  ruleName,
+		RuleScope: ruleScope,
+		RuleKey:   denialKey(ruleName, ruleScope),
+	}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	_ = t.flushSessionLocked(ctx, sessionID)
-
-	obs := dirtyCoordinationObservation{
-		ruleKey:      ruleKey,
-		occurrenceID: uuid.NewString(),
-		ruleName:     ruleName,
-		ruleScope:    ruleScope,
-	}
-	if prev, ok := t.dirtyObservations[sessionID]; ok && prev.ruleKey == ruleKey {
-		obs.occurrenceID = prev.occurrenceID
-	}
+	_ = t.replayEventsLocked(ctx)
 
 	st, err := t.loadStateLocked(ctx, sessionID)
 	if err != nil {
-		t.queueDirtyObservationLocked(sessionID, obs)
+		_ = t.appendEventLocked(coordinationDeniedEvent{
+			SessionID: sessionID, Kind: transitionObserve,
+			OccurrenceID: occ.ID, RuleName: occ.RuleName, RuleScope: occ.RuleScope, RuleKey: occ.RuleKey,
+		})
 		return err
 	}
-	if !applyObservation(st, obs) {
+	if !applyObserveOccurrence(st, occ) {
 		return nil
 	}
 	if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
-		t.queueDirtyObservationLocked(sessionID, obs)
+		_ = t.appendEventLocked(coordinationDeniedEvent{
+			SessionID: sessionID, Kind: transitionObserve,
+			OccurrenceID: occ.ID, RuleName: occ.RuleName, RuleScope: occ.RuleScope, RuleKey: occ.RuleKey,
+		})
 		return err
 	}
-	delete(t.dirtyObservations, sessionID)
 	return nil
 }
 
-// ObserveDenial checks whether a deny rule is currently active while
-// coordinator sessionID has open workers, and persists the transition if so.
-// Call this at worker round settlement or completion so a denial observed
-// before workers close is preserved through settlement and restarts.
+// ObserveDenial records an active denial transition while workers are open, or
+// records an intervening allow (clearing ActiveRuleKey even while earlier
+// occurrences remain pending) so a subsequent re-denial mints a new occurrence.
 func (t *CoordinationDeniedTracker) ObserveDenial(ctx context.Context, projectID, sessionID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if t == nil || t.CheckRuleDenial == nil || sessionID == "" {
@@ -316,14 +330,20 @@ func (t *CoordinationDeniedTracker) ObserveDenial(ctx context.Context, projectID
 		return err
 	}
 	if denial == nil {
-		// Record intervening allow when no pending occurrence awaits delivery so
-		// a subsequent re-denial under the same rule mints a new occurrence.
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		st, lErr := t.loadStateLocked(ctx, sessionID)
-		if lErr == nil && st.PendingOccurrence == "" && st.ActiveRuleKey != "" {
-			st.ActiveRuleKey = ""
-			_ = t.saveStateLocked(ctx, sessionID, st)
+		if lErr != nil {
+			_ = t.appendEventLocked(coordinationDeniedEvent{SessionID: sessionID, Kind: transitionAllow})
+			return lErr
+		}
+		if st.ActiveRuleKey == "" {
+			return nil
+		}
+		st.ActiveRuleKey = ""
+		if sErr := t.saveStateLocked(ctx, sessionID, st); sErr != nil {
+			_ = t.appendEventLocked(coordinationDeniedEvent{SessionID: sessionID, Kind: transitionAllow})
+			return sErr
 		}
 		return nil
 	}
@@ -337,10 +357,9 @@ func (t *CoordinationDeniedTracker) ObserveDenial(ctx context.Context, projectID
 	return nil
 }
 
-// PrepareCoordinationDenied prepares the coordinator's typed host notice for
-// the next request. It reconciles any unacknowledged presentation against
-// committed assistant responses, delivers at most once per durable occurrence,
-// and replays only if the prior request failed before a response committed.
+// PrepareCoordinationDenied prepares the next undelivered occurrence without
+// assuming the notice block was rendered or delivered. Request membership is
+// recorded only when BindCoordinationDeniedRequest is called after rendering.
 func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Context, sess *api.Session) (inject.CoordinationDeniedNotice, string, bool, error) {
 	if t == nil || sess == nil || sess.IsWorkerChild() || t.CheckRuleDenial == nil {
 		return inject.CoordinationDeniedNotice{}, "", false, nil
@@ -358,119 +377,134 @@ func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Contex
 	if err != nil {
 		return inject.CoordinationDeniedNotice{}, "", false, err
 	}
-	latestAssistant, err := t.latestAssistantID(ctx, sessionID)
-	if err != nil {
-		return inject.CoordinationDeniedNotice{}, "", false, err
-	}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	_ = t.flushSessionLocked(ctx, sessionID)
+	_ = t.replayEventsLocked(ctx)
 
 	st, err := t.loadStateLocked(ctx, sessionID)
 	if err != nil {
 		return inject.CoordinationDeniedNotice{}, "", false, err
 	}
-	if obs, hasObs := t.dirtyObservations[sessionID]; hasObs {
-		applyObservation(st, obs)
-	}
-	if ack, hasAck := t.dirtyAcks[sessionID]; hasAck {
-		applyAck(st, ack)
-	}
-
-	// Reconcile against committed delivery evidence: if this occurrence was
-	// presented before a committed assistant response, mark it delivered without
-	// presenting a duplicate even if CommitCoordinationDenied failed or the
-	// process restarted.
-	if st.PendingOccurrence != "" && st.Presented && latestAssistant != "" && latestAssistant != st.PresentedBaselineID {
-		ack := dirtyCoordinationAck{occurrenceID: st.PendingOccurrence, responseID: latestAssistant}
-		applyAck(st, ack)
-		if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
-			t.queueDirtyAckLocked(sessionID, ack)
-		} else {
-			delete(t.dirtyAcks, sessionID)
-		}
-	}
 
 	if denial == nil {
-		if st.PendingOccurrence == "" {
-			if st.ActiveRuleKey != "" {
-				st.ActiveRuleKey = ""
+		if st.ActiveRuleKey != "" {
+			st.ActiveRuleKey = ""
+			if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
+				_ = t.appendEventLocked(coordinationDeniedEvent{SessionID: sessionID, Kind: transitionAllow})
+				return inject.CoordinationDeniedNotice{}, "", false, err
+			}
+		}
+	} else {
+		ruleName := denial.RuleName()
+		ruleScope := strings.TrimSpace(denial.Scope)
+		ruleKey := denialKey(ruleName, ruleScope)
+		if st.ActiveRuleKey != ruleKey && (running > 0 || open > 0) {
+			occ := CoordinationDeniedOccurrence{
+				ID:        uuid.NewString(),
+				RuleName:  ruleName,
+				RuleScope: ruleScope,
+				RuleKey:   ruleKey,
+			}
+			if applyObserveOccurrence(st, occ) {
 				if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
+					_ = t.appendEventLocked(coordinationDeniedEvent{
+						SessionID: sessionID, Kind: transitionObserve,
+						OccurrenceID: occ.ID, RuleName: occ.RuleName, RuleScope: occ.RuleScope, RuleKey: occ.RuleKey,
+					})
 					return inject.CoordinationDeniedNotice{}, "", false, err
 				}
 			}
-			return inject.CoordinationDeniedNotice{}, "", false, nil
 		}
-		st.Presented = true
-		st.PresentedBaselineID = latestAssistant
-		if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
-			return inject.CoordinationDeniedNotice{}, "", false, err
-		}
-		return inject.CoordinationDeniedNotice{
-			RuleName:       st.PendingRuleName,
-			RuleScope:      st.PendingRuleScope,
-			RunningWorkers: running,
-			OpenWorkers:    open,
-		}, st.PendingOccurrence, true, nil
 	}
 
-	ruleName := denial.RuleName()
-	ruleScope := strings.TrimSpace(denial.Scope)
-	ruleKey := denialKey(ruleName, ruleScope)
-	if st.ActiveRuleKey == ruleKey && st.PendingOccurrence == "" {
+	if len(st.Pending) == 0 {
 		return inject.CoordinationDeniedNotice{}, "", false, nil
 	}
-	if st.PendingOccurrence == "" {
-		if running == 0 && open == 0 {
-			return inject.CoordinationDeniedNotice{}, "", false, nil
-		}
-		st.ActiveRuleKey = ruleKey
-		st.PendingOccurrence = uuid.NewString()
-		st.PendingRuleName = ruleName
-		st.PendingRuleScope = ruleScope
-	}
-	st.Presented = true
-	st.PresentedBaselineID = latestAssistant
-	if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
-		return inject.CoordinationDeniedNotice{}, "", false, err
-	}
+	head := st.Pending[0]
 	return inject.CoordinationDeniedNotice{
-		RuleName:       st.PendingRuleName,
-		RuleScope:      st.PendingRuleScope,
+		RuleName:       head.RuleName,
+		RuleScope:      head.RuleScope,
 		RunningWorkers: running,
 		OpenWorkers:    open,
-	}, st.PendingOccurrence, true, nil
+	}, head.ID, true, nil
 }
 
-// CommitCoordinationDenied marks occurrenceID as delivered for responseID after
-// a successful coordinator response. Persistence failures are retained for
-// independent retry so the occurrence is never presented again.
-func (t *CoordinationDeniedTracker) CommitCoordinationDenied(ctx context.Context, sessionID, occurrenceID, responseID string) error {
+// BindCoordinationDeniedRequest persists explicit membership of occurrenceID in
+// delivered requestID. Must be called only after the notice block is rendered.
+func (t *CoordinationDeniedTracker) BindCoordinationDeniedRequest(ctx context.Context, sessionID, occurrenceID, requestID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	occurrenceID = strings.TrimSpace(occurrenceID)
-	responseID = strings.TrimSpace(responseID)
-	if t == nil || sessionID == "" || occurrenceID == "" {
+	requestID = strings.TrimSpace(requestID)
+	if t == nil || sessionID == "" || occurrenceID == "" || requestID == "" {
 		return nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	ack := dirtyCoordinationAck{occurrenceID: occurrenceID, responseID: responseID}
+	_ = t.replayEventsLocked(ctx)
 	st, err := t.loadStateLocked(ctx, sessionID)
 	if err != nil {
-		t.queueDirtyAckLocked(sessionID, ack)
 		return err
 	}
-	if obs, hasObs := t.dirtyObservations[sessionID]; hasObs {
-		applyObservation(st, obs)
+	found := false
+	for _, p := range st.Pending {
+		if p.ID == occurrenceID {
+			found = true
+			break
+		}
 	}
-	applyAck(st, ack)
+	if !found {
+		return ErrCoordinationRequestMismatch
+	}
+	if st.BoundRequests == nil {
+		st.BoundRequests = map[string]string{}
+	}
+	st.BoundRequests[requestID] = occurrenceID
+	return t.saveStateLocked(ctx, sessionID, st)
+}
+
+// CommitCoordinationDenied acknowledges occurrenceID for the matching bound
+// requestID and committed responseID. Unrelated responses and stale/mismatched
+// requests are refused without consuming pending occurrences. Failed store_meta
+// writes are durably spooled for restart-safe FlushPending retry.
+func (t *CoordinationDeniedTracker) CommitCoordinationDenied(ctx context.Context, sessionID, occurrenceID, requestID, responseID string) error {
+	sessionID = strings.TrimSpace(sessionID)
+	occurrenceID = strings.TrimSpace(occurrenceID)
+	requestID = strings.TrimSpace(requestID)
+	responseID = strings.TrimSpace(responseID)
+	if t == nil || sessionID == "" || occurrenceID == "" || requestID == "" {
+		return nil
+	}
+	committed, err := t.responseCommitted(ctx, sessionID, responseID)
+	if err != nil {
+		return err
+	}
+	if !committed {
+		return ErrCoordinationResponseNotCommitted
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_ = t.replayEventsLocked(ctx)
+
+	st, err := t.loadStateLocked(ctx, sessionID)
+	if err != nil {
+		_ = t.appendEventLocked(coordinationDeniedEvent{
+			SessionID: sessionID, Kind: transitionAck,
+			OccurrenceID: occurrenceID, RequestID: requestID, ResponseID: responseID,
+		})
+		return err
+	}
+	if !applyCommittedAck(st, occurrenceID, requestID, responseID) {
+		return ErrCoordinationRequestMismatch
+	}
 	if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
-		t.queueDirtyAckLocked(sessionID, ack)
+		_ = t.appendEventLocked(coordinationDeniedEvent{
+			SessionID: sessionID, Kind: transitionAck,
+			OccurrenceID: occurrenceID, RequestID: requestID, ResponseID: responseID,
+		})
 		return err
 	}
-	delete(t.dirtyObservations, sessionID)
-	delete(t.dirtyAcks, sessionID)
 	return nil
 }
 

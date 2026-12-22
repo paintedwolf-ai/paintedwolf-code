@@ -432,6 +432,7 @@ func (b *serveBuilder) coordinationRecordsAuthority() (*workeradmission.Coordina
 	}
 	tracker := &workerops.CoordinationDeniedTracker{
 		DB:              b.storage.Database,
+		SpoolDir:        b.storage.Directory,
 		Reader:          reader,
 		CheckRuleDenial: checkRuleDenial,
 	}

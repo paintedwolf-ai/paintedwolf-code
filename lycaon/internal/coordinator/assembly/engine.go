@@ -92,10 +92,12 @@ type SelectionSource interface {
 }
 
 // CoordinationDeniedDeliveryRecorder prepares the coordinator's typed
-// coordination-denied host notice and commits delivery once the response succeeds.
+// coordination-denied host notice, binds occurrence membership to the actual
+// delivered request, and commits delivery against the matching response.
 type CoordinationDeniedDeliveryRecorder interface {
-	PrepareCoordinationDenied(ctx context.Context, sess *api.Session) (notice inject.CoordinationDeniedNotice, deliveryKey string, ok bool, err error)
-	CommitCoordinationDenied(ctx context.Context, sessionID, deliveryKey, responseID string) error
+	PrepareCoordinationDenied(ctx context.Context, sess *api.Session) (notice inject.CoordinationDeniedNotice, occurrenceID string, ok bool, err error)
+	BindCoordinationDeniedRequest(ctx context.Context, sessionID, occurrenceID, requestID string) error
+	CommitCoordinationDenied(ctx context.Context, sessionID, occurrenceID, requestID, responseID string) error
 }
 
 // AssemblyDeps wires prompt message assembly for coordinator and worker turns.
@@ -476,11 +478,12 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 		turn.PendingWatches = inject.WatchDelivery{}
 		turn.WatchRequestSeq++
 	}
-	if recorder := deps.Deliveries.CoordinationDenied; recorder != nil && turn.PendingCoordinationDenied != "" {
-		if err := recorder.CommitCoordinationDenied(ctx, sessionID, turn.PendingCoordinationDenied, responseID); err != nil {
-			slog.WarnContext(ctx, "commit coordination denied notice", "session_id", sessionID, "error", err)
+	if recorder := deps.Deliveries.CoordinationDenied; recorder != nil && turn.PendingCoordinationDenied.OccurrenceID != "" && turn.PendingCoordinationDenied.RequestID != "" {
+		d := turn.PendingCoordinationDenied
+		if err := recorder.CommitCoordinationDenied(ctx, sessionID, d.OccurrenceID, d.RequestID, responseID); err != nil {
+			slog.WarnContext(ctx, "commit coordination denied notice", "session_id", sessionID, "occurrence_id", d.OccurrenceID, "request_id", d.RequestID, "error", err)
 		} else {
-			turn.PendingCoordinationDenied = ""
+			turn.PendingCoordinationDenied = CoordinationDeniedDelivery{}
 		}
 	}
 	return nil
