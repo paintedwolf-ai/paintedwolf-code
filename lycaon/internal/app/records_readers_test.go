@@ -71,8 +71,8 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 	// worker_outcome_deliveries stays open until delivery is acknowledged!
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err = store.ExecContext(ctx, `
-		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, workspace_key, created_at)
-		VALUES ('job-idle-1', ?, 'coord-1', 'child-1', 'implementer', 'complete', 'ws-1', ?)`, testdbseed.DefaultProjectID, now)
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, workspace_key, created_at)
+		VALUES ('job-idle-1', ?, 'coord-1', 'child-1', 'implementer', 'complete', 'work', 'work', 'ws-1', ?)`, testdbseed.DefaultProjectID, now)
 	testutil.FailErr(t, "seed completed unacknowledged job", err)
 	reqs, err = readers.Requirements(ctx, recordrelations.Request{Equal: map[string]any{"kind": "workers_idle"}})
 	testutil.FailErr(t, "read workers_idle before delivery ack", err)
@@ -101,9 +101,9 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 	_, err := store.ExecContext(ctx, `
 		INSERT INTO worker_jobs (
 			id, project_id, parent_session_id, child_session_id, agent_type,
-			status, claim_token, leg_id, workspace_key, created_at
+			status, prompt, brief, claim_token, leg_id, workspace_key, created_at
 		) VALUES ('job-fail-cp', ?, 'coord-1', 'child-1', 'implementer',
-		          'running', 'tok-fail', 'leg-alpha', 'ws-1', ?)`, testdbseed.DefaultProjectID, now)
+		          'running', 'work', 'work', 'tok-fail', 'leg-alpha', 'ws-1', ?)`, testdbseed.DefaultProjectID, now)
 	testutil.FailErr(t, "seed failing job", err)
 	_, err = store.ExecContext(ctx, `
 		INSERT INTO worker_attempts (id, worker_job_id, attempt_number, claim_token, status, started_at)
@@ -121,9 +121,9 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 	_, err = store.ExecContext(ctx, `
 		INSERT INTO worker_jobs (
 			id, project_id, parent_session_id, child_session_id, agent_type,
-			status, workspace_key, created_at
+			status, prompt, brief, workspace_key, created_at
 		) VALUES ('job-cancel-cp', ?, 'coord-1', 'child-1', 'implementer',
-		          'pending', 'ws-1', ?)`, testdbseed.DefaultProjectID, now)
+		          'pending', 'work', 'work', 'ws-1', ?)`, testdbseed.DefaultProjectID, now)
 	testutil.FailErr(t, "seed cancel job", err)
 	canceled, err := workerStore.CancelJob(ctx, "job-cancel-cp", nil, "cp-retained-cancel")
 	testutil.FailErr(t, "CancelJob with retained checkpoint", err)
