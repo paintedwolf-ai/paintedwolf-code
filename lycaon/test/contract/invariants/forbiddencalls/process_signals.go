@@ -29,9 +29,14 @@ var processSignals = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if !rawSignalAdapter(r, f) {
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "raw %s outside a process adapter; use osprocess", ref.Object)
+				key := f.Site(ref.Pos)
+				for _, adapter := range rawSignalAdapters {
+					if invariants.Under(f, adapter.Key) {
+						key = adapter.Key
+						break
+					}
 				}
+				r.ReportAt(ref.Pos, key, "raw %s outside a process adapter; use osprocess", ref.Object)
 			}, targets...)
 		}
 	},
@@ -45,15 +50,6 @@ var rawSignalAdapters = []invariants.Exemption{
 	{Key: "internal/exec/supervisor_linux.go", Reason: "process supervisor mirrors the child's exit signal"},
 	{Key: "internal/exec/supervisor_tree_linux.go", Reason: "process supervisor signals identified descendants"},
 	{Key: "internal/exec/relay_linux.go", Reason: "process supervisor relays signals to its child"},
-}
-
-func rawSignalAdapter(r *invariants.Run, f *invariants.GoFile) bool {
-	for _, adapter := range rawSignalAdapters {
-		if invariants.Under(f, adapter.Key) {
-			return r.Exempt(adapter.Key)
-		}
-	}
-	return false
 }
 
 func checkSignalLintConfig(r *invariants.Run) {
