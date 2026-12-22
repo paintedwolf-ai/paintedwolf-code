@@ -78,31 +78,21 @@ func TestHostWakeActionablePendingOverlayPromote(t *testing.T) {
 	}
 }
 
-func TestHostWakeActionableNeedsDecisionMidBatch(t *testing.T) {
-	history := []api.Message{{
-		Role:    api.MessageRoleAssistant,
-		Content: `<task agent_type="security-reviewer" job_id="job-dec" state="needs_decision"><summary>needs a decision</summary></task>`,
-		WorkerSummary: &api.WorkerSummaryMeta{
-			WorkerID: "job-dec",
-			Status:   api.WorkerSummaryStatusNeedsDecision,
-		},
-	}}
-	if !loopwake.HostWakeActionableFromHistory(history, busyImplementSessionState()) {
-		t.Fatal("needs_decision must be actionable while siblings are in flight")
-	}
-}
-
-func TestHostWakeDecisionTracksLatestEvidenceWithinIntent(t *testing.T) {
-	decision := api.Message{WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "a", Status: api.WorkerSummaryStatusNeedsDecision}}
-	for _, next := range []api.Message{
-		{WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "a", Status: api.WorkerSummaryStatusComplete}},
-		{Role: api.MessageRoleAssistant, Visibility: api.MessageVisibilityTranscript, Kind: api.MessageKindCompletionReport},
-		{Role: api.MessageRoleUser, Content: "new request"},
-	} {
-		history := []api.Message{decision, {WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "b", Status: api.WorkerSummaryStatusComplete}}}
+func TestHostWakeDecisionTracksLiveWorkerState(t *testing.T) {
+	stale := api.Message{WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "a", Status: api.WorkerSummaryStatusNeedsDecision}}
+	closeout := api.Message{Role: api.MessageRoleAssistant, Visibility: api.MessageVisibilityTranscript, Kind: api.MessageKindCompletionReport}
+	for _, history := range [][]api.Message{nil, {stale}, {stale, closeout}, {closeout}} {
 		busy := busyImplementSessionState()
-		if !loopwake.HostWakeActionableFromHistory(history, busy) || loopwake.HostWakeActionableFromHistory(append(history, next), busy) {
-			t.Fatalf("wrong decision lifetime across %+v", next)
+		if loopwake.HostWakeActionableFromHistory(history, busy) {
+			t.Fatal("historical decision woke a busy sibling")
+		}
+		busy.WorkersAsking = 1
+		if !loopwake.HostWakeActionableFromHistory(history, busy) {
+			t.Fatal("live request lost behind compacted history or busy sibling")
+		}
+		busy.WorkerReadUnknown = true
+		if loopwake.HostWakeActionableFromHistory(history, busy) {
+			t.Fatal("unknown worker reading admitted a wake")
 		}
 	}
 }
@@ -314,7 +304,8 @@ func TestHostWakeWithoutRequestIsNeverActionable(t *testing.T) {
 		{name: "open workflow obligations", obligations: true, run: running},
 		{name: "running workflow", run: running},
 		{name: "pending overlay promote", state: surface.ImplementSessionState{PendingOverlayIDs: []string{"job-1"}}},
-		{name: "worker needs a decision", history: needsDecision},
+		{name: "worker needs a decision", history: needsDecision, state: surface.ImplementSessionState{WorkersAsking: 1}},
+		{name: "decision outside retained history", state: surface.ImplementSessionState{WorkersAsking: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, hasRequest := range []bool{false, true} {

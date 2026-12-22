@@ -397,6 +397,7 @@ func (m *State) readWorkerSessionState(ctx context.Context, sess *api.Session, i
 		state.WorkerGeneration = reading.Generation
 		work := reading.Work()
 		state.WorkersInFlight = work.OutstandingCount
+		state.WorkersAsking = work.AskingCount
 		if len(reading.PendingOverlayJobs) > 0 {
 			state.PendingOverlayIDs = append([]string(nil), reading.PendingOverlayJobs...)
 			if includeOverlayPaths && m.overlayChanges != nil && m.workers != nil {
