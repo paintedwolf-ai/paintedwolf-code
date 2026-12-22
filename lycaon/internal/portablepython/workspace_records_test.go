@@ -111,6 +111,24 @@ func requireRecordsGuestService(t *testing.T) *Service {
 	return svc
 }
 
+func testGuestRefusalCode(err error) string {
+	if errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale) {
+		return "COMMAND_DATABASE_STATE_UNVERIFIED"
+	}
+	switch shell.Kind(err) {
+	case shell.RecordsReadOnly:
+		return "COMMAND_RECORDS_READ_ONLY"
+	case shell.RecordsFilterRequired:
+		return "COMMAND_RECORDS_FILTER_REQUIRED"
+	case shell.RecordsNotAvailable:
+		return "COMMAND_RECORDS_NOT_AVAILABLE"
+	case shell.RecordsCopyRefused:
+		return "COMMAND_RECORDS_COPY_REFUSED"
+	default:
+		return "COMMAND_DATABASE_STOPPED"
+	}
+}
+
 func testGuestRefusalToken(err error) string {
 	if errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale) {
 		return "COMMAND_DATABASE_STATE_UNVERIFIED: database_stale"
@@ -179,8 +197,9 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 					Roots:     map[string]string{"records.db": "records.db", "root.db": "root.db"},
 					Broker:    broker,
 					Budget:    p,
-					Validate:  func(ctx context.Context) error { return ctx.Err() },
-					Refusal:   testGuestRefusalToken,
+					Validate:    func(ctx context.Context) error { return ctx.Err() },
+					Refusal:     testGuestRefusalToken,
+					RefusalCode: testGuestRefusalCode,
 				}, nil
 			},
 		})
@@ -204,7 +223,7 @@ with sqlite3.connect(db_dir / "records.db") as conn:
             conn.execute(bad)
             raise AssertionError("expected read-only refusal for " + bad)
         except sqlite3.DatabaseError as e:
-            assert "COMMAND_RECORDS_READ_ONLY" in str(e), str(e)
+            assert e.host_code == "COMMAND_RECORDS_READ_ONLY", repr(e.host_code)
 `
 	resp := runCode(demo)
 	want := "[('git', 'commits', 2), ('obs', 'command', 1), ('obs', 'file', 1), ('scan', 'high', 2), ('scan', 'low', 1)]\n"
@@ -218,41 +237,86 @@ with sqlite3.connect(db_dir / "records.db") as conn:
 		t.Fatalf("rows fetched in Python must earn no file/record credit: %+v", resp.EvidenceSummary)
 	}
 
-	// Uncaught missing required filter surfaces RecordsRefusal on ToolResponse.
-	filterResp := runCode(`import os, sqlite3
+	// (a) Normal uncaught refusal, (c) replaced sys.excepthook, and (d) reraised
+	// refusal all propagate through the host bootstrap exception boundary.
+	for _, tc := range []struct {
+		name, code string
+	}{
+		{
+			name: "uncaught-normal",
+			code: `import os, sqlite3
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
     conn.execute("SELECT line_no, text FROM observation_lines").fetchall()
-`)
-	if filterResp.ExitCode == 0 || filterResp.RecordsRefusal == nil || shell.Kind(filterResp.RecordsRefusal) != shell.RecordsFilterRequired {
-		t.Fatalf("filter refusal: exit=%d refusal=%v kind=%q stderr=%q", filterResp.ExitCode, filterResp.RecordsRefusal, shell.Kind(filterResp.RecordsRefusal), filterResp.Stderr)
-	}
-	if !strings.Contains(filterResp.Stderr, "COMMAND_RECORDS_FILTER_REQUIRED") {
-		t.Fatalf("expected COMMAND_RECORDS_FILTER_REQUIRED in Python traceback, got %q", filterResp.Stderr)
-	}
-
-	// Caught records refusal followed by an unrelated exception or explicit
-	// sys.exit(1) must NOT attach a stale RecordsRefusal (zero false recovery).
-	for _, tc := range []struct {
-		name, tail string
-	}{
-		{"unrelated-exception", `raise RuntimeError("unrelated failure")`},
-		{"explicit-exit", `import sys; sys.exit(1)`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			resp := runCode(`import os, sqlite3
+`,
+		},
+		{
+			name: "replaced-excepthook",
+			code: `import os, sqlite3, sys
+from pathlib import Path
+sys.excepthook = lambda *a: None
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
+    conn.execute("SELECT line_no, text FROM observation_lines").fetchall()
+`,
+		},
+		{
+			name: "reraised-refusal",
+			code: `import os, sqlite3
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
     try:
         conn.execute("SELECT line_no, text FROM observation_lines").fetchall()
-    except sqlite3.DatabaseError:
-        pass
-` + tc.tail)
-			if resp.ExitCode == 0 {
+    except sqlite3.DatabaseError as e:
+        assert e.host_code == "COMMAND_RECORDS_FILTER_REQUIRED", repr(e.host_code)
+        raise
+`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := runCode(tc.code)
+			if r.ExitCode == 0 || r.RecordsRefusal == nil || shell.Kind(r.RecordsRefusal) != shell.RecordsFilterRequired {
+				t.Fatalf("%s: exit=%d refusal=%v kind=%q stderr=%q", tc.name, r.ExitCode, r.RecordsRefusal, shell.Kind(r.RecordsRefusal), r.Stderr)
+			}
+		})
+	}
+
+	// (b) Caught records refusal (including when logged via sys.excepthook)
+	// followed by an unrelated exception or explicit sys.exit(1) must NOT attach
+	// a stale RecordsRefusal (zero false recovery).
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{
+			name: "caught-then-unrelated-exception",
+			body: `    except sqlite3.DatabaseError as e:
+        assert e.host_code == "COMMAND_RECORDS_FILTER_REQUIRED"
+raise RuntimeError("unrelated failure")`,
+		},
+		{
+			name: "caught-logged-to-excepthook-then-exit",
+			body: `    except sqlite3.DatabaseError as e:
+        sys.excepthook(type(e), e, e.__traceback__)
+sys.exit(1)`,
+		},
+		{
+			name: "caught-logged-to-excepthook-then-unrelated-exception",
+			body: `    except sqlite3.DatabaseError as e:
+        sys.excepthook(type(e), e, e.__traceback__)
+raise ValueError("later unrelated failure")`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := runCode(`import os, sqlite3, sys
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
+    try:
+        conn.execute("SELECT line_no, text FROM observation_lines").fetchall()
+` + tc.body)
+			if r.ExitCode == 0 {
 				t.Fatalf("%s: expected nonzero exit", tc.name)
 			}
-			if resp.RecordsRefusal != nil {
-				t.Fatalf("%s: stale RecordsRefusal=%v attached after caught error", tc.name, resp.RecordsRefusal)
+			if r.RecordsRefusal != nil {
+				t.Fatalf("%s: stale RecordsRefusal=%v attached after caught error", tc.name, r.RecordsRefusal)
 			}
 		})
 	}
@@ -369,6 +433,34 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatal("close succeeded after revocation")
 		}
 	}
+
+	// 4. Invocation request budget applies to ALL actions including terminal_refusal,
+	// and any workspace request after terminal_refusal revokes causal attribution.
+	{
+		d, _ := newDev()
+		s := d.session
+		wantErr := &recordrelations.FilterRequiredError{Relation: recordrelations.ObservationLines, Column: "handle_id"}
+		s.refusals = map[string]error{"tok-1": wantErr}
+		s.usage.Requests = 32768
+		raw, _ := json.Marshal(map[string]any{"action": "terminal_refusal", "refusal": "tok-1"})
+		data, _, isErr := s.exchange(raw)
+		if !isErr || len(data) == 0 || s.unhandledRefusal != nil {
+			t.Fatalf("budget-exceeded terminal_refusal was not refused: isErr=%v unhandled=%v", isErr, s.unhandledRefusal)
+		}
+
+		// Within budget, terminal_refusal records unhandledRefusal, then a
+		// subsequent request invalidates it because the process kept running.
+		s.usage.Requests = 1
+		_, _, isErr = s.exchange(raw)
+		if isErr || s.unhandledRefusal != wantErr {
+			t.Fatalf("within-budget terminal_refusal failed: isErr=%v unhandled=%v", isErr, s.unhandledRefusal)
+		}
+		followUp, _ := json.Marshal(map[string]any{"action": "list", "root": "@db"})
+		_, _, isErr = s.exchange(followUp)
+		if !isErr || s.unhandledRefusal != nil {
+			t.Fatalf("subsequent request after terminal_refusal did not revoke attribution: isErr=%v unhandled=%v", isErr, s.unhandledRefusal)
+		}
+	}
 }
 
 // TestWorkspaceRecordsRootRemovalEndsOpenCursor verifies that removing an
@@ -407,8 +499,8 @@ try:
     second = cur.fetchone()
     raise AssertionError(f"leaked buffered row after root removal: {second}")
 except sqlite3.DatabaseError as e:
-    assert "COMMAND_DATABASE_STATE_UNVERIFIED" in str(e), f"untyped revocation: {e}"
-    print("REVOKED:", str(e))
+    assert e.host_code == "COMMAND_DATABASE_STATE_UNVERIFIED", f"untyped revocation: {e.host_code!r} ({e})"
+    print("REVOKED:", e.host_code)
 `
 	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
 		RawArgs: map[string]any{"code": code},
@@ -436,7 +528,8 @@ except sqlite3.DatabaseError as e:
 					}
 					return ctx.Err()
 				},
-				Refusal: testGuestRefusalToken,
+				Refusal:     testGuestRefusalToken,
+				RefusalCode: testGuestRefusalCode,
 			}, nil
 		},
 	})

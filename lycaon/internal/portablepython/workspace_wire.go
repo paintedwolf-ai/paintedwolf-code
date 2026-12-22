@@ -35,6 +35,7 @@ type workspaceRequestFrame struct {
 }
 type workspaceReply struct {
 	Error      string        `json:"error,omitempty"`
+	Code       string        `json:"code,omitempty"`
 	Refusal    string        `json:"refusal,omitempty"`
 	Connection string        `json:"connection,omitempty"`
 	Cursor     string        `json:"cursor,omitempty"`
@@ -148,7 +149,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 	required, ok := map[string][]string{
 		"connect": {"root"}, "rollback": {"connection"}, "close": {"connection"},
 		"execute": {"connection", "sql"}, "fetch": {"connection", "cursor", "count"},
-		"close_cursor": {"connection", "cursor"}, "list": {"root"}, "stat": {"root"}, "protected": {"root", "operation"}, "unhandled_refusal": {"refusal"},
+		"close_cursor": {"connection", "cursor"}, "list": {"root"}, "stat": {"root"}, "protected": {"root", "operation"}, "terminal_refusal": {"refusal"},
 	}[q.Action]
 	if !ok {
 		return q, errWorkspace

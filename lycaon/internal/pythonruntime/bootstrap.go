@@ -590,6 +590,9 @@ def _pw_bootstrap():
     _pw_install_interruptible_sleep()
 
     import types as _pw_types
+    _pw_open = open
+    _pw_json_dumps = json.dumps
+    _pw_has_db = bool(cfg.get("database_namespace"))
     try:
         if mode == "code":
             _main = _pw_types.ModuleType("__main__")
@@ -638,6 +641,18 @@ def _pw_bootstrap():
     except SystemExit as exc:
         if exc.code is not None and exc.code != 0:
             raise
+    except BaseException as exc:
+        _ref = getattr(exc, "_pw_refusal", None)
+        if type(_ref) is str and _ref and _pw_has_db:
+            try:
+                _payload = _pw_json_dumps({"action": "terminal_refusal", "refusal": _ref}, ensure_ascii=False).encode()
+                with _pw_open("/.pw_workspace/query", "r+b", buffering=0) as _ch:
+                    _ch.write(_payload)
+                    _ch.seek(0)
+                    _ch.read()
+            except Exception:
+                pass
+        raise
 
     atexit._run_exitfuncs()
     sys.stdout.flush()
