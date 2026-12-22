@@ -87,6 +87,7 @@ type fakeRequestSettler struct {
 	commitResPersistBeforeErr bool
 	lookupErr                 error
 	lookupErrOnce             bool
+	lookupErrSkip             int
 	releaseErr                error
 	releaseErrOnce            bool
 	applyCommitErr            error
@@ -123,11 +124,15 @@ func (f *fakeRequestSettler) LookupDecision(_ context.Context, receipt CommitRec
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.lookupErr != nil {
-		err := f.lookupErr
-		if f.lookupErrOnce {
-			f.lookupErr = nil
+		if f.lookupErrSkip > 0 {
+			f.lookupErrSkip--
+		} else {
+			err := f.lookupErr
+			if f.lookupErrOnce {
+				f.lookupErr = nil
+			}
+			return SettlementOutcome{}, false, err
 		}
-		return SettlementOutcome{}, false, err
 	}
 	out, ok := f.decisions[receiptKey(receipt)]
 	return out, ok, nil

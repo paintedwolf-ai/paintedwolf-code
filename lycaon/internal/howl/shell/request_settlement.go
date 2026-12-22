@@ -283,6 +283,11 @@ func (st *RequestInvocationState) SettleInvocationEnd(ctx context.Context, settl
 		}
 		out, err := settler.ApplyDeferred(ctx, res)
 		if err != nil {
+			out.Receipt = res.Receipt
+			if out.Status == "" {
+				out.Status = "pending"
+			}
+			outcomes = append(outcomes, out)
 			remaining = append(remaining, res)
 			errs = append(errs, err)
 			continue

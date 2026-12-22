@@ -728,6 +728,11 @@ func TestCommitBoundaryCleanRootPreAndPostCommitFailures(t *testing.T) {
 		settler.commitResPersistBeforeErr = true
 		settler.lookupErr = tc.lookupErr
 		settler.lookupErrOnce = tc.lookupErr != nil
+		if tc.lookupErr != nil {
+			settler.lookupErrSkip = 1
+		} else {
+			settler.lookupErrSkip = 0
+		}
 		_, err = Run(t.Context(), Invocation{
 			Args:               []string{recordsPath, tc.sql},
 			Broker:             broker,
@@ -890,8 +895,8 @@ func TestCommitBoundaryDirtyRootPreCommitAndPostCommitPromotionFailure(t *testin
 		Stdout: &out,
 		Stderr: &stderr,
 	})
-	if err != nil {
-		t.Fatalf("reopen during conflict failed: %v", err)
+	if err == nil {
+		t.Fatal("expected reopen during ownership conflict to return error and retain witness")
 	}
 	if settler.restoreWitnessCalls != 0 || len(settler.findings) != 0 {
 		t.Fatalf("non-ErrReservationNotFound error must not restore witness: restoreCalls=%d findings=%+v", settler.restoreWitnessCalls, settler.findings)
@@ -914,8 +919,8 @@ func TestCommitBoundaryDirtyRootPreCommitAndPostCommitPromotionFailure(t *testin
 		Stdout: &out,
 		Stderr: &stderr,
 	})
-	if err != nil {
-		t.Fatalf("reopen with wrong principal failed: %v", err)
+	if err == nil {
+		t.Fatal("expected reopen with mismatched principal to return error and retain witness")
 	}
 	if settler.restoreWitnessCalls != 0 || len(settler.findings) != 0 {
 		t.Fatalf("mismatched principal must not restore witness: restoreCalls=%d findings=%+v", settler.restoreWitnessCalls, settler.findings)
