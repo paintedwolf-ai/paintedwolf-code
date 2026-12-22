@@ -109,6 +109,7 @@ func TestGitRelationsDivergentWorkerBranchThroughCommandPath(t *testing.T) {
 			tc.Identity.WorkerJobID = "job-w1"
 			tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 			tc.Source.WorkerBranchRoot = workerDir
+			tc.Cwd = workerDir
 		}
 		got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" "SELECT sha FROM git_commits; SELECT path FROM git_status"`)
 		if got.Status != 0 {
