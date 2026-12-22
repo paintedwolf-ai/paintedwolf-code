@@ -79,14 +79,16 @@ class WrapperTests(unittest.TestCase):
         self.binary.write_bytes(b'''#!/bin/sh
 read -r value < input.txt
 printf '=== RUN   TestFixture\\n'
-# close_fds=False keeps inherited descriptors, as Go's os/exec does.
-if [ "$FIXTURE_MODE" = orphan ]; then
-  python3 -c 'import subprocess; subprocess.Popen(["/bin/sleep", "300"], close_fds=False, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)'
+# Popen waits for exec. Only the orphan retains the package descriptor.
+if [ "$FIXTURE_MODE" = orphan ] || [ "$FIXTURE_MODE" = daemon ]; then
+  python3 -c '
+import os, subprocess
+subprocess.Popen(["/bin/sleep", "300"], close_fds=os.environ["FIXTURE_MODE"] == "daemon",
+                 start_new_session=True, stdin=subprocess.DEVNULL,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+'
 fi
 if [ "$FIXTURE_MODE" = holder ]; then /bin/sleep 300 & fi
-if [ "$FIXTURE_MODE" = daemon ]; then
-  python3 -c 'import os; os.fork() or (os.setsid(), os.closerange(0, 256), os.execv("/bin/sleep", ["sleep", "300"]))'
-fi
 if [ "$FIXTURE_MODE" = fail ]; then printf -- '--- FAIL: TestFixture (0.00s)\\nFAIL\\n'; exit 1; fi
 printf -- '--- PASS: TestFixture (0.00s)\\nPASS %s\\n' "$value"
 printf 'GOMEMLIMIT %s RACE %s\\n' "$GOMEMLIMIT" "${PW_TEST_RACE:-unset}"
