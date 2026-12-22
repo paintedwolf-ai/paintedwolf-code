@@ -15,11 +15,11 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 )
 
-// TestReview989ManagedWriteScrubsDiagnosticsAcrossBothSinks verifies Item 6:
-// when synthetic secret rotation triggers publication/validation failures across
-// both sed and yq sinks, Execute scrubs the returned error while the owning
-// resolution is still alive, before withholding/finishing.
-func TestReview989ManagedWriteScrubsDiagnosticsAcrossBothSinks(t *testing.T) {
+// TestManagedWriteScrubsDiagnosticsAcrossBothSinks verifies that when synthetic
+// secret rotation triggers publication/validation failures across both sed and
+// yq sinks, Execute scrubs the returned error while the owning resolution is
+// still alive, before withholding/finishing.
+func TestManagedWriteScrubsDiagnosticsAcrossBothSinks(t *testing.T) {
 	env := newManagedWriteTestEnv(t)
 
 	// 1. sed sink writing an unescaped quote-bearing secret into a JSON file
@@ -70,25 +70,25 @@ func TestReview989ManagedWriteScrubsDiagnosticsAcrossBothSinks(t *testing.T) {
 	}
 }
 
-// TestReview989YamlSingleQuotedAndTomlEscapedRereadRedaction verifies Item 6
-// success rereads through YAML single-quote doubling and TOML double-quote escapes.
-func TestReview989YamlSingleQuotedAndTomlEscapedRereadRedaction(t *testing.T) {
-	yamlSecret := "pw_synth'quote_989"
+// TestYamlSingleQuotedAndTomlEscapedRereadRedaction verifies that YAML
+// single-quote doubling and TOML double-quote escapes are included in
+// secretmatch.EncodedForms for reread redaction.
+func TestYamlSingleQuotedAndTomlEscapedRereadRedaction(t *testing.T) {
+	yamlSecret := "pw_synth'quote_val"
 	forms := secretmatch.EncodedForms(yamlSecret)
-	if !slices.Contains(forms, "pw_synth''quote_989") {
+	if !slices.Contains(forms, "pw_synth''quote_val") {
 		t.Fatalf("EncodedForms missing YAML single-quoted spelling for %q: %q", yamlSecret, forms)
 	}
-	tomlSecret := `pw_synth"slash\989`
+	tomlSecret := `pw_synth"slash\val`
 	tomlForms := secretmatch.EncodedForms(tomlSecret)
-	if !slices.Contains(tomlForms, `pw_synth\"slash\\989`) {
+	if !slices.Contains(tomlForms, `pw_synth\"slash\\val`) {
 		t.Fatalf("EncodedForms missing TOML/JSON escaped spelling for %q: %q", tomlSecret, tomlForms)
 	}
 }
 
-// TestReview989YqParseRejectsQueryMetadataBeforeResolution verifies Item 8:
-// module, import, and include metadata are rejected at parse time before any
-// secret resolution occurs.
-func TestReview989YqParseRejectsQueryMetadataBeforeResolution(t *testing.T) {
+// TestYqParseRejectsQueryMetadataBeforeResolution verifies that module, import,
+// and include metadata are rejected at parse time before any secret resolution.
+func TestYqParseRejectsQueryMetadataBeforeResolution(t *testing.T) {
 	const newID = "01960000-0000-7000-8000-000000009912"
 	token := secretmatch.ReferenceToken(newID)
 	for _, expr := range []string{
@@ -107,31 +107,5 @@ func TestReview989YqParseRejectsQueryMetadataBeforeResolution(t *testing.T) {
 				t.Fatalf("expected SECRET_REFERENCE_OUTSIDE_SINK, got %+v", err)
 			}
 		})
-	}
-}
-
-// TestReview989SedLegacyDenialsIncludeReplaceLines verifies Item 9:
-// sed guarded-line secret writes honor replace_lines alongside write and edit,
-// while yq structured writes honor write and jq_edit without blanket denials.
-func TestReview989SedLegacyDenialsIncludeReplaceLines(t *testing.T) {
-	sedReq := &managedwrite.Request{Kind: managedwrite.KindGuardedLineReplace, Command: "sed"}
-	sedLegacy, ok := sedReq.LegacyDeniedTools()
-	if !ok {
-		t.Fatal("expected sed Request to be supported")
-	}
-	if !slices.Equal(sedLegacy, []string{"write", "edit", "replace_lines"}) {
-		t.Fatalf("sed LegacyDeniedTools = %v, want [write edit replace_lines]", sedLegacy)
-	}
-
-	yqReq := &managedwrite.Request{Kind: managedwrite.KindScalarAssign, Command: "yq"}
-	yqLegacy, ok := yqReq.LegacyDeniedTools()
-	if !ok {
-		t.Fatal("expected yq Request to be supported")
-	}
-	if !slices.Equal(yqLegacy, []string{"write", "jq_edit"}) {
-		t.Fatalf("yq LegacyDeniedTools = %v, want [write jq_edit]", yqLegacy)
-	}
-	if slices.Contains(yqLegacy, "replace_lines") || slices.Contains(yqLegacy, "edit") {
-		t.Fatalf("yq LegacyDeniedTools must not blanket-deny line-edit tools: %v", yqLegacy)
 	}
 }

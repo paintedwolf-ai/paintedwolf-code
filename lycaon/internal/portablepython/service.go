@@ -194,6 +194,17 @@ type Service struct {
 	activePreviews  map[string]*pythonadmission.PreviewListener
 }
 
+// NewServiceForRuntime constructs a Service backed by an explicit Runtime
+// without requiring a staged WASI image on disk (for deterministic wiring tests).
+func NewServiceForRuntime(rt pythonruntime.Runtime) *Service {
+	return &Service{
+		runtime:        rt,
+		clock:          pythonruntime.NewSystemClock(),
+		inlineBudget:   DefaultInlineBudgetBytes,
+		activePreviews: map[string]*pythonadmission.PreviewListener{},
+	}
+}
+
 // NewService discovers, loads, and verifies the Portable Python image, compiles
 // python.wasm once with EnforceImportAudit=true and UseTrustedBootstrap=true,
 // and returns a reusable Service.

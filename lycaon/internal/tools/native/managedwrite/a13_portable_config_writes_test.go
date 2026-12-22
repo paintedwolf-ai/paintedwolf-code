@@ -635,6 +635,11 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 			cmd:     `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
 		},
 		{
+			name:    "deny_write_blocks_yq",
+			profile: sandbox.ToolProfile{ID: "deny-write", CommandEffects: allEffects, DenyTools: []string{"write"}},
+			cmd:     `yq -i --arg v "$NEW" '.database.password = $v' config.yaml`,
+		},
+		{
 			name:    "deny_edit_blocks_sed",
 			profile: sandbox.ToolProfile{ID: "deny-edit", CommandEffects: allEffects, DenyTools: []string{"edit"}},
 			cmd:     `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
@@ -654,14 +659,28 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newA13Harness(t, tc.profile)
-			testutil.FailErr(t, "seed app.env", os.WriteFile(filepath.Join(h.fixture.Dir, "app.env"), []byte("API_KEY="+h.oldVal+"\n"), 0o600))
-			testutil.FailErr(t, "seed config.yaml", os.WriteFile(filepath.Join(h.fixture.Dir, "config.yaml"), []byte("database:\n  password: old\n"), 0o600))
+			envBefore := "API_KEY=" + h.oldVal + "\n"
+			yamlBefore := "database:\n  password: old\n"
+			envPath := filepath.Join(h.fixture.Dir, "app.env")
+			yamlPath := filepath.Join(h.fixture.Dir, "config.yaml")
+			testutil.FailErr(t, "seed app.env", os.WriteFile(envPath, []byte(envBefore), 0o600))
+			testutil.FailErr(t, "seed config.yaml", os.WriteFile(yamlPath, []byte(yamlBefore), 0o600))
 			out, raw, runErr := h.run(t.Context(), tc.cmd)
 			if runErr == nil && out.Status == 0 {
 				t.Fatalf("expected denial for %s, got success: %s", tc.name, raw)
 			}
 			if h.resolveCalls.Load() != 0 {
 				t.Fatalf("%s triggered %d secret resolution(s), want 0", tc.name, h.resolveCalls.Load())
+			}
+			gotEnv, err := os.ReadFile(envPath)
+			testutil.FailErr(t, "read app.env", err)
+			if string(gotEnv) != envBefore {
+				t.Fatalf("%s mutated app.env despite denial", tc.name)
+			}
+			gotYAML, err := os.ReadFile(yamlPath)
+			testutil.FailErr(t, "read config.yaml", err)
+			if string(gotYAML) != yamlBefore {
+				t.Fatalf("%s mutated config.yaml despite denial", tc.name)
 			}
 		})
 	}

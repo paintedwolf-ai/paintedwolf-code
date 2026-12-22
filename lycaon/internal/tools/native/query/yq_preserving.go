@@ -323,6 +323,9 @@ func candidateNodeToValue(n *yqlib.CandidateNode) (any, error) {
 			if k.Kind != yqlib.ScalarNode {
 				return nil, errors.New("complex mapping key cannot be encoded")
 			}
+			if _, dup := obj[k.Value]; dup {
+				return nil, fmt.Errorf("duplicate mapping key %q", k.Value)
+			}
 			v, err := candidateNodeToValue(n.Content[i+1])
 			if err != nil {
 				return nil, err
@@ -414,24 +417,17 @@ func (r *yqRun) decodeBaselineCandidates(text string) ([]*yqlib.CandidateNode, e
 	return out, nil
 }
 
-func isCustomCandidateTag(tag string) bool {
-	if tag == "" {
-		return false
-	}
-	switch tag {
-	case "!!null", "!!bool", "!!int", "!!float", "!!str", "!!timestamp", "!!map", "!!seq":
-		return false
-	default:
-		return true
-	}
-}
-
 func checkUnsupportedCandidateMetadata(format, displayPath string, base, cand *yqlib.CandidateNode) error {
 	if cand == nil {
 		return nil
 	}
 	if format == "yaml" {
-		if isCustomCandidateTag(cand.Tag) && (base == nil || base.Tag != cand.Tag || base.Value != cand.Value) {
+		if cand.Anchor != "" || cand.Kind == yqlib.AliasNode {
+			return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+				"path": displayPath, "format": format, "kind": "anchor",
+			})
+		}
+		if nativejq.IsCustomYAMLTag(cand.Tag) && (base == nil || base.Tag != cand.Tag || base.Value != cand.Value) {
 			return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
 				"path": displayPath, "format": format, "kind": "tag",
 			})
@@ -469,10 +465,29 @@ func checkUnsupportedCandidateMetadata(format, displayPath string, base, cand *y
 				baseValNodes[k.Value] = base.Content[i+1]
 			}
 		}
+		seen := make(map[string]struct{}, len(cand.Content)/2)
 		lastBaseIdx := -1
 		for i := 0; i+1 < len(cand.Content); i += 2 {
 			k := cand.Content[i]
 			v := cand.Content[i+1]
+			if _, dup := seen[k.Value]; dup {
+				return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+					"path": displayPath, "format": format, "kind": "duplicate_key",
+				})
+			}
+			seen[k.Value] = struct{}{}
+			if format == "yaml" {
+				if k.Anchor != "" || k.Kind == yqlib.AliasNode {
+					return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+						"path": displayPath, "format": format, "kind": "anchor",
+					})
+				}
+				if nativejq.IsCustomYAMLTag(k.Tag) {
+					return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+						"path": displayPath, "format": format, "kind": "tag",
+					})
+				}
+			}
 			if baseKeys != nil {
 				if idx, ok := baseKeys[k.Value]; ok {
 					if idx < lastBaseIdx {

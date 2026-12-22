@@ -474,7 +474,7 @@ func buildPythonSessionPolicy(tc tools.ToolContext, initiatingTool string, readO
 			if op.Target.Namespace == pythonruntime.NamespaceWorkspace && tc.Effects.EvaluateEffectRules != nil {
 				effect := toolcontract.ReachedEffect{
 					InitiatingTool: initiatingTool,
-					TargetPath:     strings.TrimSpace(op.Target.RelPath),
+					TargetPath:     op.Target.RelPath,
 					Effects:        pyEffectMutation,
 				}
 				if err := tc.Effects.EvaluateEffectRules(ctx, effect); err != nil {

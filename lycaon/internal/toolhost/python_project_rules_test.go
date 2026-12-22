@@ -11,18 +11,18 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// TestReview989PythonSessionPolicyEnforcesProjectWriteRules verifies Item 5 &
-// Decision 992 for both direct ("python") and embedded ("command") routes:
-// workspace writes are stopped before admission using the narrow typed
-// toolcontract.ReachedEffect input preserving initiating tool, target path,
-// and CommandMutation semantics, while workspace reads and @scratch writes
-// remain allowed under when: tool_is_write.
-func TestReview989PythonSessionPolicyEnforcesProjectWriteRules(t *testing.T) {
+// TestPythonSessionPolicyEnforcesProjectWriteRules verifies for both direct
+// ("python") and embedded ("command") routes that workspace writes are stopped
+// before admission using toolcontract.ReachedEffect preserving initiating tool,
+// exact target path (including legal leading/trailing spaces), and CommandMutation
+// semantics, while workspace reads and @scratch writes remain allowed.
+func TestPythonSessionPolicyEnforcesProjectWriteRules(t *testing.T) {
 	reg := conditions.NewRegistry()
 	if err := conditions.RegisterCoreConditions(reg, conditions.CoreDeps{}); err != nil {
 		t.Fatalf("register core conditions: %v", err)
 	}
 
+	const exactSpacePath = " dir/ lead space.txt "
 	for _, initiatingTool := range []string{"python", "command"} {
 		t.Run(initiatingTool, func(t *testing.T) {
 			var seen []toolcontract.ReachedEffect
@@ -72,16 +72,16 @@ func TestReview989PythonSessionPolicyEnforcesProjectWriteRules(t *testing.T) {
 				t.Fatalf("scratch write decision = %+v, want DecisionAllow", scratchDec)
 			}
 
-			// 3. Workspace write triggers DecisionStop and records exact PROJECT_DENY_WRITE.
+			// 3. Workspace write triggers DecisionStop preserving exact path identity (no trimming).
 			writeDec := policy(ctx, pythonruntime.ReachedOperation{
 				Family: pythonruntime.EffectFilesystemWrite,
-				Target: pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "workspace", RelPath: "dir/out.txt"},
+				Target: pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "workspace", RelPath: exactSpacePath},
 			})
 			if writeDec.Kind != pythonruntime.DecisionStop {
 				t.Fatalf("workspace write decision = %+v, want DecisionStop", writeDec)
 			}
-			if len(seen) != 1 || seen[0].InitiatingTool != initiatingTool || seen[0].TargetPath != "dir/out.txt" || !seen[0].Effects.Allows(pyEffectMutation) {
-				t.Fatalf("recorded reached effect = %+v, want initiating=%q target=dir/out.txt mutation", seen, initiatingTool)
+			if len(seen) != 1 || seen[0].InitiatingTool != initiatingTool || seen[0].TargetPath != exactSpacePath || !seen[0].Effects.Allows(pyEffectMutation) {
+				t.Fatalf("recorded reached effect = %+v, want initiating=%q exact target=%q mutation", seen, initiatingTool, exactSpacePath)
 			}
 			gotReject := capture.get()
 			if gotReject == nil || gotReject.Code != "PROJECT_DENY_WRITE" {
