@@ -128,13 +128,12 @@ func WorkerNeedsCoordinator(
 }
 
 func isHostEndedResult(res *api.WorkerResult) bool {
-	if res == nil {
+	if res == nil || res.Provenance == "" {
 		return false
 	}
-	if res.Provenance != "" {
-		return res.Provenance != api.WorkerResultProvenanceAcceptedReport
-	}
-	return res.HostAssembled
+	return res.Provenance != api.WorkerResultProvenanceCompleteLeg &&
+		res.Provenance != api.WorkerResultProvenanceStopped &&
+		res.Provenance != api.WorkerResultProvenanceCancelCompleteLeg
 }
 
 func roundIsUnsettled(r WorkerRoundFact) bool {
