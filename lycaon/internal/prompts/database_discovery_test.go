@@ -218,16 +218,16 @@ func TestDatabaseClaimOrigins(t *testing.T) {
 		ns := "db_" + strconv.Itoa(i+2)
 		operand := `"$` + ns + "/" + label + `.db"`
 		ref := projectroot.RootRef{ID: "id", Label: label, Variable: v, Path: "/input"}
-		candidate := prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(ref, profile.ID), RootGeneration: 1, Python: true, Namespace: ns, Operand: operand, Basename: v + ".db", Writable: true, Discovery: prompts.DatabaseWorked}
+		candidate := prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(ref, profile.ID), RootGeneration: 1, Python: true, PythonWritable: true, Namespace: ns, Operand: operand, Basename: v + ".db", Writable: true, Discovery: prompts.DatabaseWorked}
 		input := map[string]any{"id": "id", "label": label, "variable": v, "path": ref.Path, "database_root_generation": int64(1), "database_candidate": candidate}
 		got := prompts.DatabaseClaims(reader, []map[string]any{input})[0]
-		claim := prompts.DatabaseClaim{Operand: operand, Namespace: ns, Writable: true, Save: true, Example: true}
+		claim := prompts.DatabaseClaim{Operand: operand, Namespace: ns, Writable: true, Save: true, PythonSave: true, Example: true}
 		claim.PythonOperand = prompts.PythonDatabase{Namespace: strconv.Quote(ns), Basename: strconv.Quote(v + ".db")}
 		want := map[string]any{"id": "id", "label": label, "variable": v, "path": ref.Path, "database": claim}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("unexpected facts for %q: %#v", v, got)
 		}
-		if !reflect.DeepEqual(prompts.WorkspacePythonFacts(ns, candidate.Basename), map[string]any{"workspace_operand": claim.PythonOperand}) {
+		if !reflect.DeepEqual(prompts.WorkspacePythonFacts(ns, candidate.Basename, true), map[string]any{"workspace_operand": claim.PythonOperand, "workspace_writable": true}) {
 			t.Fatalf("wrong help operand for %q", v)
 		}
 	}

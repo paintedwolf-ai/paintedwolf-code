@@ -15,7 +15,7 @@ import (
 // Resolve the rendered Bash examples against a virtual inventory. A space
 // forces the shell to distinguish a quoted directory from field splitting.
 // An extra non-database entry distinguishes the db glob from a broad listing.
-func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, list, query, index bool) error {
+func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, list, query, index, writeExample bool) (string, error) {
 	const dir = "managed files"
 	entries := fstest.MapFS{dir + "/sidecar.db-wal": {}}
 	var wantPaths []string
@@ -35,6 +35,7 @@ func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, list,
 	env := expand.ListEnviron(namespace + "=" + dir)
 	cfg := &expand.Config{Env: env, ReadDir2: func(path string) ([]fs.DirEntry, error) { return entries.ReadDir(filepath.ToSlash(path)) }}
 	listed, queried := false, false
+	var writtenSQL string
 	for i, segment := range strings.Split(rendered, "`") {
 		fields := strings.Fields(segment)
 		if i%2 == 0 || len(fields) < 2 || (fields[0] != "ls" && fields[0] != "sqlite3") {
@@ -42,16 +43,16 @@ func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, list,
 		}
 		script, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(segment), "")
 		if err != nil || len(script.Stmts) != 1 {
-			return fmt.Errorf("invalid program %q", segment)
+			return "", fmt.Errorf("invalid program %q", segment)
 		}
 		stmt := script.Stmts[0]
 		call, ok := stmt.Cmd.(*syntax.CallExpr)
 		if !ok || len(call.Assigns) != 0 || len(stmt.Redirs) != 0 || stmt.Background || stmt.Negated {
-			return fmt.Errorf("expected a simple read %q", segment)
+			return "", fmt.Errorf("expected a simple command %q", segment)
 		}
 		args, err := expand.Fields(cfg, call.Args[1:]...)
 		if err != nil {
-			return err
+			return "", err
 		}
 		for i := range args {
 			args[i] = filepath.ToSlash(args[i])
@@ -59,21 +60,53 @@ func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, list,
 		switch fields[0] {
 		case "ls":
 			if listed || !list || len(args) == 0 || !slices.Equal(args, wantPaths) {
-				return fmt.Errorf("listing reached %q, authorized %q", args, wantPaths)
+				return "", fmt.Errorf("listing reached %q, authorized %q", args, wantPaths)
 			}
 			listed = true
 		case "sqlite3":
-			if queried || !(query || index) || first == "" || len(args) != 2 || args[0] != first || strings.TrimSpace(args[1]) == "" {
-				return fmt.Errorf("query reached %q, authorized %q", args, first)
+			if first == "" || len(args) != 2 || args[0] != first || strings.TrimSpace(args[1]) == "" {
+				return "", fmt.Errorf("query reached %q, authorized %q", args, first)
+			}
+			if isSQLWriteForm(args[1]) {
+				if !writeExample || writtenSQL != "" {
+					return "", fmt.Errorf("unexpected SQL write form %q (writeExample=%t)", args[1], writeExample)
+				}
+				writtenSQL = args[1]
+				continue
+			}
+			if queried || !(query || index) {
+				return "", fmt.Errorf("query reached %q, authorized %q", args, first)
 			}
 			if index != (args[1] == ".tables") {
-				return fmt.Errorf("unexpected discovery operation %q", args[1])
+				return "", fmt.Errorf("unexpected discovery operation %q", args[1])
 			}
 			queried = true
 		}
 	}
-	if listed != list || queried != (query || index) {
-		return fmt.Errorf("programs list=%t query=%t, want %t %t", listed, queried, list, query)
+	if listed != list || queried != (query || index) || (writtenSQL != "") != writeExample {
+		return "", fmt.Errorf("programs list=%t query=%t write=%t, want %t %t %t", listed, queried, writtenSQL != "", list, query || index, writeExample)
+	}
+	return writtenSQL, nil
+}
+
+func isSQLWriteForm(sql string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(sql))
+	for _, prefix := range []string{"CREATE ", "INSERT ", "UPDATE ", "DELETE ", "DROP ", "ALTER ", "REPLACE "} {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkNoWriteFormsInReadOnlyCell enforces that a read-only database cell never
+// renders a SQL or Python write form (including plan writes).
+func checkNoWriteFormsInReadOnlyCell(rendered string) error {
+	upper := strings.ToUpper(rendered)
+	for _, form := range []string{"CREATE TABLE", "INSERT INTO", "UPDATE ", "DELETE FROM", "DB.COMMIT("} {
+		if strings.Contains(upper, form) {
+			return fmt.Errorf("read-only cell rendered write form %q", form)
+		}
 	}
 	return nil
 }

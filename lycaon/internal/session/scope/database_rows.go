@@ -106,6 +106,7 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 	}
 	discovery := prompts.DatabaseDiscoveryFor(sess.ProviderID, sess.Model)
 	python := discovery == prompts.DatabaseWorked && m.databaseViews.python != nil && m.databaseViews.boundary.DatabasePythonAllowed(ctx, sess.ID, profile) && m.databaseViews.python(ctx, sess, refs, profile, m.databaseViews.boundary)
+	_, _, dbWritable := m.databaseViews.boundary.DatabaseAuthority(ctx, sess.ID, profile)
 	for _, row := range rows {
 		id, _ := row["id"].(string)
 		ref, ok := byID[id]
@@ -118,7 +119,7 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 			continue
 		}
 		row["database_root_generation"] = f.Epoch()
-		row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: binding, Discovery: discovery, Python: python, Basename: basename, Namespace: f.Namespace(), Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
+		row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: binding, Discovery: discovery, Python: python, PythonWritable: python && dbWritable && !ro && sess.Mode != api.SessionModeAsk, Basename: basename, Namespace: f.Namespace(), Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
 	}
 }
 

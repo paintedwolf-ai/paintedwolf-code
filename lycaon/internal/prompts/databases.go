@@ -46,7 +46,7 @@ func (f FolderBinding) Matches(row map[string]any, profile string, standing bool
 type DatabaseCandidate struct {
 	Discovery DatabaseDiscovery
 	FolderBinding
-	Python                       bool
+	Python, PythonWritable       bool
 	Namespace, Operand, Basename string
 	RootGeneration               int64
 	Writable                     bool
@@ -63,7 +63,7 @@ type CompactHints struct {
 type DatabaseClaim struct {
 	Operand, Namespace                     string
 	PythonOperand                          PythonDatabase
-	PythonHelp, Index                      bool
+	PythonHelp, PythonSave, Index          bool
 	Writable, Purpose, Save, List, Example bool
 	Compact                                CompactHints
 }
@@ -113,9 +113,12 @@ func pythonDatabase(namespace, basename string) PythonDatabase {
 	return PythonDatabase{Namespace: strconv.Quote(namespace), Basename: strconv.Quote(basename)}
 }
 
-// WorkspacePythonFacts supplies the same authorized operand to package help.
-func WorkspacePythonFacts(namespace, basename string) map[string]any {
-	return map[string]any{"workspace_operand": pythonDatabase(namespace, basename)}
+// WorkspacePythonFacts supplies the same authorized operand and write authority to package help.
+func WorkspacePythonFacts(namespace, basename string, writable bool) map[string]any {
+	return map[string]any{
+		"workspace_operand":  pythonDatabase(namespace, basename),
+		"workspace_writable": writable,
+	}
 }
 
 // DatabaseClaims applies the actual request's projected command effects. The
@@ -163,6 +166,8 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 	if first >= 0 {
 		f := out[first]["database"].(DatabaseClaim)
 		f.Save = f.Namespace != "" && anyWrite
+		c, _ := rows[first]["database_candidate"].(DatabaseCandidate)
+		f.PythonSave = f.Writable && c.PythonWritable && (f.PythonOperand.Basename != "" || f.PythonHelp)
 		// Listing sibling databases is useful only with multiple visible bindings.
 		f.List = f.Namespace != "" && visibleDatabases > 1 && reader.CanReachProgram("ls")
 		out[first]["database"] = f

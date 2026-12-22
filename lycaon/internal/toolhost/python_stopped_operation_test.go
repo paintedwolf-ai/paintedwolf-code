@@ -357,3 +357,4 @@ func assertBR09LivePythonOnCoordinatingSurface(
 	}
 	fmt.Fprintf(receipt, "### Network-egress python (refused)\n\n```text\n%s\n```\n\n", strings.TrimSpace(egressErr.Error()))
 }
+

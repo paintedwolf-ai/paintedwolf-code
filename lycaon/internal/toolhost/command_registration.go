@@ -131,10 +131,9 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", err
 	}
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
-	var terminalReject *toolrejection.ToolReject
+	terminalReject := pythonTerminalRejectionForTurn(resp, tc)
 	stopCode := ""
-	if resp.Stop != nil {
-		terminalReject = pythonTerminalRejectionForTurn(resp, tc)
+	if terminalReject != nil {
 		stopCode = terminalReject.Code
 	}
 	statePythonCardFactsWithCode(tc.Effects.Out, resp, stopCode)
@@ -359,8 +358,8 @@ func buildPortablePythonRequest(
 	}
 }
 
-func renderWorkspaceHelp(ctx context.Context, namespace, basename string) (string, error) {
-	return guidance.RenderGuidanceWithReach(ctx, toolreach.FromContext(ctx), "enrich/workspace-python", prompts.WorkspacePythonFacts(namespace, basename))
+func renderWorkspaceHelp(ctx context.Context, namespace, basename string, writable bool) (string, error) {
+	return guidance.RenderGuidanceWithReach(ctx, toolreach.FromContext(ctx), "enrich/workspace-python", prompts.WorkspacePythonFacts(namespace, basename, writable))
 }
 
 func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmission.PolicyEvaluator {
