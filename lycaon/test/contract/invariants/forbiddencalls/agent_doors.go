@@ -153,8 +153,8 @@ var catalogReach = []invariants.Invariant{{
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
 				f.Calls(syntax[i], func(call *ast.CallExpr, _, _ string) {
-					fn := pkg.Callee(call)
-					if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "context" || fn.Name() != "WithValue" || len(call.Args) != 3 {
+					res := pkg.Callee(call)
+					if !res.IsResolved() || !res.Object.Is("context", "WithValue") || len(call.Args) != 3 {
 						return
 					}
 					if carriesCatalog(pkg.Info.TypeOf(call.Args[2])) {

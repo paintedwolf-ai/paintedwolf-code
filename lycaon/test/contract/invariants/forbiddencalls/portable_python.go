@@ -59,10 +59,11 @@ var portablePython = []invariants.Invariant{
 type typedFuncBody struct {
 	pkg  *invariants.TypedPackage
 	decl *ast.FuncDecl
+	fn   *types.Func
 }
 
-func indexTypedFuncBodies(prog *invariants.Program) map[*types.Func]typedFuncBody {
-	index := make(map[*types.Func]typedFuncBody)
+func indexTypedFuncBodies(prog *invariants.Program) map[invariants.Identity]typedFuncBody {
+	index := make(map[invariants.Identity]typedFuncBody)
 	for _, pkgPath := range prog.Order {
 		pkg := prog.Packages[pkgPath]
 		if pkg == nil || pkg.Info == nil {
@@ -75,7 +76,9 @@ func indexTypedFuncBodies(prog *invariants.Program) map[*types.Func]typedFuncBod
 					continue
 				}
 				if obj, ok := pkg.Info.Defs[fn.Name].(*types.Func); ok && obj != nil {
-					index[obj] = typedFuncBody{pkg: pkg, decl: fn}
+					if id, _, ok := invariants.IdentityOf(obj); ok {
+						index[id] = typedFuncBody{pkg: pkg, decl: fn, fn: obj}
+					}
 				}
 			}
 		}
@@ -83,69 +86,37 @@ func indexTypedFuncBodies(prog *invariants.Program) map[*types.Func]typedFuncBod
 	return index
 }
 
-func canonicalFuncSymbol(fn *types.Func) (pkgPath, recvType, name string) {
-	if fn == nil {
-		return "", "", ""
-	}
-	if fn.Pkg() != nil {
-		pkgPath = fn.Pkg().Path()
-	}
-	name = fn.Name()
-	if sig, ok := fn.Type().(*types.Signature); ok && sig.Recv() != nil {
-		t := sig.Recv().Type()
-		if ptr, ok := t.(*types.Pointer); ok {
-			t = ptr.Elem()
-		}
-		if named, ok := t.(*types.Named); ok && named.Obj() != nil {
-			recvType = named.Obj().Name()
-		}
-	}
-	return pkgPath, recvType, name
+func isApprovedGuestHTTPDoor(modulePath string, id invariants.Identity) bool {
+	return id.Is(modulePath+"/internal/httpaction", "Perform")
 }
 
-func isApprovedGuestHTTPDoor(modulePath string, fn *types.Func) bool {
-	pkgPath, recv, name := canonicalFuncSymbol(fn)
-	return pkgPath == modulePath+"/internal/httpaction" && recv == "" && name == "Perform"
-}
-
-func rawGuestHTTPBypassReason(fn *types.Func) string {
-	pkgPath, recv, name := canonicalFuncSymbol(fn)
-	switch pkgPath {
+func rawGuestHTTPBypassReason(id invariants.Identity) string {
+	switch id.Pkg {
 	case "net/http":
 		switch {
-		case recv == "" && (name == "Get" || name == "Post" || name == "PostForm" || name == "Head"):
-			return "calls net/http." + name + " bypassing httpaction.Perform"
-		case recv == "Client" && (name == "Do" || name == "Get" || name == "Post" || name == "PostForm" || name == "Head"):
-			return "calls (*net/http.Client)." + name + " bypassing httpaction.Perform"
-		case (recv == "Transport" || recv == "RoundTripper") && name == "RoundTrip":
-			return "calls net/http." + recv + ".RoundTrip bypassing httpaction.Perform"
+		case id.Recv == "" && (id.Name == "Get" || id.Name == "Post" || id.Name == "PostForm" || id.Name == "Head"):
+			return "calls net/http." + id.Name + " bypassing httpaction.Perform"
+		case id.Recv == "Client" && (id.Name == "Do" || id.Name == "Get" || id.Name == "Post" || id.Name == "PostForm" || id.Name == "Head"):
+			return "calls (*net/http.Client)." + id.Name + " bypassing httpaction.Perform"
+		case (id.Recv == "Transport" || id.Recv == "RoundTripper") && id.Name == "RoundTrip":
+			return "calls net/http." + id.Recv + ".RoundTrip bypassing httpaction.Perform"
 		}
 	case "net":
 		switch {
-		case recv == "" && (name == "Dial" || name == "DialTimeout" || name == "DialIP" || name == "DialTCP" || name == "DialUDP" || name == "DialUnix"):
-			return "calls net." + name + " bypassing httpaction.Perform"
-		case recv == "Dialer" && (name == "Dial" || name == "DialContext"):
-			return "calls (*net.Dialer)." + name + " bypassing httpaction.Perform"
+		case id.Recv == "" && (id.Name == "Dial" || id.Name == "DialTimeout" || id.Name == "DialIP" || id.Name == "DialTCP" || id.Name == "DialUDP" || id.Name == "DialUnix"):
+			return "calls net." + id.Name + " bypassing httpaction.Perform"
+		case id.Recv == "Dialer" && (id.Name == "Dial" || id.Name == "DialContext"):
+			return "calls (*net.Dialer)." + id.Name + " bypassing httpaction.Perform"
 		}
 	case "crypto/tls":
 		switch {
-		case recv == "" && (name == "Dial" || name == "DialWithDialer"):
-			return "calls crypto/tls." + name + " bypassing httpaction.Perform"
-		case recv == "Dialer" && (name == "Dial" || name == "DialContext"):
-			return "calls (*crypto/tls.Dialer)." + name + " bypassing httpaction.Perform"
+		case id.Recv == "" && (id.Name == "Dial" || id.Name == "DialWithDialer"):
+			return "calls crypto/tls." + id.Name + " bypassing httpaction.Perform"
+		case id.Recv == "Dialer" && (id.Name == "Dial" || id.Name == "DialContext"):
+			return "calls (*crypto/tls.Dialer)." + id.Name + " bypassing httpaction.Perform"
 		}
 	}
 	return ""
-}
-
-func findMethodBySymbol(bodies map[*types.Func]typedFuncBody, pkgPath, recvType, name string) *types.Func {
-	for fn := range bodies {
-		p, recv, n := canonicalFuncSymbol(fn)
-		if p == pkgPath && recv == recvType && n == name {
-			return fn
-		}
-	}
-	return nil
 }
 
 func namedTypeFromResult(fn *types.Func) *types.Named {
@@ -198,15 +169,17 @@ func collectReturnedNamedTypes(body typedFuncBody) []*types.Named {
 	return out
 }
 
-func collectTypeMethods(named *types.Named, bodies map[*types.Func]typedFuncBody) []*types.Func {
+func collectTypeMethods(named *types.Named, bodies map[invariants.Identity]typedFuncBody) []invariants.Identity {
 	if named == nil {
 		return nil
 	}
-	var out []*types.Func
+	var out []invariants.Identity
 	for i := range named.NumMethods() {
 		m := named.Method(i)
-		if _, ok := bodies[m]; ok {
-			out = append(out, m)
+		if id, _, ok := invariants.IdentityOf(m); ok {
+			if _, hasBody := bodies[id]; hasBody {
+				out = append(out, id)
+			}
 		}
 	}
 	return out
@@ -217,22 +190,22 @@ func collectTypeMethods(named *types.Named, bodies map[*types.Func]typedFuncBody
 // methods of its FS/File implementations, and the GuestHTTPAdapter methods.
 // It fails closed (reporting a violation) if ANY expected live root disappears
 // so coverage can never silently shrink.
-func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[*types.Func]typedFuncBody) []*types.Func {
+func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[invariants.Identity]typedFuncBody) []invariants.Identity {
 	ppPkg := modulePath + "/internal/portablepython"
 	admPkg := modulePath + "/internal/pythonhttp"
 
-	seen := make(map[*types.Func]bool)
-	var roots []*types.Func
-	addRoot := func(fn *types.Func) {
-		if fn != nil && !seen[fn] {
-			seen[fn] = true
-			roots = append(roots, fn)
+	seen := make(map[invariants.Identity]bool)
+	var roots []invariants.Identity
+	addRoot := func(id invariants.Identity) {
+		if id != (invariants.Identity{}) && !seen[id] {
+			seen[id] = true
+			roots = append(roots, id)
 		}
 	}
 
 	// 1. Direct-tool Python dispatch entry.
-	execTool := findMethodBySymbol(bodies, ppPkg, "Service", "ExecuteTool")
-	if execTool == nil {
+	execTool := invariants.Identity{Pkg: ppPkg, Recv: "Service", Name: "ExecuteTool"}
+	if _, ok := bodies[execTool]; !ok {
 		r.Report("missing required guest HTTP traversal root %s.(*Service).ExecuteTool", ppPkg)
 	} else {
 		addRoot(execTool)
@@ -240,19 +213,20 @@ func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[*ty
 
 	// 2. Registered WASI HTTP bridge FS constructor -> all methods of bridge FS
 	//    and all methods of concrete file types returned by OpenFile.
-	bridgeCtor := findMethodBySymbol(bodies, ppPkg, "", "NewGuestHTTPBridgeFS")
-	bridgeType := namedTypeFromResult(bridgeCtor)
-	if bridgeCtor == nil || bridgeType == nil {
+	bridgeCtor := invariants.Identity{Pkg: ppPkg, Name: "NewGuestHTTPBridgeFS"}
+	bridgeBody, hasBridgeCtor := bodies[bridgeCtor]
+	bridgeType := namedTypeFromResult(bridgeBody.fn)
+	if !hasBridgeCtor || bridgeType == nil {
 		r.Report("missing required HTTP bridge constructor %s.NewGuestHTTPBridgeFS", ppPkg)
 	} else {
-		var openFileFn *types.Func
+		var openFileFn invariants.Identity
 		for _, m := range collectTypeMethods(bridgeType, bodies) {
 			addRoot(m)
-			if m.Name() == "OpenFile" {
+			if m.Name == "OpenFile" {
 				openFileFn = m
 			}
 		}
-		if openFileFn == nil {
+		if openFileFn == (invariants.Identity{}) {
 			r.Report("registered HTTP bridge %s missing OpenFile method", bridgeType.Obj().Name())
 		} else {
 			fileTypes := collectReturnedNamedTypes(bodies[openFileFn])
@@ -260,10 +234,10 @@ func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[*ty
 			for _, ft := range fileTypes {
 				for _, m := range collectTypeMethods(ft, bodies) {
 					addRoot(m)
-					if m.Name() == "Read" {
+					if m.Name == "Read" {
 						hasRead = true
 					}
-					if m.Name() == "Seek" {
+					if m.Name == "Seek" {
 						hasSeek = true
 					}
 				}
@@ -275,14 +249,14 @@ func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[*ty
 	}
 
 	// 3. Registered GuestHTTPAdapter methods.
-	handleJSON := findMethodBySymbol(bodies, admPkg, "GuestHTTPAdapter", "HandleJSON")
-	readChunk := findMethodBySymbol(bodies, admPkg, "GuestHTTPAdapter", "ReadStreamChunk")
-	if handleJSON == nil {
+	handleJSON := invariants.Identity{Pkg: admPkg, Recv: "GuestHTTPAdapter", Name: "HandleJSON"}
+	readChunk := invariants.Identity{Pkg: admPkg, Recv: "GuestHTTPAdapter", Name: "ReadStreamChunk"}
+	if _, ok := bodies[handleJSON]; !ok {
 		r.Report("missing required guest HTTP adapter root %s.(*GuestHTTPAdapter).HandleJSON", admPkg)
 	} else {
 		addRoot(handleJSON)
 	}
-	if readChunk == nil {
+	if _, ok := bodies[readChunk]; !ok {
 		r.Report("missing required guest HTTP adapter root %s.(*GuestHTTPAdapter).ReadStreamChunk", admPkg)
 	} else {
 		addRoot(readChunk)
@@ -297,10 +271,10 @@ func checkPortablePythonGuestHTTP(r *invariants.Run) {
 	bodies := indexTypedFuncBodies(prog)
 
 	roots := discoverGuestHTTPRoots(r, modulePath, bodies)
-	queue := append([]*types.Func(nil), roots...)
-	visited := make(map[*types.Func]bool, len(roots))
-	for _, fn := range roots {
-		visited[fn] = true
+	queue := append([]invariants.Identity(nil), roots...)
+	visited := make(map[invariants.Identity]bool, len(roots))
+	for _, id := range roots {
+		visited[id] = true
 	}
 
 	for len(queue) > 0 {
@@ -313,20 +287,21 @@ func checkPortablePythonGuestHTTP(r *invariants.Run) {
 		ast.Inspect(body.decl.Body, func(n ast.Node) bool {
 			switch node := n.(type) {
 			case *ast.CallExpr:
-				callee := body.pkg.Callee(node)
-				if callee == nil {
+				res := body.pkg.Callee(node)
+				if !res.IsResolved() {
 					// Check calls through function-typed variables/fields resolving to net/http or net.
 					if reason := checkIndirectRawHTTPCall(body.pkg, node); reason != "" {
-						r.ReportAt(node.Pos(), "%s: %s", cur.FullName(), reason)
+						r.ReportAt(node.Pos(), "%s: %s", body.fn.FullName(), reason)
 					}
 					return true
 				}
+				callee := res.Object
 				if isApprovedGuestHTTPDoor(modulePath, callee) {
 					// Stop traversal at the actual approved door.
 					return true
 				}
 				if reason := rawGuestHTTPBypassReason(callee); reason != "" {
-					r.ReportAt(node.Pos(), "%s: %s", cur.FullName(), reason)
+					r.ReportAt(node.Pos(), "%s: %s", body.fn.FullName(), reason)
 					return true
 				}
 				if _, hasBody := bodies[callee]; hasBody && !visited[callee] {
@@ -336,7 +311,7 @@ func checkPortablePythonGuestHTTP(r *invariants.Run) {
 			case *ast.SelectorExpr:
 				if obj, ok := body.pkg.Info.Uses[node.Sel].(*types.Var); ok && obj != nil && obj.Pkg() != nil {
 					if obj.Pkg().Path() == "net/http" && (obj.Name() == "DefaultClient" || obj.Name() == "DefaultTransport") {
-						r.ReportAt(node.Pos(), "%s: references net/http.%s bypassing httpaction.Perform", cur.FullName(), obj.Name())
+						r.ReportAt(node.Pos(), "%s: references net/http.%s bypassing httpaction.Perform", body.fn.FullName(), obj.Name())
 					}
 				}
 			}
@@ -403,9 +378,8 @@ func isRawHostDirType(modulePath string, t types.Type) bool {
 	return named.Obj().Pkg().Path() == modulePath+"/internal/pythonruntime" && named.Obj().Name() == "hostDirSysFS"
 }
 
-func isNewHostDirSysFS(modulePath string, fn *types.Func) bool {
-	pkgPath, recv, name := canonicalFuncSymbol(fn)
-	return pkgPath == modulePath+"/internal/pythonruntime" && recv == "" && name == "newHostDirSysFS"
+func isNewHostDirSysFS(modulePath string, id invariants.Identity) bool {
+	return id.Is(modulePath+"/internal/pythonruntime", "newHostDirSysFS")
 }
 
 func isNativePreopenType(modulePath string, t types.Type) bool {
@@ -425,38 +399,39 @@ func isNativePreopenType(modulePath string, t types.Type) bool {
 // rawHostDirProducers returns every production function that directly or
 // transitively constructs a raw hostDirSysFS (even if its return type is an
 // interface like experimentalsys.FS).
-func rawHostDirProducers(modulePath string, bodies map[*types.Func]typedFuncBody) map[*types.Func]bool {
-	producers := make(map[*types.Func]bool)
-	callers := make(map[*types.Func][]*types.Func)
+func rawHostDirProducers(modulePath string, bodies map[invariants.Identity]typedFuncBody) map[invariants.Identity]bool {
+	producers := make(map[invariants.Identity]bool)
+	callers := make(map[invariants.Identity][]invariants.Identity)
 
-	for fn, body := range bodies {
-		if isNewHostDirSysFS(modulePath, fn) {
-			producers[fn] = true
+	for id, body := range bodies {
+		if isNewHostDirSysFS(modulePath, id) {
+			producers[id] = true
 			continue
 		}
 		ast.Inspect(body.decl.Body, func(n ast.Node) bool {
 			switch node := n.(type) {
 			case *ast.CallExpr:
-				callee := body.pkg.Callee(node)
-				if callee == nil {
+				res := body.pkg.Callee(node)
+				if !res.IsResolved() {
 					return true
 				}
+				callee := res.Object
 				if isNewHostDirSysFS(modulePath, callee) {
-					// Only mark fn as a producer if it returns a value (e.g. a helper
+					// Only mark id as a producer if it returns a value (e.g. a helper
 					// returning experimentalsys.FS or *hostDirSysFS), not a preopen
 					// builder that binds trusted roles directly.
-					if returnsFSOrHostDir(modulePath, fn) {
-						producers[fn] = true
+					if returnsFSOrHostDir(modulePath, body.fn) {
+						producers[id] = true
 					}
 					return true
 				}
-				if returnsFSOrHostDir(modulePath, fn) && returnsFSOrHostDir(modulePath, callee) {
-					callers[callee] = append(callers[callee], fn)
+				if calleeBody, ok := bodies[callee]; ok && returnsFSOrHostDir(modulePath, body.fn) && returnsFSOrHostDir(modulePath, calleeBody.fn) {
+					callers[callee] = append(callers[callee], id)
 				}
 			case *ast.CompositeLit:
 				if tv, ok := body.pkg.Info.Types[node]; ok && isRawHostDirType(modulePath, tv.Type) {
-					if returnsFSOrHostDir(modulePath, fn) {
-						producers[fn] = true
+					if returnsFSOrHostDir(modulePath, body.fn) {
+						producers[id] = true
 					}
 				}
 			}
@@ -465,9 +440,9 @@ func rawHostDirProducers(modulePath string, bodies map[*types.Func]typedFuncBody
 	}
 
 	// Fixed-point propagate through helper chains.
-	var queue []*types.Func
-	for fn := range producers {
-		queue = append(queue, fn)
+	var queue []invariants.Identity
+	for id := range producers {
+		queue = append(queue, id)
 	}
 	for len(queue) > 0 {
 		cur := queue[0]
@@ -501,7 +476,7 @@ func returnsFSOrHostDir(modulePath string, fn *types.Func) bool {
 	return false
 }
 
-func exprIsRawHostDir(modulePath string, pkg *invariants.TypedPackage, expr ast.Expr, producers map[*types.Func]bool, rawVars map[types.Object]bool) bool {
+func exprIsRawHostDir(modulePath string, pkg *invariants.TypedPackage, expr ast.Expr, producers map[invariants.Identity]bool, rawVars map[types.Object]bool) bool {
 	if expr == nil {
 		return false
 	}
@@ -511,7 +486,7 @@ func exprIsRawHostDir(modulePath string, pkg *invariants.TypedPackage, expr ast.
 	}
 	switch e := expr.(type) {
 	case *ast.CallExpr:
-		if callee := pkg.Callee(e); callee != nil && producers[callee] {
+		if res := pkg.Callee(e); res.IsResolved() && producers[res.Object] {
 			return true
 		}
 	case *ast.Ident:
@@ -522,7 +497,7 @@ func exprIsRawHostDir(modulePath string, pkg *invariants.TypedPackage, expr ast.
 	return false
 }
 
-func collectRawHostDirVars(modulePath string, pkg *invariants.TypedPackage, body *ast.BlockStmt, producers map[*types.Func]bool) map[types.Object]bool {
+func collectRawHostDirVars(modulePath string, pkg *invariants.TypedPackage, body *ast.BlockStmt, producers map[invariants.Identity]bool) map[types.Object]bool {
 	rawVars := make(map[types.Object]bool)
 	if body == nil {
 		return rawVars
@@ -595,28 +570,28 @@ func checkMountCall(
 	pkg *invariants.TypedPackage,
 	curFn *types.Func,
 	call *ast.CallExpr,
-	producers map[*types.Func]bool,
+	producers map[invariants.Identity]bool,
 	rawVars map[types.Object]bool,
 ) {
-	callee := pkg.Callee(call)
-	if callee == nil {
+	res := pkg.Callee(call)
+	if !res.IsResolved() {
 		return
 	}
-	pkgPath, recv, name := canonicalFuncSymbol(callee)
+	callee := res.Object
 
 	// Wazero backend raw host-directory mount constructors:
 	//   FSConfig.WithDirMount(dir, guestPath)
 	//   FSConfig.WithReadOnlyDirMount(dir, guestPath)
-	if pkgPath == "github.com/tetratelabs/wazero" && recv == "FSConfig" && (name == "WithDirMount" || name == "WithReadOnlyDirMount") {
+	if callee.Pkg == "github.com/tetratelabs/wazero" && callee.Recv == "FSConfig" && (callee.Name == "WithDirMount" || callee.Name == "WithReadOnlyDirMount") {
 		if len(call.Args) < 2 {
 			return
 		}
 		guestPath, ok := resolveConstantGuestPath(pkg, call.Args[1])
 		if !ok || !trustedRawMountRoles[guestPath] {
-			r.ReportAt(call.Pos(), "%s: wazero.%s mounts non-trusted guest path (only /usr/local/lib, /packages, /tmp may use raw host mounts; workspace must use WorkspaceSysFS)", funcNameOrAnon(curFn), name)
+			r.ReportAt(call.Pos(), "%s: wazero.%s mounts non-trusted guest path (only /usr/local/lib, /packages, /tmp may use raw host mounts; workspace must use WorkspaceSysFS)", funcNameOrAnon(curFn), callee.Name)
 			return
 		}
-		if name == "WithDirMount" && guestPath != "/tmp" {
+		if callee.Name == "WithDirMount" && guestPath != "/tmp" {
 			r.ReportAt(call.Pos(), "%s: wazero.WithDirMount on %q must be read-only (only /tmp scratch is writable)", funcNameOrAnon(curFn), guestPath)
 		}
 		return
@@ -624,7 +599,7 @@ func checkMountCall(
 
 	// Wazero backend experimental/sysfs.FSConfig.WithSysFSMount(fs, guestPath):
 	// forbid binding a raw hostDirSysFS (directly or via helper) to a non-trusted path.
-	if pkgPath == "github.com/tetratelabs/wazero/experimental/sysfs" && recv == "FSConfig" && name == "WithSysFSMount" {
+	if callee.IsMethod("github.com/tetratelabs/wazero/experimental/sysfs", "FSConfig", "WithSysFSMount") {
 		if len(call.Args) < 2 {
 			return
 		}
@@ -656,14 +631,15 @@ func checkPreopenComposite(
 	pkg *invariants.TypedPackage,
 	curFn *types.Func,
 	lit *ast.CompositeLit,
-	producers map[*types.Func]bool,
+	producers map[invariants.Identity]bool,
 	rawVars map[types.Object]bool,
 ) {
 	tv, ok := pkg.Info.Types[lit]
 	if !ok || tv.Type == nil {
 		return
 	}
-	if isRawHostDirType(modulePath, tv.Type) && !isNewHostDirSysFS(modulePath, curFn) {
+	curID, _, _ := invariants.IdentityOf(curFn)
+	if isRawHostDirType(modulePath, tv.Type) && !isNewHostDirSysFS(modulePath, curID) {
 		r.ReportAt(lit.Pos(), "%s: constructs hostDirSysFS literal directly outside newHostDirSysFS", funcNameOrAnon(curFn))
 		return
 	}

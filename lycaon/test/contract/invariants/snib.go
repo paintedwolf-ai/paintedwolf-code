@@ -21,22 +21,29 @@ var Source = []string{"internal", "cmd", "pkg"}
 
 // Type aliases re-exported from github.com/paintedwolf-ai/snib.
 type (
-	Family       = snib.Family
-	Invariant    = snib.Invariant
-	Anchor       = snib.Anchor
-	Exemption    = snib.Exemption
-	Result       = snib.Result
-	Run          = snib.Run
-	Corpus       = snib.Corpus
-	Stats        = snib.Stats
-	GoCorpus     = snib.GoCorpus
-	GoFile       = snib.GoFile
-	Declaration  = snib.Declaration
-	Program      = snib.Program
-	TypedPackage = snib.TypedPackage
-	Entry        = snib.Entry
-	GitEntry     = snib.GitEntry
-	TreeFile     = snib.TreeFile
+	Family           = snib.Family
+	Invariant        = snib.Invariant
+	Anchor           = snib.Anchor
+	Exemption        = snib.Exemption
+	Result           = snib.Result
+	Run              = snib.Run
+	Corpus           = snib.Corpus
+	Stats            = snib.Stats
+	GoCorpus         = snib.GoCorpus
+	GoFile           = snib.GoFile
+	Declaration      = snib.Declaration
+	Program          = snib.Program
+	TypedPackage     = snib.TypedPackage
+	Entry            = snib.Entry
+	GitEntry         = snib.GitEntry
+	TreeFile         = snib.TreeFile
+	Resolution       = snib.Resolution
+	ResolutionKind   = snib.ResolutionKind
+	NotRefKind       = snib.NotRefKind
+	UnresolvedReason = snib.UnresolvedReason
+	ObjectKind       = snib.ObjectKind
+	Identity         = snib.Identity
+	FileCoverage     = snib.FileCoverage
 )
 
 // Core evaluation, anchor, and AST helpers re-exported from snib.
@@ -61,6 +68,7 @@ var (
 	CalleeName   = snib.CalleeName
 	ReceiverType = snib.ReceiverType
 	TypeName     = snib.TypeName
+	IdentityOf   = snib.IdentityOf
 )
 
 // Part memoizes a derived input on c under name.

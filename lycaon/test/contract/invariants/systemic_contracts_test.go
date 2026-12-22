@@ -483,8 +483,8 @@ func TestOptimizedSourceSelectionPreservesFindingsAndScope(t *testing.T) {
 						if !ok {
 							return true
 						}
-						if fn := pkg.Callee(call); fn != nil && fn.Pkg() != nil &&
-							fn.Pkg().Path() == "github.com/flosch/pongo2/v6" && fn.Name() == "Execute" {
+						if res := pkg.Callee(call); res.IsResolved() &&
+							res.Object.Pkg == "github.com/flosch/pongo2/v6" && res.Object.Name == "Execute" {
 							r.ReportAt(call.Pos(), "direct pongo2.Template.Execute bypasses pongoplain.Execute")
 						}
 						return true

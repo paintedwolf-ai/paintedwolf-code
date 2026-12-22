@@ -3,6 +3,7 @@ module github.com/lycaon/lycaon
 go 1.27.5
 
 require (
+	github.com/paintedwolf-ai/snib v0.1.1-0.20261222010550-05f31d7ad599
 	codeberg.org/readeck/go-readability/v2 v2.1.3
 	filippo.io/age v1.3.2
 	github.com/BurntSushi/toml v1.6.0
@@ -236,7 +237,6 @@ require (
 	github.com/opencontainers/image-spec v1.1.1 // indirect
 	github.com/otiai10/gosseract/v2 v2.4.1 // indirect
 	github.com/package-url/packageurl-go v0.1.7 // indirect
-	github.com/paintedwolf-ai/snib v0.1.0 // indirect
 	github.com/pdfcpu/pdfcpu v0.16.2 // indirect
 	github.com/pierrec/lz4/v4 v4.1.30 // indirect
 	github.com/pjbgf/sha1cd v0.7.0 // indirect
