@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // RunToCompletion follows a continued call and reads the streams stored separately from its receipt.
@@ -15,7 +16,7 @@ func (f *Fixture) RunToCompletion(t testing.TB, source string) (command.ProgramO
 	raw, err := f.Call(t, t.Context(), source)
 	testutil.FailErr(t, "run program", err)
 	var running command.RunningProgramResult
-	continued := json.Unmarshal([]byte(raw), &running) == nil && running.State == "running" && running.Handle != ""
+	continued := json.Unmarshal([]byte(raw), &running) == nil && running.State == api.CommandProgramStateRunning && running.Handle != ""
 	if continued {
 		_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
 		testutil.FailErr(t, "wait for continued program", err)
