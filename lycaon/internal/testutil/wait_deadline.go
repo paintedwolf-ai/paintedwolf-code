@@ -30,14 +30,15 @@ func WaitDeadline(t testing.TB) (time.Time, bool) {
 		return deadline, true
 	}
 	seconds, err := strconv.ParseFloat(lead, 64)
-	if err != nil || seconds < 0 || math.IsInf(seconds, 0) || math.IsNaN(seconds) {
+	nanos := seconds * float64(time.Second)
+	if err != nil || nanos < 0 || math.IsNaN(nanos) || nanos >= 1<<63 {
 		t.Fatalf("%s=%q is not a lead in seconds", reportLeadEnv, lead)
 		return time.Time{}, false
 	}
-	return deadline.Add(-time.Duration(seconds * float64(time.Second))), true
+	return deadline.Add(-time.Duration(nanos)), true
 }
 
-// WaitTimeout adapts the runner's wait deadline for APIs where zero means unbounded.
+// WaitTimeout adapts the runner's wait deadline for APIs where zero selects the default.
 func WaitTimeout(t testing.TB) time.Duration {
 	t.Helper()
 	deadline, ok := WaitDeadline(t)

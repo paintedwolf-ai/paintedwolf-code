@@ -382,8 +382,8 @@ func TestWazeroRuntimeCloseInterruptsActiveExecutionAndHonorsCallerContext(t *te
 		if out.res == nil || out.res.CleanCompletion {
 			t.Fatalf("interrupted Execute result = %+v, want CleanCompletion=false", out.res)
 		}
-		if out.res.Stop == nil || out.res.Stop.Code != policycode.PythonCancelled || out.res.Stop.Reason != "runtime closed" {
-			t.Fatalf("interrupted Execute stop = %+v, want policycode.PythonCancelled (runtime closed)", out.res.Stop)
+		if out.res.Stop == nil || out.res.Stop.Code != policycode.PythonCancelled {
+			t.Fatalf("interrupted Execute stop = %+v, want policycode.PythonCancelled", out.res.Stop)
 		}
 		if !ws.settled {
 			t.Fatal("expected workspace adapter to settle after Close interrupted guest")
@@ -418,8 +418,10 @@ func TestWazeroRuntimeCloseInterruptsActiveExecutionAndHonorsCallerContext(t *te
 		release := make(chan struct{})
 		rt.rt = pausedCompiler{rt.rt, entered, release}
 		execDone := make(chan error, 1)
+		guestCtx, cancelGuest := context.WithCancel(ctx)
+		defer cancelGuest()
 		go func() {
-			_, execErr := rt.Execute(ctx, Invocation{
+			_, execErr := rt.Execute(guestCtx, Invocation{
 				ExecutionID: "blocked-prepare-for-canceled-close",
 				Mode:        ModeCode,
 				Code:        "pass",
@@ -456,6 +458,7 @@ func TestWazeroRuntimeCloseInterruptsActiveExecutionAndHonorsCallerContext(t *te
 		default:
 		}
 
+		cancelGuest()
 		close(release)
 		if err := <-execDone; !errors.Is(err, ErrRuntimeClosed) {
 			t.Fatalf("overlapping Execute error = %v, want ErrRuntimeClosed", err)

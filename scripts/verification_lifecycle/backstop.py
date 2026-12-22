@@ -3,8 +3,6 @@
 Times are `time.monotonic()` instants, which every process on the host shares.
 """
 
-import math
-
 # The run's deadline, so preparation and every test binary count against one budget.
 DEADLINE_ENV = "PW_TEST_WATCHDOG_DEADLINE"
 # Time for pending waits to print before the stacks. A binary sees it in REPORT_ENV, so a wait bounded by
@@ -18,8 +16,9 @@ BINARY_LEAD_SECONDS = 30
 
 def positive_seconds(value):
     seconds = float(value)
-    if not math.isfinite(seconds) or seconds <= 0:
-        raise ValueError("watchdog timeout must be a finite positive number of seconds")
+    # Go represents the timeout as signed nanoseconds.
+    if not 0 < seconds < (1 << 63) / 1_000_000_000:
+        raise ValueError("watchdog timeout must be a positive duration representable in nanoseconds")
     return seconds
 
 
@@ -28,7 +27,7 @@ def run_deadline(timeout, environ, now):
     deadline = now + positive_seconds(timeout)
     if environ.get(DEADLINE_ENV):
         deadline = min(deadline, positive_seconds(environ[DEADLINE_ENV]))
-    return deadline
+    return positive_seconds(deadline)
 
 
 def binary_timeout(environ, now):
