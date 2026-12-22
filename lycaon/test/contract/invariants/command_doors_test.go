@@ -13,6 +13,15 @@ func TestBB10CommandDoorInvariants(t *testing.T) {
 
 	launchRule := invariantstest.Rule(t, forbiddencalls.Family, "command-external-starts-through-launch-door")
 	launchClean := map[string]string{
+		"lycaon/internal/exec/launch.go": `package exec
+func RunPipeline() {}
+func PrepareCommand() {}
+func StartPrepared() {}
+func StartPreparedWith() {}
+func StartPTY() {}
+func StartInOwnGroup() {}
+func StartDescriptorHelper() {}
+`,
 		"lycaon/internal/exec/pipeline.go": "package exec\n\nfunc StartPipelineAsync() {}\n",
 		"lycaon/internal/tools/native/command/program_external.go": "package command\n\n" +
 			"import lycexec \"github.com/lycaon/lycaon/internal/exec\"\n\n" +
