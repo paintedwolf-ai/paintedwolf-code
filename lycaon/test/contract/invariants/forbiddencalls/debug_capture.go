@@ -30,9 +30,6 @@ var debugCapture = []invariants.Invariant{{
 			}
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
-			if invariants.Under(f, "internal/debugpaths") {
-				continue
-			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if names[value] {
 					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "spells %s; use internal/debugpaths", value)
@@ -58,7 +55,7 @@ var debugSwitch = []invariants.Invariant{{
 			}
 		}, invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/debugpaths", Name: "FullDebugEnabled"})
 		if !honours {
-			r.Report("debugpaths.Enabled must call FullDebugEnabled")
+			r.ReportAt(enabled.Pos(), enabledDecl.File.Site(enabled.Pos()), "debugpaths.Enabled must call FullDebugEnabled")
 		}
 		gates := 0
 		enabledTarget := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/debugpaths", Name: "Enabled"}
@@ -92,9 +89,6 @@ var debugSwitch = []invariants.Invariant{{
 		for _, pkg := range r.TypedPackages("internal", "cmd", "pkg", "config") {
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
-				if invariants.Under(f, "internal/debugpaths") {
-					continue
-				}
 				r.CallsTo(f, syntax[i], invariants.AcceptUse("an environment reader alone does not select a debug toggle"), func(call *ast.CallExpr, _ invariants.Identity) {
 					if len(call.Args) != 1 {
 						return
@@ -121,9 +115,6 @@ var overlayDir = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		name := settingsoverlay.DirName()
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
-			if f.Rel == "internal/settingsoverlay/basenames.go" {
-				continue
-			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if value == name {
 					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "spells the overlay directory %q; use settingsoverlay.DirName()", name)
@@ -147,12 +138,10 @@ var frontendText = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/hostmarker")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if invariants.Under(f, "internal/hostmarker") {
-				continue
-			}
 			for _, marker := range guardedMarkers {
-				if spellsMarker(string(f.Bytes()), marker) {
-					r.Report("%s spells the host marker %q", f.Rel, marker)
+				if offset := markerOffset(string(f.Bytes()), marker); offset >= 0 {
+					pos := f.Syntax().FileStart + token.Pos(offset)
+					r.ReportAt(pos, f.Site(pos), "%s spells the host marker %q", f.Rel, marker)
 				}
 			}
 		}
@@ -165,9 +154,6 @@ var frontendText = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/runeclamp", "Clamp")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			if invariants.Under(f, "internal/runeclamp") {
-				continue
-			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				bin, ok := n.(*ast.BinaryExpr)
 				if ok && bin.Op == token.ADD && (isElisionMarker(bin.X) || isElisionMarker(bin.Y)) && (slicesString(bin.X) || slicesString(bin.Y)) {
@@ -196,8 +182,9 @@ var frontendText = []invariants.Invariant{{
 				r.ReportAt(ref.Pos, f.Site(ref.Pos), "os.UserHomeDir; inject the artifacts directory")
 			}, userHomeDir)
 			for _, needle := range needles {
-				if strings.Contains(string(f.Bytes()), needle) {
-					r.Report("%s hardcodes the home path %q; inject the artifacts directory", f.Rel, needle)
+				if offset := strings.Index(string(f.Bytes()), needle); offset >= 0 {
+					pos := f.Syntax().FileStart + token.Pos(offset)
+					r.ReportAt(pos, f.Site(pos), "%s hardcodes the home path %q; inject the artifacts directory", f.Rel, needle)
 				}
 			}
 		}
@@ -214,23 +201,23 @@ func slicesString(expr ast.Expr) bool {
 	return ok && slice.High != nil
 }
 
-func spellsMarker(body, marker string) bool {
+func markerOffset(body, marker string) int {
 	for offset := 0; ; {
 		idx := strings.Index(body[offset:], marker)
 		if idx < 0 {
-			return false
+			return -1
 		}
 		at := offset + idx
 		offset = at + 1
 		if at == 0 {
-			return true
+			return at
 		}
 		if strings.ContainsRune(markerBoundaries, rune(body[at-1])) {
-			return true
+			return at
 		}
 		// A `\n` escape immediately before the marker, inside one literal.
 		if at >= 2 && body[at-1] == 'n' && body[at-2] == '\\' {
-			return true
+			return at
 		}
 	}
 }

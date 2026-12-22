@@ -180,9 +180,6 @@ var catalogReach = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		target := invariants.Identity{Pkg: extpacksPkg, Name: "Active"}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
-			if invariants.Under(f, "internal/extpacks") {
-				continue
-			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, f.Rel, "extpacks.Active() below the device boundaries; take a turn View")
 			}, target)
@@ -274,16 +271,9 @@ var extensionTransactions = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			if invariants.Under(f, "internal/extpacks") {
-				continue
-			}
-			walks := false
-			r.RefsTo(f, f.Syntax(), func(invariants.Reference) {
-				walks = true
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, f.Rel, "walks pack directories after resolve; compile from catalog.LoadedUnitIDs and UnitContent")
 			}, packWalkTargets...)
-			if walks && !r.Exempt(f.Rel) {
-				r.Report("%s walks pack directories after resolve; compile from catalog.LoadedUnitIDs and UnitContent", f.Rel)
-			}
 		}
 	},
 }}
@@ -311,9 +301,6 @@ var promptReader = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/prompts") {
 			f.Funcs(func(fn *ast.FuncDecl) {
-				if fn.Name.Name == "declaredToolProfiles" {
-					return
-				}
 				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
 					r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s calls sandbox.%s; read through declaredToolProfiles", fn.Name.Name, ref.Object.Name)
 				}, targets...)
@@ -346,9 +333,6 @@ var promptReader = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		reachMarksTarget := invariants.Identity{Pkg: toolcontractPkg, Name: "ReachMarks"}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal", "cmd", "pkg", "test") {
-			if invariants.Under(f, "internal/toolcontract", "internal/prompts") {
-				continue
-			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, f.Site(ref.Pos), "references toolcontract.ReachMarks")
 			}, reachMarksTarget)

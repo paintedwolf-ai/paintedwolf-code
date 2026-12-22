@@ -82,9 +82,6 @@ var hostSubprocess = []invariants.Invariant{{
 			forwarderTargets = append(forwarderTargets, id)
 		}
 		for _, f := range files {
-			if invariants.Under(f, "internal/exec", "internal/confine") {
-				continue
-			}
 			var forwarderBodies []*ast.BlockStmt
 			f.Funcs(func(fn *ast.FuncDecl) {
 				id := invariants.Identity{Pkg: f.Pkg, Recv: invariants.ReceiverType(fn), Name: fn.Name.Name}

@@ -17,9 +17,6 @@ var gitDoor = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/gitexec")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
-			if invariants.Under(f, "test/contract/invariants") {
-				continue
-			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if strings.Contains(value, "/usr/bin/git") {
 					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "literal /usr/bin/git")
@@ -27,7 +24,7 @@ var gitDoor = []invariants.Invariant{{
 			})
 		}
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			for _, finding := range scanGitOneDoor(f, invariants.Under(f, "internal/gitexec")) {
+			for _, finding := range scanGitOneDoor(f) {
 				r.ReportAt(finding.pos, f.Site(finding.pos), "%s", finding.what)
 			}
 		}
@@ -39,12 +36,12 @@ type gitFinding struct {
 	what string
 }
 
-func scanGitOneDoor(f *invariants.GoFile, inGitexec bool) []gitFinding {
+func scanGitOneDoor(f *invariants.GoFile) []gitFinding {
 	var out []gitFinding
 	invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 		if isLookPathGit(call) {
 			out = append(out, gitFinding{call.Pos(), `LookPath("git")`})
-		} else if bin, ok := gitExecBinaryLiteral(call); ok && !inGitexec {
+		} else if bin, ok := gitExecBinaryLiteral(call); ok {
 			out = append(out, gitFinding{call.Pos(), "direct exec of " + bin})
 		}
 	})

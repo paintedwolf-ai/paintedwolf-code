@@ -41,8 +41,9 @@ var prompts = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/datamark", "Frame")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if !invariants.Under(f, "internal/datamark") && bytes.ContainsAny(f.Bytes(), "⟪⟫") {
-				r.Report("%s writes the retrieval delimiter outside internal/datamark", f.Rel)
+			if offset := bytes.IndexAny(f.Bytes(), "⟪⟫"); offset >= 0 {
+				pos := f.Syntax().FileStart + token.Pos(offset)
+				r.ReportAt(pos, f.Site(pos), "%s writes the retrieval delimiter outside internal/datamark", f.Rel)
 			}
 		}
 	},
@@ -210,9 +211,6 @@ var workflowVersion = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/workflow/definition"), invariants.Package("internal/coordinator/anchor")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if isVersionUseExempt(f) {
-				continue
-			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				switch node := n.(type) {
 				case *ast.BinaryExpr:
@@ -240,14 +238,6 @@ var workflowVersion = []invariants.Invariant{{
 		}
 	},
 }}
-
-func isVersionUseExempt(f *invariants.GoFile) bool {
-	if invariants.Under(f, "internal/workflow/definition", "internal/coordinator/anchor", "internal/workflow/run_start.go", "internal/workflow/invoke_child.go", "internal/releasecontract") {
-		return true
-	}
-	// Evaluation suites and timeline archives carry versions of their own.
-	return strings.Contains("/"+f.Dir+"/", "/eval/") || strings.Contains("/"+f.Dir+"/", "/timelinearchive/")
-}
 
 func isProhibitedVersionFunc(r *invariants.Run, f *invariants.GoFile, fun ast.Expr) bool {
 	if _, ok := ast.Unparen(fun).(*ast.SelectorExpr); !ok {
