@@ -292,3 +292,28 @@ func (p BoundPath) openEntryRoot() (*fseffect.ReadRoot, error) {
 	}
 	return p.openRoot()
 }
+
+// StatChildDestination checks a followed target and captures both addresses
+// in the same contained operation. Scope is relative to the admitted root.
+func (d *BoundDir) StatChildDestination(name string) (fseffect.EntryStat, string, string, error) {
+	child, err := d.Child(name)
+	if err != nil {
+		return fseffect.EntryStat{}, "", "", err
+	}
+	var target, scope string
+	st, err := d.root.Stat(child.exactRelative, true, func(actual string) error {
+		if err := child.AdmitPathRead(actual); err != nil {
+			return err
+		}
+		rel, err := entryScopeRel(child.Resolved.Root, "", actual)
+		if err != nil {
+			return err
+		}
+		target, scope = actual, rel
+		return nil
+	})
+	if err != nil {
+		return fseffect.EntryStat{}, "", "", PathOperationError(child.Resolved.DisplayPath, err)
+	}
+	return st, target, scope, nil
+}

@@ -44,6 +44,7 @@ type invocation struct {
 	pins             []toolcontract.ExecutionRevision
 	flushedPins      int
 	pinReleases      []func()
+	fzfPlan          *fzfPreparedPlan
 }
 
 func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, streams commandprogram.Streams) *invocation {
@@ -55,7 +56,7 @@ func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, stream
 		owners.Revisions.Literals = owners.Catalog.Literals
 	}
 	inv := &invocation{ctx: ctx, owners: &owners, tc: tc, paths: p.paths, dispatch: p.dispatch, request: p.request, spec: p.spec, argv: p.Argv,
-		input: streams.Input, stderr: streams.Error, failure: 2, effects: toolcontract.NoEffect}
+		input: streams.Input, stderr: streams.Error, failure: 2, effects: toolcontract.NoEffect, fzfPlan: p.fzfPlan}
 	if inv.input == nil {
 		inv.input = commandprogram.NullInput()
 	}

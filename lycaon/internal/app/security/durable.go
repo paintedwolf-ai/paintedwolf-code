@@ -27,9 +27,9 @@ func (b *Runtime) BindTranscript(matcher *secretmatch.Matcher, service *transcri
 	}
 	service.SetRedactor(redact)
 	b.sweep = service.SweepSessionTree
-	if b.Capabilities != nil {
-		service.SetSweepEvidence(b.Capabilities.ScreeningValues)
-		b.Capabilities.AddScreeningInvalidationObserver(func(_ context.Context, projectID string) {
+	if capabilities := b.Capabilities(); capabilities != nil {
+		service.SetSweepEvidence(capabilities.ScreeningValues)
+		capabilities.AddScreeningInvalidationObserver(func(_ context.Context, projectID string) {
 			// Scheduling runs after writer release and completes within the request drain.
 			b.sweepManagedSecretTrees(b.ctx, projectID) //nolint:contextcheck // Committed protection survives request cancellation.
 		})
@@ -47,7 +47,7 @@ func (b *Runtime) sweepManagedSecretTrees(ctx context.Context, projectID string)
 		if row.ParentSessionID.Valid || (projectID != "" && row.ProjectID != projectID) {
 			continue
 		}
-		if len(b.Capabilities.DurableScreeningValues(row.ProjectID)) > 0 {
+		if capabilities := b.Capabilities(); capabilities != nil && len(capabilities.DurableScreeningValues(row.ProjectID)) > 0 {
 			b.Harvest.Invalidate(row.ID)
 		}
 	}

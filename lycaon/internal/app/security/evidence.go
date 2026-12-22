@@ -75,8 +75,8 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 			values = harvest.AllValues()
 		}
 		var managed []secretmatch.Remembered
-		if b.Capabilities != nil {
-			managed = b.Capabilities.DurableScreeningValues(secretScreenProject(ctx))
+		if capabilities := b.Capabilities(); capabilities != nil {
+			managed = capabilities.DurableScreeningValues(secretScreenProject(ctx))
 		}
 		protected := make(map[string]bool, len(managed))
 		out := make([]secretmatch.HarvestedValue, 0, len(values)+len(managed))
@@ -170,10 +170,11 @@ func (b *Runtime) ModelScreeningValuesForWait(ctx context.Context, wait tools.Cr
 			return nil, err
 		}
 	}
-	if b.Capabilities == nil {
+	capabilities := b.Capabilities()
+	if capabilities == nil {
 		return nil, nil
 	}
-	return b.Capabilities.ScreeningValues(ctx, wait.ProjectID, wait.SessionID)
+	return capabilities.ScreeningValues(ctx, wait.ProjectID, wait.SessionID)
 }
 
 // ModelScreeningValuesIfCurrent returns project evidence without waiting for
@@ -189,10 +190,11 @@ func (b *Runtime) ModelScreeningValuesIfCurrent(ctx context.Context, projectID, 
 			return nil, false, nil
 		}
 	}
-	if b.Capabilities == nil {
+	capabilities := b.Capabilities()
+	if capabilities == nil {
 		return nil, true, nil
 	}
-	values, err := b.Capabilities.ScreeningValues(ctx, projectID, sessionID)
+	values, err := capabilities.ScreeningValues(ctx, projectID, sessionID)
 	if err != nil {
 		return nil, false, err
 	}

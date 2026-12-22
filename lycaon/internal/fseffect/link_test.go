@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -54,8 +55,8 @@ func TestHardLinkRetainsAndReplacesInodeWithoutFollowingSymlink(t *testing.T) {
 	}
 
 	// Overwrite both a.txt and b.txt with new inodes, then restore a.txt from retained link.
-	_, err := Replace(ReplaceRequest{Location: srcLoc, Mode: 0o600, Source: os.NewFile(0, "")})
-	_ = err
+	_, err := Replace(ReplaceRequest{Location: srcLoc, Mode: 0o600, Source: strings.NewReader("")})
+	testutil.FailErr(t, "replace a.txt", err)
 	testutil.FailErr(t, "overwrite a.txt", os.WriteFile(origPath, []byte("v2\n"), 0o600))
 	testutil.FailErr(t, "overwrite b.txt", os.WriteFile(peerPath, []byte("v2\n"), 0o600))
 

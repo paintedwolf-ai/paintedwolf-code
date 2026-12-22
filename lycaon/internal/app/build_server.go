@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandinvoke"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/destconfig"
 	"github.com/lycaon/lycaon/internal/editordoc"
@@ -35,10 +36,12 @@ import (
 	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/projectliveness"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/viewstate"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -61,7 +64,17 @@ func (b *serveBuilder) wireRuntimeServices() error {
 	wireProcessOutputWatchProducer(b, b.watchStore())
 	b.sessions.Manager.SetHeldCalls(b.interactions.Calls)
 	b.sessions.Manager.SetPageRegistry(b.interactions.Pages)
-	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.boards.BrowserPool, b.boards.Progress); err != nil {
+	b.interactions.SetLiveListenGrant(func(_ context.Context, tctx tools.ToolContext) confine.LocalNetworkGrant {
+		if b.sessions.SandboxListen == nil {
+			return tools.LocalNetworkGrantOf(tctx)
+		}
+		ok, ports := b.sessions.SandboxListen.SessionPortsForProject(tctx.ChatSessionID(), tctx.Identity.ProjectID)
+		return confine.LocalNetworkGrant{
+			Listen:      ok,
+			ListenPorts: ports,
+		}
+	})
+	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.execution.Host.Boundary, b.boards.BrowserPool, b.boards.Progress); err != nil {
 		return err
 	}
 	return b.wireRuntimeObservers()
@@ -87,7 +100,7 @@ func (b *serveBuilder) wireServer() error {
 		PreflightEnv: readiness.New(b.providers.Service, b.decisions.Decider, b.processes.Path).Environment()}, Storage: api.StorageDependencies{
 		DataDir: b.storage.Directory, StorePath: b.storage.Path, WorkerBranchRoot: b.workerRuntime.BranchRoot,
 		ModuleRoot: b.catalog.ModuleRoot, StoreRevision: b.storage.Revision, MinDenVersion: os.Getenv("LYCAON_MIN_DEN_VERSION")}, Approvals: api.ApprovalsDependencies{
-		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities, SecretSpans: b.security.Spans,
+		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities(), SecretSpans: b.security.Spans,
 		Checkpoints: b.sessions.Checkpoints, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
 		Authority: capabilityadmin.Authority{
 			ChatGrants: chatGrantLedger(b.sessions.Checkpoints), Vault: b.security.Unlocks,
@@ -195,7 +208,8 @@ func (b *serveBuilder) wireServer() error {
 		return nil
 	})
 	watch := b.server.Server.Sources.Watch
-	b.startup.resources.Track("api-source-watches", 22, func(ctx context.Context) error { watch.Stop(ctx); return watch.Wait(ctx) })
+	b.startup.resources.TrackDependent("api-source-watches", 22, func(ctx context.Context) error { watch.Stop(ctx); return watch.Wait(ctx) },
+		repochange.WatcherLifetimeResource)
 	return registerServerHooks(b, extensionJournal)
 }
 
@@ -317,7 +331,8 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	if b.worker.merge != nil {
 		b.worker.merge.Documents = editorDocuments
 	}
-	b.startup.resources.Track("editor-documents", 86, editorDocuments.Close)
+	// Closing documents waits for an in-flight save, which posts its worktree change.
+	b.startup.resources.TrackDependent("editor-documents", 86, editorDocuments.Close, repochange.WatcherLifetimeResource)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "editor-documents", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		// Editor recovery follows settled source mutations.

@@ -66,8 +66,8 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 			return runStoreIntegrityAudit(ctx, b.storage.Database, b.storage.UpgradeReady)
 		}}
 	}
-	if b.security.Capabilities != nil {
-		byName["managed-secret-maintenance"] = registration{run: b.security.Capabilities.RunMaintenance}
+	if capabilities := b.security.Capabilities(); capabilities != nil {
+		byName["managed-secret-maintenance"] = registration{run: capabilities.RunMaintenance}
 	}
 	if b.security.Unlocks != nil {
 		byName["vault-unlock-sweep"] = registration{run: b.security.Unlocks.RunSweeper}
