@@ -634,8 +634,19 @@ func TestCommitBoundaryCleanRootPreAndPostCommitFailures(t *testing.T) {
 			t.Fatalf("confirmed abort (%s): releaseCalls=%d reservations=%d findings=%d", tc.name, settler.releaseCalls, len(settler.reservations), len(settler.findings))
 		}
 	}
+}
 
-	// 2b. Ambiguous CommitReservation with NO persistence (crash before durable transition)
+// TestCommitBoundaryCleanRootAmbiguousCommitOutcomes proves both
+// no-persistence and persist-before-error CommitReservation outcomes on both
+// COMMIT and outer SAVEPOINT RELEASE for a clean (records-only) root.
+func TestCommitBoundaryCleanRootAmbiguousCommitOutcomes(t *testing.T) {
+	h := graphHost(t)
+	settler := newFakeRequestSettler()
+	broker := &writableRecordsHost{testHost: h, readers: settler.readers()}
+	minter := newSequentialMinter("f")
+	var out, stderr bytes.Buffer
+
+	// 1. Ambiguous CommitReservation with NO persistence (crash before durable transition)
 	// on both COMMIT and outer SAVEPOINT RELEASE: returns Uncertain, never reports committed,
 	// never releases on unknown outcome; recovery discards the unwitnessed prepared row with
 	// zero effects, and an idempotent retry with the same OperationID commits once.
@@ -653,7 +664,7 @@ func TestCommitBoundaryCleanRootPreAndPostCommitFailures(t *testing.T) {
 		settler.commitResErr = errors.New("connection reset before persistence")
 		settler.commitResErrOnce = true
 		settler.commitResPersistBeforeErr = false
-		_, err = Run(t.Context(), Invocation{
+		_, err := Run(t.Context(), Invocation{
 			Args:               []string{recordsPath, tc.sql},
 			Broker:             broker,
 			Budget:             h,
@@ -676,11 +687,10 @@ func TestCommitBoundaryCleanRootPreAndPostCommitFailures(t *testing.T) {
 		if len(settler.findings) != findingsBefore {
 			t.Fatalf("no-persistence (%s): produced effects before commit: %+v", tc.name, settler.findings)
 		}
-		reports, recErr = RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-np-" + tc.name, Fence: "f-np-" + tc.name})
+		reports, recErr := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-np-" + tc.name, Fence: "f-np-" + tc.name})
 		if recErr != nil || len(reports) != 1 || !reports[0].Discarded || len(settler.findings) != findingsBefore {
 			t.Fatalf("no-persistence (%s) recovery: reports=%+v err=%v findings=%d", tc.name, reports, recErr, len(settler.findings))
 		}
-		// Idempotent retry with the same OperationID now commits once.
 		_, err = Run(t.Context(), Invocation{
 			Args:               []string{recordsPath, tc.sql},
 			Broker:             broker,
@@ -703,11 +713,9 @@ func TestCommitBoundaryCleanRootPreAndPostCommitFailures(t *testing.T) {
 		}
 	}
 
-	// 2c. Ambiguous CommitReservation WITH persist-before-error on both COMMIT and outer
-	// SAVEPOINT RELEASE:
-	// - When LookupDecision is reachable, reconciles by stable receipt and settles once live.
-	// - When LookupDecision also fails, returns Uncertain without releasing, and recovery
-	//   settles once (repeated recovery applies nothing twice).
+	// 2. Ambiguous CommitReservation WITH persist-before-error on both COMMIT and outer
+	// SAVEPOINT RELEASE: live reconciliation by stable receipt when LookupDecision
+	// succeeds, and Uncertain + single recovery when LookupDecision also fails.
 	for _, tc := range []struct {
 		name      string
 		opID      string
@@ -733,7 +741,7 @@ func TestCommitBoundaryCleanRootPreAndPostCommitFailures(t *testing.T) {
 		} else {
 			settler.lookupErrSkip = 0
 		}
-		_, err = Run(t.Context(), Invocation{
+		_, err := Run(t.Context(), Invocation{
 			Args:               []string{recordsPath, tc.sql},
 			Broker:             broker,
 			Budget:             h,
@@ -764,7 +772,7 @@ func TestCommitBoundaryCleanRootPreAndPostCommitFailures(t *testing.T) {
 			if len(settler.findings) != findingsBefore {
 				t.Fatalf("persist-before-error (%s): applied before recovery: %+v", tc.name, settler.findings)
 			}
-			reports, recErr = RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-" + tc.name, Fence: "f-" + tc.name})
+			reports, recErr := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-" + tc.name, Fence: "f-" + tc.name})
 			if recErr != nil || len(reports) != 1 || reports[0].Outcome.Status != "applied" {
 				t.Fatalf("persist-before-error (%s) recovery: reports=%+v err=%v", tc.name, reports, recErr)
 			}
@@ -772,7 +780,6 @@ func TestCommitBoundaryCleanRootPreAndPostCommitFailures(t *testing.T) {
 				t.Fatalf("persist-before-error (%s) after recovery: findings=%+v apply=%d", tc.name, settler.findings, settler.applyCommitCalls)
 			}
 		}
-		// Repeated recovery and idempotent retry apply nothing twice.
 		reports2, recErr2 := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-repeat-" + tc.name, Fence: "f-repeat-" + tc.name})
 		if recErr2 != nil || len(reports2) != 0 || settler.applyCommitCalls != applyBefore+1 {
 			t.Fatalf("persist-before-error (%s) repeated recovery duplicated work: reports=%+v err=%v apply=%d", tc.name, reports2, recErr2, settler.applyCommitCalls)
@@ -958,13 +965,34 @@ func TestCommitBoundaryDirtyRootPreCommitAndPostCommitPromotionFailure(t *testin
 	if recErr != nil || len(reports) != 0 || settler.applyCommitCalls != 1 {
 		t.Fatalf("repeated recovery duplicated work: reports=%+v err=%v applyCalls=%d", reports, recErr, settler.applyCommitCalls)
 	}
+}
 
-	// 3. Post-commit publisher error: SQLite COMMIT succeeds inside publish callback
-	// (recording markSQLiteCommitted), then publish returns an error. Abort MUST NOT
-	// release the reservation; reopen recovers and settles once.
-	releaseBefore = settler.releaseCalls
+// TestCommitBoundaryDirtyRootPostCommitPublisherError proves that when SQLite
+// COMMIT succeeds inside publish's callback (recording markSQLiteCommitted) and
+// publish then returns an error, abort never releases the reservation and
+// reopen recovers and settles the request exactly once.
+func TestCommitBoundaryDirtyRootPostCommitPublisherError(t *testing.T) {
+	h := graphHost(t)
+	settler := newFakeRequestSettler()
+	broker := &writableRecordsHost{testHost: h, readers: settler.readers()}
+	minter := newSequentialMinter("f")
+	var out, stderr bytes.Buffer
+
+	if _, err := Run(t.Context(), Invocation{
+		Args:        []string{mainPath, "SELECT 1"},
+		Broker:      broker,
+		Budget:      h,
+		OperationID: "dirty-pub-init",
+		AdmitWrite:  func(context.Context, Write) error { return nil },
+		Stdout:      &out,
+		Stderr:      &stderr,
+	}); err != nil {
+		t.Fatalf("init mainPath: %v", err)
+	}
+
+	releaseBefore := settler.releaseCalls
 	broker.failPublishAfterCommit = errors.New("publisher error after sqlite commit")
-	_, err = Run(t.Context(), Invocation{
+	_, err := Run(t.Context(), Invocation{
 		Args:               []string{mainPath, "ATTACH '" + recordsPath + "' AS records; BEGIN; CREATE TABLE main.t_pub_err(x INT); INSERT INTO records.shared_findings(summary, body) VALUES ('dirty-pub-err', 'b'); COMMIT"},
 		Broker:             broker,
 		Budget:             h,
@@ -985,7 +1013,7 @@ func TestCommitBoundaryDirtyRootPreCommitAndPostCommitPromotionFailure(t *testin
 	if settler.releaseCalls != releaseBefore {
 		t.Fatalf("post-commit publisher error triggered ReleaseReservation: releaseCalls=%d, want %d", settler.releaseCalls, releaseBefore)
 	}
-	if len(settler.findings) != 1 {
+	if len(settler.findings) != 0 {
 		t.Fatalf("post-commit publisher error applied prematurely: %+v", settler.findings)
 	}
 	out.Reset()
@@ -1007,7 +1035,7 @@ func TestCommitBoundaryDirtyRootPreCommitAndPostCommitPromotionFailure(t *testin
 	if err != nil {
 		t.Fatalf("reopen after post-commit publisher error failed: %v", err)
 	}
-	if len(settler.findings) != 2 || settler.findings[1].Summary != "dirty-pub-err" || settler.applyCommitCalls != 2 {
+	if len(settler.findings) != 1 || settler.findings[0].Summary != "dirty-pub-err" || settler.applyCommitCalls != 1 {
 		t.Fatalf("recovery after post-commit publisher error: findings=%+v applyCalls=%d", settler.findings, settler.applyCommitCalls)
 	}
 }
