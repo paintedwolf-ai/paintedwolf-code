@@ -285,6 +285,45 @@ Path(os.environ["TEST_BUN_INSTALL"]).write_text(json.dumps([sys.argv[1:], Path("
                 self.assertEqual(arch_lint_changes.main(["--den"]), 0)
                 self.assertEqual(arch_lint_changes.main(["--all"]), 0)
 
+    def test_go_checks_and_unparam_scope_cgo_cflags_per_tree(self):
+        probe_arch = self.executable("probe-arch-lint", """#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[0] in ("reach", "vet"):
+    go_dir = args[args.index("-dir") + 1]
+    with open(os.path.join(go_dir, f"cgo-{args[0]}.txt"), "w") as out:
+        out.write(os.environ.get("CGO_CFLAGS", ""))
+print("[]")
+""")
+        probe_linter = self.executable("probe-linter", """#!/usr/bin/env python3
+import os
+with open("cgo-unparam.txt", "w") as out:
+    out.write(os.environ.get("CGO_CFLAGS", ""))
+print("{}")
+""")
+        arch_lint_changes.checks(probe_arch, self.repo, POLICY, go=True, den=False, refs=False)
+        arch_lint_changes.unparam(self.repo, self.base, probe_linter, ["./internal/store"])
+        reach_cflags = (self.repo / "lycaon" / "cgo-reach.txt").read_text()
+        vet_cflags = (self.repo / "lycaon" / "cgo-vet.txt").read_text()
+        unparam_cflags = (self.repo / "lycaon" / "cgo-unparam.txt").read_text()
+        self.assertIn("-DPW_GO_ANALYSIS_DIR=", reach_cflags)
+        self.assertEqual(reach_cflags, vet_cflags)
+        self.assertEqual(reach_cflags, unparam_cflags)
+
+        seen_base = []
+        real_run = arch_lint_changes.run
+
+        def capture_base(args, cwd=None, env=None):
+            if args and str(args[0]) == str(probe_arch) and args[1] == "reach":
+                seen_base.append(env["CGO_CFLAGS"])
+            return real_run(args, cwd=cwd, env=env)
+
+        with mock.patch.object(arch_lint_changes, "run", side_effect=capture_base):
+            arch_lint_changes.base_checks(self.repo, self.base, probe_arch, POLICY, self.work, go=True, den=False, refs=False)
+        self.assertEqual(len(seen_base), 1)
+        self.assertIn("-DPW_GO_ANALYSIS_DIR=", seen_base[0])
+        self.assertNotEqual(seen_base[0], reach_cflags)
+
     def test_main_needs_a_base(self):
         with mock.patch.object(arch_lint_changes, "build", return_value=self.binary), \
                 mock.patch.object(change_report, "resolve", return_value=None):

@@ -827,7 +827,8 @@
       "shared_locks": [
         "go"
       ],
-      "workers": "shared"
+      "workers": "shared",
+      "ceiling": 10
     },
     "coverage:changes": {
       "locks": [
@@ -1239,7 +1240,8 @@
         "go"
       ],
       "floor": 2,
-      "workers": "shared"
+      "workers": "shared",
+      "ceiling": 7
     },
     "arch-lint:report": {
       "locks": [
@@ -2145,11 +2147,11 @@
   },
   "capacity": {
     "hosted": {
-      "jobs": 20,
+      "jobs": 24,
       "macos": 5
     },
     "max_parallel": {
-      "fast": 4,
+      "fast": 8,
       "integration": 12,
       "check": 3,
       "nightly": 3,
