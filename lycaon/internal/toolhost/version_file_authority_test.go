@@ -134,8 +134,10 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 
 	// 2b. Path denied by real Boundary.AssertReadScope inside visible root:
 	//     withheld across shell, Python, and installed launch.
-	if _, err := projectpaths.ResolveRead(ctx, boundary, tc, deniedVersionPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("shell/denied-path: expected os.ErrNotExist, got %v", err)
+	_, err = projectpaths.ResolveRead(ctx, boundary, tc, deniedVersionPath)
+	var deniedTR *toolrejection.ToolReject
+	if !errors.As(err, &deniedTR) || deniedTR.Code != "READ_PATH_NOT_FOUND" {
+		t.Fatalf("shell/denied-path: expected READ_PATH_NOT_FOUND, got %v", err)
 	}
 	if err := pyMat(ctx, deniedVersionPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("python/denied-path: expected os.ErrNotExist, got %v", err)
