@@ -244,7 +244,7 @@ func TestPongoCeilingCatchesEachRoute(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), fixture)
 			invariantstest.Expect(t, result, tc.want, 1)
 			if tc.path != "" && tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, "internal/pongoplain/sets.go", 4, "internal/pongoplain/sets.go:f")
+				invariantstest.ExpectSite(t, result.Violations, "internal/pongoplain/sets.go", 4, "internal/pongoplain/sets.go:f:NewSet")
 			}
 		})
 	}
@@ -484,7 +484,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			}),
 			file: "internal/p/p.go",
 			line: 5,
-			fn:   "<package>",
+			fn:   "<package>:FromString",
 			bad:  "var fn = pongo2.FromString",
 			good: "var _ *pongo2.Template",
 		},
