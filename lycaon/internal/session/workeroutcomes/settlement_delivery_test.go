@@ -51,6 +51,12 @@ func (c *stubCards) Project(_ context.Context, _, _ string, meta *api.WorkerSumm
 	return nil
 }
 
+type passthroughDelivery struct{}
+
+func (passthroughDelivery) Evaluate(_ context.Context, env workercompletion.WorkerCompletionEnvelope) (workeroutcomes.DeliveryResult, error) {
+	return workeroutcomes.DeliveryResult{Envelope: env}, nil
+}
+
 type controllableResources struct {
 	err   error
 	calls int
@@ -96,6 +102,9 @@ func newDeliveryFixture(t *testing.T, delivery workeroutcomes.SummaryDelivery) *
 	repos := sessionstore.NewSQL(sqlDB)
 	res := &controllableResources{}
 	cards := &stubCards{}
+	if delivery == nil {
+		delivery = passthroughDelivery{}
+	}
 	sums := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{
 		SessionStore:    repos.Sessions,
 		TranscriptStore: repos.Transcript,
@@ -107,6 +116,10 @@ func newDeliveryFixture(t *testing.T, delivery workeroutcomes.SummaryDelivery) *
 		Delivery:        delivery,
 		Cards:           cards,
 		Digests:         workeroutcomes.NewDigests(),
+		OverlayStatus: func(_ context.Context, status api.WorkerSummaryStatus, _ *api.WorkerTask) api.WorkerSummaryStatus {
+			return status
+		},
+		OverlayPending: func(context.Context, *api.WorkerTask) bool { return false },
 	})
 	return &deliveryFixture{db: sqlDB, q: q, records: records, coord: coord, worker: w, res: res, cards: cards, sums: sums}
 }

@@ -35,7 +35,7 @@ type fixedSpendCosts struct{ spentUSD float64 }
 func (c fixedSpendCosts) Summary(context.Context, wire.CostScope, string, string) (wire.CostSummary, error) {
 	return wire.CostSummary{
 		EstimatedNanoUsd: int64(c.spentUSD * 1e9),
-		EstimateCoverage: wire.CostEstimateCoverageComplete,
+		EstimateCoverage: wire.CostEstimateComplete,
 	}, nil
 }
 func (fixedSpendCosts) ClaimSpendWarning(context.Context, string, float64) (bool, error) {
