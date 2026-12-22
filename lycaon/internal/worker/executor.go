@@ -57,9 +57,9 @@ type LocalWorkerExecutor struct {
 }
 
 // SettlementRoundReader reports whether a job runs a round admitted at
-// settlement (an earlier round's next_round names this round).
+// settlement (an earlier round's next_round names this round) and what started it.
 type SettlementRoundReader interface {
-	AdmittedBySettlement(ctx context.Context, jobID string) (bool, error)
+	SettlementRoundStartedBy(ctx context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error)
 }
 
 type WorkerExecutionSessions interface {
@@ -134,13 +134,13 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if err != nil {
 		return api.WorkerResult{}, fmt.Errorf("worker task preamble reader: %w", err)
 	}
-	isContinuation, err := e.isSettlementAdmitted(ctx, task.ID)
+	startedBy, isContinuation, err := e.settlementRoundStartedBy(ctx, task.ID)
 	if err != nil {
 		return api.WorkerResult{}, fmt.Errorf("worker settlement round lookup: %w", err)
 	}
 	var prompt string
 	if isContinuation {
-		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, preambleReader, parentID)
+		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, preambleReader, parentID, startedBy)
 		if err != nil {
 			return api.WorkerResult{}, fmt.Errorf("worker continuation entry: %w", err)
 		}
@@ -247,11 +247,11 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 }
 
 // Retries reuse the job's persisted assignment or continuation entry.
-func (e *LocalWorkerExecutor) isSettlementAdmitted(ctx context.Context, jobID string) (bool, error) {
+func (e *LocalWorkerExecutor) settlementRoundStartedBy(ctx context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error) {
 	if e.SettlementRounds == nil {
-		return false, nil
+		return "", false, nil
 	}
-	return e.SettlementRounds.AdmittedBySettlement(ctx, jobID)
+	return e.SettlementRounds.SettlementRoundStartedBy(ctx, jobID)
 }
 
 func (e *LocalWorkerExecutor) assignmentForReusedChild(ctx context.Context, childID, jobID, prompt string) (string, error) {

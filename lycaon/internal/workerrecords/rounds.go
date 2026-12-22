@@ -350,6 +350,21 @@ func (s *Store) AdmittedBySettlement(ctx context.Context, jobID string) (bool, e
 	return n != 0, nil
 }
 
+// SettlementRoundStartedBy reports whether jobID's round was admitted by an
+// earlier round's settlement and, if so, what started it (continuation or
+// instruction).
+func (s *Store) SettlementRoundStartedBy(ctx context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error) {
+	admitted, err := s.AdmittedBySettlement(ctx, jobID)
+	if err != nil || !admitted {
+		return "", false, err
+	}
+	round, ok, err := s.RoundByJob(ctx, jobID)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return round.StartedBy, true, nil
+}
+
 // LatestRoundJob is the job of the latest round of the worker that ran jobID,
 // or jobID itself when it ran no worker round: a long-lived producer is ready
 // on its latest round.

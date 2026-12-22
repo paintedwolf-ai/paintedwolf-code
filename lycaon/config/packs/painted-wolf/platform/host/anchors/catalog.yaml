@@ -681,12 +681,16 @@ anchors:
   - id: inject.worker_continuation
     title: Worker continuation entry
     description: >-
-      Host-authored opening entry for a worker round admitted at settlement
-      as a continuation. The round frame carries the standing brief, delivered
-      result, and opening instructions.
+      Host-authored opening entry for a worker round admitted at settlement,
+      either as a continuation after a partial result or for a waiting
+      instruction from the coordinator. The round frame carries the standing
+      brief, delivered result, and opening instructions.
     trigger_class: assembly_inject
     surface: worker
     planes: [inform]
+    envelope:
+      vars:
+        started_by: { type: string, required: true, description: "How the round started: continuation or instruction." }
 
   - id: inject.source_changes
     title: Source change brief inject

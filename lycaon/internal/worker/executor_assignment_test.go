@@ -468,17 +468,18 @@ func (r *continuationTrackingRunner) PromptWorkerContinuation(ctx context.Contex
 	return r.Prompt(ctx, sessionID, text)
 }
 
-type stubSettlementRounds map[string]bool
+type stubSettlementRounds map[string]api.WorkerRoundStartedBy
 
-func (m stubSettlementRounds) AdmittedBySettlement(_ context.Context, jobID string) (bool, error) {
-	return m[jobID], nil
+func (m stubSettlementRounds) SettlementRoundStartedBy(_ context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error) {
+	sb, ok := m[jobID]
+	return sb, ok, nil
 }
 
 func TestContinuationEntryStoredOnceAcrossRetries(t *testing.T) {
 	t.Run("first_attempt_submits_host_continuation_entry", func(t *testing.T) {
 		runner := &continuationTrackingRunner{}
 		exec := newTestWorkerExecutor(t, runner)
-		exec.SettlementRounds = stubSettlementRounds{"job-2": true}
+		exec.SettlementRounds = stubSettlementRounds{"job-2": api.WorkerRoundStartedByContinuation}
 		_, err := exec.Execute(t.Context(), api.WorkerTask{
 			ID: "job-2", ParentSessionID: "parent-1", ChildSessionID: "child-1",
 			Prompt: "", Brief: "Ship the parser",
@@ -493,13 +494,52 @@ func TestContinuationEntryStoredOnceAcrossRetries(t *testing.T) {
 		}
 	})
 
+	t.Run("started_by_distinguishes_continuation_and_instruction_entries", func(t *testing.T) {
+		contRunner := &continuationTrackingRunner{}
+		contExec := newTestWorkerExecutor(t, contRunner)
+		contExec.SettlementRounds = stubSettlementRounds{"job-cont": api.WorkerRoundStartedByContinuation}
+		_, err := contExec.Execute(t.Context(), api.WorkerTask{
+			ID: "job-cont", ParentSessionID: "parent-1", ChildSessionID: "child-1",
+			Prompt: "", Brief: "Ship the parser",
+			AgentType: "implementer",
+		}, WorkerRunContext{ProjectDir: "/p"})
+		testutil.FailErr(t, "execute continuation round", err)
+
+		instRunner := &continuationTrackingRunner{}
+		instExec := newTestWorkerExecutor(t, instRunner)
+		instExec.SettlementRounds = stubSettlementRounds{"job-inst": api.WorkerRoundStartedByInstruction}
+		_, err = instExec.Execute(t.Context(), api.WorkerTask{
+			ID: "job-inst", ParentSessionID: "parent-1", ChildSessionID: "child-1",
+			Prompt: "", Brief: "Ship the parser",
+			AgentType: "implementer",
+		}, WorkerRunContext{ProjectDir: "/p"})
+		testutil.FailErr(t, "execute instruction-started settlement round", err)
+
+		if len(contRunner.continuationCalls) != 1 || len(instRunner.continuationCalls) != 1 {
+			t.Fatalf("calls cont=%v inst=%v", contRunner.continuationCalls, instRunner.continuationCalls)
+		}
+		if contRunner.continuationCalls[0] == "" || instRunner.continuationCalls[0] == "" {
+			t.Fatalf("empty entry cont=%q inst=%q", contRunner.continuationCalls[0], instRunner.continuationCalls[0])
+		}
+		if contRunner.continuationCalls[0] == instRunner.continuationCalls[0] {
+			t.Fatalf("continuation and instruction settlement rounds rendered identical entry %q", contRunner.continuationCalls[0])
+		}
+
+		if _, err := RenderWorkerContinuationEntry(t.Context(), contExec.Injects, nil, "parent-1", api.WorkerRoundStartedByDispatch); err == nil {
+			t.Fatal("RenderWorkerContinuationEntry accepted dispatch started_by")
+		}
+		if _, err := RenderWorkerContinuationEntry(t.Context(), contExec.Injects, nil, "parent-1", ""); err == nil {
+			t.Fatal("RenderWorkerContinuationEntry accepted empty started_by")
+		}
+	})
+
 	t.Run("retry_reuses_persisted_continuation_entry", func(t *testing.T) {
 		runner := &continuationTrackingRunner{}
 		runner.messages = []api.Message{
 			{ID: "cont-1", Role: api.MessageRoleUser, WorkerID: "job-2", Content: "stored entry", Kind: api.MessageKindWorkerContinuation},
 		}
 		exec := newTestWorkerExecutor(t, runner)
-		exec.SettlementRounds = stubSettlementRounds{"job-2": true}
+		exec.SettlementRounds = stubSettlementRounds{"job-2": api.WorkerRoundStartedByContinuation}
 		_, err := exec.Execute(t.Context(), api.WorkerTask{
 			ID: "job-2", ParentSessionID: "parent-1", ChildSessionID: "child-1",
 			Prompt: "", Brief: "Ship the parser",
@@ -708,6 +748,11 @@ func runSettlementInstructionCase(t *testing.T, tc settlementInstructionCase) {
 		testutil.FailErr(t, "rounds", err)
 		if len(rounds) != 2 || rounds[1].StartedBy != tc.wantStartedBy {
 			t.Fatalf("rounds = %+v, want round 2 started_by=%q", rounds, tc.wantStartedBy)
+		}
+		sb, admitted, err := f.records.SettlementRoundStartedBy(t.Context(), comp.NextJobID)
+		testutil.FailErr(t, "settlement round started_by", err)
+		if !admitted || sb != tc.wantStartedBy {
+			t.Fatalf("SettlementRoundStartedBy(%s) = (%q, %v), want (%q, true)", comp.NextJobID, sb, admitted, tc.wantStartedBy)
 		}
 		frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
 		testutil.FailErr(t, "round 2 frame", err)

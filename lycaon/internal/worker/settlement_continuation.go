@@ -57,21 +57,27 @@ func (e *ClaimRefusalError) Error() string {
 	return "continuation round refused at claim: " + string(e.Refusal)
 }
 
-// RenderWorkerContinuationEntry renders the host continuation opening entry
-// through the worker-continuation pack template.
+// RenderWorkerContinuationEntry renders the host opening entry for a
+// settlement-admitted round through the worker-continuation pack template.
 func RenderWorkerContinuationEntry(
 	ctx context.Context,
 	renderer *prompts.InjectRenderer,
 	reader prompts.Reader,
 	sessionID string,
+	startedBy api.WorkerRoundStartedBy,
 ) (string, error) {
 	if renderer == nil {
 		return "", fmt.Errorf("inject renderer not configured")
 	}
+	if startedBy != api.WorkerRoundStartedByContinuation && startedBy != api.WorkerRoundStartedByInstruction {
+		return "", fmt.Errorf("invalid settlement started_by %q", startedBy)
+	}
 	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerContinuation, anchor.MatchContext{
 		Surface:   "worker",
 		SessionID: sessionID,
-	}, renderer, reader, nil)
+	}, renderer, reader, map[string]any{
+		"started_by": string(startedBy),
+	})
 	if err != nil {
 		return "", err
 	}

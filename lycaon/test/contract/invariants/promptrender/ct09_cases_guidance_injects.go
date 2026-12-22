@@ -115,18 +115,28 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 }
 
 // workerContinuationCases renders worker.RenderWorkerContinuationEntry over
-// hoststate.WorkerStates.
+// hoststate.WorkerStates and settlement-admitted started_by values.
 func workerContinuationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
 		func(wr workerRep) string { return wr.ws.AgentID })
+	startedByValues := []api.WorkerRoundStartedBy{
+		api.WorkerRoundStartedByContinuation,
+		api.WorkerRoundStartedByInstruction,
+	}
+	startedByLabels := make([]string, len(startedByValues))
+	for i, v := range startedByValues {
+		startedByLabels[i] = string(v)
+	}
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
+		indexKnob("started_by", []string{"started_by"}, startedByLabels),
 	}
 	return []guidanceCase{{
 		unit: "guidance/worker-continuation", recipient: interactions.RecipientWorker, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			wr := reps[knobValue[int](knobs, set, "rep")]
-			text, err := worker.RenderWorkerContinuationEntry(ctx, e.inj, wr.auth.Reader, "wsess-cont")
+			startedBy := startedByValues[knobValue[int](knobs, set, "started_by")]
+			text, err := worker.RenderWorkerContinuationEntry(ctx, e.inj, wr.auth.Reader, "wsess-cont", startedBy)
 			if err != nil {
 				return guidanceRender{}, err
 			}
