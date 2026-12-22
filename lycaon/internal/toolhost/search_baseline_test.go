@@ -69,11 +69,9 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 			mustContain: []string{"a-b/x.go"},
 		},
 		{
-			// Actual base behavior on 8cdd03dc667c: native rg --files returns
-			// status 0 on no-match (upstream rg 16.0.0 oracle returns status 1).
 			name:       "rg-files-nomatch",
 			program:    "rg --files -g '*zzz_nomatch*' a-b",
-			wantStatus: 0,
+			wantStatus: 1,
 			wantEmpty:  true,
 		},
 		{
@@ -303,15 +301,16 @@ func BenchmarkIS01CommandSearchBaseline(b *testing.B) {
 			}
 			wantHalf := manifest.Files / 2
 			shapes := []struct {
-				name      string
-				program   string
-				wantLines int
+				name       string
+				program    string
+				wantLines  int
+				wantStatus int
 			}{
-				{"rg-files-selective", "rg --files -g '*crossbar_target*' checkout", 10},
-				{"rg-files-nomatch", "rg --files -g '*zzz_nomatch*' checkout", 0},
-				{"rg-files-half", "rg --files -g '*half_*' checkout", wantHalf},
-				{"find-name-selective", "find checkout -name '*crossbar_target*'", 10},
-				{"find-type-f-selective", "find checkout -type f -name '*crossbar_target*'", 10},
+				{"rg-files-selective", "rg --files -g '*crossbar_target*' checkout", 10, 0},
+				{"rg-files-nomatch", "rg --files -g '*zzz_nomatch*' checkout", 0, 1},
+				{"rg-files-half", "rg --files -g '*half_*' checkout", wantHalf, 0},
+				{"find-name-selective", "find checkout -name '*crossbar_target*'", 10, 0},
+				{"find-type-f-selective", "find checkout -type f -name '*crossbar_target*'", 10, 0},
 			}
 			b.Logf("fixture=%s files=%d half=%d", manifest.FixtureSHA256[:12], manifest.Files, wantHalf)
 			for _, s := range shapes {
@@ -325,8 +324,8 @@ func BenchmarkIS01CommandSearchBaseline(b *testing.B) {
 					vRaw := f.run(b, s.program+" > "+verifyFile)
 					var vOut command.ProgramOutcome
 					testutil.FailErr(b, "unmarshal verify "+s.name, json.Unmarshal([]byte(vRaw), &vOut))
-					if vOut.Status != 0 {
-						b.Fatalf("%s: verify status=%d stderr=%q", s.name, vOut.Status, vOut.Stderr)
+					if vOut.Status != s.wantStatus {
+						b.Fatalf("%s: verify status=%d, want %d stderr=%q", s.name, vOut.Status, s.wantStatus, vOut.Stderr)
 					}
 					fullBytes, err := os.ReadFile(verifyAbs)
 					testutil.FailErr(b, "read full stream "+s.name, err)

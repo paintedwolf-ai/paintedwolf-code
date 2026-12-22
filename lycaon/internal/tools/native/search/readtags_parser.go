@@ -43,8 +43,14 @@ type parsedTagFile struct {
 	Format     int
 	Sort       tagSortType
 	ProcCwd    string
+	OutputMode string
+	FileSep    string
 	PseudoTags []tagEntry
 	Tags       []tagEntry
+}
+
+func (pf *parsedTagFile) fileEscaped() bool {
+	return pf != nil && pf.OutputMode == "u-ctags" && pf.FileSep == "slash"
 }
 
 const defaultReadtagsMaxInputBytes int64 = 64 << 20
@@ -113,6 +119,10 @@ func parseTagsReader(ctx context.Context, r io.Reader, maxBytes int64, reserve f
 				}
 			case "!_TAG_PROC_CWD":
 				pf.ProcCwd = pt.File
+			case "!_TAG_OUTPUT_MODE":
+				pf.OutputMode = strings.TrimSpace(pt.File)
+			case "!_TAG_OUTPUT_FILESEP":
+				pf.FileSep = strings.TrimSpace(pt.File)
 			}
 			if reserve != nil {
 				if err := reserve(tagEntryBytes(pt)); err != nil {
@@ -121,9 +131,12 @@ func parseTagsReader(ctx context.Context, r io.Reader, maxBytes int64, reserve f
 			}
 			pf.PseudoTags = append(pf.PseudoTags, pt)
 		} else {
-			entry, parseErr := parseTagLine(trimmed, pf.Format)
-			if parseErr != nil {
-				return nil, fmt.Errorf("line %d: %w", lineNum, parseErr)
+			entry, ok := parseTagLine(trimmed, pf.fileEscaped())
+			if !ok {
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				continue
 			}
 			if reserve != nil {
 				if err := reserve(tagEntryBytes(entry)); err != nil {
@@ -190,29 +203,31 @@ func parsePseudoTagLine(line string) tagEntry {
 	return entry
 }
 
-func parseTagLine(line string, format int) (tagEntry, error) {
+func parseTagLine(line string, fileEscaped bool) (tagEntry, bool) {
 	t1 := strings.IndexByte(line, '\t')
-	if t1 < 0 {
-		return tagEntry{}, errors.New("malformed tag line: missing tab separator")
+	if t1 <= 0 {
+		return tagEntry{}, false
 	}
 	rawName := line[:t1]
 	rest := line[t1+1:]
 	t2 := strings.IndexByte(rest, '\t')
 	if t2 < 0 {
-		return tagEntry{}, errors.New("malformed tag line: missing file separator")
+		return tagEntry{}, false
 	}
 	rawFile := rest[:t2]
 	exAndExt := rest[t2+1:]
+	if len(exAndExt) == 0 {
+		return tagEntry{}, false
+	}
 
 	exPart, extPart, hasExt := splitExAndExtension(exAndExt)
-	unescape := format >= 2 || hasExt
 
 	entry := tagEntry{
-		Name: rawName,
+		Name: unescapeTagValue(rawName),
 		File: rawFile,
 	}
-	if unescape {
-		entry.Name = unescapeTagValue(rawName)
+	if fileEscaped {
+		entry.File = unescapeTagValue(rawFile)
 	}
 
 	if n, err := strconv.ParseInt(exPart, 10, 64); err == nil && n > 0 {
@@ -236,10 +251,7 @@ func parseTagLine(line string, format int) (tagEntry, error) {
 				continue
 			}
 			key := raw[:colon]
-			val := raw[colon+1:]
-			if unescape {
-				val = unescapeTagValue(val)
-			}
+			val := unescapeTagValue(raw[colon+1:])
 			switch key {
 			case "kind":
 				entry.Kind = val
@@ -258,7 +270,7 @@ func parseTagLine(line string, format int) (tagEntry, error) {
 			}
 		}
 	}
-	return entry, nil
+	return entry, true
 }
 
 // splitExAndExtension splits the EX command from optional ;"\t<fields> suffix.
@@ -389,50 +401,6 @@ func escapeTagValue(s string) string {
 	return b.String()
 }
 
-// escapeTagFilePath escapes control bytes in file paths for -E without
-// double-escaping existing literal backslashes in concrete input paths.
-func escapeTagFilePath(s string) string {
-	needsEscape := false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c < 0x20 || c == 0x7f {
-			needsEscape = true
-			break
-		}
-	}
-	if !needsEscape {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s) + 4)
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch c {
-		case '\t':
-			b.WriteString(`\t`)
-		case '\r':
-			b.WriteString(`\r`)
-		case '\n':
-			b.WriteString(`\n`)
-		case '\a':
-			b.WriteString(`\a`)
-		case '\b':
-			b.WriteString(`\b`)
-		case '\v':
-			b.WriteString(`\v`)
-		case '\f':
-			b.WriteString(`\f`)
-		default:
-			if c < 0x20 || c == 0x7f {
-				fmt.Fprintf(&b, `\x%02x`, c)
-			} else {
-				b.WriteByte(c)
-			}
-		}
-	}
-	return b.String()
-}
-
 // canonicalizeTagInput applies -C (--canonicalize-input) or -A (--absolute-input).
 func canonicalizeTagInput(input, procCwd string, absolute bool) string {
 	p := input
@@ -473,13 +441,16 @@ func estimateTagLineBytes(e tagEntry, extFields, lineNumber, escape bool) int64 
 }
 
 // formatTagLine formats one regular tag entry according to -e, -n, -E.
-func formatTagLine(e tagEntry, extFields, lineNumber, escape bool) string {
+// File escaping applies under -E only when the source file uses u-ctags slash escaping.
+func formatTagLine(e tagEntry, extFields, lineNumber, escape, escapeFile bool) string {
 	var b strings.Builder
 	name := e.Name
 	file := e.File
 	if escape {
 		name = escapeTagValue(name)
-		file = escapeTagFilePath(file)
+		if escapeFile {
+			file = escapeTagValue(file)
+		}
 	}
 	b.WriteString(name)
 	b.WriteByte('\t')
@@ -610,11 +581,12 @@ func lookupTagsByName(tags []tagEntry, sortMode tagSortType, query string, prefi
 	return nil
 }
 
-// matchTagName checks whether entryName matches query under prefix and icase flags.
+// matchTagName checks whether entryName matches query under prefix and icase flags,
+// matching libreadtags C-locale byte-wise ASCII toupper semantics.
 func matchTagName(entryName, query string, prefix, icase bool) bool {
 	if icase {
-		en := strings.ToLower(entryName)
-		qn := strings.ToLower(query)
+		en := foldASCIIUpper(entryName)
+		qn := foldASCIIUpper(query)
 		if prefix {
 			return strings.HasPrefix(en, qn)
 		}
@@ -627,23 +599,6 @@ func matchTagName(entryName, query string, prefix, icase bool) bool {
 }
 
 func tagEntryField(e tagEntry, key string) (string, bool) {
-	switch key {
-	case "kind":
-		if e.Kind != "" {
-			return e.Kind, true
-		}
-		return "", false
-	case "line":
-		if e.AddressLine > 0 {
-			return strconv.FormatInt(e.AddressLine, 10), true
-		}
-		return "", false
-	case "file":
-		if e.FileScope {
-			return "", true
-		}
-		return "", false
-	}
 	for _, f := range e.Fields {
 		if f.Key == key {
 			return f.Value, true

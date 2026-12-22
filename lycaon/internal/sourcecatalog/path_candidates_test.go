@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -288,9 +289,9 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	// Exact basename (ASCII case-insensitive): retains ASCII match and non-ASCII
 	// Unicode case-fold residual ("docs/Älpha.SQL"), excluding unrelated ASCII files.
 	it, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
-		Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
-		BasenameExact:         "alpha.go",
-		BasenameCaseSensitive: false,
+		Scope:                      FileScope{Audience: HumanAudience, IncludeHidden: true},
+		BasenameExact:              "alpha.go",
+		BasenameExactCaseSensitive: false,
 	})
 	testutil.FailErr(t, "basename exact", err)
 	got := candidatePaths(collectCompleteCandidates(t, t.Context(), it))
@@ -301,17 +302,33 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 
 	// Basename prefix + subtree + kind filter (all entries under src/ are ASCII).
 	it, err = reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
-		Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
-		SubtreePrefix:         "src",
-		BasenamePrefix:        "alpha",
-		BasenameCaseSensitive: false,
-		Kinds:                 []EntryKind{EntryKindRegular},
+		Scope:                       FileScope{Audience: HumanAudience, IncludeHidden: true},
+		SubtreePrefix:               "src",
+		BasenamePrefix:              "alpha",
+		BasenamePrefixCaseSensitive: false,
+		Kinds:                       []EntryKind{EntryKindRegular},
 	})
 	testutil.FailErr(t, "basename prefix", err)
 	got = candidatePaths(collectCompleteCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close prefix", it.Close())
 	if !slices.Equal(got, []string{"src/Alpha.go", "src/alpha_test.go"}) {
 		t.Fatalf("basename prefix got=%v", got)
+	}
+
+	// Mixed case: sensitive exact + insensitive prefix must retain "src/Alpha.go".
+	it, err = reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
+		Scope:                       FileScope{Audience: HumanAudience, IncludeHidden: true},
+		SubtreePrefix:               "src",
+		BasenameExact:               "Alpha.go",
+		BasenameExactCaseSensitive:  true,
+		BasenamePrefix:              "alpha",
+		BasenamePrefixCaseSensitive: false,
+	})
+	testutil.FailErr(t, "mixed basename exact+prefix", err)
+	got = candidatePaths(collectCompleteCandidates(t, t.Context(), it))
+	testutil.FailErr(t, "close mixed", it.Close())
+	if !slices.Equal(got, []string{"src/Alpha.go"}) {
+		t.Fatalf("mixed basename exact+prefix got=%v", got)
 	}
 
 	// Simple ASCII subsequence screening: retains match and non-ASCII residual.
@@ -329,9 +346,9 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 
 	// Non-ASCII case-insensitive query cannot prove exclusion -> broadens scan, keeps Älpha.SQL.
 	it, err = reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
-		Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
-		BasenameExact:         "älpha.sql",
-		BasenameCaseSensitive: false,
+		Scope:                      FileScope{Audience: HumanAudience, IncludeHidden: true},
+		BasenameExact:              "älpha.sql",
+		BasenameExactCaseSensitive: false,
 	})
 	testutil.FailErr(t, "non-ascii case-insensitive", err)
 	got = candidatePaths(collectCompleteCandidates(t, t.Context(), it))
@@ -428,7 +445,7 @@ func TestPathCandidatesUnicodeCaseFoldResidual(t *testing.T) {
 			{
 				name: "basename_exact_sample",
 				query: PathCandidateQuery{
-					Scope: scope, BasenameExact: "sample.go", BasenameCaseSensitive: false, PageSize: 4,
+					Scope: scope, BasenameExact: "sample.go", BasenameExactCaseSensitive: false, PageSize: 4,
 				},
 				mustHave: []string{"pkg/sample.go", longSPath},
 				mustDrop: []string{"pkg/unrelated.txt", "pkg/kelvin.go"},
@@ -436,7 +453,7 @@ func TestPathCandidatesUnicodeCaseFoldResidual(t *testing.T) {
 			{
 				name: "basename_exact_kelvin",
 				query: PathCandidateQuery{
-					Scope: scope, BasenameExact: "kelvin.go", BasenameCaseSensitive: false, PageSize: 4,
+					Scope: scope, BasenameExact: "kelvin.go", BasenameExactCaseSensitive: false, PageSize: 4,
 				},
 				mustHave: []string{"pkg/kelvin.go", kelvinPath},
 				mustDrop: []string{"pkg/unrelated.txt", "pkg/sample.go"},
@@ -444,7 +461,7 @@ func TestPathCandidatesUnicodeCaseFoldResidual(t *testing.T) {
 			{
 				name: "basename_prefix_samp",
 				query: PathCandidateQuery{
-					Scope: scope, BasenamePrefix: "samp", BasenameCaseSensitive: false, PageSize: 4,
+					Scope: scope, BasenamePrefix: "samp", BasenamePrefixCaseSensitive: false, PageSize: 4,
 				},
 				mustHave: []string{"pkg/sample.go", longSPath},
 				mustDrop: []string{"pkg/unrelated.txt", "pkg/kelvin.go"},
@@ -452,7 +469,7 @@ func TestPathCandidatesUnicodeCaseFoldResidual(t *testing.T) {
 			{
 				name: "basename_prefix_kelv",
 				query: PathCandidateQuery{
-					Scope: scope, BasenamePrefix: "kelv", BasenameCaseSensitive: false, PageSize: 4,
+					Scope: scope, BasenamePrefix: "kelv", BasenamePrefixCaseSensitive: false, PageSize: 4,
 				},
 				mustHave: []string{"pkg/kelvin.go", kelvinPath},
 				mustDrop: []string{"pkg/unrelated.txt", "pkg/sample.go"},
@@ -1235,4 +1252,154 @@ func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 		updated <- struct{}{}
 	}
 	wg.Wait()
+}
+
+func TestPathCandidatesSubtreeEntryCountAndBetween(t *testing.T) {
+	c, root, startWatch := newTestCatalogWithWatch(t, "subtree-count")
+	setup := startWatch().Begin()
+	setup.Write(t, "a.go", []byte("package a\n"))
+	setup.Write(t, "a-b/x.go", []byte("package ab\n"))
+	setup.Write(t, "b/sub/y.go", []byte("package sub\n"))
+	setup.Write(t, "b/sub/z.go", []byte("package sub\n"))
+	setup.Write(t, "c/w.go", []byte("package c\n"))
+	setup.Await(t)
+
+	reader := waitIndex(t, c, root)
+	defer func() { _ = reader.Close() }()
+
+	// Full root count: a.go, a-b, a-b/x.go, b, b/sub, b/sub/y.go, b/sub/z.go, c, c/w.go = 9.
+	it, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
+		Scope:         FileScope{Audience: HumanAudience, IncludeHidden: true},
+		SubtreePrefix: ".",
+	})
+	testutil.FailErr(t, "open root", err)
+	total, measured, err := it.SubtreeEntryCount(t.Context())
+	testutil.FailErr(t, "count root", err)
+	if !measured || total != 9 {
+		t.Fatalf("root SubtreeEntryCount = (%d, %v), want (9, true)", total, measured)
+	}
+	// Before b/sub: a.go, a-b, a-b/x.go, b (strict ancestor), plus direct children of "." (c) = 5.
+	beforeSub, err := it.SubtreeEntryCountBetween(t.Context(), ".", "b/sub")
+	testutil.FailErr(t, "between . and b/sub", err)
+	if beforeSub != 5 {
+		t.Fatalf("SubtreeEntryCountBetween(., b/sub) = %d, want 5", beforeSub)
+	}
+	// Between b/sub and c: b/sub/y.go, b/sub/z.go = 2 (b/sub itself is excluded as after).
+	betweenSubC, err := it.SubtreeEntryCountBetween(t.Context(), "b/sub", "c")
+	testutil.FailErr(t, "between b/sub and c", err)
+	if betweenSubC != 2 {
+		t.Fatalf("SubtreeEntryCountBetween(b/sub, c) = %d, want 2", betweenSubC)
+	}
+	testutil.FailErr(t, "close root it", it.Close())
+
+	// Subtree + MaxDepth=2 under "b": b/sub, b/sub/y.go, b/sub/z.go (depth 2 and 3 -> depth<=2 is 1).
+	subIt, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
+		Scope:         FileScope{Audience: HumanAudience, IncludeHidden: true},
+		SubtreePrefix: "b",
+		HasMaxDepth:   true,
+		MaxDepth:      2,
+	})
+	testutil.FailErr(t, "open sub", err)
+	subCount, subMeasured, err := subIt.SubtreeEntryCount(t.Context())
+	testutil.FailErr(t, "count sub", err)
+	if !subMeasured || subCount != 1 {
+		t.Fatalf("sub MaxDepth=2 SubtreeEntryCount = (%d, %v), want (1, true)", subCount, subMeasured)
+	}
+	testutil.FailErr(t, "close sub it", subIt.Close())
+}
+
+func TestPathCandidatesSubtreeEntryCountMultibyteAndBoundedFrontiers(t *testing.T) {
+	t.Run("multibyte_parent_order_and_siblings", func(t *testing.T) {
+		c, root, startWatch := newTestCatalogWithWatch(t, "subtree-multibyte")
+		c.SetScopes(testScopes{plane: sourcescope.Plane{BoundaryDirectories: []string{"m"}}})
+		setup := startWatch().Begin()
+		setup.Write(t, "a.go", []byte("package a\n"))
+		setup.Write(t, "z_before/f.go", []byte("package z\n"))
+		setup.Write(t, "é/a/deep.go", []byte("package ea\n"))
+		setup.Write(t, "é/m/lazy.js", []byte("lazy\n"))
+		setup.Write(t, "é/z/child.go", []byte("package ez\n"))
+		setup.Write(t, "é/z/nested/leaf.go", []byte("package ez\n"))
+		setup.Write(t, "Ω_after/later.go", []byte("package omega\n"))
+		setup.Await(t)
+
+		reader := waitIndex(t, c, root)
+		defer func() { _ = reader.Close() }()
+
+		it, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
+			Scope:         FileScope{Audience: HumanAudience, IncludeHidden: true},
+			SubtreePrefix: ".",
+		})
+		testutil.FailErr(t, "open multibyte", err)
+		defer func() { _ = it.Close() }()
+
+		// Indexed entries outside é/m:
+		//   a.go, z_before, z_before/f.go (0x7a < 0xc3, before é in byte order),
+		//   é, é/a, é/a/deep.go, é/z, é/z/child.go, é/z/nested, é/z/nested/leaf.go,
+		//   Ω_after, Ω_after/later.go (0xce > 0xc3, genuinely after é in byte order) = 12.
+		total, measured, err := it.SubtreeEntryCount(t.Context())
+		testutil.FailErr(t, "count multibyte", err)
+		if !measured || total != 12 {
+			t.Fatalf("multibyte SubtreeEntryCount = (%d, %v), want (12, true)", total, measured)
+		}
+		// Compute the exact ordinary pre-order DFS count before entering é/m
+		// directly from CompareTraversalOrder and ancestor-sibling rules:
+		// charged before é/m = a.go, z_before, z_before/f.go, é, é/a, é/a/deep.go,
+		// é/z, Ω_after (8); uncharged = é/z/child.go, é/z/nested, é/z/nested/leaf.go,
+		// Ω_after/later.go (4).
+		var wantBeforeM int64
+		for _, cand := range collectAllCandidates(t, t.Context(), it) {
+			if cand.Path == "." || cand.Path == "é/m" {
+				continue
+			}
+			if CompareTraversalOrder(cand.Path, "é/m") < 0 || cand.Parent == "." || cand.Parent == "é" {
+				wantBeforeM++
+			}
+		}
+		if wantBeforeM != 8 {
+			t.Fatalf("reference ordinary count before é/m = %d, want 8", wantBeforeM)
+		}
+		beforeM, err := it.SubtreeEntryCountBetween(t.Context(), ".", "é/m")
+		testutil.FailErr(t, "between . and é/m", err)
+		if beforeM != wantBeforeM {
+			t.Fatalf("SubtreeEntryCountBetween(., é/m) = %d, want %d (must exclude é/z/* and Ω_after/later.go)", beforeM, wantBeforeM)
+		}
+		if scans := it.Stats().SubtreeCountQueries; scans != 2 {
+			t.Fatalf("SubtreeCountQueries = %d, want 2 (1 total + 1 between)", scans)
+		}
+	})
+
+	t.Run("many_lazy_boundaries_decline_before_count_scan", func(t *testing.T) {
+		c, root, startWatch := newTestCatalogWithWatch(t, "subtree-many-frontiers")
+		c.SetScopes(testScopes{plane: sourcescope.Plane{BoundaryDirectories: []string{"vendor"}}})
+		setup := startWatch().Begin()
+		for i := range maxCountedFrontiers + 4 {
+			setup.Write(t, fmt.Sprintf("pkg_%02d/vendor/dep.js", i), []byte("dep\n"))
+		}
+		setup.Await(t)
+
+		reader := waitIndex(t, c, root)
+		defer func() { _ = reader.Close() }()
+
+		it, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
+			Scope:         FileScope{Audience: HumanAudience, IncludeHidden: true},
+			SubtreePrefix: ".",
+		})
+		testutil.FailErr(t, "open many frontiers", err)
+		defer func() { _ = it.Close() }()
+
+		if len(it.Frontier()) <= maxCountedFrontiers {
+			t.Fatalf("expected > %d lazy frontiers, got %d", maxCountedFrontiers, len(it.Frontier()))
+		}
+		_, measured, err := it.SubtreeEntryCount(t.Context())
+		testutil.FailErr(t, "count many frontiers", err)
+		if measured {
+			t.Fatalf("expected measured=false when frontiers (%d) > maxCountedFrontiers (%d)", len(it.Frontier()), maxCountedFrontiers)
+		}
+		if scans := it.Stats().SubtreeCountQueries; scans != 0 {
+			t.Fatalf("expected 0 count queries when declining above frontier bound, got %d", scans)
+		}
+		if _, err := it.SubtreeEntryCountBetween(t.Context(), ".", "pkg_00/vendor"); err == nil {
+			t.Fatal("expected SubtreeEntryCountBetween to reject frontier count above maxCountedFrontiers")
+		}
+	})
 }

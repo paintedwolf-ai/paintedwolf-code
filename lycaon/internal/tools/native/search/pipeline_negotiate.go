@@ -1,6 +1,7 @@
 package search
 
 import (
+	"errors"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -9,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
@@ -38,6 +38,7 @@ func extractFzfPushdownSpec(opts *fzf.HostOptions, matcher *fzf.HostMatcher, rec
 	if opts == nil || opts.Options == nil || matcher == nil || opts.Tail > 0 || opts.Ansi || opts.HeaderLines > 0 || opts.Options.WithNth != nil {
 		return spec
 	}
+	spec.RequiresOriginalIndex = opts.Options.AcceptNth != nil
 
 	terms := matcher.NecessaryTerms()
 	if len(terms) == 0 {
@@ -234,7 +235,7 @@ func (r *grepRun) tryRgFilesTypedPipeline(dirEntry entry) (bool, error) {
 		sender.Decline("subtree_count_unmeasured")
 		return false, nil
 	}
-	if r.walker.maximum > 0 && r.walker.logicalVisited+logicalCount > r.walker.maximum {
+	if r.walker.wouldExceedLogical(logicalCount) {
 		sender.Decline("traversal_limit_crossing")
 		return false, nil
 	}
@@ -284,8 +285,20 @@ func (r *grepRun) tryRgFilesTypedPipeline(dirEntry entry) (bool, error) {
 	if sendErr != nil {
 		return true, sendErr
 	}
+	if logicalCount > 0 {
+		if err := r.walker.chargeLogical(logicalCount); err != nil {
+			return true, err
+		}
+	}
+	r.walker.work.indexedPlans++
+	stats := it.Stats()
+	r.walker.work.indexedRows += stats.QueryRowsExamined
+	r.walker.work.indexedCandidates += stats.QueryRowsReturned
+	r.walker.work.indexedFrontiers += stats.FrontierScopes
 	if plan.TotalLogicalRecords == 0 {
 		r.inv.status = 1
+	} else {
+		r.selected = true
 	}
 	return true, nil
 }
@@ -299,50 +312,17 @@ func (r *grepRun) collectRgTypedCandidates(
 	cons commandprogram.TypedPipeConsumerSpec,
 	candLedger *rtMemoryLedger,
 ) ([]commandprogram.TypedPipeRecord, commandprogram.TypedPipePlan, string) {
-	dirAdmit := map[string]bool{}
-	admitAncestors := func(targetRel string) (bool, error) {
-		sub := relUnderRoot(catRel, targetRel)
-		if sub == "" {
-			return true, nil
-		}
-		parts := strings.Split(sub, "/")
-		if len(parts) <= 1 {
-			return true, nil
-		}
-		curRel := catRel
-		curDisp := dirEntry.display
-		for _, seg := range parts[:len(parts)-1] {
-			curRel = joinCatalogRel(curRel, seg)
-			curDisp = joinDisplay(curDisp, seg)
-			if cached, seen := dirAdmit[curRel]; seen {
-				if !cached {
-					return false, nil
-				}
-				continue
-			}
-			if isRecoveryExcluded(catPath, curRel) || (filter != nil && !filter(curRel, true)) {
-				dirAdmit[curRel] = false
-				return false, nil
-			}
-			ancEntry := syntheticEntry(dirEntry, curRel, curDisp, seg, fs.ModeDir|0o755, false)
-			admitted, admErr := r.selection.admit(ancEntry)
-			if admErr != nil {
-				return false, admErr
-			}
-			dirAdmit[curRel] = admitted
-			if !admitted {
-				return false, nil
-			}
-		}
-		return true, nil
-	}
+	admitter := newIndexedRgCandidateAdmitter(r.inv, r.walker, &r.selection, dirEntry, catPath, catRel, filter)
 
 	var logicalBytes, logicalRecords, materializedBytes int64
 	var candidates []commandprogram.TypedPipeRecord
 	streamLimit := r.inv.owners.streamBytes()
-	hasPruning := !r.selection.hidden || (r.selection.unrestricted == 0 && !r.selection.noIgnore) ||
-		len(r.selection.excludeDirs) > 0 || len(r.selection.includeDirs) > 0 ||
-		len(r.selection.globs) > 0 || filter != nil
+	onLiveBindErr := func(bindErr error) (bool, string, error) {
+		if errors.Is(bindErr, fs.ErrNotExist) {
+			return true, "", nil
+		}
+		return false, "entry_bind_error", nil
+	}
 
 	for {
 		if r.inv.ctx.Err() != nil {
@@ -356,36 +336,19 @@ func (r *grepRun) collectRgTypedCandidates(
 			break
 		}
 		for _, cand := range page {
-			if cand.Path == catRel || (cand.Kind != sourcecatalog.EntryKindRegular && cand.Kind != sourcecatalog.EntryKindUnknown) {
+			ce, admitted, declineWhy, admErr := admitter.admitCandidate(cand, nil, onLiveBindErr)
+			if declineWhy != "" {
+				return nil, commandprogram.TypedPipePlan{}, declineWhy
+			}
+			if admErr != nil {
+				return nil, commandprogram.TypedPipePlan{}, "entry_admit_error"
+			}
+			if !admitted {
 				continue
 			}
-			if (cand.AgentMetadata || strings.Contains(cand.Path, settingsoverlay.DirName())) && isRecoveryExcluded(catPath, cand.Path) {
-				continue
-			}
-			sub := relUnderRoot(catRel, cand.Path)
-			if sub == "" {
-				continue
-			}
-			disp := joinDisplay(dirEntry.display, sub)
+			disp := ce.display
 			if delim == '\n' && strings.ContainsRune(disp, '\n') {
 				return nil, commandprogram.TypedPipePlan{}, "lf_filename_in_lf_mode"
-			}
-			if hasPruning {
-				ancOK, admErr := admitAncestors(cand.Path)
-				if admErr != nil {
-					return nil, commandprogram.TypedPipePlan{}, "ancestor_admit_error"
-				}
-				if !ancOK || (filter != nil && !filter(cand.Path, false)) {
-					continue
-				}
-				fileEntry := syntheticEntry(dirEntry, cand.Path, disp, filepath.Base(cand.Path), 0o644, false)
-				admitted, admErr := r.selection.admit(fileEntry)
-				if admErr != nil {
-					return nil, commandprogram.TypedPipePlan{}, "entry_admit_error"
-				}
-				if !admitted {
-					continue
-				}
 			}
 			if cons.RecordMaxBytes > 0 && int64(len(disp)) > cons.RecordMaxBytes {
 				return nil, commandprogram.TypedPipePlan{}, "record_bytes_crossing"
@@ -450,7 +413,7 @@ func tryReadtagsPreloadTypedPipeline(
 		sender.Decline("consumer_options_incompatible")
 		return nil, false, nil
 	}
-	if cons.ExactField1Prefix == "" {
+	if cons.ExactField1Prefix == "" || cons.RequiresOriginalIndex {
 		return sender, false, nil
 	}
 
@@ -532,7 +495,7 @@ func tryReadtagsPreloadTypedPipeline(
 			sender.Decline("memory_limit_crossing")
 			return nil, false, nil
 		}
-		line := formatTagLine(entry, opts.extFields, opts.lineNumber, opts.escape)
+		line := formatTagLine(entry, opts.extFields, opts.lineNumber, opts.escape, false)
 		raw := strings.TrimSuffix(line, "\n")
 		candidates = append(candidates, commandprogram.TypedPipeRecord{
 			Raw:   []byte(raw),
@@ -641,7 +604,7 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 				sender.Decline("memory_limit_crossing")
 				return false, nil
 			}
-			line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape)
+			line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape, false)
 			raw := strings.TrimSuffix(line, "\n")
 			candidates = append(candidates, commandprogram.TypedPipeRecord{
 				Raw:   []byte(raw),
@@ -656,7 +619,7 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 			sender.Decline("memory_limit_crossing")
 			return false, nil
 		}
-		line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape)
+		line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape, false)
 		relLine()
 
 		recLen := int64(len(line))
@@ -788,7 +751,7 @@ func exactTagLineLen(e tagEntry, extFields, lineNumber, escape bool) int64 {
 	var n int64
 	if escape {
 		n += int64(escapedTagValueLen(e.Name))
-		n += int64(escapedTagFilePathLen(e.File))
+		n += int64(len(e.File))
 	} else {
 		n += int64(len(e.Name)) + int64(len(e.File))
 	}
@@ -831,15 +794,6 @@ func escapedTagValueLen(s string) int {
 	for i := 0; i < len(s); i++ {
 		if c := s[i]; c == '\\' || c < 0x20 || c == 0x7f {
 			return len(escapeTagValue(s))
-		}
-	}
-	return len(s)
-}
-
-func escapedTagFilePathLen(s string) int {
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; c == '\\' || c < 0x20 || c == 0x7f {
-			return len(escapeTagFilePath(s))
 		}
 	}
 	return len(s)

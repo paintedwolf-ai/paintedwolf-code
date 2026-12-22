@@ -100,7 +100,7 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 	// The checkpoint's time is a reference only on the clock that stamped the
 	// directories; otherwise every listing is relisted.
 	recorded := generation.recorded
-	if !s.stores.filesystemSharesKernelClock(s.root.Path) || !s.stores.filesystemSharesKernelClock(s.structureFile) {
+	if !treeStoresSharesKernelClock(s.stores, s.root.Path) || !treeStoresSharesKernelClock(s.stores, s.structureFile) {
 		recorded = time.Time{}
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -194,7 +194,7 @@ func structuralStampHolds(root *os.Root, observation DirectoryObservation, recor
 	return directoryStampOf(info) == observation.Stamp
 }
 
-func (c *TreeStores) filesystemSharesKernelClock(path string) bool {
+func treeStoresSharesKernelClock(c *TreeStores, path string) bool {
 	if c != nil && c.sharesKernelClock != nil {
 		return c.sharesKernelClock(path)
 	}

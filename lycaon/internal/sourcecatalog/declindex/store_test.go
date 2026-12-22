@@ -503,7 +503,7 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *test
 		Query{Extractor: &testVersionedExtractor{version: "v1"}},
 		&testVersionedExtractor{version: "v1"},
 		"v1", rev, 2, ".", extraDrafts, draftPaths, admittedSet,
-		nil, false, nil, 1, 0, false, nil,
+		nil, false, nil, 1, 0, 0, false, nil,
 	)
 	testutil.FailErr(t, "finalizeResult", err)
 	if !res.Incomplete {

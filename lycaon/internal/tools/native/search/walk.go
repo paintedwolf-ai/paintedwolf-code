@@ -3,11 +3,13 @@ package search
 import (
 	"errors"
 	"io/fs"
+	"math"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -34,16 +36,18 @@ func (e entry) file() bool { return e.stat.Mode.IsRegular() }
 
 // Every listed name charges traversal_visits before read filtering.
 type walker struct {
-	inv            *invocation
-	visited        int64
-	logicalVisited int64
-	maximum        int64
-	filters        map[string]sandbox.ReadFilter
-	roots          map[string]*fseffect.ReadRoot
-	worktrees      *worktreeIdentityMemo
-	lazy           bool
-	work           discoveryWork
-	held           int64
+	inv                   *invocation
+	visited               int64
+	logicalVisited        int64
+	maximum               int64
+	filters               map[string]sandbox.ReadFilter
+	roots                 map[string]*fseffect.ReadRoot
+	worktrees             *worktreeIdentityMemo
+	lazy                  bool
+	resumeAfter           string
+	resumeSiblingsCharged bool
+	work                  discoveryWork
+	held                  int64
 }
 
 func newWalker(inv *invocation) *walker {
@@ -144,15 +148,33 @@ func (w *walker) visitPhysical() {
 	w.visited++
 }
 
+// wouldExceedLogical reports whether charging n additional logical visits would
+// exceed w.maximum without risking signed int64 overflow.
+func (w *walker) wouldExceedLogical(n int64) bool {
+	if w.maximum <= 0 || n <= 0 {
+		return false
+	}
+	return w.logicalVisited >= w.maximum || n > w.maximum-w.logicalVisited
+}
+
 // chargeLogical accounts for logical traversal_visits consumed by an indexed
 // subtree without inflating physical entry telemetry.
 func (w *walker) chargeLogical(n int64) error {
 	if n <= 0 {
 		return nil
 	}
-	w.logicalVisited += n
-	if w.maximum > 0 && w.logicalVisited > w.maximum {
-		return tools.CommandLimitExceeded("traversal_visits", w.maximum, w.logicalVisited)
+	if w.maximum > 0 && w.wouldExceedLogical(n) {
+		observed := int64(math.MaxInt64)
+		if w.logicalVisited <= math.MaxInt64-n {
+			observed = w.logicalVisited + n
+		}
+		w.logicalVisited = observed
+		return tools.CommandLimitExceeded("traversal_visits", w.maximum, observed)
+	}
+	if w.logicalVisited > math.MaxInt64-n {
+		w.logicalVisited = math.MaxInt64
+	} else {
+		w.logicalVisited += n
 	}
 	return nil
 }
@@ -265,7 +287,7 @@ func (w *walker) readChildren(dir entry, follow bool, opened *projectpaths.Bound
 	}
 
 	maximum := 0
-	if w.maximum > 0 {
+	if w.maximum > 0 && w.resumeAfter == "" {
 		maximum = int(max(1, w.maximum-w.logicalVisited))
 	}
 	names, err := opened.Names(projectpaths.DirectoryNames{Maximum: maximum, IncludeHidden: true})
@@ -282,12 +304,24 @@ func (w *walker) readChildren(dir entry, follow bool, opened *projectpaths.Bound
 	if err != nil {
 		return nil, err
 	}
+	dirRel := normalizeCatalogRel(dir.bound.Resolved.ScopeRel)
 	out := make([]entry, 0, len(names))
 	for _, name := range names {
 		if err := w.inv.ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := w.visit(); err != nil {
+		if w.resumeAfter != "" {
+			childRel := joinCatalogRel(dirRel, name)
+			if sourcecatalog.CompareTraversalOrder(childRel, w.resumeAfter) <= 0 {
+				if !isDescendantRel(w.resumeAfter, childRel) {
+					continue
+				}
+			} else if !w.resumeSiblingsCharged {
+				if err := w.visit(); err != nil {
+					return nil, err
+				}
+			}
+		} else if err := w.visit(); err != nil {
 			return nil, err
 		}
 		child, err := opened.BindChild(name)

@@ -88,6 +88,7 @@ type DeclarationResult struct {
 	IncompleteReasons []string
 	Limited           bool
 	FilesScanned      int
+	FilesVerified     int
 	FilesReused       int
 	FilesErrored      int
 	TreeWalks         int
@@ -154,10 +155,12 @@ type Host struct {
 	AdmitBackground func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error)
 	// YieldBackground runs before each background warm batch with the context
 	// AdmitBackground returned and waits while foreground work takes priority.
-	YieldBackground func(ctx context.Context) error
-	StampOf         func(os.FileInfo) FileStamp
-	PathAllowed     func(rel string, scope Scope) bool
-	MaxOpenStores   int
+	YieldBackground   func(ctx context.Context) error
+	StampOf           func(os.FileInfo) FileStamp
+	SharesKernelClock func(path string) bool
+	ObserveClock      func() (time.Time, bool)
+	PathAllowed       func(rel string, scope Scope) bool
+	MaxOpenStores     int
 }
 
 // Query selects declarations from a root's declaration inventory.
