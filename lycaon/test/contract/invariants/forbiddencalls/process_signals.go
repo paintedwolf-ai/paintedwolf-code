@@ -11,8 +11,8 @@ import (
 const signalLintConfig = "lycaon/.golangci.yml"
 
 var processSignals = []invariants.Invariant{{
-	Name:    "raw-process-signals-stay-in-platform-adapters",
-	Claim:   "Platform adapters isolate raw process signals so portable callers retain platform semantics.",
+	Name:  "raw-process-signals-stay-in-platform-adapters",
+	Claim: "Platform adapters isolate raw process signals so portable callers retain platform semantics.",
 	Anchors: []invariants.Anchor{
 		invariants.Package("internal/osprocess"),
 		invariants.File(signalLintConfig),

@@ -82,8 +82,8 @@ var rawFilesystemTargets = []invariants.Identity{
 var agentDoors = []invariants.Invariant{{
 	// Agent code launches through confined launch plans, reaches the network
 	// through outboundhttp and holds credentials only through scoped services.
-	Name: "agent-effects-through-their-doors",
-	Claim:   "Agent code launches through confined launch plans, reaches the network through outboundhttp and holds credentials only through scoped services.",
+	Name:  "agent-effects-through-their-doors",
+	Claim: "Agent code launches through confined launch plans, reaches the network through outboundhttp and holds credentials only through scoped services.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/exec", "HostLaunch"),
 		invariants.Func("internal/gitexec", "WithHostPurpose"),
@@ -297,8 +297,8 @@ var reachMarks = []string{"ReachCommandMutation", "ReachCommandExternalExec", "R
 
 var promptReader = []invariants.Invariant{{
 	// In internal/prompts only declaredToolProfiles loads tool profiles from disk.
-	Name: "prompts-load-tool-profiles-through-declared-profiles",
-	Claim:   "In internal/prompts only declaredToolProfiles loads tool profiles from disk.",
+	Name:  "prompts-load-tool-profiles-through-declared-profiles",
+	Claim: "In internal/prompts only declaredToolProfiles loads tool profiles from disk.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/prompts", "declaredToolProfiles"),
 		invariants.Func("internal/sandbox", "LoadToolProfiles"),
@@ -335,8 +335,8 @@ var promptReader = []invariants.Invariant{{
 	},
 }, {
 	// Reach marks are produced only by Reader.Held.
-	Name: "reach-marks-produced-by-reader-held",
-	Claim:   "Reach marks are produced only by Reader.Held.",
+	Name:  "reach-marks-produced-by-reader-held",
+	Claim: "Reach marks are produced only by Reader.Held.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/toolcontract", "ReachMarks"),
 		invariants.Decl("internal/toolcontract", "ReachCommandMutation"),
