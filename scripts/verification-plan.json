@@ -859,7 +859,8 @@
       "shared_locks": [
         "go"
       ],
-      "workers": "shared"
+      "workers": "shared",
+      "continuable": true
     },
     "den:test": {
       "locks": [
