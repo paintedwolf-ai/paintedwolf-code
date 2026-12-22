@@ -7,70 +7,212 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// wireRecordReaders connects coordination, catalog, cost, and secret record
-// relations to their live host services on every tool invocation.
+// wireRecordReaders connects coordination, review, overlay, catalog, cost,
+// secret, and worktree record relations to their live host owners through the
+// common additive binders without replacing sibling readers.
 func (b *serveBuilder) wireRecordReaders() {
 	if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.ToolContext == nil {
 		return
 	}
-	b.sessions.Manager.ToolContext.SetRecordReaders(func(ctx context.Context, tctx tools.ToolContext) *recordrelations.Readers {
-		readers := &recordrelations.Readers{}
-		visibleRoots := make(map[string]bool, len(tctx.Source.Roots))
+	b.sessions.Manager.ToolContext.AddRecordTopologyBinder(b.bindCoordinationTopology)
+	b.sessions.Manager.ToolContext.AddRecordReaderBinder(b.bindCoordinationReaders)
+}
+
+func (b *serveBuilder) bindCoordinationTopology(ctx context.Context, tctx tools.ToolContext, top *recordrelations.Topology) {
+	if top == nil {
+		return
+	}
+	if jobID := strings.TrimSpace(tctx.Identity.WorkerJobID); jobID != "" {
+		top.LegID = jobID
+		top.IsWorker = true
+	}
+	if wid := b.resolveStableWorkerID(ctx, tctx); wid != "" {
+		top.WorkerID = wid
+		top.IsWorker = true
+	}
+	if top.IsWorker {
+		rootSession := effectiveRootSession(tctx)
+		if activeRun := b.activeWorkflowRun(ctx, rootSession); activeRun != nil {
+			if assigns := b.resolveWorkerReviewAssignments(ctx, activeRun, tctx); len(assigns) > 0 {
+				if top.ReviewAssignments == nil {
+					top.ReviewAssignments = make(map[string]bool, len(assigns))
+				}
+				for id := range assigns {
+					top.ReviewAssignments[id] = true
+				}
+			}
+		}
+	}
+}
+
+func (b *serveBuilder) bindCoordinationReaders(ctx context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
+	if readers == nil {
+		return
+	}
+	rootSession := effectiveRootSession(tctx)
+	var visibleRoots map[string]bool
+	var isWorker bool
+	var workerID string
+	var reviewAssignments map[string]bool
+	if top := tctx.Host.RecordTopology; top != nil {
+		visibleRoots = top.VisibleRoots
+		isWorker = top.IsWorker
+		workerID = top.WorkerID
+		reviewAssignments = top.ReviewAssignments
+	} else {
+		visibleRoots = make(map[string]bool, len(tctx.Source.Roots))
 		for _, r := range tctx.Source.Roots {
 			if !r.Outside && strings.TrimSpace(r.ID) != "" {
 				visibleRoots[r.ID] = true
 			}
 		}
-		deps := coordinationrecords.Deps{
-			SessionID:      tctx.Identity.SessionID,
-			RootSessionID:  tctx.Identity.RootSessionID,
-			ProjectID:      tctx.Identity.ProjectID,
-			ChatSessionID:  tctx.ChatSessionID(),
-			ActiveRootPath: tctx.ActiveRootPath(),
-			IsWorker:       tctx.Identity.WorkerJobID != "" || tctx.Source.WorkerBranchRoot != "",
-			WorkerJobID:    tctx.Identity.WorkerJobID,
-			VisibleRoots:   visibleRoots,
-			Costs:          b.providers.Costs,
-		}
-		if b.boards != nil && b.boards.Findings != nil {
-			deps.Findings = b.boards.Findings
-		}
-		if b.security != nil && b.security.Capabilities != nil {
-			deps.Secrets = b.security.Capabilities
-		}
-		if b.workflows != nil {
-			resolver := b.workflows.Resolver
-			deps.WorkflowResolver = &resolver
-			if b.workflows.Drafts != nil {
-				deps.WorkflowDrafts = b.workflows.Drafts
-			}
-			if b.workflows.Store != nil && b.workflows.Store.Runs != nil {
-				deps.WorkflowRuns = appWorkflowRunSource{store: b.workflows.Store.Runs}
-			}
-		}
-		coordinationrecords.Bind(readers, deps)
-		return readers
-	})
-}
-
-type appWorkflowRunSource struct {
-	store interface{ ActiveBySession(context.Context, string) (*api.WorkflowRun, error) }
-}
-
-func (s appWorkflowRunSource) Runs(ctx context.Context, sessionID string) ([]api.WorkflowRun, error) {
-	if s.store == nil || strings.TrimSpace(sessionID) == "" {
-		return nil, nil
+		isWorker = tctx.Identity.WorkerJobID != "" || tctx.Source.WorkerBranchRoot != ""
+		workerID = b.resolveStableWorkerID(ctx, tctx)
 	}
-	run, err := s.store.ActiveBySession(ctx, sessionID)
-	if err != nil || run == nil {
-		return nil, err
+
+	var activeRunID string
+	if activeRun := b.activeWorkflowRun(ctx, rootSession); activeRun != nil {
+		activeRunID = activeRun.ID
+		if isWorker && len(reviewAssignments) == 0 {
+			reviewAssignments = b.resolveWorkerReviewAssignments(ctx, activeRun, tctx)
+		}
 	}
-	return []api.WorkflowRun{*run}, nil
+
+	deps := coordinationrecords.Deps{
+		SessionID:         tctx.Identity.SessionID,
+		RootSessionID:     rootSession,
+		ProjectID:         tctx.Identity.ProjectID,
+		ChatSessionID:     tctx.ChatSessionID(),
+		ActiveRootPath:    tctx.ActiveRootPath(),
+		IsWorker:          isWorker,
+		WorkerID:          workerID,
+		WorkerJobID:       strings.TrimSpace(tctx.Identity.WorkerJobID),
+		ActiveRunID:       activeRunID,
+		VisibleRoots:      visibleRoots,
+		ReviewAssignments: reviewAssignments,
+		Costs:             b.providers.Costs,
+	}
+
+	if b.boards != nil && b.boards.Findings != nil {
+		deps.Findings = b.boards.Findings
+	}
+	if b.security != nil && b.security.Capabilities != nil {
+		deps.Secrets = b.security.Capabilities
+	}
+	if b.boards != nil && b.boards.Snapshot != nil && b.boards.Snapshot.Worktree != nil {
+		worktreeFn := b.boards.Snapshot.Worktree
+		deps.GitWorktree = func(ctx context.Context) (*api.BoardGitWorktree, error) {
+			return worktreeFn(ctx, rootSession), nil
+		}
+	}
+	if roster := b.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {
+		deps.Workers = roster
+	}
+	if overlays := b.newOverlaySource(tctx); overlays != nil {
+		deps.Overlays = overlays
+	}
+	if b.workflows != nil {
+		resolver := b.workflows.Resolver
+		deps.WorkflowResolver = &resolver
+		if b.workflows.Drafts != nil {
+			deps.WorkflowDrafts = b.workflows.Drafts
+		}
+		if b.workflows.Store != nil && b.workflows.Store.Runs != nil {
+			deps.WorkflowRuns = appWorkflowRunSource{
+				store:    b.workflows.Store.Runs,
+				resolver: &resolver,
+			}
+		}
+		if b.workflows.Manager != nil && b.workflows.Manager.Assignments != nil {
+			deps.Reviews = appReviewSource{
+				assignments:  b.workflows.Manager.Assignments,
+				activeRootID: strings.TrimSpace(tctx.Source.ActiveRootID),
+			}
+		}
+	}
+	coordinationrecords.Bind(readers, deps)
 }
 
-func (s appWorkflowRunSource) Phases(_ context.Context, _ string) ([]coordinationrecords.WorkflowPhaseRecord, error) {
-	return nil, nil
+func effectiveRootSession(tctx tools.ToolContext) string {
+	if s := strings.TrimSpace(tctx.Identity.RootSessionID); s != "" {
+		return s
+	}
+	if s := strings.TrimSpace(tctx.Identity.ParentSessionID); s != "" {
+		return s
+	}
+	return strings.TrimSpace(tctx.Identity.SessionID)
+}
+
+func (b *serveBuilder) resolveStableWorkerID(ctx context.Context, tctx tools.ToolContext) string {
+	if b.workerRuntime == nil || b.workerRuntime.Records == nil {
+		return ""
+	}
+	if jobID := strings.TrimSpace(tctx.Identity.WorkerJobID); jobID != "" {
+		if round, ok, err := b.workerRuntime.Records.RoundByJob(ctx, jobID); err == nil && ok && strings.TrimSpace(round.WorkerID) != "" {
+			return strings.TrimSpace(round.WorkerID)
+		}
+	}
+	if sessID := strings.TrimSpace(tctx.Identity.SessionID); sessID != "" {
+		if w, err := b.workerRuntime.Records.Self(ctx, workerrecords.Actor{
+			SessionID: sessID,
+			Role:      workerrecords.RoleWorker,
+		}); err == nil && strings.TrimSpace(w.ID) != "" {
+			return strings.TrimSpace(w.ID)
+		}
+	}
+	return ""
+}
+
+func (b *serveBuilder) activeWorkflowRun(ctx context.Context, rootSession string) *api.WorkflowRun {
+	if rootSession == "" || b.workflows == nil || b.workflows.Store == nil || b.workflows.Store.Runs == nil {
+		return nil
+	}
+	run, err := b.workflows.Store.Runs.ActiveBySession(ctx, rootSession)
+	if err != nil {
+		return nil
+	}
+	return run
+}
+
+func (b *serveBuilder) resolveWorkerReviewAssignments(ctx context.Context, run *api.WorkflowRun, tctx tools.ToolContext) map[string]bool {
+	if run == nil || b.workflows == nil || b.workflows.Manager == nil || b.workflows.Manager.Assignments == nil {
+		return nil
+	}
+	assigns := b.workflows.Manager.Assignments
+	if assigns.Records == nil || assigns.WorkerTasks == nil {
+		return nil
+	}
+	jobID := strings.TrimSpace(tctx.Identity.WorkerJobID)
+	childSession := strings.TrimSpace(tctx.Identity.SessionID)
+	if jobID == "" || childSession == "" {
+		return nil
+	}
+	tasks, err := assigns.WorkerTasks(ctx, run.ID)
+	if err != nil {
+		return nil
+	}
+	ownedJobs := make(map[string]bool)
+	for _, task := range tasks {
+		if task.ID == jobID && task.ChildSessionID == childSession {
+			ownedJobs[task.ID] = true
+		}
+	}
+	if len(ownedJobs) == 0 {
+		return nil
+	}
+	bindings, err := assigns.Records.ReviewBindings(ctx, run.ID, run.CurrentPhase, "", 100)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]bool)
+	for _, binding := range bindings {
+		if ownedJobs[binding.ID] {
+			out[binding.ID] = true
+		}
+	}
+	return out
 }

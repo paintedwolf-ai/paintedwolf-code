@@ -235,19 +235,24 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	if err != nil {
 		return nil, err
 	}
-	visibleRoots := make(map[string]bool, len(tc.Source.Roots))
-	for _, r := range tc.Source.Roots {
-		if !r.Outside && r.ID != "" {
-			visibleRoots[r.ID] = true
+	var top recordrelations.Topology
+	if tc.Host.RecordTopology != nil {
+		top = *tc.Host.RecordTopology
+	} else {
+		visibleRoots := make(map[string]bool, len(tc.Source.Roots))
+		for _, r := range tc.Source.Roots {
+			if !r.Outside && r.ID != "" {
+				visibleRoots[r.ID] = true
+			}
+		}
+		top = recordrelations.Topology{
+			SessionID:    tc.Identity.SessionID,
+			IsWorker:     tc.Identity.WorkerJobID != "" || tc.Source.WorkerBranchRoot != "",
+			VisibleRoots: visibleRoots,
 		}
 	}
-	top := recordrelations.Topology{
-		SessionID:    tc.Identity.SessionID,
-		IsWorker:     tc.Source.WorkerBranchRoot != "",
-		VisibleRoots: visibleRoots,
-	}
 	var reachPtr *recordrelations.Reach
-	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), nil, nil, top); ok {
+	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), tc.Host.DeniedRecordKinds, tc.Host.AskedRecordKinds, top); ok {
 		reachPtr = &reach
 	}
 	if reachPtr != nil || tc.Host.RecordReaders != nil {

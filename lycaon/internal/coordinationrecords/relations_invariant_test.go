@@ -99,6 +99,7 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 				Facts: []ReviewSubjectFact{
 					{ID: "f-vis", Kind: "obligation", RootID: "root-visible", Path: "main.go", Detail: "visible root"},
 					{ID: "f-hid", Kind: "obligation", RootID: "root-hidden", Path: "main.go", Detail: "hidden root"},
+					{ID: "f-unbound-path", Kind: "obligation", RootID: "", Path: "unbound/secret.go", Detail: "missing root binding"},
 					{ID: "f-opaque", Kind: "note", Detail: "opaque prose mentioning main.go must survive intact"},
 				},
 				Candidate: ReviewSubjectCandidate{
@@ -106,6 +107,7 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 					Items: []ReviewCandidateItem{
 						{RootID: "root-visible", Path: "main.go", Note: "ok"},
 						{RootID: "root-hidden", Path: "secret.go", Note: "withheld"},
+						{RootID: "", Path: "unbound-cand.go", Note: "withheld without root"},
 					},
 				},
 			},
@@ -141,17 +143,17 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 		t.Fatalf("coordinator review_subjects: len=%d err=%v", len(coordSubjs), err)
 	}
 	s0 := coordSubjs[0]
-	if s0.Facts == nil || strings.Contains(*s0.Facts, "root-hidden") || !strings.Contains(*s0.Facts, "root-visible") {
+	if s0.Facts == nil || strings.Contains(*s0.Facts, "root-hidden") || strings.Contains(*s0.Facts, "unbound/secret.go") || !strings.Contains(*s0.Facts, "root-visible") {
 		t.Fatalf("Facts failed structured root projection: %v", s0.Facts)
 	}
-	if s0.Candidate == nil || strings.Contains(*s0.Candidate, "secret.go") || !strings.Contains(*s0.Candidate, "root-visible") {
+	if s0.Candidate == nil || strings.Contains(*s0.Candidate, "secret.go") || strings.Contains(*s0.Candidate, "unbound-cand.go") || !strings.Contains(*s0.Candidate, "root-visible") {
 		t.Fatalf("Candidate failed structured root projection: %v", s0.Candidate)
 	}
-	if strings.Contains(s0.Subject, "root-hidden") || strings.Contains(s0.Subject, "secret.go") {
-		t.Fatalf("Subject leaked excluded root: %q", s0.Subject)
+	if strings.Contains(s0.Subject, "root-hidden") || strings.Contains(s0.Subject, "secret.go") || strings.Contains(s0.Subject, "unbound/secret.go") || strings.Contains(s0.Subject, "unbound-cand.go") {
+		t.Fatalf("Subject leaked excluded or unbound-root path: %q", s0.Subject)
 	}
 	if !strings.Contains(s0.Subject, "opaque prose mentioning main.go must survive intact") {
-		t.Fatalf("opaque text mangled by subject rendering: %q", s0.Subject)
+		t.Fatalf("legitimate rootless fact mangled by subject rendering: %q", s0.Subject)
 	}
 	if !strings.Contains(s0.Subject, "root-visible:main.go") {
 		t.Fatalf("repeated relative path under visible root missing: %q", s0.Subject)
@@ -175,20 +177,52 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 		t.Fatalf("worker review_subjects: got %+v err=%v", wSubjs, err)
 	}
 
-	// Missing required worker identity MUST fail closed (never broaden scope).
-	missingIDReaders := &recordrelations.Readers{}
-	Bind(missingIDReaders, Deps{
-		SessionID:         "sess-worker-anon",
+	// Swapped assignment under an actual worker (job-rev-1 granted assign-2 belonging to job-rev-2) MUST fail closed.
+	swappedReaders := &recordrelations.Readers{}
+	Bind(swappedReaders, Deps{
+		SessionID:         "sess-worker-1",
 		RootSessionID:     "sess-coord",
 		IsWorker:          true,
+		WorkerID:          "w-rev-1",
+		WorkerJobID:       "job-rev-1",
 		ActiveRunID:       "run-1",
 		VisibleRoots:      map[string]bool{"root-visible": true},
-		ReviewAssignments: map[string]bool{"assign-1": true},
+		ReviewAssignments: map[string]bool{"assign-2": true},
 		Reviews:           revSrc,
 	})
-	anonSubjs, err := missingIDReaders.ReviewSubjects(t.Context(), recordrelations.Request{})
-	if err != nil || len(anonSubjs) != 0 {
-		t.Fatalf("worker with missing identity must see 0 review_subjects, got %d err=%v", len(anonSubjs), err)
+	if swappedSubjs, err := swappedReaders.ReviewSubjects(t.Context(), recordrelations.Request{}); err != nil || len(swappedSubjs) != 0 {
+		t.Fatalf("swapped assignment under worker saw %d subjects, want 0 (err=%v)", len(swappedSubjs), err)
+	}
+
+	// Missing ANY required identity (WorkerID, WorkerJobID, ActiveRunID, or ReviewAssignments) MUST fail closed.
+	missingCases := []struct {
+		name string
+		deps Deps
+	}{
+		{
+			name: "missing_worker_id",
+			deps: Deps{SessionID: "sess-w", RootSessionID: "sess-coord", IsWorker: true, WorkerJobID: "job-rev-1", ActiveRunID: "run-1", VisibleRoots: map[string]bool{"root-visible": true}, ReviewAssignments: map[string]bool{"assign-1": true}, Reviews: revSrc},
+		},
+		{
+			name: "missing_job_id",
+			deps: Deps{SessionID: "sess-w", RootSessionID: "sess-coord", IsWorker: true, WorkerID: "w-rev-1", ActiveRunID: "run-1", VisibleRoots: map[string]bool{"root-visible": true}, ReviewAssignments: map[string]bool{"assign-1": true}, Reviews: revSrc},
+		},
+		{
+			name: "missing_active_run_id",
+			deps: Deps{SessionID: "sess-w", RootSessionID: "sess-coord", IsWorker: true, WorkerID: "w-rev-1", WorkerJobID: "job-rev-1", VisibleRoots: map[string]bool{"root-visible": true}, ReviewAssignments: map[string]bool{"assign-1": true}, Reviews: revSrc},
+		},
+		{
+			name: "missing_assignments",
+			deps: Deps{SessionID: "sess-w", RootSessionID: "sess-coord", IsWorker: true, WorkerID: "w-rev-1", WorkerJobID: "job-rev-1", ActiveRunID: "run-1", VisibleRoots: map[string]bool{"root-visible": true}, Reviews: revSrc},
+		},
+	}
+	for _, tc := range missingCases {
+		r := &recordrelations.Readers{}
+		Bind(r, tc.deps)
+		got, err := r.ReviewSubjects(t.Context(), recordrelations.Request{})
+		if err != nil || len(got) != 0 {
+			t.Fatalf("%s: worker with incomplete identity saw %d review_subjects, want 0 (err=%v)", tc.name, len(got), err)
+		}
 	}
 }
 

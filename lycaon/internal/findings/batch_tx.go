@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -51,19 +52,6 @@ type BatchApplyResult struct {
 	Replayed bool
 }
 
-// OutboxNotification is one durable finding delivery read from event_outbox.
-type OutboxNotification struct {
-	RowID     int64
-	FindingID string `json:"finding_id"`
-	SessionID string `json:"session_id"`
-	ProjectID string `json:"project_id"`
-	WorkerID  string `json:"worker_id"`
-	Seq       int64  `json:"seq"`
-	Summary   string `json:"summary"`
-	Ref       string `json:"ref"`
-	Source    string `json:"source"`
-}
-
 // BatchApplier atomically persists a batch of shared_findings rows, their
 // durable receipt, and their durable outbox entries in one transaction.
 type BatchApplier interface {
@@ -93,12 +81,16 @@ func batchRequestDigest(req BatchApplyRequest) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// ApplyBatchTx persists every row in req, its durable event_outbox entries,
-// and its principal-bound command_invocations receipt in ONE SQLite
-// transaction. If any row or outbox write fails, the entire batch rolls back.
+// ApplyBatchTx persists every row in req, its durable event_outbox entries via
+// the host's authoritative eventoutbox.Outbox, and its principal-bound
+// command_invocations receipt in ONE SQLite transaction. If any row or outbox
+// write fails, the entire batch rolls back.
 func (s *SQLStore) ApplyBatchTx(ctx context.Context, req BatchApplyRequest) (BatchApplyResult, error) {
 	if s == nil || s.database == nil {
 		return BatchApplyResult{}, fmt.Errorf("findings store not configured")
+	}
+	if s.outbox == nil {
+		return BatchApplyResult{}, fmt.Errorf("findings event outbox not configured")
 	}
 	receiptID := strings.TrimSpace(req.ReceiptID)
 	rootSession := strings.TrimSpace(req.RootSessionID)
@@ -172,32 +164,14 @@ func (s *SQLStore) ApplyBatchTx(ctx context.Context, req BatchApplyRequest) (Bat
 			return BatchApplyResult{}, fmt.Errorf("insert finding row %d: %w", row.Ordinal, err)
 		}
 		fid := FormatFindingID(rootSession, seq)
-		notif := OutboxNotification{
-			FindingID: fid,
-			SessionID: rootSession,
-			ProjectID: strings.TrimSpace(req.ProjectID),
-			WorkerID:  agent,
-			Seq:       seq,
-			Summary:   summary,
-			Ref:       ref,
-			Source:    "shared_findings",
+		key := events.PublishKey{
+			Project:        strings.TrimSpace(req.ProjectID),
+			Session:        rootSession,
+			Facet:          "shared_findings",
+			EventID:        "shared_findings:" + fid,
+			EntityRevision: uint64(seq),
 		}
-		dataJSON, err := json.Marshal(notif)
-		if err != nil {
-			return BatchApplyResult{}, fmt.Errorf("marshal finding outbox row %d: %w", row.Ordinal, err)
-		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO event_outbox (event_id, topic, project_id, session_id, facet, entity_revision, data_json, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			"shared_findings:"+fid,
-			string(api.EventTopicFindings),
-			strings.TrimSpace(req.ProjectID),
-			rootSession,
-			"shared_findings",
-			seq,
-			string(dataJSON),
-			outboxNow,
-		); err != nil {
+		if err := s.outbox.EnqueueTx(ctx, tx, api.EventTopicFindings, key, api.FindingsEvent{Revision: uint64(seq)}); err != nil {
 			return BatchApplyResult{}, fmt.Errorf("enqueue finding outbox row %d: %w", row.Ordinal, err)
 		}
 		statuses = append(statuses, BatchRowStatus{
@@ -222,63 +196,6 @@ func (s *SQLStore) ApplyBatchTx(ctx context.Context, req BatchApplyRequest) (Bat
 	if err := tx.Commit(); err != nil {
 		return BatchApplyResult{}, fmt.Errorf("commit findings apply tx: %w", err)
 	}
+	s.outbox.Notify()
 	return BatchApplyResult{Rows: statuses, Replayed: false}, nil
-}
-
-// DrainFindingOutbox delivers every pending shared_findings event_outbox row
-// in insertion order, deleting each row only after deliver acknowledges it.
-func (s *SQLStore) DrainFindingOutbox(ctx context.Context, deliver func(context.Context, OutboxNotification) error) (int, error) {
-	if s == nil || s.database == nil {
-		return 0, fmt.Errorf("findings store not configured")
-	}
-	if deliver == nil {
-		deliver = func(ctx context.Context, n OutboxNotification) error {
-			NotifyAppendObservers(ctx, AppendEvent{SessionID: n.SessionID})
-			return nil
-		}
-	}
-	rows, err := s.database.QueryContext(ctx,
-		`SELECT id, data_json FROM event_outbox WHERE topic = ? AND facet = 'shared_findings' ORDER BY id ASC`,
-		string(api.EventTopicFindings),
-	)
-	if err != nil {
-		return 0, fmt.Errorf("query finding outbox: %w", err)
-	}
-	var pending []OutboxNotification
-	for rows.Next() {
-		var rowID int64
-		var raw string
-		if err := rows.Scan(&rowID, &raw); err != nil {
-			_ = rows.Close()
-			return 0, err
-		}
-		var n OutboxNotification
-		if err := json.Unmarshal([]byte(raw), &n); err != nil {
-			_ = rows.Close()
-			return 0, fmt.Errorf("decode finding outbox %d: %w", rowID, err)
-		}
-		n.RowID = rowID
-		pending = append(pending, n)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return 0, err
-	}
-	_ = rows.Close()
-
-	delivered := 0
-	for _, n := range pending {
-		if err := deliver(ctx, n); err != nil {
-			_, _ = s.database.ExecContext(ctx,
-				`UPDATE event_outbox SET attempts = attempts + 1, last_error = ? WHERE id = ?`,
-				err.Error(), n.RowID,
-			)
-			return delivered, err
-		}
-		if _, err := s.database.ExecContext(ctx, `DELETE FROM event_outbox WHERE id = ?`, n.RowID); err != nil {
-			return delivered, err
-		}
-		delivered++
-	}
-	return delivered, nil
 }

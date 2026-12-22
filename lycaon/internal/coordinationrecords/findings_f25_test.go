@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -84,6 +86,8 @@ func TestSharedFindingsTransactionBoundariesF25(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "f25.db")
 	testdbseed.InsertSession(t, sqlDB, "sess-f25", testdbseed.DefaultProjectID)
 	store := findings.NewSQLStore(sqlDB)
+	outbox := eventoutbox.New(sqlDB, events.NewMemoryHub())
+	store.SetEventOutbox(outbox)
 
 	readers := &recordrelations.Readers{
 		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {

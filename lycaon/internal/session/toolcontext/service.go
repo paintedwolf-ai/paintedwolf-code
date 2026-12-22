@@ -50,10 +50,11 @@ type Service struct {
 	sourceMutations sourceeffect.Journal
 	checkoutUsage   tools.CheckoutUsageRecorder
 	editorDocuments tools.EditorDocuments
-	CredentialFiles tools.CredentialFiles
-	repoProvider    repoinfo.Provider
-	recordReaders   func(context.Context, tools.ToolContext) *recordrelations.Readers
-	dataDir         string
+	CredentialFiles       tools.CredentialFiles
+	repoProvider          repoinfo.Provider
+	recordTopologyBinders []func(context.Context, tools.ToolContext, *recordrelations.Topology)
+	recordReaderBinders   []func(context.Context, tools.ToolContext, *recordrelations.Readers)
+	dataDir               string
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionscope.Service, limits *limits.Service, profiles *profiles.Service, captures *checkpointcontrol.Capture, execution *execution.Lifetime) *Service {
@@ -91,7 +92,22 @@ func (m *Service) SetCheckoutUsage(usage tools.CheckoutUsageRecorder) { m.checko
 func (m *Service) SetEditorDocuments(documents tools.EditorDocuments) { m.editorDocuments = documents }
 func (m *Service) SetRepoProvider(provider repoinfo.Provider) { m.repoProvider = provider }
 
-// SetRecordReaders wires the host record-relation reader builder for each invocation.
-func (m *Service) SetRecordReaders(fn func(context.Context, tools.ToolContext) *recordrelations.Readers) {
-	m.recordReaders = fn
+// AddRecordTopologyBinder registers an additive binder that populates
+// authoritative invocation topology (stable worker, leg, and review assignment
+// authority) without replacing sibling binders.
+func (m *Service) AddRecordTopologyBinder(fn func(context.Context, tools.ToolContext, *recordrelations.Topology)) {
+	if m == nil || fn == nil {
+		return
+	}
+	m.recordTopologyBinders = append(m.recordTopologyBinders, fn)
+}
+
+// AddRecordReaderBinder registers an additive binder that attaches record
+// relation readers onto the invocation's shared *recordrelations.Readers
+// without replacing sibling readers.
+func (m *Service) AddRecordReaderBinder(fn func(context.Context, tools.ToolContext, *recordrelations.Readers)) {
+	if m == nil || fn == nil {
+		return
+	}
+	m.recordReaderBinders = append(m.recordReaderBinders, fn)
 }

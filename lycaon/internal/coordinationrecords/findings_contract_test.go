@@ -2,6 +2,7 @@ package coordinationrecords
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"sync"
@@ -9,14 +10,17 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func openRealFindingsDB(t *testing.T, dbPath, sessionID string) (*db.Store, *findings.SQLStore) {
+func openRealFindingsDB(t *testing.T, dbPath, sessionID string) (*db.Store, *findings.SQLStore, *eventoutbox.Outbox, *events.MemoryHub) {
 	t.Helper()
 	sqlDB, err := db.Open(dbPath)
 	if err != nil {
@@ -26,7 +30,11 @@ func openRealFindingsDB(t *testing.T, dbPath, sessionID string) (*db.Store, *fin
 	if sessionID != "" {
 		testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
 	}
-	return sqlDB, findings.NewSQLStore(sqlDB)
+	hub := events.NewMemoryHub()
+	outbox := eventoutbox.New(sqlDB, hub)
+	store := findings.NewSQLStore(sqlDB)
+	store.SetEventOutbox(outbox)
+	return sqlDB, store, outbox, hub
 }
 
 // TestFindingsContractR121AcrossModes exercises R121 on a real SQLite
@@ -39,7 +47,9 @@ func TestFindingsContractR121AcrossModes(t *testing.T) {
 		t.Run("mode="+string(mode), func(t *testing.T) {
 			sqlDB := testdbfixture.Open(t, "r121.db")
 			testdbseed.InsertSession(t, sqlDB, "sess-1", testdbseed.DefaultProjectID)
+			outbox := eventoutbox.New(sqlDB, events.NewMemoryHub())
 			store := findings.NewSQLStore(sqlDB)
+			store.SetEventOutbox(outbox)
 
 			var auditCalls atomic.Int32
 			fs := NewFindingsSettlement(FindingsSettlementConfig{
@@ -187,16 +197,63 @@ func TestFindingsValidationFailsClosedWithoutAuthorities(t *testing.T) {
 	}
 }
 
-// TestFindingsAtomicRollbackReopenAndLostAck proves Decision 259 item 3 on a
-// real on-disk SQLite database:
-//   - failure on row 2 rolls back row 1, its outbox row, and the receipt;
-//   - reopen binds retry to original request and principal (replaying identical
-//     requests and rejecting conflicting principal/payload);
-//   - restart + lost acknowledgement delivers from durable event_outbox with
-//     exactly one effect per finding at each destination.
+// ackLossHub wraps a real events.EventHub to simulate a lost acknowledgement
+// on the first EventTopicFindings publish while recording deduplicated effects
+// by EventID across both finding and unrelated events.
+type ackLossHub struct {
+	mu            sync.Mutex
+	inner         events.EventHub
+	failFirstFind bool
+	seenEventIDs  map[string]bool
+	findingCount  map[string]int
+	unrelated     []api.EventTopic
+	rawPayloads   []json.RawMessage
+}
+
+func (h *ackLossHub) Publish(ctx context.Context, topic api.EventTopic, key events.PublishKey, data any) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if topic == api.EventTopicFindings {
+		raw, _ := json.Marshal(data)
+		h.rawPayloads = append(h.rawPayloads, raw)
+		if !h.seenEventIDs[key.EventID] {
+			h.seenEventIDs[key.EventID] = true
+			h.findingCount[key.EventID]++
+		}
+		if h.failFirstFind {
+			h.failFirstFind = false
+			return errors.New("simulated lost acknowledgement")
+		}
+	} else {
+		h.unrelated = append(h.unrelated, topic)
+	}
+	return h.inner.Publish(ctx, topic, key, data)
+}
+
+func (h *ackLossHub) Subscribe(sub events.Subscription) (<-chan events.Envelope, func(), error) {
+	return h.inner.Subscribe(sub)
+}
+
+// TestFindingsAtomicRollbackReopenAndLostAck proves atomic persistence and
+// delivery through the ONE authoritative eventoutbox.Outbox production
+// consumer, interleaved with unrelated events:
+//   - failure on row 2 rolls back row 1, its outbox row, and the receipt without
+//     disturbing unrelated outbox rows;
+//   - reopen binds retry to original request and principal;
+//   - restart + lost acknowledgement against eventoutbox.Outbox.Wait delivers
+//     every unrelated event and delivers exactly one deduplicated findings.updated
+//     effect per finding with no peer content push.
 func TestFindingsAtomicRollbackReopenAndLostAck(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "durable.db")
-	sqlDB, store := openRealFindingsDB(t, dbPath, "sess-durable")
+	sqlDB, store, outbox, _ := openRealFindingsDB(t, dbPath, "sess-durable")
+
+	// Seed an unrelated outbox event before the findings batch.
+	if err := outbox.Enqueue(t.Context(), api.EventTopicProject, events.PublishKey{
+		Project: testdbseed.DefaultProjectID,
+		EventID: "unrelated-before",
+	}, map[string]any{"kind": "before"}); err != nil {
+		t.Fatalf("enqueue unrelated-before: %v", err)
+	}
 
 	// 1. Rollback on row 2 via real SQLite trigger on findings.
 	if _, err := sqlDB.ExecContext(t.Context(), `
@@ -222,22 +279,26 @@ func TestFindingsAtomicRollbackReopenAndLostAck(t *testing.T) {
 	if list, err := store.List(t.Context(), "sess-durable", 0); err != nil || len(list) != 0 {
 		t.Fatalf("rollback left %d findings, want 0 (err=%v)", len(list), err)
 	}
-	var outboxCount int
-	if err := sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM event_outbox WHERE facet = 'shared_findings'`).Scan(&outboxCount); err != nil || outboxCount != 0 {
-		t.Fatalf("rollback left %d outbox rows, want 0 (err=%v)", outboxCount, err)
+	var findingOutboxCount, totalOutboxCount int
+	if err := sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM event_outbox WHERE facet = 'shared_findings'`).Scan(&findingOutboxCount); err != nil || findingOutboxCount != 0 {
+		t.Fatalf("rollback left %d finding outbox rows, want 0 (err=%v)", findingOutboxCount, err)
+	}
+	if err := sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM event_outbox`).Scan(&totalOutboxCount); err != nil || totalOutboxCount != 1 {
+		t.Fatalf("rollback disturbed unrelated outbox rows: total=%d, want 1 (err=%v)", totalOutboxCount, err)
 	}
 	if _, err := sqlDB.ExecContext(t.Context(), `DROP TRIGGER fail_row_two`); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
 
-	// 2. Commit two valid rows atomically, then close and reopen the database (simulated restart).
+	// 2. Commit two valid rows atomically, enqueue an unrelated event after,
+	// then close and reopen the database (simulated restart before outbox drains).
 	req := findings.BatchApplyRequest{
 		ReceiptID:     "rcpt-commit-1",
 		ProjectID:     testdbseed.DefaultProjectID,
 		RootSessionID: "sess-durable",
 		WorkerID:      "worker-a",
 		Rows: []findings.BatchRowInput{
-			{Ordinal: 0, Summary: "first durable finding", Body: "body-1", Ref: "src/a.go"},
+			{Ordinal: 0, Summary: "first durable finding", Body: "secret-body-must-not-push", Ref: "src/a.go"},
 			{Ordinal: 1, Summary: "second durable finding", Ref: "src/b.go"},
 		},
 	}
@@ -245,15 +306,30 @@ func TestFindingsAtomicRollbackReopenAndLostAck(t *testing.T) {
 	if err != nil || res1.Replayed || len(res1.Rows) != 2 || res1.Rows[0].Seq == 0 || res1.Rows[1].Seq == 0 {
 		t.Fatalf("initial commit failed: res=%+v err=%v", res1, err)
 	}
+	if err := outbox.Enqueue(t.Context(), api.EventTopicProgress, events.PublishKey{
+		Project: testdbseed.DefaultProjectID,
+		Session: "sess-durable",
+		EventID: "unrelated-after",
+	}, api.ProgressEvent{Revision: 9}); err != nil {
+		t.Fatalf("enqueue unrelated-after: %v", err)
+	}
 	_ = sqlDB.Close()
 
-	// Reopen database after simulated crash/restart.
+	// Reopen database after simulated crash/restart with the ONE authoritative eventoutbox.Outbox consumer.
 	sqlDB2, err := db.Open(dbPath)
 	if err != nil {
 		t.Fatalf("reopen db: %v", err)
 	}
 	defer func() { _ = sqlDB2.Close() }()
+	hub := &ackLossHub{
+		inner:         events.NewMemoryHub(),
+		failFirstFind: true,
+		seenEventIDs:  map[string]bool{},
+		findingCount:  map[string]int{},
+	}
+	outbox2 := eventoutbox.New(sqlDB2, hub)
 	store2 := findings.NewSQLStore(sqlDB2)
+	store2.SetEventOutbox(outbox2)
 
 	// 3. Principal & request-bound retry across reopen.
 	resReplay, err := store2.ApplyBatchTx(t.Context(), req)
@@ -266,37 +342,33 @@ func TestFindingsAtomicRollbackReopenAndLostAck(t *testing.T) {
 		t.Fatalf("retry with different principal: err=%v, want ErrReceiptConflict", err)
 	}
 
-	// 4. Lost acknowledgement on first drain leaves row in durable outbox; second drain succeeds with 1 effect per finding.
-	destEffects := map[string]int{}
-	seenAtDest := map[string]bool{}
-	lostAckOnce := true
-	_, drainErr := store2.DrainFindingOutbox(t.Context(), func(_ context.Context, n findings.OutboxNotification) error {
-		if !seenAtDest[n.FindingID] {
-			seenAtDest[n.FindingID] = true
-			destEffects[n.FindingID]++
-		}
-		if lostAckOnce {
-			lostAckOnce = false
-			return errors.New("simulated lost acknowledgement")
-		}
-		return nil
-	})
-	if drainErr == nil {
-		t.Fatal("expected simulated lost acknowledgement error")
+	// 4. First Wait drains unrelated-before, then hits lost ack on finding 1; row stays durable.
+	if err := outbox2.Wait(t.Context()); err == nil {
+		t.Fatal("expected simulated lost acknowledgement from eventoutbox.Outbox.Wait")
 	}
-	delivered, err := store2.DrainFindingOutbox(t.Context(), func(_ context.Context, n findings.OutboxNotification) error {
-		if !seenAtDest[n.FindingID] {
-			seenAtDest[n.FindingID] = true
-			destEffects[n.FindingID]++
-		}
-		return nil
-	})
-	if err != nil || delivered != 2 {
-		t.Fatalf("second drain: delivered=%d err=%v, want 2/nil", delivered, err)
+	// Second Wait drains both finding rows and unrelated-after cleanly.
+	if err := outbox2.Wait(t.Context()); err != nil {
+		t.Fatalf("second eventoutbox.Outbox.Wait failed: %v", err)
+	}
+	if err := sqlDB2.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM event_outbox`).Scan(&totalOutboxCount); err != nil || totalOutboxCount != 0 {
+		t.Fatalf("outbox not empty after drain: count=%d err=%v", totalOutboxCount, err)
+	}
+	if len(hub.unrelated) != 2 || hub.unrelated[0] != api.EventTopicProject || hub.unrelated[1] != api.EventTopicProgress {
+		t.Fatalf("unrelated events = %v, want [project progress]", hub.unrelated)
 	}
 	for _, r := range res1.Rows {
-		if destEffects[r.FindingID] != 1 {
-			t.Fatalf("destination effect count for %s = %d, want 1", r.FindingID, destEffects[r.FindingID])
+		eid := "shared_findings:" + r.FindingID
+		if hub.findingCount[eid] != 1 {
+			t.Fatalf("destination effect count for %s = %d, want 1", eid, hub.findingCount[eid])
+		}
+	}
+	for _, raw := range hub.rawPayloads {
+		if string(raw) == "" {
+			t.Fatal("empty findings event payload")
+		}
+		var evt api.FindingsEvent
+		if err := json.Unmarshal(raw, &evt); err != nil || evt.Revision == 0 {
+			t.Fatalf("findings event payload = %s, want FindingsEvent with revision", string(raw))
 		}
 	}
 }

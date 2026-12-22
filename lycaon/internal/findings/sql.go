@@ -7,15 +7,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/timelayout"
-
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 // SQLStore is the durable Store backed by the findings table.
 type SQLStore struct {
 	database db.Handle
 	queries  *db.Queries
+	outbox   *eventoutbox.Outbox
 }
 
 var _ Store = (*SQLStore)(nil)
@@ -23,6 +24,14 @@ var _ Store = (*SQLStore)(nil)
 // NewSQLStore returns a findings store backed by database.
 func NewSQLStore(database db.Handle) *SQLStore {
 	return &SQLStore{database: database, queries: db.New(database)}
+}
+
+// SetEventOutbox attaches the host's authoritative event outbox for atomic
+// finding delivery notifications.
+func (s *SQLStore) SetEventOutbox(outbox *eventoutbox.Outbox) {
+	if s != nil {
+		s.outbox = outbox
+	}
 }
 
 func (s *SQLStore) Append(ctx context.Context, sessionID, agent, summary, ref, body string) (bool, error) {
