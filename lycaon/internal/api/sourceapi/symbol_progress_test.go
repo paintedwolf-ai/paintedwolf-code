@@ -113,22 +113,20 @@ func TestSymbolExecutorAdvancesThenInvalidatesContent(t *testing.T) {
 		testutil.FailErr(t, "run symbols", err)
 		return result
 	}
+	staleHit := func(report search.ExecutorReport) {
+		t.Helper()
+		for _, hit := range report.Hits {
+			if hit.Path == "f000.go" {
+				t.Fatalf("stale declaration=%+v", hit)
+			}
+		}
+	}
 	first := run()
 	if len(first.Hits) != 48 {
 		t.Fatalf("first=%+v", first)
 	}
-	var firstEntries []string
-	for key, entry := range e.progress.entries {
-		firstEntries = append(firstEntries, fmt.Sprintf("%x %s", key, entry.stamp))
-	}
-	second := run()
-	if len(second.Hits) != 60 || len(second.Issues) != 0 {
-		var nextEntries []string
-		for key, entry := range e.progress.entries {
-			nextEntries = append(nextEntries, fmt.Sprintf("%x %s", key, entry.stamp))
-		}
-		t.Fatalf("second hits=%d issues=%+v first=%v next=%v", len(second.Hits), second.Issues, firstEntries, nextEntries)
-	}
+	// The change lands while the first run's bounded progress is retained, so
+	// only a restart keeps the next run from replaying the old f000 declaration.
 	before, err := symbolStamp(t.Context(), p, nil)
 	testutil.FailErr(t, "initial stamp", err)
 	root := p.Roots[0].Path
@@ -144,13 +142,14 @@ func TestSymbolExecutorAdvancesThenInvalidatesContent(t *testing.T) {
 		t.Fatalf("content change should preserve membership and invalidate old epochs: %s => %s", before, after)
 	}
 	changed := run()
-	for _, hit := range changed.Hits {
-		if hit.Path == "f000.go" {
-			t.Fatalf("stale declaration=%+v", hit)
-		}
-	}
+	staleHit(changed)
 	if len(changed.Hits) != 48 {
-		t.Fatalf("changed source did not restart bounded progress: %d", len(changed.Hits))
+		t.Fatalf("changed source did not restart bounded progress: hits=%d issues=%+v", len(changed.Hits), changed.Issues)
+	}
+	advanced := run()
+	staleHit(advanced)
+	if len(advanced.Hits) != 59 || len(advanced.Issues) != 0 {
+		t.Fatalf("restarted progress did not advance: hits=%d issues=%+v", len(advanced.Hits), advanced.Issues)
 	}
 }
 
