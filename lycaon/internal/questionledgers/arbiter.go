@@ -43,6 +43,23 @@ var ErrArbitrationNotFound = errors.New("presentation arbitration not found")
 // carries an occurrence_key that does not match the arbitration row.
 var ErrPresentationOccurrenceMismatch = errors.New("presentation arbitration occurrence mismatch")
 
+// presentationMessageNamespace is the fixed UUIDv5 namespace used to derive
+// deterministic transcript message IDs for presentation-arbitrated host kicks.
+var presentationMessageNamespace = uuid.MustParse("8b7a7c84-51a4-4f2d-9f4c-5e9a3d1f0a21")
+
+// DeterministicPresentationMessageID derives the stable transcript message ID
+// for one (destination_session_id, occurrence_key) pair so the committed
+// messages row itself serves as atomic durable admission evidence at transcript
+// commit with zero crash gap before settlement.
+func DeterministicPresentationMessageID(destinationSessionID, occurrenceKey string) string {
+	dest := strings.TrimSpace(destinationSessionID)
+	occ := strings.TrimSpace(occurrenceKey)
+	if dest == "" || occ == "" {
+		return ""
+	}
+	return uuid.NewSHA1(presentationMessageNamespace, []byte(dest+"\x00"+occ)).String()
+}
+
 // PresentationState names the four distinct lifecycle states tracked by the
 // presentation arbiter.
 type PresentationState string

@@ -113,8 +113,12 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 	b.sessions.Manager.Coordinator.Scans.Arbiter = b.storage.Database
 	b.sessions.Manager.Coordinator.Scans.DurableAdmissionReceipt = durableScanAdmissionLookup(b.storage.Database)
 	if b.startup.resources != nil {
-		stopScanRetry := startPendingScanRetryLoop(b.startup.ctx, b.storage.Database, b.sessions.Manager.Coordinator.Scans)
-		b.startup.resources.Track("scan-presentation-retry", 90, stopScanRetry)
+		recoveryOwner := &PresentationRecoveryOwner{
+			Database: b.storage.Database,
+			Guidance: b.sessions.Manager.Coordinator.Guidance,
+			Scans:    b.sessions.Manager.Coordinator.Scans,
+		}
+		b.startup.resources.Track("scan-presentation-retry", 90, recoveryOwner.Start(b.startup.ctx))
 	}
 
 	b.events.BindWorkers(b.workerRuntime.Tasks)

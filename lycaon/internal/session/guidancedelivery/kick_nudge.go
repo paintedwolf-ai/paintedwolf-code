@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/store"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -183,7 +184,7 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 			continue
 		}
 		stagedSubject, claim := kicks.PendingNudgeClaim(sessionID, lease)
-		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, nudge)
+		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, nudge, claim)
 		if err != nil {
 			return err
 		}
@@ -200,7 +201,7 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, nudge string) (api.Message, error) {
+func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, nudge string, claim kick.PresentationClaim) (api.Message, error) {
 	nudge = strings.TrimSpace(nudge)
 	if nudge == "" {
 		return api.Message{}, nil
@@ -213,8 +214,12 @@ func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, 
 	} else if kickID != "" {
 		kind = api.MessageKindCoordinatorGuidance
 	}
+	msgID := uuid.NewString()
+	if detID := questionledgers.DeterministicPresentationMessageID(sessionID, claim.OccurrenceKey); detID != "" {
+		msgID = detID
+	}
 	kickMsg := api.Message{
-		ID:        uuid.NewString(),
+		ID:        msgID,
 		Role:      api.MessageRoleUser,
 		Content:   nudge,
 		Origin:    api.MessageOriginHost,
