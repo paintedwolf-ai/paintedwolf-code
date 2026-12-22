@@ -21,7 +21,7 @@ var bundledEntries = []Entry{
 	{Name: "pwd", Match: "token", In: []Context{"url"}},
 	{Name: "bearer", Match: "token", In: []Context{"url"}},
 	{Name: "signature", Match: "token", In: []Context{"url"}},
-	{Name: "key", Match: "token", In: []Context{"url"}},
+	{Name: "key", Match: "token", In: []Context{"field", "url"}},
 	{Name: "auth", Match: "token", In: []Context{"url"}},
 	{Name: "sig", Match: "token", In: []Context{"url"}},
 	{Name: "otp", Match: "token", In: []Context{"url"}},

@@ -1,0 +1,23 @@
+spec_version: "1.0"
+id: INSTRUCT_WORKER_STALE_ROUND
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - instruct_worker
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "INSTRUCT_WORKER_STALE_ROUND"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:instruct_worker
+message: The current worker round could not be confirmed.
+what: The instruction was not sent.
+cause: The worker advanced or this turn did not observe its current round.
+why: An instruction must apply to the round you reviewed.
+fix: Check the latest worker roster and results before deciding whether another instruction is needed.
+instead: Wait for a fresh roster before retrying.
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      session_role: coordinator
+      tool: instruct_worker

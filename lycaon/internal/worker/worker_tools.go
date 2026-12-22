@@ -330,7 +330,14 @@ var agentChangeCodes = map[workerstate.AgentChange]policycode.Code{
 // pass through unchanged.
 func workerToolReject(tool, worker, agent string, err error, handle ...string) error {
 	var refusal *workerops.Refusal
+	var stale *workerops.StaleRoundError
 	switch {
+	case errors.As(err, &stale):
+		return &toolrejection.ToolReject{
+			Code: policycode.InstructWorkerStaleRound, BeforeEffect: true,
+			Data: map[string]any{"tool": tool, "worker": stale.Worker, "reason": string(stale.Reason),
+				"expected_round": stale.ExpectedRound, "actual_round": stale.ActualRound},
+		}
 	case errors.Is(err, workerrecords.ErrWorkerNotFound):
 		return &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"tool": tool, "worker": worker}}
 	case errors.Is(err, workerrecords.ErrResultNotFound):
