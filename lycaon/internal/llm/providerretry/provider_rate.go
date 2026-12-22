@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -267,10 +268,10 @@ func (p ProviderHTTPRetry) waitsForAvailability(f Fault) bool {
 	switch f.Kind {
 	case FaultUnreachable, FaultSilent:
 		return p.TransportPolicy().Covers(f.Kind)
-	case FaultRateLimited, FaultCapacity:
-		return p.AllowsStatus(f.Status)
+	case FaultCapacity, FaultRateLimited:
+		return slices.Contains(p.Statuses, f.Status)
 	case FaultStatus:
-		return f.Status >= 500 && p.AllowsStatus(f.Status)
+		return f.Status >= 500 && slices.Contains(p.Statuses, f.Status)
 	default:
 		return false
 	}
