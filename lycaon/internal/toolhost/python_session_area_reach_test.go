@@ -45,10 +45,9 @@ func TestPythonGuestAccessMatchesTurnReachAcrossMountsAndRestrictions(t *testing
 			Identity: tools.InvocationIdentity{
 				SessionID: "sess-reach",
 				ProjectID: "proj-reach",
-				Agent:     "coordinator",
+				Agent:     "restricted-py",
 			},
 			Turn: tools.InvocationTurn{
-				ProfileID:            "restricted-py",
 				TurnOfferedToolNames: []string{"python"},
 			},
 			Source: tools.InvocationSource{
