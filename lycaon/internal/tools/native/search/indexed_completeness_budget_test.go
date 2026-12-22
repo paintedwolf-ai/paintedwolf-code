@@ -2,7 +2,9 @@ package search
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 type discoveryMetricsCapture struct {
@@ -413,5 +416,85 @@ func TestRgFilesNoMatchExitStatus(t *testing.T) {
 	}
 	if indexedPlans, _, _, _ := cap.snapshotAndReset(); indexedPlans < 1 {
 		t.Fatalf("expected indexed plan for rg --files -g '*.go', got indexedPlans=%d", indexedPlans)
+	}
+}
+
+func TestFinding3RgLongDisplayPrefixIndependentOfFind(t *testing.T) {
+	h := newHarness(t, map[string]string{
+		"sub/a.go":   "package sub\n",
+		"sub/b.txt":  "plain\n",
+		"other/c.go": "package other\n",
+	})
+	cat := warmWatchedCatalog(t, h)
+	cap := installDiscoveryMetricsCapture(t)
+
+	// Two trailing segments of the absolute temp root (e.g.
+	// "TestFinding3RgLongDisplayPrefixIndependentOfFind.../001") are strictly
+	// longer than the leaf literal "a.go" (4 bytes), so an unfixed rg planner
+	// that selects the longest display literal queries a display-only string
+	// absent from root-relative catalog paths and omits sub/a.go.
+	displayOnly := filepath.Base(filepath.Dir(h.root)) + "/" + filepath.Base(h.root)
+	if len(displayOnly) <= len("a.go") {
+		t.Fatalf("expected display-only prefix %q longer than leaf a.go", displayOnly)
+	}
+	argv := []string{"rg", "--files", "-g", "**/" + displayOnly + "/**/*a.go", h.root}
+	cap.snapshotAndReset()
+	offRun, _ := assertParity(t, h, cat, "rg_long_display_only_prefix", argv...)
+	if !strings.Contains(offRun.stdout, "/sub/a.go\n") {
+		t.Fatalf("expected positive match for sub/a.go in %q", offRun.stdout)
+	}
+	if indexedPlans, _, _, _ := cap.snapshotAndReset(); indexedPlans < 1 {
+		t.Fatalf("expected indexed plan to run for %v, got indexedPlans=%d", argv, indexedPlans)
+	}
+}
+
+func TestFinding10MultibyteParentFrontierLimitEdges(t *testing.T) {
+	files := map[string]string{
+		"a.go":               "package a\n",
+		"é/a/deep.go":        "package ea\n",
+		"é/m/f1.js":          "1\n",
+		"é/m/f2.js":          "2\n",
+		"é/m/f3.js":          "3\n",
+		"é/z/child.go":       "package ez\n",
+		"é/z/nested/leaf.go": "package ez\n",
+		"z_after/f.go":       "package z\n",
+	}
+	h := newHarness(t, files)
+	repochangetest.Acquire(t)
+	repochangetest.Watch(t, h.root)
+	cat := discoveryCatalog(t)
+	cat.SetScopes(lazyBoundaryScopes{dirs: []string{"m"}})
+	root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
+	AwaitSearchIndex(t, cat, h.tc.Identity.ProjectID, root)
+
+	for _, argv := range [][]string{
+		{"find", ".", "-name", "*.js"},
+		{"find", ".", "-name", "*.go"},
+		{"rg", "--files", "-uu"},
+	} {
+		for _, limit := range []int64{4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20} {
+			h.owners.overrides = map[string]int64{"traversal_visits": limit}
+			assertParity(t, h, cat, "multibyte_"+argv[0], argv...)
+		}
+		h.owners.overrides = nil
+	}
+}
+
+func TestWalkerChargeLogicalOverflowSaturates(t *testing.T) {
+	w := &walker{
+		maximum:        math.MaxInt64,
+		logicalVisited: math.MaxInt64 - 5,
+	}
+	err := w.chargeLogical(10)
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != "COMMAND_LIMIT_EXCEEDED" {
+		t.Fatalf("chargeLogical overflow err = %v, want COMMAND_LIMIT_EXCEEDED", err)
+	}
+	observed, ok := reject.Data["observed"].(int64)
+	if !ok || observed != math.MaxInt64 {
+		t.Fatalf("chargeLogical overflow observed = %v (%T), want math.MaxInt64 (%d)", reject.Data["observed"], reject.Data["observed"], int64(math.MaxInt64))
+	}
+	if w.logicalVisited != math.MaxInt64 {
+		t.Fatalf("w.logicalVisited = %d, want math.MaxInt64", w.logicalVisited)
 	}
 }

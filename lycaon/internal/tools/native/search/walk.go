@@ -164,7 +164,7 @@ func (w *walker) chargeLogical(n int64) error {
 		return nil
 	}
 	if w.maximum > 0 && w.wouldExceedLogical(n) {
-		observed := w.maximum + 1
+		observed := int64(math.MaxInt64)
 		if w.logicalVisited <= math.MaxInt64-n {
 			observed = w.logicalVisited + n
 		}
