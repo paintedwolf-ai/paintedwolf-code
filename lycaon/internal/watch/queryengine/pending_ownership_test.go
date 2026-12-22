@@ -40,7 +40,7 @@ func (m *memoryRetainedStore) StoreRetainedRows(_ context.Context, watchID, refI
 		cp := r
 		cp.Values = make([]sqlshape.ParamValue, len(r.Values))
 		for j, v := range r.Values {
-			if v.Kind == sqlshape.ParamText && strings.Contains(v.Text, "SECRET_") {
+			if v.Type == sqlshape.ParamText && strings.Contains(v.Text, "SECRET_") {
 				v.Text = "[REDACTED]"
 			}
 			cp.Values[j] = v
@@ -108,6 +108,10 @@ func (a *idempotentArbiter) Present(_ context.Context, reservationID string, env
 	return nil
 }
 
+func testPendingKeyProvider() HostKeyProvider {
+	return staticKeyProvider{key: []byte("0123456789abcdef0123456789abcdef")}
+}
+
 // TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart verifies Decision 294 #1:
 //   - A completed one-shot watch with omitted persistable rows restores its
 //     completed owner, retrieval handle, and pin accounting across a fresh
@@ -118,25 +122,38 @@ func (a *idempotentArbiter) Present(_ context.Context, reservationID string, env
 //     basis_changed instead.
 func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 	ctx := context.Background()
-	dbConn := openWatchDB(t)
-	clk := newFakeClock(time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC))
+	dbConn := openQueryEngineTestDB(t)
+	clk := &manualClock{now: time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)}
 	retained := newMemoryRetainedStore(clk.Now)
 	store := NewSQLStoreWithRetained(dbConn, retained)
-	cat := newFakeCatalog()
-	eval := newFakeEvaluator()
+	cat := baseCatalog()
 
-	// Build enough persistable rows to exceed MaxInlineBytes (2048) so omitted
-	// rows produce a RetrievalHandle.
 	bigText := strings.Repeat("x", 900)
-	eval.snap = EvalSnapshot{
-		Columns:  []string{"id", "payload"},
+	curSnap := EvalSnapshot{
+		Columns:  []string{"id", "severity"},
 		Complete: true,
-		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "tasks"}: 1}},
+		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}},
 		Rows: []Row{
-			{Values: []sqlshape.ParamValue{{Kind: sqlshape.ParamText, Text: "t1"}, {Kind: sqlshape.ParamText, Text: bigText + "_SECRET_TOKEN"}}, Persistable: true},
-			{Values: []sqlshape.ParamValue{{Kind: sqlshape.ParamText, Text: "t2"}, {Kind: sqlshape.ParamText, Text: bigText}}, Persistable: true},
-			{Values: []sqlshape.ParamValue{{Kind: sqlshape.ParamText, Text: "t3"}, {Kind: sqlshape.ParamText, Text: bigText}}, Persistable: true},
-			{Values: []sqlshape.ParamValue{{Kind: sqlshape.ParamText, Text: "t4"}, {Kind: sqlshape.ParamText, Text: bigText}}, Persistable: true},
+			{Values: []sqlshape.ParamValue{sqlshape.TextParam("f1"), sqlshape.TextParam(bigText + "_SECRET_TOKEN")}, Persistable: true},
+			{Values: []sqlshape.ParamValue{sqlshape.TextParam("f2"), sqlshape.TextParam(bigText)}, Persistable: true},
+			{Values: []sqlshape.ParamValue{sqlshape.TextParam("f3"), sqlshape.TextParam(bigText)}, Persistable: true},
+			{Values: []sqlshape.ParamValue{sqlshape.TextParam("f4"), sqlshape.TextParam(bigText)}, Persistable: true},
+		},
+	}
+	eval := &mockEvaluator{
+		validateOK: true,
+		wm:         PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}},
+		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
+			return sqlshape.AuthorizerFacts{
+				Compiled: true,
+				Reads: []sqlshape.AuthorizerRead{
+					{Schema: "main", Relation: "scan_findings", Column: "id"},
+					{Schema: "main", Relation: "scan_findings", Column: "severity"},
+				},
+			}
+		},
+		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
+			return curSnap, nil
 		},
 	}
 
@@ -146,7 +163,7 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 		Clock:         clk,
 		Catalog:       cat,
 		Evaluator:     eval,
-		KeyProvider:   fixedKeyProvider{},
+		KeyProvider:   testPendingKeyProvider(),
 		Store:         store,
 		RetainedStore: retained,
 		Arbiter:       arbiter,
@@ -166,7 +183,7 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 		Class:   ClassAgent,
 		Route:   wideRoute,
 		Request: sqlshape.AnalyzeRequest{
-			SQL:  "SELECT id, payload FROM tasks WHERE kind = 'worker' AND state = 'done'",
+			SQL:  "SELECT id, severity FROM scan_findings",
 			Mode: sqlshape.ModeSatisfied,
 		},
 		Repeat: false,
@@ -186,7 +203,7 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 		Clock:         clk,
 		Catalog:       cat,
 		Evaluator:     eval,
-		KeyProvider:   fixedKeyProvider{},
+		KeyProvider:   testPendingKeyProvider(),
 		Store:         store,
 		RetainedStore: retained,
 		Arbiter:       arbiter,
@@ -203,15 +220,13 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 	}
 
 	// Second part: visibility narrowing WITHOUT losing relation-level admission.
-	// Register an active watch under vis-wide, fail delivery on boot-2 so the
-	// pending envelope stays in SQLite, then restart on boot-3 with current
-	// route narrowed to vis-narrow (still authorized for `tasks`!).
-	eval.snap = EvalSnapshot{
-		Columns:  []string{"id"},
+	curSnap = EvalSnapshot{
+		Columns:  []string{"id", "severity"},
 		Complete: true,
-		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "tasks"}: 2}},
+		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 2}},
 		Rows:     nil,
 	}
+	eval.wm = PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 2}}
 	fs := &faultyStore{inner: store}
 	arb2 := newIdempotentArbiter()
 	eng3 := NewEngine(Config{
@@ -219,7 +234,7 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 		Clock:         clk,
 		Catalog:       cat,
 		Evaluator:     eval,
-		KeyProvider:   fixedKeyProvider{},
+		KeyProvider:   testPendingKeyProvider(),
 		Store:         fs,
 		RetainedStore: retained,
 		Arbiter:       arb2,
@@ -230,7 +245,7 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 		Class:   ClassAgent,
 		Route:   wideRoute,
 		Request: sqlshape.AnalyzeRequest{
-			SQL:  "SELECT id FROM tasks WHERE kind = 'worker' AND state = 'done'",
+			SQL:  "SELECT id, severity FROM scan_findings",
 			Mode: sqlshape.ModeSatisfied,
 		},
 		Repeat: false,
@@ -240,20 +255,20 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 	}
 
 	// Trigger fire under vis-wide, but fail arbiter so envelope stays pending.
-	eval.snap = EvalSnapshot{
-		Columns:  []string{"id"},
+	curSnap = EvalSnapshot{
+		Columns:  []string{"id", "severity"},
 		Complete: true,
-		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "tasks"}: 3}},
-		Rows:     []Row{{Values: []sqlshape.ParamValue{{Kind: sqlshape.ParamText, Text: "secret-row-from-wide"}}, Persistable: true}},
+		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 3}},
+		Rows:     []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f9"), sqlshape.TextParam("wide-only")}, Persistable: true}},
 	}
 	arb2.failNext = errors.New("delivery transport down")
-	eng3.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "tasks"}, Revision: 3})
+	eng3.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 3})
 	eng3.StepScheduler(ctx)
 	if arb2.visibleCount != 0 {
 		t.Fatalf("expected 0 visible deliveries on failed transport, got %d", arb2.visibleCount)
 	}
 
-	// Restart with narrowed route (still admitted on `tasks`, different visibility fingerprint).
+	// Restart with narrowed route (still admitted on scan_findings, different visibility fingerprint).
 	narrowRoute := wideRoute
 	narrowRoute.VisibilityFingerprint = "vis-narrow"
 	arb3 := newIdempotentArbiter()
@@ -262,7 +277,7 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 		Clock:         clk,
 		Catalog:       cat,
 		Evaluator:     eval,
-		KeyProvider:   fixedKeyProvider{},
+		KeyProvider:   testPendingKeyProvider(),
 		Store:         store,
 		RetainedStore: retained,
 		Arbiter:       arb3,
@@ -294,35 +309,61 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 //     exactly ONE recipient-visible effect across fresh-engine restart.
 func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 	ctx := context.Background()
-	dbConn := openWatchDB(t)
-	clk := newFakeClock(time.Date(2026, 12, 22, 2, 10, 0, 0, time.UTC))
+	dbConn := openQueryEngineTestDB(t)
+	clk := &manualClock{now: time.Date(2026, 12, 22, 2, 10, 0, 0, time.UTC)}
 	retained := newMemoryRetainedStore(clk.Now)
 	store := NewSQLStoreWithRetained(dbConn, retained)
 	fs := &faultyStore{inner: store}
-	cat := newFakeCatalog()
-	eval := newFakeEvaluator()
+	cat := baseCatalog()
 
-	// 1. Non-persistable occurrence watch: fail delivery on boot-1, recover on boot-2.
+	curSnap := EvalSnapshot{
+		Columns:             []string{"seq", "epoch", "kind"},
+		Complete:            true,
+		Position:            PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "event_log"}: 1}},
+		OccurrenceEpoch:     "ep-1",
+		LatestOccurrenceSeq: 1,
+	}
+	eval := &mockEvaluator{
+		validateOK: true,
+		wm:         PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "event_log"}: 1}},
+		occWM:      OccurrenceWatermark{Epoch: "ep-1", LatestSeq: 1, OldestRetainedSeq: 1},
+		authFn: func(_ RouteContext, req sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
+			if strings.Contains(req.SQL, "scan_findings") {
+				return sqlshape.AuthorizerFacts{
+					Compiled: true,
+					Reads: []sqlshape.AuthorizerRead{
+						{Schema: "main", Relation: "scan_findings", Column: "id"},
+						{Schema: "main", Relation: "scan_findings", Column: "severity"},
+					},
+				}
+			}
+			return sqlshape.AuthorizerFacts{
+				Compiled: true,
+				Reads: []sqlshape.AuthorizerRead{
+					{Schema: "main", Relation: "events", Column: "seq"},
+					{Schema: "main", Relation: "events", Column: "epoch"},
+					{Schema: "main", Relation: "events", Column: "kind"},
+				},
+			}
+		},
+		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
+			return curSnap, nil
+		},
+	}
+
 	arb := newIdempotentArbiter()
 	eng1 := NewEngine(Config{
 		BootID:        "boot-1",
 		Clock:         clk,
 		Catalog:       cat,
 		Evaluator:     eval,
-		KeyProvider:   fixedKeyProvider{},
+		KeyProvider:   testPendingKeyProvider(),
 		Store:         fs,
 		RetainedStore: retained,
 		Arbiter:       arb,
 	})
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "u1", Role: "coordinator", VisibilityFingerprint: "vis-1"}
 
-	eval.snap = EvalSnapshot{
-		Columns:             []string{"seq", "epoch", "kind"},
-		Complete:            true,
-		Position:            PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "events"}: 1}},
-		OccurrenceEpoch:     "ep-1",
-		LatestOccurrenceSeq: 1,
-	}
 	_, ref, err := eng1.Register(ctx, RegisterInput{
 		WatchID: "w-nonpersist",
 		Handle:  "watch#nonpersist",
@@ -338,24 +379,23 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 		t.Fatalf("Register w-nonpersist failed: err=%v ref=%+v", err, ref)
 	}
 
-	eval.snap = EvalSnapshot{
+	curSnap = EvalSnapshot{
 		Columns:             []string{"seq", "epoch", "kind"},
 		Complete:            true,
-		Position:            PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "events"}: 2}},
+		Position:            PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "event_log"}: 2}},
 		OccurrenceEpoch:     "ep-1",
 		LatestOccurrenceSeq: 2,
 		Rows: []Row{{
-			Values:          []sqlshape.ParamValue{{Kind: sqlshape.ParamInt, Int: 2}, {Kind: sqlshape.ParamText, Text: "ep-1"}, {Kind: sqlshape.ParamText, Text: "SENSITIVE_BODY"}},
+			Values:          []sqlshape.ParamValue{sqlshape.IntParam(2), sqlshape.TextParam("ep-1"), sqlshape.TextParam("SENSITIVE_BODY")},
 			Persistable:     false,
 			OccurrenceEpoch: "ep-1",
 			OccurrenceSeq:   2,
 		}},
 	}
 	arb.failNext = errors.New("delivery failed before restart")
-	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "events"}, Revision: 2})
+	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "event_log"}, Revision: 2})
 	eng1.StepScheduler(ctx)
 
-	// Verify SENSITIVE_BODY never entered watch_query_pending_deliveries.
 	var rawEnv string
 	if err := dbConn.QueryRowContext(ctx, `SELECT envelope_json FROM watch_query_pending_deliveries WHERE watch_id = 'w-nonpersist'`).Scan(&rawEnv); err != nil {
 		t.Fatalf("query pending delivery: %v", err)
@@ -370,7 +410,7 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 		Clock:         clk,
 		Catalog:       cat,
 		Evaluator:     eval,
-		KeyProvider:   fixedKeyProvider{},
+		KeyProvider:   testPendingKeyProvider(),
 		Store:         store,
 		RetainedStore: retained,
 		Arbiter:       arb,
@@ -394,17 +434,18 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 
 	// 2. Persistable watch with screening + ack-loss idempotency via arbiter.
 	arbAck := newIdempotentArbiter()
-	eval.snap = EvalSnapshot{
-		Columns:  []string{"id", "body"},
+	curSnap = EvalSnapshot{
+		Columns:  []string{"id", "severity"},
 		Complete: true,
-		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "tasks"}: 10}},
+		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 10}},
 	}
+	eval.wm = PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 10}}
 	eng3 := NewEngine(Config{
 		BootID:        "boot-3",
 		Clock:         clk,
 		Catalog:       cat,
 		Evaluator:     eval,
-		KeyProvider:   fixedKeyProvider{},
+		KeyProvider:   testPendingKeyProvider(),
 		Store:         fs,
 		RetainedStore: retained,
 		Arbiter:       arbAck,
@@ -415,7 +456,7 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 		Class:   ClassAgent,
 		Route:   route,
 		Request: sqlshape.AnalyzeRequest{
-			SQL:  "SELECT id, body FROM tasks WHERE kind = 'worker' AND state = 'done'",
+			SQL:  "SELECT id, severity FROM scan_findings",
 			Mode: sqlshape.ModeSatisfied,
 		},
 		Repeat: false,
@@ -426,22 +467,21 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 
 	// Present succeeds, CommitPresentation FAILS (ack loss!).
 	fs.failCommitPres = errors.New("sqlite busy on ack")
-	eval.snap = EvalSnapshot{
-		Columns:  []string{"id", "body"},
+	curSnap = EvalSnapshot{
+		Columns:  []string{"id", "severity"},
 		Complete: true,
-		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "tasks"}: 11}},
+		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 11}},
 		Rows: []Row{{
-			Values:      []sqlshape.ParamValue{{Kind: sqlshape.ParamText, Text: "t99"}, {Kind: sqlshape.ParamText, Text: "SECRET_KEY_123"}},
+			Values:      []sqlshape.ParamValue{sqlshape.TextParam("f99"), sqlshape.TextParam("SECRET_KEY_123")},
 			Persistable: true,
 		}},
 	}
-	eng3.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "tasks"}, Revision: 11})
+	eng3.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 11})
 	eng3.StepScheduler(ctx)
 	if arbAck.visibleCount != 1 {
 		t.Fatalf("expected 1 visible presentation before ack loss, got %d", arbAck.visibleCount)
 	}
 
-	// Verify raw SQLite pending delivery holds retained_body_handle, NOT SECRET_KEY_123.
 	if err := dbConn.QueryRowContext(ctx, `SELECT envelope_json FROM watch_query_pending_deliveries WHERE watch_id = 'w-ack-arbiter'`).Scan(&rawEnv); err != nil {
 		t.Fatalf("query ack-loss pending delivery: %v", err)
 	}
@@ -457,7 +497,7 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 		Clock:         clk,
 		Catalog:       cat,
 		Evaluator:     eval,
-		KeyProvider:   fixedKeyProvider{},
+		KeyProvider:   testPendingKeyProvider(),
 		Store:         store,
 		RetainedStore: retained,
 		Arbiter:       arbAck,
@@ -476,19 +516,43 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 }
 
 // TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice verifies Decision 294 #3:
-//   - Failed readmission Authorize and failed CancelWithNoticeAtomic retain ALL
-//     pending visibility/route/catalog facts by default via defer.
-//   - Owed terminal notices (e.g. feeds_own_delivery or authority_lost) are
-//     durably persisted in watch_query_pending_deliveries and delivered on
-//     fresh-engine restart if immediate delivery fails.
+//   - Failed CancelWithNoticeAtomic during authority-loss termination retains
+//     ALL pending visibility/route facts by default via defer.
+//   - Owed terminal notices are durably persisted in watch_query_pending_deliveries
+//     and delivered on fresh-engine restart if immediate delivery fails.
 func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 	ctx := context.Background()
-	dbConn := openWatchDB(t)
-	clk := newFakeClock(time.Date(2026, 12, 22, 2, 20, 0, 0, time.UTC))
+	dbConn := openQueryEngineTestDB(t)
+	clk := &manualClock{now: time.Date(2026, 12, 22, 2, 20, 0, 0, time.UTC)}
 	store := NewSQLStore(dbConn)
 	fs := &faultyStore{inner: store}
-	cat := newFakeCatalog()
-	eval := newFakeEvaluator()
+	cat := baseCatalog()
+
+	revoked := false
+	curSnap := EvalSnapshot{
+		Columns:  []string{"id", "severity"},
+		Complete: true,
+		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}},
+	}
+	eval := &mockEvaluator{
+		validateOK: true,
+		wm:         PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}},
+		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
+			if revoked {
+				return sqlshape.AuthorizerFacts{Compiled: true, Withheld: []string{"scan_findings"}}
+			}
+			return sqlshape.AuthorizerFacts{
+				Compiled: true,
+				Reads: []sqlshape.AuthorizerRead{
+					{Schema: "main", Relation: "scan_findings", Column: "id"},
+					{Schema: "main", Relation: "scan_findings", Column: "severity"},
+				},
+			}
+		},
+		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
+			return curSnap, nil
+		},
+	}
 
 	arb := newIdempotentArbiter()
 	eng1 := NewEngine(Config{
@@ -496,24 +560,19 @@ func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 		Clock:       clk,
 		Catalog:     cat,
 		Evaluator:   eval,
-		KeyProvider: fixedKeyProvider{},
+		KeyProvider: testPendingKeyProvider(),
 		Store:       fs,
 		Arbiter:     arb,
 	})
 
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "u1", Role: "coordinator", VisibilityFingerprint: "vis-1"}
-	eval.snap = EvalSnapshot{
-		Columns:  []string{"id"},
-		Complete: true,
-		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "tasks"}: 1}},
-	}
 	_, ref, err := eng1.Register(ctx, RegisterInput{
 		WatchID: "w-term-notice",
 		Handle:  "watch#term-notice",
 		Class:   ClassAgent,
 		Route:   route,
 		Request: sqlshape.AnalyzeRequest{
-			SQL:  "SELECT id FROM tasks WHERE kind = 'worker' AND state = 'done'",
+			SQL:  "SELECT id, severity FROM scan_findings",
 			Mode: sqlshape.ModeSatisfied,
 		},
 		Repeat: true,
@@ -522,13 +581,10 @@ func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 		t.Fatalf("Register failed: err=%v ref=%+v", err, ref)
 	}
 
-	// 1. Signal a visibility advance + revoke authority, AND inject CancelWithNoticeAtomic failure.
-	// Defer MUST retain PendingVisReason + PendingNewRoute so retry succeeds once store heals!
+	// 1. Signal visibility advance + revoke authority + inject CancelWithNoticeAtomic failure.
 	revokedRoute := route
 	revokedRoute.VisibilityFingerprint = "vis-revoked"
-	eval.authFn = func(_ RouteContext, _ sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
-		return sqlshape.AuthorizerFacts{Compiled: true, Withheld: []string{"tasks"}}, nil
-	}
+	revoked = true
 	fs.failCancel = errors.New("sqlite busy on terminal cancel")
 	eng1.SignalAdvance(AdvanceEvent{
 		Kind:             AdvanceVisibility,
@@ -547,8 +603,7 @@ func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 	}
 
 	// 2. Store heals, but delivery transport fails: terminal state + owed notice
-	// MUST persist durably, and fresh engine on boot-2 MUST deliver the owed
-	// terminal notice!
+	// MUST persist durably, and fresh engine on boot-2 MUST deliver the owed notice!
 	fs.failCancel = nil
 	arb.failNext = errors.New("delivery transport down for terminal notice")
 	eng1.StepScheduler(ctx)
@@ -564,7 +619,7 @@ func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 		Clock:       clk,
 		Catalog:     cat,
 		Evaluator:   eval,
-		KeyProvider: fixedKeyProvider{},
+		KeyProvider: testPendingKeyProvider(),
 		Store:       store,
 		Arbiter:     arb,
 	})

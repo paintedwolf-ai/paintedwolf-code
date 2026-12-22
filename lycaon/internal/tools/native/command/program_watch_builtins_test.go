@@ -124,7 +124,7 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 		Complete: true,
 		Position: queryengine.PositionVector{Entries: map[queryengine.StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}},
 		Rows: []queryengine.Row{{
-			Values:      []sqlshape.ParamValue{{Kind: sqlshape.ParamText, Text: "f1"}, {Kind: sqlshape.ParamText, Text: "open"}},
+			Values:      []sqlshape.ParamValue{sqlshape.TextParam("f1"), sqlshape.TextParam("open")},
 			Persistable: true,
 		}},
 	})
