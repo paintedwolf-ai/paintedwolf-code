@@ -67,7 +67,7 @@ func captureScriptsNameOnlyCatalogFiles(r *invariants.Run) {
 // Each evidence-producing tool the binding declares has an arm in the
 // fingerprint indexer's switch on toolName, and each arm a declared tool.
 func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
-	tools := invariants.YAML(r, "lycaon/config/"+config.EvidenceKinds).Child(r, "tools")
+	tools := invariants.YAML(r, "lycaon/config/"+config.EvidenceKinds.String()).Child(r, "tools")
 	var producers, arms []snib.Item
 	tools.Keys(r)
 	for i := 0; i < len(tools.Node.Content); i += 2 {
