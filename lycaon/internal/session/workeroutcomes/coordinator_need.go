@@ -27,10 +27,11 @@ type WorkerRoundFact struct {
 	ResultID       string
 	CheckpointID   string
 	Result         *api.WorkerResult
-	NextRound      int
-	NextRefused    api.WorkerRoundNextRefused
-	Accounted      bool
-	ChangeState    string
+	NextRound         int
+	NextRefused       api.WorkerRoundNextRefused
+	Accounted         bool
+	ChangeState       string
+	HasPendingOverlay bool
 }
 
 // WorkerCoordinatorNeed is the per-worker derivation from worker records of
@@ -87,7 +88,9 @@ func AssignmentComplete(
 	if leg != "" {
 		return leg == "complete"
 	}
-	return summaryStatus == api.WorkerSummaryStatusComplete || (summaryStatus == "" && jobStatus == api.WorkerStatusComplete)
+	return summaryStatus == api.WorkerSummaryStatusComplete ||
+		summaryStatus == api.WorkerSummaryStatusOpen ||
+		(summaryStatus == "" && jobStatus == api.WorkerStatusComplete)
 }
 
 // WorkerNeedsCoordinator evaluates the host table for one settled worker
@@ -198,7 +201,7 @@ func DeriveWorkerOutcomes(rounds []WorkerRoundFact) []WorkerCoordinatorNeed {
 		unsettled := roundIsUnsettled(r)
 		if unsettled {
 			g.hasUnsettled = true
-		} else if strings.TrimSpace(r.CheckpointID) != "" && strings.TrimSpace(r.ChangeState) == "" {
+		} else if (strings.TrimSpace(r.CheckpointID) != "" || (workerRecordID == "" && r.HasPendingOverlay)) && strings.TrimSpace(r.ChangeState) == "" {
 			if jobID != "" {
 				g.openChangeJobs = append(g.openChangeJobs, jobID)
 			}

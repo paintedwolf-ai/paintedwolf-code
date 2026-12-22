@@ -32,6 +32,7 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 		`SELECT j.id,
 		        COALESCE(j.child_session_id, ''),
 		        j.status,
+		        COALESCE(j.merge_status, ''),
 		        COALESCE(j.result_json, ''),
 		        COALESCE(r.worker_id, ''),
 		        COALESCE(w.name, ''),
@@ -60,15 +61,15 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 	var out []SessionWorkerRoundRow
 	for rows.Next() {
 		var (
-			id, child, status, resultJSON          string
-			workerRecordID, workerName             string
-			closedAt, stopRequestedAt              string
-			ordinal, nextRound                     int
-			settledAt, checkpointID, nextRefused   string
-			resultID, accountedAt, changeState     string
+			id, child, status, mergeStatus, resultJSON string
+			workerRecordID, workerName                 string
+			closedAt, stopRequestedAt                  string
+			ordinal, nextRound                         int
+			settledAt, checkpointID, nextRefused       string
+			resultID, accountedAt, changeState         string
 		)
 		if err := rows.Scan(
-			&id, &child, &status, &resultJSON,
+			&id, &child, &status, &mergeStatus, &resultJSON,
 			&workerRecordID, &workerName, &closedAt, &stopRequestedAt,
 			&ordinal, &settledAt, &checkpointID, &nextRound, &nextRefused,
 			&resultID, &accountedAt, &changeState,
@@ -82,24 +83,26 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 				parsedResult = &res
 			}
 		}
+		jobStatus := api.WorkerStatus(strings.TrimSpace(status))
 		out = append(out, SessionWorkerRoundRow{
 			ChildSessionID: strings.TrimSpace(child),
 			Fact: WorkerRoundFact{
-				WorkerRecordID: strings.TrimSpace(workerRecordID),
-				WorkerHandle:   strings.TrimSpace(workerName),
-				WorkerClosed:   strings.TrimSpace(closedAt) != "",
-				StopRequested:  strings.TrimSpace(stopRequestedAt) != "",
-				JobID:          strings.TrimSpace(id),
-				Round:          ordinal,
-				Settled:        strings.TrimSpace(settledAt) != "",
-				JobStatus:      api.WorkerStatus(strings.TrimSpace(status)),
-				ResultID:       strings.TrimSpace(resultID),
-				CheckpointID:   strings.TrimSpace(checkpointID),
-				Result:         parsedResult,
-				NextRound:      nextRound,
-				NextRefused:    api.WorkerRoundNextRefused(strings.TrimSpace(nextRefused)),
-				Accounted:      strings.TrimSpace(accountedAt) != "",
-				ChangeState:    strings.TrimSpace(changeState),
+				WorkerRecordID:    strings.TrimSpace(workerRecordID),
+				WorkerHandle:      strings.TrimSpace(workerName),
+				WorkerClosed:      strings.TrimSpace(closedAt) != "",
+				StopRequested:     strings.TrimSpace(stopRequestedAt) != "",
+				JobID:             strings.TrimSpace(id),
+				Round:             ordinal,
+				Settled:           strings.TrimSpace(settledAt) != "",
+				JobStatus:         jobStatus,
+				ResultID:          strings.TrimSpace(resultID),
+				CheckpointID:      strings.TrimSpace(checkpointID),
+				Result:            parsedResult,
+				NextRound:         nextRound,
+				NextRefused:       api.WorkerRoundNextRefused(strings.TrimSpace(nextRefused)),
+				Accounted:         strings.TrimSpace(accountedAt) != "",
+				ChangeState:       strings.TrimSpace(changeState),
+				HasPendingOverlay: jobStatus == api.WorkerStatusComplete && strings.TrimSpace(mergeStatus) == string(api.WorkerMergeStatusPending),
 			},
 		})
 	}
