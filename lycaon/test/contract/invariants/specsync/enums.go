@@ -59,13 +59,13 @@ func stringEnumsMatch(r *invariants.Run) {
 		goSide := snib.Side{Name: name + " Go", Items: goEnums[name]}
 		ts, ok := tsEnums[name]
 		if !ok {
-			r.Report("%s has no generated types.ts union", name)
+			r.ReportKey(name, r.Declaration("pkg/api", name).Pos, "%s has no generated types.ts union", name)
 		} else {
 			r.Agree(goSide, snib.Side{Name: name + " types.ts", Items: ts})
 		}
 		_, ok = openAPIEnums[name]
 		if !ok {
-			r.Report("%s has no OpenAPI enum schema", name)
+			r.ReportKey(name, r.Declaration("pkg/api", name).Pos, "%s has no OpenAPI enum schema", name)
 		} else {
 			r.Agree(goSide, snib.Side{Name: name + " OpenAPI", Items: schemas.Child(r, name, "enum").Items(r)})
 		}
@@ -99,7 +99,7 @@ func redactionSourcesMatchTheWire(r *invariants.Run) {
 	}
 	for name, value := range stringConsts(r, redactionSourceIn, "RedactionSource") {
 		if !wire[value] {
-			r.Report("secretmatch.%s = %q has no api.RedactionSource", name, value)
+			r.ReportKey(name, r.Declaration(redactionSourceIn, name).Pos, "secretmatch.%s = %q has no api.RedactionSource", name, value)
 		}
 	}
 }
@@ -109,18 +109,19 @@ var scannerSlotsTS = regexp.MustCompile(`export const SCANNER_SLOTS = \[([^\]]*)
 // Den lists the scanner slots itself so empty slots keep their display order;
 // the list and its order follow Go.
 func scannerSlotsMatchGo(r *invariants.Run) {
-	match := scannerSlotsTS.FindStringSubmatch(r.Text(scannerSlotsPath))
+	text := r.Text(scannerSlotsPath)
+	match := scannerSlotsTS.FindStringSubmatchIndex(text)
 	if match == nil {
 		r.Fatalf("SCANNER_SLOTS not found in %s", scannerSlotsPath)
 	}
 	var den []string
-	for _, part := range strings.Split(match[1], ",") {
+	for _, part := range strings.Split(text[match[2]:match[3]], ",") {
 		if part = strings.Trim(strings.TrimSpace(part), `"`); part != "" {
 			den = append(den, part)
 		}
 	}
 	if goSlots := scancatalog.SlotCategories(); !slices.Equal(den, goSlots) {
-		r.Report("Den SCANNER_SLOTS %v, Go SlotCategories %v; the order is display order", den, goSlots)
+		r.ReportInput(invariants.TextSite(scannerSlotsPath, text, match[0], "SCANNER_SLOTS"), "Den SCANNER_SLOTS %v, Go SlotCategories %v; the order is display order", den, goSlots)
 	}
 }
 
