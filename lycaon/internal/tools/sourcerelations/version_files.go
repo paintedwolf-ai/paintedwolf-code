@@ -117,14 +117,16 @@ func MaterializeVersionFile(
 	if !ok {
 		return "", VersionMeta{}, os.ErrNotExist
 	}
-	if reach != nil && (!reach.AllowedKind(recordrelations.RootKind) || !reach.AllowedRootOwner("source_ledger")) {
-		return "", VersionMeta{}, &toolrejection.ToolReject{
-			Code: "COMMAND_RECORDS_NOT_AVAILABLE",
-			Data: map[string]any{
-				"path":           ref.Display,
-				"records_kind":   string(recordrelations.RootKind),
-				"records_reader": reach.ReaderRole(),
-			},
+	if reach != nil {
+		if ok, _ := reach.CanReadObject(string(recordrelations.SourceChanges), true); !ok {
+			return "", VersionMeta{}, &toolrejection.ToolReject{
+				Code: "COMMAND_RECORDS_NOT_AVAILABLE",
+				Data: map[string]any{
+					"path":           ref.Display,
+					"records_kind":   string(recordrelations.RootKind),
+					"records_reader": reach.ReaderRole(),
+				},
+			}
 		}
 	}
 	root, visible := findVisibleRootByLabel(tctx.Source.Roots, ref.Label)
