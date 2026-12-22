@@ -43,7 +43,7 @@ func AuditModuleImports(ctx context.Context, wasmBytes []byte, policy []WasmImpo
 	if err != nil {
 		return nil, fmt.Errorf("compile wasm for import audit: %w", err)
 	}
-	return AuditCompiledModule(compiled, policy), nil
+	return AuditObservedImports(compiledImports(compiled), policy), nil
 }
 
 // NewConfiguredRuntime constructs the explicitly requested backend (or
