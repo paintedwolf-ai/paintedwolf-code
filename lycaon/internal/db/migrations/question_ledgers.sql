@@ -6,6 +6,13 @@ CREATE TABLE IF NOT EXISTS event_log_state (
     updated_at TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
+-- Permanent record of every minted epoch so ResetEpochTx never reuses an old
+-- epoch (preventing A -> B -> A collisions that would revive old cursors/dedup).
+CREATE TABLE IF NOT EXISTS event_log_epochs (
+    epoch TEXT PRIMARY KEY CHECK (epoch != ''),
+    created_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS event_log (
     global_seq INTEGER PRIMARY KEY AUTOINCREMENT,
     epoch TEXT NOT NULL CHECK (epoch != ''),
@@ -32,20 +39,24 @@ CREATE INDEX IF NOT EXISTS idx_event_log_task
 CREATE INDEX IF NOT EXISTS idx_event_log_requirement
     ON event_log(requirement_id) WHERE requirement_id IS NOT NULL;
 
+-- Per-session, per-epoch, per-permission-scope gap-free sequence cursors so
+-- withholding a permission kind never creates hidden gaps or leaks watermarks.
 CREATE TABLE IF NOT EXISTS event_log_session_cursors (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     epoch TEXT NOT NULL CHECK (epoch != ''),
+    perm_scope TEXT NOT NULL CHECK (perm_scope IN ('session', 'coordination', 'coordination,session')),
     next_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_seq >= 1),
-    PRIMARY KEY (session_id, epoch)
+    PRIMARY KEY (session_id, epoch, perm_scope)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS event_log_session_seq (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     epoch TEXT NOT NULL CHECK (epoch != ''),
+    perm_scope TEXT NOT NULL CHECK (perm_scope IN ('session', 'coordination', 'coordination,session')),
     seq INTEGER NOT NULL CHECK (seq > 0),
     global_seq INTEGER NOT NULL REFERENCES event_log(global_seq) ON DELETE CASCADE,
-    PRIMARY KEY (session_id, epoch, seq),
-    UNIQUE (session_id, global_seq)
+    PRIMARY KEY (session_id, epoch, perm_scope, seq),
+    UNIQUE (session_id, perm_scope, global_seq)
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_event_log_session_seq_global
@@ -61,6 +72,19 @@ CREATE TABLE IF NOT EXISTS event_log_seen (
     source_record_id TEXT NOT NULL CHECK (source_record_id != ''),
     global_seq INTEGER NOT NULL CHECK (global_seq > 0),
     PRIMARY KEY (epoch, kind, task_id_key, round, source_record_id)
+) STRICT, WITHOUT ROWID;
+
+-- Durable reader high-water marks captured at actual task start and settlement
+-- inside the owning transactions, surviving event retention pruning.
+CREATE TABLE IF NOT EXISTS task_event_watermarks (
+    task_id TEXT NOT NULL CHECK (task_id != ''),
+    task_kind TEXT NOT NULL CHECK (task_kind != ''),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    epoch TEXT NOT NULL CHECK (epoch != ''),
+    perm_scope TEXT NOT NULL CHECK (perm_scope IN ('session', 'coordination', 'coordination,session')),
+    started_seq INTEGER NOT NULL CHECK (started_seq >= 0),
+    settled_seq INTEGER CHECK (settled_seq IS NULL OR settled_seq >= started_seq),
+    PRIMARY KEY (task_id, session_id, epoch, perm_scope)
 ) STRICT, WITHOUT ROWID;
 
 -- Immutable decision requests and lifecycle transitions (opened, answered, cleared).

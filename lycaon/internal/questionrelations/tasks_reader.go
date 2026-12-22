@@ -2,7 +2,6 @@ package questionrelations
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -14,8 +13,10 @@ import (
 )
 
 // ReadTasks computes tasks rows inside rc.Tx with kind and id pushdown.
-// Watermarks (started_seq, settled_seq) are strictly scoped to the active
-// event_log epoch so an epoch reset never produces cross-epoch bounds.
+// Watermarks (started_seq, settled_seq) come from durable task_event_watermarks
+// captured at actual start and settlement in the active epoch and reader's
+// permission scope, so pruning never alters bounds and withheld grants never
+// leak watermarks.
 func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.TasksRow, error) {
 	if rc.Tx == nil {
 		return nil, errors.New("questionrelations: read transaction required")
@@ -30,17 +31,24 @@ func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Reques
 	if err != nil {
 		return nil, err
 	}
+	permScope, _ := questionledgers.ResolvePermScope(
+		rc.canReadKind(recordrelations.SessionKind),
+		rc.canReadKind(recordrelations.CoordinationKind),
+	)
+	if !hasEpoch {
+		activeEpoch = ""
+	}
 
 	var out []recordrelations.TasksRow
 	if (kindFilter == "" || kindFilter == "worker") && rc.canReadKind(recordrelations.CoordinationKind) {
-		rows, err := readWorkerTasks(ctx, rc, sessionID, idFilter, activeEpoch, hasEpoch)
+		rows, err := readWorkerTasks(ctx, rc, sessionID, idFilter, activeEpoch, permScope)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, rows...)
 	}
 	if (kindFilter == "" || kindFilter == "scan") && rc.canReadKind(recordrelations.SessionKind) {
-		rows, err := readScanTasks(ctx, rc, sessionID, idFilter, activeEpoch, hasEpoch)
+		rows, err := readScanTasks(ctx, rc, sessionID, idFilter, activeEpoch, permScope)
 		if err != nil {
 			return nil, err
 		}
@@ -49,7 +57,7 @@ func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Reques
 	return out, nil
 }
 
-func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilter, activeEpoch string, hasEpoch bool) ([]recordrelations.TasksRow, error) {
+func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, error) {
 	results, err := workerrecords.ReadWorkerResultsTx(ctx, rc.Tx, sessionID, rc.isWorker(), jobIDFilter)
 	if err != nil {
 		return nil, err
@@ -61,9 +69,12 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 		if err != nil {
 			return nil, fmt.Errorf("map worker status for job %s: %w", r.JobID, err)
 		}
-		startedSeq, settledSeq, err := taskEventSeqBoundsTx(ctx, rc.Tx, sessionID, activeEpoch, hasEpoch, r.JobID, mapped.State == TaskDone)
+		startedSeq, settledSeq, err := questionledgers.ReadTaskWatermarkTx(ctx, rc.Tx, r.JobID, sessionID, activeEpoch, permScope)
 		if err != nil {
 			return nil, err
+		}
+		if mapped.State != TaskDone {
+			settledSeq = nil
 		}
 		acc := int64(0)
 		if r.Accounted {
@@ -92,7 +103,7 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 	return out, nil
 }
 
-func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilter, activeEpoch string, hasEpoch bool) ([]recordrelations.TasksRow, error) {
+func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, error) {
 	query := `
 		SELECT DISTINCT cs.id, cs.status, COALESCE(cs.started_at, '')
 		FROM session_scan_bindings ssb
@@ -122,9 +133,12 @@ func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilte
 		if err != nil {
 			return nil, fmt.Errorf("map scan status for %s: %w", id, err)
 		}
-		startedSeq, settledSeq, err := taskEventSeqBoundsTx(ctx, rc.Tx, sessionID, activeEpoch, hasEpoch, id, mapped.State == TaskDone)
+		startedSeq, settledSeq, err := questionledgers.ReadTaskWatermarkTx(ctx, rc.Tx, id, sessionID, activeEpoch, permScope)
 		if err != nil {
 			return nil, err
+		}
+		if mapped.State != TaskDone {
+			settledSeq = nil
 		}
 		var resultRef *string
 		if mapped.State == TaskDone {
@@ -152,33 +166,6 @@ func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilte
 		})
 	}
 	return out, rows.Err()
-}
-
-func taskEventSeqBoundsTx(ctx context.Context, tx *sql.Tx, sessionID, activeEpoch string, hasEpoch bool, taskID string, done bool) (int64, *int64, error) {
-	if !hasEpoch {
-		return 0, nil, nil
-	}
-	var minSeq, maxSeq sql.NullInt64
-	err := tx.QueryRowContext(ctx, `
-		SELECT MIN(s.seq), MAX(CASE WHEN e.kind IN ('worker_finished', 'scan_finished') THEN s.seq END)
-		FROM event_log_session_seq s
-		JOIN event_log e ON e.global_seq = s.global_seq
-		WHERE s.session_id = ? AND s.epoch = ? AND e.epoch = ? AND e.task_id = ?`,
-		sessionID, activeEpoch, activeEpoch, taskID,
-	).Scan(&minSeq, &maxSeq)
-	if err != nil {
-		return 0, nil, err
-	}
-	var started int64
-	if minSeq.Valid {
-		started = minSeq.Int64
-	}
-	var settled *int64
-	if done && maxSeq.Valid {
-		v := maxSeq.Int64
-		settled = &v
-	}
-	return started, settled, nil
 }
 
 // ReadWorkerDetails computes worker_details rows inside rc.Tx.

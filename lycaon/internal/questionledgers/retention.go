@@ -78,9 +78,9 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 		       ) AS active_reservation
 		FROM event_log_session_seq s
 		JOIN event_log e ON e.global_seq = s.global_seq
-		WHERE s.session_id = ? AND s.epoch = ? AND e.epoch = ?
+		WHERE s.session_id = ? AND s.epoch = ? AND s.perm_scope = ? AND e.epoch = ?
 		ORDER BY s.seq DESC`,
-		sessionID, activeEpoch, activeEpoch,
+		sessionID, activeEpoch, PermScopeAll, activeEpoch,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("query retention candidates: %w", err)
@@ -119,15 +119,13 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 
 	var pruned int64
 	for _, globalSeq := range pruneSeqs {
-		res, err := tx.ExecContext(ctx,
+		if _, err := tx.ExecContext(ctx,
 			`DELETE FROM event_log_session_seq WHERE session_id = ? AND epoch = ? AND global_seq = ?`,
 			sessionID, activeEpoch, globalSeq,
-		)
-		if err != nil {
+		); err != nil {
 			return pruned, fmt.Errorf("delete event_log_session_seq: %w", err)
 		}
-		n, _ := res.RowsAffected()
-		pruned += n
+		pruned++
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM event_log
 			WHERE global_seq = ?

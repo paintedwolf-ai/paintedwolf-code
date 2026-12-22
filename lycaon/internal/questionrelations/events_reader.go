@@ -13,9 +13,10 @@ import (
 )
 
 // ReadEvents reads the reading session's per-session events from event_log
-// inside rc.Tx, strictly scoped to the active epoch (unless an explicit epoch
-// filter is pushed down), refusing unknown kinds, and filtering by catalog
-// permission kinds before projecting rows.
+// inside rc.Tx, strictly intersecting any pushed epoch filter with activeEpoch,
+// refusing unknown kinds, and reading the reader's permission-scoped sequence
+// so withheld grants never create hidden gaps or leak watermarks while
+// preserving stable occurrence identity through ordinary query filtering.
 func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.EventsRow, error) {
 	if rc.Tx == nil {
 		return nil, errors.New("questionrelations: read transaction required")
@@ -32,9 +33,18 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 	if !hasEpoch {
 		return nil, nil
 	}
-	epochFilter := stringFilter(req, "epoch")
-	if epochFilter == "" {
-		epochFilter = activeEpoch
+	if epochFilter := stringFilter(req, "epoch"); epochFilter != "" && epochFilter != activeEpoch {
+		// Intersect with active view: an explicit old or unknown epoch returns
+		// no rows and never overrides activeEpoch.
+		return nil, nil
+	}
+
+	permScope, hasScope := questionledgers.ResolvePermScope(
+		rc.canReadKind(recordrelations.SessionKind),
+		rc.canReadKind(recordrelations.CoordinationKind),
+	)
+	if !hasScope {
+		return nil, nil
 	}
 
 	kindFilter := stringFilter(req, "kind")
@@ -47,8 +57,8 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 	}
 
 	placeholders := make([]string, len(allowedKinds))
-	args := make([]any, 0, 3+len(allowedKinds))
-	args = append(args, sessionID, epochFilter, epochFilter)
+	args := make([]any, 0, 4+len(allowedKinds))
+	args = append(args, sessionID, activeEpoch, permScope, activeEpoch)
 	for i, k := range allowedKinds {
 		placeholders[i] = "?"
 		args = append(args, k)
@@ -59,7 +69,7 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 		       e.task_outcome, e.requirement_state, e.reason
 		FROM event_log_session_seq s
 		JOIN event_log e ON e.global_seq = s.global_seq
-		WHERE s.session_id = ? AND s.epoch = ? AND e.epoch = ?
+		WHERE s.session_id = ? AND s.epoch = ? AND s.perm_scope = ? AND e.epoch = ?
 		  AND e.kind IN (%s)
 		ORDER BY s.seq ASC`, strings.Join(placeholders, ", "))
 

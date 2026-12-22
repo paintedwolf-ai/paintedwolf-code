@@ -58,24 +58,35 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Verify authoritative job, child ownership, and round inside tx.
-	var parentSessionID, jobChildSessionID string
+	// Verify authoritative job, child ownership, and actual worker round inside tx.
+	// Missing or mismatched round associations are rejected rather than coalesced to 0.
+	var parentSessionID, jobChildSessionID, workerChildSessionID string
 	var round int64
 	err = tx.QueryRowContext(ctx, `
 		SELECT COALESCE(j.parent_session_id, ''),
 		       COALESCE(j.child_session_id, ''),
-		       COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id LIMIT 1), 0)
-		FROM worker_jobs j WHERE j.id = ?`,
+		       COALESCE(w.child_session_id, ''),
+		       r.ordinal
+		FROM worker_jobs j
+		JOIN worker_rounds r ON r.job_id = j.id
+		JOIN workers w ON w.id = r.worker_id
+		WHERE j.id = ?`,
 		decision.WorkerID,
-	).Scan(&parentSessionID, &jobChildSessionID, &round)
+	).Scan(&parentSessionID, &jobChildSessionID, &workerChildSessionID, &round)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("decision job %s not found", decision.WorkerID)
+		return fmt.Errorf("decision job %s missing authoritative worker round binding", decision.WorkerID)
 	}
 	if err != nil {
 		return fmt.Errorf("verify decision job %s: %w", decision.WorkerID, err)
 	}
+	if round <= 0 {
+		return fmt.Errorf("decision job %s has invalid round %d", decision.WorkerID, round)
+	}
 	if strings.TrimSpace(jobChildSessionID) != decision.ChildSessionID {
 		return fmt.Errorf("decision job %s does not belong to child session %s", decision.WorkerID, decision.ChildSessionID)
+	}
+	if strings.TrimSpace(workerChildSessionID) != "" && strings.TrimSpace(workerChildSessionID) != decision.ChildSessionID {
+		return fmt.Errorf("decision worker does not match child session %s", decision.ChildSessionID)
 	}
 	ledgerParentID := strings.TrimSpace(parentSessionID)
 	if ledgerParentID == "" {
@@ -92,8 +103,6 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error
 			return decErr
 		}
 		if sameDecisionRequest(existing, decision) {
-			// Idempotent retry: keep the already-assigned decision_id without
-			// writing a duplicate opened transition.
 			if err := tx.Commit(); err != nil {
 				return err
 			}
@@ -103,13 +112,14 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error
 			return nil
 		}
 		// Replacing an active decision clears the superseded decision first.
-		if strings.TrimSpace(existing.DecisionID) != "" {
-			if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, existing.DecisionID, questionledgers.DecisionCleared, "", now); err != nil {
-				return err
-			}
-			if existing.WorkerID == decision.WorkerID {
-				retryOf = existing.DecisionID
-			}
+		if strings.TrimSpace(existing.DecisionID) == "" {
+			return fmt.Errorf("active decision for child %s missing decision_id", decision.ChildSessionID)
+		}
+		if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, existing.DecisionID, questionledgers.DecisionCleared, "", now); err != nil {
+			return err
+		}
+		if existing.WorkerID == decision.WorkerID {
+			retryOf = existing.DecisionID
 		}
 	case !db.IsNoRows(getErr):
 		return getErr
@@ -199,6 +209,66 @@ func (s *SQL) GetByJob(ctx context.Context, jobID string) (api.WorkerDecisionReq
 	return decodeStoredDecision(row.ChildSessionID, row.JobID, row.DecisionJson)
 }
 
+// ClearDecision clears the active decision for childSessionID only if its
+// decision_id matches expectedDecisionID inside the transaction (CAS). A
+// delayed clear of a superseded decision returns (false, nil) and leaves the
+// current replacement open. Corrupt active data fails with an error.
+func (s *SQL) ClearDecision(ctx context.Context, childSessionID, expectedDecisionID string) (bool, error) {
+	if s == nil || s.queries == nil || s.db == nil {
+		return false, fmt.Errorf("decision store not configured")
+	}
+	childID := strings.TrimSpace(childSessionID)
+	expectedID := strings.TrimSpace(expectedDecisionID)
+	if childID == "" || expectedID == "" {
+		return false, fmt.Errorf("decision clear requires child_session_id and expected decision_id")
+	}
+
+	now := time.Now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	q := s.queries.WithTx(tx)
+	row, getErr := q.GetWorkerDecision(ctx, childID)
+	if db.IsNoRows(getErr) {
+		return false, nil
+	}
+	if getErr != nil {
+		return false, getErr
+	}
+	active, _, decErr := decodeStoredDecision(row.ChildSessionID, row.JobID, row.DecisionJson)
+	if decErr != nil {
+		return false, decErr
+	}
+	if strings.TrimSpace(active.DecisionID) == "" {
+		return false, fmt.Errorf("active decision for child %s missing decision_id", childID)
+	}
+	if strings.TrimSpace(active.DecisionID) != expectedID {
+		// Delayed clear for a different/superseded request: leave active open.
+		return false, nil
+	}
+
+	if err := q.DeleteWorkerDecision(ctx, childID); err != nil {
+		return false, err
+	}
+	if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, expectedID, questionledgers.DecisionCleared, "", now); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	if s.onClear != nil {
+		s.onClear(ctx, childID)
+	}
+	return true, nil
+}
+
+// Clear performs deliberate child-session teardown, clearing any active
+// decision for childSessionID. Corrupt active data fails with an error rather
+// than being silently discarded. For request-specific cancellation, use
+// ClearDecision with the expected decision_id.
 func (s *SQL) Clear(ctx context.Context, childSessionID string) error {
 	if s == nil || s.queries == nil || s.db == nil {
 		return fmt.Errorf("decision store not configured")
@@ -214,11 +284,14 @@ func (s *SQL) Clear(ctx context.Context, childSessionID string) error {
 	q := s.queries.WithTx(tx)
 	var activeDecisionID string
 	row, getErr := q.GetWorkerDecision(ctx, childID)
-	if getErr == nil {
-		if dec, _, decErr := decodeStoredDecision(row.ChildSessionID, row.JobID, row.DecisionJson); decErr == nil {
-			activeDecisionID = strings.TrimSpace(dec.DecisionID)
+	switch {
+	case getErr == nil:
+		dec, _, decErr := decodeStoredDecision(row.ChildSessionID, row.JobID, row.DecisionJson)
+		if decErr != nil {
+			return decErr
 		}
-	} else if !db.IsNoRows(getErr) {
+		activeDecisionID = strings.TrimSpace(dec.DecisionID)
+	case !db.IsNoRows(getErr):
 		return getErr
 	}
 

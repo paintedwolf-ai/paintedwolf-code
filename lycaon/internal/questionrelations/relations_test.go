@@ -290,17 +290,150 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 	if len(evs) != 1 || evs[0].Epoch != newEpoch || evs[0].Seq != 1 || evs[0].Kind != "notice" {
 		t.Fatalf("ReadEvents = %+v, want 1 row in %q at seq=1", evs, newEpoch)
 	}
+	// Explicit old epoch equality must intersect the active view (return 0 rows, never override activeEpoch).
+	oldEvs, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"epoch": "zzzz-old-epoch"}})
+	if err != nil || len(oldEvs) != 0 {
+		t.Fatalf("ReadEvents(epoch=old) = (%+v, %v), want 0 rows (intersection with active view)", oldEvs, err)
+	}
 	// Unknown kind filter must be refused.
 	if _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "unknown_kind"}}); err == nil {
 		t.Fatal("ReadEvents accepted unknown kind filter, want error")
 	}
-	// Task watermarks must not pick up old-epoch worker_finished as settled_seq.
+	// Task watermarks must not pick up old-epoch events across reset.
 	tasks, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
 	if err != nil || len(tasks) != 1 {
 		t.Fatalf("ReadTasks = (%+v, %v), want 1 task", tasks, err)
 	}
-	if tasks[0].StartedSeq != 1 || tasks[0].SettledSeq != nil {
-		t.Fatalf("task watermarks = (started=%d, settled=%v), want started=1 settled=nil (no cross-epoch bound)", tasks[0].StartedSeq, tasks[0].SettledSeq)
+	if tasks[0].StartedSeq != 0 || tasks[0].SettledSeq != nil {
+		t.Fatalf("task watermarks = (started=%d, settled=%v), want started=0 settled=nil (no cross-epoch bound)", tasks[0].StartedSeq, tasks[0].SettledSeq)
+	}
+}
+
+func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSurvivePruning(t *testing.T) {
+	ctx := context.Background()
+	store := openTestDB(t)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	seedSession(t, store, "coord-1", "")
+	seedSession(t, store, "worker-1", "coord-1")
+	if _, err := store.ExecContext(ctx, `
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
+		VALUES ('job-1', ?, 'coord-1', 'worker-1', 'implementer', '', '', 'complete', ?)`,
+		testdbseed.DefaultProjectID, now); err != nil {
+		testutil.FailErr(t, "seed job-1", err)
+	}
+	for _, sid := range []string{"scan-1", "scan-2"} {
+		if _, err := store.ExecContext(ctx, `
+			INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at, reuse_key)
+			VALUES (?, '/tmp/s', '["security"]', 'complete', ?, ?)`, sid, now, "rk-"+sid); err != nil {
+			testutil.FailErr(t, "seed scan", err)
+		}
+		if _, err := store.ExecContext(ctx, `
+			INSERT INTO session_scan_bindings (session_id, scan_id, created_at) VALUES ('coord-1', ?, ?)`, sid, now); err != nil {
+			testutil.FailErr(t, "bind scan", err)
+		}
+	}
+
+	wtx, err := store.BeginTx(ctx, nil)
+	if err != nil {
+		testutil.FailErr(t, "begin write tx", err)
+	}
+	// 1. Unrelated event BEFORE job-1 starts (session-kind scan-1 -> seq 1).
+	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
+		Kind: "scan_finished", TaskID: "scan-1", SourceRecordID: "scan-1", TaskOutcome: "succeeded",
+	}); err != nil {
+		testutil.FailErr(t, "append scan-1", err)
+	}
+	// 2. Capture job-1 start watermark at actual start (started_seq = 1 under full grants).
+	if err := questionledgers.RecordTaskStartedTx(ctx, wtx, "worker", "job-1"); err != nil {
+		testutil.FailErr(t, "record task start", err)
+	}
+	// 3. Unrelated event AFTER job-1 started and BEFORE job-1's first event (scan-2 -> seq 2).
+	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
+		Kind: "scan_finished", TaskID: "scan-2", SourceRecordID: "scan-2", TaskOutcome: "succeeded",
+	}); err != nil {
+		testutil.FailErr(t, "append scan-2", err)
+	}
+	// 4. First event of job-1 is completion itself (worker_finished -> seq 3 under full grants), then settle watermark.
+	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
+		Kind: "worker_finished", TaskID: "job-1", Round: 1, SourceRecordID: "res-1", TaskOutcome: "succeeded",
+	}); err != nil {
+		testutil.FailErr(t, "append worker_finished", err)
+	}
+	if err := questionledgers.RecordTaskSettledTx(ctx, wtx, "worker", "job-1"); err != nil {
+		testutil.FailErr(t, "record task settled", err)
+	}
+	// 5. Interleaved coordination notice (seq 4 under full grants) + another scan? Check session-only grant!
+	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
+		Kind: "notice", TaskID: "job-1", Round: 1, SourceRecordID: "notice-1",
+	}); err != nil {
+		testutil.FailErr(t, "append notice-1", err)
+	}
+	if err := wtx.Commit(); err != nil {
+		testutil.FailErr(t, "commit", err)
+	}
+
+	// Read with ONLY SessionKind permitted (CoordinationKind withheld):
+	// must see scan-1 (seq 1) and scan-2 (seq 2) with ZERO hidden gaps or watermark leakage!
+	rtx, err := store.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		testutil.FailErr(t, "begin read tx", err)
+	}
+	sessionOnlyRC := questionrelations.ReaderContext{
+		Tx: rtx,
+		Reach: recordrelations.Reach{
+			Kinds:    map[recordrelations.Kind]bool{recordrelations.SessionKind: true},
+			Topology: recordrelations.Topology{SessionID: "coord-1"},
+		},
+	}
+	sessEvs, err := questionrelations.ReadEvents(ctx, sessionOnlyRC, recordrelations.Request{})
+	if err != nil {
+		testutil.FailErr(t, "read session-only events", err)
+	}
+	if len(sessEvs) != 2 || sessEvs[0].Seq != 1 || sessEvs[1].Seq != 2 {
+		t.Fatalf("session-only events = %+v, want gapless seq [1, 2]", sessEvs)
+	}
+
+	// Under full grants, ordinary query filtering (kind = 'notice') preserves stable seq (4, not renumbered to 1).
+	fullRC := questionrelations.ReaderContext{
+		Tx:    rtx,
+		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
+	}
+	noticeEvs, err := questionrelations.ReadEvents(ctx, fullRC, recordrelations.Request{Equal: map[string]any{"kind": "notice"}})
+	if err != nil || len(noticeEvs) != 1 || noticeEvs[0].Seq != 4 {
+		t.Fatalf("filtered notice event = (%+v, %v), want stable seq=4", noticeEvs, err)
+	}
+
+	// Task watermarks under full grants: started_seq = 1, settled_seq = 3
+	// (so events WHERE seq > started_seq discovers unrelated scan-2 at seq=2 before job-1's first event!).
+	tasks, err := questionrelations.ReadTasks(ctx, fullRC, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
+	if err != nil || len(tasks) != 1 || tasks[0].StartedSeq != 1 || tasks[0].SettledSeq == nil || *tasks[0].SettledSeq != 3 {
+		t.Fatalf("job-1 watermarks = %+v, want started_seq=1 settled_seq=3", tasks)
+	}
+	_ = rtx.Rollback()
+
+	// Prune settled events down to 1 row: job-1's durable watermarks (1, 3) must survive unchanged!
+	ptx, err := store.BeginTx(ctx, nil)
+	if err != nil {
+		testutil.FailErr(t, "begin prune tx", err)
+	}
+	if _, err := questionledgers.PruneSettledEventsTx(ctx, ptx, "coord-1", questionledgers.RetentionOptions{Limit: 1}); err != nil {
+		testutil.FailErr(t, "prune", err)
+	}
+	if err := ptx.Commit(); err != nil {
+		testutil.FailErr(t, "commit prune", err)
+	}
+
+	rtx2, err := store.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		testutil.FailErr(t, "begin read tx 2", err)
+	}
+	defer func() { _ = rtx2.Rollback() }()
+	tasksAfterPrune, err := questionrelations.ReadTasks(ctx, questionrelations.ReaderContext{
+		Tx:    rtx2,
+		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
+	}, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
+	if err != nil || len(tasksAfterPrune) != 1 || tasksAfterPrune[0].StartedSeq != 1 || tasksAfterPrune[0].SettledSeq == nil || *tasksAfterPrune[0].SettledSeq != 3 {
+		t.Fatalf("job-1 watermarks after prune = %+v, want unchanged started_seq=1 settled_seq=3", tasksAfterPrune)
 	}
 }
 

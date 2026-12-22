@@ -268,6 +268,11 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 	if newEpoch == oldEpoch || !(newEpoch < oldEpoch) {
 		t.Fatalf("epoch control failed: old=%q new=%q", oldEpoch, newEpoch)
 	}
+	// Control: reusing a previously active epoch (A -> B -> A) must be refused
+	// so prior cursors and dedup keys are never revived.
+	if _, err := questionledgers.ResetEpochTx(ctx, tx, oldEpoch); !errors.Is(err, questionledgers.ErrEpochAlreadyUsed) {
+		t.Fatalf("reusing old epoch %q err = %v, want ErrEpochAlreadyUsed", oldEpoch, err)
+	}
 
 	// New epoch reuses seq 1, 2, 3.
 	for i := 1; i <= 3; i++ {

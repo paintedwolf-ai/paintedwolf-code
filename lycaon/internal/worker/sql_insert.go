@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,13 +20,20 @@ func (e *ReviewAssignmentActiveError) Error() string {
 	return "review assignment already has active job " + e.JobID
 }
 
-// InsertTask inserts a worker job row.
+// InsertTask inserts a worker job row and captures its reader start watermark
+// in the same transaction.
 func (s *SQLStore) InsertTask(ctx context.Context, task api.WorkerTask) error {
 	if task.ID == "" {
 		task.ID = uuid.NewString()
 	}
-	return s.mutateInTx(ctx, task.ID, func(q *db.Queries) error {
-		return insertTask(ctx, q, task)
+	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		if err := insertTask(ctx, q, task); err != nil {
+			return err
+		}
+		if err := questionledgers.RecordTaskStartedTx(ctx, tx, "worker", task.ID); err != nil {
+			return err
+		}
+		return s.emitJobTx(ctx, tx, task.ID)
 	})
 }
 

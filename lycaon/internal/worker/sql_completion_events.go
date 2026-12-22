@@ -46,6 +46,9 @@ func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resu
 	}); err != nil {
 		return err
 	}
+	if err := questionledgers.RecordTaskSettledTx(ctx, tx, "worker", jobID); err != nil {
+		return err
+	}
 
 	if hasOverlay && strings.TrimSpace(summaryStatus) == string(api.WorkerSummaryStatusComplete) {
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
