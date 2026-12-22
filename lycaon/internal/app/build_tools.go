@@ -355,7 +355,7 @@ func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 }
 
 func (b *serveBuilder) resolveSessionToolProfile(ctx context.Context, sessionID string) (string, bool) {
-	if b.agents == nil || b.agents.Registry == nil {
+	if b.agents.Registry == nil {
 		return "", false
 	}
 	agentType := orchestration.ProfileCoordinator
@@ -416,7 +416,7 @@ func evaluateCoordinationRuleDenial(ctx context.Context, gate hitl.ApprovalGate,
 
 func (b *serveBuilder) coordinationRecordsAuthority() (*workeradmission.CoordinationRecordsGate, *workerops.CoordinationDeniedTracker) {
 	checkRuleDenial := func(ctx context.Context, projectID, sessionID, rootSessionID, _ string) (*workeradmission.CoordinationRuleDenial, error) {
-		if b.execution == nil || b.execution.Host == nil || b.execution.Host.Authority == nil {
+		if b.execution.Host == nil || b.execution.Host.Authority == nil {
 			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
 		}
 		return evaluateCoordinationRuleDenial(ctx, b.execution.Host.Authority.ApprovalGate(), projectID, sessionID, rootSessionID)
@@ -428,7 +428,7 @@ func (b *serveBuilder) coordinationRecordsAuthority() (*workeradmission.Coordina
 	}
 	gate := &workeradmission.CoordinationRecordsGate{
 		ProfileAllowsCoordination: func(ctx context.Context, sessionID, profileID string) (bool, bool) {
-			if b.execution == nil || b.execution.Host == nil || b.execution.Host.Boundary == nil {
+			if b.execution.Host == nil || b.execution.Host.Boundary == nil {
 				return false, false
 			}
 			reach, ok := b.execution.Host.Boundary.ProfileRecordsReach(ctx, sessionID, profileID, recordrelations.Topology{})
@@ -438,7 +438,7 @@ func (b *serveBuilder) coordinationRecordsAuthority() (*workeradmission.Coordina
 			return reach.AllowedKind(recordrelations.CoordinationKind), true
 		},
 		ResolveAgentProfile: func(agentType string) (string, bool) {
-			if b.agents == nil || b.agents.Registry == nil {
+			if b.agents.Registry == nil {
 				return "", false
 			}
 			def, err := b.agents.Registry.Get(agentType)

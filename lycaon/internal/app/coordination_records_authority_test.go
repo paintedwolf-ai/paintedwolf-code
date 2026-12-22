@@ -69,7 +69,7 @@ func TestEvaluateCoordinationRuleDenialDistinguishesToolDenyAndBackendErrors(t *
 
 func TestResolveSessionToolProfileDefaultsToCoordinator(t *testing.T) {
 	b := &serveBuilder{
-		agents: &configuration.Agents{Registry: orchestrationtest.Registry(t)},
+		agents: configuration.Agents{Registry: orchestrationtest.Registry(t)},
 	}
 	profile, ok := b.resolveSessionToolProfile(t.Context(), "")
 	if !ok || profile == "" {

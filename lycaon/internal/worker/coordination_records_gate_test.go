@@ -155,7 +155,14 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 	coordActor := workerrecords.Actor{SessionID: "coord-sess", Role: workerrecords.RoleCoordinator, PrincipalID: "coord-sess"}
 	wRec, err := records.Resolve(ctx, coordActor, "w-live")
 	testutil.FailErr(t, "resolve w-live", err)
-	workerActor := workerrecords.Actor{SessionID: wRec.ChildSessionID, Role: workerrecords.RoleWorker, PrincipalID: wRec.ChildSessionID}
+	childID := wRec.ChildSessionID
+	if childID == "" {
+		childID = "child-live"
+		testdbseed.InsertChildSession(t, sqlDB, childID, "coord-sess")
+		_, err = sqlDB.ExecContext(ctx, `UPDATE workers SET child_session_id = ? WHERE id = ?`, childID, wRec.ID)
+		testutil.FailErr(t, "bind child session for w-live", err)
+	}
+	workerActor := workerrecords.Actor{SessionID: childID, Role: workerrecords.RoleWorker, PrincipalID: childID}
 	_, err = records.AppendMessage(ctx, workerActor, workerrecords.Op{ID: "msg-1"}, wRec.ID, workerrecords.MessageSpec{Body: "Finding ready."})
 	testutil.FailErr(t, "append worker message", err)
 

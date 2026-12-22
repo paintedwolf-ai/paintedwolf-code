@@ -3,6 +3,7 @@ package workerops
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -17,15 +18,18 @@ import (
 )
 
 type coordinationDeniedRecord struct {
-	pendingRuleName  string
-	pendingRuleScope string
-	deliveredKey     string
+	PendingRuleName  string `json:"pending_rule_name,omitempty"`
+	PendingRuleScope string `json:"pending_rule_scope,omitempty"`
+	DeliveredKey     string `json:"delivered_key,omitempty"`
 }
+
+const coordinationDeniedMetaPrefix = "coordination_denied_notice:"
 
 // CoordinationDeniedTracker tracks observed coordination-records deny
 // transitions per coordinator session and delivers the host notice once on the
 // next successful coordinator turn, using authoritative worker state counts.
-// When DB is configured, transitions and delivery keys persist across restarts.
+// When DB is configured, transitions and delivery keys persist in store_meta
+// across restarts.
 type CoordinationDeniedTracker struct {
 	DB              *db.Store
 	Reader          Reader
@@ -37,12 +41,19 @@ type CoordinationDeniedTracker struct {
 
 func (t *CoordinationDeniedTracker) loadStateLocked(ctx context.Context, sessionID string) (*coordinationDeniedRecord, error) {
 	if t.DB != nil {
-		var rec coordinationDeniedRecord
+		var raw string
 		err := t.DB.QueryRowContext(ctx,
-			`SELECT pending_rule_name, pending_rule_scope, delivered_key FROM coordination_denied_notices WHERE session_id = ?`,
-			sessionID,
-		).Scan(&rec.pendingRuleName, &rec.pendingRuleScope, &rec.deliveredKey)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			`SELECT value FROM store_meta WHERE key = ?`,
+			coordinationDeniedMetaPrefix+sessionID,
+		).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return &coordinationDeniedRecord{}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		var rec coordinationDeniedRecord
+		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
 			return nil, err
 		}
 		return &rec, nil
@@ -62,14 +73,19 @@ func (t *CoordinationDeniedTracker) saveStateLocked(ctx context.Context, session
 	if t.DB == nil {
 		return nil
 	}
-	_, err := t.DB.ExecContext(ctx,
-		`INSERT INTO coordination_denied_notices (session_id, pending_rule_name, pending_rule_scope, delivered_key)
-		 VALUES (?, ?, ?, ?)
-		 ON CONFLICT(session_id) DO UPDATE SET
-		   pending_rule_name = excluded.pending_rule_name,
-		   pending_rule_scope = excluded.pending_rule_scope,
-		   delivered_key = excluded.delivered_key`,
-		sessionID, st.pendingRuleName, st.pendingRuleScope, st.deliveredKey,
+	key := coordinationDeniedMetaPrefix + sessionID
+	if st.PendingRuleName == "" && st.PendingRuleScope == "" && st.DeliveredKey == "" {
+		_, err := t.DB.ExecContext(ctx, `DELETE FROM store_meta WHERE key = ?`, key)
+		return err
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	_, err = t.DB.ExecContext(ctx,
+		`INSERT INTO store_meta (key, value) VALUES (?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		key, string(raw),
 	)
 	return err
 }
@@ -102,11 +118,11 @@ func (t *CoordinationDeniedTracker) recordObservedDenial(ctx context.Context, se
 	if err != nil {
 		return err
 	}
-	if st.deliveredKey == key {
+	if st.DeliveredKey == key {
 		return nil
 	}
-	st.pendingRuleName = ruleName
-	st.pendingRuleScope = ruleScope
+	st.PendingRuleName = ruleName
+	st.PendingRuleScope = ruleScope
 	return t.saveStateLocked(ctx, sessionID, st)
 }
 
@@ -164,28 +180,28 @@ func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Contex
 		// If a denial was observed earlier while workers were open and has not
 		// yet been delivered, still deliver that observed transition once;
 		// otherwise clear the episode so a future denial will notify again.
-		if st.pendingRuleName == "" {
-			if st.deliveredKey != "" {
-				st.deliveredKey = ""
+		if st.PendingRuleName == "" {
+			if st.DeliveredKey != "" {
+				st.DeliveredKey = ""
 				if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
 					return inject.CoordinationDeniedNotice{}, "", false, err
 				}
 			}
 			return inject.CoordinationDeniedNotice{}, "", false, nil
 		}
-		key := denialKey(st.pendingRuleName, st.pendingRuleScope)
-		if st.deliveredKey == key {
-			st.pendingRuleName = ""
-			st.pendingRuleScope = ""
-			st.deliveredKey = ""
+		key := denialKey(st.PendingRuleName, st.PendingRuleScope)
+		if st.DeliveredKey == key {
+			st.PendingRuleName = ""
+			st.PendingRuleScope = ""
+			st.DeliveredKey = ""
 			if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
 				return inject.CoordinationDeniedNotice{}, "", false, err
 			}
 			return inject.CoordinationDeniedNotice{}, "", false, nil
 		}
 		return inject.CoordinationDeniedNotice{
-			RuleName:       st.pendingRuleName,
-			RuleScope:      st.pendingRuleScope,
+			RuleName:       st.PendingRuleName,
+			RuleScope:      st.PendingRuleScope,
 			RunningWorkers: running,
 			OpenWorkers:    open,
 		}, key, true, nil
@@ -194,15 +210,15 @@ func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Contex
 	ruleName := denial.RuleName()
 	ruleScope := strings.TrimSpace(denial.Scope)
 	key := denialKey(ruleName, ruleScope)
-	if st.deliveredKey == key {
+	if st.DeliveredKey == key {
 		return inject.CoordinationDeniedNotice{}, "", false, nil
 	}
-	if running == 0 && open == 0 && st.pendingRuleName == "" {
+	if running == 0 && open == 0 && st.PendingRuleName == "" {
 		return inject.CoordinationDeniedNotice{}, "", false, nil
 	}
-	if st.pendingRuleName != ruleName || st.pendingRuleScope != ruleScope {
-		st.pendingRuleName = ruleName
-		st.pendingRuleScope = ruleScope
+	if st.PendingRuleName != ruleName || st.PendingRuleScope != ruleScope {
+		st.PendingRuleName = ruleName
+		st.PendingRuleScope = ruleScope
 		if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
 			return inject.CoordinationDeniedNotice{}, "", false, err
 		}
@@ -229,10 +245,10 @@ func (t *CoordinationDeniedTracker) CommitCoordinationDenied(ctx context.Context
 	if err != nil {
 		return err
 	}
-	st.deliveredKey = deliveryKey
-	if denialKey(st.pendingRuleName, st.pendingRuleScope) == deliveryKey {
-		st.pendingRuleName = ""
-		st.pendingRuleScope = ""
+	st.DeliveredKey = deliveryKey
+	if denialKey(st.PendingRuleName, st.PendingRuleScope) == deliveryKey {
+		st.PendingRuleName = ""
+		st.PendingRuleScope = ""
 	}
 	return t.saveStateLocked(ctx, sessionID, st)
 }

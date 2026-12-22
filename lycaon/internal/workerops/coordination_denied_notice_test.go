@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -240,9 +241,14 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 	denied = true
 	testutil.FailErr(t, "observe denial while open", restarted.ObserveDenial(ctx, sess.ProjectID, sess.ID))
 
-	// All workers finish and close before the next coordinator turn.
+	// All workers finish, settle their rounds, and close before the next coordinator turn.
 	for _, id := range []string{"job-w1", "job-w2", "job-w3", "job-w4", "job-w5"} {
 		f.jobs[id] = &api.WorkerTask{ID: id, Status: api.WorkerStatusComplete}
+		_, err = db.New(f.db).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+			SettledAt: db.NullString(now()),
+			JobID:     id,
+		})
+		testutil.FailErr(t, "settle round "+id, err)
 	}
 	for i, wid := range []string{w1, w2, w3, w4, w5} {
 		_, err = f.records.Close(ctx, f.coord, workerrecords.Op{ID: "close-" + string(rune('a'+i))}, wid, "done")
