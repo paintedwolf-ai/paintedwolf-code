@@ -7,6 +7,7 @@ import {
   indentMore,
   insertNewlineAndIndent,
 } from "@codemirror/commands";
+import { forceParsing } from "@codemirror/language";
 import { EditorSelection, Transaction } from "@codemirror/state";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
@@ -364,6 +365,8 @@ describe("FilesEditor Source-Native Editable Pretty Integration (Decisions 004 &
     render(() => <FilesEditor {...props} />);
     const view = getFilesEditorView(PROJECT, buf.key)!;
     expect(prettyOutcomeOf(view.state).kind).toBe("active");
+    // Python layout follows the syntax tree, whose first-paint parse is frame-budgeted.
+    expect(forceParsing(view, view.state.doc.length, Infinity)).toBe(true);
     expect(view.dom.querySelectorAll(".pw-pretty-break").length).toBeGreaterThan(0);
   });
 });
