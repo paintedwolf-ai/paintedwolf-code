@@ -249,9 +249,18 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 		}
 		m.End()
 		// Each argument given a value that is not text is refused with that
-		// argument as the subject, before any reader runs.
+		// argument as the subject, before any reader runs. Optional arguments
+		// (not in Requires) accept NULL.
+		reqCols := map[string]bool{}
+		for _, q := range rel.Requires {
+			reqCols[q.Column] = true
+		}
 		for i, arg := range rel.Arguments {
-			for _, bad := range []string{"NULL", "7", "x'00'"} {
+			badValues := []string{"7", "x'00'"}
+			if reqCols[arg] {
+				badValues = append([]string{"NULL"}, badValues...)
+			}
+			for _, bad := range badValues {
 				malformed := slices.Clone(values)
 				malformed[i] = bad
 				m.Begin(ctx)

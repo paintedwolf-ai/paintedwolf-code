@@ -81,7 +81,7 @@ relations:
       - { field: recall.Result.removed, drop: derived }
       - { field: recall.Result.facets, drop: derived }
       - { field: recall.Result.truncated, drop: paging }
-      - { field: recall.Result.issues, drop: unhomed }
+      - { field: recall.Result.issues, drop: prose }
       - { field: recall.Result.next_action, drop: prose }
       - { field: recall.Result.receipt, drop: receipt }
       - { field: recall.Result.next_request, drop: paging }
@@ -313,8 +313,17 @@ relations:
     completeness: delivery_only
     result_untyped_until: SD10
 
+  scan_passes:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: delivery_only
+    reader: none
   scan_runs:
-    database: records
+    database: root
     kind: root
     owner: scans
     evidence: { kind: none }
@@ -326,74 +335,128 @@ relations:
       - { field: toolapi.ListScansResponse.count, drop: derived }
       - { field: toolapi.ListScansResponse.hint_code, drop: prose }
       - { field: toolapi.ListScansResponse.hint, drop: prose }
-      - { field: api.CodeScan.detail_pruned_at, drop: unhomed }
       - { field: api.CodeScan.id, column: scan_id }
-      - { field: api.CodeScan.categories, drop: unhomed }
       - { field: api.CodeScan.scanner_id, column: scanner }
-      - { field: api.CodeScan.runtime, drop: unhomed }
-      - { field: api.CodeScan.progress, drop: unhomed }
-      - { field: api.CodeScan.delta, drop: unhomed }
-      - { field: api.CodeScan.long_running_at, drop: unhomed }
+      - { field: api.CodeScan.runtime, drop: derived }
+      - { field: api.CodeScan.progress, drop: derived }
+      - { field: api.CodeScan.delta, drop: derived }
       - { field: api.CodeScan.long_running, drop: derived }
       - { field: api.CodeScan.status, column: state }
       - { field: api.CodeScan.assessment_id, column: pass_id }
-      - { field: api.CodeScan.finding_set_id, drop: unhomed }
-      - { field: api.CodeScan.target_paths, drop: unhomed }
-      - { field: api.CodeScan.deleted_paths, drop: unhomed }
       - { field: api.CodeScan.coverage_status, column: coverage_state }
-      - { field: api.CodeScan.execution_fingerprint, drop: unhomed }
-      - { field: api.CodeScan.execution_manifest, drop: unhomed }
-      - { field: api.CodeScan.source_capture_quality, drop: unhomed }
-      - { field: api.CodeScan.source_admission_mode, drop: unhomed }
-      - { field: api.CodeScan.findings_stored, drop: unhomed }
-      - { field: api.CodeScan.findings_merged, drop: unhomed }
+      - { field: api.CodeScan.execution_manifest, drop: derived }
       - { field: api.CodeScan.findings_by_kind, drop: derived }
-      - { field: api.CodeScan.unmapped_count, drop: unhomed }
-      - { field: api.CodeScan.top_locations, drop: unhomed }
-      - { field: api.CodeScan.agent_budget, drop: unhomed }
-      - { field: api.CodeScan.scan_scope, drop: unhomed }
-      - { field: api.CodeScan.supported_query_filters, drop: unhomed }
-      - { field: api.CodeScan.guidance, drop: unhomed }
+      - { field: api.CodeScan.unmapped_count, drop: derived }
+      - { field: api.CodeScan.top_locations, drop: derived }
+      - { field: api.CodeScan.agent_budget, drop: paging }
+      - { field: api.CodeScan.supported_query_filters, drop: prose }
+      - { field: api.CodeScan.guidance, drop: prose }
       - { field: api.CodeScan.findings, drop: related }
       - { field: api.CodeScan.ignored, drop: related }
       - { field: api.CodeScan.warnings, drop: related }
       - { field: api.CodeScan.warning_summary, drop: derived }
-      - { field: api.CodeScan.result, drop: unhomed }
-      - { field: api.CodeScan.delegation_id, drop: unhomed }
-      - { field: api.CodeScan.session_id, drop: unhomed }
-      - { field: api.CodeScan.trigger, drop: unhomed }
+      - { field: api.CodeScan.result, drop: related }
       - { field: toolapi.ScanPackPerScan.coverage_status, column: coverage_state }
       - { field: toolapi.ScanPackPerScan.error, column: error }
       - { field: toolapi.ScanPackToolResult.error, column: error }
   scan_findings:
-    database: records
+    database: root
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [scan_id, fingerprint], content: [rule_id, summary] }
     untrusted: [summary]
     persistable: true
     completeness: delivery_only
-    result_untyped_until: SD11
+    fields:
+      - { field: api.ScanQueryResponse.findings, column: fingerprint }
+      - { field: api.ScanQueryResponse.guidance, drop: prose }
+      - { field: api.ScanQueryResponse.total_match, drop: derived }
+      - { field: api.ScanQueryResponse.truncated, drop: paging }
+      - { field: api.ScanQueryResponse.next_cursor, drop: paging }
+      - { field: api.ScanQueryResponse.fixed_findings, column: fixed_at }
+      - { field: api.SecurityFinding.message, column: summary }
+      - { field: api.SecurityFinding.locations, column: path }
+      - { field: api.SecurityFinding.fingerprints, column: fingerprint }
+      - { field: api.SecurityFinding.tool, column: scanner }
+      - { field: api.SecurityFinding.properties, column: kind }
+      - { field: api.SecurityFinding.history, column: introduced_at }
+      - { field: api.SecurityFindingDataflow.source, column: dataflow }
+      - { field: api.SecurityFindingDataflow.intermediates, column: dataflow }
+      - { field: api.SecurityFindingDataflow.sink, column: dataflow }
+      - { field: api.SecurityFindingCallTrace.location, column: dataflow }
+      - { field: api.SecurityFindingCallTrace.intermediates, column: dataflow }
+      - { field: api.SecurityFindingCallTrace.callee, column: dataflow }
+      - { field: api.SecurityFindingLocation.uri, column: path }
+      - { field: api.SecurityFindingLocation.start_line, column: line }
+      - { field: api.SecurityFindingLocation.start_column, column: start_column }
+      - { field: api.SecurityFindingLocation.end_line, column: end_line }
+      - { field: api.SecurityFindingLocation.end_column, column: end_column }
+      - { field: api.SecurityFindingFingerprints.primary, column: fingerprint }
+      - { field: api.ToolDescriptor.driver_id, column: scanner }
+      - { field: api.ToolDescriptor.name, drop: derived }
+      - { field: api.ToolDescriptor.version, drop: derived }
+      - { field: api.SecurityFindingProperties.lycaon, column: kind }
+      - { field: api.SecurityFindingLycaonProperties.kind, column: kind }
+      - { field: api.SecurityFindingLycaonProperties.categories, drop: related }
+      - { field: api.SecurityFindingLycaonProperties.advisory, column: advisory_id }
+      - { field: api.SecurityFindingLycaonProperties.hint_code, column: code }
+      - { field: api.SecurityFindingLycaonProperties.disposition, column: state }
+      - { field: api.SecurityFindingLycaonProperties.sources, drop: derived }
+      - { field: api.AdvisoryRef.osv_id, column: advisory_id }
+      - { field: api.AdvisoryRef.kind, drop: derived }
+      - { field: api.AdvisoryRef.cve_ids, drop: derived }
+      - { field: api.AdvisoryRef.ghsa_ids, drop: derived }
+      - { field: api.AdvisoryRef.aliases, drop: derived }
+      - { field: api.AdvisoryRef.package, drop: derived }
+      - { field: api.AdvisoryRef.severity_source, drop: derived }
+      - { field: api.AdvisoryRef.cvss, drop: derived }
+      - { field: api.AdvisoryRef.fixed_versions, drop: derived }
+      - { field: api.AdvisoryRef.urls, drop: derived }
+      - { field: api.SecurityFindingHistory.introduced_at, column: introduced_at }
+      - { field: api.SecurityFindingHistory.introduced_snapshot_id, column: scan_revision }
+      - { field: api.SecurityFindingHistory.introduced_scan_id, column: introduced_scan_id }
   scan_groups:
-    database: records
+    database: root
     kind: root
     owner: scans
     evidence: { kind: none }
     untrusted: [message]
     persistable: true
     completeness: delivery_only
-    result_untyped_until: SD11
+    fields:
+      - { field: toolapi.ScanGroupsQueryResult.page_contract, drop: paging }
+      - { field: toolapi.ScanGroupsQueryResult.scan_ids, column: scan_id }
+      - { field: toolapi.ScanGroupsQueryResult.groups, column: group_id }
+      - { field: toolapi.ScanGroupsQueryResult.total_match, drop: derived }
+      - { field: toolapi.ScanGroupsQueryResult.offset, drop: paging }
+      - { field: toolapi.ScanGroupsQueryResult.next_offset, drop: paging }
+      - { field: toolapi.ScanGroupsQueryResult.truncated, drop: paging }
+      - { field: findings.FindingGroup.id, column: group_id }
+      - { field: findings.FindingGroup.count, column: finding_count }
+      - { field: findings.FindingGroup.advisory, column: advisory_id }
+      - { field: findings.FindingGroup.locations, drop: related }
   scan_coverage:
-    database: records
+    database: root
     kind: root
     owner: scans
     evidence: { kind: none }
     untrusted: [detail]
     persistable: true
     completeness: delivery_only
-    result_untyped_until: SD11
+    fields:
+      - { field: toolapi.ScanCoverageQueryResult.scan_ids, column: scan_id }
+      - { field: toolapi.ScanCoverageQueryResult.scope, drop: derived }
+      - { field: toolapi.ScanCoverageQueryResult.locations, column: path }
+      - { field: toolapi.ScanCoverageQueryResult.total_match, drop: derived }
+      - { field: toolapi.ScanCoverageQueryResult.offset, drop: paging }
+      - { field: toolapi.ScanCoverageQueryResult.next_offset, drop: paging }
+      - { field: toolapi.ScanCoverageQueryResult.truncated, drop: paging }
+      - { field: toolapi.CoverageLocation.message, column: detail }
+      - { field: toolapi.CoverageLocation.message_truncated, drop: paging }
+      - { field: toolapi.CoverageLocation.kind, column: warning_kind }
+      - { field: toolapi.CoverageLocation.column, column: start_column }
   scan_totals:
-    database: records
+    database: root
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [scan_id, severity, state, scanner], content: [finding_count] }
@@ -406,19 +469,19 @@ relations:
       - { field: api.CodeScan.findings_count, column: finding_count }
       - { field: api.CodeScan.findings_by_level, column: severity }
       - { field: toolapi.ScanPackPerScan.scanner_id, column: scanner }
-      - { field: toolapi.ScanPackPerScan.categories, drop: unhomed }
+      - { field: toolapi.ScanPackPerScan.categories, drop: related }
       - { field: toolapi.ScanPackPerScan.status, column: state }
       - { field: toolapi.ScanPackPerScan.findings_count, column: finding_count }
       - { field: toolapi.ScanPackPerScan.findings_by_level, column: severity }
-      - { field: toolapi.ScanPackPerScan.scan_scope, drop: unhomed }
-      - { field: toolapi.ScanPackPerScan.supported_query_filters, drop: unhomed }
+      - { field: toolapi.ScanPackPerScan.scan_scope, drop: related }
+      - { field: toolapi.ScanPackPerScan.supported_query_filters, drop: prose }
       - { field: toolapi.ScanPackPerScan.warnings, drop: related }
       - { field: toolapi.ScanPackPerScan.warning_summary, drop: derived }
-      - { field: toolapi.ScanPackPerScan.progress, drop: unhomed }
-      - { field: toolapi.ScanPackPerScan.delta, drop: unhomed }
-      - { field: toolapi.ScanPackPerScan.guidance_preview, drop: unhomed }
+      - { field: toolapi.ScanPackPerScan.progress, drop: derived }
+      - { field: toolapi.ScanPackPerScan.delta, drop: derived }
+      - { field: toolapi.ScanPackPerScan.guidance_preview, drop: prose }
   scan_totals_for_pass:
-    database: records
+    database: root
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [pass_id, scan_id, severity, state, scanner], content: [finding_count] }
@@ -432,13 +495,13 @@ relations:
       - { field: toolapi.ScanPackToolResult.per_scan, column: scanner }
       - { field: toolapi.ScanPackToolResult.status, drop: derived }
       - { field: toolapi.ScanPackToolResult.findings_count, column: finding_count }
-      - { field: toolapi.ScanPackToolResult.guidance_preview, drop: unhomed }
+      - { field: toolapi.ScanPackToolResult.guidance_preview, drop: prose }
       - { field: toolapi.ScanPackToolResult.findings_stored, drop: derived }
       - { field: toolapi.ScanPackToolResult.findings, drop: related }
       - { field: toolapi.ScanPackToolResult.message, drop: prose }
-      - { field: toolapi.ScanPackToolResult.wait_timed_out, drop: unhomed }
+      - { field: toolapi.ScanPackToolResult.wait_timed_out, drop: paging }
   scan_comparison:
-    database: records
+    database: root
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [new_scan_id, fingerprint], content: [change_kind] }
@@ -457,22 +520,26 @@ relations:
       - { field: scan.Comparison.new_by_level, drop: derived }
       - { field: scan.Comparison.resolved_by_level, drop: derived }
       - { field: scan.Comparison.truncated, drop: paging }
-      - { field: api.SecurityFinding.level, column: severity }
-      - { field: api.SecurityFinding.message, drop: related }
-      - { field: api.SecurityFinding.locations, column: path }
-      - { field: api.SecurityFinding.dataflow, drop: unhomed }
-      - { field: api.SecurityFinding.fingerprints, column: fingerprint }
-      - { field: api.SecurityFinding.tool, drop: related }
-      - { field: api.SecurityFinding.properties, drop: related }
-      - { field: api.SecurityFinding.history, drop: related }
-      - { field: api.SecurityFindingLocation.uri, column: path }
-      - { field: api.SecurityFindingLocation.start_line, column: line }
-      - { field: api.SecurityFindingLocation.start_column, drop: unhomed }
-      - { field: api.SecurityFindingLocation.end_line, drop: related }
-      - { field: api.SecurityFindingLocation.end_column, drop: unhomed }
-      - { field: api.SecurityFindingFingerprints.primary, column: fingerprint }
+  scan_current_assessment:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: delivery_only
+    reader: none
+  scan_latest_attempt:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: delivery_only
+    reader: none
   scan_accounting:
-    database: records
+    database: root
     kind: root
     owner: scans
     evidence: { kind: none }
@@ -482,7 +549,32 @@ relations:
     requires:
       - { column: selector, from: { relation: scan_groups, column: group_id, order: group_id } }
       - { column: inventory_revision, from: { relation: scan_groups, column: inventory_revision, order: group_id } }
-    result_untyped_until: SD11
+    fields:
+      - { field: workflow.InventoryAccountingResult.scan_ids, drop: related }
+      - { field: workflow.InventoryAccountingResult.total_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.candidate_state, drop: derived }
+      - { field: workflow.InventoryAccountingResult.candidate_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.mixed_location_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.accepted_claim_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.accepted_set_aside_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.unaccounted_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.selected_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.locationless_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.groups, column: group_id }
+      - { field: workflow.InventoryAccountingResult.offset, drop: paging }
+      - { field: workflow.InventoryAccountingResult.next_offset, drop: paging }
+      - { field: workflow.InventoryAccountingResult.truncated, drop: paging }
+      - { field: workflow.InventoryAccountingResult.page_contract, drop: paging }
+      - { field: workflow.InventoryAccountRow.id, column: group_id }
+  scan_status:
+    database: records
+    kind: session
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
 
   host_resources:
     database: records

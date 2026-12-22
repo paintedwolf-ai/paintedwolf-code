@@ -4,17 +4,17 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - scan_compare
+    - command
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_NEW_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:scan_compare
+x-paintedwolf-emit: guard:command_composition_redirect
 message: New scan id not found
-what: scan_compare could not resolve the requested new scan in this project.
+what: scan_comparison() could not resolve the requested new scan in this root database.
 cause: The requested record was not found; this does not mean it is merely still running.
-why: Compare diffs persisted ingest findings — the new row must exist and be complete.
-fix: Check the assigned new scan ID and its project. Preserve a bound comparison ID and report the missing record; only an unbound comparison may choose another intended recorded scan.
+why: Comparison diffs persisted ingest findings — the new scan row must exist and be complete.
+fix: Check the assigned new scan ID in scan_runs for this root. Preserve a bound comparison ID and report the missing record; only an unbound comparison may choose another intended recorded scan.
 instead: Resolve the intended new scan without inventing a running status
 x-paintedwolf-scenarios:
   - id: default
@@ -22,4 +22,4 @@ x-paintedwolf-scenarios:
       detail: bad args
       path: src/main.go
       profile: coordinator
-      tool: scan_compare
+      tool: command

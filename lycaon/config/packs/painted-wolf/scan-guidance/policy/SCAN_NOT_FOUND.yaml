@@ -4,22 +4,21 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - scan_summary
-    - scan_query
+    - command
 requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:scan_drilldown
-message: Scan id not found for this project
-what: scan_id does not match a stored scan row for the session folder.
-cause: The supplied id is missing, truncated, stale, or not from the host scan store.
-why: Drill-down reads persisted ingest keyed by the full per-engine scan UUID.
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Scan id not found for this root
+what: scan_id does not match a stored scan row in this root database.
+cause: The supplied id is missing, truncated, stale, or belongs to a different root.
+why: Scan queries read persisted ingest keyed by the full per-engine scan UUID in that root's database.
 fix: 'For bound work, report the missing assigned id; do not substitute ambient scans. {{ paintedwolf.next_steps }}'
-instead: 'Preserve bound scan_ids; resolve unbound ids before drill-down.'
+instead: 'Preserve bound scan_ids; resolve unbound ids from scan_runs before querying.'
 x-paintedwolf-scenarios:
   - id: default
     vars:
       profile: coordinator
       scan_id: deadbeef
-      tool: scan_query
+      tool: command

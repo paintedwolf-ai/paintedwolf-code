@@ -169,6 +169,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"scan_baseline_missing", oarcore.TypeBool, FactTierHost, ""},
 	{"scan_old_status", oarcore.TypeString, FactTierHost, ""},
 	{"scan_new_status", oarcore.TypeString, FactTierHost, ""},
+	{"scan_wait_command", oarcore.TypeString, FactTierHost, ""},
 
 	{"can_stat", oarcore.TypeBool, FactTierHost, ""},
 	{"can_view_image", oarcore.TypeBool, FactTierHost, ""},
