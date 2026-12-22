@@ -20,7 +20,7 @@ func countingReaders(calls *int) *recordrelations.Readers {
 		f := v.Field(i)
 		f.Set(reflect.MakeFunc(f.Type(), func([]reflect.Value) []reflect.Value {
 			*calls++
-			return []reflect.Value{reflect.Zero(f.Type().Out(0)), reflect.Zero(f.Type().Out(1))}
+			return []reflect.Value{reflect.Zero(f.Type().Out(0)), reflect.Zero(f.Type().Out(1)), reflect.Zero(f.Type().Out(2))}
 		}))
 	}
 	return readers

@@ -106,7 +106,7 @@ func TestRecordsReachAliasesAndParameters(t *testing.T) {
 		{HandleId: "h-other", SessionId: "sess-w2", WorkerId: strPtr("w2"), LegId: strPtr("leg-2"), Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: "2026-12-20T00:00:01Z"},
 	}
 	readers := &recordrelations.Readers{
-		Observations: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			if sid, ok := req.Equal["session_id"].(string); ok {
 				var out []recordrelations.ObservationsRow
 				for _, r := range allObs {
@@ -114,9 +114,9 @@ func TestRecordsReachAliasesAndParameters(t *testing.T) {
 						out = append(out, r)
 					}
 				}
-				return out, nil
+				return out, nil, nil
 			}
-			return allObs, nil
+			return allObs, nil, nil
 		},
 	}
 	workerReach := &recordrelations.Reach{
@@ -164,16 +164,16 @@ func TestRecordsReachPushdownNeverWidens(t *testing.T) {
 	}
 	// Reader naively answers pushed handle_id directly; topology filter must still block it.
 	readers := &recordrelations.Readers{
-		Observations: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			if hid, ok := req.Equal["handle_id"].(string); ok {
 				for _, r := range allObs {
 					if r.HandleId == hid {
-						return []recordrelations.ObservationsRow{r}, nil
+						return []recordrelations.ObservationsRow{r}, nil, nil
 					}
 				}
-				return nil, nil
+				return nil, nil, nil
 			}
-			return allObs, nil
+			return allObs, nil, nil
 		},
 	}
 	workerReach := &recordrelations.Reach{
@@ -285,15 +285,15 @@ func TestRecordsReachIndependentCoverage(t *testing.T) {
 func TestRecordsReachCommandScopeAndEffectfulSources(t *testing.T) {
 	var cmdCalls atomic.Int64
 	readers := &recordrelations.Readers{
-		CommandResults: func(context.Context, recordrelations.Request) ([]recordrelations.CommandResultsRow, error) {
+		CommandResults: func(context.Context, recordrelations.Request) ([]recordrelations.CommandResultsRow, []recordrelations.Incomplete, error) {
 			cmdCalls.Add(1)
-			return []recordrelations.CommandResultsRow{{RerunKey: "k1", Command: "echo hi", Runs: 1}}, nil
+			return []recordrelations.CommandResultsRow{{RerunKey: "k1", Command: "echo hi", Runs: 1}}, nil, nil
 		},
-		EndpointReadiness: func(context.Context, recordrelations.Request) ([]recordrelations.EndpointReadinessRow, error) {
-			return []recordrelations.EndpointReadinessRow{{Target: "http://127.0.0.1:8080", Protocol: "http", Method: "GET", ProbeGeneration: "g1", Ready: 1}}, nil
+		EndpointReadiness: func(context.Context, recordrelations.Request) ([]recordrelations.EndpointReadinessRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.EndpointReadinessRow{{Target: "http://127.0.0.1:8080", Protocol: "http", Method: "GET", ProbeGeneration: "g1", Ready: 1}}, nil, nil
 		},
-		ScanTotals: func(context.Context, recordrelations.Request) ([]recordrelations.ScanTotalsRow, error) {
-			return []recordrelations.ScanTotalsRow{{FindingCount: 3}}, nil
+		ScanTotals: func(context.Context, recordrelations.Request) ([]recordrelations.ScanTotalsRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.ScanTotalsRow{{FindingCount: 3}}, nil, nil
 		},
 	}
 	webReach := &recordrelations.Reach{
@@ -400,8 +400,8 @@ func TestRecordsReachCommandScopeAndEffectfulSources(t *testing.T) {
 func TestRecordsReachNoExistenceLeak(t *testing.T) {
 	probe := func(rows []recordrelations.ProcessesRow) (shell.ErrorKind, *recordrelations.NotAvailableError, string) {
 		readers := &recordrelations.Readers{
-			Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, error) {
-				return rows, nil
+			Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, []recordrelations.Incomplete, error) {
+				return rows, nil, nil
 			},
 		}
 		reach := &recordrelations.Reach{
@@ -453,21 +453,21 @@ func TestRecordsReachNoExistenceLeak(t *testing.T) {
 func TestRecordsEntryDotCommandsZeroReadsAndWithholding(t *testing.T) {
 	var reads atomic.Int32
 	readers := &recordrelations.Readers{
-		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			reads.Add(1)
-			return nil, nil
+			return nil, nil, nil
 		},
-		Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, error) {
+		Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, []recordrelations.Incomplete, error) {
 			reads.Add(1)
-			return nil, nil
+			return nil, nil, nil
 		},
-		CommandResults: func(context.Context, recordrelations.Request) ([]recordrelations.CommandResultsRow, error) {
+		CommandResults: func(context.Context, recordrelations.Request) ([]recordrelations.CommandResultsRow, []recordrelations.Incomplete, error) {
 			reads.Add(1)
-			return nil, nil
+			return nil, nil, nil
 		},
-		EndpointReadiness: func(context.Context, recordrelations.Request) ([]recordrelations.EndpointReadinessRow, error) {
+		EndpointReadiness: func(context.Context, recordrelations.Request) ([]recordrelations.EndpointReadinessRow, []recordrelations.Incomplete, error) {
 			reads.Add(1)
-			return nil, nil
+			return nil, nil, nil
 		},
 	}
 	narrowReach := &recordrelations.Reach{
@@ -551,7 +551,7 @@ func TestRecordsEntryDotCommandsZeroReadsAndWithholding(t *testing.T) {
 // a typed revocation error on the next step instead of further rows.
 func TestRecordsReachRevocationAbortsOpenCursor(t *testing.T) {
 	readers := &recordrelations.Readers{
-		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationsRow{
 				{HandleId: "h1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: "2026-12-20T00:00:00Z"},
 				{HandleId: "h2", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: "2026-12-20T00:00:01Z"},

@@ -7,6 +7,8 @@ import "context"
 // Relation names, one per catalog entry.
 const (
 	CommandResults    Name = "command_results"
+	Coverage          Name = "coverage"
+	Diagnostics       Name = "diagnostics"
 	EndpointReadiness Name = "endpoint_readiness"
 	GitCommitFiles    Name = "git_commit_files"
 	GitCommits        Name = "git_commits"
@@ -46,6 +48,8 @@ const (
 
 var compiled = []Relation{
 	{Name: CommandResults, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "command_execution", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"command"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"rerun_key", "command", "exit_status", "stdout_digest", "stderr_digest", "run_outcome", "runs", "observed_at"}, Arguments: nil},
+	{Name: Coverage, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"relation", "reason", "subject", "count"}, Arguments: nil},
+	{Name: Diagnostics, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"reason", "stage", "relation", "lang", "path", "line", "col", "entity_id", "detail"}, Arguments: nil},
 	{Name: EndpointReadiness, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "loopback_probe", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"target"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"target", "protocol", "method", "probe_generation", "ready", "status", "observed_at"}, Arguments: nil},
 	{Name: GitCommitFiles, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "sha", "path", "status", "old_path", "added", "deleted"}, Arguments: nil},
 	{Name: GitCommits, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"subject"}, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "sha", "author_time", "commit_time", "subject", "parent_count", "first_parent"}, Arguments: nil},
@@ -101,6 +105,35 @@ func (r CommandResultsRow) values() []any {
 	return []any{r.RerunKey, r.Command, integer(r.ExitStatus), text(r.StdoutDigest), text(r.StderrDigest), text(r.RunOutcome), r.Runs, text(r.ObservedAt)}
 }
 func (r CommandResultsRow) isUntrusted() bool { return r.RowUntrusted }
+
+// CoverageRow is one row of coverage.
+type CoverageRow struct {
+	Relation string
+	Reason   string
+	Subject  *string
+	Count    int64
+}
+
+func (r CoverageRow) values() []any     { return []any{r.Relation, r.Reason, text(r.Subject), r.Count} }
+func (r CoverageRow) isUntrusted() bool { return false }
+
+// DiagnosticsRow is one row of diagnostics.
+type DiagnosticsRow struct {
+	Reason   string
+	Stage    string
+	Relation string
+	Lang     *string
+	Path     *string
+	Line     *int64
+	Col      *int64
+	EntityId *string
+	Detail   *string
+}
+
+func (r DiagnosticsRow) values() []any {
+	return []any{r.Reason, r.Stage, r.Relation, text(r.Lang), text(r.Path), integer(r.Line), integer(r.Col), text(r.EntityId), text(r.Detail)}
+}
+func (r DiagnosticsRow) isUntrusted() bool { return false }
 
 // EndpointReadinessRow is one row of endpoint_readiness.
 type EndpointReadinessRow struct {
@@ -742,120 +775,127 @@ func (r WorkersRow) values() []any {
 func (r WorkersRow) isUntrusted() bool { return false }
 
 // Readers binds one reader per relation. A reader is called once per
-// statement and returns the rows this actor may see.
+// statement and returns the rows this actor may see alongside any typed
+// incompleteness gaps.
 type Readers struct {
-	CommandResults    func(context.Context, Request) ([]CommandResultsRow, error)
-	EndpointReadiness func(context.Context, Request) ([]EndpointReadinessRow, error)
-	GitCommitFiles    func(context.Context, Request) ([]GitCommitFilesRow, error)
-	GitCommits        func(context.Context, Request) ([]GitCommitsRow, error)
-	GitRefs           func(context.Context, Request) ([]GitRefsRow, error)
-	GitStatus         func(context.Context, Request) ([]GitStatusRow, error)
-	Grants            func(context.Context, Request) ([]GrantsRow, error)
-	HeldCalls         func(context.Context, Request) ([]HeldCallsRow, error)
-	HostResources     func(context.Context, Request) ([]HostResourcesRow, error)
-	ListeningPorts    func(context.Context, Request) ([]ListeningPortsRow, error)
-	MessageParts      func(context.Context, Request) ([]MessagePartsRow, error)
-	Messages          func(context.Context, Request) ([]MessagesRow, error)
-	ObservationLines  func(context.Context, Request) ([]ObservationLinesRow, error)
-	Observations      func(context.Context, Request) ([]ObservationsRow, error)
-	OverlayPaths      func(context.Context, Request) ([]OverlayPathsRow, error)
-	Processes         func(context.Context, Request) ([]ProcessesRow, error)
-	ReviewAssignments func(context.Context, Request) ([]ReviewAssignmentsRow, error)
-	ReviewRuns        func(context.Context, Request) ([]ReviewRunsRow, error)
-	ReviewSubjects    func(context.Context, Request) ([]ReviewSubjectsRow, error)
-	SandboxRoots      func(context.Context, Request) ([]SandboxRootsRow, error)
-	ScanAccounting    func(context.Context, Request) ([]ScanAccountingRow, error)
-	ScanComparison    func(context.Context, Request) ([]ScanComparisonRow, error)
-	ScanCoverage      func(context.Context, Request) ([]ScanCoverageRow, error)
-	ScanFindings      func(context.Context, Request) ([]ScanFindingsRow, error)
-	ScanGroups        func(context.Context, Request) ([]ScanGroupsRow, error)
-	ScanRuns          func(context.Context, Request) ([]ScanRunsRow, error)
-	ScanTotals        func(context.Context, Request) ([]ScanTotalsRow, error)
-	ScanTotalsForPass func(context.Context, Request) ([]ScanTotalsForPassRow, error)
-	SharedFindings    func(context.Context, Request) ([]SharedFindingsRow, error)
-	SourceChanges     func(context.Context, Request) ([]SourceChangesRow, error)
-	SourceDiff        func(context.Context, Request) ([]SourceDiffRow, error)
-	SourceFiles       func(context.Context, Request) ([]SourceFilesRow, error)
-	SourceLines       func(context.Context, Request) ([]SourceLinesRow, error)
-	SystemInfo        func(context.Context, Request) ([]SystemInfoRow, error)
-	WorkerRounds      func(context.Context, Request) ([]WorkerRoundsRow, error)
-	Workers           func(context.Context, Request) ([]WorkersRow, error)
+	CommandResults    func(context.Context, Request) ([]CommandResultsRow, []Incomplete, error)
+	Coverage          func(context.Context, Request) ([]CoverageRow, []Incomplete, error)
+	Diagnostics       func(context.Context, Request) ([]DiagnosticsRow, []Incomplete, error)
+	EndpointReadiness func(context.Context, Request) ([]EndpointReadinessRow, []Incomplete, error)
+	GitCommitFiles    func(context.Context, Request) ([]GitCommitFilesRow, []Incomplete, error)
+	GitCommits        func(context.Context, Request) ([]GitCommitsRow, []Incomplete, error)
+	GitRefs           func(context.Context, Request) ([]GitRefsRow, []Incomplete, error)
+	GitStatus         func(context.Context, Request) ([]GitStatusRow, []Incomplete, error)
+	Grants            func(context.Context, Request) ([]GrantsRow, []Incomplete, error)
+	HeldCalls         func(context.Context, Request) ([]HeldCallsRow, []Incomplete, error)
+	HostResources     func(context.Context, Request) ([]HostResourcesRow, []Incomplete, error)
+	ListeningPorts    func(context.Context, Request) ([]ListeningPortsRow, []Incomplete, error)
+	MessageParts      func(context.Context, Request) ([]MessagePartsRow, []Incomplete, error)
+	Messages          func(context.Context, Request) ([]MessagesRow, []Incomplete, error)
+	ObservationLines  func(context.Context, Request) ([]ObservationLinesRow, []Incomplete, error)
+	Observations      func(context.Context, Request) ([]ObservationsRow, []Incomplete, error)
+	OverlayPaths      func(context.Context, Request) ([]OverlayPathsRow, []Incomplete, error)
+	Processes         func(context.Context, Request) ([]ProcessesRow, []Incomplete, error)
+	ReviewAssignments func(context.Context, Request) ([]ReviewAssignmentsRow, []Incomplete, error)
+	ReviewRuns        func(context.Context, Request) ([]ReviewRunsRow, []Incomplete, error)
+	ReviewSubjects    func(context.Context, Request) ([]ReviewSubjectsRow, []Incomplete, error)
+	SandboxRoots      func(context.Context, Request) ([]SandboxRootsRow, []Incomplete, error)
+	ScanAccounting    func(context.Context, Request) ([]ScanAccountingRow, []Incomplete, error)
+	ScanComparison    func(context.Context, Request) ([]ScanComparisonRow, []Incomplete, error)
+	ScanCoverage      func(context.Context, Request) ([]ScanCoverageRow, []Incomplete, error)
+	ScanFindings      func(context.Context, Request) ([]ScanFindingsRow, []Incomplete, error)
+	ScanGroups        func(context.Context, Request) ([]ScanGroupsRow, []Incomplete, error)
+	ScanRuns          func(context.Context, Request) ([]ScanRunsRow, []Incomplete, error)
+	ScanTotals        func(context.Context, Request) ([]ScanTotalsRow, []Incomplete, error)
+	ScanTotalsForPass func(context.Context, Request) ([]ScanTotalsForPassRow, []Incomplete, error)
+	SharedFindings    func(context.Context, Request) ([]SharedFindingsRow, []Incomplete, error)
+	SourceChanges     func(context.Context, Request) ([]SourceChangesRow, []Incomplete, error)
+	SourceDiff        func(context.Context, Request) ([]SourceDiffRow, []Incomplete, error)
+	SourceFiles       func(context.Context, Request) ([]SourceFilesRow, []Incomplete, error)
+	SourceLines       func(context.Context, Request) ([]SourceLinesRow, []Incomplete, error)
+	SystemInfo        func(context.Context, Request) ([]SystemInfoRow, []Incomplete, error)
+	WorkerRounds      func(context.Context, Request) ([]WorkerRoundsRow, []Incomplete, error)
+	Workers           func(context.Context, Request) ([]WorkersRow, []Incomplete, error)
 }
 
 func (r *Readers) reader(name Name) reader {
 	switch name {
 	case CommandResults:
-		return adapt(r.CommandResults)
+		return adapt(CommandResults, r.CommandResults)
+	case Coverage:
+		return adapt(Coverage, r.Coverage)
+	case Diagnostics:
+		return adapt(Diagnostics, r.Diagnostics)
 	case EndpointReadiness:
-		return adapt(r.EndpointReadiness)
+		return adapt(EndpointReadiness, r.EndpointReadiness)
 	case GitCommitFiles:
-		return adapt(r.GitCommitFiles)
+		return adapt(GitCommitFiles, r.GitCommitFiles)
 	case GitCommits:
-		return adapt(r.GitCommits)
+		return adapt(GitCommits, r.GitCommits)
 	case GitRefs:
-		return adapt(r.GitRefs)
+		return adapt(GitRefs, r.GitRefs)
 	case GitStatus:
-		return adapt(r.GitStatus)
+		return adapt(GitStatus, r.GitStatus)
 	case Grants:
-		return adapt(r.Grants)
+		return adapt(Grants, r.Grants)
 	case HeldCalls:
-		return adapt(r.HeldCalls)
+		return adapt(HeldCalls, r.HeldCalls)
 	case HostResources:
-		return adapt(r.HostResources)
+		return adapt(HostResources, r.HostResources)
 	case ListeningPorts:
-		return adapt(r.ListeningPorts)
+		return adapt(ListeningPorts, r.ListeningPorts)
 	case MessageParts:
-		return adapt(r.MessageParts)
+		return adapt(MessageParts, r.MessageParts)
 	case Messages:
-		return adapt(r.Messages)
+		return adapt(Messages, r.Messages)
 	case ObservationLines:
-		return adapt(r.ObservationLines)
+		return adapt(ObservationLines, r.ObservationLines)
 	case Observations:
-		return adapt(r.Observations)
+		return adapt(Observations, r.Observations)
 	case OverlayPaths:
-		return adapt(r.OverlayPaths)
+		return adapt(OverlayPaths, r.OverlayPaths)
 	case Processes:
-		return adapt(r.Processes)
+		return adapt(Processes, r.Processes)
 	case ReviewAssignments:
-		return adapt(r.ReviewAssignments)
+		return adapt(ReviewAssignments, r.ReviewAssignments)
 	case ReviewRuns:
-		return adapt(r.ReviewRuns)
+		return adapt(ReviewRuns, r.ReviewRuns)
 	case ReviewSubjects:
-		return adapt(r.ReviewSubjects)
+		return adapt(ReviewSubjects, r.ReviewSubjects)
 	case SandboxRoots:
-		return adapt(r.SandboxRoots)
+		return adapt(SandboxRoots, r.SandboxRoots)
 	case ScanAccounting:
-		return adapt(r.ScanAccounting)
+		return adapt(ScanAccounting, r.ScanAccounting)
 	case ScanComparison:
-		return adapt(r.ScanComparison)
+		return adapt(ScanComparison, r.ScanComparison)
 	case ScanCoverage:
-		return adapt(r.ScanCoverage)
+		return adapt(ScanCoverage, r.ScanCoverage)
 	case ScanFindings:
-		return adapt(r.ScanFindings)
+		return adapt(ScanFindings, r.ScanFindings)
 	case ScanGroups:
-		return adapt(r.ScanGroups)
+		return adapt(ScanGroups, r.ScanGroups)
 	case ScanRuns:
-		return adapt(r.ScanRuns)
+		return adapt(ScanRuns, r.ScanRuns)
 	case ScanTotals:
-		return adapt(r.ScanTotals)
+		return adapt(ScanTotals, r.ScanTotals)
 	case ScanTotalsForPass:
-		return adapt(r.ScanTotalsForPass)
+		return adapt(ScanTotalsForPass, r.ScanTotalsForPass)
 	case SharedFindings:
-		return adapt(r.SharedFindings)
+		return adapt(SharedFindings, r.SharedFindings)
 	case SourceChanges:
-		return adapt(r.SourceChanges)
+		return adapt(SourceChanges, r.SourceChanges)
 	case SourceDiff:
-		return adapt(r.SourceDiff)
+		return adapt(SourceDiff, r.SourceDiff)
 	case SourceFiles:
-		return adapt(r.SourceFiles)
+		return adapt(SourceFiles, r.SourceFiles)
 	case SourceLines:
-		return adapt(r.SourceLines)
+		return adapt(SourceLines, r.SourceLines)
 	case SystemInfo:
-		return adapt(r.SystemInfo)
+		return adapt(SystemInfo, r.SystemInfo)
 	case WorkerRounds:
-		return adapt(r.WorkerRounds)
+		return adapt(WorkerRounds, r.WorkerRounds)
 	case Workers:
-		return adapt(r.Workers)
+		return adapt(Workers, r.Workers)
 	}
 	return nil
 }

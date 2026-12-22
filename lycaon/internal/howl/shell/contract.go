@@ -96,6 +96,8 @@ type Result struct {
 	UnresolvedCalls int64
 	Commits         []Commit
 	Evidence        []Source
+	// Coverage holds typed incompleteness entries reported by record readers.
+	Coverage []recordrelations.CoverageEntry
 }
 
 // Partial describes delivery completeness independently of exit status. A

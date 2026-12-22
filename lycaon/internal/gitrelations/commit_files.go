@@ -12,9 +12,9 @@ import (
 )
 
 // CommitFiles computes git_commit_files lazily per commit. When sha is pinned,
-// only that commit is inspected; an unbounded scan stops with ErrWorkBudget
-// when commit or row work exceeds the configured budget.
-func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) ([]recordrelations.GitCommitFilesRow, []Gap, error) {
+// membership in the actor's view is verified and only that commit is inspected;
+// all paths enforce aggregate work and output budgets.
+func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) ([]recordrelations.GitCommitFilesRow, []recordrelations.Incomplete, error) {
 	if !r.matchesRootFilter(req) {
 		return nil, nil, nil
 	}
@@ -22,76 +22,139 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 	if state == gitstate.RepoAbsent {
 		return nil, nil, nil
 	}
-	gaps := r.shallowGaps(ctx, state, repo)
+	gaps, err := r.shallowGaps(ctx, state, repo)
+	if err != nil {
+		return nil, nil, err
+	}
 	if state == gitstate.RepoUnreadable {
 		return nil, gaps, nil
 	}
 
-	var pathFilter string
+	view, err := r.resolveView(ctx, state, repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	if view.unreadable {
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: r.cfg.RootID,
+			Count:   1,
+		})
+		return nil, gaps, nil
+	}
+	if view.unborn || view.tipSHA == "" {
+		return nil, gaps, nil
+	}
+
+	var pathFilter, repoPathFilter string
 	hasPathFilter := false
 	if pv, ok := req.Equal["path"]; ok {
 		s, isStr := pv.(string)
 		if !isStr {
 			return nil, gaps, nil
 		}
+		mapped, ok := r.toRepoPath(s, subPrefix)
+		if !ok {
+			return nil, gaps, nil
+		}
 		pathFilter = s
+		repoPathFilter = mapped
 		hasPathFilter = true
 	}
 
 	if shaVal, hasSHA := req.Equal["sha"]; hasSHA {
 		sha, ok := shaVal.(string)
-		if !ok || !isSafeObjectID(sha) {
+		if !ok || len(sha) != len(view.tipSHA) || !isCanonicalHex(sha) {
 			return nil, gaps, nil
 		}
-		rows, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter)
+		reachable, unreadable, err := r.isReachableFrom(ctx, repo.Root, sha, view.tipSHA)
 		if err != nil {
-			return nil, gaps, err
+			return nil, nil, err
 		}
 		if unreadable {
-			gaps = append(gaps, Gap{Reason: ReasonLedgerUnavailable, Subject: sha, Count: 1})
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonLedgerUnavailable,
+				Subject: sha,
+				Count:   1,
+			})
+			return nil, gaps, nil
+		}
+		if !reachable {
+			return nil, gaps, nil
+		}
+		rows, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, repoPathFilter, hasPathFilter, r.cfg.MaxCommitFileRows)
+		if err != nil {
+			return nil, nil, err
+		}
+		if unreadable {
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonLedgerUnavailable,
+				Subject: sha,
+				Count:   1,
+			})
 		}
 		return rows, gaps, nil
 	}
 
-	head := r.observeState(ctx, state, repo)
-	if head.HeadCommit == "" {
-		return nil, gaps, nil
-	}
 	limitArg := fmt.Sprintf("%d", r.cfg.MaxCommitFilesWork+1)
-	out, code, err := r.cfg.RunGit(ctx, repo.Root, []string{"rev-list", "-n", limitArg, head.HeadCommit})
+	revArgs := []string{"rev-list", "-n", limitArg, view.tipSHA}
+	if hasPathFilter {
+		revArgs = append(revArgs, "--", repoPathFilter)
+	} else if subPrefix != "" {
+		revArgs = append(revArgs, "--", subPrefix)
+	}
+	out, code, err := r.runBounded(ctx, repo.Root, revArgs)
 	if err != nil {
-		if isContextError(err) {
-			return nil, gaps, err
+		if isFatalError(ctx, err) {
+			return nil, nil, err
 		}
-		gaps = append(gaps, Gap{Reason: ReasonLedgerUnavailable, Subject: r.cfg.RootID, Count: 1})
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: r.cfg.RootID,
+			Count:   1,
+		})
 		return nil, gaps, nil
 	}
 	if code != 0 {
-		gaps = append(gaps, Gap{Reason: ReasonLedgerUnavailable, Subject: r.cfg.RootID, Count: 1})
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: r.cfg.RootID,
+			Count:   1,
+		})
 		return nil, gaps, nil
 	}
 	shas := strings.Fields(string(out))
 	if len(shas) > r.cfg.MaxCommitFilesWork {
-		return nil, gaps, ErrWorkBudget
+		return nil, nil, ErrWorkBudget
 	}
 
 	var all []recordrelations.GitCommitFilesRow
 	for _, sha := range shas {
 		if err := ctx.Err(); err != nil {
-			return nil, gaps, err
+			return nil, nil, err
 		}
-		rows, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter)
+		if !isCanonicalHex(sha) {
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonLedgerUnavailable,
+				Subject: r.cfg.RootID,
+				Count:   1,
+			})
+			continue
+		}
+		remaining := r.cfg.MaxCommitFileRows - len(all)
+		rows, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, repoPathFilter, hasPathFilter, remaining)
 		if err != nil {
-			return nil, gaps, err
+			return nil, nil, err
 		}
 		if unreadable {
-			gaps = append(gaps, Gap{Reason: ReasonLedgerUnavailable, Subject: sha, Count: 1})
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonLedgerUnavailable,
+				Subject: sha,
+				Count:   1,
+			})
 			continue
 		}
 		all = append(all, rows...)
-		if len(all) > r.cfg.MaxCommitFileRows {
-			return nil, gaps, ErrWorkBudget
-		}
 	}
 	return all, gaps, nil
 }
@@ -108,12 +171,15 @@ type numstatEntry struct {
 	deleted int64
 }
 
-func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, pathFilter string, hasPathFilter bool) ([]recordrelations.GitCommitFilesRow, bool, error) {
-	statusOut, statusCode, err := r.cfg.RunGit(ctx, repoRoot, []string{
-		"diff-tree", "--root", "-m", "--first-parent", "--no-commit-id", "-r", "-M", "-C", "-z", "--name-status", sha,
-	})
+func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, pathFilter, repoPathFilter string, hasPathFilter bool, rowBudget int) ([]recordrelations.GitCommitFilesRow, bool, error) {
+	baseArgs := []string{"diff-tree", "--root", "-m", "--first-parent", "--no-commit-id", "-r", "-M", "-C", "-z"}
+	statusArgs := append(append([]string(nil), baseArgs...), "--name-status", sha)
+	if hasPathFilter {
+		statusArgs = append(statusArgs, "--", repoPathFilter)
+	}
+	statusOut, statusCode, err := r.runBounded(ctx, repoRoot, statusArgs)
 	if err != nil {
-		if isContextError(err) {
+		if isFatalError(ctx, err) {
 			return nil, false, err
 		}
 		return nil, true, nil
@@ -122,26 +188,34 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 		return nil, true, nil
 	}
 
-	entries := parseNameStatusZ(statusOut)
+	entries, malformed := parseNameStatusZ(statusOut)
+	if malformed {
+		return nil, true, nil
+	}
 	if len(entries) == 0 {
 		return nil, false, nil
 	}
 
-	numOut, numCode, err := r.cfg.RunGit(ctx, repoRoot, []string{
-		"diff-tree", "--root", "-m", "--first-parent", "--no-commit-id", "-r", "-M", "-C", "-z", "--numstat", sha,
-	})
+	numArgs := append(append([]string(nil), baseArgs...), "--numstat", sha)
+	if hasPathFilter {
+		numArgs = append(numArgs, "--", repoPathFilter)
+	}
+	numOut, numCode, err := r.runBounded(ctx, repoRoot, numArgs)
 	if err != nil {
-		if isContextError(err) {
+		if isFatalError(ctx, err) {
 			return nil, false, err
 		}
 		return nil, true, nil
 	}
-	var stats map[string]numstatEntry
-	if numCode == 0 {
-		stats = parseNumstatZ(numOut)
+	if numCode != 0 {
+		return nil, true, nil
+	}
+	stats, numMalformed := parseNumstatZ(numOut)
+	if numMalformed {
+		return nil, true, nil
 	}
 
-	rows := make([]recordrelations.GitCommitFilesRow, 0, len(entries))
+	rows := make([]recordrelations.GitCommitFilesRow, 0, min(len(entries), max(0, rowBudget)))
 	for _, entry := range entries {
 		mappedPath, ok := r.mapRepoPath(entry.path, subPrefix)
 		if !ok {
@@ -149,6 +223,9 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 		}
 		if hasPathFilter && mappedPath != pathFilter {
 			continue
+		}
+		if len(rows) >= rowBudget {
+			return nil, false, ErrWorkBudget
 		}
 		var oldPtr *string
 		if entry.oldPath != "" {
@@ -174,22 +251,25 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 	return rows, false, nil
 }
 
-func parseNameStatusZ(raw []byte) []nameStatusEntry {
+func parseNameStatusZ(raw []byte) ([]nameStatusEntry, bool) {
 	if len(raw) == 0 {
-		return nil
+		return nil, false
 	}
-	tokens := bytes.Split(raw, []byte{0})
+	// diff-tree -z terminates every entry with NUL, so the last split token is empty.
+	if raw[len(raw)-1] != 0 {
+		return nil, true
+	}
+	tokens := bytes.Split(raw[:len(raw)-1], []byte{0})
 	var out []nameStatusEntry
 	for i := 0; i < len(tokens); {
 		tok := string(tokens[i])
 		if tok == "" {
-			i++
-			continue
+			return nil, true
 		}
 		code := normalizeDiffStatus(tok)
 		if code == "R" || code == "C" {
 			if i+2 >= len(tokens) {
-				break
+				return nil, true
 			}
 			out = append(out, nameStatusEntry{
 				status:  code,
@@ -200,7 +280,7 @@ func parseNameStatusZ(raw []byte) []nameStatusEntry {
 			continue
 		}
 		if i+1 >= len(tokens) {
-			break
+			return nil, true
 		}
 		out = append(out, nameStatusEntry{
 			status: code,
@@ -208,7 +288,7 @@ func parseNameStatusZ(raw []byte) []nameStatusEntry {
 		})
 		i += 2
 	}
-	return out
+	return out, false
 }
 
 func normalizeDiffStatus(raw string) string {
@@ -229,28 +309,28 @@ func normalizeDiffStatus(raw string) string {
 	}
 }
 
-func parseNumstatZ(raw []byte) map[string]numstatEntry {
+func parseNumstatZ(raw []byte) (map[string]numstatEntry, bool) {
 	if len(raw) == 0 {
-		return nil
+		return nil, false
 	}
-	tokens := bytes.Split(raw, []byte{0})
+	if raw[len(raw)-1] != 0 {
+		return nil, true
+	}
+	tokens := bytes.Split(raw[:len(raw)-1], []byte{0})
 	out := make(map[string]numstatEntry)
 	for i := 0; i < len(tokens); {
 		tok := string(tokens[i])
 		if tok == "" {
-			i++
-			continue
+			return nil, true
 		}
 		parts := strings.SplitN(tok, "\t", 3)
 		if len(parts) < 3 {
-			i++
-			continue
+			return nil, true
 		}
 		entry := parseNumstatCounts(parts[0], parts[1])
 		if parts[2] == "" {
-			// Rename/copy format in --numstat -z: "<add>\t<del>\t\0<old>\0<new>\0".
 			if i+2 >= len(tokens) {
-				break
+				return nil, true
 			}
 			newPath := string(tokens[i+2])
 			out[newPath] = entry
@@ -260,7 +340,7 @@ func parseNumstatZ(raw []byte) map[string]numstatEntry {
 		out[parts[2]] = entry
 		i++
 	}
-	return out
+	return out, false
 }
 
 func parseNumstatCounts(addedStr, deletedStr string) numstatEntry {

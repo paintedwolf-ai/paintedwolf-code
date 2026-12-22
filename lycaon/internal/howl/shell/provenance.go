@@ -73,6 +73,39 @@ func (p proof) roots(main string) []string {
 func (s *workspaceStore) authorize(ctx context.Context, p proof) error {
 	return classify(UnknownObject, s.in.Broker.Guard(ctx, p.roots(s.leases["main"].RootID), func() error { return nil }))
 }
+
+func (s *session) resolveRecordCoverageAliases(db string) ([]string, bool, error) {
+	if db != "" {
+		if !s.store.policy.Schemas[db] {
+			return nil, false, fail(UnknownObject, "unknown schema")
+		}
+		if s.records.HasBoundTable(db, "coverage") {
+			return []string{db}, true, nil
+		}
+		return nil, false, nil
+	}
+	aliases := s.records.BoundTableAliases("coverage")
+	if len(aliases) == 0 {
+		return nil, false, nil
+	}
+	if s.records.HasBoundTable("main", "coverage") {
+		return []string{"main"}, true, nil
+	}
+	if s.store.policy.Objects["coverage"].Kind == schema.Graph {
+		return nil, false, nil
+	}
+	return aliases, true, nil
+}
+
+func (s *session) mergeCoverageReads(deps proof) error {
+	for _, cov := range s.records.StatementCoverageReads() {
+		if cov.RootID == "" {
+			return fail(UnknownObject, "unresolved coverage authority")
+		}
+		deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation)})
+	}
+	return nil
+}
 func (s *workspaceStore) objects(ctx context.Context, db, name string) (proof, error) {
 	return s.objectEvidence(ctx, db, name, true)
 }
@@ -192,6 +225,28 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 		if o.DB == "howl" {
 			continue
 		}
+		if o.Name == "coverage" {
+			aliases, isRecordCov, err := s.resolveRecordCoverageAliases(o.DB)
+			if err != nil {
+				return nil, err
+			}
+			if isRecordCov {
+				for _, alias := range aliases {
+					l, ok := s.store.leases[alias]
+					if !ok || l.RootID == "" {
+						return nil, fail(UnknownObject, "unresolved coverage authority")
+					}
+					deps.add(Source{Root: l.RootID, Snapshot: s.records.ReadSnapshot(alias), Relation: o.Name})
+				}
+				for _, cov := range s.records.SessionCoverage() {
+					if cov.RootID == "" {
+						return nil, fail(UnknownObject, "unresolved coverage authority")
+					}
+					deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation)})
+				}
+				continue
+			}
+		}
 		if s.store.policy.Objects[o.Name].Kind == schema.Record {
 			// A record relation is read by its cursor; planning reads nothing.
 			// Persistable relations read from the records entry belong to the
@@ -204,7 +259,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 					if l.Records && hasRel && rel.Persistable && mainLease != nil && !mainLease.Records {
 						rootID = mainLease.RootID
 					}
-					deps.add(Source{Root: rootID, Relation: o.Name})
+					deps.add(Source{Root: rootID, Snapshot: s.records.ReadSnapshot(alias), Relation: o.Name})
 				}
 			}
 			continue

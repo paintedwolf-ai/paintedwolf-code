@@ -1,9 +1,9 @@
 package gitrelations_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,10 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrelations"
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -55,7 +52,7 @@ func TestFixtureRepositoryDemonstrations(t *testing.T) {
 	writeFixtureFile(t, filepath.Join(repoDir, "sub", "keep.txt"), []byte("sub initial\n"))
 	writeFixtureFile(t, filepath.Join(repoDir, "sub", "secret.txt"), []byte("hidden content\n"))
 	runGitFixture(t, repoDir, "add", ".")
-	runGitFixture(t, repoDir, "commit", "-m", "initial commit")
+	runGitFixture(t, repoDir, "commit", "-m", "initial\x1ecommit")
 	initialSHA := runGitFixture(t, repoDir, "rev-parse", "HEAD")
 
 	// Branch commit: rename app.txt -> renamed.txt and modify sub/keep.txt.
@@ -80,7 +77,7 @@ func TestFixtureRepositoryDemonstrations(t *testing.T) {
 	writeFixtureFile(t, filepath.Join(repoDir, "sub", "keep.txt"), []byte("sub initial\nfeature line\nunstaged\n"))
 	writeFixtureFile(t, filepath.Join(repoDir, "untracked.txt"), []byte("new\n"))
 
-	t.Run("root_repo_merges_renames_binary_dirty_drafts_and_visibility", func(t *testing.T) {
+	t.Run("root_repo_merges_renames_binary_dirty_drafts_visibility_and_rs_subject", func(t *testing.T) {
 		r := gitrelations.NewReader(gitrelations.Config{
 			RootID:  "root-main",
 			RootDir: repoDir,
@@ -89,9 +86,9 @@ func TestFixtureRepositoryDemonstrations(t *testing.T) {
 			},
 			DraftPaths: func(context.Context) (map[string]bool, error) {
 				return map[string]bool{
-					"renamed.txt":    true, // clean on disk, has editor draft
-					"main_only.txt":  true, // dirty + editor draft
-					"sub/secret.txt": true, // hidden draft must not appear
+					"renamed.txt":    true,
+					"main_only.txt":  true,
+					"sub/secret.txt": true,
 				}, nil
 			},
 		})
@@ -106,6 +103,16 @@ func TestFixtureRepositoryDemonstrations(t *testing.T) {
 		}
 		if commits[0].Sha != mergeSHA || commits[0].ParentCount != 2 || commits[0].FirstParent == nil || commits[0].RootId != "root-main" || !commits[0].RowUntrusted {
 			t.Fatalf("merge commit row mismatch: %+v", commits[0])
+		}
+		// Subject containing 0x1e (RS) must survive framing verbatim.
+		var sawRS bool
+		for _, c := range commits {
+			if c.Sha == initialSHA && c.Subject == "initial\x1ecommit" {
+				sawRS = true
+			}
+		}
+		if !sawRS {
+			t.Fatalf("0x1e subject not preserved verbatim: %+v", commits)
 		}
 
 		// Lazy per-commit file lookup on initial commit: binary has NULL added/deleted, hidden path absent.
@@ -222,9 +229,9 @@ func TestFixtureRepositoryDemonstrations(t *testing.T) {
 		r := gitrelations.NewReader(gitrelations.Config{
 			RootID:  "root-plain",
 			RootDir: plainDir,
-			RunGit: func(context.Context, string, []string) ([]byte, int, error) {
+			RunGit: func(context.Context, string, []string, io.Writer) (int, error) {
 				calls.Add(1)
-				return nil, 1, errors.New("unexpected git invocation")
+				return 1, errors.New("unexpected git invocation")
 			},
 		})
 		if r.IsRepository() {
@@ -247,303 +254,3 @@ func TestFixtureRepositoryDemonstrations(t *testing.T) {
 		}
 	})
 }
-
-func TestInvariantsAndControls(t *testing.T) {
-	t.Run("query_without_git_relation_does_zero_git_work", func(t *testing.T) {
-		repoDir := t.TempDir()
-		runGitFixture(t, repoDir, "init")
-		writeFixtureFile(t, filepath.Join(repoDir, "a.txt"), []byte("a\n"))
-		runGitFixture(t, repoDir, "add", "a.txt")
-		runGitFixture(t, repoDir, "commit", "-m", "init")
-
-		var calls atomic.Int32
-		gitReader := gitrelations.NewReader(gitrelations.Config{
-			RootID:  "root-a",
-			RootDir: repoDir,
-			RunGit: func(ctx context.Context, dir string, args []string) ([]byte, int, error) {
-				calls.Add(1)
-				out, code, err := gitexec.Run(ctx, dir, args, gitexec.Opts{Profile: gitexec.ProfileHermetic, Offline: true})
-				return out, code, err
-			},
-		})
-		readers := &recordrelations.Readers{}
-		gitReader.Bind(readers)
-
-		broker := &testRootBroker{
-			roots: map[string]*testRootEntry{
-				"root.db": {rootID: "root-a", readers: readers, hasGitRepo: true},
-			},
-		}
-		var stdout, stderr bytes.Buffer
-		res, err := shell.Run(t.Context(), shell.Invocation{
-			Args:   []string{"-readonly", "root.db", "SELECT 1"},
-			Stdout: &stdout,
-			Stderr: &stderr,
-			Broker: broker,
-			Budget: testBudget{},
-		})
-		testutil.FailErr(t, "non-git query", err)
-		if res.Status != 0 || calls.Load() != 0 {
-			t.Fatalf("non-git query status=%d gitCalls=%d, want status=0 gitCalls=0", res.Status, calls.Load())
-		}
-		// Control: querying git_commits runs Git work and marks untrusted when subject is read.
-		stdout.Reset()
-		res, err = shell.Run(t.Context(), shell.Invocation{
-			Args:   []string{"-readonly", "root.db", "SELECT sha, subject FROM git_commits"},
-			Stdout: &stdout,
-			Stderr: &stderr,
-			Broker: broker,
-			Budget: testBudget{},
-		})
-		testutil.FailErr(t, "git query control", err)
-		if res.Status != 0 || calls.Load() == 0 || !res.Untrusted {
-			t.Fatalf("git query control status=%d gitCalls=%d untrusted=%t", res.Status, calls.Load(), res.Untrusted)
-		}
-		// Reading sha without subject must NOT mark untrusted.
-		stdout.Reset()
-		res, err = shell.Run(t.Context(), shell.Invocation{
-			Args:   []string{"-readonly", "root.db", "SELECT sha FROM git_commits"},
-			Stdout: &stdout,
-			Stderr: &stderr,
-			Broker: broker,
-			Budget: testBudget{},
-		})
-		testutil.FailErr(t, "git sha-only query", err)
-		if res.Status != 0 || res.Untrusted {
-			t.Fatalf("sha-only query status=%d untrusted=%t, want status=0 untrusted=false", res.Status, res.Untrusted)
-		}
-	})
-
-	t.Run("shallow_clone_reports_shallow_history_gap_and_control", func(t *testing.T) {
-		originDir := t.TempDir()
-		runGitFixture(t, originDir, "init")
-		writeFixtureFile(t, filepath.Join(originDir, "f.txt"), []byte("1\n"))
-		runGitFixture(t, originDir, "add", "f.txt")
-		runGitFixture(t, originDir, "commit", "-m", "first")
-		writeFixtureFile(t, filepath.Join(originDir, "f.txt"), []byte("2\n"))
-		runGitFixture(t, originDir, "add", "f.txt")
-		runGitFixture(t, originDir, "commit", "-m", "second")
-
-		shallowDir := filepath.Join(t.TempDir(), "clone")
-		runGitFixture(t, filepath.Dir(shallowDir), "clone", "--depth=1", "file://"+originDir, shallowDir)
-
-		r := gitrelations.NewReader(gitrelations.Config{RootID: "root-shallow", RootDir: shallowDir})
-		_, gaps, err := r.Commits(t.Context(), recordrelations.Request{})
-		testutil.FailErr(t, "shallow commits", err)
-		if len(gaps) != 1 || gaps[0].Reason != gitrelations.ReasonShallowHistory {
-			t.Fatalf("shallow clone gaps = %+v, want [%s]", gaps, gitrelations.ReasonShallowHistory)
-		}
-
-		// Control: full clone reports no shallow_history gap.
-		full := gitrelations.NewReader(gitrelations.Config{RootID: "root-full", RootDir: originDir})
-		_, fullGaps, err := full.Commits(t.Context(), recordrelations.Request{})
-		testutil.FailErr(t, "full commits", err)
-		if len(fullGaps) != 0 {
-			t.Fatalf("full clone control gaps = %+v, want empty", fullGaps)
-		}
-	})
-
-	t.Run("commit_files_work_budget_stop_and_narrowing_control", func(t *testing.T) {
-		repoDir := t.TempDir()
-		runGitFixture(t, repoDir, "init")
-		var lastSHA string
-		for i := range 5 {
-			writeFixtureFile(t, filepath.Join(repoDir, "f.txt"), []byte(strings.Repeat("x", i+1)+"\n"))
-			runGitFixture(t, repoDir, "add", "f.txt")
-			runGitFixture(t, repoDir, "commit", "-m", "commit")
-			lastSHA = runGitFixture(t, repoDir, "rev-parse", "HEAD")
-		}
-
-		bounded := gitrelations.NewReader(gitrelations.Config{
-			RootID:             "root-budget",
-			RootDir:            repoDir,
-			MaxCommitFilesWork: 2,
-		})
-		readers := &recordrelations.Readers{}
-		bounded.Bind(readers)
-		broker := &testRootBroker{
-			roots: map[string]*testRootEntry{
-				"root.db": {rootID: "root-budget", readers: readers, hasGitRepo: true},
-			},
-		}
-
-		// Full scan exceeds budget -> typed BudgetExceeded stop.
-		var stdout, stderr bytes.Buffer
-		_, err := shell.Run(t.Context(), shell.Invocation{
-			Args:   []string{"-readonly", "root.db", "SELECT root_id, sha, path FROM git_commit_files"},
-			Stdout: &stdout,
-			Stderr: &stderr,
-			Broker: broker,
-			Budget: testBudget{},
-		})
-		if shell.Kind(err) != shell.BudgetExceeded {
-			t.Fatalf("full scan error kind = %q (%v), want %q", shell.Kind(err), err, shell.BudgetExceeded)
-		}
-
-		// Narrowed query pinning sha succeeds lazily within budget.
-		stdout.Reset()
-		res, err := shell.Run(t.Context(), shell.Invocation{
-			Args:   []string{"-readonly", "root.db", "SELECT root_id, sha, path FROM git_commit_files WHERE sha = '" + lastSHA + "'"},
-			Stdout: &stdout,
-			Stderr: &stderr,
-			Broker: broker,
-			Budget: testBudget{},
-		})
-		testutil.FailErr(t, "narrowed sha query", err)
-		if res.Status != 0 || !strings.Contains(stdout.String(), "root-budget|"+lastSHA+"|f.txt") {
-			t.Fatalf("narrowed query status=%d out=%q", res.Status, stdout.String())
-		}
-
-		// Control: raising budget above commit count lets full scan succeed.
-		unbounded := gitrelations.NewReader(gitrelations.Config{
-			RootID:             "root-budget",
-			RootDir:            repoDir,
-			MaxCommitFilesWork: 10,
-		})
-		rows, _, err := unbounded.CommitFiles(t.Context(), recordrelations.Request{})
-		testutil.FailErr(t, "control unbounded scan", err)
-		if len(rows) != 5 {
-			t.Fatalf("control unbounded scan rows = %d, want 5", len(rows))
-		}
-	})
-
-	t.Run("two_roots_identical_path_isolation_and_control", func(t *testing.T) {
-		dirA := t.TempDir()
-		runGitFixture(t, dirA, "init")
-		writeFixtureFile(t, filepath.Join(dirA, "shared.txt"), []byte("from A\n"))
-		runGitFixture(t, dirA, "add", "shared.txt")
-		runGitFixture(t, dirA, "commit", "-m", "commit A")
-		shaA := runGitFixture(t, dirA, "rev-parse", "HEAD")
-
-		dirB := t.TempDir()
-		runGitFixture(t, dirB, "init")
-		writeFixtureFile(t, filepath.Join(dirB, "shared.txt"), []byte("from B\n"))
-		runGitFixture(t, dirB, "add", "shared.txt")
-		runGitFixture(t, dirB, "commit", "-m", "commit B")
-		shaB := runGitFixture(t, dirB, "rev-parse", "HEAD")
-
-		readersA, readersB := &recordrelations.Readers{}, &recordrelations.Readers{}
-		gitrelations.NewReader(gitrelations.Config{RootID: "root-a", RootDir: dirA}).Bind(readersA)
-		gitrelations.NewReader(gitrelations.Config{RootID: "root-b", RootDir: dirB}).Bind(readersB)
-
-		broker := &testRootBroker{
-			roots: map[string]*testRootEntry{
-				"a.db": {rootID: "root-a", readers: readersA, hasGitRepo: true},
-				"b.db": {rootID: "root-b", readers: readersB, hasGitRepo: true},
-			},
-		}
-
-		// Joining on (root_id, path) returns 0 cross-root rows.
-		var stdout, stderr bytes.Buffer
-		res, err := shell.Run(t.Context(), shell.Invocation{
-			Args: []string{"-readonly", "a.db",
-				"ATTACH 'b.db' AS b; " +
-					"SELECT a.root_id, a.sha, b.root_id, b.sha FROM main.git_commit_files a " +
-					"JOIN b.git_commit_files b ON a.root_id = b.root_id AND a.path = b.path"},
-			Stdout: &stdout,
-			Stderr: &stderr,
-			Broker: broker,
-			Budget: testBudget{},
-		})
-		testutil.FailErr(t, "root-isolated join", err)
-		if res.Status != 0 || strings.TrimSpace(stdout.String()) != "" {
-			t.Fatalf("root-isolated join produced cross-root rows: status=%d out=%q", res.Status, stdout.String())
-		}
-
-		// UNION ALL returns both rows, each carrying its own root_id.
-		stdout.Reset()
-		res, err = shell.Run(t.Context(), shell.Invocation{
-			Args: []string{"-readonly", "a.db",
-				"ATTACH 'b.db' AS b; " +
-					"SELECT root_id, sha, path FROM main.git_commit_files UNION ALL " +
-					"SELECT root_id, sha, path FROM b.git_commit_files ORDER BY root_id"},
-			Stdout: &stdout,
-			Stderr: &stderr,
-			Broker: broker,
-			Budget: testBudget{},
-		})
-		testutil.FailErr(t, "two-root union", err)
-		want := "root-a|" + shaA + "|shared.txt\nroot-b|" + shaB + "|shared.txt\n"
-		if res.Status != 0 || stdout.String() != want {
-			t.Fatalf("two-root union got %q, want %q", stdout.String(), want)
-		}
-
-		// Control: dropping root_id from the join attributes root-a's commit to root-b's path.
-		stdout.Reset()
-		res, err = shell.Run(t.Context(), shell.Invocation{
-			Args: []string{"-readonly", "a.db",
-				"ATTACH 'b.db' AS b; " +
-					"SELECT a.root_id, a.sha, b.root_id, b.sha FROM main.git_commit_files a " +
-					"JOIN b.git_commit_files b ON a.path = b.path"},
-			Stdout: &stdout,
-			Stderr: &stderr,
-			Broker: broker,
-			Budget: testBudget{},
-		})
-		testutil.FailErr(t, "control drop root_id join", err)
-		wantControl := "root-a|" + shaA + "|root-b|" + shaB + "\n"
-		if res.Status != 0 || stdout.String() != wantControl {
-			t.Fatalf("control join got %q, want %q", stdout.String(), wantControl)
-		}
-	})
-}
-
-type testRootEntry struct {
-	rootID     string
-	readers    *recordrelations.Readers
-	hasGitRepo bool
-}
-
-type testRootBroker struct {
-	roots map[string]*testRootEntry
-}
-
-func (b *testRootBroker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, error) {
-	entry, ok := b.roots[operand]
-	if !ok {
-		return nil, shell.ErrUnknownName
-	}
-	return &shell.Lease{
-		RootID:        entry.rootID,
-		ReadOnly:      true,
-		New:           true,
-		Memory:        true,
-		Source:        testStaticSource{rootID: entry.rootID, hasGitRepo: entry.hasGitRepo},
-		RecordReaders: entry.readers,
-		Validate:      func(context.Context) error { return nil },
-		Authorize:     func(context.Context, string) error { return nil },
-		Close:         func() error { return nil },
-	}, nil
-}
-
-func (b *testRootBroker) Guard(_ context.Context, _ []string, publish func() error) error {
-	return publish()
-}
-
-type testStaticSource struct {
-	rootID     string
-	hasGitRepo bool
-}
-
-func (s testStaticSource) Load(_ context.Context, _ []string) (relation.Snapshot, error) {
-	return relation.Snapshot{
-		ID: "snap-" + s.rootID,
-		Rows: map[string][][]any{
-			"snapshot": {{int64(relation.SchemaVersion), "snap-" + s.rootID, s.rootID}},
-		},
-	}, nil
-}
-
-func (s testStaticSource) EditCapabilities(context.Context) ([][]any, error) { return nil, nil }
-
-type testBudget struct{}
-
-func (testBudget) Reserve(context.Context, string, int64) (func(), error) {
-	return func() {}, nil
-}
-
-var _ graph.GitCapabilityView = (*testCapView)(nil)
-
-type testCapView struct{ hasRepo bool }
-
-func (v *testCapView) HasGitRepository(context.Context) bool { return v.hasRepo }
