@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"path/filepath"
@@ -26,22 +25,18 @@ var (
 	silenceYqlibLogging      sync.Once
 )
 
-type documentDecoder struct {
+type documentFormat struct {
 	priority   int
 	extensions []string
-	decode     func([]byte) ([]any, error)
+	parse      func(string) (editDocument, error)
 }
 
 // Auto detection tries concrete decoders in priority order.
-var documentFormats = map[string]documentDecoder{
+var documentFormats = map[string]documentFormat{
 	"auto": {},
-	"json": {1, []string{".json"}, decodeJSONStream},
-	"yaml": {2, []string{".yaml", ".yml"}, func(data []byte) ([]any, error) {
-		return decodeYqlibDocuments(data, yqlib.NewYamlDecoder(yqlib.ConfiguredYamlPreferences))
-	}},
-	"toml": {3, []string{".toml"}, func(data []byte) ([]any, error) {
-		return decodeYqlibDocuments(data, yqlib.NewTomlDecoder())
-	}},
+	"json": {1, []string{".json"}, parseJSONEdit},
+	"yaml": {2, []string{".yaml", ".yml"}, func(text string) (editDocument, error) { return parseYAMLEdit(text) }},
+	"toml": {3, []string{".toml"}, parseTOMLEdit},
 }
 
 func formatsByPriority() []string {
@@ -79,32 +74,12 @@ func DetectFormat(path, explicit string) (string, error) {
 	return "auto", nil
 }
 
-// DecodeDocuments decodes every document, preserving integer identity.
-func DecodeDocuments(data []byte, format string) ([]any, string, error) {
-	decoder, ok := documentFormats[format]
-	if !ok {
-		return nil, "", fmt.Errorf("unsupported format %q", format)
-	}
-	if format != "auto" {
-		inputs, err := decoder.decode(data)
-		return inputs, format, err
-	}
-	for _, name := range formatsByPriority() {
-		if name == "auto" {
-			continue
-		}
-		if inputs, err := documentFormats[name].decode(data); err == nil {
-			return inputs, name, nil
-		}
-	}
-	return nil, "", errors.New("could not parse document in any supported format")
-}
-
-func decodeYqlibDocuments(data []byte, decoder yqlib.Decoder) ([]any, error) {
+// DecodeYAMLStream returns all documents in source order.
+func DecodeYAMLStream(data []byte) ([]any, error) {
 	silenceYqlibLogging.Do(func() {
 		logging.SetLevel(logging.ERROR, "yq-lib")
 	})
-	docs, err := yqlib.ReadDocuments(bytes.NewReader(data), decoder)
+	docs, err := yqlib.ReadDocuments(bytes.NewReader(data), yqlib.NewYamlDecoder(yqlib.ConfiguredYamlPreferences))
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +132,8 @@ func candidateToAny(node *yqlib.CandidateNode) (any, error) {
 	return decodeJSONValue(raw)
 }
 
-func decodeJSONStream(data []byte) ([]any, error) {
+// DecodeJSONStream preserves integer identity across JSON values.
+func DecodeJSONStream(data []byte) ([]any, error) {
 	stream := NewValueStream(bytes.NewReader(data))
 	var out []any
 	for {
