@@ -69,6 +69,20 @@ func (s *sqlTranscript) Append(ctx context.Context, sessionID string, msgs ...ap
 	return tx.Commit()
 }
 
+func (s *sqlTranscript) GetMessage(context.Context, string, string) (api.Message, error) {
+	return api.Message{}, nil
+}
+
+func (s *sqlTranscript) GetMessages(context.Context, string) ([]api.Message, error) {
+	return nil, nil
+}
+
+type testSessions struct{}
+
+func (testSessions) Get(_ context.Context, id string) (*api.Session, error) {
+	return &api.Session{ID: id, Status: api.SessionStatusIdle}, nil
+}
+
 type testWorkerTerminalEvents struct{}
 
 func (testWorkerTerminalEvents) Terminal(context.Context, string, string)                       {}
@@ -115,7 +129,7 @@ func newRealGuidanceAdmissionOwner(t *testing.T, database *db.Store, transcript 
 	testutil.FailErr(t, "NewReader", err)
 	kicks := &kick.KickEngine{}
 	kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: filepath.Join("..", "..")}))
-	svc := guidancedelivery.New(nil, nil, transcript, nil, nil, nil)
+	svc := guidancedelivery.New(testSessions{}, transcript, transcript, nil, nil, nil)
 	svc.SetRequestReader(func(context.Context, *api.Session, []api.Message) (prompts.Reader, error) {
 		return reader, nil
 	})
