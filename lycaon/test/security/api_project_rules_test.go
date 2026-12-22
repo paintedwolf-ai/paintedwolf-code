@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -271,28 +272,49 @@ rules:
 	}
 }
 
-// TestProjectRuleBlocksPytestMutationModeInProductionWiring verifies Item 5:
-// a command granted real mutation authority (pytest in a write-capable worker)
-// is denied by when: tool_is_write with PROJECT_DENY_WRITE before execution,
-// while read-only commands under the exact same rule succeed.
+// TestProjectRuleBlocksPytestMutationModeInProductionWiring verifies the
+// embedded Python production route through the effective portablePythonRunner:
+//  1. Under when: tool_is_write, `command` running `pytest -q` (mutation-bound)
+//     is denied with PROJECT_DENY_WRITE before invoking the runner, leaving the
+//     target path absent in both parent and worker effective roots.
+//  2. Under the exact same rule, `command` running `markdown-it note.txt`
+//     (read-only embedded Python via ExecuteCommand) executes through the
+//     effective runner and returns the exact seeded bytes.
+//  3. Control: removing the rule proves `pytest -q` reaches the effective
+//     runner via ExecuteCommand and commits the exact bytes to the spaced path.
 func TestProjectRuleBlocksPytestMutationModeInProductionWiring(t *testing.T) {
+	const (
+		readSentinel = "embedded-python-read-sentinel\n"
+		spacedFile   = " lead.txt"
+	)
 	mock := newScriptedLLM().
 		on("project_rule_pytest_denied",
 			toolStep("", call("pytest-denied", "command", map[string]any{"command": "pytest -q"})),
 			textStep("The project rule blocked pytest mutation mode."),
 		).
-		on("project_rule_read_allowed",
-			toolStep("", call("read-ok", "command", map[string]any{"command": "cat note.txt"})),
-			textStep("Read completed."),
+		on("project_rule_embedded_read_allowed",
+			toolStep("", call("embedded-read-ok", "command", map[string]any{"command": "markdown-it note.txt"})),
+			textStep("Embedded read completed."),
+		).
+		on("project_rule_pytest_control",
+			toolStep("", call("pytest-control", "command", map[string]any{"command": "pytest -q"})),
+			textStep("Control pytest write completed."),
 		)
 	recording := llmtest.NewRecordingClient(mock)
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
+	var runnerCalls atomic.Int32
+	h.Commands.SetPortablePython(portablepython.NewServiceForRuntime(deterministicPythonRuntime{
+		calls:         &runnerCalls,
+		cliWriteFile:  spacedFile,
+		cliWriteBytes: "pytest-written\n",
+	}))
 	srv := h.Server
 	projectDir := t.TempDir()
-	testutil.FailErr(t, "seed note", os.WriteFile(filepath.Join(projectDir, "note.txt"), []byte("ok-bytes\n"), 0o644))
+	testutil.FailErr(t, "seed note", os.WriteFile(filepath.Join(projectDir, "note.txt"), []byte(readSentinel), 0o644))
 	rulesDir := filepath.Join(projectDir, settingsoverlay.DirName(), "rules")
+	rulesFile := filepath.Join(rulesDir, "rules.yaml")
 	testutil.FailErr(t, "create rules directory", os.MkdirAll(rulesDir, 0o755))
-	testutil.FailErr(t, "write project rules", os.WriteFile(filepath.Join(rulesDir, "rules.yaml"), []byte(`
+	testutil.FailErr(t, "write project rules", os.WriteFile(rulesFile, []byte(`
 rules:
   - when: tool_is_write
     code: PROJECT_DENY_WRITE
@@ -334,6 +356,7 @@ rules:
 	testutil.FailErr(t, "link child", h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
 	workerCtx := workercontext.WithJob(ctx, jobID)
 
+	// 1. Embedded pytest denied BEFORE invoking effective runner; target absent on disk.
 	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_pytest_denied]] run pytest")
 	testutil.FailErr(t, "prompt pytest denied", err)
 	messages, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
@@ -342,29 +365,90 @@ rules:
 	if r := deniedMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeRejected || !slices.Equal(r.Codes, []string{"PROJECT_DENY_WRITE"}) {
 		t.Fatalf("pytest mutation-mode result = %+v, want exact code [PROJECT_DENY_WRITE]", r)
 	}
+	if got := runnerCalls.Load(); got != 0 {
+		t.Fatalf("denied pytest invoked embedded runner %d times, want 0", got)
+	}
+	assertPathAbsent(t, "denied pytest write in project dir", filepath.Join(projectDir, spacedFile))
+	assertPathAbsent(t, "denied pytest write in worker scope", filepath.Join(effectiveWorkerRoot(t, h, jobID, child.ID), spacedFile))
 
-	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_read_allowed]] read note")
-	testutil.FailErr(t, "prompt read allowed", err)
+	// 2. Embedded read-only Python (markdown-it) under the exact same rule runs through
+	// the effective runner and returns the exact seeded bytes.
+	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_embedded_read_allowed]] read note via markdown-it")
+	testutil.FailErr(t, "prompt embedded read allowed", err)
 	messages, err = h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
 	testutil.FailErr(t, "read messages", err)
-	readMsg := findToolCallMessage(t, messages, "read-ok")
+	readMsg := findToolCallMessage(t, messages, "embedded-read-ok")
 	if r := readMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeCompleted || len(r.Codes) != 0 {
-		t.Fatalf("read-only command under same rule failed = %+v", r)
+		t.Fatalf("embedded read-only python under same rule failed = %+v", r)
+	}
+	readOutcome := h.SettledCommandOutcome(t, child.ID, readMsg.Content)
+	if readOutcome.State != "completed" || readOutcome.Status != 0 || readOutcome.Stdout != readSentinel {
+		t.Fatalf("embedded read-only python outcome = %+v, want state=completed status=0 stdout=%q", readOutcome, readSentinel)
+	}
+	if got := runnerCalls.Load(); got != 1 {
+		t.Fatalf("embedded read invoked runner %d times, want 1", got)
+	}
+
+	// 3. Control: removing the rule proves the exact same `command` `pytest -q` reaches
+	// the effective runner via ExecuteCommand and commits bytes to the worker's root.
+	testutil.FailErr(t, "remove project rules for control", os.Remove(rulesFile))
+	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_pytest_control]] control pytest write")
+	testutil.FailErr(t, "prompt control pytest", err)
+	messages, err = h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
+	testutil.FailErr(t, "read control messages", err)
+	controlMsg := findToolCallMessage(t, messages, "pytest-control")
+	if r := controlMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeCompleted || len(r.Codes) != 0 {
+		t.Fatalf("control pytest without rule failed = %+v", r)
+	}
+	controlOutcome := h.SettledCommandOutcome(t, child.ID, controlMsg.Content)
+	if controlOutcome.State != "completed" || controlOutcome.Status != 0 {
+		t.Fatalf("control pytest outcome = %+v, want state=completed status=0", controlOutcome)
+	}
+	if got := runnerCalls.Load(); got != 2 {
+		t.Fatalf("control pytest runner calls = %d, want 2", got)
+	}
+	got, err := os.ReadFile(filepath.Join(effectiveWorkerRoot(t, h, jobID, child.ID), spacedFile))
+	testutil.FailErr(t, "read control pytest write in worker scope", err)
+	if string(got) != "pytest-written\n" {
+		t.Fatalf("control pytest write bytes = %q, want %q", string(got), "pytest-written\n")
 	}
 }
 
-type deterministicPythonRuntime struct{}
+type deterministicPythonRuntime struct {
+	calls         *atomic.Int32
+	cliWriteFile  string
+	cliWriteBytes string
+}
 
-func (deterministicPythonRuntime) Execute(ctx context.Context, inv pythonruntime.Invocation) (*pythonruntime.ExecutionResult, error) {
+func (r deterministicPythonRuntime) Execute(ctx context.Context, inv pythonruntime.Invocation) (*pythonruntime.ExecutionResult, error) {
+	if r.calls != nil {
+		r.calls.Add(1)
+	}
 	res := &pythonruntime.ExecutionResult{
 		ExecutionID: inv.ExecutionID,
 		Backend:     pythonruntime.BackendWazeroInterpreter,
 		EngineTag:   "deterministic-test",
 	}
-	target := strings.TrimPrefix(inv.Code, "write:")
-	if target != inv.Code {
+	writePath := ""
+	writeData := "python-written\n"
+	readPath := ""
+	if inv.Mode == pythonruntime.ModeCLI {
+		if inv.CLI == "pytest" {
+			writePath = r.cliWriteFile
+			if r.cliWriteBytes != "" {
+				writeData = r.cliWriteBytes
+			}
+		} else if len(inv.Args) > 0 {
+			readPath = inv.Args[0]
+		}
+	} else if target := strings.TrimPrefix(inv.Code, "write:"); target != inv.Code {
+		writePath = target
+	} else {
+		readPath = strings.TrimPrefix(inv.Code, "read:")
+	}
+	if writePath != "" {
 		f, errno := inv.Workspace.Open(ctx, pythonruntime.OpenRequest{
-			Path:  "/workspace/" + target,
+			Path:  "/workspace/" + writePath,
 			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
 			Mode:  0o644,
 		})
@@ -377,7 +461,7 @@ func (deterministicPythonRuntime) Execute(ctx context.Context, inv pythonruntime
 			res.Settlement = settled
 			return res, nil
 		}
-		_, _ = f.Write([]byte("python-written\n"))
+		_, _ = f.Write([]byte(writeData))
 		_ = f.Close()
 		settled, settleErr := inv.Workspace.Settle(ctx, true)
 		res.Settlement = settled
@@ -391,9 +475,8 @@ func (deterministicPythonRuntime) Execute(ctx context.Context, inv pythonruntime
 		res.CleanCompletion = true
 		return res, nil
 	}
-	readTarget := strings.TrimPrefix(inv.Code, "read:")
 	f, errno := inv.Workspace.Open(ctx, pythonruntime.OpenRequest{
-		Path:  "/workspace/" + readTarget,
+		Path:  "/workspace/" + readPath,
 		Flags: pythonruntime.OpenRead,
 	})
 	if errno != pythonruntime.ErrnoSuccess {
