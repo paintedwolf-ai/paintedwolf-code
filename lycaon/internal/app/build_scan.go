@@ -234,9 +234,11 @@ func (b *serveBuilder) wireScan() error {
 					return false
 				}
 				if b.execution.Host != nil && b.execution.Host.Boundary != nil {
-					profile := strings.TrimSpace(sess.AgentType)
-					if profile == "" {
-						profile = "coordinator"
+					profile := "coordinator"
+					if b.sessions.Manager.Profiles != nil {
+						if profs := b.sessions.Manager.Profiles.ForSession(ctx, sess); len(profs) > 0 && strings.TrimSpace(profs[0].ID) != "" {
+							profile = strings.TrimSpace(profs[0].ID)
+						}
 					}
 					if _, cErr := b.execution.Host.Boundary.CompileReadScope(ctx, ref.Path, profile); cErr != nil {
 						return false
