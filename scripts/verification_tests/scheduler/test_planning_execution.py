@@ -362,18 +362,39 @@ class PlanningTests(unittest.TestCase):
                 (["den:harness:test"], ["no-such-spec"], "no web-project spec")):
             with self.subTest(args=args), self.assertRaisesRegex(ValueError, message):
                 planning.validate_selection(names, args)
-        spec = next((planning.DEN / "e2e").glob("*.spec.ts")).name
         test = next((planning.DEN / "src").rglob("*.test.ts")).relative_to(planning.DEN).as_posix()
         for names, args in ((["test:digest"], ["./internal/api/...", "./..."]),
                             (["den:test:digest"], [test + ":12"]),
                             (["den:test:digest"], [test.upper()]),
-                            (["den:test:digest"], ["src/"]),
-                            (["den:harness:test"], [f"e2e/{spec}:40"]),
-                            (["den:harness:test"], [spec.removesuffix(".spec.ts").upper()]),
-                            (["den:harness:test"], ["/" + spec.replace(".", "\\.") + "/"]),
-                            (["den:harness:test"], ["(unreadable"])):
+                            (["den:test:digest"], ["src/"])):
             with self.subTest(args=args):
                 planning.validate_selection(names, args)
+
+        with tempfile.TemporaryDirectory() as root:
+            den_root = Path(root) / "lycaon-den"
+            e2e = den_root / "e2e"
+            e2e.mkdir(parents=True)
+            web_spec = e2e / "chat-flow.spec.ts"
+            desktop_spec = e2e / "native-shell.desktop.spec.ts"
+            web_spec.write_text("")
+            desktop_spec.write_text("")
+
+            for order_name, discovered in (("desktop-first", (desktop_spec, web_spec)),
+                                           ("web-first", (web_spec, desktop_spec))):
+                with patch.object(planning, "DEN", den_root), \
+                        patch.object(Path, "rglob", side_effect=lambda _pattern, entries=discovered: iter(entries)):
+                    for args in ([f"e2e/{web_spec.name}:40"],
+                                 [web_spec.name.removesuffix(".spec.ts").upper()],
+                                 ["/" + web_spec.name.replace(".", "\\.") + "/"],
+                                 ["(unreadable"]):
+                        with self.subTest(order=order_name, accepted=args):
+                            planning.validate_selection(["den:harness:test"], args)
+                    for args in ([f"e2e/{desktop_spec.name}"],
+                                 [f"e2e/{desktop_spec.name}:40"],
+                                 [desktop_spec.name.removesuffix(".spec.ts").upper()],
+                                 ["/" + desktop_spec.name.replace(".", "\\.") + "/"]):
+                        with self.subTest(order=order_name, rejected=args), self.assertRaises(ValueError):
+                            planning.validate_selection(["den:harness:test"], args)
 
     def test_declared_environment_and_checkout_identity_decide_compatibility(self):
         root = SCRIPT.parent.parent
