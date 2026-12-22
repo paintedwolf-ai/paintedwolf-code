@@ -12,6 +12,7 @@ import {
   worktreeChoiceScope,
   worktreeInventoryView,
 } from "./worktree-inventory.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 export type WorktreeRowView = {
   entry: GitWorktreeEntry;
@@ -212,7 +213,7 @@ function carriedList(ids: CarriedWorktrees): string[] {
 
 /** A host refusal naming a carried worktree that is no longer live; matched on the error code only. */
 export function isPickRefusal(error: unknown): boolean {
-  return error instanceof LycaonApiError && (error.code === "worktree_unavailable" || error.code === "worktree_not_found");
+  return error instanceof LycaonApiError && (error.code === API_ERROR_CODE.WORKTREE_UNAVAILABLE || error.code === API_ERROR_CODE.WORKTREE_NOT_FOUND);
 }
 
 /**

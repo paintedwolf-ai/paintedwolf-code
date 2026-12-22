@@ -24,6 +24,7 @@ import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { useNoticesOptional } from "../../notices/notice-reporter.tsx";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import type { ScopeChangeKind } from "../../files/components/files-scope-change-mark.ts";
+import { NAVIGATION_ENTRY_KIND, NAVIGATION_STATUS } from "../../api/vocab.generated.ts";
 
 export type SourcePathVariant = {
   size?: "sm";
@@ -204,12 +205,12 @@ export function SourcePathLink(props: SourcePathLinkProps) {
               path: p,
               sessionId: chatDestination()?.sessionId,
             });
-            if (ref.status === "resolved" && ref.candidates?.[0]) {
+            if (ref.status === NAVIGATION_STATUS.RESOLVED && ref.candidates?.[0]) {
               await openTargetLocation(openArgsFromNavigationTarget(ref.candidates[0]));
               return;
             }
             const resolvedAnchor = anchorEl ?? buttonEl;
-            if (ref.status === "ambiguous" && resolvedAnchor) {
+            if (ref.status === NAVIGATION_STATUS.AMBIGUOUS && resolvedAnchor) {
               beginSourceNavigation();
               setChooser({ anchor: resolvedAnchor, reference: ref, busy: false });
               return;
@@ -229,7 +230,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
           project_id: pid,
           root_id: root.id,
           path: p.replace(/^\/+/, ""),
-          entry_kind: entryKind() === "folder" ? "folder" : "file",
+          entry_kind: entryKind() === NAVIGATION_ENTRY_KIND.FOLDER ? "folder" : "file",
         }));
         setChooser({
           anchor: targetAnchor,
@@ -301,7 +302,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       rootId: props.rootId,
       jobId: jobId(),
       projectId: projectId(),
-      entryKind: entryKind() === "folder" ? "folder" : "file",
+      entryKind: entryKind() === NAVIGATION_ENTRY_KIND.FOLDER ? "folder" : "file",
       rootRefs: rootRefs() ?? [],
       chatDestination: chatDestination(),
     });

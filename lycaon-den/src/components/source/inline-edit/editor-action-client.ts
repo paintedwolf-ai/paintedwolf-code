@@ -7,6 +7,7 @@ import type {
 } from "../../../api/types.ts";
 import { contributionFrame } from "../../../contributions/contribution-store.ts";
 import { dispatchContributionCommand } from "../../../contributions/dispatch.ts";
+import { SESSION_STATUS } from "../../../api/vocab.generated.ts";
 
 /** Action result destination. */
 export type EditorActionOutput = "prose" | "edits";
@@ -121,10 +122,10 @@ export async function waitEditorAction(
     const sess = await client.getSession(sessionId);
     throwIfAborted(opts.signal);
     last = sess.status;
-    if (last === "error") {
+    if (last === SESSION_STATUS.ERROR) {
       throw new Error("The editor action failed before it completed.");
     }
-    if (actionOrd !== undefined && last === "idle") return actionOrd;
+    if (actionOrd !== undefined && last === SESSION_STATUS.IDLE) return actionOrd;
     await sleep(200, opts.signal);
   }
   throw new Error(`Editor action timed out (last status: ${last})`);

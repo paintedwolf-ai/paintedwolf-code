@@ -1,6 +1,7 @@
 import { createMemo, createUniqueId } from "solid-js";
 import type { ConsequenceBand, ConsequenceCode, DetectionMatch, ToolApprovalPayload } from "../../api/types.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
+import { CONSEQUENCE_BAND, CONSEQUENCE_CODE } from "../../api/vocab.generated.ts";
 
 /** Payload fields override the plan when both are present. */
 export function effectiveConsequence(
@@ -19,7 +20,7 @@ export function effectiveConsequence(
 }
 
 export function isHighRiskBand(band?: ConsequenceBand | null): boolean {
-  return band === "high_risk";
+  return band === CONSEQUENCE_BAND.HIGH_RISK;
 }
 
 function highRiskConsequenceLine(
@@ -28,14 +29,14 @@ function highRiskConsequenceLine(
   const copy = APPROVALS_COPY.card.highRisk.consequence;
   switch (code) {
     // Secret and detection impacts come from the host; rule citations are details.
-    case "secret":
-    case "detection":
+    case CONSEQUENCE_CODE.SECRET:
+    case CONSEQUENCE_CODE.DETECTION:
       return "";
-    case "write_root":
+    case CONSEQUENCE_CODE.WRITE_ROOT:
       return copy.write_root;
-    case "local_socket":
+    case CONSEQUENCE_CODE.LOCAL_SOCKET:
       return copy.local_socket;
-    case "direct_ip":
+    case CONSEQUENCE_CODE.DIRECT_IP:
       return copy.direct_ip;
     default:
       return "";

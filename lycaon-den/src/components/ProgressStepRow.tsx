@@ -1,14 +1,15 @@
 import { Show } from "solid-js";
 import type { ProgressState, ProgressStep } from "../api/types.ts";
 import { MarkdownBody } from "./transcript/MarkdownBody.tsx";
+import { PROGRESS_STATE } from "../api/vocab.generated.ts";
 
 const INLINE_MARKDOWN_SYNTAX_RE = /[*_`~[\]\\<>#&]|^\s*(?:[-+>]|\d+\.)\s/;
 
 export function progressStateGlyph(state: ProgressState): string {
   switch (state) {
-    case "done":
+    case PROGRESS_STATE.DONE:
       return "✓";
-    case "na":
+    case PROGRESS_STATE.NA:
       return "–";
     default:
       return "○";
@@ -32,8 +33,8 @@ export function ProgressStepRow(props: { step: ProgressStep; leaving?: boolean }
   return (
     <li
       class={["progress-strip__item", {
-        "progress-strip__item--done": props.step.state === "done",
-        "progress-strip__item--na": props.step.state === "na",
+        "progress-strip__item--done": props.step.state === PROGRESS_STATE.DONE,
+        "progress-strip__item--na": props.step.state === PROGRESS_STATE.NA,
         "progress-strip__item--leaving": props.leaving === true,
       }]}
       data-testid="progress-strip-item"

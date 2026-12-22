@@ -11,6 +11,7 @@ import { createSourceSearchRefresh } from "../../search/source-search-refresh.ts
 import { createSearchRefresh, searchNeedsRefinement, searchWarming } from "../../search/search-refresh.ts";
 import { createPresentationWaiting } from "../../ui/presentation.ts";
 import { createDebounced } from "../../ui/debounced.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 type Options = {
   originProjectId: () => string | null;
@@ -159,8 +160,8 @@ export function createSearchResultsController(options: Options) {
       setSearchFrame({ pages: [], index: 0 });
       if (
         err instanceof LycaonApiError &&
-        (err.code === "search_query_invalid" ||
-          err.code === "search_pattern_invalid")
+        (err.code === API_ERROR_CODE.SEARCH_QUERY_INVALID ||
+          err.code === API_ERROR_CODE.SEARCH_PATTERN_INVALID)
       ) {
         setApiLint(lintFromApiError(err));
       } else {
@@ -232,7 +233,7 @@ export function createSearchResultsController(options: Options) {
       if (
         generation === searchGeneration &&
         err instanceof LycaonApiError &&
-        err.code === "cursor_generation_expired"
+        err.code === API_ERROR_CODE.CURSOR_GENERATION_EXPIRED
       ) {
         setLoadingPage(false);
         await runSearch(options.query());

@@ -5,6 +5,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { lintFromApiError, type QueryLintError } from "../../search/search-query-model.ts";
 import { downloadExport } from "../../platform/files/save-file.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 type Options = {
  query: () => string; originProjectId: () => string | null;
  matchOptions: () => SearchMatchOptions; apiLint: () => QueryLintError | null;
@@ -31,8 +32,8 @@ export function createSearchExport(options: Options) {
     } catch (err) {
       if (
         err instanceof LycaonApiError &&
-        (err.code === "search_query_invalid" ||
-          err.code === "search_pattern_invalid")
+        (err.code === API_ERROR_CODE.SEARCH_QUERY_INVALID ||
+          err.code === API_ERROR_CODE.SEARCH_PATTERN_INVALID)
       ) {
         options.setApiLint(lintFromApiError(err));
         return;

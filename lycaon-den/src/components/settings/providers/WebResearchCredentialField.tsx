@@ -4,6 +4,7 @@ import { WEB_RESEARCH_SETTINGS_COPY } from "../../../settings/research/web-resea
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenField } from "../../primitives/DenField.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
+import { WEB_RESEARCH_PROVIDER_KIND } from "../../../api/vocab.generated.ts";
 
 export type WebResearchCredentialDraft = {
   apiKey: string;
@@ -20,7 +21,7 @@ type Props = {
 
 export function WebResearchCredentialField(props: Props) {
   const required = () =>
-    props.meta.kind === "keyed" || props.meta.kind === "keyed_extra";
+    props.meta.kind === WEB_RESEARCH_PROVIDER_KIND.KEYED || props.meta.kind === WEB_RESEARCH_PROVIDER_KIND.KEYED_EXTRA;
   const rejected = () => props.meta.credential_rejected != null;
   const missing = () => required() && props.meta.credential_source === "none";
   const credentialStatus = () => {

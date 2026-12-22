@@ -17,6 +17,7 @@ import {
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import { clientNoticeError } from "../../notices/client-notices.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 /** Failures after which the removal may still have settled on the host. */
 const OUTCOME_UNKNOWN_CODES = ["internal_error", "host_fault"] as const;
@@ -164,7 +165,7 @@ export function createProjectRemoval(options: {
     try {
       return await client.createProjectRemoval(projectId, req);
     } catch (error) {
-      if (error instanceof LycaonApiError && error.code === "project_removal_assessment_changed") {
+      if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.PROJECT_REMOVAL_ASSESSMENT_CHANGED) {
         pending.delete(projectId);
         throw error;
       }

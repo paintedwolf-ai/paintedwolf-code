@@ -38,6 +38,7 @@ import { TranscriptVisualTimeline } from "./TranscriptVisualTimeline.tsx";
 import { LiveToolRecordingPlayer } from "./LiveToolRecordingPlayer.tsx";
 import { artifactWasDeleted, useArtifactDeletion } from "../../chat/visual/artifact-change-store.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 type Props = {
   artifact: VisualArtifact;
@@ -161,7 +162,7 @@ function TranscriptVisualRaster(props: Props) {
 
   const errorMessage = () => {
     const error = srcError();
-    return error instanceof LycaonApiError && error.code === "artifact_deleted"
+    return error instanceof LycaonApiError && error.code === API_ERROR_CODE.ARTIFACT_DELETED
       ? "This artifact was deleted." : "This visual could not be loaded.";
   };
   const card = (

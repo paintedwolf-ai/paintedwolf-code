@@ -27,6 +27,11 @@ import {
   MessageActions,
   buildAssistantMessageActions,
 } from "./MessageActions.tsx";
+import {
+  COMPLETION_REPORT_SCOPE,
+  MESSAGE_KIND,
+  MESSAGE_LIVE_STATUS,
+} from "../../api/vocab.generated.ts";
 
 function resolveWorkflowRun(
   runId: string,
@@ -86,7 +91,7 @@ export function AssistantChatTurn(props: Props) {
     return spans.length > 0 ? spans : undefined;
   });
   const isAgentNote = createMemo(
-    () => wireRow()?.kind === "agent_note" || props.item.note !== undefined,
+    () => wireRow()?.kind === MESSAGE_KIND.AGENT_NOTE || props.item.note !== undefined,
   );
   // The accepted answer controls its superseded variants.
   const showVersionRail = createMemo(() => {
@@ -105,7 +110,7 @@ export function AssistantChatTurn(props: Props) {
     const client = props.client;
     if (!msg?.grounding || isAgentNote() || !client) return null;
     const scope = msg.completion_report?.scope;
-    if (scope !== "run") return null;
+    if (scope !== COMPLETION_REPORT_SCOPE.RUN) return null;
     const runId = msg.workflow_run_id?.trim();
     if (!runId || !props.appStore) return null;
     const run = resolveWorkflowRun(runId, props.appStore);
@@ -118,7 +123,7 @@ export function AssistantChatTurn(props: Props) {
   });
 
   const streaming = () =>
-    props.streaming === true || wireRow()?.status === "streaming";
+    props.streaming === true || wireRow()?.status === MESSAGE_LIVE_STATUS.STREAMING;
   const createdAt = createMemo(() => wireRow()?.created_at);
   const actions = createMemo(() =>
     buildAssistantMessageActions({

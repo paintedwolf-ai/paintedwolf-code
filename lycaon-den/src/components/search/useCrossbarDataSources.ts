@@ -35,6 +35,7 @@ import type { CrossbarMode } from "../../search/crossbar-modes.ts";
 import { contributionFrame } from "../../contributions/contribution-store.ts";
 import { createCrossbarRequests, SEARCH_DEBOUNCE_MS } from "./crossbar-requests.ts";
 import { sourceDisabledLabel } from "./CrossbarResults.tsx";
+import { SOURCE_INDEX_STATE } from "../../api/vocab.generated.ts";
 
 export type IndexPage = {
   query: string;
@@ -281,7 +282,7 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
             outside: page.outside,
           });
           setIndexCoverage(page.coverage);
-          setIndexError(page.state === "failed" ? "The file index could not be loaded. Try again." : "");
+          setIndexError(page.state === SOURCE_INDEX_STATE.FAILED ? "The file index could not be loaded. Try again." : "");
           setIndexing(false);
         },
         { sessionId: sid, ...(wt ? { worktreeId: wt } : {}), signal: controller.signal },
