@@ -117,7 +117,7 @@ var catalog = []Toolchain{
 	{
 		ID:           Gem,
 		Languages:    []string{"ruby"},
-		VersionProbe: Probe{Executable: "bundle", Args: []string{"--version"}, Pattern: "(?m)^Bundler version ([0-9]+\\.[0-9]+\\.[0-9]+(?:[.-][0-9A-Za-z.-]+)?)\\b"},
+		VersionProbe: Probe{Executable: "bundle", Args: []string{"--version"}, Pattern: "(?m)^(?:Bundler version )?([0-9]+\\.[0-9]+\\.[0-9]+(?:[.-][0-9A-Za-z]+)*)[ \\t]*\\r?$"},
 	},
 	{
 		ID:           Java,
