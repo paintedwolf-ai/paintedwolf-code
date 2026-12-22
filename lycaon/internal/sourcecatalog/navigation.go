@@ -238,6 +238,7 @@ type Directories struct {
 	navigationObservers navigationObservers
 	metrics             structuralMetrics
 	onScanDirectory     func(rootPath, dir string)
+	onVerifyStamp       func(rootPath, dir string)
 }
 
 type navigationObservers struct {

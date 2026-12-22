@@ -564,4 +564,6 @@ type TreeStores struct {
 	diagSampler     *DiagnosticSampler
 	diagActive      bool
 	coverage        atomic.Pointer[func(CoverageChange)]
+	// sharesKernelClock replaces the platform filesystem fact in tests.
+	sharesKernelClock func(path string) bool
 }
