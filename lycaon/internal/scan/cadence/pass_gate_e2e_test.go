@@ -44,7 +44,7 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "BaselineRoot", svc.BaselineRoot(ctx, dir))
-	pass, err := svc.RequestFull(ctx, dir, []string{"opengrep"}, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
+	pass, err := svc.RequestFull(ctx, dir, []string{"lycaon-sast"}, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
 		WorkflowRunID: "wf-1",
 		SessionID:     "sess-a",
 	})

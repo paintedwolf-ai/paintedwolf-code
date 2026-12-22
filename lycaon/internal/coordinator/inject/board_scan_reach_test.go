@@ -21,7 +21,7 @@ func scanLimitedSnapshot(multiRoot bool) api.BoardSnapshot {
 		Scans: &api.BoardScansSlice{
 			CurrentAssessment: &api.BoardScanSummary{
 				AssessmentID:   "pass-reach-1",
-				WarningSummary: "opengrep timed_out",
+				WarningSummary: []api.ScanWarningSummary{{Kind: api.ScanWarningKind("timed_out"), Count: 1}},
 			},
 		},
 	}
