@@ -795,7 +795,8 @@ func (it *PathCandidateIterator) SubtreeEntryCountBetween(ctx context.Context, a
 		args = append(args, f.Path, f.Path+"/", f.Path+"0")
 	}
 	lessBefore, beforeArgs := traversalOrderAndSiblingsClause(it.compiled.subtree, before)
-	clauses = append(clauses, lessBefore)
+	clauses = append(clauses, "path<>?", lessBefore)
+	args = append(args, before)
 	args = append(args, beforeArgs...)
 	if after != "" && after != it.compiled.subtree {
 		lessAfter, afterArgs := traversalOrderAndSiblingsClause(it.compiled.subtree, after)
