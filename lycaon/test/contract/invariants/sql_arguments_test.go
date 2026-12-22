@@ -1,0 +1,96 @@
+package invariants_test
+
+import (
+	"testing"
+
+	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
+)
+
+func TestSQLArguments(t *testing.T) {
+	t.Parallel()
+	const file = "internal/db/use.go"
+	const context = "production-sql-uses-context-apis"
+	const store = "store-layer-has-no-hand-written-sql"
+	stores := map[string]string{
+		"lycaon/internal/db/db.go": `package db
+type Store struct{}
+func (Store) ExecContext(any, string) {}
+func (Store) QueryContext(any, string) {}
+func (Store) QueryRowContext(any, string) {}
+type DBTX interface {
+ ExecContext(any, string)
+ QueryContext(any, string)
+ QueryRowContext(any, string)
+}
+`,
+		"lycaon/internal/findings/f.go":      "package findings\n",
+		"lycaon/internal/hitl/h.go":          "package hitl\n",
+		"lycaon/internal/progress/p.go":      "package progress\n",
+		"lycaon/internal/scan/s.go":          "package scan\n",
+		"lycaon/internal/session/store/s.go": "package store\n",
+		"lycaon/internal/worker/w.go":        "package worker\n",
+		"lycaon/internal/workflow/w.go":      "package workflow\n",
+	}
+	for name, tc := range map[string]argumentCase{
+		"format": {
+			"no-sql-string-interpolation", file,
+			`package db
+import "fmt"
+func INPlaceholders() {}
+const format = "$" + " %s"
+func probe(value string) { fmt.Sprintf(format, value) }
+`, "SELECT", "status", 5, nil,
+		},
+		"named": {
+			context, file,
+			`package db
+import "database/sql"
+const q = "SEL" + "ECT 1"
+func probe(db *sql.DB) { db.$ }
+`, "Query(q)", "QueryContext(nil, q)", 4, nil,
+		},
+		"runtime": {
+			context, file,
+			`package db
+import "database/sql"
+func probe(tx *sql.Tx, q string) { tx.$ }
+`, "Exec(q)", "ExecContext(nil, q)", 3, nil,
+		},
+		"receiver": {
+			context, file,
+			`package db
+import "database/sql"
+type index struct{}
+func (index) Query(string) {}
+func probe(db *sql.DB) { $.Query("SELECT 1") }
+`, "db", "index{}", 5, nil,
+		},
+		"store": {
+			store, "internal/call/query.go",
+			`package call
+import "database/sql"
+const query = "SELECT " + "1"
+func probe(db *sql.DB, generated string) { db.QueryRowContext(nil, $) }
+`, "query", "generated", 4, stores,
+		},
+		"method expression": {
+			store, "internal/call/query.go",
+			`package call
+import "database/sql"
+const query = "SELECT 1"
+func probe(tx *sql.Tx, generated string) { (*sql.Tx).ExecContext(tx, nil, $) }
+`, "query", "generated", 4, stores,
+		},
+		"store receiver": {
+			store, "internal/call/query.go",
+			`package call
+import "database/sql"
+type index struct{}
+func (index) QueryContext(any, string) {}
+func probe(db *sql.DB) { $.QueryContext(nil, "SELECT 1") }
+`, "db", "index{}", 5, stores,
+		},
+	} {
+		t.Run(name, func(t *testing.T) { tc.checkFamily(t, sqlschema.Family) })
+	}
+}
