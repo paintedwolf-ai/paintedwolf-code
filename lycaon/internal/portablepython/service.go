@@ -423,7 +423,7 @@ func (s *Service) StopPreviewJob(ctx context.Context, jobID string) error {
 	if !ok || pl == nil {
 		return fmt.Errorf("preview job %q not found", jobID)
 	}
-	return pl.Stop(ctx)
+	return pl.Stop(context.WithoutCancel(ctx))
 }
 
 // AdmissionOptions configures optional per-invocation admission and evidence

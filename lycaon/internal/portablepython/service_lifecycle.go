@@ -44,7 +44,7 @@ func (s *Service) Close(ctx context.Context) error {
 			cancel()
 		}
 		for _, preview := range previews {
-			s.closeErr = errors.Join(s.closeErr, preview.Stop(ctx))
+			s.closeErr = errors.Join(s.closeErr, preview.Stop(context.WithoutCancel(ctx)))
 		}
 		s.inFlight.Wait()
 		if s.runtime != nil {
