@@ -742,7 +742,7 @@ func (q *Queries) GetWorkerJobNames(ctx context.Context, jobID string) (GetWorke
 
 const getWorkerMessageBySeq = `-- name: GetWorkerMessageBySeq :one
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = ?1 AND seq = ?2
 `
@@ -765,7 +765,6 @@ func (q *Queries) GetWorkerMessageBySeq(ctx context.Context, arg GetWorkerMessag
 		&i.RoundOrdinal,
 		&i.Body,
 		&i.ArtifactRef,
-		&i.ReplyToSeq,
 		&i.NeedsReply,
 		&i.OperationID,
 		&i.CreatedAt,
@@ -1184,8 +1183,8 @@ func (q *Queries) InsertWorkerDependency(ctx context.Context, arg InsertWorkerDe
 const insertWorkerMessage = `-- name: InsertWorkerMessage :exec
 INSERT INTO worker_messages (
     id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-    body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    body, artifact_ref, needs_reply, operation_id, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerMessageParams struct {
@@ -1198,7 +1197,6 @@ type InsertWorkerMessageParams struct {
 	RoundOrdinal  sql.NullInt64 `json:"round_ordinal"`
 	Body          string        `json:"body"`
 	ArtifactRef   string        `json:"artifact_ref"`
-	ReplyToSeq    sql.NullInt64 `json:"reply_to_seq"`
 	NeedsReply    int64         `json:"needs_reply"`
 	OperationID   string        `json:"operation_id"`
 	CreatedAt     string        `json:"created_at"`
@@ -1215,7 +1213,6 @@ func (q *Queries) InsertWorkerMessage(ctx context.Context, arg InsertWorkerMessa
 		arg.RoundOrdinal,
 		arg.Body,
 		arg.ArtifactRef,
-		arg.ReplyToSeq,
 		arg.NeedsReply,
 		arg.OperationID,
 		arg.CreatedAt,
@@ -1482,7 +1479,7 @@ func (q *Queries) ListRecentSettledWorkerResultIDsBefore(ctx context.Context, ar
 
 const listRoundInstructionsAfter = `-- name: ListRoundInstructionsAfter :many
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = ?1 AND round_ordinal = ?2
   AND recipient_role = 'worker' AND seq > ?3
@@ -1514,7 +1511,6 @@ func (q *Queries) ListRoundInstructionsAfter(ctx context.Context, arg ListRoundI
 			&i.RoundOrdinal,
 			&i.Body,
 			&i.ArtifactRef,
-			&i.ReplyToSeq,
 			&i.NeedsReply,
 			&i.OperationID,
 			&i.CreatedAt,
@@ -1887,7 +1883,7 @@ func (q *Queries) ListWorkerMessageRepliesRange(ctx context.Context, arg ListWor
 
 const listWorkerMessagesAfter = `-- name: ListWorkerMessagesAfter :many
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = ?1 AND seq > ?2 AND recipient_role = ?3
   AND (?4 IS NULL OR round_ordinal = ?4)
@@ -1927,7 +1923,6 @@ func (q *Queries) ListWorkerMessagesAfter(ctx context.Context, arg ListWorkerMes
 			&i.RoundOrdinal,
 			&i.Body,
 			&i.ArtifactRef,
-			&i.ReplyToSeq,
 			&i.NeedsReply,
 			&i.OperationID,
 			&i.CreatedAt,
@@ -1947,7 +1942,7 @@ func (q *Queries) ListWorkerMessagesAfter(ctx context.Context, arg ListWorkerMes
 
 const listWorkerMessagesBefore = `-- name: ListWorkerMessagesBefore :many
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = ?1 AND seq < ?2
 ORDER BY seq DESC LIMIT ?3
@@ -1978,7 +1973,6 @@ func (q *Queries) ListWorkerMessagesBefore(ctx context.Context, arg ListWorkerMe
 			&i.RoundOrdinal,
 			&i.Body,
 			&i.ArtifactRef,
-			&i.ReplyToSeq,
 			&i.NeedsReply,
 			&i.OperationID,
 			&i.CreatedAt,

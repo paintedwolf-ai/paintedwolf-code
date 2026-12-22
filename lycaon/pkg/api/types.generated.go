@@ -13027,7 +13027,6 @@ type WorkerHistoryMessage struct {
 	Body         string                  `json:"body"`
 	ArtifactRef  string                  `json:"artifact_ref,omitempty"`
 	NeedsReply   bool                    `json:"needs_reply,omitempty"`
-	ReplyToSeq   int                     `json:"reply_to_seq,omitempty"`
 	// Earlier message numbers this message answers.
 	ReplyTo []int `json:"reply_to,omitempty"`
 	// Reply request state when needs_reply is true.

@@ -11170,7 +11170,6 @@ export interface components {
             body: string;
             artifact_ref?: string;
             needs_reply?: boolean;
-            reply_to_seq?: number;
             /** @description Earlier message numbers this message answers. */
             reply_to?: number[];
             /** @description Reply request state when needs_reply is true. */

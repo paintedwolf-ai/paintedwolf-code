@@ -29040,9 +29040,6 @@ components:
           type: string
         needs_reply:
           type: boolean
-        reply_to_seq:
-          type: integer
-          minimum: 1
         reply_to:
           type: array
           items:
