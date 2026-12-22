@@ -66,6 +66,22 @@ class CertificationRoutes(unittest.TestCase):
             self.assertEqual([step.action() for step in steps], ['paintedwolf-ai/dco-checker'])
         return [render(self.policy['group'], ctx).lower()]
 
+    def test_only_an_automatic_first_attempt_yields_to_native_queue_certification(self):
+        step = next(step for step in self.job.steps if step.invokes('ci_policy.queue_certification'))
+        for automatic, attempt, started in product((False, True), ('1', '2'), (False, True)):
+            with self.subTest(automatic=automatic, attempt=attempt, started=started):
+                ctx = context('workflow_dispatch', None, inputs={'queue_ref': REF, 'queue_sha': HEAD,
+                                                                 'automatic_recovery': automatic})
+                ctx['github']['run_attempt'] = attempt
+                guard = truthy(render(step.env['AUTOMATIC_RECOVERY'], ctx))
+                with patch.object(queue_certification, 'context', return_value=OLD), \
+                        patch.object(queue_certification, 'certification_started', return_value=started), \
+                        patch.object(queue_certification.subprocess, 'call', return_value=1) as checker:
+                    status = queue_certification.run('o/r', REF, HEAD, 'checker', automatic=guard)
+                suppressed = automatic and attempt == '1' and started
+                self.assertEqual(checker.called, not suppressed)
+                self.assertEqual(status, 0 if suppressed else 1)
+
     def test_every_ready_delivery_starts_ci_before_certification(self):
         ci = workflow('ci')
         trigger = ci.trigger('pull_request')
