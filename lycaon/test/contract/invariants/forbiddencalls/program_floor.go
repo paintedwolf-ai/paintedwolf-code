@@ -267,16 +267,20 @@ var templates = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal", "cmd", "pkg", "config", "test") {
 			hasPongo := f.Imports(pongoPkg)
+			for _, imp := range f.Syntax().Imports {
+				if imp.Name == nil || imp.Name.Name != "." {
+					continue
+				}
+				if pkg, ok := invariants.LiteralString(imp.Path); ok && (pkg == pongoPkg || pkg == pongoplainPkg) {
+					r.ReportAt(imp.Pos(), f.Site(imp.Pos())+":"+pkg, "dot-imports %s", pkg)
+				}
+			}
 			if f.DotImports(pongoPkg) {
-				r.Report("%s dot-imports pongo2", f.Rel)
 				continue
 			}
-			if f.DotImports(pongoplainPkg) {
-				r.Report("%s dot-imports pongoplain", f.Rel)
-			}
 			r.CallsTo(f, f.Syntax(), invariants.ReportUse("pongoplain.Compile used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, _ invariants.Identity) {
-				if len(call.Args) == 1 && isAssembledSource(r, f, call.Args[0]) && !r.Exempt(f.Site(call.Pos())+":Compile") {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
+				if len(call.Args) == 1 && isAssembledSource(r, f, call.Args[0]) {
+					r.ReportAt(call.Pos(), f.Site(call.Pos())+":Compile", "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
 				}
 			}, compileTarget)
 			if !hasPongo {
@@ -289,19 +293,15 @@ var templates = []invariants.Invariant{{
 				if _, isType := pongo.Scope().Lookup(ref.Object.Name).(*types.TypeName); isType {
 					return
 				}
-				if !r.Exempt(f.Site(ref.Pos) + ":" + ref.Object.Name) {
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "pongo2.%s bypasses the template ceiling", ref.Object.Name)
-				}
+				r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "pongo2.%s bypasses the template ceiling", ref.Object.Name)
 			})
 			r.CallsTo(f, f.Syntax(), invariants.ReportUse("template method used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, id invariants.Identity) {
-				if r.Exempt(f.Site(call.Pos()) + ":" + id.Name) {
-					return
-				}
+				key := f.Site(call.Pos()) + ":" + id.Name
 				switch id.Recv {
 				case "Template":
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), ".%s renders outside pongoplain.Execute", id.Name)
+					r.ReportAt(call.Pos(), key, ".%s renders outside pongoplain.Execute", id.Name)
 				case "TemplateSet":
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), ".%s re-opens a template set after pongoplain built its ceiling", id.Name)
+					r.ReportAt(call.Pos(), key, ".%s re-opens a template set after pongoplain built its ceiling", id.Name)
 				}
 			}, pongoMethodTargets...)
 		}
