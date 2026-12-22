@@ -470,15 +470,15 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	// Continuation synthesis (summary-format calls) runs in bounded passes:
 	// compaction starts it and background passes continue it until every
 	// source is summarized. Each pass stays within the configured budget, and
-	// an unfinished pass must leave fewer sources referenced only.
+	// an unfinished pass must leave fewer sources pending.
 	passBudget := int32(replayCompaction.ChunkMaxPerPass)
 	if calls := synthCountAfterEnrich - synthBeforeCompaction; calls > passBudget {
 		t.Fatalf("compaction made %d synthesis calls, over the %d-call pass budget", calls, passBudget)
 	}
-	referencedOnly := func(c *messageview.Continuation) map[string]bool {
+	pendingSources := func(c *messageview.Continuation) map[string]bool {
 		ids := map[string]bool{}
 		for _, source := range c.Sources {
-			if source.Disposition == messageview.ContinuationSourceReference {
+			if source.IsPendingReference() {
 				ids[source.MessageID] = true
 			}
 		}
@@ -492,23 +492,31 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 		if calls > passBudget {
 			t.Fatalf("%s: %d synthesis calls, over the %d-call pass budget", label, calls, passBudget)
 		}
-		if before.Reason == messageview.ContinuationReasonSummarized {
+		if after.ThroughOrd < before.ThroughOrd {
+			t.Fatalf("%s: continuation coverage regressed", label)
+		}
+		if before.Reason == messageview.ContinuationReasonSummarized && after.ThroughOrd == before.ThroughOrd {
 			if calls != 0 {
 				t.Fatalf("%s: %d synthesis calls after the continuation was summarized", label, calls)
 			}
 			return
 		}
 		// Rows compacted during the pass may add sources; progress is measured
-		// on the sources that were already referenced only.
-		pending, still := referencedOnly(before), referencedOnly(after)
+		// on the sources that were already pending.
+		pending, still := pendingSources(before), pendingSources(after)
 		remaining := 0
 		for id := range pending {
 			if still[id] {
 				remaining++
 			}
 		}
-		if after.SummaryThroughOrd <= before.SummaryThroughOrd || remaining >= len(pending) {
-			t.Fatalf("%s: enrichment made no progress: summary through %d -> %d, referenced-only sources %d -> %d",
+		// Filling an older gap can leave the highest summarized ordinal unchanged.
+		progress := after.SummaryThroughOrd > before.SummaryThroughOrd
+		if len(pending) > 0 {
+			progress = remaining < len(pending)
+		}
+		if !progress || after.SummaryThroughOrd < before.SummaryThroughOrd {
+			t.Fatalf("%s: enrichment made no progress: summary through %d -> %d, pending sources %d -> %d",
 				label, before.SummaryThroughOrd, after.SummaryThroughOrd, len(pending), remaining)
 		}
 	}
@@ -521,6 +529,9 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 				t.Fatalf("continuation was rewritten during compaction: %+v", m.CompactedChunk)
 			}
 		}
+	}
+	if continuationTokens > view1.Continuation.RenderTokens {
+		t.Fatalf("enriched projection grew to %d tokens, cap %d", continuationTokens, view1.Continuation.RenderTokens)
 	}
 	if continuationTokens < replayCompaction.ChunkTokenThreshold {
 		t.Fatalf("expected oversized continuation >= %d tokens, got %d", replayCompaction.ChunkTokenThreshold, continuationTokens)
@@ -566,17 +577,33 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	if !ordinaryShrank || !continuationSurvived {
 		t.Fatalf("chunk pass 1: ordinaryShrank=%v continuationSurvived=%v", ordinaryShrank, continuationSurvived)
 	}
+	// The active prefix can retain its projection while synthesis advances.
+	progressFor := func(generation int, visible *messageview.Continuation) *messageview.Continuation {
+		t.Helper()
+		pending, staged, err := h.Store.Compaction.GetPendingCompactionEnrichment(ownerCtx, sess.ID)
+		testutil.FailErr(t, "read staged enrichment", err)
+		if !staged {
+			return visible
+		}
+		if pending.Corrupt || pending.SourceGeneration != generation || pending.Continuation == nil ||
+			pending.Continuation.ThroughOrd != visible.ThroughOrd || pending.CoveredThroughOrd != view2.CoveredThroughOrd ||
+			pending.CoveredThroughID != view2.CoveredThroughID || pending.SourceSeq != view2.SourceSeq {
+			t.Fatal("staged enrichment does not belong to the current projection")
+		}
+		return pending.Continuation
+	}
 	synthAfterPass := synth.synthCalls.Load()
-	checkEnrichmentPass("background pass 1", view1.Continuation, view2.Continuation, synthAfterPass-synthCountAfterEnrich)
+	settled := progressFor(view2.Generation, view2.Continuation)
+	checkEnrichmentPass("background pass 1", view1.Continuation, settled, synthAfterPass-synthCountAfterEnrich)
 
 	// No rows are appended from here, and each unfinished pass summarizes at
-	// least one referenced-only source, so enrichment finishes within that many
+	// least one pending source, so enrichment finishes within that many
 	// further passes.
-	settled := view2
-	maxPasses := 1 + len(referencedOnly(view2.Continuation))
-	for pass := 2; settled.Continuation.Reason != messageview.ContinuationReasonSummarized; pass++ {
+	generation := view2.Generation
+	maxPasses := 1 + len(pendingSources(settled))
+	for pass := 2; settled.Reason != messageview.ContinuationReasonSummarized; pass++ {
 		if pass > maxPasses {
-			t.Fatalf("enrichment unfinished after %d background passes: %+v", pass-1, settled.Continuation)
+			t.Fatalf("enrichment unfinished after %d background passes: %+v", pass-1, settled)
 		}
 		histSvc.Schedule(ownerCtx, sess)
 		histSvc.Wait()
@@ -587,18 +614,19 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 			t.Fatalf("compaction view missing after enrichment pass %d", pass)
 		}
 		calls := synth.synthCalls.Load()
-		checkEnrichmentPass(fmt.Sprintf("background pass %d", pass), settled.Continuation, next.Continuation, calls-synthAfterPass)
-		settled, synthAfterPass = next, calls
+		progress := progressFor(next.Generation, next.Continuation)
+		checkEnrichmentPass(fmt.Sprintf("background pass %d", pass), settled, progress, calls-synthAfterPass)
+		settled, generation, synthAfterPass = progress, next.Generation, calls
 	}
-	for _, source := range settled.Continuation.Sources {
-		if source.Disposition == messageview.ContinuationSourceReference {
-			t.Fatalf("summarized continuation left source %s (ord %d) referenced only", source.MessageID, source.Ord)
+	for _, source := range settled.Sources {
+		if source.IsPendingReference() {
+			t.Fatalf("summarized continuation left source %s (ord %d) pending", source.MessageID, source.Ord)
 		}
 	}
 
 	// A further pass, with only the oversized continuation above threshold,
 	// makes no generic replacement and no model call of either kind.
-	genBeforeQuietPass, chunkBeforeQuietPass := settled.Generation, synth.chunkCalls.Load()
+	genBeforeQuietPass, chunkBeforeQuietPass := generation, synth.chunkCalls.Load()
 	histSvc.Schedule(ownerCtx, sess)
 	histSvc.Wait()
 	testutil.FailErr(t, "wait quiet chunk pass", histSvc.Runner.WaitContext(ownerCtx))
@@ -735,6 +763,12 @@ waitPark:
 		t.Fatalf("resumed request continuation invalid: count=%d msg=%+v", summaryCount, resumedContinuation)
 	}
 
+	// The stored view may have advanced since this request was fitted.
+	window := histSvc.Limits.Compaction(ownerCtx, sess).ModelContextWindow
+	if got, cap := tokenest.EstimateDefault(resumedContinuation.Content), compaction.ContinuationRenderBudget(window); got > cap {
+		t.Fatalf("resumed continuation exceeded receiver budget: got=%d cap=%d", got, cap)
+	}
+
 	// Phase 4: Verify durable continuation recovery and view reopen/repair.
 	histSvc.Wait()
 	validBeforeClose, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
@@ -742,11 +776,8 @@ waitPark:
 	if !ok || validBeforeClose.Continuation == nil {
 		t.Fatal("expected valid continuation view before close")
 	}
-	if validBeforeClose.Continuation.RenderTokens <= 0 || validBeforeClose.Continuation.SummaryThroughOrd <= 0 {
-		t.Fatalf("expected bounded enriched continuation, got %+v", validBeforeClose.Continuation)
-	}
-	if got := tokenest.EstimateDefault(resumedContinuation.Content); got > validBeforeClose.Continuation.RenderTokens {
-		t.Fatalf("resumed continuation grew beyond RenderTokens: got=%d cap=%d", got, validBeforeClose.Continuation.RenderTokens)
+	if validBeforeClose.Continuation.SummaryThroughOrd <= 0 {
+		t.Fatal("durable view lost summary coverage")
 	}
 	if len(validBeforeClose.Continuation.Summary.Facts) != 8 {
 		t.Fatalf("durable continuation facts = %d, want 8", len(validBeforeClose.Continuation.Summary.Facts))

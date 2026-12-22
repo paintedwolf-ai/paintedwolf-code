@@ -49,6 +49,14 @@ func TestSynthesisCoverageDoesNotDependOnTheRecoveryHintBudget(t *testing.T) {
 	if len(summary.seen) != 100 || enriched.SummaryThroughOrd != 100 || summary.calls > c.cfg.ChunkMaxPerPass {
 		t.Fatalf("synthesis skipped sources or exceeded its work budget: seen=%d through=%d calls=%d", len(summary.seen), enriched.SummaryThroughOrd, summary.calls)
 	}
+	// A full page of newer references must not erase the summary watermark.
+	info.PriorContinuation = enriched
+	_, next, err := c.Baseline().Compact(t.Context(), info, rows[100:], 1)
+	testutil.FailErr(t, "extend captured page", err)
+	if !next.SessionCompacted || next.Continuation.ThroughOrd <= enriched.ThroughOrd ||
+		next.Continuation.SummaryThroughOrd != enriched.SummaryThroughOrd || len(next.Continuation.Sources) > maxContinuationSources {
+		t.Fatal("extending coverage lost the retained summary source or exceeded the hint budget")
+	}
 	for _, row := range apiRows {
 		if row.ID == "request" || row.Role == api.MessageRoleUser {
 			t.Fatal("synthesis captured a pinned instruction")

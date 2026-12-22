@@ -14,9 +14,14 @@ import (
 // detailed representation.
 const DetailedContinuationWindow = 16384
 
+// ContinuationRenderBudget bounds continuation text for a receiver window.
+func ContinuationRenderBudget(window int) int {
+	return min(4096, max(192, window/8))
+}
+
 // RenderContinuation selects a representation within the receiver's budget.
 func RenderContinuation(ctx context.Context, record *messageview.Continuation, recall bool, tokens int) (string, error) {
-	budget := min(4096, max(192, record.Window/8))
+	budget := ContinuationRenderBudget(record.Window)
 	if record.RenderTokens > 0 {
 		budget = min(budget, record.RenderTokens)
 	}
