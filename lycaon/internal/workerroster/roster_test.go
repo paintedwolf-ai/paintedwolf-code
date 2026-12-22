@@ -307,7 +307,7 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 			testutil.FailErr(t, "insert lh job", jErr)
 			f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: api.WorkerStatusRunning}
 			_, sErr := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: fmt.Sprintf("start-lh-%02d", i)}, longW, workerrecords.RoundSpec{
-				JobID: jobID, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: fmt.Sprintf("lh %d", i),
+				JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: fmt.Sprintf("lh %d", i),
 			})
 			testutil.FailErr(t, "start lh round", sErr)
 			if i == 45 {

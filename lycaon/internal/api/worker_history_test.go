@@ -241,7 +241,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	enqueueTask(job2, wire.WorkerStatusComplete)
 	started2, err := env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-2"}, created.WorkerID, workerrecords.RoundSpec{
 		JobID:           job2,
-		StartedBy:       workerrecords.StartedByInstruction,
+		StartedBy:       wire.WorkerRoundStartedByInstruction,
 		ExecutionTarget: "local",
 		Instruction:     "Add jitter to the retry timer",
 	})
@@ -256,7 +256,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	enqueueTask(job3, wire.WorkerStatusRunning)
 	started3, err := env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-3"}, created.WorkerID, workerrecords.RoundSpec{
 		JobID:           job3,
-		StartedBy:       workerrecords.StartedByInstruction,
+		StartedBy:       wire.WorkerRoundStartedByInstruction,
 		ExecutionTarget: "local",
 		Instruction:     "Verify zero-duration floor",
 		Goal:            "Fix retry backoff and its zero-duration floor",
@@ -417,7 +417,7 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 	testutil.FailErr(t, "admit round 1", err)
 	settleRound(job1)
 	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "r2"}, created.WorkerID, workerrecords.RoundSpec{
-		JobID: job2, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "Second pass",
+		JobID: job2, StartedBy: wire.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "Second pass",
 	})
 	testutil.FailErr(t, "start round 2", err)
 	settleRound(job2)
@@ -552,21 +552,21 @@ func TestWorkerHistoryWireMatchesStoreAndStaysTrueAfterClose(t *testing.T) {
 	job1, job2, job3 := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	enqueue(job1, wire.WorkerStatusComplete)
 	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-r1"}, created.WorkerID, workerrecords.RoundSpec{
-		JobID: job1, StartedBy: workerrecords.StartedByDispatch, ExecutionTarget: "local",
+		JobID: job1, StartedBy: wire.WorkerRoundStartedByDispatch, ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit r1", err)
 	settle(job1, sql.NullInt64{Int64: 2, Valid: true}, "")
 
 	enqueue(job2, wire.WorkerStatusComplete)
 	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-r2"}, created.WorkerID, workerrecords.RoundSpec{
-		JobID: job2, StartedBy: workerrecords.StartedByContinuation, ExecutionTarget: "local",
+		JobID: job2, StartedBy: wire.WorkerRoundStartedByContinuation, ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit r2", err)
 	settle(job2, sql.NullInt64{}, string(wire.WorkerRoundNextRefusedResultsWaiting))
 
 	enqueue(job3, wire.WorkerStatusComplete)
 	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-r3"}, created.WorkerID, workerrecords.RoundSpec{
-		JobID: job3, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "Finish up",
+		JobID: job3, StartedBy: wire.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "Finish up",
 	})
 	testutil.FailErr(t, "admit r3", err)
 	settle(job3, sql.NullInt64{}, "")

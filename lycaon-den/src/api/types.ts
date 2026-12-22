@@ -3450,26 +3450,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/workers/{id}/stop": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Stop a live worker across rounds
-         * @description Records a stop request on the durable worker record so no continuation round can start, and immediately cancels any active round job.
-         */
-        post: operations["stopWorker"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/projects/{id}/board": {
         parameters: {
             query?: never;
@@ -6368,8 +6348,6 @@ export interface components {
             workspace_label?: string;
             /** @description Worker messages not yet delivered to a coordinator turn. */
             unread_message_count?: number;
-            /** @description Maximum unhandled results the worker may deliver before automatic continuation stops. */
-            results_ahead?: number;
             /**
              * Format: date-time
              * @description Most recent activity timestamp for recency ordering.
@@ -10875,7 +10853,7 @@ export interface components {
             status?: string;
             hint_code?: string;
             /** @description Host-recorded origin of the result. */
-            provenance?: string;
+            provenance?: components["schemas"]["WorkerResultProvenance"];
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
         };
         /** @enum {string} */
@@ -11182,8 +11160,6 @@ export interface components {
             next_round?: number;
             /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
             next_refused?: components["schemas"]["WorkerRoundNextRefused"];
-            /** @description Result operations the host admits on this round's result now. Absent when the round has no settled result or admits none. */
-            operations?: components["schemas"]["WorkerResultOperation"][];
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
             worker_summary?: components["schemas"]["WorkerSummaryMeta"];
@@ -11215,8 +11191,6 @@ export interface components {
             child_session_id?: string;
             state: components["schemas"]["WorkerState"];
             reason?: components["schemas"]["WorkerStateReason"];
-            /** @description Maximum unhandled results the worker may deliver before automatic continuation stops. */
-            results_ahead?: number;
             rounds: components["schemas"]["WorkerHistoryRound"][];
             messages: components["schemas"]["WorkerHistoryMessage"][];
             before?: number;
@@ -13311,6 +13285,10 @@ export interface components {
             receipt_count?: number;
             diff_stat?: components["schemas"]["WorkerDiffStat"][];
         };
+        /** @enum {string} */
+        WorkerResultProvenance: "complete_leg" | "cancel_complete_leg" | "decision_pending" | "stopped" | "report_missing" | "spend_limit";
+        /** @enum {string} */
+        WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap" | "coordination_denied";
         /** @description Structured worker execute failure for Den (SSE worker topic and GET /v1/workers). Copy templates live in config/packs/painted-wolf/platform/host/user-notices. */
         WorkerFailure: {
             code?: string;
@@ -13333,6 +13311,8 @@ export interface components {
             scope?: components["schemas"]["NoticeScope"];
             /** @description Which declared resolution produced `tier`/`scope`. */
             resolution?: string;
+            /** @description Policy refusal that prevented a settlement-admitted round from claiming. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
         };
         /** @enum {string} */
         ApprovalPathAccess: "read" | "write";
@@ -17016,27 +16996,6 @@ export interface components {
         };
         /** @enum {string} */
         WorkerRoundStartedBy: "dispatch" | "instruction" | "continuation";
-        /** @enum {string} */
-        WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap" | "coordination_denied";
-        /** @enum {string} */
-        WorkerResultOperation: "preview" | "promote" | "reject" | "shelve" | "review" | "account";
-        WorkerStopResponse: {
-            /**
-             * Format: uuid
-             * @description Durable worker record identity.
-             */
-            worker_id: string;
-            /** @description Canonical worker name on the session roster. */
-            worker_name: string;
-            /**
-             * Format: uuid
-             * @description Active round job identity stopped, when one was unsettled.
-             */
-            job_id?: string;
-            status?: components["schemas"]["WorkerStatus"];
-            /** @description True when a planned or waiting worker was withdrawn and closed. */
-            withdrawn?: boolean;
-        };
         OverlayMergeSharedPath: {
             path: string;
             /** @description Handles of the pending results that change this path. */
@@ -28202,33 +28161,6 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    stopWorker: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["WorkerId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Stop initiated on the worker record */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkerStopResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            429: components["responses"]["TooManyRequests"];
-            default: components["responses"]["Error"];
-        };
-    };
     getBoard: {
         parameters: {
             query: {
@@ -34756,6 +34688,8 @@ export type TaskScopeMode = components["schemas"]["TaskScopeMode"];
 export type TaskScope = components["schemas"]["TaskScope"];
 export type WorkerDiffStat = components["schemas"]["WorkerDiffStat"];
 export type WorkerChangeReport = components["schemas"]["WorkerChangeReport"];
+export type WorkerResultProvenance = components["schemas"]["WorkerResultProvenance"];
+export type WorkerRoundNextRefused = components["schemas"]["WorkerRoundNextRefused"];
 export type WorkerFailure = components["schemas"]["WorkerFailure"];
 export type ApprovalPathAccess = components["schemas"]["ApprovalPathAccess"];
 export type ApprovalPathSubject = components["schemas"]["ApprovalPathSubject"];
@@ -35055,9 +34989,6 @@ export type WorkflowRunUi = components["schemas"]["WorkflowRunUi"];
 export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
 export type WorkerRoundStartedBy = components["schemas"]["WorkerRoundStartedBy"];
-export type WorkerRoundNextRefused = components["schemas"]["WorkerRoundNextRefused"];
-export type WorkerResultOperation = components["schemas"]["WorkerResultOperation"];
-export type WorkerStopResponse = components["schemas"]["WorkerStopResponse"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
 export type OverlayMergePlan = components["schemas"]["OverlayMergePlan"];

@@ -35,7 +35,7 @@ components:
         hint_code:
           type: string
         provenance:
-          type: string
+          $ref: worker.yaml#/components/schemas/WorkerResultProvenance
           description: Host-recorded origin of the result.
         policy_feedback:
           x-go-pointer: true
@@ -451,6 +451,9 @@ components:
         resolution:
           type: string
           description: Which declared resolution produced `tier`/`scope`.
+        next_refused:
+          $ref: worker.yaml#/components/schemas/WorkerRoundNextRefused
+          description: Policy refusal that prevented a settlement-admitted round from claiming.
     WorkerContextUsage:
       x-go-generate: true
       type: object
@@ -756,6 +759,15 @@ components:
       - shelve
       - review
       - account
+    WorkerResultProvenance:
+      type: string
+      enum:
+      - complete_leg
+      - cancel_complete_leg
+      - decision_pending
+      - stopped
+      - report_missing
+      - spend_limit
     WorkerHistoryRound:
       x-go-generate: true
       type: object

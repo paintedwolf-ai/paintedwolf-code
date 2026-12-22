@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"time"
@@ -20,6 +21,14 @@ func (q *SQLQueue) executionFailure(task *api.WorkerTask, err error, retry bool)
 	if q.failureCatalog != nil {
 		v := q.failureCatalog.RenderExecuteFailure(err)
 		rendered = &v
+	}
+	var claimRefusal *ClaimRefusalError
+	if errors.As(err, &claimRefusal) && claimRefusal.Refusal != "" {
+		if rendered == nil {
+			rendered = &api.WorkerFailure{Code: ExecuteFailureCode(err)}
+		}
+		rendered.NextRefused = claimRefusal.Refusal
+		return err.Error(), rendered
 	}
 	var route, msg string
 	var status int

@@ -13007,6 +13007,8 @@ type WorkerFailure struct {
 	Scope NoticeScope `json:"scope,omitempty"`
 	// Which declared resolution produced `tier`/`scope`.
 	Resolution string `json:"resolution,omitempty"`
+	// Policy refusal that prevented a settlement-admitted round from claiming.
+	NextRefused WorkerRoundNextRefused `json:"next_refused,omitempty"`
 }
 
 // WorkerFindingDisposition
@@ -13191,8 +13193,8 @@ type WorkerResult struct {
 	Status           string                  `json:"status,omitempty"`
 	HintCode         string                  `json:"hint_code,omitempty"`
 	// Host-recorded origin of the result.
-	Provenance     string                `json:"provenance,omitempty"`
-	PolicyFeedback *WorkerPolicyFeedback `json:"policy_feedback,omitempty"`
+	Provenance     WorkerResultProvenance `json:"provenance,omitempty"`
+	PolicyFeedback *WorkerPolicyFeedback  `json:"policy_feedback,omitempty"`
 }
 
 // WorkerResultBriefingTarget

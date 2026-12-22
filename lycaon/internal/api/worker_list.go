@@ -288,9 +288,9 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		InstructionLastSeq:  int(r.InstructionLastSeq),
 		CheckpointID:        r.CheckpointID,
 		Brief:               r.Brief,
-		StartedBy:           wire.WorkerRoundStartedBy(r.StartedBy),
+		StartedBy:           r.StartedBy,
 		NextRound:           int(r.NextRound),
-		NextRefused:         wire.WorkerRoundNextRefused(r.NextRefused),
+		NextRefused:         r.NextRefused,
 		CreatedAt:           r.CreatedAt,
 		SettledAt:           r.SettledAt,
 	}

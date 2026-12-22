@@ -89,7 +89,7 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	}
 
 	enqueue("job-2")
-	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "finish the fix"})
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "finish the fix"})
 	testutil.FailErr(t, "start round 2", err)
 	second := claim("job-2")
 	if second.WorkspaceRoot != first.WorkspaceRoot {
@@ -295,7 +295,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 	// Round 2 on the same lane: ClaimWorkerBranch must clear cp1's mark BEFORE the worker writes.
 	r2 := enqueueAndClaim("job-r2", func() {
 		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-r2"}, w.WorkerID, workerrecords.RoundSpec{
-			JobID: "job-r2", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "round 2",
+			JobID: "job-r2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "round 2",
 		})
 		testutil.FailErr(t, "start r2", err)
 	})

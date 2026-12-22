@@ -9366,33 +9366,6 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
-  /v1/workers/{id}/stop:
-    post:
-      tags:
-        - workers
-      operationId: stopWorker
-      x-person-action: record
-      summary: Stop a live worker across rounds
-      description: Records a stop request on the durable worker record so no continuation round can start, and immediately cancels any active round job.
-      parameters:
-        - $ref: '#/components/parameters/WorkerId'
-      responses:
-        '202':
-          description: Stop initiated on the worker record
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/WorkerStopResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        default:
-          $ref: '#/components/responses/Error'
   /v1/projects/{id}/board:
     get:
       tags:
@@ -17342,11 +17315,6 @@ components:
           type: integer
           minimum: 0
           description: Worker messages not yet delivered to a coordinator turn.
-        results_ahead:
-          x-go-pointer: true
-          type: integer
-          minimum: 0
-          description: Maximum unhandled results the worker may deliver before automatic continuation stops.
         updated_at:
           x-go-type: string
           type: string
@@ -28384,7 +28352,7 @@ components:
         hint_code:
           type: string
         provenance:
-          type: string
+          $ref: '#/components/schemas/WorkerResultProvenance'
           description: Host-recorded origin of the result.
         policy_feedback:
           x-go-pointer: true
@@ -29039,11 +29007,6 @@ components:
         next_refused:
           $ref: '#/components/schemas/WorkerRoundNextRefused'
           description: Why a round called for at settlement was not admitted. Absent when none was refused.
-        operations:
-          type: array
-          items:
-            $ref: '#/components/schemas/WorkerResultOperation'
-          description: Result operations the host admits on this round's result now. Absent when the round has no settled result or admits none.
         result:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerResult'
@@ -29125,11 +29088,6 @@ components:
           $ref: '#/components/schemas/WorkerState'
         reason:
           $ref: '#/components/schemas/WorkerStateReason'
-        results_ahead:
-          x-go-pointer: true
-          type: integer
-          minimum: 0
-          description: Maximum unhandled results the worker may deliver before automatic continuation stops.
         rounds:
           type: array
           items:
@@ -34616,6 +34574,25 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerDiffStat'
+    WorkerResultProvenance:
+      type: string
+      enum:
+        - complete_leg
+        - cancel_complete_leg
+        - decision_pending
+        - stopped
+        - report_missing
+        - spend_limit
+    WorkerRoundNextRefused:
+      type: string
+      enum:
+        - spend_limit
+        - workflow_stopped
+        - approval_withdrawn
+        - results_waiting
+        - result_unsealed
+        - write_overlap
+        - coordination_denied
     WorkerFailure:
       x-go-generate: true
       type: object
@@ -34653,6 +34630,9 @@ components:
         resolution:
           type: string
           description: Which declared resolution produced `tier`/`scope`.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Policy refusal that prevented a settlement-admitted round from claiming.
     ApprovalPathAccess:
       type: string
       enum:
@@ -42863,49 +42843,6 @@ components:
         - dispatch
         - instruction
         - continuation
-    WorkerRoundNextRefused:
-      type: string
-      enum:
-        - spend_limit
-        - workflow_stopped
-        - approval_withdrawn
-        - results_waiting
-        - result_unsealed
-        - write_overlap
-        - coordination_denied
-    WorkerResultOperation:
-      type: string
-      enum:
-        - preview
-        - promote
-        - reject
-        - shelve
-        - review
-        - account
-    WorkerStopResponse:
-      x-go-generate: true
-      type: object
-      required:
-        - worker_id
-        - worker_name
-      additionalProperties: false
-      properties:
-        worker_id:
-          type: string
-          format: uuid
-          description: Durable worker record identity.
-        worker_name:
-          type: string
-          description: Canonical worker name on the session roster.
-        job_id:
-          type: string
-          format: uuid
-          description: Active round job identity stopped, when one was unsettled.
-        status:
-          $ref: '#/components/schemas/WorkerStatus'
-        withdrawn:
-          type: boolean
-          description: True when a planned or waiting worker was withdrawn and closed.
     OverlayMergeSharedPath:
       x-go-generate: true
       type: object
