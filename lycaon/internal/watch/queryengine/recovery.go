@@ -2,6 +2,7 @@ package queryengine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/sqlshape"
@@ -31,8 +32,12 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 	restoredCount := 0
 
 	for _, sub := range subs {
-		currentRoute, routeOK := e.resolveCurrentRoute(ctx, sub)
-		if !routeOK {
+		currentRoute, routeErr := e.resolveLiveRoute(ctx, sub)
+		if routeErr != nil {
+			if errors.Is(routeErr, ErrAuthorityOutage) {
+				// Transient outage: fail closed WITHOUT terminating valid subscriptions.
+				return restoredCount, routeErr
+			}
 			if sub.State != StateTerminal {
 				notice := e.buildOwedTerminalNotice(sub, TerminalAuthorityLost)
 				if cErr := e.store.CancelWithNoticeAtomic(ctx, sub.WatchID, TerminalAuthorityLost, &notice); cErr != nil {
@@ -45,6 +50,9 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 		// Fail closed: every restored subscription (including completed retrieval
 		// owners) MUST re-authorize under current bindings.
 		auth, aErr := e.evaluator.Authorize(ctx, currentRoute, sub.Request)
+		if errors.Is(aErr, ErrAuthorityOutage) {
+			return restoredCount, aErr
+		}
 		if aErr != nil || !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
 			term := TerminalAuthorityLost
 			if len(auth.Removed) > 0 {
@@ -229,11 +237,18 @@ func (e *Engine) RecoverOnBoot(newBootID string) int {
 	return count
 }
 
-func (e *Engine) resolveCurrentRoute(ctx context.Context, sub *Subscription) (RouteContext, bool) {
-	if e.routeResolver == nil {
-		return sub.Route, true
+func (e *Engine) resolveLiveRoute(ctx context.Context, sub *Subscription) (RouteContext, error) {
+	if e.liveRouteResolver != nil {
+		return e.liveRouteResolver(ctx, sub)
 	}
-	return e.routeResolver(ctx, sub)
+	if e.routeResolver != nil {
+		route, ok := e.routeResolver(ctx, sub)
+		if !ok {
+			return RouteContext{}, ErrAuthorityRevoked
+		}
+		return route, nil
+	}
+	return sub.Route, nil
 }
 
 func (e *Engine) buildOwedTerminalNotice(sub *Subscription, reason TerminalReason) DeliveryEnvelope {

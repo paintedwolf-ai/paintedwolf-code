@@ -166,9 +166,10 @@ type Engine struct {
 	keyProvider   HostKeyProvider
 	store         DurableStore
 	retained      RetainedBodyStore
-	arbiter       PresentationArbiter
-	routeResolver func(ctx context.Context, sub *Subscription) (RouteContext, bool)
-	onDelivery    func(DeliveryEnvelope) error
+	arbiter           PresentationArbiter
+	routeResolver     func(ctx context.Context, sub *Subscription) (RouteContext, bool)
+	liveRouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, error)
+	onDelivery        func(DeliveryEnvelope) error
 
 	subsByID     map[string]*Subscription
 	subsByHandle map[string]*Subscription
@@ -198,9 +199,10 @@ type Config struct {
 	KeyProvider   HostKeyProvider
 	Store         DurableStore
 	RetainedStore RetainedBodyStore
-	Arbiter       PresentationArbiter
-	RouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, bool)
-	OnDelivery    func(DeliveryEnvelope) error
+	Arbiter           PresentationArbiter
+	RouteResolver     func(ctx context.Context, sub *Subscription) (RouteContext, bool)
+	LiveRouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, error)
+	OnDelivery        func(DeliveryEnvelope) error
 	PinQuota      int // defaults to PerProjectPinQuota (50,000)
 }
 
@@ -237,9 +239,10 @@ func NewEngine(cfg Config) *Engine {
 		keyProvider:   cfg.KeyProvider,
 		store:         cfg.Store,
 		retained:      retained,
-		arbiter:       cfg.Arbiter,
-		routeResolver: cfg.RouteResolver,
-		onDelivery:    cfg.OnDelivery,
+		arbiter:           cfg.Arbiter,
+		routeResolver:     cfg.RouteResolver,
+		liveRouteResolver: cfg.LiveRouteResolver,
+		onDelivery:        cfg.OnDelivery,
 		subsByID:      map[string]*Subscription{},
 		subsByHandle:  map[string]*Subscription{},
 		byInvocation:  map[string]string{},
@@ -936,12 +939,27 @@ func (e *Engine) AuthorizeHandle(ctx context.Context, caller RouteContext, handl
 	req := sub.Request
 	e.mu.Unlock()
 
-	auth, err := e.evaluator.Authorize(ctx, caller, req)
-	if err != nil || !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
-		return nil, ErrAuthorityUnavailable
+	liveRoute, lErr := e.resolveLiveRoute(ctx, sub)
+	if lErr != nil {
+		return nil, lErr
+	}
+	if liveRoute.SessionID != caller.SessionID || liveRoute.OwnerID != caller.OwnerID ||
+		liveRoute.VisibilityFingerprint == "" || liveRoute.VisibilityFingerprint != caller.VisibilityFingerprint {
+		return nil, ErrAuthorityRevoked
+	}
+
+	auth, err := e.evaluator.Authorize(ctx, liveRoute, req)
+	if err != nil {
+		if errors.Is(err, ErrAuthorityOutage) {
+			return nil, err
+		}
+		return nil, ErrAuthorityRevoked
+	}
+	if !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
+		return nil, ErrAuthorityRevoked
 	}
 	if _, ref := sqlshape.Analyze(req, e.catalog, auth); ref != nil {
-		return nil, ErrAuthorityUnavailable
+		return nil, ErrAuthorityRevoked
 	}
 	return sub, nil
 }

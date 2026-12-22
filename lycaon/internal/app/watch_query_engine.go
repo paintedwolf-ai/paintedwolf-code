@@ -7,7 +7,9 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,63 +36,56 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 			},
 		},
 	})
-	screenFn := func(text string) string {
-		if b.security != nil && b.security.Matcher != nil {
-			return b.security.Matcher.RedactString(b.startup.ctx, text)
+	// Fail closed: missing secret-screening authority must NEVER permit unscreened retention.
+	screenFn := func(ctx context.Context, text string) (string, error) {
+		if b.security == nil || b.security.Matcher == nil {
+			return "", queryengine.ErrScreeningUnavailable
 		}
-		return text
+		return b.security.Matcher.RedactString(ctx, text), nil
 	}
-	retained := queryengine.NewSQLRetainedBodyStore(b.storage.Database, nil, screenFn)
+	retained := queryengine.NewSQLRetainedBodyStoreStrict(b.storage.Database, nil, screenFn)
 	store := queryengine.NewSQLStoreWithRetained(b.storage.Database, retained)
 	arbiter := queryengine.NewSQLDeliveryArbiter(b.storage.Database, nil)
-	evaluator := &appWatchQueryEvaluator{
-		database: b.storage.Database,
-	}
+
+	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
+		hostDB:      b.storage.Database,
+		hostDBPath:  b.storage.Path,
+		catalog:     catalog,
+		liveResolve: b.resolveLiveWatchRoute,
+	})
 	keyProvider := newAppWatchKeyProvider(b.identity.Token)
-	routeResolver := func(ctx context.Context, sub *queryengine.Subscription) (queryengine.RouteContext, bool) {
-		if sub == nil {
-			return queryengine.RouteContext{}, false
-		}
-		if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil && sub.Route.SessionID != "" {
-			sess, err := b.storage.Sessions.Sessions.Get(ctx, sub.Route.SessionID)
-			if err != nil || sess == nil || sess.ID != sub.Route.SessionID {
-				return queryengine.RouteContext{}, false
-			}
-		}
-		if sub.Route.SessionID == "" || sub.Route.OwnerID == "" || sub.Route.VisibilityFingerprint == "" {
-			return queryengine.RouteContext{}, false
-		}
-		return sub.Route, true
-	}
 
 	engine := queryengine.NewEngine(queryengine.Config{
-		Clock:         watch.RealClock{},
-		Catalog:       catalog,
-		Evaluator:     evaluator,
-		KeyProvider:   keyProvider,
-		Store:         store,
-		RetainedStore: retained,
-		Arbiter:       arbiter,
-		RouteResolver: routeResolver,
+		Clock:             watch.RealClock{},
+		Catalog:           catalog,
+		Evaluator:         evaluator,
+		KeyProvider:       keyProvider,
+		Store:             store,
+		RetainedStore:     retained,
+		Arbiter:           arbiter,
+		LiveRouteResolver: b.resolveLiveWatchRoute,
 	})
 
 	if b.execution.Host != nil && b.execution.Host.Commands != nil {
 		b.execution.Host.Commands.SetWatchBuiltins(func(tc tools.ToolContext) command.WatchBuiltinPort {
-			route := routeFromToolContext(tc)
+			// Register any live database frame entries for this session's bound operands.
+			if tc.Host.Databases != nil {
+				for _, entry := range tc.Host.Databases.Entries() {
+					if entry.Path != "" && entry.Name != "" {
+						evaluator.BindDatabase(tc.Identity.SessionID, "$db/"+entry.Name, entry.Path)
+						evaluator.BindDatabase(tc.Identity.SessionID, entry.Name, entry.Path)
+					}
+				}
+			}
+			baseRoute := routeFromToolContext(tc)
 			return &command.EngineWatchPort{
 				Engine:  engine,
 				Arbiter: arbiter,
-				Route:   route,
+				Route:   baseRoute,
 				RouteFunc: func(ctx context.Context) (queryengine.RouteContext, error) {
-					if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil && route.SessionID != "" {
-						sess, err := b.storage.Sessions.Sessions.Get(ctx, route.SessionID)
-						if err != nil || sess == nil || sess.ID != route.SessionID {
-							return queryengine.RouteContext{}, queryengine.ErrAuthorityUnavailable
-						}
-					}
-					return route, nil
+					return b.resolveLiveWatchRouteForBase(ctx, baseRoute)
 				},
-				RecordsDB:   tc.Host.Databases != nil,
+				RecordsDB:   tc.Host.Databases != nil || b.storage.Path != "",
 				Destination: "session_wake",
 			}
 		})
@@ -103,6 +98,28 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 		})
 	}
 
+	// Event-driven wake pump: WatchRevisions.OnWakeHint signals wakeCh on every
+	// committed transactional write to a watched table, draining watch_wake_work
+	// and stepping the scheduler without manual stimulation.
+	wakeCh := make(chan struct{}, 1)
+	signalWake := func() {
+		select {
+		case wakeCh <- struct{}{}:
+		default:
+		}
+	}
+	b.storage.SetWatchWakeHintHandler(func(_ []db.WakeHintEntry) {
+		signalWake()
+	})
+	evaluator.SetObservedWakeHandler(func(storeKey queryengine.StoreKey, rev int64) {
+		engine.SignalAdvance(queryengine.AdvanceEvent{
+			Kind:     queryengine.AdvanceData,
+			Store:    storeKey,
+			Revision: rev,
+		})
+		signalWake()
+	})
+
 	if b.startup.ctx != nil && b.startup.resources != nil {
 		pumpCtx, cancelPump := context.WithCancel(b.startup.ctx)
 		done := make(chan struct{})
@@ -110,17 +127,33 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 			defer close(done)
 			ticker := time.NewTicker(250 * time.Millisecond)
 			defer ticker.Stop()
+			drainAndStep := func() {
+				if rows, err := store.DrainWakeWork(pumpCtx, 512); err == nil {
+					for _, wr := range rows {
+						engine.SignalAdvance(queryengine.AdvanceEvent{
+							Kind:           queryengine.AdvanceKind(wr.AdvanceKind),
+							Store:          queryengine.StoreKey{Store: wr.Store, Table: wr.Table},
+							Revision:       wr.Revision,
+							CausalWatchIDs: wr.CausalWatchIDs,
+						})
+					}
+				}
+				engine.StepDueDeadlines(pumpCtx)
+				engine.StepScheduler(pumpCtx)
+			}
 			for {
 				select {
 				case <-pumpCtx.Done():
 					return
+				case <-wakeCh:
+					drainAndStep()
 				case <-ticker.C:
-					engine.StepDueDeadlines(pumpCtx)
-					engine.StepScheduler(pumpCtx)
+					drainAndStep()
 				}
 			}
 		}()
 		b.startup.resources.Track("watch-query-engine", 70, func(context.Context) error {
+			b.storage.SetWatchWakeHintHandler(nil)
 			cancelPump()
 			<-done
 			return nil
@@ -130,44 +163,136 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	return engine, nil
 }
 
+// resolveLiveWatchRoute resolves live principal, grants, profile, workspace,
+// root incarnation, and visibility at every disclosure boundary, distinguishing
+// transient outages (ErrAuthorityOutage) from durable revocation (ErrAuthorityRevoked).
+func (b *serveBuilder) resolveLiveWatchRoute(ctx context.Context, sub *queryengine.Subscription) (queryengine.RouteContext, error) {
+	if sub == nil {
+		return queryengine.RouteContext{}, queryengine.ErrAuthorityRevoked
+	}
+	return b.resolveLiveWatchRouteForBase(ctx, sub.Route)
+}
+
+func (b *serveBuilder) resolveLiveWatchRouteForBase(ctx context.Context, base queryengine.RouteContext) (queryengine.RouteContext, error) {
+	if base.SessionID == "" || base.OwnerID == "" {
+		return queryengine.RouteContext{}, queryengine.ErrAuthorityRevoked
+	}
+	out := base
+
+	// 1. Live session: principal, profile, mode/grants, active workspace.
+	if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil {
+		sess, err := b.storage.Sessions.Sessions.Get(ctx, base.SessionID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return queryengine.RouteContext{}, queryengine.ErrAuthorityRevoked
+			}
+			return queryengine.RouteContext{}, fmt.Errorf("%w: session lookup: %v", queryengine.ErrAuthorityOutage, err)
+		}
+		if sess == nil || sess.ID != base.SessionID {
+			return queryengine.RouteContext{}, queryengine.ErrAuthorityRevoked
+		}
+		if sess.ProjectID != "" && base.ProjectID != "" && sess.ProjectID != base.ProjectID {
+			return queryengine.RouteContext{}, queryengine.ErrAuthorityRevoked
+		}
+		if sess.ProjectID != "" {
+			out.ProjectID = sess.ProjectID
+		}
+		if sess.AgentType != "" {
+			out.Role = sess.AgentType
+		}
+		if sess.WorkspaceRootID != "" {
+			out.WorkspaceID = sess.WorkspaceRootID
+		}
+
+		// 2. Live project: roots + root incarnation (RootsGeneration).
+		var rootFingerprintParts []string
+		if b.storage.Projects != nil && out.ProjectID != "" {
+			proj, pErr := b.storage.Projects.Get(ctx, out.ProjectID)
+			if pErr != nil {
+				if errors.Is(pErr, sql.ErrNoRows) {
+					return queryengine.RouteContext{}, queryengine.ErrAuthorityRevoked
+				}
+				return queryengine.RouteContext{}, fmt.Errorf("%w: project lookup: %v", queryengine.ErrAuthorityOutage, pErr)
+			}
+			if proj == nil || proj.ID != out.ProjectID {
+				return queryengine.RouteContext{}, queryengine.ErrAuthorityRevoked
+			}
+			rootFingerprintParts = append(rootFingerprintParts, "roots_gen="+strconv.Itoa(proj.RootsGeneration))
+			rootIDs := make([]string, 0, len(proj.Roots))
+			for _, r := range proj.Roots {
+				rootIDs = append(rootIDs, r.ID+"="+r.Path)
+			}
+			slices.Sort(rootIDs)
+			rootFingerprintParts = append(rootFingerprintParts, rootIDs...)
+		}
+
+		// 3. Live screening / redaction generation.
+		var screenGen string
+		if b.security != nil && b.security.Matcher != nil {
+			screenGen = b.security.Matcher.CatalogVersion()
+		}
+
+		out.VisibilityFingerprint = computeLiveVisibilityFingerprint(
+			out.ProjectID,
+			sess.ID,
+			sess.OwnerPersonID,
+			out.OwnerID,
+			out.Role,
+			string(sess.Posture),
+			string(sess.Mode),
+			out.WorkspaceID,
+			sess.WorkspacePath,
+			screenGen,
+			rootFingerprintParts,
+		)
+	}
+
+	if out.VisibilityFingerprint == "" {
+		return queryengine.RouteContext{}, queryengine.ErrAuthorityRevoked
+	}
+	return out, nil
+}
+
+func computeLiveVisibilityFingerprint(
+	projectID, sessionID, principalID, ownerID, role, posture, mode, workspaceID, workspacePath, screenGen string,
+	rootParts []string,
+) string {
+	h := sha256.New()
+	for _, part := range []string{
+		projectID, sessionID, principalID, ownerID, role, posture, mode, workspaceID, workspacePath, screenGen,
+	} {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
+	for _, rp := range rootParts {
+		h.Write([]byte(rp))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func routeFromToolContext(tc tools.ToolContext) queryengine.RouteContext {
 	ownerID := tc.Identity.WorkerJobID
 	if ownerID == "" {
 		ownerID = tc.Identity.SessionID
 	}
-	rootIDs := make([]string, 0, len(tc.Source.Roots))
+	rootParts := make([]string, 0, len(tc.Source.Roots))
 	for _, r := range tc.Source.Roots {
-		if r.ID != "" {
-			rootIDs = append(rootIDs, r.ID)
-		} else if r.Path != "" {
-			rootIDs = append(rootIDs, r.Path)
-		}
+		rootParts = append(rootParts, r.ID+"="+r.Path)
 	}
-	slices.Sort(rootIDs)
-	h := sha256.New()
-	h.Write([]byte(tc.Identity.ProjectID))
-	h.Write([]byte{0})
-	h.Write([]byte(tc.Identity.SessionID))
-	h.Write([]byte{0})
-	h.Write([]byte(ownerID))
-	h.Write([]byte{0})
-	h.Write([]byte(tc.Source.ActiveRootID))
-	h.Write([]byte{0})
+	slices.Sort(rootParts)
+	mode := "rw"
 	if tc.Source.ReadOnly {
-		h.Write([]byte("ro"))
-	} else {
-		h.Write([]byte("rw"))
-	}
-	for _, id := range rootIDs {
-		h.Write([]byte{0})
-		h.Write([]byte(id))
+		mode = "ro"
+	} else if tc.Source.AskMode {
+		mode = "ask"
 	}
 	return queryengine.RouteContext{
 		ProjectID:             tc.Identity.ProjectID,
 		SessionID:             tc.Identity.SessionID,
 		OwnerID:               ownerID,
 		Role:                  tc.ProfileID(),
-		VisibilityFingerprint: hex.EncodeToString(h.Sum(nil)),
+		VisibilityFingerprint: computeLiveVisibilityFingerprint(tc.Identity.ProjectID, tc.Identity.SessionID, "", ownerID, tc.ProfileID(), "", mode, tc.Source.ActiveRootID, tc.ActiveRootPath(), "", rootParts),
 		WorkspaceID:           tc.Source.ActiveRootID,
 	}
 }
@@ -198,193 +323,4 @@ func (p *appWatchKeyProvider) HostWatchKey() ([]byte, error) {
 	out := make([]byte, len(p.key))
 	copy(out, p.key)
 	return out, nil
-}
-
-// appWatchQueryEvaluator bridges queryengine.SourceEvaluator to the host SQLite
-// revision tables and sqlshape structural authorization.
-type appWatchQueryEvaluator struct {
-	database *db.Store
-}
-
-var _ queryengine.SourceEvaluator = (*appWatchQueryEvaluator)(nil)
-
-func (e *appWatchQueryEvaluator) Authorize(_ context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
-	if route.SessionID == "" || route.OwnerID == "" || route.VisibilityFingerprint == "" {
-		return sqlshape.AuthorizerFacts{}, queryengine.ErrAuthorityUnavailable
-	}
-	tokens, err := sqlshape.Lex(req.SQL)
-	if err != nil {
-		return sqlshape.AuthorizerFacts{Compiled: false, CompileError: err.Error()}, nil
-	}
-	facts := sqlshape.AuthorizerFacts{Compiled: true}
-	ast, parseErr := sqlshape.ParseStrict(tokens)
-	if parseErr == nil && ast != nil {
-		seenSchema := map[string]bool{}
-		for _, br := range ast.Branches {
-			collectAuthorizerFactsFromBranch(br, &facts, seenSchema)
-		}
-		return facts, nil
-	}
-	// Fallback token scan for non-strict SELECT forms.
-	seenSchema := map[string]bool{}
-	for i := 0; i < len(tokens); i++ {
-		if tokens[i].Kind == sqlshape.TokIdent && (tokens[i].Upper == "FROM" || tokens[i].Upper == "JOIN") && i+1 < len(tokens) {
-			next := tokens[i+1]
-			if next.Kind != sqlshape.TokIdent {
-				continue
-			}
-			schema := "main"
-			rel := strings.ToLower(next.Value)
-			if i+3 < len(tokens) && tokens[i+2].Raw == "." && tokens[i+3].Kind == sqlshape.TokIdent {
-				schema = strings.ToLower(next.Value)
-				rel = strings.ToLower(tokens[i+3].Value)
-			}
-			if schema == "temp" {
-				facts.TempObjects = append(facts.TempObjects, rel)
-			} else {
-				facts.Reads = append(facts.Reads, sqlshape.AuthorizerRead{Schema: schema, Relation: rel})
-				if !seenSchema[schema] {
-					seenSchema[schema] = true
-					facts.Schemas = append(facts.Schemas, schema)
-				}
-			}
-		}
-	}
-	return facts, nil
-}
-
-func collectAuthorizerFactsFromBranch(br *sqlshape.SelectBranch, facts *sqlshape.AuthorizerFacts, seenSchema map[string]bool) {
-	if br == nil {
-		return
-	}
-	addTable := func(tr sqlshape.TableRef) {
-		schema := strings.ToLower(strings.TrimSpace(tr.Schema))
-		if schema == "" {
-			schema = "main"
-		}
-		rel := strings.ToLower(strings.TrimSpace(tr.Name))
-		if rel == "" {
-			return
-		}
-		if schema == "temp" {
-			facts.TempObjects = append(facts.TempObjects, rel)
-			return
-		}
-		facts.Reads = append(facts.Reads, sqlshape.AuthorizerRead{Schema: schema, Relation: rel})
-		if !seenSchema[schema] {
-			seenSchema[schema] = true
-			facts.Schemas = append(facts.Schemas, schema)
-		}
-	}
-	if br.From != nil {
-		addTable(*br.From)
-	}
-	for _, j := range br.Joins {
-		addTable(j.Table)
-		collectAuthorizerFactsFromExpr(j.On, facts, seenSchema)
-	}
-	for _, item := range br.Columns {
-		collectAuthorizerFactsFromExpr(item.Expr, facts, seenSchema)
-	}
-	collectAuthorizerFactsFromExpr(br.Where, facts, seenSchema)
-	collectAuthorizerFactsFromExpr(br.Having, facts, seenSchema)
-}
-
-func collectAuthorizerFactsFromExpr(expr sqlshape.Expr, facts *sqlshape.AuthorizerFacts, seenSchema map[string]bool) {
-	if expr == nil {
-		return
-	}
-	switch n := expr.(type) {
-	case sqlshape.FuncCallExpr:
-		facts.Functions = append(facts.Functions, strings.ToLower(n.Name))
-		for _, a := range n.Args {
-			collectAuthorizerFactsFromExpr(a, facts, seenSchema)
-		}
-	case sqlshape.UnaryExpr:
-		collectAuthorizerFactsFromExpr(n.Expr, facts, seenSchema)
-	case sqlshape.BinaryExpr:
-		collectAuthorizerFactsFromExpr(n.Left, facts, seenSchema)
-		collectAuthorizerFactsFromExpr(n.Right, facts, seenSchema)
-	case sqlshape.IsNullExpr:
-		collectAuthorizerFactsFromExpr(n.Expr, facts, seenSchema)
-	case sqlshape.InListExpr:
-		collectAuthorizerFactsFromExpr(n.Expr, facts, seenSchema)
-		for _, item := range n.List {
-			collectAuthorizerFactsFromExpr(item, facts, seenSchema)
-		}
-	case sqlshape.BetweenExpr:
-		collectAuthorizerFactsFromExpr(n.Expr, facts, seenSchema)
-		collectAuthorizerFactsFromExpr(n.Low, facts, seenSchema)
-		collectAuthorizerFactsFromExpr(n.High, facts, seenSchema)
-	case sqlshape.ExistsExpr:
-		collectAuthorizerFactsFromBranch(n.Query, facts, seenSchema)
-	}
-}
-
-func (e *appWatchQueryEvaluator) ReadWatermark(ctx context.Context, tx *sql.Tx, _ queryengine.RouteContext, analysis *sqlshape.Analysis) (queryengine.PositionVector, queryengine.OccurrenceWatermark, error) {
-	pos := queryengine.NewPositionVector()
-	if analysis == nil || len(analysis.RevisionInputs) == 0 {
-		return pos, queryengine.OccurrenceWatermark{}, nil
-	}
-	tables := make([]string, 0, len(analysis.RevisionInputs))
-	for _, inp := range analysis.RevisionInputs {
-		if inp.Table != "" {
-			tables = append(tables, inp.Table)
-		}
-	}
-	var revs map[string]int64
-	if tx != nil {
-		var err error
-		revs, err = db.ReadTableRevisions(ctx, tx, tables)
-		if err != nil {
-			return pos, queryengine.OccurrenceWatermark{}, err
-		}
-	} else if e.database != nil {
-		rtx, err := e.database.BeginReadTx(ctx)
-		if err != nil {
-			return pos, queryengine.OccurrenceWatermark{}, err
-		}
-		revs, err = db.ReadTableRevisions(ctx, rtx, tables)
-		_ = rtx.Rollback()
-		if err != nil {
-			return pos, queryengine.OccurrenceWatermark{}, err
-		}
-	}
-	for _, inp := range analysis.RevisionInputs {
-		key := queryengine.StoreKey{Database: inp.Database, Store: inp.Store, Table: inp.Table}
-		pos.Entries[key] = revs[strings.ToLower(inp.Table)]
-	}
-	return pos, queryengine.OccurrenceWatermark{}, nil
-}
-
-func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine.RouteContext, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
-	pos, _, err := e.ReadWatermark(ctx, nil, route, sub.Analysis)
-	if err != nil {
-		return queryengine.EvalSnapshot{}, err
-	}
-	return queryengine.EvalSnapshot{
-		Complete:              true,
-		Position:              pos,
-		VisibilityFingerprint: route.VisibilityFingerprint,
-		WallClock:             time.Now().UTC(),
-	}, nil
-}
-
-func (e *appWatchQueryEvaluator) ValidateBasis(_ context.Context, route queryengine.RouteContext, snap queryengine.EvalSnapshot) (bool, error) {
-	if snap.VisibilityFingerprint != "" && snap.VisibilityFingerprint != route.VisibilityFingerprint {
-		return false, nil
-	}
-	return true, nil
-}
-
-func (e *appWatchQueryEvaluator) RegisterObservedInterest(_ context.Context, _ string, _ []sqlshape.RevisionInput) (map[queryengine.StoreKey]int64, error) {
-	return nil, nil
-}
-
-func (e *appWatchQueryEvaluator) ReleaseObservedInterest(_ context.Context, _ string) error {
-	return nil
-}
-
-func (e *appWatchQueryEvaluator) CheckKnownKeys(_ context.Context, _ queryengine.RouteContext, _ *sqlshape.Analysis) (map[string]bool, error) {
-	return nil, nil
 }

@@ -58,7 +58,10 @@ func (b *Runtime) openUpgradeableStore(ctx context.Context, path string) (*db.St
 	var work db.WorkTally
 	upgraded := false
 	hooks.After = func(context.Context, migrations.Plan) error { upgraded = true; return nil }
-	database, err := db.OpenWithOptions(db.WithWorkTally(ctx, &work), path, hooks, db.StoreOptions{CommitObserver: b.CommitObserver})
+	database, err := db.OpenWithOptions(db.WithWorkTally(ctx, &work), path, hooks, db.StoreOptions{
+		CommitObserver: b.CommitObserver,
+		WatchRevisions: b.WatchRevisions,
+	})
 	if err != nil {
 		return nil, err
 	}
