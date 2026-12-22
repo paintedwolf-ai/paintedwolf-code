@@ -2742,6 +2742,9 @@ type Workers struct {
 	OperationID       string         `json:"operation_id"`
 	CreatedAt         string         `json:"created_at"`
 	UpdatedAt         string         `json:"updated_at"`
+	ResultsAhead      int64          `json:"results_ahead"`
+	StopRequestedAt   sql.NullString `json:"stop_requested_at"`
+	StopRequestedSeq  sql.NullInt64  `json:"stop_requested_seq"`
 }
 
 type WorkflowCommands struct {

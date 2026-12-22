@@ -3,42 +3,47 @@ INSERT INTO workers (
     id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
     delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
     blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-    operation_id, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    results_ahead, operation_id, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetWorker :one
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq
 FROM workers WHERE id = ?;
 
 -- name: GetWorkerByName :one
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq
 FROM workers WHERE session_id = ? AND name = ?;
 
 -- name: ListSessionWorkers :many
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq
 FROM workers WHERE session_id = ? ORDER BY created_at, id;
 
 -- name: ListWorkflowRunWorkers :many
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq
 FROM workers WHERE workflow_run_id = ? ORDER BY created_at, id;
 
 -- name: ListSessionBlueprintWorkers :many
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq
 FROM workers WHERE session_id = ? AND blueprint_path = ? ORDER BY created_at, id;
 
 -- name: UpdatePlannedWorker :execrows
@@ -301,7 +306,8 @@ SELECT worker_job_id FROM landed_changes WHERE id = ?;
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq
 FROM workers WHERE child_session_id = ?;
 
 -- name: ListWorkerAncestorPendingJobs :many
@@ -559,6 +565,41 @@ WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = 'coordinator'
   AND r.seq IS NULL
   AND b.seq IS NULL;
+
+-- name: SetWorkerResultsAhead :execrows
+UPDATE workers
+SET results_ahead = sqlc.arg(results_ahead),
+    updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id);
+
+-- name: SetWorkerStopRequested :execrows
+UPDATE workers
+SET stop_requested_at = COALESCE(stop_requested_at, sqlc.arg(requested_at)),
+    stop_requested_seq = COALESCE(stop_requested_seq, next_message_seq - 1),
+    updated_at = sqlc.arg(requested_at)
+WHERE id = sqlc.arg(id) AND closed_at IS NULL;
+
+-- name: ClearWorkerStopRequested :execrows
+UPDATE workers
+SET stop_requested_at = NULL,
+    stop_requested_seq = NULL,
+    updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND stop_requested_at IS NOT NULL;
+
+-- name: CountWorkerUnhandledResults :one
+-- Results the worker itself delivered that are neither accounted for nor
+-- landed, rejected, or shelved. Counts worker_results rows whose provenance
+-- is complete_leg (excluding host-written results for failed, canceled, or
+-- host-ended rounds) rather than disposition rows so untouched results are
+-- included.
+SELECT COUNT(*)
+FROM worker_rounds r
+JOIN worker_results res ON res.worker_job_id = r.job_id
+LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+WHERE r.worker_id = sqlc.arg(worker_id)
+  AND res.status = 'complete'
+  AND json_extract(NULLIF(res.result_json, ''), '$.provenance') = 'complete_leg'
+  AND (d.result_id IS NULL OR (d.accounted_at IS NULL AND d.change_state = ''));
 
 -- name: IsSettlementAdmittedRoundJob :one
 SELECT CAST(EXISTS (

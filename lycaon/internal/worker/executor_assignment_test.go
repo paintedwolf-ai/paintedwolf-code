@@ -11,11 +11,17 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/loopguard"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -525,10 +531,10 @@ func TestContinuationEntryStoredOnceAcrossRetries(t *testing.T) {
 			t.Fatalf("continuation and instruction settlement rounds rendered identical entry %q", contRunner.continuationCalls[0])
 		}
 
-		if _, err := RenderWorkerContinuationEntry(t.Context(), contExec.Injects, nil, "parent-1", api.WorkerRoundStartedByDispatch); err == nil {
+		if _, err := RenderWorkerContinuationEntry(t.Context(), contExec.Injects, prompts.Reader{}, "parent-1", api.WorkerRoundStartedByDispatch); err == nil {
 			t.Fatal("RenderWorkerContinuationEntry accepted dispatch started_by")
 		}
-		if _, err := RenderWorkerContinuationEntry(t.Context(), contExec.Injects, nil, "parent-1", ""); err == nil {
+		if _, err := RenderWorkerContinuationEntry(t.Context(), contExec.Injects, prompts.Reader{}, "parent-1", ""); err == nil {
 			t.Fatal("RenderWorkerContinuationEntry accepted empty started_by")
 		}
 	})
@@ -836,4 +842,912 @@ func TestSettlementDrainsOverflowBacklogInBoundedRounds(t *testing.T) {
 	if roundsRun != 3 {
 		t.Fatalf("drained 7 x 5000B instructions in %d rounds, want 3 (3+3+1)", roundsRun)
 	}
+}
+
+func partialDeliveredResult(summary string) api.WorkerResult {
+	return api.WorkerResult{
+		Status:     string(api.WorkerSummaryStatusPartial),
+		Provenance: api.WorkerResultProvenanceCompleteLeg,
+		Summary:    summary,
+		CompletionReport: &api.WorkerCompletionReport{
+			LegStatus: "partial",
+			Brief:     summary,
+		},
+	}
+}
+
+func markJobDelivered(t *testing.T, f *settlementFixture, jobID string) {
+	t.Helper()
+	testutil.FailErr(t, "mark outcome delivered", f.q.MarkOutcomeDelivered(t.Context(), jobID))
+}
+
+func newOpsForFixture(f *settlementFixture) *workerops.Service {
+	return &workerops.Service{
+		Reader:  workerops.Reader{Records: f.records, Jobs: f.q},
+		Release: f.q.ReleaseAdmitted,
+	}
+}
+
+// Invariant I4: No part is refused for what it holds. A partial delivery from
+// a round that changed no file and made no tool call besides delivery is
+// accepted for both write and read workers, and its result records nothing changed.
+func TestEmptyPartialDeliveryAcceptedAndRecordsNoChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		agentType string
+		scopeMode api.TaskScopeMode
+	}{
+		{name: "write_worker", agentType: "implementer", scopeMode: api.TaskScopeModeWrite},
+		{name: "read_worker", agentType: "repo-researcher", scopeMode: api.TaskScopeModeRead},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eval, err := workercompletion.EvaluateWorkerSummary(t.Context(), workercompletion.WorkerSummaryEvalInput{
+				AgentType: tc.agentType,
+				Report: workercompletion.WorkerCompletionReport{
+					LegStatus: "partial",
+					Brief:     "Design analysis complete; implementation follows.",
+				},
+				ChildSessionID: "child",
+			})
+			testutil.FailErr(t, "evaluate empty partial summary", err)
+			if eval.Status != string(api.WorkerSummaryStatusComplete) || eval.Report.LegStatus != "partial" || eval.HintCode != "" {
+				t.Fatalf("empty partial eval = (status=%q, leg=%q, hint=%q), want complete/partial with no hint", eval.Status, eval.Report.LegStatus, eval.HintCode)
+			}
+
+			f := newSettlementFixture(t, 4)
+			claimed := f.seedAndClaim(t, api.WorkerTask{
+				ID:        "job-empty-" + tc.name,
+				AgentType: tc.agentType,
+				Scope:     &api.TaskScope{Mode: tc.scopeMode},
+			}, nil)
+			committed, err := f.q.Complete(t.Context(), claimed, partialDeliveredResult("Design note ready"))
+			testutil.FailErr(t, "complete empty partial", err)
+			if !committed {
+				t.Fatalf("expected completion to commit")
+			}
+			got, ok := f.q.Get(claimed.ID)
+			if !ok || got.Result == nil {
+				t.Fatalf("expected stored result, got %+v", got)
+			}
+			rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+			testutil.FailErr(t, "list rounds", err)
+			if len(rounds) != 2 || rounds[0].NextRound != 2 || rounds[0].NextRefused != "" {
+				t.Fatalf("expected continuation admitted after empty partial, got %+v", rounds)
+			}
+		})
+	}
+}
+
+// Invariant I2: injecting a failure at every write inside CompleteJob leaves
+// one of the four allowed outcomes (here, cleanly rolled back with no partial
+// next round), and settling again after the fault clears produces exactly one
+// next round.
+func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
+	faults := []struct {
+		name    string
+		trigger string
+	}{
+		{
+			name: "complete_worker_job",
+			trigger: `CREATE TRIGGER fail_step BEFORE UPDATE OF status ON worker_jobs
+				WHEN NEW.id = 'job-1' AND NEW.status = 'complete'
+				BEGIN SELECT RAISE(ABORT, 'injected complete_worker_job'); END`,
+		},
+		{
+			name: "complete_worker_attempt",
+			trigger: `CREATE TRIGGER fail_step BEFORE UPDATE OF status ON worker_attempts
+				WHEN NEW.worker_job_id = 'job-1' AND NEW.status = 'succeeded'
+				BEGIN SELECT RAISE(ABORT, 'injected complete_worker_attempt'); END`,
+		},
+		{
+			name: "insert_worker_result",
+			trigger: `CREATE TRIGGER fail_step BEFORE INSERT ON worker_results
+				WHEN NEW.worker_job_id = 'job-1'
+				BEGIN SELECT RAISE(ABORT, 'injected insert_worker_result'); END`,
+		},
+		{
+			name: "settle_worker_round",
+			trigger: `CREATE TRIGGER fail_step BEFORE UPDATE OF settled_at ON worker_rounds
+				WHEN NEW.job_id = 'job-1' AND NEW.settled_at IS NOT NULL
+				BEGIN SELECT RAISE(ABORT, 'injected settle_worker_round'); END`,
+		},
+		{
+			name: "insert_next_job",
+			trigger: `CREATE TRIGGER fail_step BEFORE INSERT ON worker_jobs
+				WHEN NEW.id != 'job-1'
+				BEGIN SELECT RAISE(ABORT, 'injected insert_next_job'); END`,
+		},
+		{
+			name: "admit_next_round",
+			trigger: `CREATE TRIGGER fail_step BEFORE INSERT ON worker_rounds
+				WHEN NEW.ordinal = 2
+				BEGIN SELECT RAISE(ABORT, 'injected admit_next_round'); END`,
+		},
+	}
+
+	partialResult := api.WorkerResult{
+		Status:           string(api.WorkerSummaryStatusPartial),
+		Provenance:       api.WorkerResultProvenanceCompleteLeg,
+		Summary:          "part 1",
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial", Brief: "part 1"},
+	}
+
+	for _, tc := range faults {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
+			_, err := f.db.ExecContext(t.Context(), tc.trigger)
+			testutil.FailErr(t, "install trigger", err)
+
+			comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialResult, claimed.ClaimToken, "", false, "", "", "")
+			if err == nil || comp.Committed {
+				t.Fatalf("fault %s: comp=%+v err=%v, want rollback error", tc.name, comp, err)
+			}
+
+			// Verify one of the four allowed outcomes: fully rolled back to running/unsettled.
+			job1, ok := f.q.Get("job-1")
+			if !ok || job1.Status != api.WorkerStatusRunning {
+				t.Fatalf("after fault %s: job-1 = %+v, want running", tc.name, job1)
+			}
+			wantNextID := NextRoundJobID("job-1")
+			if nextJob, exists := f.q.Get(wantNextID); exists || nextJob != nil {
+				t.Fatalf("after fault %s: partial next job persisted: %+v", tc.name, nextJob)
+			}
+			rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+			testutil.FailErr(t, "rounds after fault", err)
+			if len(rounds) != 1 || rounds[0].SettledAt != "" || rounds[0].NextRound != 0 || rounds[0].NextRefused != "" {
+				t.Fatalf("after fault %s: rounds = %+v", tc.name, rounds)
+			}
+
+			// Clear fault, settle again, and assert exactly one next round.
+			_, err = f.db.ExecContext(t.Context(), `DROP TRIGGER fail_step`)
+			testutil.FailErr(t, "drop trigger", err)
+
+			comp, err = f.q.store.CompleteJob(t.Context(), claimed.ID, partialResult, claimed.ClaimToken, "", false, "", "", "")
+			testutil.FailErr(t, "retry settle after fault", err)
+			if !comp.Committed || comp.NextJobID != wantNextID || comp.NextRound != 2 || comp.NextRefused != "" {
+				t.Fatalf("retry settle = %+v, want next=%s round=2", comp, wantNextID)
+			}
+			rounds, err = f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+			testutil.FailErr(t, "rounds after retry", err)
+			if len(rounds) != 2 || rounds[0].NextRound != 2 || rounds[1].Ordinal != 2 || rounds[1].JobID != wantNextID {
+				t.Fatalf("rounds after retry = %+v, want exactly 2 rounds", rounds)
+			}
+		})
+	}
+}
+
+// Invariants I5 and I36: A stop is ordered on the worker's row. Whichever of
+// stop and settlement commits first, no pending or running job remains until a
+// new coordinator instruction; a cancel of a finished earlier job reports it
+// finished and leaves the worker untouched.
+func TestStopOrderedOnWorkerRowAndNamedEarlierJob(t *testing.T) {
+	t.Run("stop_before_settlement_admits_nothing", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		claimed := f.seedAndClaim(t, api.WorkerTask{
+			ID:    "job-stop-first",
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		}, nil)
+		unsettledJobID, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "request stop", err)
+		if unsettledJobID != claimed.ID {
+			t.Fatalf("unsettledJobID = %q, want %q", unsettledJobID, claimed.ID)
+		}
+		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", false, "", "", "")
+		testutil.FailErr(t, "complete after stop recorded", err)
+		if !comp.Committed {
+			t.Fatalf("expected completion to commit when only worker stop_requested_at was set")
+		}
+		if comp.NextJobID != "" || comp.NextRound != 0 || comp.NextRefused != "" {
+			t.Fatalf("expected no next round after stop, got %+v", comp)
+		}
+		rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "rounds", err)
+		if len(rounds) != 1 {
+			t.Fatalf("rounds len = %d, want 1", len(rounds))
+		}
+	})
+
+	t.Run("stop_after_settlement_cancels_admitted_round", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		ops := newOpsForFixture(f)
+		cancelSvc := &CancelService{Queue: f.q}
+		claimed := f.seedAndClaim(t, api.WorkerTask{
+			ID:    "job-settle-first",
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		}, nil)
+		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", false, "", "", "")
+		testutil.FailErr(t, "complete job-1", err)
+		if comp.NextJobID == "" {
+			t.Fatalf("expected round 2 admitted")
+		}
+		stop, err := ops.Stop(t.Context(), f.coord, workerrecords.Op{ID: "stop-1"}, f.worker.Name, "done", func(ctx context.Context, jobID string) error {
+			_, cErr := cancelSvc.CancelForSession(ctx, "coord", jobID, "done")
+			return cErr
+		})
+		testutil.FailErr(t, "ops.Stop after settlement", err)
+		if stop.JobID != comp.NextJobID {
+			t.Fatalf("stopped job = %q, want newly admitted %q", stop.JobID, comp.NextJobID)
+		}
+		job2, ok := f.q.Get(comp.NextJobID)
+		if !ok || job2.Status != api.WorkerStatusCanceled {
+			t.Fatalf("round 2 status = %+v, want canceled", job2)
+		}
+	})
+
+	t.Run("den_cancel_job_racing_with_settlement_cancels_continuation", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		cancelSvc := &CancelService{Queue: f.q}
+		claimed := f.seedAndClaim(t, api.WorkerTask{
+			ID:    "job-den-race",
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		}, nil)
+		runningSnapshot, ok := f.q.Get(claimed.ID)
+		if !ok || runningSnapshot.Status != api.WorkerStatusRunning {
+			t.Fatalf("expected running snapshot")
+		}
+		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", false, "", "", "")
+		testutil.FailErr(t, "complete job-1", err)
+		if comp.NextJobID == "" {
+			t.Fatalf("expected continuation round 2")
+		}
+		res, err := cancelSvc.cancelImmediate(t.Context(), runningSnapshot, "coord", "person stop")
+		testutil.FailErr(t, "cancelImmediate after race", err)
+		if res.JobID != comp.NextJobID || res.Status != api.WorkerStatusCanceled {
+			t.Fatalf("cancel result = %+v, want canceled %s", res, comp.NextJobID)
+		}
+		job2, ok := f.q.Get(comp.NextJobID)
+		if !ok || job2.Status != api.WorkerStatusCanceled {
+			t.Fatalf("job2 status = %+v, want canceled", job2)
+		}
+		w, err := f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "read worker", err)
+		if w.StopRequestedAt == "" {
+			t.Fatalf("expected stop_requested_at set on worker row")
+		}
+	})
+
+	t.Run("cancel_of_finished_earlier_job_reports_terminal_and_leaves_worker_running", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		cancelSvc := &CancelService{Queue: f.q}
+		claimed := f.seedAndClaim(t, api.WorkerTask{
+			ID:    "job-early-finished",
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		}, nil)
+		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", false, "", "", "")
+		testutil.FailErr(t, "complete job-1", err)
+		if comp.NextJobID == "" {
+			t.Fatalf("expected round 2 admitted")
+		}
+		_, err = cancelSvc.CancelJob(t.Context(), claimed.ID, "late cancel")
+		var reject *toolrejection.ToolReject
+		if !errors.As(err, &reject) || reject.Code != WorkerCancelTerminalCode {
+			t.Fatalf("CancelJob(finished) err = %v, want %s", err, WorkerCancelTerminalCode)
+		}
+		_, err = cancelSvc.CancelForSession(t.Context(), "coord", claimed.ID, "late cancel")
+		if !errors.As(err, &reject) || reject.Code != WorkerCancelTerminalCode {
+			t.Fatalf("CancelForSession(finished) err = %v, want %s", err, WorkerCancelTerminalCode)
+		}
+		job2, ok := f.q.Get(comp.NextJobID)
+		if !ok || job2.Status != api.WorkerStatusPending {
+			t.Fatalf("round 2 status = %+v, want pending untouched", job2)
+		}
+		w, err := f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "read worker", err)
+		if w.StopRequestedAt != "" {
+			t.Fatalf("expected stop_requested_at empty after canceling finished earlier job, got %q", w.StopRequestedAt)
+		}
+	})
+}
+
+// Invariant I5: An instruction sent after a stop clears stop_requested_at;
+// one already outstanding before the stop does not.
+func TestNewInstructionClearsStopWhileOutstandingDoesNot(t *testing.T) {
+	f := newSettlementFixture(t, 4)
+	claimed := f.seedAndClaim(t, api.WorkerTask{
+		ID:    "job-inst-stop",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}, nil)
+	_, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "msg-before-stop"}, f.worker.WorkerID, workerrecords.MessageSpec{Body: "earlier note"})
+	testutil.FailErr(t, "append pre-stop message", err)
+	_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+	testutil.FailErr(t, "request stop", err)
+	comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", false, "", "", "")
+	testutil.FailErr(t, "complete after stop", err)
+	if comp.NextJobID != "" {
+		t.Fatalf("expected no next round while stopped, got %+v", comp)
+	}
+	w, err := f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
+	testutil.FailErr(t, "read worker", err)
+	if w.StopRequestedAt == "" {
+		t.Fatalf("expected stop_requested_at to remain set")
+	}
+	markJobDelivered(t, f, claimed.ID)
+	job2 := api.WorkerTask{
+		ID: "job-after-stop", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
+		ChildSessionID: "child", AgentType: "implementer", Prompt: "resume", Brief: "Ship the parser",
+		ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}
+	testutil.FailErr(t, "insert job2", f.q.store.InsertTask(t.Context(), job2))
+	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-after-stop"}, f.worker.WorkerID, workerrecords.RoundSpec{
+		JobID: job2.ID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "carry on",
+	})
+	testutil.FailErr(t, "admit round after stop", err)
+	w, err = f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
+	testutil.FailErr(t, "read worker after instruction", err)
+	if w.StopRequestedAt != "" {
+		t.Fatalf("expected new instruction to clear stop_requested_at, got %q", w.StopRequestedAt)
+	}
+	claimed2, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim job2", err)
+	comp2, err := f.q.store.CompleteJob(t.Context(), claimed2.ID, partialDeliveredResult("part 2"), claimed2.ClaimToken, "", false, "", "", "")
+	testutil.FailErr(t, "complete job2", err)
+	if comp2.NextJobID == "" || comp2.NextRound != 3 {
+		t.Fatalf("expected continuation round 3 after stop cleared, got %+v", comp2)
+	}
+}
+
+// Invariant I5 (fourth review): A coordinator message sent while a round is
+// stopping must not clear stop_requested_at or stop_requested_seq, and must not
+// allow the closing round to continue. Recording the stop captures the worker's
+// message sequence at stop time; only admitting a round clears both fields.
+func TestMessageDuringStopDoesNotCancelStop(t *testing.T) {
+	t.Run("stop_records_message_seq_and_ignores_append_message", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		claimed := f.seedAndClaim(t, api.WorkerTask{
+			ID:    "job-msg-during-stop",
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		}, nil)
+		pre, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "msg-pre-stop"}, f.worker.WorkerID, workerrecords.MessageSpec{Body: "earlier note"})
+		testutil.FailErr(t, "append pre-stop message", err)
+		if pre.Seq != 1 {
+			t.Fatalf("pre-stop seq = %d, want 1", pre.Seq)
+		}
+		_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "request stop", err)
+		post, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "msg-during-stop"}, f.worker.WorkerID, workerrecords.MessageSpec{Body: "stop that and do this"})
+		testutil.FailErr(t, "append message during stop", err)
+		if post.Seq != 2 {
+			t.Fatalf("post-stop seq = %d, want 2", post.Seq)
+		}
+		// A second stop call while already stopping must preserve the original stop_requested_seq.
+		_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "second request stop", err)
+
+		w, err := f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "read worker after message during stop", err)
+		if w.StopRequestedAt == "" {
+			t.Fatalf("expected stop_requested_at to remain set after AppendMessage while stopping")
+		}
+		if w.StopRequestedSeq != pre.Seq {
+			t.Fatalf("stop_requested_seq = %d, want %d", w.StopRequestedSeq, pre.Seq)
+		}
+
+		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("closing part"), claimed.ClaimToken, "", false, "", "", "")
+		testutil.FailErr(t, "complete closing round", err)
+		if comp.NextJobID != "" || comp.NextRound != 0 {
+			t.Fatalf("closing stopped round must not admit a continuation after AppendMessage, got %+v", comp)
+		}
+		markJobDelivered(t, f, claimed.ID)
+
+		// Admitting a round as host (e.g. settlement of a canceled round with a post-stop instruction)
+		// clears both stop_requested_at and stop_requested_seq.
+		job2 := api.WorkerTask{
+			ID: "job-host-admit-after-stop", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
+			ChildSessionID: "child", AgentType: "implementer", Prompt: "resume", Brief: "Ship the parser",
+			ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		}
+		testutil.FailErr(t, "insert job2", f.q.store.InsertTask(t.Context(), job2))
+		hostActor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleHost, PrincipalID: "settlement:cancel"}
+		tx, err := f.db.BeginTx(t.Context(), nil)
+		testutil.FailErr(t, "begin tx", err)
+		_, err = f.records.AdmitRoundTx(t.Context(), tx, hostActor, "admit-host-after-stop", f.worker.WorkerID, workerrecords.RoundSpec{
+			JobID: job2.ID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "host AdmitRoundTx after stop", err)
+		testutil.FailErr(t, "commit tx", tx.Commit())
+
+		w, err = f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "read worker after host admit", err)
+		if w.StopRequestedAt != "" || w.StopRequestedSeq != 0 {
+			t.Fatalf("expected host round admission to clear stop, got at=%q seq=%d", w.StopRequestedAt, w.StopRequestedSeq)
+		}
+	})
+
+	t.Run("stop_before_any_message_records_zero_seq", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		_ = f.seedAndClaim(t, api.WorkerTask{
+			ID:    "job-stop-zero-seq",
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		}, nil)
+		_, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "request stop", err)
+		w, err := f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "read worker", err)
+		if w.StopRequestedAt == "" {
+			t.Fatalf("expected stop_requested_at set")
+		}
+		if w.StopRequestedSeq != 0 {
+			t.Fatalf("stop_requested_seq = %d, want 0", w.StopRequestedSeq)
+		}
+	})
+}
+
+// Invariant I25 (fourth review): Unhandled results count only results the
+// worker itself delivered (complete_leg provenance), excluding failed,
+// canceled, and host-written results.
+func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
+	f := newSettlementFixture(t, 4)
+	_, err := f.records.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "set-ahead-1"}, f.worker.WorkerID, 1)
+	testutil.FailErr(t, "set results_ahead=1", err)
+
+	// Round 1: fails (host writes a failed worker_results row).
+	claimed1 := f.seedAndClaim(t, api.WorkerTask{
+		ID:    "job-fail-1",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}, nil)
+	won, err := f.q.store.FailJob(t.Context(), claimed1, "boom", nil, "", "")
+	testutil.FailErr(t, "fail round 1", err)
+	if !won {
+		t.Fatalf("expected FailJob to win")
+	}
+	markJobDelivered(t, f, claimed1.ID)
+
+	// Round 2: host-ended complete_job with non-complete_leg provenance.
+	job2 := api.WorkerTask{
+		ID: "job-host-ended-2", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
+		ChildSessionID: "child", AgentType: "implementer", Prompt: "retry", Brief: "Ship the parser",
+		ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}
+	testutil.FailErr(t, "insert job2", f.q.store.InsertTask(t.Context(), job2))
+	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-2"}, f.worker.WorkerID, workerrecords.RoundSpec{
+		JobID: job2.ID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "try again",
+	})
+	testutil.FailErr(t, "admit round 2", err)
+	claimed2, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim round 2", err)
+	_, err = f.q.store.CompleteJob(t.Context(), claimed2.ID, api.WorkerResult{
+		Status:     string(api.WorkerSummaryStatusFailed),
+		Provenance: api.WorkerResultProvenanceSpendLimit,
+		Summary:    "spend limit reached",
+	}, claimed2.ClaimToken, "", false, "", "", "")
+	testutil.FailErr(t, "complete host-ended round 2", err)
+	markJobDelivered(t, f, claimed2.ID)
+
+	// Round 3: canceled (host writes a canceled worker_results row).
+	job3 := api.WorkerTask{
+		ID: "job-cancel-3", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
+		ChildSessionID: "child", AgentType: "implementer", Prompt: "retry 2", Brief: "Ship the parser",
+		ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}
+	testutil.FailErr(t, "insert job3", f.q.store.InsertTask(t.Context(), job3))
+	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-3"}, f.worker.WorkerID, workerrecords.RoundSpec{
+		JobID: job3.ID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "try once more",
+	})
+	testutil.FailErr(t, "admit round 3", err)
+	cancelSvc := &CancelService{Queue: f.q}
+	_, err = cancelSvc.CancelForSession(t.Context(), "coord", job3.ID, "stop")
+	testutil.FailErr(t, "cancel round 3", err)
+	markJobDelivered(t, f, job3.ID)
+
+	// Round 4: worker delivers its first real partial result.
+	// Unhandled count before round 4 settles must be 0, and after round 4 settles
+	// must be 1 (<= results_ahead=1), so round 5 MUST be admitted.
+	job4 := api.WorkerTask{
+		ID: "job-real-4", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
+		ChildSessionID: "child", AgentType: "implementer", Prompt: "go", Brief: "Ship the parser",
+		ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}
+	testutil.FailErr(t, "insert job4", f.q.store.InsertTask(t.Context(), job4))
+	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-4"}, f.worker.WorkerID, workerrecords.RoundSpec{
+		JobID: job4.ID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "proceed",
+	})
+	testutil.FailErr(t, "admit round 4", err)
+	frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
+	testutil.FailErr(t, "read round frame", err)
+	if !ok || frame.UnhandledResults != 0 {
+		t.Fatalf("round 4 frame.UnhandledResults = %d (ok=%v), want 0", frame.UnhandledResults, ok)
+	}
+	claimed4, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim round 4", err)
+	comp4, err := f.q.store.CompleteJob(t.Context(), claimed4.ID, partialDeliveredResult("real part 1"), claimed4.ClaimToken, "", false, "", "", "")
+	testutil.FailErr(t, "complete round 4", err)
+	if comp4.NextJobID == "" || comp4.NextRefused != "" {
+		t.Fatalf("round 4 with 1 delivered result and results_ahead=1 must continue, got %+v", comp4)
+	}
+	markJobDelivered(t, f, claimed4.ID)
+
+	// Round 5: worker delivers its second real partial result -> 2 > 1 -> results_waiting.
+	claimed5, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim round 5", err)
+	comp5, err := f.q.store.CompleteJob(t.Context(), claimed5.ID, partialDeliveredResult("real part 2"), claimed5.ClaimToken, "", false, "", "", "")
+	testutil.FailErr(t, "complete round 5", err)
+	if comp5.NextJobID != "" || comp5.NextRefused != api.WorkerRoundNextRefusedResultsWaiting {
+		t.Fatalf("round 5 with 2 delivered results and results_ahead=1 must refuse results_waiting, got %+v", comp5)
+	}
+}
+
+// Invariant I24: Limits belong to the worker, not the round.
+func TestLimitsBelongToWorkerAcrossRounds(t *testing.T) {
+	guard := loopguard.NewMemoryDoomLoopGuard()
+	args := map[string]any{"command": "false"}
+	fail := &api.InvocationFailure{Code: "COMMAND_FAILED"}
+	testutil.FailErr(t, "record attempt 1", guard.RecordAttempt(t.Context(), "child", "resp-r1-1", "command", args, fail, false))
+	testutil.FailErr(t, "record attempt 2", guard.RecordAttempt(t.Context(), "child", "resp-r1-2", "command", args, fail, false))
+	testutil.FailErr(t, "record attempt 3", guard.RecordAttempt(t.Context(), "child", "resp-r2-1", "command", args, fail, false))
+	allowed, count, _, err := guard.Check(t.Context(), "child", "resp-r2-2", "command", args, true, nil)
+	testutil.FailErr(t, "check across round boundary", err)
+	if allowed || count < 3 {
+		t.Fatalf("expected repeat guard to carry across rounds and block: allowed=%v count=%d", allowed, count)
+	}
+	testutil.FailErr(t, "record success", guard.RecordAttempt(t.Context(), "child", "resp-r2-3", "command", args, nil, false))
+	allowed, _, _, err = guard.Check(t.Context(), "child", "resp-r2-4", "command", args, true, nil)
+	testutil.FailErr(t, "check after success", err)
+	if !allowed {
+		t.Fatalf("expected successful call to unblock repeat guard")
+	}
+
+	f := newSettlementFixture(t, 4)
+	claimed1 := f.seedAndClaim(t, api.WorkerTask{
+		ID:    "job-guard-ended",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}, nil)
+	comp1, err := f.q.store.CompleteJob(t.Context(), claimed1.ID, api.WorkerResult{
+		Status:     string(api.WorkerSummaryStatusFailed),
+		Provenance: "stopped",
+		Summary:    "repeat guard stopped round",
+	}, claimed1.ClaimToken, "", false, "", "", "")
+	testutil.FailErr(t, "complete guard-ended job", err)
+	if comp1.NextJobID != "" || comp1.NextRefused != "" {
+		t.Fatalf("guard-ended round must admit nothing with no refusal, got %+v", comp1)
+	}
+
+	markJobDelivered(t, f, claimed1.ID)
+	job2 := api.WorkerTask{
+		ID: "job-guard-recovered", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
+		ChildSessionID: "child", AgentType: "implementer", Prompt: "retry", Brief: "Ship the parser",
+		ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}
+	testutil.FailErr(t, "insert job2", f.q.store.InsertTask(t.Context(), job2))
+	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-job2"}, f.worker.WorkerID, workerrecords.RoundSpec{
+		JobID: job2.ID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "try another way",
+	})
+	testutil.FailErr(t, "admit job2", err)
+	claimed2, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim job2", err)
+	comp2, err := f.q.store.CompleteJob(t.Context(), claimed2.ID, partialDeliveredResult("recovered and delivered part"), claimed2.ClaimToken, "", false, "", "", "")
+	testutil.FailErr(t, "complete job2", err)
+	if comp2.NextJobID == "" || comp2.NextRound != 3 {
+		t.Fatalf("recovered partial round must continue, got %+v", comp2)
+	}
+}
+
+// Invariant I25: Attention bounds the chain.
+func TestResultsAheadBoundsChain(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		resultsAhead *int64
+		wantLimit    int
+	}{
+		{name: "zero", resultsAhead: ptrInt64(0), wantLimit: 0},
+		{name: "two", resultsAhead: ptrInt64(2), wantLimit: 2},
+		{name: "default", resultsAhead: nil, wantLimit: int(workerrecords.DefaultResultsAhead)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			if tc.resultsAhead != nil {
+				_, err := f.records.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "set-ahead"}, f.worker.WorkerID, *tc.resultsAhead)
+				testutil.FailErr(t, "set results_ahead", err)
+			}
+			claimed := f.seedAndClaim(t, api.WorkerTask{
+				ID:    "job-chain-1",
+				Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+			}, nil)
+
+			for round := 1; round <= tc.wantLimit+1; round++ {
+				frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
+				testutil.FailErr(t, "read round frame", err)
+				if !ok {
+					t.Fatalf("round %d: expected active round frame", round)
+				}
+				if frame.ResultsAhead != int64(tc.wantLimit) || frame.UnhandledResults != int64(round-1) {
+					t.Fatalf("round %d frame = (ahead=%d, unhandled=%d), want (%d, %d)",
+						round, frame.ResultsAhead, frame.UnhandledResults, tc.wantLimit, round-1)
+				}
+
+				comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult(fmt.Sprintf("part %d", round)), claimed.ClaimToken, "", false, "", "", "")
+				testutil.FailErr(t, fmt.Sprintf("complete round %d", round), err)
+				markJobDelivered(t, f, claimed.ID)
+
+				if round <= tc.wantLimit {
+					if comp.NextJobID == "" || comp.NextRefused != "" {
+						t.Fatalf("round %d: expected continuation, got %+v", round, comp)
+					}
+					claimed, err = f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+					testutil.FailErr(t, fmt.Sprintf("claim round %d", round+1), err)
+				} else if comp.NextJobID != "" || comp.NextRefused != api.WorkerRoundNextRefusedResultsWaiting {
+					t.Fatalf("round %d: expected results_waiting refusal, got %+v", round, comp)
+				}
+			}
+
+			rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+			testutil.FailErr(t, "list rounds", err)
+			_, err = f.records.AccountResult(t.Context(), f.coord, workerrecords.Op{ID: "acct-1"}, rounds[0].ResultID)
+			testutil.FailErr(t, "account first result", err)
+			roundsAfter, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+			testutil.FailErr(t, "list rounds after account", err)
+			if len(roundsAfter) != tc.wantLimit+1 {
+				t.Fatalf("accounting must not start a round: got %d rounds, want %d", len(roundsAfter), tc.wantLimit+1)
+			}
+		})
+	}
+
+	t.Run("dealing_with_results_removes_bound", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		_, err := f.records.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "set-one"}, f.worker.WorkerID, 1)
+		testutil.FailErr(t, "set results_ahead=1", err)
+		claimed := f.seedAndClaim(t, api.WorkerTask{
+			ID:    "job-keepup-1",
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		}, nil)
+		for round := 1; round <= 4; round++ {
+			comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult(fmt.Sprintf("part %d", round)), claimed.ClaimToken, "", false, "", "", "")
+			testutil.FailErr(t, fmt.Sprintf("complete round %d", round), err)
+			if comp.NextJobID == "" || comp.NextRefused != "" {
+				t.Fatalf("round %d: expected continuation when keeping up, got %+v", round, comp)
+			}
+			markJobDelivered(t, f, claimed.ID)
+			rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+			testutil.FailErr(t, "list rounds", err)
+			_, err = f.records.AccountResult(t.Context(), f.coord, workerrecords.Op{ID: fmt.Sprintf("acct-%d", round)}, rounds[round-1].ResultID)
+			testutil.FailErr(t, "account result", err)
+			claimed, err = f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+			testutil.FailErr(t, fmt.Sprintf("claim round %d", round+1), err)
+		}
+	})
+}
+
+// Invariant I30: SetResultsAhead changes results_ahead in any worker state
+// without side effects; the next settlement uses the updated value.
+func TestSetResultsAheadWithoutSideEffects(t *testing.T) {
+	f := newSettlementFixture(t, 4)
+	ops := newOpsForFixture(f)
+
+	claimed := f.seedAndClaim(t, api.WorkerTask{
+		ID:    "job-adj-1",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}, nil)
+
+	receipt, err := ops.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-1"}, f.worker.Name, 0)
+	testutil.FailErr(t, "SetResultsAhead while running", err)
+	if receipt.Worker != f.worker.Name || receipt.ResultsAhead != 0 {
+		t.Fatalf("adjust receipt = %+v, want worker=%s results_ahead=0", receipt, f.worker.Name)
+	}
+	stillRunning, ok := f.q.Get(claimed.ID)
+	if !ok || stillRunning.Status != api.WorkerStatusRunning {
+		t.Fatalf("running round must not be interrupted, status = %+v", stillRunning)
+	}
+	msgs, _, err := f.records.HistoryBounded(t.Context(), f.coord, f.worker.WorkerID, 0, 16, 4096)
+	testutil.FailErr(t, "history", err)
+	if len(msgs) != 0 {
+		t.Fatalf("SetResultsAhead must send no message, got %d", len(msgs))
+	}
+	frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
+	testutil.FailErr(t, "round frame", err)
+	if !ok || frame.ResultsAhead != 0 {
+		t.Fatalf("frame.ResultsAhead = %d, want 0", frame.ResultsAhead)
+	}
+
+	comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", false, "", "", "")
+	testutil.FailErr(t, "complete round 1", err)
+	if comp.NextJobID != "" || comp.NextRefused != api.WorkerRoundNextRefusedResultsWaiting {
+		t.Fatalf("expected results_waiting after lowering to 0, got %+v", comp)
+	}
+
+	_, err = ops.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-2"}, f.worker.Name, 5)
+	testutil.FailErr(t, "SetResultsAhead raise while stopped", err)
+	rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+	testutil.FailErr(t, "rounds after raise", err)
+	if len(rounds) != 1 {
+		t.Fatalf("raising results_ahead must not start a round, got %d rounds", len(rounds))
+	}
+	disps, err := f.records.Dispositions(t.Context(), f.coord, f.worker.WorkerID)
+	testutil.FailErr(t, "dispositions after raise", err)
+	for _, d := range disps {
+		if d.ResultID == rounds[0].ResultID && d.AccountedAt != "" {
+			t.Fatalf("SetResultsAhead must not account for results")
+		}
+	}
+
+	_, err = f.records.Close(t.Context(), f.coord, workerrecords.Op{ID: "close-w"}, f.worker.WorkerID, "done")
+	testutil.FailErr(t, "close worker", err)
+	_, err = ops.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-3"}, f.worker.Name, 3)
+	testutil.FailErr(t, "SetResultsAhead while closed", err)
+
+	_, err = ops.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-neg"}, f.worker.Name, -1)
+	if !errors.Is(err, workerrecords.ErrInvalidResultsAhead) {
+		t.Fatalf("negative results_ahead err = %v, want ErrInvalidResultsAhead", err)
+	}
+}
+
+func ptrInt64(v int64) *int64 { return &v }
+
+// Invariant I3: across generated interleavings of completion, delivery, claim,
+// and coordinator reads, no reader ever sees the worker neither working nor
+// stopped, and no dependent job is ever claimed.
+func TestSettlementInterleavingsPreserveWorkingStateAndBlockDependents(t *testing.T) {
+	type step rune
+	const (
+		stepSettle  step = 'S'
+		stepDeliver step = 'D'
+		stepClaim   step = 'C'
+		stepRead    step = 'R'
+	)
+
+	var schedules [][]step
+	var gen func(cur []step, settled, delivered, claimed, reads int)
+	gen = func(cur []step, settled, delivered, claimed, reads int) {
+		if settled == 1 && delivered == 1 && claimed == 2 && reads == 2 {
+			cp := append([]step(nil), cur...)
+			schedules = append(schedules, cp)
+			return
+		}
+		if settled == 0 {
+			gen(append(cur, stepSettle), 1, delivered, claimed, reads)
+		}
+		if settled == 1 && delivered == 0 {
+			gen(append(cur, stepDeliver), settled, 1, claimed, reads)
+		}
+		if claimed < 2 {
+			gen(append(cur, stepClaim), settled, delivered, claimed+1, reads)
+		}
+		if reads < 2 {
+			gen(append(cur, stepRead), settled, delivered, claimed, reads+1)
+		}
+	}
+	gen(nil, 0, 0, 0, 0)
+	if len(schedules) == 0 {
+		t.Fatal("no schedules generated")
+	}
+
+	partialResult := api.WorkerResult{
+		Status:           string(api.WorkerSummaryStatusPartial),
+		Provenance:       api.WorkerResultProvenanceCompleteLeg,
+		Summary:          "part 1",
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial", Brief: "part 1"},
+	}
+	wantNextID := NextRoundJobID("job-1")
+
+	for idx, sched := range schedules {
+		t.Run(fmt.Sprintf("schedule_%02d_%s", idx, string(sched)), func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			claimed1 := f.seedAndClaim(t, api.WorkerTask{
+				ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+			}, nil)
+			testutil.FailErr(t, "insert dependent", f.q.store.InsertTask(t.Context(), api.WorkerTask{
+				ID: "job-dep", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
+				AgentType: "repo-researcher", Prompt: "downstream", Brief: "downstream",
+				ExecutionTarget: api.ExecutionTargetLocal,
+				Scope:           &api.TaskScope{Mode: api.TaskScopeModeRead},
+				AfterWorkers:    []string{"job-1"},
+			}))
+
+			delivered := false
+			round2Claimed := false
+
+			checkCoordinatorView := func(at string) {
+				t.Helper()
+				sum, err := f.records.ReadStateSummary(t.Context(), f.coord, f.worker.WorkerID)
+				testutil.FailErr(t, "read state summary "+at, err)
+				if sum.LatestRound == nil {
+					t.Fatalf("%s: missing latest round", at)
+				}
+				job, ok := f.q.Get(sum.LatestRound.JobID)
+				if !ok || job == nil {
+					t.Fatalf("%s: missing job %s", at, sum.LatestRound.JobID)
+				}
+				view := workerstate.Derive(workerstate.Facts{
+					Latest: &workerstate.Round{
+						Settled: sum.LatestRound.SettledAt != "",
+						Queued:  job.Status == api.WorkerStatusPending,
+					},
+				})
+				if view.State != workerstate.Working {
+					t.Fatalf("%s: coordinator observed state=%s (reason=%s), want working", at, view.State, view.Reason)
+				}
+			}
+
+			for pos, op := range sched {
+				switch op {
+				case stepSettle:
+					comp, err := f.q.store.CompleteJob(t.Context(), claimed1.ID, partialResult, claimed1.ClaimToken, "", false, "", "", "")
+					testutil.FailErr(t, "settle", err)
+					if !comp.Committed || comp.NextJobID != wantNextID {
+						t.Fatalf("settle = %+v, want next=%s", comp, wantNextID)
+					}
+				case stepDeliver:
+					testutil.FailErr(t, "deliver", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
+					delivered = true
+				case stepClaim:
+					got, err := f.q.ClaimNext(t.Context(), ClaimRequest{
+						ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal,
+					})
+					if got != nil && got.ID == "job-dep" {
+						t.Fatalf("step %d: dependent job-dep was claimed!", pos)
+					}
+					if !delivered || round2Claimed {
+						if !errors.Is(err, ErrNoPendingJobs) {
+							t.Fatalf("step %d: claim (delivered=%v round2Claimed=%v) = (%+v, %v), want ErrNoPendingJobs", pos, delivered, round2Claimed, got, err)
+						}
+					} else {
+						testutil.FailErr(t, "claim round 2", err)
+						if got.ID != wantNextID {
+							t.Fatalf("step %d: claimed %s, want %s", pos, got.ID, wantNextID)
+						}
+						round2Claimed = true
+					}
+				case stepRead:
+					checkCoordinatorView(fmt.Sprintf("step_%d", pos))
+				}
+			}
+			checkCoordinatorView("final")
+		})
+	}
+}
+
+// Item 2: ClaimNext returns errors from Retry and Fail rather than dropping
+// them and leaving the claimed job stranded in running.
+func TestClaimNextReturnsRetryAndFailErrors(t *testing.T) {
+	partialResult := api.WorkerResult{
+		Status:           string(api.WorkerSummaryStatusPartial),
+		Provenance:       api.WorkerResultProvenanceCompleteLeg,
+		Summary:          "part 1",
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial", Brief: "part 1"},
+	}
+
+	t.Run("retry_error_is_returned", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
+		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialResult, claimed.ClaimToken, "", false, "", "", "")
+		testutil.FailErr(t, "complete", err)
+		testutil.FailErr(t, "deliver", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
+
+		checkErr := errors.New("admission store unavailable")
+		f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+			return "", checkErr
+		}
+		_, err = f.db.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_retry BEFORE UPDATE OF status ON worker_jobs
+			WHEN NEW.id = '%s' AND NEW.status = 'pending'
+			BEGIN SELECT RAISE(ABORT, 'injected retry write error'); END`, comp.NextJobID))
+		testutil.FailErr(t, "install retry trigger", err)
+
+		_, err = f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+		if !errors.Is(err, checkErr) || err == nil {
+			t.Fatalf("ClaimNext retry error = %v, want joined checkErr + retry write error", err)
+		}
+		if err.Error() == checkErr.Error() {
+			t.Fatalf("ClaimNext dropped Retry error: got only %q", err.Error())
+		}
+	})
+
+	t.Run("fail_error_is_returned", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
+		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialResult, claimed.ClaimToken, "", false, "", "", "")
+		testutil.FailErr(t, "complete", err)
+		testutil.FailErr(t, "deliver", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
+
+		f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+			return api.WorkerRoundNextRefusedApprovalWithdrawn, nil
+		}
+		_, err = f.db.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_refuse BEFORE UPDATE OF status ON worker_jobs
+			WHEN NEW.id = '%s' AND NEW.status = 'failed'
+			BEGIN SELECT RAISE(ABORT, 'injected fail write error'); END`, comp.NextJobID))
+		testutil.FailErr(t, "install fail trigger", err)
+
+		_, err = f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+		if err == nil || errors.Is(err, ErrNoPendingJobs) {
+			t.Fatalf("ClaimNext dropped Fail error: got %v", err)
+		}
+	})
 }

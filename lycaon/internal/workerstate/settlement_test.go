@@ -131,6 +131,26 @@ func TestDecideSettlementArchitectureTable(t *testing.T) {
 			want:  workerstate.SettlementDecision{Refused: api.WorkerRoundNextRefusedWriteOverlap},
 		},
 		{
+			name:  "results_waiting_when_unhandled_exceeds_results_ahead",
+			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "partial", ResultsAhead: 2, UnhandledResults: 3},
+			want:  workerstate.SettlementDecision{Refused: api.WorkerRoundNextRefusedResultsWaiting},
+		},
+		{
+			name:  "results_ahead_equal_to_unhandled_still_admits",
+			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "partial", ResultsAhead: 2, UnhandledResults: 2},
+			want:  admitCont,
+		},
+		{
+			name:  "outstanding_instruction_bypasses_results_waiting",
+			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "partial", OutstandingInstructions: 1, ResultsAhead: 0, UnhandledResults: 5},
+			want:  admitCont,
+		},
+		{
+			name:  "policy_refusal_precedes_results_waiting",
+			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "partial", Refusal: api.WorkerRoundNextRefusedSpendLimit, ResultsAhead: 0, UnhandledResults: 5},
+			want:  workerstate.SettlementDecision{Refused: api.WorkerRoundNextRefusedSpendLimit},
+		},
+		{
 			name:  "unknown_leg_status_stops",
 			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "", OutstandingInstructions: 1},
 			want:  noNext,

@@ -126,6 +126,11 @@ func (s *SQLStore) settleWorkerRoundTx(
 	changedFiles := mergeStatus == api.WorkerMergeStatusPending
 	resultSealed := !changedFiles || checkpointID != "" || overlayPath != ""
 
+	unhandled, err := q.CountWorkerUnhandledResults(ctx, w.ID)
+	if err != nil {
+		return settlementOutcome{}, err
+	}
+
 	var opening workerrecords.OutstandingPage
 	if s.records != nil {
 		opening, err = s.records.ListOutstandingWorkerInstructionsTx(ctx, tx, w.ID, workerrecords.MaxFrameInstructions, workerrecords.MaxFrameInstructionBytes)
@@ -141,8 +146,11 @@ func (s *SQLStore) settleWorkerRoundTx(
 		LegStatus:               legStatus,
 		OutstandingInstructions: len(opening.Messages),
 		WorkerClosed:            w.ClosedAt.Valid,
+		StopRequested:           w.StopRequestedAt.Valid,
 		ChangedFiles:            changedFiles,
 		ResultSealed:            resultSealed,
+		ResultsAhead:            int(w.ResultsAhead),
+		UnhandledResults:        int(unhandled),
 	}
 
 	pre := workerstate.DecideSettlement(facts)

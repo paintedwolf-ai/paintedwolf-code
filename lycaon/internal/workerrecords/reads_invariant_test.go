@@ -77,14 +77,16 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	}
 
 	// Hard byte bound: a message larger than MaxBytes is not returned, and More is true.
-	big, err := f.store.AppendMessage(t.Context(), f.coord, op("c-big"), w.WorkerID, workerrecords.MessageSpec{Body: strings.Repeat("x", 500)})
+	bigBody := strings.Repeat("x", 500)
+	big, err := f.store.AppendMessage(t.Context(), f.coord, op("c-big"), w.WorkerID, workerrecords.MessageSpec{Body: bigBody})
 	testutil.FailErr(t, "append big", err)
-	bounded, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: 100})
+	bigFramed := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: big.Seq, Body: bigBody}, "")
+	bounded, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: bigFramed - 1})
 	testutil.FailErr(t, "hard byte bound", err)
 	if len(bounded.Messages) != 0 || !bounded.More {
 		t.Fatalf("hard byte bound returned %d messages (more=%v), want 0 (more=true)", len(bounded.Messages), bounded.More)
 	}
-	fit, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: 500})
+	fit, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: bigFramed})
 	testutil.FailErr(t, "exact byte bound", err)
 	if len(fit.Messages) != 1 || fit.Messages[0].Seq != big.Seq || fit.More {
 		t.Fatalf("exact byte bound returned %+v", fit)
