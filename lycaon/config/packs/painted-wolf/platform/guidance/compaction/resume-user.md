@@ -15,8 +15,9 @@ Add observations from the covered page.
 - Use accepted clues as context. Return only supported additions from this page.
 - Identify changes to earlier observations as new events. Distinguish completed effects from attempted actions; record a result awaiting verification as a fact stated as unverified.
 - Keep paths and usable receipt, process, or message references needed to resume or inspect results.
-- Write one supported fact per item. Populate applicable arrays; leave an array empty only when the supplied evidence supports no entries.
+- Write one observation per item. If no outcome is shown, report only what the page records.
 
 ## Output schema
-Maximum items: facts 8, completed 5, reacquire 8. Each item is at most 160 Unicode characters.
-{"facts":[],"completed":[],"reacquire":[]}
+Include all arrays in one JSON object. Use nonempty strings of at most {{ max_item_chars }} Unicode characters.
+{% for field in summary_fields %}- "{{ field.name }}" {{ field.min }}–{{ field.max }} items.
+{% endfor %}
