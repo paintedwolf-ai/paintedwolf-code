@@ -27,6 +27,7 @@ import { isAnySessionActivityLive } from "../../chat/session/session-activity.ts
 import { contributionFrameReady } from "../../contributions/contribution-store.ts";
 import { APP_SCOPE, projectScope } from "../../notices/notice-scope.ts";
 import { noticeReporterFor, onCLIOpenEvent } from "../../platform/connection/app-connection.ts";
+import { isSidecarDisconnected } from "../../platform/connection/sidecar-status.ts";
 import { focusAppWindow, windowFocused } from "../../platform/windows/window-chrome.ts";
 import { windowSubject } from "../../platform/windows/window-subject.ts";
 import { isContextNavItemId } from "../../settings/editor/context-nav-prefs.ts";
@@ -236,7 +237,7 @@ export function Shell(props: ShellProps) {
   createEffect(() => props.appStore.state.sidecarStatus, (status) => {
     if (status === "connected") {
       props.shell.setConnection("connected");
-    } else if (status === "disconnected" || status === "reconnecting") {
+    } else if (isSidecarDisconnected(status)) {
       props.shell.setConnection("offline");
     }
   });
