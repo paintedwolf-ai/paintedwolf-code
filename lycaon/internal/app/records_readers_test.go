@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
@@ -132,8 +134,13 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 	}
 
 	// Exercise notice and worker_blocked producers through coordinatorcontrol.Workers.
+	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+	rt.CoordinatorLoop().SetDeps(loopwake.LoopDeps{
+		GetSession:  func(context.Context, string) (*api.Session, error) { return &api.Session{ID: "coord-1"}, nil },
+		QueueInform: func(context.Context, string, anchor.ID, anchor.Envelope) {},
+	})
 	w := &coordinatorcontrol.Workers{
-		Runtime:  coordinator.NewRuntime(coordinator.RuntimeDeps{}),
+		Runtime:  rt,
 		EventsDB: store,
 	}
 	w.RoundNotice(ctx, "coord-1", kick.WorkerRoundNoticeFacts{
