@@ -112,11 +112,12 @@ func (p findIndexPlan) buildQuery(catRel, display string, minDepth, maxDepth, pa
 			Audience:      sourcecatalog.HumanAudience,
 			IncludeHidden: true,
 		},
-		SubtreePrefix:         catRel,
-		MinDepth:              baseDepth + max(1, minDepth),
-		BasenameCaseSensitive: true,
-		LiteralsCaseSensitive: true,
-		PageSize:              pageSize,
+		SubtreePrefix:               catRel,
+		MinDepth:                    baseDepth + max(1, minDepth),
+		BasenameExactCaseSensitive:  true,
+		BasenamePrefixCaseSensitive: true,
+		LiteralsCaseSensitive:       true,
+		PageSize:                    pageSize,
 	}
 	if maxDepth >= 0 {
 		q.HasMaxDepth = true
@@ -132,10 +133,10 @@ func (p findIndexPlan) buildQuery(catRel, display string, minDepth, maxDepth, pa
 		switch {
 		case a.exact != "" && q.BasenameExact == "":
 			q.BasenameExact = a.exact
-			q.BasenameCaseSensitive = pred.caseSensitive
+			q.BasenameExactCaseSensitive = pred.caseSensitive
 		case a.prefix != "" && q.BasenamePrefix == "" && q.BasenameExact == "":
 			q.BasenamePrefix = a.prefix
-			q.BasenameCaseSensitive = pred.caseSensitive
+			q.BasenamePrefixCaseSensitive = pred.caseSensitive
 			if a.longestLiteral != "" && a.longestLiteral != a.prefix {
 				q.RequiredLiterals = append(q.RequiredLiterals, a.longestLiteral)
 				if !pred.caseSensitive {
@@ -149,13 +150,13 @@ func (p findIndexPlan) buildQuery(catRel, display string, minDepth, maxDepth, pa
 			}
 		}
 	}
-	if !strings.Contains(display, "..") {
-		for _, pred := range p.pathPreds {
-			if lit := pathGlobNecessaryLiteral(pred.pattern, false); lit != "" {
-				q.RequiredLiterals = append(q.RequiredLiterals, lit)
-				if !pred.caseSensitive {
-					q.LiteralsCaseSensitive = false
-				}
+	dispPref := displayPrefix(display)
+	catPref := catalogPathPrefix(catRel)
+	for _, pred := range p.pathPreds {
+		if lit := displayPathNecessaryLiteral(pred.pattern, dispPref, catPref, false, pred.caseSensitive); lit != "" {
+			q.RequiredLiterals = append(q.RequiredLiterals, lit)
+			if !pred.caseSensitive {
+				q.LiteralsCaseSensitive = false
 			}
 		}
 	}
@@ -193,13 +194,19 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 	if !measured {
 		return false, nil
 	}
-	if r.walker.maximum > 0 && r.walker.logicalVisited+logicalCount > r.walker.maximum {
-		return false, nil
-	}
 
 	filter, err := r.walker.filter(rootEntry.bound)
 	if err != nil {
 		return true, err
+	}
+	frontiers := appendRootVCSFrontier(it.Frontier(), catPath, catRel)
+	if r.walker.maximum > 0 {
+		if r.walker.wouldExceedLogical(logicalCount) {
+			return false, nil
+		}
+		if r.multiOperand && (len(frontiers) > 0 || r.walker.hasRestrictedReadGlobs()) {
+			return false, nil
+		}
 	}
 	if err := r.inv.ctx.Err(); err != nil {
 		return true, err
@@ -222,8 +229,6 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 		return true, nil
 	}
 
-	frontiers := appendRootVCSFrontier(it.Frontier(), catPath, catRel)
-
 	ancestorsAllowed := newFindAncestorChecker(catPath, catRel, filter)
 
 	started := r.inv.out.written > outBefore
@@ -231,25 +236,54 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 	if started {
 		highWater = catRel
 	}
-	frontierLogicalBefore := r.walker.logicalVisited
+	var chargedIndexed int64
+	lastCharged := catRel
+	var budgetResumeAfter string
 
 	onCandidate := func(cand sourcecatalog.PathCandidate) error {
 		return r.evalIndexedFindCandidate(rootEntry, plan, catPath, catRel, filter, ancestorsAllowed, cand, &started)
 	}
 	onFrontier := func(front sourcecatalog.LiveFrontierScope) error {
-		return r.visitIndexedFindFrontier(it, rootEntry, catPath, catRel, filter, ancestorsAllowed, front)
+		if front.ResumeAfter == "" {
+			delta, err := it.SubtreeEntryCountBetween(r.inv.ctx, lastCharged, front.Path)
+			if err != nil {
+				return err
+			}
+			if delta > 0 {
+				if err := r.walker.chargeLogical(delta); err != nil {
+					return err
+				}
+				chargedIndexed += delta
+			}
+			lastCharged = front.Path
+		}
+		if err := r.visitIndexedFindFrontier(it, rootEntry, catPath, catRel, filter, ancestorsAllowed, front); err != nil {
+			return err
+		}
+		if front.ResumeAfter == "" && r.walker.maximum > 0 {
+			if remaining := logicalCount - chargedIndexed; r.walker.wouldExceedLogical(remaining) {
+				budgetResumeAfter = front.Path
+				return errBudgetResume
+			}
+		}
+		return nil
 	}
 
 	resumed, err := mergeCandidatesAndFrontiers(it, r.walker, catRel, frontiers, &started, &highWater, onCandidate, onFrontier)
 	if errors.Is(err, errRetryOrdinary) {
 		return false, nil
 	}
+	if errors.Is(err, errBudgetResume) {
+		r.walker.resumeSiblingsCharged = true
+		resumeErr := r.visitResume(rootEntry, catRel, budgetResumeAfter)
+		r.walker.resumeSiblingsCharged = false
+		return true, resumeErr
+	}
 	if err != nil {
 		return true, err
 	}
 	if !resumed {
-		frontierSpent := r.walker.logicalVisited - frontierLogicalBefore
-		if remaining := logicalCount - frontierSpent; remaining > 0 {
+		if remaining := logicalCount - chargedIndexed; remaining > 0 {
 			if err := r.walker.chargeLogical(remaining); err != nil {
 				return true, err
 			}
@@ -465,7 +499,10 @@ func (r *findRun) visitResume(e entry, catRel, resumeAfter string) error {
 	if !descend {
 		return nil
 	}
+	prevResume := r.walker.resumeAfter
+	r.walker.resumeAfter = resumeAfter
 	children, release, err := r.walker.children(e, r.followAll)
+	r.walker.resumeAfter = prevResume
 	defer release()
 	if err != nil {
 		reason, ok := ordinary(err)

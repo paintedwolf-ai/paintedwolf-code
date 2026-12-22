@@ -28,10 +28,11 @@ type findRun struct {
 	device                            uint64
 	ancestors                         map[[2]uint64]string
 	// parser lets a primary read a following operand (BSD -depth N).
-	parser   *findParser
-	pruned   bool
-	batches  []*execBatch
-	children int64
+	parser       *findParser
+	pruned       bool
+	multiOperand bool
+	batches      []*execBatch
+	children     int64
 }
 
 // execBatch accumulates one -exec ... {} + primary's paths.
@@ -95,6 +96,7 @@ func runFind(inv *invocation) error {
 		}
 	}
 	findPlan, canIndex := classifyFindPlan(r)
+	r.multiOperand = len(starts) > 1
 	for _, start := range starts {
 		e, err := r.walker.operand(start, r.followAll || r.followArgs)
 		if err != nil {

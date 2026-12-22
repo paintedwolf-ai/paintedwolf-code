@@ -28,12 +28,13 @@ func buildRgCandidateQuery(spec rgCandidatePlanSpec) sourcecatalog.PathCandidate
 			Audience:      sourcecatalog.HumanAudience,
 			IncludeHidden: spec.hidden,
 		},
-		SubtreePrefix:         spec.catRel,
-		Kinds:                 []sourcecatalog.EntryKind{sourcecatalog.EntryKindRegular},
-		FollowSymlinks:        spec.follow,
-		BasenameCaseSensitive: true,
-		LiteralsCaseSensitive: true,
-		PageSize:              spec.pageSize,
+		SubtreePrefix:               spec.catRel,
+		Kinds:                       []sourcecatalog.EntryKind{sourcecatalog.EntryKindRegular},
+		FollowSymlinks:              spec.follow,
+		BasenameExactCaseSensitive:  true,
+		BasenamePrefixCaseSensitive: true,
+		LiteralsCaseSensitive:       true,
+		PageSize:                    spec.pageSize,
 	}
 
 	var posGlobs []rgGlob
@@ -57,8 +58,10 @@ func buildRgCandidateQuery(spec rgCandidatePlanSpec) sourcecatalog.PathCandidate
 			case a.longestLiteral != "":
 				q.RequiredLiterals = append(q.RequiredLiterals, a.longestLiteral)
 			}
-		} else if !strings.Contains(spec.dirDisplay, "..") && !strings.Contains(g.raw, "..") {
-			if lit := pathGlobNecessaryLiteral(g.raw, true); lit != "" {
+		} else {
+			rgDispPref := strings.TrimPrefix(displayPrefix(spec.dirDisplay), "./")
+			catPref := catalogPathPrefix(spec.catRel)
+			if lit := displayPathNecessaryLiteral(g.raw, rgDispPref, catPref, true, true); lit != "" {
 				q.RequiredLiterals = append(q.RequiredLiterals, lit)
 			}
 		}
@@ -125,27 +128,6 @@ func (r *grepRun) newIndexedRgTraversal() *indexedRgTraversal {
 	}
 }
 
-func pathGlobNecessaryLiteral(pat string, filenames bool) string {
-	trimmed := strings.TrimPrefix(pat, "./")
-	trimmed = strings.TrimPrefix(trimmed, "/")
-	if trimmed == "" || strings.Contains(trimmed, "..") || strings.Contains(trimmed, "//") {
-		return ""
-	}
-	a := analyzeGlob(trimmed, filenames)
-	best := ""
-	for i, lit := range a.literals {
-		lit = strings.TrimPrefix(lit, "./")
-		lit = strings.TrimLeft(lit, "/")
-		if !filenames && i == 0 && strings.HasPrefix(trimmed, ".") {
-			lit = strings.TrimLeft(lit, ".")
-		}
-		if len(lit) > len(best) {
-			best = lit
-		}
-	}
-	return best
-}
-
 // run executes indexed rg --files for one directory operand using the catalog
 // candidate iterator merged with disjoint live frontiers. Returns (false, nil)
 // when the operand should fall back to the ordinary walker.
@@ -196,7 +178,7 @@ func (t *indexedRgTraversal) run(dir entry) (bool, error) {
 	}
 
 	if t.walker.maximum > 0 {
-		if t.walker.logicalVisited+logicalCount > t.walker.maximum {
+		if t.walker.wouldExceedLogical(logicalCount) {
 			return false, nil
 		}
 		// For multi-operand rg --files, when pruning (ignore/hidden/dir-globs/
@@ -217,25 +199,54 @@ func (t *indexedRgTraversal) run(dir entry) (bool, error) {
 
 	started := false
 	highWater := ""
-	frontierLogicalBefore := t.walker.logicalVisited
+	var chargedIndexed int64
+	lastCharged := catRel
+	var budgetResumeAfter string
 
 	onCandidate := func(cand sourcecatalog.PathCandidate) error {
 		return t.evalCandidate(dir, catPath, catRel, filter, admitAncestors, cand, &started)
 	}
 	onFrontier := func(front sourcecatalog.LiveFrontierScope) error {
-		return t.visitFrontier(it, dir, catPath, catRel, filter, admitAncestors, front)
+		if front.ResumeAfter == "" {
+			delta, err := it.SubtreeEntryCountBetween(t.inv.ctx, lastCharged, front.Path)
+			if err != nil {
+				return err
+			}
+			if delta > 0 {
+				if err := t.walker.chargeLogical(delta); err != nil {
+					return err
+				}
+				chargedIndexed += delta
+			}
+			lastCharged = front.Path
+		}
+		if err := t.visitFrontier(it, dir, catPath, catRel, filter, admitAncestors, front); err != nil {
+			return err
+		}
+		if front.ResumeAfter == "" && t.walker.maximum > 0 {
+			if remaining := logicalCount - chargedIndexed; t.walker.wouldExceedLogical(remaining) {
+				budgetResumeAfter = front.Path
+				return errBudgetResume
+			}
+		}
+		return nil
 	}
 
 	resumed, err := mergeCandidatesAndFrontiers(it, t.walker, catRel, frontiers, &started, &highWater, onCandidate, onFrontier)
 	if errors.Is(err, errRetryOrdinary) {
 		return false, nil
 	}
+	if errors.Is(err, errBudgetResume) {
+		t.walker.resumeSiblingsCharged = true
+		resumeErr := t.walkResume(dir, map[[2]uint64]bool{}, budgetResumeAfter)
+		t.walker.resumeSiblingsCharged = false
+		return true, resumeErr
+	}
 	if err != nil {
 		return true, err
 	}
 	if !resumed {
-		frontierSpent := t.walker.logicalVisited - frontierLogicalBefore
-		if remaining := logicalCount - frontierSpent; remaining > 0 {
+		if remaining := logicalCount - chargedIndexed; remaining > 0 {
 			if err := t.walker.chargeLogical(remaining); err != nil {
 				return true, err
 			}
@@ -424,7 +435,10 @@ func (t *indexedRgTraversal) walkResume(dir entry, ancestors map[[2]uint64]bool,
 		ancestors[id] = true
 		defer delete(ancestors, id)
 	}
+	prevResume := t.walker.resumeAfter
+	t.walker.resumeAfter = resumeAfter
 	children, release, err := t.walker.children(dir, t.follow)
+	t.walker.resumeAfter = prevResume
 	defer release()
 	if err != nil {
 		if reason, ok := ordinary(err); ok {
