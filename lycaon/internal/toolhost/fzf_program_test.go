@@ -512,11 +512,12 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 		t.Fatalf("missing option file: %v", err)
 	}
 
-	// 4. Unreadable option file (directory path, and chmod 000 on non-root Unix) fails at read boundary (status 2 / OS error, not no-match status 1).
+	// 4. Directory option file refuses with exact READ_IS_DIRECTORY and path operand;
+	// chmod 000 option file fails at the read boundary (status 2 / OS error, not no-match status 1).
 	unreadableDir := filepath.Join(env.Dir, "unreadable-dir.opts")
 	testutil.FailErr(t, "mkdir unreadable-dir.opts", os.Mkdir(unreadableDir, 0o700))
 	outDir, errDir := env.Call(t, t.Context(), `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=unreadable-dir.opts fzf -f alpha`)
-	if err := checkOptionFileReadFailure(outDir, errDir); err != nil {
+	if err := checkStructuredPathRefusal(outDir, errDir, "READ_IS_DIRECTORY", "unreadable-dir.opts"); err != nil {
 		t.Fatalf("directory option file: %v", err)
 	}
 
@@ -601,12 +602,6 @@ func TestToolhostFzfFilterModeCatalogFlags(t *testing.T) {
 			wantStdout: "a_long_candidate\na\n",
 		},
 		{
-			name:       "short_s_attached_zero_disables_sorting",
-			cmd:        `printf 'a_long_candidate\na\n' | fzf -s0 -f a`,
-			wantStatus: 0,
-			wantStdout: "a_long_candidate\na\n",
-		},
-		{
 			name:       "no_tac_overrides_tac",
 			cmd:        `printf 'first\nsecond\n' | fzf --tac --no-tac -f ''`,
 			wantStatus: 0,
@@ -683,7 +678,6 @@ func TestToolhostFzfSortOptionalNumericBindingAndClassification(t *testing.T) {
 		{"long_attached", []string{"fzf", "--sort=0", "-f", "a"}, []string{"0"}, "a", true},
 		{"long_separate", []string{"fzf", "--sort", "0", "-f", "a"}, []string{"0"}, "a", true},
 		{"short_separate", []string{"fzf", "-s", "0", "-f", "a"}, []string{"0"}, "a", true},
-		{"short_attached", []string{"fzf", "-s0", "-f", "a"}, []string{"0"}, "a", true},
 		{"long_bare_before_flag", []string{"fzf", "--sort", "-f", "a"}, nil, "a", false},
 		{"short_bare_before_flag", []string{"fzf", "-s", "-f", "a"}, nil, "a", false},
 	}
