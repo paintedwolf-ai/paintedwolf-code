@@ -8,10 +8,8 @@ import (
 )
 
 var persistenceSharedDirs = []invariants.Invariant{{
-	// No code under the data root removes a shared directory outside the
-	// designated pruners (GB10 I7, first case GB03-F1 / #2924).
 	Name:  "persistence-no-shared-dir-removal-outside-pruners",
-	Claim: "No code under the data root removes a shared directory outside the designated pruners.",
+	Claim: "Only designated pruners remove trees or paths established as directories by directory operations.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/blobstore", "Store.Put"),
 		invariants.Func("internal/blobstore", "Store.Maintain"),
@@ -33,11 +31,11 @@ var persistenceSharedDirs = []invariants.Invariant{{
 			{Pkg: "os", Name: "Remove"},
 			{Pkg: "os", Name: "RemoveAll"},
 		}
+		dirs := directoryOperands(r, files)
 		for _, f := range files {
 			f.Funcs(func(fn *ast.FuncDecl) {
-				dirs := directoryOperands(r, f, fn)
 				r.CallsTo(f, fn.Body, invariants.ReportUse("remover used as a value, its argument cannot be checked"), func(call *ast.CallExpr, id invariants.Identity) {
-					if id.Name == "Remove" && !isSharedDirArg(r, f, r.Argument(call, 0), dirs) {
+					if id.Name == "Remove" && !dirs.contains(r, f, r.Argument(call, 0)) {
 						return
 					}
 					r.ReportAt(call.Pos(), f.Site(call.Pos()), "os.%s removes a shared directory outside designated pruners", id.Name)
@@ -47,35 +45,95 @@ var persistenceSharedDirs = []invariants.Invariant{{
 	},
 }}
 
-// Directory operations establish the role of a local path even when it
-// has no conventional directory name. Use the declaration to avoid shadows.
-func directoryOperands(r *invariants.Run, f *invariants.GoFile, fn *ast.FuncDecl) map[types.Object]bool {
-	dirs := map[types.Object]bool{}
-	pkg := r.Types().Packages[f.Pkg]
-	if pkg == nil {
-		return dirs
-	}
-	r.CallsTo(f, fn.Body, invariants.AcceptUse("a directory reader value names no path"), func(call *ast.CallExpr, _ invariants.Identity) {
-		if id, ok := ast.Unparen(r.Argument(call, 0)).(*ast.Ident); ok {
-			if obj := pkg.Info.ObjectOf(id); obj != nil {
-				dirs[obj] = true
-			}
-		}
-	}, invariants.Identity{Pkg: "os", Name: "ReadDir"}, invariants.Identity{Pkg: "os", Name: "MkdirAll"})
-	return dirs
+// Follow directory uses through local assignments and calls in the selected
+// packages. An unclassified string parameter by itself proves neither a file
+// nor a directory. A name alone cannot establish the role of the path.
+type directoryPaths struct {
+	known map[types.Object]bool
+	edges map[types.Object][]types.Object
 }
 
-func isSharedDirArg(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, dirs map[types.Object]bool) bool {
-	switch e := ast.Unparen(expr).(type) {
-	case *ast.CallExpr:
-		id := r.ResolveCall(f, e).Object
-		return id.Is("path/filepath", "Dir") || id.Is("path", "Dir")
-	case *ast.Ident:
-		if pkg := r.Types().Packages[f.Pkg]; pkg != nil && dirs[pkg.Info.ObjectOf(e)] {
-			return true
+func directoryOperands(r *invariants.Run, files []*invariants.GoFile) directoryPaths {
+	d := directoryPaths{map[types.Object]bool{}, map[types.Object][]types.Object{}}
+	for _, f := range files {
+		pkg := r.Types().Packages[f.Pkg]
+		if pkg == nil {
+			continue
 		}
-		// Directory parameters need not be read before removal.
-		return e.Name == "stagingDir" || e.Name == "stageDir" || e.Name == "dir"
+		r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a directory operation taken as a value names no path"), func(call *ast.CallExpr, _ invariants.Identity) {
+			if obj := pathVariable(pkg.Info, r.Argument(call, 0)); obj != nil {
+				d.known[obj] = true
+			}
+		}, invariants.Identity{Pkg: "os", Name: "ReadDir"}, invariants.Identity{Pkg: "os", Name: "Mkdir"}, invariants.Identity{Pkg: "os", Name: "MkdirAll"})
+		d.connect(r, f, pkg.Info)
 	}
-	return false
+	var pending []types.Object
+	for obj := range d.known {
+		pending = append(pending, obj)
+	}
+	for i := 0; i < len(pending); i++ {
+		for _, next := range d.edges[pending[i]] {
+			if !d.known[next] {
+				d.known[next] = true
+				pending = append(pending, next)
+			}
+		}
+	}
+	return d
+}
+
+func pathVariable(info *types.Info, expr ast.Expr) types.Object {
+	if id, ok := ast.Unparen(expr).(*ast.Ident); ok {
+		if obj, ok := info.ObjectOf(id).(*types.Var); ok {
+			return obj
+		}
+	}
+	return nil
+}
+
+func (d directoryPaths) connect(r *invariants.Run, f *invariants.GoFile, info *types.Info) {
+	link := func(dst types.Object, src ast.Expr) {
+		if dst == nil || !types.Identical(dst.Type(), types.Typ[types.String]) {
+			return
+		}
+		if obj := pathVariable(info, src); obj != nil {
+			d.edges[obj] = append(d.edges[obj], dst)
+		} else if d.contains(r, f, src) {
+			d.known[dst] = true
+		}
+	}
+	ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.AssignStmt:
+			if len(node.Lhs) == len(node.Rhs) {
+				for i, src := range node.Rhs {
+					link(pathVariable(info, node.Lhs[i]), src)
+				}
+			}
+		case *ast.ValueSpec:
+			if len(node.Names) == len(node.Values) {
+				for i, src := range node.Values {
+					link(pathVariable(info, node.Names[i]), src)
+				}
+			}
+		case *ast.CallExpr:
+			if sig, ok := info.TypeOf(node.Fun).(*types.Signature); ok {
+				for i, arg := range node.Args {
+					if i < sig.Params().Len() {
+						link(sig.Params().At(i), arg)
+					}
+				}
+			}
+		}
+		return true
+	})
+}
+
+func (d directoryPaths) contains(r *invariants.Run, f *invariants.GoFile, expr ast.Expr) bool {
+	if call, ok := ast.Unparen(expr).(*ast.CallExpr); ok && invariants.CalleeName(call) == "Dir" {
+		id := r.ResolveCall(f, call).Object
+		return id.Is("path/filepath", "Dir") || id.Is("path", "Dir")
+	}
+	pkg := r.Types().Packages[f.Pkg]
+	return pkg != nil && d.known[pathVariable(pkg.Info, expr)]
 }
