@@ -166,11 +166,11 @@ func TestWorkerCharterValuesReachEveryReaderWholeAndOnce(t *testing.T) {
 	renderer := testInjectRenderer(t)
 	charter := api.WorkerTaskCharter{
 		Goal:          "primary-goal-token",
-		KnownFacts:    []string{"known-fact-token"},
-		Constraints:   []string{"constraint-token"},
-		DoneWhen:      []string{"done-when-token"},
-		ContextRefs:   []string{"context-ref-token"},
-		SharedContext: "shared-context-token",
+		KnownFacts:    []string{"primary-fact-token"},
+		Constraints:   []string{"primary-constraint-token"},
+		DoneWhen:      []string{"primary-done-token"},
+		ContextRefs:   []string{"primary-ref-token"},
+		SharedContext: "primary-shared-token",
 		Supplement: &api.WorkerTaskCharter{
 			Goal:          "supplement-goal-token",
 			KnownFacts:    []string{"supplement-fact-token"},
@@ -181,8 +181,8 @@ func TestWorkerCharterValuesReachEveryReaderWholeAndOnce(t *testing.T) {
 		},
 	}
 	values := []string{
-		"primary-goal-token", "known-fact-token", "constraint-token",
-		"done-when-token", "context-ref-token", "shared-context-token",
+		"primary-goal-token", "primary-fact-token", "primary-constraint-token",
+		"primary-done-token", "primary-ref-token", "primary-shared-token",
 		"supplement-goal-token", "supplement-fact-token", "supplement-constraint-token",
 		"supplement-done-token", "supplement-ref-token", "supplement-shared-token",
 	}
