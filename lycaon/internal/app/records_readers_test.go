@@ -29,11 +29,7 @@ func openHostRecordsTestDB(t *testing.T) *db.Store {
 	t.Helper()
 	store := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, store, "coord-1", testdbseed.DefaultProjectID)
-	_, err := store.ExecContext(t.Context(), `
-		INSERT INTO sessions (id, project_id, owner_person_id, posture, parent_session_id, title, created_at, updated_at, activity_at)
-		SELECT 'child-1', project_id, owner_person_id, posture, id, 'worker', created_at, updated_at, activity_at
-		FROM sessions WHERE id = 'coord-1'`)
-	testutil.FailErr(t, "seed child session", err)
+	testdbseed.InsertChildSession(t, store, "child-1", "coord-1")
 	return store
 }
 

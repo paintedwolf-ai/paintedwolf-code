@@ -39,8 +39,8 @@ func TestQuestionLedgersUpgradeFromV102WithActiveDecisionAndWaitLease(t *testing
 	_, err = conn.Exec(`
 		INSERT INTO worker_jobs (
 			id, project_id, parent_session_id, child_session_id,
-			agent_type, status, workspace_key, created_at
-		) VALUES (?, ?, ?, ?, 'implementer', 'held', 'ws-v102', '2026-10-01T00:00:01Z')`,
+			agent_type, status, prompt, brief, workspace_key, created_at
+		) VALUES (?, ?, ?, ?, 'implementer', 'held', 'v1.0.2 prompt', 'v1.0.2 brief', 'ws-v102', '2026-10-01T00:00:01Z')`,
 		jobID, projectID, parentID, childID)
 	testutil.FailErr(t, "seed v1.0.2 worker job", err)
 

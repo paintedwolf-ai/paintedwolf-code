@@ -127,13 +127,16 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 
 	// 4. until_complete: parks with UntilComplete=true and MaxWaitSeconds backstop.
 	t.Run("04_until_complete", func(t *testing.T) {
+		storeDB := testdbfixture.Open(t, "until-complete.db")
+		testdbseed.InsertSession(t, storeDB, "s04", testdbseed.DefaultProjectID)
+		waitStore := &awaitstore.Store{DB: storeDB}
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s04") })
 		deps := busyWaitLoopDeps()
 		deps.ProcessState = func(string, string) (bool, bool) { return true, true }
 		deps.ProcessRunning = func(string, []string) bool { return true }
 		loop.SetDeps(deps)
-		res, err := runWait(t, loop, nil, "s04", map[string]any{
+		res, err := runWait(t, loop, waitStore, "s04", map[string]any{
 			"until_complete": true,
 			"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{"bg-4"}}},
 		})
@@ -208,7 +211,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		if res.Status != "parked" {
 			t.Fatalf("status = %q, want parked", res.Status)
 		}
-		loop.Subscriptions.resolveSubscribedWorkerWait(ctx, "s07", "job-overlay")
+		loop.Nudges.NudgeAfterWorkerJobTerminal(ctx, "s07", "job-overlay", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
 		if loop.Waits.IsSleeping("s07") {
 			t.Fatal("expected s07 sleep to end with overlay_promote_pending priority")
 		}
