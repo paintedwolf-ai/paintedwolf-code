@@ -213,6 +213,9 @@ func (s *statCapture) reconcileCoreEntries(core *layeredfs.Core, rootID, workDir
 		_, onDisk := seen[ce.Path]
 		if ce.Deleted || ce.Kind == layeredfs.EntryAbsent {
 			if onDisk {
+				// Record the Core whiteout in s.synced so baseFor does not seed
+				// s.synced with the pristine base and skip writing the recreated file.
+				s.synced[ce.Path] = layeredfs.BaseCapture{Path: ce.Path, Kind: layeredfs.EntryAbsent}
 				if _, already := visited[ce.Path]; !already {
 					full := filepath.Join(workDir, filepath.FromSlash(ce.Path.Rel))
 					if info, lErr := os.Lstat(full); lErr == nil {
