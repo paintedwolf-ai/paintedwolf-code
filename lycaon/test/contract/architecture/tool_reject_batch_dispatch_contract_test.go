@@ -62,10 +62,17 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surface.SurfaceImplementDispatch}, 1)
 	contractcheck.FailErr(t, "compile dispatch plan", err)
 	var out refusalWitnesses
+	dispatch := func(branch string) []rejectinventory.Source {
+		return []rejectinventory.Source{{
+			Function: "(*" + pkg + ".toolInvocations).executeToolCall",
+			Target:   "(*" + pkg + ".toolInvocations).rejectToolOccurrence",
+			Branch:   branch,
+		}}
+	}
 	turn := tools.InvocationTurn{TurnOfferedToolNames: []string{"read"}}
 	binding := rejectinventory.MethodIdentity(turn, "BindingDenial")
 	out.record(t, "missing provider binding", turn.RejectBinding(tools.ToolMeta{Name: "read"}), policycode.ToolNotOffered.String(), binding,
-		rejectinventory.Source{Function: rejectinventory.MethodIdentity(turn, "RejectBinding"), Target: "github.com/lycaon/lycaon/internal/toolrejection.ToolReject"})
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity(turn, "RejectBinding"), Target: rejectCarrier})
 	for _, tc := range []struct {
 		tool, code, decision string
 		turn                 promptloop.ContractTurn
@@ -73,11 +80,8 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 		sources              []rejectinventory.Source
 	}{
 		{"read", "TOOL_INVOKE_PROSE_TURN", pkg + ".workerProseAllowsTool", promptloop.ContractTurn{ProseFinish: true}, "", nil},
-		{"read", policycode.ToolNotOffered.String(), pkg + ".turnDenialCode", promptloop.ContractTurn{OfferedTools: []string{"command"}}, "", nil},
-		{"read", policycode.ToolNotOffered.String(), binding, promptloop.ContractTurn{OfferedTools: turn.TurnOfferedToolNames}, "", []rejectinventory.Source{{
-			Function: "(*" + pkg + ".toolInvocations).executeToolCall",
-			Target:   "(*" + pkg + ".toolInvocations).rejectToolOccurrence",
-		}}},
+		{"read", policycode.ToolNotOffered.String(), pkg + ".turnDenialCode", promptloop.ContractTurn{OfferedTools: []string{"command"}}, "", dispatch("if turnDenial")},
+		{"read", policycode.ToolNotOffered.String(), binding, promptloop.ContractTurn{OfferedTools: turn.TurnOfferedToolNames}, "", dispatch("if bindingDenial")},
 		{"write", policycode.CoordinatorOrchestrateWriteDenied.String(), pkg + ".turnDenialCode", promptloop.ContractTurn{Plan: plan, OfferedTools: plan.ImmediateNames()}, surface.SurfaceImplementDispatch, nil},
 		{"missing", policycode.ToolOwnerFailed.String(), "(github.com/lycaon/lycaon/internal/tools.ToolRegistry).Definition", promptloop.ContractTurn{}, "", nil},
 		{"git_show", "HELD_CALL_CAP_REACHED", "errors.As", promptloop.ContractTurn{}, "", nil},

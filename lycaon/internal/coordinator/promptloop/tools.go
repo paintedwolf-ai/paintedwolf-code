@@ -267,8 +267,8 @@ func (l *toolInvocations) executeToolCall(
 	toolCtx.Effects.ArgsTruncated = tc.ArgsTruncated
 	toolCtx.Effects.ArgsMalformed = tc.ArgsMalformed
 	toolCtx.Identity.ToolCallID = tc.ID
-	if code := turnDenialCode(sess, &toolCtx, tc.Name); !code.IsZero() {
-		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, code, nil))
+	if turnDenial := turnDenialCode(sess, &toolCtx, tc.Name); !turnDenial.IsZero() {
+		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, turnDenial, nil))
 	}
 	if l.Context.Deps.Tools == nil {
 		out := failedInvocation("", toolCaptures{})
@@ -279,8 +279,8 @@ func (l *toolInvocations) executeToolCall(
 	if !ok {
 		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, policycode.ToolOwnerFailed, nil))
 	}
-	if code := toolCtx.Turn.BindingDenial(def.Meta); !code.IsZero() {
-		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, code, nil))
+	if bindingDenial := toolCtx.Turn.BindingDenial(def.Meta); !bindingDenial.IsZero() {
+		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, bindingDenial, nil))
 	}
 	argsDigest, err := invocation.ToolArgsDigest(tc.Name, tc.Args)
 	if err != nil {
