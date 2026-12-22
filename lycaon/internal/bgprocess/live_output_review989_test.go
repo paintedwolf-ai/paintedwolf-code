@@ -1,0 +1,127 @@
+package bgprocess
+
+import (
+	"context"
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func TestLiveOutputCatalogSecretSplitAndCursorLeafCompleteness(t *testing.T) {
+	t.Parallel()
+
+	// Real catalog detector with ZERO harvested needles (Item 26) + managed secret
+	// encoded echo across chunks + multibyte UTF-8 & independent leaf completeness (Item 27a-b).
+	matcher, err := secretmatch.New()
+	testutil.FailErr(t, "new catalog matcher", err)
+	managedSecret := "pw_synth_encoded_secret_989_xyz"
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{
+			Secret:         managedSecret,
+			RuleID:         secretmatch.ManagedRuleID,
+			Title:          secretmatch.ManagedRuleTitle,
+			Source:         secretmatch.SourceRememberedMatch,
+			NonDisclosable: true,
+			Reference:      "{{paintedwolf-secret:018ff2db-85f7-7f31-8da2-b9e81cd1a151}}",
+		}}
+	})
+
+	outDir := t.TempDir()
+	sink := &stubLiveSink{outputDir: outDir, maxBytes: 1 << 20}
+	reg := NewRegistry()
+	reg.SetLiveOutputSink(sink)
+	reg.SetOutputProjector(matcher)
+	ctx := t.Context()
+
+	// 1. Catalog-detector-only synthetic AWS key split across live ticks in BOTH job and PTY.
+	catalogPart1 := "AKIAIOSFODNN"
+	catalogPart2 := "7EXAMPLE"
+	encodedBlob := base64.StdEncoding.EncodeToString([]byte("wrap:" + managedSecret + ":end"))
+
+	for _, tc := range []struct {
+		name   string
+		kind   string
+		subdir string
+		leaf   string
+	}{
+		{"job", processKindPipeline, "jobs", "output.txt"},
+		{"pty", processKindPTY, "terminals", "terminal.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proc := &Process{
+				Handle:              tc.name + "-cat-split-989",
+				SessionID:           "sess-989",
+				ProjectID:           "proj-989",
+				kind:                tc.kind,
+				running:             true,
+				processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+				processIOState:      processIOState{buffer: NewRingBuffer(4096), originTool: "command"},
+			}
+			proc.confinement.RecordNetwork([]confine.EgressHost{{Host: "example.invalid", Count: 1}})
+			dataPath := filepath.Join(outDir, tc.subdir, proc.Handle, tc.leaf)
+			statusPath := filepath.Join(outDir, tc.subdir, proc.Handle, "status.json")
+
+			// Tick 1: benign UTF-8 line + split catalog secret (no newline yet).
+			proc.buffer.Append("stdout", []byte("ready-界\n"+catalogPart1))
+			testutil.FailErr(t, "tick 1 catalog split", reg.Output.publishLiveOutput(ctx, proc, false))
+			gen1, err := os.ReadFile(dataPath)
+			testutil.FailErr(t, "read gen1", err)
+			if !utf8.Valid(gen1) {
+				t.Fatalf("gen1 invalid UTF-8: %x", gen1)
+			}
+			if strings.Contains(string(gen1), catalogPart1) {
+				t.Fatalf("gen1 leaked partial catalog secret %q in %q", catalogPart1, string(gen1))
+			}
+			if !strings.Contains(string(gen1), "ready-界\n") {
+				t.Fatalf("gen1 lost benign line: %q", string(gen1))
+			}
+			st1 := readStatusJSON(t, statusPath)
+			if st1.HeldSuffixBytes <= 0 || st1.VisibleEnd >= st1.CursorEnd {
+				t.Fatalf("expected VisibleEnd < CursorEnd with HeldSuffixBytes > 0, got %+v", st1)
+			}
+			if st1.Files[tc.leaf].Complete {
+				t.Fatalf("leaf %s marked Complete while suffix held: %+v", tc.leaf, st1.Files[tc.leaf])
+			}
+			if tc.name == "job" && !st1.Files["network.jsonl"].Complete {
+				t.Fatalf("unclipped network.jsonl should remain Complete independently of output.txt: %+v", st1.Files["network.jsonl"])
+			}
+
+			// Tick 2: finish catalog secret + split encoded echo across chunks.
+			proc.buffer.Append("stdout", []byte(catalogPart2+"\n"+encodedBlob[:len(encodedBlob)/2]))
+			testutil.FailErr(t, "tick 2 encoded split", reg.Output.publishLiveOutput(ctx, proc, false))
+			gen2, err := os.ReadFile(dataPath)
+			testutil.FailErr(t, "read gen2", err)
+			if strings.Contains(string(gen2), catalogPart1+catalogPart2) || strings.Contains(string(gen2), encodedBlob[:len(encodedBlob)/2]) {
+				t.Fatalf("gen2 leaked catalog secret or partial encoded echo: %q", string(gen2))
+			}
+
+			// Finalize: complete encoded echo and verify final bytes are redacted and leaf Complete=true.
+			proc.buffer.Append("stdout", []byte(encodedBlob[len(encodedBlob)/2:]+"\n"))
+			reg.jobs.mu.Lock()
+			proc.running = false
+			proc.hasExit = true
+			proc.exitCode = 0
+			proc.reason = TerminationExited
+			proc.finishedAt = time.Now().UTC()
+			reg.jobs.mu.Unlock()
+			testutil.FailErr(t, "finalize", reg.Output.finalizeLiveOutput(ctx, proc))
+			genFinal, err := os.ReadFile(dataPath)
+			testutil.FailErr(t, "read final", err)
+			if strings.Contains(string(genFinal), catalogPart1+catalogPart2) || strings.Contains(string(genFinal), managedSecret) || strings.Contains(string(genFinal), encodedBlob) {
+				t.Fatalf("final output leaked secret: %q", string(genFinal))
+			}
+			stFinal := readStatusJSON(t, statusPath)
+			if stFinal.HeldSuffixBytes != 0 || stFinal.VisibleEnd != stFinal.CursorEnd || !stFinal.Files[tc.leaf].Complete {
+				t.Fatalf("final status mismatch: %+v", stFinal)
+			}
+		})
+	}
+}

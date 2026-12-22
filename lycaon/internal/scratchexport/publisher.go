@@ -102,6 +102,15 @@ type Publisher struct {
 	faultHook func(stage string) error
 	// stageReplace is a package-private test seam overriding fseffect.Replace during staging.
 	stageReplace func(fseffect.ReplaceRequest) (fseffect.Result, error)
+	// relocateDest is a package-private test seam overriding fseffect.RelocateGuardedExistingParent.
+	relocateDest func(from, to fseffect.Location, expected string) error
+}
+
+func (p *Publisher) relocateDestination(from, to fseffect.Location, expected string) error {
+	if p != nil && p.relocateDest != nil {
+		return p.relocateDest(from, to, expected)
+	}
+	return fseffect.RelocateGuardedExistingParent(from, to, expected)
 }
 
 // sessionLocks coordinate live publishers (RLock) against Recover (Lock) per
@@ -421,13 +430,23 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 	}
 
 	// 8. Atomic no-replace rename into existing parent directory.
-	renameErr := fseffect.RelocateGuardedExistingParent(
+	renameErr := p.relocateDestination(
 		fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(intent.StagedRel)},
 		fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(dest.RelPath)},
 		intent.StagedIdentity,
 	)
 	if renameErr != nil {
 		mapped := mapPublishError(req.ScratchRoot, dest, renameErr)
+		// Unix relocation can return a sync error AFTER rename already made the
+		// exact staged file visible at dest.RelPath. Preserve PostRename custody
+		// and quota accounting whenever our proved file is visible at destination.
+		if matches, _ := verifyFileMatchesIntent(req.ScratchRoot, dest.RelPath, intent.StagedIdentity, intent.Bytes, intent.SHA256); matches {
+			retained, failErr := p.failAfterRename(ctx, req, intentRel, intent, mapped)
+			if retained {
+				settledQuota = true
+			}
+			return Receipt{}, failErr
+		}
 		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, mapped)
 		if retained {
 			settledQuota = true

@@ -54,12 +54,14 @@ const (
 
 // Request is one frozen model request; the zero value reaches nothing.
 type Request struct {
-	offered      []string
-	plan         toolsurface.Plan
-	programs     Programs
-	programModes ProgramModes
-	schemas      map[string]map[string]any
-	known        bool
+	offered           []string
+	plan              toolsurface.Plan
+	programs          Programs
+	programModes      ProgramModes
+	schemas           map[string]map[string]any
+	pythonReadOutput  *bool
+	pythonReadScratch *bool
+	known             bool
 }
 
 // Programs reports whether a request's profile and surface admit a native command.
@@ -484,12 +486,35 @@ func callArgsAdmitted(r Request, prefix, tool string, args map[string]any) bool 
 	return true
 }
 
+// WithPythonAreaAccess records whether callable Python has actual read
+// authority for session @output and @scratch roots on this request. A callable
+// python tool name alone never overrides an explicit area restriction.
+func (r Request) WithPythonAreaAccess(readOutput, readScratch bool) Request {
+	r.pythonReadOutput = &readOutput
+	r.pythonReadScratch = &readScratch
+	return r
+}
+
+func (r Request) pythonCanReadOutput() bool {
+	if r.Status("python") != Callable {
+		return false
+	}
+	return r.pythonReadOutput == nil || *r.pythonReadOutput
+}
+
+func (r Request) pythonCanReadScratch() bool {
+	if r.Status("python") != Callable {
+		return false
+	}
+	return r.pythonReadScratch == nil || *r.pythonReadScratch
+}
+
 // CanReadOutputFile reports whether an offered reader can open session files.
 func (reach Request) CanReadOutputFile() bool {
 	if !reach.Known() {
 		return false
 	}
-	if reach.Status("read") == Callable || reach.Status("python") == Callable {
+	if reach.Status("read") == Callable || reach.pythonCanReadOutput() {
 		return true
 	}
 	return reach.CommandReadsFiles()
@@ -503,7 +528,7 @@ func (reach Request) CanReadScratchFile() bool {
 	if !reach.Known() {
 		return false
 	}
-	if reach.Status("python") == Callable {
+	if reach.pythonCanReadScratch() {
 		return true
 	}
 	return reach.CommandReadsFiles()

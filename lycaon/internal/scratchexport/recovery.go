@@ -286,7 +286,7 @@ func (p *Publisher) recoverReadyIntent(
 		if _, err := PreflightDestination(scratchRoot, intent.DestRel); err != nil {
 			return p.failReadyDuringRecovery(ctx, hostMetaRoot, scratchRoot, intentRel, intent, err, report)
 		}
-		if err := fseffect.RelocateGuardedExistingParent(
+		if err := p.relocateDestination(
 			fseffect.Location{Root: scratchRoot, Rel: filepath.FromSlash(intent.StagedRel)},
 			fseffect.Location{Root: scratchRoot, Rel: filepath.FromSlash(intent.DestRel)},
 			intent.StagedIdentity,
@@ -356,6 +356,20 @@ func (p *Publisher) failReadyDuringRecovery(
 	cause error,
 	report *RecoveryReport,
 ) (*PublicationIntent, error) {
+	// If relocation failed after rename (e.g. directory sync error), our proved
+	// file is already visible at DestRel: preserve PostRename custody and quota
+	// settlement instead of dropping provenance or releasing quota.
+	if matches, _ := verifyFileMatchesIntent(scratchRoot, intent.DestRel, intent.StagedIdentity, intent.Bytes, intent.SHA256); matches {
+		intent.PostRename = true
+		intent.State = intentFailed
+		intent.StagedCleanupDone = true
+		intent.FailureCode = ErrorCode(cause)
+		intent.FailureDetail = cause.Error()
+		if err := writeIntent(hostMetaRoot, intentRel, intent); err != nil {
+			return &intent, err
+		}
+		return p.recoverFailedIntent(ctx, hostMetaRoot, scratchRoot, intentRel, intent, report)
+	}
 	cleaned, err := p.cleanupGuardedTemp(scratchRoot, intent)
 	if err != nil {
 		if _, holdErr := p.reconcileIntentQuota(ctx, scratchRoot, intent); holdErr != nil {

@@ -84,3 +84,56 @@ func TestStreamUncertainSuffixLinearBoundedAndCancelable(t *testing.T) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 }
+
+func TestStreamUncertainSuffixCatalogAndEncodedAcrossBoundaries(t *testing.T) {
+	t.Parallel()
+
+	m, err := New()
+	if err != nil {
+		t.Fatalf("New matcher: %v", err)
+	}
+	bounds := StreamBounds{
+		InputBytes:   1 << 20,
+		OutputBytes:  1 << 20,
+		MemoryBytes:  StreamMemoryBytes,
+		DetectorWork: StreamDetectorWork,
+	}
+	trackPolicy := StreamPolicy{ManagedEchoes: true, TrackUncertainSuffix: true}
+
+	// 1. Catalog-detector-only synthetic secret (zero harvested needles) split mid-line:
+	// the incomplete trailing line MUST be held back (UncertainSuffixBytes > 0) so
+	// no partial secret is published before the rest of the line arrives.
+	partialCatalog := "safe-line\ntoken=AKIAIOSFODNN"
+	var out bytes.Buffer
+	res, err := m.ScreenBytes(t.Context(), strings.NewReader(partialCatalog), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ScreenBytes partial catalog: %v", err)
+	}
+	wantHold := len("token=AKIAIOSFODNN")
+	if res.UncertainSuffixBytes < wantHold {
+		t.Fatalf("catalog partial UncertainSuffixBytes = %d, want >= %d", res.UncertainSuffixBytes, wantHold)
+	}
+
+	// 2. Complete benign newline-terminated line with catalog detector active:
+	// UncertainSuffixBytes MUST be 0 so benign live output is visible immediately.
+	out.Reset()
+	resBenign, err := m.ScreenBytes(t.Context(), strings.NewReader("server listening on :8080\n"), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ScreenBytes benign line: %v", err)
+	}
+	if resBenign.UncertainSuffixBytes != 0 {
+		t.Fatalf("benign newline-terminated line UncertainSuffixBytes = %d, want 0", resBenign.UncertainSuffixBytes)
+	}
+
+	// 3. Unclosed multi-line PEM block MUST be held from -----BEGIN even across newlines.
+	partialPEM := "header\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n"
+	out.Reset()
+	resPEM, err := m.ScreenBytes(t.Context(), strings.NewReader(partialPEM), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ScreenBytes partial PEM: %v", err)
+	}
+	wantPEMHold := len("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n")
+	if resPEM.UncertainSuffixBytes < wantPEMHold {
+		t.Fatalf("partial PEM UncertainSuffixBytes = %d, want >= %d", resPEM.UncertainSuffixBytes, wantPEMHold)
+	}
+}

@@ -3,6 +3,7 @@ package secretmatch
 import (
 	"context"
 	"math"
+	"strings"
 )
 
 // streamEvidence snapshots source-owned immutable values and charges only the
@@ -73,62 +74,126 @@ func (m *Matcher) streamEvidence(ctx context.Context, memory *streamMemory) ([]s
 	return out, nil
 }
 
-// streamUncertainSuffix computes in strictly linear KMP time O(|needle|) per
-// needle the longest trailing byte suffix of text that is a non-empty proper
-// prefix of any needle in s.needles. It reuses the exact bounded needle snapshot
-// loaded by ScreenBytes, charges scratch memory and detector work against
-// s.memory and s.bounds.DetectorWork, and honors ctx cancellation.
+// streamUncertainSuffix computes the trailing byte count of text that cannot
+// yet be certified safe before EOF:
+//   - For harvested/registered needles: exact linear KMP proper-prefix-suffix
+//     length O(|needle| + |tail|).
+//   - For managed encoded echoes: any trailing base64 run when managed needles
+//     are active, bounded by screenOverlap.
+//   - For catalog detectors: any unclosed PEM block or incomplete trailing line
+//     (bytes after the last newline), bounded by screenOverlap.
+//
+// It reuses the bounded needle snapshot loaded by ScreenBytes, charges scratch
+// memory and detector work against s.memory and s.bounds.DetectorWork, and
+// honors ctx cancellation.
 func (s *streamScreen) streamUncertainSuffix(ctx context.Context, text string) (int, error) {
-	if len(s.needles) == 0 || len(text) == 0 {
+	if len(text) == 0 {
 		return 0, nil
-	}
-	// If a full match already covers the very end of the stream, no unredacted
-	// partial prefix remains at the tail.
-	streamEnd := s.base + int64(len(s.buffer))
-	for _, hit := range s.hits.values {
-		if hit.end >= streamEnd {
-			return 0, nil
-		}
 	}
 	origin := max(int(s.inputOrigin-s.base), 0)
 	if origin >= len(text) {
 		return 0, nil
 	}
 	body := text[origin:]
-	var work int64
-	longest := 0
-	for i := range s.needles {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		needle := s.needles[i].needle.text
-		m := len(needle) - 1 // strictly proper prefix
-		if m <= longest || m <= 0 {
-			continue
-		}
-		if m > math.MaxInt32 {
-			return 0, &StreamLimitError{"secret_bytes", MaxSecretBytes, int64(len(needle))}
-		}
-		tailLen := min(len(body), m)
-		if tailLen <= longest {
-			continue
-		}
-		stepWork := int64(m + tailLen)
-		work += stepWork
-		if work > s.bounds.DetectorWork {
-			return 0, &StreamLimitError{"screen_work_units", s.bounds.DetectorWork, work}
-		}
-		lpsCharge := int64(m) * 4 // matches make([]int32, m) exactly on 32- and 64-bit hosts
-		if err := s.memory.take(lpsCharge); err != nil {
-			return 0, err
-		}
-		matched := kmpProperPrefixSuffixLen(needle[:m], body[len(body)-tailLen:])
-		s.memory.release(lpsCharge)
-		if matched > longest {
-			longest = matched
+	overlap := s.matcher.screenOverlap()
+
+	// Check whether a full match already covers the very end of the stream.
+	streamEnd := s.base + int64(len(s.buffer))
+	endCovered := false
+	for _, hit := range s.hits.values {
+		if hit.end >= streamEnd {
+			endCovered = true
+			break
 		}
 	}
-	return longest, nil
+
+	longest := 0
+	if !endCovered && len(s.needles) > 0 {
+		var work int64
+		for i := range s.needles {
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
+			needle := s.needles[i].needle.text
+			m := len(needle) - 1 // strictly proper prefix
+			if m <= longest || m <= 0 {
+				continue
+			}
+			if m > math.MaxInt32 {
+				return 0, &StreamLimitError{"secret_bytes", MaxSecretBytes, int64(len(needle))}
+			}
+			tailLen := min(len(body), m)
+			if tailLen <= longest {
+				continue
+			}
+			stepWork := int64(m + tailLen)
+			work += stepWork
+			if work > s.bounds.DetectorWork {
+				return 0, &StreamLimitError{"screen_work_units", s.bounds.DetectorWork, work}
+			}
+			lpsCharge := int64(m) * 4 // matches make([]int32, m) exactly on 32- and 64-bit hosts
+			if err := s.memory.take(lpsCharge); err != nil {
+				return 0, err
+			}
+			matched := kmpProperPrefixSuffixLen(needle[:m], body[len(body)-tailLen:])
+			s.memory.release(lpsCharge)
+			if matched > longest {
+				longest = matched
+			}
+		}
+	}
+
+	// Managed encoded echoes: hold any trailing base64 run (bounded by overlap)
+	// when managed needles exist so a chunk-split encoded echo cannot leak.
+	if s.policy.ManagedEchoes && !endCovered {
+		hasManaged := false
+		for i := range s.needles {
+			if IsManagedRule(s.needles[i].value.RuleID) && s.needles[i].needle.whole && s.needles[i].needle.text == s.needles[i].value.Secret {
+				hasManaged = true
+				break
+			}
+		}
+		if hasManaged {
+			b64Tail := 0
+			limit := min(len(body), overlap)
+			for b64Tail < limit {
+				ch := body[len(body)-1-b64Tail]
+				if !base64Byte(ch) && ch != '=' {
+					break
+				}
+				b64Tail++
+			}
+			if b64Tail > longest {
+				longest = b64Tail
+			}
+		}
+	}
+
+	// Catalog detector uncertainty: without EOF, an incomplete trailing line or
+	// an unclosed PEM block within the trailing overlap window can still
+	// complete into a catalog secret match on the next chunk.
+	if s.matcher.detector != nil {
+		tail := body
+		if len(tail) > overlap {
+			tail = tail[len(tail)-overlap:]
+		}
+		if nl := strings.LastIndexByte(tail, '\n'); nl < 0 {
+			if len(tail) > longest {
+				longest = len(tail)
+			}
+		} else if rem := len(tail) - (nl + 1); rem > longest {
+			longest = rem
+		}
+		if beginIdx := strings.LastIndex(tail, "-----BEGIN "); beginIdx >= 0 {
+			if !strings.Contains(tail[beginIdx:], "-----END ") {
+				if pemLen := len(tail) - beginIdx; pemLen > longest {
+					longest = pemLen
+				}
+			}
+		}
+	}
+
+	return min(longest, len(body)), nil
 }
 
 // kmpProperPrefixSuffixLen returns the length of the longest prefix of pat that

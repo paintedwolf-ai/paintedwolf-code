@@ -75,6 +75,9 @@ func NormalizeDestination(raw string) (Destination, error) {
 		if part == "" || part == "." || part == ".." {
 			return Destination{}, fmt.Errorf("%w: traversal or empty path segment refused", ErrInvalidDestination)
 		}
+		if strings.ContainsRune(part, ':') || strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+			return Destination{}, fmt.Errorf("%w: platform-ambiguous path segment refused", ErrInvalidDestination)
+		}
 		if isReservedSegment(i, part) {
 			return Destination{}, fmt.Errorf("%w: %q is reserved", ErrReservedPath, part)
 		}

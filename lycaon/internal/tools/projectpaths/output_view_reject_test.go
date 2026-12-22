@@ -1,0 +1,102 @@
+package projectpaths_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+)
+
+type syntheticFailingRepairer struct {
+	err error
+}
+
+func (f syntheticFailingRepairer) VerifyAndRepairView(context.Context, string, string, string) error {
+	return f.err
+}
+
+func (f syntheticFailingRepairer) EnsureSessionViews(context.Context, string, string) error {
+	return f.err
+}
+
+func TestResolveOutputViewRepairFailureNeverLeaksHostPath(t *testing.T) {
+	t.Parallel()
+
+	privateHostPath := filepath.Join(t.TempDir(), "private-host-secret-dir", "sessions", "sess-1", "output", "results", "r1.txt")
+	outputDir := filepath.Join(t.TempDir(), "session-output")
+	if err := os.MkdirAll(filepath.Join(outputDir, "results"), 0o700); err != nil {
+		t.Fatalf("mkdir output dir: %v", err)
+	}
+
+	cases := []struct {
+		name       string
+		repairErr  error
+		wantReason string
+	}{
+		{
+			name:       "wrapped_os_path_error",
+			repairErr:  fmt.Errorf("%w: %w", outputviews.ErrOutputViewUnavailable, &os.PathError{Op: "open", Path: privateHostPath, Err: os.ErrPermission}),
+			wantReason: "unavailable",
+		},
+		{
+			name:       "not_found_with_private_path",
+			repairErr:  fmt.Errorf("%w: missing %s", outputviews.ErrOutputViewNotFound, privateHostPath),
+			wantReason: "not_found",
+		},
+		{
+			name:       "quota_exceeded_with_private_path",
+			repairErr:  fmt.Errorf("%w: %s", outputviews.ErrQuotaExceeded, privateHostPath),
+			wantReason: "quota_exceeded",
+		},
+		{
+			name:       "opaque_error_with_private_path",
+			repairErr:  fmt.Errorf("rename %s: permission denied", privateHostPath),
+			wantReason: "repair_failed",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tctx := tools.ToolContext{
+				Identity: tools.IdentityContext{SessionID: "sess-1"},
+				Host: tools.HostContext{
+					SessionOutputDir:   outputDir,
+					SessionOutputViews: syntheticFailingRepairer{err: tc.repairErr},
+				},
+			}
+			_, err := projectpaths.ResolveRead(t.Context(), nil, tctx, "@output/results/r1.txt")
+			if err == nil {
+				t.Fatal("expected rejection on failing repair")
+			}
+			var rej *toolrejection.ToolReject
+			if !errors.As(err, &rej) {
+				t.Fatalf("expected *toolrejection.ToolReject, got %T: %v", err, err)
+			}
+			if rej.Code != tools.CommandOutputReadUnavailableCode {
+				t.Fatalf("reject code = %q, want %q", rej.Code, tools.CommandOutputReadUnavailableCode)
+			}
+			if gotPath, _ := rej.Data["path"].(string); gotPath != "@output/results/r1.txt" {
+				t.Fatalf("reject path = %q, want @output/results/r1.txt", gotPath)
+			}
+			if gotReason, _ := rej.Data["reason"].(string); gotReason != tc.wantReason {
+				t.Fatalf("reject reason = %q, want %q", gotReason, tc.wantReason)
+			}
+			rawJSON, _ := json.Marshal(rej)
+			for _, surface := range []string{err.Error(), string(rawJSON)} {
+				if strings.Contains(surface, "private-host-secret-dir") || strings.Contains(surface, privateHostPath) {
+					t.Fatalf("private host path leaked into public rejection surface: %s", surface)
+				}
+			}
+		})
+	}
+}
