@@ -231,6 +231,8 @@ type PreviewListener struct {
 	stoppedAt time.Time
 }
 
+const previewStopTimeout = 10 * time.Second
+
 var previewJobSeq atomic.Uint64
 
 // StartPreviewListener fails closed if Workspace, Observer, or JobRegistry is
@@ -428,7 +430,7 @@ func (p *PreviewListener) Record() PreviewListenerRecord {
 // Stop drains workspace readers before releasing the preview job.
 func (p *PreviewListener) Stop(ctx context.Context) error {
 	p.stopOnce.Do(func() {
-		shutdown, cancel := context.WithTimeout(ctx, 10*time.Second)
+		shutdown, cancel := context.WithTimeout(ctx, previewStopTimeout)
 		defer cancel()
 		if err := p.server.Shutdown(shutdown); err != nil {
 			p.stopErr = errors.Join(err, p.server.Close())
@@ -444,7 +446,9 @@ func (p *PreviewListener) Stop(ctx context.Context) error {
 		p.mu.Unlock()
 		rec := p.Record()
 		if p.jobRegistry != nil {
-			p.stopErr = errors.Join(p.stopErr, p.jobRegistry.UnregisterPreviewJob(context.WithoutCancel(ctx), p.jobID, rec))
+			cleanup, release := context.WithTimeout(context.WithoutCancel(ctx), previewStopTimeout)
+			defer release()
+			p.stopErr = errors.Join(p.stopErr, p.jobRegistry.UnregisterPreviewJob(cleanup, p.jobID, rec))
 		}
 		p.evidence.RecordPreviewListener(rec)
 	})

@@ -264,29 +264,45 @@ func TestPreviewListenerStoppedByStopLatchAndAdmissionRefusal(t *testing.T) {
 		t.Fatalf("denied preview err = %v, want ErrPreviewDenied", err)
 	}
 
-	// 2. Triggering StopLatch releases an active listener automatically.
-	_, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	latch := pythonruntime.NewStopLatch(cancel)
-	allowObs := NewAdmissionObserver(ObserverConfig{
-		ExecutionID: "exec-preview-latch",
-		StopLatch:   latch,
-		Policy: func(_ context.Context, _ pythonruntime.ReachedOperation) PolicyDecision {
-			return PolicyDecision{Kind: pythonruntime.DecisionAllow}
-		},
-	})
-	pl, err := StartPreviewListener(context.Background(), PreviewConfig{
-		ExecutionID: "exec-preview-latch",
-		Args:        []string{"0"},
-		Workspace:   ws,
-		Observer:    allowObs,
-		JobRegistry: jobs,
-		StopLatch:   latch,
-	})
-	testutil.FailErr(t, "start latched preview", err)
-	latch.Trigger(pythonruntime.TerminalStop{Code: policycode.PythonCancelled, Reason: "cancelled"})
-	if pl.Active() {
-		t.Fatal("preview listener remained active after StopLatch triggered")
+	for _, denyRead := range []bool{false, true} {
+		_, cancel := context.WithCancel(t.Context())
+		latch := pythonruntime.NewStopLatch(cancel)
+		obs := NewAdmissionObserver(ObserverConfig{
+			ExecutionID: "exec-preview-latch",
+			StopLatch:   latch,
+			Policy: func(_ context.Context, op pythonruntime.ReachedOperation) PolicyDecision {
+				if denyRead && op.Family == pythonruntime.EffectFilesystemRead {
+					return PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: ConditionEffectDenied, Reason: "read revoked"}
+				}
+				return PolicyDecision{Kind: pythonruntime.DecisionAllow}
+			},
+		})
+		pl, err := StartPreviewListener(t.Context(), PreviewConfig{
+			ExecutionID: "exec-preview-latch",
+			Args:        []string{"0"},
+			Workspace:   ws,
+			Observer:    obs,
+			JobRegistry: jobs,
+			StopLatch:   latch,
+		})
+		testutil.FailErr(t, "start latched preview", err)
+		if denyRead {
+			resp, err := http.Get("http://" + pl.Address() + "/index.html")
+			if err == nil {
+				_ = resp.Body.Close()
+				t.Fatalf("revoked read returned %d", resp.StatusCode)
+			}
+		} else {
+			latch.Trigger(pythonruntime.TerminalStop{Code: policycode.PythonCancelled, Reason: "cancelled"})
+		}
+		cancel()
+		if !latch.Stopped() || pl.Active() {
+			t.Fatal("preview listener remained active after StopLatch triggered")
+		}
+		testutil.FailErr(t, "drain sealed preview", pl.Stop(t.Context()))
+		if _, exists := jobs.Get(pl.JobID()); exists {
+			t.Fatal("sealed preview retained its job")
+		}
 	}
 }
 
