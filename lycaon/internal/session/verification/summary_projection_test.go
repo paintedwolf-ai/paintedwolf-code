@@ -388,6 +388,22 @@ func TestBuildVerificationSummaryA4A8DedupLegacyScreeningAndModelIsolation(t *te
 	}
 }
 
+func TestRunningVerificationComparesOnlySourceTrees(t *testing.T) {
+	for kind, want := range map[progress.VerificationArtifactKind]api.VerificationSourceMatch{
+		progress.VerificationArtifactFile:       api.VerificationSourceMatchUnknown,
+		progress.VerificationArtifactDeployment: api.VerificationSourceMatchUnknown,
+		progress.VerificationArtifactSourceTree: api.VerificationSourceMatchDifferentSource,
+	} {
+		obj := makeObjectiveRow("p1", "Check", "turn", "root", "rev", "exit_status", "check", "0", "failed", "")
+		binding := invocation.ProgramObjectiveBinding{ProgramID: "running", ToolCallID: "call", ToolName: "command", RunDisposition: "exact", Objective: obj.Verification.Objective}
+		binding.Objective.Artifact.Kind = kind
+		summary := BuildVerificationSummary(SummaryInput{RunningBindings: []invocation.ProgramObjectiveBinding{binding}, CurrentRevision: "new", CurrentRootDigest: "root"})
+		if len(summary.Attempts) != 1 || summary.Attempts[0].SourceMatch != want {
+			t.Fatalf("running %s source comparison: %+v, want %s", kind, summary.Attempts, want)
+		}
+	}
+}
+
 func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) {
 	base := time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)
 	// Prior-intent verified objective must not steal headline from current-intent objective.

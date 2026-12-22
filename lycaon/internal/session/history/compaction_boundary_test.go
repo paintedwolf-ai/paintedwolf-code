@@ -541,8 +541,12 @@ func TestLegacyPartialParallelViewHealedOnAdoptionAndRecompaction(t *testing.T) 
 			msgs = append(msgs, r)
 		}
 	}
+	edited := canonical[3]
+	edited.Content += " edited"
+	edited, err = sqlStore.Transcript.UpdateMessage(t.Context(), sess.ID, edited.ID, edited)
+	testutil.FailErr(t, "edit summarized row before checkpoint", err)
 	view := store.CompactionView{
-		Generation: 1, CoveredThroughOrd: coveredRow.Ord, CoveredThroughID: coveredRow.ID, SourceSeq: coveredRow.Seq,
+		Generation: 1, CoveredThroughOrd: coveredRow.Ord, CoveredThroughID: coveredRow.ID, SourceSeq: edited.Seq,
 		Messages: msgs,
 		Continuation: &messageview.Continuation{
 			Format: messageview.ContinuationFormat, ThroughOrd: 10, SummaryThroughOrd: 10, Window: 32768, Reason: "summarized",
@@ -550,6 +554,11 @@ func TestLegacyPartialParallelViewHealedOnAdoptionAndRecompaction(t *testing.T) 
 	}
 	testutil.FailErr(t, "put legacy partial parallel view", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, view))
 	sess.CompactionGeneration = 1
+	_, _, _, sourceSeq, _, err := svc.loadCompactionPage(t.Context(), sess)
+	testutil.FailErr(t, "load repaired coverage", err)
+	if sourceSeq != edited.Seq {
+		t.Fatalf("repaired source revision %d lost summarized edit %d", sourceSeq, edited.Seq)
+	}
 
 	// 1. Prompt adoption across workStart advance (total 223 rows <= 256 maxRows, > 128 working set)
 	// restores canonical par-asst with both calls + both results.
