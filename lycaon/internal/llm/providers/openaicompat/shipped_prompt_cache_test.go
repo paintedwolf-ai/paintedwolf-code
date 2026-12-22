@@ -6,6 +6,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 )
 
@@ -22,8 +23,9 @@ func shippedPromptCache(t *testing.T, kind string) providerprofile.PromptCachePo
 		Profiles  map[string]providerprofile.PromptCachePolicy `yaml:"prompt_cache_profiles"`
 		Rules     []providerprofile.PromptCacheRule            `yaml:"model_prompt_cache"`
 		Providers []struct {
-			Kind    string `yaml:"kind"`
-			Profile string `yaml:"prompt_cache_profile"`
+			Kind      string `yaml:"kind"`
+			Profile   string `yaml:"prompt_cache_profile"`
+			Namespace string `yaml:"model_id_namespace"`
 		} `yaml:"providers"`
 	}
 	if err := yaml.Unmarshal(data, &catalog); err != nil {
@@ -38,6 +40,9 @@ func shippedPromptCache(t *testing.T, kind string) providerprofile.PromptCachePo
 		if p.Kind == kind {
 			policy := catalog.Profiles[p.Profile]
 			policy.Profile = p.Profile
+			if ns, ok := modelinfo.ParseModelIDNamespace(p.Namespace); ok {
+				policy.ModelIDNamespace = ns
+			}
 			return policy
 		}
 	}

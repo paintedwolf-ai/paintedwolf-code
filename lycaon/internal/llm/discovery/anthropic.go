@@ -112,7 +112,7 @@ func (m anthropicModelRecord) modelEntry(id string) modelinfo.Entry {
 	}
 	// Disabled support is not part of this API response. Only a declared model
 	// rule can establish it, even when thinking itself is supported.
-	if rule, ok := modelinfo.MatchThinkingRule(id); ok && rule.Controls != nil {
+	if rule, ok := modelinfo.MatchThinkingRuleFor(modelinfo.ModelIDNamespaceNone, id); ok && rule.Controls != nil {
 		c.CanDisable = rule.Controls.CanDisable && !rule.AlwaysOn
 	}
 	if thinking.Types.Adaptive.Supported {

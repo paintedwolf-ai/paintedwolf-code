@@ -25,7 +25,7 @@ func TestUtilityAnswerBudgetSurvivesAlwaysOnReasoning(t *testing.T) {
 	if plain, stream := sent(); plain != 120 || stream != 120 {
 		t.Fatalf("a model that can turn reasoning off got extra room: %d %d", plain, stream)
 	}
-	withThinkingRules(t, []modelinfo.ThinkingRule{{Match: []string{"lite"}, Style: "effort_levels", AlwaysOn: true}})
+	withThinkingRules(t, []modelinfo.ThinkingRule{{Prefixes: []string{"lite"}, Style: "effort_levels", AlwaysOn: true}})
 	low, _ := modelcall.ThinkLow.AnthropicBudget()
 	if plain, stream := sent(); plain != 120+low || stream != 120+low {
 		t.Fatalf("always-on reasoning got no room beside the answer: %d %d, want %d", plain, stream, 120+low)

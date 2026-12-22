@@ -17,14 +17,14 @@ type ModelThinking struct {
 
 // ResolveModelThinking intersects model evidence with transport controls.
 func ResolveModelThinking(profile providerprofile.Profile, entry modelinfo.Entry, model string) ModelThinking {
-	declared, _ := thinkingDeclaration(entry, model)
+	declared, _ := thinkingDeclaration(profile.ModelIDNamespace, entry, model)
 	if declared != nil && declared.State != "supported" {
 		return ModelThinking{Style: modelinfo.ThinkStyleNone}
 	}
-	rule, ruleOK := modelinfo.MatchThinkingRule(model)
+	rule, ruleOK := modelinfo.MatchThinkingRuleFor(profile.ModelIDNamespace, model)
 	out := ModelThinking{
 		Style:              profile.Thinking,
-		ContinuationPolicy: modelinfo.ResolveContinuationPolicy(model),
+		ContinuationPolicy: modelinfo.ResolveContinuationPolicyFor(profile.ModelIDNamespace, model),
 		EffortOff:          profile.ReasoningEffortOff,
 		AlwaysOn:           entry.ThinkingAlwaysOn || (ruleOK && rule.AlwaysOn),
 		DefaultOn:          ruleOK && rule.DefaultOn,
@@ -77,7 +77,7 @@ func (thinking ModelThinking) EffortString(level ThinkLevel) (string, bool) {
 
 // ResolveThinkingCapabilities intersects declared controls with the transport.
 func ResolveThinkingCapabilities(profile providerprofile.Profile, entry modelinfo.Entry, model string) modelinfo.ThinkingCapabilities {
-	declared, source := thinkingDeclaration(entry, model)
+	declared, source := thinkingDeclaration(profile.ModelIDNamespace, entry, model)
 	if declared != nil && declared.State != "supported" {
 		out := *declared.Clone()
 		out.Source = source
@@ -123,7 +123,7 @@ func ResolveThinkingCapabilities(profile providerprofile.Profile, entry modelinf
 }
 
 // Explicit declarations outrank capability evidence and family defaults.
-func thinkingDeclaration(entry modelinfo.Entry, model string) (*modelinfo.ThinkingCapabilities, string) {
+func thinkingDeclaration(ns modelinfo.ModelIDNamespace, entry modelinfo.Entry, model string) (*modelinfo.ThinkingCapabilities, string) {
 	if entry.Thinking != nil {
 		return entry.Thinking, "provider-config"
 	}
@@ -133,7 +133,7 @@ func thinkingDeclaration(entry modelinfo.Entry, model string) (*modelinfo.Thinki
 	if modelinfo.Refused(entry.EffectiveCapabilities().Reasoning) {
 		return &modelinfo.ThinkingCapabilities{State: "unsupported"}, "model-capabilities"
 	}
-	if rule, ok := modelinfo.MatchThinkingRule(model); ok && rule.Controls != nil {
+	if rule, ok := modelinfo.MatchThinkingRuleFor(ns, model); ok && rule.Controls != nil {
 		return rule.Controls, "model-rule"
 	}
 	return nil, ""

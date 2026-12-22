@@ -10,7 +10,7 @@ import (
 
 func TestOllamaDriverOmitsThinkForAlwaysOnModel(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{
-		{Match: []string{"locked-reasoner"}, Style: "boolean_think", AlwaysOn: true},
+		{Prefixes: []string{"locked-reasoner"}, Style: "boolean_think", AlwaysOn: true},
 	})
 	p := New("ollama", "http://localhost:11434/v1", "", nil)
 	req := modelcall.CompletionRequest{Model: "locked-reasoner:8b", Think: modelcall.ThinkOff, Tools: []tools.ToolMeta{{Name: "read"}}}

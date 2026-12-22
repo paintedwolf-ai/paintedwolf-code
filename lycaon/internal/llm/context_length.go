@@ -100,6 +100,36 @@ func isLocalRegistryProvider(r *Registry, provider string) bool {
 	return false
 }
 
+// ProviderNamespace returns the declared model_id_namespace for a configured
+// provider instance (including ModelIDNamespaceNone when the provider is known
+// to have no namespace).
+func (r *Registry) ProviderNamespace(provider string) (modelinfo.ModelIDNamespace, bool) {
+	if r == nil {
+		return modelinfo.ModelIDNamespaceNone, false
+	}
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return modelinfo.ModelIDNamespaceNone, false
+	}
+	snapshot := r.snapshot.Load()
+	if snapshot == nil {
+		return modelinfo.ModelIDNamespaceNone, false
+	}
+	if entry, ok := snapshot.entries[provider]; ok {
+		if entry.PromptCache.ModelIDNamespace != modelinfo.ModelIDNamespaceNone {
+			return entry.PromptCache.ModelIDNamespace, true
+		}
+		if p := snapshot.providers[provider]; p != nil {
+			return p.Profile().ModelIDNamespace, true
+		}
+		return modelinfo.ModelIDNamespaceNone, true
+	}
+	if p := snapshot.providers[provider]; p != nil {
+		return p.Profile().ModelIDNamespace, true
+	}
+	return modelinfo.ModelIDNamespaceNone, false
+}
+
 // providerAdapter reads the actual adapter behind observation middleware.
 func providerAdapter(p modelcall.Provider) modelcall.Provider {
 	for {

@@ -9,6 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -133,8 +134,11 @@ func (l PromptCacheLifetime) For(tier api.PromptCacheTier) time.Duration {
 // what a request sends to help it, and how long an idle prefix survives.
 type PromptCachePolicy struct {
 	// Profile names the prompt_cache_profiles entry the policy came from.
-	Profile string           `yaml:"-"`
-	Mode    PromptCacheStyle `yaml:"mode"`
+	Profile string `yaml:"-"`
+	// ModelIDNamespace is the provider kind's declared model ID prefix form,
+	// stamped on load so ForModel strips only this provider's namespace.
+	ModelIDNamespace modelinfo.ModelIDNamespace `yaml:"-"`
+	Mode             PromptCacheStyle           `yaml:"mode"`
 	// SessionKey sends the session id as prompt_cache_key.
 	SessionKey bool `yaml:"session_key,omitempty"`
 	// AffinityHeader carries the session id so requests reach the replica
@@ -228,16 +232,20 @@ func (p PromptCachePolicy) Validate() error {
 // transports accept.
 var explicitLifetimes = []time.Duration{5 * time.Minute, time.Hour}
 
-// PromptCacheRule refines a profile for the models it matches. Rules are
-// ordered and the first one that names the profile and matches the model
-// wins; its set fields replace the profile's.
+// PromptCacheRule refines a profile for the models it matches. Exact model IDs
+// win; otherwise the longest matching prefix wins. Its set fields replace the
+// profile's.
 type PromptCacheRule struct {
 	// Profiles lists the prompt_cache_profiles names the rule refines.
 	Profiles []string `yaml:"profiles"`
-	// Match lists case-insensitive substrings of the model id.
-	Match []string `yaml:"match,omitempty"`
-	// Exact lists case-insensitive whole model ids.
-	Exact         []string             `yaml:"exact,omitempty"`
+	// Models lists case-insensitive exact model IDs.
+	Models []string `yaml:"models,omitempty"`
+	// Prefixes lists case-insensitive model ID prefixes.
+	Prefixes []string `yaml:"prefixes,omitempty"`
+	// LegacyMatch captures the retired `match:` key when decoding local config
+	// so local rules can be skipped with a settings diagnostic while shipped
+	// catalogs refuse it at load.
+	LegacyMatch   []string             `yaml:"match,omitempty"`
 	Mode          *PromptCacheStyle    `yaml:"mode,omitempty"`
 	Marker        *PromptCacheMarker   `yaml:"marker,omitempty"`
 	RequestMarker *bool                `yaml:"request_marker,omitempty"`
@@ -246,32 +254,11 @@ type PromptCacheRule struct {
 	ColdAfter     *CacheDuration       `yaml:"cold_after,omitempty"`
 }
 
-func (r PromptCacheRule) matches(profile, model string) bool {
-	if !slices.Contains(r.Profiles, profile) {
-		return false
-	}
-	id := strings.ToLower(strings.TrimSpace(model))
-	if id == "" {
-		return false
-	}
-	for _, exact := range r.Exact {
-		if id == strings.ToLower(strings.TrimSpace(exact)) {
-			return true
-		}
-	}
-	for _, sub := range r.Match {
-		if sub = strings.ToLower(strings.TrimSpace(sub)); sub != "" && strings.Contains(id, sub) {
-			return true
-		}
-	}
-	return false
-}
-
 func (r PromptCacheRule) apply(p PromptCachePolicy) PromptCachePolicy {
 	if r.Mode != nil && *r.Mode != p.Mode {
 		// A new mode keeps none of the fields the profile set for its old one;
 		// the rule's own fields below must fit the new mode.
-		p = PromptCachePolicy{Profile: p.Profile, Mode: *r.Mode}
+		p = PromptCachePolicy{Profile: p.Profile, ModelIDNamespace: p.ModelIDNamespace, Mode: *r.Mode}
 	}
 	if r.Marker != nil {
 		p.Marker = *r.Marker
@@ -303,12 +290,16 @@ func ValidatePromptCache(profiles map[string]PromptCachePolicy, rules []PromptCa
 			return fmt.Errorf("prompt_cache_profile %q: %w", name, err)
 		}
 	}
+	specs := make([]modelinfo.ModelIDRuleSpec, len(rules))
 	for i, rule := range rules {
 		if len(rule.Profiles) == 0 {
 			return fmt.Errorf("model_prompt_cache[%d]: profiles is required", i)
 		}
-		if len(rule.Match)+len(rule.Exact) == 0 {
-			return fmt.Errorf("model_prompt_cache[%d]: match or exact is required", i)
+		specs[i] = modelinfo.ModelIDRuleSpec{
+			Models:      rule.Models,
+			Prefixes:    rule.Prefixes,
+			LegacyMatch: rule.LegacyMatch,
+			Scopes:      rule.Profiles,
 		}
 		for _, name := range rule.Profiles {
 			base, ok := profiles[name]
@@ -320,7 +311,7 @@ func ValidatePromptCache(profiles map[string]PromptCachePolicy, rules []PromptCa
 			}
 		}
 	}
-	return nil
+	return modelinfo.ValidateModelRuleSet("model_prompt_cache", specs)
 }
 
 var promptCacheRules struct {
@@ -328,24 +319,32 @@ var promptCacheRules struct {
 	rules []PromptCacheRule
 }
 
-// SetPromptCacheRules installs the ordered model rules.
+// SetPromptCacheRules installs the active model rules (local first, then shipped).
 func SetPromptCacheRules(rules []PromptCacheRule) {
 	own := make([]PromptCacheRule, len(rules))
-	copy(own, rules)
+	for i, r := range rules {
+		r.Profiles = append([]string(nil), r.Profiles...)
+		r.Models = append([]string(nil), r.Models...)
+		r.Prefixes = append([]string(nil), r.Prefixes...)
+		r.LegacyMatch = append([]string(nil), r.LegacyMatch...)
+		own[i] = r
+	}
 	promptCacheRules.mu.Lock()
 	promptCacheRules.rules = own
 	promptCacheRules.mu.Unlock()
 }
 
-// ForModel returns the policy one model gets: the first rule that names this
-// profile and matches the model refines it.
+// ForModel returns the policy one model gets: an exact model ID wins, else
+// the longest matching prefix for this profile refines it. Only this policy's
+// declared ModelIDNamespace is stripped.
 func (p PromptCachePolicy) ForModel(model string) PromptCachePolicy {
 	promptCacheRules.mu.RLock()
-	defer promptCacheRules.mu.RUnlock()
-	for _, rule := range promptCacheRules.rules {
-		if rule.matches(p.Profile, model) {
-			return rule.apply(p)
-		}
+	rules := promptCacheRules.rules
+	promptCacheRules.mu.RUnlock()
+	if rule, ok := modelinfo.MatchModelRuleFor(p.ModelIDNamespace, model, rules, func(r PromptCacheRule) ([]string, []string, bool) {
+		return r.Models, r.Prefixes, slices.Contains(r.Profiles, p.Profile)
+	}); ok {
+		return rule.apply(p)
 	}
 	return p
 }

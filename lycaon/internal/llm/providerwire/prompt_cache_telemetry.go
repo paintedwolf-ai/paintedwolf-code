@@ -63,7 +63,7 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 		out.IdleMS = max(int64(0), started.Sub(st.started).Milliseconds())
 	}
 	out.Comparison = cacheComparison(st, found, identity, policy, usage, started, failed, out)
-	prefix := measurePrefixReuse(st.prefix, found, req, identity, out)
+	prefix := measurePrefixReuse(st.prefix, found, req, identity, policy.ModelIDNamespace, out)
 	prefix.apply(&out)
 	if out.Comparison == "comparable" {
 		st.window[st.next] = promptCacheSample{usage.PromptTokens, usage.CacheReadInputTokens, usage.CacheCreationInputTokens}
