@@ -135,7 +135,7 @@ func extractDetectorKeywords(cfg gconfig.Config) ([]string, bool) {
 			kws = append(kws, kw)
 		}
 	}
-	slices.Sort(kws)
+	sort.Strings(kws)
 	return kws, hasKeywordless
 }
 
