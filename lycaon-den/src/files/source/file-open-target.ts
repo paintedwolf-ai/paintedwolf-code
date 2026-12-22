@@ -143,6 +143,7 @@ export function fileOpenTarget(
   return {
     absolutePath: resolvedRootPath ? absolutePathForBuffer(resolvedRootPath, buffer.path) : buffer.path,
     projectId,
+    worktreeId,
     projectRoots,
     entryKind: "file",
     line,

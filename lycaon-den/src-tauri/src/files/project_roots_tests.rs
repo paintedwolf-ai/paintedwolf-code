@@ -51,7 +51,7 @@ fn project_response_body(project_id: &str, roots: Vec<String>) -> String {
 struct MockEngine {
     port: u16,
     token: String,
-    projects: Arc<Mutex<HashMap<String, Vec<String>>>>,
+    projects: Arc<Mutex<HashMap<String, String>>>,
     fail_status: Arc<Mutex<Option<u16>>>,
     project_fetches: Arc<AtomicUsize>,
     sse_sender: Arc<Mutex<Option<std::net::TcpStream>>>,
@@ -64,7 +64,7 @@ impl MockEngine {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock engine");
         let port = listener.local_addr().expect("mock addr").port();
 
-        let projects: Arc<Mutex<HashMap<String, Vec<String>>>> =
+        let projects: Arc<Mutex<HashMap<String, String>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let fail_status: Arc<Mutex<Option<u16>>> = Arc::new(Mutex::new(None));
         let project_fetches = Arc::new(AtomicUsize::new(0));
@@ -127,10 +127,9 @@ impl MockEngine {
                                 );
                                 continue;
                             }
-                            let maybe_roots = projects_t.lock().unwrap().get(project_id).cloned();
-                            match maybe_roots {
-                                Some(roots) => {
-                                    let body = project_response_body(project_id, roots);
+                            let response = projects_t.lock().unwrap().get(project_id).cloned();
+                            match response {
+                                Some(body) => {
                                     let _ = write!(
                                         stream,
                                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -182,7 +181,7 @@ impl MockEngine {
         self.projects
             .lock()
             .unwrap()
-            .insert(project_id.to_string(), roots);
+            .insert(project_id.to_string(), project_response_body(project_id, roots));
     }
 
     fn set_fail_status(&self, status: Option<u16>) {
@@ -340,6 +339,43 @@ fn ordinary_attachment_inside_project_succeeds() {
 /// Covers revoked roots, project changes (root additions), and SSE cache invalidation
 /// across all four web-view file commands.
 #[test]
+fn checkout_authority_is_scoped_and_never_reuses_or_replaces_cached_project_roots() {
+    let engine = MockEngine::start("secret-token");
+    let sidecar = engine.sidecar();
+    let cache = ProjectRootsCache::new_without_watcher();
+    cache.set_watcher_connected_for_test((sidecar.port, sidecar.generation), true);
+    let primary = TempDir::new("primary");
+    let linked = TempDir::new("linked");
+    let file = linked.path().join("linked.txt");
+    std::fs::write(&file, b"linked").unwrap();
+    let file = file.to_string_lossy();
+    let primary_path = primary.path().to_string_lossy().to_string();
+    engine.set_roots("proj", vec![primary_path.clone()]);
+    let attached = cache.roots_for_project(&sidecar, "proj", None).unwrap();
+    let route = "proj/source/workspace?worktree_id=linked";
+    let publish = |id: &str| {
+        let body = serde_json::json!({ "roots": [
+            { "worktree_id": id, "path": linked.path() },
+            { "worktree_id": "primary", "path": primary_path }
+        ] });
+        engine.projects.lock().unwrap().insert(route.into(), body.to_string());
+    };
+    publish("linked");
+    let scoped = cache.roots_for_project(&sidecar, "proj", Some("linked")).unwrap();
+    assert_eq!(scoped, vec![linked.path().to_string_lossy().to_string()]);
+    assert_eq!(attached, vec![primary_path.clone()]);
+    for allowed in [true, false] {
+        if !allowed {
+            publish("different");
+        }
+        for (id, expected) in [(None, false), (Some("linked"), allowed), (Some("linked&extra"), false)] {
+            assert_eq!(validate_file_for_project(&cache, &sidecar, &file, "proj", id).is_ok(), expected);
+            assert_eq!(validate_reveal_for_project(&cache, &sidecar, &file, "proj", id).is_ok(), expected);
+        }
+    }
+}
+
+#[test]
 fn all_four_commands_honor_cache_refresh_and_revoked_roots() {
     let engine = MockEngine::start("secret-token");
     let root_a = TempDir::new("p1-root-a");
@@ -354,9 +390,9 @@ fn all_four_commands_honor_cache_refresh_and_revoked_roots() {
     let sidecar = engine.sidecar();
 
     // First call starts SSE watcher; wait until connected, then prime cache.
-    let _ = cache.roots_for_project(&sidecar, "proj-1").unwrap();
+    let _ = cache.roots_for_project(&sidecar, "proj-1", None).unwrap();
     wait_for_watcher(&cache);
-    let _ = cache.roots_for_project(&sidecar, "proj-1").unwrap();
+    let _ = cache.roots_for_project(&sidecar, "proj-1", None).unwrap();
     let fetches_after_prime = engine.fetches();
 
     // All four commands succeed on root A and reuse the cached roots.
@@ -368,8 +404,8 @@ fn all_four_commands_honor_cache_refresh_and_revoked_roots() {
         path_kind_for_project(&cache, &sidecar, &file_a.to_string_lossy(), "proj-1").unwrap(),
         "file"
     );
-    assert!(validate_file_for_project(&cache, &sidecar, &file_a.to_string_lossy(), "proj-1").is_ok());
-    assert!(validate_reveal_for_project(&cache, &sidecar, &file_a.to_string_lossy(), "proj-1").is_ok());
+    assert!(validate_file_for_project(&cache, &sidecar, &file_a.to_string_lossy(), "proj-1", None).is_ok());
+    assert!(validate_reveal_for_project(&cache, &sidecar, &file_a.to_string_lossy(), "proj-1", None).is_ok());
     assert_eq!(
         engine.fetches(),
         fetches_after_prime,
@@ -385,8 +421,8 @@ fn all_four_commands_honor_cache_refresh_and_revoked_roots() {
     // Revoked root A is refused across all four commands.
     assert!(read_path_bytes_for_project(&cache, &sidecar, &file_a.to_string_lossy(), "proj-1", 1024).is_err());
     assert!(path_kind_for_project(&cache, &sidecar, &file_a.to_string_lossy(), "proj-1").is_err());
-    assert!(validate_file_for_project(&cache, &sidecar, &file_a.to_string_lossy(), "proj-1").is_err());
-    assert!(validate_reveal_for_project(&cache, &sidecar, &file_a.to_string_lossy(), "proj-1").is_err());
+    assert!(validate_file_for_project(&cache, &sidecar, &file_a.to_string_lossy(), "proj-1", None).is_err());
+    assert!(validate_reveal_for_project(&cache, &sidecar, &file_a.to_string_lossy(), "proj-1", None).is_err());
 
     // Newly attached root B succeeds across all four commands.
     assert_eq!(
@@ -397,8 +433,8 @@ fn all_four_commands_honor_cache_refresh_and_revoked_roots() {
         path_kind_for_project(&cache, &sidecar, &file_b.to_string_lossy(), "proj-1").unwrap(),
         "file"
     );
-    assert!(validate_file_for_project(&cache, &sidecar, &file_b.to_string_lossy(), "proj-1").is_ok());
-    assert!(validate_reveal_for_project(&cache, &sidecar, &file_b.to_string_lossy(), "proj-1").is_ok());
+    assert!(validate_file_for_project(&cache, &sidecar, &file_b.to_string_lossy(), "proj-1", None).is_ok());
+    assert!(validate_reveal_for_project(&cache, &sidecar, &file_b.to_string_lossy(), "proj-1", None).is_ok());
 }
 
 /// Covers engine failure (HTTP 500, auth failure, unreachable engine) across all four commands.
@@ -417,8 +453,8 @@ fn all_four_commands_fail_closed_on_engine_failure() {
     engine.set_fail_status(Some(500));
     assert!(read_path_bytes_for_project(&cache, &sidecar, &file.to_string_lossy(), "proj-1", 1024).is_err());
     assert!(path_kind_for_project(&cache, &sidecar, &file.to_string_lossy(), "proj-1").is_err());
-    assert!(validate_file_for_project(&cache, &sidecar, &file.to_string_lossy(), "proj-1").is_err());
-    assert!(validate_reveal_for_project(&cache, &sidecar, &file.to_string_lossy(), "proj-1").is_err());
+    assert!(validate_file_for_project(&cache, &sidecar, &file.to_string_lossy(), "proj-1", None).is_err());
+    assert!(validate_reveal_for_project(&cache, &sidecar, &file.to_string_lossy(), "proj-1", None).is_err());
 
     // 2. Wrong bearer token (HTTP 401).
     engine.set_fail_status(None);
@@ -429,8 +465,8 @@ fn all_four_commands_fail_closed_on_engine_failure() {
     };
     assert!(read_path_bytes_for_project(&cache, &wrong_token, &file.to_string_lossy(), "proj-1", 1024).is_err());
     assert!(path_kind_for_project(&cache, &wrong_token, &file.to_string_lossy(), "proj-1").is_err());
-    assert!(validate_file_for_project(&cache, &wrong_token, &file.to_string_lossy(), "proj-1").is_err());
-    assert!(validate_reveal_for_project(&cache, &wrong_token, &file.to_string_lossy(), "proj-1").is_err());
+    assert!(validate_file_for_project(&cache, &wrong_token, &file.to_string_lossy(), "proj-1", None).is_err());
+    assert!(validate_reveal_for_project(&cache, &wrong_token, &file.to_string_lossy(), "proj-1", None).is_err());
 
     // 3. Engine unreachable (closed port).
     let dead_listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -443,8 +479,8 @@ fn all_four_commands_fail_closed_on_engine_failure() {
     };
     assert!(read_path_bytes_for_project(&cache, &dead_sidecar, &file.to_string_lossy(), "proj-1", 1024).is_err());
     assert!(path_kind_for_project(&cache, &dead_sidecar, &file.to_string_lossy(), "proj-1").is_err());
-    assert!(validate_file_for_project(&cache, &dead_sidecar, &file.to_string_lossy(), "proj-1").is_err());
-    assert!(validate_reveal_for_project(&cache, &dead_sidecar, &file.to_string_lossy(), "proj-1").is_err());
+    assert!(validate_file_for_project(&cache, &dead_sidecar, &file.to_string_lossy(), "proj-1", None).is_err());
+    assert!(validate_reveal_for_project(&cache, &dead_sidecar, &file.to_string_lossy(), "proj-1", None).is_err());
 }
 
 #[test]
@@ -503,7 +539,7 @@ fn in_flight_get_invalidated_by_project_event_refreshes_instead_of_caching_stale
 
     let mut calls = 0usize;
     let roots = cache
-        .roots_for_project_with(&sidecar, "proj-1", |_sc, _pid| {
+        .roots_for_project_with(&sidecar, "proj-1", None, |_sc, _pid, _wid| {
             calls += 1;
             if calls == 1 {
                 // Simulate a project-change SSE event arriving while GET #1 is in flight.
@@ -536,7 +572,7 @@ fn in_flight_get_invalidated_by_sse_disconnect_never_caches_or_returns_stale_roo
 
     let mut calls = 0usize;
     let roots = cache
-        .roots_for_project_with(&sidecar, "proj-1", |_sc, _pid| {
+        .roots_for_project_with(&sidecar, "proj-1", None, |_sc, _pid, _wid| {
             calls += 1;
             if calls == 1 {
                 cache.set_watcher_connected_for_test((sidecar.port, sidecar.generation), false);
@@ -572,7 +608,7 @@ fn response_from_obsolete_engine_endpoint_is_rejected() {
 
     // While GET against old_sidecar is in flight, the engine restarts on new_sidecar.
     assert!(cache
-        .roots_for_project_with(&old_sidecar, "proj-1", |_sc, _pid| {
+        .roots_for_project_with(&old_sidecar, "proj-1", None, |_sc, _pid, _wid| {
             cache.set_watcher_connected_for_test((new_sidecar.port, new_sidecar.generation), true);
             Ok(vec!["/obsolete-root".into()])
         })
@@ -584,7 +620,7 @@ fn response_from_obsolete_engine_endpoint_is_rejected() {
 
     // Any subsequent call with the older generation is rejected immediately.
     assert!(cache
-        .roots_for_project_with(&old_sidecar, "proj-1", |_sc, _pid| {
+        .roots_for_project_with(&old_sidecar, "proj-1", None, |_sc, _pid, _wid| {
             panic!("obsolete generation must be rejected before fetching");
         })
         .is_err());

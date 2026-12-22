@@ -40,11 +40,12 @@ pub async fn reveal_in_file_manager(
     roots_cache: tauri::State<'_, ProjectRootsCache>,
     absolute_path: String,
     project_id: String,
+    worktree_id: Option<String>,
 ) -> Result<(), String> {
     let sidecar = active_sidecar(&state)?;
     let cache = roots_cache.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let path = validate_reveal_for_project(&cache, &sidecar, &absolute_path, &project_id)?;
+        let path = validate_reveal_for_project(&cache, &sidecar, &absolute_path, &project_id, worktree_id.as_deref())?;
         spawn_reveal(&path, &window)
     })
     .await
@@ -56,6 +57,7 @@ pub(crate) fn validate_reveal_for_project(
     sidecar: &SidecarInfo,
     absolute_path: &str,
     project_id: &str,
+    worktree_id: Option<&str>,
 ) -> Result<PathBuf, String> {
     let trimmed = absolute_path.trim();
     if trimmed.is_empty() {
@@ -65,7 +67,7 @@ pub(crate) fn validate_reveal_for_project(
     if !path.is_absolute() {
         return Err("path must be absolute".to_string());
     }
-    let project_roots = cache.roots_for_project(sidecar, project_id)?;
+    let project_roots = cache.roots_for_project(sidecar, project_id, worktree_id)?;
     if !path_under_roots(&path, &project_roots) {
         return Err("path is outside attached project roots".to_string());
     }

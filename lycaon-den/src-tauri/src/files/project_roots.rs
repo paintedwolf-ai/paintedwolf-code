@@ -1,9 +1,7 @@
 //! Engine-backed project root authority for Den web view file commands.
 //!
-//! The web view passes only a project ID. Rust resolves that project's attached
-//! roots from the engine over the authenticated sidecar connection, caches them
-//! while subscribed to `/v1/events`, and fails closed when the engine is
-//! unavailable or reports a project change.
+//! The engine supplies paths for the requested project and optional checkout.
+//! Only attached roots can be cached under the project event subscription.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -33,15 +31,16 @@ struct CacheState {
     entries: HashMap<String, Vec<String>>,
 }
 
-/// `GET /v1/projects/{id}` response, reduced to the fields root authority needs.
+/// Project and source workspace responses share a root list.
 #[derive(Deserialize)]
 struct ProjectRootsResponse {
-    id: String,
+    id: Option<String>,
     roots: Vec<ProjectRootPath>,
 }
 
 #[derive(Deserialize)]
 struct ProjectRootPath {
+    worktree_id: Option<String>,
     path: String,
 }
 
@@ -88,20 +87,25 @@ impl ProjectRootsCache {
         &self,
         sidecar: &SidecarInfo,
         project_id: &str,
+        worktree_id: Option<&str>,
     ) -> Result<Vec<String>, String> {
-        self.roots_for_project_with(sidecar, project_id, fetch_project_roots)
+        self.roots_for_project_with(sidecar, project_id, worktree_id, fetch_project_roots)
     }
 
     fn roots_for_project_with<F>(
         &self,
         sidecar: &SidecarInfo,
         project_id: &str,
+        worktree_id: Option<&str>,
         mut fetcher: F,
     ) -> Result<Vec<String>, String>
     where
-        F: FnMut(&SidecarInfo, &str) -> Result<Vec<String>, String>,
+        F: FnMut(&SidecarInfo, &str, Option<&str>) -> Result<Vec<String>, String>,
     {
-        let project_id = validate_project_id(project_id)?;
+        let project_id = validate_root_id(project_id, "project_id")?;
+        let worktree_id = worktree_id
+            .map(|id| validate_root_id(id, "worktree_id"))
+            .transpose()?;
         let endpoint = (sidecar.port, sidecar.generation);
 
         for _ in 0..MAX_REFRESH_ATTEMPTS {
@@ -121,7 +125,7 @@ impl ProjectRootsCache {
                     state.entries.clear();
                     state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
                 }
-                if state.watcher_connected {
+                if worktree_id.is_none() && state.watcher_connected {
                     if let Some(cached) = state.entries.get(project_id) {
                         return Ok(cached.clone());
                     }
@@ -142,7 +146,7 @@ impl ProjectRootsCache {
                 spawn_sse_watcher(self.inner.clone(), sidecar.clone());
             }
 
-            match fetcher(sidecar, project_id) {
+            match fetcher(sidecar, project_id, worktree_id) {
                 Ok(roots) => {
                     let mut state = self.inner.lock().unwrap();
                     // Reject any response from an obsolete engine endpoint.
@@ -156,7 +160,7 @@ impl ProjectRootsCache {
                     if state.invalidation_seq != seq_before {
                         continue;
                     }
-                    if state.watcher_connected && connected_before {
+                    if worktree_id.is_none() && state.watcher_connected && connected_before {
                         state.entries.insert(project_id.to_string(), roots.clone());
                     }
                     return Ok(roots);
@@ -203,30 +207,37 @@ pub(crate) fn active_sidecar(state: &SidecarState) -> Result<SidecarInfo, String
         .ok_or_else(|| "project root verification requires a running engine".to_string())
 }
 
-pub(crate) fn validate_project_id(raw: &str) -> Result<&str, String> {
+fn validate_root_id<'a>(raw: &'a str, field: &str) -> Result<&'a str, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("project_id is required".to_string());
+        return Err(format!("{field} is required"));
     }
     if trimmed.len() > MAX_PROJECT_ID_LEN {
-        return Err("project_id is invalid".to_string());
+        return Err(format!("{field} is invalid"));
     }
     if !trimmed
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     {
-        return Err("project_id is invalid".to_string());
+        return Err(format!("{field} is invalid"));
     }
     Ok(trimmed)
 }
 
-fn fetch_project_roots(sidecar: &SidecarInfo, project_id: &str) -> Result<Vec<String>, String> {
+fn fetch_project_roots(
+    sidecar: &SidecarInfo,
+    project_id: &str,
+    worktree_id: Option<&str>,
+) -> Result<Vec<String>, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(FETCH_TIMEOUT)
         .timeout_read(FETCH_TIMEOUT)
         .timeout_write(FETCH_TIMEOUT)
         .build();
-    let url = format!("http://127.0.0.1:{}/v1/projects/{project_id}", sidecar.port);
+    let mut url = format!("http://127.0.0.1:{}/v1/projects/{project_id}", sidecar.port);
+    if let Some(id) = worktree_id {
+        url.push_str(&format!("/source/workspace?worktree_id={id}"));
+    }
     let response = agent
         .get(&url)
         .set("Authorization", &format!("Bearer {}", sidecar.api_token))
@@ -235,12 +246,13 @@ fn fetch_project_roots(sidecar: &SidecarInfo, project_id: &str) -> Result<Vec<St
         Ok(resp) => {
             let project: ProjectRootsResponse = serde_json::from_reader(resp.into_reader())
                 .map_err(|e| format!("decode project roots from engine: {e}"))?;
-            if project.id != project_id {
+            if worktree_id.is_none() && project.id.as_deref() != Some(project_id) {
                 return Err("engine returned mismatched project_id".to_string());
             }
             Ok(project
                 .roots
                 .into_iter()
+                .filter(|root| worktree_id.is_none() || root.worktree_id.as_deref() == worktree_id)
                 .map(|root| root.path.trim().to_string())
                 .filter(|path| !path.is_empty())
                 .collect())
