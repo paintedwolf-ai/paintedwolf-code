@@ -244,9 +244,9 @@ func TestLockedContinuationExhaustionPublishesOnce(t *testing.T) {
 		return &promptresult.Result{}, nil
 	})
 	loop := h.rt.CoordinatorLoop()
-	lock := h.promptMutex.Acquire(h.sess.ID)
 	h.svc.Begin(h.sess.ID)
 	for range 3 {
+		lock := h.promptMutex.Acquire(h.sess.ID)
 		lock.Lock()
 		release := loop.Admission.BeginPromptExecution(ctx, h.sess.ID)
 		err := h.svc.Finish(ctx, h.sess.ID, false, true, "")
