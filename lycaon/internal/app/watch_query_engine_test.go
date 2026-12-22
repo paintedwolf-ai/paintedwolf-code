@@ -221,8 +221,8 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 	if err := oldBinding.ValidateLease(ctx); err != nil {
 		t.Fatalf("oldBinding.ValidateLease before rebind: %v", err)
 	}
-	// Rebind project root (point existing root to rootDir2 + bump roots_generation, invalidating old lease!).
-	if _, err := store.ExecContext(ctx, `UPDATE project_roots SET path = ?1 WHERE project_id = ?2`, rootDir2, testdbseed.DefaultProjectID); err != nil {
+	// Rebind project root (point existing non-outside root to rootDir2 + bump roots_generation, invalidating old lease!).
+	if _, err := store.ExecContext(ctx, `UPDATE project_roots SET path = ?1 WHERE project_id = ?2 AND kind != 'outside'`, rootDir2, testdbseed.DefaultProjectID); err != nil {
 		t.Fatalf("rebind project_roots: %v", err)
 	}
 	if _, err := store.ExecContext(ctx, `UPDATE projects SET roots_generation = roots_generation + 1 WHERE id = ?`, testdbseed.DefaultProjectID); err != nil {
