@@ -140,32 +140,25 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 	}
 
 	deliveryID := uuid.NewString()
-	var (
-		grantedMatches []RecordedMatch
-		grantedIDs     []string
-		presClaims     []PresentationClaim
-	)
-	for i, m := range claimed {
-		if strings.TrimSpace(m.OccurrenceID) != "" {
-			dec, err := claimPresentationTx(ctx, tx, owner, m.OccurrenceID, ClaimCollectedFrame, false, deliveryID)
-			if err != nil {
-				return CollectedBatch{}, false, err
-			}
-			if !dec.Granted {
-				continue
-			}
-			if dec.Claim.ArbitrationID != "" {
-				presClaims = append(presClaims, dec.Claim)
-			}
+	var presClaims []PresentationClaim
+	seenOcc := make(map[string]struct{}, len(claimed))
+	for _, m := range claimed {
+		occID := strings.TrimSpace(m.OccurrenceID)
+		if occID == "" {
+			continue
 		}
-		grantedMatches = append(grantedMatches, m)
-		grantedIDs = append(grantedIDs, matchIDs[i])
+		if _, dup := seenOcc[occID]; dup {
+			continue
+		}
+		seenOcc[occID] = struct{}{}
+		dec, err := claimPresentationTx(ctx, tx, owner, occID, ClaimCollectedFrame, false, deliveryID)
+		if err != nil {
+			return CollectedBatch{}, false, err
+		}
+		if dec.Granted && dec.Claim.ArbitrationID != "" {
+			presClaims = append(presClaims, dec.Claim)
+		}
 	}
-	if len(grantedMatches) == 0 {
-		return CollectedBatch{}, false, nil
-	}
-	claimed = grantedMatches
-	matchIDs = grantedIDs
 	for _, id := range matchIDs {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE watch_matches SET reservation_state = 'reserved', delivery_id = ? WHERE match_id = ? AND reservation_state = 'pending'`,
