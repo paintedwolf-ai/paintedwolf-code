@@ -27,10 +27,12 @@ func (req Request) initialRead(ctx context.Context, s *Store, root Root) (Reques
 	rootReq := req
 	if req.Unwatched {
 		reason := SurveyIncompleteWatcher
-		if req.Verify == VerifyContent {
+		switch req.Verify {
+		case VerifyContent:
 			reason = SurveyExplicitVerifyContent
-		} else if req.Verify == VerifyContentOnLag {
+		case VerifyContentOnLag:
 			rootReq.Verify = VerifyContent
+		default:
 		}
 		return rootReq, deltaPlan{upTo: s.deltas.sequence(), reason: reason}, false, false
 	}
