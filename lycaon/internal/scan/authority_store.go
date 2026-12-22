@@ -275,8 +275,8 @@ func (s *RunStore) matchesMultiRootPassMember(ctx context.Context, scan api.Code
 	}
 	var seriesMatch int
 	if err := s.tx.db.QueryRowContext(ctx, `
-		SELECT COUNT(1) FROM scan_cadence_series
-		WHERE canonical_path = ? AND (requested_pass_id = ? OR dispatch_pass_id = ?)
+		SELECT COUNT(1) FROM scan_series
+		WHERE canonical_path = ? AND (desired_pass_id = ? OR dispatch_pass_id = ?)
 	`, canonical, passID, passID).Scan(&seriesMatch); err != nil {
 		return false
 	}
