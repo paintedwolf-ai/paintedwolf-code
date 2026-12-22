@@ -118,6 +118,8 @@ func mutatorsAnnounceTheirTransition(r *invariants.Run) {
 	}
 }
 
+// This lexical check follows the transaction binding up to each enqueue.
+// It does not analyze control flow or prove that the transaction is still open.
 func enqueuesTakeAMutationTransaction(r *invariants.Run) {
 	scan := scanOf(r, lycaonOutbox)
 	r.Expect(len(scan.enqueueSites), "EnqueueTx call sites")
