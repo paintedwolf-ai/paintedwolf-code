@@ -358,7 +358,7 @@ type deterministicPythonRuntime struct{}
 func (deterministicPythonRuntime) Execute(ctx context.Context, inv pythonruntime.Invocation) (*pythonruntime.ExecutionResult, error) {
 	res := &pythonruntime.ExecutionResult{
 		ExecutionID: inv.ExecutionID,
-		Backend:     pythonruntime.BackendWazero,
+		Backend:     pythonruntime.BackendWazeroInterpreter,
 		EngineTag:   "deterministic-test",
 	}
 	target := strings.TrimPrefix(inv.Code, "write:")
@@ -417,7 +417,7 @@ func (deterministicPythonRuntime) Execute(ctx context.Context, inv pythonruntime
 	return res, nil
 }
 
-func (deterministicPythonRuntime) Info() pythonruntime.RuntimeInfo             { return pythonruntime.RuntimeInfo{Backend: pythonruntime.BackendWazero} }
+func (deterministicPythonRuntime) Info() pythonruntime.RuntimeInfo             { return pythonruntime.RuntimeInfo{Backend: pythonruntime.BackendWazeroInterpreter} }
 func (deterministicPythonRuntime) Manifest() *pythonruntime.ImageManifest      { return nil }
 func (deterministicPythonRuntime) ImportAudit() *pythonruntime.ImportAuditReport { return nil }
 func (deterministicPythonRuntime) Close(context.Context) error                 { return nil }
