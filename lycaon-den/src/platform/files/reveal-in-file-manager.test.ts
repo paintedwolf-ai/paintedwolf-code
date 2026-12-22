@@ -108,11 +108,12 @@ describe("revealInFileManager", () => {
         platform,
         isTauri: true,
         projectId: "proj-1",
+        worktreeId: "checkout",
         invokeReveal,
       });
 
       expect(result).toEqual({ status: "revealed" });
-      expect(invokeReveal).toHaveBeenCalledWith(abs, "proj-1");
+      expect(invokeReveal).toHaveBeenCalledWith(abs, "proj-1", "checkout");
     },
   );
 

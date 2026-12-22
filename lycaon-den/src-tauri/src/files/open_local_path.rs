@@ -20,6 +20,7 @@ pub async fn open_local_path(
     roots_cache: tauri::State<'_, ProjectRootsCache>,
     absolute_path: String,
     project_id: String,
+    worktree_id: Option<String>,
     destination: Destination,
     browser: String,
     custom_browser_command: Option<String>,
@@ -27,7 +28,7 @@ pub async fn open_local_path(
     let sidecar = active_sidecar(&state)?;
     let cache = roots_cache.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let path = validate_file_for_project(&cache, &sidecar, &absolute_path, &project_id)?;
+        let path = validate_file_for_project(&cache, &sidecar, &absolute_path, &project_id, worktree_id.as_deref())?;
         match destination {
             Destination::DefaultApplication => open_default_application(&path, &window),
             Destination::Browser => {
@@ -51,8 +52,9 @@ pub(crate) fn validate_file_for_project(
     sidecar: &SidecarInfo,
     raw: &str,
     project_id: &str,
+    worktree_id: Option<&str>,
 ) -> Result<PathBuf, String> {
-    let project_roots = cache.roots_for_project(sidecar, project_id)?;
+    let project_roots = cache.roots_for_project(sidecar, project_id, worktree_id)?;
     validate_file(raw, &project_roots)
 }
 
