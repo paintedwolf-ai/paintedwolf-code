@@ -193,9 +193,8 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		Tool:         api.ToolDescriptor{DriverID: "opengrep", Name: "opengrep"},
 		Properties: &api.SecurityFindingProperties{
 			Lycaon: &api.SecurityFindingLycaonProperties{
-				Kind:        api.FindingKindSAST,
-				HintCode:    "SQLI",
-				Disposition: api.FindingDispositionOpen,
+				Kind:     api.FindingKindSAST,
+				HintCode: "SQLI",
 			},
 		},
 	}
