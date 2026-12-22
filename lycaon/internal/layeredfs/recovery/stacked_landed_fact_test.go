@@ -203,7 +203,10 @@ func TestRebuiltWorkspacePreservesChainedRoundsAndSealsSavedWork(t *testing.T) {
 				t.Fatal("expected eviction report")
 			}
 
-			// Recover workspace from cp2 into a new view (simulating removed workspace / restart).
+			// Release view1 cleanly, then recover workspace from cp2 into a new view.
+			_, err = adp.Release(ctx, view1.ViewID)
+			testutil.FailErr(t, "release view1", err)
+			testutil.FailErr(t, "forget view1", fx.coord.ForgetReleasedView("worker-chain", view1.ViewID))
 			recRes, err := fx.coord.RecoverWorkerView(ctx, recovery.RecoverRequest{
 				WorkerID: "worker-chain", NewViewID: "view-chain-2",
 				Adapter: adp, PrepareReq: fx.prepareRequest("view-chain-2"),
