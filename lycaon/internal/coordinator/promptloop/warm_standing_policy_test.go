@@ -400,7 +400,8 @@ func TestProviderRebindDeniesOldGrantAcrossTurnsUntilReauthorized(t *testing.T) 
 		// Old binding is still denied even when replacement is AlwaysLoad.
 		h.assertToolDenied(t, turn1, "tc-old-always", toolName, "a1", 0)
 
-		// Fresh build withdraws old standing grant, while offering the replacement legitimately as AlwaysLoad with the new binding.
+		// Fresh build withdraws the old standing grant while offering the replacement
+		// legitimately as AlwaysLoad with the new binding.
 		turn2 := h.buildTurn(t, 1, "legitimate always_load offer")
 		if h.ledger.Active(h.sess.ID)[toolName] {
 			t.Fatal("old standing grant must be withdrawn even when replacement is AlwaysLoad")
