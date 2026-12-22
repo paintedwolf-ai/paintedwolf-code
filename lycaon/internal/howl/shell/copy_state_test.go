@@ -869,11 +869,10 @@ func TestD236HostRequestIdentityAndFreezing(t *testing.T) {
 
 	// 1. Duplicate folded keys in payload across every non-protected registry column.
 	for _, spec := range writableColumnRegistry {
-		if spec.Domain == CopyDomainProtected {
-			continue
-		}
 		var validVal any
 		switch spec.Domain {
+		case CopyDomainProtected:
+			continue
 		case CopyDomainClosedEnum:
 			validVal = spec.Allowed[0]
 		case CopyDomainInteger:
@@ -919,6 +918,32 @@ func TestD236HostRequestIdentityAndFreezing(t *testing.T) {
 	tampered := HostRequest{Table: "plan", Columns: []string{"state"}, Payload: map[string]any{"state": "tampered-enum"}}
 	if err := csEnum.CheckHostRequest(tampered, minted, nil); Kind(err) != RecordsCopyRefused {
 		t.Fatalf("mutating LookupWritableColumn.Allowed admitted tampered value: err=%v", err)
+	}
+
+	// 3b. Unsupported reference types (maps, slices, pointers) must be rejected;
+	// owned []byte copies must isolate post-staging caller mutation.
+	sVal := "ptr"
+	for _, badVal := range []any{map[string]any{"k": "v"}, []string{"a"}, &sVal} {
+		if _, ok := freezeHostRequest(HostRequest{
+			Table:   "plan",
+			Columns: []string{"label"},
+			Payload: map[string]any{"label": badVal},
+		}); ok {
+			t.Errorf("freezeHostRequest unexpectedly accepted reference type %T", badVal)
+		}
+	}
+	blob := []byte("original-blob")
+	frozenBlob, ok := freezeHostRequest(HostRequest{
+		Table:   "plan",
+		Columns: []string{"label"},
+		Payload: map[string]any{"label": blob},
+	})
+	if !ok {
+		t.Fatal("freezeHostRequest rejected []byte scalar")
+	}
+	blob[0] = 'X'
+	if string(frozenBlob.Payload["label"].([]byte)) != "original-blob" {
+		t.Fatalf("[]byte payload mutated through caller slice: %q", frozenBlob.Payload["label"])
 	}
 
 	// 4. Post-staging caller mutation of Columns and Payload must not alter the settled request.
@@ -1073,5 +1098,150 @@ func TestD236DurableSettlementBoundary(t *testing.T) {
 	_ = connRetry.Close()
 	if !slices.Equal(applied, []string{"committed-req"}) {
 		t.Fatalf("retry duplicated ApplyRequests: applied=%v", applied)
+	}
+}
+
+// TestD248DurableOutboxRecoveryAndIdempotency proves that host requests persist
+// in main.howl_outbox inside the committing SQLite transaction with a stable
+// deterministic HostRequest.ID:
+//  1. Crash between SQLite commit and ApplyRequests survives reopen and drains
+//     exactly once (and fails closed if reopened without an ApplyRequests owner).
+//  2. Ambiguous acknowledgement (owner applies effect, then returns error before
+//     outbox deletion) redelivers the exact same HostRequest.ID on reopen so an
+//     idempotent owner applies zero duplicates and clears the outbox.
+//  3. Host-only commit retry with the same OperationID never duplicates effects.
+func TestD248DurableOutboxRecoveryAndIdempotency(t *testing.T) {
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+	if _, _, err := runSQL(t, broker, nil, "seed-d248", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	seenIDs := map[string]int{}
+	appliedLabels := []string{}
+	mode := "fail-before-apply"
+	ownerApply := func(_ context.Context, reqs []HostRequest) error {
+		switch mode {
+		case "fail-before-apply":
+			return errors.New("simulated crash before delivery")
+		case "ambiguous-ack":
+			for _, r := range reqs {
+				if r.ID == "" {
+					t.Errorf("missing deterministic HostRequest.ID on %+v", r)
+				}
+				seenIDs[r.ID]++
+				if seenIDs[r.ID] == 1 {
+					appliedLabels = append(appliedLabels, r.Payload["label"].(string))
+				}
+			}
+			return errors.New("simulated crash after apply before ack")
+		default:
+			for _, r := range reqs {
+				if r.ID == "" {
+					t.Errorf("missing deterministic HostRequest.ID on %+v", r)
+				}
+				seenIDs[r.ID]++
+				if seenIDs[r.ID] == 1 {
+					appliedLabels = append(appliedLabels, r.Payload["label"].(string))
+				}
+			}
+			return nil
+		}
+	}
+
+	// 1. Host-only transaction commits into SQLite + main.howl_outbox, then
+	// fails delivery ("fail-before-apply"), simulating a crash before delivery.
+	conn1, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-op-1",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: ownerApply,
+	}, false)
+	if err != nil {
+		t.Fatalf("open conn1: %v", err)
+	}
+	if _, err := conn1.Execute("BEGIN", Parameters{}); err != nil {
+		t.Fatalf("BEGIN: %v", err)
+	}
+	if err := conn1.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "survives-crash"}}); err != nil {
+		t.Fatalf("stage: %v", err)
+	}
+	if _, err := conn1.Execute("COMMIT", Parameters{}); err == nil {
+		t.Fatal("expected delivery error on simulated crash")
+	}
+	_ = conn1.Close()
+	if len(appliedLabels) != 0 {
+		t.Fatalf("owner applied before delivery succeeded: %v", appliedLabels)
+	}
+
+	// Reopening writable without ApplyRequests owner MUST fail closed.
+	if cNoOwner, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-no-owner",
+		AdmitWrite: func(context.Context, Write) error { return nil },
+	}, false); err == nil {
+		_ = cNoOwner.Close()
+		t.Fatal("writable reopen with pending hostreq outbox succeeded without ApplyRequests owner")
+	}
+
+	// 2. Reopen with ambiguous acknowledgement: owner applies once, returns error,
+	// so outbox row remains; next reopen delivers the exact same HostRequest.ID,
+	// causing zero duplicate effects and clearing the outbox.
+	mode = "ambiguous-ack"
+	if cAmbig, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-reopen-1",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: ownerApply,
+	}, false); err == nil {
+		_ = cAmbig.Close()
+		t.Fatal("expected ambiguous-ack reopen to surface delivery error")
+	}
+	if !slices.Equal(appliedLabels, []string{"survives-crash"}) || len(seenIDs) != 1 {
+		t.Fatalf("after ambiguous-ack: labels=%v seenIDs=%v", appliedLabels, seenIDs)
+	}
+
+	mode = "ok"
+	cRecover, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-reopen-2",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: ownerApply,
+	}, false)
+	if err != nil {
+		t.Fatalf("recovery reopen failed: %v", err)
+	}
+	_ = cRecover.Close()
+	if !slices.Equal(appliedLabels, []string{"survives-crash"}) || len(seenIDs) != 1 {
+		t.Fatalf("recovery duplicated or changed HostRequest.ID: labels=%v seenIDs=%v", appliedLabels, seenIDs)
+	}
+	for id, count := range seenIDs {
+		if count != 2 {
+			t.Fatalf("expected exactly 2 deliveries (ambiguous + recovery) for stable ID %s, got %d", id, count)
+		}
+	}
+
+	// 3. Subsequent reopen sees empty outbox (zero extra deliveries).
+	cClean, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-reopen-3",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: ownerApply,
+	}, false)
+	if err != nil {
+		t.Fatalf("clean reopen failed: %v", err)
+	}
+	_ = cClean.Close()
+	for id, count := range seenIDs {
+		if count != 2 {
+			t.Fatalf("outbox not cleared after recovery for %s: count=%d", id, count)
+		}
+	}
+
+	// 4. Retrying the original host-only OperationID ("d248-op-1") fails with
+	// AlreadyCommittedError and does not apply a duplicate request.
+	cRetry, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-op-1",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: ownerApply,
+	}, false)
+	if err != nil {
+		t.Fatalf("open retry: %v", err)
+	}
+	if err := cRetry.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "dup-retry"}}); err == nil {
+		t.Fatal("retried host-only OperationID unexpectedly succeeded")
+	}
+	_ = cRetry.Close()
+	if !slices.Equal(appliedLabels, []string{"survives-crash"}) {
+		t.Fatalf("retry duplicated owner effect: %v", appliedLabels)
 	}
 }
