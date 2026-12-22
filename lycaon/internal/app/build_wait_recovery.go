@@ -203,6 +203,13 @@ func (s *appLiveOutputSink) MaxSessionBytes() int64 {
 	return s.outputViews.MaxSessionBytes()
 }
 
+func (s *appLiveOutputSink) SessionRetainedBytes(ctx context.Context, sessionID string) int64 {
+	if s == nil || s.outputViews == nil {
+		return 0
+	}
+	return s.outputViews.SessionRetainedBytes(ctx, sessionID)
+}
+
 func (b *serveBuilder) listSessionIDs(ctx context.Context) ([]string, error) {
 	if b == nil || b.storage.Database == nil {
 		return nil, nil

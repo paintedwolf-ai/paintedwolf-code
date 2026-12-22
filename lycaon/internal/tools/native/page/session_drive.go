@@ -143,13 +143,20 @@ func snapshotHandlerWith(pages *pagesession.Registry, live LivePreview, capture 
 				ExactMappingValid: false,
 			}
 			meta := map[string]any{
-				"id":        in.ID,
-				"final_url": out.FinalURL,
-				"mime":      out.Mime,
-				"width":     out.Width,
-				"height":    out.Height,
+				"id":         in.ID,
+				"final_url":  out.FinalURL,
+				"mime":       out.Mime,
+				"width":      out.Width,
+				"height":     out.Height,
+				"live_pages": result.LivePages,
 			}
-			return tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(payload), origin, meta)
+			if result.RoutesActive > 0 {
+				meta["routes_active"] = result.RoutesActive
+			}
+			if result.Closed {
+				meta["closed"] = true
+			}
+			return tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(payload), origin, meta, tools.SingleJSONExportFacts{})
 		}
 		return string(payload), nil
 	}

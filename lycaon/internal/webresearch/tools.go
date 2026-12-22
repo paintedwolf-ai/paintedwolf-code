@@ -209,16 +209,38 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 			}
 		}
 		if hasSaveAs {
+			meta := map[string]any{
+				"query":        strings.TrimSpace(query),
+				"period":       result.Period,
+				"result_count": len(result.Results),
+			}
+			if result.Partial {
+				meta["partial"] = true
+			}
+			if len(result.ProvidersSkipped) > 0 {
+				meta["providers_skipped"] = result.ProvidersSkipped
+			}
+			if result.RepeatSearch {
+				meta["repeat_search"] = true
+			}
+			if result.FallbackEmptyCount > 0 {
+				meta["fallback_empty_count"] = result.FallbackEmptyCount
+			}
+			rows := int64(len(result.Results))
+			facts := tools.SingleJSONExportFacts{
+				ProducerTruncated: result.Partial,
+				Rows:              &rows,
+				PostFormat: func(s string) string {
+					return appendPeriodHint(appendSecretReceipt(ctx, s), query, period)
+				},
+			}
 			return tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(out), scratchexport.OriginInput{
 				Custody:           scratchexport.CustodyExternal,
 				ExternalUntrusted: true,
 				SourceTool:        SearchToolName,
 				SourceURLs:        hitURLs,
 				ExactMappingValid: true,
-			}, map[string]any{
-				"query":        strings.TrimSpace(query),
-				"result_count": len(result.Results),
-			})
+			}, meta, facts)
 		}
 		return appendPeriodHint(appendSecretReceipt(ctx, string(out)), query, period), nil
 	}); err != nil {

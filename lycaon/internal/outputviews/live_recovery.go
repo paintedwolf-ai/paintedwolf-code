@@ -33,6 +33,26 @@ func (m *Manager) MaxSessionBytes() int64 {
 	return m.maxSessionBytes
 }
 
+// SessionRetainedBytes returns the total durably retained bytes currently
+// charged to sessionID in session_output_views.
+func (m *Manager) SessionRetainedBytes(ctx context.Context, sessionID string) int64 {
+	if m == nil || m.database == nil {
+		return 0
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return 0
+	}
+	var used int64
+	if err := m.database.QueryRowContext(ctx, `SELECT COALESCE(SUM(retained_bytes), 0) FROM session_output_views WHERE session_id = ?`, sessionID).Scan(&used); err != nil {
+		return 0
+	}
+	if used < 0 {
+		return 0
+	}
+	return used
+}
+
 // RetainLiveEnded persists finalized screened job or terminal output files in
 // the existing blobstore and commits durable rows in session_output_views so
 // ended views survive restart and can be verified/repaired.
@@ -54,6 +74,17 @@ func (m *Manager) RetainLiveEnded(ctx context.Context, req bgprocess.LiveEndedRe
 	releasePin := bloblifecycle.AcquirePublication(m.dataDir)
 	defer releasePin()
 
+	type preparedLiveFile struct {
+		relPath  string
+		occKey   string
+		blobRel  string
+		shaHex   string
+		rep      string
+		complete int
+		size     int64
+	}
+	prepared := make([]preparedLiveFile, 0, len(req.Files))
+	var incomingTotal int64
 	for _, f := range req.Files {
 		liveFile := scratch.LiveOutputFile{Subdir: req.Subdir, HostID: req.HostID, Leaf: f.Leaf}
 		relPath, err := liveFile.Path()
@@ -77,9 +108,45 @@ func (m *Manager) RetainLiveEnded(ctx context.Context, req bgprocess.LiveEndedRe
 		if f.Complete {
 			completeInt = 1
 		}
-		occKey := "live:" + req.Subdir + ":" + req.HostID + ":" + f.Leaf
+		size := int64(len(f.Content))
+		incomingTotal += size
+		prepared = append(prepared, preparedLiveFile{
+			relPath:  relPath,
+			occKey:   "live:" + req.Subdir + ":" + req.HostID + ":" + f.Leaf,
+			blobRel:  blobRel,
+			shaHex:   shaHex,
+			rep:      rep,
+			complete: completeInt,
+			size:     size,
+		})
+	}
+
+	tx, err := m.database.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if m.maxSessionBytes > 0 {
+		var used int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(retained_bytes), 0) FROM session_output_views WHERE session_id = ?`, req.SessionID).Scan(&used); err != nil {
+			return err
+		}
+		var replacing int64
+		for _, pf := range prepared {
+			var prev int64
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(retained_bytes, 0) FROM session_output_views WHERE session_id = ? AND occurrence_key = ?`, req.SessionID, pf.occKey).Scan(&prev); err == nil {
+				replacing += prev
+			}
+		}
+		if used-replacing+incomingTotal > m.maxSessionBytes {
+			return fmt.Errorf("%w: %d + %d > %d", ErrQuotaExceeded, used-replacing, incomingTotal, m.maxSessionBytes)
+		}
+	}
+
+	for _, pf := range prepared {
 		rowID := uuid.NewString()
-		_, err = m.database.ExecContext(ctx, `
+		_, err = tx.ExecContext(ctx, `
 			INSERT INTO session_output_views (
 				host_id, session_id, project_id, occurrence_key, tool_name, tool_call_id,
 				rel_path, blob_rel_path, blob_sha256, representation, complete,
@@ -93,14 +160,19 @@ func (m *Manager) RetainLiveEnded(ctx context.Context, req bgprocess.LiveEndedRe
 				retained_bytes = excluded.retained_bytes,
 				original_bytes = excluded.original_bytes,
 				materialized = 1`,
-			rowID, req.SessionID, req.ProjectID, occKey, req.ToolName, req.ToolCall,
-			relPath, blobRel, shaHex, rep, completeInt,
-			int64(len(f.Content)), int64(len(f.Content)), "live_"+req.Subdir, now,
+			rowID, req.SessionID, req.ProjectID, pf.occKey, req.ToolName, req.ToolCall,
+			pf.relPath, pf.blobRel, pf.shaHex, pf.rep, pf.complete,
+			pf.size, pf.size, "live_"+req.Subdir, now,
 		)
 		if err != nil {
 			return err
 		}
-		m.deleteCachedStat(req.SessionID, relPath)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, pf := range prepared {
+		m.deleteCachedStat(req.SessionID, pf.relPath)
 	}
 	return nil
 }

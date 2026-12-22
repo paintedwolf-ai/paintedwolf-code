@@ -103,6 +103,9 @@ func TestWebSearchSaveAsControlledSelectionReplayAndPreflight(t *testing.T) {
 	if env.Saved.Path != "@scratch/results.json" {
 		t.Fatalf("saved.path = %q, want @scratch/results.json", env.Saved.Path)
 	}
+	if env.Saved.Rows == nil || *env.Saved.Rows != 2 {
+		t.Fatalf("saved.rows = %v, want 2", env.Saved.Rows)
+	}
 	if env.Query != "widget guide" || env.ResultCount != 2 {
 		t.Fatalf("unexpected envelope metadata: %+v", env)
 	}

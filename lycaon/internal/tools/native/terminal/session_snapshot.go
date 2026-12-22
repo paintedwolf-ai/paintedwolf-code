@@ -130,11 +130,36 @@ func SnapshotHandler(bg *bgprocess.Registry) tools.ToolHandler {
 				ExactMappingValid: false,
 			}
 			meta := map[string]any{
-				"id":      in.ID,
-				"observe": payload.Observe,
-				"running": payload.State.Running,
+				"id":        in.ID,
+				"observe":   payload.Observe,
+				"surface":   payload.Surface,
+				"running":   payload.State.Running,
+				"truncated": payload.Coverage.Truncated,
 			}
-			return tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(out), origin, meta)
+			if payload.State.ExitCode != nil {
+				meta["exit_code"] = *payload.State.ExitCode
+			}
+			if payload.Mime != "" {
+				meta["mime"] = payload.Mime
+			}
+			if payload.Width > 0 {
+				meta["width"] = payload.Width
+			}
+			if payload.Height > 0 {
+				meta["height"] = payload.Height
+			}
+			if payload.Report != nil {
+				if payload.BoundaryRefusal != "" {
+					meta["boundary_refusal"] = payload.BoundaryRefusal
+				}
+				if len(payload.SandboxRefusals) > 0 {
+					meta["sandbox_refusals"] = payload.SandboxRefusals
+				}
+			}
+			facts := tools.SingleJSONExportFacts{
+				ProducerTruncated: payload.Coverage.Truncated,
+			}
+			return tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(out), origin, meta, facts)
 		}
 		return string(out), nil
 	}

@@ -997,4 +997,13 @@ func TestUnsettledVerifyLifecycleFailsClosedOnUnknownInFlightState(t *testing.T)
 			t.Errorf("state %q: UnsettledVerifyLifecycle = (%v, %q), want (true, p2)", state, unsettled, handle)
 		}
 	}
+
+	// Terminal parent with surviving BackgroundJobs MUST NOT remain unsettled
+	// (no durable pending-verify owner exists for a terminal parent).
+	for _, terminal := range []string{"completed", "failed", "interrupted", "cancelled"} {
+		raw := `{"program_id":"p3","state":"` + terminal + `","background_jobs":[{"handle":"bg-surviving-1"}]}`
+		if unsettled, handle := native.UnsettledVerifyLifecycle(raw, tools.ToolContext{}); unsettled || handle != "" {
+			t.Errorf("terminal state %q with surviving background_jobs: got (%v, %q), want (false, \"\")", terminal, unsettled, handle)
+		}
+	}
 }

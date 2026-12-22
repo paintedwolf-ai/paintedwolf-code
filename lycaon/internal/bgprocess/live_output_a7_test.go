@@ -555,3 +555,89 @@ func sessionLiveBudgetTotalForTest(o *Output, sessionID string) int64 {
 	}
 	return total
 }
+
+type retainedBudgetSink struct {
+	*testLiveOutputSink
+	retainedBytes int64
+}
+
+func (s *retainedBudgetSink) SessionRetainedBytes(context.Context, string) int64 {
+	return s.retainedBytes
+}
+
+func TestLiveOutputBudgetReleasesOnFinalizationPruningAndContendsWithRetained(t *testing.T) {
+	ctx := t.Context()
+	outDir := t.TempDir()
+	baseSink := &testLiveOutputSink{dirs: map[string]string{"sess-b": outDir}, maxBytes: 100}
+	sink := &retainedBudgetSink{testLiveOutputSink: baseSink, retainedBytes: 60}
+	reg := newTestLiveReg(1024, sink, testProjectorWithLiterals())
+
+	proc := &Process{
+		Handle:              "job-budget-1",
+		SessionID:           "sess-b",
+		ProjectID:           "proj-1",
+		running:             true,
+		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+		processIOState:      processIOState{buffer: NewRingBuffer(1024), originTool: "command"},
+	}
+	// 80 bytes of output against 100 - 60 = 40 bytes remaining headroom must be clipped to <= 40 bytes.
+	proc.buffer.Append("stdout", []byte(strings.Repeat("x", 80)))
+	testutil.FailErr(t, "publish live under retained contention", reg.Output.publishLiveOutput(ctx, proc, false))
+	if got := reg.LiveOutputBudgetBytes("sess-b"); got > 40 || got == 0 {
+		t.Fatalf("live budget under 60B retained contention = %d, want (0, 40]", got)
+	}
+
+	// Finalizing successfully transfers ownership to outputviews and releases live budget.
+	reg.jobs.mu.Lock()
+	proc.running = false
+	proc.hasExit = true
+	proc.exitCode = 0
+	proc.reason = TerminationExited
+	proc.finishedAt = time.Now().UTC()
+	reg.jobs.mu.Unlock()
+	testutil.FailErr(t, "finalize live output", reg.Output.finalizeLiveOutput(ctx, proc))
+	if got := reg.LiveOutputBudgetBytes("sess-b"); got != 0 {
+		t.Fatalf("live budget after successful finalization = %d, want 0 (no double-charge)", got)
+	}
+
+	// Pruning a non-finalized completed handle from sessions releases its live budget.
+	reg.jobs.mu.Lock()
+	reg.jobs.maxRecent = 1
+	p1 := &Process{
+		Handle:              "job-prune-1",
+		SessionID:           "sess-b",
+		ProjectID:           "proj-1",
+		running:             false,
+		hasExit:             true,
+		finishedAt:          time.Now().UTC().Add(-2 * time.Minute),
+		processRuntimeState: processRuntimeState{done: make(chan struct{})},
+		processIOState:      processIOState{buffer: NewRingBuffer(1024), originTool: "command"},
+	}
+	p2 := &Process{
+		Handle:              "job-prune-2",
+		SessionID:           "sess-b",
+		ProjectID:           "proj-1",
+		running:             false,
+		hasExit:             true,
+		finishedAt:          time.Now().UTC().Add(-time.Minute),
+		processRuntimeState: processRuntimeState{done: make(chan struct{})},
+		processIOState:      processIOState{buffer: NewRingBuffer(1024), originTool: "command"},
+	}
+	reg.jobs.sessions["sess-b"] = map[string]*Process{p1.Handle: p1, p2.Handle: p2}
+	reg.jobs.mu.Unlock()
+
+	reg.Output.reserveLiveBudget("sess-b", p1.Handle, []LiveEndedFile{{Leaf: "output.txt", Content: []byte("hello")}}, 100)
+	reg.Output.recordLeafWritten("sess-b", p1.Handle, "output.txt", 5)
+	reg.Output.finishLiveBudgetReservation("sess-b", p1.Handle)
+	if got := reg.LiveOutputBudgetBytes("sess-b"); got != 5 {
+		t.Fatalf("pre-prune live budget = %d, want 5", got)
+	}
+
+	reg.jobs.mu.Lock()
+	reg.jobs.pruneCompletedLocked("sess-b")
+	reg.jobs.mu.Unlock()
+
+	testutil.WaitFor(t, "pruned handle releases live budget", func() bool {
+		return reg.LiveOutputBudgetBytes("sess-b") == 0
+	})
+}

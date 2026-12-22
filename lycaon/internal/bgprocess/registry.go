@@ -277,6 +277,7 @@ func (r *processTable) pruneCompletedLocked(sessionID string) {
 		handle     string
 		projectID  string
 		finishedAt time.Time
+		proc       *Process
 	}
 	var completed []completedJob
 	for handle, proc := range procs {
@@ -285,6 +286,7 @@ func (r *processTable) pruneCompletedLocked(sessionID string) {
 				handle:     handle,
 				projectID:  proc.ProjectID,
 				finishedAt: proc.finishedAt,
+				proc:       proc,
 			})
 		}
 	}
@@ -297,6 +299,16 @@ func (r *processTable) pruneCompletedLocked(sessionID string) {
 	for _, job := range completed[:len(completed)-r.maxRecent] {
 		delete(procs, job.handle)
 		r.cleanupHandleAuxLocked(sessionID, job.projectID, job.handle)
+		if job.proc != nil {
+			job.proc.liveOut.closed.Store(true)
+			releaseBudget := r.onLiveBudgetRelease
+			go func(p *Process, sid, h string) {
+				p.liveOut.stop()
+				if releaseBudget != nil {
+					releaseBudget(sid, h)
+				}
+			}(job.proc, sessionID, job.handle)
+		}
 		if fn := r.onHandleEvicted; fn != nil {
 			go fn(sessionID, job.handle)
 		}

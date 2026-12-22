@@ -197,6 +197,19 @@ func PublishSaveAsWithResponse(
 	})
 }
 
+// SingleJSONExportFacts carries authoritative producer framing facts for
+// PublishSingleJSONResponse so saved receipts distinguish producer truncation,
+// totals, row counts, and continuation from exporter clipping, and apply any
+// host post-formatting (such as redaction receipts or hints) uniformly across
+// normal delivery, saved envelopes, fallbacks, and replay.
+type SingleJSONExportFacts struct {
+	ProducerTruncated bool
+	OriginalTotal     *int64
+	Rows              *int64
+	Continuation      any
+	PostFormat        func(string) string
+}
+
 // PublishSingleJSONResponse implements the shared single-response publisher
 // path: hands the immutable screened JSON bytes from one producer invocation
 // directly to scratch publication before inline shortening. Transformed JSON
@@ -211,25 +224,41 @@ func PublishSingleJSONResponse(
 	rawJSON string,
 	origin scratchexport.OriginInput,
 	metadata map[string]any,
+	facts SingleJSONExportFacts,
 ) (string, error) {
 	// Never label a host-serialized JSON envelope as exact source by default.
 	origin.ExactMappingValid = false
 	for i := range origin.Ranges {
 		origin.Ranges[i].ExactMapping = false
 	}
+	applyPost := func(s string) string {
+		if facts.PostFormat != nil {
+			return facts.PostFormat(s)
+		}
+		return s
+	}
 	var formatted string
 	formatFn := func(receipt scratchexport.Receipt) (string, error) {
 		out, err := scratchexport.FormatSavedEnvelope(receipt, metadata)
-		if err == nil {
-			formatted = out
+		if err != nil {
+			return "", err
 		}
-		return out, err
+		out = applyPost(out)
+		formatted = out
+		return out, nil
 	}
 	fallbackFn := func(exportErr error) string {
-		return scratchexport.AttachExportFailure(rawJSON, rawDest, exportErr)
+		return applyPost(scratchexport.AttachExportFailure(rawJSON, rawDest, exportErr))
 	}
 	receipt, err := PublishSaveAsWithResponse(ctx, tc, rawDest, 0, origin, func(ceiling int64) (scratchexport.FramedPayload, error) {
-		return scratchexport.FrameJSONEnvelope(json.RawMessage(rawJSON), ceiling, false, nil, nil, nil)
+		return scratchexport.FrameJSONEnvelope(
+			json.RawMessage(rawJSON),
+			ceiling,
+			facts.ProducerTruncated,
+			facts.OriginalTotal,
+			facts.Rows,
+			facts.Continuation,
+		)
 	}, formatFn, fallbackFn)
 	if err != nil {
 		// If publication succeeded on disk and only durable outcome recording
@@ -239,14 +268,22 @@ func PublishSingleJSONResponse(
 			if formatted != "" {
 				return formatted, nil
 			}
-			return scratchexport.FormatSavedEnvelope(receipt, metadata)
+			out, fErr := scratchexport.FormatSavedEnvelope(receipt, metadata)
+			if fErr != nil {
+				return "", fErr
+			}
+			return applyPost(out), nil
 		}
 		return fallbackFn(err), nil
 	}
 	if formatted != "" {
 		return formatted, nil
 	}
-	return scratchexport.FormatSavedEnvelope(receipt, metadata)
+	out, fErr := scratchexport.FormatSavedEnvelope(receipt, metadata)
+	if fErr != nil {
+		return "", fErr
+	}
+	return applyPost(out), nil
 }
 
 // MapSaveAsReject translates a scratchexport error into a structured,

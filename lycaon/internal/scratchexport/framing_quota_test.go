@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"unicode/utf8"
 
@@ -103,5 +105,89 @@ func TestFrameTextUTF8Boundaries(t *testing.T) {
 func TestFrameJSONEnvelopeRefusesOversized(t *testing.T) {
 	if _, err := FrameJSONEnvelope(json.RawMessage(`{"a":123456}`), 5, false, nil, nil, nil); !errors.Is(err, ErrRecordTooLarge) {
 		t.Fatalf("oversized envelope err = %v, want ErrRecordTooLarge", err)
+	}
+}
+
+func TestSessionQuotaLiveDiskAccountingDeletionRestartAndTeardown(t *testing.T) {
+	ctx := t.Context()
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	dirs := map[string]string{"sess-a": rootA, "sess-b": rootB}
+	diskFn := func(_ context.Context, sessionID string) (int64, bool) {
+		dir, ok := dirs[sessionID]
+		if !ok {
+			return 0, false
+		}
+		n, err := MeasureScratchDirBytes(dir)
+		if err != nil {
+			return 0, false
+		}
+		return n, true
+	}
+
+	// Pre-existing files in sess-a (40 bytes) and sess-b (30 bytes), plus a
+	// private staged file under InternalDirName that must not be double-counted.
+	testutil.FailErr(t, "seed sess-a", os.WriteFile(filepath.Join(rootA, "pre.txt"), make([]byte, 40), 0o600))
+	testutil.FailErr(t, "seed sess-b", os.WriteFile(filepath.Join(rootB, "other.txt"), make([]byte, 30), 0o600))
+	stageDir := filepath.Join(rootA, filepath.FromSlash(stageSubdir))
+	testutil.FailErr(t, "mkdir stage", os.MkdirAll(stageDir, 0o700))
+	testutil.FailErr(t, "seed stage tmp", os.WriteFile(filepath.Join(stageDir, "inflight.tmp"), make([]byte, 25), 0o600))
+
+	q := NewSessionQuota(100)
+	q.SetDiskUsageFunc(diskFn)
+
+	// Existing occupied bytes are charged immediately; staged tmp is excluded.
+	availA, err := q.Available(ctx, "sess-a")
+	testutil.FailErr(t, "Available sess-a", err)
+	if availA != 60 {
+		t.Fatalf("Available(sess-a) = %d, want 60", availA)
+	}
+	availB, err := q.Available(ctx, "sess-b")
+	testutil.FailErr(t, "Available sess-b", err)
+	if availB != 70 {
+		t.Fatalf("Available(sess-b) = %d, want 70", availB)
+	}
+
+	// Concurrent reservations charge occupied + reserved once under maxBytes.
+	rel1, err := q.Reserve(ctx, "sess-a", "occ-1", 40)
+	testutil.FailErr(t, "Reserve occ-1", err)
+	if _, err := q.Reserve(ctx, "sess-a", "occ-over", 25); !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("over-limit reservation err = %v, want ErrQuotaExceeded", err)
+	}
+	// Commit occ-1 to disk and settle.
+	testutil.FailErr(t, "write occ-1", os.WriteFile(filepath.Join(rootA, "occ1.txt"), make([]byte, 40), 0o600))
+	testutil.FailErr(t, "Settle occ-1", q.Settle(ctx, "sess-a", "occ-1", 40))
+	rel1() // idempotent after settle
+	if avail, _ := q.Available(ctx, "sess-a"); avail != 20 {
+		t.Fatalf("Available after settle = %d, want 20", avail)
+	}
+
+	// Restart: fresh SessionQuota must NOT reset live charge on existing files.
+	restarted := NewSessionQuota(100)
+	restarted.SetDiskUsageFunc(diskFn)
+	if avail, _ := restarted.Available(ctx, "sess-a"); avail != 20 {
+		t.Fatalf("Available after restart = %d, want 20", avail)
+	}
+
+	// Deleting a file in sess-a reclaims bytes for sess-a without crediting sess-b.
+	testutil.FailErr(t, "remove pre.txt", os.Remove(filepath.Join(rootA, "pre.txt")))
+	if avail, _ := restarted.Available(ctx, "sess-a"); avail != 60 {
+		t.Fatalf("Available after delete = %d, want 60", avail)
+	}
+	if avail, _ := restarted.Available(ctx, "sess-b"); avail != 70 {
+		t.Fatalf("sess-b credited by sess-a delete: got %d, want 70", avail)
+	}
+
+	// Clearing sess-a reclaims all committed bytes for sess-a.
+	testutil.FailErr(t, "remove occ1.txt", os.Remove(filepath.Join(rootA, "occ1.txt")))
+	if avail, _ := restarted.Available(ctx, "sess-a"); avail != 100 {
+		t.Fatalf("Available after clear = %d, want 100", avail)
+	}
+
+	// Teardown via Service.ForgetSession removes in-memory quota state cleanly.
+	svc := NewService(restarted, nil)
+	svc.ForgetSession("sess-a")
+	if restarted.Used("sess-a") != 0 || restarted.Reserved("sess-a") != 0 {
+		t.Fatalf("ForgetSession left quota state: used=%d reserved=%d", restarted.Used("sess-a"), restarted.Reserved("sess-a"))
 	}
 }

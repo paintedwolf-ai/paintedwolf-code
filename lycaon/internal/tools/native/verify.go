@@ -100,6 +100,17 @@ func publishVerifySaveAs(ctx context.Context, tc tools.ToolContext, saveAs, raw 
 	// does not decode as ProgramOutcome, distinguish settled from running when
 	// a handle remains, and retain the actual result/job handle ahead of ProgramID.
 	if unsettled, handle := UnsettledVerifyLifecycle(raw, tc); unsettled {
+		if metaDir := strings.TrimSpace(tc.Host.SessionScratchExportMetaDir); metaDir != "" {
+			if programID := verifyProgramID(raw, tc); programID != "" {
+				if _, hasOwner, loadErr := scratchexport.LoadPendingVerifyBinding(metaDir, programID); loadErr != nil || !hasOwner {
+					err := loadErr
+					if err == nil {
+						err = scratchexport.ErrOutcomePersistence
+					}
+					return scratchexport.AttachPendingExportFailure(raw, saveAs, err), nil
+				}
+			}
+		}
 		return attachPendingVerifySaveAs(raw, saveAs, handle), nil
 	}
 	origin := scratchexport.OriginInput{
@@ -109,11 +120,55 @@ func publishVerifySaveAs(ctx context.Context, tc tools.ToolContext, saveAs, raw 
 		ExactMappingValid: false,
 	}
 	meta := map[string]any{"tool": "verify"}
+	var facts tools.SingleJSONExportFacts
+	var prog command.ProgramOutcome
+	if json.Unmarshal([]byte(raw), &prog) == nil {
+		if prog.State != "" {
+			meta["state"] = prog.State
+		}
+		if prog.Outcome != "" {
+			meta["outcome"] = prog.Outcome
+		}
+		if prog.Status != 0 {
+			meta["status"] = prog.Status
+		}
+		if prog.StopCode != "" {
+			meta["stop_code"] = prog.StopCode
+		}
+		if prog.Truncated {
+			meta["truncated"] = true
+			facts.ProducerTruncated = true
+		}
+		if len(prog.BackgroundJobs) > 0 {
+			meta["background_jobs"] = prog.BackgroundJobs
+		}
+	}
 	if tc.Effects.Out != nil && tc.Effects.Out.SourceRun != nil {
 		meta["verdict"] = tc.Effects.Out.SourceRun.Verdict
 		meta["exit_code"] = tc.Effects.Out.SourceRun.ExitCode
 	}
-	return tools.PublishSingleJSONResponse(ctx, tc, saveAs, raw, origin, meta)
+	return tools.PublishSingleJSONResponse(ctx, tc, saveAs, raw, origin, meta, facts)
+}
+
+func verifyProgramID(raw string, tc tools.ToolContext) string {
+	if tc.Effects.Out != nil && tc.Effects.Out.CommandProgram != nil {
+		if id := strings.TrimSpace(tc.Effects.Out.CommandProgram.ID); id != "" {
+			return id
+		}
+	}
+	var prog command.ProgramOutcome
+	if json.Unmarshal([]byte(raw), &prog) == nil {
+		if id := strings.TrimSpace(prog.ProgramID); id != "" {
+			return id
+		}
+	}
+	var running command.RunningProgramResult
+	if json.Unmarshal([]byte(raw), &running) == nil {
+		if id := strings.TrimSpace(running.ProgramID); id != "" {
+			return id
+		}
+	}
+	return ""
 }
 
 // isUnsettledLifecycleState classifies non-empty lifecycle states using the
@@ -129,8 +184,8 @@ func isUnsettledLifecycleState(s string) bool {
 
 // UnsettledVerifyLifecycle reports whether a verify response represents an
 // unsettled (parked, held, running, or background) operation and returns the
-// authoritative result/job handle ahead of ProgramID. A settled operation whose
-// Process.Running is false never remains pending merely because a handle is set.
+// authoritative result/job handle ahead of ProgramID. A terminal parent program
+// never remains pending merely because surviving background jobs or handles exist.
 func UnsettledVerifyLifecycle(raw string, tc tools.ToolContext) (bool, string) {
 	unsettled := false
 	var running command.RunningProgramResult
@@ -152,10 +207,8 @@ func UnsettledVerifyLifecycle(raw string, tc tools.ToolContext) (bool, string) {
 	if runningDecoded && isUnsettledLifecycleState(running.State) {
 		unsettled = true
 	}
-	if progDecoded {
-		if isUnsettledLifecycleState(prog.State) || len(prog.BackgroundJobs) > 0 {
-			unsettled = true
-		}
+	if progDecoded && isUnsettledLifecycleState(prog.State) {
+		unsettled = true
 	}
 	if !unsettled {
 		return false, ""
