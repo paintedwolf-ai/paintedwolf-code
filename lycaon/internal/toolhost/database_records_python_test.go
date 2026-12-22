@@ -83,10 +83,10 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
 	t.Cleanup(func() { f.Boundary.SetProfileSource(nil) })
 
-	tc := tools.ToolContext{
-		Identity: tools.Identity{SessionID: "sess-parity", Agent: "records-parity"},
-		Host:     tools.HostState{Databases: frame},
-	}
+	var tc tools.ToolContext
+	tc.Identity.SessionID = "sess-parity"
+	tc.Identity.Agent = "records-parity"
+	tc.Host.Databases = frame
 
 	reach := toolreach.Offered([]string{"command", "python"}).WithSchemas(map[string]map[string]any{
 		"command": {"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}},
@@ -213,7 +213,7 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 			if cmdStop.DatabaseRecovery != nil {
 				cmdRec, cmdOK := cmdStop.DatabaseRecovery(ctx, "sess-parity", "records-parity")
 				pyRec, pyOK := pyStop.DatabaseRecovery(ctx, "sess-parity", "records-parity")
-				if cmdOK != pyOK || cmdRec.Namespace != pyRec.Namespace || cmdRec.Relation != pyRec.Relation || cmdRec.Operand != pyRec.Operand || !slices.Equal(cmdRec.Roots, pyRec.Roots) {
+				if cmdOK != pyOK || cmdRec.Namespace != pyRec.Namespace || cmdRec.Relation != pyRec.Relation || cmdRec.Discovery != pyRec.Discovery || !slices.Equal(cmdRec.Roots, pyRec.Roots) {
 					t.Fatalf("recovery facts differ:\ncmd=(%+v, %v)\npy=(%+v, %v)", cmdRec, cmdOK, pyRec, pyOK)
 				}
 			}
