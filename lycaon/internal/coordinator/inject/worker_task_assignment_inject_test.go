@@ -161,3 +161,91 @@ func TestRenderWorkerTaskAssignmentLinkedCheckoutOrientation(t *testing.T) {
 		t.Fatalf("missing linked checkout orientation in assignment:\n%s", out)
 	}
 }
+
+func TestWorkerCharterValuesReachEveryReaderWholeAndOnce(t *testing.T) {
+	renderer := testInjectRenderer(t)
+	charter := api.WorkerTaskCharter{
+		Goal:          "primary-goal-token",
+		KnownFacts:    []string{"known-fact-token"},
+		Constraints:   []string{"constraint-token"},
+		DoneWhen:      []string{"done-when-token"},
+		ContextRefs:   []string{"context-ref-token"},
+		SharedContext: "shared-context-token",
+		Supplement: &api.WorkerTaskCharter{
+			Goal:          "supplement-goal-token",
+			KnownFacts:    []string{"supplement-fact-token"},
+			Constraints:   []string{"supplement-constraint-token"},
+			DoneWhen:      []string{"supplement-done-token"},
+			ContextRefs:   []string{"supplement-ref-token"},
+			SharedContext: "supplement-shared-token",
+		},
+	}
+	values := []string{
+		"primary-goal-token", "known-fact-token", "constraint-token",
+		"done-when-token", "context-ref-token", "shared-context-token",
+		"supplement-goal-token", "supplement-fact-token", "supplement-constraint-token",
+		"supplement-done-token", "supplement-ref-token", "supplement-shared-token",
+	}
+
+	assignment, err := RenderWorkerTaskAssignment(t.Context(), renderer, WorkerTaskAssignmentInput{
+		Reader: testWorkerReader(t), SessionID: "sess-charter", ProjectDir: t.TempDir(),
+		Charter: charter, AgentType: "implementer", WorkerJobID: "job-charter",
+		Scope: api.TaskScope{Mode: api.TaskScopeModeRead},
+	})
+	testutil.FailErr(t, "RenderWorkerTaskAssignment", err)
+
+	round := RenderWorkerRoundBlock(t.Context(), renderer, "sess-charter", WorkerRoundFrame{
+		Ordinal: 1, Charter: charter,
+	})
+	if round.Messages == "" {
+		t.Fatal("RenderWorkerRoundBlock produced empty messages")
+	}
+
+	for name, rendered := range map[string]string{"assignment": assignment, "round": round.Messages} {
+		for _, v := range values {
+			if count := strings.Count(rendered, v); count != 1 {
+				t.Fatalf("%s: value %q appeared %d times, want 1\n%s", name, v, count, rendered)
+			}
+		}
+	}
+
+	empty, err := RenderWorkerCharter(t.Context(), renderer, api.WorkerTaskCharter{})
+	testutil.FailErr(t, "RenderWorkerCharter empty", err)
+	if empty != "" {
+		t.Fatalf("empty charter rendered %q", empty)
+	}
+}
+
+func TestCutListsCarryCountsThroughRealProducers(t *testing.T) {
+	renderer := testInjectRenderer(t)
+	facts := make([]string, MaxCharterItems+3)
+	for i := range facts {
+		facts[i] = fmt.Sprintf("fact-%03d", i)
+	}
+	out, err := RenderWorkerTaskAssignment(t.Context(), renderer, WorkerTaskAssignmentInput{
+		Reader: testWorkerReader(t), SessionID: "sess-cut", ProjectDir: t.TempDir(),
+		Charter:   api.WorkerTaskCharter{Goal: "g", DoneWhen: []string{"d"}, KnownFacts: facts},
+		AgentType: "implementer", WorkerJobID: "job-cut",
+		Scope: api.TaskScope{Mode: api.TaskScopeModeRead},
+	})
+	testutil.FailErr(t, "RenderWorkerTaskAssignment", err)
+	for _, want := range []string{fmt.Sprintf("%d", MaxCharterItems), fmt.Sprintf("%d", MaxCharterItems+3), "3"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("assignment missing cut-list count %q:\n%s", want, out)
+		}
+	}
+
+	over := 65
+	checklist := make([]string, over)
+	for i := range checklist {
+		checklist[i] = fmt.Sprintf("step-%03d", i)
+	}
+	legOut, err := RenderWorkerLegInject(t.Context(), renderer, testWorkerReader(t), "sess-leg-cut", WorkerLegContext{
+		LegID: "leg-1", AgentType: "implementer", WorkflowID: "implement", PhaseID: "execute",
+		Checklist: checklist,
+	})
+	testutil.FailErr(t, "RenderWorkerLegInject", err)
+	if !strings.Contains(legOut, "64") || !strings.Contains(legOut, "1") {
+		t.Fatalf("worker-leg missing cut-list counts:\n%s", legOut)
+	}
+}

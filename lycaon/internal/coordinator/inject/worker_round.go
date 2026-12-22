@@ -24,14 +24,31 @@ type WorkerRoundFrame struct {
 	EarlierResults []string
 }
 
+// RenderWorkerCharter renders one worker charter through the pack's
+// worker-charter template.
+func RenderWorkerCharter(ctx context.Context, renderer *prompts.InjectRenderer, charter api.WorkerTaskCharter) (string, error) {
+	rows := spawn.CharterRows(charter)
+	if renderer == nil || len(rows) == 0 {
+		return "", nil
+	}
+	rendered, err := renderer.Render(ctx, "worker-charter", map[string]any{"charter": rows})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(rendered), nil
+}
+
 // RenderWorkerRoundBlock renders host framing for the round and, as a
 // separate part, the charter and instructions the coordinator wrote.
 func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, frame WorkerRoundFrame) WorkerMessagesBlock {
-	brief := ""
-	if frame.Charter.Goal != "" {
-		brief = spawn.FormatCharter(frame.Charter)
+	if renderer == nil {
+		return WorkerMessagesBlock{}
 	}
-	if renderer == nil || (brief == "" && len(frame.Instructions) == 0) {
+	brief, err := RenderWorkerCharter(ctx, renderer, frame.Charter)
+	if err != nil {
+		return WorkerMessagesBlock{}
+	}
+	if brief == "" && len(frame.Instructions) == 0 {
 		return WorkerMessagesBlock{}
 	}
 	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerRound, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, map[string]any{

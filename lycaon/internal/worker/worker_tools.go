@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workeridentity"
@@ -132,7 +131,11 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		charter := w.Charter
 		if job.Goal != "" {
 			charter = api.WorkerTaskCharter{Goal: job.Goal}
-			prompt = spawn.FormatCharter(charter) + "\n\n" + job.Instructions
+			rendered, err := renderTaskCharter(ctx, charter)
+			if err != nil {
+				return "", "", err
+			}
+			prompt = rendered + "\n\n" + job.Instructions
 		}
 		// A worker started without a charter works toward its instruction.
 		if charter.Goal == "" {

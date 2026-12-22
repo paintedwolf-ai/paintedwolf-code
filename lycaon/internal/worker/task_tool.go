@@ -108,7 +108,10 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err != nil {
 			return "", err
 		}
-		prompt := spawn.FormatCharter(brief)
+		prompt, err := renderTaskCharter(ctx, brief)
+		if err != nil {
+			return "", err
+		}
 		files := parseTaskFilesArg(args)
 		normalizedScope := identity.Scope
 		scopePtr := &normalizedScope

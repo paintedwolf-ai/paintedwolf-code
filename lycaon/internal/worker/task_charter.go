@@ -1,14 +1,36 @@
 package worker
 
 import (
+	"context"
 	"strings"
-
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+var (
+	defaultCharterRendererOnce sync.Once
+	defaultCharterRenderer     *prompts.InjectRenderer
+)
+
+func renderTaskCharter(ctx context.Context, charter api.WorkerTaskCharter) (string, error) {
+	rows := spawn.CharterRows(charter)
+	if len(rows) == 0 {
+		return "", nil
+	}
+	defaultCharterRendererOnce.Do(func() {
+		defaultCharterRenderer = prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	})
+	rendered, err := defaultCharterRenderer.Render(ctx, "worker-charter", map[string]any{"charter": rows})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(rendered), nil
+}
 
 func parseTaskCharter(args map[string]any) (api.WorkerTaskCharter, error) {
 	raw, ok := args["brief"].(map[string]any)
@@ -130,7 +152,7 @@ func plannedTaskCharter(planned *api.WorkerTaskCharter, args map[string]any) (ap
 		if err != nil {
 			return charter, err
 		}
-		charter.SharedContext += "\n\nCoordinator supplement:\n" + spawn.FormatCharter(supplemental)
+		charter.Supplement = &supplemental
 	} else if value, exists := args["shared_context"]; exists {
 		text, ok := value.(string)
 		if !ok || len(text) > 8192 {
@@ -138,7 +160,11 @@ func plannedTaskCharter(planned *api.WorkerTaskCharter, args map[string]any) (ap
 		}
 		charter.SharedContext += "\n\n" + guidance.StripHostBlocks(text)
 	}
-	if len(charter.SharedContext) > 16384 {
+	combinedContextBytes := len(charter.SharedContext)
+	if charter.Supplement != nil {
+		combinedContextBytes += len(charter.Supplement.SharedContext)
+	}
+	if combinedContextBytes > 16384 {
 		return charter, invalidTaskCharter("shared_context", "combined_context_too_long")
 	}
 	return charter, nil

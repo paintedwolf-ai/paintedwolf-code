@@ -18,6 +18,7 @@ var structuralInjectAllowlist = []string{
 	"scan-guidance-ephemeral",
 	"synthesis-evidence",
 	"view-context",
+	"worker-charter",
 	"worker-messages",
 	"worker-round",
 }

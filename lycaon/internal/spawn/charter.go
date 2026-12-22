@@ -1,7 +1,6 @@
 package spawn
 
 import (
-	"strings"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -20,31 +19,26 @@ func TaskCharterRunes(charter api.WorkerTaskCharter) int {
 	return total
 }
 
-// FormatCharter is the text of a worker's task charter: every prompt and
-// frame that shows a charter shows this rendering of it.
-func FormatCharter(charter api.WorkerTaskCharter) string {
-	var out strings.Builder
-	out.WriteString("Goal:\n")
-	out.WriteString(charter.Goal)
-	for _, section := range []struct {
-		title string
-		items []string
-	}{
-		{title: "Known facts", items: charter.KnownFacts},
-		{title: "Constraints", items: charter.Constraints},
-		{title: "Done when", items: charter.DoneWhen},
-		{title: "Context references", items: charter.ContextRefs},
-	} {
-		if len(section.items) == 0 {
-			continue
+// CharterRows maps a worker task charter (and its optional coordinator
+// supplement) into template rows for partials/worker-charter.md.
+func CharterRows(charter api.WorkerTaskCharter) []map[string]any {
+	if charter.Goal == "" && charter.Supplement == nil {
+		return nil
+	}
+	row := func(c api.WorkerTaskCharter, supplement bool) map[string]any {
+		return map[string]any{
+			"goal":           c.Goal,
+			"known_facts":    c.KnownFacts,
+			"constraints":    c.Constraints,
+			"done_when":      c.DoneWhen,
+			"context_refs":   c.ContextRefs,
+			"shared_context": c.SharedContext,
+			"supplement":     supplement,
 		}
-		out.WriteString("\n\n")
-		out.WriteString(section.title)
-		out.WriteString(":\n- ")
-		out.WriteString(strings.Join(section.items, "\n- "))
 	}
-	if charter.SharedContext != "" {
-		out.WriteString("\n\nShared context:\n" + charter.SharedContext)
+	rows := []map[string]any{row(charter, false)}
+	if charter.Supplement != nil && charter.Supplement.Goal != "" {
+		rows = append(rows, row(*charter.Supplement, true))
 	}
-	return out.String()
+	return rows
 }

@@ -80,12 +80,13 @@ const (
 
 // WorkerTaskCharter is a bounded worker assignment.
 type WorkerTaskCharter struct {
-	SharedContext string   `json:"shared_context,omitempty"`
-	Goal          string   `json:"goal"`
-	KnownFacts    []string `json:"known_facts,omitempty"`
-	Constraints   []string `json:"constraints,omitempty"`
-	DoneWhen      []string `json:"done_when"`
-	ContextRefs   []string `json:"context_refs,omitempty"`
+	SharedContext string             `json:"shared_context,omitempty"`
+	Goal          string             `json:"goal"`
+	KnownFacts    []string           `json:"known_facts,omitempty"`
+	Constraints   []string           `json:"constraints,omitempty"`
+	DoneWhen      []string           `json:"done_when"`
+	ContextRefs   []string           `json:"context_refs,omitempty"`
+	Supplement    *WorkerTaskCharter `json:"supplement,omitempty"`
 }
 
 // TaskScopeFromArgs reads scope out of task() tool args. Absent scope is read mode.

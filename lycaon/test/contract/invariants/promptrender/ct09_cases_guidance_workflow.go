@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -50,7 +51,7 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 		indexKnob("blueprint", []string{"blueprint_approval", "blueprint_approval.status == \"approved\""}, []string{"none", "approved", "invalid"}),
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"no", "yes"}),
 		indexKnob("request", []string{"request", "request.text", "request.source"}, []string{"none", "status", "text"}),
-		indexKnob("roster", []string{"excluded_agents"}, []string{"none", "web-off", "web-off-coordinator"}),
+		indexKnob("roster", []string{"excluded_agents", "agent.code", "agent.declared_lanes"}, []string{"none", "web-off-coordinator", "no-workspace", "repo-empty", "lane-mismatch"}),
 		indexKnob("feedback", []string{"pending_feedback", "pending_feedback.prompt"}, []string{"none", "open", "prompt"}),
 		indexKnob("report", []string{"report_document_enabled", "report_rating"}, []string{"none", "unrated", "rated"}),
 		indexKnob("advance", []string{"phase_exit.coordinator_advances"}, []string{"host", "coordinator"}),
@@ -133,11 +134,20 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 				runCtx.Request = &api.WorkflowRequestState{Status: "active", Text: "Draft the plan", Source: "user", Sequence: 1}
 			}
 			var roster *inject.AgentRoster
-			// The declared rosters name agents ResolveAgentRoster excludes with web
-			// search off: a non-worker and an external-source worker.
-			declared := [][]string{nil, {"skeptic", "web-researcher"}, {"skeptic", "web-researcher", "coordinator"}}[knobValue[int](knobs, set, "roster")]
-			if declared != nil {
-				r := inject.ResolveAgentRoster(cr.state.TurnProfile.SurfaceID, declared, cr.state.RootCount, false, false)
+			// Each arm resolves through ResolveAgentRoster so every exclusion
+			// code in active-workflow.md renders from the real producer.
+			switch knobValue[int](knobs, set, "roster") {
+			case 1:
+				r := inject.ResolveAgentRoster(cr.state.TurnProfile.SurfaceID, []string{"skeptic", "web-researcher", "coordinator"}, cr.state.RootCount, false, false)
+				roster = &r
+			case 2:
+				r := inject.ResolveAgentRoster(cr.state.TurnProfile.SurfaceID, []string{"implementer", "web-researcher"}, 0, false, true)
+				roster = &r
+			case 3:
+				r := inject.ResolveAgentRoster(cr.state.TurnProfile.SurfaceID, []string{"implementer", "repo-researcher"}, 1, true, true)
+				roster = &r
+			case 4:
+				r := inject.ResolveAgentRoster(spawn.SurfaceImplementDispatch, []string{"implementer", "plan-writer"}, 1, false, true)
 				roster = &r
 			}
 			switch knobValue[int](knobs, set, "feedback") {

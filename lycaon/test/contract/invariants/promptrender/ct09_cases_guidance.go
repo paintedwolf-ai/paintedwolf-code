@@ -80,6 +80,7 @@ func newGuidanceCaseEnv(ctx context.Context, s *Stock) (*guidanceCaseEnv, error)
 // guidanceCaseBuilders build each producer's cases from the stock recipients.
 var guidanceCaseBuilders = []func(context.Context, *guidanceCaseEnv) ([]guidanceCase, error){
 	viewContextCases,
+	workerCharterCases,
 	workerRoundCases,
 	scanGuidanceCases,
 	rejectCases,
