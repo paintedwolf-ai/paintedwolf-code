@@ -31,15 +31,7 @@ const (
 // RootEffectsReader is the single-snapshot root-effect query implemented by
 // *sourceledger.History.
 type RootEffectsReader interface {
-	QueryRootEffects(
-		ctx context.Context,
-		projectID string,
-		branch sourcebranch.ID,
-		rootID string,
-		heldEpoch string,
-		afterSeq int64,
-		limit int,
-	) (sourceledger.RootEffectsSnapshot, error)
+	QueryRootEffects(ctx context.Context, q sourceledger.RootEffectsQuery) (sourceledger.RootEffectsSnapshot, error)
 }
 
 // RootConfig scopes source-ledger relation readers to one visible root database.

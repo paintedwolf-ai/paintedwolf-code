@@ -57,7 +57,7 @@ func migrateSourceHistoryEpoch(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE source_effects
 		SET change_class = CASE
-			WHEN entry_kind = 'link' AND op != 'delete' THEN 'symlink_replace'
+			WHEN entry_kind = 'link' AND op = 'write' THEN 'symlink_replace'
 			WHEN op = 'create' THEN 'create'
 			WHEN op = 'delete' THEN 'delete'
 			WHEN op = 'rename' THEN 'rename'

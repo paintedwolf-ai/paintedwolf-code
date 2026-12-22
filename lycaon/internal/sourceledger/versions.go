@@ -57,6 +57,7 @@ var ErrVersionUnavailable = errors.New("source version unavailable")
 // RestorableVersion holds one immutable state and its exact on-disk bytes.
 type RestorableVersion struct {
 	ID, FileID, ProjectID, RootID, Path, State, SHA256 string
+	BranchID                                           sourcebranch.ID
 	Content                                            []byte
 }
 
@@ -85,6 +86,7 @@ func (s *History) ReadRestorableVersion(
 	}
 	out := RestorableVersion{
 		ID: row.ID, FileID: row.FileID, ProjectID: row.ProjectID,
+		BranchID: sourcebranch.ID(row.BranchID),
 		RootID: row.RootID, Path: row.Path, State: row.State,
 		SHA256: row.ContentSha256,
 	}

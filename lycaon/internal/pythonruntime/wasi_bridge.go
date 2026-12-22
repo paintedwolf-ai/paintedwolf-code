@@ -365,7 +365,7 @@ func (w *WorkspaceSysFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 	}
 	if !isWrite {
 		if vErr := w.maybeMaterializeVersion(rel); vErr != 0 {
-			w.recordOutcome(opID, ErrnoNoEnt)
+			w.recordOutcome(opID, ErrnoENOENT)
 			return nil, vErr
 		}
 	}
@@ -403,7 +403,7 @@ func (w *WorkspaceSysFS) Stat(p string) (sys.Stat_t, experimentalsys.Errno) {
 		return sys.Stat_t{}, sysErr
 	}
 	if vErr := w.maybeMaterializeVersion(rel); vErr != 0 {
-		w.recordOutcome(opID, ErrnoNoEnt)
+		w.recordOutcome(opID, ErrnoENOENT)
 		return sys.Stat_t{}, vErr
 	}
 	st, errno := w.adapter.Stat(w.ctx, rel)
@@ -425,7 +425,7 @@ func (w *WorkspaceSysFS) Lstat(p string) (sys.Stat_t, experimentalsys.Errno) {
 		return sys.Stat_t{}, sysErr
 	}
 	if vErr := w.maybeMaterializeVersion(rel); vErr != 0 {
-		w.recordOutcome(opID, ErrnoNoEnt)
+		w.recordOutcome(opID, ErrnoENOENT)
 		return sys.Stat_t{}, vErr
 	}
 	st, errno := w.adapter.Lstat(w.ctx, rel)
