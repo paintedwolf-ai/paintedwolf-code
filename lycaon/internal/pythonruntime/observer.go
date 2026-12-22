@@ -145,9 +145,8 @@ type OperationObserver interface {
 // StopLatch atomically latches the first terminal host stop, seals all
 // registered guest output writers, and cancels guest execution.
 type StopLatch struct {
-	stopped atomic.Bool
 	mu      sync.Mutex
-	stop    *TerminalStop
+	stop    atomic.Pointer[TerminalStop]
 	cancel  context.CancelFunc
 	sealers []func()
 	now     func() time.Time
@@ -181,7 +180,7 @@ func (l *StopLatch) RegisterSealer(fn func()) {
 		return
 	}
 	l.mu.Lock()
-	if l.stopped.Load() {
+	if l.Stopped() {
 		l.mu.Unlock()
 		fn()
 		return
@@ -194,16 +193,17 @@ func (l *StopLatch) RegisterSealer(fn func()) {
 // registered output streams, and cancels guest execution. Returns true only
 // for the first trigger.
 func (l *StopLatch) Trigger(stop TerminalStop) bool {
-	if !l.stopped.CompareAndSwap(false, true) {
+	l.mu.Lock()
+	if l.Stopped() {
+		l.mu.Unlock()
 		return false
 	}
-	l.mu.Lock()
 	if stop.LatchedAt.IsZero() && l.now != nil {
 		stop.LatchedAt = l.now().UTC()
 	}
-	copied := stop
-	l.stop = &copied
-	sealers := append([]func(){}, l.sealers...)
+	l.stop.Store(&stop)
+	sealers := l.sealers
+	l.sealers = nil
 	cancel := l.cancel
 	l.mu.Unlock()
 
@@ -218,17 +218,16 @@ func (l *StopLatch) Trigger(stop TerminalStop) bool {
 
 // Stopped reports whether a terminal stop has been latched.
 func (l *StopLatch) Stopped() bool {
-	return l.stopped.Load()
+	return l.stop.Load() != nil
 }
 
 // Stop returns a copy of the latched TerminalStop, or nil if not stopped.
 func (l *StopLatch) Stop() *TerminalStop {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.stop == nil {
+	stop := l.stop.Load()
+	if stop == nil {
 		return nil
 	}
-	copied := *l.stop
+	copied := *stop
 	return &copied
 }
 

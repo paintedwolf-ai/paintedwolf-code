@@ -67,6 +67,47 @@ func TestStopLatchAndSealedWriter(t *testing.T) {
 	}
 }
 
+func TestStopLatchPublishesCauseBeforeSealers(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	latch := NewStopLatch(cancel)
+	stamping, resume := make(chan struct{}), make(chan struct{})
+	latch.now = func() time.Time {
+		close(stamping)
+		<-resume
+		return time.Unix(1, 0)
+	}
+	sealed := make(chan *TerminalStop, 3)
+	seal := func() {
+		sealed <- latch.Stop()
+		if latch.Trigger(TerminalStop{Code: policycode.PythonCancelled}) {
+			t.Error("a sealer replaced the first stop")
+		}
+	}
+	latch.RegisterSealer(seal)
+	done := make(chan bool, 1)
+	go func() { done <- latch.Trigger(TerminalStop{Code: policycode.PythonWorkLimitExceeded}) }()
+	<-stamping
+	premature := latch.Stopped()
+	registered := make(chan struct{})
+	go func() {
+		latch.RegisterSealer(seal)
+		close(registered)
+	}()
+	close(resume)
+	<-registered
+	won := <-done
+	latch.RegisterSealer(seal)
+	if premature || !won || ctx.Err() == nil || len(sealed) != 3 {
+		t.Fatalf("premature=%v won=%v cancelled=%v sealed=%d", premature, won, ctx.Err(), len(sealed))
+	}
+	for range 3 {
+		if cause := <-sealed; cause == nil || cause.Code != policycode.PythonWorkLimitExceeded || cause.LatchedAt.IsZero() {
+			t.Fatalf("sealer observed incomplete cause: %+v", cause)
+		}
+	}
+}
+
 func TestSealedWriterOutputLimit(t *testing.T) {
 	_, cancel := context.WithCancel(context.Background())
 	defer cancel()
