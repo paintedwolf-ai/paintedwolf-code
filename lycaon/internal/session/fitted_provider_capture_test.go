@@ -492,14 +492,15 @@ func assertProgressLive(t *testing.T, h fittedSessionHarness, req modelcall.Comp
 	}
 }
 
-func runHostContinuation(t *testing.T, h fittedSessionHarness) fittedMetrics {
+func runHostContinuation(t *testing.T, h fittedSessionHarness) modelcall.CompletionRequest {
 	t.Helper()
-	_, err := h.mgr.Submissions.PromptHostTurn(t.Context(), h.sess.ID, store.PromptSubmissionOriginLoopWake, "")
-	testutil.FailErr(t, "PromptHostTurn", err)
-	if h.llm.reqCount() == 0 {
-		t.Fatal("no fitted request captured on host continuation")
+	before := h.llm.reqCount()
+	_, err := h.mgr.Submissions.LoopWake(t.Context(), h.sess.ID)
+	testutil.FailErr(t, "loop wake", err)
+	if after := h.llm.reqCount(); after <= before {
+		t.Fatalf("expected host continuation request (before=%d after=%d)", before, after)
 	}
-	return fittedMetrics{}
+	return h.llm.reqAt(before)
 }
 
 func runFittedProgressBranches(t *testing.T, defLimits settings.SessionLimits) map[string]fittedMetrics {
@@ -573,12 +574,7 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 				"disposition": "pending", "changed": []string{"src/a.go"},
 			},
 		})
-		before := h.llm.reqCount()
-		_ = runHostContinuation(t, h)
-		if h.llm.reqCount() <= before {
-			t.Fatalf("fresh_kick expected host continuation stream request (before=%d after=%d)", before, h.llm.reqCount())
-		}
-		req := h.llm.reqAt(before)
+		req := runHostContinuation(t, h)
 		if findMessageContaining(req, "result-fresh-1") == "" || findMessageContaining(req, "src/a.go") == "" {
 			t.Fatal("fresh_kick missing result-fresh-1 handle or src/a.go path")
 		}
@@ -611,12 +607,7 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 				"disposition": "none", "acknowledged": false,
 			},
 		})
-		before := h.llm.reqCount()
-		_ = runHostContinuation(t, h)
-		if h.llm.reqCount() <= before {
-			t.Fatalf("late_result expected host continuation stream request (before=%d after=%d)", before, h.llm.reqCount())
-		}
-		req := h.llm.reqAt(before)
+		req := runHostContinuation(t, h)
 		hasSettledAssistant := false
 		for _, msg := range req.Messages {
 			if msg.Role == wire.MessageRoleAssistant && strings.Contains(msg.Content, "All planned work is settled.") {
@@ -644,7 +635,7 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 		testutil.FailErr(t, "hist init", err)
 		appendResolvedWake(t, h)
 		deliverRealWorkerKick(t, h, "job-1", "Host worker digest: first wave.", nil)
-		_ = runHostContinuation(t, h)
+		runHostContinuation(t, h)
 		_, err = h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Continue after historical kick.")
 		testutil.FailErr(t, "hist next", err)
 		out["historical_kick"] = inspectFittedRequest(t, "historical_kick", h.llm.lastReq())
@@ -661,9 +652,9 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 		testutil.FailErr(t, "mixed init", err)
 		appendResolvedWake(t, h)
 		deliverRealWorkerKick(t, h, "job-1", "Host worker digest: first wave.", nil)
-		_ = runHostContinuation(t, h)
+		runHostContinuation(t, h)
 		deliverRealWorkerKick(t, h, "job-2", "Host worker digest: second wave.", nil)
-		_ = runHostContinuation(t, h)
+		runHostContinuation(t, h)
 		out["mixed_hist_live_kick"] = inspectFittedRequest(t, "mixed_hist_live_kick", h.llm.lastReq())
 	}
 
@@ -721,19 +712,14 @@ func runFittedOverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) 
 			"disposition": "pending", "changed": []string{"src/ov.go"},
 		},
 	})
-	_ = runHostContinuation(t, h)
+	runHostContinuation(t, h)
 	deliverRealWorkerKick(t, h, "job-2", "Host worker digest: second worker finished.", map[string]any{
 		"worker_result": map[string]any{
 			"worker": "reviewer", "leg_status": "complete", "result_handle": "result-2",
 			"disposition": "none", "acknowledged": false,
 		},
 	})
-	before := h.llm.reqCount()
-	_ = runHostContinuation(t, h)
-	if h.llm.reqCount() <= before {
-		t.Fatalf("older_unresolved_overlay expected host continuation stream request (before=%d after=%d)", before, h.llm.reqCount())
-	}
-	req := h.llm.reqAt(before)
+	req := runHostContinuation(t, h)
 	ws := h.mgr.Workers.State.ForSession(ctx, h.sess)
 	if !slices.Contains(ws.PendingOverlayIDs, "job-ov") {
 		t.Fatalf("older_unresolved_overlay expected job-ov still outstanding in worker state, got %v", ws.PendingOverlayIDs)
@@ -776,12 +762,7 @@ func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimit
 				map[string]any{"command": "project-check", "cwd": "."}),
 		)
 		testutil.FailErr(t, "append check receipts "+name, err)
-		before := h.llm.reqCount()
-		_ = runHostContinuation(t, h)
-		if h.llm.reqCount() <= before {
-			t.Fatalf("%s expected host continuation stream request (before=%d after=%d)", name, before, h.llm.reqCount())
-		}
-		req := h.llm.reqAt(before)
+		req := runHostContinuation(t, h)
 		out[name] = inspectFittedRequest(t, name, req)
 		return req
 	}
@@ -968,14 +949,10 @@ func TestLateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 	testutil.FailErr(t, "ScheduleChunks", h.mgr.Runner.History.ScheduleChunks(ctx, h.sess))
 	h.mgr.Runner.History.Wait()
 
-	before := h.llm.reqCount()
-	_ = runHostContinuation(t, h)
-	if h.llm.reqCount() <= before {
-		t.Fatalf("expected host continuation request (before=%d after=%d)", before, h.llm.reqCount())
-	}
+	req := runHostContinuation(t, h)
 	var kickRowID string
 	var hasLiveInst bool
-	for _, msg := range h.llm.reqAt(before).Messages {
+	for _, msg := range req.Messages {
 		if msg.Kind != wire.MessageKindHostKick {
 			continue
 		}
