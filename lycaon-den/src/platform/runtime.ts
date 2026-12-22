@@ -13,6 +13,7 @@ export function isTauriRuntime(): boolean {
 /** Declared Tauri target platform, or null when undeclared or unrecognized. */
 export function tauriPlatform(): TauriPlatform | null {
   const platform = import.meta.env.TAURI_ENV_PLATFORM;
+  if (platform === "darwin") return TAURI_PLATFORM.MACOS;
   const configured = TAURI_PLATFORMS.find((value) => value === platform);
   return configured ?? null;
 }
