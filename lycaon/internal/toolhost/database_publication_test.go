@@ -513,8 +513,8 @@ func (e *settlementStopEnv) assertReplayRejectedAndRestoreWorks(t *testing.T, ro
 	if ro.Outcome != portablepython.DatabasePublished || !ro.RestoreAvailable || ro.RestoreGeneration <= 0 || ro.OperationID == "" {
 		t.Fatalf("committed root missing restore/operation authority: %+v", ro)
 	}
-	if got := e.countRows(t, rootName); got != "2" {
-		t.Fatalf("committed root %s row count = %s, want 2", rootName, got)
+	if got := e.countRows(t, rootName); got != "0" {
+		t.Fatalf("committed root %s row count = %s, want 0", rootName, got)
 	}
 	// Replaying the committed OperationID must be rejected as already published without double-committing.
 	_, replayErr := shell.Run(t.Context(), shell.Invocation{
@@ -528,8 +528,8 @@ func (e *settlementStopEnv) assertReplayRejectedAndRestoreWorks(t *testing.T, ro
 	if shell.Kind(replayErr) != shell.AlreadyPublished {
 		t.Fatalf("replay of committed operation %s: err=%v (kind=%s), want %s", ro.OperationID, replayErr, shell.Kind(replayErr), shell.AlreadyPublished)
 	}
-	if got := e.countRows(t, rootName); got != "2" {
-		t.Fatalf("replay altered committed root %s: rows=%s, want 2", rootName, got)
+	if got := e.countRows(t, rootName); got != "0" {
+		t.Fatalf("replay altered committed root %s: rows=%s, want 0", rootName, got)
 	}
 	// Host-only restore must roll back the committed database to pre-invocation state.
 	_, restoreErr := shell.Restore(t.Context(), shell.Invocation{
@@ -708,7 +708,7 @@ db2.close()
 import os, sqlite3
 for name in (%q, %q):
     db = sqlite3.connect(os.environ['db'] + '/' + name)
-    db.execute("INSERT INTO t VALUES(2, 'staged')")
+    db.execute("DELETE FROM t WHERE id=1")
     db.commit()
     db.close()
 `, first, second)
@@ -777,7 +777,7 @@ for name in (%q, %q):
 		code := fmt.Sprintf(`
 import os, sqlite3
 db = sqlite3.connect(os.environ['db'] + '/%s')
-db.execute("INSERT INTO t VALUES(2, 'staged')")
+db.execute("DELETE FROM t WHERE id=1")
 db.commit()
 db.close()
 with open("/workspace/doc.txt", "r") as f:
@@ -839,7 +839,7 @@ with open("/workspace/doc.txt", "w") as f:
 		code := fmt.Sprintf(`
 import os, sqlite3
 db = sqlite3.connect(os.environ['db'] + '/%s')
-db.execute("INSERT INTO t VALUES(2, 'staged')")
+db.execute("DELETE FROM t WHERE id=1")
 db.commit()
 db.close()
 `, first)
