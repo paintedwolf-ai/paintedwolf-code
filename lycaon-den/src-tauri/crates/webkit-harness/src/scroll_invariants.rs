@@ -272,13 +272,8 @@ fn close_under_resting_pointer(den: &Driver, failures: &mut Vec<String>) {
         }
         println!(
             "  resting-pointer journal pad={pad}:\n    {}",
-            journal.replace('\n', "\n    ")
+            journal.text.replace('\n', "\n    ")
         );
-        for line in journal.lines().filter(|line| {
-            line.contains("natural-height-transient") || line.contains("offset-reversal")
-        }) {
-            println!("  trace pad={pad}: {line}");
-        }
     }
     den.eval("__scrollThread.padTail(0), 0");
 }
