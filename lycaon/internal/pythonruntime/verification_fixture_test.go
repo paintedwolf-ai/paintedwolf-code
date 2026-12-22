@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	mathrand "math/rand"
+	"runtime/debug"
 	"sync"
 
 	"github.com/tetratelabs/wazero"
@@ -36,8 +37,11 @@ func AuditModuleImports(ctx context.Context, wasmBytes []byte, policy []WasmImpo
 	if len(wasmBytes) == 0 {
 		return nil, fmt.Errorf("audit module imports: empty wasm binary")
 	}
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter())
-	defer func() { _ = rt.Close(context.WithoutCancel(ctx)) }()
+	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter().WithDebugInfoEnabled(false))
+	defer func() {
+		_ = rt.Close(context.WithoutCancel(ctx))
+		debug.FreeOSMemory()
+	}()
 
 	compiled, err := rt.CompileModule(ctx, wasmBytes)
 	if err != nil {
