@@ -54,7 +54,11 @@ func TestEveryEntryMatchesByItsDeclaredModeAndContexts(t *testing.T) {
 			if !declared {
 				continue
 			}
-			for _, s := range []string{strings.ToUpper(e.Name), strings.ReplaceAll(e.Name, "_", "-"), " " + e.Name + " ", "zq_" + e.Name + "_zq"} {
+			var mixed strings.Builder
+			for _, part := range strings.Split(e.Name, "_") {
+				mixed.WriteString(strings.ToUpper(part[:1]) + part[1:])
+			}
+			for _, s := range []string{"prefix" + mixed.String() + "Value", "prefix" + strings.ToUpper(e.Name) + "Value", strings.ToUpper(e.Name), strings.ReplaceAll(e.Name, "_", "-"), " " + e.Name + " ", "zq_" + e.Name + "_zq"} {
 				if !c.Matches(ctx, s) {
 					t.Fatalf("%q (%s) does not match %q in %s", e.Name, e.Match, s, ctx)
 				}

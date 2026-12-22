@@ -179,7 +179,7 @@ func publishAdvanceToolOutcome(out *tools.ToolInvocationOut, result AdvanceToolR
 	case "phase_gate_unmet":
 		out.Facts = out.Facts.WithFeedback(policycode.WorkflowGateBlocked, map[string]any{
 			"phase": phase, "reason": result.Reason, "failed_gate": result.FailedGate,
-			"failed_leaves": append([]string(nil), result.FailedLeaves...),
+			"blocked": strings.Join(result.FailedLeaves, ","),
 		}, nil)
 		out.Completion = &api.ToolCompletion{Operation: "workflow_advance", State: "blocked"}
 	case "advance_not_coordinator_mode":

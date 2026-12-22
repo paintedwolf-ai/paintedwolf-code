@@ -501,8 +501,8 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 				"worker": "fixer", "instructions": body,
 			}, dualRoster)
 			if callErr != nil {
-				var staleErr *workerops.StaleRoundError
-				if !errors.As(callErr, &staleErr) || staleErr.Reason != workerops.StaleRoundChanged {
+				var staleErr *toolrejection.ToolReject
+				if !errors.As(callErr, &staleErr) || staleErr.Code != policycode.InstructWorkerStaleRound || !staleErr.BeforeEffect || staleErr.Data["reason"] != string(workerops.StaleRoundChanged) {
 					t.Errorf("dual instruct %d unexpected err: %v", idx, callErr)
 					return
 				}

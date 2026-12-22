@@ -267,6 +267,7 @@ var stock = map[string]Code{
 	"INSTRUCT_WORKER_CLOSED":                           {"INSTRUCT_WORKER_CLOSED", api.ToolResultUiVisibilityBenign},
 	"INSTRUCT_WORKER_PLANNED":                          {"INSTRUCT_WORKER_PLANNED", api.ToolResultUiVisibilityBenign},
 	"INSTRUCT_WORKER_RECOVERING":                       {"INSTRUCT_WORKER_RECOVERING", api.ToolResultUiVisibilityBenign},
+	"INSTRUCT_WORKER_STALE_ROUND":                      {"INSTRUCT_WORKER_STALE_ROUND", api.ToolResultUiVisibilityBenign},
 	"INSTRUCT_WORKER_WAITING":                          {"INSTRUCT_WORKER_WAITING", api.ToolResultUiVisibilityBenign},
 	"INVEST_CITATIONS_REQUIRED":                        {"INVEST_CITATIONS_REQUIRED", api.ToolResultUiVisibilityBenign},
 	"INVEST_CITATION_UNVERIFIABLE":                     {"INVEST_CITATION_UNVERIFIABLE", api.ToolResultUiVisibilityBenign},
