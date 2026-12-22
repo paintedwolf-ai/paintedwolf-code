@@ -7,3 +7,4 @@ values:
   - id: resource_limit
   - id: preparation_failed
   - id: expired
+  - id: confinement_unavailable

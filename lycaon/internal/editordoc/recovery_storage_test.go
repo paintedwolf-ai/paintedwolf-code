@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backup"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -32,7 +33,7 @@ func TestEditorRecoveryBackupLifecycle(t *testing.T) {
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	newService := func(database *db.Store) *Service {
 		history := sourceledger.New(database, filepath.Join(dir, enginepaths.SourceContentDirName), sourceledger.Timing{})
-		service := New(NewStore(database), history, history.History, fixedRoots{p: p})
+		service := New(NewStore(database), history, history.History, fixedRoots{p: p}, documentcore.New)
 		closeServiceAtCleanup(t, service)
 		return service
 	}
@@ -169,7 +170,7 @@ func TestEditorRecoveryForeignVaultSettlesRenameMetadata(t *testing.T) {
 	testutil.FailErr(t, "rename", err)
 	store := NewStoreAt(f.store.db, t.TempDir())
 	history := sourceledger.New(store.db, t.TempDir(), sourceledger.Timing{})
-	service := New(store, history, history.History, fixedRoots{p: f.project})
+	service := New(store, history, history.History, fixedRoots{p: f.project}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	testutil.FailErr(t, "recover rename with foreign vault", service.Recover(ctx))
 	if _, err = store.Get(ctx, doc.ID); !errors.Is(err, ErrRecoveryUnavailable) {
