@@ -1347,7 +1347,7 @@ func TestPathCandidatesSubtreeEntryCountMultibyteAndBoundedFrontiers(t *testing.
 		// é/z, Ω_after (8); uncharged = é/z/child.go, é/z/nested, é/z/nested/leaf.go,
 		// Ω_after/later.go (4).
 		var wantBeforeM int64
-		for _, cand := range collectCompleteCandidates(t, t.Context(), it) {
+		for _, cand := range collectAllCandidates(t, t.Context(), it) {
 			if cand.Path == "." || cand.Path == "é/m" {
 				continue
 			}
