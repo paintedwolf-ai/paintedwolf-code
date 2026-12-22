@@ -140,8 +140,8 @@ func TestRecordsOmittedSchemaAuthReadRespectsDatabaseKind(t *testing.T) {
 		},
 	}
 	rootReaders := &recordrelations.Readers{
-		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
-			return []recordrelations.ScanFindingsRow{{Fingerprint: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Summary: "m"}}, nil
+		GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, error) {
+			return []recordrelations.GitCommitsRow{{Sha: "abc123", AuthorTime: "2026-12-20T00:00:00Z", CommitTime: "2026-12-20T00:00:00Z", Subject: "init", ParentCount: 0}}, nil
 		},
 	}
 	// Hold session + root, withhold sandbox.
@@ -171,8 +171,8 @@ func TestRecordsOmittedSchemaAuthReadRespectsDatabaseKind(t *testing.T) {
 	}{
 		{"SELECT count(*) FROM observations", 1},
 		{"SELECT EXISTS(SELECT 1 FROM messages)", 1},
-		{"SELECT count(*) FROM app.scan_findings", 1},
-		{"SELECT EXISTS(SELECT 1 FROM app.scan_findings)", 1},
+		{"SELECT count(*) FROM app.git_commits", 1},
+		{"SELECT EXISTS(SELECT 1 FROM app.git_commits)", 1},
 	} {
 		cur, err := rdr.Execute(tc.sql, shell.Parameters{})
 		testutil.FailErr(t, tc.sql, err)
@@ -209,6 +209,8 @@ func TestRecordsGitRelationsRemainReadOnlyInWritableSession(t *testing.T) {
 		Source:        staticSource{},
 		RecordReaders: &recordrelations.Readers{},
 		Reach:         &recordrelations.Reach{Kinds: recordrelations.AllKinds()},
+		Acquire:       func(context.Context) (func(), error) { return func() {}, nil },
+		Publish:       func(_ context.Context, _ int64, commit func() error) error { return commit() },
 		Initialized:   func(context.Context) error { return nil },
 		Validate:      func(context.Context) error { return nil },
 		Authorize:     func(context.Context, string) error { return nil },

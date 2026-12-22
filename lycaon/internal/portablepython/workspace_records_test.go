@@ -143,13 +143,19 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 				{HandleId: "obs#2", SessionId: "s1", Tool: "command", Kind: "command", Status: "ok", Snippet: &snip, CreatedAt: "2026-12-20T00:00:01Z"},
 			}, nil
 		},
-	}
-	rootReaders := &recordrelations.Readers{
 		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
 			return []recordrelations.ScanFindingsRow{
 				{Fingerprint: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Summary: "issue 1"},
 				{Fingerprint: "f2", ScanId: "scan-1", Severity: "high", RuleId: "R2", Summary: "issue 2"},
 				{Fingerprint: "f3", ScanId: "scan-1", Severity: "low", RuleId: "R3", Summary: "issue 3"},
+			}, nil
+		},
+	}
+	rootReaders := &recordrelations.Readers{
+		GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, error) {
+			return []recordrelations.GitCommitsRow{
+				{Sha: "c1", AuthorTime: "2026-12-20T00:00:00Z", CommitTime: "2026-12-20T00:00:00Z", Subject: "first", ParentCount: 0},
+				{Sha: "c2", AuthorTime: "2026-12-20T00:01:00Z", CommitTime: "2026-12-20T00:01:00Z", Subject: "second", ParentCount: 1},
 			}, nil
 		},
 	}
@@ -189,7 +195,8 @@ with sqlite3.connect(db_dir / "records.db") as conn:
     conn.execute("ATTACH DATABASE ? AS app", (str(db_dir / "root.db"),))
     conn.execute("CREATE TEMP TABLE agg(source TEXT, bucket TEXT, total INTEGER)")
     conn.execute("INSERT INTO agg SELECT 'obs', kind, count(*) FROM observations GROUP BY kind")
-    conn.execute("INSERT INTO agg SELECT 'scan', severity, count(*) FROM app.scan_findings GROUP BY severity")
+    conn.execute("INSERT INTO agg SELECT 'scan', severity, count(*) FROM scan_findings GROUP BY severity")
+    conn.execute("INSERT INTO agg SELECT 'git', 'commits', count(*) FROM app.git_commits")
     rows = conn.execute("SELECT source, bucket, total FROM agg ORDER BY source, bucket").fetchall()
     print(rows)
     for bad in ("CREATE TABLE persist(x TEXT)", "DELETE FROM observations", "DELETE FROM app.git_commits"):
@@ -200,7 +207,7 @@ with sqlite3.connect(db_dir / "records.db") as conn:
             assert "COMMAND_RECORDS_READ_ONLY" in str(e), str(e)
 `
 	resp := runCode(demo)
-	want := "[('obs', 'command', 1), ('obs', 'file', 1), ('scan', 'high', 2), ('scan', 'low', 1)]\n"
+	want := "[('git', 'commits', 2), ('obs', 'command', 1), ('obs', 'file', 1), ('scan', 'high', 2), ('scan', 'low', 1)]\n"
 	if resp.ExitCode != 0 || !resp.CleanCompletion || resp.Stdout != want {
 		t.Fatalf("demo: exit=%d clean=%v stdout=%q stderr=%q want=%q", resp.ExitCode, resp.CleanCompletion, resp.Stdout, resp.Stderr, want)
 	}
@@ -372,33 +379,30 @@ func TestWorkspaceRecordsRootRemovalEndsOpenCursor(t *testing.T) {
 	broker := &recordsGuestBroker{
 		recordsReaders: &recordrelations.Readers{},
 		rootReaders: &recordrelations.Readers{
-			ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
-				return []recordrelations.ScanFindingsRow{
-					{Fingerprint: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Summary: "first"},
-					{Fingerprint: "f2", ScanId: "scan-1", Severity: "high", RuleId: "R2", Summary: "second"},
-					{Fingerprint: "f3", ScanId: "scan-1", Severity: "high", RuleId: "R3", Summary: "third"},
+			GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, error) {
+				return []recordrelations.GitCommitsRow{
+					{Sha: "c1", AuthorTime: "2026-12-20T00:00:00Z", CommitTime: "2026-12-20T00:00:00Z", Subject: "first", ParentCount: 0},
+					{Sha: "c2", AuthorTime: "2026-12-20T00:01:00Z", CommitTime: "2026-12-20T00:01:00Z", Subject: "second", ParentCount: 1},
+					{Sha: "c3", AuthorTime: "2026-12-20T00:02:00Z", CommitTime: "2026-12-20T00:02:00Z", Subject: "third", ParentCount: 1},
 				}, nil
 			},
 		},
 		reach: &recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{SessionID: "s1"}},
 	}
 
-	var fetchValidateCalls atomic.Int32
 	rootDir := t.TempDir()
 	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
 
-	// Sequence of Validate calls in exchange():
-	//   connect (pre+post), attach (pre+post), execute (pre+post),
-	//   1st fetchone (pre+post -> delivers f1), then root is removed before 2nd fetchone.
 	code := `import os, sqlite3
 from pathlib import Path
 db_dir = Path(os.environ["db"])
 conn = sqlite3.connect(db_dir / "records.db")
 conn.execute("ATTACH DATABASE ? AS app", (str(db_dir / "root.db"),))
-cur = conn.execute("SELECT fingerprint FROM app.scan_findings ORDER BY fingerprint")
+cur = conn.execute("SELECT sha FROM app.git_commits ORDER BY sha")
 first = cur.fetchone()
-assert first == ("f1",), f"expected f1, got {first}"
+assert first == ("c1",), f"expected c1, got {first}"
 print("FIRST:", first[0])
+os.path.exists("trigger_remove")
 try:
     second = cur.fetchone()
     raise AssertionError(f"leaked buffered row after root removal: {second}")
@@ -406,11 +410,19 @@ except sqlite3.DatabaseError as e:
     assert "COMMAND_DATABASE_STATE_UNVERIFIED" in str(e), f"untyped revocation: {e}"
     print("REVOKED:", str(e))
 `
-	var deliveredFirst atomic.Bool
 	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
 		RawArgs: map[string]any{"code": code},
 		CallID:  "records-revoke-cursor", Actor: "coordinator", View: "primary", Surface: "agent",
-		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
+		Roots: []pythondocuments.HostRootConfig{{
+			ID:  "r1",
+			Dir: rootDir,
+			AdmitPath: func(_ context.Context, rel string, _, _ bool) error {
+				if rel == "trigger_remove" {
+					broker.rootRemoved.Store(true)
+				}
+				return nil
+			},
+		}},
 		Databases: func(context.Context, string) (Databases, error) {
 			return Databases{
 				Namespace: "db",
@@ -422,16 +434,6 @@ except sqlite3.DatabaseError as e:
 					if broker.rootRemoved.Load() {
 						return workspace.ErrUnavailable
 					}
-					// Validate is called:
-					// 1: newWorkspaceSession init
-					// 2-3: connect (pre, post)
-					// 4-5: attach (pre, post)
-					// 6-7: execute (pre, post)
-					// 8-9: first fetchone (pre, post) -> triggers removal after post
-					n := fetchValidateCalls.Add(1)
-					if n >= 9 && deliveredFirst.CompareAndSwap(false, true) {
-						broker.rootRemoved.Store(true)
-					}
 					return ctx.Err()
 				},
 				Refusal: testGuestRefusalToken,
@@ -442,7 +444,7 @@ except sqlite3.DatabaseError as e:
 	if resp.ExitCode != 0 || resp.CleanCompletion {
 		t.Fatalf("revoked cursor: exit=%d clean=%v stdout=%q stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stdout, resp.Stderr)
 	}
-	if !strings.Contains(resp.Stdout, "FIRST: f1\n") || !strings.Contains(resp.Stdout, "REVOKED: COMMAND_DATABASE_STATE_UNVERIFIED") {
+	if !strings.Contains(resp.Stdout, "FIRST: c1\n") || !strings.Contains(resp.Stdout, "REVOKED: COMMAND_DATABASE_STATE_UNVERIFIED") {
 		t.Fatalf("unexpected stdout=%q stderr=%q", resp.Stdout, resp.Stderr)
 	}
 	if resp.Workspace.Rows != 1 {
