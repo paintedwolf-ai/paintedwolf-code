@@ -2,13 +2,14 @@ package workers
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/wiring"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -354,18 +355,32 @@ func TestFlowInstructWorkerRosterControls(t *testing.T) {
 	f.start("scout", "repo-researcher", "Read note.txt.")
 	f.drain()
 
+	first := f.result("scout", 1)
+	args := map[string]any{"worker": "scout", "instructions": "Follow-up check."}
 	assertStale := func(name string, roster tools.TurnWorkerRoster, wantReason workerops.StaleRoundReason) {
 		t.Helper()
-		_, err := f.invoke("instruct_worker", map[string]any{
-			"worker": "scout", "instructions": "Follow-up check.",
-		}, roster)
-		var stale *workerops.StaleRoundError
-		if !errors.As(err, &stale) || stale.Reason != wantReason {
-			t.Fatalf("%s: err = %v, want StaleRoundError(%s)", name, err, wantReason)
+		_, err := f.invoke("instruct_worker", args, roster)
+		rej := toolrejection.AsToolReject(err)
+		if rej == nil || rej.Code != policycode.InstructWorkerStaleRound || !rej.BeforeEffect {
+			t.Fatalf("%s: expected a pre-effect stale round rejection, got %v", name, err)
+		}
+		if rej.Data["worker"] != "scout" || rej.Data["reason"] != string(wantReason) ||
+			rej.Data["expected_round"] != roster.Rounds["scout"] || rej.Data["actual_round"] != first.Ordinal {
+			t.Fatalf("%s: incorrect roster facts %+v", name, rej.Data)
+		}
+		if latest, ok := f.worker("scout").Latest(); !ok || latest.Ordinal != first.Ordinal || latest.ResultID != first.ResultID {
+			t.Fatalf("%s: rejected instruction changed the latest round %+v", name, latest)
 		}
 	}
 
 	assertStale("stale round", tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"scout": 0}}, workerops.StaleRoundChanged)
 	assertStale("absent worker", tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{}}, workerops.StaleRoundUnobserved)
 	assertStale("unreadable zero roster", tools.TurnWorkerRoster{}, workerops.StaleRoundUnreadable)
+
+	f.scripts.Push("repo-researcher", delivers("complete", "Follow-up complete."))
+	f.run("instruct_worker", args)
+	f.drain()
+	if next := f.result("scout", 2); next.ResultID == first.ResultID || next.WorkerID != first.WorkerID {
+		t.Fatalf("fresh roster did not advance the same worker: %+v", next)
+	}
 }
