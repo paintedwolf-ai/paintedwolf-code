@@ -7,16 +7,32 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
+// PlatformBarrierOrdered is true only on Linux where inotify queues sentinel
+// events in strict FIFO order after earlier writes. Non-Linux fsnotify builds
+// (including Darwin without cgo, BSDs, and Windows) lack that FIFO proof and
+// fail closed to SettleUnproven.
+const PlatformBarrierOrdered = runtime.GOOS == "linux"
+
 // Flush emits a filtered sentinel event on the shared inotify stream and waits
 // until fsnotifyMux.dispatch has routed all prior kernel events into w.events.
-// All roots on Linux share one kernel inotify fd; if the sentinel dir cannot be
-// established, Flush returns SettleUnproven so authoritative callers fall back
-// to direct content verification.
+// Non-Linux fsnotify backends return SettleUnproven without claiming a quiet
+// barrier; on Linux, if the sentinel dir cannot be established, Flush also
+// returns SettleUnproven so callers fall back to direct content verification.
 func (w *fsnotifyPlatformWatcher) Flush(ctx context.Context) SettleStatus {
 	m := w.mux
+	if !PlatformBarrierOrdered {
+		m.mu.Lock()
+		closed := w.closed || m.fw == nil
+		m.mu.Unlock()
+		if closed {
+			return SettleUnsettled
+		}
+		return SettleUnproven
+	}
 	dir, status := m.ensureSentinel(w)
 	if status != SettleQuiet {
 		return status

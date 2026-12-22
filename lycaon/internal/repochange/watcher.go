@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/fsnotify/fsnotify"
@@ -16,8 +17,11 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
+var nextWatchContinuity atomic.Uint64
+
 type worktreeWatcher struct {
 	root    string
+	stream  uint64
 	watcher platformWatcher
 	budget  *descriptors.WatchRegistrations
 	maxDirs int
@@ -79,6 +83,7 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 	w := &worktreeWatcher{
 		scope:     sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
 		root:      root,
+		stream:    nextWatchContinuity.Add(1),
 		watcher:   fw,
 		budget:    budget,
 		maxDirs:   maxDirs,
@@ -221,6 +226,11 @@ func (w *worktreeWatcher) forgetRemovedTree(path string) {
 // Zero truncation clears the shortfall and re-arms its warning.
 func (w *worktreeWatcher) setTruncated(missing int) {
 	w.mu.Lock()
+	// A newly covered directory may have changed during truncation. Even
+	// clients that missed the entire interruption must discard their proof.
+	if missing == 0 && w.truncated != 0 {
+		w.stream = nextWatchContinuity.Add(1)
+	}
 	w.truncated = missing
 	if missing == 0 {
 		w.reported = false
@@ -408,11 +418,20 @@ func (w *worktreeWatcher) coveredByRootLocked(path string) bool {
 	return true
 }
 
+func (w *worktreeWatcher) isStarting() bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.starting
+}
+
 func (w *worktreeWatcher) coverageLocked() WatchCoverage {
 	return WatchCoverage{
 		Root: w.root, Watching: true, Watched: len(w.watched),
-		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched, Complete: w.truncated == 0 && !w.starting && !w.faulted && !w.overflowed,
-		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit, Opened: w.opened,
+		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched, Complete: !w.closed && w.truncated == 0 && !w.starting && !w.faulted && !w.overflowed,
+		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit, Opened: w.opened, stream: w.stream,
 	}
 }
 
