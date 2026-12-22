@@ -2,6 +2,7 @@ package security
 
 import (
 	"context"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/curationctx"
@@ -40,7 +41,7 @@ type Runtime struct {
 	Ignores                *projectignore.SecretService
 	Harvest                *secretharvest.Runtime
 	CredentialFiles        tools.CredentialFiles
-	Capabilities           *secretcap.Service
+	capabilities           atomic.Pointer[secretcap.Service]
 	Fingerprinter          *secretmatch.Fingerprinter
 	releaseCaptureRedactor func()
 	releaseMessageRedactor func()
@@ -53,6 +54,17 @@ func New(ctx context.Context, database *db.Store, sessions *store.Repositories, 
 	}
 	return &Runtime{ctx: ctx, database: database, sessions: queries, projects: projects, trust: trust, Detections: &Detections{}}
 }
+func (b *Runtime) Capabilities() *secretcap.Service {
+	if b == nil {
+		return nil
+	}
+	return b.capabilities.Load()
+}
+
+func (b *Runtime) SetCapabilities(service *secretcap.Service) {
+	b.capabilities.Store(service)
+}
+
 func (b *Runtime) BindRemember(set func(secretmatch.RememberFunc)) {
 	b.remember = set
 	if set != nil && b.Harvest != nil {
