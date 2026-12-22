@@ -179,10 +179,12 @@ type numstatEntry struct {
 }
 
 func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, pathFilter string, hasPathFilter bool, rowBudget int) ([]recordrelations.GitCommitFilesRow, bool, error) {
-	// Never pass a destination pathspec to diff-tree before -M -C rename/copy
-	// detection: excluding the source path turns renames into additions and
-	// alters old_path and line counts. Filter post-detection instead.
-	baseArgs := []string{"diff-tree", "--root", "-m", "--first-parent", "--no-commit-id", "-r", "-M", "-C", "-z"}
+	// Never pass a destination pathspec before -M -C rename/copy detection:
+	// excluding the source path turns renames into additions and alters
+	// old_path and line counts. Use `git log -1 --first-parent -m --format=`
+	// (not `diff-tree`, which ignores `--first-parent` with `-m`) so merges
+	// diff strictly against their first parent and root commits emit additions.
+	baseArgs := []string{"log", "-1", "--first-parent", "-m", "--format=", "-r", "-M", "-C", "-z"}
 	statusArgs := append(append([]string(nil), baseArgs...), "--name-status", sha)
 	statusOut, statusCode, err := r.runBounded(ctx, repoRoot, statusArgs)
 	if err != nil {
