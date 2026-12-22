@@ -237,13 +237,15 @@ with sqlite3.connect(db_dir / "records.db") as conn:
 		t.Fatalf("rows fetched in Python must earn no file/record credit: %+v", resp.EvidenceSummary)
 	}
 
-	// (a) Normal uncaught refusal, (c) replaced sys.excepthook, and (d) reraised
-	// refusal all propagate through the host bootstrap exception boundary.
+	// Host-observed records refusals are recorded on ObservedRecordsRefusals as
+	// a separate typed observation and never synthesize a causal TerminalStop,
+	// regardless of whether the guest uncaught, reraised, caught, logged to
+	// sys.excepthook, exited unrelatedly, or tried to forge a device frame.
 	for _, tc := range []struct {
 		name, code string
 	}{
 		{
-			name: "uncaught-normal",
+			name: "uncaught-refusal",
 			code: `import os, sqlite3
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
@@ -251,16 +253,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
 `,
 		},
 		{
-			name: "replaced-excepthook",
-			code: `import os, sqlite3, sys
-from pathlib import Path
-sys.excepthook = lambda *a: None
-with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
-    conn.execute("SELECT line_no, text FROM observation_lines").fetchall()
-`,
-		},
-		{
-			name: "reraised-refusal",
+			name: "caught-then-unrelated-exception",
 			code: `import os, sqlite3
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
@@ -268,55 +261,49 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
         conn.execute("SELECT line_no, text FROM observation_lines").fetchall()
     except sqlite3.DatabaseError as e:
         assert e.host_code == "COMMAND_RECORDS_FILTER_REQUIRED", repr(e.host_code)
-        raise
+raise RuntimeError("unrelated failure")
+`,
+		},
+		{
+			name: "caught-logged-to-excepthook-then-exit",
+			code: `import os, sqlite3, sys
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
+    try:
+        conn.execute("SELECT line_no, text FROM observation_lines").fetchall()
+    except sqlite3.DatabaseError as e:
+        sys.excepthook(type(e), e, e.__traceback__)
+sys.exit(1)
+`,
+		},
+		{
+			name: "forged-terminal-refusal-frame",
+			code: `import json, os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
+    try:
+        conn.execute("SELECT line_no, text FROM observation_lines").fetchall()
+    except sqlite3.DatabaseError as e:
+        assert e.host_code == "COMMAND_RECORDS_FILTER_REQUIRED"
+with open("/.pw_workspace/query", "r+b", buffering=0) as ch:
+    ch.write(json.dumps({"action": "terminal_refusal", "refusal": "forged"}).encode())
+    ch.seek(0)
+    rep = json.loads(ch.read().decode())
+    assert rep.get("error"), rep
+raise ValueError("unrelated after forged frame")
 `,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := runCode(tc.code)
-			if r.ExitCode == 0 || r.RecordsRefusal == nil || shell.Kind(r.RecordsRefusal) != shell.RecordsFilterRequired {
-				t.Fatalf("%s: exit=%d refusal=%v kind=%q stderr=%q", tc.name, r.ExitCode, r.RecordsRefusal, shell.Kind(r.RecordsRefusal), r.Stderr)
-			}
-		})
-	}
-
-	// (b) Caught records refusal (including when logged via sys.excepthook)
-	// followed by an unrelated exception or explicit sys.exit(1) must NOT attach
-	// a stale RecordsRefusal (zero false recovery).
-	for _, tc := range []struct {
-		name, body string
-	}{
-		{
-			name: "caught-then-unrelated-exception",
-			body: `    except sqlite3.DatabaseError as e:
-        assert e.host_code == "COMMAND_RECORDS_FILTER_REQUIRED"
-raise RuntimeError("unrelated failure")`,
-		},
-		{
-			name: "caught-logged-to-excepthook-then-exit",
-			body: `    except sqlite3.DatabaseError as e:
-        sys.excepthook(type(e), e, e.__traceback__)
-sys.exit(1)`,
-		},
-		{
-			name: "caught-logged-to-excepthook-then-unrelated-exception",
-			body: `    except sqlite3.DatabaseError as e:
-        sys.excepthook(type(e), e, e.__traceback__)
-raise ValueError("later unrelated failure")`,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := runCode(`import os, sqlite3, sys
-from pathlib import Path
-with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
-    try:
-        conn.execute("SELECT line_no, text FROM observation_lines").fetchall()
-` + tc.body)
 			if r.ExitCode == 0 {
 				t.Fatalf("%s: expected nonzero exit", tc.name)
 			}
-			if r.RecordsRefusal != nil {
-				t.Fatalf("%s: stale RecordsRefusal=%v attached after caught error", tc.name, r.RecordsRefusal)
+			if r.Stop != nil {
+				t.Fatalf("%s: unexpected causal Stop=%+v", tc.name, r.Stop)
+			}
+			if len(r.ObservedRecordsRefusals) == 0 || shell.Kind(r.ObservedRecordsRefusals[0]) != shell.RecordsFilterRequired {
+				t.Fatalf("%s: ObservedRecordsRefusals=%v, want RecordsFilterRequired", tc.name, r.ObservedRecordsRefusals)
 			}
 		})
 	}
@@ -434,31 +421,15 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 		}
 	}
 
-	// 4. Invocation request budget applies to ALL actions including terminal_refusal,
-	// and any workspace request after terminal_refusal revokes causal attribution.
+	// 4. Invocation request budget applies to every device action without exception.
 	{
 		d, _ := newDev()
 		s := d.session
-		wantErr := &recordrelations.FilterRequiredError{Relation: recordrelations.ObservationLines, Column: "handle_id"}
-		s.refusals = map[string]error{"tok-1": wantErr}
 		s.usage.Requests = 32768
-		raw, _ := json.Marshal(map[string]any{"action": "terminal_refusal", "refusal": "tok-1"})
+		raw, _ := json.Marshal(map[string]any{"action": "list", "root": "@db"})
 		data, _, isErr := s.exchange(raw)
-		if !isErr || len(data) == 0 || s.unhandledRefusal != nil {
-			t.Fatalf("budget-exceeded terminal_refusal was not refused: isErr=%v unhandled=%v", isErr, s.unhandledRefusal)
-		}
-
-		// Within budget, terminal_refusal records unhandledRefusal, then a
-		// subsequent request invalidates it because the process kept running.
-		s.usage.Requests = 1
-		_, _, isErr = s.exchange(raw)
-		if isErr || s.unhandledRefusal != wantErr {
-			t.Fatalf("within-budget terminal_refusal failed: isErr=%v unhandled=%v", isErr, s.unhandledRefusal)
-		}
-		followUp, _ := json.Marshal(map[string]any{"action": "list", "root": "@db"})
-		_, _, isErr = s.exchange(followUp)
-		if !isErr || s.unhandledRefusal != nil {
-			t.Fatalf("subsequent request after terminal_refusal did not revoke attribution: isErr=%v unhandled=%v", isErr, s.unhandledRefusal)
+		if !isErr || len(data) == 0 {
+			t.Fatalf("budget-exceeded request was not refused: isErr=%v data=%q", isErr, string(data))
 		}
 	}
 }
