@@ -24,6 +24,9 @@ type StackedPromotionRequest struct {
 	Resolutions       map[layeredfs.QualifiedPath]checkpoint.ConflictResolution
 	ImportGitRefs     bool
 	TransactionID     string
+	// CheckAncestorRejected, when set, is called for each ancestor checkpoint in
+	// the resolved chain; returning a non-nil error refuses the plan and promotion.
+	CheckAncestorRejected func(ctx context.Context, ancestor checkpoint.Manifest) error
 }
 
 // StackedPromotionPlan contains the composed effective manifest and three-way preview for a stacked checkpoint.
@@ -61,6 +64,11 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 		resolvedIDs = append(resolvedIDs, m.CheckpointID)
 		if i == len(chain)-1 {
 			continue
+		}
+		if req.CheckAncestorRejected != nil {
+			if err := req.CheckAncestorRejected(ctx, m); err != nil {
+				return nil, err
+			}
 		}
 		if isAncestorLandedOnTarget(c, m, req.TargetRoots) {
 			landedSet[m.CheckpointID] = true
@@ -167,7 +175,7 @@ func (c *Coordinator) recordStackedLandings(req StackedPromotionRequest, plan *S
 		return err
 	}
 	promotedDigests := buildPromotedTargetDigests(plan.EffectiveManifest, req.TargetRoots)
-	recordedTargets := canonicalTargetRoots(req.TargetRoots)
+	recordedTargets := checkpoint.NormalizeTargetRoots(req.TargetRoots)
 	for _, landedCP := range landed {
 		if err := c.RecordCheckpointLanded(LandingReceipt{
 			FormatVersion:     FormatVersion,
@@ -230,29 +238,9 @@ func isAncestorLandedOnTarget(c *Coordinator, anc checkpoint.Manifest, targetRoo
 	return false
 }
 
-func canonicalTargetRoots(roots map[string]string) map[string]string {
-	if len(roots) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(roots))
-	for id, dir := range roots {
-		id = strings.TrimSpace(id)
-		dir = strings.TrimSpace(dir)
-		if id == "" || dir == "" {
-			continue
-		}
-		if abs, err := filepath.Abs(dir); err == nil {
-			out[id] = filepath.Clean(abs)
-		} else {
-			out[id] = filepath.Clean(dir)
-		}
-	}
-	return out
-}
-
 func landingMatchesTarget(recorded, target map[string]string) bool {
-	want := canonicalTargetRoots(target)
-	got := canonicalTargetRoots(recorded)
+	want := checkpoint.NormalizeTargetRoots(target)
+	got := checkpoint.NormalizeTargetRoots(recorded)
 	if len(want) == 0 || len(got) == 0 {
 		return false
 	}

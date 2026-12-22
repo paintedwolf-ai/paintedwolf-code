@@ -128,6 +128,13 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 			}
+			if !workspace.BranchTreePresent(root) {
+				if rebuilder, ok := ws.(CheckpointBranchRebuilder); ok {
+					if _, rErr := rebuilder.RebuildRecoveredBranch(ctx, root, task.ID); rErr != nil {
+						return fmt.Errorf("%w: rebuild evicted lane: %w", ErrWorkerBranchClaimFailed, rErr)
+					}
+				}
+			}
 			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false)
 		}
 		if err != nil {

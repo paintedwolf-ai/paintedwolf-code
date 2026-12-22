@@ -175,7 +175,10 @@ type promoteFinishInput struct {
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
-	fullPaths := s.jobPromotePaths(ctx, in.task, in.checkpointID)
+	fullPaths, err := s.jobPromotePaths(ctx, in.task, in.checkpointID)
+	if err != nil {
+		return err
+	}
 	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, fullPaths, in.checkpointID)
 	if err != nil {
 		return err
@@ -410,7 +413,39 @@ func (s *MergeService) stackedPromotionRequest(task *api.WorkerTask, roots []pro
 		Promoter:          promoter,
 		Resolutions:       resolutions,
 		ImportGitRefs:     true,
+		CheckAncestorRejected: func(ctx context.Context, ancestor checkpoint.Manifest) error {
+			return s.checkRejectedAncestor(ctx, task, ancestor)
+		},
 	}, nil
+}
+
+func (s *MergeService) checkRejectedAncestor(ctx context.Context, task *api.WorkerTask, ancestor checkpoint.Manifest) error {
+	if s == nil || task == nil {
+		return nil
+	}
+	if s.Store != nil {
+		if ancJobID, rejected, err := s.Store.RejectedCheckpointAncestor(ctx, task.ParentSessionID, ancestor.CheckpointID); err != nil {
+			return err
+		} else if rejected {
+			return s.reject(ctx, OverlayParentRejectedCode, map[string]any{
+				"job_id":          task.ID,
+				"overlay_id":      task.ID,
+				"base_overlay_id": ancJobID,
+			})
+		}
+	}
+	if s.Queue != nil && strings.TrimSpace(ancestor.TaskID) != "" {
+		if ancTask, ok := s.Queue.Get(ancestor.TaskID); ok && ancTask != nil {
+			if ancTask.MergeStatus == api.WorkerMergeStatusRejected || ancTask.MergeStatus == api.WorkerMergeStatusOrphaned {
+				return s.reject(ctx, OverlayParentRejectedCode, map[string]any{
+					"job_id":          task.ID,
+					"overlay_id":      task.ID,
+					"base_overlay_id": ancTask.ID,
+				})
+			}
+		}
+	}
+	return nil
 }
 
 func (s *MergeService) stackedPromotionPlan(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter) (*recovery.StackedPromotionPlan, *recovery.Coordinator, error) {

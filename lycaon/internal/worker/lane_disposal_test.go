@@ -7,16 +7,20 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -237,77 +241,250 @@ func TestI9LandingOrderMatchesFinalResultAlone(t *testing.T) {
 	})
 
 	t.Run("generated multi-round sequences", func(t *testing.T) {
-		files := []string{"f0.txt", "f1.txt", "f2.txt"}
-		for seed := uint64(1); seed <= 4; seed++ {
+		for seed := uint64(1); seed <= 8; seed++ {
 			t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
-				initial := map[string][]byte{
-					"f0.txt": []byte("a0\nb0\nc0\n"),
-					"f1.txt": []byte("x0\ny0\nz0\n"),
-				}
-				type op struct {
-					file   string
-					delete bool
-					body   string
-				}
-				rng := rand.New(rand.NewPCG(seed, seed*19+3))
-				rounds := make([][]op, 3)
-				for r := range rounds {
-					for range 2 {
-						name := files[rng.IntN(len(files))]
-						switch rng.IntN(4) {
-						case 0:
-							rounds[r] = append(rounds[r], op{file: name, delete: true})
-						case 1:
-							if orig, ok := initial[name]; ok {
-								rounds[r] = append(rounds[r], op{file: name, body: string(orig)})
-							} else {
-								rounds[r] = append(rounds[r], op{file: name, body: fmt.Sprintf("r%d-s%d\n", r, seed)})
-							}
-						default:
-							rounds[r] = append(rounds[r], op{file: name, body: fmt.Sprintf("a%d\nb%d\nc%d\n", r+1, rng.IntN(5), seed)})
-						}
-					}
-				}
-				applyOps := func(root string, ops []op) {
-					for _, o := range ops {
-						p := filepath.Join(root, o.file)
-						if o.delete {
-							_ = os.Remove(p)
-						} else {
-							testutil.FailErr(t, "write "+o.file, os.WriteFile(p, []byte(o.body), 0o644))
-						}
-					}
-				}
-				run := func(landEach bool) workspaceSnapshot {
-					f := newRetainedLaneFixture(t, initial, false)
-					var prevDone *api.WorkerTask
-					for r, ops := range rounds {
-						task := f.startRound(t, fmt.Sprintf("gen-r%d", r+1), r == 0)
-						if landEach && prevDone != nil && prevDone.MergeStatus == api.WorkerMergeStatusPending {
-							out, err := f.merge.PromoteOverlay(t.Context(), "coord", prevDone.ID, api.PromoteOverlayInput{})
-							testutil.FailErr(t, fmt.Sprintf("promote r%d", r), err)
-							if out.Status != api.WorkerMergeStatusMerged {
-								t.Fatalf("promote r%d status = %s", r, out.Status)
-							}
-						}
-						applyOps(task.WorkspaceRoot, ops)
-						prevDone = f.completeRound(t, task)
-					}
-					if prevDone != nil && prevDone.MergeStatus == api.WorkerMergeStatusPending {
-						out, err := f.merge.PromoteOverlay(t.Context(), "coord", prevDone.ID, api.PromoteOverlayInput{})
-						testutil.FailErr(t, "promote final", err)
-						if out.Status != api.WorkerMergeStatusMerged {
-							t.Fatalf("promote final status = %s", out.Status)
-						}
-					}
-					return snapshotWorkspaceTree(t, f.source)
-				}
-				seq := run(true)
-				finalOnly := run(false)
-				assertTreeByteIdentical(t, fmt.Sprintf("seed %d", seed), finalOnly, seq)
+				runI9GeneratedSequence(t, seed)
 			})
 		}
 	})
+}
+
+type i9OpKind int
+
+const (
+	i9OpWrite i9OpKind = iota
+	i9OpDelete
+	i9OpMkdirFile
+	i9OpRename
+	i9OpSymlink
+	i9OpCommit
+)
+
+type i9Op struct {
+	kind   i9OpKind
+	file   string
+	target string
+	body   string
+}
+
+type i9BetweenAction int
+
+const (
+	i9BetweenNormal i9BetweenAction = iota
+	i9BetweenNoOpRound
+	i9BetweenRejectContinue
+	i9BetweenEvictRebuild
+	i9BetweenRestart
+	i9BetweenLandAfterNextSeals
+)
+
+func applyI9Ops(t *testing.T, root string, ops []i9Op, isGitWorktree bool) []string {
+	t.Helper()
+	var commits []string
+	for idx, o := range ops {
+		p := filepath.Join(root, filepath.FromSlash(o.file))
+		switch o.kind {
+		case i9OpDelete:
+			_ = os.RemoveAll(p)
+		case i9OpWrite, i9OpMkdirFile:
+			testutil.FailErr(t, "mkdir "+o.file, os.MkdirAll(filepath.Dir(p), 0o755))
+			_ = os.Remove(p)
+			testutil.FailErr(t, "write "+o.file, os.WriteFile(p, []byte(o.body), 0o644))
+		case i9OpRename:
+			if _, err := os.Lstat(p); err == nil {
+				dst := filepath.Join(root, filepath.FromSlash(o.target))
+				_ = os.RemoveAll(dst)
+				testutil.FailErr(t, "rename "+o.file, os.Rename(p, dst))
+			}
+		case i9OpSymlink:
+			_ = os.RemoveAll(p)
+			testutil.FailErr(t, "symlink "+o.file, os.Symlink(o.target, p))
+		case i9OpCommit:
+			if isGitWorktree {
+				gittest.Run(t, root, "add", "-A")
+				gittest.Run(t, root, "commit", "--allow-empty", "-m", fmt.Sprintf("gen-commit-%d", idx))
+				commits = append(commits, strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD")))
+			}
+		}
+	}
+	return commits
+}
+
+func resetDirToSnapshot(t *testing.T, dir string, snap workspaceSnapshot) {
+	t.Helper()
+	testutil.FailErr(t, "clear refDir", os.RemoveAll(dir))
+	testutil.FailErr(t, "mkdir refDir", os.MkdirAll(dir, 0o755))
+	for rel, entry := range snap {
+		dst := filepath.Join(dir, filepath.FromSlash(rel))
+		switch {
+		case entry.mode.IsDir():
+			testutil.FailErr(t, "ref mkdir", os.MkdirAll(dst, 0o755))
+		case entry.mode&os.ModeSymlink != 0:
+			testutil.FailErr(t, "ref symlink", os.Symlink(entry.linkTarget, dst))
+		default:
+			testutil.FailErr(t, "ref dir", os.MkdirAll(filepath.Dir(dst), 0o755))
+			testutil.FailErr(t, "ref write", os.WriteFile(dst, entry.content, 0o644))
+		}
+	}
+}
+
+func generateI9Plan(seed uint64, initial map[string][]byte) ([][]i9Op, []i9BetweenAction) {
+	files := []string{"f0.txt", "f1.txt", "f2.txt", "sub/nested.txt"}
+	rng := rand.New(rand.NewPCG(seed, seed*19+3))
+	rounds := make([][]i9Op, 3)
+	between := make([]i9BetweenAction, 2)
+	firstSlot := []i9BetweenAction{
+		i9BetweenNormal,
+		i9BetweenNoOpRound,
+		i9BetweenRejectContinue,
+		i9BetweenEvictRebuild,
+		i9BetweenRestart,
+		i9BetweenLandAfterNextSeals,
+	}
+	secondSlot := []i9BetweenAction{
+		i9BetweenEvictRebuild,
+		i9BetweenRestart,
+		i9BetweenLandAfterNextSeals,
+		i9BetweenNoOpRound,
+		i9BetweenNormal,
+	}
+	for r := range rounds {
+		for range 2 {
+			name := files[rng.IntN(len(files))]
+			switch rng.IntN(7) {
+			case 0:
+				rounds[r] = append(rounds[r], i9Op{kind: i9OpDelete, file: name})
+			case 1:
+				if orig, ok := initial[name]; ok {
+					rounds[r] = append(rounds[r], i9Op{kind: i9OpWrite, file: name, body: string(orig)})
+				} else {
+					rounds[r] = append(rounds[r], i9Op{kind: i9OpMkdirFile, file: name, body: fmt.Sprintf("r%d-s%d\n", r, seed)})
+				}
+			case 2:
+				rounds[r] = append(rounds[r], i9Op{kind: i9OpRename, file: "f1.txt", target: fmt.Sprintf("moved-%d.txt", r)})
+			case 3:
+				rounds[r] = append(rounds[r], i9Op{kind: i9OpSymlink, file: "link.txt", target: "f0.txt"})
+			case 4:
+				rounds[r] = append(rounds[r], i9Op{kind: i9OpCommit})
+			default:
+				rounds[r] = append(rounds[r], i9Op{kind: i9OpWrite, file: name, body: fmt.Sprintf("a%d\nb%d\nc%d\n", r+1, rng.IntN(5), seed)})
+			}
+		}
+		if r == 0 {
+			between[r] = firstSlot[int(seed-1)%len(firstSlot)]
+		} else if r < len(between) {
+			between[r] = secondSlot[int(seed-1)%len(secondSlot)]
+		}
+	}
+	return rounds, between
+}
+
+func runI9GeneratedSequence(t *testing.T, seed uint64) {
+	t.Helper()
+	initial := map[string][]byte{
+		"f0.txt": []byte("a0\nb0\nc0\n"),
+		"f1.txt": []byte("x0\ny0\nz0\n"),
+	}
+	rounds, between := generateI9Plan(seed, initial)
+	seq := executeI9Sequence(t, seed, initial, rounds, between, true)
+	finalOnly := executeI9Sequence(t, seed, initial, rounds, between, false)
+	assertTreeByteIdentical(t, fmt.Sprintf("seed %d", seed), finalOnly, seq)
+}
+
+func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rounds [][]i9Op, between []i9BetweenAction, landEach bool) workspaceSnapshot {
+	t.Helper()
+	f := newRetainedLaneFixture(t, initial, false)
+	gittest.InitCommit(t, f.source, "initial")
+	refDir := t.TempDir()
+	for rel, body := range initial {
+		p := filepath.Join(refDir, filepath.FromSlash(rel))
+		testutil.FailErr(t, "seed ref", os.MkdirAll(filepath.Dir(p), 0o755))
+		testutil.FailErr(t, "write ref", os.WriteFile(p, body, 0o644))
+	}
+	var lastPending, deferredLand *api.WorkerTask
+	jobSeq := 0
+	nextJobID := func(prefix string) string {
+		jobSeq++
+		return fmt.Sprintf("%s-%d", prefix, jobSeq)
+	}
+	for r, ops := range rounds {
+		task := f.startRound(t, nextJobID("gen-r"), jobSeq == 0)
+		if landEach && deferredLand == nil && lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
+			out, err := f.merge.PromoteOverlay(t.Context(), "coord", lastPending.ID, api.PromoteOverlayInput{})
+			testutil.FailErr(t, fmt.Sprintf("promote before r%d", r+1), err)
+			if out.Status != api.WorkerMergeStatusMerged {
+				t.Fatalf("promote before r%d status = %s", r+1, out.Status)
+			}
+			lastPending = nil
+		}
+		applyI9Ops(t, task.WorkspaceRoot, ops, true)
+		applyI9Ops(t, refDir, ops, false)
+		done := f.completeRound(t, task)
+		if done.MergeStatus == api.WorkerMergeStatusPending {
+			lastPending = done
+		}
+		if landEach && deferredLand != nil && deferredLand.MergeStatus == api.WorkerMergeStatusPending {
+			out, err := f.merge.PromoteOverlay(t.Context(), "coord", deferredLand.ID, api.PromoteOverlayInput{})
+			testutil.FailErr(t, fmt.Sprintf("promote deferred after r%d seals", r+1), err)
+			if out.Status != api.WorkerMergeStatusMerged {
+				t.Fatalf("promote deferred status = %s", out.Status)
+			}
+			if lastPending != nil && lastPending.ID == deferredLand.ID {
+				lastPending = nil
+			}
+			deferredLand = nil
+		}
+		assertTreeByteIdentical(t, fmt.Sprintf("seed %d r%d workspace", seed, r+1), snapshotWorkingFiles(t, refDir), snapshotWorkingFiles(t, task.WorkspaceRoot))
+		if changed, _, handled, cErr := workspace.HasBranchChangesSinceCheckpoint(t.Context(), task.WorkspaceRoot); cErr != nil {
+			t.Fatalf("seed %d r%d HasBranchChangesSinceCheckpoint err: %v", seed, r+1, cErr)
+		} else if handled && changed {
+			t.Fatalf("seed %d r%d reported unsaved changes immediately after sealing", seed, r+1)
+		}
+		if r >= len(between) {
+			continue
+		}
+		switch between[r] {
+		case i9BetweenNormal:
+		case i9BetweenNoOpRound:
+			noopTask := f.startRound(t, nextJobID("gen-noop"), false)
+			noopDone := f.completeRound(t, noopTask)
+			if noopDone.MergeStatus != api.WorkerMergeStatusAborted {
+				t.Fatalf("seed %d r%d no-op round merge_status = %s, want aborted", seed, r+1, noopDone.MergeStatus)
+			}
+			if lastPending != nil {
+				if prev, ok := f.queue.Get(lastPending.ID); !ok || prev.MergeStatus != api.WorkerMergeStatusPending {
+					t.Fatalf("seed %d r%d earlier result %s changed after no-op round: %+v", seed, r+1, lastPending.ID, prev)
+				}
+			}
+			assertTreeByteIdentical(t, fmt.Sprintf("seed %d r%d post-noop workspace", seed, r+1), snapshotWorkingFiles(t, refDir), snapshotWorkingFiles(t, noopTask.WorkspaceRoot))
+		case i9BetweenRejectContinue:
+			if lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
+				_, err := f.merge.RejectOverlay(t.Context(), "coord", lastPending.ID, "reset in generator")
+				testutil.FailErr(t, "reject in generator", err)
+				lastPending = nil
+				deferredLand = nil
+				resetDirToSnapshot(t, refDir, snapshotWorkingFiles(t, f.source))
+			}
+		case i9BetweenEvictRebuild:
+			if lastPending != nil {
+				testutil.FailErr(t, fmt.Sprintf("seed %d r%d evict", seed, r+1), f.manager.EvictWorkerBranch(t.Context(), task.WorkspaceRoot))
+			}
+		case i9BetweenRestart:
+			f.restartEngine(t, task.WorkspaceRoot)
+		case i9BetweenLandAfterNextSeals:
+			if landEach && lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
+				deferredLand = lastPending
+			}
+		}
+	}
+	if lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
+		out, err := f.merge.PromoteOverlay(t.Context(), "coord", lastPending.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "promote final", err)
+		if out.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("promote final status = %s", out.Status)
+		}
+	}
+	return snapshotWorkingFiles(t, f.source)
 }
 
 // Invariant I21: with an earlier result landed and the project then edited,
@@ -435,6 +612,70 @@ func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b2\n")
 		_ = r1Done
 	})
+
+	t.Run("land with dropped file then later round edits that file", testI21DroppedFileEditedLater)
+	t.Run("keep_theirs with checkpoint refuses missing path instead of reading live workspace", testI21KeepTheirsMissingCheckpointPath)
+}
+
+func testI21DroppedFileEditedLater(t *testing.T) {
+	f := newRetainedLaneFixture(t, map[string][]byte{
+		"a.txt": []byte("a-orig\n"),
+		"b.txt": []byte("b-orig\n"),
+	}, false)
+
+	r1 := f.startRound(t, "job-drop-1", true)
+	testutil.FailErr(t, "r1 a.txt", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "a.txt"), []byte("a-r1\n"), 0o644))
+	testutil.FailErr(t, "r1 b.txt", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "b.txt"), []byte("b-r1\n"), 0o644))
+	r1Done := f.completeRound(t, r1)
+
+	r2 := f.startRound(t, "job-drop-2", false)
+	out1, err := f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{
+		Resolutions: []api.WorkerPromoteResolution{{Path: "b.txt", Action: api.WorkerPromoteResolutionActionDrop}},
+	})
+	testutil.FailErr(t, "promote r1 dropping b.txt", err)
+	if out1.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("r1 status = %s", out1.Status)
+	}
+	assertFileHolds(t, filepath.Join(f.source, "a.txt"), "a-r1\n")
+	assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-orig\n")
+
+	testutil.FailErr(t, "r2 b.txt", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "b.txt"), []byte("b-r2\n"), 0o644))
+	r2Done := f.completeRound(t, r2)
+
+	conflictOut, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{})
+	wantReject(t, err, OverlayPromoteConflictCode)
+	if len(conflictOut.Conflicts) != 1 || conflictOut.Conflicts[0].Path != "b.txt" {
+		t.Fatalf("conflicts = %+v, want [b.txt]", conflictOut.Conflicts)
+	}
+	assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-orig\n")
+
+	out2, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{
+		Resolutions: []api.WorkerPromoteResolution{{Path: "b.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs}},
+	})
+	testutil.FailErr(t, "promote r2 keep_theirs", err)
+	if out2.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("r2 status = %s", out2.Status)
+	}
+	assertFileHolds(t, filepath.Join(f.source, "a.txt"), "a-r1\n")
+	assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-r2\n")
+}
+
+func testI21KeepTheirsMissingCheckpointPath(t *testing.T) {
+	f := newRetainedLaneFixture(t, map[string][]byte{
+		"a.txt": []byte("a-orig\n"),
+	}, false)
+	r1 := f.startRound(t, "job-kt-1", true)
+	testutil.FailErr(t, "r1 a.txt", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "a.txt"), []byte("a-r1\n"), 0o644))
+	r1Done := f.completeRound(t, r1)
+
+	testutil.FailErr(t, "live unsealed", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "live_only.txt"), []byte("secret-live\n"), 0o644))
+	promote := PromoteRootsForTask(r1Done, f.roots)
+	_, _, err := preparePromoteResolution(promote, r1Done, f.roots, "", api.WorkerPromoteResolution{
+		Path: "live_only.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs,
+	})
+	if err == nil {
+		t.Fatal("expected preparePromoteResolution to fail for path missing from checkpoint instead of reading live workspace")
+	}
 }
 
 // Invariant I35: rejecting a result transitively rejects later rounds on the
@@ -699,4 +940,208 @@ func TestWorkerHistoryIncludesPerResultOperations(t *testing.T) {
 	if slices.Contains(ops, "reject") || slices.Contains(ops, "shelve") {
 		t.Fatalf("earlier open result while working admitted reject/shelve: %v", ops)
 	}
+}
+
+// Invariant I37: a round whose only act is a Git commit (with no working-tree
+// file diff since its parent checkpoint, or an empty commit on round 1) seals
+// a checkpoint, survives workspace eviction, and imports its commit on landing.
+func TestI37CommitOnlyRoundSealsSurvivesEvictionAndLands(t *testing.T) {
+	t.Run("commit after previous round survives eviction and lands", func(t *testing.T) {
+		f := newRetainedLaneFixture(t, map[string][]byte{
+			"app.go": []byte("package app\n"),
+		}, false)
+		gittest.InitCommit(t, f.source, "initial")
+
+		r1 := f.startRound(t, "job-git-1", true)
+		testutil.FailErr(t, "r1 edit", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "app.go"), []byte("package app // r1\n"), 0o644))
+		r1Done := f.completeRound(t, r1)
+		if r1Done.MergeStatus != api.WorkerMergeStatusPending {
+			t.Fatalf("r1 merge_status = %s, want pending", r1Done.MergeStatus)
+		}
+		round1, ok, err := f.records.RoundByJob(t.Context(), r1Done.ID)
+		testutil.FailErr(t, "round 1", err)
+		if !ok || round1.CheckpointID == "" {
+			t.Fatalf("round 1 checkpoint missing: ok=%v round=%+v", ok, round1)
+		}
+
+		r2 := f.startRound(t, "job-git-2", false)
+		gittest.Run(t, r2.WorkspaceRoot, "add", "app.go")
+		gittest.Run(t, r2.WorkspaceRoot, "commit", "-m", "round 2 commit")
+		commitOID := strings.TrimSpace(gittest.Run(t, r2.WorkspaceRoot, "rev-parse", "HEAD"))
+		r2Done := f.completeRound(t, r2)
+		if r2Done.MergeStatus != api.WorkerMergeStatusPending {
+			t.Fatalf("commit-only r2 merge_status = %s, want pending", r2Done.MergeStatus)
+		}
+		round2, ok, err := f.records.RoundByJob(t.Context(), r2Done.ID)
+		testutil.FailErr(t, "round 2", err)
+		if !ok || round2.CheckpointID == "" || round2.CheckpointID == round1.CheckpointID {
+			t.Fatalf("commit-only r2 did not seal a new checkpoint: r1=%s r2=%+v", round1.CheckpointID, round2)
+		}
+
+		// Evict the workspace so the commit exists only in the sealed checkpoint.
+		testutil.FailErr(t, "evict workspace", f.manager.EvictWorkerBranch(t.Context(), r2Done.WorkspaceRoot))
+
+		out, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "promote commit-only r2", err)
+		if out.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("promote r2 status = %s, want merged", out.Status)
+		}
+		assertFileHolds(t, filepath.Join(f.source, "app.go"), "package app // r1\n")
+		imported := gittest.Run(t, f.source, "for-each-ref", "--format=%(objectname)", "refs/lycaon/workers/")
+		if !strings.Contains(imported, commitOID) {
+			t.Fatalf("project missing imported commit %s; refs=%q", commitOID, imported)
+		}
+	})
+
+	t.Run("first round empty commit survives eviction and lands", func(t *testing.T) {
+		f := newRetainedLaneFixture(t, map[string][]byte{
+			"app.go": []byte("package app\n"),
+		}, false)
+		gittest.InitCommit(t, f.source, "initial")
+
+		r1 := f.startRound(t, "job-git-empty-1", true)
+		gittest.Run(t, r1.WorkspaceRoot, "commit", "--allow-empty", "-m", "empty worker commit")
+		commitOID := strings.TrimSpace(gittest.Run(t, r1.WorkspaceRoot, "rev-parse", "HEAD"))
+		r1Done := f.completeRound(t, r1)
+		if r1Done.MergeStatus != api.WorkerMergeStatusPending {
+			t.Fatalf("empty-commit r1 merge_status = %s, want pending", r1Done.MergeStatus)
+		}
+		testutil.FailErr(t, "evict workspace", f.manager.EvictWorkerBranch(t.Context(), r1Done.WorkspaceRoot))
+
+		out, err := f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "promote empty-commit r1", err)
+		if out.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("promote r1 status = %s, want merged", out.Status)
+		}
+		imported := gittest.Run(t, f.source, "for-each-ref", "--format=%(objectname)", "refs/lycaon/workers/")
+		if !strings.Contains(imported, commitOID) {
+			t.Fatalf("project missing imported empty commit %s; refs=%q", commitOID, imported)
+		}
+	})
+}
+
+// Invariant I35 (fourth review): a rejection that arrives before a later round
+// seals reaches it via its recorded base even when workspace roots differ, and
+// the stacked landing path refuses any chain containing a rejected ancestor
+// with OVERLAY_PARENT_REJECTED.
+func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
+	t.Run("rejection reaches unsealed later round on different root via recorded base", func(t *testing.T) {
+		f := newRetainedLaneFixture(t, map[string][]byte{
+			"a.txt": []byte("a0\n"),
+		}, false)
+
+		r1 := f.startRound(t, "job-rej-1", true)
+		testutil.FailErr(t, "r1 edit", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "a.txt"), []byte("a1\n"), 0o644))
+		r1Done := f.completeRound(t, r1)
+		round1, ok, err := f.records.RoundByJob(t.Context(), r1Done.ID)
+		testutil.FailErr(t, "round 1", err)
+		if !ok || round1.CheckpointID == "" {
+			t.Fatalf("round 1 checkpoint missing: %+v", round1)
+		}
+
+		// Create a second worker B with delivered round b1 stacked on r1, and
+		// an unsealed in-flight round b2 running on a different workspace root
+		// whose recorded JobMeta names b1's checkpoint as its parent.
+		now := timelayout.Format(time.Now().UTC())
+		_, err = f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+			VALUES ('child-b', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
+		testutil.FailErr(t, "insert child-b", err)
+		wb, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-wb"}, workerrecords.WorkerSpec{Name: "worker-b", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-b"})
+		testutil.FailErr(t, "create wb", err)
+
+		// Deliver b1 on a real workspace root whose JobMeta points to r1's checkpoint.
+		b1Root := filepath.Join(f.dataDir, "worker-branches", "b1")
+		b2Root := filepath.Join(f.dataDir, "worker-branches", "b2-rebuilt")
+		testutil.FailErr(t, "mkdir b1", os.MkdirAll(b1Root, 0o755))
+		testutil.FailErr(t, "mkdir b2", os.MkdirAll(b2Root, 0o755))
+		storeDir, _, hasCP := workspace.BranchCheckpoint(r1Done.WorkspaceRoot)
+		if !hasCP {
+			t.Fatal("r1 missing checkpoint store")
+		}
+		testutil.FailErr(t, "write b1 meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(b1Root), workspace.JobMeta{
+			Roots: []workspace.JobMetaRoot{{ID: "root-id", Label: "primary", Path: f.source, IsPrimary: true}},
+			JobMetaLineage: workspace.JobMetaLineage{
+				CheckpointStoreDir:        storeDir,
+				ParentCheckpointIDs:       []string{round1.CheckpointID},
+				LastPublishedCheckpointID: round1.CheckpointID,
+			},
+		}))
+		testutil.FailErr(t, "write b2 meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(b2Root), workspace.JobMeta{
+			Roots: []workspace.JobMetaRoot{{ID: "root-id", Label: "primary", Path: f.source, IsPrimary: true}},
+			JobMetaLineage: workspace.JobMetaLineage{
+				CheckpointStoreDir:  storeDir,
+				ParentCheckpointIDs: []string{round1.CheckpointID},
+			},
+		}))
+
+		testutil.FailErr(t, "insert job-b1", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
+			ID: "job-b1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-b",
+			WorkspaceRoot: b1Root, AgentType: "implementer", Status: api.WorkerStatusComplete,
+			MergeStatus: api.WorkerMergeStatusPending, ExecutionTarget: api.ExecutionTargetLocal,
+			Scope:  &api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: r1Done.ID},
+			Prompt: "b1", Brief: "b1",
+		}))
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-b1"}, wb.WorkerID, workerrecords.RoundSpec{JobID: "job-b1", ExecutionTarget: "local"})
+		testutil.FailErr(t, "admit b1", err)
+		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('result-job-b1', 'job-b1', 'complete', ?)`, now)
+		testutil.FailErr(t, "insert result b1", err)
+		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = 'worker-branches/b1', merge_status = 'pending' WHERE id = 'job-b1'`)
+		testutil.FailErr(t, "update b1", err)
+		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = 'job-b1'`, now, round1.CheckpointID)
+		testutil.FailErr(t, "settle b1", err)
+
+		// job-b2 is still running (unsealed, no checkpoint yet) on b2Root (different root from b1Root).
+		testutil.FailErr(t, "insert job-b2", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
+			ID: "job-b2", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-b",
+			WorkspaceRoot: b2Root, AgentType: "implementer", Status: api.WorkerStatusPending,
+			ExecutionTarget: api.ExecutionTargetLocal,
+			Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite},
+			Prompt:          "b2", Brief: "b2",
+		}))
+		_, err = f.records.StartRound(t.Context(), f.coord, workerrecords.Op{ID: "start-b2"}, wb.WorkerID, workerrecords.RoundStart{JobID: "job-b2", ExecutionTarget: "local", Instruction: "continue"})
+		testutil.FailErr(t, "start b2", err)
+		claimedB2, err := f.queue.store.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal}, 0, nil)
+		testutil.FailErr(t, "claim b2", err)
+		if claimedB2 == nil || claimedB2.ID != "job-b2" {
+			t.Fatalf("claimed %+v, want job-b2", claimedB2)
+		}
+		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = 'worker-branches/b2-rebuilt' WHERE id = 'job-b2'`)
+		testutil.FailErr(t, "set b2 workspace", err)
+
+		out, err := f.merge.RejectOverlay(t.Context(), "coord", r1Done.ID, "bad base")
+		testutil.FailErr(t, "reject r1", err)
+		if !slices.Contains(out.Orphaned, "job-b2") {
+			t.Fatalf("unsealed later round job-b2 escaped rejection: orphaned=%v", out.Orphaned)
+		}
+		if task, ok := f.queue.Get("job-b2"); !ok || task.MergeStatus != api.WorkerMergeStatusOrphaned {
+			t.Fatalf("job-b2 merge_status = %v, want orphaned", task.MergeStatus)
+		}
+	})
+
+	t.Run("stacked landing refuses chain with rejected ancestor using OVERLAY_PARENT_REJECTED", func(t *testing.T) {
+		f := newRetainedLaneFixture(t, map[string][]byte{
+			"a.txt": []byte("a0\n"),
+			"b.txt": []byte("b0\n"),
+		}, false)
+
+		r1 := f.startRound(t, "job-chain-1", true)
+		testutil.FailErr(t, "r1 edit", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "a.txt"), []byte("a1\n"), 0o644))
+		r1Done := f.completeRound(t, r1)
+
+		r2 := f.startRound(t, "job-chain-2", false)
+		// Reject r1's status directly (modeling a rejection that arrived before r2 sealed).
+		testutil.FailErr(t, "mark r1 rejected", f.promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: r1Done.ID, Status: api.WorkerMergeStatusRejected}}))
+
+		testutil.FailErr(t, "r2 edit", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "b.txt"), []byte("b2\n"), 0o644))
+		r2Done := f.completeRound(t, r2)
+
+		_, err := f.merge.PreviewForSession(t.Context(), "coord", r2Done.ID, "", nil)
+		wantReject(t, err, "OVERLAY_PARENT_REJECTED")
+
+		_, err = f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{})
+		wantReject(t, err, "OVERLAY_PARENT_REJECTED")
+
+		assertFileHolds(t, filepath.Join(f.source, "a.txt"), "a0\n")
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b0\n")
+	})
 }

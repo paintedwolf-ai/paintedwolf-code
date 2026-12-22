@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -135,7 +136,7 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	}
 	rec := PromotionJournalRecord{
 		TransactionID: txID, CheckpointID: m.CheckpointID, PreviewID: req.Preview.PreviewID, State: PromotionStateApplied,
-		FilePromotionStatus: EffectCompleted, RefImportStatus: refStatus, TargetRoots: normalizeTargetRoots(pr.cfg.TargetRoots), UpdatedAt: time.Now().UTC(),
+		FilePromotionStatus: EffectCompleted, RefImportStatus: refStatus, TargetRoots: NormalizeTargetRoots(pr.cfg.TargetRoots), UpdatedAt: time.Now().UTC(),
 	}
 	for _, change := range req.Preview.PlannedChanges {
 		rec.AppliedPaths = append(rec.AppliedPaths, change.Path)
@@ -200,12 +201,15 @@ func sameTargetObservation(a, b TargetObservation) bool {
 	return false
 }
 
-func normalizeTargetRoots(roots map[string]string) map[string]string {
+// NormalizeTargetRoots canonicalizes target root paths to cleaned absolute paths.
+func NormalizeTargetRoots(roots map[string]string) map[string]string {
 	if len(roots) == 0 {
 		return nil
 	}
 	out := make(map[string]string, len(roots))
 	for id, dir := range roots {
+		id = strings.TrimSpace(id)
+		dir = strings.TrimSpace(dir)
 		if id == "" || dir == "" {
 			continue
 		}

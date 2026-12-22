@@ -164,7 +164,11 @@ func (s *MergeService) overlapJobsForPath(ctx context.Context, sessionID, path s
 		if task.ID == skipJobID {
 			continue
 		}
-		for _, root := range s.jobPromotePaths(ctx, &task, "") {
+		roots, pErr := s.jobPromotePaths(ctx, &task, "")
+		if pErr != nil {
+			continue
+		}
+		for _, root := range roots {
 			promote := PromoteRootsForTask(&task, s.taskRootRefs(ctx, &task))
 			files, err := expandOverlayPromoteFiles(promote, []string{root})
 			if err != nil {

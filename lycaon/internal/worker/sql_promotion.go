@@ -98,6 +98,53 @@ func (s *SQLStore) LaterRounds(ctx context.Context, jobID string) ([]string, boo
 	return pending, running > 0, nil
 }
 
+// RejectedCheckpointAncestor reports whether checkpointID belongs to a rejected
+// or orphaned result in sessionID, returning its job ID when so.
+func (s *SQLStore) RejectedCheckpointAncestor(ctx context.Context, sessionID, checkpointID string) (string, bool, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	checkpointID = strings.TrimSpace(checkpointID)
+	if sessionID == "" || checkpointID == "" || s == nil || s.queries == nil {
+		return "", false, nil
+	}
+	workers, err := s.queries.ListSessionWorkers(ctx, sessionID)
+	if err != nil {
+		return "", false, err
+	}
+	for _, w := range workers {
+		rounds, err := s.queries.ListWorkerRounds(ctx, w.ID)
+		if err != nil {
+			return "", false, err
+		}
+		for _, r := range rounds {
+			if strings.TrimSpace(r.CheckpointID) != checkpointID {
+				continue
+			}
+			job, err := s.queries.GetWorkerJob(ctx, r.JobID)
+			if err != nil {
+				if db.IsNoRows(err) {
+					continue
+				}
+				return "", false, err
+			}
+			status := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(job.MergeStatus)))
+			if status == api.WorkerMergeStatusRejected || status == api.WorkerMergeStatusOrphaned {
+				return r.JobID, true, nil
+			}
+			disps, err := s.queries.ListWorkerResultDispositions(ctx, w.ID)
+			if err != nil {
+				return "", false, err
+			}
+			resultID := strings.TrimSpace(r.ResultID)
+			for _, d := range disps {
+				if strings.TrimSpace(d.ResultID) == resultID && strings.TrimSpace(d.ChangeState) == "rejected" {
+					return r.JobID, true, nil
+				}
+			}
+		}
+	}
+	return "", false, nil
+}
+
 // CommitPromotion finalizes one landed promotion under its lease.
 func (s *SQLStore) CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error {
 	jobID = strings.TrimSpace(jobID)

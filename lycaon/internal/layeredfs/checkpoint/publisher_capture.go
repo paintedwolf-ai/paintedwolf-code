@@ -51,7 +51,7 @@ func (p *Publisher) captureAndStageManifest(
 
 	parentCheckpoints := append([]string(nil), p.cfg.ParentCheckpoints...)
 	if req.ParentCheckpointID != "" {
-		rebased, extraBlobs, rErr := p.rebaseEntriesAgainstParent(req.ParentCheckpointID, entries)
+		rebased, extraBlobs, rErr := p.rebaseEntriesAgainstParent(req.ParentCheckpointID, entries, true)
 		if rErr != nil {
 			return Manifest{}, nil, rErr
 		}

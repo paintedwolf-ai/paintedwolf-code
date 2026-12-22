@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -539,6 +541,53 @@ type workspaceEntry struct {
 	linkTarget string
 }
 
+func snapshotWorkingFiles(t *testing.T, root string) workspaceSnapshot {
+	t.Helper()
+	snap := make(workspaceSnapshot)
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if p == root {
+			return nil
+		}
+		if d.Name() == ".git" {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		entry := workspaceEntry{mode: info.Mode()}
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			entry.linkTarget = target
+		case info.Mode().IsRegular():
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			entry.content = data
+		}
+		snap[rel] = entry
+		return nil
+	})
+	testutil.FailErr(t, "snapshot working files "+root, err)
+	return snap
+}
+
 func snapshotWorkspaceTree(t *testing.T, root string) workspaceSnapshot {
 	t.Helper()
 	snap := make(workspaceSnapshot)
@@ -583,7 +632,7 @@ func snapshotWorkspaceTree(t *testing.T, root string) workspaceSnapshot {
 func assertTreeByteIdentical(t *testing.T, label string, before, after workspaceSnapshot) {
 	t.Helper()
 	if len(before) != len(after) {
-		t.Fatalf("%s: entry count changed %d -> %d", label, len(before), len(after))
+		t.Fatalf("%s: entry count changed %d -> %d (want=%v got=%v)", label, len(before), len(after), slices.Sorted(maps.Keys(before)), slices.Sorted(maps.Keys(after)))
 	}
 	for rel, b := range before {
 		a, ok := after[rel]
@@ -719,6 +768,22 @@ func (f *retainedLaneFixture) completeRound(t *testing.T, task *api.WorkerTask) 
 		t.Fatalf("completed task %s missing", task.ID)
 	}
 	return done
+}
+
+func (f *retainedLaneFixture) restartEngine(t *testing.T, branchRoot string) {
+	t.Helper()
+	if branchRoot != "" {
+		f.manager.DropInMemoryViewState(branchRoot)
+	}
+	nextMgr := workspace.NewManager(filepath.Join(f.dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	_, err := nextMgr.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "recover worker views after restart", err)
+	f.manager = nextMgr
+	f.queue.Branches.SetWorkerWorkspaceManager(nextMgr)
+	f.lanes = &WorkerLanes{Lanes: workerlane.New(nextMgr, f.records), Records: f.records, State: workerlane.NewM14State(f.queue)}
+	f.queue.Branches.SetWorkerLanes(f.lanes)
+	f.merge.Workspace = nextMgr
+	f.merge.Lanes = f.lanes
 }
 
 // Invariant I10: preview, review, failed landing, successful landing, and

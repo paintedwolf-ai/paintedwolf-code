@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -307,7 +309,11 @@ func publishWithPrivateGit(ctx context.Context, branchRoot string, view *branchL
 	req := checkpoint.PublishRequest{
 		CheckpointID: checkpointID, Trigger: checkpoint.TriggerWorkerCompletion, PrivateGit: git,
 	}
-	if prevCP := retainedLaneParentCheckpoint(branchRoot, store); prevCP != "" {
+	prevCP, err := retainedLaneParentCheckpoint(branchRoot, store)
+	if err != nil {
+		return checkpoint.PublishResult{}, err
+	}
+	if prevCP != "" {
 		req.ParentCheckpointID = prevCP
 		req.CommitRetention = func(cCtx context.Context, cpID string, blobs, gitObjects []string) error {
 			return view.services.recovery.CommitCheckpointRetention(cCtx, view.workerID, cpID, blobs, gitObjects, []string{prevCP})
@@ -316,24 +322,74 @@ func publishWithPrivateGit(ctx context.Context, branchRoot string, view *branchL
 	return view.publisher.Publish(ctx, req)
 }
 
-// retainedLaneParentCheckpoint returns the previous non-rejected checkpoint
-// published on branchRoot if it exists in store, so a subsequent round on the
-// retained lane publishes its checkpoint as a child of that checkpoint.
-func retainedLaneParentCheckpoint(branchRoot string, store *checkpoint.Store) string {
-	if store == nil {
-		return ""
+// HasBranchChangesSinceCheckpoint reports whether branchRoot's live layered
+// view differs from its previous published checkpoint (or from its lane base
+// when no checkpoint has been published yet).
+func HasBranchChangesSinceCheckpoint(ctx context.Context, branchRoot string) (hasChanges, hasPrevCP, handled bool, err error) {
+	clean := filepath.Clean(strings.TrimSpace(branchRoot))
+	if clean == "" || clean == "." {
+		return false, false, false, nil
 	}
-	_, prevCP, ok := BranchCheckpoint(branchRoot)
-	if !ok || prevCP == "" {
-		return ""
+	branchClaimsMu.RLock()
+	rec, ok := branchClaimStates[clean]
+	branchClaimsMu.RUnlock()
+	if ok && rec.layered == nil && rec.reopen != nil {
+		layered, rErr := rec.reopen(ctx)
+		if rErr != nil {
+			return false, false, true, fmt.Errorf("reopen materialized view: %w", rErr)
+		}
+		rec.layered = layered
+	}
+	if !ok || rec.layered == nil || rec.layered.publisher == nil {
+		return false, false, false, nil
+	}
+	store := rec.layered.services.recovery.CheckpointStore()
+	prevCP, err := retainedLaneParentCheckpoint(clean, store)
+	if err != nil {
+		return false, false, true, err
+	}
+	gitState, err := inspectPrivateGitState(ctx, rec.layered.services.privateGit, rec.layered.viewID)
+	if err != nil {
+		return false, prevCP != "", true, err
+	}
+	changed, err := rec.layered.publisher.HasChangesSinceParent(ctx, prevCP, gitState)
+	if err != nil {
+		return false, prevCP != "", true, err
+	}
+	return changed, prevCP != "", true, nil
+}
+
+// retainedLaneParentCheckpoint returns the previous checkpoint published on
+// branchRoot if it exists in store, so a subsequent round on the retained lane
+// publishes its checkpoint as a child of that checkpoint. Only a missing
+// metadata or manifest record means no parent; any read or corruption error is
+// returned.
+func retainedLaneParentCheckpoint(branchRoot string, store *checkpoint.Store) (string, error) {
+	if store == nil {
+		return "", nil
+	}
+	clean := strings.TrimSpace(branchRoot)
+	if clean == "" {
+		return "", nil
+	}
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(clean)))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	prevCP := strings.TrimSpace(meta.LastPublishedCheckpointID)
+	if prevCP == "" {
+		return "", nil
 	}
 	if _, err := store.LoadManifest(prevCP); err != nil {
-		return ""
+		if errors.Is(err, checkpoint.ErrCheckpointNotFound) || errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
 	}
-	if rec, exists, err := store.LoadPromotionRecord("tx-" + prevCP); err == nil && exists && rec.State == checkpoint.PromotionStateRejected {
-		return ""
-	}
-	return prevCP
+	return prevCP, nil
 }
 
 func checkpointManifestExists(storeDir, checkpointID string) bool {
@@ -391,7 +447,11 @@ func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, ch
 		if err := mgr.ExportCheckpointObjects(ctx, viewID, state, checkpoint.CheckpointGitObjectsDir(storeDir, checkpointID, "")); err != nil {
 			return checkpoint.PrivateGitSnapshot{}, err
 		}
-		snapshot.HeadRef, snapshot.Refs, snapshot.RetainedObjects = state.HeadSymbolic, state.Refs, state.Artifact.ReachableOIDs
+		headRef := state.HeadSymbolic
+		if headRef == "" {
+			headRef = state.HeadOID
+		}
+		snapshot.HeadRef, snapshot.Refs, snapshot.IndexDigest, snapshot.RetainedObjects = headRef, state.Refs, sha256HexOrEmpty(state.Artifact.IndexBytes), state.Artifact.ReachableOIDs
 	}
 	for _, secondary := range mgr.SecondaryViews(viewID) {
 		if metrics, initialized := mgr.RepoMetrics(secondary, "."); !initialized || metrics.State != privategit.StateReady {
@@ -408,10 +468,63 @@ func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, ch
 		if snapshot.Roots == nil {
 			snapshot.Roots = map[string]checkpoint.RootGitRefs{}
 		}
-		snapshot.Roots[rootID] = checkpoint.RootGitRefs{HeadRef: state.HeadSymbolic, Refs: state.Refs}
+		secHead := state.HeadSymbolic
+		if secHead == "" {
+			secHead = state.HeadOID
+		}
+		snapshot.Roots[rootID] = checkpoint.RootGitRefs{HeadRef: secHead, Refs: state.Refs, IndexDigest: sha256HexOrEmpty(state.Artifact.IndexBytes)}
 		snapshot.RetainedObjects = append(snapshot.RetainedObjects, state.Artifact.ReachableOIDs...)
 	}
 	return snapshot, nil
+}
+
+func sha256HexOrEmpty(data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func inspectPrivateGitState(ctx context.Context, mgr *privategit.Manager, viewID string) (*checkpoint.GitChangeState, error) {
+	if mgr == nil {
+		return nil, nil
+	}
+	out := &checkpoint.GitChangeState{}
+	hasAny := false
+	if state, ok, err := mgr.InspectGitState(ctx, viewID); err != nil {
+		return nil, err
+	} else if ok {
+		hasAny = true
+		out.Snapshot.HeadRef = state.HeadRef
+		out.Snapshot.Refs = state.Refs
+		out.Snapshot.IndexDigest = state.IndexDigest
+		out.ChangedFromInitial = out.ChangedFromInitial || state.ChangedFromInitial
+	}
+	for _, secondary := range mgr.SecondaryViews(viewID) {
+		state, ok, err := mgr.InspectGitState(ctx, secondary)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		hasAny = true
+		rootID := strings.TrimPrefix(secondary, viewID+"-")
+		if out.Snapshot.Roots == nil {
+			out.Snapshot.Roots = map[string]checkpoint.RootGitRefs{}
+		}
+		out.Snapshot.Roots[rootID] = checkpoint.RootGitRefs{
+			HeadRef:     state.HeadRef,
+			Refs:        state.Refs,
+			IndexDigest: state.IndexDigest,
+		}
+		out.ChangedFromInitial = out.ChangedFromInitial || state.ChangedFromInitial
+	}
+	if !hasAny {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // PathInvalidator drops what a mounted view's kernel cache holds for one path.
