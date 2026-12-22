@@ -134,7 +134,10 @@ boot_one() {
   config_dir="${tmp}/config"
   project_abs="${tmp}/project-root"
   mkdir -p "${config_dir}"
-  python3 "${ROOT}/scripts/upgrade-fixture-files.py" materialize "${src}" "${config_dir}"
+  python3 "${ROOT}/scripts/upgrade-fixture-files.py" materialize "${src}" "${config_dir}" || {
+    rm -rf "${tmp}"
+    return 1
+  }
   if [[ -d "${src}/extensions-cache" ]]; then
     cp -a "${src}/extensions-cache" "${config_dir}/extensions-cache"
   fi
@@ -211,6 +214,10 @@ boot_one() {
   if ! upgrade_store_health_matches "${body}" "${baseline}"; then
     echo "fixture ${name}: health disagrees with the current baseline: ${body}" >&2
     cat "${log}" >&2 || true
+    if [[ "${status}" == recovery ]] && jq -e '.compatible == false and .schema_version == .store_schema_version' <<<"${baseline}" >/dev/null; then
+      finish 67
+      return $?
+    fi
     finish 1
     return 1
   fi
@@ -309,12 +316,14 @@ run_self_test() {
   d3="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-mismatch.XXXXXX")"
   cp -a "${base_fix}/." "${d3}/"
   sqlite3 "${d3}/store.db" 'CREATE INDEX rehearsal_extra_index ON projects(id);'
+  jq --arg digest "$(sha256_hex "${d3}/store.db")" '.store_sha256 = $digest' "${d3}/MANIFEST.json" >"${d3}/MANIFEST.json.tmp"
+  mv "${d3}/MANIFEST.json.tmp" "${d3}/MANIFEST.json"
   local out3 err3=0
   boot_one "${d3}" >"${self_root}/case-3.log" 2>&1 || err3=$?
   out3="$(cat "${self_root}/case-3.log")"
   rm -rf "${d3}"
-  if [[ ${err3} -eq 0 ]]; then
-    echo "error: changed shape must fail the upgrade gate; got ${err3}: ${out3}" >&2
+  if (( err3 != 67 )); then
+    echo "error: expected recovery for the changed shape; got ${err3}: ${out3}" >&2
     return 1
   fi
   echo "self-test: equal-marker shape mismatch — ok" >&2
