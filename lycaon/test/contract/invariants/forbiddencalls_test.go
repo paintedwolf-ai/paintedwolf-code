@@ -504,6 +504,74 @@ func probe(root string, previous repochange.Epoch, unrelated interface{TryCovera
 	}
 }
 
+func TestEpochWatchCoverageFallbackImportAliasAndShadowing(t *testing.T) {
+	t.Parallel()
+	const repochangeStub = `package repochange
+type Epoch struct{ Value uint64 }
+type WatchCoverage struct{ Complete bool }
+func EpochCurrent(root string, epoch Epoch) bool { return false }
+func TryEpochSnapshot(string) (Epoch, bool) { return Epoch{}, false }
+func TryCoverage(string) (WatchCoverage, bool) { return WatchCoverage{}, false }`
+	cases := map[string]struct {
+		probe string
+		want  invariantstest.Outcome
+	}{
+		"genuine alias in build-excluded file": {
+			probe: `//go:build plan9
+
+package probe
+
+import rc "github.com/lycaon/lycaon/internal/repochange"
+
+func probe(root string, previous rc.Epoch) bool {
+	current, known := rc.TryEpochSnapshot(root)
+	c, ok := rc.TryCoverage(root)
+	return known && ok && c.Complete && current == previous
+}`,
+			want: invariantstest.Passes,
+		},
+		"parameter shadows import alias in build-excluded file": {
+			probe: `//go:build plan9
+
+package probe
+
+import rc "github.com/lycaon/lycaon/internal/repochange"
+
+func probe(root string, previousEpoch, currentEpoch uint64, rc interface{ TryCoverage(string) (struct{ Complete bool }, bool) }) bool {
+	c, ok := rc.TryCoverage(root)
+	return ok && c.Complete && currentEpoch == previousEpoch
+}`,
+			want: invariantstest.Violates,
+		},
+		"local define shadows import alias after snapshot in build-excluded file": {
+			probe: `//go:build plan9
+
+package probe
+
+import rc "github.com/lycaon/lycaon/internal/repochange"
+
+func probe(root string, previous rc.Epoch, unrelated interface{ TryCoverage(string) (rc.WatchCoverage, bool) }) bool {
+	current, known := rc.TryEpochSnapshot(root)
+	rc := unrelated
+	c, ok := rc.TryCoverage(root)
+	return known && ok && c.Complete && current == previous
+}`,
+			want: invariantstest.Violates,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
+			files := map[string]string{
+				"lycaon/internal/repochange/notify.go": repochangeStub,
+				"lycaon/internal/probe/probe_plan9.go": tc.probe,
+			}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 1)
+		})
+	}
+}
+
 func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "envelope-only-tools-use-safecmd")

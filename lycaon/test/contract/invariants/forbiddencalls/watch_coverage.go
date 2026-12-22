@@ -5,8 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"path"
-	"strconv"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -47,8 +46,8 @@ var watchCoverage = []invariants.Invariant{{
 					continue
 				}
 			}
-			imports := fallbackImports(f)
-			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectFallbackEpochFunc(f, imports, repochangePkg, fn)) })
+			aliases := importAliases(f.Syntax())
+			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectFallbackEpochFunc(f, aliases, repochangePkg, fn)) })
 		}
 		consults := coverageConsultingFuncs(funcs)
 		for _, fn := range funcs {
@@ -139,78 +138,233 @@ func resolveTypedCallee(info *types.Info, fun ast.Expr) *types.Func {
 	return nil
 }
 
-func fallbackImports(f *invariants.GoFile) map[string]string {
-	imports := map[string]string{}
-	for _, spec := range f.Syntax().Imports {
-		importPath, err := strconv.Unquote(spec.Path.Value)
-		if err != nil {
-			continue
-		}
-		var name string
-		if spec.Name != nil {
-			name = spec.Name.Name
-			if name == "_" || name == "." {
-				continue
-			}
-		} else {
-			name = path.Base(importPath)
-		}
-		imports[name] = importPath
-	}
-	return imports
-}
-
 // inspectFallbackEpochFunc handles files excluded by host build constraints.
-// It resolves only direct package-qualified calls, same-package functions, and
-// calls through the enclosing method's own receiver identifier.
-func inspectFallbackEpochFunc(f *invariants.GoFile, imports map[string]string, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
+// It resolves only direct package-qualified calls (ignoring shadowed import
+// aliases), same-package functions, and calls through the enclosing method's
+// own receiver identifier.
+func inspectFallbackEpochFunc(f *invariants.GoFile, aliases map[string]string, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
 	recvIdent := ""
 	if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
 		recvIdent = fn.Recv.List[0].Names[0].Name
 	}
-	out := &epochFunc{
-		key:      fmt.Sprintf("%s:%s", f.Rel, fn.Name.Name),
-		name:     fn.Name.Name,
-		pkgPath:  f.Pkg,
-		recvType: invariants.ReceiverType(fn),
+	w := &fallbackEpochWalker{
+		aliases:       aliases,
+		filePkg:       f.Pkg,
+		repochangePkg: repochangePkg,
+		recvIdent:     recvIdent,
+		out: &epochFunc{
+			key:      fmt.Sprintf("%s:%s", f.Rel, fn.Name.Name),
+			name:     fn.Name.Name,
+			pkgPath:  f.Pkg,
+			recvType: invariants.ReceiverType(fn),
+		},
 	}
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
+	shadowed := map[string]bool{}
+	addFieldListNames(shadowed, fn.Recv)
+	addFuncTypeNames(shadowed, fn.Type)
+	w.block(fn.Body, shadowed)
+	return w.out
+}
+
+type fallbackEpochWalker struct {
+	aliases       map[string]string
+	filePkg       string
+	repochangePkg string
+	recvIdent     string
+	out           *epochFunc
+}
+
+func addIdentName(dst map[string]bool, id *ast.Ident) {
+	if id != nil && id.Name != "" && id.Name != "_" {
+		dst[id.Name] = true
+	}
+}
+
+func addFieldListNames(dst map[string]bool, list *ast.FieldList) {
+	if list == nil {
+		return
+	}
+	for _, field := range list.List {
+		for _, name := range field.Names {
+			addIdentName(dst, name)
+		}
+	}
+}
+
+func addFuncTypeNames(dst map[string]bool, ft *ast.FuncType) {
+	if ft == nil {
+		return
+	}
+	addFieldListNames(dst, ft.TypeParams)
+	addFieldListNames(dst, ft.Params)
+	addFieldListNames(dst, ft.Results)
+}
+
+func addDefinedExprNames(dst map[string]bool, exprs ...ast.Expr) {
+	for _, expr := range exprs {
+		if id, ok := expr.(*ast.Ident); ok {
+			addIdentName(dst, id)
+		}
+	}
+}
+
+func (w *fallbackEpochWalker) block(block *ast.BlockStmt, parentShadow map[string]bool) {
+	if block != nil {
+		w.stmts(block.List, maps.Clone(parentShadow))
+	}
+}
+
+func (w *fallbackEpochWalker) stmts(stmts []ast.Stmt, shadowed map[string]bool) {
+	for _, stmt := range stmts {
+		w.stmt(stmt, shadowed)
+	}
+}
+
+func (w *fallbackEpochWalker) stmt(stmt ast.Stmt, shadowed map[string]bool) {
+	if stmt == nil {
+		return
+	}
+	switch s := stmt.(type) {
+	case *ast.BlockStmt:
+		w.block(s, shadowed)
+	case *ast.DeclStmt:
+		if gd, ok := s.Decl.(*ast.GenDecl); ok {
+			for _, spec := range gd.Specs {
+				switch sp := spec.(type) {
+				case *ast.ValueSpec:
+					for _, val := range sp.Values {
+						w.expr(val, shadowed)
+					}
+					for _, name := range sp.Names {
+						addIdentName(shadowed, name)
+					}
+				case *ast.TypeSpec:
+					addIdentName(shadowed, sp.Name)
+				}
+			}
+		}
+	case *ast.AssignStmt:
+		for _, rhs := range s.Rhs {
+			w.expr(rhs, shadowed)
+		}
+		if s.Tok == token.DEFINE {
+			addDefinedExprNames(shadowed, s.Lhs...)
+		} else {
+			for _, lhs := range s.Lhs {
+				w.expr(lhs, shadowed)
+			}
+		}
+	case *ast.IfStmt:
+		child := maps.Clone(shadowed)
+		w.stmt(s.Init, child)
+		w.expr(s.Cond, child)
+		w.block(s.Body, child)
+		w.stmt(s.Else, child)
+	case *ast.ForStmt:
+		child := maps.Clone(shadowed)
+		w.stmt(s.Init, child)
+		w.expr(s.Cond, child)
+		w.stmt(s.Post, child)
+		w.block(s.Body, child)
+	case *ast.RangeStmt:
+		w.expr(s.X, shadowed)
+		child := maps.Clone(shadowed)
+		if s.Tok == token.DEFINE {
+			addDefinedExprNames(child, s.Key, s.Value)
+		}
+		w.block(s.Body, child)
+	case *ast.SwitchStmt:
+		child := maps.Clone(shadowed)
+		w.stmt(s.Init, child)
+		w.expr(s.Tag, child)
+		w.block(s.Body, child)
+	case *ast.TypeSwitchStmt:
+		child := maps.Clone(shadowed)
+		w.stmt(s.Init, child)
+		w.stmt(s.Assign, child)
+		w.block(s.Body, child)
+	case *ast.SelectStmt:
+		w.block(s.Body, shadowed)
+	case *ast.CaseClause:
+		for _, expr := range s.List {
+			w.expr(expr, shadowed)
+		}
+		w.stmts(s.Body, maps.Clone(shadowed))
+	case *ast.CommClause:
+		child := maps.Clone(shadowed)
+		w.stmt(s.Comm, child)
+		w.stmts(s.Body, child)
+	case *ast.LabeledStmt:
+		w.stmt(s.Stmt, shadowed)
+	case *ast.ExprStmt:
+		w.expr(s.X, shadowed)
+	case *ast.GoStmt:
+		w.expr(s.Call, shadowed)
+	case *ast.DeferStmt:
+		w.expr(s.Call, shadowed)
+	case *ast.ReturnStmt:
+		for _, res := range s.Results {
+			w.expr(res, shadowed)
+		}
+	case *ast.SendStmt:
+		w.expr(s.Chan, shadowed)
+		w.expr(s.Value, shadowed)
+	case *ast.IncDecStmt:
+		w.expr(s.X, shadowed)
+	}
+}
+
+func (w *fallbackEpochWalker) expr(expr ast.Expr, shadowed map[string]bool) {
+	if expr == nil {
+		return
+	}
+	ast.Inspect(expr, func(n ast.Node) bool {
 		switch node := n.(type) {
+		case *ast.FuncLit:
+			child := maps.Clone(shadowed)
+			addFuncTypeNames(child, node.Type)
+			w.block(node.Body, child)
+			return false
 		case *ast.BinaryExpr:
 			if (node.Op == token.EQL || node.Op == token.NEQ) &&
 				!isConstantEpochOperand(node.X) && !isConstantEpochOperand(node.Y) &&
 				(namesEpoch(node.X) || namesEpoch(node.Y)) {
-				out.comparesEpochs = true
+				w.out.comparesEpochs = true
 			}
 		case *ast.CallExpr:
-			if sel, ok := ast.Unparen(node.Fun).(*ast.SelectorExpr); ok {
-				if id, ok := sel.X.(*ast.Ident); ok {
-					if pkgPath, ok := imports[id.Name]; ok {
-						selName := sel.Sel.Name
-						switch {
-						case pkgPath == repochangePkg && epochReads[selName]:
-							out.comparesEpochs = true
-						case pkgPath == repochangePkg && coverageReads[selName]:
-							out.consults = true
-						case selName != "":
-							out.calls = append(out.calls, epochCall{name: selName, pkgPath: pkgPath})
-						}
-						return true
-					}
-				}
-			}
-			switch fun := ast.Unparen(node.Fun).(type) {
-			case *ast.Ident:
-				out.calls = append(out.calls, epochCall{name: fun.Name, pkgPath: f.Pkg})
-			case *ast.SelectorExpr:
-				if id, ok := fun.X.(*ast.Ident); ok && recvIdent != "" && id.Name == recvIdent && out.recvType != "" {
-					out.calls = append(out.calls, epochCall{name: fun.Sel.Name, pkgPath: f.Pkg, selfReceiver: out.recvType})
-				}
-			}
+			w.call(node, shadowed)
 		}
 		return true
 	})
-	return out
+}
+
+func (w *fallbackEpochWalker) call(node *ast.CallExpr, shadowed map[string]bool) {
+	if sel, ok := ast.Unparen(node.Fun).(*ast.SelectorExpr); ok {
+		if id, ok := sel.X.(*ast.Ident); ok && !shadowed[id.Name] {
+			if pkgPath, ok := w.aliases[id.Name]; ok && id.Name != "_" && id.Name != "." {
+				selName := sel.Sel.Name
+				switch {
+				case pkgPath == w.repochangePkg && epochReads[selName]:
+					w.out.comparesEpochs = true
+				case pkgPath == w.repochangePkg && coverageReads[selName]:
+					w.out.consults = true
+				case selName != "":
+					w.out.calls = append(w.out.calls, epochCall{name: selName, pkgPath: pkgPath})
+				}
+				return
+			}
+		}
+	}
+	switch fun := ast.Unparen(node.Fun).(type) {
+	case *ast.Ident:
+		if !shadowed[fun.Name] {
+			w.out.calls = append(w.out.calls, epochCall{name: fun.Name, pkgPath: w.filePkg})
+		}
+	case *ast.SelectorExpr:
+		if id, ok := fun.X.(*ast.Ident); ok && w.recvIdent != "" && id.Name == w.recvIdent && w.out.recvType != "" {
+			w.out.calls = append(w.out.calls, epochCall{name: fun.Sel.Name, pkgPath: w.filePkg, selfReceiver: w.out.recvType})
+		}
+	}
 }
 
 // coverageConsultingFuncs propagates watch-coverage consultation only along
