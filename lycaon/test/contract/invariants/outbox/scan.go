@@ -167,7 +167,6 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 					txScoped:   tree.takesTransaction(obj),
 				}
 				byObj[obj] = info
-				held := heldTransactions(fn, pkg.Info)
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
 					call, ok := n.(*ast.CallExpr)
 					if !ok {
@@ -177,7 +176,7 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 						info.targets = append(info.targets, target)
 						if tree.enqueue[target.FullName()] {
 							direct[info] = true
-							scan.enqueueSites = append(scan.enqueueSites, enqueueTxSite(info.key, call, pkg.Info, held))
+							scan.enqueueSites = append(scan.enqueueSites, enqueueTxSite(info.key, call, pkg.Info, fn))
 						}
 						if tree.isQuery(target) {
 							for _, table := range queries[target.Name()] {

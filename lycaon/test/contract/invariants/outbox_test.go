@@ -236,7 +236,11 @@ func save(q *db.Queries, o *eventoutbox.Outbox, tx *sql.Tx) {
 	$
 }`
 		enqueue = `o.EnqueueTx("saved", tx)`
+		begin   = `tx, _ = conn.BeginTx(nil, nil)`
 	)
+	local := strings.Replace(save, "tx *sql.Tx", "conn *sql.DB, other fake", 1) + `
+type fake struct{}
+func (fake) BeginTx(any, any) (*sql.Tx, error) { return nil, nil }`
 	mutation := map[string]string{
 		"lycaon/internal/db/queries/save.sql": "-- name: Save :exec\nUPDATE worker_jobs SET state = 'done';",
 		"lycaon/internal/db/db.go":            "package db\ntype Queries struct{}\nfunc (*Queries) Save() {}",
@@ -260,6 +264,12 @@ func wire(s *store.First) { s.SetEventOutbox() }`,
 		{"mutators-announce-their-transition", store + ":save", 7, mutation, save, "", enqueue},
 		{"enqueues-take-a-mutation-transaction", store + ":save", 9, mutation, save,
 			"{ var tx *sql.Tx; " + enqueue + " }", enqueue},
+		{"enqueues-take-a-mutation-transaction", store + ":save", 9, mutation, save,
+			"tx = nil; " + enqueue, enqueue},
+		{"enqueues-take-a-mutation-transaction", store + ":save", 9, mutation, local,
+			"var tx *sql.Tx; " + enqueue + "; " + begin, "var tx *sql.Tx; " + begin + "; " + enqueue},
+		{"enqueues-take-a-mutation-transaction", store + ":save", 9, mutation, local,
+			"tx, _ := other.BeginTx(nil, nil); " + enqueue, "tx, _ := conn.BeginTx(nil, nil); " + enqueue},
 		{"outbox-bearing-stores-are-wired", store + ":Second.SetEventOutbox", 5, wiring,
 			"package store\ntype First struct{}\nfunc (*First) SetEventOutbox() {}\n$",
 			"type Second struct{}\nfunc (*Second) SetEventOutbox() {}", ""},
