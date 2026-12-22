@@ -233,6 +233,9 @@ func (s *SQLStore) CommitPromotion(ctx context.Context, jobID, claimToken string
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	if commit.CarriedJobs != nil && len(ancestors) > 0 {
+		*commit.CarriedJobs = append([]string(nil), ancestors...)
+	}
 	s.notify()
 	delivery.DeliverCommitted()
 	return nil

@@ -1,13 +1,11 @@
 steps:
   - when: "paintedwolf.state == 'working' && paintedwolf.worker != ''"
-    tool: "wait"
+    tool: "worker_cancel"
     args:
-      conditions:
-        - kind: "next_worker_done"
-          handles: ["{{ paintedwolf.worker }}"]
+      worker: "{{ paintedwolf.worker }}"
     complete: true
-    say: "Wait for the worker to deliver with {% if load %}{{ load }}, then {% endif %}{{ call }}, then try again."
-    otherwise: "Try again once the worker delivers."
+    say: "Stop the worker with {% if load %}{{ load }}, then {% endif %}{{ call }}, then try again."
+    otherwise: "Stop the worker first, then try again."
   - when: "paintedwolf.state == 'asking' && paintedwolf.worker != ''"
     tool: "answer_decision"
     args:

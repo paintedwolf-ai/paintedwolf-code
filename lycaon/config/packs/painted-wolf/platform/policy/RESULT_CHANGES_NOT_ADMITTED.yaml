@@ -15,22 +15,22 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:promote_overlay
 message: The worker that holds these changes does not admit this now.
 what: The worker that holds these changes is {{ paintedwolf.state }}, which does not admit this now.
-cause: Changes are resolved only while their worker is between rounds and they are still open.
-why: A worker's changes move only between its rounds, while they are still open; landed and rejected changes are final.
+cause: Preview and landing apply to open or shelved results; rejecting and shelving require stopping the worker first, and landed or rejected changes are final.
+why: A running round builds on the worker's workspace, so rejecting or shelving requires stopping the worker first; landed and rejected changes are final.
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code RESULT_CHANGES_NOT_ADMITTED; do not retry until the worker's state changes
+instead: Branch on Code RESULT_CHANGES_NOT_ADMITTED; stop the worker before rejecting or shelving, or check the result's admitted operations
 x-paintedwolf-scenarios:
   - id: default
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: promote_overlay
+      tool: reject_overlay
       state: working
   - id: asking
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: promote_overlay
+      tool: reject_overlay
       state: asking
   - id: delivered
     vars:

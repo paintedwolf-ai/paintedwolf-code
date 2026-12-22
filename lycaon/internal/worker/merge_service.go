@@ -72,6 +72,9 @@ type PromotionCommit struct {
 	Records       []sourceledger.RecordInput
 	Changes       []sourcefeed.Change
 	ChildStatuses []MergeStatusUpdate
+	// CarriedJobs, when non-nil, receives the earlier pending ancestor jobs of
+	// the same worker that this promotion landed along with the target job.
+	CarriedJobs *[]string
 }
 
 // PromotedDocumentWriter joins the promotion transaction with staged editor document imports.

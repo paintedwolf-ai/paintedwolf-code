@@ -51,8 +51,13 @@ type Row struct {
 	// Question is the pending decision a worker in asking waits on.
 	Question string
 	Result   *Result
-	Read     Paths
-	Changed  Paths
+	// ResultOps are the operations admitted on Result from workerstate.DeriveResult.
+	ResultOps []workerstate.Operation
+	// EarlierUnresolvedCount counts earlier settled results with changes
+	// neither landed nor rejected.
+	EarlierUnresolvedCount int
+	Read                   Paths
+	Changed                Paths
 
 	asked    *api.WorkerDecisionRequest
 	askedJob string
@@ -255,13 +260,28 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 			}
 		}
 	}
+	if snap.Facts.OpenChanges || snap.Facts.ShelvedChanges {
+		dispositions, err := s.Reader.Records.Dispositions(ctx, actor, w.ID)
+		if err != nil {
+			return Row{}, err
+		}
+		for _, d := range dispositions {
+			snap.Dispositions[d.ResultID] = d
+		}
+	}
 	if round, ok := snap.LatestResult(); ok {
 		d := snap.Dispositions[round.ResultID]
 		disp := workerrecords.ResultDisposition(d.ChangeState, round.CheckpointID, d.AccountedAt)
 		row.Result = &Result{Handle: round.ResultID, Disposition: disp}
 		row.DispositionLabel = dispositionLabel(disp)
 		row.ShelveReason = d.ShelveReason
+		ops, err := s.Reader.ResultOps(ctx, snap, round.ResultID)
+		if err != nil {
+			return Row{}, err
+		}
+		row.ResultOps = ops
 	}
+	row.EarlierUnresolvedCount = countEarlierUnresolved(snap, row.Result)
 	start := 0
 	if len(snap.Rounds) > MaxRoundPathScan {
 		start = len(snap.Rounds) - MaxRoundPathScan
@@ -441,10 +461,39 @@ func (r Roster) Vars() []map[string]any {
 			m["result_handle"] = row.Result.Handle
 			m["result_disposition"] = row.Result.Disposition
 			m["disposition_label"] = row.DispositionLabel
+			ops := make([]string, 0, len(row.ResultOps))
+			for _, op := range row.ResultOps {
+				ops = append(ops, string(op))
+			}
+			m["result_ops"] = ops
+		}
+		if row.EarlierUnresolvedCount > 0 {
+			m["earlier_unresolved_count"] = row.EarlierUnresolvedCount
 		}
 		out = append(out, m)
 	}
 	return out
+}
+
+// countEarlierUnresolved counts earlier settled results with open or shelved
+// changes. While a later round is unsettled, every settled result is earlier;
+// between rounds, results before the latest result are earlier.
+func countEarlierUnresolved(snap workerops.Snapshot, latest *Result) int {
+	laterUnsettled := snap.Facts.Latest != nil && !snap.Facts.Latest.Settled
+	count := 0
+	for _, r := range snap.Rounds {
+		if r.SettledAt == "" || r.ResultID == "" || r.CheckpointID == "" {
+			continue
+		}
+		if !laterUnsettled && latest != nil && r.ResultID == latest.Handle {
+			continue
+		}
+		switch snap.Dispositions[r.ResultID].ChangeState {
+		case "", workerrecords.ChangeShelved:
+			count++
+		}
+	}
+	return count
 }
 
 // Template builds the roster as template rows for a request frame.

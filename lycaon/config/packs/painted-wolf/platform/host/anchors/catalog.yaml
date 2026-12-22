@@ -624,6 +624,13 @@ anchors:
         verify_required: { type: bool }
         pending_overlays: { type: int }
         partial_workers: { type: int }
+        workers: { type: "object[]" }
+        workers_omitted: { type: int }
+        has_admitted_result_changes: { type: bool }
+        result_admits_preview: { type: bool }
+        result_admits_promote: { type: bool }
+        result_admits_reject: { type: bool }
+        result_admits_shelve: { type: bool }
 
   - id: inject.command_jobs
     title: Live handles inject

@@ -391,10 +391,11 @@ type HistoryQuery struct {
 
 // HistoryPage is one page of a worker's story, newest first.
 type HistoryPage struct {
-	Worker   workerrecords.Worker
-	State    workerstate.View
-	Rounds   []workerrecords.Round
-	Messages []workerrecords.Message
+	Worker    workerrecords.Worker
+	State     workerstate.View
+	Rounds    []workerrecords.Round
+	ResultOps map[string][]workerstate.Operation
+	Messages  []workerrecords.Message
 	// Before continues to older messages; zero when none are left.
 	Before int64
 	// BeforeRound continues to older rounds; zero when none are left.
@@ -425,6 +426,10 @@ func (s *Service) HistoryPaged(ctx context.Context, actor workerrecords.Actor, n
 		beforeRound = rounds[len(rounds)-1].Ordinal
 	}
 	slices.Reverse(rounds)
+	resultOps, err := s.historyResultOps(ctx, actor, snap, rounds)
+	if err != nil {
+		return HistoryPage{}, err
+	}
 	msgs, nextBefore, err := s.Reader.Records.HistoryBounded(ctx, actor, w.ID, q.BeforeSeq, q.Limit, q.MaxBytes)
 	if err != nil {
 		return HistoryPage{}, err
@@ -433,10 +438,46 @@ func (s *Service) HistoryPaged(ctx context.Context, actor workerrecords.Actor, n
 		Worker:      snap.Worker,
 		State:       snap.View,
 		Rounds:      rounds,
+		ResultOps:   resultOps,
 		Messages:    msgs,
 		Before:      nextBefore,
 		BeforeRound: beforeRound,
 	}, nil
+}
+
+func (s *Service) historyResultOps(ctx context.Context, actor workerrecords.Actor, snap Snapshot, rounds []workerrecords.Round) (map[string][]workerstate.Operation, error) {
+	hasResult := false
+	for _, r := range rounds {
+		if r.ResultID != "" {
+			hasResult = true
+			break
+		}
+	}
+	if !hasResult {
+		return nil, nil
+	}
+	dispositions, err := s.Reader.Records.Dispositions(ctx, actor, snap.Worker.ID)
+	if err != nil {
+		return nil, err
+	}
+	evalSnap := snap
+	evalSnap.Rounds = rounds
+	evalSnap.Dispositions = make(map[string]workerrecords.Disposition, len(dispositions))
+	for _, d := range dispositions {
+		evalSnap.Dispositions[d.ResultID] = d
+	}
+	out := make(map[string][]workerstate.Operation, len(rounds))
+	for _, r := range rounds {
+		if r.ResultID == "" {
+			continue
+		}
+		ops, err := s.Reader.ResultOps(ctx, evalSnap, r.ResultID)
+		if err != nil {
+			return nil, err
+		}
+		out[r.ResultID] = ops
+	}
+	return out, nil
 }
 
 // Result resolves a result handle for an operation on its changes while

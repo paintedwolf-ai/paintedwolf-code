@@ -269,6 +269,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 			if r.ResultID != "" {
 				row["overlay_id"] = r.ResultID
 				row["changed"] = r.CheckpointID != ""
+				row["operations"] = admittedOps(page.ResultOps[r.ResultID])
 			}
 			rounds = append(rounds, row)
 		}
