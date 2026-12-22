@@ -322,6 +322,11 @@ func (s *workspaceStore) deliverRecordCommitWitnessOutbox(ctx context.Context, i
 		if _, err := s.in.RequestSettler.CommitReservation(ctx, receipt); err != nil {
 			return err
 		}
+		if s.in.Recovery != nil && s.in.Recovery.Store != nil {
+			if _, err := RecoverReservations(ctx, s.in.Recovery.Store, s.in.RequestSettler, s.in.Recovery.Scope); err != nil {
+				return err
+			}
+		}
 	}
 	return s.deleteOutboxRow(ctx, s.leases["main"].RootID, id)
 }

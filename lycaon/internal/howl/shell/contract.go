@@ -59,6 +59,10 @@ type Invocation struct {
 	// RequestSettler settles staged record-relation requests at COMMIT (and
 	// invocation_end) through the shared 2-phase reservation/validate/apply seam.
 	RequestSettler RequestSettler
+	// Recovery optionally supplies fenced recovery config for draining
+	// crash-surviving record commit witnesses on writable root reopen.
+	// Ordinary reads never invoke recovery.
+	Recovery *RecoveryConfig
 	// DeadlineAfter optionally supplies statement deadline timers in place of
 	// the wall clock. Production callers leave it nil.
 	DeadlineAfter func(time.Duration) (<-chan time.Time, func())

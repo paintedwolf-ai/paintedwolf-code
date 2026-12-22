@@ -62,6 +62,7 @@ func (h *writableRecordsHost) Open(ctx context.Context, op string, ro bool) (*Le
 type fakeRequestSettler struct {
 	mu                 sync.Mutex
 	findings           []recordrelations.SharedFindingsRow
+	scanRuns           []recordrelations.ScanRunsRow
 	deferredApplied    []string
 	reservations       map[string]Reservation
 	liveReservations   map[string]bool
@@ -218,6 +219,25 @@ func (f *fakeRequestSettler) applyMutationsLocked(muts []StagedMutation) []strin
 			name, _ := m.Values["name"].(string)
 			f.deferredApplied = append(f.deferredApplied, id+":"+name)
 			added = append(added, id)
+		case "scan_runs":
+			switch m.Op {
+			case StagedUpdate:
+				id, _ := m.Values["scan_id"].(string)
+				state, _ := m.Values["state"].(string)
+				for i := range f.scanRuns {
+					if f.scanRuns[i].ScanId == id {
+						f.scanRuns[i].State = state
+					}
+				}
+			case StagedDelete:
+				id, _ := m.Before["scan_id"].(string)
+				for i := range f.scanRuns {
+					if f.scanRuns[i].ScanId == id {
+						f.scanRuns = append(f.scanRuns[:i], f.scanRuns[i+1:]...)
+						break
+					}
+				}
+			}
 		}
 	}
 	return added
@@ -358,6 +378,13 @@ func (f *fakeRequestSettler) readers() *recordrelations.Readers {
 		},
 		HostResources: func(_ context.Context, _ recordrelations.Request) ([]recordrelations.HostResourcesRow, error) {
 			return nil, nil
+		},
+		ScanRuns: func(_ context.Context, _ recordrelations.Request) ([]recordrelations.ScanRunsRow, error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			out := make([]recordrelations.ScanRunsRow, len(f.scanRuns))
+			copy(out, f.scanRuns)
+			return out, nil
 		},
 		Messages: func(_ context.Context, _ recordrelations.Request) ([]recordrelations.MessagesRow, error) {
 			return []recordrelations.MessagesRow{

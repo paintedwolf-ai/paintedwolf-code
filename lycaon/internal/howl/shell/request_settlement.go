@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -158,6 +160,13 @@ type RecoveryScope struct {
 	SessionID string
 	OwnerID   string
 	Fence     string
+}
+
+// RecoveryConfig pairs a RecoveryStore with its fenced RecoveryScope for
+// outbox-witness-driven recovery on writable database reopen.
+type RecoveryConfig struct {
+	Store RecoveryStore
+	Scope RecoveryScope
 }
 
 // RecoveryStore exposes abandoned owned reservations for fenced startup
@@ -745,8 +754,28 @@ func encodeIntentScalarMap(in map[string]any, excludeCol string, mintedPlacehold
 }
 
 func scalarPlaceholderKey(sv outboxScalarValue) string {
-	b, _ := json.Marshal(sv)
-	return string(b)
+	var b strings.Builder
+	b.WriteString(sv.Kind)
+	b.WriteByte(':')
+	switch sv.Kind {
+	case "text", "minted_ref":
+		b.WriteString(strconv.Itoa(len(sv.Text)))
+		b.WriteByte(':')
+		b.WriteString(sv.Text)
+	case "int":
+		b.WriteString(strconv.FormatInt(sv.Int, 10))
+	case "float":
+		b.WriteString(strconv.FormatUint(math.Float64bits(sv.Float), 16))
+	case "bool":
+		b.WriteString(strconv.FormatBool(sv.Bool))
+	case "bytes":
+		if sv.Bytes != nil {
+			b.WriteString(strconv.Itoa(len(*sv.Bytes)))
+			b.WriteByte(':')
+			b.Write(*sv.Bytes)
+		}
+	}
+	return b.String()
 }
 
 func convertStagedMutations(receipt CommitReceipt, raw []recordsql.StagedMutation) ([]StagedMutation, string, error) {

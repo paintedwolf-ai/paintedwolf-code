@@ -23,26 +23,37 @@ func rwSharedFindingsSpec() recordrelations.WriteSpec {
 	}
 }
 
+func rwScanRunsSpec() recordrelations.WriteSpec {
+	return recordrelations.WriteSpec{
+		Relation:    recordrelations.ScanRuns,
+		Forms:       []recordrelations.WriteForm{recordrelations.WriteFormInsert, recordrelations.WriteFormUpdate, recordrelations.WriteFormDelete},
+		HostColumns: []string{"scan_id", "scanner", "coverage_state", "fingerprint_scheme", "started_at"},
+		IDColumn:    "scan_id",
+		Settles:     recordrelations.SettleCommit,
+		Effect:      recordrelations.EffectHostState,
+	}
+}
+
 // TestSQ98StableIdentityFilteredReadThenUpdateOrDeleteOtherRow proves that
 // reading row A through a filtered scan and then updating or deleting row B in
 // the same transaction mutates only row B, even with text IDs.
 func TestSQ98StableIdentityFilteredReadThenUpdateOrDeleteOtherRow(t *testing.T) {
 	h := graphHost(t)
 	settler := newFakeRequestSettler()
-	settler.findings = []recordrelations.SharedFindingsRow{
-		{FindingId: "f-a", Seq: 1, Summary: "alpha", Body: "body-a", CreatedAt: "2026-12-22T00:00:00Z"},
-		{FindingId: "f-b", Seq: 2, Summary: "beta", Body: "body-b", CreatedAt: "2026-12-22T00:00:00Z"},
+	settler.scanRuns = []recordrelations.ScanRunsRow{
+		{ScanId: "s-a", Scanner: "gosec", State: "alpha", CoverageState: "complete", FingerprintScheme: "v1", StartedAt: "2026-12-22T00:00:00Z"},
+		{ScanId: "s-b", Scanner: "gosec", State: "beta", CoverageState: "complete", FingerprintScheme: "v1", StartedAt: "2026-12-22T00:00:01Z"},
 	}
 	broker := &writableRecordsHost{testHost: h, readers: settler.readers()}
-	minter := newSequentialMinter("f")
+	minter := newSequentialMinter("s")
 
 	var out, stderr bytes.Buffer
 	_, err := Run(t.Context(), Invocation{
 		Args: []string{recordsPath,
 			"BEGIN; " +
-				"SELECT summary FROM shared_findings WHERE finding_id = 'f-a'; " +
-				"UPDATE shared_findings SET summary = 'beta-updated' WHERE finding_id = 'f-b'; " +
-				"SELECT finding_id, summary FROM shared_findings ORDER BY finding_id; " +
+				"SELECT state FROM scan_runs WHERE scan_id = 's-a'; " +
+				"UPDATE scan_runs SET state = 'beta-updated' WHERE scan_id = 's-b'; " +
+				"SELECT scan_id, state FROM scan_runs ORDER BY scan_id; " +
 				"COMMIT"},
 		Broker:             broker,
 		Budget:             h,
@@ -50,7 +61,7 @@ func TestSQ98StableIdentityFilteredReadThenUpdateOrDeleteOtherRow(t *testing.T) 
 		SessionID:          "sess-1",
 		SessionIncarnation: "inc-1",
 		Principal:          "worker-1",
-		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": rwSharedFindingsSpec()},
+		WritableRecords:    map[string]recordrelations.WriteSpec{"scan_runs": rwScanRunsSpec()},
 		IDMinter:           minter,
 		RequestSettler:     settler,
 		Stdout:             &out,
@@ -59,7 +70,7 @@ func TestSQ98StableIdentityFilteredReadThenUpdateOrDeleteOtherRow(t *testing.T) 
 	if err != nil {
 		t.Fatalf("filtered read A then update B: %v stderr=%q", err, stderr.String())
 	}
-	wantLines := []string{"alpha", "f-a|alpha", "f-b|beta-updated"}
+	wantLines := []string{"alpha", "s-a|alpha", "s-b|beta-updated"}
 	gotLines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(gotLines) != len(wantLines) {
 		t.Fatalf("stdout lines=%q, want %q", gotLines, wantLines)
@@ -69,8 +80,8 @@ func TestSQ98StableIdentityFilteredReadThenUpdateOrDeleteOtherRow(t *testing.T) 
 			t.Fatalf("line %d=%q, want %q", i, gotLines[i], wantLines[i])
 		}
 	}
-	if len(settler.findings) != 2 || settler.findings[0].Summary != "alpha" || settler.findings[1].Summary != "beta-updated" {
-		t.Fatalf("settled findings=%+v, want alpha unchanged and beta-updated", settler.findings)
+	if len(settler.scanRuns) != 2 || settler.scanRuns[0].State != "alpha" || settler.scanRuns[1].State != "beta-updated" {
+		t.Fatalf("settled scanRuns=%+v, want alpha unchanged and beta-updated", settler.scanRuns)
 	}
 
 	// Read A through a filtered scan, then DELETE B in the same transaction; only B disappears.
@@ -79,9 +90,9 @@ func TestSQ98StableIdentityFilteredReadThenUpdateOrDeleteOtherRow(t *testing.T) 
 	_, err = Run(t.Context(), Invocation{
 		Args: []string{recordsPath,
 			"BEGIN; " +
-				"SELECT summary FROM shared_findings WHERE finding_id = 'f-a'; " +
-				"DELETE FROM shared_findings WHERE finding_id = 'f-b'; " +
-				"SELECT finding_id, summary FROM shared_findings ORDER BY finding_id; " +
+				"SELECT state FROM scan_runs WHERE scan_id = 's-a'; " +
+				"DELETE FROM scan_runs WHERE scan_id = 's-b'; " +
+				"SELECT scan_id, state FROM scan_runs ORDER BY scan_id; " +
 				"COMMIT"},
 		Broker:             broker,
 		Budget:             h,
@@ -89,7 +100,7 @@ func TestSQ98StableIdentityFilteredReadThenUpdateOrDeleteOtherRow(t *testing.T) 
 		SessionID:          "sess-1",
 		SessionIncarnation: "inc-1",
 		Principal:          "worker-1",
-		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": rwSharedFindingsSpec()},
+		WritableRecords:    map[string]recordrelations.WriteSpec{"scan_runs": rwScanRunsSpec()},
 		IDMinter:           minter,
 		RequestSettler:     settler,
 		Stdout:             &out,
@@ -98,8 +109,8 @@ func TestSQ98StableIdentityFilteredReadThenUpdateOrDeleteOtherRow(t *testing.T) 
 	if err != nil {
 		t.Fatalf("filtered read A then delete B: %v stderr=%q", err, stderr.String())
 	}
-	if len(settler.findings) != 1 || settler.findings[0].FindingId != "f-a" || settler.findings[0].Summary != "alpha" {
-		t.Fatalf("settled findings after delete=%+v, want only f-a/alpha", settler.findings)
+	if len(settler.scanRuns) != 1 || settler.scanRuns[0].ScanId != "s-a" || settler.scanRuns[0].State != "alpha" {
+		t.Fatalf("settled scanRuns after delete=%+v, want only s-a/alpha", settler.scanRuns)
 	}
 }
 
