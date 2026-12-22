@@ -736,7 +736,7 @@ func encodeIntentScalarMap(in map[string]any, excludeCol string, mintedPlacehold
 		}
 		if len(mintedPlaceholders) > 0 && strings.HasSuffix(admit.Fold(k), "_id") {
 			if ph, ok := mintedPlaceholders[scalarPlaceholderKey(sv)]; ok {
-				sv = outboxScalarValue{Type: "minted_ref", Text: ph}
+				sv = outboxScalarValue{Kind: "minted_ref", Text: ph}
 			}
 		}
 		out[k] = sv
