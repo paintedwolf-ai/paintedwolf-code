@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 var identityFieldNames = map[string]bool{
@@ -91,7 +92,7 @@ func callIdentityLabel(pkg *invariants.TypedPackage, call *ast.CallExpr, tainted
 			return identityExprLabel(pkg, call.Args[0], tainted, flow)
 		}
 	}
-	if callee := pkg.Callee(call); callee != nil && flow != nil {
+	if callee, _ := typeutil.Callee(pkg.Info, call).(*types.Func); callee != nil && flow != nil {
 		if pIdx, ok := flow.passthroughParam[callee]; ok {
 			if pIdx < len(call.Args) {
 				return identityExprLabel(pkg, call.Args[pIdx], tainted, flow)

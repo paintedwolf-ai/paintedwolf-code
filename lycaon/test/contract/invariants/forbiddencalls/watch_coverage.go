@@ -53,7 +53,7 @@ var watchCoverage = []invariants.Invariant{{
 					continue
 				}
 			}
-			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectFallbackEpochFunc(f, repochangePkg, fn)) })
+			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectFallbackEpochFunc(r, f, repochangePkg, fn)) })
 		}
 		violations, credentialGoverned := checkWatchCoverageFuncs(funcs, r.Exempt)
 		r.Expect(credentialGoverned, "production functions that read credential-stream epochs")
@@ -177,7 +177,7 @@ func resolveTypedCallee(info *types.Info, fun ast.Expr) *types.Func {
 // inspectFallbackEpochFunc handles files excluded by host build constraints.
 // It resolves only direct package-qualified calls, same-package functions, and
 // calls through the enclosing method's own receiver identifier.
-func inspectFallbackEpochFunc(f *invariants.GoFile, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
+func inspectFallbackEpochFunc(r *invariants.Run, f *invariants.GoFile, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
 	recvIdent := ""
 	if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
 		recvIdent = fn.Recv.List[0].Names[0].Name
@@ -197,7 +197,8 @@ func inspectFallbackEpochFunc(f *invariants.GoFile, repochangePkg string, fn *as
 				out.comparesEpochs = true
 			}
 		case *ast.CallExpr:
-			if pkgPath, selName, ok := f.Qualified(node.Fun); ok {
+			if obj, ok := r.Qualified(f, node.Fun); ok {
+				pkgPath, selName := obj.Pkg, obj.Name
 				if pkgPath == repochangePkg && out.classifyRepochangeCall(selName) {
 					return true
 				}

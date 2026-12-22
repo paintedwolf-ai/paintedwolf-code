@@ -39,7 +39,7 @@ func oarFactsHaveEvaluatorTypes(r *invariants.Run) {
 			}
 			ast.Inspect(site.decl.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
-				if !ok || sinks[obj] || !sinks[origin(site.pkg.Callee(call))] {
+				if !ok || sinks[obj] || !sinks[origin(site.calledFunction(call))] {
 					return true
 				}
 				for _, arg := range call.Args {
@@ -57,7 +57,7 @@ func oarFactsHaveEvaluatorTypes(r *invariants.Run) {
 	for _, site := range funcs {
 		ast.Inspect(site.decl.Body, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
-			if !ok || !sinks[origin(site.pkg.Callee(call))] {
+			if !ok || !sinks[origin(site.calledFunction(call))] {
 				return true
 			}
 			for _, arg := range call.Args {
@@ -127,7 +127,7 @@ func coercedTypes(r *invariants.Run, funcs map[*types.Func]funcSite, core *invar
 					}
 				}
 			case *ast.CallExpr:
-				if callee := core.Callee(n); callee != nil && callee.Pkg() == core.Types {
+				if callee := site.calledFunction(n); callee != nil && callee.Pkg() == core.Types {
 					walk(callee)
 				}
 			}
@@ -176,7 +176,7 @@ func (c *factCheck) flow(site funcSite, expr ast.Expr) {
 	case *ast.CompositeLit:
 		c.literal(site, e)
 	case *ast.CallExpr:
-		c.producer(site.pkg.Callee(e))
+		c.producer(site.calledFunction(e))
 	case *ast.Ident:
 		obj := site.pkg.Info.Uses[e]
 		if obj == nil {

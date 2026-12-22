@@ -6,6 +6,7 @@ import (
 	"go/types"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 const toolsBindingDir = "internal/tools"
@@ -56,7 +57,7 @@ func inspectBindingCalls(r *invariants.Run, pkg *invariants.TypedPackage, bindin
 			stack = stack[:len(stack)-1]
 			return false
 		}
-		if call, ok := n.(*ast.CallExpr); ok && pkg.Callee(call) == bindingFn {
+		if call, ok := n.(*ast.CallExpr); ok && typeutil.Callee(pkg.Info, call) == bindingFn {
 			calls++
 			if !bindingResultConsumed(call, stack) && !r.Exempt(key) {
 				r.ReportAt(call.Pos(), "%s must consume or propagate ToolMeta.BindingIdentity's known result", owner)

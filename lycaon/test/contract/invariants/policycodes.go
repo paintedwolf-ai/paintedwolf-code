@@ -23,11 +23,11 @@ func PolicyCodeID(r *Run, f *GoFile, expr ast.Expr) (string, bool) {
 			expr = sel.X
 		}
 	}
-	pkg, name, ok := f.Qualified(ast.Unparen(expr))
-	if !ok || pkg != policyCodePath {
+	obj, ok := r.Qualified(f, ast.Unparen(expr))
+	if !ok || obj.Pkg != policyCodePath {
 		return "", false
 	}
-	id, ok := policyCodeIDs(r)[name]
+	id, ok := policyCodeIDs(r)[obj.Name]
 	return id, ok
 }
 

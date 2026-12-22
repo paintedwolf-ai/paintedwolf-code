@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 type funcUnit struct {
@@ -164,7 +165,7 @@ func propagateUnitFlow(u funcUnit, tainted map[types.Object]string, flow *identi
 	ast.Inspect(u.decl.Body, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.CallExpr:
-			callee := u.pkg.Callee(node)
+			callee, _ := typeutil.Callee(u.pkg.Info, node).(*types.Func)
 			if !isLocalNonAdapterFunc(callee, flow.module) {
 				return true
 			}

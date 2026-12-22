@@ -109,11 +109,11 @@ func checkSwitchIdentity(r *invariants.Run, pkg *invariants.TypedPackage, f *inv
 }
 
 func checkStringsCallIdentity(r *invariants.Run, pkg *invariants.TypedPackage, f *invariants.GoFile, call *ast.CallExpr, tainted map[types.Object]string, flow *identityFlow) {
-	callee := pkg.Callee(call)
-	if callee == nil || callee.Pkg() == nil || callee.Pkg().Path() != "strings" {
+	res := r.ResolveCall(f, call)
+	if !res.IsResolved() || res.Object.Pkg != "strings" {
 		return
 	}
-	if !stringMatchFuncs[callee.Name()] || len(call.Args) < 2 {
+	if !stringMatchFuncs[res.Object.Name] || len(call.Args) < 2 {
 		return
 	}
 	src0, ok0 := identityExprLabel(pkg, call.Args[0], tainted, flow)
@@ -123,16 +123,16 @@ func checkStringsCallIdentity(r *invariants.Run, pkg *invariants.TypedPackage, f
 	}
 	if ok0 {
 		if lit, ok := nonEmptyConstString(pkg.Info, call.Args[1]); ok {
-			reportIdentityViolation(r, f, call.Pos(), "strings.%s matches %s against %q", callee.Name(), src0, lit)
+			reportIdentityViolation(r, f, call.Pos(), "strings.%s matches %s against %q", res.Object.Name, src0, lit)
 			return
 		}
-		if callee.Name() == "Contains" || callee.Name() == "HasPrefix" || callee.Name() == "HasSuffix" || callee.Name() == "EqualFold" {
-			reportIdentityViolation(r, f, call.Pos(), "strings.%s matches %s against dynamic pattern", callee.Name(), src0)
+		if res.Object.Name == "Contains" || res.Object.Name == "HasPrefix" || res.Object.Name == "HasSuffix" || res.Object.Name == "EqualFold" {
+			reportIdentityViolation(r, f, call.Pos(), "strings.%s matches %s against dynamic pattern", res.Object.Name, src0)
 		}
 		return
 	}
 	if lit, ok := nonEmptyConstString(pkg.Info, call.Args[0]); ok {
-		reportIdentityViolation(r, f, call.Pos(), "strings.%s matches %s against %q", callee.Name(), src1, lit)
+		reportIdentityViolation(r, f, call.Pos(), "strings.%s matches %s against %q", res.Object.Name, src1, lit)
 	}
 }
 

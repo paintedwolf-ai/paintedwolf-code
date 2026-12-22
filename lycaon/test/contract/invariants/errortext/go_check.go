@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 var errorInterface = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
@@ -97,13 +98,13 @@ func inspectFuncBody(r *invariants.Run, pkg *invariants.TypedPackage, f *invaria
 				}
 			}
 		case *ast.CallExpr:
-			fn := pkg.Callee(node)
-			if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "strings" || !forbiddenStringMatchers[fn.Name()] {
+			res := r.ResolveCall(f, node)
+			if !res.IsResolved() || res.Object.Pkg != "strings" || !forbiddenStringMatchers[res.Object.Name] {
 				return true
 			}
 			for _, arg := range node.Args {
 				if isErrorTextExpr(pkg, arg, tainted) {
-					report(node.Pos(), "strings."+fn.Name())
+					report(node.Pos(), "strings."+res.Object.Name)
 					break
 				}
 			}
@@ -167,7 +168,7 @@ func isErrorTextExpr(pkg *invariants.TypedPackage, expr ast.Expr, tainted map[ty
 		if isErrorMethodCall(pkg, e) {
 			return true
 		}
-		fn := pkg.Callee(e)
+		fn, _ := typeutil.Callee(pkg.Info, e).(*types.Func)
 		if fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "strings" && normalizingStringFuncs[fn.Name()] && len(e.Args) == 1 {
 			return isErrorTextExpr(pkg, e.Args[0], tainted)
 		}

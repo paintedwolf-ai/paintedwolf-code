@@ -7,6 +7,7 @@ import (
 	"go/types"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 // recordLookupConsumers records `v, ok := x.F.M()` followed by, or used as the
@@ -54,7 +55,7 @@ func recordLookupConsumer(prog *invariants.Program, reg *Registry, pkg *invarian
 	if !negatesObject(pkg, guard.Cond, okObj) || !stmtsAlwaysReturnError(prog, pkg, guard.Body.List) {
 		return
 	}
-	fn := pkg.Callee(call)
+	fn, _ := typeutil.Callee(pkg.Info, call).(*types.Func)
 	if fn == nil {
 		return
 	}
