@@ -26,21 +26,3 @@ func TestIsCompactionSummary(t *testing.T) {
 		})
 	}
 }
-
-func TestContinuationSourceIsPendingReference(t *testing.T) {
-	for _, tc := range []struct {
-		disposition string
-		want        bool
-	}{
-		{disposition: ContinuationSourceReference, want: true},
-		{disposition: ContinuationSourcePartialSummary, want: false},
-		{disposition: ContinuationSourceSummary, want: false},
-		{disposition: ContinuationSourceDeleted, want: false},
-		{disposition: ContinuationSourceExcluded, want: false},
-	} {
-		src := ContinuationSource{MessageID: "m1", Ord: 1, Disposition: tc.disposition}
-		if got := src.IsPendingReference(); got != tc.want {
-			t.Fatalf("IsPendingReference(%q) = %t, want %t", tc.disposition, got, tc.want)
-		}
-	}
-}

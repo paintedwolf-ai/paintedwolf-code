@@ -473,7 +473,7 @@ func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T
 		ReadSource: func(_ context.Context, id string) (api.Message, bool, error) {
 			return api.Message{ID: id, Role: api.MessageRoleAssistant, Content: "loaded " + id}, true, nil
 		},
-	}, nil, c2.cfg.MessageSlice)
+	}, nil, c2.cfg)
 	testutil.FailErr(t, "prepareSynthesisPrefix on evicted source", err)
 	if len(reoffered.prefix) != 0 {
 		t.Fatalf("prepareSynthesisPrefix re-offered evicted source: %+v", reoffered)
