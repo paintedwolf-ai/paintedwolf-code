@@ -1348,6 +1348,12 @@ func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
 	if !ok || frame.UnhandledResults != 0 {
 		t.Fatalf("round 4 frame.UnhandledResults = %d (ok=%v), want 0", frame.UnhandledResults, ok)
 	}
+	refs := make([]workerrecords.MessageRef, 0, len(frame.Instructions))
+	for _, inst := range frame.Instructions {
+		refs = append(refs, workerrecords.MessageRef{WorkerID: f.worker.WorkerID, Seq: inst.Seq})
+	}
+	_, err = f.records.RecordReads(t.Context(), f.child, refs, workerrecords.ReadSourcePresented, "resp-round-4")
+	testutil.FailErr(t, "record round 4 opening reads", err)
 	claimed4, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim round 4", err)
 	comp4, err := f.q.store.CompleteJob(t.Context(), claimed4.ID, partialDeliveredResult("real part 1"), claimed4.ClaimToken, "", false, "", "", "")
