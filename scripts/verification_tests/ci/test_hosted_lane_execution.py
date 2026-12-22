@@ -57,12 +57,12 @@ class HostedExecutionTests(unittest.TestCase):
                 ci.run_lane(BEHAVIOR)
 
     def test_captured_direct_execution_partitions_the_actual_go_packages(self):
-        stage = {"kind": "go", "packages": ["./..."], "exclude": "", "options": [], "flags": []}
+        cache = self.enterContext(tempfile.TemporaryDirectory())
         records = "".join(json.dumps({"ImportPath": name}) for name in ["module/a", "module/b", "module/c", "module/d"])
         partitions = []
         for shard in ["1/2", "2/2"]:
-            with patch.dict(execution.os.environ, {"PW_GO_SHARD": shard, "PW_SOURCE_SNAPSHOT_COMMIT": "a" * 40}), \
-                    patch.object(execution, "expand", return_value=[stage]), \
+            with patch.dict(execution.os.environ, {"PW_GO_SHARD": shard, "PW_SOURCE_SNAPSHOT_COMMIT": "a" * 40,
+                                                     "GOCACHE": cache}), \
                     patch.object(execution.subprocess, "run", return_value=type("Result", (), {"stdout": records})()), \
                     patch.object(execution, "digest_command", return_value=["digest"]) as digest, \
                     patch.object(execution, "run_direct", return_value=0):
@@ -72,16 +72,15 @@ class HostedExecutionTests(unittest.TestCase):
         self.assertEqual(partitions[0] | partitions[1], {"module/a", "module/b", "module/c", "module/d"})
 
     def test_direct_empty_share_never_expands_into_default_go_selection(self):
-        stage = {"kind": "go", "packages": ["./..."], "exclude": "", "options": [], "flags": []}
-        with patch.dict(execution.os.environ, {"PW_GO_SHARD": "2/2"}), \
-                patch.object(execution, "expand", return_value=[stage]), \
+        cache = self.enterContext(tempfile.TemporaryDirectory())
+        with patch.dict(execution.os.environ, {"PW_GO_SHARD": "2/2", "GOCACHE": cache}), \
                 patch.object(execution.subprocess, "run", return_value=type("Result", (), {"stdout": '{"ImportPath":"module/a"}'})()), \
                 patch.object(execution, "run_direct") as run:
             self.assertEqual(execution.direct(["test:full"], [], ()), 0)
             run.assert_not_called()
 
     def test_direct_shard_refuses_incomplete_metadata_before_starting_tests(self):
-        stage = {"kind": "go", "packages": ["./..."], "exclude": "", "options": [], "flags": []}
+        stage, = verification_plan.expand(["test:full"])
         for records in ["", '{"ImportPath":"module/a","DepsErrors":[{}]}']:
             with patch.dict(execution.os.environ, {"PW_GO_SHARD": "1/2"}), \
                     patch.object(execution.subprocess, "run", return_value=type("Result", (), {"stdout": records})()), \

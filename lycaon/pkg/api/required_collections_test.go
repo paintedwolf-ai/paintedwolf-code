@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -24,11 +23,7 @@ type openAPISchema struct {
 
 func bundledSchemas(t *testing.T) map[string]openAPISchema {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "docs", "openapi.yaml"))
+	data, err := os.ReadFile(filepath.Join(testutil.CheckoutRoot(t), "docs", "openapi.yaml"))
 	testutil.FailErr(t, "read OpenAPI bundle", err)
 	var bundle struct {
 		Components struct {

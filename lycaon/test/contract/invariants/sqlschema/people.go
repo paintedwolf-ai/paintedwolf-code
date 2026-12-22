@@ -63,7 +63,7 @@ func personActorVocabularyNamesThePerson(r *invariants.Run) {
 func peopleReferences(r *invariants.Run) []personColumn {
 	var out []personColumn
 	for _, table := range tables(r) {
-		rows, err := r.Schema().Query(`
+		rows, err := invariants.Schema(r.Corpus).Query(`
 			SELECT fk."from", ti."notnull"
 			FROM pragma_foreign_key_list(?) AS fk
 			JOIN pragma_table_info(?) AS ti ON ti.name = fk."from"
@@ -91,7 +91,7 @@ func tables(r *invariants.Run) []string {
 // cascadeParents maps every table to the tables its ON DELETE CASCADE
 // foreign keys reference.
 func cascadeParents(r *invariants.Run) map[string]map[string]bool {
-	rows, err := r.Schema().Query(`
+	rows, err := invariants.Schema(r.Corpus).Query(`
 		SELECT tl.name, COALESCE(fk."table", '')
 		FROM pragma_table_list AS tl
 		LEFT JOIN pragma_foreign_key_list(tl.name) AS fk ON fk.on_delete = 'CASCADE'
@@ -116,14 +116,14 @@ func cascadeParents(r *invariants.Run) map[string]map[string]bool {
 
 func tableSQL(r *invariants.Run, table string) string {
 	var sql string
-	if err := r.Schema().QueryRow(`SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?`, table).Scan(&sql); err != nil {
+	if err := invariants.Schema(r.Corpus).QueryRow(`SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?`, table).Scan(&sql); err != nil {
 		r.Fatalf("read the definition of %s: %v", table, err)
 	}
 	return sql
 }
 
 func columnValues(r *invariants.Run, query string, args ...any) []string {
-	rows, err := r.Schema().Query(query, args...)
+	rows, err := invariants.Schema(r.Corpus).Query(query, args...)
 	r.Must(err)
 	defer func() { _ = rows.Close() }()
 	var out []string
@@ -138,7 +138,7 @@ func columnValues(r *invariants.Run, query string, args ...any) []string {
 
 func count(r *invariants.Run, query string, args ...any) int {
 	var n int
-	r.Must(r.Schema().QueryRow(query, args...).Scan(&n))
+	r.Must(invariants.Schema(r.Corpus).QueryRow(query, args...).Scan(&n))
 	return n
 }
 

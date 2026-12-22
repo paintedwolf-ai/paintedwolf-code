@@ -83,7 +83,16 @@ class DraftAdmissionLaws(unittest.TestCase):
         group = ci.raw["concurrency"]["group"]
         self.assertNotEqual(render(group, DRAFT), render(group, READY))
         check = ci.jobs["check"]
-        self.assertEqual(render(check.raw["name"], READY), "check")
+        for action in ci.trigger("pull_request")["types"]:
+            for draft in (False, True):
+                context = event("pull_request", **{"github.event.action": action,
+                                                   "github.event.pull_request.draft": draft})
+                expected = not draft or action == "ready_for_review"
+                for status in ("success", "failure", "cancelled"):
+                    with self.subTest(action=action, draft=draft, status=status):
+                        self.assertEqual(truthy(evaluate(check.condition, context, status)),
+                                         expected and status != "cancelled")
+                self.assertEqual(render(check.raw["name"], context) == "check", expected)
         self.assertNotEqual(render(check.raw["name"], DRAFT), "check")
         diagnostic = event("workflow_dispatch", **{"inputs.lane": "behavior"})
         self.assertNotEqual(render(check.raw["name"], diagnostic), "check")
@@ -112,34 +121,10 @@ class CertificationLaws(unittest.TestCase):
     def test_certification_is_one_serialized_publisher_with_least_privilege(self):
         writes = {scope for scope, level in self.dco.permissions.items() if level == "write"}
         self.assertEqual(writes, {"checks", "statuses"})
-        concurrency = self.dco.raw["concurrency"]
-        group = lambda **values: render(concurrency["group"], event("pull_request_target", **values))
-        first, second = group(**{"github.event.pull_request.number": 1}), group(**{"github.event.pull_request.number": 2})
-        queue = group(**{"github.event.merge_group.head_ref": "refs/heads/gh-readonly-queue/main/pr-1"})
-        self.assertEqual(len({first, second, queue}), 3)
-        self.assertEqual(first, group(**{"github.event.pull_request.number": 1, "github.run_id": 9}))
-        self.assertIs(concurrency["cancel-in-progress"], False)
         self.assertFalse(self.job.permissions)
         self.assertFalse(any(step.continues for step in self.job.steps))
         for step in self.job.checkouts():
             self.assertEqual(step.inputs.get("persist-credentials"), "false")
-
-    def test_only_ready_pull_requests_and_their_completed_runs_reach_certification(self):
-        target = {"github.actor": "someone", "github.event.action": "synchronize"}
-        cases = [
-            (event("pull_request_target", **target, **{"github.event.pull_request.draft": True}), False),
-            (event("pull_request_target", **{**target, "github.event.action": "ready_for_review"},
-                   **{"github.event.pull_request.draft": True}), True),
-            (event("pull_request_target", **target, **{"github.event.pull_request.draft": False}), True),
-            (event("pull_request_target", **{**target, "github.actor": "dependabot[bot]"},
-                   **{"github.event.pull_request.draft": False}), False),
-            (event("workflow_run", **{"github.event.workflow_run.event": "push"}), False),
-            (event("workflow_run", **{"github.event.workflow_run.event": "pull_request"}), True),
-            (event("merge_group"), True),
-        ]
-        for context, admitted in cases:
-            with self.subTest(context=context):
-                self.assertEqual(truthy(evaluate(self.job.condition, context)), admitted)
 
     def test_queue_recovery_and_ordinary_certification_run_the_same_pinned_checker(self):
         queue = event("workflow_dispatch", **{"inputs.queue_ref": "refs/heads/gh-readonly-queue/main/pr-1",

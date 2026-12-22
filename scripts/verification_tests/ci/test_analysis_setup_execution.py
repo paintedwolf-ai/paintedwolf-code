@@ -61,6 +61,19 @@ class AnalysisSetupTests(unittest.TestCase):
         self.assertTrue(analysis)
         self.assertNotIn("none", {row["analysis"] for row in analysis})
 
+    def test_python_environments_follow_script_suites_across_profiles(self):
+        lanes = hosted_plan.lanes()
+        for profile in hosted_plan.PROFILES:
+            rows = hosted_plan.matrix(profile)["include"]
+            for name, inputs in {row["lane"]: row["ci_input_profile"] for row in rows}.items():
+                lane = lanes[name]
+                targets = hosted_plan.profile_targets(lane, profile)
+                targets.extend(run[0] for run in hosted_plan.admission_runs(lane, None))
+                stages = {stage["name"] for stage in hosted_plan.stages_of(targets)}
+                with self.subTest(profile=profile, lane=name):
+                    self.assertEqual(inputs, "verification" if stages & {"scripts:coverage:changes", "test:runner"}
+                                     else "go-tests")
+
     def test_changed_scripts_run_in_a_separately_provisioned_fast_lane(self):
         for path in ("lycaon/internal/app/build.go", "scripts/ci_policy/provision.sh"):
             with self.subTest(path=path):
@@ -69,7 +82,7 @@ class AnalysisSetupTests(unittest.TestCase):
                 shards = [row for row in rows if row["lane"] == "ready-tests"]
                 self.assertEqual([row["ci_input_profile"] for row in shards], ["go-tests"] * 4)
                 ready = next(row for row in rows if row["lane"] == "ready")
-                self.assertEqual(ready["ci_input_profile"], "verification")
+                self.assertEqual(ready["ci_input_profile"], "go-tests")
                 targets = hosted_plan.lanes()["ready"]["targets"]
                 with patch.object(ready_scope, "drift_runs", return_value=[]):
                     phases = ready_scope.check_phases(targets, scope)
