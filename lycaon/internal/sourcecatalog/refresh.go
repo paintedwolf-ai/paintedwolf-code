@@ -74,6 +74,11 @@ func (c *Catalog) snapshotRoot(ctx context.Context, projectID string, root Root,
 		}
 	}
 	published := c.published(key)
+	if published.State == "" {
+		published.State = StateWarming
+		published.Roots = []Root{root}
+		published.Refreshing = c.refreshing(key)
+	}
 	if lastUnresolved != nil {
 		return published, fmt.Errorf("catalog root %s: %w: %w", root.ID, ErrRefreshUnresolved, lastUnresolved)
 	}
@@ -110,7 +115,12 @@ func (c *Catalog) snapshotAfterCancel(key string, root Root, err error) (Snapsho
 	if published.State == StateReady {
 		return published, nil
 	}
-	return Snapshot{}, fmt.Errorf("catalog root %s: %w", root.ID, err)
+	if published.State == "" {
+		published.State = StateWarming
+		published.Roots = []Root{root}
+		published.Refreshing = c.refreshing(key)
+	}
+	return published, fmt.Errorf("catalog root %s: %w", root.ID, err)
 }
 
 // Current returns the last complete generation immediately and starts refresh
@@ -393,7 +403,7 @@ func (c *Catalog) ObserveWithin(ctx context.Context, projectID string, roots []R
 		if out.allUnresolved && out.allReady && out.snapshot.State == StateReady {
 			return out.snapshot, false, nil
 		}
-		return Snapshot{}, false, out.err
+		return out.snapshot, false, out.err
 	}
 	return out.snapshot, joinCtx.Err() == nil, nil
 }

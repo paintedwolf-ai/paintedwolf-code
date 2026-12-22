@@ -220,12 +220,15 @@ func (c *Catalog) snapshot(ctx context.Context, projectID string, roots []Root, 
 	var errs []error
 	allReady := true
 	allUnresolved := true
-	for _, result := range results {
-		if result.snapshot.State == StateReady {
-			parts = append(parts, result.snapshot)
-		} else {
+	for i, result := range results {
+		part := result.snapshot
+		if part.State == "" {
+			part = Snapshot{State: StateWarming, Roots: []Root{cleaned[i]}}
+		}
+		if part.State != StateReady {
 			allReady = false
 		}
+		parts = append(parts, part)
 		if result.err != nil {
 			errs = append(errs, result.err)
 			if !errors.Is(result.err, ErrRefreshUnresolved) {
@@ -236,7 +239,7 @@ func (c *Catalog) snapshot(ctx context.Context, projectID string, roots []Root, 
 	var combined Snapshot
 	if len(parts) == 1 && len(cleaned) == 1 {
 		combined = parts[0]
-	} else if len(parts) > 0 {
+	} else {
 		combined = combineSnapshots(cleaned, parts)
 	}
 	if len(errs) > 0 {
