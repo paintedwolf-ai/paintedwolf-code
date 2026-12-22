@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/scan/rules"
 )
 
@@ -48,7 +49,8 @@ func (p *Provider) Capture(ctx context.Context, root string) *Scope {
 	return New(root, Options{Plane: plane, Floor: p.floor, Declared: declared})
 }
 
-// Outside applies the floor and outside budgets without reading ignore files.
+// Outside applies the floor and outside budgets without reading ignore files,
+// omitting subtrees covered elsewhere and outside-recording policy exclusions.
 func (p *Provider) Outside(root string, omit []string) *Scope {
 	var plane Plane
 	var floor []string
@@ -56,7 +58,9 @@ func (p *Provider) Outside(root string, omit []string) *Scope {
 		plane, floor = p.config.Outside, p.floor
 	}
 	plane.IgnoreFiles = false
-	return New(root, Options{Plane: plane, Floor: floor, Omit: relativeFolders(root, omit)})
+	policy := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{})
+	combined := append(append([]string(nil), omit...), policy.OmissionsFor(root)...)
+	return New(root, Options{Plane: plane, Floor: floor, Omit: relativeFolders(root, combined)})
 }
 
 // relativeFolders keeps the folders strictly under root, relative to it.

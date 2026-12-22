@@ -14,36 +14,31 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
-func platformCacheDataRoots(home string) []string {
-	roots := []string{os.Getenv("XDG_CACHE_HOME"), packageCacheHomePath(home, ".cache")}
-	for _, path := range packageCacheDataRoots() {
-		if packageCacheDirectoryAvailable(path) == nil {
-			roots = append(roots, path)
-		}
+func platformRoots(home string) platformRootLayout {
+	return platformRootLayout{
+		Cache: []string{os.Getenv("XDG_CACHE_HOME"), packageCacheHomePath(home, ".cache")},
+		State: []string{os.Getenv("XDG_STATE_HOME"), packageCacheHomePath(home, ".local/state")},
 	}
-	return roots
 }
 
-// packageCacheDataRelRoots are package stores below Linux's data convention.
-// Their surrounding tool homes also contain global installations and executables.
-var packageCacheDataRelRoots = []string{
-	"pnpm/store",
-	"NuGet/http-cache",
-	"NuGet/plugin-cache",
-}
-
-func packageCacheDataRoots() []string {
+func platformPackageCacheDataRoots(home string) []string {
 	data := os.Getenv("XDG_DATA_HOME")
 	if !filepath.IsAbs(data) {
-		home, _ := os.UserHomeDir()
 		if home == "" {
 			return nil
 		}
 		data = filepath.Join(home, ".local/share")
 	}
-	roots := make([]string, 0, len(packageCacheDataRelRoots))
-	for _, rel := range packageCacheDataRelRoots {
-		roots = append(roots, filepath.Join(data, rel))
+	return packageCacheDataRootsUnder(data)
+}
+
+func platformCacheDataRoots(home string) []string {
+	layout := platformRoots(home)
+	roots := append([]string(nil), layout.Cache...)
+	for _, path := range platformPackageCacheDataRoots(home) {
+		if packageCacheDirectoryAvailable(path) == nil {
+			roots = append(roots, path)
+		}
 	}
 	return roots
 }
@@ -55,7 +50,8 @@ func preparePackageCacheDataRoots(c Confinement, mkdir func(fseffect.Location, o
 	if err != nil {
 		return err
 	}
-	for _, candidate := range packageCacheDataRoots() {
+	home, _ := os.UserHomeDir()
+	for _, candidate := range platformPackageCacheDataRoots(home) {
 		if err := packageCacheDirectoryAvailable(candidate); err != nil {
 			slog.Debug("package store directory unavailable", "path", candidate, "error", err)
 			continue
