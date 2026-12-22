@@ -215,20 +215,22 @@ func filesFromArgs(tool string, args map[string]any) []string {
 }
 
 // saveAsApprovalTarget extracts and normalizes an optional save_as destination
-// for pre-invoke approval, grant matching, and audit recording.
+// for pre-invoke approval, grant matching, and audit recording using the shared
+// scratchexport destination contract. Invalid destinations never gain an
+// accepted target identity.
 func saveAsApprovalTarget(tool string, args map[string]any) (string, bool) {
 	if args == nil {
 		return "", false
 	}
 	raw, ok := args[scratchexport.SaveAsArgName].(string)
-	if !ok || strings.TrimSpace(raw) == "" {
+	if !ok || raw == "" {
 		return "", false
 	}
 	effect, err := scratchexport.BuildDestinationEffect(tool, raw)
-	if err == nil && effect.NormalizedPath != "" {
-		return effect.NormalizedPath, true
+	if err != nil || effect.NormalizedPath == "" {
+		return "", false
 	}
-	return strings.TrimSpace(raw), true
+	return effect.NormalizedPath, true
 }
 
 // nativePathTargetsFromArgs consumes the owner-bound projection. It never

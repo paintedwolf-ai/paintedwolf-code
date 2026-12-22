@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -228,6 +229,16 @@ func (e *Executor) validateInvocation(
 	}
 	if reject := capabilityrequest.ValidateCapabilityContract(qualifiedName, tc.Invocation.Contract, args); reject != nil {
 		return reject
+	}
+	if rawSaveAs, hasSaveAs, err := tools.SaveAsArg(args); err != nil {
+		if reject := toolrejection.AsToolReject(err); reject != nil {
+			return reject
+		}
+		return tools.MapSaveAsReject(rawSaveAs, err)
+	} else if hasSaveAs {
+		if _, err := scratchexport.BuildDestinationEffect(qualifiedName, rawSaveAs); err != nil {
+			return tools.MapSaveAsReject(rawSaveAs, err)
+		}
 	}
 	return tools.ValidateCapabilityPathAuthority(args, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir)
 }

@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
+
+	gconfig "github.com/zricethezav/gitleaks/v8/config"
+	"github.com/zricethezav/gitleaks/v8/detect"
 )
 
 func TestStreamUncertainSuffixLinearBoundedAndCancelable(t *testing.T) {
@@ -104,10 +108,43 @@ func TestStreamUncertainSuffixLinearBoundedAndCancelable(t *testing.T) {
 	}
 }
 
-func TestStreamUncertainSuffixCatalogAndEncodedAcrossBoundaries(t *testing.T) {
+func compiledTestMatcher(t *testing.T, ruleID, pattern string, keywords []string, maxDecodeDepth int) *Matcher {
+	t.Helper()
+	re := regexp.MustCompile(pattern)
+	folded := make([]string, len(keywords))
+	kwSet := make(map[string]struct{}, len(keywords))
+	for i, kw := range keywords {
+		folded[i] = gconfig.FoldKeyword(kw)
+		kwSet[folded[i]] = struct{}{}
+	}
+	cfg := gconfig.Config{
+		Rules: map[string]gconfig.Rule{
+			ruleID: {
+				RuleID:      ruleID,
+				Description: ruleID,
+				Regex:       re,
+				Keywords:    folded,
+			},
+		},
+		OrderedRules: []string{ruleID},
+		Keywords:     kwSet,
+	}
+	det := detect.NewDetector(cfg)
+	det.MaxDecodeDepth = maxDecodeDepth
+	lits, nonPrefix := extractDetectorPrefixGate(cfg, det.MaxDecodeDepth)
+	return &Matcher{
+		detector:               det,
+		detectorPrefixLiterals: lits,
+		hasNonPrefixRules:      nonPrefix,
+		titles:                 map[string]string{ruleID: ruleID},
+		severities:             map[string]string{ruleID: "high"},
+		screenCache:            newScreenCache(screenCacheBudgetBytes),
+	}
+}
+
+func TestStreamUncertainSuffixCompiledRulesAndDefaultCatalog(t *testing.T) {
 	t.Parallel()
 
-	m := loadBundled(t)
 	bounds := StreamBounds{
 		InputBytes:   1 << 20,
 		OutputBytes:  1 << 20,
@@ -116,63 +153,112 @@ func TestStreamUncertainSuffixCatalogAndEncodedAcrossBoundaries(t *testing.T) {
 	}
 	trackPolicy := StreamPolicy{ManagedEchoes: true, TrackUncertainSuffix: true}
 
-	// 1. Catalog detector with keywordless rules (Bundled) uses the proven
-	// conservative screenOverlap bound; narrow overlap verifies non-secret
-	// output with NO newline advances past the overlap window without waiting
-	// for a newline.
-	m.SetScreenWindow(512, 96)
-	longPrompt := strings.Repeat("a", 120) + " Continue? [y/N]: "
-	var out bytes.Buffer
-	resPrompt, err := m.ScreenBytes(t.Context(), strings.NewReader(longPrompt), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("ScreenBytes non-newline prompt: %v", err)
+	// 1. Real default catalog (Bundled): contains non-prefix/contains-gated rules
+	// and MaxDecodeDepth=2, so streaming uncertainty MUST fail closed to
+	// min(len(body), screenOverlap()). A short benign prompt without newline is
+	// therefore retained as uncertain until more bytes arrive or EOF finalizes it.
+	bundled := loadBundled(t)
+	if !bundled.hasNonPrefixRules {
+		t.Fatal("expected real bundled catalog to report hasNonPrefixRules=true")
 	}
-	if resPrompt.UncertainSuffixBytes != 96 {
-		t.Fatalf("keywordless catalog non-newline prompt UncertainSuffixBytes = %d, want exact overlap bound 96", resPrompt.UncertainSuffixBytes)
+	shortPrompt := "Continue? [y/N]: "
+	var out bytes.Buffer
+	resShort, err := bundled.ScreenBytes(t.Context(), strings.NewReader(shortPrompt), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ScreenBytes bundled short prompt: %v", err)
+	}
+	if resShort.UncertainSuffixBytes != len(shortPrompt) {
+		t.Fatalf("bundled short prompt UncertainSuffixBytes = %d, want %d (fail-closed conservative bound)", resShort.UncertainSuffixBytes, len(shortPrompt))
+	}
+	// Longer benign output with no newline advances past screenOverlap().
+	bundled.SetScreenWindow(512, 96)
+	longPrompt := strings.Repeat("a", 120) + shortPrompt
+	out.Reset()
+	resLong, err := bundled.ScreenBytes(t.Context(), strings.NewReader(longPrompt), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ScreenBytes bundled long non-newline prompt: %v", err)
+	}
+	if resLong.UncertainSuffixBytes != 96 {
+		t.Fatalf("bundled long non-newline prompt UncertainSuffixBytes = %d, want exact overlap bound 96", resLong.UncertainSuffixBytes)
 	}
 
-	// 2. Keyword-gated detector (hasKeywordlessRules == false):
-	//    - non-secret interactive prompt with NO newline has UncertainSuffixBytes == 0!
-	//    - split inside keyword ("AK" of "akia") holds back 2 bytes!
-	//    - split after keyword ("AKIAQYJK5TXV") holds back the entire token!
-	kwOnly := *m
-	kwOnly.hasKeywordlessRules = false
+	// 2. Compiled rule with a required literal INSIDE/AFTER sensitive bytes
+	// (contains-gated, not prefix-gated): holding only from the literal or a
+	// partial literal would leak earlier sensitive bytes before the literal
+	// arrives. extractDetectorPrefixGate MUST classify this as hasNonPrefixRules
+	// and hold the sensitive prefix across splits before AND through the literal.
+	containsMatcher := compiledTestMatcher(t, "synth-interior-literal", `([A-Za-z0-9]{12})_TAILMARK_([A-Za-z0-9]{8})`, []string{"_tailmark_"}, 0)
+	if !containsMatcher.hasNonPrefixRules {
+		t.Fatal("expected contains-gated rule with interior literal to set hasNonPrefixRules=true")
+	}
+	containsMatcher.SetScreenWindow(512, 96)
+	secretVal := "AbCdEf123456_TAILMARK_9876ZyXw"
+	splits := []struct {
+		name  string
+		chunk string
+	}{
+		{"before_literal", "safe-prefix\n" + secretVal[:10]},
+		{"into_literal", "safe-prefix\n" + secretVal[:16]},
+		{"past_literal_incomplete_tail", "safe-prefix\n" + secretVal[:25]},
+	}
+	for _, tc := range splits {
+		out.Reset()
+		res, err := containsMatcher.ScreenBytes(t.Context(), strings.NewReader(tc.chunk), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+		if err != nil {
+			t.Fatalf("%s ScreenBytes failed: %v", tc.name, err)
+		}
+		visible := out.String()[:len(out.String())-res.UncertainSuffixBytes]
+		if strings.Contains(visible, "AbCdEf") {
+			t.Fatalf("%s leaked sensitive bytes before interior literal: visible=%q uncertain=%d", tc.name, visible, res.UncertainSuffixBytes)
+		}
+	}
+	// Complete value is redacted cleanly on finalization.
 	out.Reset()
-	resKWPrompt, err := kwOnly.ScreenBytes(t.Context(), strings.NewReader("Continue? [y/N]: "), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	resFull, err := containsMatcher.ScreenBytes(t.Context(), strings.NewReader("safe-prefix\n"+secretVal+"\n"), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
 	if err != nil {
-		t.Fatalf("ScreenBytes kw-only interactive prompt: %v", err)
+		t.Fatalf("contains rule full ScreenBytes failed: %v", err)
+	}
+	if strings.Contains(out.String(), "AbCdEf123456") || strings.Contains(out.String(), "9876ZyXw") || !resFull.Redacted {
+		t.Fatalf("contains rule failed to redact complete secret: redacted=%t out=%q", resFull.Redacted, out.String())
+	}
+
+	// 3. Compiled strictly prefix-gated rule with MaxDecodeDepth=0:
+	//    - non-secret interactive prompt with no newline certifies immediately (0 held)
+	//    - split inside prefix ("PWP") holds >= 3 bytes
+	//    - split after prefix ("PWPREFIX_12345") holds entire partial token
+	prefixMatcher := compiledTestMatcher(t, "synth-prefix-literal", `PWPREFIX_[A-Za-z0-9]{16}`, []string{"pwprefix_"}, 0)
+	if prefixMatcher.hasNonPrefixRules {
+		t.Fatal("expected strictly prefix-gated rule with MaxDecodeDepth=0 to set hasNonPrefixRules=false")
+	}
+	out.Reset()
+	resKWPrompt, err := prefixMatcher.ScreenBytes(t.Context(), strings.NewReader(shortPrompt), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ScreenBytes prefix-gated interactive prompt: %v", err)
 	}
 	if resKWPrompt.UncertainSuffixBytes != 0 {
-		t.Fatalf("kw-only non-secret interactive prompt with no newline held %d bytes, want 0", resKWPrompt.UncertainSuffixBytes)
+		t.Fatalf("prefix-gated non-secret interactive prompt held %d bytes, want 0", resKWPrompt.UncertainSuffixBytes)
 	}
 	out.Reset()
-	resKWPrefix, err := kwOnly.ScreenBytes(t.Context(), strings.NewReader("ready\nAK"), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	resKWPrefix, err := prefixMatcher.ScreenBytes(t.Context(), strings.NewReader("ready\nPWP"), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
 	if err != nil {
-		t.Fatalf("ScreenBytes keyword prefix: %v", err)
+		t.Fatalf("ScreenBytes prefix partial: %v", err)
 	}
-	if resKWPrefix.UncertainSuffixBytes < 2 {
-		t.Fatalf("catalog keyword prefix UncertainSuffixBytes = %d, want >= 2", resKWPrefix.UncertainSuffixBytes)
+	if resKWPrefix.UncertainSuffixBytes < 3 {
+		t.Fatalf("prefix partial UncertainSuffixBytes = %d, want >= 3", resKWPrefix.UncertainSuffixBytes)
 	}
-	partialCatalog := "safe-line\nAKIAQYJK5TXV"
+	partialToken := "safe-line\nPWPREFIX_12345"
 	out.Reset()
-	res, err := kwOnly.ScreenBytes(t.Context(), strings.NewReader(partialCatalog), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	resToken, err := prefixMatcher.ScreenBytes(t.Context(), strings.NewReader(partialToken), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
 	if err != nil {
-		t.Fatalf("ScreenBytes partial catalog: %v", err)
+		t.Fatalf("ScreenBytes partial token: %v", err)
 	}
-	wantHold := len("AKIAQYJK5TXV")
-	if res.UncertainSuffixBytes < wantHold {
-		t.Fatalf("catalog partial UncertainSuffixBytes = %d, want >= %d", res.UncertainSuffixBytes, wantHold)
+	wantHold := len("PWPREFIX_12345")
+	if resToken.UncertainSuffixBytes < wantHold {
+		t.Fatalf("partial token UncertainSuffixBytes = %d, want >= %d", resToken.UncertainSuffixBytes, wantHold)
 	}
-
-	// 3. Unclosed multi-line PEM block MUST be held via detector keywords across newlines.
-	partialPEM := "header\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n"
-	out.Reset()
-	resPEM, err := kwOnly.ScreenBytes(t.Context(), strings.NewReader(partialPEM), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("ScreenBytes partial PEM: %v", err)
-	}
-	wantPEMHold := len("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n")
-	if resPEM.UncertainSuffixBytes < wantPEMHold {
-		t.Fatalf("partial PEM UncertainSuffixBytes = %d, want >= %d", resPEM.UncertainSuffixBytes, wantPEMHold)
+	// Enabling MaxDecodeDepth > 0 on the same prefix-gated rule must fail closed.
+	decodedMatcher := compiledTestMatcher(t, "synth-prefix-literal", `PWPREFIX_[A-Za-z0-9]{16}`, []string{"pwprefix_"}, 2)
+	if !decodedMatcher.hasNonPrefixRules {
+		t.Fatal("expected MaxDecodeDepth=2 to fail closed with hasNonPrefixRules=true")
 	}
 }

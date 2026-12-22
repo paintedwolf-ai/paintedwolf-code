@@ -149,3 +149,110 @@ func TestLiveOutputCatalogSecretSplitAndCursorLeafCompleteness(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveOutputInteriorLiteralRuleAcrossJobAndTerminalGenerations(t *testing.T) {
+	t.Parallel()
+
+	const overlap = 96
+	ruleDir := t.TempDir()
+	ruleYAML := strings.Join([]string{
+		"id: synth_interior_literal",
+		"title: Synthetic Interior Literal Token",
+		"severity: high",
+		`regex: '([A-Za-z0-9]{12})_TAILMARK_([A-Za-z0-9]{8})'`,
+		"keywords:",
+		"  - _tailmark_",
+	}, "\n") + "\n"
+	testutil.FailErr(t, "write local rule", os.WriteFile(filepath.Join(ruleDir, "synth_interior_literal.yaml"), []byte(ruleYAML), 0o600))
+
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled(), secretmatch.Dir(ruleDir))
+	testutil.FailErr(t, "BuildMatcher with interior-literal rule", err)
+	matcher.SetScreenWindow(1024, overlap)
+
+	outDir := t.TempDir()
+	sink := &testLiveOutputSink{
+		dirs:     map[string]string{"sess-interior": outDir},
+		maxBytes: 1 << 20,
+	}
+	reg := newTestLiveReg(4096, sink, captureprojection.New(matcher, nil))
+	ctx := t.Context()
+
+	// Secret whose required keyword (_TAILMARK_) occurs AFTER 12 sensitive bytes.
+	secretLead := "AbCdEf123456"
+	secretMid := "_TAILMARK_"
+	secretTail := "9876ZyXw"
+	fullSecret := secretLead + secretMid + secretTail
+
+	for _, tc := range []struct {
+		name   string
+		kind   string
+		subdir string
+		leaf   string
+	}{
+		{"job", processKindPipeline, "jobs", "output.txt"},
+		{"pty", processKindPTY, "terminals", "terminal.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proc := &Process{
+				Handle:              tc.name + "-interior-lit",
+				SessionID:           "sess-interior",
+				ProjectID:           "proj-interior",
+				kind:                tc.kind,
+				running:             true,
+				processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+				processIOState:      processIOState{buffer: NewRingBuffer(4096), originTool: "command"},
+			}
+			dataPath := filepath.Join(outDir, tc.subdir, proc.Handle, tc.leaf)
+			statusPath := filepath.Join(outDir, tc.subdir, proc.Handle, "status.json")
+
+			// Gen 1: split strictly BEFORE the required literal arrives.
+			// Earlier sensitive bytes (secretLead) MUST NOT be published.
+			proc.buffer.Append("stdout", []byte(strings.Repeat("b", overlap+12)+"\n"+secretLead[:10]))
+			testutil.FailErr(t, "gen 1 before literal", reg.Output.publishLiveOutput(ctx, proc, false))
+			gen1, err := os.ReadFile(dataPath)
+			testutil.FailErr(t, "read gen1", err)
+			if strings.Contains(string(gen1), "AbCdEf") {
+				t.Fatalf("gen1 leaked sensitive prefix before required literal: %q", string(gen1))
+			}
+
+			// Gen 2: split THROUGH the required literal ("_TAIL").
+			// Neither secretLead nor partial literal may leak.
+			proc.buffer.Append("stdout", []byte(secretLead[10:]+secretMid[:5]))
+			testutil.FailErr(t, "gen 2 through literal", reg.Output.publishLiveOutput(ctx, proc, false))
+			gen2, err := os.ReadFile(dataPath)
+			testutil.FailErr(t, "read gen2", err)
+			if strings.Contains(string(gen2), "AbCdEf") || strings.Contains(string(gen2), "_TAIL") {
+				t.Fatalf("gen2 leaked sensitive bytes split through literal: %q", string(gen2))
+			}
+
+			// Gen 3: literal completes, trailing bytes still incomplete.
+			proc.buffer.Append("stdout", []byte(secretMid[5:]+secretTail[:4]))
+			testutil.FailErr(t, "gen 3 after literal", reg.Output.publishLiveOutput(ctx, proc, false))
+			gen3, err := os.ReadFile(dataPath)
+			testutil.FailErr(t, "read gen3", err)
+			if strings.Contains(string(gen3), "AbCdEf") || strings.Contains(string(gen3), secretMid) {
+				t.Fatalf("gen3 leaked sensitive bytes before completion: %q", string(gen3))
+			}
+
+			// Finalize: complete secret is redacted and leaf completes cleanly.
+			proc.buffer.Append("stdout", []byte(secretTail[4:]+"\n"))
+			reg.jobs.mu.Lock()
+			proc.running = false
+			proc.hasExit = true
+			proc.exitCode = 0
+			proc.reason = TerminationExited
+			proc.finishedAt = time.Now().UTC()
+			reg.jobs.mu.Unlock()
+			testutil.FailErr(t, "finalize interior literal", reg.Output.finalizeLiveOutput(ctx, proc))
+			genFinal, err := os.ReadFile(dataPath)
+			testutil.FailErr(t, "read final", err)
+			if strings.Contains(string(genFinal), fullSecret) || strings.Contains(string(genFinal), secretLead) || strings.Contains(string(genFinal), secretTail) {
+				t.Fatalf("final output leaked interior-literal secret: %q", string(genFinal))
+			}
+			stFinal := readStatusJSON(t, statusPath)
+			if stFinal.HeldSuffixBytes != 0 || !stFinal.Files[tc.leaf].Complete {
+				t.Fatalf("final status incomplete: %+v", stFinal)
+			}
+		})
+	}
+}
