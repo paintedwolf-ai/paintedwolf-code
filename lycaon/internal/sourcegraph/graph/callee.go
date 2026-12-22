@@ -40,6 +40,9 @@ func (p *calleeProjection) release() {
 
 type summaryView struct {
 	root         string
+	inventory    []File
+	partial      bool
+	charge       func(context.Context, *[]func(), int64) error
 	writes       pythonMutations
 	recentCallee *calleeProjection
 	liveCallees  map[*calleeProjection]bool
@@ -98,6 +101,10 @@ func (s *Source) summaryInventory(ctx context.Context) error {
 		return err
 	}
 	v := &summaryView{
+		root:        fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version),
+		inventory:   s.inventory,
+		partial:     s.partial,
+		charge:      s.chargeTo,
 		liveCallees: map[*calleeProjection]bool{},
 		projections: map[string]rows{},
 		byPath:      map[string]*fileSummary{},
@@ -191,7 +198,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 			s.rollback(mark)
 		}
 	}()
-	built, err := s.buildProjection(ctx, requested, "", &s.releases)
+	built, err := s.compact.buildProjection(ctx, requested, "", &s.releases, &s.callRowsBuilt)
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
@@ -219,7 +226,7 @@ func (s *Source) projectCallee(ctx context.Context, name string) (relation.Snaps
 			p.release()
 		}
 	}()
-	built, err := s.buildProjection(ctx, demand{"calls": true}, name, &p.releases)
+	built, err := s.compact.buildProjection(ctx, demand{"calls": true}, name, &p.releases, &s.callRowsBuilt)
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
@@ -266,24 +273,22 @@ func (s *Source) calleeSnapshot(p *calleeProjection) relation.Snapshot {
 	return snap
 }
 
-func (s *Source) buildProjection(ctx context.Context, requested demand, callee string, chargeDst *[]func()) (rows, error) {
+func (v *summaryView) buildProjection(ctx context.Context, requested demand, callee string, chargeDst *[]func(), callRowsBuilt *uint64) (rows, error) {
 	a := newAnalysis(rows{}, requested)
 	for table := range requested {
 		a.rows[table] = nil
 	}
-	a.files(s.inventory, s.partial)
-	for _, gap := range s.compact.omissions {
+	a.files(v.inventory, v.partial)
+	for _, gap := range v.omissions {
 		a.omit(gap.file, gap.reason)
 	}
-	root := fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version)
-	s.compact.root = root
-	a.leftOut = s.compact.leftOut
+	a.leftOut = v.leftOut
 	a.leftOut.emitted = map[namespace]bool{}
-	for _, m := range s.compact.docs {
+	for _, m := range v.docs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := s.projectFile(ctx, a, requested, callee, chargeDst, root, m); err != nil {
+		if err := v.projectFile(ctx, a, requested, callee, chargeDst, callRowsBuilt, m); err != nil {
 			return nil, err
 		}
 	}
@@ -291,7 +296,7 @@ func (s *Source) buildProjection(ctx context.Context, requested demand, callee s
 	return a.rows, nil
 }
 
-func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand, callee string, chargeDst *[]func(), root string, m *fileSummary) error {
+func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested demand, callee string, chargeDst *[]func(), callRowsBuilt *uint64, m *fileSummary) error {
 	chargeMark := len(*chargeDst)
 	defMark := len(a.rows["definitions"])
 	callMark := len(a.rows["calls"])
@@ -314,9 +319,9 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 	for rel := range requested {
 		a.counts[scope{m.exports.file.Path, rel}] = tally{count: int64(m.sites.nodes)}
 	}
-	prefix := filePrefix(root, m.exports.file)
+	prefix := filePrefix(v.root, m.exports.file)
 	if requested["definitions"] {
-		if err := s.chargeTo(ctx, chargeDst, int64(512*len(m.exports.decls))); err != nil {
+		if err := v.charge(ctx, chargeDst, int64(512*len(m.exports.decls))); err != nil {
 			if errors.Is(err, ErrLimit) {
 				rollbackFile()
 				return nil
@@ -339,7 +344,7 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 	}
 	var unresolvedByReason map[string]int
 	if m.sites.unresolved > 0 {
-		if err := s.chargeTo(ctx, chargeDst, int64(256*m.sites.unresolved)); err != nil {
+		if err := v.charge(ctx, chargeDst, int64(256*m.sites.unresolved)); err != nil {
 			if errors.Is(err, ErrLimit) {
 				rollbackFile()
 				return nil
@@ -359,11 +364,11 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 		var basis string
 		if site.target >= 0 {
 			d := m.exports.decls[site.target]
-			target = s.compact.declFrom(m.exports.file, d)
+			target = v.declFrom(m.exports.file, d)
 			options = []decl{target}
 			resolved = target.kind == "function"
 		} else if site.deferred.kind != deferNone {
-			opts, b := bindDeferred(s.compact, noteLeftOut, m.exports.module, site.deferred)
+			opts, b := bindDeferred(v, noteLeftOut, m.exports.module, site.deferred)
 			options, basis = opts, b
 			if len(options) == 1 && options[0].kind == "function" {
 				target = options[0]
@@ -371,7 +376,7 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 			}
 		}
 		if !resolved {
-			if err := s.chargeTo(ctx, chargeDst, 256); err != nil {
+			if err := v.charge(ctx, chargeDst, 256); err != nil {
 				if errors.Is(err, ErrLimit) {
 					rollbackFile()
 					return nil
@@ -387,7 +392,7 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 		if callee != "" && target.qualified != callee {
 			continue
 		}
-		if err := s.chargeTo(ctx, chargeDst, 1024); err != nil {
+		if err := v.charge(ctx, chargeDst, 1024); err != nil {
 			if errors.Is(err, ErrLimit) {
 				rollbackFile()
 				return nil
@@ -401,10 +406,10 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 			a.gap(m.exports.file, "calls", "unknown_result_use", "resolution", int64(n.Line), int64(n.Column), id)
 		}
 		a.emit("calls", owner.qualified, target.qualified, m.exports.file.Path, int64(n.Line), site.returned, id, nodeID(prefix, owner.index, owner.node), target.id, int64(n.Column), site.use, m.exports.file.Lang)
-		s.callRowsBuilt++
+		*callRowsBuilt++
 	}
 	if len(leftOutSets) > 0 {
-		if err := s.chargeTo(ctx, chargeDst, int64(256*len(leftOutSets))); err != nil {
+		if err := v.charge(ctx, chargeDst, int64(256*len(leftOutSets))); err != nil {
 			if errors.Is(err, ErrLimit) {
 				rollbackFile()
 				return nil

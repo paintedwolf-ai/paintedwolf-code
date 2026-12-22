@@ -78,7 +78,7 @@ func buildCalleeScaleWorkspace(unrelatedCalls int) workspace {
 func TestCalleeScopedBuildsOnlyMatchingRows(t *testing.T) {
 	const target = "lib.target"
 	counts := []int{0, 100, 1000, 10000}
-	var warmBaseline, coldBaseline int64
+	var warmHeldBaseline, warmPeakBaseline, coldPeakBaseline int64
 	for idx, unrelated := range counts {
 		w := buildCalleeScaleWorkspace(unrelated)
 
@@ -87,7 +87,7 @@ func TestCalleeScopedBuildsOnlyMatchingRows(t *testing.T) {
 		coldSrc := graph.NewSourceWithBudget(coldCache, snapshotView{workspace: w, rootID: "a7", snapID: "1"}, New(), coldBudget)
 		coldSnap, err := coldSrc.LoadCallee(t.Context(), []string{"calls"}, target)
 		testutil.FailErr(t, fmt.Sprintf("cold LoadCallee(%d)", unrelated), err)
-		_, coldPeak := coldBudget.snapshot()
+		coldHeld, coldPeak := coldBudget.snapshot()
 		coldBuilt := coldSrc.CallRowsBuilt()
 		coldReturned := uint64(len(coldSnap.Tables["calls"]))
 		if coldReturned != 2 || coldBuilt != coldReturned {
@@ -98,7 +98,7 @@ func TestCalleeScopedBuildsOnlyMatchingRows(t *testing.T) {
 		warmSrc := graph.NewSourceWithBudget(coldCache, snapshotView{workspace: w, rootID: "a7", snapID: "1"}, New(), warmBudget)
 		warmSnap, err := warmSrc.LoadCallee(t.Context(), []string{"calls"}, target)
 		testutil.FailErr(t, fmt.Sprintf("warm LoadCallee(%d)", unrelated), err)
-		_, warmPeak := warmBudget.snapshot()
+		warmHeld, warmPeak := warmBudget.snapshot()
 		warmBuilt := warmSrc.CallRowsBuilt()
 		warmReturned := uint64(len(warmSnap.Tables["calls"]))
 		if warmReturned != 2 || warmBuilt != warmReturned {
@@ -125,18 +125,26 @@ func TestCalleeScopedBuildsOnlyMatchingRows(t *testing.T) {
 		coldCache.Close()
 
 		if idx == 0 {
-			warmBaseline = warmPeak
-			coldBaseline = coldPeak
+			warmHeldBaseline = warmHeld
+			warmPeakBaseline = warmPeak
+			coldPeakBaseline = coldPeak
 		} else {
-			if warmPeak != warmBaseline {
-				t.Fatalf("unrelated=%d: warm peak=%d drifted from 0-call baseline=%d", unrelated, warmPeak, warmBaseline)
+			if warmHeld != warmHeldBaseline || coldHeld != warmHeldBaseline {
+				t.Fatalf("unrelated=%d: steady-state held bytes drifted: warm=%d cold=%d want=%d", unrelated, warmHeld, coldHeld, warmHeldBaseline)
 			}
-			const oneFileCeiling = 1 << 20
-			if coldPeak-coldBaseline > oneFileCeiling {
-				t.Fatalf("unrelated=%d: cold peak=%d exceeded baseline=%d by %d (> %d)", unrelated, coldPeak, coldBaseline, coldPeak-coldBaseline, oneFileCeiling)
+			// Warm readSummaryHit transiently reserves one file's scratchBytes;
+			// cold parse reserves up to one file's parse scratch. Neither grows
+			// with total project calls (10,000 calls would add >10 MiB if rows were built).
+			const oneFileWarmCeiling = 512 << 10
+			if warmPeak-warmPeakBaseline > oneFileWarmCeiling {
+				t.Fatalf("unrelated=%d: warm peak=%d exceeded baseline=%d by %d (> %d)", unrelated, warmPeak, warmPeakBaseline, warmPeak-warmPeakBaseline, oneFileWarmCeiling)
+			}
+			const oneFileColdCeiling = 2 << 20
+			if coldPeak-coldPeakBaseline > oneFileColdCeiling {
+				t.Fatalf("unrelated=%d: cold peak=%d exceeded baseline=%d by %d (> %d)", unrelated, coldPeak, coldPeakBaseline, coldPeak-coldPeakBaseline, oneFileColdCeiling)
 			}
 		}
-		t.Logf("unrelated=%d built=%d returned=%d warm_peak=%d cold_peak=%d", unrelated, warmBuilt, warmReturned, warmPeak, coldPeak)
+		t.Logf("unrelated=%d built=%d returned=%d warm_held=%d warm_peak=%d cold_peak=%d", unrelated, warmBuilt, warmReturned, warmHeld, warmPeak, coldPeak)
 	}
 }
 
