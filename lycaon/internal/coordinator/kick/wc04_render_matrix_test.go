@@ -104,15 +104,15 @@ func TestWC04RenderMatrix(t *testing.T) {
 	})
 
 	t.Run("P3_worker_messages", func(t *testing.T) {
-		workerBlock := inject.RenderWorkerMessagesBlock(t.Context(), inj, "sess-wc04", inject.RecipientWorker,
-			[]inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Keep the signature."}}, 1)
+		workerBlock := inject.RenderWorkerMessagesBlock(t.Context(), inj, "sess-wc04", "worker",
+			[]inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Keep the signature."}}, true)
 		if !strings.Contains(workerBlock.Header, "opens your next round") {
 			t.Fatalf("worker-messages missing next-round rule:\n%s", workerBlock.Header)
 		}
 		t.Logf("[P3 worker-messages | worker, 1 instruction, more=1]\n%s\n", workerBlock.Header)
 
-		coordBlock := inject.RenderWorkerMessagesBlock(t.Context(), inj, "sess-wc04", inject.RecipientCoordinator,
-			[]inject.WorkerMessageLine{{Worker: "fixer", Seq: 1, Body: "Ready for review.", NeedsReply: true}}, 0)
+		coordBlock := inject.RenderWorkerMessagesBlock(t.Context(), inj, "sess-wc04", "coordinator",
+			[]inject.WorkerMessageLine{{Worker: "fixer", Seq: 1, Body: "Ready for review.", NeedsReply: true}}, false)
 		if strings.TrimSpace(coordBlock.Header) == "" {
 			t.Fatalf("coordinator worker-messages empty")
 		}
