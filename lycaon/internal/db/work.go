@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"io"
 	"reflect"
+	"strings"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/workcount"
