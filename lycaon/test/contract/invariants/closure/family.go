@@ -17,26 +17,26 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/debugpaths"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/summarize"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 // Family is the closure rule table.
 var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invariant{
-	{Name: "capture-scripts-name-only-catalog-files", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
-	{Name: "evidence-producers-match-fingerprint-arms", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
-	{Name: "summarize-caps-are-read", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
+	{Name: "capture-scripts-name-only-catalog-files", Claim: "Capture scripts use the debug catalog names so redirects reach the intended files.", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
+	{Name: "evidence-producers-match-fingerprint-arms", Claim: "Every evidence producer has a matching fingerprint branch so its records can be identified.", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
+	{Name: "summarize-caps-are-read", Claim: "Production code reads each active summary cap so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
 		{Key: "Version", Reason: "the schema version LoadCaps checks"},
 	}, Check: summarizeCapsAreRead},
-	{Name: "event-topics-have-publish-sites", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
-	{Name: "scanner-assets-live-where-the-host-reads-them", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
-	{Name: "launch-workflows-are-in-the-product-catalog", Anchors: []invariants.Anchor{invariants.Decl("internal/workflow/catalog", "Resolver.ListResolved")}, Check: launchWorkflowsAreInTheProductCatalog},
-	{Name: "ambient-attach-is-a-bijection", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ValidateAmbientAttachBijection")}, Check: ambientAttachIsABijection},
+	{Name: "event-topics-have-publish-sites", Claim: "Every event topic has a production publisher so subscribers do not wait for an impossible event.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
+	{Name: "scanner-assets-live-where-the-host-reads-them", Claim: "Runtime scanner assets stay outside guidance packs so the host can find them after installation.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
+	{Name: "launch-workflows-are-in-the-product-catalog", Claim: "Launchable workflows declare their triggers and topology in the catalog so users can start them from the command menu.", Anchors: []invariants.Anchor{invariants.Decl("internal/workflow/catalog", "Resolver.ListResolved")}, Check: launchWorkflowsAreInTheProductCatalog},
+	{Name: "ambient-attach-is-a-bijection", Claim: "Only implement@1.0.0 declares session creation attachment and ambient manifests correspond one to one with the registry.", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ValidateAmbientAttachBijection")}, Check: ambientAttachIsABijection},
 }}
 
 var scriptWord = regexp.MustCompile(`[A-Za-z0-9._/-]+`)
@@ -67,9 +67,26 @@ func captureScriptsNameOnlyCatalogFiles(r *invariants.Run) {
 // Each evidence-producing tool the binding declares has an arm in the
 // fingerprint indexer's switch on toolName, and each arm a declared tool.
 func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
-	binding, err := evidence.LoadBinding()
-	r.Must(err)
-	var arms []string
+	tools := invariants.YAML(r, "lycaon/config/"+config.EvidenceKinds.String()).Child(r, "tools")
+	var producers, arms []snib.Item
+	tools.Keys(r)
+	for i := 0; i < len(tools.Node.Content); i += 2 {
+		key, entry := tools.Node.Content[i], tools.Node.Content[i+1]
+		var tool struct {
+			Produces *struct {
+				Kind string `yaml:"kind"`
+			} `yaml:"produces_evidence"`
+		}
+		r.Must(entry.Decode(&tool))
+		if tool.Produces == nil {
+			continue
+		}
+		if strings.TrimSpace(tool.Produces.Kind) == "" {
+			r.Fatalf("%s:%d missing evidence kind for %s", tools.File, key.Line, key.Value)
+		}
+		name := strings.ToLower(strings.TrimSpace(key.Value))
+		producers = append(producers, snib.InputItem(snib.InputSite{File: tools.File, Line: key.Line, Key: name}))
+	}
 	ast.Inspect(r.FuncDecl("internal/evidence", "buildEvidenceRecord").Body, func(n ast.Node) bool {
 		sw, ok := n.(*ast.SwitchStmt)
 		if !ok {
@@ -83,14 +100,14 @@ func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
 				if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
 					name, err := strconv.Unquote(lit.Value)
 					r.Must(err)
-					arms = append(arms, name)
+					arms = append(arms, snib.GoItem(name, lit.Pos()))
 				}
 			}
 		}
 		return false
 	})
 	r.Expect(len(arms), "toolName arms in buildEvidenceRecord")
-	r.Diff("evidence-producing tools vs fingerprint arms", binding.DeclaredToolNames(), arms)
+	r.Agree(snib.Side{Name: "evidence producers", Items: producers}, snib.Side{Name: "fingerprint arms", Items: arms})
 }
 
 // Every summarize.yaml cap leaf is read by production code outside the

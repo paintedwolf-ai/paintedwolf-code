@@ -27,6 +27,7 @@ var toolCatalog = []invariants.Invariant{{
 	// Every native tool has a schema, and every schema a native tool,
 	// operation or serve-boot registration.
 	Name:    "tool-schemas-match-the-native-manifest",
+	Claim:   "Native manifest entries and catalog schemas must agree on available tools.",
 	Anchors: []invariants.Anchor{invariants.Dir(schemasDir), invariants.Func("internal/nativemanifest", "Load")},
 	Exempt:  schemaOnlyTools,
 	Check: func(r *invariants.Run) {
@@ -47,6 +48,7 @@ var toolCatalog = []invariants.Invariant{{
 }, {
 	// Tools a profile names have a static schema, or one built at serve boot.
 	Name:    "profile-tools-have-schemas",
+	Claim:   "Each tool exposed by a profile requires a schema.",
 	Anchors: []invariants.Anchor{invariants.Dir(schemasDir), invariants.Func("internal/sandbox", "LoadToolProfiles")},
 	Check: func(r *invariants.Run) {
 		schemas := toolSchemas(r)
@@ -77,6 +79,7 @@ var toolCatalog = []invariants.Invariant{{
 	// Policy copy renders per occurrence from facts that do not carry the
 	// reader's tools, so a handle it cites is a declared evidence kind.
 	Name:    "policy-copy-names-declared-evidence-handles",
+	Claim:   "Policy copy must use the declared evidence kind for each handle.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "LoadBinding")},
 	Check: func(r *invariants.Run) {
 		binding, err := evidence.LoadBinding()
@@ -97,6 +100,7 @@ var toolCatalog = []invariants.Invariant{{
 }, {
 	// A partial with no include site renders nowhere.
 	Name:    "prompt-partials-are-reachable",
+	Claim:   "Every shipped prompt partial needs an include site.",
 	Anchors: []invariants.Anchor{invariants.Dir(packRoot)},
 	Check: func(r *invariants.Run) {
 		templates := r.Tree(packRoot, ".md")

@@ -15,20 +15,22 @@ var testDirs = []string{"internal", "cmd", "pkg", "test"}
 var testInfrastructure = []invariants.Invariant{{
 	// Leak teardown and its ignore list are shared through one seam.
 	Name:    "goleak-through-testutil",
+	Claim:   "Leak teardown and its ignore list are shared through one seam.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/testutil/resourceguard", "VerifyNoLeaks")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/testutil/resourceguard/leakcheck.go", Reason: "central teardown and ignore list"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
-			if f.Rel == "internal/testutil/resourceguard/leakcheck.go" {
-				continue
-			}
 			r.PackageRefs(f, f.Syntax(), "go.uber.org/goleak", func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "goleak.%s outside resourceguard.VerifyNoLeaks", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Rel, "goleak.%s outside resourceguard.VerifyNoLeaks", ref.Object.Name)
 			})
 		}
 	},
 }, {
 	// Process-wide test setup lives in internal/testsetup.
 	Name:    "test-main-uses-shared-setup",
+	Claim:   "Process-wide test setup lives in internal/testsetup.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/testsetup")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
@@ -40,7 +42,7 @@ var testInfrastructure = []invariants.Invariant{{
 					if sel, ok := n.(*ast.SelectorExpr); ok {
 						switch sel.Sel.Name {
 						case "LoadRegistryFromConfigRoot", "SetGuidanceRenderer", "TestingEnableBundledBinary":
-							r.ReportAt(sel.Pos(), "TestMain repeats %s; route it through internal/testsetup", sel.Sel.Name)
+							r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "TestMain repeats %s; route it through internal/testsetup", sel.Sel.Name)
 						}
 					}
 					return true
@@ -52,30 +54,32 @@ var testInfrastructure = []invariants.Invariant{{
 	// A test binary that runs the pinned Git enables it, or its fixtures
 	// resolve whatever Git the host has.
 	Name:    "git-fixtures-enable-the-pinned-binary",
+	Claim:   "A test binary that runs the pinned Git enables it, or its fixtures resolve whatever Git the host has.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/testsetup/git", "Enable"), invariants.Package("internal/testutil/gittest")},
 	Check: func(r *invariants.Run) {
 		const gittest = "github.com/lycaon/lycaon/internal/testutil/gittest"
 		gitEnable := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/testsetup/git", Name: "Enable"}
-		uses, enables := map[string]string{}, map[string]bool{}
+		uses, enables := map[string]token.Pos{}, map[string]bool{}
 		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
-			r.PackageRefs(f, f.Syntax(), gittest, func(invariants.Reference) {
-				if uses[f.Dir] == "" {
-					uses[f.Dir] = f.Rel
+			r.PackageRefs(f, f.Syntax(), gittest, func(ref invariants.Reference) {
+				if !uses[f.Dir].IsValid() {
+					uses[f.Dir] = ref.Pos
 				}
 			})
 			r.RefsTo(f, f.Syntax(), func(invariants.Reference) {
 				enables[f.Dir] = true
 			}, gitEnable)
 		}
-		for dir, file := range uses {
+		for dir, pos := range uses {
 			if !enables[dir] {
-				r.Report("%s uses Git fixtures without gittestsetup.Enable in the package TestMain", file)
+				r.ReportAt(pos, dir, "uses Git fixtures without gittestsetup.Enable in the package TestMain")
 			}
 		}
 	},
 }, {
 	// Disposable test databases come from testdbfixture.
 	Name:    "disposable-databases-use-the-fixture",
+	Claim:   "Disposable test databases come from testdbfixture.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/db", "Open"), invariants.Package("internal/testdbfixture")},
 	Exempt: directDatabaseScenarios(
 		"internal/api/recovery_snapshot_baseline_test.go",
@@ -103,19 +107,27 @@ var testInfrastructure = []invariants.Invariant{{
 				if ref.Use == invariants.RefCall && len(ref.Node.(*ast.CallExpr).Args) == 0 {
 					return
 				}
-				if !r.Exempt(f.Rel) {
-					r.ReportAt(ref.Pos, "direct db.Open; use testdbfixture")
-				}
+				r.ReportAt(ref.Pos, f.Rel, "direct db.Open; use testdbfixture")
 			}, dbOpen)
 		}
 	},
 }, {
 	// Module roots, checkout roots and repository setup have one helper each.
-	Name: "repository-fixtures-stay-centralized",
+	Name:  "repository-fixtures-stay-centralized",
+	Claim: "Module roots, checkout roots and repository setup have one helper each.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/configlayout", "FindModuleRoot"),
 		invariants.Func("internal/testutil", "CheckoutRoot"),
 		invariants.Package("internal/testutil/gittest"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/git/manager_introspection_test.go:initGitRepo", Reason: "seeds the manager introspection repository"},
+		{Key: "internal/git/fast_ref_test.go:initGitRepo", Reason: "seeds the fast-ref-base fixture with a main branch and one committed file"},
+		{Key: "internal/git/option_injection_test.go:optionInjectionRepo", Reason: "prepares the repository used to exercise option injection"},
+		{Key: "internal/git/last_touch_test.go:TestGitManagerLastTouchByPath", Reason: "sets up per-path history"},
+		{Key: "internal/git/manager_commit_hook_test.go:TestGitManagerCommitIgnoresRepoHooksPath", Reason: "isolates repository hook configuration"},
+		{Key: "internal/git/manager_commit_hook_test.go:TestGitManagerCommitKeepsUserIdentity", Reason: "isolates user identity configuration"},
+		{Key: "internal/git/stash_test.go:TestGitManagerPushPullAheadBehind", Reason: "creates a bare remote"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
@@ -123,29 +135,20 @@ var testInfrastructure = []invariants.Invariant{{
 				name := strings.ToLower(fn.Name.Name)
 				switch {
 				case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "moduleroot"):
-					r.ReportAt(fn.Pos(), "%s; use configlayout.FindModuleRoot", fn.Name.Name)
+					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use configlayout.FindModuleRoot", fn.Name.Name)
 				case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "reporoot"):
-					r.ReportAt(fn.Pos(), "%s; use testutil.CheckoutRoot", fn.Name.Name)
-				case fn.Name.Name == "initGitRepo" && !invariants.Under(f, "internal/git"):
-					r.ReportAt(fn.Pos(), "initGitRepo; use internal/testutil/gittest")
+					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use testutil.CheckoutRoot", fn.Name.Name)
+				case fn.Name.Name == "initGitRepo":
+					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "initGitRepo; use internal/testutil/gittest")
 				}
 			})
-			if invariants.Under(f, "internal/git", "internal/testutil/gittest") {
-				continue
-			}
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					return
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a command constructor value names no repository operation"), func(call *ast.CallExpr, id invariants.Identity) {
+				first := 0
+				if id.Name == "CommandContext" {
+					first++
 				}
-				call := ref.Node.(*ast.CallExpr)
-				hasGit, hasInit := false, false
-				for _, arg := range call.Args {
-					value, _ := invariants.StringLit(arg)
-					hasGit = hasGit || value == "git"
-					hasInit = hasInit || value == "init"
-				}
-				if hasGit && hasInit {
-					r.ReportAt(call.Pos(), "runs git init; use internal/testutil/gittest")
+				if initializesRepository(r, f, call, first) {
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "runs git init, use internal/testutil/gittest")
 				}
 			},
 				invariants.Identity{Pkg: "os/exec", Name: "Command"},
@@ -159,7 +162,8 @@ var testInfrastructure = []invariants.Invariant{{
 	// (t.Cleanup/defer in tests or helpers, or explicit release after m.Run in
 	// TestMain) covering the accessor statement, so an ambient hold from
 	// another parallel test cannot mask a missing hold at the call site.
-	Name: "hoststate-authority-tests-hold-memos",
+	Name:  "hoststate-authority-tests-hold-memos",
+	Claim: "Every test entry point accessing host state must release its authority memos during cleanup.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("test/contract/internal/hoststate", "HoldAuthorityMemos"),
 		invariants.Func("test/contract/internal/hoststate", "FreezeTurnAuthority"),
@@ -171,6 +175,32 @@ var testInfrastructure = []invariants.Invariant{{
 	}},
 	Check: checkHostStateAuthorityHolds,
 }}
+
+func initializesRepository(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr, first int) bool {
+	dynamic := invariants.AcceptUse("only fixed git init invocations identify fixture construction")
+	program, _ := r.StringValue(f, r.Argument(call, first), dynamic)
+	if path.Base(program) != "git" {
+		return false
+	}
+	args := call.Args[first+1:]
+	if call.Ellipsis.IsValid() {
+		list := ast.Unparen(args[0])
+		if id, ok := list.(*ast.Ident); ok {
+			list = localSingleAssignments(f.Syntax())[id.Name]
+		}
+		lit, ok := list.(*ast.CompositeLit)
+		if !ok {
+			return false
+		}
+		args = lit.Elts
+	}
+	for _, arg := range args {
+		if value, _ := r.StringValue(f, arg, dynamic); value == "init" {
+			return true
+		}
+	}
+	return false
+}
 
 const hoststateImportPath = "github.com/lycaon/lycaon/test/contract/internal/hoststate"
 
@@ -268,9 +298,6 @@ func checkHostStateAuthorityHoldPkg(r *invariants.Run, files []*invariants.GoFil
 		if name == "TestMain" || (!strings.HasPrefix(name, "Test") && !strings.HasPrefix(name, "Fuzz") && !strings.HasPrefix(name, "Benchmark")) {
 			continue
 		}
-		if r.Exempt(funcRel[name]) {
-			continue
-		}
 		visited := map[string]bool{name: true}
 		queue := []string{name}
 		for len(queue) > 0 {
@@ -278,9 +305,9 @@ func checkHostStateAuthorityHoldPkg(r *invariants.Run, files []*invariants.GoFil
 			queue = queue[1:]
 			if unheldDirectAuth[cur] {
 				if cur == name {
-					r.ReportAt(pos, "%s calls hoststate authority accessor outside a verified HoldAuthorityMemos span", name)
+					r.ReportAt(pos, funcRel[name], "%s calls hoststate authority accessor outside a verified HoldAuthorityMemos span", name)
 				} else {
-					r.ReportAt(pos, "%s reaches hoststate authority accessor via %s outside a verified HoldAuthorityMemos span", name, cur)
+					r.ReportAt(pos, funcRel[name], "%s reaches hoststate authority accessor via %s outside a verified HoldAuthorityMemos span", name, cur)
 				}
 				break
 			}
@@ -505,7 +532,8 @@ func isEnvelopeOnlyTool(f *invariants.GoFile) bool {
 var capNameParts = []string{"Max", "Timeout", "Bytes", "Depth", "Scan", "Zoom", "Entries", "Paths", "Files", "Matches", "Results", "Pattern", "Context", "Recursive"}
 
 var surveyTools = []invariants.Invariant{{
-	Name: "envelope-only-tools-use-safecmd",
+	Name:  "envelope-only-tools-use-safecmd",
+	Claim: "Envelope-only tools use safecmd so they operate within the command envelope.",
 	Anchors: append(goPaths([]string{
 		"internal/tools/native/survey/find.go",
 		"internal/tools/native/survey/find_walk.go",
@@ -520,7 +548,7 @@ var surveyTools = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(isEnvelopeOnlyTool, "internal/tools/native/survey", "internal/tools/native/jq") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "%s; take it from safecmd", ref.Object)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s; take it from safecmd", ref.Object)
 			}, bannedTargets...)
 			for _, decl := range f.Syntax().Decls {
 				gen, ok := decl.(*ast.GenDecl)
@@ -529,10 +557,10 @@ var surveyTools = []invariants.Invariant{{
 				}
 				for _, spec := range gen.Specs {
 					for _, name := range spec.(*ast.ValueSpec).Names {
-						if !isHostCapName(name.Name) || (gen.Tok == token.VAR && r.Exempt(f.Rel+":"+name.Name)) {
+						if !isHostCapName(name.Name) {
 							continue
 						}
-						r.ReportAt(name.Pos(), "redeclares %s; use safecmd", name.Name)
+						r.ReportAt(name.Pos(), f.Site(name.Pos()), "redeclares %s; use safecmd", name.Name)
 					}
 				}
 			}
@@ -542,6 +570,7 @@ var surveyTools = []invariants.Invariant{{
 	// Survey surfaces walk project trees only through sandbox.SurveyWalk,
 	// the one place the prune policy applies.
 	Name:    "survey-walks-use-the-shared-primitive",
+	Claim:   "Survey surfaces walk project trees only through sandbox.SurveyWalk, the one place the prune policy applies.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sandbox", "SurveyWalk")},
 	Check: func(r *invariants.Run) {
 		walkDirTargets := []invariants.Identity{
@@ -549,11 +578,8 @@ var surveyTools = []invariants.Invariant{{
 			{Pkg: "io/fs", Name: "WalkDir"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools/native", "internal/repomap", "internal/workspace", "internal/sandbox") {
-			if f.Rel == "internal/sandbox/survey_walk.go" {
-				continue
-			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "raw %s; walk through sandbox.SurveyWalk", ref.Object)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "raw %s, walk through sandbox.SurveyWalk", ref.Object)
 			}, walkDirTargets...)
 		}
 	},
@@ -580,30 +606,18 @@ func goPaths(rels []string) []invariants.Anchor {
 }
 
 var toolIngest = []invariants.Invariant{{
-	// A tool reads a whole file only after bounding it: a stat of its size
-	// or a spill to disk in the same function.
+	// A whole-file read needs a size check on that file before the read.
 	Name:    "tool-file-ingest-is-size-bounded",
+	Claim:   "Whole-file reads in tools follow a size guard on the same file.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/tools")},
 	Check: func(r *invariants.Run) {
 		readFile := invariants.Identity{Pkg: "os", Name: "ReadFile"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
-			f.Funcs(func(fn *ast.FuncDecl) {
-				var slurps []token.Pos
-				bounded := false
-				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
-					slurps = append(slurps, ref.Pos)
-				}, readFile)
-				invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
-					if callee := invariants.CalleeName(call); callee == "Size" || strings.HasSuffix(callee, "SpillBytes") {
-						bounded = true
-					}
-				})
-				for _, pos := range slurps {
-					if !bounded {
-						r.ReportAt(pos, "%s reads a whole file without bounding its size", fn.Name.Name)
-					}
+			r.CallsTo(f, f.Syntax(), invariants.ReportUse("os.ReadFile used as a value cannot prove a size bound"), func(call *ast.CallExpr, _ invariants.Identity) {
+				if !boundedRead(r, f, call) {
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "reads a whole file without bounding its size")
 				}
-			})
+			}, readFile)
 		}
 	},
 }}
@@ -612,6 +626,7 @@ var toolOutcomes = []invariants.Invariant{{
 	// Catalog tools report refusals through codes; the settled error or
 	// rejected outcome is derived from them, never stated.
 	Name:    "catalog-tools-state-no-uncoded-outcome",
+	Claim:   "Catalog tools report refusals through codes, the settled error or rejected outcome is derived from them, never stated.",
 	Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "ToolResultOutcomeError"), invariants.Decl("pkg/api", "ToolResultOutcomeRejected")},
 	Check: func(r *invariants.Run) {
 		targets := []invariants.Identity{
@@ -620,7 +635,7 @@ var toolOutcomes = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "states %s; return a coded refusal", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "states %s; return a coded refusal", ref.Object.Name)
 			}, targets...)
 		}
 	},

@@ -15,6 +15,7 @@ const topologyDir = "lycaon/config/packs/painted-wolf/platform/workflows/_topolo
 var topology = []invariants.Invariant{{
 	// Every bundled topology loads, with a known workspace mode.
 	Name:    "bundled-topologies-load-with-a-known-workspace-mode",
+	Claim:   "Each shipped topology must parse and declare a supported workspace mode.",
 	Anchors: []invariants.Anchor{invariants.Dir(topologyDir)},
 	Check: func(r *invariants.Run) {
 		dir := extpacks.Bundled(config.PlatformFlows.Join("_topologies"))
@@ -42,7 +43,8 @@ var topology = []invariants.Invariant{{
 }, {
 	// The fan-out and pack patterns each ship a working topology, and the
 	// bugbash workflow's topology exists.
-	Name: "bundled-fan-out-and-pack-topologies-load",
+	Name:  "bundled-fan-out-and-pack-topologies-load",
+	Claim: "The shipped recon, probe and bugbash topology declarations must match their respective manifests.",
 	Anchors: []invariants.Anchor{
 		invariants.File(topologyDir + "/fan-out-recon.yaml"), invariants.File(topologyDir + "/pack-probe.yaml"),
 		invariants.File(topologyDir + "/default-pipeline.yaml"),

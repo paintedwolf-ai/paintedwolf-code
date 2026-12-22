@@ -29,6 +29,7 @@ var promptCodeRE = regexp.MustCompile(`(?m)Code:\s+([A-Z][A-Z0-9_]+)`)
 func codesOnChannel(name, emit string, goSite bool, codes ...string) invariants.Invariant {
 	return invariants.Invariant{
 		Name:    name,
+		Claim:   "Guard codes must reach their declared channel so every rejection can explain how to proceed.",
 		Anchors: hintAnchors(codes),
 		Check: func(r *invariants.Run) {
 			cfg := invariants.HintConfig(r.Corpus)
@@ -82,6 +83,7 @@ var guidanceCodes = []invariants.Invariant{
 		// Synthesis grounding retries in session, except the missing-citation
 		// warning, which the model cannot fix by retrying.
 		Name:    "synthesis-grounding-retry-policy",
+		Claim:   "Synthesis retry declarations must distinguish the non-retriable citation warning.",
 		Anchors: append(hintAnchors(SynthesisGroundingCodes), hintCode(guidance.SynthCitationsRequiredCode)),
 		Check: func(r *invariants.Run) {
 			cfg := invariants.HintConfig(r.Corpus)
@@ -95,6 +97,7 @@ var guidanceCodes = []invariants.Invariant{
 	{
 		// A banner hint is shown only if production code names it.
 		Name:    "banner-hint-codes-have-production-reference",
+		Claim:   "Each banner hint needs an emission in production.",
 		Anchors: []invariants.Anchor{invariants.Decl("internal/guidance", "EmitBanner")},
 		Check: func(r *invariants.Run) {
 			scan := invariants.GuidanceEmissionOf(r)
@@ -114,6 +117,7 @@ var guidanceCodes = []invariants.Invariant{
 	{
 		// A literal Code: line in a prompt names a registered hint.
 		Name:    "prompt-hint-codes-registered",
+		Claim:   "Prompt hint references must resolve to registered codes.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/platform/agents/prompts")},
 		Check: func(r *invariants.Run) {
 			cfg := invariants.HintConfig(r.Corpus)
@@ -134,6 +138,7 @@ var guidanceCodes = []invariants.Invariant{
 	{
 		// A posture rule denies with a registered code or a posture-namespaced one.
 		Name:    "posture-rule-deny-codes-registered-or-namespaced",
+		Claim:   "Posture denials must be registered codes or valid namespaced denials.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/platform/host/posture-rules")},
 		Check: func(r *invariants.Run) {
 			cfg := invariants.HintConfig(r.Corpus)
@@ -153,7 +158,8 @@ var guidanceCodes = []invariants.Invariant{
 	},
 	{
 		// Workflow feedback and coordinator denials carry registered prose.
-		Name: "workflow-feedback-deny-codes-registered",
+		Name:  "workflow-feedback-deny-codes-registered",
+		Claim: "Every workflow feedback denial needs a registered hint with a message.",
 		Anchors: hintAnchors([]string{"WORKFLOW_GATE_BLOCKED", "WORKFLOW_ADVANCE_INACTIVE", "WORKFLOW_ADVANCE_NOT_COORDINATOR_MODE",
 			"WORKFLOW_TRANSITION_INACTIVE", "WORKFLOW_TRANSITION_UNKNOWN", "WORKFLOW_TRANSITION_ACTOR_DENIED",
 			"WORKFLOW_TRANSITION_NOT_ARMED", "WORKFLOW_DELEGATION_NOT_READY", "DOOM_LOOP_REPEAT", "DOOM_LOOP_REPEAT_WARN"}),

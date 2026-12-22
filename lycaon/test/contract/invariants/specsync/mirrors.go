@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/paintedwolf-ai/snib"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
 
@@ -40,17 +41,17 @@ const (
 )
 
 var mirrorRules = []invariants.Invariant{
-	{Name: "config-root-names-mirror-across-surfaces", Anchors: []invariants.Anchor{invariants.File("lycaon-den/shared/brand.ts"), invariants.File("lycaon-den/src-tauri/src/config_dir.rs"), invariants.File("scripts/config-dir.sh")}, Check: configRootNamesMirror},
-	{Name: "operations-declare-person-action", Anchors: []invariants.Anchor{openAPI}, Check: operationsDeclarePersonAction},
-	{Name: "workflow-vocabulary-export-validates", Anchors: []invariants.Anchor{invariants.File(vocabularySchemaPath), invariants.File(vocabularyCatalogPath)}, Check: workflowVocabularyValidates},
-	{Name: "generated-client-notices-match-the-catalog", Anchors: []invariants.Anchor{invariants.File(clientNoticesPath)}, Check: generatedClientNoticesMatch},
-	{Name: "contribution-shell-vocabularies-match-den", Anchors: []invariants.Anchor{invariants.Decl("internal/contribution", "focusRegions")}, Check: contributionVocabulariesMatchDen},
-	{Name: "den-types-are-generated-only", Anchors: []invariants.Anchor{denTypes}, Check: denTypesAreGeneratedOnly},
-	{Name: "api-error-codes-map-to-one-status", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesMapToOneStatus},
-	{Name: "api-error-codes-are-snake-case", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesAreSnakeCase},
-	{Name: "startup-phases-agree", Anchors: []invariants.Anchor{invariants.File(rustStartupPath), invariants.File(tsStartupPath)}, Check: startupPhasesAgree},
-	{Name: "web-research-catalog-matches-den", Anchors: []invariants.Anchor{invariants.File(webResearchCatalogPath)}, Check: webResearchCatalogMatchesDen},
-	{Name: "event-schemas-follow-the-topic-vocabulary", Anchors: []invariants.Anchor{invariants.File(eventTopicVocabPath), invariants.Dir(eventSchemasDir)}, Check: eventSchemasFollowTopics},
+	{Name: "config-root-names-mirror-across-surfaces", Claim: "Configuration root names must agree across surfaces.", Anchors: []invariants.Anchor{invariants.File("lycaon-den/shared/brand.ts"), invariants.File("lycaon-den/src-tauri/src/config_dir.rs"), invariants.File("scripts/config-dir.sh")}, Check: configRootNamesMirror},
+	{Name: "operations-declare-person-action", Claim: "Writes declare a person action policy and reads omit it.", Anchors: []invariants.Anchor{openAPI}, Check: operationsDeclarePersonAction},
+	{Name: "workflow-vocabulary-export-validates", Claim: "The workflow export and shipped snapshot satisfy the schema and agree on entry count.", Anchors: []invariants.Anchor{invariants.File(vocabularySchemaPath), invariants.File(vocabularyCatalogPath)}, Check: workflowVocabularyValidates},
+	{Name: "generated-client-notices-match-the-catalog", Claim: "Client notice constants match their catalog.", Anchors: []invariants.Anchor{invariants.File(clientNoticesPath)}, Check: generatedClientNoticesMatch},
+	{Name: "contribution-shell-vocabularies-match-den", Claim: "Contribution vocabularies must match the Den shell.", Anchors: []invariants.Anchor{invariants.Decl("internal/contribution", "focusRegions")}, Check: contributionVocabulariesMatchDen},
+	{Name: "den-types-are-generated-only", Claim: "Den wire types come from the generated module.", Anchors: []invariants.Anchor{denTypes}, Check: denTypesAreGeneratedOnly},
+	{Name: "api-error-codes-map-to-one-status", Claim: "Each API error maps to one status matching the generated table.", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesMapToOneStatus},
+	{Name: "api-error-codes-are-snake-case", Claim: "API error codes use lowercase snake case.", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesAreSnakeCase},
+	{Name: "startup-phases-agree", Claim: "Host, Rust and TypeScript agree on startup phase order.", Anchors: []invariants.Anchor{invariants.File(rustStartupPath), invariants.File(tsStartupPath)}, Check: startupPhasesAgree},
+	{Name: "web-research-catalog-matches-den", Claim: "Den providers and roles match the research catalog.", Anchors: []invariants.Anchor{invariants.File(webResearchCatalogPath)}, Check: webResearchCatalogMatchesDen},
+	{Name: "event-schemas-follow-the-topic-vocabulary", Claim: "Generated event schemas match topics and payload references.", Anchors: []invariants.Anchor{invariants.File(eventTopicVocabPath), invariants.Dir(eventSchemasDir)}, Check: eventSchemasFollowTopics},
 }
 
 // The config directory names and overlay helpers configdir defines are
@@ -156,37 +157,50 @@ var clientNoticeKey = regexp.MustCompile(`(?m)^  ([a-z0-9_]+): \{$`)
 func generatedClientNoticesMatch(r *invariants.Run) {
 	cat, err := clientnotice.Load()
 	must(r, "load client notices", err)
-	var kinds, generated []string
+	const notices = "lycaon/config/packs/painted-wolf/platform/host/client-notices/"
+	var kinds, generated []snib.Item
 	for _, n := range cat.Notices {
-		kinds = append(kinds, n.Kind)
+		kinds = append(kinds, snib.InputItem(snib.InputSite{File: notices + n.Kind + ".yaml", Key: n.Kind}))
 	}
-	for _, m := range clientNoticeKey.FindAllStringSubmatch(r.Text(clientNoticesPath), -1) {
-		generated = append(generated, m[1])
+	text := r.Text(clientNoticesPath)
+	for _, m := range clientNoticeKey.FindAllStringSubmatchIndex(text, -1) {
+		generated = append(generated, snib.InputItem(invariants.TextSite(clientNoticesPath, text, m[2], text[m[2]:m[3]])))
 	}
-	r.Diff("client notice kinds; run ./task codegen:client-notices", kinds, generated)
+	r.Agree(snib.Side{Name: "client notice kinds", Items: kinds}, snib.Side{Name: "generated notices", Items: generated})
 }
 
 // Each shell operand of the condition vocabulary is a closed copy of the
 // Den declaration the evaluator binds.
 func contributionVocabulariesMatchDen(r *invariants.Run) {
 	for _, tc := range []struct {
-		goVar, source string
-		extract       func(string) ([]string, error)
+		goVar, source, name string
+		union               bool
 	}{
-		{"focusRegions", "lycaon-den/src/shortcuts/focus-region.ts", func(c string) ([]string, error) { return tsConstStringArray(c, "FOCUS_REGION_IDS") }},
-		{"workspaceKinds", "lycaon-den/src/shortcuts/peer-view-subject.ts", func(c string) ([]string, error) { return tsStringUnion(c, "WorkspaceKind") }},
-		{"contextFeatures", "lycaon-den/shared/app-state-types.ts", func(c string) ([]string, error) { return tsConstStringArray(c, "CONTEXT_NAV_CATALOG") }},
-		{"settingsSections", "lycaon-den/src/settings/settings-nav-model.ts", func(c string) ([]string, error) { return tsStringUnion(c, "SettingsSection") }},
+		{"focusRegions", "lycaon-den/src/shortcuts/focus-region.ts", "FOCUS_REGION_IDS", false},
+		{"workspaceKinds", "lycaon-den/src/shortcuts/peer-view-subject.ts", "WorkspaceKind", true},
+		{"contextFeatures", "lycaon-den/shared/app-state-types.ts", "CONTEXT_NAV_CATALOG", false},
+		{"settingsSections", "lycaon-den/src/settings/settings-nav-model.ts", "SettingsSection", true},
 	} {
-		den, err := tc.extract(r.Text(tc.source))
-		must(r, "read "+tc.source, err)
-		r.Diff(tc.goVar+" Go vs Den", mapStringKeys(r, tc.goVar), den)
+		text := r.Text(tc.source)
+		pattern := `(?s)export const ` + regexp.QuoteMeta(tc.name) + `[^=]*=\s*\[(.*?)\]`
+		if tc.union {
+			pattern = `(?s)export type ` + regexp.QuoteMeta(tc.name) + `\s*=\s*(.*?);`
+		}
+		m := regexp.MustCompile(pattern).FindStringSubmatchIndex(text)
+		if m == nil {
+			r.Fatalf("%s not found in %s", tc.name, tc.source)
+		}
+		if tc.union && !stringUnion.MatchString(text[m[2]:m[3]]) {
+			r.Fatalf("%s has a non-literal member", tc.name)
+		}
+		den := stringItems(tc.source, text, m[2], m[3])
+		r.Agree(snib.Side{Name: tc.goVar, Items: mapStringKeys(r, tc.goVar)}, snib.Side{Name: tc.name, Items: den})
 	}
 }
 
 // mapStringKeys returns the string keys of a package-level map literal in
 // the contribution vocabulary.
-func mapStringKeys(r *invariants.Run, name string) []string {
+func mapStringKeys(r *invariants.Run, name string) []snib.Item {
 	f := r.GoFile(contributionVocabulary)
 	for _, decl := range f.Syntax().Decls {
 		gen, ok := decl.(*ast.GenDecl)
@@ -202,7 +216,7 @@ func mapStringKeys(r *invariants.Run, name string) []string {
 			if !ok {
 				r.Fatalf("%s is not a composite literal", name)
 			}
-			var keys []string
+			var keys []snib.Item
 			for _, elt := range lit.Elts {
 				kv, ok := elt.(*ast.KeyValueExpr)
 				basic, isLit := kv.Key.(*ast.BasicLit)
@@ -211,7 +225,7 @@ func mapStringKeys(r *invariants.Run, name string) []string {
 				}
 				key, err := strconv.Unquote(basic.Value)
 				must(r, "unquote a key of "+name, err)
-				keys = append(keys, key)
+				keys = append(keys, snib.GoItem(key, basic.Pos()))
 			}
 			return keys
 		}
@@ -220,43 +234,16 @@ func mapStringKeys(r *invariants.Run, name string) []string {
 	return nil
 }
 
-// tsConstStringArray extracts `export const NAME = ["a", "b"] as const`.
-func tsConstStringArray(content, name string) ([]string, error) {
-	m := regexp.MustCompile(`(?s)export const ` + regexp.QuoteMeta(name) + `[^=]*=\s*\[(.*?)\]`).FindStringSubmatch(content)
-	if m == nil {
-		return nil, fmt.Errorf("const array %s not found", name)
-	}
-	var out []string
-	for _, v := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(m[1], -1) {
-		out = append(out, v[1])
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("const array %s is empty", name)
-	}
-	return out, nil
-}
+var stringUnion = regexp.MustCompile(`^\s*\|?\s*"[^"]+"(?:\s*\|\s*"[^"]+")*\s*$`)
+var quotedItem = regexp.MustCompile(`"([^"]+)"`)
 
-// tsStringUnion extracts `export type Name = "a" | "b"`.
-func tsStringUnion(content, name string) ([]string, error) {
-	m := regexp.MustCompile(`(?s)export type ` + regexp.QuoteMeta(name) + `\s*=\s*(.*?);`).FindStringSubmatch(content)
-	if m == nil {
-		return nil, fmt.Errorf("type union %s not found", name)
+func stringItems(file, text string, start, end int) []snib.Item {
+	var out []snib.Item
+	for _, m := range quotedItem.FindAllStringSubmatchIndex(text[start:end], -1) {
+		key := text[start+m[2] : start+m[3]]
+		out = append(out, snib.InputItem(invariants.TextSite(file, text, start+m[2], key)))
 	}
-	var out []string
-	for _, seg := range strings.Split(m[1], "|") {
-		seg = strings.TrimSpace(seg)
-		if seg == "" {
-			continue
-		}
-		if !strings.HasPrefix(seg, `"`) || !strings.HasSuffix(seg, `"`) {
-			return nil, fmt.Errorf("type %s has a non-literal member %q", name, seg)
-		}
-		out = append(out, strings.Trim(seg, `"`))
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("type union %s is empty", name)
-	}
-	return out, nil
+	return out
 }
 
 // Den's wire types come only from codegen: the generated file carries its
@@ -404,38 +391,39 @@ func webResearchCatalogMatchesDen(r *invariants.Run) {
 	cat, err := webresearch.LoadCatalog()
 	must(r, "load the web research catalog", err)
 	den := r.Text(webResearchCatalogPath)
-	var ids []string
-	if m := denProviderIDs.FindStringSubmatch(den); m != nil {
-		for _, part := range strings.Split(m[1], "|") {
-			if part = strings.Trim(strings.TrimSpace(part), `"`); part != "" {
-				ids = append(ids, part)
-			}
-		}
+	const path = "lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml"
+	providers := invariants.YAML(r, path).Child(r, "providers")
+	sources := map[string]invariants.Document{}
+	var declared, ids []snib.Item
+	for _, node := range providers.Node.Content {
+		row := invariants.Document{File: path, Node: node}
+		id := row.Child(r, "id").Node
+		sources[id.Value] = row
+		declared = append(declared, snib.InputItem(snib.InputSite{File: path, Line: id.Line, Key: id.Value}))
 	}
-	r.Diff("WebResearchProviderId", cat.IDs(), ids)
-	roles := map[string][]string{}
-	for _, m := range denCatalogRole.FindAllStringSubmatch(den, -1) {
-		roles[m[1]] = nil
-		for _, part := range strings.Split(m[2], ",") {
-			if part = strings.Trim(strings.TrimSpace(part), `"`); part != "" {
-				roles[m[1]] = append(roles[m[1]], part)
-			}
-		}
+	if m := denProviderIDs.FindStringSubmatchIndex(den); m != nil {
+		ids = stringItems(webResearchCatalogPath, den, m[2], m[3])
+	}
+	r.Agree(snib.Side{Name: "providers", Items: declared}, snib.Side{Name: "WebResearchProviderId", Items: ids})
+	roles := map[string][]snib.Item{}
+	for _, m := range denCatalogRole.FindAllStringSubmatchIndex(den, -1) {
+		roles[den[m[2]:m[3]]] = stringItems(webResearchCatalogPath, den, m[4], m[5])
 	}
 	for _, entry := range cat.Entries() {
+		row, exists := sources[entry.ID]
+		if !exists {
+			r.Fatalf("missing source for provider %s", entry.ID)
+		}
 		got, ok := roles[entry.ID]
 		if !ok {
-			r.Report("WEB_RESEARCH_CATALOG has no entry %s", entry.ID)
+			r.ReportInput(snib.InputSite{File: path, Line: row.Node.Line, Key: entry.ID}, "WEB_RESEARCH_CATALOG has no entry %s", entry.ID)
 			continue
 		}
-		want := []string{string(webresearch.RoleResults)}
+		want := []snib.Item{snib.InputItem(snib.InputSite{File: path, Line: row.Node.Line, Key: string(webresearch.RoleResults)})}
 		if len(entry.Roles) > 0 {
-			want = nil
-			for _, role := range entry.Roles {
-				want = append(want, string(role))
-			}
+			want = row.Child(r, "roles").Items(r)
 		}
-		r.Diff(entry.ID+" roles", want, got)
+		r.Agree(snib.Side{Name: entry.ID + " roles", Items: want}, snib.Side{Name: "Den roles", Items: got})
 		if entry.DefaultEnabled && !strings.Contains(denEntry(den, entry.ID), "default_enabled: true") {
 			r.Report("WEB_RESEARCH_CATALOG entry %s lacks default_enabled: true", entry.ID)
 		}
@@ -467,9 +455,14 @@ func eventSchemasFollowTopics(r *invariants.Run) {
 	var vocab eventTopicVocab
 	must(r, "decode "+eventTopicVocabPath, yaml.Unmarshal(r.Bytes(eventTopicVocabPath), &vocab))
 	r.Expect(len(vocab.Values), "event topics")
-	want := []string{"envelope.json", "event-topic.generated.json", "session-status.generated.json"}
-	for _, topic := range vocab.Values {
-		want = append(want, topic.ID+".json")
+	values := invariants.YAML(r, eventTopicVocabPath).Child(r, "values")
+	var want, got []snib.Item
+	for _, key := range []string{"envelope.json", "event-topic.generated.json", "session-status.generated.json"} {
+		want = append(want, snib.InputItem(snib.InputSite{File: values.File, Line: values.Node.Line, Key: key}))
+	}
+	for i, topic := range vocab.Values {
+		row := invariants.Document{File: values.File, Node: values.Node.Content[i]}
+		want = append(want, snib.InputItem(snib.InputSite{File: row.File, Line: row.Child(r, "id").Node.Line, Key: topic.ID + ".json"}))
 		_, payload, ok := strings.Cut(topic.Payload, schemaRefPrefix)
 		if !ok {
 			r.Report("topic %s has payload ref %q outside %s", topic.ID, topic.Payload, schemaRefPrefix)
@@ -485,9 +478,8 @@ func eventSchemasFollowTopics(r *invariants.Run) {
 			r.Report("%s has title %q and $ref %q, want %q and %q", path, schema.Title, schema.Ref, payload, wantRef)
 		}
 	}
-	var got []string
 	for _, path := range r.Glob(eventSchemasDir + "/*.json") {
-		got = append(got, strings.TrimPrefix(path, eventSchemasDir+"/"))
+		got = append(got, snib.InputItem(snib.InputSite{File: path, Key: strings.TrimPrefix(path, eventSchemasDir+"/")}))
 	}
-	r.Diff("generated event schemas", want, got)
+	r.Agree(snib.Side{Name: "event vocabulary", Items: want}, snib.Side{Name: "generated event schemas", Items: got})
 }

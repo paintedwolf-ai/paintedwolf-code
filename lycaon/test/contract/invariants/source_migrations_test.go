@@ -33,9 +33,11 @@ func (Service) EmitEager() {}
 `,
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
+	result := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		helper: `package guidance; import _ "net/http"; func local[T any](T) {}`,
-	})), check), invariantstest.Violates, 1)
+	})), check)
+	invariantstest.Expect(t, result, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, result.Violations, "internal/guidance/helper_linux.go", 1, "internal/guidance/helper_linux.go")
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/scan/output/parse.go": "package output; func Renamed() {}",
 	})), check), invariantstest.MissesAnchor, 0)
@@ -45,7 +47,14 @@ func TestDiscoveryEnumFindsInferredConstants(t *testing.T) {
 	t.Parallel()
 	check := invariantstest.Rule(t, enumclosure.Family, "provider-discovery-strategies-have-rationale")
 	rel := "lycaon/internal/llm/providerprofile/profile.go"
+	const registry = "lycaon/test/contract/invariants/enumclosure/discovery.go"
 	files := map[string]string{
+		registry: `package enumclosure
+var discoveryKeepSet = map[string]string{
+	"configured": "listed",
+	"none": "no listing",
+}
+`,
 		rel: `package providerprofile
 type DiscoveryStrategy string
 const Configured DiscoveryStrategy = "configured"
@@ -54,19 +63,11 @@ const Duplicate = Configured
 `,
 	}
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), check)
-	invariantstest.Expect(t, result, invariantstest.Violates, 0)
-	for _, want := range []string{`missing future`, `duplicates Configured with value "configured"`, `unexpected none`} {
-		found := false
-		for _, v := range result.Violations {
-			if strings.Contains(v.Message, want) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("missing violation matching %q in %+v", want, result.Violations)
-		}
-	}
+	invariantstest.Expect(t, result, invariantstest.Violates, 3)
+	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(rel, "lycaon/"), 4, "future")
+	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(registry, "lycaon/"), 4, "none")
+	files[rel] = strings.Replace(files[rel], "const Undocumented = DiscoveryStrategy(\"future\")\nconst Duplicate = Configured", "const None = DiscoveryStrategy(\"none\")", 1)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
 }
 
 func TestSourceFeedDoorRule(t *testing.T) {

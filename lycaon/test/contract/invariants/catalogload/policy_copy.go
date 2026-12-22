@@ -21,6 +21,7 @@ var copyFields = []string{"what", "cause", "why", "fix", "instead", "message"}
 var policyCopy = []invariants.Invariant{{
 	// Rule copy uses only the frozen copy constructs and declared facts.
 	Name:    "stock-policy-copy-uses-frozen-bindings",
+	Claim:   "Stock policy copy must bind only declared facts.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/oarcore", "ParseCopy"), invariants.Func("internal/oar", "DeclaresCopyFact")},
 	Check: func(r *invariants.Run) {
 		rules := 0
@@ -54,6 +55,7 @@ var policyCopy = []invariants.Invariant{{
 	// A shipped policy unit is reachable: a hint ships copy beyond its bare
 	// code, and only a deprecated unit with a successor may never apply.
 	Name:    "shipped-policy-units-are-reachable",
+	Claim:   "Shipped policies must have reachable conditions and useful copy.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/guidance", "NormalizeRejectCodeView")},
 	Check: func(r *invariants.Run) {
 		for _, rel := range r.Glob(policyGlob) {
@@ -84,6 +86,7 @@ var policyCopy = []invariants.Invariant{{
 	// Skill bodies name no spawnable agent: the spawn roster is injected
 	// live, and a copied id drifts into DISALLOWED_AGENT.
 	Name:    "bundled-skills-name-no-spawnable-agent",
+	Claim:   "Stock skills must omit names of agents that can be spawned.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/spawn", "AmbientAllowedAgents")},
 	Check: func(r *invariants.Run) {
 		ids := spawn.AmbientAllowedAgents()

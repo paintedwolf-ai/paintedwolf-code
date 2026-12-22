@@ -40,7 +40,8 @@ var forbiddenCommandEntrypoints = map[string]bool{
 var publicationRecovery = []invariants.Invariant{{
 	// Publication recovery replays sealed output publication only; it must not
 	// reach ordinary program execution or process-launch entry points.
-	Name: "publication-recovery-never-reexecutes-or-launches",
+	Name:  "publication-recovery-never-reexecutes-or-launches",
+	Claim: "Publication recovery replays sealed output publication only, it must not reach ordinary program execution or process-launch entry points.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(nativeCommandDir, "ProgramRuntime.RecoverProgramPublications"),
 		invariants.Func(nativeCommandDir, "ProgramRuntime.recoverProgramPublication"),
@@ -98,10 +99,10 @@ func checkPublicationRecoveryIsolation(r *invariants.Run) {
 		curKey := identityKey(cur.id)
 		report := func(call *ast.CallExpr, reason string) {
 			if curKey == cur.root {
-				r.ReportAt(call.Pos(), "%s reaches %s", cur.root, reason)
+				r.ReportAt(call.Pos(), curKey, "%s reaches %s", cur.root, reason)
 				return
 			}
-			r.ReportAt(call.Pos(), "%s reaches %s via %s", cur.root, reason, curKey)
+			r.ReportAt(call.Pos(), curKey, "%s reaches %s via %s", cur.root, reason, curKey)
 		}
 		ast.Inspect(decl.fn.Body, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
