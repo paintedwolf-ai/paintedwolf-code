@@ -156,7 +156,7 @@ func TestCapturedEpochProbeDeclinesContentionAndInvalidation(t *testing.T) {
 
 func TestPublicationAfterCoversClaimedInFlightDelivery(t *testing.T) {
 	dir := t.TempDir()
-	wantDir := canonicalDir(dir)
+	wantDir := absClean(dir)
 	prior := CurrentEpoch(dir)
 	d := newDebouncer(0)
 

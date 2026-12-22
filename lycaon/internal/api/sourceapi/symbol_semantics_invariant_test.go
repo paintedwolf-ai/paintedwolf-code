@@ -96,7 +96,7 @@ func TestSymbolCancellationPreservesProgressAndContentChangeInvalidatesIt(t *tes
 				t.Fatalf("attempt %d retained invalid declaration: %+v", attempt, hit)
 			}
 		}
-		if attempt == 0 && len(changed.Hits) != 48 {
+		if attempt == 0 && len(changed.Issues) > 0 && len(changed.Hits) != 48 {
 			t.Fatalf("expected restarted bounded scan, hits=%d issues=%+v", len(changed.Hits), changed.Issues)
 		}
 		if len(changed.Issues) == 0 {

@@ -161,7 +161,7 @@ func TestResolveSearchCodeGenerationFailsClosedAcrossAllNonQuietSettleStatuses(t
 			gen, err = openCodeGeneration(ctx, catalog, root, time.Now().Add(30*time.Second), 0)
 			testutil.FailErr(t, "open refreshed generation", err)
 		}
-		entries, err := gen.reader.Entries(ctx)
+		entries, err := gen.reader.FilePage(ctx, sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}, "", 100)
 		gen.reader.Close()
 		testutil.FailErr(t, "read entries", err)
 

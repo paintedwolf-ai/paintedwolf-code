@@ -17,12 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func (s *structuralCheckpoint) Status() (<-chan struct{}, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.done, s.lastError
-}
-
 func checkpointTestStore(t *testing.T) *indexStore {
 	t.Helper()
 	return &indexStore{stores: New().Trees, structureFile: filepath.Join(t.TempDir(), "snapshot.tree"),

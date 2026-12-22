@@ -627,7 +627,7 @@ func TestCommandWindowFailsClosedAcrossAllNonQuietSettleStatuses(t *testing.T) {
 		settleReq := rec.lastRequest()
 
 		if status == repochange.SettleQuiet {
-			if anchorReq.Verify != 0 {
+			if anchorReq.Verify != "" {
 				t.Fatalf("SettleQuiet anchorStart unexpectedly forced VerifyContent: %+v", anchorReq)
 			}
 			if trusted && anchorReq.Force {
