@@ -18042,6 +18042,27 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CredentialIndexingProgress'
           description: Present only on indexing_credentials.
+        turn_id:
+          type: string
+          format: uuid
+          description: Turn identifier correlated with this activity lease, when known.
+        attempt_id:
+          type: string
+          format: uuid
+          description: Turn attempt identifier correlated with this activity lease, when known.
+        call_id:
+          type: string
+          format: uuid
+          description: Model or utility call identifier correlated with this activity lease, when known.
+        role:
+          $ref: '#/components/schemas/ActivityCallRole'
+          description: Call role that opened or joined this activity lease. Absent on legacy unattributed leases.
+        local_phase:
+          $ref: '#/components/schemas/ActivityLocalPhase'
+          description: Closed local preparation phase currently active or stalled before provider transport.
+        stalled:
+          type: boolean
+          description: True when a required local preparation child crossed the no-progress stall threshold.
     BackgroundProcessTerminationReason:
       type: string
       description: 'Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.'
@@ -32365,6 +32386,15 @@ components:
         - waiting
         - report_pending
         - delivering
+    CredentialIndexingStepReason:
+      type: string
+      description: Closed reason why the credential indexer is running the current step.
+      enum:
+        - cold_admit
+        - delta_refresh
+        - full_refresh
+        - coverage_repair
+        - publication_wait
     CredentialIndexingProgress:
       x-go-generate: true
       type: object
@@ -32387,6 +32417,46 @@ components:
         credential_files_read:
           type: integer
           minimum: 0
+        step_reason:
+          $ref: '#/components/schemas/CredentialIndexingStepReason'
+          description: Closed reason why the current credential indexing step is running.
+        step_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Monotonic per-root step sequence for rejecting stale progress updates.
+        cumulative_directories_visited:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Monotonic cumulative directories visited across steps for this root lifetime.
+        cumulative_credential_files_read:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Monotonic cumulative credential files read across steps for this root lifetime.
+    ActivityCallRole:
+      type: string
+      description: Why a host activity lease exists on behalf of a call or background job.
+      enum:
+        - coordinator
+        - worker
+        - utility
+        - tool
+        - background
+    ActivityLocalPhase:
+      type: string
+      description: Closed local preparation phase active or stalled before provider transport.
+      enum:
+        - turn_preparation
+        - message_assembly
+        - tool_projection
+        - policy_binding
+        - history_read
+        - history_fit
+        - outbound_gate
+        - credential_wait
+        - stalled
     MessageOrigin:
       type: string
       description: Structured source of model-visible content; independent of provider role.

@@ -202,7 +202,7 @@ describe("thinking-activity-label", () => {
   });
 
   it.each([
-    { status: "active", source: "host_activity", weight: ACTIVITY_LABEL_WEIGHTS.preparingContext },
+    { status: "active", source: "host_activity", weight: ACTIVITY_LABEL_WEIGHTS.indexingCredentials },
     { status: "done", source: "progress_step", weight: ACTIVITY_LABEL_WEIGHTS.progressStepFirstOpen },
   ] as const)("follows the $status credential-file wait lease", ({ status, source, weight }) => {
     const candidate = selectThinkingActivityCandidate({

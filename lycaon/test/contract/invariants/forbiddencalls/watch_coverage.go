@@ -25,22 +25,35 @@ var watchCoverage = []invariants.Invariant{{
 			}
 			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectEpochFunc(f.Rel, fn)) })
 		}
-		consults := coverageConsultingFuncs(funcs)
-		for _, fn := range funcs {
-			if fn.comparesEpochs && !r.Exempt(fn.key) && !consults[fn] {
-				r.Report("%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key)
-			}
+		for _, violation := range checkWatchCoverageFuncs(funcs, r.Exempt) {
+			r.Report("%s", violation)
 		}
 	},
 }}
 
+func checkWatchCoverageFuncs(funcs []*epochFunc, exempt func(string) bool) []string {
+	consultsCatalog, consultsCred := coverageConsultingFuncs(funcs)
+	var violations []string
+	for _, fn := range funcs {
+		if fn.comparesCredEpochs && !exempt(fn.key+"#credential") && !consultsCred[fn] {
+			violations = append(violations, fmt.Sprintf("%s trusts credential epoch equality without repochange.CredentialCoverage", fn.key))
+		}
+		if fn.comparesEpochs && !exempt(fn.key) && !consultsCatalog[fn] {
+			violations = append(violations, fmt.Sprintf("%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key))
+		}
+	}
+	return violations
+}
+
 type epochFunc struct {
-	key            string // repo-relative file:FuncName
-	name           string // function name alone, for call resolution
-	pkg            string // repo-relative package directory
-	comparesEpochs bool
-	consults       bool
-	calls          []string
+	key                string // repo-relative file:FuncName
+	name               string // function name alone, for call resolution
+	pkg                string // repo-relative package directory
+	comparesEpochs     bool
+	comparesCredEpochs bool
+	consultsCatalog    bool
+	consultsCred       bool
+	calls              []string
 }
 
 func inspectEpochFunc(rel string, fn *ast.FuncDecl) *epochFunc {
@@ -57,10 +70,14 @@ func inspectEpochFunc(rel string, fn *ast.FuncDecl) *epochFunc {
 		case *ast.CallExpr:
 			name, pkg := epochCallName(node)
 			switch {
-			case pkg == "repochange" && name == "EpochCurrent":
+			case pkg == "repochange" && (name == "EpochCurrent" || name == "EpochCurrentByKey"):
 				info.comparesEpochs = true
+			case pkg == "repochange" && (name == "CredentialEpochCurrent" || name == "CredentialEpochCurrentByKey"):
+				info.comparesCredEpochs = true
 			case pkg == "repochange" && (name == "Coverage" || name == "DirWatched"):
-				info.consults = true
+				info.consultsCatalog = true
+			case pkg == "repochange" && name == "CredentialCoverage":
+				info.consultsCred = true
 			case name != "":
 				info.calls = append(info.calls, name)
 			}
@@ -70,8 +87,10 @@ func inspectEpochFunc(rel string, fn *ast.FuncDecl) *epochFunc {
 	return info
 }
 
-// coverageConsultingFuncs follows local calls and unambiguous cross-package names to Coverage.
-func coverageConsultingFuncs(funcs []*epochFunc) map[*epochFunc]bool {
+// coverageConsultingFuncs follows local calls and unambiguous cross-package names
+// to catalog coverage (Coverage/DirWatched) and credential coverage (CredentialCoverage)
+// separately so catalog coverage cannot substitute for credential coverage.
+func coverageConsultingFuncs(funcs []*epochFunc) (consultsCatalog, consultsCred map[*epochFunc]bool) {
 	byPkg := map[string]*epochFunc{}
 	byName := map[string][]*epochFunc{}
 	for _, fn := range funcs {
@@ -87,28 +106,36 @@ func coverageConsultingFuncs(funcs []*epochFunc) map[*epochFunc]bool {
 		}
 		return nil
 	}
-	consults := map[*epochFunc]bool{}
+	consultsCatalog = map[*epochFunc]bool{}
+	consultsCred = map[*epochFunc]bool{}
 	for _, fn := range funcs {
-		if fn.consults {
-			consults[fn] = true
+		if fn.consultsCatalog {
+			consultsCatalog[fn] = true
+		}
+		if fn.consultsCred {
+			consultsCred[fn] = true
 		}
 	}
 	for changed := true; changed; {
 		changed = false
 		for _, fn := range funcs {
-			if consults[fn] {
-				continue
-			}
 			for _, callee := range fn.calls {
-				if target := resolve(fn, callee); target != nil && consults[target] {
-					consults[fn] = true
+				target := resolve(fn, callee)
+				if target == nil {
+					continue
+				}
+				if !consultsCatalog[fn] && consultsCatalog[target] {
+					consultsCatalog[fn] = true
 					changed = true
-					break
+				}
+				if !consultsCred[fn] && consultsCred[target] {
+					consultsCred[fn] = true
+					changed = true
 				}
 			}
 		}
 	}
-	return consults
+	return consultsCatalog, consultsCred
 }
 
 func epochCallName(call *ast.CallExpr) (name, pkg string) {
@@ -161,8 +188,17 @@ func namesEpoch(expr ast.Expr) bool {
 
 // epochTrustExemptions compare epochs that are not watch-observation freshness.
 var epochTrustExemptions = []invariants.Exemption{
-	{Key: "internal/app/sessions/credential_index.go:current", Reason: "consults repochange.Coverage through the index's injected coverage func"},
-	{Key: "internal/app/sessions/credential_index.go:next", Reason: "consults repochange.Coverage through the index's injected coverage func"},
+	{Key: "internal/app/sessions/credential_index.go:nextLocked", Reason: "consults repochange.CredentialCoverage through the index's injected coverage func sampled before acquiring i.mu"},
+	{Key: "internal/app/sessions/credential_index_roots.go:sameSampledCoverage", Reason: "compares CredentialWatchCoverage.LossEpoch between two sampled coverage snapshots to detect health changes during multi-root sampling"},
+	{Key: "internal/app/sessions/credential_index.go:nextStreamStepLocked", Reason: "helper called solely from nextLocked after verifying sampled CredentialWatchCoverage via coverageInvalid"},
+	{Key: "internal/app/sessions/credential_index.go:nextStreamStepLocked#credential", Reason: "helper called solely from nextLocked after verifying sampled CredentialWatchCoverage via coverageInvalid"},
+	{Key: "internal/app/sessions/credential_index_batch.go:enqueue", Reason: "deduplicates identical epoch deliveries in a pending batch; does not trust epoch equality for freshness"},
+	{Key: "internal/app/sessions/credential_index_batch.go:recordOverflowEpoch", Reason: "updates high-water epoch cut on pending batch overflow; does not trust epoch equality for freshness"},
+	{Key: "internal/app/sessions/credential_index_batch.go:discardUpTo", Reason: "discards pre-cut queued events during a fresh full scan cut; does not trust epoch equality for freshness"},
+	{Key: "internal/app/sessions/credential_index_coverage.go:currentLocked", Reason: "consults repochange.CredentialCoverage through the index's injected coverage func sampled before acquiring i.mu"},
+	{Key: "internal/app/sessions/credential_index_coverage.go:currentLocked#credential", Reason: "consults repochange.CredentialCoverage through the index's injected coverage func sampled before acquiring i.mu"},
+	{Key: "internal/app/sessions/credential_index_coverage.go:coverageInvalid", Reason: "evaluates CredentialWatchCoverage.LossEpoch on a sampled CredentialWatchCoverage snapshot; does not trust worktree epoch equality"},
+	{Key: "internal/app/sessions/credential_index_coverage.go:scanLossOccurred", Reason: "checks CredentialWatchCoverage.LossEpoch delta across a scan; does not trust worktree epoch equality"},
 	{Key: "internal/briefingstore/store.go:checkEpoch", Reason: "compares SQLite briefing cache_epoch invalidation counter, not filesystem watch state"},
 	{Key: "internal/briefingstore/targets.go:Resolve", Reason: "compares SQLite briefing cache_epoch invalidation counter, not filesystem watch state"},
 	{Key: "internal/browser/timeline_record.go:sampleRegions", Reason: "compares in-page DOM geometry counter, not filesystem watch state"},
@@ -174,10 +210,19 @@ var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/sourceledger/publication_authorship.go:recordPublicationAuthorship", Reason: "compares CRDT identity epochs on retained document versions, not filesystem observation freshness"},
 	{Key: "internal/sourceledger/recorded_text_authors.go:recordedTextAuthors", Reason: "compares CRDT identity epochs on immutable retained versions, not filesystem observation freshness"},
 	{Key: "internal/sourceledger/recorded_text_edits.go:recordedTextEdits", Reason: "compares CRDT identity epochs on immutable retained versions, not filesystem observation freshness"},
-	{Key: "internal/repochange/debounce.go:NotifyWorktreeChanges", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
+	{Key: "internal/app/sessions/credential_index_coverage.go:canSuppressOpeningLocked", Reason: "helper called solely from nextLocked on a sampled CredentialWatchCoverage snapshot to verify opening provenance"},
+	{Key: "internal/app/sessions/credential_index_coverage.go:proofStillValidLocked", Reason: "helper called solely from confirmAwaitStructuralProof and projectCurrent on a post-probe resampled CredentialWatchCoverage snapshot after verifying coverageInvalid"},
+	{Key: "internal/app/sessions/credential_index_roots.go:containsValidProof", Reason: "matches an already-verified pendingIrrelevantProof entry within projectCurrent after post-probe coverage resampling"},
+	{Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrentByKey", Reason: "the pre-resolved-key credential-stream primitive itself; coverage is a separate question its callers ask"},
+	{Key: "internal/repochange/credential_epoch.go:CredentialPublicationAfterByKey", Reason: "looks up an in-flight credential-only notification in the current process; cache consumers separately verify credential observation coverage"},
+	{Key: "internal/repochange/debounce.go:NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},
+	{Key: "internal/repochange/debounce.go:NotifyWorktreeChangesWithCause", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
+	{Key: "internal/repochange/debounce.go:pendingChangesAfterByKey", Reason: "inspects active debounced generations strictly after since; callers separately verify observation coverage"},
+	{Key: "internal/repochange/opening_provenance.go:PureOpening", Reason: "verifies boot identity consistency on an event's opening provenance; cache consumers separately verify observation coverage"},
 	{Key: "internal/repochange/epoch_continuity.go:ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
 	{Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
-	{Key: "internal/repochange/publication.go:PublicationAfter", Reason: "looks up an in-flight notification in the current process; cache consumers separately verify observation coverage"},
+	{Key: "internal/repochange/notify.go:EpochCurrentByKey", Reason: "the pre-resolved-key primitive itself; coverage is a separate question its callers ask"},
+	{Key: "internal/repochange/publication.go:PublicationAfterByKey", Reason: "looks up an in-flight notification in the current process; cache consumers separately verify observation coverage"},
 	{Key: "internal/sourcecatalog/refresh.go:buildRoot", Reason: "the comparison rejects a catalog build whose tree moved under it; it reuses nothing, and any consumer of the stamped generation is the one that must trust it"},
 	{Key: "internal/sourcecatalog/directory_collection.go:collectDirectoryObservation", Reason: "reuses a listing only when the directory's fresh stat stamp also matches, which holds whether or not a watch covered the directory"},
 	{Key: "internal/sourcecatalog/store_core.go:settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},

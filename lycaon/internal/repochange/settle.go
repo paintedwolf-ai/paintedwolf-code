@@ -53,11 +53,13 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 			return status
 		}
 	}
-	for _, done := range r.debounce.expedite(key) {
-		select {
-		case <-done:
-		case <-settleCtx.Done():
-			return SettleUnsettled
+	for _, d := range []*debouncer{r.debounce, r.credDebounce} {
+		for _, done := range d.expedite(key) {
+			select {
+			case <-done:
+			case <-settleCtx.Done():
+				return SettleUnsettled
+			}
 		}
 	}
 	if w == nil {
@@ -128,8 +130,9 @@ func (w *worktreeWatcher) drainPending(ctx context.Context) SettleStatus {
 			if !ok {
 				return SettleUnsettled
 			}
-			w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
-			w.refs.reconcile(ctx, w.addMeasuredDir)
+			w.bumpLossEpoch()
+			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
+			w.refs.reconcile(ctx, w.addRefDir)
 		default:
 			return status
 		}

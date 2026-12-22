@@ -16,8 +16,13 @@ type AgentsMDPolicyDelivery struct {
 }
 
 // agentsMDIndexInject keeps the session index in every standing prompt prefix.
+// When the index is unavailable at turn start, absence is latched for the turn
+// so background index completion never shifts the standing prefix mid-turn.
 func (e *turnContextAssembler) agentsMDIndexInject(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) []api.Message {
 	if e == nil || sess == nil || turn == nil {
+		return nil
+	}
+	if turn.AgentsMDIndexLoaded && !turn.AgentsMDIndexOK {
 		return nil
 	}
 	deps := e.deps
@@ -25,6 +30,10 @@ func (e *turnContextAssembler) agentsMDIndexInject(ctx context.Context, sess *ap
 		return nil
 	}
 	block, ok := deps.AgentsMD.Index(ctx, sess)
+	if !turn.AgentsMDIndexLoaded {
+		turn.AgentsMDIndexLoaded = true
+		turn.AgentsMDIndexOK = ok && strings.TrimSpace(block.Content) != ""
+	}
 	if !ok || strings.TrimSpace(block.Content) == "" {
 		return nil
 	}
@@ -37,7 +46,13 @@ func (e *turnContextAssembler) agentsMDChainInject(ctx context.Context, sess *ap
 	if e == nil || sess == nil || turn == nil || e.deps.AgentsMD.Policies == nil {
 		return AgentsMDPolicyDelivery{}, nil
 	}
-	return e.deps.AgentsMD.Policies(ctx, sess, history)
+	delivery, err := e.deps.AgentsMD.Policies(ctx, sess, history)
+	if turn.AgentsMDIndexLoaded && !turn.AgentsMDIndexOK {
+		// Keep overlay placement conservative for this assembly if the index
+		// was absent at Index time even when a background build publishes mid-assembly.
+		delivery.ActiveRootHasNested = true
+	}
+	return delivery, err
 }
 
 // agentsMDRootInject projects active-root guidance for idle prefix preparation.
@@ -45,7 +60,11 @@ func (e *turnContextAssembler) agentsMDRootInject(ctx context.Context, sess *api
 	if e == nil || sess == nil || turn == nil || e.deps.AgentsMD.RootPolicies == nil {
 		return AgentsMDPolicyDelivery{}
 	}
-	return e.deps.AgentsMD.RootPolicies(ctx, sess)
+	delivery := e.deps.AgentsMD.RootPolicies(ctx, sess)
+	if turn.AgentsMDIndexLoaded && !turn.AgentsMDIndexOK {
+		delivery.ActiveRootHasNested = true
+	}
+	return delivery
 }
 
 // splitPreHistoryAgentsMDPolicies lifts the active root's stable policy blocks

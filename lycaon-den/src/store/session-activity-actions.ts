@@ -1,6 +1,135 @@
+import type { ActivityEvent } from "../api/types.ts";
 import { observeCommandActivity, clearCommandActivities } from "../chat/tool/command-activity-live.ts";
+import {
+  isStaleIndexingProgress,
+  mergeMonotonicIndexingProgress,
+  type LeaseIndexingHighWater,
+} from "../chat/session/wait-target-activity.ts";
 import type { StoreSetter } from "solid-js";
 import type { AppState, AppStoreActions, PromptSubmissionHold, SessionActivity } from "./app-state-model.ts";
+
+const MAX_CLOSED_ACTIVITIES_PER_SESSION = 256;
+
+export type SessionActivityTracker = {
+  applyEvent: (
+    sessionId: string,
+    existing: Record<string, ActivityEvent> | undefined,
+    event: ActivityEvent,
+  ) => Record<string, ActivityEvent> | undefined;
+  reconcileBootstrap: (
+    sessionId: string,
+    existing: Record<string, ActivityEvent> | undefined,
+    bootstrapActivities: readonly ActivityEvent[] | undefined,
+  ) => Record<string, ActivityEvent> | undefined;
+  clearSession: (sessionId: string) => void;
+};
+
+export function createSessionActivityTracker(): SessionActivityTracker {
+  const closedBySession = new Map<string, Set<string>>();
+  // Monotonic high-water tracking is scoped per activity_id (one lease on one
+  // root lifetime), never by root_id alone, so root replacement or host restart
+  // starts a fresh lifetime with a fresh activity_id cleanly.
+  const leaseHighWaterBySession = new Map<string, Map<string, LeaseIndexingHighWater>>();
+
+  const leaseMapFor = (sessionId: string): Map<string, LeaseIndexingHighWater> => {
+    let map = leaseHighWaterBySession.get(sessionId);
+    if (!map) {
+      map = new Map();
+      leaseHighWaterBySession.set(sessionId, map);
+    }
+    return map;
+  };
+
+  const mergeIndexing = (
+    sessionId: string,
+    activityId: string,
+    prev: ActivityEvent | undefined,
+    incoming: ActivityEvent,
+  ): ActivityEvent | undefined => {
+    if (!incoming.indexing) return incoming;
+    const leaseMap = leaseMapFor(sessionId);
+    const highWater = leaseMap.get(activityId);
+    if (isStaleIndexingProgress(prev?.indexing, incoming.indexing, highWater)) return undefined;
+    const { merged, nextHighWater } = mergeMonotonicIndexingProgress(
+      prev?.indexing,
+      incoming.indexing,
+      highWater,
+    );
+    leaseMap.set(activityId, nextHighWater);
+    return { ...incoming, indexing: merged };
+  };
+
+  return {
+    applyEvent(sessionId, existing, event) {
+      const activityId = event.activity_id?.trim();
+      if (!activityId) return existing;
+      const activities = { ...(existing ?? {}) };
+      if (event.status === "active") {
+        if (closedBySession.get(sessionId)?.has(activityId)) {
+          return Object.keys(activities).length > 0 ? activities : undefined;
+        }
+        const merged = mergeIndexing(sessionId, activityId, activities[activityId], event);
+        if (!merged) {
+          return Object.keys(activities).length > 0 ? activities : undefined;
+        }
+        activities[activityId] = merged;
+      } else {
+        let closed = closedBySession.get(sessionId);
+        if (!closed) {
+          closed = new Set();
+          closedBySession.set(sessionId, closed);
+        }
+        // Duplicate terminal edges are a no-op; rollover evicts only the single oldest entry.
+        if (!closed.has(activityId)) {
+          if (closed.size >= MAX_CLOSED_ACTIVITIES_PER_SESSION) {
+            const oldest = closed.values().next().value;
+            if (oldest !== undefined) closed.delete(oldest);
+          }
+          closed.add(activityId);
+        }
+        const leaseMap = leaseHighWaterBySession.get(sessionId);
+        if (leaseMap) {
+          leaseMap.delete(activityId);
+          if (leaseMap.size === 0) leaseHighWaterBySession.delete(sessionId);
+        }
+        delete activities[activityId];
+      }
+      return Object.keys(activities).length > 0 ? activities : undefined;
+    },
+    reconcileBootstrap(sessionId, existing, bootstrapActivities) {
+      const closed = closedBySession.get(sessionId);
+      const next: Record<string, ActivityEvent> = {};
+      if (bootstrapActivities?.length) {
+        for (const activity of bootstrapActivities) {
+          const id = activity.activity_id?.trim();
+          if (!id || activity.status !== "active") continue;
+          // Reject delayed bootstrap snapshots for leases already closed locally.
+          if (closed?.has(id)) continue;
+          const prev = existing?.[id];
+          const merged = activity.indexing
+            ? mergeIndexing(sessionId, id, prev, activity) ?? prev
+            : activity;
+          if (merged) {
+            next[id] = merged;
+          }
+        }
+      }
+      // Prune high-water entries for leases absent from the authoritative snapshot.
+      const leaseMap = leaseHighWaterBySession.get(sessionId);
+      if (leaseMap) {
+        for (const id of leaseMap.keys()) {
+          if (!(id in next)) leaseMap.delete(id);
+        }
+        if (leaseMap.size === 0) leaseHighWaterBySession.delete(sessionId);
+      }
+      return Object.keys(next).length > 0 ? next : undefined;
+    },
+    clearSession(sessionId) {
+      closedBySession.delete(sessionId);
+      leaseHighWaterBySession.delete(sessionId);
+    },
+  };
+}
 
 function heldSubmissions(state: AppState, sessionId: string): readonly PromptSubmissionHold[] {
   return state.sessionActivity[sessionId]?.promptSubmissions ?? [];
@@ -37,7 +166,11 @@ export function mutateSessionActivity(
   draft.sessionActivity[sessionId] = entry;
 }
 
-export function createSessionActivityActions(state: AppState, setState: StoreSetter<AppState>): Pick<AppStoreActions,
+export function createSessionActivityActions(
+  state: AppState,
+  setState: StoreSetter<AppState>,
+  tracker: SessionActivityTracker = createSessionActivityTracker(),
+): Pick<AppStoreActions,
   "clearLlmTurn" | "holdPromptSubmission" | "admitPromptSubmission" | "releasePromptSubmissionsThrough" | "releasePromptSubmission" | "setSessionStopping" | "clearSessionActivity" | "addPendingSend" | "patchPendingSend" | "removePendingSends" | "setLLMCallStatus" | "setActivity"> {
   return {
     clearLlmTurn(sessionId) {
@@ -129,6 +262,7 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
       clearCommandActivities(sessionId);
       const id = sessionId.trim();
       if (!id) return;
+      tracker.clearSession(id);
       setState((draft) => {
         delete draft.sessionActivity[id];
       });
@@ -195,14 +329,7 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
       if (!sessionId || !activityId) return;
       setState((draft) => {
         mutateSessionActivity(draft, sessionId, (entry) => {
-          const activities = { ...(entry.activities ?? {}) };
-          if (event.status === "active") {
-            activities[activityId] = event;
-          } else {
-            delete activities[activityId];
-          }
-          entry.activities =
-            Object.keys(activities).length > 0 ? activities : undefined;
+          entry.activities = tracker.applyEvent(sessionId, entry.activities, event);
         });
       });
     },

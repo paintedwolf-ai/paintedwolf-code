@@ -5,6 +5,7 @@ import (
 	"context"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -21,6 +22,64 @@ const (
 	IndexChanged
 )
 
+// ProducerCause is a bounded diagnostic enum identifying where a change signal originated.
+// It is strictly diagnostic and never authorizes skipping a required scan.
+type ProducerCause string
+
+const (
+	CauseUnknown          ProducerCause = "unknown"
+	CauseOpeningBind      ProducerCause = "opening_bind"
+	CauseCoverageResync   ProducerCause = "coverage_resync"
+	CauseMutationResync   ProducerCause = "mutation_resync"
+	CauseWatcherOverflow  ProducerCause = "watcher_overflow"
+	CauseWatcherDrop      ProducerCause = "watcher_drop"
+	CauseWatcherResync    ProducerCause = "watcher_resync"
+	CauseDebounceCollapse ProducerCause = "debounce_collapse"
+	CauseWatcherEvent     ProducerCause = "watcher_event"
+	CauseMutationEvent    ProducerCause = "mutation_event"
+	CauseGitHostEvent     ProducerCause = "git_host_event"
+	CauseTTLEvent         ProducerCause = "ttl_event"
+	CauseMixed            ProducerCause = "mixed"
+)
+
+func mergeProducerCause(existing, incoming ProducerCause) ProducerCause {
+	if incoming == "" {
+		return existing
+	}
+	if existing == "" || existing == incoming {
+		return incoming
+	}
+	return CauseMixed
+}
+
+func defaultProducerCause(source Source, changes []WorktreeChange) ProducerCause {
+	hasResync := false
+	for _, ch := range changes {
+		if ch.Kind == WorktreeChangeResync {
+			hasResync = true
+			break
+		}
+	}
+	switch source {
+	case SourceWatcher:
+		if hasResync {
+			return CauseWatcherResync
+		}
+		return CauseWatcherEvent
+	case SourceMutation:
+		if hasResync {
+			return CauseMutationResync
+		}
+		return CauseMutationEvent
+	case SourceGitHost:
+		return CauseGitHostEvent
+	case SourceTTL:
+		return CauseTTLEvent
+	default:
+		return CauseUnknown
+	}
+}
+
 type Event struct {
 	// ProjectDir is the repo root (absolute) whose state changed.
 	ProjectDir string
@@ -31,6 +90,10 @@ type Event struct {
 	Changes []WorktreeChange
 	// Source is who produced the signal (mutation|watcher|git_host|ttl).
 	Source Source
+	// ProducerCause is a bounded diagnostic origin tag for this event.
+	ProducerCause ProducerCause
+	// DebounceCollapsed reports that the debouncer hit its per-flush path cap and collapsed to a root resync.
+	DebounceCollapsed bool
 	// FirstWorktreeEpoch is the earliest generation coalesced into this event;
 	// zero means a single-generation event at WorktreeEpoch.
 	FirstWorktreeEpoch uint64
@@ -38,8 +101,12 @@ type Event struct {
 	WorktreeEpoch uint64
 	// EpochBootID distinguishes generations created by different host processes.
 	EpochBootID string
-	// OpenedEpoch, on a resync that reports only a watch opening, is the
-	// generation from which that watch delivers every change; zero otherwise.
+	// Opening, on a resync that reports solely a watch opening, carries the
+	// typed watcher incarnation, boot ID, and reserved opening cut. Merging a
+	// real resync or losing provenance clears it.
+	Opening OpeningProvenance
+	// OpenedEpoch mirrors Opening.Epoch.Value for logging and legacy readers;
+	// a numeric OpenedEpoch alone is insufficient to suppress a resync.
 	OpenedEpoch uint64
 }
 
@@ -71,7 +138,9 @@ func StructuralPaths(ev Event) StructuralPathSet {
 		return StructuralPathSet{}
 	}
 	through := Epoch{BootID: ev.EpochBootID, Value: ev.WorktreeEpoch}
-	if ev.OpenedEpoch != 0 {
+	if opening, ok := ev.PureOpening(); ok {
+		through = opening.Epoch
+	} else if ev.OpenedEpoch != 0 {
 		through.Value = ev.OpenedEpoch
 	}
 	changes := normalizeWorktreeChanges(canonicalDir(ev.ProjectDir), ev.Paths, ev.Changes)
@@ -149,7 +218,7 @@ func Notify(ctx context.Context, ev Event) {
 	if ev.Kind == WorktreeChanged && ev.Source == SourceWatcher && len(ev.Changes) > 0 {
 		changes := ev.Changes[:0]
 		for _, change := range ev.Changes {
-			if !IsPrivatePath(filepath.Join(dir, change.Path)) {
+			if !privateWatcherNotice(dir, change.Path) {
 				changes = append(changes, change)
 			}
 		}
@@ -159,6 +228,20 @@ func Notify(ctx context.Context, ev Event) {
 		ev.Changes = changes
 		ev.Paths = pathsFromChanges(changes)
 	}
+	if ev.DebounceCollapsed {
+		ev.Opening = OpeningProvenance{}
+		ev.OpenedEpoch = 0
+	} else if ev.Opening.Valid() {
+		if ev.OpenedEpoch == 0 {
+			ev.OpenedEpoch = ev.Opening.Epoch.Value
+		}
+		if _, ok := ev.PureOpening(); !ok && ev.EpochBootID != "" {
+			ev.Opening = OpeningProvenance{}
+			ev.OpenedEpoch = 0
+		}
+	}
+	pubStarted := time.Now()
+	pubSeq := publicationSeq.Add(1)
 	if ev.WorktreeEpoch == 0 || ev.EpochBootID == "" {
 		root := physicalDir(dir)
 		done := make(chan struct{})
@@ -167,6 +250,12 @@ func Notify(ctx context.Context, ev Event) {
 		ev.FirstWorktreeEpoch = epoch.Value
 		ev.WorktreeEpoch = epoch.Value
 		ev.EpochBootID = epoch.BootID
+		if ev.Opening.Valid() {
+			if _, ok := ev.PureOpening(); !ok {
+				ev.Opening = OpeningProvenance{}
+				ev.OpenedEpoch = 0
+			}
+		}
 	} else if ev.FirstWorktreeEpoch == 0 {
 		ev.FirstWorktreeEpoch = ev.WorktreeEpoch
 	}
@@ -179,6 +268,7 @@ func Notify(ctx context.Context, ev Event) {
 	for _, fn := range snapshot {
 		fn(ctx, ev)
 	}
+	logPublicationEvent(ctx, ev, pubSeq, pubStarted)
 }
 
 func normalizeWorktreeChanges(dir string, paths []string, changes []WorktreeChange) []WorktreeChange {
@@ -279,16 +369,33 @@ func advance(root string) Epoch {
 	return Epoch{BootID: epochBoot, Value: epochByDir[root]}
 }
 
+// PhysicalKey resolves dir to its canonical physical directory key outside
+// caller locks so lock-held epoch/debouncer comparisons avoid filesystem I/O.
+func PhysicalKey(dir string) string {
+	return physicalDir(dir)
+}
+
 // CurrentEpoch returns the current generation, initializing a clean root at one.
 func CurrentEpoch(root string) Epoch {
-	root = physicalDir(root)
+	return CurrentEpochByKey(physicalDir(root))
+}
+
+// CurrentEpochByKey returns the current generation for a pre-resolved physical
+// key without performing filesystem canonicalization.
+func CurrentEpochByKey(key string) Epoch {
 	epochMu.Lock()
 	defer epochMu.Unlock()
-	if epochByDir[root] == 0 {
-		epochByDir[root] = 1
+	if epochByDir[key] == 0 {
+		epochByDir[key] = 1
 	}
-	return Epoch{BootID: epochBoot, Value: epochByDir[root]}
+	return Epoch{BootID: epochBoot, Value: epochByDir[key]}
 }
 
 // EpochCurrent reports whether root still has the supplied generation.
 func EpochCurrent(root string, epoch Epoch) bool { return CurrentEpoch(root) == epoch }
+
+// EpochCurrentByKey reports whether a pre-resolved physical key still has the
+// supplied generation without performing filesystem canonicalization.
+func EpochCurrentByKey(key string, epoch Epoch) bool {
+	return key != "" && CurrentEpochByKey(key) == epoch
+}

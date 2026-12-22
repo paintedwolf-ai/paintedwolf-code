@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -39,7 +40,9 @@ func requestReachFromCompletionRequest(req modelcall.CompletionRequest) toolreac
 
 // FitRequest reserves the live frame before allocating history and output, and
 // reports where fitted history starts so prefix reuse can be attributed.
-func (m *Service) FitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies) (modelcall.CompletionRequest, error) {
+func (m *Service) FitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies) (fittedReq modelcall.CompletionRequest, retErr error) {
+	ctx, span := observability.BeginBlockingPhase(ctx, "history_fit_request", nil, "joined_job_id", "history_fit_request")
+	defer func() { span.End(retErr) }()
 	ctx = toolreach.WithRequest(ctx, requestReachFromCompletionRequest(req))
 	history, req, err := prepareRequestHistory(ctx, m, sess, history, req)
 	if err != nil {
@@ -86,7 +89,9 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 	measure := func(candidate modelcall.CompletionRequest) modelcall.RequestBudget {
 		budget := modelcall.RequestBudget{Window: cfg.ModelContextWindow, Input: modelcall.EstimateRequestInput(candidate), Output: modelcall.OrchestrationMaxTokens, Headroom: min(1024, max(0, cfg.ModelContextWindow/8))}
 		if budgets != nil {
-			budget = budgets.RequestBudget(ctx, provider, candidate)
+			measureCtx, measureSpan := observability.BeginBlockingPhase(ctx, "history_budget_measure", nil)
+			budget = budgets.RequestBudget(measureCtx, provider, candidate)
+			measureSpan.End(budget.Err)
 		}
 		if budget.Err != nil {
 			return budget
@@ -158,6 +163,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		if err != nil {
 			return req, err
 		}
+		observability.RecordPrepWorkUnit(ctx, "history_fit_request", 1)
 		candidate := req
 		candidate.Messages = projection.replace(rows)
 		budget = measure(candidate)

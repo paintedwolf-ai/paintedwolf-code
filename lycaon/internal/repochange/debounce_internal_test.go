@@ -113,7 +113,7 @@ func TestDebouncerDoesNotCoverAnUnpublishedEpochBetweenChanges(t *testing.T) {
 	}))
 
 	d.NotifyWorktree(t.Context(), dir, []string{"first.txt"}, SourceWatcher)
-	done := PublicationAfter(dir, prior)
+	done := PublicationAfterByKey(PhysicalKey(dir), prior)
 	if done == nil {
 		t.Fatal("accepted burst has no publication")
 	}
