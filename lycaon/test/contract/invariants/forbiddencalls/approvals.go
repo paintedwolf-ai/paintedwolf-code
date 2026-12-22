@@ -5,6 +5,8 @@ import (
 	"go/types"
 	"strings"
 
+	"github.com/paintedwolf-ai/snib"
+
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -121,15 +123,18 @@ var isolation = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		gate := r.TypedPackage("internal/gate").Types
-		var verdicts []string
+		var verdicts []snib.Item
 		for _, name := range gate.Scope().Names() {
 			if c, ok := gate.Scope().Lookup(name).(*types.Const); ok {
 				if named, ok := c.Type().(*types.Named); ok && named.Obj().Name() == "Verdict" && named.Obj().Pkg() == gate {
-					verdicts = append(verdicts, name)
+					verdicts = append(verdicts, snib.GoItem(name, c.Pos()))
 				}
 			}
 		}
-		r.Diff("gate.Verdict constants", []string{"Ask", "Silent"}, verdicts)
+		r.Agree(
+			snib.Side{Name: "allowed verdicts", Items: invariants.ValuesAt(r.Declaration("internal/gate", "Verdict").Pos, []string{"Ask", "Silent"})},
+			snib.Side{Name: "gate.Verdict constants", Items: verdicts},
+		)
 		minted := map[string]int{}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
 
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
@@ -25,31 +26,6 @@ func scanSchemaEntry(r *invariants.Run, tool string) toolschema.Entry {
 	var entry toolschema.Entry
 	r.Must(yaml.Unmarshal(r.Bytes(scanSchemaDir+"/"+tool+".yaml"), &entry))
 	return entry
-}
-
-// schemaEnum walks a decoded schema to a string enum.
-func schemaEnum(r *invariants.Run, schema map[string]any, keys ...string) []string {
-	cur := any(schema)
-	for _, key := range keys {
-		node, ok := cur.(map[string]any)
-		if !ok {
-			r.Fatalf("schema path %s does not lead to a mapping", strings.Join(keys, "."))
-		}
-		cur = node[key]
-	}
-	raw, ok := cur.([]any)
-	if !ok {
-		r.Fatalf("schema path %s is not a list", strings.Join(keys, "."))
-	}
-	out := make([]string, 0, len(raw))
-	for _, v := range raw {
-		s, ok := v.(string)
-		if !ok {
-			r.Fatalf("schema path %s holds the non-string %v", strings.Join(keys, "."), v)
-		}
-		out = append(out, s)
-	}
-	return out
 }
 
 var scanning = []invariants.Invariant{{
@@ -73,12 +49,18 @@ var scanning = []invariants.Invariant{{
 		for _, c := range api.AllScanCategoryValues() {
 			categories = append(categories, string(c))
 		}
-		r.Diff("scan_pack categories", categories, schemaEnum(r, scanSchemaEntry(r, "scan_pack").Schema, "properties", "categories", "items", "enum"))
+		r.Agree(
+			snib.Side{Name: "AllScanCategoryValues", Items: invariants.ValuesAt(r.FuncDecl("pkg/api", "AllScanCategoryValues").Pos(), categories)},
+			snib.Side{Name: "scan_pack categories", Items: invariants.YAML(r, scanSchemaDir+"/scan_pack.yaml").Child(r, "schema", "properties", "categories", "items", "enum").Items(r)},
+		)
 		var levels []string
 		for _, l := range api.AllFindingLevelValues() {
 			levels = append(levels, string(l))
 		}
-		r.Diff("scan_query level", levels, schemaEnum(r, scanSchemaEntry(r, "scan_query").Schema, "properties", "level", "enum"))
+		r.Agree(
+			snib.Side{Name: "AllFindingLevelValues", Items: invariants.ValuesAt(r.FuncDecl("pkg/api", "AllFindingLevelValues").Pos(), levels)},
+			snib.Side{Name: "scan_query level", Items: invariants.YAML(r, scanSchemaDir+"/scan_query.yaml").Child(r, "schema", "properties", "level", "enum").Items(r)},
+		)
 	},
 }, {
 	// Bundled workflows complete on implemented conditions, never a
