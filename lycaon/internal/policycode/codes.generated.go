@@ -98,7 +98,6 @@ var (
 	CommandOperationNotAllowed                  = Code{"COMMAND_OPERATION_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
 	CommandOptionUnsupported                    = Code{"COMMAND_OPTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandOutputNoLiveJob                      = Code{"COMMAND_OUTPUT_NO_LIVE_JOB", api.ToolResultUiVisibilityBenign}
-	CommandOutputReadUnavailable                = Code{"COMMAND_OUTPUT_READ_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	CommandOutputScreenLimit                    = Code{"COMMAND_OUTPUT_SCREEN_LIMIT", api.ToolResultUiVisibilityBenign}
 	CommandPlatformUnavailable                  = Code{"COMMAND_PLATFORM_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	CommandPublicationPending                   = Code{"COMMAND_PUBLICATION_PENDING", api.ToolResultUiVisibilityBenign}

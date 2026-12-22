@@ -542,6 +542,17 @@ func TestCaptureProtectsEscapedValuesAndInterleavedFlags(t *testing.T) {
 				t.Errorf("%q lost capture boundaries: %q", name, got)
 			}
 		}
+		const id = "9223372036854775807"
+		nested, err := json.Marshal(map[string]any{"id": json.Number(id), "body": string(raw)})
+		testutil.FailErr(t, "encode nested capture", err)
+		var decoded struct {
+			ID   json.Number
+			Body string
+		}
+		testutil.FailErr(t, "decode nested capture", json.Unmarshal([]byte(RedactCaptureJSON(nested)), &decoded))
+		if decoded.ID.String() != id || !json.Valid([]byte(decoded.Body)) || strings.Contains(decoded.Body, "end-marker") || !strings.Contains(decoded.Body, redacted) {
+			t.Errorf("nested capture lost identity or protection for %q: %+v", name, decoded)
+		}
 		for _, separator := range []string{" ", "="} {
 			input := "run --verbose --" + name + separator + "sensitive-marker --next"
 			if got := RedactString(input); got != strings.Replace(input, "sensitive-marker", redacted, 1) {
