@@ -79,7 +79,7 @@ func authorizeSourceRead(ctx context.Context, s *Store, reg Registration) (bool,
 // A queued group may outlive its original subscriber. Attribute the probe only to a current grant.
 func filterProbeSubscribers(ctx context.Context, s *Store, group *probeGroup) error {
 	for key, sub := range group.subscribers {
-		reg, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id=?`, sub.watchID))
+		reg, err := loadRegistrationByIDTx(ctx, s.db, sub.watchID)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && !reg.Lifecycle.State.IsWatching() {
 			delete(group.subscribers, key)
 			if errors.Is(err, sql.ErrNoRows) || reg.Owner.Kind != OwnerPerson {
@@ -119,7 +119,7 @@ func authorizeWakeBatch(ctx context.Context, s *Store, batch CollectedBatch) (bo
 			continue
 		}
 		seen[match.WatchID] = true
-		reg, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id=?`, match.WatchID))
+		reg, err := loadRegistrationByIDTx(ctx, s.db, match.WatchID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
