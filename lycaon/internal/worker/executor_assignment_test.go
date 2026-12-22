@@ -2,13 +2,16 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -419,6 +422,9 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 		if nextJob.Failure == nil || nextJob.Failure.NextRefused != api.WorkerRoundNextRefusedApprovalWithdrawn {
 			t.Fatalf("refused next job failure = %+v, want next_refused=approval_withdrawn", nextJob.Failure)
 		}
+		if strings.Contains(nextJob.Error, "continuation round refused at claim") {
+			t.Fatalf("refused next job error leaked Go sentence: %q", nextJob.Error)
+		}
 		rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
 		testutil.FailErr(t, "rounds after claim refusal", err)
 		if len(rounds) != 2 || rounds[0].NextRound != 2 || rounds[0].NextRefused != "" {
@@ -590,14 +596,29 @@ func TestEmptyPartialDeliveryAcceptedAndRecordsNoChanges(t *testing.T) {
 	}
 }
 
+type faultingOutbox struct {
+	failJobID string
+}
+
+func (o *faultingOutbox) EnqueueTx(_ context.Context, _ *sql.Tx, _ api.EventTopic, key events.PublishKey, _ any) error {
+	if o.failJobID != "" && key.Facet == o.failJobID {
+		return fmt.Errorf("injected outbox failure for %s", key.Facet)
+	}
+	return nil
+}
+
+func (*faultingOutbox) Notify() {}
+
 // Invariant I2: injecting a failure at every write inside CompleteJob leaves
 // one of the four allowed outcomes (here, cleanly rolled back with no partial
 // next round), and settling again after the fault clears produces exactly one
 // next round.
 func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
+	wantNextID := NextRoundJobID("job-1")
 	faults := []struct {
-		name    string
-		trigger string
+		name          string
+		trigger       string
+		failOutboxJob string
 	}{
 		{
 			name: "complete_worker_job",
@@ -630,10 +651,23 @@ func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
 				BEGIN SELECT RAISE(ABORT, 'injected insert_next_job'); END`,
 		},
 		{
+			name: "allocate_worker_round_ordinal",
+			trigger: `CREATE TRIGGER fail_step BEFORE UPDATE OF next_round_ordinal ON workers
+				BEGIN SELECT RAISE(ABORT, 'injected allocate_worker_round_ordinal'); END`,
+		},
+		{
 			name: "admit_next_round",
 			trigger: `CREATE TRIGGER fail_step BEFORE INSERT ON worker_rounds
 				WHEN NEW.ordinal = 2
 				BEGIN SELECT RAISE(ABORT, 'injected admit_next_round'); END`,
+		},
+		{
+			name:          "outbox_next_job",
+			failOutboxJob: wantNextID,
+		},
+		{
+			name:          "outbox_settled_job",
+			failOutboxJob: "job-1",
 		},
 	}
 
@@ -647,9 +681,14 @@ func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
 	for _, tc := range faults {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSettlementFixture(t, 4)
+			outbox := &faultingOutbox{}
+			f.q.SetEventOutbox(outbox)
 			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
-			_, err := f.db.ExecContext(t.Context(), tc.trigger)
-			testutil.FailErr(t, "install trigger", err)
+			if tc.trigger != "" {
+				_, err := f.db.ExecContext(t.Context(), tc.trigger)
+				testutil.FailErr(t, "install trigger", err)
+			}
+			outbox.failJobID = tc.failOutboxJob
 
 			comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialResult, claimed.ClaimToken, "", false, "", "", "")
 			if err == nil || comp.Committed {
@@ -661,7 +700,6 @@ func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
 			if !ok || job1.Status != api.WorkerStatusRunning {
 				t.Fatalf("after fault %s: job-1 = %+v, want running", tc.name, job1)
 			}
-			wantNextID := NextRoundJobID("job-1")
 			if nextJob, exists := f.q.Get(wantNextID); exists || nextJob != nil {
 				t.Fatalf("after fault %s: partial next job persisted: %+v", tc.name, nextJob)
 			}
@@ -672,8 +710,11 @@ func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
 			}
 
 			// Clear fault, settle again, and assert exactly one next round.
-			_, err = f.db.ExecContext(t.Context(), `DROP TRIGGER fail_step`)
-			testutil.FailErr(t, "drop trigger", err)
+			if tc.trigger != "" {
+				_, err = f.db.ExecContext(t.Context(), `DROP TRIGGER fail_step`)
+				testutil.FailErr(t, "drop trigger", err)
+			}
+			outbox.failJobID = ""
 
 			comp, err = f.q.store.CompleteJob(t.Context(), claimed.ID, partialResult, claimed.ClaimToken, "", false, "", "", "")
 			testutil.FailErr(t, "retry settle after fault", err)
@@ -1422,4 +1463,69 @@ func TestClaimNextReturnsRetryAndFailErrors(t *testing.T) {
 			t.Fatalf("ClaimNext dropped Fail error: got %v", err)
 		}
 	})
+}
+
+// Invariant I39 (D5): a continuation job whose admission check errors at claim
+// backs off using retry_not_before_ms so a healthy job behind it is claimed
+// instead of being starved.
+func TestClaimNextBacksOffOnAdmissionCheckErrorAndRunsHealthyJobBehindIt(t *testing.T) {
+	partialResult := api.WorkerResult{
+		Status:           string(api.WorkerSummaryStatusPartial),
+		Provenance:       api.WorkerResultProvenanceCompleteLeg,
+		Summary:          "part 1",
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial", Brief: "part 1"},
+	}
+
+	f := newSettlementFixture(t, 4)
+	claimed1 := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
+	comp, err := f.q.store.CompleteJob(t.Context(), claimed1.ID, partialResult, claimed1.ClaimToken, "", false, "", "", "")
+	testutil.FailErr(t, "complete round 1", err)
+	testutil.FailErr(t, "deliver round 1", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
+
+	// Enqueue a healthy job behind the continuation job.
+	healthyID, err := f.q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ID: "healthy-job", ParentSessionID: "coord", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "researcher", ExecutionTarget: api.ExecutionTargetLocal,
+		Prompt: "healthy work", Brief: "healthy work",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	})
+	testutil.FailErr(t, "enqueue healthy job", err)
+
+	checkErr := errors.New("admission read failed")
+	failCheck := true
+	f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+		if failCheck {
+			return "", checkErr
+		}
+		return "", nil
+	}
+
+	req := ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}
+	got, err := f.q.ClaimNext(t.Context(), req)
+	if err != nil {
+		// If ClaimNext surfaces the transient error after backing off the failing job,
+		// the next claim must pick the healthy job behind it.
+		got, err = f.q.ClaimNext(t.Context(), req)
+	}
+	testutil.FailErr(t, "claim healthy job behind failing continuation", err)
+	if got.ID != healthyID {
+		t.Fatalf("claimed %q, want healthy job %q", got.ID, healthyID)
+	}
+	failingTask, ok := f.q.Get(comp.NextJobID)
+	if !ok || failingTask.Status != api.WorkerStatusPending {
+		t.Fatalf("failing continuation task = %+v, want pending", failingTask)
+	}
+	if failingTask.Failure == nil || failingTask.Failure.RetryNotBeforeMs <= 0 {
+		t.Fatalf("failing continuation failure = %+v, want retry_not_before_ms > 0", failingTask.Failure)
+	}
+
+	// Once the backoff passes and the check succeeds, the continuation job runs.
+	failCheck = false
+	retryAt := time.UnixMilli(failingTask.Failure.RetryNotBeforeMs).Add(time.Second)
+	f.q.store.now = func() time.Time { return retryAt }
+	resumed, err := f.q.ClaimNext(t.Context(), req)
+	testutil.FailErr(t, "claim continuation after backoff and recovery", err)
+	if resumed.ID != comp.NextJobID {
+		t.Fatalf("resumed job = %q, want %q", resumed.ID, comp.NextJobID)
+	}
 }

@@ -475,3 +475,48 @@ func TestPrivateGitFallbackDistinguishesNoSourceRepoFromEstablishedAndFailed(t *
 		}
 	})
 }
+
+func TestHasDivergenceDetectsRefAndCommitChanges(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	srcDir := t.TempDir()
+	gittest.Init(t, srcDir)
+	testutil.FailErr(t, "write p.txt", os.WriteFile(filepath.Join(srcDir, "p.txt"), []byte("committed\n"), 0o644))
+	gittest.CommitAll(t, srcDir, "initial")
+
+	mgr := newTestManager(t, t.TempDir())
+	core := newMountedViewWithManager(t, mgr, "view-div", srcDir)
+	qp := func(rel string) layeredfs.QualifiedPath {
+		return layeredfs.QualifiedPath{RootID: "primary", Rel: rel}
+	}
+
+	// Uninitialized view has no divergence.
+	diverged, err := mgr.HasDivergence(ctx, "view-div")
+	testutil.FailErr(t, "uninitialized HasDivergence", err)
+	if diverged {
+		t.Fatal("uninitialized view reported divergence")
+	}
+
+	// Initialize private repo without changing HEAD or refs.
+	_, err = core.ReadFile(qp(".git/HEAD"))
+	testutil.FailErr(t, "initialize private git", err)
+	diverged, err = mgr.HasDivergence(ctx, "view-div")
+	testutil.FailErr(t, "clean HasDivergence", err)
+	if diverged {
+		t.Fatal("clean initialized repo reported divergence")
+	}
+
+	// Adding a new branch ref without moving HEAD counts as divergence.
+	privGitDir, err := readyPrivateGitDir(mgr, "view-div", ".")
+	testutil.FailErr(t, "readyPrivateGitDir", err)
+	_, headOID, _, err := resolveHeadState(privGitDir)
+	testutil.FailErr(t, "resolveHeadState", err)
+	refPath := filepath.Join(privGitDir, "refs", "heads", "extra-branch")
+	testutil.FailErr(t, "write branch ref", os.WriteFile(refPath, []byte(headOID+"\n"), 0o644))
+
+	diverged, err = mgr.HasDivergence(ctx, "view-div")
+	testutil.FailErr(t, "branch ref HasDivergence", err)
+	if !diverged {
+		t.Fatal("new branch ref did not report divergence")
+	}
+}

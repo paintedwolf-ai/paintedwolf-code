@@ -25,12 +25,13 @@ func (m *Service) WorkerRequest(sess *api.Session, jobID, openingID string, hist
 		return "", false
 	}
 	// Continuation jobs leave Prompt empty; return the worker's standing brief
-	// from its records rather than job.Brief (which holds a work ID for planned
-	// workers).
-	if strings.TrimSpace(job.Prompt) == "" && m.workerBriefs != nil {
-		if brief, ok := m.workerBriefs(jobID); ok {
-			return brief, true
+	// from its records and never fall back to job.Brief (which holds a work ID
+	// for planned workers).
+	if strings.TrimSpace(job.Prompt) == "" {
+		if m.workerBriefs == nil {
+			return "", false
 		}
+		return m.workerBriefs(jobID)
 	}
 	// Delegation jobs keep the leg prompt; direct task jobs keep the charter
 	// goal in Brief and a host-rendered assignment in Prompt.
