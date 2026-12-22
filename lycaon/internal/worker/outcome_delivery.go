@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/actionoutcome"
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/questionledgers"
