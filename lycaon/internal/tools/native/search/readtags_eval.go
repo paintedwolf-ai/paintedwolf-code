@@ -482,7 +482,6 @@ func (ev *rtEvaluator) evalCall(list []*rtExpr, left *tagEntry, right *tagEntry)
 		if len(args) != 1 {
 			return rtVal{}, ev.errf("wrong-number-of-arguments: printX")
 		}
-		_, _ = fmt.Fprintln(ev.stderr, formatRTExpr(args[0]))
 		return ev.eval(args[0], left, right)
 
 	case "<or>":
@@ -618,6 +617,11 @@ func (ev *rtEvaluator) evalBuiltin(op string, vals []rtVal, left *tagEntry, righ
 		return vals[0], nil
 
 	case "list":
+		for _, v := range vals {
+			if v.Kind == rtValList && len(v.List) == 0 {
+				return rtList(nil, false), nil
+			}
+		}
 		if err := ev.reserveScratch(int64(len(vals)) * 32); err != nil {
 			return rtVal{}, err
 		}
