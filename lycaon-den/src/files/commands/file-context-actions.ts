@@ -3,7 +3,7 @@ import { navigateFromStatusChip, statusChipNavigationAvailable } from "../../cha
 import { refreshChatLocations } from "../source/chat-locations.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { isOutsideRoot, outsideHostPath, outsideRootId } from "../source/outside-namespace.ts";
-import { workspaceRootCheckout } from "../source/files-checkout-scope.ts";
+import { rootOpenScope } from "../source/files-checkout-scope.ts";
 import { fileOpenTarget } from "../source/file-open-target.ts";
 import {
   formatWorkerCopyPath,
@@ -137,14 +137,6 @@ export function createFileContextActions(options: FileContextDependencies) {
       const roots = options.filesRoots();
       const pid = options.projectId();
       const outside = outsideRootId(pid);
-      const rootScope = (root: { id: string; path: string }) => {
-        const checkout = workspaceRootCheckout(pid, root.id);
-        return {
-          projectId: pid,
-          projectRoots: roots.map((r) => r.path),
-          worktreeId: checkout?.path === root.path ? checkout.worktreeId : undefined,
-        };
-      };
       if (target.surface === "tab") {
         const buffer = bufferForKey(target.bufferKey);
         return buffer ? fileOpenTarget(buffer, roots, undefined, outside, pid) : null;
@@ -158,7 +150,7 @@ export function createFileContextActions(options: FileContextDependencies) {
       }
       if (target.surface === "tree-background") {
         const root = roots[0];
-        return root ? { absolutePath: root.path, ...rootScope(root), entryKind: "folder" } : null;
+        return root ? { absolutePath: root.path, ...rootOpenScope(pid, roots, root), entryKind: "folder" } : null;
       }
       if (target.surface !== "tree-row" && target.surface !== "breadcrumb" && target.surface !== "changed-file") return null;
       if (target.surface === "tree-row" && target.workspaceKey) return null;
@@ -169,7 +161,7 @@ export function createFileContextActions(options: FileContextDependencies) {
       }
       const root = roots.find((r) => r.id === target.rootId);
       if (!root) return null;
-      return { absolutePath: absolutePathForBuffer(root.path, target.path), ...rootScope(root),
+      return { absolutePath: absolutePathForBuffer(root.path, target.path), ...rootOpenScope(pid, roots, root),
         entryKind: "isDir" in target && target.isDir ? "folder" : "file",
         unavailable: "deleted" in target && target.deleted ? "This file is not present on disk." : undefined };
     },
