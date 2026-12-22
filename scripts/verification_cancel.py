@@ -101,6 +101,9 @@ def record(queue, status, entry, reason, force):
     value = {"ticket": entry["ticket"], "name": entry["name"], "state": entry["state"],
              "source": entry.get("source"), "reason": reason, "forced": force,
              "cancelled_at": time.time(), "cancelled_by": os.getpid()}
+    if entry.get("job"):
+        from verification_jobs import record_cancellation
+        record_cancellation(entry["job"], value)
     batch = batch_of(status, entry)
     if batch is not None and batch.get("directory"):
         # The executor attaches this reason to the member's cancelled receipt.
