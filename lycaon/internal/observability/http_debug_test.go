@@ -531,3 +531,22 @@ func TestCredentialFieldBoundariesAcrossCaptureFormats(t *testing.T) {
 		}
 	}
 }
+
+func TestCaptureProtectsEscapedValuesAndInterleavedFlags(t *testing.T) {
+	const value = "begin\\\"end-marker"
+	for _, name := range catalogFieldCredentialNames() {
+		raw, err := json.Marshal(map[string]any{"nested": []any{map[string]string{name: value}}, "ordinary": "keep"})
+		testutil.FailErr(t, "encode capture", err)
+		for _, got := range []string{RedactCaptureText(string(raw)), RedactCaptureJSON(raw), strings.TrimPrefix(RedactCaptureText("debug "+string(raw)), "debug ")} {
+			if !json.Valid([]byte(got)) || strings.Contains(got, "end-marker") || !strings.Contains(got, redacted) || !strings.Contains(got, "keep") {
+				t.Errorf("%q lost capture boundaries: %q", name, got)
+			}
+		}
+		for _, separator := range []string{" ", "="} {
+			input := "run --verbose --" + name + separator + "sensitive-marker --next"
+			if got := RedactString(input); got != strings.Replace(input, "sensitive-marker", redacted, 1) {
+				t.Errorf("%q lost flag boundaries: %q", name, got)
+			}
+		}
+	}
+}

@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,12 +20,6 @@ const (
 	httpDebugMaxEnv    = "LYCAON_HTTP_DEBUG_MAX_BYTES"
 	defaultHTTPMaxBody = 32 * 1024
 )
-
-// jsonSecretFieldRE matches a JSON string member whose key holds a field
-// credential name from the catalog as a fragment.
-var jsonSecretFieldRE = regexp.MustCompile(`(?i)"([^"]*(?:` + fieldCredentialFragments() + `)[^"]*)"\s*:\s*"[^"]*"`)
-
-var jsonNamedValueRE = regexp.MustCompile(`"([^"]*)("\s*:\s*")[^"]*"`)
 
 // HTTPDebugEnabled reports whether inbound HTTP exchanges are mirrored to a debug log file.
 func HTTPDebugEnabled() bool {
