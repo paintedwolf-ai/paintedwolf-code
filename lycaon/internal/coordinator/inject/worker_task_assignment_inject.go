@@ -78,36 +78,7 @@ type WorkerTaskAssignmentData struct {
 // BuildWorkerTaskAssignmentData maps runtime facts into inject DTO fields.
 func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentInput) WorkerTaskAssignmentData {
 	norm := in.Scope.Normalized()
-	var elisions []CutList
-	boundCharterList := func(list string, items []string) []string {
-		kept, elided := bound(trimWorkerCharterItems(items), MaxCharterItems)
-		if elided > 0 {
-			elisions = append(elisions, CutList{List: list, Shown: len(kept), Omitted: elided})
-		}
-		return kept
-	}
-	boundCharter := func(c api.WorkerTaskCharter) api.WorkerTaskCharter {
-		out := api.WorkerTaskCharter{
-			Goal:          strings.TrimSpace(c.Goal),
-			SharedContext: c.SharedContext,
-			KnownFacts:    boundCharterList(CutListKnownFacts, c.KnownFacts),
-			Constraints:   boundCharterList(CutListConstraints, c.Constraints),
-			DoneWhen:      boundCharterList(CutListDoneWhen, c.DoneWhen),
-			ContextRefs:   boundCharterList(CutListContextRefs, c.ContextRefs),
-		}
-		if c.Supplement != nil {
-			supp := api.WorkerTaskCharter{
-				Goal:          strings.TrimSpace(c.Supplement.Goal),
-				SharedContext: c.Supplement.SharedContext,
-				KnownFacts:    boundCharterList(CutListKnownFacts, c.Supplement.KnownFacts),
-				Constraints:   boundCharterList(CutListConstraints, c.Supplement.Constraints),
-				DoneWhen:      boundCharterList(CutListDoneWhen, c.Supplement.DoneWhen),
-				ContextRefs:   boundCharterList(CutListContextRefs, c.Supplement.ContextRefs),
-			}
-			out.Supplement = &supp
-		}
-		return out
-	}
+	boundedCharter, elisions := boundWorkerCharter(in.Charter)
 	paths, pathsElided := bound(append([]string(nil), norm.Paths...), MaxScopePaths)
 	if pathsElided > 0 {
 		elisions = append(elisions, CutList{List: CutListScopePaths, Shown: len(paths), Omitted: pathsElided})
@@ -140,7 +111,7 @@ func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentI
 		HasGit:            hasGit,
 		AgentType:         strings.TrimSpace(in.AgentType),
 		WorkerJobID:       strings.TrimSpace(in.WorkerJobID),
-		Charter:           boundCharter(in.Charter),
+		Charter:           boundedCharter,
 		ScopeMode:         string(norm.Mode),
 		ScopePaths:        paths,
 		LinkedCheckout:    norm.Mode == api.TaskScopeModeWrite && gitrepo.ScopeIncludesLinkedCheckout(in.ProjectDir, norm.Paths),

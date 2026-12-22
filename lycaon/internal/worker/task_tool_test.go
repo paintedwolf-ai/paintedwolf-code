@@ -90,6 +90,11 @@ func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worke
 	if deps.Plan == nil {
 		deps.Plan = plantest.New(t, plantest.Deps(deps.WorkerRecords))
 	}
+	if deps.ComposePrompt == nil {
+		deps.ComposePrompt = func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+			return brief.Goal, nil
+		}
+	}
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register task tool", worker.RegisterTaskTool(reg, deps))
 	return reg
@@ -205,10 +210,6 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 		"scope":      map[string]any{"mode": "write", "paths": []any{"worktree/pkg/a.go"}},
 	}, toolContext("parent-wt", root))
 	testutil.FailErr(t, "dispatch write leg in linked worktree", err)
-
-	if !strings.Contains(enqueued.Prompt, "without VCS access") || !strings.Contains(enqueued.Prompt, "read-scoped leg or the coordinator") {
-		t.Fatalf("expected worker orientation note in enqueued prompt, got:\n%s", enqueued.Prompt)
-	}
 
 	var receipt map[string]any
 	testutil.FailErr(t, "decode dispatch receipt", json.Unmarshal([]byte(rawReceipt), &receipt))

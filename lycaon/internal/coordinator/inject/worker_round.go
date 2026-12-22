@@ -2,6 +2,7 @@ package inject
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -24,12 +25,16 @@ type WorkerRoundFrame struct {
 	EarlierResults []string
 }
 
-// RenderWorkerCharter renders one worker charter through the pack's
+// RenderWorkerCharter bounds and renders one worker charter through the pack's
 // worker-charter template.
 func RenderWorkerCharter(ctx context.Context, renderer *prompts.InjectRenderer, charter api.WorkerTaskCharter) (string, error) {
-	rows := spawn.CharterRows(charter)
-	if renderer == nil || len(rows) == 0 {
+	bounded, _ := boundWorkerCharter(charter)
+	rows := spawn.CharterRows(bounded)
+	if len(rows) == 0 {
 		return "", nil
+	}
+	if renderer == nil {
+		return "", fmt.Errorf("worker charter inject renderer not configured")
 	}
 	rendered, err := renderer.Render(ctx, "worker-charter", map[string]any{"charter": rows})
 	if err != nil {
@@ -40,23 +45,34 @@ func RenderWorkerCharter(ctx context.Context, renderer *prompts.InjectRenderer, 
 
 // RenderWorkerRoundBlock renders host framing for the round and, as a
 // separate part, the charter and instructions the coordinator wrote.
-func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, frame WorkerRoundFrame) WorkerMessagesBlock {
+func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, frame WorkerRoundFrame) (WorkerMessagesBlock, error) {
+	bounded, elisions := boundWorkerCharter(frame.Charter)
+	rows := spawn.CharterRows(bounded)
+	if len(rows) == 0 && len(frame.Instructions) == 0 {
+		return WorkerMessagesBlock{}, nil
+	}
 	if renderer == nil {
-		return WorkerMessagesBlock{}
+		return WorkerMessagesBlock{}, fmt.Errorf("worker round inject renderer not configured")
 	}
-	brief, err := RenderWorkerCharter(ctx, renderer, frame.Charter)
-	if err != nil {
-		return WorkerMessagesBlock{}
-	}
-	if brief == "" && len(frame.Instructions) == 0 {
-		return WorkerMessagesBlock{}
+	brief := ""
+	if len(rows) > 0 {
+		rendered, err := renderer.Render(ctx, "worker-charter", map[string]any{"charter": rows})
+		if err != nil {
+			return WorkerMessagesBlock{}, fmt.Errorf("render worker round charter: %w", err)
+		}
+		brief = strings.TrimSpace(rendered)
 	}
 	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerRound, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, map[string]any{
 		"round": frame.Ordinal, "has_brief": brief != "", "instruction_count": len(frame.Instructions),
 		"workspace": frame.Workspace, "prior_change": frame.PriorChange, "earlier_results": frame.EarlierResults,
+		"elisions": cutListRows(elisions),
 	})
-	if err != nil || strings.TrimSpace(header) == "" {
-		return WorkerMessagesBlock{}
+	if err != nil {
+		return WorkerMessagesBlock{}, fmt.Errorf("render worker round header: %w", err)
+	}
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return WorkerMessagesBlock{}, fmt.Errorf("worker round header rendered empty")
 	}
 	var data []string
 	if brief != "" {
@@ -65,5 +81,5 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 	if len(frame.Instructions) > 0 {
 		data = append(data, "Instructions this round:\n"+workerMessageData(frame.Instructions, false))
 	}
-	return WorkerMessagesBlock{Header: strings.TrimSpace(header), Messages: strings.Join(data, "\n\n")}
+	return WorkerMessagesBlock{Header: header, Messages: strings.Join(data, "\n\n")}, nil
 }

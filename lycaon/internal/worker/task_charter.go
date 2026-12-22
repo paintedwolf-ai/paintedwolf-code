@@ -1,36 +1,13 @@
 package worker
 
 import (
-	"context"
 	"strings"
-	"sync"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-var (
-	defaultCharterRendererOnce sync.Once
-	defaultCharterRenderer     *prompts.InjectRenderer
-)
-
-func renderTaskCharter(ctx context.Context, charter api.WorkerTaskCharter) (string, error) {
-	rows := spawn.CharterRows(charter)
-	if len(rows) == 0 {
-		return "", nil
-	}
-	defaultCharterRendererOnce.Do(func() {
-		defaultCharterRenderer = prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
-	})
-	rendered, err := defaultCharterRenderer.Render(ctx, "worker-charter", map[string]any{"charter": rows})
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(rendered), nil
-}
 
 func parseTaskCharter(args map[string]any) (api.WorkerTaskCharter, error) {
 	raw, ok := args["brief"].(map[string]any)

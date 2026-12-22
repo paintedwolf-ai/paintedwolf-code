@@ -1,6 +1,11 @@
 package inject
 
-import "github.com/lycaon/lycaon/internal/pongoplain"
+import (
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/pongoplain"
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // Render budgets bound every injected collection.
 const (
@@ -24,7 +29,7 @@ const (
 // renderCeiling is the hard limit every budget above must stay under.
 const renderCeiling = pongoplain.MaxCollectionItems
 
-// Closed-set list keys for worker-task-assignment elisions.
+// Closed-set list keys for worker-task-assignment and worker-round elisions.
 const (
 	CutListKnownFacts       = "known_facts"
 	CutListConstraints      = "constraints"
@@ -51,10 +56,11 @@ const (
 
 // CutList names one shortened list and how much of it the reader sees.
 type CutList struct {
-	List    string
-	Subject string
-	Shown   int
-	Omitted int
+	List       string
+	Subject    string
+	Supplement bool
+	Shown      int
+	Omitted    int
 }
 
 // bound truncates items to budget and reports how many it dropped.
@@ -65,6 +71,40 @@ func bound[T any](items []T, budget int) ([]T, int) {
 	return items[:budget], len(items) - budget
 }
 
+// boundWorkerCharter trims and bounds every list on a charter and its optional
+// coordinator supplement, returning the bounded charter and one CutList fact
+// per shortened list.
+func boundWorkerCharter(c api.WorkerTaskCharter) (api.WorkerTaskCharter, []CutList) {
+	var elisions []CutList
+	boundList := func(list string, supplement bool, items []string) []string {
+		kept, elided := bound(trimWorkerCharterItems(items), MaxCharterItems)
+		if elided > 0 {
+			elisions = append(elisions, CutList{List: list, Supplement: supplement, Shown: len(kept), Omitted: elided})
+		}
+		return kept
+	}
+	out := api.WorkerTaskCharter{
+		Goal:          strings.TrimSpace(c.Goal),
+		SharedContext: c.SharedContext,
+		KnownFacts:    boundList(CutListKnownFacts, false, c.KnownFacts),
+		Constraints:   boundList(CutListConstraints, false, c.Constraints),
+		DoneWhen:      boundList(CutListDoneWhen, false, c.DoneWhen),
+		ContextRefs:   boundList(CutListContextRefs, false, c.ContextRefs),
+	}
+	if c.Supplement != nil {
+		supp := api.WorkerTaskCharter{
+			Goal:          strings.TrimSpace(c.Supplement.Goal),
+			SharedContext: c.Supplement.SharedContext,
+			KnownFacts:    boundList(CutListKnownFacts, true, c.Supplement.KnownFacts),
+			Constraints:   boundList(CutListConstraints, true, c.Supplement.Constraints),
+			DoneWhen:      boundList(CutListDoneWhen, true, c.Supplement.DoneWhen),
+			ContextRefs:   boundList(CutListContextRefs, true, c.Supplement.ContextRefs),
+		}
+		out.Supplement = &supp
+	}
+	return out, elisions
+}
+
 func cutListRows(items []CutList) []map[string]any {
 	if len(items) == 0 {
 		return nil
@@ -72,10 +112,11 @@ func cutListRows(items []CutList) []map[string]any {
 	rows := make([]map[string]any, len(items))
 	for i, item := range items {
 		row := map[string]any{
-			"list":    item.List,
-			"shown":   item.Shown,
-			"omitted": item.Omitted,
-			"total":   item.Shown + item.Omitted,
+			"list":       item.List,
+			"supplement": item.Supplement,
+			"shown":      item.Shown,
+			"omitted":    item.Omitted,
+			"total":      item.Shown + item.Omitted,
 		}
 		if item.Subject != "" {
 			row["subject"] = item.Subject

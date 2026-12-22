@@ -194,9 +194,10 @@ func TestWorkerCharterValuesReachEveryReaderWholeAndOnce(t *testing.T) {
 	})
 	testutil.FailErr(t, "RenderWorkerTaskAssignment", err)
 
-	round := RenderWorkerRoundBlock(t.Context(), renderer, "sess-charter", WorkerRoundFrame{
+	round, err := RenderWorkerRoundBlock(t.Context(), renderer, "sess-charter", WorkerRoundFrame{
 		Ordinal: 1, Charter: charter,
 	})
+	testutil.FailErr(t, "RenderWorkerRoundBlock", err)
 	if round.Messages == "" {
 		t.Fatal("RenderWorkerRoundBlock produced empty messages")
 	}
@@ -247,5 +248,48 @@ func TestCutListsCarryCountsThroughRealProducers(t *testing.T) {
 	testutil.FailErr(t, "RenderWorkerLegInject", err)
 	if !strings.Contains(legOut, "64") || !strings.Contains(legOut, "1") {
 		t.Fatalf("worker-leg missing cut-list counts:\n%s", legOut)
+	}
+}
+
+func TestRenderWorkerRoundBlockPreservesBriefWithLongCharterList(t *testing.T) {
+	renderer := testInjectRenderer(t)
+	facts := make([]string, 260)
+	for i := range facts {
+		facts[i] = fmt.Sprintf("f%d", i)
+	}
+	suppFacts := make([]string, MaxCharterItems+2)
+	for i := range suppFacts {
+		suppFacts[i] = fmt.Sprintf("sf%d", i)
+	}
+	block, err := RenderWorkerRoundBlock(t.Context(), renderer, "sess-long-list", WorkerRoundFrame{
+		Ordinal: 1,
+		Charter: api.WorkerTaskCharter{
+			Goal:       "keep the brief",
+			KnownFacts: facts,
+			DoneWhen:   []string{"done"},
+			Supplement: &api.WorkerTaskCharter{
+				Goal:       "keep the supplement",
+				KnownFacts: suppFacts,
+				DoneWhen:   []string{"supp done"},
+			},
+		},
+		Instructions: []WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "keep the instructions"}},
+	})
+	testutil.FailErr(t, "RenderWorkerRoundBlock", err)
+	if block.Header == "" || !strings.Contains(block.Messages, "keep the brief") || !strings.Contains(block.Messages, "keep the supplement") || !strings.Contains(block.Messages, "keep the instructions") {
+		t.Fatalf("long charter list dropped round block: header=%q messages=%q", block.Header, block.Messages)
+	}
+	for _, want := range []string{"260", fmt.Sprintf("%d", MaxCharterItems+2)} {
+		if !strings.Contains(block.Header, want) {
+			t.Fatalf("round header missing cut-list count %q:\n%s", want, block.Header)
+		}
+	}
+	if _, err := RenderWorkerRoundBlock(t.Context(), nil, "sess-nil", WorkerRoundFrame{
+		Ordinal: 1, Charter: api.WorkerTaskCharter{Goal: "needs renderer"},
+	}); err == nil {
+		t.Fatal("expected error when rendering non-empty round block without renderer")
+	}
+	if _, err := RenderWorkerCharter(t.Context(), nil, api.WorkerTaskCharter{Goal: "needs renderer"}); err == nil {
+		t.Fatal("expected error when rendering non-empty charter without renderer")
 	}
 }

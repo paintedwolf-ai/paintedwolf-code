@@ -677,6 +677,7 @@ anchors:
         workspace: { type: string }
         prior_change: { type: string }
         earlier_results: { type: "string[]" }
+        elisions: { type: "object[]" }
 
   - id: inject.source_changes
     title: Source change brief inject

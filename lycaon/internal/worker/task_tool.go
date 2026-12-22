@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentdef"
-	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
@@ -72,8 +71,8 @@ var taskToolLog = observability.LazyComponent("task_tool")
 
 // RegisterTaskTool registers task(agent_type, brief, files?) for coordinator spawns.
 func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
-	if reg == nil || deps.Queue == nil || deps.Agents == nil || deps.WorkerRecords == nil || deps.Reviews == nil || deps.Plan == nil {
-		return fmt.Errorf("registry, queue, agents, worker records, reviews and plan required")
+	if reg == nil || deps.Queue == nil || deps.Agents == nil || deps.WorkerRecords == nil || deps.Reviews == nil || deps.Plan == nil || deps.ComposePrompt == nil {
+		return fmt.Errorf("registry, queue, agents, worker records, reviews, plan and compose prompt required")
 	}
 	identityResolver := deps.IdentityResolver()
 	return reg.Register("task", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
@@ -105,10 +104,6 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			return "", err
 		}
 		after, err := parseAfterWorkers(args)
-		if err != nil {
-			return "", err
-		}
-		prompt, err := renderTaskCharter(ctx, brief)
 		if err != nil {
 			return "", err
 		}
@@ -149,7 +144,6 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			AfterWorkers:    after,
 			ParentSessionID: tctx.Identity.SessionID,
 			AgentType:       agentType,
-			Prompt:          prompt,
 			Brief:           brief.Goal,
 			Scope:           scopePtr,
 			Files:           files,
@@ -171,15 +165,11 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 				return "", err
 			}
 		}
-		if deps.ComposePrompt != nil {
-			composed, err := deps.ComposePrompt(ctx, tctx, agentType, brief, &task)
-			if err != nil {
-				return "", err
-			}
-			task.Prompt = composed
-		} else if taskIncludesLinkedCheckout(tctx, projScope, task) {
-			task.Prompt += "\n\nOrientation: this scope is a git checkout (linked worktree or submodule) without VCS access in this workspace; history or branch work belongs to a read-scoped leg or the coordinator."
+		composed, err := deps.ComposePrompt(ctx, tctx, agentType, brief, &task)
+		if err != nil {
+			return "", err
 		}
+		task.Prompt = composed
 
 		task.SourceArgsDigest = sourceDigest
 		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief, plannedWorker)
@@ -214,28 +204,6 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 		return taskEnqueueOutput(tctx, projScope, task, workerName)
 	})
-}
-
-func taskIncludesLinkedCheckout(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask) bool {
-	eff := task.EffectiveScope()
-	if !eff.IsWrite() {
-		return false
-	}
-	paths := eff.Paths
-	if len(paths) == 0 {
-		paths = task.Files
-	}
-	for _, root := range []string{scope.WorkspacePath, task.WorkspacePath, tctx.ActiveRootPath()} {
-		if gitrepo.ScopeIncludesLinkedCheckout(root, paths) {
-			return true
-		}
-	}
-	for _, r := range tctx.Source.Roots {
-		if gitrepo.ScopeIncludesLinkedCheckout(r.Path, paths) {
-			return true
-		}
-	}
-	return false
 }
 
 func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask, worker string) (string, error) {
