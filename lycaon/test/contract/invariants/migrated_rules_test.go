@@ -42,8 +42,8 @@ func gitRemoteHash() { deadline.WithTimeout(nil, 0) }
 `,
 		"lycaon/internal/worker/queue.go": `package worker
 import "context"
-type SQLQueue struct{}
-func (SQLQueue) Get() { context.WithDeadline(nil, deadline) }
+type TaskReads struct{}
+func (TaskReads) Get() { context.WithDeadline(nil, deadline) }
 `,
 		"lycaon/internal/llm/discovery.go": `package llm
 import "context"

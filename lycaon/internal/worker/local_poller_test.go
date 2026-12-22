@@ -37,7 +37,7 @@ func TestPollerClaimsCommittedEnqueueWithoutWaitingForMaintenance(t *testing.T) 
 	cfg.Poller.MaintenanceIntervalMs = int((time.Hour) / time.Millisecond)
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	executor := &countingStartExecutor{}
-	poller := NewLocalWorkerPoller(queue, executor, cfg, discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, executor, cfg, discardOutcomeRecorder{})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- poller.Run(ctx) }()
@@ -48,7 +48,7 @@ func TestPollerClaimsCommittedEnqueueWithoutWaitingForMaintenance(t *testing.T) 
 	})
 	testutil.FailErr(t, "enqueue signaled worker", err)
 	testutil.WaitFor(t, "the task completes", func() bool {
-		task, ok := queue.Get(id)
+		task, ok := queue.reads.Get(id)
 		return ok && task.Status == api.WorkerStatusComplete
 	})
 	if executor.calls.Load() != 1 {
@@ -66,7 +66,7 @@ func TestPollerDrainsPendingWorkWhenCapacityReturns(t *testing.T) {
 	cfg.Poller.MaintenanceIntervalMs = int((time.Hour) / time.Millisecond)
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	executor := &serialProbeExecutor{starts: make(chan string, 2), release: make(chan struct{}, 2)}
-	poller := NewLocalWorkerPoller(queue, executor, cfg, discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, executor, cfg, discardOutcomeRecorder{})
 	for i := 0; i < 2; i++ {
 		_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
 			Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
@@ -203,7 +203,7 @@ func TestPollerRecoversExecutorPanic(t *testing.T) {
 	cfg.Poller.MaxConcurrency = 1
 	queue := newTestQueue(t, cfg.Poller.MaxConcurrency, testdbseed.DefaultProjectID, "parent")
 	queue.SetWorkersConfig(cfg)
-	poller := NewLocalWorkerPoller(queue, panicExecutor{}, cfg, discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, cfg, discardOutcomeRecorder{})
 
 	ctx := context.Background()
 	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
@@ -221,11 +221,11 @@ func TestPollerRecoversExecutorPanic(t *testing.T) {
 	t.Cleanup(func() { stopPolling(); <-polled })
 
 	testutil.WaitFor(t, "the task fails", func() bool {
-		got, ok := queue.Get(id)
+		got, ok := queue.reads.Get(id)
 		return ok && got.Status == api.WorkerStatusFailed
 	})
 
-	got, ok := queue.Get(id)
+	got, ok := queue.reads.Get(id)
 	if !ok || got.Status != api.WorkerStatusFailed {
 		t.Fatalf("panicking worker must end Failed, got ok=%v status=%q", ok, got.Status)
 	}
@@ -248,7 +248,7 @@ func TestPollerRetriesTerminalCommit(t *testing.T) {
 	})
 	testutil.FailErr(t, "claim worker", err)
 
-	poller := NewLocalWorkerPoller(queue, nil, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, nil, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	result := api.WorkerResult{Status: "complete", Summary: "done"}
 	if won, _ := poller.commitTerminal(t.Context(), task, "completion", func() (bool, error) {
 		return queue.Complete(t.Context(), task, result)
@@ -256,7 +256,7 @@ func TestPollerRetriesTerminalCommit(t *testing.T) {
 		t.Fatal("terminal commit did not succeed")
 	}
 
-	got, ok := queue.Get(id)
+	got, ok := queue.reads.Get(id)
 	if !ok || got.Status != api.WorkerStatusComplete {
 		t.Fatalf("worker after terminal retry = %+v want complete", got)
 	}
@@ -283,7 +283,7 @@ func TestPollerReplaysUnacknowledgedTerminalOutcome(t *testing.T) {
 	}
 
 	recorder := &flakyOutcomeRecorder{}
-	poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), recorder)
+	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
 	if err := poller.deliverPendingOutcomes(t.Context()); err == nil {
 		t.Fatal("first outcome delivery unexpectedly succeeded")
 	}
@@ -313,7 +313,7 @@ func TestPollerDeliversTerminalOutcomeOutsideTheCanceledExecution(t *testing.T) 
 
 	parentCtx, cancelParent := context.WithCancel(t.Context())
 	recorder := &blockingOutcomeRecorder{started: make(chan struct{}), release: make(chan struct{})}
-	poller := NewLocalWorkerPoller(queue, cancelThenCompleteExecutor{cancel: cancelParent}, DefaultWorkersConfig(), recorder)
+	poller := NewLocalWorkerPoller(queue, queue.reads, cancelThenCompleteExecutor{cancel: cancelParent}, DefaultWorkersConfig(), recorder)
 	executeDone := make(chan struct{})
 	go func() {
 		poller.execute(parentCtx, task)
@@ -355,7 +355,7 @@ func TestPollerDeliversOutcomesBehindAFailingOne(t *testing.T) {
 	}
 
 	recorder := &stuckOutcomeRecorder{stuck: ids[0]}
-	poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), recorder)
+	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
 	if err := poller.deliverPendingOutcomes(t.Context()); err == nil {
 		t.Fatal("delivery must report the failing outcome")
 	}
@@ -364,7 +364,7 @@ func TestPollerDeliversOutcomesBehindAFailingOne(t *testing.T) {
 			t.Fatalf("outcome for %s was never offered behind the failing one", id)
 		}
 	}
-	pending, err := queue.ListPendingOutcomes(t.Context())
+	pending, err := queue.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list pending outcomes", err)
 	if len(pending) != 1 || pending[0].ID != ids[0] {
 		t.Fatalf("pending outcomes = %+v want only the stuck %s", pending, ids[0])
@@ -391,7 +391,7 @@ func TestPollerKeepsRunningUntilDeferredOutcomeSucceeds(t *testing.T) {
 	recorder := &flakyOutcomeRecorder{}
 	cfg := DefaultWorkersConfig()
 	cfg.Poller.MaintenanceIntervalMs = 5
-	poller := NewLocalWorkerPoller(queue, panicExecutor{}, cfg, recorder)
+	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, cfg, recorder)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -400,7 +400,7 @@ func TestPollerKeepsRunningUntilDeferredOutcomeSucceeds(t *testing.T) {
 	if got := recorder.attempts.Load(); got != 2 {
 		t.Fatalf("completion attempts = %d want 2", got)
 	}
-	pending, err := queue.ListPendingOutcomes(t.Context())
+	pending, err := queue.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list acknowledged outcomes", err)
 	if len(pending) != 0 {
 		t.Fatalf("pending outcomes after retry = %+v", pending)
@@ -451,17 +451,17 @@ func TestPollerTransitionsToRetryWhenCompletionCommitFailsWithAttemptsRemaining(
 	testutil.FailErr(t, "enqueue worker", err)
 
 	cfg := DefaultWorkersConfig()
-	poller := NewLocalWorkerPoller(queue, completeExecutor{}, cfg, discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, completeExecutor{}, cfg, discardOutcomeRecorder{})
 	poller.terminalRetryMin = time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- poller.Run(ctx) }()
 
 	testutil.WaitFor(t, "the task reaches its second attempt", func() bool {
-		task, ok := queue.Get(id)
+		task, ok := queue.reads.Get(id)
 		return ok && task.Attempt >= 2
 	})
-	task, ok := queue.Get(id)
+	task, ok := queue.reads.Get(id)
 	if !ok || task.Attempt < 2 {
 		t.Fatalf("task attempt = %d want >= 2", task.Attempt)
 	}
@@ -480,17 +480,17 @@ func TestPollerTransitionsToFailureWhenCompletionCommitFailsExhausted(t *testing
 	testutil.FailErr(t, "enqueue worker", err)
 
 	cfg := DefaultWorkersConfig()
-	poller := NewLocalWorkerPoller(queue, completeExecutor{}, cfg, discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, completeExecutor{}, cfg, discardOutcomeRecorder{})
 	poller.terminalRetryMin = time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- poller.Run(ctx) }()
 
 	testutil.WaitFor(t, "the task fails", func() bool {
-		task, ok := queue.Get(id)
+		task, ok := queue.reads.Get(id)
 		return ok && task.Status == api.WorkerStatusFailed
 	})
-	task, ok := queue.Get(id)
+	task, ok := queue.reads.Get(id)
 	if !ok || task.Status != api.WorkerStatusFailed {
 		t.Fatalf("task status = %v want failed", task.Status)
 	}

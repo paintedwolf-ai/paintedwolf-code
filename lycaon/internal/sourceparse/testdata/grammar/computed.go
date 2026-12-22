@@ -1,0 +1,83 @@
+package grammar
+
+// Computed holds, per grammar whose callee can be a computed value, a call
+// of a call result or of a function literal. The call site is the node
+// spanning the last len(Site) bytes of the first occurrence of At. A call of
+// the declared f, inside or producing the callee, resolves.
+var Computed = map[string]struct{ Path, Text, At, Site string }{
+	"c":          {"a.c", "typedef int (*F)(void);\nF f(void){return 0;}\nint g(void){return f()();}\n", "f()()", "f()()"},
+	"c_sharp":    {"A.cs", "class A { static System.Func<int> f()=>null; int g()=>f()(); }", "f()()", "f()()"},
+	"cpp":        {"a.cpp", "auto f(){ return []{ return 1; }; }\nint g(){ return f()(); }\n", "f()()", "f()()"},
+	"dart":       {"a.dart", "Function f() => () => 1;\nint g() => f()();\n", "f()()", "()"},
+	"elixir":     {"a.ex", "defmodule A do\n  def f, do: fn -> 1 end\n  def g, do: f().()\nend\n", "f().()", "f().()"},
+	"go":         {"a.go", "package a\nfunc f() func() int { return nil }\nfunc g() int { return f()() }\n", "f()()", "f()()"},
+	"hack":       {"a.hack", "<?hh\nfunction f(): (function(): int) { return () ==> 1; }\nfunction g(): int { return f()(); }\n", "f()()", "f()()"},
+	"javascript": {"a.js", "function f(){ return () => 1 }\nfunction g(){ return f()() }\n", "f()()", "f()()"},
+	"jsonnet":    {"a.jsonnet", "local f() = function() 1; f()()", "f()()", "f()()"},
+	"julia":      {"a.jl", "f() = () -> 1\ng() = f()()\n", "f()()", "f()()"},
+	"kotlin":     {"A.kt", "fun f(): () -> Int = { 1 }\nfun g() = f()()\n", "f()()", "f()()"},
+	"lua":        {"a.lua", "local function f() return function() return 1 end end\nlocal function g() return f()() end\n", "f()()", "f()()"},
+	"ocaml":      {"a.ml", "let f () = fun () -> 1\nlet g () = (f ()) ()\n", "(f ()) ()", "(f ()) ()"},
+	"php":        {"a.php", "<?php function f(){ return fn() => 1; } function g(){ return f()(); }", "f()()", "f()()"},
+	"python":     {"a.py", "def f():\n    return lambda: 1\ndef g():\n    return f()()\n", "f()()", "f()()"},
+	"r":          {"a.r", "f <- function() function() 1\ng <- function() f()()\n", "f()()", "f()()"},
+	"rust":       {"a.rs", "fn f() -> fn() -> i32 { || 1 }\nfn g() -> i32 { f()() }\n", "f()()", "f()()"},
+	"scala":      {"A.scala", "object A { def f(): () => Int = () => 1\n def g() = f()() }\n", "f()()", "f()()"},
+	"swift":      {"a.swift", "func f() -> () -> Int { { 1 } }\nfunc g() -> Int { f()() }\n", "f()()", "f()()"},
+	"typescript": {"a.ts", "function f(): () => number { return () => 1 }\nfunction g(): number { return f()() }\n", "f()()", "f()()"},
+	"vue":        {"a.vue", "<template><b>x</b></template><script setup>function f(){ return () => 1 }\nfunction g(){ return f()() }</script>", "f()()", "f()()"},
+	"bash":       {"a.sh", "f() { echo g; }\ng() { $(f); }\n", "$(f)", "$(f)"},
+	"clojure":    {"a.clj", "(defn f [] (fn [] 1))\n(defn g [] ((f)))\n", "((f))", "((f))"},
+	"commonlisp": {"a.lisp", "(defun f () 1)\n(defun g () ((lambda () (f))))\n", "((lambda () (f)))", "((lambda () (f)))"},
+	"perl":       {"a.pl", "sub f { return sub { 1 }; }\nsub g { return &{f()}(); }\n", "&{f()}()", "&{f()}()"},
+	"scheme":     {"a.scm", "(define (f) (lambda () 1))\n(define (g) (list ((f))))\n", "((f))", "((f))"},
+	"cairo":      {"a.cairo", "fn f() -> felt252 { 1 }\nfn g() -> felt252 { f()() }\n", "f()()", "f()()"},
+	"groovy":     {"a.groovy", "def f() { return { -> 1 } }\ndef g() { return f()() }\n", "f()()", "f()()"},
+	"move":       {"a.move", "module 0x1::a {\n fun f(): |u64| u64 { |x| x }\n fun g(): u64 { f()(1) }\n}\n", "f()(1)", "f()(1)"},
+	"powershell": {"a.ps1", "function f { { 1 } }\nfunction g { & (f) }\n", "& (f)", "& (f)"},
+	"ruby":       {"a.rb", "def f\n  -> { 1 }\nend\ndef g\n  f().()\nend\n", "f().()", "f().()"},
+	"solidity":   {"a.sol", "contract A {\n function h() internal pure returns (uint) { return 1; }\n function f() internal pure returns (function() internal pure returns (uint)) { return h; }\n function g() internal pure returns (uint) { return f()(); }\n}\n", "f()()", "f()()"},
+}
+
+// NoComputed names callable grammars whose language has no syntax for
+// calling a computed value, and why.
+var NoComputed = map[string]string{
+	"apex":   "methods are not values; the grammar does not parse f()()",
+	"circom": "templates and functions are not values; f(a)(b) instantiates an anonymous component in one call_expression",
+	"java":   "methods are not values; the grammar does not parse f()()",
+	"promql": "functions are not values",
+	"ql":     "predicates are not values",
+}
+
+// Punctuated holds, per grammar whose names may contain punctuation, a
+// function so named and a call of it. Name is the declared name.
+var Punctuated = map[string]struct{ Path, Text, Name string }{
+	"clojure":    {"a.clj", "(defn ok? [] true)\n(defn g [] (ok?))\n", "ok?"},
+	"commonlisp": {"a.lisp", "(defun *ok* () t)\n(defun g () (*ok*))\n", "*ok*"},
+	"elixir":     {"a.ex", "defmodule A do\n  def ok?, do: true\n  def g, do: ok?()\nend\n", "ok?"},
+	"ruby":       {"a.rb", "def save!\n  1\nend\ndef g\n  save!\nend\n", "save!"},
+	"scheme":     {"a.scm", "(define (ok?) #t)\n(define (g) (ok?))\n", "ok?"},
+}
+
+// SchemeSyntax holds, per R7RS form whose bindings, formals or clauses can be
+// lists headed by lists, a use with such an operand. None of those lists is
+// a call.
+var SchemeSyntax = map[string]string{
+	"define":        "(define ((curried a) b) b)",
+	"let":           "(let ((y 1)) y)",
+	"named let":     "(let loop ((i 1)) i)",
+	"let*":          "(let* ((y 1)) y)",
+	"letrec":        "(letrec ((h (lambda () 1))) (h))",
+	"letrec*":       "(letrec* ((y 1)) y)",
+	"let-values":    "(let-values (((a b) (values 1 2))) a)",
+	"let*-values":   "(let*-values (((a b) (values 1 2))) a)",
+	"let-syntax":    "(let-syntax ((m (syntax-rules () ((_ a) a)))) (m 1))",
+	"letrec-syntax": "(letrec-syntax ((m (syntax-rules () ((_ a) a)))) (m 1))",
+	"parameterize":  "(parameterize ((p 1)) x)",
+	"guard":         "(guard (e ((string? e) 1)) 2)",
+	"do":            "(do ((i 0 (+ i 1))) ((= i 3) i))",
+	"cond":          "(cond ((odd? x) 1) (else 2))",
+	"case":          "(case x ((1 2) 'a) (else 'b))",
+	"case-lambda":   "(case-lambda ((a) a) ((a b) b))",
+	"syntax-rules":  "(define-syntax m (syntax-rules () ((_ a) a)))",
+}

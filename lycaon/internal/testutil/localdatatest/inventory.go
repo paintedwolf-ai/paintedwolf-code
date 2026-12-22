@@ -69,6 +69,7 @@ func Entries() []Entry {
 		{Name: "worker-seeds", IsDir: true},
 		{Name: "session-worktrees", IsDir: true},
 		{Name: "scratch", IsDir: true},
+		{Name: "session-databases", IsDir: true},
 		{Name: "browser-cache", IsDir: true},
 		{Name: "cache", IsDir: true},
 		{Name: "debug", IsDir: true},

@@ -56,6 +56,13 @@ var customizationSpecs = []customizationSpec{
 		own:         map[string]string{"tools/profiles/coordinator": "fixture/coordinator-without-inline-work"},
 		coordinator: true,
 	},
+	// Denying read denies every command form linked to it, so commands mint
+	// receipts while no held tool delivers source windows.
+	{
+		id: "own-coordinator-without-source-reads", packs: []string{"coordinator-without-source-reads"},
+		own:         map[string]string{"tools/profiles/coordinator": "fixture/coordinator-without-source-reads"},
+		coordinator: true,
+	},
 	{
 		id: "own-implement-without-coordination", packs: []string{"implement-without-coordination"},
 		own:    map[string]string{"tools/profiles/implement": "fixture/implement-without-coordination"},

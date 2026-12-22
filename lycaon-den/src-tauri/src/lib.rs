@@ -115,6 +115,7 @@ pub fn run() {
             app_state::home_outbox::fingerprint_home_path,
             app_state::read_app_state,
             app_state::patch_app_state,
+            files::picked_file::discard_save_grant,
             files::picked_file::save_bytes,
             files::picked_file::read_picked_file,
             backup_transfer::transfer_backup,

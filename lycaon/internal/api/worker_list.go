@@ -65,7 +65,7 @@ func (s *Workers) handleListWorkers(w http.ResponseWriter, r *http.Request) {
 		s.responses.InvalidQuery(w, err)
 		return
 	}
-	page, err := s.workers.ListSessionPage(r.Context(), worker.SessionPageQuery{
+	page, err := s.tasks.ListSessionPage(r.Context(), worker.SessionPageQuery{
 		ProjectID: projectID, SessionID: sessionID, Status: wire.WorkerStatus(status),
 		Family: scope == "family", Cursor: query.Cursor, Limit: query.Limit,
 	})
@@ -309,8 +309,8 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 	}
 	parentSessionID := actor.SessionID
 	sourceCallID := ""
-	if s.workers != nil {
-		if task, ok := s.workers.Get(r.JobID); ok && task != nil {
+	if s.tasks != nil {
+		if task, ok := s.tasks.Get(r.JobID); ok && task != nil {
 			out.Status = task.Status
 			out.Result = task.Result
 			out.Failure = task.Failure

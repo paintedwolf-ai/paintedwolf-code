@@ -302,7 +302,7 @@ func TestConstrainCommandProfilesProjectsReadOnlyCommandSchema(t *testing.T) {
 		Description:        raw.Description,
 		DescriptionEffects: raw.DescriptionEffects,
 		ArgsSchema:         raw.ArgsSchema,
-	}, coordinatorEffects, false)
+	}, coordinatorEffects, false, true)
 
 	if !slices.Equal(projected.DescriptionParts, []string{"base"}) {
 		t.Fatalf("Ask projected DescriptionParts = %v, want [base]", projected.DescriptionParts)

@@ -172,12 +172,20 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	}
 	r.reviewProgramPathRefusals(callCtx, e.run)
 	stateObservation(e.callTC, e.run.window.fact())
-	stateGitNoRepository(e)
-	stateGrepStops(e)
+	stateProgramFeedback(e)
 	if ending.err == nil {
 		handoffBackgroundJobs(callCtx, r.Supervisor, r.DerivedWatches, e, &ending.settlement.outcome)
 	}
 	return ending.content()
+}
+
+// stateProgramFeedback puts what the program's children observed for the
+// whole call on the call's result: a write-leg Git miss, stopped grep inputs
+// and files database statements left out at the resource limit.
+func stateProgramFeedback(e *programEvaluation) {
+	stateGitNoRepository(e)
+	stateGrepStops(e)
+	stateDatabaseLimits(e)
 }
 
 // stateGitNoRepository puts the program's write-leg Git miss on the call's
@@ -188,6 +196,21 @@ func stateGitNoRepository(e *programEvaluation) {
 		return
 	}
 	out.Facts = out.Facts.WithFeedback(toolrejection.GitNoRepositoryOnWriteLegCode, nil, nil)
+}
+
+// stateDatabaseLimits puts the files the program's database statements left
+// out at the resource limit on the call's result, keeping narrowing guidance
+// conditional on every omission being prefix-addressable.
+func stateDatabaseLimits(e *programEvaluation) {
+	out, limited := e.callTC.Effects.Out, e.run.tc.Effects.DatabaseLimits
+	files, prefix := limited.Summary()
+	if out == nil || files == 0 {
+		return
+	}
+	out.Facts = out.Facts.WithFeedback(toolrejection.DatabaseLimitedFilesCode, map[string]any{
+		"database_limited_files":  files,
+		"database_limited_prefix": prefix,
+	}, nil)
 }
 
 // parkProgram ends the call's turn on the session's wait lease. The program
@@ -243,8 +266,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		}
 	}
 	e.observeRunningConfinement()
-	stateGitNoRepository(e)
-	stateGrepStops(e)
+	stateProgramFeedback(e)
 	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
 	if run.tool == "verify" {
 		result.ResultVersion = 2
