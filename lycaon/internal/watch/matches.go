@@ -444,7 +444,7 @@ func compactBufferedMatchesTx(ctx context.Context, tx *sql.Tx, reg Registration,
 		return nil
 	}
 	evictCount := len(pending) - MaxBufferedMatches
-	summary := OverflowSummary{}
+	summary := OverflowSummary{WatchID: reg.WatchID}
 	if reg.Lifecycle.Overflow != nil {
 		summary = *reg.Lifecycle.Overflow
 	}

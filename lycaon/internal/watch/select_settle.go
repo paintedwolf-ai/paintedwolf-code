@@ -203,9 +203,8 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 		if len(pending) == 0 {
 			continue
 		}
-		if overflow == nil && reg.Lifecycle.Overflow != nil {
-			cp := *reg.Lifecycle.Overflow
-			overflow = &cp
+		if overflow != nil && reg.Lifecycle.Overflow != nil {
+			continue
 		}
 		watchClaimed := false
 		for _, m := range pending {
@@ -231,6 +230,9 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 			watchClaimed = true
 		}
 		if watchClaimed {
+			if reg.Lifecycle.Overflow != nil {
+				overflow = reg.Lifecycle.Overflow
+			}
 			watchIDs = append(watchIDs, reg.WatchID)
 		}
 	}
@@ -244,6 +246,9 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 			return SelectResult{}, false, err
 		} else if hidden {
 			overflow = nil
+		}
+		if err := acknowledgeOverflowTx(ctx, tx, overflow); err != nil {
+			return SelectResult{}, false, err
 		}
 		if err := mintMatchReceiptsTx(ctx, s, tx, owner.SessionID, projectID, claimed); err != nil {
 			return SelectResult{}, false, err

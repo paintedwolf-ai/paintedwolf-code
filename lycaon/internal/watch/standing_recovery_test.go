@@ -137,17 +137,23 @@ func TestWH07RetrySettlementWithoutReplayingDispatch(t *testing.T) {
 	h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
 	sw := claimWatch(t, h, "outbox")
 	run := manualClaim(t, h, sw)
+	removed := manualClaim(t, h, createProgressWatch(t, h, "removed", nil))
 	_, err := h.db.ExecContext(ctx, `CREATE TRIGGER fail_settlement BEFORE UPDATE OF ended_at ON watch_runs BEGIN SELECT RAISE(ABORT,'unavailable'); END`)
 	testutil.FailErr(t, "fail settlement", err)
 	if err := h.engine.FinishDispatch(ctx, run.RunID, run.SessionID, RunCompleted); err == nil {
 		t.Fatal("settlement error lost")
 	}
+	if err := h.engine.FinishDispatch(ctx, removed.RunID, removed.SessionID, RunFailed); err == nil {
+		t.Fatal("second settlement error lost")
+	}
+	_, err = h.db.ExecContext(ctx, "DELETE FROM watch_runs WHERE run_id=?", removed.RunID)
+	testutil.FailErr(t, "remove retry target", err)
 	_, err = h.db.ExecContext(ctx, "DROP TRIGGER fail_settlement")
 	testutil.FailErr(t, "restore settlement", err)
 	h.clock.Advance(time.Second)
 	testutil.FailErr(t, "retry", h.store.AdvanceDue(ctx))
 	got, err := getWatchRunByID(ctx, h.store, run.RunID)
-	if err != nil || got.Status != RunCompleted || len(h.dispatched) != 1 {
+	if err != nil || got.Status != RunCompleted || len(h.dispatched) != 2 {
 		t.Fatalf("retry %+v, %v", got, err)
 	}
 }
