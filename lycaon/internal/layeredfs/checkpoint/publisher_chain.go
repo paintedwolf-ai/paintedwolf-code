@@ -14,10 +14,18 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-// HasChangesSinceParent reports whether the view's current non-Git changes
-// differ from the lane's cumulative state at parentID (or from the lane base
-// when parentID is empty), without writing blobs or staging a manifest.
-func (p *Publisher) HasChangesSinceParent(ctx context.Context, parentID string) (bool, error) {
+// GitChangeState holds a read-only snapshot of the view's current private Git
+// state for comparison with the parent checkpoint or initial repository state.
+type GitChangeState struct {
+	Snapshot           PrivateGitSnapshot
+	ChangedFromInitial bool
+}
+
+// HasChangesSinceParent reports whether the view's current non-Git changes or
+// private Git state differ from the lane's cumulative state at parentID (or
+// from the lane base when parentID is empty), without writing blobs or staging
+// a manifest.
+func (p *Publisher) HasChangesSinceParent(ctx context.Context, parentID string, gitState *GitChangeState) (bool, error) {
 	cb := p.cfg.Callbacks
 	var releaseBar func() error
 	if cb.AcquireAdapterBarrier != nil {
@@ -63,13 +71,45 @@ func (p *Publisher) HasChangesSinceParent(ctx context.Context, parentID string) 
 		})
 	}
 	if strings.TrimSpace(parentID) == "" {
-		return len(entries) > 0, nil
+		if len(entries) > 0 {
+			return true, nil
+		}
+		return gitState != nil && gitState.ChangedFromInitial, nil
 	}
 	rebased, _, err := p.rebaseEntriesAgainstParent(parentID, entries)
 	if err != nil {
 		return false, err
 	}
-	return len(rebased) > 0, nil
+	if len(rebased) > 0 {
+		return true, nil
+	}
+	if gitState == nil {
+		return false, nil
+	}
+	parentManifest, err := p.cfg.Store.LoadManifest(parentID)
+	if err != nil {
+		return false, err
+	}
+	return !privateGitSnapshotsEqual(gitState.Snapshot, parentManifest.PrivateGit), nil
+}
+
+func privateGitSnapshotsEqual(a, b PrivateGitSnapshot) bool {
+	if a.HeadRef != b.HeadRef || a.IndexDigest != b.IndexDigest {
+		return false
+	}
+	if !maps.Equal(a.Refs, b.Refs) {
+		return false
+	}
+	if len(a.Roots) != len(b.Roots) {
+		return false
+	}
+	for id, ar := range a.Roots {
+		br, ok := b.Roots[id]
+		if !ok || ar.HeadRef != br.HeadRef || ar.IndexDigest != br.IndexDigest || !maps.Equal(ar.Refs, br.Refs) {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Publisher) hashWorkingNode(ce layeredfs.ChangeEntry) (string, error) {

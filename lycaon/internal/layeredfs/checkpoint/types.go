@@ -80,8 +80,9 @@ type PrivateGitSnapshot struct {
 
 // RootGitRefs records one non-primary root's private refs.
 type RootGitRefs struct {
-	HeadRef string            `json:"head_ref,omitempty"`
-	Refs    map[string]string `json:"refs,omitempty"`
+	HeadRef     string            `json:"head_ref,omitempty"`
+	Refs        map[string]string `json:"refs,omitempty"`
+	IndexDigest string            `json:"index_digest,omitempty"`
 }
 
 // HasRefs reports whether any root of this snapshot has refs to import.

@@ -2,9 +2,14 @@ package worker
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -157,8 +162,13 @@ func (s *MergeService) sameLaneDependent(earlierTask, laterTask *api.WorkerTask)
 	if earlyRoot == "" || laterRoot == "" || earlyRoot == laterRoot {
 		return true, nil
 	}
-	// Different workspace roots mean a lane switch (refresh or reset) happened.
-	// Check whether laterTask's checkpoint chain still reaches earlierTask's checkpoint.
+	// Different workspace roots mean a lane switch (refresh or reset) or
+	// workspace rebuild happened. Follow explicit base_overlay_id first, then
+	// check whether laterTask's sealed checkpoint or recorded workspace base
+	// reaches earlierTask's checkpoint.
+	if laterTask.Scope != nil && strings.TrimSpace(laterTask.Scope.BaseOverlayID) == strings.TrimSpace(earlierTask.ID) {
+		return true, nil
+	}
 	store, earlyManifest, hasEarly, err := session.OpenTaskCheckpointStore(earlierTask, "")
 	if err != nil {
 		return false, err
@@ -166,15 +176,32 @@ func (s *MergeService) sameLaneDependent(earlierTask, laterTask *api.WorkerTask)
 	if !hasEarly || earlyManifest.CheckpointID == "" {
 		return false, nil
 	}
+	var walk []string
 	_, laterManifest, hasLater, err := session.OpenTaskCheckpointStore(laterTask, "")
 	if err != nil {
 		return false, err
 	}
-	if !hasLater || laterManifest.CheckpointID == "" {
+	if hasLater && laterManifest.CheckpointID != "" {
+		walk = append(walk, laterManifest.CheckpointID)
+	}
+	meta, mErr := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(laterRoot)))
+	if mErr != nil && !errors.Is(mErr, os.ErrNotExist) {
+		return false, mErr
+	}
+	if mErr == nil {
+		if id := strings.TrimSpace(meta.LastPublishedCheckpointID); id != "" {
+			walk = append(walk, id)
+		}
+		for _, id := range meta.ParentCheckpointIDs {
+			if id = strings.TrimSpace(id); id != "" {
+				walk = append(walk, id)
+			}
+		}
+	}
+	if len(walk) == 0 {
 		return false, nil
 	}
 	seen := map[string]bool{}
-	walk := []string{laterManifest.CheckpointID}
 	for len(walk) > 0 {
 		id := walk[0]
 		walk = walk[1:]

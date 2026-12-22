@@ -219,6 +219,15 @@ func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot stri
 	return nil
 }
 
+// DropInMemoryViewState clears this manager's in-memory view and claim maps for
+// branchRoot without touching durable disk state, so a fresh Manager can model
+// an engine restart via RecoverWorkerViews.
+func (m *Manager) DropInMemoryViewState(branchRoot string) {
+	clean := filepath.Clean(branchRoot)
+	m.forgetBranchViews(clean)
+	releaseBranchClaimState(clean)
+}
+
 func isMaterializedBranch(branchRoot string) bool {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
 	return err == nil && meta.PreparationKind == adapter.PreparationMaterialized

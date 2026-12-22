@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -346,7 +348,11 @@ func HasBranchChangesSinceCheckpoint(ctx context.Context, branchRoot string) (ha
 	if err != nil {
 		return false, false, true, err
 	}
-	changed, err := rec.layered.publisher.HasChangesSinceParent(ctx, prevCP)
+	gitState, err := inspectPrivateGitState(ctx, rec.layered.services.privateGit, rec.layered.viewID)
+	if err != nil {
+		return false, prevCP != "", true, err
+	}
+	changed, err := rec.layered.publisher.HasChangesSinceParent(ctx, prevCP, gitState)
 	if err != nil {
 		return false, prevCP != "", true, err
 	}
@@ -441,7 +447,11 @@ func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, ch
 		if err := mgr.ExportCheckpointObjects(ctx, viewID, state, checkpoint.CheckpointGitObjectsDir(storeDir, checkpointID, "")); err != nil {
 			return checkpoint.PrivateGitSnapshot{}, err
 		}
-		snapshot.HeadRef, snapshot.Refs, snapshot.RetainedObjects = state.HeadSymbolic, state.Refs, state.Artifact.ReachableOIDs
+		headRef := state.HeadSymbolic
+		if headRef == "" {
+			headRef = state.HeadOID
+		}
+		snapshot.HeadRef, snapshot.Refs, snapshot.IndexDigest, snapshot.RetainedObjects = headRef, state.Refs, sha256HexOrEmpty(state.Artifact.IndexBytes), state.Artifact.ReachableOIDs
 	}
 	for _, secondary := range mgr.SecondaryViews(viewID) {
 		if metrics, initialized := mgr.RepoMetrics(secondary, "."); !initialized || metrics.State != privategit.StateReady {
@@ -458,10 +468,63 @@ func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, ch
 		if snapshot.Roots == nil {
 			snapshot.Roots = map[string]checkpoint.RootGitRefs{}
 		}
-		snapshot.Roots[rootID] = checkpoint.RootGitRefs{HeadRef: state.HeadSymbolic, Refs: state.Refs}
+		secHead := state.HeadSymbolic
+		if secHead == "" {
+			secHead = state.HeadOID
+		}
+		snapshot.Roots[rootID] = checkpoint.RootGitRefs{HeadRef: secHead, Refs: state.Refs, IndexDigest: sha256HexOrEmpty(state.Artifact.IndexBytes)}
 		snapshot.RetainedObjects = append(snapshot.RetainedObjects, state.Artifact.ReachableOIDs...)
 	}
 	return snapshot, nil
+}
+
+func sha256HexOrEmpty(data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func inspectPrivateGitState(ctx context.Context, mgr *privategit.Manager, viewID string) (*checkpoint.GitChangeState, error) {
+	if mgr == nil {
+		return nil, nil
+	}
+	out := &checkpoint.GitChangeState{}
+	hasAny := false
+	if state, ok, err := mgr.InspectGitState(ctx, viewID); err != nil {
+		return nil, err
+	} else if ok {
+		hasAny = true
+		out.Snapshot.HeadRef = state.HeadRef
+		out.Snapshot.Refs = state.Refs
+		out.Snapshot.IndexDigest = state.IndexDigest
+		out.ChangedFromInitial = out.ChangedFromInitial || state.ChangedFromInitial
+	}
+	for _, secondary := range mgr.SecondaryViews(viewID) {
+		state, ok, err := mgr.InspectGitState(ctx, secondary)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		hasAny = true
+		rootID := strings.TrimPrefix(secondary, viewID+"-")
+		if out.Snapshot.Roots == nil {
+			out.Snapshot.Roots = map[string]checkpoint.RootGitRefs{}
+		}
+		out.Snapshot.Roots[rootID] = checkpoint.RootGitRefs{
+			HeadRef:     state.HeadRef,
+			Refs:        state.Refs,
+			IndexDigest: state.IndexDigest,
+		}
+		out.ChangedFromInitial = out.ChangedFromInitial || state.ChangedFromInitial
+	}
+	if !hasAny {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // PathInvalidator drops what a mounted view's kernel cache holds for one path.

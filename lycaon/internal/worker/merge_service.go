@@ -32,6 +32,7 @@ const (
 	OverlayPromoteResolutionsRequiredCode = "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED"
 	OverlayPromoteSyntaxUnhealthyCode     = "OVERLAY_PROMOTE_SYNTAX_UNHEALTHY"
 	OverlayRejectWorkerWorkingCode        = "OVERLAY_REJECT_WORKER_WORKING"
+	OverlayParentRejectedCode             = "OVERLAY_PARENT_REJECTED"
 )
 
 // mergeHostPurpose names the Git a merge operation runs: the coordinator
@@ -55,6 +56,9 @@ type MergeStore interface {
 	// LaterRounds reports the worker's later rounds carrying this job's
 	// changes: those whose changes are pending, and whether one still runs.
 	LaterRounds(ctx context.Context, jobID string) (pending []string, working bool, err error)
+	// RejectedCheckpointAncestor reports whether checkpointID belongs to a
+	// rejected or orphaned result in sessionID, and returns its job ID when so.
+	RejectedCheckpointAncestor(ctx context.Context, sessionID, checkpointID string) (jobID string, rejected bool, err error)
 	CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error
 	ClearWorkerWorkspace(ctx context.Context, jobID string) error
 }
