@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	mathrand "math/rand"
+	"runtime/debug"
 	"sync"
 
 	"github.com/tetratelabs/wazero"
@@ -36,14 +37,28 @@ func AuditModuleImports(ctx context.Context, wasmBytes []byte, policy []WasmImpo
 	if len(wasmBytes) == 0 {
 		return nil, fmt.Errorf("audit module imports: empty wasm binary")
 	}
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter())
-	defer func() { _ = rt.Close(context.WithoutCancel(ctx)) }()
+	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter().WithDebugInfoEnabled(false))
+	defer func() {
+		_ = rt.Close(context.WithoutCancel(ctx))
+		if len(wasmBytes) > 1<<20 {
+			debug.FreeOSMemory()
+		}
+	}()
 
 	compiled, err := rt.CompileModule(ctx, wasmBytes)
 	if err != nil {
 		return nil, fmt.Errorf("compile wasm for import audit: %w", err)
 	}
-	return AuditCompiledModule(compiled, policy), nil
+	imports := compiled.ImportedFunctions()
+	observed := make([]WasmImportSpec, 0, len(imports))
+	for _, fn := range imports {
+		modName, fnName, ok := fn.Import()
+		if !ok {
+			continue
+		}
+		observed = append(observed, WasmImportSpec{Module: modName, Name: fnName, Kind: "func"})
+	}
+	return AuditObservedImports(observed, policy), nil
 }
 
 // NewConfiguredRuntime constructs the explicitly requested backend (or

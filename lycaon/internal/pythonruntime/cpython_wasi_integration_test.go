@@ -8,13 +8,49 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+type sharedCPythonKey struct {
+	imageDir     string
+	useBootstrap bool
+}
+
+type sharedCPythonEntry struct {
+	rt          *WazeroRuntime
+	manifest    *ImageManifest
+	imageDir    string
+	scratchRoot string
+}
+
+var (
+	sharedCPythonMu sync.Mutex
+	sharedCPython   = map[sharedCPythonKey]*sharedCPythonEntry{}
+)
+
+func closeSharedCPythonRuntimes() {
+	sharedCPythonMu.Lock()
+	for k, entry := range sharedCPython {
+		_ = entry.rt.Close(context.Background())
+		_ = os.RemoveAll(entry.scratchRoot)
+		delete(sharedCPython, k)
+	}
+	sharedCPythonMu.Unlock()
+	debug.FreeOSMemory()
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	closeSharedCPythonRuntimes()
+	os.Exit(code)
+}
 
 func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *ImageManifest, string) {
 	t.Helper()
@@ -22,7 +58,34 @@ func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *I
 	if imageDir == "" {
 		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping real CPython/WASI integration test")
 	}
+	t.Cleanup(debug.FreeOSMemory)
 
+	key := sharedCPythonKey{imageDir: imageDir, useBootstrap: useBootstrap}
+	sharedCPythonMu.Lock()
+	defer sharedCPythonMu.Unlock()
+	if entry, ok := sharedCPython[key]; ok {
+		return entry.rt, entry.manifest, entry.imageDir
+	}
+
+	scratchRoot, err := makeSharedCPythonScratchDir()
+	testutil.FailErr(t, "create shared scratch root", err)
+
+	rt, manifest := newRealCPythonRuntime(t, imageDir, scratchRoot, useBootstrap)
+	sharedCPython[key] = &sharedCPythonEntry{
+		rt:          rt,
+		manifest:    manifest,
+		imageDir:    imageDir,
+		scratchRoot: scratchRoot,
+	}
+	return rt, manifest, imageDir
+}
+
+func makeSharedCPythonScratchDir() (string, error) {
+	return os.MkdirTemp("", "pw-cpython-shared-scratch-*")
+}
+
+func newRealCPythonRuntime(t *testing.T, imageDir, scratchRoot string, useBootstrap bool) (*WazeroRuntime, *ImageManifest) {
+	t.Helper()
 	manifestPath := filepath.Join(imageDir, "image-manifest.json")
 	manifest, err := LoadImageManifest(manifestPath)
 	testutil.FailErr(t, "load real image manifest", err)
@@ -40,13 +103,15 @@ func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *I
 		Manifest:            manifest,
 		EnforceImportAudit:  true,
 		UseTrustedBootstrap: useBootstrap,
-		ScratchRoot:         t.TempDir(),
+		ScratchRoot:         scratchRoot,
 		Clock:               NewSystemClock(),
 		Entropy:             CryptoEntropy{},
 	})
-	testutil.FailErr(t, "create wazero runtime for real CPython/WASI", err)
-	t.Cleanup(func() { _ = rt.Close(context.Background()) })
-	return rt, manifest, imageDir
+	if err != nil {
+		_ = os.RemoveAll(scratchRoot)
+		testutil.FailErr(t, "create wazero runtime for real CPython/WASI", err)
+	}
+	return rt, manifest
 }
 
 func TestCPythonWASIManifestAndImportAudit(t *testing.T) {
@@ -68,6 +133,7 @@ func TestCPythonWASITrustedBootstrapCompletionAndAbruptExit(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("normal completion", func(t *testing.T) {
+		t.Cleanup(debug.FreeOSMemory)
 		var stdout bytes.Buffer
 		ws := newMemWorkspaceAdapter(nil)
 		res, err := rt.Execute(ctx, Invocation{
@@ -298,6 +364,7 @@ func TestCPythonWASILoopCancellationAndBundledPackages(t *testing.T) {
 	})
 
 	t.Run("bundled packages execute through WazeroRuntime", func(t *testing.T) {
+		t.Cleanup(debug.FreeOSMemory)
 		var stdout bytes.Buffer
 		ws := newMemWorkspaceAdapter(nil)
 		res, err := rt.Execute(ctx, Invocation{
@@ -343,48 +410,6 @@ print("ALL_BUNDLED_OK")
 		}
 		if strings.TrimSpace(stdout.String()) != "ALL_BUNDLED_OK" {
 			t.Fatalf("stdout = %q, want ALL_BUNDLED_OK", stdout.String())
-		}
-	})
-
-	t.Run("deterministic Wasm fuel stops pure-Python loop without timeout", func(t *testing.T) {
-		ws := newMemWorkspaceAdapter(nil)
-		res, err := rt.Execute(ctx, Invocation{
-			ExecutionID: "cpython-fuel-py-loop",
-			Mode:        ModeCode,
-			Code:        "while True:\n    pass\n",
-			Workspace:   ws,
-			Limits: ResourceLimits{
-				MaxGuestWork: 2_000_000,
-				Timeout:      120 * time.Second,
-			},
-		})
-		testutil.FailErr(t, "execute fuel-bounded python loop", err)
-		if res.CleanCompletion {
-			t.Fatal("expected CleanCompletion=false on fuel exhaustion")
-		}
-		if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
-			t.Fatalf("expected StopWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
-		}
-	})
-
-	t.Run("deterministic Wasm fuel stops compiled C regex backtracking without timeout", func(t *testing.T) {
-		ws := newMemWorkspaceAdapter(nil)
-		res, err := rt.Execute(ctx, Invocation{
-			ExecutionID: "cpython-fuel-c-regex",
-			Mode:        ModeCode,
-			Code:        "import re\nre.match(r'(a+)+b', 'a' * 28 + 'c')\n",
-			Workspace:   ws,
-			Limits: ResourceLimits{
-				MaxGuestWork: 3_000_000,
-				Timeout:      120 * time.Second,
-			},
-		})
-		testutil.FailErr(t, "execute fuel-bounded C regex", err)
-		if res.CleanCompletion {
-			t.Fatal("expected CleanCompletion=false on C regex fuel exhaustion")
-		}
-		if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
-			t.Fatalf("expected StopWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
 		}
 	})
 }
@@ -638,7 +663,8 @@ def test_fixtures(tmp_path, monkeypatch, caplog):
 }
 
 func TestCPythonWASIInterruptibleSleep(t *testing.T) {
-	rt, _, _ := loadRealCPythonRuntime(t, true)
+	rt, _, imageDir := loadRealCPythonRuntime(t, true)
+	t.Cleanup(closeSharedCPythonRuntimes)
 	ctx := context.Background()
 
 	t.Run("short time.sleep succeeds", func(t *testing.T) {
@@ -683,6 +709,58 @@ func TestCPythonWASIInterruptibleSleep(t *testing.T) {
 					t.Fatalf("interrupted sleep took %v, expected prompt cancellation", elapsed)
 				}
 			})
+		}
+	})
+
+	// Release the shared unmetered runtime before compiling the fuel-metered
+	// variant so two 30 MB CPython Wasm runtimes never overlap in memory.
+	closeSharedCPythonRuntimes()
+	meteredRT, _ := newRealCPythonRuntime(t, imageDir, t.TempDir(), true)
+	t.Cleanup(func() {
+		_ = meteredRT.Close(context.Background())
+		debug.FreeOSMemory()
+	})
+
+	t.Run("deterministic Wasm fuel stops pure-Python loop without timeout", func(t *testing.T) {
+		t.Cleanup(debug.FreeOSMemory)
+		ws := newMemWorkspaceAdapter(nil)
+		res, err := meteredRT.Execute(ctx, Invocation{
+			ExecutionID: "cpython-fuel-py-loop",
+			Mode:        ModeCode,
+			Code:        "while True:\n    pass\n",
+			Workspace:   ws,
+			Limits: ResourceLimits{
+				MaxGuestWork: 2_000_000,
+				Timeout:      120 * time.Second,
+			},
+		})
+		testutil.FailErr(t, "execute fuel-bounded python loop", err)
+		if res.CleanCompletion {
+			t.Fatal("expected CleanCompletion=false on fuel exhaustion")
+		}
+		if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
+			t.Fatalf("expected StopWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
+		}
+	})
+
+	t.Run("deterministic Wasm fuel stops compiled C regex backtracking without timeout", func(t *testing.T) {
+		ws := newMemWorkspaceAdapter(nil)
+		res, err := meteredRT.Execute(ctx, Invocation{
+			ExecutionID: "cpython-fuel-c-regex",
+			Mode:        ModeCode,
+			Code:        "import re\nre.match(r'(a+)+b', 'a' * 28 + 'c')\n",
+			Workspace:   ws,
+			Limits: ResourceLimits{
+				MaxGuestWork: 3_000_000,
+				Timeout:      120 * time.Second,
+			},
+		})
+		testutil.FailErr(t, "execute fuel-bounded C regex", err)
+		if res.CleanCompletion {
+			t.Fatal("expected CleanCompletion=false on C regex fuel exhaustion")
+		}
+		if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
+			t.Fatalf("expected StopWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
 		}
 	})
 }

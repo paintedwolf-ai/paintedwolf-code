@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"testing"
 	"time"
 
@@ -28,7 +29,12 @@ func TestCPythonWASISleepDeadlineDiscardsStagedWrite(t *testing.T) {
 				Backend: backend, ImageDir: image, EngineDir: engine, ReceiptSink: receipts, ScratchRoot: t.TempDir(),
 			})
 			testutil.FailErr(t, "create service", err)
-			t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close(context.Background())) })
+			t.Cleanup(func() {
+				testutil.FailErr(t, "close service", service.Close(context.Background()))
+				if backend == pythonruntime.BackendWazeroCompiler {
+					debug.FreeOSMemory()
+				}
+			})
 			roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: root}}
 			// The reference backend compiles its metered module on the first run.
 			// Budget that setup separately from the interrupted guest invocation.
