@@ -366,6 +366,15 @@ fn checkout_authority_is_scoped_and_never_reuses_or_replaces_cached_project_root
         body["roots"] = vec![selected, unrelated].into();
         engine.projects.lock().unwrap().insert(route.clone(), body.to_string());
     };
+    let seq = cache.inner.lock().unwrap().invalidation_seq;
+    assert!(cache.roots_for_project(&sidecar, "proj", Some(&checkout)).is_err());
+    assert_eq!(cache.inner.lock().unwrap().invalidation_seq, seq);
+    assert_eq!(
+        cache.roots_for_project_with(&sidecar, "proj", None, |_, _, _| {
+            panic!("checkout failure evicted attached roots")
+        }).unwrap(),
+        attached
+    );
     publish(&checkout);
     let scoped = cache.roots_for_project(&sidecar, "proj", Some(&checkout)).unwrap();
     assert_eq!(scoped, vec![linked.path().to_string_lossy().to_string()]);

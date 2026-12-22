@@ -25,7 +25,7 @@ struct CacheState {
     watcher_endpoint: Option<(u16, u64)>,
     watcher_connected: bool,
     /// Monotonically incremented on every endpoint swap, SSE connection state
-    /// transition, project-change event, or lookup error so an in-flight GET
+    /// transition, project-change event, or attached-root error so an in-flight GET
     /// can never repopulate the cache with or return stale roots.
     invalidation_seq: u64,
     entries: HashMap<String, Vec<String>>,
@@ -177,8 +177,13 @@ impl ProjectRootsCache {
                 }
                 Err(err) => {
                     let mut state = self.inner.lock().unwrap();
-                    state.entries.remove(project_id);
-                    state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
+                    if worktree_id.is_none()
+                        && state.endpoint == Some(endpoint)
+                        && state.invalidation_seq == seq_before
+                    {
+                        state.entries.remove(project_id);
+                        state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
+                    }
                     return Err(err);
                 }
             }
