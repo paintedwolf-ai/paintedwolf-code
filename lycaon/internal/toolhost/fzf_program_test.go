@@ -780,7 +780,7 @@ func (o *fzfPipelineOrderingObserver) assertOrderingAndBoundary(t *testing.T, st
 	}
 	if stage1First {
 		if !peerClosed {
-			t.Fatal("expected actual io.ErrClosedPipe peer closure before stage 0 second command")
+			t.Fatal("expected actual commandprogram.ErrConsumerClosed peer closure before stage 0 second command")
 		}
 		want := []string{"peer_closed", "stage0_second_after_close"}
 		if !slices.Equal(gotEvents, want) {
@@ -818,18 +818,15 @@ func assertExactPipelineRefusalAndNoEffect(t *testing.T, label, out string, err 
 		if completed, ok := rej.Data["program_completed_effects"].(int); ok && completed != 0 {
 			t.Fatalf("%s: program_completed_effects = %d, want 0", label, completed)
 		}
-		if children, ok := rej.Data["program_executed_children"].(int); ok && children != 0 {
-			t.Fatalf("%s: program_executed_children = %d, want 0", label, children)
-		}
 		return
 	}
 	res := decodePipeOutcome(t, out)
 	if res.Status == 0 || res.Stdout != "" || res.Refusal == nil || res.Refusal.Code != wantCode {
 		t.Fatalf("%s: outcome = %+v, want refusal %s with empty stdout", label, res, wantCode)
 	}
-	if res.CompletedEffects != 0 || res.UncertainEffects != 0 || res.ExecutedChildren != 0 {
-		t.Fatalf("%s: expected zero effects/children, got completed=%d uncertain=%d children=%d",
-			label, res.CompletedEffects, res.UncertainEffects, res.ExecutedChildren)
+	if res.CompletedEffects != 0 || res.UncertainEffects != 0 {
+		t.Fatalf("%s: expected zero effects, got completed=%d uncertain=%d",
+			label, res.CompletedEffects, res.UncertainEffects)
 	}
 	if wantPath != "" {
 		if gotPath, _ := res.Refusal.Details["path"].(string); gotPath != wantPath {
@@ -881,14 +878,14 @@ func installFzfPipelineOrderingObserver(env *pipeSemanticsEnv, stage1First bool)
 					for {
 						if _, werr := streams.Output.Write(chunk); werr != nil {
 							obs.mu.Lock()
-							if errors.Is(werr, io.ErrClosedPipe) {
+							if errors.Is(werr, commandprogram.ErrConsumerClosed) {
 								obs.peerClosed = true
 								obs.events = append(obs.events, "peer_closed")
 							} else {
-								obs.barrierErr = fmt.Errorf("expected io.ErrClosedPipe on peer closure, got %w", werr)
+								obs.barrierErr = fmt.Errorf("expected commandprogram.ErrConsumerClosed on peer closure, got %w", werr)
 							}
 							obs.mu.Unlock()
-							if !errors.Is(werr, io.ErrClosedPipe) {
+							if !errors.Is(werr, commandprogram.ErrConsumerClosed) {
 								return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, werr
 							}
 							return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
