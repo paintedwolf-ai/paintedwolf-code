@@ -25,12 +25,10 @@ type workspaceSession struct {
 	observer               pythonruntime.OperationObserver
 	reader                 *shell.Reader
 	copyState              *shell.CopyState
-	connectionID, cursorID string
-	cursor                 *shell.Cursor
-	refusals               map[string]error
-	unhandledRefusal       error
-	terminalReported       bool
-	usage                  WorkspaceUsage
+	connectionID, cursorID  string
+	cursor                  *shell.Cursor
+	observedRecordsRefusals []error
+	usage                   WorkspaceUsage
 }
 
 func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {
@@ -112,19 +110,6 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	switch {
 	case s.usage.Requests > 32768:
 		err = errWorkspace
-	case s.terminalReported:
-		// A subsequent workspace request proves the process did not terminate
-		// at the reported exception boundary; revoke causal attribution.
-		s.unhandledRefusal = nil
-		err = errWorkspace
-	case err == nil && req.Action == "terminal_refusal":
-		if refErr, ok := s.refusals[req.Refusal]; ok {
-			s.unhandledRefusal = refErr
-			s.terminalReported = true
-			_ = s.closeReader()
-		} else {
-			err = errWorkspace
-		}
 	default:
 		if validateErr := s.access.Validate(s.ctx); validateErr != nil {
 			// Root or authority revocation ends any open cursor immediately so no
@@ -153,13 +138,8 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	if err != nil {
 		isError = true
 		s.usage.Refused++
-		var refusalToken string
-		if isRecordsRefusal(err) && len(s.refusals) < shell.MaxStatements {
-			if s.refusals == nil {
-				s.refusals = map[string]error{}
-			}
-			refusalToken = workspaceID()
-			s.refusals[refusalToken] = err
+		if isRecordsRefusal(err) && len(s.observedRecordsRefusals) < shell.MaxStatements {
+			s.observedRecordsRefusals = append(s.observedRecordsRefusals, err)
 		}
 		reason := s.access.Refusal(err)
 		var code string
@@ -171,7 +151,7 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 			reason = "partial"
 			code = ""
 		}
-		reply = workspaceReply{Error: reason, Code: code, Refusal: refusalToken}
+		reply = workspaceReply{Error: reason, Code: code}
 		guard = nil
 	}
 	data, err := json.Marshal(reply)

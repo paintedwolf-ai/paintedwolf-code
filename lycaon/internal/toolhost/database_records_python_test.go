@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -245,4 +246,34 @@ func equalFactValue(a, b any) bool {
 		return slices.Equal(as, bs)
 	}
 	return a == b
+}
+
+// TestPythonObservedRefusalsWithholdCausalTerminalStop verifies at the response
+// boundary that host-observed records refusals never synthesize a causal
+// terminal stop, while host-proven latched CopyRefused does.
+func TestPythonObservedRefusalsWithholdCausalTerminalStop(t *testing.T) {
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	var tc tools.ToolContext
+	tc.Identity.SessionID = "sess-obs"
+	tc.Identity.Agent = "records-parity"
+	tc.Host.Databases = frame
+
+	obsResp := &portablepython.ToolResponse{
+		ExitCode: 1,
+		ObservedRecordsRefusals: []error{
+			&recordrelations.FilterRequiredError{Relation: recordrelations.ObservationLines, Column: "handle_id"},
+		},
+	}
+	if tr, code := resolvePythonTerminalReject(obsResp, tc, f.Boundary); tr != nil || code != "" {
+		t.Fatalf("observed records refusal synthesized causal stop: tr=%+v code=%q", tr, code)
+	}
+
+	copyResp := &portablepython.ToolResponse{
+		ExitCode:    0,
+		CopyRefused: &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "notes"},
+	}
+	tr, code := resolvePythonTerminalReject(copyResp, tc, f.Boundary)
+	if tr == nil || code != "COMMAND_RECORDS_COPY_REFUSED" || tr.DatabaseRecovery == nil {
+		t.Fatalf("host-proven CopyRefused stop = (%+v, %q), want COMMAND_RECORDS_COPY_REFUSED with DatabaseRecovery", tr, code)
+	}
 }
