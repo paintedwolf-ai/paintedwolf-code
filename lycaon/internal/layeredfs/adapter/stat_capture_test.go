@@ -415,21 +415,14 @@ func TestReconcileCoreEntriesAlignsPrivateEntriesAndWhiteouts(t *testing.T) {
 	testutil.FailErr(t, "write keep", os.WriteFile(filepath.Join(source, "keep.txt"), []byte("base"), 0o644))
 	testutil.FailErr(t, "write gone", os.WriteFile(filepath.Join(source, "gone.txt"), []byte("original"), 0o644))
 
-	eager := NewEagerCopyAdapter()
-	view, err := eager.Prepare(t.Context(), PrepareRequest{
-		ViewID:     "reconcile-core",
-		RuntimeDir: t.TempDir(),
-		Grants:     []RootGrant{{RootID: "repo", SourcePath: source, IsPrimary: true}},
-	})
-	testutil.FailErr(t, "prepare", err)
-	defer func() { _ = eager.Release(t.Context(), view) }()
+	adp, view := prepareClonedView(t, "reconcile-core", source)
 
 	// Baseline scan records initial disk stats so gone.txt is not visited on the next scan.
-	testutil.FailErr(t, "initial sync", SyncWorkspaceChanges(t.Context(), view))
+	captureView(t, adp, "reconcile-core")
 
 	// Seed Core with nested private entries absent from disk (two depths + sibling tie-break)
 	// and a whiteout for gone.txt even though gone.txt remains untouched on disk.
-	_, err = view.Core.Mkdir(layeredfs.QualifiedPath{RootID: "repo", Rel: "extra"}, 0o755)
+	_, err := view.Core.Mkdir(layeredfs.QualifiedPath{RootID: "repo", Rel: "extra"}, 0o755)
 	testutil.FailErr(t, "mkdir extra", err)
 	_, err = view.Core.Mkdir(layeredfs.QualifiedPath{RootID: "repo", Rel: "extra/deep"}, 0o755)
 	testutil.FailErr(t, "mkdir extra/deep", err)
@@ -441,7 +434,7 @@ func TestReconcileCoreEntriesAlignsPrivateEntriesAndWhiteouts(t *testing.T) {
 	testutil.FailErr(t, "write extra/deep/c.txt", err)
 	testutil.FailErr(t, "whiteout gone.txt", view.Core.Unlink(layeredfs.QualifiedPath{RootID: "repo", Rel: "gone.txt"}, false))
 
-	testutil.FailErr(t, "reconcile sync", SyncWorkspaceChanges(t.Context(), view))
+	captureView(t, adp, "reconcile-core")
 
 	changes, err := view.Core.EnumerateChanges(false)
 	testutil.FailErr(t, "enumerate", err)
