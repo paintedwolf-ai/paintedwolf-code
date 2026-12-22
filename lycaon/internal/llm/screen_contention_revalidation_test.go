@@ -1416,19 +1416,11 @@ func (s *admissionSpyProvider) streamAdmitted(ctx context.Context, req modelcall
 	return ch, err
 }
 
-func attachAdmissionSpy(t *testing.T, decorated modelcall.Provider) *admissionSpyProvider {
+func attachAdmissionSpy(t *testing.T, screened modelcall.Provider) *admissionSpyProvider {
 	t.Helper()
-	lp, ok := decorated.(*lifecycleProvider)
+	sp, ok := screened.(*secretScreenedProvider)
 	if !ok {
-		t.Fatalf("decorated provider type = %T, want *lifecycleProvider", decorated)
-	}
-	tp, ok := lp.Provider.(*thinkingPolicyProvider)
-	if !ok {
-		t.Fatalf("lifecycle inner type = %T, want *thinkingPolicyProvider", lp.Provider)
-	}
-	sp, ok := tp.Provider.(*secretScreenedProvider)
-	if !ok {
-		t.Fatalf("thinking inner type = %T, want *secretScreenedProvider", tp.Provider)
+		t.Fatalf("foreground input type = %T, want *secretScreenedProvider", screened)
 	}
 	spy := &admissionSpyProvider{Provider: sp.inner}
 	sp.inner = spy
@@ -1486,14 +1478,15 @@ func TestDispatchAdmissionNoAdmissionAttachedWaitsForLane(t *testing.T) {
 			reg := newScreenTestRegistry(t, NewModelSecretScreen(modelScreenMatcher(t), nil), driver)
 			plane := NewUtilityPlane()
 			reg.SetUtilityPlane(plane)
-			reg.SetForegroundDecorator((&Service{}).WrapForegroundProvider)
+			var spy *admissionSpyProvider
+			reg.SetForegroundDecorator(func(screened modelcall.Provider) modelcall.Provider {
+				if tc.observeSpy {
+					spy = attachAdmissionSpy(t, screened)
+				}
+				return (&Service{}).WrapForegroundProvider(screened)
+			})
 			decorated, err := reg.Get(driver.ID())
 			testutil.FailErr(t, "get decorated", err)
-
-			var spy *admissionSpyProvider
-			if tc.observeSpy {
-				spy = attachAdmissionSpy(t, decorated)
-			}
 
 			releaseLane, err := plane.acquireForeground(t.Context(), decorated)
 			testutil.FailErr(t, "hold lane", err)
