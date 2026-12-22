@@ -158,8 +158,9 @@ func (b *serveBuilder) resolveStableWorkerID(ctx context.Context, tctx tools.Too
 	}
 	if sessID := strings.TrimSpace(tctx.Identity.SessionID); sessID != "" {
 		if w, err := b.workerRuntime.Records.Self(ctx, workerrecords.Actor{
-			SessionID: sessID,
-			Role:      workerrecords.RoleWorker,
+			SessionID:   sessID,
+			Role:        workerrecords.RoleWorker,
+			PrincipalID: sessID,
 		}); err == nil && strings.TrimSpace(w.ID) != "" {
 			return strings.TrimSpace(w.ID)
 		}
