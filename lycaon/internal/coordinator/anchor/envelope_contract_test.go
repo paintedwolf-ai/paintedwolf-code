@@ -226,7 +226,7 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		// The worker round frame names its round, what it carries and, on a
 		// later round, its starting point and earlier results.
 		"round": true, "has_brief": true, "instruction_count": true,
-		"workspace": true, "prior_change": true, "earlier_results": true, "elisions": true,
+		"workspace": true, "prior_change": true, "earlier_results": true,
 	}
 	entries, err := config.List(config.PlatformGuidance)
 	testutil.FailErr(t, "readdir kicks", err)
@@ -245,7 +245,7 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 			// Skip syntax names and local loop bindings.
 			if len(v) <= 2 || v == "forloop" || v == "after" || v == "new_primary" ||
 				v == "attempt" || v == "max_attempts" || v == "drafted_synthesis" || v == "reason_text" ||
-				v == "issue" || v == "offender" || v == "target" || v == "note" || v == "id" || v == "include" || v == "endif" || v == "endfor" || v == "elif" || v == "else" {
+				v == "issue" || v == "offender" || v == "target" || v == "id" || v == "include" || v == "endif" || v == "endfor" || v == "elif" || v == "else" {
 				continue
 			}
 			if !allowed[v] {

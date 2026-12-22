@@ -25,28 +25,27 @@ type WorkerRoundFrame struct {
 	EarlierResults []string
 }
 
-// RenderWorkerCharter bounds and renders one worker charter through the pack's
-// worker-charter template, returning the rendered text and any cut lists.
-func RenderWorkerCharter(ctx context.Context, renderer *prompts.InjectRenderer, charter api.WorkerTaskCharter) (string, []CutList, error) {
-	bounded, elisions := boundWorkerCharter(charter)
-	rows := spawn.CharterRows(bounded)
+// RenderWorkerCharter renders one worker charter whole through the pack's
+// worker-charter template.
+func RenderWorkerCharter(ctx context.Context, renderer *prompts.InjectRenderer, charter api.WorkerTaskCharter) (string, error) {
+	rows := spawn.CharterRows(trimWorkerCharter(charter))
 	if len(rows) == 0 {
-		return "", nil, nil
+		return "", nil
 	}
 	if renderer == nil {
-		return "", nil, fmt.Errorf("worker charter inject renderer not configured")
+		return "", fmt.Errorf("worker charter inject renderer not configured")
 	}
 	rendered, err := anchor.RenderInform(ctx, anchor.InjectWorkerCharter, anchor.MatchContext{Surface: "worker"}, renderer, map[string]any{"charter": rows})
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
-	return strings.TrimSpace(rendered), elisions, nil
+	return strings.TrimSpace(rendered), nil
 }
 
 // RenderWorkerRoundBlock renders host framing for the round and, as a
 // separate part, the charter and instructions the coordinator wrote.
 func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, frame WorkerRoundFrame) (WorkerMessagesBlock, error) {
-	brief, elisions, err := RenderWorkerCharter(ctx, renderer, frame.Charter)
+	brief, err := RenderWorkerCharter(ctx, renderer, frame.Charter)
 	if err != nil {
 		return WorkerMessagesBlock{}, fmt.Errorf("render worker round charter: %w", err)
 	}
@@ -59,7 +58,6 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerRound, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, map[string]any{
 		"round": frame.Ordinal, "has_brief": brief != "", "instruction_count": len(frame.Instructions),
 		"workspace": frame.Workspace, "prior_change": frame.PriorChange, "earlier_results": frame.EarlierResults,
-		"elisions": cutListRows(elisions),
 	})
 	if err != nil {
 		return WorkerMessagesBlock{}, fmt.Errorf("render worker round header: %w", err)

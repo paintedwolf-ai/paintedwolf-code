@@ -15,8 +15,6 @@ const (
 	MaxScopeFileOrientations = 24
 	// MaxScopePaths bounds the suggested paths restated to the worker.
 	MaxScopePaths = 64
-	// MaxCharterItems bounds one model-authored charter list.
-	MaxCharterItems = 24
 	// MaxForwardedAttachments bounds the attachments restated to the worker.
 	MaxForwardedAttachments = 24
 	// MaxRecordedVerdicts bounds the run's stamped review_loop verdicts carried
@@ -29,12 +27,8 @@ const (
 // renderCeiling is the hard limit every budget above must stay under.
 const renderCeiling = pongoplain.MaxCollectionItems
 
-// Closed-set list keys for worker-task-assignment and worker-round elisions.
+// Closed-set list keys for worker-task-assignment elisions.
 const (
-	CutListKnownFacts       = "known_facts"
-	CutListConstraints      = "constraints"
-	CutListDoneWhen         = "done_when"
-	CutListContextRefs      = "context_refs"
 	CutListScopePaths       = "scope_paths"
 	CutListAttachments      = "attachments"
 	CutListRecordedVerdicts = "recorded_verdicts"
@@ -56,11 +50,10 @@ const (
 
 // CutList names one shortened list and how much of it the reader sees.
 type CutList struct {
-	List       string
-	Subject    string
-	Supplement bool
-	Shown      int
-	Omitted    int
+	List    string
+	Subject string
+	Shown   int
+	Omitted int
 }
 
 // bound truncates items to budget and reports how many it dropped.
@@ -71,38 +64,29 @@ func bound[T any](items []T, budget int) ([]T, int) {
 	return items[:budget], len(items) - budget
 }
 
-// boundWorkerCharter trims and bounds every list on a charter and its optional
-// coordinator supplement, returning the bounded charter and one CutList fact
-// per shortened list.
-func boundWorkerCharter(c api.WorkerTaskCharter) (api.WorkerTaskCharter, []CutList) {
-	var elisions []CutList
-	boundList := func(list string, supplement bool, items []string) []string {
-		kept, elided := bound(trimWorkerCharterItems(items), MaxCharterItems)
-		if elided > 0 {
-			elisions = append(elisions, CutList{List: list, Supplement: supplement, Shown: len(kept), Omitted: elided})
-		}
-		return kept
-	}
+// trimWorkerCharter trims whitespace and drops empty entries on a charter and
+// its optional coordinator supplement without truncating any list.
+func trimWorkerCharter(c api.WorkerTaskCharter) api.WorkerTaskCharter {
 	out := api.WorkerTaskCharter{
 		Goal:          strings.TrimSpace(c.Goal),
 		SharedContext: c.SharedContext,
-		KnownFacts:    boundList(CutListKnownFacts, false, c.KnownFacts),
-		Constraints:   boundList(CutListConstraints, false, c.Constraints),
-		DoneWhen:      boundList(CutListDoneWhen, false, c.DoneWhen),
-		ContextRefs:   boundList(CutListContextRefs, false, c.ContextRefs),
+		KnownFacts:    trimWorkerCharterItems(c.KnownFacts),
+		Constraints:   trimWorkerCharterItems(c.Constraints),
+		DoneWhen:      trimWorkerCharterItems(c.DoneWhen),
+		ContextRefs:   trimWorkerCharterItems(c.ContextRefs),
 	}
 	if c.Supplement != nil {
 		supp := api.WorkerTaskCharter{
 			Goal:          strings.TrimSpace(c.Supplement.Goal),
 			SharedContext: c.Supplement.SharedContext,
-			KnownFacts:    boundList(CutListKnownFacts, true, c.Supplement.KnownFacts),
-			Constraints:   boundList(CutListConstraints, true, c.Supplement.Constraints),
-			DoneWhen:      boundList(CutListDoneWhen, true, c.Supplement.DoneWhen),
-			ContextRefs:   boundList(CutListContextRefs, true, c.Supplement.ContextRefs),
+			KnownFacts:    trimWorkerCharterItems(c.Supplement.KnownFacts),
+			Constraints:   trimWorkerCharterItems(c.Supplement.Constraints),
+			DoneWhen:      trimWorkerCharterItems(c.Supplement.DoneWhen),
+			ContextRefs:   trimWorkerCharterItems(c.Supplement.ContextRefs),
 		}
 		out.Supplement = &supp
 	}
-	return out, elisions
+	return out
 }
 
 func cutListRows(items []CutList) []map[string]any {
@@ -112,11 +96,10 @@ func cutListRows(items []CutList) []map[string]any {
 	rows := make([]map[string]any, len(items))
 	for i, item := range items {
 		row := map[string]any{
-			"list":       item.List,
-			"supplement": item.Supplement,
-			"shown":      item.Shown,
-			"omitted":    item.Omitted,
-			"total":      item.Shown + item.Omitted,
+			"list":    item.List,
+			"shown":   item.Shown,
+			"omitted": item.Omitted,
+			"total":   item.Shown + item.Omitted,
 		}
 		if item.Subject != "" {
 			row["subject"] = item.Subject

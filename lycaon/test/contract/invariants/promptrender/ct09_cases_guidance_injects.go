@@ -108,7 +108,7 @@ func workerCharterCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, 
 					DoneWhen:   []string{"Empty input returns error"},
 				}
 			}
-			text, _, err := inject.RenderWorkerCharter(ctx, e.inj, charter)
+			text, err := inject.RenderWorkerCharter(ctx, e.inj, charter)
 			if err != nil {
 				return guidanceRender{}, err
 			}
@@ -137,7 +137,7 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 		labels[i] = r.label
 	}
 	knobs := []casegen.Knob{
-		indexKnob("brief", []string{"has_brief", "elisions", "note.supplement", "note.list"}, []string{"brief", "none", "brief-cut"}),
+		indexKnob("brief", []string{"has_brief"}, []string{"brief", "none"}),
 		indexKnob("instructions", []string{"instruction_count"}, []string{"two", "none"}),
 		indexKnob("round", []string{"workspace", "prior_change", "earlier_results"}, labels),
 	}
@@ -149,29 +149,8 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 			if r.workspace != "" {
 				frame.Ordinal, frame.EarlierResults = 2, []string{"res-1"}
 			}
-			switch knobValue[int](knobs, set, "brief") {
-			case 0:
+			if knobValue[int](knobs, set, "brief") == 0 {
 				frame.Charter = api.WorkerTaskCharter{Goal: "Fix the parser."}
-			case 2:
-				over := func(prefix string) []string {
-					out := make([]string, inject.MaxCharterItems+1)
-					for i := range out {
-						out[i] = fmt.Sprintf("%s-%d", prefix, i)
-					}
-					return out
-				}
-				frame.Charter = api.WorkerTaskCharter{
-					Goal:        "Fix the parser.",
-					KnownFacts:  over("fact"),
-					Constraints: over("constraint"),
-					DoneWhen:    over("done"),
-					ContextRefs: over("ref"),
-					Supplement: &api.WorkerTaskCharter{
-						Goal:        "Check edge cases.",
-						Constraints: over("supp-constraint"),
-						DoneWhen:    []string{"Edge cases covered"},
-					},
-				}
 			}
 			if knobValue[int](knobs, set, "instructions") == 0 {
 				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}, {Worker: "coordinator", Seq: 2, Body: "Keep the API."}}
@@ -619,7 +598,7 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 		indexKnob("coverage", []string{"coverage_assignment", "coverage_required"}, []string{"none", "required", "optional"}),
 		indexKnob("paths", []string{"file_orientations", "file.symbols_elided"}, []string{"none", "file"}),
 		indexKnob("charter", []string{"charter", "part.supplement"}, []string{"minimal", "full-supplement"}),
-		indexKnob("elisions", []string{"elisions", "note.supplement", "note.list"}, []string{"none", "all"}),
+		indexKnob("elisions", []string{"elisions", "note.list"}, []string{"none", "all"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/worker-task-assignment", recipient: interactions.RecipientWorker, knobs: knobs,
@@ -662,15 +641,6 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 						out[i] = fmt.Sprintf("%s-%d", prefix, i)
 					}
 					return out
-				}
-				in.Charter.KnownFacts = over(inject.MaxCharterItems+1, "fact")
-				in.Charter.Constraints = over(inject.MaxCharterItems+1, "constraint")
-				in.Charter.DoneWhen = over(inject.MaxCharterItems+1, "done")
-				in.Charter.ContextRefs = over(inject.MaxCharterItems+1, "ref")
-				in.Charter.Supplement = &api.WorkerTaskCharter{
-					Goal:        "Supplement focus.",
-					Constraints: over(inject.MaxCharterItems+1, "supp-constraint"),
-					DoneWhen:    []string{"Supplement verified"},
 				}
 				in.ProjectDir = "../../../.."
 				in.Scope.Paths = append([]string{"pkg/api/types.generated.go"}, over(inject.MaxScopePaths, "pkg/path")...)

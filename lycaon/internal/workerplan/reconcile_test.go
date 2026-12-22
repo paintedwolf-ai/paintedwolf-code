@@ -6,8 +6,10 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerplan"
 )
@@ -41,6 +43,22 @@ func TestPlanningIsRefusedUntilTheBlueprintIsApprovedAndReady(t *testing.T) {
 	testutil.FailErr(t, "workers", err)
 	if len(workers) != 0 {
 		t.Fatalf("refused planning created %d workers", len(workers))
+	}
+}
+
+func TestPlanningRejectsBlueprintLegWithTooManyCriteria(t *testing.T) {
+	env := newPlanEnv(t)
+	checks := make([]string, spawn.MaxTaskCharterItems)
+	for i := range checks {
+		checks[i] = "go test ./pkg"
+	}
+	rawVerify, err := json.Marshal(checks)
+	testutil.FailErr(t, "marshal verify", err)
+	env.blueprintWith(featurePlan, `[{"id":"leg-1","title":"Schema","files":["internal/db/a.go"],"verify":`+string(rawVerify)+`}]`)
+	_, err = env.plan(t, "op-too-many", featurePlan)
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Data["reason"] != "brief_list_too_long" || reject.Data["field"] != "done_when" || reject.Data["max_items"] != spawn.MaxTaskCharterItems {
+		t.Fatalf("err = %v want brief_list_too_long naming done_when and max_items", err)
 	}
 }
 

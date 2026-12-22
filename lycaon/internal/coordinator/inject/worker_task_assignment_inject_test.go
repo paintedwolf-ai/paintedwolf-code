@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -210,7 +211,7 @@ func TestWorkerCharterValuesReachEveryReaderWholeAndOnce(t *testing.T) {
 		}
 	}
 
-	empty, _, err := RenderWorkerCharter(t.Context(), renderer, api.WorkerTaskCharter{})
+	empty, err := RenderWorkerCharter(t.Context(), renderer, api.WorkerTaskCharter{})
 	testutil.FailErr(t, "RenderWorkerCharter empty", err)
 	if empty != "" {
 		t.Fatalf("empty charter rendered %q", empty)
@@ -219,18 +220,18 @@ func TestWorkerCharterValuesReachEveryReaderWholeAndOnce(t *testing.T) {
 
 func TestCutListsCarryCountsThroughRealProducers(t *testing.T) {
 	renderer := testInjectRenderer(t)
-	facts := make([]string, MaxCharterItems+3)
-	for i := range facts {
-		facts[i] = fmt.Sprintf("fact-%03d", i)
+	paths := make([]string, MaxScopePaths+3)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("pkg/f%03d.go", i)
 	}
 	out, err := RenderWorkerTaskAssignment(t.Context(), renderer, WorkerTaskAssignmentInput{
 		Reader: testWorkerReader(t), SessionID: "sess-cut", ProjectDir: t.TempDir(),
-		Charter:   api.WorkerTaskCharter{Goal: "g", DoneWhen: []string{"d"}, KnownFacts: facts},
+		Charter:   api.WorkerTaskCharter{Goal: "g", DoneWhen: []string{"d"}},
 		AgentType: "implementer", WorkerJobID: "job-cut",
-		Scope: api.TaskScope{Mode: api.TaskScopeModeRead},
+		Scope: api.TaskScope{Mode: api.TaskScopeModeRead, Paths: paths},
 	})
 	testutil.FailErr(t, "RenderWorkerTaskAssignment", err)
-	for _, want := range []string{fmt.Sprintf("%d", MaxCharterItems), fmt.Sprintf("%d", MaxCharterItems+3), "3"} {
+	for _, want := range []string{fmt.Sprintf("%d", MaxScopePaths), fmt.Sprintf("%d", MaxScopePaths+3), "3"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("assignment missing cut-list count %q:\n%s", want, out)
 		}
@@ -251,45 +252,39 @@ func TestCutListsCarryCountsThroughRealProducers(t *testing.T) {
 	}
 }
 
-func TestRenderWorkerRoundBlockPreservesBriefWithLongCharterList(t *testing.T) {
+func TestRenderWorkerRoundBlockShowsAcceptedCharterWholeAndReturnsRenderErrors(t *testing.T) {
 	renderer := testInjectRenderer(t)
-	facts := make([]string, 260)
+	facts := make([]string, spawn.MaxTaskCharterItems)
 	for i := range facts {
 		facts[i] = fmt.Sprintf("f%d", i)
 	}
-	suppFacts := make([]string, MaxCharterItems+2)
-	for i := range suppFacts {
-		suppFacts[i] = fmt.Sprintf("sf%d", i)
-	}
-	block, err := RenderWorkerRoundBlock(t.Context(), renderer, "sess-long-list", WorkerRoundFrame{
+	block, err := RenderWorkerRoundBlock(t.Context(), renderer, "sess-max-list", WorkerRoundFrame{
 		Ordinal: 1,
 		Charter: api.WorkerTaskCharter{
 			Goal:       "keep the brief",
 			KnownFacts: facts,
 			DoneWhen:   []string{"done"},
-			Supplement: &api.WorkerTaskCharter{
-				Goal:       "keep the supplement",
-				KnownFacts: suppFacts,
-				DoneWhen:   []string{"supp done"},
-			},
 		},
 		Instructions: []WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "keep the instructions"}},
 	})
-	testutil.FailErr(t, "RenderWorkerRoundBlock", err)
-	if block.Header == "" || !strings.Contains(block.Messages, "keep the brief") || !strings.Contains(block.Messages, "keep the supplement") || !strings.Contains(block.Messages, "keep the instructions") {
-		t.Fatalf("long charter list dropped round block: header=%q messages=%q", block.Header, block.Messages)
+	testutil.FailErr(t, "RenderWorkerRoundBlock at limit", err)
+	if block.Header == "" || !strings.Contains(block.Messages, "keep the brief") || !strings.Contains(block.Messages, fmt.Sprintf("f%d", spawn.MaxTaskCharterItems-1)) || !strings.Contains(block.Messages, "keep the instructions") {
+		t.Fatalf("round block did not render full charter: header=%q messages=%q", block.Header, block.Messages)
 	}
-	for _, want := range []string{"260", fmt.Sprintf("%d", MaxCharterItems+2)} {
-		if !strings.Contains(block.Header, want) {
-			t.Fatalf("round header missing cut-list count %q:\n%s", want, block.Header)
-		}
+
+	tooMany := append(append([]string(nil), facts...), "overflow")
+	if _, err := RenderWorkerRoundBlock(t.Context(), renderer, "sess-overflow", WorkerRoundFrame{
+		Ordinal: 1,
+		Charter: api.WorkerTaskCharter{Goal: "overflow", KnownFacts: tooMany, DoneWhen: []string{"done"}},
+	}); err == nil {
+		t.Fatal("expected error when charter list exceeds template collection limit")
 	}
 	if _, err := RenderWorkerRoundBlock(t.Context(), nil, "sess-nil", WorkerRoundFrame{
 		Ordinal: 1, Charter: api.WorkerTaskCharter{Goal: "needs renderer"},
 	}); err == nil {
 		t.Fatal("expected error when rendering non-empty round block without renderer")
 	}
-	if _, _, err := RenderWorkerCharter(t.Context(), nil, api.WorkerTaskCharter{Goal: "needs renderer"}); err == nil {
+	if _, err := RenderWorkerCharter(t.Context(), nil, api.WorkerTaskCharter{Goal: "needs renderer"}); err == nil {
 		t.Fatal("expected error when rendering non-empty charter without renderer")
 	}
 }

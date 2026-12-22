@@ -3,11 +3,16 @@ package spawn
 import (
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // MaxTaskCharterRunes bounds the assignment retained from plan through dispatch.
 const MaxTaskCharterRunes = 4096
+
+// MaxTaskCharterItems bounds every list on a task charter to the template
+// engine's collection limit so an accepted charter always renders whole.
+const MaxTaskCharterItems = pongoplain.MaxCollectionItems
 
 func TaskCharterRunes(charter api.WorkerTaskCharter) int {
 	total := utf8.RuneCountInString(charter.Goal)
@@ -17,6 +22,34 @@ func TaskCharterRunes(charter api.WorkerTaskCharter) int {
 		}
 	}
 	return total
+}
+
+// CharterListTooLong reports the first list on charter (or its supplement)
+// whose length exceeds MaxTaskCharterItems.
+func CharterListTooLong(charter api.WorkerTaskCharter) (field string, count int, exceeded bool) {
+	check := func(c api.WorkerTaskCharter) (string, int, bool) {
+		for _, list := range []struct {
+			name  string
+			items []string
+		}{
+			{"known_facts", c.KnownFacts},
+			{"constraints", c.Constraints},
+			{"done_when", c.DoneWhen},
+			{"context_refs", c.ContextRefs},
+		} {
+			if len(list.items) > MaxTaskCharterItems {
+				return list.name, len(list.items), true
+			}
+		}
+		return "", 0, false
+	}
+	if name, n, over := check(charter); over {
+		return name, n, true
+	}
+	if charter.Supplement != nil {
+		return check(*charter.Supplement)
+	}
+	return "", 0, false
 }
 
 // CharterRows maps a worker task charter (and its optional coordinator

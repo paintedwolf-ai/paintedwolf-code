@@ -38,6 +38,15 @@ func parseTaskCharter(args map[string]any) (api.WorkerTaskCharter, error) {
 		Goal: goal, KnownFacts: knownFacts, Constraints: constraints,
 		DoneWhen: doneWhen, ContextRefs: contextRefs,
 	}
+	if field, count, over := spawn.CharterListTooLong(charter); over {
+		return api.WorkerTaskCharter{}, &toolrejection.ToolReject{
+			Code: "TOOL_ARGS_INVALID",
+			Data: map[string]any{
+				"field": "brief." + field, "tool": "task", "reason": "brief_list_too_long",
+				"count": count, "max_items": spawn.MaxTaskCharterItems,
+			},
+		}
+	}
 	if spawn.TaskCharterRunes(charter) > spawn.MaxTaskCharterRunes {
 		return api.WorkerTaskCharter{}, &toolrejection.ToolReject{
 			Code: "TOOL_ARGS_INVALID",
@@ -121,6 +130,15 @@ func plannedTaskCharter(planned *api.WorkerTaskCharter, args map[string]any) (ap
 		return parseTaskCharter(args)
 	}
 	charter := *planned
+	if field, count, over := spawn.CharterListTooLong(charter); over {
+		return charter, &toolrejection.ToolReject{
+			Code: "TOOL_ARGS_INVALID",
+			Data: map[string]any{
+				"field": "brief." + field, "tool": "task", "reason": "brief_list_too_long",
+				"count": count, "max_items": spawn.MaxTaskCharterItems,
+			},
+		}
+	}
 	if strings.TrimSpace(charter.Goal) == "" || len(charter.DoneWhen) == 0 || spawn.TaskCharterRunes(charter) > spawn.MaxTaskCharterRunes {
 		return charter, invalidTaskCharter("workflow_work_id", "invalid_planned_charter")
 	}

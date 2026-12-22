@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -85,6 +87,20 @@ func TestParseFanoutPlanArgsThreatModel(t *testing.T) {
 	}
 	if plan.ThreatModel != "CLI; local user; no auth" || plan.Rationale != "one surface" {
 		t.Fatalf("plan = %+v", plan)
+	}
+
+	tooMany := make([]any, spawn.MaxTaskCharterItems+1)
+	for i := range tooMany {
+		tooMany[i] = "c"
+	}
+	_, err = parseFanoutPlanArgs(map[string]any{
+		"legs": []any{
+			map[string]any{"agent_type": "security-reviewer", "subject": "Input", "prompt": "Map", "done_when": tooMany},
+		},
+	})
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" || reject.Data["field"] != "legs[0].done_when" || reject.Data["max_items"] != spawn.MaxTaskCharterItems {
+		t.Fatalf("err = %v want brief_list_too_long naming legs[0].done_when and max_items", err)
 	}
 }
 

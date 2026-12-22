@@ -27,4 +27,15 @@ func TestCharterRowsMapsPrimaryAndSupplement(t *testing.T) {
 	if len(rows) != 2 || rows[1]["goal"] != "extra" || rows[1]["supplement"] != true {
 		t.Fatalf("primary+supplement rows = %+v", rows)
 	}
+	if field, count, over := CharterListTooLong(primary); over || field != "" || count != 0 {
+		t.Fatalf("CharterListTooLong(valid) = (%q, %d, %v)", field, count, over)
+	}
+	overItems := make([]string, MaxTaskCharterItems+1)
+	if field, count, over := CharterListTooLong(api.WorkerTaskCharter{Goal: "g", Constraints: overItems}); !over || field != "constraints" || count != MaxTaskCharterItems+1 {
+		t.Fatalf("CharterListTooLong(primary) = (%q, %d, %v)", field, count, over)
+	}
+	withOverSupp := api.WorkerTaskCharter{Goal: "g", Supplement: &api.WorkerTaskCharter{Goal: "s", KnownFacts: overItems}}
+	if field, count, over := CharterListTooLong(withOverSupp); !over || field != "known_facts" || count != MaxTaskCharterItems+1 {
+		t.Fatalf("CharterListTooLong(supplement) = (%q, %d, %v)", field, count, over)
+	}
 }

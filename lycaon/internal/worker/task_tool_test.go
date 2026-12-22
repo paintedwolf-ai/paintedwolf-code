@@ -183,6 +183,23 @@ func TestTaskToolCapsAggregateBriefText(t *testing.T) {
 	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" || reject.Data["max_runes"] != spawn.MaxTaskCharterRunes {
 		t.Fatalf("err = %v want aggregate brief cap reject", err)
 	}
+
+	tooManyFacts := make([]any, spawn.MaxTaskCharterItems+1)
+	for i := range tooManyFacts {
+		tooManyFacts[i] = "f"
+	}
+	_, err = exec.Invoke(context.Background(), "task", map[string]any{
+		"agent_type": "implementer",
+		"brief": map[string]any{
+			"goal":        "short goal",
+			"known_facts": tooManyFacts,
+			"done_when":   []any{"done"},
+		},
+	}, toolContext("parent-1", dir))
+	reject = toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" || reject.Data["field"] != "brief.known_facts" || reject.Data["max_items"] != spawn.MaxTaskCharterItems {
+		t.Fatalf("err = %v want brief_list_too_long reject naming brief.known_facts and max_items", err)
+	}
 }
 
 var toolCalls atomic.Int64

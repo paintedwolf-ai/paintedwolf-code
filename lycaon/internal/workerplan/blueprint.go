@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -84,6 +85,16 @@ func (s *Service) PlanFromBlueprint(ctx context.Context, req SeedRequest) (SeedR
 	}
 	if err != nil {
 		return SeedResult{}, err
+	}
+	for _, leg := range legs {
+		if field, count, over := spawn.CharterListTooLong(api.WorkerTaskCharter{Goal: leg.Goal, DoneWhen: leg.Criteria}); over {
+			reject := blueprintReject(tool, "brief_list_too_long", path)
+			reject.Data["task"] = leg.WorkID
+			reject.Data["field"] = field
+			reject.Data["count"] = count
+			reject.Data["max_items"] = spawn.MaxTaskCharterItems
+			return SeedResult{}, reject
+		}
 	}
 	revision := blueprint.ContentDigest(planDoc.Content)
 	existing, err := s.records.ByBlueprint(ctx, req.Actor, path)

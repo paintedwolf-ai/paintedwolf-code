@@ -63,7 +63,7 @@ type WorkerTaskAssignmentData struct {
 	HasGit             bool
 	AgentType          string
 	WorkerJobID        string
-	// Charter is the task charter with its lists bounded for this assignment.
+	// Charter is the task charter shown whole in this assignment.
 	Charter          api.WorkerTaskCharter
 	ScopeMode        string
 	ScopePaths       []string
@@ -78,7 +78,7 @@ type WorkerTaskAssignmentData struct {
 // BuildWorkerTaskAssignmentData maps runtime facts into inject DTO fields.
 func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentInput) WorkerTaskAssignmentData {
 	norm := in.Scope.Normalized()
-	boundedCharter, elisions := boundWorkerCharter(in.Charter)
+	var elisions []CutList
 	paths, pathsElided := bound(append([]string(nil), norm.Paths...), MaxScopePaths)
 	if pathsElided > 0 {
 		elisions = append(elisions, CutList{List: CutListScopePaths, Shown: len(paths), Omitted: pathsElided})
@@ -111,7 +111,7 @@ func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentI
 		HasGit:            hasGit,
 		AgentType:         strings.TrimSpace(in.AgentType),
 		WorkerJobID:       strings.TrimSpace(in.WorkerJobID),
-		Charter:           boundedCharter,
+		Charter:           trimWorkerCharter(in.Charter),
 		ScopeMode:         string(norm.Mode),
 		ScopePaths:        paths,
 		LinkedCheckout:    norm.Mode == api.TaskScopeModeWrite && gitrepo.ScopeIncludesLinkedCheckout(in.ProjectDir, norm.Paths),
