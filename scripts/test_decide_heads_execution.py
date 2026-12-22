@@ -90,6 +90,7 @@ class DecisionReleaseTests(unittest.TestCase):
         (scripts / "artifact-paths.sh").write_text('export PW_BIN_DIR="$PWD/bin"\n')
         (scripts / "lint-go.sh").write_text("exit 0\n")
         (scripts / "workflow_lint").mkdir()
+        (scripts / "workflow_lint" / "__init__.py").write_text("")
         (scripts / "workflow_lint" / "__main__.py").write_text("import sys\nsys.exit(0)\n")
         (scripts / "generation").mkdir()
         for name in ("generation/run.sh", "gitengine-ensure.sh", "ocrengine-fetch.sh", "licenses-notices.sh"):
@@ -116,7 +117,11 @@ class DecisionReleaseTests(unittest.TestCase):
             tool.parent.mkdir(exist_ok=True)
             tool.write_text("#!/bin/bash\nset -eu\n" + code + "\n")
             tool.chmod(0o755)
-        self.env = {**os.environ, "BIALY_HEADS_DIR": "", "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+        self.env = {
+            **{k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+            "BIALY_HEADS_DIR": "",
+            "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+        }
 
     def setup_dev(self):
         return subprocess.run(["bash", "scripts/setup-dev.sh"], env=self.env, cwd=self.root,
