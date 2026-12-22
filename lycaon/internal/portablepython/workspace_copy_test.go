@@ -336,20 +336,35 @@ func (s *deferredOnlySettler) ApplyDeferred(_ context.Context, r shell.Reservati
 	return out, nil
 }
 
-func (s *deferredOnlySettler) ClaimAbandoned(_ context.Context, scope shell.RecoveryScope) ([]shell.Reservation, error) {
+func (s *deferredOnlySettler) ListAbandonedReservations(_ context.Context, scope shell.RecoveryScope) ([]shell.Reservation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []shell.Reservation
-	for k, r := range s.reservations {
+	for _, r := range s.reservations {
 		if scope.SessionID != "" && r.Receipt.SessionID != scope.SessionID {
 			continue
 		}
-		r.ClaimOwner = scope.OwnerID
-		r.ClaimFence = scope.Fence
-		s.reservations[k] = r
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+func (s *deferredOnlySettler) ClaimReservation(_ context.Context, receipt shell.CommitReceipt, scope shell.RecoveryScope) (shell.Reservation, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := s.key(receipt)
+	r, ok := s.reservations[k]
+	if !ok {
+		return shell.Reservation{}, false, nil
+	}
+	r.ClaimOwner = scope.OwnerID
+	r.ClaimFence = scope.Fence
+	s.reservations[k] = r
+	return r, true, nil
+}
+
+func (s *deferredOnlySettler) HasCommitWitness(_ context.Context, _ shell.CommitReceipt) (bool, error) {
+	return false, nil
 }
 
 func (s *deferredOnlySettler) RecordRecoveryFailureAndRelease(_ context.Context, r shell.Reservation, out shell.SettlementOutcome, _ error) error {
