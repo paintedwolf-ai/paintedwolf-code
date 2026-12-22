@@ -211,6 +211,9 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		return RoundFrame{}, false, err
 	}
 	frame.Instructions = boundRoundInstructions(rows)
+	if err := attachReplyMetadata(ctx, s.q, w.ID, frame.Instructions); err != nil {
+		return RoundFrame{}, false, err
+	}
 	if current.Ordinal > 1 {
 		ids, err := s.q.ListRecentSettledWorkerResultIDsBefore(ctx, db.ListRecentSettledWorkerResultIDsBeforeParams{
 			WorkerID: w.ID, BeforeOrdinal: current.Ordinal, PageLimit: MaxFrameEarlierResults,
