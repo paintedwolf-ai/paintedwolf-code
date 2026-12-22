@@ -74,7 +74,7 @@ func everyOutboxBearingStoreIsWired(r *invariants.Run) {
 	for _, owner := range sortedKeys(declared) {
 		if !wired[owner] {
 			entry := declared[owner]
-			r.ReportKey(entry.key, entry.pos, "%s declares %s but the app never wires it", owner, outboxSetterName)
+			r.ReportAt(entry.pos, entry.key, "%s declares %s but the app never wires it", owner, outboxSetterName)
 		}
 	}
 }

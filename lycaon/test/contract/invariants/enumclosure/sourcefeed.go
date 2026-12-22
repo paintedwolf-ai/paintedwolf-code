@@ -35,6 +35,7 @@ var emitterSites = map[sourcefeed.EmitDoor][]emitSite{
 
 var emitDoorRule = invariants.Invariant{
 	Name:    "source-feed-doors-have-emit-sites",
+	Claim:   "Each source feed door has registered emitters that call its declared emission API.",
 	Anchors: emitDoorAnchors(),
 	Check:   checkEmitDoors,
 }
@@ -78,7 +79,7 @@ func checkEmitDoors(r *invariants.Run) {
 				seen[site] = found
 			}
 			if !found {
-				r.ReportAt(fn.Pos(), "%s (%s) must call sourcefeed.%s", site.function, door, site.call)
+				r.ReportAt(fn.Pos(), decl.File.Site(fn.Pos()), "%s (%s) must call sourcefeed.%s", site.function, door, site.call)
 			}
 		}
 	}

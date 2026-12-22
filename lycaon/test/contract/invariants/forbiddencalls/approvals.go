@@ -14,6 +14,7 @@ var approvals = []invariants.Invariant{{
 	// The approval face is computed only by plan construction, refacing and
 	// the checkpoint wire projection.
 	Name:    "recommended-option-set-in-plan-construction",
+	Claim:   "The approval face is computed only by plan construction, refacing and the checkpoint wire projection.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/hitl", "ApprovalPlan.RecommendedOptionID")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/hitl/approval_plan.go", Reason: "plan construction"},
@@ -36,8 +37,8 @@ var approvals = []invariants.Invariant{{
 						}
 					}
 				}
-				if at != nil && !r.Exempt(f.Rel) && !r.Exempt(f.Site(at.Pos())) {
-					r.ReportAt(at.Pos(), "writes RecommendedOptionID outside approval plan construction")
+				if at != nil && !r.Exempt(f.Rel) {
+					r.ReportAt(at.Pos(), f.Site(at.Pos()), "writes RecommendedOptionID outside approval plan construction")
 				}
 				return true
 			})
@@ -47,6 +48,7 @@ var approvals = []invariants.Invariant{{
 	// A posture reaches host code only through gate.ParsePosture or decoding,
 	// both of which refuse unknown tokens.
 	Name:    "approval-postures-come-from-the-parser",
+	Claim:   "A posture reaches host code only through gate.ParsePosture or decoding, both of which refuse unknown tokens.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/gate", "Posture"), invariants.Func("internal/gate", "ParsePosture")},
 	Check: func(r *invariants.Run) {
 		const gate = "github.com/lycaon/lycaon/internal/gate"
@@ -59,7 +61,7 @@ var approvals = []invariants.Invariant{{
 					return
 				}
 				if id, ok := r.Qualified(f, call.Fun); ok && id.Is(gate, "Posture") {
-					r.ReportAt(call.Pos(), "gate.Posture(...) conversion carries an unchecked token; use gate.ParsePosture")
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "gate.Posture(...) conversion carries an unchecked token; use gate.ParsePosture")
 				}
 			})
 		}
@@ -70,6 +72,7 @@ var concurrency = []invariants.Invariant{{
 	// Admission.deps is written by setDeps during a prompt turn while host
 	// wake paths read it, so reads go through loopDeps under depsMu.
 	Name: "loop-admission-deps-read-through-accessor",
+	Claim:   "Admission.deps is written by setDeps during a prompt turn while host wake paths read it, so reads go through loopDeps under depsMu.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/coordinator/loopwake", "Admission.deps"),
 		invariants.Func("internal/coordinator/loopwake", "Admission.loopDeps"),
@@ -86,7 +89,7 @@ var concurrency = []invariants.Invariant{{
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
 					if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "deps" {
 						if id, ok := sel.X.(*ast.Ident); ok && id.Name == recv {
-							r.ReportAt(sel.Pos(), "%s reads %s.deps directly; snapshot through %s.loopDeps()", fn.Name.Name, recv, recv)
+							r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "%s reads %s.deps directly; snapshot through %s.loopDeps()", fn.Name.Name, recv, recv)
 						}
 					}
 					return true
@@ -99,6 +102,7 @@ var concurrency = []invariants.Invariant{{
 var isolation = []invariants.Invariant{{
 	// Isolation codes come from the outcome registry's constants.
 	Name:    "isolation-codes-have-one-registry",
+	Claim:   "Isolation codes come from the outcome registry's constants.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/isolation/outcomes.go")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
@@ -107,7 +111,7 @@ var isolation = []invariants.Invariant{{
 			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if strings.HasPrefix(value, "SANDBOX_") || strings.HasPrefix(value, "REMOTE_PACKAGE_EXECUTION_") {
-					r.ReportAt(lit.Pos(), "isolation code %s outside internal/isolation/outcomes.go", value)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "isolation code %s outside internal/isolation/outcomes.go", value)
 				}
 			})
 		}
@@ -116,6 +120,7 @@ var isolation = []invariants.Invariant{{
 	// Approval verdicts stay silent handling or a human ask; the control
 	// plane and human rules are the only hard denies.
 	Name:    "approval-plane-has-no-system-deny",
+	Claim:   "Approval verdicts stay silent handling or a human ask, the control plane and human rules are the only hard denies.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/gate", "Verdict"), invariants.Decl("internal/hitl", "ApprovalResult.Denied")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/settings/rule_gate.go:deniedByRules", Reason: "a human policy rule denies"},
@@ -144,9 +149,7 @@ var isolation = []invariants.Invariant{{
 				}
 				site := f.Site(lit.Pos())
 				minted[site]++
-				if !r.Exempt(site) {
-					r.ReportAt(lit.Pos(), "ApprovalResult{Denied: true} outside human policy and control-plane enforcement")
-				}
+				r.ReportAt(lit.Pos(), site, "ApprovalResult{Denied: true} outside human policy and control-plane enforcement")
 				return true
 			})
 		}
@@ -177,6 +180,7 @@ var bootRecovery = []invariants.Invariant{{
 	// Startup recovery registers a bootrecovery.Entry: ordering and failure
 	// policy belong to the registry.
 	Name:    "startup-recovery-runs-through-the-registry",
+	Claim:   "Startup recovery registers a bootrecovery.Entry: ordering and failure policy belong to the registry.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/bootrecovery", "Entry")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/app") {
@@ -190,7 +194,7 @@ var bootRecovery = []invariants.Invariant{{
 					name := invariants.CalleeName(call)
 					if (strings.HasPrefix(name, "Recover") || strings.HasPrefix(name, "runRecover")) &&
 						!insideEntry(r, f, stack) {
-						r.ReportAt(call.Pos(), "calls %s inline; register a bootrecovery.Entry", name)
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "calls %s inline; register a bootrecovery.Entry", name)
 					}
 				}
 				stack = append(stack, n)
@@ -221,6 +225,7 @@ var person = []invariants.Invariant{{
 	// Only admitted authorship falls back to the host's person; a decision
 	// uses people.Deciding and refuses without a caller.
 	Name:    "acting-fallback-only-for-admitted-authorship",
+	Claim:   "Only admitted authorship falls back to the host's person, a decision uses people.Deciding and refuses without a caller.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/people", "Acting"), invariants.Func("internal/people", "Deciding")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/session/store:sqlSessions.CreateWithStatus", Reason: "a root chat the host opens belongs to the host's person"},
@@ -252,6 +257,7 @@ var person = []invariants.Invariant{{
 	// State-changing routes register through registerV1Operation, which
 	// records the person action.
 	Name: "state-changing-routes-record-the-person-action",
+	Claim:   "State-changing routes register through registerV1Operation, which records the person action.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/api", "Server.registerV1Operation"),
 		invariants.Func("internal/api", "registerRootOperation"),
@@ -280,6 +286,7 @@ var person = []invariants.Invariant{{
 }, {
 	// Unauthenticated root operations bypass caller binding, so they read.
 	Name:    "root-operations-are-reads",
+	Claim:   "Unauthenticated root operations bypass caller binding, so they read.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/api", "registerRootOperation"), invariants.Decl("internal/api", "generatedOperation.Method")},
 	Check: func(r *invariants.Run) {
 		files := r.GoFiles(invariants.Production, "internal/api")
@@ -297,7 +304,7 @@ var person = []invariants.Invariant{{
 				for _, elt := range lit.Elts {
 					if kv, ok := elt.(*ast.KeyValueExpr); ok {
 						if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Method" {
-							methods[value.Names[0].Name], _ = invariants.StringLit(kv.Value)
+							methods[value.Names[0].Name], _ = invariants.LiteralString(kv.Value)
 						}
 					}
 				}
@@ -309,7 +316,7 @@ var person = []invariants.Invariant{{
 		for _, f := range files {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, "registerRootOperation used as a value; its arguments cannot be checked")
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "registerRootOperation used as a value; its arguments cannot be checked")
 					return
 				}
 				call := ref.Node.(*ast.CallExpr)
@@ -318,9 +325,9 @@ var person = []invariants.Invariant{{
 				}
 				op, ok := call.Args[1].(*ast.Ident)
 				if !ok {
-					r.ReportAt(call.Pos(), "registerRootOperation takes a generated operation variable")
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "registerRootOperation takes a generated operation variable")
 				} else if methods[op.Name] != "GET" {
-					r.ReportAt(call.Pos(), "%s is %q; root operations must be reads", op.Name, methods[op.Name])
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s is %q; root operations must be reads", op.Name, methods[op.Name])
 				}
 			}, registerRoot)
 		}
@@ -354,7 +361,7 @@ func registersStateChangingRoute(body ast.Node) bool {
 		if !ok || len(call.Args) < 2 {
 			return true
 		}
-		first, _ := invariants.StringLit(call.Args[0])
+		first, _ := invariants.LiteralString(call.Args[0])
 		switch sel.Sel.Name {
 		case "Post", "Put", "Patch", "Delete":
 			found = strings.HasPrefix(first, "/")

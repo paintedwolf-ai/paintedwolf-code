@@ -10,11 +10,11 @@ import (
 )
 
 var queryRules = []invariants.Invariant{
-	{Name: "production-go-does-not-return-err-no-rows", Anchors: []invariants.Anchor{noRowsDoor}, Check: doesNotReturnErrNoRows},
-	{Name: "err-no-rows-is-matched-with-errors-is", Anchors: []invariants.Anchor{noRowsDoor}, Check: errNoRowsMatchedWithErrorsIs},
-	{Name: "production-sql-uses-context-apis", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: productionSQLUsesContextAPIs},
-	{Name: "no-sql-string-interpolation", Anchors: []invariants.Anchor{invariants.Func("internal/db", "INPlaceholders")}, Check: noSQLStringInterpolation},
-	{Name: "store-layer-has-no-hand-written-sql", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: storeLayerHasNoHandWrittenSQL},
+	{Name: "production-go-does-not-return-err-no-rows", Claim: "Stores translate sql.ErrNoRows before returning to callers.", Anchors: []invariants.Anchor{noRowsDoor}, Check: doesNotReturnErrNoRows},
+	{Name: "err-no-rows-is-matched-with-errors-is", Claim: "Code matches sql.ErrNoRows through a wrapper-aware check.", Anchors: []invariants.Anchor{noRowsDoor}, Check: errNoRowsMatchedWithErrorsIs},
+	{Name: "production-sql-uses-context-apis", Claim: "Database query and execution calls carry request context.", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: productionSQLUsesContextAPIs},
+	{Name: "no-sql-string-interpolation", Claim: "SQL parameters use placeholders instead of format interpolation.", Anchors: []invariants.Anchor{invariants.Func("internal/db", "INPlaceholders")}, Check: noSQLStringInterpolation},
+	{Name: "store-layer-has-no-hand-written-sql", Claim: "Store packages access SQL through generated query methods.", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: storeLayerHasNoHandWrittenSQL},
 }
 
 var noRowsDoor = invariants.Func("internal/db", "IsNoRows")
@@ -38,7 +38,7 @@ func doesNotReturnErrNoRows(r *invariants.Run) {
 			}
 			for _, res := range ret.Results {
 				if isErrNoRows(r, f, res, errNoRows) {
-					r.ReportAt(res.Pos(), "returns sql.ErrNoRows; map it to a typed domain error or (nil, nil)")
+					r.ReportAt(res.Pos(), f.Site(res.Pos()), "returns sql.ErrNoRows; map it to a typed domain error or (nil, nil)")
 				}
 			}
 			return true
@@ -61,7 +61,7 @@ func errNoRowsMatchedWithErrorsIs(r *invariants.Run) {
 			}
 			for _, side := range []ast.Expr{bin.X, bin.Y} {
 				if isErrNoRows(r, f, side, errNoRows) {
-					r.ReportAt(bin.Pos(), "compares with sql.ErrNoRows; use errors.Is(err, sql.ErrNoRows) or db.IsNoRows(err)")
+					r.ReportAt(bin.Pos(), f.Site(bin.Pos()), "compares with sql.ErrNoRows; use errors.Is(err, sql.ErrNoRows) or db.IsNoRows(err)")
 				}
 			}
 			return true
@@ -97,7 +97,7 @@ func productionSQLUsesContextAPIs(r *invariants.Run) {
 				return
 			}
 			if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				r.ReportAt(call.Pos(), "use %sContext(ctx, …) instead of %s", sel.Sel.Name, sel.Sel.Name)
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "use %sContext(ctx, …) instead of %s", sel.Sel.Name, sel.Sel.Name)
 			}
 		})
 	}
@@ -120,7 +120,7 @@ func noSQLStringInterpolation(r *invariants.Run) {
 				return
 			}
 			if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING && sqlInFormat.MatchString(lit.Value) {
-				r.ReportAt(call.Pos(), "fmt.Sprintf builds SQL; bind values with ? placeholders (db.INPlaceholders for IN lists)")
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "fmt.Sprintf builds SQL; bind values with ? placeholders (db.INPlaceholders for IN lists)")
 			}
 		}, sprintf)
 	}
@@ -156,7 +156,7 @@ func storeLayerHasNoHandWrittenSQL(r *invariants.Run) {
 				query = call.Args[1]
 			}
 			if lit, ok := query.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				r.ReportAt(call.Pos(), "inline SQL in a store package; add the query to internal/db/queries and call the generated method")
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "inline SQL in a store package; add the query to internal/db/queries and call the generated method")
 			}
 		})
 	}

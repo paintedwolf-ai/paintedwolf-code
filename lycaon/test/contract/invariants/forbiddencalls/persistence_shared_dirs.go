@@ -21,6 +21,7 @@ var persistenceSharedDirs = []invariants.Invariant{{
 	// No code under the data root removes a shared directory outside the
 	// designated pruners (GB10 I7, first case GB03-F1 / #2924).
 	Name: "persistence-no-shared-dir-removal-outside-pruners",
+	Claim:   "No code under the data root removes a shared directory outside the designated pruners.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/blobstore", "Store.Put"),
 		invariants.Func("internal/blobstore", "Store.Maintain"),
@@ -45,7 +46,7 @@ var persistenceSharedDirs = []invariants.Invariant{{
 							if designatedSharedDirPruners[fnKey] || r.Exempt(fnKey) {
 								return
 							}
-							r.ReportAt(ref.Pos, "os.Remove used as a value in %s; its arguments cannot be checked", fn.Name.Name)
+							r.ReportAt(ref.Pos, f.Site(ref.Pos), "os.Remove used as a value in %s; its arguments cannot be checked", fn.Name.Name)
 							return
 						}
 						call := ref.Node.(*ast.CallExpr)
@@ -58,7 +59,7 @@ var persistenceSharedDirs = []invariants.Invariant{{
 					if designatedSharedDirPruners[fnKey] || r.Exempt(fnKey) {
 						return
 					}
-					r.ReportAt(ref.Pos, "os.%s removes a shared directory in %s outside designated pruners (GB10 I7)", ref.Object.Name, fn.Name.Name)
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "os.%s removes a shared directory in %s outside designated pruners (GB10 I7)", ref.Object.Name, fn.Name.Name)
 				}, removeTargets...)
 			})
 		}

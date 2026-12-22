@@ -75,6 +75,7 @@ var hostSubprocess = []invariants.Invariant{{
 	// Host subprocesses come from a closed, reasoned inventory, and none
 	// shells out for an operation implemented natively.
 	Name:    "host-subprocess-inventory",
+	Claim:   "Host subprocesses come from a closed, reasoned inventory, and none shells out for an operation implemented natively.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "HostLaunch")},
 	Exempt:  approvedHostLaunches,
 	Check: func(r *invariants.Run) {
@@ -97,7 +98,7 @@ var hostSubprocess = []invariants.Invariant{{
 			})
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, "host subprocess %s used as a value; its arguments cannot be checked", ref.Object.Name)
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "host subprocess %s used as a value; its arguments cannot be checked", ref.Object.Name)
 					return
 				}
 				call := ref.Node.(*ast.CallExpr)
@@ -105,20 +106,20 @@ var hostSubprocess = []invariants.Invariant{{
 					policy := invariants.AcceptUse("Forwarders pass the caller’s subject through. Check other uses at the call site.")
 					if subject, status := r.StringValue(f, r.Argument(call, at), policy); status == invariants.StringConstant {
 						if reason, forbidden := forbiddenHostLaunchSubjects[subject]; forbidden {
-							r.ReportAt(call.Pos(), "host subprocess %q: %s", subject, reason)
-						} else if !r.Exempt(subject) {
-							r.ReportAt(call.Pos(), "host subprocess %q is not in the inventory; use native Go or record why", subject)
+							r.ReportAt(call.Pos(), f.Site(call.Pos()), "host subprocess %q: %s", subject, reason)
+						} else {
+							r.ReportAt(call.Pos(), subject, "host subprocess %q is not in the inventory; use native Go or record why", subject)
 						}
 					} else if !posInBodies(forwarderBodies, call.Pos()) {
-						r.ReportAt(call.Pos(), "host subprocess subject is not a constant; its arguments cannot be checked")
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "host subprocess subject is not a constant; its arguments cannot be checked")
 					}
 				}
 			}, forwarderTargets...)
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				for _, arg := range call.Args {
-					if value, ok := invariants.StringLit(arg); ok {
+					if value, ok := invariants.LiteralString(arg); ok {
 						if reason, forbidden := forbiddenCommandBinaries[path.Base(value)]; forbidden {
-							r.ReportAt(call.Pos(), "invokes %q: %s", value, reason)
+							r.ReportAt(call.Pos(), f.Site(call.Pos()), "invokes %q: %s", value, reason)
 						}
 					}
 				}
@@ -193,6 +194,7 @@ var (
 var platform = []invariants.Invariant{{
 	// The command environment's platform code lives in the declared adapters.
 	Name:    "command-environment-platform-code-lives-in-adapters",
+	Claim:   "The command environment's platform code lives in the declared adapters.",
 	Anchors: platformDirAnchors(platformConsumers),
 	Check: func(r *invariants.Run) {
 		for _, finding := range platformFindings(r, platformConsumers) {
@@ -203,6 +205,7 @@ var platform = []invariants.Invariant{{
 	// Every declared adapter exists outside the consumers and carries
 	// platform code, so declaring a consumer cannot satisfy the rule.
 	Name:    "platform-adapter-declaration-is-current",
+	Claim:   "Every declared adapter exists outside the consumers and carries platform code, so declaring a consumer cannot satisfy the rule.",
 	Anchors: platformDirAnchors(platformAdapters),
 	Check: func(r *invariants.Run) {
 		for _, adapter := range platformAdapters {

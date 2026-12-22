@@ -20,6 +20,7 @@ var citationSurfaces = []invariants.Invariant{{
 	// citation surface in the I1 surface table or an explicitly reasoned
 	// non-surface exemption.
 	Name: "citation-resolution-callers-are-registered-surfaces",
+	Claim:   "Citation resolution runs only at registered surfaces and documented exceptions.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/evidence", "Resolve"),
 		invariants.Func("internal/evidence", "ResolveObservation"),
@@ -64,10 +65,10 @@ var citationSurfaces = []invariants.Invariant{{
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				calls++
-				if citationSurfaceFiles[f.Rel] || r.Exempt(f.Rel) {
+				if citationSurfaceFiles[f.Rel] {
 					return
 				}
-				r.ReportAt(ref.Pos, "%s called outside registered citation surfaces; register the surface in GB10 I1 or add a reasoned exemption", ref.Object)
+				r.ReportAt(ref.Pos, f.Rel, "%s called outside registered citation surfaces; register the surface in GB10 I1 or add a reasoned exemption", ref.Object)
 			}, targets...)
 		}
 		r.Expect(calls, "calls to citation resolution entry points")

@@ -159,7 +159,7 @@ func TestHostStateAuthorityTestsHoldMemos(t *testing.T) {
 			res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(hoststateHoldTree, tc.overrides)), holdRule)
 			invariantstest.Expect(t, res, tc.want, 1)
 			if tc.wantFile != "" {
-				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, "")
+				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, tc.wantFile)
 			}
 		})
 	}

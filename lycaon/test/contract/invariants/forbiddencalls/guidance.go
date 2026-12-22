@@ -16,6 +16,7 @@ var guidanceEmission = []invariants.Invariant{{
 	// Agent feedback is emitted through registered hint codes and templates,
 	// never as inline prose.
 	Name: "guidance-no-inline-emission",
+	Claim:   "Agent feedback is emitted through registered hint codes and templates, never as inline prose.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/coordinator/kick", "KickEngine.QueuePendingText"),
 		invariants.Func("internal/guidance", "FormatCoordinatorNudge"),
@@ -32,6 +33,7 @@ var guidanceEmission = []invariants.Invariant{{
 }, {
 	// Tool envelope packages carry hints by registered code.
 	Name:    "tool-envelope-no-inline-hint-consts",
+	Claim:   "Tool envelope packages carry hints by registered code.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/guidance", "EnvelopeHintMessage")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/scan", "internal/repomap") {
@@ -46,8 +48,8 @@ var guidanceEmission = []invariants.Invariant{{
 						if !strings.HasSuffix(name.Name, "Hint") || i >= len(value.Values) {
 							continue
 						}
-						if _, ok := invariants.StringLit(value.Values[i]); ok {
-							r.ReportAt(name.Pos(), "const %s holds hint prose; use the hint registry", name.Name)
+						if _, ok := invariants.LiteralString(value.Values[i]); ok {
+							r.ReportAt(name.Pos(), f.Site(name.Pos()), "const %s holds hint prose; use the hint registry", name.Name)
 						}
 					}
 				}
@@ -67,6 +69,7 @@ var catalogCopy = []invariants.Invariant{{
 	// Production Go renders catalog copy instead of restating it: nothing
 	// renders both, so two copies drift apart unnoticed.
 	Name:    "production-go-holds-no-catalog-copy",
+	Claim:   "Production Go renders catalog copy instead of restating it: nothing renders both, so two copies drift apart unnoticed.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/guidance/host_markers.go", Reason: "the single spelling of markers the host writes and reads back; the catalog and the constant are one vocabulary"},
@@ -76,8 +79,8 @@ var catalogCopy = []invariants.Invariant{{
 		windows := catalogCopyWindows(r)
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
-				if source, ok := matchCatalogCopy(value, windows); ok && !r.Exempt(f.Rel) {
-					r.ReportAt(lit.Pos(), "restates catalog copy from %s; render the catalog body", source)
+				if source, ok := matchCatalogCopy(value, windows); ok {
+					r.ReportAt(lit.Pos(), f.Rel, "restates catalog copy from %s; render the catalog body", source)
 				}
 			})
 		}
@@ -151,11 +154,12 @@ func normalizeCopy(text string) string {
 var prose = []invariants.Invariant{{
 	// The MCP CallTool error bridge reads the declared code field.
 	Name:    "mcp-error-bridge-reads-codes",
+	Claim:   "The MCP CallTool error bridge reads the declared code field.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/mcp/call_envelope.go")},
 	Check: func(r *invariants.Run) {
 		f := r.GoFile("internal/mcp/call_envelope.go")
 		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-			r.ReportAt(ref.Pos, "strings.%s classifies error prose", ref.Object.Name)
+			r.ReportAt(ref.Pos, f.Site(ref.Pos), "strings.%s classifies error prose", ref.Object.Name)
 		},
 			invariants.Identity{Pkg: "strings", Name: "Contains"},
 			invariants.Identity{Pkg: "strings", Name: "ContainsAny"},
@@ -174,6 +178,7 @@ var userTextParams = []string{"userPrompt", "userMessage", "message", "text"}
 var userText = []invariants.Invariant{{
 	// Errors are classified by sentinel and errors.Is, never by their text.
 	Name:    "no-error-text-parsing-in-coordinator-packages",
+	Claim:   "Errors are classified by sentinel and errors.Is, never by their text.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/session"), invariants.Package("internal/coordinator/loopwake"), invariants.Package("internal/workflow")},
 	Check: func(r *invariants.Run) {
 		errType := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
@@ -205,7 +210,7 @@ var userText = []invariants.Invariant{{
 							continue
 						}
 						if t := pkg.Info.TypeOf(sel.X); t != nil && types.Implements(t, errType) {
-							r.ReportAt(call.Pos(), "%s over an error's text; use typed sentinels and errors.Is", ref.Object.Name)
+							r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s over an error's text; use typed sentinels and errors.Is", ref.Object.Name)
 						}
 					}
 				}, probeTargets...)
@@ -215,6 +220,7 @@ var userText = []invariants.Invariant{{
 }, {
 	// A string probe of the user's text never feeds a behavior sink.
 	Name:    "no-user-text-probe-to-behavior-sink",
+	Claim:   "A string probe of the user's text never feeds a behavior sink.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/session"), invariants.Package("internal/workflow")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, coordinatorScanRoots...) {
@@ -235,7 +241,7 @@ var userText = []invariants.Invariant{{
 					sinks = sinks || name == "Emit"
 				})
 				if probes && sinks {
-					r.ReportAt(fn.Pos(), "%s probes user text and reaches a behavior sink", fn.Name.Name)
+					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s probes user text and reaches a behavior sink", fn.Name.Name)
 				}
 			})
 		}
@@ -246,7 +252,7 @@ func probesNewline(name string, call *ast.CallExpr) bool {
 	if name != "Contains" || len(call.Args) < 2 {
 		return false
 	}
-	value, _ := invariants.StringLit(call.Args[1])
+	value, _ := invariants.LiteralString(call.Args[1])
 	return value == "\n"
 }
 

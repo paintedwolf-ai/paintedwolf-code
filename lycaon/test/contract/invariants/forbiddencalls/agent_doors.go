@@ -83,6 +83,7 @@ var agentDoors = []invariants.Invariant{{
 	// Agent code launches through confined launch plans, reaches the network
 	// through outboundhttp and holds credentials only through scoped services.
 	Name: "agent-effects-through-their-doors",
+	Claim:   "Agent code launches through confined launch plans, reaches the network through outboundhttp and holds credentials only through scoped services.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/exec", "HostLaunch"),
 		invariants.Func("internal/gitexec", "WithHostPurpose"),
@@ -132,6 +133,7 @@ var agentDoors = []invariants.Invariant{{
 	// Agent adapters read and change files through ProgramPaths, projectpaths
 	// or fseffect instead of reopening a pathname.
 	Name:    "agent-adapters-reach-files-through-the-door",
+	Claim:   "Agent adapters read and change files through ProgramPaths, projectpaths or fseffect instead of reopening a pathname.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect"), invariants.Package("internal/tools/projectpaths")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/tools/native/command/command_not_found.go:resolvableNeighbours", Reason: "lists PATH directories for command-not-found suggestions; names only, never project content"},
@@ -172,6 +174,7 @@ var catalogReach = []invariants.Invariant{{
 	// Below the device boundaries, code reaches the catalog through a turn
 	// View or WithCatalog.
 	Name:    "extpacks-active-only-at-device-boundaries",
+	Claim:   "Below the device boundaries, code reaches the catalog through a turn View or WithCatalog.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "Active")},
 	Exempt:  deviceCatalogBoundaries,
 	Check: func(r *invariants.Run) {
@@ -181,15 +184,14 @@ var catalogReach = []invariants.Invariant{{
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if !r.Exempt(f.Rel) {
-					r.ReportAt(ref.Pos, "extpacks.Active() below the device boundaries; take a turn View")
-				}
+				r.ReportAt(ref.Pos, f.Rel, "extpacks.Active() below the device boundaries; take a turn View")
 			}, target)
 		}
 	},
 }, {
 	// A catalog or view is an explicit parameter, never a context value.
 	Name:    "no-context-carried-catalog-or-view",
+	Claim:   "A catalog or view is an explicit parameter, never a context value.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "EffectiveCatalog"), invariants.Decl("internal/catalogview", "View")},
 	Check: func(r *invariants.Run) {
 		withValue := invariants.Identity{Pkg: "context", Name: "WithValue"}
@@ -198,7 +200,7 @@ var catalogReach = []invariants.Invariant{{
 			for i, f := range pkg.Files {
 				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
 					if ref.Use != invariants.RefCall {
-						r.ReportAt(ref.Pos, "context.WithValue used as a value; its arguments cannot be checked")
+						r.ReportAt(ref.Pos, f.Site(ref.Pos), "context.WithValue used as a value; its arguments cannot be checked")
 						return
 					}
 					call := ref.Node.(*ast.CallExpr)
@@ -206,7 +208,7 @@ var catalogReach = []invariants.Invariant{{
 						return
 					}
 					if carriesCatalog(pkg.Info.TypeOf(call.Args[2])) {
-						r.ReportAt(call.Pos(), "context carries a catalog or view; pass it as a parameter")
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "context carries a catalog or view; pass it as a parameter")
 					}
 				}, withValue)
 			}
@@ -253,11 +255,12 @@ var packWalkTargets = []invariants.Identity{
 
 var extensionTransactions = []invariants.Invariant{{
 	Name:    "extension-handlers-submit-one-intent",
+	Claim:   "Extension handlers submit one intent so related writes settle together.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/api/extensionadmin/extensions.go"), invariants.Func("internal/extpacks", "PrepareInstall"), invariants.Func("internal/extpacks", "AcquireIntentLocks")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/api/extensionadmin") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "extpacks.%s; submit the intent and let the extension subsystem prepare and commit", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "extpacks.%s; submit the intent and let the extension subsystem prepare and commit", ref.Object.Name)
 			}, extensionHandlerBanTargets...)
 		}
 	},
@@ -265,6 +268,7 @@ var extensionTransactions = []invariants.Invariant{{
 	// After resolve, loaders compile from the catalog's captured unit bytes,
 	// so a catalog revision binds what they load.
 	Name:    "pack-content-loaders-compile-from-catalog-bytes",
+	Claim:   "After resolve, loaders compile from the catalog's captured unit bytes, so a catalog revision binds what they load.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "DiscoverStockContent"), invariants.Func("internal/extpacks", "KindDirs")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/prompts/bundled_layout.go", Reason: "reserved `_` template includes have no unit id"},
@@ -299,6 +303,7 @@ var reachMarks = []string{"ReachCommandMutation", "ReachCommandExternalExec", "R
 var promptReader = []invariants.Invariant{{
 	// In internal/prompts only declaredToolProfiles loads tool profiles from disk.
 	Name: "prompts-load-tool-profiles-through-declared-profiles",
+	Claim:   "In internal/prompts only declaredToolProfiles loads tool profiles from disk.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/prompts", "declaredToolProfiles"),
 		invariants.Func("internal/sandbox", "LoadToolProfiles"),
@@ -315,7 +320,7 @@ var promptReader = []invariants.Invariant{{
 					return
 				}
 				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
-					r.ReportAt(ref.Pos, "%s calls sandbox.%s; read through declaredToolProfiles", fn.Name.Name, ref.Object.Name)
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s calls sandbox.%s; read through declaredToolProfiles", fn.Name.Name, ref.Object.Name)
 				}, targets...)
 			})
 		}
@@ -323,18 +328,20 @@ var promptReader = []invariants.Invariant{{
 }, {
 	// Session and execution packages receive a reader; they never build one.
 	Name:    "session-execution-never-calls-declared-reader",
+	Claim:   "Session and execution packages receive a reader, they never build one.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/prompts", "DeclaredReader")},
 	Check: func(r *invariants.Run) {
 		target := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/prompts", Name: "DeclaredReader"}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal/coordinator", "internal/session", "internal/app/sessions", "internal/toolexecution") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "calls DeclaredReader")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "calls DeclaredReader")
 			}, target)
 		}
 	},
 }, {
 	// Reach marks are produced only by Reader.Held.
 	Name: "reach-marks-produced-by-reader-held",
+	Claim:   "Reach marks are produced only by Reader.Held.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/toolcontract", "ReachMarks"),
 		invariants.Decl("internal/toolcontract", "ReachCommandMutation"),
@@ -348,7 +355,7 @@ var promptReader = []invariants.Invariant{{
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "references toolcontract.ReachMarks")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "references toolcontract.ReachMarks")
 			}, reachMarksTarget)
 			if f.IsTest {
 				continue
@@ -360,7 +367,7 @@ var promptReader = []invariants.Invariant{{
 				}
 				for _, lhs := range assign.Lhs {
 					if idx, ok := lhs.(*ast.IndexExpr); ok && isReachMark(r, f, idx.Index) {
-						r.ReportAt(lhs.Pos(), "inserts a reach mark into a map")
+						r.ReportAt(lhs.Pos(), f.Site(lhs.Pos()), "inserts a reach mark into a map")
 					}
 				}
 				return true

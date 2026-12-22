@@ -31,6 +31,7 @@ func scanSchemaEntry(r *invariants.Run, tool string) toolschema.Entry {
 var scanning = []invariants.Invariant{{
 	// The catalog defines each scan tool's description and schema.
 	Name:    "scan-tools-are-catalog-owned",
+	Claim:   "Every scan tool requires a catalog description and schema.",
 	Anchors: goFileAnchors(scanSchemaDir, catalogOwnedScanTools),
 	Check: func(r *invariants.Run) {
 		for _, name := range catalogOwnedScanTools {
@@ -43,6 +44,7 @@ var scanning = []invariants.Invariant{{
 }, {
 	// Scan tool enums equal the wire vocabularies.
 	Name:    "scan-tool-catalog-enums-match-the-wire",
+	Claim:   "Scanning schema categories and levels must match the wire enums.",
 	Anchors: []invariants.Anchor{invariants.Func("pkg/api", "AllScanCategoryValues"), invariants.Func("pkg/api", "AllFindingLevelValues")},
 	Check: func(r *invariants.Run) {
 		categories := []string{"all"}
@@ -66,6 +68,7 @@ var scanning = []invariants.Invariant{{
 	// Bundled workflows complete on implemented conditions, never a
 	// deferred scan stub.
 	Name:    "bundled-workflows-avoid-deferred-scan-stubs",
+	Claim:   "Workflow completion expressions must exclude deferred scanner predicates.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/vocabulary", "IsCatalogOnly")},
 	Check: func(r *invariants.Run) {
 		reg, err := workflowdef.RegistryFromDirs("")
@@ -92,6 +95,7 @@ var scanning = []invariants.Invariant{{
 	// Every scanner names its categories and driver, and an internal driver
 	// its implementation.
 	Name:    "scanner-config-loads",
+	Claim:   "Scanner declarations must contain the required registry fields.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/scan/catalog", "LoadScannerConfig")},
 	Check: func(r *invariants.Run) {
 		cfg, err := scancatalog.LoadScannerConfig()
@@ -107,6 +111,7 @@ var scanning = []invariants.Invariant{{
 	// Every bundled binary is attributed once with a license and exactly one
 	// source; a release-derived artifact carries nothing but its name.
 	Name:    "bundled-binaries-are-attributed",
+	Claim:   "Each bundled binary requires a unique attribution and a valid source.",
 	Anchors: []invariants.Anchor{invariants.File("licensing/bundled-binaries.yaml")},
 	Check: func(r *invariants.Run) {
 		var catalog struct {

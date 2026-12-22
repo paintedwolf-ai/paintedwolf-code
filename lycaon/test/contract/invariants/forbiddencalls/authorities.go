@@ -12,6 +12,7 @@ var authorities = []invariants.Invariant{{
 	// Loopback decided from a host string has one authority, internal/egress.
 	// Deciding it from a resolved netip.Addr is the floor and needs none.
 	Name:    "loopback-from-a-name-has-one-authority",
+	Claim:   "Loopback decided from a host string has one authority, internal/egress.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/egress", "SyntacticLoopback"), invariants.Func("internal/egress", "LoopbackLiteral")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/hostproxy/policy.go", Reason: "proxy bypass also treats the RFC 6761 *.localhost names as local, which suits skipping a proxy and not deciding what to bind"},
@@ -30,6 +31,7 @@ var authorities = []invariants.Invariant{{
 	// fspath.CanonicalPath: EvalSymlinks cannot see the /System/Volumes/Data
 	// firmlink or a case-insensitive volume, so one location keeps two names.
 	Name:    "path-identity-has-one-authority",
+	Claim:   "Classification uses fspath.CanonicalPath so path aliases cannot split identity.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/fspath", "CanonicalPath")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/projectsource/source_lifecycle.go", Reason: "lifecycle writes reject dangling parent links and retain the selected directory entry"},
@@ -201,6 +203,7 @@ var confinement = []invariants.Invariant{{
 	// Execution boundaries consult one refusal predicate, and durable roots
 	// never come from a string literal.
 	Name:    "write-root-producers-share-one-predicate",
+	Claim:   "Execution boundaries consult one refusal predicate, and durable roots never come from a string literal.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "AttachedWriteRootRefused"), invariants.Decl("internal/confine", "Confinement.Roots")},
 	Check: func(r *invariants.Run) {
 		consulted := false
@@ -215,7 +218,7 @@ var confinement = []invariants.Invariant{{
 					consulted = consulted || node.Name == "AttachedWriteRootRefused" && invariants.Under(f, "internal/confine")
 				case *ast.CompositeLit:
 					if !invariants.Under(f, "internal/confine") && invariants.TypeName(node.Type) == "Confinement" && literalRoots(node) {
-						r.ReportAt(node.Pos(), "Confinement.Roots built from a string literal; roots come through AttachedWriteRootRefused gates")
+						r.ReportAt(node.Pos(), f.Site(node.Pos()), "Confinement.Roots built from a string literal; roots come through AttachedWriteRootRefused gates")
 					}
 				}
 				return true
@@ -229,6 +232,7 @@ var confinement = []invariants.Invariant{{
 	// Every file that builds a confinement is reviewed with its roots'
 	// provenance; new producers route roots through tools.ConfineRootsForAction.
 	Name:    "confinement-producers-are-inventoried",
+	Claim:   "Every file that builds a confinement is reviewed with its roots' provenance, new producers route roots through tools.ConfineRootsForAction.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "DefaultConfinement"), invariants.Func("internal/tools", "ConfineRootsForAction")},
 	Exempt:  confinementProducers,
 	Check: func(r *invariants.Run) {
@@ -258,14 +262,15 @@ var confinement = []invariants.Invariant{{
 }, {
 	// Confinement roots come from path facts, not ecosystem cache layouts.
 	Name:    "confine-names-no-ecosystem-caches",
+	Claim:   "Confinement roots come from path facts, not ecosystem cache layouts.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/confine")},
 	Exempt:  []invariants.Exemption{{Key: "internal/confine/package_cache_roots.go", Reason: "the bounded package-store exception, held clear of executable install directories by the security contract"}},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/confine") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				for _, needle := range []string{"/pkg/mod/", ".npm", ".cargo", "GOPATH", "GOCACHE"} {
-					if strings.Contains(value, needle) && !r.Exempt(f.Rel) {
-						r.ReportAt(lit.Pos(), "names the ecosystem cache %s", needle)
+					if strings.Contains(value, needle) {
+						r.ReportAt(lit.Pos(), f.Rel, "names the ecosystem cache %s", needle)
 					}
 				}
 			})

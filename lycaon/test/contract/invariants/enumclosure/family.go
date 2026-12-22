@@ -18,9 +18,9 @@ import (
 var Family = invariants.Family{Name: "enum-closure", Invariants: []invariants.Invariant{
 	discoveryRule,
 	emitDoorRule,
-	{Name: "extension-diagnostics-are-registered-and-graded", Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "allDiagnosticCodes"), invariants.Decl("internal/extpacks", "diagnosticSeverity")}, Check: extensionDiagnosticsRegisteredAndGraded},
-	{Name: "worker-promote-outcomes-are-emitted", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "WorkerPromotePathOutcome")}, Check: workerPromoteOutcomesAreEmitted},
-	{Name: "worker-promote-reasons-are-referenced", Anchors: []invariants.Anchor{invariants.Package("pkg/api")}, Check: workerPromoteReasonsAreReferenced},
+	{Name: "extension-diagnostics-are-registered-and-graded", Claim: "Every extension diagnostic has a registration and severity so clients can display it consistently.", Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "allDiagnosticCodes"), invariants.Decl("internal/extpacks", "diagnosticSeverity")}, Check: extensionDiagnosticsRegisteredAndGraded},
+	{Name: "worker-promote-outcomes-are-emitted", Claim: "Workers emit each declared promotion outcome so clients handle only reachable results.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "WorkerPromotePathOutcome")}, Check: workerPromoteOutcomesAreEmitted},
+	{Name: "worker-promote-reasons-are-referenced", Claim: "Worker or session code uses each promotion reason so the public vocabulary tracks real outcomes.", Anchors: []invariants.Anchor{invariants.Package("pkg/api")}, Check: workerPromoteReasonsAreReferenced},
 }}
 
 // consts returns the constants of a package that keep selects, by name.
@@ -50,12 +50,12 @@ func stringEnumValues(r *invariants.Run, dir, typeName string) map[string]*types
 	for _, name := range sortedKeys(selected) {
 		c := selected[name]
 		if c.Val().Kind() != constant.String {
-			r.ReportAt(c.Pos(), "%s.%s must have a string value", dir, name)
+			r.ReportAt(c.Pos(), name, "%s.%s must have a string value", dir, name)
 			continue
 		}
 		value := constant.StringVal(c.Val())
 		if previous, duplicate := values[value]; duplicate {
-			r.ReportAt(c.Pos(), "%s.%s duplicates %s with value %q", dir, name, previous.Name(), value)
+			r.ReportAt(c.Pos(), name, "%s.%s duplicates %s with value %q", dir, name, previous.Name(), value)
 		}
 		values[value] = c
 	}
