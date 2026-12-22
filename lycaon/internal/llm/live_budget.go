@@ -177,24 +177,9 @@ func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup
 	return normalized, limits, nil
 }
 
-// CappedSessionLimits are the limits of any window whose live budget reaches
-// cfg's cap: the defaults before a session resolves its model.
+// CappedSessionLimits supplies pre-session defaults at the live budget cap.
 func CappedSessionLimits(cfg compaction.CompactionConfig) SessionLimitFields {
-	pct, maxLive := liveBudgetShape(cfg)
-	return ScaleLimitsFromTrueWindow(maxLive * 100 / pct)
-}
-
-// A fallback ConfigSource may supply a partial override. Fill missing fields
-// from the validated bundle only when deriving pre-session limits.
-func liveBudgetShape(cfg compaction.CompactionConfig) (pct, maxLive int) {
-	pct, maxLive = cfg.LiveBudgetPct, cfg.MaxLiveBudgetTokens
-	if pct <= 0 {
-		pct = compaction.DefaultCompactionConfig().LiveBudgetPct
-	}
-	if maxLive <= 0 {
-		maxLive = compaction.DefaultCompactionConfig().MaxLiveBudgetTokens
-	}
-	return pct, maxLive
+	return ScaleLimitsFromTrueWindow(SizingWindowForBudget(math.MaxInt, cfg.LiveBudgetPct, cfg.MaxLiveBudgetTokens))
 }
 
 // SessionLimitFields are session/compaction caps derived from a model's true_window.

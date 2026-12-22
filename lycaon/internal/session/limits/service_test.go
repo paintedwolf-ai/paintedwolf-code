@@ -49,24 +49,22 @@ func TestFallbackBudgetIsTheLiveBudgetOverTheFallbackWindow(t *testing.T) {
 	}
 }
 
-func TestFallbackBudgetDerivesLimitsFromPartialOverrides(t *testing.T) {
+func TestFallbackBudgetKeepsLoopAllowanceWhenContentIsCapped(t *testing.T) {
 	defaults := compaction.DefaultCompactionConfig()
-	for _, raw := range []compaction.CompactionConfig{
-		{},
-		{LiveBudgetPct: 37},
-		{MaxLiveBudgetTokens: 20000},
-	} {
-		_, got := fallbackBudget(raw)
-		pct, capTokens := defaults.LiveBudgetPct, defaults.MaxLiveBudgetTokens
-		if raw.LiveBudgetPct > 0 {
-			pct = raw.LiveBudgetPct
-		}
-		if raw.MaxLiveBudgetTokens > 0 {
-			capTokens = raw.MaxLiveBudgetTokens
-		}
-		if want := llm.ScaleLimitsFromTrueWindow(capTokens * 100 / pct); got != want {
-			t.Errorf("fallback limits for %+v = %+v, want %+v", raw, got, want)
-		}
+	svc := New(settings.DefaultSessionLimits(), nil)
+	base, limits := svc.ResolveRoots(nil)
+	defaults.MaxLiveBudgetTokens = base.ModelContextWindow / 2
+	svc.SetFallback(fixedConfig{defaults})
+	cfg, capped := svc.ResolveRoots(nil)
+	if cfg.ModelContextWindow != defaults.MaxLiveBudgetTokens || capped.MaxToolResultBytes >= limits.MaxToolResultBytes || capped.MaxWorkerSummaryChars >= limits.MaxWorkerSummaryChars {
+		t.Fatalf("cap %d produced window %d and limits %+v from %+v", defaults.MaxLiveBudgetTokens, cfg.ModelContextWindow, capped, limits)
+	}
+	if capped.MaxCoordinatorLoopCycles != limits.MaxCoordinatorLoopCycles {
+		t.Fatalf("content cap changed loop allowance from %d to %d", limits.MaxCoordinatorLoopCycles, capped.MaxCoordinatorLoopCycles)
+	}
+	svc.SetFallback(fixedConfig{compaction.CompactionConfig{MaxLiveBudgetTokens: defaults.MaxLiveBudgetTokens}})
+	if recovered, fields := svc.ResolveRoots(nil); recovered != base || fields != limits {
+		t.Fatalf("incomplete config retained a partial budget: %+v %+v", recovered, fields)
 	}
 }
 
