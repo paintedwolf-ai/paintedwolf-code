@@ -85,6 +85,8 @@ type fakeRequestSettler struct {
 	commitResErr              error
 	commitResErrOnce          bool
 	commitResPersistBeforeErr bool
+	commitResOverrideReceipt  *CommitReceipt
+	commitResOverrideOnce     bool
 	lookupErr                 error
 	lookupErrOnce             bool
 	lookupErrSkip             int
@@ -215,6 +217,14 @@ func (f *fakeRequestSettler) CommitReservation(_ context.Context, receipt Commit
 		}
 		f.commitResPersistBeforeErr = false
 		return Reservation{}, err
+	}
+	if f.commitResOverrideReceipt != nil {
+		ov := *f.commitResOverrideReceipt
+		if f.commitResOverrideOnce {
+			f.commitResOverrideReceipt = nil
+		}
+		res.Receipt = ov
+		return res, nil
 	}
 	return res, nil
 }

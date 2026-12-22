@@ -36,6 +36,7 @@ type StagedMutation struct {
 	Relation string                           `json:"relation"`
 	Op       StagedOp                         `json:"op"`
 	RowID    int64                            `json:"row_id"`
+	IDColumn string                           `json:"id_column,omitempty"`
 	MintedID any                              `json:"minted_id,omitempty"`
 	Columns  []string                         `json:"columns,omitempty"`
 	Values   map[string]any                   `json:"values,omitempty"`
@@ -357,20 +358,12 @@ func RecoverReservations(ctx context.Context, store RecoveryStore, settler Reque
 				}
 				continue
 			}
-			promoted, cErr := settler.CommitReservation(ctx, res.Receipt)
+			promoted, cErr := promoteReservation(ctx, settler, res)
 			if cErr != nil {
 				reports = append(reports, RecoveryReport{Receipt: res.Receipt, Err: cErr})
 				errs = append(errs, cErr)
 				continue
 			}
-			if len(promoted.Mutations) == 0 && len(promoted.Deferred) == 0 {
-				promoted.Mutations = res.Mutations
-				promoted.Deferred = res.Deferred
-			}
-			promoted.Receipt = res.Receipt
-			promoted.Phase = ReservationCommitted
-			promoted.ClaimOwner = res.ClaimOwner
-			promoted.ClaimFence = res.ClaimFence
 			res = promoted
 		}
 		prior, hasPrior, lookupErr := settler.LookupDecision(ctx, res.Receipt)
@@ -590,10 +583,79 @@ func (r *requestSettlement) abort(ctx context.Context, prep *preparedRecordCommi
 	return r.in.RequestSettler.ReleaseReservation(context.WithoutCancel(ctx), prep.receipt)
 }
 
+// promoteReservation performs one validated CommitReservation transition for
+// expected, rejecting any conflicting returned receipt, phase, or claim fence
+// instead of relabeling it.
+func promoteReservation(ctx context.Context, settler RequestSettler, expected Reservation) (Reservation, error) {
+	committed, err := settler.CommitReservation(ctx, expected.Receipt)
+	if err != nil {
+		return Reservation{}, err
+	}
+	if err := validatePromotedReservation(expected, committed); err != nil {
+		return Reservation{}, err
+	}
+	if len(committed.Mutations) == 0 && len(committed.Deferred) == 0 {
+		committed.Mutations = expected.Mutations
+		committed.Deferred = expected.Deferred
+	}
+	if committed.ClaimOwner == "" {
+		committed.ClaimOwner = expected.ClaimOwner
+	}
+	if committed.ClaimFence == "" {
+		committed.ClaimFence = expected.ClaimFence
+	}
+	return committed, nil
+}
+
+func validatePromotedReservation(expected, committed Reservation) error {
+	if err := validateReceiptMatch(expected.Receipt, committed.Receipt); err != nil {
+		return err
+	}
+	if committed.Phase != ReservationCommitted {
+		return classify(Stale, ErrOperationConflict)
+	}
+	if expected.ClaimOwner != "" && committed.ClaimOwner != "" && committed.ClaimOwner != expected.ClaimOwner {
+		return classify(Stale, ErrOperationConflict)
+	}
+	if expected.ClaimFence != "" && committed.ClaimFence != "" && committed.ClaimFence != expected.ClaimFence {
+		return classify(Stale, ErrOperationConflict)
+	}
+	return nil
+}
+
+// validateWitnessForRecovery validates that a decoded outbox witness agrees
+// with the active invocation scope (session, live incarnation, principal,
+// binding, and recovery scope) and its typed payload digest while preserving
+// the original operation identity and ordinal.
+func validateWitnessForRecovery(in Invocation, witness Reservation) error {
+	r := witness.Receipt
+	if r.OperationID == "" || r.Ordinal <= 0 || r.PayloadDigest == "" || (len(witness.Mutations) == 0 && len(witness.Deferred) == 0) {
+		return fail(Recovery, "incomplete record commit witness")
+	}
+	if in.Recovery != nil && in.Recovery.Scope.SessionID != "" && r.SessionID != in.Recovery.Scope.SessionID {
+		return classify(Stale, ErrOperationConflict)
+	}
+	expected := CommitReceipt{
+		SessionID:          in.SessionID,
+		SessionIncarnation: in.SessionIncarnation,
+		Principal:          in.Principal,
+		OperationID:        r.OperationID,
+		Ordinal:            r.Ordinal,
+		Binding:            in.Binding,
+		PayloadDigest:      r.PayloadDigest,
+	}
+	if err := validateReceiptMatch(expected, r); err != nil {
+		return err
+	}
+	return validateWitnessPayload(witness)
+}
+
 // commitRecordsOnly executes the sole durable commit point (CommitReservation)
 // for a records-only transaction that has no durable root SQLite change.
 //   - Confirmed abort (ErrReservationNotCommitted): leaves outcomeUnknown=false
 //     so abort releases the prepared reservation and returns the error.
+//   - Conflicting successful return (ErrOperationConflict): marks
+//     outcomeUnknown=true (never relabeling, applying, or releasing).
 //   - Ambiguous error: reconciles by stable receipt via LookupDecision. If a
 //     matching decision already persisted, marks the commit committed; otherwise
 //     marks outcomeUnknown=true (never releasing) and returns Uncertain.
@@ -602,17 +664,15 @@ func (r *requestSettlement) commitRecordsOnly(ctx context.Context, prep *prepare
 		return nil
 	}
 	settler := r.in.RequestSettler
-	committed, err := settler.CommitReservation(context.WithoutCancel(ctx), prep.receipt)
+	committed, err := promoteReservation(context.WithoutCancel(ctx), settler, prep.res)
 	if err == nil {
 		prep.committed = true
-		if len(committed.Mutations) == 0 && len(committed.Deferred) == 0 {
-			committed.Mutations = prep.res.Mutations
-			committed.Deferred = prep.res.Deferred
-		}
-		committed.Receipt = prep.receipt
-		committed.Phase = ReservationCommitted
 		prep.res = committed
 		return nil
+	}
+	if errors.Is(err, ErrOperationConflict) {
+		prep.outcomeUnknown = true
+		return err
 	}
 	if errors.Is(err, ErrReservationNotCommitted) {
 		return err
@@ -644,18 +704,11 @@ func (r *requestSettlement) commitWitness(ctx context.Context, prep *preparedRec
 	if r == nil || prep == nil || prep.replayed || prep.committed {
 		return nil
 	}
-	settler := r.in.RequestSettler
-	committed, err := settler.CommitReservation(context.WithoutCancel(ctx), prep.receipt)
+	committed, err := promoteReservation(context.WithoutCancel(ctx), r.in.RequestSettler, prep.res)
 	if err != nil {
 		return err
 	}
 	prep.committed = true
-	if len(committed.Mutations) == 0 && len(committed.Deferred) == 0 {
-		committed.Mutations = prep.res.Mutations
-		committed.Deferred = prep.res.Deferred
-	}
-	committed.Receipt = prep.receipt
-	committed.Phase = ReservationCommitted
 	prep.res = committed
 	return nil
 }

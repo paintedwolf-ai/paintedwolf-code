@@ -22,6 +22,7 @@ type witnessMutationEnvelope struct {
 	Relation string                           `json:"relation"`
 	Op       StagedOp                         `json:"op"`
 	RowID    int64                            `json:"row_id"`
+	IDColumn string                           `json:"id_column,omitempty"`
 	MintedID *outboxScalarValue               `json:"minted_id,omitempty"`
 	Columns  []string                         `json:"columns,omitempty"`
 	Values   map[string]outboxScalarValue     `json:"values,omitempty"`
@@ -63,6 +64,7 @@ func encodeWitnessMutations(in []StagedMutation) ([]witnessMutationEnvelope, err
 			Relation: m.Relation,
 			Op:       m.Op,
 			RowID:    m.RowID,
+			IDColumn: m.IDColumn,
 			MintedID: minted,
 			Columns:  slices.Clone(m.Columns),
 			Values:   vals,
@@ -116,6 +118,7 @@ func decodeWitnessMutations(in []witnessMutationEnvelope) ([]StagedMutation, err
 			Relation: m.Relation,
 			Op:       m.Op,
 			RowID:    m.RowID,
+			IDColumn: m.IDColumn,
 			MintedID: minted,
 			Columns:  slices.Clone(m.Columns),
 			Values:   vals,
@@ -177,11 +180,142 @@ func decodeRecordCommitWitness(id, payload string) (Reservation, error) {
 }
 
 func validateReceiptMatch(want, got CommitReceipt) error {
-	if got.SessionIncarnation != want.SessionIncarnation ||
+	if got.SessionID != want.SessionID ||
+		got.SessionIncarnation != want.SessionIncarnation ||
 		got.Principal != want.Principal ||
+		got.OperationID != want.OperationID ||
+		got.Ordinal != want.Ordinal ||
 		got.Binding != want.Binding ||
 		got.PayloadDigest != want.PayloadDigest {
 		return classify(Stale, ErrOperationConflict)
+	}
+	return nil
+}
+
+// computeIntentAndIDs computes the canonical per-mutation IDs and overall
+// typed PayloadDigest for an ordered slice of normalized StagedMutations.
+// Both live prepare() and outbox witness recovery call this single owner.
+func computeIntentAndIDs(receipt CommitReceipt, items []StagedMutation) ([]string, string, error) {
+	encoded := make([]typedIntentRecord, len(items))
+	ids := make([]string, len(items))
+	mintedPlaceholders := map[string]string{}
+	mintedCount := 0
+	for i, m := range items {
+		var encMinted *outboxScalarValue
+		if m.MintedID != nil {
+			sv, err := encodeOutboxScalar(m.MintedID)
+			if err != nil {
+				return nil, "", err
+			}
+			encMinted = &sv
+		}
+		excludeCol := ""
+		if m.Op == StagedInsert && m.MintedID != nil {
+			excludeCol = m.IDColumn
+		}
+		encVals, err := encodeIntentScalarMap(m.Values, excludeCol, mintedPlaceholders)
+		if err != nil {
+			return nil, "", err
+		}
+		encBefore, err := encodeIntentScalarMap(m.Before, "", mintedPlaceholders)
+		if err != nil {
+			return nil, "", err
+		}
+		if m.Op == StagedInsert && encMinted != nil {
+			mintedPlaceholders[scalarPlaceholderKey(*encMinted)] = fmt.Sprintf("$minted:%d", mintedCount)
+			mintedCount++
+		}
+		settles := m.Settles
+		if settles == "" {
+			settles = recordrelations.SettleCommit
+		}
+		rec := typedIntentRecord{
+			Relation: m.Relation,
+			Op:       m.Op,
+			Columns:  slices.Clone(m.Columns),
+			Values:   encVals,
+			Before:   encBefore,
+			Settles:  settles,
+			Effect:   m.Effect,
+		}
+		encoded[i] = rec
+		idBytes, err := json.Marshal(struct {
+			SessionID          string            `json:"s"`
+			SessionIncarnation string            `json:"i"`
+			Principal          string            `json:"p"`
+			OperationID        string            `json:"o"`
+			Ordinal            int               `json:"n"`
+			Index              int               `json:"x"`
+			Mutation           typedIntentRecord `json:"m"`
+		}{receipt.SessionID, receipt.SessionIncarnation, receipt.Principal, receipt.OperationID, receipt.Ordinal, i, rec})
+		if err != nil {
+			return nil, "", err
+		}
+		sum := sha256.Sum256(idBytes)
+		ids[i] = fmt.Sprintf("rec:%s#%d", hex.EncodeToString(sum[:16]), i)
+	}
+	payloadBytes, err := json.Marshal(encoded)
+	if err != nil {
+		return nil, "", err
+	}
+	payloadSum := sha256.Sum256(payloadBytes)
+	return ids, hex.EncodeToString(payloadSum[:]), nil
+}
+
+// validateWitnessPayload verifies that a decoded witness's typed mutations and
+// deferred entries reproduce every mutation ID and the receipt's PayloadDigest
+// through the same canonical owner used during prepare().
+func validateWitnessPayload(witness Reservation) error {
+	total := len(witness.Mutations) + len(witness.Deferred)
+	if total == 0 {
+		return fail(Recovery, "empty record commit witness payload")
+	}
+	ordered := make([]StagedMutation, total)
+	seen := make([]bool, total)
+	place := func(m StagedMutation, expectDeferred bool) error {
+		if m.Relation == "" || (m.Op != StagedInsert && m.Op != StagedUpdate && m.Op != StagedDelete) {
+			return classify(Stale, ErrOperationConflict)
+		}
+		if expectDeferred {
+			if m.Settles != recordrelations.SettleInvocationEnd {
+				return classify(Stale, ErrOperationConflict)
+			}
+		} else if m.Settles != "" && m.Settles != recordrelations.SettleCommit {
+			return classify(Stale, ErrOperationConflict)
+		}
+		hashPos := strings.LastIndexByte(m.ID, '#')
+		if hashPos < 0 {
+			return classify(Stale, ErrOperationConflict)
+		}
+		idx, err := strconv.Atoi(m.ID[hashPos+1:])
+		if err != nil || idx < 0 || idx >= total || seen[idx] {
+			return classify(Stale, ErrOperationConflict)
+		}
+		seen[idx] = true
+		ordered[idx] = m
+		return nil
+	}
+	for _, m := range witness.Mutations {
+		if err := place(m, false); err != nil {
+			return err
+		}
+	}
+	for _, m := range witness.Deferred {
+		if err := place(m, true); err != nil {
+			return err
+		}
+	}
+	ids, digest, err := computeIntentAndIDs(witness.Receipt, ordered)
+	if err != nil {
+		return classify(Stale, ErrOperationConflict)
+	}
+	if digest != witness.Receipt.PayloadDigest {
+		return classify(Stale, ErrOperationConflict)
+	}
+	for i, m := range ordered {
+		if m.ID != ids[i] {
+			return classify(Stale, ErrOperationConflict)
+		}
 	}
 	return nil
 }
@@ -249,9 +383,6 @@ func scalarPlaceholderKey(sv outboxScalarValue) string {
 
 func convertStagedMutations(receipt CommitReceipt, raw []recordsql.StagedMutation) ([]StagedMutation, string, error) {
 	out := make([]StagedMutation, len(raw))
-	encoded := make([]typedIntentRecord, len(raw))
-	mintedPlaceholders := map[string]string{}
-	mintedCount := 0
 	for i, m := range raw {
 		vals, err := cloneScalarMap(m.Values)
 		if err != nil {
@@ -262,53 +393,22 @@ func convertStagedMutations(receipt CommitReceipt, raw []recordsql.StagedMutatio
 			return nil, "", err
 		}
 		var minted any
-		var encMinted *outboxScalarValue
 		if m.MintedID != nil {
 			v, ok := cloneScalarValue(m.MintedID)
 			if !ok {
 				return nil, "", fail(Admission, "invalid minted ID scalar")
 			}
 			minted = v
-			sv, err := encodeOutboxScalar(v)
-			if err != nil {
-				return nil, "", err
-			}
-			encMinted = &sv
-		}
-		excludeCol := ""
-		if m.Op == recordsql.StagedInsert && m.MintedID != nil {
-			excludeCol = m.IDColumn
-		}
-		encVals, err := encodeIntentScalarMap(vals, excludeCol, mintedPlaceholders)
-		if err != nil {
-			return nil, "", err
-		}
-		encBefore, err := encodeIntentScalarMap(before, "", mintedPlaceholders)
-		if err != nil {
-			return nil, "", err
-		}
-		if m.Op == recordsql.StagedInsert && encMinted != nil {
-			mintedPlaceholders[scalarPlaceholderKey(*encMinted)] = fmt.Sprintf("$minted:%d", mintedCount)
-			mintedCount++
 		}
 		settles := m.Settles
 		if settles == "" {
 			settles = recordrelations.SettleCommit
 		}
-		rec := typedIntentRecord{
-			Relation: m.Relation,
-			Op:       StagedOp(m.Op),
-			Columns:  slices.Clone(m.Columns),
-			Values:   encVals,
-			Before:   encBefore,
-			Settles:  settles,
-			Effect:   m.Effect,
-		}
-		encoded[i] = rec
-		item := StagedMutation{
+		out[i] = StagedMutation{
 			Relation: m.Relation,
 			Op:       StagedOp(m.Op),
 			RowID:    m.RowID,
+			IDColumn: m.IDColumn,
 			MintedID: minted,
 			Columns:  slices.Clone(m.Columns),
 			Values:   vals,
@@ -316,28 +416,15 @@ func convertStagedMutations(receipt CommitReceipt, raw []recordsql.StagedMutatio
 			Settles:  settles,
 			Effect:   m.Effect,
 		}
-		idBytes, err := json.Marshal(struct {
-			SessionID          string            `json:"s"`
-			SessionIncarnation string            `json:"i"`
-			Principal          string            `json:"p"`
-			OperationID        string            `json:"o"`
-			Ordinal            int               `json:"n"`
-			Index              int               `json:"x"`
-			Mutation           typedIntentRecord `json:"m"`
-		}{receipt.SessionID, receipt.SessionIncarnation, receipt.Principal, receipt.OperationID, receipt.Ordinal, i, rec})
-		if err != nil {
-			return nil, "", err
-		}
-		sum := sha256.Sum256(idBytes)
-		item.ID = fmt.Sprintf("rec:%s#%d", hex.EncodeToString(sum[:16]), i)
-		out[i] = item
 	}
-	payloadBytes, err := json.Marshal(encoded)
+	ids, digest, err := computeIntentAndIDs(receipt, out)
 	if err != nil {
 		return nil, "", err
 	}
-	payloadSum := sha256.Sum256(payloadBytes)
-	return out, hex.EncodeToString(payloadSum[:]), nil
+	for i := range out {
+		out[i].ID = ids[i]
+	}
+	return out, digest, nil
 }
 
 func cloneScalarMap(in map[string]any) (map[string]any, error) {
@@ -369,6 +456,7 @@ func cloneStagedMutations(in []StagedMutation) []StagedMutation {
 			Relation: m.Relation,
 			Op:       m.Op,
 			RowID:    m.RowID,
+			IDColumn: m.IDColumn,
 			MintedID: minted,
 			Columns:  slices.Clone(m.Columns),
 			Values:   vals,

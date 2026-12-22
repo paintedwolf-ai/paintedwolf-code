@@ -313,7 +313,7 @@ func (s *workspaceStore) deliverRecordCommitWitnessOutbox(ctx context.Context, i
 	if err != nil {
 		return err
 	}
-	if err := s.validateCommitWitnessScope(witness); err != nil {
+	if err := validateWitnessForRecovery(s.in, witness); err != nil {
 		return err
 	}
 	if err := s.leases["main"].Validate(ctx); err != nil {
@@ -329,7 +329,7 @@ func (s *workspaceStore) deliverRecordCommitWitnessOutbox(ctx context.Context, i
 		}
 	}
 	if !ok || !prior.CommitDone || !prior.DeferredDone {
-		if _, commitErr := s.in.RequestSettler.CommitReservation(ctx, witness.Receipt); commitErr != nil {
+		if _, commitErr := promoteReservation(ctx, s.in.RequestSettler, witness); commitErr != nil {
 			if !errors.Is(commitErr, ErrReservationNotFound) {
 				return commitErr
 			}
@@ -337,8 +337,12 @@ func (s *workspaceStore) deliverRecordCommitWitnessOutbox(ctx context.Context, i
 			if !canRestore {
 				return commitErr
 			}
-			if _, restoreErr := restorer.RestoreCommittedWitness(ctx, witness); restoreErr != nil {
+			restored, restoreErr := restorer.RestoreCommittedWitness(ctx, witness)
+			if restoreErr != nil {
 				return errors.Join(commitErr, restoreErr)
+			}
+			if matchErr := validatePromotedReservation(witness, restored); matchErr != nil {
+				return matchErr
 			}
 		}
 		if s.in.Recovery != nil && s.in.Recovery.Store != nil {
@@ -348,23 +352,6 @@ func (s *workspaceStore) deliverRecordCommitWitnessOutbox(ctx context.Context, i
 		}
 	}
 	return s.deleteOutboxRow(ctx, s.leases["main"].RootID, id)
-}
-
-func (s *workspaceStore) validateCommitWitnessScope(witness Reservation) error {
-	r := witness.Receipt
-	if r.OperationID == "" || r.Ordinal <= 0 || r.PayloadDigest == "" || (len(witness.Mutations) == 0 && len(witness.Deferred) == 0) {
-		return fail(Recovery, "incomplete record commit witness")
-	}
-	if s.in.SessionID != "" && r.SessionID != s.in.SessionID {
-		return classify(Stale, ErrOperationConflict)
-	}
-	if s.in.Principal != "" && r.Principal != s.in.Principal {
-		return classify(Stale, ErrOperationConflict)
-	}
-	if s.in.Recovery != nil && s.in.Recovery.Scope.SessionID != "" && r.SessionID != s.in.Recovery.Scope.SessionID {
-		return classify(Stale, ErrOperationConflict)
-	}
-	return nil
 }
 
 func (s *workspaceStore) deliverHostRequestOutbox(ctx context.Context, id, payload string) error {

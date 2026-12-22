@@ -3,8 +3,10 @@ package shell
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -900,13 +902,14 @@ func TestCommitBoundaryDirtyRootPostCommitPromotionAndWitnessRestore(t *testing.
 	settler.commitResErr = errors.New("ownership conflict on reservation")
 	settler.commitResErrOnce = true
 	_, err = Run(t.Context(), Invocation{
-		Args:           []string{mainPath, "SELECT count(*) FROM main.t_committed"},
-		Broker:         broker,
-		Budget:         h,
-		OperationID:    "dirty-reopen-conflict",
-		SessionID:      "sess-1",
-		Principal:      "worker-1",
-		RequestSettler: settler,
+		Args:               []string{mainPath, "SELECT count(*) FROM main.t_committed"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "dirty-reopen-conflict",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		RequestSettler:     settler,
 		Recovery: &RecoveryConfig{
 			Store: settler,
 			Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot-2a", Fence: "f-2a"},
@@ -924,13 +927,14 @@ func TestCommitBoundaryDirtyRootPostCommitPromotionAndWitnessRestore(t *testing.
 	// Mismatched principal must reject recovery and retain the witness.
 	out.Reset()
 	_, err = Run(t.Context(), Invocation{
-		Args:           []string{mainPath, "SELECT count(*) FROM main.t_committed"},
-		Broker:         broker,
-		Budget:         h,
-		OperationID:    "dirty-reopen-wrong-principal",
-		SessionID:      "sess-1",
-		Principal:      "other-worker",
-		RequestSettler: settler,
+		Args:               []string{mainPath, "SELECT count(*) FROM main.t_committed"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "dirty-reopen-wrong-principal",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "other-worker",
+		RequestSettler:     settler,
 		Recovery: &RecoveryConfig{
 			Store: settler,
 			Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot-2b", Fence: "f-2b"},
@@ -945,17 +949,18 @@ func TestCommitBoundaryDirtyRootPostCommitPromotionAndWitnessRestore(t *testing.
 		t.Fatalf("mismatched principal must not restore witness: restoreCalls=%d findings=%+v", settler.restoreWitnessCalls, settler.findings)
 	}
 
-	// Matching session + principal with typed ErrReservationNotFound restores and settles once.
+	// Matching session + incarnation + principal with typed ErrReservationNotFound restores and settles once.
 	out.Reset()
 	stderr.Reset()
 	_, err = Run(t.Context(), Invocation{
-		Args:           []string{mainPath, "SELECT count(*) FROM main.t_committed"},
-		Broker:         broker,
-		Budget:         h,
-		OperationID:    "dirty-reopen-recover",
-		SessionID:      "sess-1",
-		Principal:      "worker-1",
-		RequestSettler: settler,
+		Args:               []string{mainPath, "SELECT count(*) FROM main.t_committed"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "dirty-reopen-recover",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		RequestSettler:     settler,
 		Recovery: &RecoveryConfig{
 			Store: settler,
 			Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot-2", Fence: "f-2"},
@@ -1030,13 +1035,14 @@ func TestCommitBoundaryDirtyRootPostCommitPublisherError(t *testing.T) {
 	}
 	out.Reset()
 	_, err = Run(t.Context(), Invocation{
-		Args:           []string{mainPath, "SELECT count(*) FROM main.t_pub_err"},
-		Broker:         broker,
-		Budget:         h,
-		OperationID:    "dirty-pub-err-recover",
-		SessionID:      "sess-1",
-		Principal:      "worker-1",
-		RequestSettler: settler,
+		Args:               []string{mainPath, "SELECT count(*) FROM main.t_pub_err"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "dirty-pub-err-recover",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		RequestSettler:     settler,
 		Recovery: &RecoveryConfig{
 			Store: settler,
 			Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot-4", Fence: "f-4"},
@@ -1049,5 +1055,256 @@ func TestCommitBoundaryDirtyRootPostCommitPublisherError(t *testing.T) {
 	}
 	if len(settler.findings) != 1 || settler.findings[0].Summary != "dirty-pub-err" || settler.applyCommitCalls != 1 {
 		t.Fatalf("recovery after post-commit publisher error: findings=%+v applyCalls=%d", settler.findings, settler.applyCommitCalls)
+	}
+}
+
+// TestCommitBoundaryConflictingPromotionReturnRejected proves that a
+// CommitReservation success returning a conflicting typed receipt identity is
+// rejected (never relabeled or applied) across clean commit, dirty commit, and
+// fenced recovery, and retains any outbox witness without effects.
+func TestCommitBoundaryConflictingPromotionReturnRejected(t *testing.T) {
+	h := graphHost(t)
+	settler := newFakeRequestSettler()
+	broker := &writableRecordsHost{testHost: h, readers: settler.readers()}
+	minter := newSequentialMinter("f")
+	var out, stderr bytes.Buffer
+
+	// 1. Clean-root CommitReservation returning a conflicting OperationID.
+	conflictReceipt := CommitReceipt{
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		OperationID:        "different-op",
+		Ordinal:            1,
+		PayloadDigest:      "mismatch",
+	}
+	relBefore := settler.releaseCalls
+	settler.commitResOverrideReceipt = &conflictReceipt
+	settler.commitResOverrideOnce = true
+	_, err := Run(t.Context(), Invocation{
+		Args:               []string{recordsPath, "BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('conflict-clean', 'b'); COMMIT"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "clean-conflict-return",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+		IDMinter:           minter,
+		RequestSettler:     settler,
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	if !errors.Is(err, ErrOperationConflict) {
+		t.Fatalf("clean conflicting return: err=%v, want ErrOperationConflict", err)
+	}
+	if settler.releaseCalls != relBefore || settler.applyCommitCalls != 0 || len(settler.findings) != 0 {
+		t.Fatalf("clean conflicting return must not release or apply: release=%d apply=%d findings=%d", settler.releaseCalls, settler.applyCommitCalls, len(settler.findings))
+	}
+
+	// 2. RecoverReservations with a witnessed prepared reservation whose CommitReservation
+	// returns a conflicting receipt must reject without applying.
+	for k := range settler.reservations {
+		settler.witnesses[k] = true
+		r := settler.reservations[k]
+		r.Phase = ReservationPrepared
+		settler.reservations[k] = r
+		delete(settler.decisions, k)
+	}
+	settler.commitResOverrideReceipt = &conflictReceipt
+	settler.commitResOverrideOnce = true
+	reports, recErr := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-c1", Fence: "fc-1"})
+	if !errors.Is(recErr, ErrOperationConflict) || len(reports) != 1 || !errors.Is(reports[0].Err, ErrOperationConflict) {
+		t.Fatalf("recovery conflicting return: reports=%+v err=%v, want ErrOperationConflict", reports, recErr)
+	}
+	if settler.applyCommitCalls != 0 || len(settler.findings) != 0 {
+		t.Fatalf("recovery conflicting return applied effects: apply=%d findings=%d", settler.applyCommitCalls, len(settler.findings))
+	}
+	clear(settler.reservations)
+	clear(settler.witnesses)
+	clear(settler.decisions)
+
+	// 3. Dirty-root CommitReservation returning a conflicting receipt rejects without
+	// applying and leaves the outbox witness intact for an authentic reopen.
+	settler.commitResOverrideReceipt = &conflictReceipt
+	settler.commitResOverrideOnce = true
+	_, err = Run(t.Context(), Invocation{
+		Args:               []string{mainPath, "ATTACH '" + recordsPath + "' AS records; BEGIN; CREATE TABLE main.t_conflict(x INT); INSERT INTO records.shared_findings(summary, body) VALUES ('conflict-dirty', 'b'); COMMIT"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "dirty-conflict-return",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		AdmitWrite:         func(context.Context, Write) error { return nil },
+		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+		IDMinter:           minter,
+		RequestSettler:     settler,
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	if !errors.Is(err, ErrOperationConflict) {
+		t.Fatalf("dirty conflicting return: err=%v, want ErrOperationConflict", err)
+	}
+	if settler.applyCommitCalls != 0 || len(settler.findings) != 0 {
+		t.Fatalf("dirty conflicting return applied effects: apply=%d findings=%d", settler.applyCommitCalls, len(settler.findings))
+	}
+}
+
+// TestCommitBoundaryWitnessScopeAndPayloadMismatchRetainsWitness proves that
+// stale session incarnation, different binding, and tampered witness payload
+// (even with a recomputed valid envelope hash) all retain the outbox witness
+// without calling RestoreCommittedWitness or applying effects, while matching
+// active scope recovers once and exact retry does not duplicate.
+func TestCommitBoundaryWitnessScopeAndPayloadMismatchRetainsWitness(t *testing.T) {
+	h := graphHost(t)
+	settler := newFakeRequestSettler()
+	broker := &writableRecordsHost{testHost: h, readers: settler.readers()}
+	minter := newSequentialMinter("f")
+	var out, stderr bytes.Buffer
+
+	settler.commitResErr = errors.New("promotion store unavailable")
+	settler.commitResErrOnce = true
+	_, err := Run(t.Context(), Invocation{
+		Args:               []string{mainPath, "ATTACH '" + recordsPath + "' AS records; BEGIN; CREATE TABLE main.t_scope(x INT); INSERT INTO records.shared_findings(summary, body) VALUES ('scoped-item', 'b'); COMMIT"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "dirty-scope-op",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		Binding:            "bind-1",
+		AdmitWrite:         func(context.Context, Write) error { return nil },
+		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+		IDMinter:           minter,
+		RequestSettler:     settler,
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	if Kind(err) != Uncertain {
+		t.Fatalf("initial post-commit failure: kind=%q err=%v, want Uncertain", Kind(err), err)
+	}
+	clear(settler.reservations)
+
+	// 1. Stale incarnation & different binding retain witness with zero effects.
+	for _, tc := range []struct {
+		name    string
+		inc     string
+		binding string
+	}{
+		{"stale-incarnation", "inc-2", "bind-1"},
+		{"different-binding", "inc-1", "bind-2"},
+	} {
+		_, err = Run(t.Context(), Invocation{
+			Args:               []string{mainPath, "SELECT count(*) FROM main.t_scope"},
+			Broker:             broker,
+			Budget:             h,
+			OperationID:        "reopen-" + tc.name,
+			SessionID:          "sess-1",
+			SessionIncarnation: tc.inc,
+			Principal:          "worker-1",
+			Binding:            tc.binding,
+			RequestSettler:     settler,
+			Recovery:           &RecoveryConfig{Store: settler, Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot-" + tc.name, Fence: "f-" + tc.name}},
+			Stdout:             &out,
+			Stderr:             &stderr,
+		})
+		if !errors.Is(err, ErrOperationConflict) {
+			t.Fatalf("%s: err=%v, want ErrOperationConflict", tc.name, err)
+		}
+		if settler.restoreWitnessCalls != 0 || len(settler.findings) != 0 {
+			t.Fatalf("%s must not restore or apply: restoreCalls=%d findings=%+v", tc.name, settler.restoreWitnessCalls, settler.findings)
+		}
+	}
+
+	// 2. Payload mismatch with validly recomputed envelope ID retains witness without effects.
+	db, err := sql.Open("sqlite", filepath.Join(h.dir, h.roots[mainPath]+" space.db"))
+	if err != nil {
+		t.Fatalf("open main db: %v", err)
+	}
+	defer db.Close()
+	var origID, origPayload string
+	if err := db.QueryRowContext(t.Context(), "SELECT id, payload FROM howl_outbox WHERE id LIKE 'rcw:%'").Scan(&origID, &origPayload); err != nil {
+		t.Fatalf("read original witness: %v", err)
+	}
+	tampered, err := decodeRecordCommitWitness(origID, origPayload)
+	if err != nil {
+		t.Fatalf("decode witness: %v", err)
+	}
+	tampered.Mutations[0].Values["summary"] = "tampered-item"
+	tamperedID, tamperedPayload, err := encodeRecordCommitWitness(tampered)
+	if err != nil {
+		t.Fatalf("encode tampered witness: %v", err)
+	}
+	if _, err := db.ExecContext(t.Context(), "UPDATE howl_outbox SET id=?, payload=? WHERE id=?", tamperedID, string(tamperedPayload), origID); err != nil {
+		t.Fatalf("write tampered witness: %v", err)
+	}
+	_, err = Run(t.Context(), Invocation{
+		Args:               []string{mainPath, "SELECT count(*) FROM main.t_scope"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "reopen-tampered",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		Binding:            "bind-1",
+		RequestSettler:     settler,
+		Recovery:           &RecoveryConfig{Store: settler, Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot-tamper", Fence: "f-tamper"}},
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	if !errors.Is(err, ErrOperationConflict) {
+		t.Fatalf("tampered payload: err=%v, want ErrOperationConflict", err)
+	}
+	if settler.restoreWitnessCalls != 0 || len(settler.findings) != 0 {
+		t.Fatalf("tampered payload must not restore or apply: restoreCalls=%d findings=%+v", settler.restoreWitnessCalls, settler.findings)
+	}
+	var outboxCount int
+	if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM howl_outbox WHERE id=?", tamperedID).Scan(&outboxCount); err != nil || outboxCount != 1 {
+		t.Fatalf("tampered witness was not retained in howl_outbox: count=%d err=%v", outboxCount, err)
+	}
+
+	// 3. Restore authentic witness; matching active scope settles once and exact retry replays cleanly.
+	if _, err := db.ExecContext(t.Context(), "UPDATE howl_outbox SET id=?, payload=? WHERE id=?", origID, origPayload, tamperedID); err != nil {
+		t.Fatalf("restore authentic witness: %v", err)
+	}
+	_, err = Run(t.Context(), Invocation{
+		Args:               []string{mainPath, "SELECT count(*) FROM main.t_scope"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "reopen-authentic",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		Binding:            "bind-1",
+		RequestSettler:     settler,
+		Recovery:           &RecoveryConfig{Store: settler, Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot-ok", Fence: "f-ok"}},
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	if err != nil {
+		t.Fatalf("authentic reopen failed: %v", err)
+	}
+	if settler.restoreWitnessCalls != 1 || len(settler.findings) != 1 || settler.findings[0].Summary != "scoped-item" || settler.applyCommitCalls != 1 {
+		t.Fatalf("authentic recovery: restoreCalls=%d findings=%+v applyCalls=%d", settler.restoreWitnessCalls, settler.findings, settler.applyCommitCalls)
+	}
+	// Exact retry with original OperationID + scope replays without duplicating.
+	_, err = Run(t.Context(), Invocation{
+		Args:               []string{recordsPath, "BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('scoped-item', 'b'); COMMIT"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "dirty-scope-op",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		Binding:            "bind-1",
+		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+		IDMinter:           minter,
+		RequestSettler:     settler,
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	if err != nil || settler.applyCommitCalls != 1 || len(settler.findings) != 1 {
+		t.Fatalf("exact retry duplicated work: err=%v applyCalls=%d findings=%+v", err, settler.applyCommitCalls, settler.findings)
 	}
 }
