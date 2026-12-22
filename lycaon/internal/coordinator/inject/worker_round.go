@@ -26,41 +26,35 @@ type WorkerRoundFrame struct {
 }
 
 // RenderWorkerCharter bounds and renders one worker charter through the pack's
-// worker-charter template.
-func RenderWorkerCharter(ctx context.Context, renderer *prompts.InjectRenderer, charter api.WorkerTaskCharter) (string, error) {
-	bounded, _ := boundWorkerCharter(charter)
+// worker-charter template, returning the rendered text and any cut lists.
+func RenderWorkerCharter(ctx context.Context, renderer *prompts.InjectRenderer, charter api.WorkerTaskCharter) (string, []CutList, error) {
+	bounded, elisions := boundWorkerCharter(charter)
 	rows := spawn.CharterRows(bounded)
 	if len(rows) == 0 {
-		return "", nil
+		return "", nil, nil
 	}
 	if renderer == nil {
-		return "", fmt.Errorf("worker charter inject renderer not configured")
+		return "", nil, fmt.Errorf("worker charter inject renderer not configured")
 	}
 	rendered, err := renderer.Render(ctx, "worker-charter", map[string]any{"charter": rows})
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return strings.TrimSpace(rendered), nil
+	return strings.TrimSpace(rendered), elisions, nil
 }
 
 // RenderWorkerRoundBlock renders host framing for the round and, as a
 // separate part, the charter and instructions the coordinator wrote.
 func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, frame WorkerRoundFrame) (WorkerMessagesBlock, error) {
-	bounded, elisions := boundWorkerCharter(frame.Charter)
-	rows := spawn.CharterRows(bounded)
-	if len(rows) == 0 && len(frame.Instructions) == 0 {
+	brief, elisions, err := RenderWorkerCharter(ctx, renderer, frame.Charter)
+	if err != nil {
+		return WorkerMessagesBlock{}, fmt.Errorf("render worker round charter: %w", err)
+	}
+	if brief == "" && len(frame.Instructions) == 0 {
 		return WorkerMessagesBlock{}, nil
 	}
 	if renderer == nil {
 		return WorkerMessagesBlock{}, fmt.Errorf("worker round inject renderer not configured")
-	}
-	brief := ""
-	if len(rows) > 0 {
-		rendered, err := renderer.Render(ctx, "worker-charter", map[string]any{"charter": rows})
-		if err != nil {
-			return WorkerMessagesBlock{}, fmt.Errorf("render worker round charter: %w", err)
-		}
-		brief = strings.TrimSpace(rendered)
 	}
 	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerRound, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, map[string]any{
 		"round": frame.Ordinal, "has_brief": brief != "", "instruction_count": len(frame.Instructions),

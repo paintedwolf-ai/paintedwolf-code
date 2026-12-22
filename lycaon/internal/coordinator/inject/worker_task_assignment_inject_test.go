@@ -210,7 +210,7 @@ func TestWorkerCharterValuesReachEveryReaderWholeAndOnce(t *testing.T) {
 		}
 	}
 
-	empty, err := RenderWorkerCharter(t.Context(), renderer, api.WorkerTaskCharter{})
+	empty, _, err := RenderWorkerCharter(t.Context(), renderer, api.WorkerTaskCharter{})
 	testutil.FailErr(t, "RenderWorkerCharter empty", err)
 	if empty != "" {
 		t.Fatalf("empty charter rendered %q", empty)
@@ -289,7 +289,7 @@ func TestRenderWorkerRoundBlockPreservesBriefWithLongCharterList(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected error when rendering non-empty round block without renderer")
 	}
-	if _, err := RenderWorkerCharter(t.Context(), nil, api.WorkerTaskCharter{Goal: "needs renderer"}); err == nil {
+	if _, _, err := RenderWorkerCharter(t.Context(), nil, api.WorkerTaskCharter{Goal: "needs renderer"}); err == nil {
 		t.Fatal("expected error when rendering non-empty charter without renderer")
 	}
 }

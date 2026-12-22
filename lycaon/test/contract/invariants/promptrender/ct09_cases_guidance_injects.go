@@ -108,7 +108,7 @@ func workerCharterCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, 
 					DoneWhen:   []string{"Empty input returns error"},
 				}
 			}
-			text, err := inject.RenderWorkerCharter(ctx, e.inj, charter)
+			text, _, err := inject.RenderWorkerCharter(ctx, e.inj, charter)
 			if err != nil {
 				return guidanceRender{}, err
 			}
