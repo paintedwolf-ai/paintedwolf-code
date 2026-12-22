@@ -5,6 +5,8 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"path"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -45,7 +47,8 @@ var watchCoverage = []invariants.Invariant{{
 					continue
 				}
 			}
-			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectFallbackEpochFunc(r, f, repochangePkg, fn)) })
+			imports := fallbackImports(f)
+			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectFallbackEpochFunc(f, imports, repochangePkg, fn)) })
 		}
 		consults := coverageConsultingFuncs(funcs)
 		for _, fn := range funcs {
@@ -136,10 +139,31 @@ func resolveTypedCallee(info *types.Info, fun ast.Expr) *types.Func {
 	return nil
 }
 
+func fallbackImports(f *invariants.GoFile) map[string]string {
+	imports := map[string]string{}
+	for _, spec := range f.Syntax().Imports {
+		importPath, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			continue
+		}
+		var name string
+		if spec.Name != nil {
+			name = spec.Name.Name
+			if name == "_" || name == "." {
+				continue
+			}
+		} else {
+			name = path.Base(importPath)
+		}
+		imports[name] = importPath
+	}
+	return imports
+}
+
 // inspectFallbackEpochFunc handles files excluded by host build constraints.
 // It resolves only direct package-qualified calls, same-package functions, and
 // calls through the enclosing method's own receiver identifier.
-func inspectFallbackEpochFunc(r *invariants.Run, f *invariants.GoFile, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
+func inspectFallbackEpochFunc(f *invariants.GoFile, imports map[string]string, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
 	recvIdent := ""
 	if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
 		recvIdent = fn.Recv.List[0].Names[0].Name
@@ -159,16 +183,21 @@ func inspectFallbackEpochFunc(r *invariants.Run, f *invariants.GoFile, repochang
 				out.comparesEpochs = true
 			}
 		case *ast.CallExpr:
-			if id, ok := r.Qualified(f, node.Fun); ok {
-				switch {
-				case id.Pkg == repochangePkg && epochReads[id.Name]:
-					out.comparesEpochs = true
-				case id.Pkg == repochangePkg && coverageReads[id.Name]:
-					out.consults = true
-				case id.Name != "":
-					out.calls = append(out.calls, epochCall{name: id.Name, pkgPath: id.Pkg})
+			if sel, ok := ast.Unparen(node.Fun).(*ast.SelectorExpr); ok {
+				if id, ok := sel.X.(*ast.Ident); ok {
+					if pkgPath, ok := imports[id.Name]; ok {
+						selName := sel.Sel.Name
+						switch {
+						case pkgPath == repochangePkg && epochReads[selName]:
+							out.comparesEpochs = true
+						case pkgPath == repochangePkg && coverageReads[selName]:
+							out.consults = true
+						case selName != "":
+							out.calls = append(out.calls, epochCall{name: selName, pkgPath: pkgPath})
+						}
+						return true
+					}
 				}
-				return true
 			}
 			switch fun := ast.Unparen(node.Fun).(type) {
 			case *ast.Ident:
