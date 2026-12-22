@@ -4,11 +4,11 @@ package toolcontract
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"path"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 // BatchPolicy controls sibling calls in one assistant tool-call slice.
@@ -385,7 +385,7 @@ func BatchGroupableCalls(aName string, aArgs map[string]any, a Contract, bName s
 	if !a.ConcurrentFor(aArgs) || !b.ConcurrentFor(bArgs) {
 		return false
 	}
-	if saveAsArgsConflict(aArgs, bArgs) {
+	if saveAsArgsConflict(aName, aArgs, bName, bArgs) {
 		return false
 	}
 	if a.Batch == BatchSameTool || b.Batch == BatchSameTool {
@@ -394,52 +394,49 @@ func BatchGroupableCalls(aName string, aArgs map[string]any, a Contract, bName s
 	return a.Batch == BatchShared && b.Batch == BatchShared
 }
 
-// saveAsArgsConflict serializes sibling calls that target the same normalized
-// scratch save_as destination (or when one writes a scratch destination that
-// the other reads/writes, or when a save_as value cannot normalize cleanly).
-func saveAsArgsConflict(aArgs, bArgs map[string]any) bool {
-	aDest, aHas, aOK := normalizedSaveAsDest(aArgs)
-	bDest, bHas, bOK := normalizedSaveAsDest(bArgs)
+// saveAsArgsConflict serializes sibling calls that target the same canonical
+// scratch save_as destination (using the shared scratchexport destination
+// identity and validation contract), when one writes a scratch destination
+// that the other references, or when any save_as or @scratch/ argument fails
+// neutral destination validation.
+func saveAsArgsConflict(aName string, aArgs map[string]any, bName string, bArgs map[string]any) bool {
+	aEff, aHas, aOK := normalizedSaveAsDest(aName, aArgs)
+	bEff, bHas, bOK := normalizedSaveAsDest(bName, bArgs)
 	if !aHas && !bHas {
 		return false
 	}
 	if (aHas && !aOK) || (bHas && !bOK) {
 		return true
 	}
-	if aHas && bHas && aDest == bDest {
+	if aHas && bHas && aEff.BatchConflictKey == bEff.BatchConflictKey {
 		return true
 	}
-	if aHas && argsReferenceScratchDest(bArgs, aDest) {
+	if aHas && argsReferenceScratchDest(bArgs, aEff.NormalizedPath) {
 		return true
 	}
-	if bHas && argsReferenceScratchDest(aArgs, bDest) {
+	if bHas && argsReferenceScratchDest(aArgs, bEff.NormalizedPath) {
 		return true
 	}
 	return false
 }
 
-func normalizedSaveAsDest(args map[string]any) (string, bool, bool) {
+func normalizedSaveAsDest(toolName string, args map[string]any) (scratch.DestinationEffect, bool, bool) {
 	if args == nil {
-		return "", false, true
+		return scratch.DestinationEffect{}, false, true
 	}
-	raw, exists := args["save_as"]
+	raw, exists := args[scratch.SaveAsArgName]
 	if !exists || raw == nil {
-		return "", false, true
+		return scratch.DestinationEffect{}, false, true
 	}
 	s, ok := raw.(string)
 	if !ok {
-		return "", true, false
+		return scratch.DestinationEffect{}, true, false
 	}
-	s = strings.TrimSpace(strings.ReplaceAll(s, "\\", "/"))
-	s = strings.TrimPrefix(s, "@scratch/")
-	if s == "" || strings.HasPrefix(s, "/") {
-		return "", true, false
+	effect, err := scratch.BuildDestinationEffect(toolName, s)
+	if err != nil {
+		return scratch.DestinationEffect{}, true, false
 	}
-	cleaned := path.Clean(s)
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", true, false
-	}
-	return "@scratch/" + cleaned, true, true
+	return effect, true, true
 }
 
 func argsReferenceScratchDest(args map[string]any, canonicalDest string) bool {
@@ -448,22 +445,13 @@ func argsReferenceScratchDest(args map[string]any, canonicalDest string) bool {
 	}
 	for _, key := range []string{"path", "dest", "stdin_from", "stdout_to", "stderr_to"} {
 		if s, ok := args[key].(string); ok {
-			if norm, ok := normalizeScratchRef(s); ok && norm == canonicalDest {
-				return true
+			if strings.HasPrefix(s, "@scratch/") || strings.HasPrefix(strings.TrimSpace(strings.ReplaceAll(s, "\\", "/")), "@scratch/") {
+				dest, err := scratch.NormalizeDestination(s)
+				if err != nil || dest.DisplayPath == canonicalDest {
+					return true
+				}
 			}
 		}
 	}
 	return false
-}
-
-func normalizeScratchRef(raw string) (string, bool) {
-	s := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
-	if !strings.HasPrefix(s, "@scratch/") {
-		return "", false
-	}
-	rel := path.Clean(strings.TrimPrefix(s, "@scratch/"))
-	if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
-		return "", false
-	}
-	return "@scratch/" + rel, true
 }

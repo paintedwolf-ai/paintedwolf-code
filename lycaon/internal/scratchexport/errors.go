@@ -3,15 +3,19 @@
 // intent-based crash recovery for saving tool results to session scratch.
 package scratchexport
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/lycaon/lycaon/internal/scratch"
+)
 
 var (
 	// ErrInvalidDestination marks a lexically invalid save_as path.
-	ErrInvalidDestination = errors.New("invalid scratch export destination")
+	ErrInvalidDestination = scratch.ErrInvalidDestination
 	// ErrHostMetaUnavailable marks a missing host-owned metadata root outside writable scratch.
 	ErrHostMetaUnavailable = errors.New("host-owned scratch export metadata root is unavailable")
 	// ErrReservedPath marks a destination inside a host-reserved scratch area.
-	ErrReservedPath = errors.New("reserved scratch export destination")
+	ErrReservedPath = scratch.ErrReservedPath
 	// ErrSymlinkComponent marks a symlink along the destination parent or leaf.
 	ErrSymlinkComponent = errors.New("symlink component in scratch export destination")
 	// ErrParentMissing marks a destination whose parent directory does not exist in scratch.

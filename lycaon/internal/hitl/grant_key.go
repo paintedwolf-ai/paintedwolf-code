@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -128,6 +129,11 @@ func grantIdentityArgs(tool string, args map[string]any) map[string]any {
 	}
 	if request, ok := out["capability_request"].(map[string]any); ok {
 		out["capability_request"] = canonicalCapabilityRequest(request)
+	}
+	if rawSaveAs, ok := out[scratch.SaveAsArgName].(string); ok {
+		if effect, err := scratch.BuildDestinationEffect(tool, rawSaveAs); err == nil {
+			out[scratch.SaveAsArgName] = effect.NormalizedPath
+		}
 	}
 	return out
 }

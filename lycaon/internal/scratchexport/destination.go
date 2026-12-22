@@ -4,12 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path/filepath"
 	"strings"
 	"unicode"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 const (
@@ -17,7 +16,7 @@ const (
 	// holding private same-filesystem staging files prior to atomic rename.
 	// Publication intents and provenance metadata live under HostMetaRoot
 	// outside the agent-writable scratch directory.
-	InternalDirName = ".pw-export"
+	InternalDirName = scratch.ExportInternalDirName
 	stageSubdir     = InternalDirName + "/stage"
 
 	intentsSubdir = "intents"
@@ -27,73 +26,12 @@ const (
 )
 
 // Destination is a lexically validated relative target inside session scratch.
-type Destination struct {
-	// RelPath is the normalized slash-separated path relative to session scratch.
-	RelPath string
-	// DisplayPath is the model-facing @scratch/<rel> path.
-	DisplayPath string
-	// ParentRel is the normalized parent directory relative to session scratch ("." for root).
-	ParentRel string
-	// BaseName is the final regular file name.
-	BaseName string
-}
+type Destination = scratch.Destination
 
 // NormalizeDestination validates and normalizes a save_as path without touching
-// the filesystem. It refuses empty paths, absolute paths, traversal segments,
-// control characters, backslashes, non-scratch virtual prefixes, and reserved
-// host-internal scratch paths.
+// the filesystem using the shared neutral scratch destination contract.
 func NormalizeDestination(raw string) (Destination, error) {
-	if strings.TrimSpace(raw) == "" {
-		return Destination{}, fmt.Errorf("%w: destination path is empty", ErrInvalidDestination)
-	}
-	if strings.HasPrefix(raw, " ") || strings.HasSuffix(raw, " ") {
-		return Destination{}, fmt.Errorf("%w: destination path has leading or trailing whitespace", ErrInvalidDestination)
-	}
-	for _, r := range raw {
-		if r == 0 || r == '\\' || unicode.IsControl(r) {
-			return Destination{}, fmt.Errorf("%w: unsupported character in destination", ErrInvalidDestination)
-		}
-	}
-
-	rel := raw
-	if strings.HasPrefix(rel, "@") {
-		if rel == "@scratch" {
-			return Destination{}, fmt.Errorf("%w: destination must name a file inside @scratch", ErrInvalidDestination)
-		}
-		if !strings.HasPrefix(rel, scratchVirtualPrefix) {
-			return Destination{}, fmt.Errorf("%w: destination must stay inside @scratch", ErrInvalidDestination)
-		}
-		rel = strings.TrimPrefix(rel, scratchVirtualPrefix)
-	}
-
-	if rel == "" || strings.HasPrefix(rel, "/") || filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" || hasDrivePrefix(rel) {
-		return Destination{}, fmt.Errorf("%w: absolute destination path refused", ErrInvalidDestination)
-	}
-
-	parts := strings.Split(rel, "/")
-	for i, part := range parts {
-		if part == "" || part == "." || part == ".." {
-			return Destination{}, fmt.Errorf("%w: traversal or empty path segment refused", ErrInvalidDestination)
-		}
-		if strings.ContainsRune(part, ':') || strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
-			return Destination{}, fmt.Errorf("%w: platform-ambiguous path segment refused", ErrInvalidDestination)
-		}
-		if isReservedSegment(i, part) {
-			return Destination{}, fmt.Errorf("%w: %q is reserved", ErrReservedPath, part)
-		}
-	}
-
-	normalized := strings.Join(parts, "/")
-	parentRel := "."
-	if len(parts) > 1 {
-		parentRel = strings.Join(parts[:len(parts)-1], "/")
-	}
-	return Destination{
-		RelPath:     normalized,
-		DisplayPath: scratchVirtualPrefix + normalized,
-		ParentRel:   parentRel,
-		BaseName:    parts[len(parts)-1],
-	}, nil
+	return scratch.NormalizeDestination(raw)
 }
 
 // PreflightDestination performs lexical validation followed by a rooted,
@@ -165,23 +103,6 @@ func classifyExistingTarget(relPath string, st fseffect.EntryStat) error {
 	default:
 		return fmt.Errorf("%w: %s", ErrDestinationExists, relPath)
 	}
-}
-
-func isReservedSegment(index int, segment string) bool {
-	if index == 0 {
-		if segment == enginepaths.ProgramTempDirName || segment == InternalDirName {
-			return true
-		}
-	}
-	return strings.HasPrefix(segment, ".lycaon-tmp-")
-}
-
-func hasDrivePrefix(p string) bool {
-	if len(p) < 2 || p[1] != ':' {
-		return false
-	}
-	c := p[0]
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // expectedStagedRel returns the exact validated private staging path for intentID.

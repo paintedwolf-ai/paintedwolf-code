@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"regexp/syntax"
 	"sort"
 	"strings"
 	"sync"
@@ -114,36 +115,58 @@ func buildMatcherTemplate(layers ...Layer) (*Matcher, gconfig.Config, ocrConfusi
 	built := detect.NewDetector(cfg)
 	built.MaxDecodeDepth = 2
 	m.detector = built
-	m.detectorKeywords, m.hasKeywordlessRules = extractDetectorKeywords(cfg)
+	m.detectorPrefixLiterals, m.hasNonPrefixRules = extractDetectorPrefixGate(cfg, built.MaxDecodeDepth)
 	return m, cfg, ocrConfusions, nil
 }
 
-func extractDetectorKeywords(cfg gconfig.Config) ([]string, bool) {
-	hasKeywordless := false
+// extractDetectorPrefixGate derives the sound folded prefix literal set when
+// every active rule is provably prefix-gated (every match of rule.Regex starts
+// with a non-empty literal in shapeOf(re.Simplify()).prefix) and encoded-form
+// catalog decoding is disabled (maxDecodeDepth == 0). If any active rule is
+// keywordless, uses a contains/interior/trailing literal, has an unbounded
+// prefix, fails to parse, or catalog decoding is enabled, hasNonPrefixRules is
+// true so streaming uncertainty fails closed to the full screenOverlap bound.
+func extractDetectorPrefixGate(cfg gconfig.Config, maxDecodeDepth int) ([]string, bool) {
+	if maxDecodeDepth > 0 || len(cfg.OrderedRules) == 0 {
+		return nil, true
+	}
+	seen := make(map[string]struct{})
 	for _, id := range cfg.OrderedRules {
-		if rule, ok := cfg.Rules[id]; ok && len(rule.Keywords) == 0 {
-			hasKeywordless = true
-			break
+		rule, ok := cfg.Rules[id]
+		if !ok || rule.Regex == nil || len(rule.Keywords) == 0 {
+			return nil, true
+		}
+		re, err := syntax.Parse(rule.Regex.String(), syntax.Perl)
+		if err != nil {
+			return nil, true
+		}
+		shape := shapeOf(re.Simplify())
+		if len(shape.prefix) == 0 {
+			return nil, true
+		}
+		for _, p := range shape.prefix {
+			if p == "" {
+				return nil, true
+			}
+			seen[p] = struct{}{}
 		}
 	}
-	if len(cfg.Keywords) == 0 {
-		return nil, hasKeywordless
+	if len(seen) == 0 {
+		return nil, true
 	}
-	kws := make([]string, 0, len(cfg.Keywords))
-	for kw := range cfg.Keywords {
-		if kw != "" {
-			kws = append(kws, kw)
-		}
+	out := make([]string, 0, len(seen))
+	for lit := range seen {
+		out = append(out, lit)
 	}
-	sort.Strings(kws)
-	return kws, hasKeywordless
+	sort.Strings(out)
+	return out, false
 }
 
 func cloneMatcherTemplate(tpl *Matcher, cfg gconfig.Config, ocrConfusions ocrConfusionCatalog) *Matcher {
 	return &Matcher{
-		detector:            tpl.detector,
-		detectorKeywords:    tpl.detectorKeywords,
-		hasKeywordlessRules: tpl.hasKeywordlessRules,
+		detector:               tpl.detector,
+		detectorPrefixLiterals: tpl.detectorPrefixLiterals,
+		hasNonPrefixRules:      tpl.hasNonPrefixRules,
 		titles:              tpl.titles,
 		severities:          tpl.severities,
 		localIDs:            tpl.localIDs,

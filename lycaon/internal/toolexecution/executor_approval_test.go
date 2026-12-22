@@ -893,3 +893,112 @@ func TestSaveAsNormalizedDestinationReachesRealApprovalGrantAuditAndConflicts(t 
 		t.Fatalf("BatchGroupableCalls should allow distinct normalized save_as destinations")
 	}
 }
+
+func TestSaveAsInvalidDestinationsRejectedBeforeApprovalAndSerializedInBatch(t *testing.T) {
+	projectDir := t.TempDir()
+	scratchDir := t.TempDir()
+
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{
+		ID:    "implement",
+		Tools: map[string]bool{"fetch_url": true},
+	}})
+
+	var producerCalls atomic.Int32
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register fetch_url", reg.Register("fetch_url", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+		producerCalls.Add(1)
+		return "ok", nil
+	}))
+
+	tc := tools.ToolContext{
+		Invocation: tools.Invocation{ID: "inv-invalid-save-as"},
+		Identity:   tools.InvocationIdentity{SessionID: "sess-inv", ProjectID: "proj-inv", Agent: "implement"},
+		Source: tools.InvocationSource{
+			Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
+			ActiveRootID: "r1",
+		},
+		Host: tools.InvocationHost{SessionScratchDir: scratchDir},
+	}
+
+	// Valid aliases ("sub/spec.txt" vs "@scratch/sub/spec.txt") must yield the
+	// exact same approval grant identity.
+	aliasGate := &saveAsRecordingGate{deny: true}
+	aliasExec := toolexecution.NewExecutor(
+		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), aliasGate),
+		reg,
+		"implement",
+	)
+	for _, raw := range []string{"sub/spec.txt", "@scratch/sub/spec.txt"} {
+		_, err := aliasExec.Invoke(t.Context(), "fetch_url", map[string]any{
+			"url":     "https://docs.example.test/spec",
+			"save_as": raw,
+		}, tc)
+		if err == nil {
+			t.Fatalf("expected denial for alias %q", raw)
+		}
+	}
+	if len(aliasGate.seenActions) != 2 {
+		t.Fatalf("expected 2 approval actions for valid aliases, got %d", len(aliasGate.seenActions))
+	}
+	if hitl.GrantKey(aliasGate.seenActions[0]) != hitl.GrantKey(aliasGate.seenActions[1]) {
+		t.Fatalf("valid save_as aliases produced different grant keys: %q vs %q",
+			hitl.GrantKey(aliasGate.seenActions[0]), hitl.GrantKey(aliasGate.seenActions[1]))
+	}
+
+	// Invalid destinations (traversal before cleaning, backslashes, surrounding
+	// whitespace, ADS colon, trailing dot/space, reserved host dir, absolute,
+	// non-scratch virtual prefix) must be rejected BEFORE approval ever runs
+	// and must NEVER be grouped in parallel by BatchGroupableCalls.
+	invalidDests := []string{
+		"a/../b.txt",
+		"@scratch/a/../b.txt",
+		`sub\spec.txt`,
+		" sub/spec.txt ",
+		"spec.txt:stream",
+		"spec.txt.",
+		"dir /spec.txt",
+		".pw-export/escape.txt",
+		"/tmp/abs.txt",
+		"@output/out.txt",
+	}
+	shared := toolcontract.Contract{Batch: toolcontract.BatchShared}
+	for _, bad := range invalidDests {
+		gate := &saveAsRecordingGate{deny: true}
+		exec := toolexecution.NewExecutor(
+			toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate),
+			reg,
+			"implement",
+		)
+		_, err := exec.Invoke(t.Context(), "fetch_url", map[string]any{
+			"url":     "https://docs.example.test/spec",
+			"save_as": bad,
+		}, tc)
+		if err == nil {
+			t.Fatalf("invalid save_as %q unexpectedly succeeded", bad)
+		}
+		if len(gate.seenActions) != 0 {
+			t.Fatalf("invalid save_as %q reached approval gate with action %+v", bad, gate.seenActions[0])
+		}
+		if producerCalls.Load() != 0 {
+			t.Fatalf("invalid save_as %q invoked producer", bad)
+		}
+		if toolcontract.BatchGroupableCalls(
+			"fetch_url", map[string]any{"url": "https://a.test", "save_as": bad}, shared,
+			"fetch_url", map[string]any{"url": "https://b.test", "save_as": "other.txt"}, shared,
+		) {
+			t.Fatalf("BatchGroupableCalls grouped invalid save_as %q in parallel with valid sibling", bad)
+		}
+		if !strings.HasPrefix(bad, "@output/") {
+			ref := bad
+			if !strings.HasPrefix(ref, "@scratch/") {
+				ref = "@scratch/" + bad
+			}
+			if toolcontract.BatchGroupableCalls(
+				"fetch_url", map[string]any{"url": "https://a.test", "save_as": "other.txt"}, shared,
+				"read", map[string]any{"path": ref}, shared,
+			) {
+				t.Fatalf("BatchGroupableCalls grouped invalid @scratch ref %q in parallel with save_as writer", ref)
+			}
+		}
+	}
+}

@@ -82,10 +82,14 @@ func (m *Matcher) streamEvidence(ctx context.Context, memory *streamMemory) ([]s
 //   - Harvested/registered needles: exact linear KMP proper-prefix-suffix length.
 //   - Managed encoded echoes: any trailing base64 run when managed needles are
 //     active, bounded by screenOverlap.
-//   - Catalog detector: when every active rule is keyword-gated by cfg.Keywords,
-//     holds back from the earliest unredacted catalog keyword or proper keyword
-//     prefix in the trailing screenOverlap window; if any active rule lacks a
-//     keyword gate, falls back to the proven conservative screenOverlap bound.
+//   - Catalog detector: when every active rule is provably prefix-gated
+//     (every match starts with a literal in detectorPrefixLiterals) and
+//     MaxDecodeDepth == 0, holds back from the earliest unredacted prefix
+//     literal or proper prefix in the trailing screenOverlap window; whenever
+//     any active rule can match sensitive bytes before its required literal
+//     (keywordless, contains/interior/trailing literal, unbounded prefix, or
+//     MaxDecodeDepth > 0), fails closed to the proven conservative
+//     screenOverlap bound.
 //
 // It charges scratch memory and detector work against s.memory and
 // s.bounds.DetectorWork, and honors ctx cancellation.
@@ -182,13 +186,13 @@ func (s *streamScreen) streamUncertainSuffix(ctx context.Context, text string) (
 	}
 
 	// Catalog detector uncertainty derived directly from the detector's own
-	// keyword prefilter contract and overlap window.
+	// prefix-gate proof and overlap window.
 	if s.matcher.detector != nil {
 		tail := body
 		if len(tail) > overlap {
 			tail = tail[len(tail)-overlap:]
 		}
-		if s.matcher.hasKeywordlessRules || len(s.matcher.detectorKeywords) == 0 {
+		if s.matcher.hasNonPrefixRules || s.matcher.detector.MaxDecodeDepth > 0 || len(s.matcher.detectorPrefixLiterals) == 0 {
 			if len(tail) > longest {
 				longest = len(tail)
 			}
@@ -200,19 +204,30 @@ func (s *streamScreen) streamUncertainSuffix(ctx context.Context, text string) (
 					longest = len(tail)
 				}
 			} else {
-				for _, kw := range s.matcher.detectorKeywords {
+				for _, lit := range s.matcher.detectorPrefixLiterals {
 					if err := ctx.Err(); err != nil {
 						return 0, err
 					}
-					if idx := strings.Index(folded, kw); idx >= 0 {
+					stepWork := int64(len(lit) + len(folded))
+					work += stepWork
+					if work > s.bounds.DetectorWork {
+						return 0, &StreamLimitError{"screen_work_units", s.bounds.DetectorWork, work}
+					}
+					if idx := strings.Index(folded, lit); idx >= 0 {
 						if rem := len(folded) - idx; rem > longest {
 							longest = rem
 						}
 					}
-					if m := len(kw) - 1; m > longest {
+					if m := len(lit) - 1; m > longest {
 						tailLen := min(len(folded), m)
 						if tailLen > longest {
-							if matched := kmpProperPrefixSuffixLen(kw[:m], folded[len(folded)-tailLen:]); matched > longest {
+							lpsCharge := int64(m) * 4
+							if err := s.memory.take(lpsCharge); err != nil {
+								return 0, err
+							}
+							matched := kmpProperPrefixSuffixLen(lit[:m], folded[len(folded)-tailLen:])
+							s.memory.release(lpsCharge)
+							if matched > longest {
 								longest = matched
 							}
 						}
