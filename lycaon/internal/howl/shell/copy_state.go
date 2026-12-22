@@ -421,21 +421,6 @@ func isContentFreeFrozenRequest(frozen HostRequest, isMintedID func(table, colum
 	return true
 }
 
-// IsContentFreeHostRequest reports whether req has a strict 1-to-1 column-to-
-// payload mapping under the shared SQLite ASCII fold, every written column
-// belongs to a non-protected domain in the authoritative registry, and every
-// payload value is a supported scalar passing domain validation (closed enum
-// membership, integer type, or genuinely host-minted ID). Unknown columns,
-// duplicate folded keys, Unicode lookalikes, unsupported reference types, and
-// unvalidated payload keys default to protected.
-func IsContentFreeHostRequest(req HostRequest, isMintedID func(table, column, id string) bool) bool {
-	frozen, ok := freezeHostRequest(req)
-	if !ok {
-		return false
-	}
-	return isContentFreeFrozenRequest(frozen, isMintedID)
-}
-
 func (cs *CopyState) checkFrozenHostRequest(frozen HostRequest, isMintedID func(table, column, id string) bool, extraNonPersistable []string) error {
 	if cs == nil {
 		return nil
