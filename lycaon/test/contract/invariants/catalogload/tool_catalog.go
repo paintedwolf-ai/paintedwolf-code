@@ -42,7 +42,7 @@ var toolCatalog = []invariants.Invariant{{
 			}
 		}
 		for name := range schemas.Tools {
-			if !contains(native, name) && !cfg.HasOperation(name) && !r.Exempt(name) {
+			if !contains(native, name) && !cfg.HasOperation(name) {
 				r.ReportInput(schemaSite(r, name), "tools/schemas entry %s is in no native manifest", name)
 			}
 		}

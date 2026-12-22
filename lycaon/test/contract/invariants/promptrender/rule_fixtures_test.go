@@ -124,7 +124,7 @@ func TestPromptInputs(t *testing.T) {
 	const cfg = "lycaon/config/packs/painted-wolf/platform/"
 	const hint = cfg + "policy/RETRY.yaml"
 	const workflow = cfg + "workflows/demo/workflow.yaml"
-	const manifest = "id: demo\nversion: 1.0.0\nrequest: {question: Start}\nphases:\n  - id: work\n    activity_label: Working\n    coordinator_surface: "
+	const manifest = "id: demo\nversion: 1.0.0\nrequest: {question: Start}\nphases:\n  - id: work\n    activity_label: Working\n    surface_template: agents/coordinator-surface-orchestrate.md\n    coordinator_surface: "
 	const surfaces = cfg + "host/coordinator-surfaces.yaml"
 	const kick = guidanceDir + "coordinator-roots-changed.md"
 	const card = "tools: [ask_user]\nwhat: 'Call `ask_user(prompt=question"

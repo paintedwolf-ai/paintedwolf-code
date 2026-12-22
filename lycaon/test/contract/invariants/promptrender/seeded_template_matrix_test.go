@@ -45,7 +45,7 @@ func TestPromptRenderReachFailsOnASeededTemplate(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			corpus := invariantstest.Fixture(t, map[string]string{overlay: tc.overlay})
+			corpus := invariantstest.Fixture(t, invariantstest.With(nil, map[string]string{overlay: tc.overlay}))
 			defer corpus.Close()
 			stock, err := LoadStock(t.Context())
 			requireRender(t, err)
