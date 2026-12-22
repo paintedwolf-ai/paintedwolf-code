@@ -8,6 +8,7 @@ import (
 	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
 
+	"github.com/lycaon/lycaon/config"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/vocabulary"
@@ -37,7 +38,7 @@ var scanning = []invariants.Invariant{{
 		for _, name := range catalogOwnedScanTools {
 			entry := scanSchemaEntry(r, name)
 			if strings.TrimSpace(entry.Description) == "" || entry.Schema == nil {
-				r.Report("%s.yaml needs a description and a schema", name)
+				r.ReportInput(snib.InputSite{File: scanSchemaDir + "/" + name + ".yaml", Line: 1, Key: name}, "%s.yaml needs a description and a schema", name)
 			}
 		}
 	},
@@ -98,12 +99,14 @@ var scanning = []invariants.Invariant{{
 	Claim:   "Scanner declarations must contain the required registry fields.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/scan/catalog", "LoadScannerConfig")},
 	Check: func(r *invariants.Run) {
-		cfg, err := scancatalog.LoadScannerConfig()
-		r.Must(err)
+		const file = "lycaon/config/" + string(config.ScannersList)
+		var cfg scancatalog.ScannerConfig
+		r.Must(config.DecodeYAML(r.Bytes(file), &cfg))
+		rows := invariants.YAML(r, file).Child(r, "scanners")
 		r.Expect(len(cfg.Scanners), "scanners")
-		for _, s := range cfg.Scanners {
+		for i, s := range cfg.Scanners {
 			if s.ID == "" || len(s.Categories) == 0 || s.Driver == "" || s.Driver != scancatalog.DriverExternal && s.Impl == "" {
-				r.Report("invalid scanner entry %+v", s)
+				r.ReportInput(snib.InputSite{File: file, Line: rows.Node.Content[i].Line, Key: "scanner:" + s.ID}, "invalid scanner entry %+v", s)
 			}
 		}
 	},
@@ -127,23 +130,26 @@ var scanning = []invariants.Invariant{{
 		}
 		r.Must(yaml.Unmarshal(r.Bytes("licensing/bundled-binaries.yaml"), &catalog))
 		seen := map[string]bool{}
-		for _, b := range catalog.Binaries {
+		const file = "licensing/bundled-binaries.yaml"
+		rows := invariants.YAML(r, file).Child(r, "binaries")
+		for i, b := range catalog.Binaries {
+			site := snib.InputSite{File: file, Line: rows.Node.Content[i].Line, Key: "binary:" + b.Name}
 			if b.Name == "" || seen[b.Name] {
-				r.Report("binary %q is unnamed or attributed twice", b.Name)
+				r.ReportInput(site, "binary %q is unnamed or attributed twice", b.Name)
 				continue
 			}
 			seen[b.Name] = true
 			if b.Name == "opengrep" || b.Artifact != "" {
 				if b.Name != "opengrep" || b.Artifact != "opengrep" || b.Version+b.License+b.SourcePath+b.SourceURL+b.LicenseTextFile != "" {
-					r.Report("artifact attribution %s must derive from the selected release", b.Name)
+					r.ReportInput(site, "artifact attribution %s must derive from the selected release", b.Name)
 				}
 				continue
 			}
 			if b.Version == "" || b.License == "" || (b.SourceURL == "") == (b.SourcePath == "") {
-				r.Report("binary %s needs a version, a license and exactly one source", b.Name)
+				r.ReportInput(site, "binary %s needs a version, a license and exactly one source", b.Name)
 			}
 			if b.SourcePath != "" && (!filepath.IsLocal(b.SourcePath) || filepath.ToSlash(filepath.Clean(b.SourcePath)) != b.SourcePath) {
-				r.Report("binary %s source path %q escapes the application resources", b.Name, b.SourcePath)
+				r.ReportInput(site, "binary %s source path %q escapes the application resources", b.Name, b.SourcePath)
 			}
 			if b.LicenseTextFile != "" {
 				r.Bytes("licensing/" + b.LicenseTextFile)
@@ -151,7 +157,7 @@ var scanning = []invariants.Invariant{{
 		}
 		for _, name := range []string{"opengrep", "chrome-headless-shell"} {
 			if !seen[name] {
-				r.Report("no attribution for %s", name)
+				r.ReportInput(snib.InputSite{File: file, Line: rows.Node.Line, Key: name}, "no attribution for %s", name)
 			}
 		}
 	},
