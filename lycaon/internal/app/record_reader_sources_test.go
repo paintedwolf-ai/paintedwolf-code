@@ -121,10 +121,10 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 				"ckpt-1": {
 					CheckpointID: "ckpt-1",
 					Entries: []checkpoint.ManifestEntry{
-						{Path: layeredfs.QualifiedPath{RootID: "root-vis", Rel: "main.go"}, Kind: layeredfs.EntryFile, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryAbsent}},
-						{Path: layeredfs.QualifiedPath{RootID: "root-vis", Rel: "edited.go"}, Kind: layeredfs.EntryFile, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryFile}},
-						{Path: layeredfs.QualifiedPath{RootID: "root-vis", Rel: "removed.go"}, Kind: layeredfs.EntryFile, Deleted: true, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryFile}},
-						{Path: layeredfs.QualifiedPath{RootID: "root-hid", Rel: "main.go"}, Kind: layeredfs.EntryFile, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryAbsent}},
+						{Path: layeredfs.QualifiedPath{RootID: "root-vis", Rel: "main.go"}, Kind: layeredfs.EntryRegular, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryAbsent}},
+						{Path: layeredfs.QualifiedPath{RootID: "root-vis", Rel: "edited.go"}, Kind: layeredfs.EntryRegular, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryRegular}},
+						{Path: layeredfs.QualifiedPath{RootID: "root-vis", Rel: "removed.go"}, Kind: layeredfs.EntryRegular, Deleted: true, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryRegular}},
+						{Path: layeredfs.QualifiedPath{RootID: "root-hid", Rel: "main.go"}, Kind: layeredfs.EntryRegular, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryAbsent}},
 					},
 				},
 			},
