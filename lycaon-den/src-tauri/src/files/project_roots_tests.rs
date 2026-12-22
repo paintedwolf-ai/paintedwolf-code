@@ -352,23 +352,25 @@ fn checkout_authority_is_scoped_and_never_reuses_or_replaces_cached_project_root
     let primary_path = primary.path().to_string_lossy().to_string();
     engine.set_roots("proj", vec![primary_path.clone()]);
     let attached = cache.roots_for_project(&sidecar, "proj", None).unwrap();
-    let route = "proj/source/workspace?worktree_id=linked";
+    let checkout = uuid::Uuid::new_v4().to_string();
+    let other = uuid::Uuid::new_v4().to_string();
+    let route = format!("proj/source/workspace?worktree_id={checkout}");
     let publish = |id: &str| {
         let body = serde_json::json!({ "roots": [
             { "worktree_id": id, "path": linked.path() },
-            { "worktree_id": "primary", "path": primary_path }
+            { "worktree_id": other, "path": primary_path }
         ] });
-        engine.projects.lock().unwrap().insert(route.into(), body.to_string());
+        engine.projects.lock().unwrap().insert(route.clone(), body.to_string());
     };
-    publish("linked");
-    let scoped = cache.roots_for_project(&sidecar, "proj", Some("linked")).unwrap();
+    publish(&checkout);
+    let scoped = cache.roots_for_project(&sidecar, "proj", Some(&checkout)).unwrap();
     assert_eq!(scoped, vec![linked.path().to_string_lossy().to_string()]);
     assert_eq!(attached, vec![primary_path.clone()]);
     for allowed in [true, false] {
         if !allowed {
-            publish("different");
+            publish(&other);
         }
-        for (id, expected) in [(None, false), (Some("linked"), allowed), (Some("linked&extra"), false)] {
+        for (id, expected) in [(None, false), (Some(checkout.as_str()), allowed), (Some("linked&extra"), false)] {
             assert_eq!(validate_file_for_project(&cache, &sidecar, &file, "proj", id).is_ok(), expected);
             assert_eq!(validate_reveal_for_project(&cache, &sidecar, &file, "proj", id).is_ok(), expected);
         }
