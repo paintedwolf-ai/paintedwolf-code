@@ -19,6 +19,11 @@ import (
 // frontier side effect occurred, so the caller should run ordinary traversal.
 var errRetryOrdinary = errors.New("retry ordinary traversal")
 
+// errBudgetResume signals that a live frontier consumed enough traversal_visits
+// that remaining indexed entries will cross the traversal limit, so the caller
+// should resume ordinary traversal from the completed frontier cursor.
+var errBudgetResume = errors.New("resume ordinary traversal for traversal budget")
+
 // resolveCatalogScope checks whether dir is eligible for indexed candidate
 // traversal under the current PlanMode and watcher coverage.
 func resolveCatalogScope(w *walker, dir entry) (catID, catPath, catRel string, ok bool) {
@@ -464,6 +469,96 @@ func commonGlobLiteral(patterns []string) string {
 		}
 	}
 	return best
+}
+
+// catalogPathPrefix returns the prefix prepended to relUnderRoot(catRel, p)
+// in catalog root-relative paths.
+func catalogPathPrefix(catRel string) string {
+	if catRel == "" || catRel == "." {
+		return ""
+	}
+	return catRel + "/"
+}
+
+// displayPrefix returns the prefix joinDisplay(dirDisplay, sub) prepends to
+// every non-empty descendant sub under dirDisplay.
+func displayPrefix(dirDisplay string) string {
+	if dirDisplay == "" {
+		return ""
+	}
+	if strings.HasSuffix(dirDisplay, "/") {
+		return dirDisplay
+	}
+	return dirDisplay + "/"
+}
+
+// displayPathNecessaryLiteral derives a literal substring that must appear in
+// the catalog root-relative path cand.Path = catPrefix + sub whenever pat
+// matches subject = dispPrefix + sub. Any literal that could match wholly or
+// partially inside a display-only prefix not shared with catPrefix is trimmed
+// or dropped so no real match is ever omitted.
+func displayPathNecessaryLiteral(pat, dispPrefix, catPrefix string, filenames, caseSensitive bool) string {
+	if pat == "" {
+		return ""
+	}
+	if strings.HasSuffix(catPrefix, dispPrefix) {
+		return analyzeGlob(pat, filenames).longestLiteral
+	}
+	if !caseSensitive && !isASCIIPlanString(dispPrefix) {
+		return ""
+	}
+	if dispPrefix != "" && !strings.ContainsAny(dispPrefix, "*?[\\") && len(pat) >= len(dispPrefix) {
+		head := pat[:len(dispPrefix)]
+		matched := head == dispPrefix
+		if !matched && !caseSensitive && isASCIIPlanString(head) {
+			matched = strings.EqualFold(head, dispPrefix)
+		}
+		if matched {
+			return analyzeGlob(pat[len(dispPrefix):], filenames).longestLiteral
+		}
+	}
+	a := analyzeGlob(pat, filenames)
+	best := ""
+	for _, lit := range a.literals {
+		safe := trimDisplayPrefixOverlap(lit, dispPrefix, caseSensitive)
+		if len(safe) > len(best) {
+			best = safe
+		}
+	}
+	return best
+}
+
+func trimDisplayPrefixOverlap(lit, dispPrefix string, caseSensitive bool) string {
+	if lit == "" || dispPrefix == "" {
+		return lit
+	}
+	cmpLit, cmpDisp := lit, dispPrefix
+	if !caseSensitive {
+		if !isASCIIPlanString(lit) || !isASCIIPlanString(dispPrefix) {
+			return ""
+		}
+		cmpLit = strings.ToLower(lit)
+		cmpDisp = strings.ToLower(dispPrefix)
+	}
+	if strings.Contains(cmpDisp, cmpLit) {
+		return ""
+	}
+	maxK := min(len(cmpLit)-1, len(cmpDisp))
+	for k := maxK; k >= 1; k-- {
+		if strings.HasSuffix(cmpDisp, cmpLit[:k]) {
+			return lit[k:]
+		}
+	}
+	return lit
+}
+
+func isASCIIPlanString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 func syntheticEntry(root entry, scopeRel, display, name string, mode fs.FileMode, link bool) entry {
