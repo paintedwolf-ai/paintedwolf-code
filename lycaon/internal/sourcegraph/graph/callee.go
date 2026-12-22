@@ -389,6 +389,18 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 			unresolvedByReason[classifyUnresolved(len(options), basis)]++
 			continue
 		}
+		n := site.node
+		id := nodeID(prefix, site.index, n)
+		if site.returned == nil {
+			if err := v.charge(ctx, chargeDst, 256); err != nil {
+				if errors.Is(err, ErrLimit) {
+					rollbackFile()
+					return nil
+				}
+				return err
+			}
+			a.gap(m.exports.file, "calls", "unknown_result_use", "resolution", int64(n.Line), int64(n.Column), id)
+		}
 		if callee != "" && target.qualified != callee {
 			continue
 		}
@@ -400,11 +412,6 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 			return err
 		}
 		owner := m.exports.decls[site.owner]
-		n := site.node
-		id := nodeID(prefix, site.index, n)
-		if site.returned == nil {
-			a.gap(m.exports.file, "calls", "unknown_result_use", "resolution", int64(n.Line), int64(n.Column), id)
-		}
 		a.emit("calls", owner.qualified, target.qualified, m.exports.file.Path, int64(n.Line), site.returned, id, nodeID(prefix, owner.index, owner.node), target.id, int64(n.Column), site.use, m.exports.file.Lang)
 		*callRowsBuilt++
 	}
