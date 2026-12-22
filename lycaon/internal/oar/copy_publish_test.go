@@ -22,23 +22,20 @@ func TestDecisionFromRuleAndRenderTrackEmittedCopyValues(t *testing.T) {
 		Category: "test",
 		Effect:   oarcore.EffectBlock,
 		Copy: Copy{
-			What:    "Blocked; run {{paintedwolf.command}}.",
-			Fix:     "Or try {{extra_shells}}.",
+			What:    "Blocked; run {{paintedwolf.command_loader_call}}.",
+			Fix:     "Or try {{paintedwolf.admitted_mutation_forms}}.",
 			Instead: "{{paintedwolf.unused}}",
 		},
 	}
 
 	gc := &GuardContext{
 		ObservationData: map[string]any{
-			"command": toolCall,
-		},
-		Published: map[string]any{
-			"paintedwolf.command": toolCall.String(),
-			"extra_shells":        []string{shellCmd.String(), otherShell.String()},
+			"command_loader_call":    toolCall,
+			"admitted_mutation_forms": []hostsyntax.Shell{shellCmd, otherShell},
 		},
 	}
 	data := map[string]any{
-		"extra_shells": []hostsyntax.Shell{shellCmd, otherShell},
+		"admitted_mutation_forms": []hostsyntax.Shell{shellCmd, otherShell},
 	}
 
 	// When observation is off, EmittedCopyValues stays empty.
@@ -51,8 +48,11 @@ func TestDecisionFromRuleAndRenderTrackEmittedCopyValues(t *testing.T) {
 	// spans for emitted bindings and Render forwards them through guidance.RenderPolicyCopy.
 	var seen []hostsyntax.Encoded
 	rec := &pongoplain.BranchRecorder{
-		ObserveOutput: func(_ string, out string, emitted []pongoplain.EmittedValue) {
-			for _, ev := range emitted {
+		ObserveOutput: func(_ string, out string, obs pongoplain.OutputObservation) {
+			if !obs.Observed {
+				t.Errorf("ObserveOutput reported Observed=false: %s", obs.ObserveErr)
+			}
+			for _, ev := range obs.Emitted {
 				if out[ev.Start:ev.End] != ev.Value.String() {
 					t.Errorf("emitted span [%d:%d]=%q != %q", ev.Start, ev.End, out[ev.Start:ev.End], ev.Value.String())
 				}
@@ -114,14 +114,51 @@ func TestResolveRuleEmittedValuesHandlesNextStepsAndDocumentCopy(t *testing.T) {
 	}
 
 	stepCall := hostsyntax.NewToolCall("read", map[string]any{"path": "a.go"}, false)
+	renderedStep := "Run " + stepCall.String()
 	resolved := resolveRuleEmittedValues(
+		map[string]string{"what": renderedStep},
 		map[string][]oarcore.EmittedBinding{"what": {{Name: NextStepsFact, Start: 4, End: 4 + len(stepCall.String())}}},
+		map[string]any{NextStepsFact: stepCall.String()},
 		nil,
 		map[string]any{api.ToolFeedbackNextCalls: []toolreach.Call{{Tool: "read"}}},
 		[]pongoplain.EmittedValue{{Start: 0, End: len(stepCall.String()), Value: stepCall}},
 	)
 	if got := resolved["what"]; len(got) != 1 || got[0].Value.String() != stepCall.String() || got[0].Start != 4 || got[0].End != 4+len(stepCall.String()) {
 		t.Fatalf("resolved next_steps = %#v, want [%s] at [4:%d]", got, stepCall.String(), 4+len(stepCall.String()))
+	}
+
+	// Item 44: raw Published and typed-fact overwrites cannot confer executable
+	// provenance even when ObservationData or reject data carries a matching sealed call.
+	sealed := hostsyntax.NewToolCall("recall", map[string]any{"query": "handle:1"}, false)
+	gcPublished := NewGuardContext()
+	gcPublished.ObservationData = map[string]any{"tool_call": sealed}
+	gcPublished.Published = map[string]any{"paintedwolf.tool_call": sealed.String()}
+	pubResolved := resolveRuleEmittedValues(
+		map[string]string{"what": sealed.String()},
+		map[string][]oarcore.EmittedBinding{"what": {{Name: "paintedwolf.tool_call", Start: 0, End: len(sealed.String())}}},
+		map[string]any{"paintedwolf.tool_call": sealed.String()},
+		gcPublished,
+		map[string]any{"tool_call": sealed},
+		nil,
+	)
+	if len(pubResolved) != 0 {
+		t.Fatalf("raw Published key must never confer executable provenance, got %#v", pubResolved)
+	}
+
+	// When a typed fact overwrites facts[key] with a different string than the
+	// sealed ObservationData value, provenance is not transferred across the collision.
+	gcCollision := NewGuardContext()
+	gcCollision.ObservationData = map[string]any{"tool_call": sealed}
+	colResolved := resolveRuleEmittedValues(
+		map[string]string{"what": "overwritten-plain"},
+		map[string][]oarcore.EmittedBinding{"what": {{Name: "paintedwolf.tool_call", Start: 0, End: len("overwritten-plain")}}},
+		map[string]any{"paintedwolf.tool_call": "overwritten-plain"},
+		gcCollision,
+		nil,
+		nil,
+	)
+	if len(colResolved) != 0 {
+		t.Fatalf("overwritten typed-fact key must never confer provenance, got %#v", colResolved)
 	}
 
 	// Empty sources return ok=false cleanly.

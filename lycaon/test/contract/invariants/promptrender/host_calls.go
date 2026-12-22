@@ -158,38 +158,46 @@ func relConfigPath(path string) string {
 }
 
 // renderedCallAudit checks each call a stock render shows: it is authored
-// whole in a template or comes whole from a call an encoder built.
+// literally in that render's template/policy copy (outside dynamic spans) or
+// comes whole from a sealed hostsyntax.Encoded span emitted at that exact
+// occurrence. No global text pool or substring matching is used.
 type renderedCallAudit struct {
-	known    func(string) bool
-	schemas  callSchemas
-	authored []string
-	mu       sync.Mutex
-	checked  int
-	verdicts map[string]bool
-	issued   map[string]string
-	found    map[string]bool
+	known   func(string) bool
+	schemas callSchemas
+	mu      sync.Mutex
+	checked int
+	issued  map[string]string
+	found   map[string]bool
 }
 
-func newRenderedCallAudit(units []authoredUnit, known func(string) bool, schemas callSchemas) *renderedCallAudit {
-	authored := make([]string, len(units))
-	for i, unit := range units {
-		authored[i] = unit.text
-	}
-	return &renderedCallAudit{known: known, schemas: schemas, authored: authored, verdicts: map[string]bool{}, issued: map[string]string{}, found: map[string]bool{}}
+func newRenderedCallAudit(_ []authoredUnit, known func(string) bool, schemas callSchemas) *renderedCallAudit {
+	return &renderedCallAudit{known: known, schemas: schemas, issued: map[string]string{}, found: map[string]bool{}}
 }
 
 // observe checks each call occurrence in a render against the exact emitted
-// hostsyntax byte spans in out. A host-built call must be one its tool accepts
-// and credits only the specific emitted byte span that produced it (never
-// borrowing credit across separate occurrences in the same render); a declared
-// CallShape only accepts spans the call parser classifies as outlines, never
-// bypassing call validation for spans that parse as calls.
-func (a *renderedCallAudit) observe(name, out string, emitted []pongoplain.EmittedValue) {
+// hostsyntax byte spans and dynamic output spans in out. A host-built call must
+// be one its tool accepts and credits only the specific emitted byte span that
+// produced it (never borrowing credit across separate occurrences in the same
+// render); a declared CallShape only accepts spans the call parser classifies
+// as outlines, never bypassing call validation for spans that parse as calls.
+// Any call overlapping a dynamic span without a matching sealed host span is
+// rejected, even if an identical call appears in a fixture, another template,
+// or adjacent authored text in the same render. Missing or divergent
+// observation fails closed explicitly.
+func (a *renderedCallAudit) observe(name, out string, obs pongoplain.OutputObservation) {
+	if !obs.Observed {
+		reason := obs.ObserveErr
+		if reason == "" {
+			reason = "missing provenance observation"
+		}
+		a.record(name, "<observation>", "output observation failed: "+reason)
+		return
+	}
 	for _, call := range toolvocab.CallsOf(a.known, out) {
 		text := out[call.Start:call.End]
 		_, parseErr := hostsyntaxtest.ParseToolCall(text)
 		var matchedCall, matchedShape bool
-		for _, ev := range emitted {
+		for _, ev := range obs.Emitted {
 			if ev.Start < 0 || ev.End > len(out) || call.Start < ev.Start || call.End > ev.End {
 				continue
 			}
@@ -213,12 +221,24 @@ func (a *renderedCallAudit) observe(name, out string, emitted []pongoplain.Emitt
 			} else {
 				a.record(name, text, "")
 			}
-		case a.isAuthored(text):
+		case !spanOverlapsAny(call.Start, call.End, obs.DynamicSpans):
+			// Every byte of this call came directly from literal static
+			// authored template/policy copy in this render, outside all
+			// dynamic interpolations.
 			a.record(name, text, "")
 		default:
 			a.record(name, text, "neither authored whole nor host-built")
 		}
 	}
+}
+
+func spanOverlapsAny(start, end int, spans []pongoplain.ByteSpan) bool {
+	for _, s := range spans {
+		if start < s.End && s.Start < end {
+			return true
+		}
+	}
+	return false
 }
 
 // issuedVerdict validates a host-built call once per distinct text.
@@ -247,21 +267,6 @@ func (a *renderedCallAudit) record(name, text, problem string) {
 	if problem != "" {
 		a.found[fmt.Sprintf("%s (%s): %s", problem, name, text)] = true
 	}
-}
-
-// isAuthored reports whether text appears whole in an authored unit.
-func (a *renderedCallAudit) isAuthored(text string) bool {
-	a.mu.Lock()
-	verdict, seen := a.verdicts[text]
-	a.mu.Unlock()
-	if seen {
-		return verdict
-	}
-	verdict = slices.ContainsFunc(a.authored, func(source string) bool { return strings.Contains(source, text) })
-	a.mu.Lock()
-	a.verdicts[text] = verdict
-	a.mu.Unlock()
-	return verdict
 }
 
 func (a *renderedCallAudit) checkedCount() int {

@@ -287,7 +287,8 @@ func TestCommandProvenanceRetainsHistoricalFormToolsAndRejectsSwappedIdentities(
 	}
 
 	// Behavioral witness: verify retains CommandProvenance (ProgramResultTool),
-	// while stream-fence projection remains scoped strictly to "command".
+	// while stream-fence projection remains scoped strictly to "command", and
+	// swapped/missing tool, invocation, call, or program identities fail closed.
 	verifyMsg := commandResultMessage(t)
 	verifyMsg.ToolResult.Tool = "verify"
 	verifyMsg.ToolResult.Invocation.Tool = "verify"
@@ -300,5 +301,26 @@ func TestCommandProvenanceRetainsHistoricalFormToolsAndRejectsSwappedIdentities(
 	outParts := projectCommandResult(verifyMsg, inParts)
 	if len(outParts) != 1 || outParts[0].Source != "" {
 		t.Fatalf("verify should not split into command stream fences, got %+v", outParts)
+	}
+	for _, neg := range []struct {
+		name   string
+		mutate func(r *api.ToolResult)
+	}{
+		{"swapped invocation tool", func(r *api.ToolResult) { r.Invocation.Tool = "command" }},
+		{"missing invocation id", func(r *api.ToolResult) { r.Invocation.ID = "" }},
+		{"missing program id", func(r *api.ToolResult) { r.CommandProgram.ID = "" }},
+		{"mismatched parent receipt id", func(r *api.ToolResult) { r.CommandProgram.ParentReceiptID = "other-inv" }},
+		{"mismatched tool call id", func(r *api.ToolResult) { r.Invocation.ToolCallID = "other-call" }},
+		{"uninvoked completed", func(r *api.ToolResult) { r.Invocation.Invoked = false }},
+	} {
+		clone := *verifyMsg.ToolResult
+		inv := *verifyMsg.ToolResult.Invocation
+		prog := *verifyMsg.ToolResult.CommandProgram
+		clone.Invocation = &inv
+		clone.CommandProgram = &prog
+		neg.mutate(&clone)
+		if prov := CommandProvenance(&clone); prov != nil {
+			t.Fatalf("verify negative control %q: CommandProvenance = %+v, want nil", neg.name, prov)
+		}
 	}
 }

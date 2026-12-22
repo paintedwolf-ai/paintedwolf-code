@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
@@ -195,9 +196,17 @@ func TestSubmitVerdictInvalidEchoesSchema(t *testing.T) {
 		"verdict": map[string]any{"verdict": "SHIP_IT"},
 	}, tctx)
 	reject := requireVerdictRejection(t, out, err, workflowvalidation.ReviewLoopVerdictInvalidCode)
-	expected, _ := reject.Data["expected_call"].(string)
+	expectedShape, ok := reject.Data["expected_call"].(hostsyntax.CallShape)
+	if !ok {
+		t.Fatalf("expected_call must carry typed hostsyntax.CallShape, got %T", reject.Data["expected_call"])
+	}
+	expected := expectedShape.String()
 	if !strings.Contains(expected, "APPROVED|NEEDS_REVISION") || !strings.Contains(expected, "bullets") {
 		t.Fatalf("expected_call must echo the expected schema, got %q", expected)
+	}
+	wantJSON, _ := json.Marshal(expected)
+	if rawJSON, err := json.Marshal(expectedShape); err != nil || string(rawJSON) != string(wantJSON) {
+		t.Fatalf("CallShape JSON = %s (err=%v), want plain string JSON %s", rawJSON, err, wantJSON)
 	}
 	if tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected || tctx.Effects.Out.Facts.PrimaryCode() != workflowvalidation.ReviewLoopVerdictInvalidCode {
 		t.Fatalf("facts = %+v", tctx.Effects.Out.Facts)
@@ -241,7 +250,11 @@ func TestSubmitVerdictGroundingRejectReturnsRecoverableCode(t *testing.T) {
 		"verdict": map[string]any{"verdict": "APPROVED", "bullets": "scope matches the goal"},
 	}, tctx)
 	reject := requireVerdictRejection(t, out, err, guidance.VerdictCitationsRequiredCode)
-	expected, _ := reject.Data["expected_call"].(string)
+	expectedShape, ok := reject.Data["expected_call"].(hostsyntax.CallShape)
+	if !ok {
+		t.Fatalf("expected_call must carry typed hostsyntax.CallShape, got %T", reject.Data["expected_call"])
+	}
+	expected := expectedShape.String()
 	if !strings.Contains(expected, `"handle":"<observed-handle>"`) {
 		t.Fatalf("expected_call = %q, want handle citation contract", expected)
 	}

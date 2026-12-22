@@ -240,3 +240,66 @@ func TestRenderedCallAuditPerOccurrenceProvenance(t *testing.T) {
 		}
 	}
 }
+
+// TestRenderedCallAuditNoGlobalTextPoolOrNeighborCredit proves Item 43 and Item 45:
+//   - a fixture or unrelated template unit can never credit a dynamic call;
+//   - an authored call in the same template never credits an adjacent identical
+//     plain dynamic call (even when mixing authored, host-built, and untrusted
+//     identical fragments in one render, including repeated calls);
+//   - missing or divergent observation (Observed=false) fails closed explicitly.
+func TestRenderedCallAuditNoGlobalTextPoolOrNeighborCredit(t *testing.T) {
+	s, err := LoadStock(t.Context())
+	testutil.FailErr(t, "LoadStock", err)
+	schemas := stockCallSchemas(s)
+	sealed := hostsyntax.NewToolCall("recall", map[string]any{"query": "handle:1"}, false)
+	plain := sealed.String()
+
+	// Even when the audit is constructed with unrelated templates and fixture units
+	// containing the exact same call text, a dynamic plain interpolation is rejected.
+	unrelatedUnits := []authoredUnit{
+		{path: "other.md", text: "See " + plain, fixture: false},
+		{path: "rule.yaml", text: plain, fixture: true},
+	}
+
+	run := func(t *testing.T, src string, vars map[string]any) []string {
+		t.Helper()
+		tpl, err := pongoplain.Compile(src)
+		if err != nil {
+			t.Fatalf("Compile(%q): %v", src, err)
+		}
+		audit := newRenderedCallAudit(unrelatedUnits, s.Names.KnownName, schemas)
+		tracker := hoststate.NewCoverageTracker()
+		tracker.ObserveOutputs(audit.observe)
+		restore := tracker.Install()
+		defer restore()
+		if _, err := pongoplain.Execute(t.Context(), tpl, vars); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		return audit.violations()
+	}
+
+	// Dynamic plain call alone must NOT be credited by unrelatedUnits/fixtures.
+	if got := run(t, "{{ plain }}", map[string]any{"plain": plain}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
+		t.Fatalf("dynamic plain with unrelated/fixture units: violations = %v, want rejection", got)
+	}
+
+	// Authored literal + sealed host + untrusted plain of the EXACT same call in one render:
+	// authored and sealed pass, untrusted plain fails.
+	mixedTpl := "Authored " + plain + " Host {{ sealed }} RepeatedHost {{ sealed }} Untrusted {{ plain }}"
+	if got := run(t, mixedTpl, map[string]any{"sealed": sealed, "plain": plain}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
+		t.Fatalf("mixed authored+host+untrusted render: violations = %v, want single rejection for untrusted occurrence", got)
+	}
+
+	// Authored literal + repeated sealed host calls (no untrusted plain) pass cleanly.
+	cleanMixedTpl := "Authored " + plain + " Host {{ sealed }} RepeatedHost {{ sealed }}"
+	if got := run(t, cleanMixedTpl, map[string]any{"sealed": sealed}); len(got) != 0 {
+		t.Fatalf("clean authored+repeated host render: violations = %v, want none", got)
+	}
+
+	// Missing / divergent observation (Item 45) must fail closed explicitly.
+	audit := newRenderedCallAudit(nil, s.Names.KnownName, schemas)
+	audit.observe("test.md", plain, pongoplain.OutputObservation{Observed: false, ObserveErr: "observer output diverged"})
+	if got := audit.violations(); len(got) != 1 || !strings.Contains(got[0], "output observation failed") {
+		t.Fatalf("Observed=false violations = %v, want explicit observation failure", got)
+	}
+}

@@ -82,7 +82,10 @@ func (r *Renderer) renderOne(ctx context.Context, stage Stage, d Decision) (Rend
 		}
 		renderCtx := ctx
 		if len(d.EmittedCopyValues) > 0 {
-			renderCtx = guidance.WithEmittedCopyFields(ctx, d.EmittedCopyValues)
+			renderCtx = guidance.WithEmittedCopyFields(renderCtx, d.EmittedCopyValues)
+		}
+		if len(d.EmittedCopyDynamicSpans) > 0 {
+			renderCtx = guidance.WithEmittedCopyDynamicSpans(renderCtx, d.EmittedCopyDynamicSpans)
 		}
 		text, err := guidance.RenderPolicyCopy(renderCtx, d.Code, string(d.Effect), d.Copy, d.Data)
 		rd.Text = text

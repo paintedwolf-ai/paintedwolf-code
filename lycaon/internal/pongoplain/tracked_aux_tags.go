@@ -105,28 +105,21 @@ func (node *trackedFirstofNode) Execute(ctx *pongo2.ExecutionContext, writer pon
 			return err
 		}
 		if val.IsTrue() {
-			base := 0
-			if state.obsBuf != nil {
-				base = state.obsBuf.Len()
-			}
-			if state.provActive {
-				if pv, ok := val.Interface().(provValue); ok {
-					for _, s := range pv.spans {
-						state.emitted = append(state.emitted, EmittedValue{
-							Start: base + s.Start,
-							End:   base + s.End,
-							Value: s.Value,
-						})
-					}
-				}
-			}
+			pv, isProv := val.Interface().(provValue)
+			outVal := val
 			if ctx.Autoescape && !arg.FilterApplied("safe") {
-				val, err = pongo2.ApplyFilter("escape", val, nil)
+				outVal, err = pongo2.ApplyFilter("escape", val, nil)
 				if err != nil {
 					return err
 				}
 			}
-			if _, wErr := writer.WriteString(val.String()); wErr != nil {
+			written := outVal.String()
+			base := 0
+			if state.obsBuf != nil {
+				base = state.obsBuf.Len()
+			}
+			recordDynamicEmission(state, base, written, pv, isProv)
+			if _, wErr := writer.WriteString(written); wErr != nil {
 				return ctx.OrigError(wErr, node.position)
 			}
 			return nil

@@ -21,8 +21,6 @@ const maxPeerRejectionLineRunes = 160
 const peerRejectionFeedCap = 128
 
 var peerShareRejectCodes = map[string]struct{}{
-	"GREP_PATH_NOT_FOUND": {},
-	"FIND_PATH_NOT_FOUND": {},
 	"READ_PATH_NOT_FOUND": {},
 	"SURVEY_PATH_ESCAPE":  {},
 	"DOOM_LOOP_REPEAT":    {},
@@ -121,7 +119,7 @@ func pathFromFacts(facts guidance.ToolResultFacts) string {
 func peerRejectSummary(code string, facts guidance.ToolResultFacts, content string) string {
 	code = strings.TrimSpace(code)
 	switch code {
-	case "GREP_PATH_NOT_FOUND", "FIND_PATH_NOT_FOUND", "READ_PATH_NOT_FOUND":
+	case "READ_PATH_NOT_FOUND":
 		if path := pathFromFacts(facts); path != "" {
 			return code + ": " + path + " does not exist in project scope"
 		}

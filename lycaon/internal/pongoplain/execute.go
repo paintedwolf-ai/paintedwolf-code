@@ -34,11 +34,13 @@ type executionState struct {
 	unobserved     bool
 	scopedRecorder *BranchRecorder
 	// provActive marks the provenance observer pass; emitted records sealed
-	// hostsyntax.Encoded values with exact byte spans [Start, End) in obsBuf.
-	provActive  bool
-	plainPublic pongo2.Context
-	obsBuf      *bytes.Buffer
-	emitted     []EmittedValue
+	// hostsyntax.Encoded values with exact byte spans [Start, End) in obsBuf,
+	// and dynamicSpans records every dynamic output byte span in obsBuf.
+	provActive   bool
+	plainPublic  pongo2.Context
+	obsBuf       *bytes.Buffer
+	emitted      []EmittedValue
+	dynamicSpans []ByteSpan
 }
 
 // ObservingOutput reports whether a render on ctx has an active output observer.
@@ -141,7 +143,7 @@ func executeWithHook(
 		}
 	}
 	collectProv := rec != nil && rec.ObserveOutput != nil
-	normalized, provMap, hasProv, normErr := normalizeContext(values, collectProv)
+	normalized, provMap, _, normErr := normalizeContext(values, collectProv)
 	if normErr != nil {
 		return "", normErr
 	}
@@ -152,6 +154,21 @@ func executeWithHook(
 		}
 	}
 
+	out, err = executeReal(tpl, state, normalized)
+	if err != nil {
+		return "", err
+	}
+	if rec != nil && rec.ObserveOutput != nil {
+		name, _ := templateName(tpl)
+		obs := runProvenanceObserver(ctx, tpl, normalized, provMap, out)
+		rec.ObserveOutput(name, out, obs)
+	}
+	return out, nil
+}
+
+// executeReal runs the actual template render inside its own panic-recovery
+// boundary so observer failures or panics can never perturb real output.
+func executeReal(tpl *pongo2.Template, state *executionState, normalized map[string]any) (out string, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			out = ""
@@ -162,39 +179,62 @@ func executeWithHook(
 			}
 		}
 	}()
-
 	writer := &boundedWriter{state: state}
 	if execErr := tpl.ExecuteWriterUnbuffered(pongo2.Context(normalized), writer); execErr != nil {
 		return "", wrapPongoError("pongoplain: execute", execErr)
 	}
-	out = writer.buf.String()
-	if rec != nil && rec.ObserveOutput != nil {
-		name, _ := templateName(tpl)
-		var emitted []EmittedValue
-		if hasProv {
-			if obsTpl, obsErr := observerTemplateFor(tpl); obsErr == nil && obsTpl != nil {
-				obsState := &executionState{
-					ctx:         ctx,
-					unobserved:  true,
-					provActive:  true,
-					plainPublic: pongo2.Context(normalized),
-				}
-				normalized[execStateKey] = obsState
-				obsCtx := make(pongo2.Context, len(provMap)+1)
-				for k, v := range provMap {
-					obsCtx[k] = v
-				}
-				obsCtx[execStateKey] = obsState
-				obsWriter := &boundedWriter{state: obsState}
-				obsState.obsBuf = &obsWriter.buf
-				if obsExecErr := obsTpl.ExecuteWriterUnbuffered(obsCtx, obsWriter); obsExecErr == nil && obsWriter.buf.String() == out {
-					emitted = obsState.emitted
-				}
+	return writer.buf.String(), nil
+}
+
+// runProvenanceObserver executes the provenance observer template inside an
+// isolated recovery boundary and verifies byte-for-byte parity with out.
+func runProvenanceObserver(
+	ctx context.Context,
+	tpl *pongo2.Template,
+	normalized map[string]any,
+	provMap map[string]any,
+	out string,
+) (obs OutputObservation) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			obs = OutputObservation{
+				Observed:   false,
+				ObserveErr: fmt.Sprintf("observer panic: %v", recovered),
 			}
 		}
-		rec.ObserveOutput(name, out, emitted)
+	}()
+	obsTpl, obsErr := observerTemplateFor(tpl)
+	if obsErr != nil {
+		return OutputObservation{Observed: false, ObserveErr: fmt.Sprintf("observer template: %v", obsErr)}
 	}
-	return out, nil
+	if obsTpl == nil {
+		return OutputObservation{Observed: false, ObserveErr: "observer template unavailable"}
+	}
+	obsState := &executionState{
+		ctx:         ctx,
+		unobserved:  true,
+		provActive:  true,
+		plainPublic: pongo2.Context(normalized),
+	}
+	normalized[execStateKey] = obsState
+	obsCtx := make(pongo2.Context, len(provMap)+1)
+	for k, v := range provMap {
+		obsCtx[k] = v
+	}
+	obsCtx[execStateKey] = obsState
+	obsWriter := &boundedWriter{state: obsState}
+	obsState.obsBuf = &obsWriter.buf
+	if obsExecErr := obsTpl.ExecuteWriterUnbuffered(obsCtx, obsWriter); obsExecErr != nil {
+		return OutputObservation{Observed: false, ObserveErr: fmt.Sprintf("observer execute: %v", obsExecErr)}
+	}
+	if obsWriter.buf.String() != out {
+		return OutputObservation{Observed: false, ObserveErr: "observer output diverged from rendered output"}
+	}
+	return OutputObservation{
+		Emitted:      obsState.emitted,
+		DynamicSpans: obsState.dynamicSpans,
+		Observed:     true,
+	}
 }
 
 // ExecuteDetached renders under deterministic resource and execution bounds.
@@ -288,7 +328,7 @@ func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, an
 			if err != nil {
 				return reflect.Value{}, nil, err
 			}
-			if b.collectProv && typed.text != "" && len(typed.spans) > 0 {
+			if b.collectProv && typed.text != "" && (len(typed.spans) > 0 || typed.hasDynamicSubSpans) {
 				b.hasProv = true
 				return val, provValue(typed), nil
 			}
