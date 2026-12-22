@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/project"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -193,7 +195,7 @@ func (b *serveBuilder) resolveLiveWatchRouteForBase(ctx context.Context, base qu
 	if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil {
 		sess, err := b.storage.Sessions.Sessions.Get(ctx, base.SessionID)
 		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
+			if errors.Is(err, sql.ErrNoRows) || errors.Is(err, sessionstore.ErrSessionNotFound) {
 				return queryengine.RouteContext{}, queryengine.ErrAuthorityRevoked
 			}
 			return queryengine.RouteContext{}, fmt.Errorf("%w: session lookup: %v", queryengine.ErrAuthorityOutage, err)
@@ -219,7 +221,7 @@ func (b *serveBuilder) resolveLiveWatchRouteForBase(ctx context.Context, base qu
 		if b.storage.Projects != nil && out.ProjectID != "" {
 			proj, pErr := b.storage.Projects.Get(ctx, out.ProjectID)
 			if pErr != nil {
-				if errors.Is(pErr, sql.ErrNoRows) {
+				if errors.Is(pErr, sql.ErrNoRows) || errors.Is(pErr, project.ErrNotFound) {
 					return queryengine.RouteContext{}, queryengine.ErrAuthorityRevoked
 				}
 				return queryengine.RouteContext{}, fmt.Errorf("%w: project lookup: %v", queryengine.ErrAuthorityOutage, pErr)
