@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"gopkg.in/yaml.v3"
 )
 
@@ -297,27 +298,98 @@ func (w *WriteSpec) OperationByID(id string) (WriteOperation, bool) {
 	return WriteOperation{}, false
 }
 
-// CatalogWriteOperations builds the index of validated catalog operation IDs
-// and released-tool -> operation ID mappings from relations. Pass All() for
-// the compiled catalog or a fixture slice in tests.
-func CatalogWriteOperations(relations []Relation) (validOps map[string]bool, toolToOps map[string][]string) {
+// ResolveReleasedToolOperations validates every WriteOperation.ReleasedTools
+// member against the frozen released tool inventory and resolves both
+// ReleasedTools and retirement metadata into one authoritative mapping from
+// released tool name to validated catalog operation IDs. Unknown released tool
+// names, unknown permission operation IDs, and conflicting mappings fail
+// closed; intentional multi-operation successors are preserved.
+func ResolveReleasedToolOperations(
+	relations []Relation,
+	inventory []string,
+	retiredLookup func(string) (toolcontract.Retirement, bool),
+) (validOps map[string]bool, toolToOps map[string][]string, err error) {
+	if len(inventory) == 0 {
+		inventory = toolcontract.ReleasedV102ToolInventory()
+	}
+	if retiredLookup == nil {
+		retiredLookup = toolcontract.Retired
+	}
+	inInventory := make(map[string]bool, len(inventory))
+	for _, name := range inventory {
+		inInventory[name] = true
+	}
+
 	validOps = map[string]bool{}
-	toolToOps = map[string][]string{}
+	direct := map[string][]string{}
 	for _, rel := range relations {
 		if rel.Write == nil {
 			continue
 		}
 		for _, op := range rel.Write.Operations {
 			validOps[op.ID] = true
-			for _, tool := range op.ReleasedTools {
-				tool = strings.TrimSpace(tool)
-				if tool != "" && !slices.Contains(toolToOps[tool], op.ID) {
-					toolToOps[tool] = append(toolToOps[tool], op.ID)
+			for _, rawTool := range op.ReleasedTools {
+				tool := strings.TrimSpace(rawTool)
+				if tool == "" || !inInventory[tool] {
+					return nil, nil, fmt.Errorf("record relation %s operation %s: released_tools entry %q is not in the frozen released tool inventory", rel.Name, op.ID, rawTool)
+				}
+				if !slices.Contains(direct[tool], op.ID) {
+					direct[tool] = append(direct[tool], op.ID)
 				}
 			}
 		}
 	}
-	return validOps, toolToOps
+	for tool := range direct {
+		sort.Strings(direct[tool])
+	}
+
+	toolToOps = make(map[string][]string, len(direct))
+	for _, name := range inventory {
+		directOps := direct[name]
+		ret, retired := retiredLookup(name)
+		if !retired {
+			if len(directOps) > 0 {
+				toolToOps[name] = slices.Clone(directOps)
+			}
+			continue
+		}
+
+		var retOps []string
+		hasExplicitPermOps := len(ret.PermissionOperations) > 0
+		if hasExplicitPermOps {
+			for _, opID := range ret.PermissionOperations {
+				if !validOps[opID] {
+					return nil, nil, fmt.Errorf("released tool %q declares unknown permission operation %q", name, opID)
+				}
+				if !slices.Contains(retOps, opID) {
+					retOps = append(retOps, opID)
+				}
+			}
+			sort.Strings(retOps)
+		} else if ret.ContentContract == "" {
+			for _, succ := range ret.Successors {
+				for _, opID := range direct[succ] {
+					if !slices.Contains(retOps, opID) {
+						retOps = append(retOps, opID)
+					}
+				}
+			}
+			sort.Strings(retOps)
+		}
+
+		// Reject conflicting declarations when both ReleasedTools and retirement
+		// metadata declare operation mappings for the same released tool.
+		if len(directOps) > 0 && (hasExplicitPermOps || len(retOps) > 0) && !slices.Equal(directOps, retOps) {
+			return nil, nil, fmt.Errorf("released tool %q has conflicting operation mappings: catalog released_tools=%v vs retirement=%v", name, directOps, retOps)
+		}
+		switch {
+		case len(retOps) > 0:
+			toolToOps[name] = retOps
+		case len(directOps) > 0:
+			toolToOps[name] = slices.Clone(directOps)
+		}
+	}
+	return validOps, toolToOps, nil
 }
 
 // alwaysHostColumns are authority, identity, state, provenance and reach

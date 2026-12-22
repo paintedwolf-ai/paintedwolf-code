@@ -1,14 +1,20 @@
+// Code generated from schemas/released-v1.0.2-tool-inventory.json (release v1.0.2); DO NOT EDIT.
+
 package toolcontract
 
-import (
-	"sort"
+import "slices"
+
+// ReleasedV102Provenance records the pinned git commit and tree from which
+// the frozen v1.0.2 shipped tool inventory was generated.
+const (
+	ReleasedV102Tag    = "v1.0.2"
+	ReleasedV102Commit = "b6120abc30359d6ea98b6f32a3d10deed80066be"
+	ReleasedV102Tree   = "fc3319a6ca8c1d63be828caaccc678679148d9e5"
 )
 
-// releasedV102LiveTools is the exact frozen tool inventory shipped in v1.0.2
-// (lycaon-tools.yaml + native-tools.yaml at tag v1.0.2). Wildcard selectors in
-// released overlays expand strictly against this frozen inventory plus retired
-// tool declarations so adding new preview tools never alters released globs.
-var releasedV102LiveTools = []string{
+// releasedV102Tools is the exact frozen tool inventory shipped at v1.0.2.
+// Retirements map members of this frozen set and never expand it.
+var releasedV102Tools = []string{
 	"ask_user",
 	"capture_page",
 	"chmod",
@@ -112,24 +118,16 @@ var releasedV102LiveTools = []string{
 	"write",
 }
 
-// ReleasedV102ToolInventory returns a sorted defensive copy of the v1.0.2
-// shipped tool inventory combined with compiled retirement declarations. It
-// intentionally excludes newly added live/preview contracts.
+// ReleasedV102ToolInventory returns a sorted defensive copy of the frozen
+// v1.0.2 shipped tool inventory. Neither newly added live contracts nor
+// future retirements alter this set.
 func ReleasedV102ToolInventory() []string {
-	seen := make(map[string]bool, len(releasedV102LiveTools)+len(compiledRetirements))
-	out := make([]string, 0, len(releasedV102LiveTools)+len(compiledRetirements))
-	for _, name := range releasedV102LiveTools {
-		if !seen[name] {
-			seen[name] = true
-			out = append(out, name)
-		}
-	}
-	for name := range compiledRetirements {
-		if !seen[name] {
-			seen[name] = true
-			out = append(out, name)
-		}
-	}
-	sort.Strings(out)
-	return out
+	return slices.Clone(releasedV102Tools)
+}
+
+// IsReleasedV102Tool reports whether name is a member of the frozen v1.0.2
+// shipped tool inventory.
+func IsReleasedV102Tool(name string) bool {
+	_, ok := slices.BinarySearch(releasedV102Tools, name)
+	return ok
 }

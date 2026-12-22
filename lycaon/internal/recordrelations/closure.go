@@ -92,6 +92,9 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 	}
 	errs = append(errs, validateCrossRelationWriteShapes(out, tables)...)
 	errs = append(errs, validateUniqueWriteOperationIDs(out)...)
+	if _, _, err := ResolveReleasedToolOperations(out, nil, nil); err != nil {
+		errs = append(errs, err)
+	}
 	for _, r := range out {
 		for _, q := range r.Requires {
 			src, ok := tables[q.From.Relation]

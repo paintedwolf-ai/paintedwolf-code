@@ -84,10 +84,10 @@ func validateOverlayKinds(field string, kinds []recordrelations.Kind) error {
 
 // TranslateReleasedSelectors expands each released selector (including globs
 // such as handoff_* and state_*) strictly against the frozen v1.0.2 tool
-// inventory + retired declarations using matchToolPattern, then joins matches
-// to validated catalog operation IDs (relations). Live/preview tools outside
-// v1.0.2 never alter released wildcard expansion. Missing, ambiguous, or
-// unknown mappings fail closed with *OverlayTranslationError.
+// inventory using matchToolPattern, then maps each match through the single
+// authoritative catalog-closed mapping from ResolveReleasedToolOperations.
+// Neither newly added live contracts nor future retirements expand the frozen
+// wildcard set. Current live denials remain separate and are preserved.
 func TranslateReleasedSelectors(
 	selectors []string,
 	inventory []string,
@@ -106,7 +106,13 @@ func TranslateReleasedSelectors(
 	if retiredLookup == nil {
 		retiredLookup = toolcontract.Retired
 	}
-	validOps, toolToOps := recordrelations.CatalogWriteOperations(relations)
+	_, toolToOps, err := recordrelations.ResolveReleasedToolOperations(relations, inventory, retiredLookup)
+	if err != nil {
+		return nil, &OverlayTranslationError{
+			Reason: OverlayErrAmbiguousSuccessor,
+			Detail: err.Error(),
+		}
+	}
 
 	seen := map[string]bool{}
 	var out []string
@@ -128,7 +134,7 @@ func TranslateReleasedSelectors(
 			continue
 		}
 
-		// Expand selector strictly against the frozen v1.0.2 inventory + retirements.
+		// Expand selector strictly against the frozen released inventory.
 		var matches []string
 		for _, toolName := range inventory {
 			if matchToolPattern(sel, toolName) {
@@ -137,29 +143,20 @@ func TranslateReleasedSelectors(
 		}
 		if len(matches) == 0 {
 			if !strings.Contains(sel, "*") {
-				if _, ok := retiredLookup(sel); ok {
-					matches = []string{sel}
-				} else if _, ok := toolcontract.Lookup(sel); ok {
-					// Unrelated live tool denial (post-v1.0.2 live tool): preserve in DenyTools.
-					if ops := toolToOps[sel]; len(ops) > 0 {
-						for _, op := range ops {
-							addOp(op)
-						}
-					}
+				// Current live tool outside v1.0.2: keep separate as a live denial.
+				if _, ok := toolcontract.Lookup(sel); ok {
 					continue
-				} else {
-					return nil, &OverlayTranslationError{
-						Selector: sel,
-						Reason:   OverlayErrUnknownSelector,
-						Detail:   "selector matches no v1.0.2 released tool, retired tool, or live tool contract",
-					}
 				}
-			} else {
 				return nil, &OverlayTranslationError{
 					Selector: sel,
 					Reason:   OverlayErrUnknownSelector,
-					Detail:   "wildcard selector matches no tool in the v1.0.2 released inventory",
+					Detail:   "selector matches no frozen v1.0.2 released tool or current live tool contract",
 				}
+			}
+			return nil, &OverlayTranslationError{
+				Selector: sel,
+				Reason:   OverlayErrUnknownSelector,
+				Detail:   "wildcard selector matches no tool in the frozen v1.0.2 released inventory",
 			}
 		}
 
@@ -171,26 +168,7 @@ func TranslateReleasedSelectors(
 				continue
 			}
 			ret, retired := retiredLookup(matched)
-			if !retired {
-				// Proven v1.0.2 live tool not retired to a catalog operation:
-				// preserved as a live denial in DenyTools.
-				continue
-			}
-			if len(ret.PermissionOperations) > 0 {
-				for _, op := range ret.PermissionOperations {
-					if !validOps[op] {
-						return nil, &OverlayTranslationError{
-							Selector:    sel,
-							MatchedTool: matched,
-							Reason:      OverlayErrMissingSuccessor,
-							Detail:      fmt.Sprintf("declared permission operation %q is not in the validated relation catalog", op),
-						}
-					}
-					addOp(op)
-				}
-				continue
-			}
-			if ret.ContentContract != "" {
+			if !retired || ret.ContentContract != "" {
 				continue
 			}
 			if len(ret.Successors) == 0 {
@@ -202,12 +180,6 @@ func TranslateReleasedSelectors(
 				}
 			}
 			for _, succ := range ret.Successors {
-				if ops := toolToOps[succ]; len(ops) > 0 {
-					for _, op := range ops {
-						addOp(op)
-					}
-					continue
-				}
 				if succ == "command" {
 					if _, isCmdForm := toolcontract.RetiredCommandForms(matched); isCmdForm {
 						continue
@@ -220,7 +192,6 @@ func TranslateReleasedSelectors(
 					}
 				}
 				if _, isLive := toolcontract.Lookup(succ); isLive {
-					// Live successor not yet retired to a catalog operation: preserved as live denial.
 					continue
 				}
 				return nil, &OverlayTranslationError{
@@ -256,7 +227,10 @@ func NarrowProfileRecordsWithCatalog(
 	if relations == nil {
 		relations = recordrelations.All()
 	}
-	validOps, _ := recordrelations.CatalogWriteOperations(relations)
+	validOps, _, err := recordrelations.ResolveReleasedToolOperations(relations, inventory, lookup)
+	if err != nil {
+		return ToolProfile{}, err
+	}
 
 	for _, op := range overlay.RecordWriteOperations {
 		if !validOps[op] {

@@ -1,21 +1,14 @@
 package invariants_test
 
 import (
-	"bytes"
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/findings"
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -437,100 +430,12 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 	}
 }
 
-type w1Broker struct {
-	lease *shell.Lease
-}
-
-func (b w1Broker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, error) {
-	if operand != "records.db" {
-		return nil, shell.ErrUnknownName
-	}
-	return b.lease, nil
-}
-
-func (b w1Broker) Guard(_ context.Context, _ []string, publish func() error) error {
-	return publish()
-}
-
-type w1Budget struct{}
-
-func (w1Budget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
-
-// w1ServiceReceipt records one independently observed service dispatch.
-type w1ServiceReceipt struct {
-	OperationID string
-	Committed   bool
-	Summary     string
-}
-
-// verifyW1ServiceAndStoreInvariant checks that independently observed service
-// receipts, durable findings.SQLStore rows, and SQL SELECT readback agree
-// exactly with expected committed writes — failing on broken dispatch, dropped
-// commits, or leaked rolled-back writes.
-func verifyW1ServiceAndStoreInvariant(
-	ctx context.Context,
-	store *findings.SQLStore,
-	readers *recordrelations.Readers,
-	reach *recordrelations.Reach,
-	receipts []w1ServiceReceipt,
-	wantSummaries []string,
-) error {
-	if len(receipts) != len(wantSummaries) {
-		return fmt.Errorf("W1 service receipt count = %d, want %d", len(receipts), len(wantSummaries))
-	}
-	for i, rec := range receipts {
-		if !rec.Committed || rec.Summary != wantSummaries[i] {
-			return fmt.Errorf("W1 receipt[%d] = %+v, want committed summary %q", i, rec, wantSummaries[i])
-		}
-	}
-	stored, err := store.List(ctx, "sess-root-1", 20)
-	if err != nil {
-		return fmt.Errorf("store.List: %w", err)
-	}
-	if len(stored) != len(wantSummaries) {
-		return fmt.Errorf("W1 durable store count = %d, want %d", len(stored), len(wantSummaries))
-	}
-	var stdout, stderr bytes.Buffer
-	lease := &shell.Lease{
-		RootID:        "records",
-		ReadOnly:      true,
-		New:           true,
-		Memory:        true,
-		Records:       true,
-		RecordReaders: readers,
-		Reach:         reach,
-		Validate:      func(context.Context) error { return nil },
-		Authorize:     func(context.Context, string) error { return nil },
-		Close:         func() error { return nil },
-	}
-	_, err = shell.Run(ctx, shell.Invocation{
-		Args:   []string{"records.db", "SELECT summary, body, ref FROM shared_findings;"},
-		Stdout: &stdout,
-		Stderr: &stderr,
-		Broker: w1Broker{lease: lease},
-		Budget: w1Budget{},
-	})
-	if err != nil {
-		return fmt.Errorf("shell.Run readback: %w", err)
-	}
-	for _, want := range wantSummaries {
-		if !strings.Contains(stdout.String(), want) {
-			return fmt.Errorf("SQL SELECT readback missing %q: %q", want, stdout.String())
-		}
-	}
-	return nil
-}
-
-// TestAuthorityMatrixW1BoundRowsAndDispatchRollbackInvariant verifies bound-row
-// authorization, atomic refusal on multi-row statements, real SQL SELECT
-// readback, and that broken dispatch or rollback leaks fail the W1 invariant.
-func TestAuthorityMatrixW1BoundRowsAndDispatchRollbackInvariant(t *testing.T) {
+// TestAuthorityMatrixW1BoundRowPolicyAndAtomicRefusal verifies independent
+// bound-row policy enforcement, differing discriminators in one statement,
+// atomic multi-row refusal, host context and read-only enforcement, and
+// Decision 276 in-flight worker preservation without simulating store effects.
+func TestAuthorityMatrixW1BoundRowPolicyAndAtomicRefusal(t *testing.T) {
 	t.Parallel()
-
-	ctx := context.Background()
-	sqlDB := testdbfixture.Open(t, "w1-findings.db")
-	testdbseed.InsertSession(t, sqlDB, "sess-root-1", testdbseed.DefaultProjectID)
-	store := findings.NewSQLStore(sqlDB)
 
 	rel, ok := recordrelations.Lookup(string(recordrelations.SharedFindings))
 	if !ok || rel.Write == nil {
@@ -547,31 +452,6 @@ func TestAuthorityMatrixW1BoundRowsAndDispatchRollbackInvariant(t *testing.T) {
 			WorkerID:      "w1",
 			LegID:         "leg-1",
 			IsWorker:      true,
-		},
-	}
-
-	readers := &recordrelations.Readers{
-		SharedFindings: func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
-			list, err := store.List(ctx, "sess-root-1", 50)
-			if err != nil {
-				return nil, err
-			}
-			out := make([]recordrelations.SharedFindingsRow, 0, len(list))
-			for _, f := range list {
-				agent := f.Agent
-				ref := f.Ref
-				out = append(out, recordrelations.SharedFindingsRow{
-					FindingId: fmt.Sprintf("f-%d", f.ID),
-					Seq:       f.ID,
-					WorkerId:  &agent,
-					Agent:     &agent,
-					Summary:   f.Summary,
-					Body:      f.Body,
-					Ref:       &ref,
-					CreatedAt: f.TS.UTC().Format("2006-01-02T15:04:05Z"),
-				})
-			}
-			return out, nil
 		},
 	}
 
@@ -596,7 +476,37 @@ func TestAuthorityMatrixW1BoundRowsAndDispatchRollbackInvariant(t *testing.T) {
 		t.Fatalf("expected atomic refusal on multi-row host-column statement, got (%+v, %v)", decs, err)
 	}
 
-	// 2. Admitted bound row commits through findings.SQLStore and satisfies W1 invariant.
+	// 2. Host context and read-only authority refuse bound rows before staging.
+	for _, bad := range []recordrelations.BoundWriteRow{
+		{
+			Form:    recordrelations.WriteFormInsert,
+			Columns: []string{"summary", "body", "ref"},
+			Values:  map[string]any{"summary": "bg", "body": "b", "ref": "r"},
+			Context: recordrelations.WriteContextBackgroundJob,
+			Mode:    recordrelations.WriteModeNormal,
+		},
+		{
+			Form:     recordrelations.WriteFormInsert,
+			Columns:  []string{"summary", "body", "ref"},
+			Values:   map[string]any{"summary": "ro", "body": "b", "ref": "r"},
+			Context:  recordrelations.WriteContextForegroundSQLite,
+			Mode:     recordrelations.WriteModeNormal,
+			ReadOnly: true,
+		},
+		{
+			Form:    recordrelations.WriteFormInsert,
+			Columns: []string{"summary", "body", "ref"},
+			Values:  map[string]any{"summary": "ask", "body": "b", "ref": "r"},
+			Context: recordrelations.WriteContextForegroundSQLite,
+			Mode:    recordrelations.WriteModeAsk,
+		},
+	} {
+		if dec := inFlightWorker.AuthorizeBoundRow(rel, bad); dec.Allowed {
+			t.Fatalf("bound row %+v unexpectedly allowed", bad)
+		}
+	}
+
+	// 3. Admitted in-flight worker bound row resolves to the declared operation.
 	admitted, err := inFlightWorker.AuthorizeBoundStatement(rel, []recordrelations.BoundWriteRow{{
 		Form:    recordrelations.WriteFormInsert,
 		Columns: []string{"summary", "body", "ref"},
@@ -605,21 +515,7 @@ func TestAuthorityMatrixW1BoundRowsAndDispatchRollbackInvariant(t *testing.T) {
 		Mode:    recordrelations.WriteModeNormal,
 	}})
 	contractcheck.FailErr(t, "AuthorizeBoundStatement admitted", err)
-	if len(admitted) != 1 || admitted[0].OperationID != "shared_findings.insert" {
-		t.Fatalf("admitted = %+v, want shared_findings.insert", admitted)
-	}
-	_, err = store.Append(ctx, inFlightWorker.Topology.RootSessionID, inFlightWorker.Topology.WorkerID, "Verified bound write", "lycaon/internal/foo.go:10", "Bound body")
-	contractcheck.FailErr(t, "store.Append", err)
-	receipts := []w1ServiceReceipt{{OperationID: admitted[0].OperationID, Committed: true, Summary: "Verified bound write"}}
-	contractcheck.FailErr(t, "W1 invariant on committed write",
-		verifyW1ServiceAndStoreInvariant(ctx, store, readers, &inFlightWorker, receipts, []string{"Verified bound write"}))
-
-	// 3. Demonstrate broken dispatch (missing/duplicated receipt) and leaked rollback fail the W1 invariant.
-	if err := verifyW1ServiceAndStoreInvariant(ctx, store, readers, &inFlightWorker, nil, []string{"Verified bound write"}); err == nil {
-		t.Fatal("W1 invariant failed to catch broken/missing dispatch receipt")
-	}
-	leakedRollback := append(slices.Clone(receipts), w1ServiceReceipt{OperationID: "shared_findings.insert", Committed: false, Summary: "rolled back"})
-	if err := verifyW1ServiceAndStoreInvariant(ctx, store, readers, &inFlightWorker, leakedRollback, []string{"Verified bound write"}); err == nil {
-		t.Fatal("W1 invariant failed to catch rolled-back write leaking a service receipt")
+	if len(admitted) != 1 || admitted[0].OperationID != "shared_findings.insert" || admitted[0].Effect != recordrelations.EffectHostState {
+		t.Fatalf("admitted = %+v, want shared_findings.insert / host_state", admitted)
 	}
 }

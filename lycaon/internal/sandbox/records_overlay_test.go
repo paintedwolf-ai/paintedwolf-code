@@ -159,9 +159,67 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 	}
 
 	// Frozen v1.0.2 inventory excludes post-v1.0.2 preview tools from wildcard expansion.
+	// Adding and retiring a preview contract (handoff_preview_v2) must leave handoff_*
+	// wildcard expansion completely unchanged.
 	v102Inv := toolcontract.ReleasedV102ToolInventory()
 	if slices.Contains(v102Inv, "command") || slices.Contains(v102Inv, "instruct_worker") {
 		t.Fatalf("ReleasedV102ToolInventory unexpectedly includes post-v1.0.2 tool")
+	}
+	withPreviewRetired := func(name string) (toolcontract.Retirement, bool) {
+		if name == "handoff_preview_v2" {
+			return toolcontract.Retirement{PermissionOperations: []string{"deliveries.insert"}}, true
+		}
+		return toolcontract.Retired(name)
+	}
+	beforePreview, err := TranslateReleasedSelectors([]string{"handoff_*"}, nil, catalog, toolcontract.Retired)
+	testutil.FailErr(t, "TranslateReleasedSelectors before preview retirement", err)
+	afterPreview, err := TranslateReleasedSelectors([]string{"handoff_*"}, nil, catalog, withPreviewRetired)
+	testutil.FailErr(t, "TranslateReleasedSelectors after preview retirement", err)
+	if !slices.Equal(beforePreview, afterPreview) {
+		t.Fatalf("retiring preview tool changed handoff_* expansion: before=%v after=%v", beforePreview, afterPreview)
+	}
+
+	// Conflicting catalog released_tools vs retirement permission_operations is rejected.
+	conflictLookup := func(name string) (toolcontract.Retirement, bool) {
+		if name == "handoff_reserve" {
+			return toolcontract.Retirement{PermissionOperations: []string{"deliveries.insert"}}, true
+		}
+		return toolcontract.Retired(name)
+	}
+	if _, _, err := recordrelations.ResolveReleasedToolOperations(catalog, nil, conflictLookup); err == nil {
+		t.Fatal("ResolveReleasedToolOperations accepted conflicting released_tools vs retirement mapping")
+	}
+
+	// Unknown released tool name in ReleasedTools is rejected at closure.
+	unknownToolCat := []recordrelations.Relation{{
+		Name: "bad_rel",
+		Kind: recordrelations.CoordinationKind,
+		Write: &recordrelations.WriteSpec{
+			Operations: []recordrelations.WriteOperation{{
+				ID:            "bad_rel.insert",
+				ReleasedTools: []string{"not_a_v102_tool"},
+			}},
+		},
+	}}
+	if _, _, err := recordrelations.ResolveReleasedToolOperations(unknownToolCat, nil, toolcontract.Retired); err == nil {
+		t.Fatal("ResolveReleasedToolOperations accepted unknown released_tools name")
+	}
+
+	// Intentional multi-operation successor (ask_user -> ask + ask_secret) is preserved.
+	multiOpCat := []recordrelations.Relation{{
+		Name: "user_questions",
+		Kind: recordrelations.SessionKind,
+		Write: &recordrelations.WriteSpec{
+			Operations: []recordrelations.WriteOperation{
+				{ID: "user_questions.ask", ReleasedTools: []string{"ask_user"}},
+				{ID: "user_questions.ask_secret", ReleasedTools: []string{"ask_user"}},
+			},
+		},
+	}}
+	gotMulti, err := TranslateReleasedSelectors([]string{"ask_user"}, nil, multiOpCat, toolcontract.Retired)
+	testutil.FailErr(t, "TranslateReleasedSelectors multi-op", err)
+	if !slices.Equal(gotMulti, []string{"user_questions.ask", "user_questions.ask_secret"}) {
+		t.Fatalf("multi-op ask_user = %v, want [user_questions.ask user_questions.ask_secret]", gotMulti)
 	}
 
 	// Public successor "command" alone on an unmapped retired tool must fail closed.
