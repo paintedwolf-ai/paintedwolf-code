@@ -71,7 +71,7 @@ func mapWriteScopeDenied(ctx context.Context, boundary *sandbox.Boundary, turn t
 		if scopeErr.Profile == toolcontract.CoordinatorProductWriteScope {
 			globs = boundary.NamedWriteGlobs(scopeErr.Profile)
 		} else {
-			globs = boundary.WriteGlobsForProfile(ctx, profileID)
+			globs, _ = boundary.WriteScopeForProfile(ctx, profileID)
 		}
 	}
 	if profileID == "" {

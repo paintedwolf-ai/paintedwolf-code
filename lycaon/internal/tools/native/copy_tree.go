@@ -23,8 +23,9 @@ func canFastResolveCopyTree(ctx context.Context, b *sandbox.Boundary, tc tools.T
 	if _, pinned := sandbox.TurnWritePinFromContext(ctx); pinned {
 		return false
 	}
-	if b != nil && len(b.WriteGlobsForProfile(ctx, tc.ProfileID())) > 0 {
-		return false
+	if b != nil {
+		_, restricted := b.WriteScopeForProfile(ctx, tc.ProfileID())
+		return !restricted
 	}
 	return true
 }

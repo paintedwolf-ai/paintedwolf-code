@@ -201,26 +201,22 @@ func (b *Boundary) AssertReadGlobs(ctx context.Context, relPath, profileID strin
 	if !ok {
 		return fmt.Errorf("unknown tool profile %q", profileID)
 	}
-	if len(prof.ReadGlobs) == 0 {
-		return nil
-	}
-	globs := SubstituteScopeGlobs(prof.ReadGlobs, ScopeTokensFromContext(ctx))
-	if !matchAnyGlob(globs, relPath) {
+	if !resolveScope(ctx, prof.ReadGlobs).allows(relPath) {
 		return newOutsideReadScope(relPath, profileID)
 	}
 	return nil
 }
 
-// WriteGlobsForProfile returns resolved write globs for profileID (empty when
-// unrestricted). It reads the session-effective profile so a rejection message
-// cites the same globs the enforcement in AssertWriteScope applied — including
-// an extension-pack or project overlay that narrowed the base profile.
-func (b *Boundary) WriteGlobsForProfile(ctx context.Context, profileID string) []string {
+// WriteScopeForProfile returns usable patterns for diagnostics and separately
+// indicates whether the copy fast path must enforce per-entry authorization.
+// A missing profile or a configured scope without usable rules is restricted.
+func (b *Boundary) WriteScopeForProfile(ctx context.Context, profileID string) (patterns []string, restricted bool) {
 	prof, ok := b.lookupProfile(ctx, profileID)
-	if !ok || len(prof.WriteGlobs) == 0 {
-		return nil
+	if !ok {
+		return nil, true
 	}
-	return append([]string(nil), prof.WriteGlobs...)
+	scope := resolveScope(ctx, prof.WriteGlobs)
+	return scope.patterns, scope.configured
 }
 
 // AssertWriteScope enforces profile write scope when configured.
@@ -232,14 +228,11 @@ func (b *Boundary) AssertWriteScope(ctx context.Context, projectDir, relPath, pr
 	if !ok {
 		return fmt.Errorf("unknown tool profile %q", profileID)
 	}
-	if len(prof.WriteGlobs) > 0 {
-		globs := SubstituteScopeGlobs(prof.WriteGlobs, ScopeTokensFromContext(ctx))
-		if !matchAnyGlob(globs, relPath) {
-			if b.mergeReconcile != nil && profileID == "coordinator" {
-				if sid := SessionIDFromContext(ctx); sid != "" && b.mergeReconcile.Allowed(sid, relPath) {
-					return nil
-				}
-			}
+	scope := resolveScope(ctx, prof.WriteGlobs)
+	if !scope.allows(relPath) {
+		sid := SessionIDFromContext(ctx)
+		if len(scope.patterns) == 0 || profileID != "coordinator" || b.mergeReconcile == nil ||
+			sid == "" || !b.mergeReconcile.Allowed(sid, relPath) {
 			return newOutsideWriteScope(relPath, profileID)
 		}
 	}

@@ -336,3 +336,24 @@ func TestBR09CommandRedirectAndEffectMapping(t *testing.T) {
 		t.Fatalf("observe_investigate should not map to COORDINATOR_ORCHESTRATE_WRITE_DENIED, got %+v", mapped)
 	}
 }
+
+func TestRedirectReportsOnlyUsableScopePatterns(t *testing.T) {
+	root := t.TempDir()
+	profile := sandbox.ToolProfile{ID: "implement", Tools: map[string]bool{"write": true, "command": true}, WriteGlobs: []string{"work/{self}/**", "work/{job}/**"}}
+	b := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{profile})
+	for _, tokens := range []sandbox.ScopeTokens{{}, {Self: "alice", Job: "*"}, {Self: "..", Job: "alice"}} {
+		ctx := sandbox.WithScopeTokens(t.Context(), tokens)
+		_, err := commandIOFor(ctx, b, testToolContext(root), map[string]any{"stdout_to": "src/out.log"}, "command")
+		var rejection *toolrejection.ToolReject
+		if !errors.As(err, &rejection) || rejection.Code != "WRITE_SCOPE_DENIED" {
+			t.Fatalf("tokens %+v: want scope denial, got %v", tokens, err)
+		}
+		var want []string
+		if tokens.Self == "alice" || tokens.Job == "alice" {
+			want = []string{"work/alice/**"}
+		}
+		if rejection.Data["patterns_count"] != len(want) || rejection.Data["patterns_list"] != formatGlobsMarkdown(want) {
+			t.Errorf("tokens %+v, report %v", tokens, rejection.Data)
+		}
+	}
+}
