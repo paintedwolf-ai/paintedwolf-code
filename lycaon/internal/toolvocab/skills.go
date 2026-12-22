@@ -465,10 +465,10 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		return false
 	}
 	fp := reader.Fingerprint()
-	in := skillAdmissionOf(sk)
+	in := SkillAdmissionOf(sk)
 	var memoKey string
 	if fp != "" {
-		memoKey = fp + "\x00" + in.key()
+		memoKey = fp + "\x00" + in.Key()
 		if cached, ok := skillOfferedForReaderCache.Load(memoKey); ok {
 			return cached
 		}
@@ -520,7 +520,7 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 
 func evalSkillRenderedReach(
 	c *Catalog,
-	in skillAdmission,
+	in SkillAdmission,
 	offered map[string]bool,
 	requestable []string,
 	rendered string,

@@ -54,7 +54,7 @@ func skillsKey(list []skills.Skill) string {
 			h.Write([]byte("P"))
 		}
 		h.Write([]byte{0})
-		h.Write([]byte(toolvocab.SkillAdmissionKey(sk)))
+		h.Write([]byte(toolvocab.SkillAdmissionOf(sk).Key()))
 		h.Write([]byte{0})
 		for _, res := range sk.Resources {
 			h.Write([]byte(res))
