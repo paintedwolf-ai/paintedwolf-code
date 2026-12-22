@@ -112,10 +112,10 @@ func planUpgrade(ctx context.Context, database DBTX, registry *migrations.Regist
 		beforeCheckLedger()
 	}
 	if err := registry.CheckLedger(ctx, database, source.Revision); err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return plan, err
+		if errors.Is(err, migrations.ErrLedgerMismatch) {
+			return plan, storeIncompatible(RecoveryReasonSchemaMismatch, source.Revision, err.Error())
 		}
-		return plan, storeIncompatible(RecoveryReasonSchemaMismatch, source.Revision, err.Error())
+		return plan, err
 	}
 	return plan, nil
 }
