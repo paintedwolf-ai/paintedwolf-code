@@ -348,7 +348,7 @@ func TestI35RejectionFollowsActualBaseTransitively(t *testing.T) {
 		testutil.FailErr(t, "admit "+jobID, err)
 		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
 		testutil.FailErr(t, "insert result "+jobID, err)
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = ? WHERE id = ?`, wsRoot, jobID)
+		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = ?, merge_status = 'pending' WHERE id = ?`, wsRoot, jobID)
 		testutil.FailErr(t, "set workspace_relpath "+jobID, err)
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = ?`, now, "cp-"+jobID, jobID)
 		testutil.FailErr(t, "settle "+jobID, err)

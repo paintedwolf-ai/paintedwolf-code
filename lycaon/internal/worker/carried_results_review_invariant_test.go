@@ -32,15 +32,18 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 	}
 	testutil.FailErr(t, "review started", f.ops.ReviewStarted(t.Context(), f.coord, workerrecords.Op{ID: "rev-start-2"}, subject))
 
-	// Create a reviewer worker bound to result-job-2 so review evidence exists in worker_rounds.
+	// Create a reviewer worker with its own child session bound to result-job-2 so review evidence exists in worker_rounds.
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('child-rev', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'code-reviewer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'coord', NULL)`, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "insert reviewer child session", err)
 	reviewer, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-rev"}, workerrecords.WorkerSpec{
-		Name: "rev-1", AgentType: "code-reviewer", ScopeMode: "read", ChildSessionID: "child",
+		Name: "rev-1", AgentType: "code-reviewer", ScopeMode: "read", ChildSessionID: "child-rev",
 	})
 	testutil.FailErr(t, "create reviewer", err)
 	rawSubj, err := json.Marshal(subject)
 	testutil.FailErr(t, "marshal review subject", err)
 	testutil.FailErr(t, "insert reviewer job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-		ID: "rev-job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		ID: "rev-job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-rev",
 		AgentType: "code-reviewer", Status: api.WorkerStatusComplete, ExecutionTarget: api.ExecutionTargetLocal,
 		Prompt: "review", Brief: "review",
 	}))
