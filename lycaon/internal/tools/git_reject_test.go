@@ -21,8 +21,8 @@ func TestGitSerializedFailuresKeepPolicyIdentity(t *testing.T) {
 		{&gitexec.SigningUnsupportedError{Detail: "signer unavailable"}, "GIT_SIGNING_UNSUPPORTED"},
 		{&gitengine.UnavailableError{Reason: "missing"}, "GIT_ENGINE_UNAVAILABLE"},
 	} {
-		err := fmt.Errorf("git operation: %w", tc.cause)
-		reject := toolrejection.GitFailureObservation(err)
+		wrapped := fmt.Errorf("git operation: %w", tc.cause)
+		reject := toolrejection.GitFailureObservation(wrapped)
 		if reject == nil || reject.Code.String() != tc.code {
 			t.Fatalf("typed failure lost its OAR identity: %#v", reject)
 		}
@@ -32,7 +32,8 @@ func TestGitSerializedFailuresKeepPolicyIdentity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("diagnostic projection for %v: %v", reject.Code, err)
 		}
-		if unsafe, ok := tc.cause.(*gitexec.UnsafeRepoConfigError); ok && facts["paintedwolf.keys"] != strings.Join(unsafe.Keys, ", ") {
+		var unsafe *gitexec.UnsafeRepoConfigError
+		if errors.As(wrapped, &unsafe) && facts["paintedwolf.keys"] != strings.Join(unsafe.Keys, ", ") {
 			t.Fatalf("unsafe keys lost: %#v", reject.Data)
 		}
 	}
