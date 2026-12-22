@@ -98,6 +98,8 @@ After a bounded foreground wait, the coordinator receives a handle.
 
 `terminal_read` reads output since the last read of `terminal_open`’s `id`. For jobs and terminals, `output_path` names a virtual directory. When available, `shell_output_path` provides a quoted `command` operand. File reads preserve cursors.
 
+While a job or terminal is still running, the bundled secret detector can withhold up to the most recent 64 KiB of unconfirmed output from live files under `output_path` (including the entire live file for short output) until enough subsequent output arrives or the process exits and finalizes the view. Producer activity (`status.json` cursor/held fields and `output_idle` waits) tracks raw output independently, and the stateful on-demand readers (`command_output`, `terminal_read`) screen and return retained output directly without waiting for finalization.
+
 ## Evidence and provenance
 
 ### The open document is the file
