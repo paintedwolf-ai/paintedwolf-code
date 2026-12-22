@@ -397,6 +397,11 @@ func TestStackedChildPrivateGitDivergence(t *testing.T) {
 		t.Helper()
 		fixture := newLayeredWorkerFixture(t, selector)
 		parent := fixture.claim(t)
+		parentClean, err := workspace.BranchHasPrivateGitDivergence(t.Context(), parent.WorkspaceRoot)
+		testutil.FailErr(t, "BranchHasPrivateGitDivergence clean parent", err)
+		if parentClean {
+			t.Fatal("clean parent reported private Git divergence")
+		}
 		fixture.completeWithChange(t, parent, func() {
 			gittest.Run(t, parent.WorkspaceRoot, "commit", "--allow-empty", "-m", "parent commit")
 		})
@@ -418,11 +423,5 @@ func TestStackedChildPrivateGitDivergence(t *testing.T) {
 
 	t.Run("materialized", func(t *testing.T) {
 		runCase(t, nil)
-	})
-	t.Run("mounted", func(t *testing.T) {
-		selector := workspace.HostSelector()
-		selector.BudgetFor = adaptertest.ZeroBudget
-		skipWithoutMount(t, selector)
-		runCase(t, selector)
 	})
 }

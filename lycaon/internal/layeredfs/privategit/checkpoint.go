@@ -191,6 +191,57 @@ func (m *Manager) HasDivergence(ctx context.Context, viewID string) (bool, error
 	return false, nil
 }
 
+// RecordInitialState snapshots the current HEAD and refs of viewID (and any
+// secondary root views) as the starting baseline in memory and in the durable
+// repository records. Stacked worker preparation calls this after applying the
+// parent's private Git snapshot so inherited parent commits do not count as
+// divergence made by the child.
+func (m *Manager) RecordInitialState(ctx context.Context, viewID string) error {
+	if err := m.recordViewInitialState(ctx, viewID); err != nil {
+		return err
+	}
+	for _, secondary := range m.SecondaryViews(viewID) {
+		if err := m.recordViewInitialState(ctx, secondary); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *Manager) recordViewInitialState(ctx context.Context, viewID string) error {
+	view, err := getManagedView(m, viewID)
+	if err != nil {
+		return nil //nolint:nilerr // An unmanaged view has no private git repository to baseline.
+	}
+	if err := syncViewGitOverlay(view); err != nil {
+		return err
+	}
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	repo := view.repos["."]
+	if repo == nil || repo.metrics.State != StateReady || repo.privateGitDir == "" {
+		return nil
+	}
+	_, headOID, _, err := resolveHeadState(repo.privateGitDir)
+	if err != nil {
+		return err
+	}
+	_, currentRefs, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
+	if err != nil {
+		return err
+	}
+	repo.initialHeadOID = headOID
+	repo.initialRefs = maps.Clone(currentRefs)
+	return writeDurableRepoRecord(m, view, viewID, durableRepoRecord{
+		RepoRel:        ".",
+		Status:         repoStatusEstablished,
+		PrivateGitDir:  repo.privateGitDir,
+		LeaseID:        repo.leaseID,
+		InitialHeadOID: headOID,
+		InitialRefs:    currentRefs,
+	})
+}
+
 func (m *Manager) viewHasDivergence(ctx context.Context, viewID string) (bool, error) {
 	view, err := getManagedView(m, viewID)
 	if err != nil {
