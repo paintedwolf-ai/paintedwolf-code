@@ -30,8 +30,8 @@ func TestQuestionLedgersUpgradeFromV102WithActiveDecisionAndWaitLease(t *testing
 		leaseID = "v102-wait-lease"
 	)
 	_, err = conn.Exec(`
-		INSERT INTO sessions (id, project_id, owner_person_id, parent_session_id, title, created_at, updated_at)
-		SELECT ?, project_id, owner_person_id, id, 'v1.0.2 child worker', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z'
+		INSERT INTO sessions (id, project_id, owner_person_id, posture, parent_session_id, title, created_at, updated_at)
+		SELECT ?, project_id, owner_person_id, posture, id, 'v1.0.2 child worker', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z'
 		FROM sessions WHERE id = ?`,
 		childID, parentID)
 	testutil.FailErr(t, "seed v1.0.2 child session", err)

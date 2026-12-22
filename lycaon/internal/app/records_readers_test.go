@@ -97,7 +97,7 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 	ctx := t.Context()
 	store := openHostRecordsTestDB(t)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	svcs := worker.NewSQLServices(store, 1)
+	workerStore := worker.NewSQLStore(store)
 
 	// Seed a running job with a leg_id and active attempt, then fail it WITH a
 	// retained checkpoint -> must emit worker_finished, promotion_opened, and leg_finished.
@@ -113,7 +113,7 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 		VALUES ('att-fail', 'job-fail-cp', 1, 'tok-fail', 'running', ?)`, now)
 	testutil.FailErr(t, "seed failing attempt", err)
 
-	ok, err := svcs.Queue.FailJob(ctx, &api.WorkerTask{ID: "job-fail-cp", ClaimToken: "tok-fail"}, "boom", nil, "cp-retained-fail", "")
+	ok, err := workerStore.FailJob(ctx, &api.WorkerTask{ID: "job-fail-cp", ClaimToken: "tok-fail"}, "boom", nil, "cp-retained-fail", "")
 	testutil.FailErr(t, "FailJob with retained checkpoint", err)
 	if !ok {
 		t.Fatal("FailJob did not commit")
@@ -128,7 +128,7 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 		) VALUES ('job-cancel-cp', ?, 'coord-1', 'child-1', 'implementer',
 		          'pending', 'ws-1', ?)`, testdbseed.DefaultProjectID, now)
 	testutil.FailErr(t, "seed cancel job", err)
-	canceled, err := svcs.Queue.CancelJob(ctx, "job-cancel-cp", nil, "cp-retained-cancel")
+	canceled, err := workerStore.CancelJob(ctx, "job-cancel-cp", nil, "cp-retained-cancel")
 	testutil.FailErr(t, "CancelJob with retained checkpoint", err)
 	if !canceled {
 		t.Fatal("CancelJob did not commit")
@@ -136,7 +136,7 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 
 	// Exercise notice and worker_blocked producers through coordinatorcontrol.Workers.
 	w := &coordinatorcontrol.Workers{
-		Runtime:  coordinator.NewRuntime(),
+		Runtime:  coordinator.NewRuntime(coordinator.RuntimeDeps{}),
 		EventsDB: store,
 	}
 	w.RoundNotice(ctx, "coord-1", kick.WorkerRoundNoticeFacts{

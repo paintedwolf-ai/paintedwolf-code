@@ -179,7 +179,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		if res.Status != "parked" {
 			t.Fatalf("status = %q, want parked", res.Status)
 		}
-		loop.Nudges.Nudge(ctx, "s06", anchor.WorkerBudgetRequested, anchor.WorkerBudgetRequested, "job-budget", anchor.Envelope{})
+		loop.Nudges.Nudge(ctx, "s06", anchor.FeedbackPending, anchor.FeedbackPending, "job-budget", anchor.Envelope{})
 		if loop.Waits.IsSleeping("s06") {
 			t.Fatal("expected s06 sleep to end on budget request")
 		}
@@ -320,7 +320,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		storeDB := testdbfixture.Open(t, "wait-recover.db")
 		testdbseed.InsertSession(t, storeDB, "s14", testdbseed.DefaultProjectID)
 
-		waitStore := awaitstore.NewStore(storeDB)
+		waitStore := &awaitstore.Store{DB: storeDB}
 		loop1 := NewLoopEngine()
 		loop1.SetDeps(busyWaitLoopDeps())
 		res, err := runWait(t, loop1, waitStore, "s14", map[string]any{
