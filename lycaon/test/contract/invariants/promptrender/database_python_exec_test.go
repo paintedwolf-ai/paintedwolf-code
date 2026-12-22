@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -142,9 +141,8 @@ func (b *fixtureBudget) Reserve(_ context.Context, _ string, n int64) (func(), e
 func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgram) *portablepython.ToolResponse {
 	t.Helper()
 	ctx := t.Context()
-	dir := t.TempDir()
 	reg := fixtureRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: "s", Actor: "a"}, Roots: []workspace.Root{{ID: "fixture", Label: "root", Visible: true, Authority: "visible", ReadOnly: !p.Writable}}}}
-	directory := workspace.NewDirectory(filepath.Join(dir, "private"), nil)
+	directory := workspace.NewDirectory(t.TempDir(), nil)
 	defer func() { contractcheck.FailErr(t, "close directory", directory.Close()) }()
 	frame, err := directory.Capture(ctx, reg, reg.Scope)
 	contractcheck.FailErr(t, "capture frame", err)
@@ -172,13 +170,15 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir(), ReadOnly: !p.Writable}},
 		Databases: func(context.Context, string) (portablepython.Databases, error) {
 			return portablepython.Databases{
-				Namespace: p.Namespace,
-				Order:     []string{p.Basename},
-				Roots:     map[string]string{p.Basename: "/db/" + entries[0].Name},
-				Writable:  writableMap,
-				Broker:    broker,
-				Budget:    budget,
-				Validate:  validate,
+				Namespace:   p.Namespace,
+				Order:       []string{p.Basename},
+				Roots:       map[string]string{p.Basename: "/db/" + entries[0].Name},
+				Writable:    writableMap,
+				Broker:      broker,
+				Budget:      budget,
+				Validate:    validate,
+				OperationID: "cartesian",
+				AdmitWrite:  func(context.Context, string, shell.Write) error { return nil },
 			}, nil
 		},
 	})
@@ -199,9 +199,8 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 // SQL write statements against the advertised schema via shell.Run.
 func TestDatabaseSQLWriteExamplesExecute(t *testing.T) {
 	ctx := t.Context()
-	dir := t.TempDir()
 	reg := fixtureRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: "s", Actor: "a"}, Roots: []workspace.Root{{ID: "fixture", Label: "root", Visible: true, Authority: "visible", ReadOnly: false}}}}
-	directory := workspace.NewDirectory(filepath.Join(dir, "private"), nil)
+	directory := workspace.NewDirectory(t.TempDir(), nil)
 	defer func() { contractcheck.FailErr(t, "close directory", directory.Close()) }()
 	frame, err := directory.Capture(ctx, reg, reg.Scope)
 	contractcheck.FailErr(t, "capture frame", err)
@@ -218,7 +217,9 @@ func TestDatabaseSQLWriteExamplesExecute(t *testing.T) {
 		Args:        []string{"/db/" + entries[0].Name, writeSQL},
 		Broker:      broker,
 		Budget:      budget,
+		Stdout:      io.Discard,
 		OperationID: "sql-write-example",
+		AdmitWrite:  func(context.Context, shell.Write) error { return nil },
 	})
 	contractcheck.FailErr(t, "execute SQL write", err)
 	if res.Status != 0 || len(res.Commits) != 2 {

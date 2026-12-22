@@ -1,1 +1,1 @@
-{% if python_staging_writable %}In Python, `commit()` stages and publishes on clean exit; open transactions discard and prepublication refusals publish nothing.{% else %}This session database is read-only; TEMP tables are not saved.{% endif %}
+{% if python_staging_writable %}Python `commit()` stages and publishes on clean exit; open transactions discard; prepublication refusals publish nothing.{% else %}Session database is read-only; TEMP tables are not saved.{% endif %}
