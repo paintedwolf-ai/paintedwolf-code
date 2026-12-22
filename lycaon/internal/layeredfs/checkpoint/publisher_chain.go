@@ -294,19 +294,13 @@ func (p *Publisher) readLiveManifestEntry(qp layeredfs.QualifiedPath, prev Manif
 }
 
 // loadLaneCheckpointChain walks parentID back through checkpoints published on
-// this lane, stopping at the lane's initial external ParentCheckpoints, and
-// returns them oldest to newest.
+// this lane (same WorkerID), stopping at the lane's initial external parent
+// checkpoints, and returns them oldest to newest.
 func (p *Publisher) loadLaneCheckpointChain(parentID string) ([]Manifest, error) {
-	initialParents := make(map[string]bool, len(p.cfg.ParentCheckpoints))
-	for _, id := range p.cfg.ParentCheckpoints {
-		if id != "" {
-			initialParents[id] = true
-		}
-	}
 	seen := make(map[string]bool)
 	var newestToOldest []Manifest
 	cur := parentID
-	for cur != "" && !initialParents[cur] && !seen[cur] {
+	for cur != "" && !seen[cur] {
 		seen[cur] = true
 		m, err := p.cfg.Store.LoadManifest(cur)
 		if err != nil {
