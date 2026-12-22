@@ -12,6 +12,23 @@ import (
 
 const emitTagName = "_pw_emit"
 
+// ByteSpan is a half-open byte range [Start, End) within a rendered string.
+type ByteSpan struct {
+	Start int
+	End   int
+}
+
+// OutputObservation reports the provenance evidence collected for one render.
+// Observed is true only when the observer pass completed and matched the real
+// output byte-for-byte; otherwise ObserveErr explains the failure or
+// divergence so audits fail closed without perturbing the real render.
+type OutputObservation struct {
+	Emitted      []EmittedValue
+	DynamicSpans []ByteSpan
+	Observed     bool
+	ObserveErr   string
+}
+
 // EmittedValue records one sealed hostsyntax.Encoded value and the exact byte
 // span [Start, End) of its emission within a rendered string.
 type EmittedValue struct {
@@ -27,8 +44,10 @@ type EmittedValue struct {
 // observation is active or not; its provenance is credited only when the
 // template actually emits this field, at the shifted output byte offsets.
 type ComposedValue struct {
-	text  string
-	spans []EmittedValue
+	text               string
+	spans              []EmittedValue
+	hasDynamicSubSpans bool
+	dynamicSpans       []ByteSpan
 }
 
 // ComposedSpans attaches emitted hostsyntax.Encoded spans (relative to text) to
@@ -47,13 +66,35 @@ func ComposedSpans(text string, spans ...EmittedValue) ComposedValue {
 	return ComposedValue{text: text, spans: valid}
 }
 
+// ComposedAuthoredCopy attaches both emitted hostsyntax.Encoded spans and the
+// exact dynamic interpolation spans produced when rendering an authored policy
+// copy field. Static bytes outside dynamicSpans remain authored literal copy;
+// bytes inside dynamicSpans require a matching emitted host span.
+func ComposedAuthoredCopy(text string, emitted []EmittedValue, dynamic []ByteSpan) ComposedValue {
+	cv := ComposedSpans(text, emitted...)
+	cv.hasDynamicSubSpans = true
+	if len(dynamic) > 0 && text != "" {
+		valid := make([]ByteSpan, 0, len(dynamic))
+		for _, d := range dynamic {
+			if d.Start < 0 || d.End <= d.Start || d.End > len(text) {
+				continue
+			}
+			valid = append(valid, d)
+		}
+		cv.dynamicSpans = valid
+	}
+	return cv
+}
+
 // provValue is an unexported provenance carrier used only in the observer
 // template pass. Its String method returns text without recording credit;
 // credit is granted strictly when pongo2's own evaluation of an output node
 // ({{ expr }} or firstof) produces a provValue.
 type provValue struct {
-	text  string
-	spans []EmittedValue
+	text               string
+	spans              []EmittedValue
+	hasDynamicSubSpans bool
+	dynamicSpans       []ByteSpan
 }
 
 func (v provValue) String() string { return v.text }
@@ -160,23 +201,47 @@ func (node *trackedEmitNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2
 	if err != nil {
 		return err
 	}
+	pv, isProv := val.Interface().(provValue)
+	outVal := val
+	if ctx.Autoescape && !node.expr.FilterApplied("safe") {
+		outVal, err = pongo2.ApplyFilter("escape", val, nil)
+		if err != nil {
+			return err
+		}
+	}
+	written := outVal.String()
 	base := 0
 	if state.obsBuf != nil {
 		base = state.obsBuf.Len()
 	}
-	if state.provActive {
-		if pv, ok := val.Interface().(provValue); ok {
-			for _, s := range pv.spans {
-				state.emitted = append(state.emitted, EmittedValue{
-					Start: base + s.Start,
-					End:   base + s.End,
-					Value: s.Value,
+	recordDynamicEmission(state, base, written, pv, isProv)
+	_, _ = writer.WriteString(written)
+	return nil
+}
+
+func recordDynamicEmission(state *executionState, base int, written string, pv provValue, isProv bool) {
+	if !state.provActive || len(written) == 0 {
+		return
+	}
+	if isProv && written == pv.text {
+		for _, s := range pv.spans {
+			state.emitted = append(state.emitted, EmittedValue{
+				Start: base + s.Start,
+				End:   base + s.End,
+				Value: s.Value,
+			})
+		}
+		if pv.hasDynamicSubSpans {
+			for _, d := range pv.dynamicSpans {
+				state.dynamicSpans = append(state.dynamicSpans, ByteSpan{
+					Start: base + d.Start,
+					End:   base + d.End,
 				})
 			}
+			return
 		}
 	}
-	_, _ = writer.WriteString(val.String())
-	return nil
+	state.dynamicSpans = append(state.dynamicSpans, ByteSpan{Start: base, End: base + len(written)})
 }
 
 func parseTrackedEmitTag(_ *pongo2.Parser, _ *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
@@ -257,27 +322,75 @@ func rewriteEmitTags(source string) string {
 			end := next + 2 + closeRel
 			b.WriteString(source[next : end+2])
 			_, tag, _ := parseTagHeader(source[next+2:end], next+2)
-			if tag == "raw" {
+			switch tag {
+			case "raw":
 				opaqueEnd = "endraw"
+			case "verbatim":
+				opaqueEnd = "endverbatim"
+			case "comment":
+				opaqueEnd = "endcomment"
 			}
 			i = end + 2
 		case '{':
-			closeRel := strings.Index(source[next+2:], "}}")
-			if closeRel < 0 {
+			end := findClosingOutputDelim(source, next+2)
+			if end < 0 {
 				b.WriteString(source[next:])
 				return b.String()
 			}
-			end := next + 2 + closeRel
-			inner := strings.TrimSpace(source[next+2 : end])
-			b.WriteString("{% ")
+			rawInner := source[next+2 : end]
+			trimLeft := strings.HasPrefix(rawInner, "-")
+			if trimLeft {
+				rawInner = rawInner[1:]
+			}
+			trimRight := strings.HasSuffix(rawInner, "-")
+			if trimRight {
+				rawInner = rawInner[:len(rawInner)-1]
+			}
+			inner := strings.TrimSpace(rawInner)
+			if trimLeft {
+				b.WriteString("{%- ")
+			} else {
+				b.WriteString("{% ")
+			}
 			b.WriteString(emitTagName)
 			b.WriteByte(' ')
 			b.WriteString(inner)
-			b.WriteString(" %}")
+			if trimRight {
+				b.WriteString(" -%}")
+			} else {
+				b.WriteString(" %}")
+			}
 			i = end + 2
 		}
 	}
 	return b.String()
+}
+
+// findClosingOutputDelim finds the closing "}}" for a {{ ... }} output node,
+// skipping over single- and double-quoted string literals and backslash escapes.
+func findClosingOutputDelim(source string, start int) int {
+	var quote byte
+	for i := start; i < len(source)-1; i++ {
+		ch := source[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(source) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if ch == '}' && source[i+1] == '}' {
+			return i
+		}
+	}
+	return -1
 }
 
 type observerSourceLoader struct {

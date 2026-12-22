@@ -216,7 +216,7 @@ func RenderUnifiedRejectBlock(ctx context.Context, code string, entry HintEntry,
 		facts := oarcopy.FactsFromData(data)
 		renderTracked := func(tmpl string) any {
 			trimmed, lead, bindings := renderFieldTemplateWithBindings(tmpl, facts)
-			return composedField(trimmed, lead, resolveEmittedDataValues(bindings, data))
+			return composedAuthoredField(trimmed, lead, resolveEmittedDataValues(bindings, data), bindingDynamicSpans(bindings))
 		}
 		what = renderTracked(view.What)
 		cause = renderTracked(view.Cause)

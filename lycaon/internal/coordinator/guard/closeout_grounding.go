@@ -122,7 +122,10 @@ func FormatCloseoutGroundingReject(
 	if decision.Copy != nil {
 		renderCtx := ctx
 		if len(decision.EmittedCopyValues) > 0 {
-			renderCtx = guidance.WithEmittedCopyFields(ctx, decision.EmittedCopyValues)
+			renderCtx = guidance.WithEmittedCopyFields(renderCtx, decision.EmittedCopyValues)
+		}
+		if len(decision.EmittedCopyDynamicSpans) > 0 {
+			renderCtx = guidance.WithEmittedCopyDynamicSpans(renderCtx, decision.EmittedCopyDynamicSpans)
 		}
 		reject, err = guidance.RenderPolicyCopy(renderCtx, decision.Code, string(oarcore.EffectBlock), decision.Copy, decision.Data)
 	} else {

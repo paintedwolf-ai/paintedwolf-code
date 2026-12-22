@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -457,7 +458,30 @@ func renderBoundedAdvisory(
 	}
 	longPtr, shortPtr := buildAdvisoryPointers(reach, ret)
 	renderCopy := func(copyMap map[string]string) (string, bool) {
-		rendered, err := guidance.RenderPolicyCopy(ctx, decision.Code, string(decision.Effect), copyMap, decision.Data)
+		renderCtx := ctx
+		if len(decision.EmittedCopyValues) > 0 {
+			kept := make(map[string][]pongoplain.EmittedValue, len(decision.EmittedCopyValues))
+			for k, spans := range decision.EmittedCopyValues {
+				if copyMap[k] == decision.Copy[k] {
+					kept[k] = spans
+				}
+			}
+			if len(kept) > 0 {
+				renderCtx = guidance.WithEmittedCopyFields(renderCtx, kept)
+			}
+		}
+		if len(decision.EmittedCopyDynamicSpans) > 0 {
+			keptDyn := make(map[string][]pongoplain.ByteSpan, len(decision.EmittedCopyDynamicSpans))
+			for k, spans := range decision.EmittedCopyDynamicSpans {
+				if copyMap[k] == decision.Copy[k] {
+					keptDyn[k] = spans
+				}
+			}
+			if len(keptDyn) > 0 {
+				renderCtx = guidance.WithEmittedCopyDynamicSpans(renderCtx, keptDyn)
+			}
+		}
+		rendered, err := guidance.RenderPolicyCopy(renderCtx, decision.Code, string(decision.Effect), copyMap, decision.Data)
 		if err != nil || rendered == "" {
 			return "", false
 		}

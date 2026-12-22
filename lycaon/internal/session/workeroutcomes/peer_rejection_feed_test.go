@@ -9,10 +9,10 @@ import (
 
 func TestPeerRejectionFeedRecordsPathNotFound(t *testing.T) {
 	feed := NewPeerRejectionFeed()
-	content := "Rejected: grep search root lycaon-den/src/hooks does not exist.\n\nCause: The path argument is outside the project tree.\nCode: GREP_PATH_NOT_FOUND"
-	feed.RecordPeerToolReject("root-1", "job-a", "GREP_PATH_NOT_FOUND", content, guidance.ToolResultFacts{
+	content := "Rejected: path lycaon-den/src/hooks does not exist.\n\nCause: The path argument does not exist in project scope.\nCode: READ_PATH_NOT_FOUND"
+	feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", content, guidance.ToolResultFacts{
 		Feedback: []api.ToolFeedback{
-			{Code: "GREP_PATH_NOT_FOUND", Details: map[string]any{"path": "lycaon-den/src/hooks"}},
+			{Code: "READ_PATH_NOT_FOUND", Details: map[string]any{"path": "lycaon-den/src/hooks"}},
 		},
 	})
 	notes := feed.RecentForRoot("root-1", 5)
@@ -24,24 +24,39 @@ func TestPeerRejectionFeedRecordsPathNotFound(t *testing.T) {
 	}
 }
 
-func TestPeerRejectionFeedIgnoresNonShareableCode(t *testing.T) {
+func TestPeerRejectionFeedIgnoresRetiredAndNonShareableCodes(t *testing.T) {
 	feed := NewPeerRejectionFeed()
-	feed.RecordPeerToolReject("root-1", "job-a", "SUMMARIZE_EMPTY", "Rejected: summarize gathered zero candidates.\nCode: SUMMARIZE_EMPTY", guidance.ToolResultFacts{})
-	if len(feed.RecentForRoot("root-1", 5)) != 0 {
-		t.Fatal("expected no peer notes for non-shareable code")
+	for _, tc := range []struct {
+		code    string
+		content string
+		path    string
+	}{
+		{"GREP_PATH_NOT_FOUND", "Rejected: retired grep code\nCode: GREP_PATH_NOT_FOUND", "lycaon-den/src/hooks"},
+		{"FIND_PATH_NOT_FOUND", "Rejected: retired find code\nCode: FIND_PATH_NOT_FOUND", "missing"},
+		{"SUMMARIZE_EMPTY", "Rejected: retired summarize code\nCode: SUMMARIZE_EMPTY", ""},
+		{"PATH_OUTSIDE_PROJECT_DENIED", "Rejected: denied root\nCode: PATH_OUTSIDE_PROJECT_DENIED", "/etc/passwd"},
+	} {
+		var facts guidance.ToolResultFacts
+		if tc.path != "" {
+			facts.Feedback = []api.ToolFeedback{{Code: tc.code, Details: map[string]any{"path": tc.path}}}
+		}
+		feed.RecordPeerToolReject("root-1", "job-a", tc.code, tc.content, facts)
+	}
+	if got := feed.RecentForRoot("root-1", 5); len(got) != 0 {
+		t.Fatalf("expected no peer notes for retired/non-shareable codes, got %+v", got)
 	}
 }
 
 func TestPeerRejectionFeedDedupsAdjacent(t *testing.T) {
 	feed := NewPeerRejectionFeed()
-	content := "Rejected: find walk root missing does not exist.\nCode: FIND_PATH_NOT_FOUND"
+	content := "Rejected: path missing does not exist.\nCode: READ_PATH_NOT_FOUND"
 	facts := guidance.ToolResultFacts{
 		Feedback: []api.ToolFeedback{
-			{Code: "FIND_PATH_NOT_FOUND", Details: map[string]any{"path": "missing"}},
+			{Code: "READ_PATH_NOT_FOUND", Details: map[string]any{"path": "missing"}},
 		},
 	}
-	feed.RecordPeerToolReject("root-1", "job-a", "FIND_PATH_NOT_FOUND", content, facts)
-	feed.RecordPeerToolReject("root-1", "job-b", "FIND_PATH_NOT_FOUND", content, facts)
+	feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", content, facts)
+	feed.RecordPeerToolReject("root-1", "job-b", "READ_PATH_NOT_FOUND", content, facts)
 	if len(feed.RecentForRoot("root-1", 5)) != 1 {
 		t.Fatalf("len = %d want 1 duplicate suppressed", len(feed.RecentForRoot("root-1", 5)))
 	}

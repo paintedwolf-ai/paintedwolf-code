@@ -165,6 +165,10 @@ type Decision struct {
 	// byte spans [Start, End) interpolated into each Copy field, populated only
 	// while output observation is active.
 	EmittedCopyValues map[string][]pongoplain.EmittedValue
+	// EmittedCopyDynamicSpans records the exact dynamic interpolation spans
+	// [Start, End) within each rendered Copy field so downstream audits
+	// distinguish authored policy YAML text from dynamic substitutions.
+	EmittedCopyDynamicSpans map[string][]pongoplain.ByteSpan
 	// NextStepsErr reports steps left out because their facts could not be assembled.
 	NextStepsErr error
 }

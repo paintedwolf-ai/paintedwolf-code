@@ -207,13 +207,16 @@ func TestObserveOutputCapturesSealedHostsyntaxValues(t *testing.T) {
 
 	var seen []EmittedValue
 	rec := &BranchRecorder{
-		ObserveOutput: func(_ string, out string, emitted []EmittedValue) {
-			for _, ev := range emitted {
+		ObserveOutput: func(_ string, out string, obs OutputObservation) {
+			if !obs.Observed {
+				t.Errorf("ObserveOutput reported Observed=false: %s", obs.ObserveErr)
+			}
+			for _, ev := range obs.Emitted {
 				if out[ev.Start:ev.End] != ev.Value.String() {
 					t.Errorf("emitted span [%d:%d]=%q != %q", ev.Start, ev.End, out[ev.Start:ev.End], ev.Value.String())
 				}
 			}
-			seen = append(seen, emitted...)
+			seen = append(seen, obs.Emitted...)
 		},
 	}
 	ActiveBranchRecorder.Store(rec)
@@ -257,8 +260,8 @@ func TestObserveOutputCreditsOnlyActuallyEmittedEncodedValues(t *testing.T) {
 
 	var seen []EmittedValue
 	rec := &BranchRecorder{
-		ObserveOutput: func(_ string, _ string, emitted []EmittedValue) {
-			seen = append([]EmittedValue(nil), emitted...)
+		ObserveOutput: func(_ string, _ string, obs OutputObservation) {
+			seen = append([]EmittedValue(nil), obs.Emitted...)
 		},
 	}
 	ActiveBranchRecorder.Store(rec)
@@ -325,8 +328,8 @@ func TestObserveOutputFilterAndComposedProvenance(t *testing.T) {
 
 	var seen []EmittedValue
 	rec := &BranchRecorder{
-		ObserveOutput: func(_ string, _ string, emitted []EmittedValue) {
-			seen = append([]EmittedValue(nil), emitted...)
+		ObserveOutput: func(_ string, _ string, obs OutputObservation) {
+			seen = append([]EmittedValue(nil), obs.Emitted...)
 		},
 	}
 	ActiveBranchRecorder.Store(rec)
@@ -437,5 +440,83 @@ func TestObserveOutputFilterAndComposedProvenance(t *testing.T) {
 	testutil.FailErr(t, "execute join", err)
 	if out != toolCall.String()+", "+otherCall.String() || len(seen) != 2 || out[seen[0].Start:seen[0].End] != toolCall.String() || out[seen[1].Start:seen[1].End] != otherCall.String() {
 		t.Fatalf("join output = %q, seen = %#v, want 2 calls with exact spans", out, seen)
+	}
+}
+
+func TestObserveOutputOpaqueVerbatimEscapingAndIsolation(t *testing.T) {
+	toolCall := hostsyntax.NewToolCall("recall", map[string]any{"query": "handle:1"}, false)
+	var lastObs OutputObservation
+	rec := &BranchRecorder{
+		ObserveOutput: func(_ string, _ string, obs OutputObservation) {
+			lastObs = obs
+		},
+	}
+	ActiveBranchRecorder.Store(rec)
+	defer ActiveBranchRecorder.Store(nil)
+
+	// Verbatim, comment, nested branches, autoescape, and quoted "}}" inside {{ ... }}
+	// must all preserve exact output parity (Observed == true) and exact spans.
+	cases := []struct {
+		name string
+		src  string
+		vars map[string]any
+		want string
+	}{
+		{
+			name: "verbatim opaque block",
+			src:  `{% verbatim %}{{ not_eval }}{% endverbatim %} {{ sealed }}`,
+			vars: map[string]any{"sealed": toolCall},
+			want: `{{ not_eval }} ` + toolCall.String(),
+		},
+		{
+			name: "comment opaque block",
+			src:  `{% comment %}{{ ignored }}{% endcomment %}{{ sealed }}`,
+			vars: map[string]any{"sealed": toolCall},
+			want: toolCall.String(),
+		},
+		{
+			name: "quoted closing braces inside expression",
+			src:  `{{ "a}}b" }}|{{ sealed }}`,
+			vars: map[string]any{"sealed": toolCall},
+			want: `a}}b|` + toolCall.String(),
+		},
+		{
+			name: "autoescape preserves parity",
+			src:  `{% autoescape on %}{{ html }}{% endautoescape %}`,
+			vars: map[string]any{"html": "<script>"},
+			want: "&lt;script&gt;",
+		},
+		{
+			name: "nested branches",
+			src:  `{% if a %}{% if b %}{{ sealed }}{% endif %}{% endif %}`,
+			vars: map[string]any{"a": true, "b": true, "sealed": toolCall},
+			want: toolCall.String(),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tpl, err := Compile(tc.src)
+			testutil.FailErr(t, "compile "+tc.name, err)
+			lastObs = OutputObservation{}
+			out, err := Execute(t.Context(), tpl, tc.vars)
+			testutil.FailErr(t, "execute "+tc.name, err)
+			if out != tc.want {
+				t.Fatalf("out = %q, want %q", out, tc.want)
+			}
+			if !lastObs.Observed {
+				t.Fatalf("Observed = false (err=%q), want true", lastObs.ObserveErr)
+			}
+		})
+	}
+
+	// Observer failure/divergence must never corrupt real output or real error;
+	// verify runProvenanceObserver reports Observed=false cleanly on divergence.
+	tpl, err := Compile(`hello {{ x }}`)
+	testutil.FailErr(t, "compile diverge", err)
+	norm, prov, _, err := normalizeContext(map[string]any{"x": "world"}, true)
+	testutil.FailErr(t, "normalize", err)
+	divObs := runProvenanceObserver(t.Context(), tpl, norm, prov, "different-real-output")
+	if divObs.Observed || divObs.ObserveErr == "" {
+		t.Fatalf("divergent observer = %+v, want Observed=false with ObserveErr", divObs)
 	}
 }

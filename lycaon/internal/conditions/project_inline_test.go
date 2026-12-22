@@ -8,24 +8,21 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 )
 
-func TestRootlessSummarizeRequiresInlineContentOnly(t *testing.T) {
+func TestToolRequiresProjectRootsDelegatesToToolScope(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
 	testutil.FailErr(t, "build conditions", err)
 	for _, row := range []struct {
-		args  map[string]any
+		tool  string
 		needs bool
 	}{
-		{map[string]any{"content": "already observed text"}, false},
-		{map[string]any{"content": "text", "path": "."}, true},
-		{map[string]any{"paths": []any{"."}}, true},
-		{map[string]any{"pattern": ".*"}, true},
-		{map[string]any{"cursor": "previous"}, true},
-		{map[string]any{}, true},
+		{"command", true},
+		{"write", true},
+		{"ask_user", false},
 	} {
-		got, err := reg.Evaluate("tool_requires_project_roots", conditions.EvalContext{ToolName: "summarize", ToolArgs: row.args})
-		testutil.FailErr(t, "evaluate rootless selection", err)
+		got, err := reg.Evaluate("tool_requires_project_roots", conditions.EvalContext{ToolName: row.tool})
+		testutil.FailErr(t, "evaluate tool_requires_project_roots", err)
 		if got != row.needs {
-			t.Fatalf("args=%v got=%v want=%v", row.args, got, row.needs)
+			t.Fatalf("tool=%q got=%v want=%v", row.tool, got, row.needs)
 		}
 	}
 }

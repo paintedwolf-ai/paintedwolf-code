@@ -41,6 +41,11 @@ type CallShape struct{ text string }
 
 func (s CallShape) String() string { return s.text }
 
+// MarshalText serializes CallShape as its plain outline string so structured
+// details carrying CallShape remain wire- and DB-identical to strings without
+// ever serializing Grammar or internal provenance metadata.
+func (s CallShape) MarshalText() ([]byte, error) { return []byte(s.text), nil }
+
 // NewCallShape declares text as a host-built call outline. Only builders that
 // derive the outline from a tool schema call it.
 func NewCallShape(text string) CallShape {

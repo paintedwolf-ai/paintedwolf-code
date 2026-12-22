@@ -165,9 +165,10 @@ func (t *CoverageTracker) MergeRuleRecording(fork *CoverageTracker) {
 }
 
 // ObserveOutputs passes each completed render's template name, output, and
-// exact emitted hostsyntax.Encoded byte spans to observe, for this tracker and
-// its forks. Set it before Install or Fork.
-func (t *CoverageTracker) ObserveOutputs(observe func(name, out string, emitted []pongoplain.EmittedValue)) {
+// provenance observation (emitted host values, dynamic output spans, and
+// observation status) to observe, for this tracker and its forks. Set it before
+// Install or Fork.
+func (t *CoverageTracker) ObserveOutputs(observe func(name, out string, obs pongoplain.OutputObservation)) {
 	t.templateRec.Mu.Lock()
 	t.templateRec.ObserveOutput = observe
 	t.templateRec.Mu.Unlock()

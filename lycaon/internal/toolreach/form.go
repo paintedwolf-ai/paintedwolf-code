@@ -1,6 +1,9 @@
 package toolreach
 
-import "github.com/lycaon/lycaon/internal/hostsyntax"
+import (
+	"github.com/lycaon/lycaon/internal/hostsyntax"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
 
 // FormCommand is the program a form tool runs, quoted as the host submits it.
 func FormCommand(tool string, args map[string]any) (string, bool) {
@@ -11,9 +14,11 @@ func FormCommand(tool string, args map[string]any) (string, bool) {
 	return hostsyntax.ShellCommand(argv(args)...).String(), true
 }
 
-// ProgramBacked reports whether a callable tool evaluates a portable program.
+// ProgramBacked reports whether a live callable tool evaluates a portable program.
+// Delegates to the canonical toolcontract.ProgramResultTool owner (replay of
+// retired form tools uses FormCommand / HistoricalCommandFormTool separately).
 func ProgramBacked(tool string) bool {
-	return tool == ProgramTool || tool == "verify" || tool == "code_rewrite"
+	return toolcontract.ProgramResultTool(tool)
 }
 
 var formArgv = map[string]func(map[string]any) []string{
