@@ -64,7 +64,11 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 	state, err := configdir.Root()
 	testutil.FailErr(t, "resolve isolated host state", err)
 	target := filepath.Join(state, "review-fixture")
+	canonicalTarget := filepath.Join(fspath.CanonicalPath(state), "review-fixture")
 	testutil.FailErr(t, "seed host fixture", os.WriteFile(target, []byte("original"), 0o600))
+	stateAlias := filepath.Join(t.TempDir(), "state-alias")
+	testutil.FailErr(t, "create symlinked state alias", os.Symlink(state, stateAlias))
+	aliasedTarget := filepath.Join(stateAlias, "review-fixture")
 
 	for _, tc := range []struct {
 		name, field, script, stdout, contents string
@@ -77,6 +81,10 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 		},
 		{
 			name: "native read", script: "cat '" + target + "'",
+			stdout: "original", contents: "original", kind: wire.ApprovalSubjectKindPathAccess,
+		},
+		{
+			name: "native read via symlinked parent", script: "cat '" + aliasedTarget + "'",
 			stdout: "original", contents: "original", kind: wire.ApprovalSubjectKindPathAccess,
 		},
 		{
@@ -105,7 +113,7 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 			}
 			plan := cards[0].ToolApproval.Plan
 			if plan.Subject.Kind != tc.kind || len(plan.Subject.Targets) != 1 ||
-				plan.Subject.Targets[0].Label != target || !strings.HasPrefix(plan.Subject.Targets[0].Kind, "control_plane_") ||
+				plan.Subject.Targets[0].Label != canonicalTarget || !strings.HasPrefix(plan.Subject.Targets[0].Kind, "control_plane_") ||
 				plan.Subject.Targets[0].Details["create"] != tc.create ||
 				len(plan.Options) != 1 ||
 				plan.Options[0].Rung != wire.ApprovalOptionRungOnce {
