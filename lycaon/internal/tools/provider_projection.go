@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -21,4 +22,23 @@ func ProjectProviderToolMeta(meta ToolMeta) ToolMeta {
 		}
 	}
 	return out
+}
+
+const pythonSecretClause = "python_resolves_secrets"
+
+// ProjectPythonDescription records the description parts granted for this request.
+func ProjectPythonDescription(meta ToolMeta, resolvesSecrets bool) ToolMeta {
+	meta.DescriptionParts = []string{"base"}
+	if clause := strings.TrimSpace(meta.DescriptionEffects[pythonSecretClause]); resolvesSecrets && clause != "" {
+		meta.Description += " " + clause
+		meta.DescriptionParts = append(meta.DescriptionParts, pythonSecretClause)
+	}
+	return meta
+}
+
+// Only the declared clause can explain a change to the Python description.
+func PythonDescriptionOption(raw, offered ToolMeta) (bool, bool) {
+	granted := slices.Contains(offered.DescriptionParts, pythonSecretClause)
+	want := ProjectPythonDescription(raw, granted)
+	return granted, offered.Description == want.Description && slices.Equal(offered.DescriptionParts, want.DescriptionParts)
 }

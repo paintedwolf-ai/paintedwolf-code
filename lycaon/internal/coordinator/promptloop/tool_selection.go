@@ -47,7 +47,15 @@ func (s offerSelection) withhold(plan toolsurface.Plan, all []tools.ToolMeta) {
 	}
 }
 
-func (s offerSelection) offer(input, offered tools.ToolMeta, schema modelcall.ToolAuthority, option any) {
+func (s offerSelection) offer(input, offered tools.ToolMeta, schema modelcall.ToolAuthority, option any, unprojected func(string) (tools.ToolMeta, bool)) {
+	if input.Name == toolcontract.ToolPython && unprojected != nil {
+		if raw, ok := unprojected(input.Name); ok {
+			if granted, valid := tools.PythonDescriptionOption(raw, input); valid {
+				input.Description = raw.Description
+				schema, option = modelcall.ToolCommandEffects, granted
+			}
+		}
+	}
 	cause, joined := s.joins[input.Name]
 	if !joined {
 		cause = modelcall.ToolSurface
@@ -77,7 +85,7 @@ func trimCoordinatorToolMetasForPlan(
 			}
 		}
 		outMeta, schema, option := projectCoordinatorOffer(plan, surfaceID, meta, taskAllowlist, verdictSchema)
-		selection.offer(input, outMeta, schema, option)
+		selection.offer(input, outMeta, schema, option, unprojected)
 		out = append(out, outMeta)
 	}
 	return out
