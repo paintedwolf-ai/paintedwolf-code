@@ -161,7 +161,22 @@ func (m *Service) continueSynthesis(ctx context.Context, sc *compaction.SimpleCo
 	if err != nil || !current {
 		return
 	}
-	m.continuationEnricher().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), m.sessionInfo(ctx, sess, view.Messages), nil, *view)
+	// A rendered prefix can delay adoption beyond the next synthesis pass.
+	pending, staged, err := m.compactionStore.GetPendingCompactionEnrichment(ctx, sess.ID)
+	if err != nil {
+		return
+	}
+	snapshot := *view
+	if staged && pending != nil && !pending.Corrupt && pending.Continuation != nil &&
+		pending.SourceGeneration == view.Generation && pending.CoveredThroughOrd == view.CoveredThroughOrd &&
+		pending.CoveredThroughID == view.CoveredThroughID && pending.SourceSeq == view.SourceSeq &&
+		pending.Continuation.ThroughOrd == view.Continuation.ThroughOrd && continuationAdvanced(view.Continuation, pending.Continuation) {
+		snapshot.Continuation = pending.Continuation
+		if snapshot.Continuation.Reason != messageview.ContinuationReasonReferencesOnly {
+			return
+		}
+	}
+	m.continuationEnricher().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), m.sessionInfo(ctx, sess, view.Messages), nil, snapshot)
 }
 
 func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]api.Message, int64, string, int64, bool, error) {

@@ -39,8 +39,19 @@ func mergeContinuationSources(prior *messageview.Continuation, current []message
 	}
 	selected := make(map[string]bool)
 	var out []messageview.ContinuationSource
+	// Retain the source that establishes the summary watermark until its
+	// page is evicted. Later references alone cannot establish coverage.
+	if prior != nil && prior.SummaryThroughOrd > 0 {
+		for _, row := range rows {
+			if row.Ord == prior.SummaryThroughOrd && len(row.SummaryPages) > 0 {
+				selected[row.MessageID] = true
+				out = append(out, row)
+				break
+			}
+		}
+	}
 	for _, row := range rows {
-		if row.HasRecordedDetail() {
+		if row.HasRecordedDetail() && !selected[row.MessageID] {
 			selected[row.MessageID] = true
 			out = append(out, row)
 			if len(out) == maxRetainedRecordedSources {
