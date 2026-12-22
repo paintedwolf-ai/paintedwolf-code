@@ -211,7 +211,8 @@ func (m *Manager) RecordInitialState(ctx context.Context, viewID string) error {
 func (m *Manager) recordViewInitialState(ctx context.Context, viewID string) error {
 	view, err := getManagedView(m, viewID)
 	if err != nil {
-		return nil //nolint:nilerr // An unmanaged view has no private git repository to baseline.
+		// An unmanaged view has no private git repository to baseline.
+		return nil
 	}
 	if err := syncViewGitOverlay(view); err != nil {
 		return err
