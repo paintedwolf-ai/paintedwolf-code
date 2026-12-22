@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -44,6 +45,7 @@ func newDraftFixture(t *testing.T, primary, branch map[string][]byte) draftFixtu
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	f.projects = project.NewSQLRegistry(sqlDB)
 	f.documents = editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, f.projects)
+	t.Cleanup(func() { testutil.FailErr(t, "close editor documents", f.documents.Close(context.Background())) })
 	for path, content := range primary {
 		writeFixtureFile(t, f.primary, path, string(content))
 		writeFixtureFile(t, f.branch, path, string(content))

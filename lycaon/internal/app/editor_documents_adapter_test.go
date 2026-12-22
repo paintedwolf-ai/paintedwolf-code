@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
@@ -32,6 +34,7 @@ func newAdapterFixture(t *testing.T) (editorDocumentsAdapter, *editordoc.Service
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory12 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	service := editordoc.New(editordoctest.NewStore(sqlDB), sourceHistory12, sourceHistory12.History, adapterRoots{p: p})
+	t.Cleanup(func() { testutil.FailErr(t, "close editor documents", service.Close(context.Background())) })
 	return editorDocumentsAdapter{service: service}, service, p, rootID
 }
 
@@ -122,5 +125,34 @@ func TestAgentBasisAdvancesOnlyForTextTheAgentProposed(t *testing.T) {
 	testutil.FailErr(t, "advance frozen basis", err)
 	if basis.Revision != applied.Document.Revision {
 		t.Fatalf("the response cannot edit the text it just wrote: %+v", basis)
+	}
+}
+
+func TestAdapterFixtureCleanupReleasesChildDescriptors(t *testing.T) {
+	if os.Getenv("PW_TEST_ADAPTER_CLEANUP_ISOLATED") != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAdapterFixtureCleanupReleasesChildDescriptors$", "-test.count=1")
+		cmd.Env = append(os.Environ(), "PW_TEST_ADAPTER_CLEANUP_ISOLATED=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("isolated cleanup check failed: %v\n%s", err, out)
+		}
+		return
+	}
+	if initial := descriptors.Process().Snapshot().ByClass[descriptors.Child]; initial != 0 {
+		t.Fatalf("isolated subprocess initial child descriptor slots = %d, want 0", initial)
+	}
+	for range 3 {
+		t.Run("open", func(t *testing.T) {
+			adapter, _, p, rootID := newAdapterFixture(t)
+			if _, ok, err := adapter.OpenDocument(t.Context(), p.ID, p.SourceBranch, rootID, "a.txt"); err != nil || !ok {
+				t.Fatalf("open document: ok=%v err=%v", ok, err)
+			}
+			if during := descriptors.Process().Snapshot().ByClass[descriptors.Child]; during == 0 {
+				t.Fatal("child descriptor slots during open document = 0, want > 0")
+			}
+		})
+		if after := descriptors.Process().Snapshot().ByClass[descriptors.Child]; after != 0 {
+			t.Fatalf("child descriptor slots after fixture cleanup = %d, want 0", after)
+		}
 	}
 }
