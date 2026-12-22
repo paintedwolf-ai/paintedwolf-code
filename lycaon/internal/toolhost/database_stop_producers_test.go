@@ -777,6 +777,12 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT name FROM sqlite_schema JOIN review_runs; SELECT COUNT(*) FROM workers'`); got.Status == 0 || cpMgr.cards.Load() != beforeOrdinary {
 		t.Fatalf("malformed metadata before ask prompted or succeeded: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)
 	}
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'DETACH main; SELECT COUNT(*) FROM review_runs'`); got.Status == 0 || cpMgr.cards.Load() != beforeOrdinary {
+		t.Fatalf("reserved alias DETACH main before ask prompted or succeeded: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)
+	}
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" "ATTACH 'peer.db'; SELECT COUNT(*) FROM review_runs"`); got.Status == 0 || cpMgr.cards.Load() != beforeOrdinary {
+		t.Fatalf("malformed ATTACH before ask prompted or succeeded: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)
+	}
 	overLimitSQL := strings.Repeat("SELECT 1;", shell.MaxStatements) + "SELECT COUNT(*) FROM review_runs;"
 	if got := callComposedProgram(t, f, fmt.Sprintf("sqlite3 \"$db/records.db\" '%s'", overLimitSQL)); got.Status == 0 || cpMgr.cards.Load() != beforeOrdinary {
 		t.Fatalf("statement 129 ask prompted or succeeded: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)

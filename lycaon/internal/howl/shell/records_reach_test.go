@@ -930,4 +930,56 @@ func TestRecordsAskPreflightBoundedToExecutableScript(t *testing.T) {
 	if err == nil || len(calls) != 0 || reviewReads != 0 {
 		t.Fatalf("compile error after CREATE TEMP before ask: err=%v calls=%v reads=%d", err, calls, reviewReads)
 	}
+
+	// 10. Reserved alias (DETACH main / ATTACH ... AS main) and malformed attachment:
+	// rejected before any prompt, peer open, or reader call.
+	for _, script := range []string{
+		"DETACH main; SELECT run_id FROM review_runs;",
+		"ATTACH 'peer.db' AS main; SELECT run_id FROM review_runs;",
+		"ATTACH 'peer.db'; SELECT run_id FROM review_runs;",
+	} {
+		calls = nil
+		reviewReads = 0
+		_, err = shell.Run(t.Context(), shell.Invocation{
+			Args:   []string{"records.db", script},
+			Broker: newAskBroker(&calls),
+			Budget: unlimitedBudget{},
+		})
+		if err == nil || len(calls) != 0 || reviewReads != 0 {
+			t.Fatalf("rejected attachment prefix %q: err=%v calls=%v reads=%d", script, err, calls, reviewReads)
+		}
+	}
+
+	// 11. Valid ATTACH defers dependent demand to runtime: earlier known demand
+	// groups into one card (review), peer opens only at execution, and a later
+	// unreviewed ask kind (sandbox) fails closed without re-prompting.
+	calls = nil
+	reviewReads, processReads = 0, 0
+	peerBroker := newAskBroker(&calls)
+	peerBroker.leases["peer.db"] = newRootLease("root-peer", staticSource{}, nil, &recordrelations.Reach{Kinds: recordrelations.AllKinds()})
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "SELECT run_id FROM review_runs; ATTACH 'peer.db' AS p; SELECT pid FROM processes;"},
+		Broker: peerBroker,
+		Budget: unlimitedBudget{},
+	})
+	if shell.Kind(err) != shell.RecordsNotAvailable || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 || processReads != 0 {
+		t.Fatalf("valid ATTACH defers dependent demand: err=%v (kind %q) calls=%v reads=(%d,%d)", err, shell.Kind(err), calls, reviewReads, processReads)
+	}
+
+	// 12. Contrast: valid ATTACH before any ask defers to runtime where the
+	// reachable ask prompts once and succeeds.
+	calls = nil
+	reviewReads = 0
+	peerBroker2 := newAskBroker(&calls)
+	peerBroker2.leases["peer.db"] = newRootLease("root-peer", staticSource{}, nil, &recordrelations.Reach{Kinds: recordrelations.AllKinds()})
+	out.Reset()
+	res, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "ATTACH 'peer.db' AS p; SELECT run_id FROM review_runs;"},
+		Stdout: &out,
+		Broker: peerBroker2,
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "r1" || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 {
+		t.Fatalf("reachable ask after valid ATTACH: status=%d err=%v out=%q calls=%v reads=%d", res.Status, err, out.String(), calls, reviewReads)
+	}
 }
