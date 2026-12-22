@@ -42,6 +42,10 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 		Manager: &session.Host{Processes: procs},
 	}
 	loopEngine := loopwake.NewLoopEngine()
+	t.Cleanup(func() {
+		loopEngine.StopSession(context.Background(), "sess-1")
+		loopEngine.StopSession(context.Background(), "sess-worker-1")
+	})
 	ws := newCoordinatorWatchStore(database, sessRuntime, loopEngine.Waits.Subscriptions, nil)
 	if ws == nil {
 		t.Fatal("expected watch store from database")

@@ -8,6 +8,25 @@ import (
 // ErrPathEscape identifies lexical or symbolic-link escape from a project boundary.
 var ErrPathEscape = errors.New("path escapes project boundary")
 
+// ErrUnknownProfile identifies a read-scope lookup for a profile that is not registered.
+var ErrUnknownProfile = errors.New("unknown tool profile")
+
+// UnknownProfileError is returned when a boundary cannot resolve a requested tool profile.
+type UnknownProfileError struct {
+	Profile string
+}
+
+func (e *UnknownProfileError) Error() string {
+	if e == nil {
+		return ErrUnknownProfile.Error()
+	}
+	return fmt.Sprintf("unknown tool profile %q", e.Profile)
+}
+
+func (e *UnknownProfileError) Unwrap() error {
+	return ErrUnknownProfile
+}
+
 // ScopeKind distinguishes read vs write path scope violations.
 type ScopeKind int
 

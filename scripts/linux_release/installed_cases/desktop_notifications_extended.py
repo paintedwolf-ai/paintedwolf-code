@@ -15,7 +15,7 @@ import tempfile
 import time
 
 from .app import InstalledApp
-from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from .desktop_ui import DesktopUI, interactive_window, native_desktop_error, retry_inventory
 from .notification_chat import notification_chat
 from .notification_delivery import notification_delivery
 from .records import CaseFailed, CaseUnavailable, retain
@@ -633,6 +633,15 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
         status = "unverified"
     except (CaseFailed, OSError, ValueError) as exc:
         observations["error_type"], observations["reason"] = type(exc).__name__, str(exc)
+        status = "failed"
+    except Exception as exc:
+        # A native desktop transport error fails this case with its observations instead of
+        # interrupting every later case in the campaign.
+        native = native_desktop_error(exc)
+        if native is None:
+            raise
+        observations["error_type"], observations["reason"] = type(exc).__name__, "native-desktop-observation-error"
+        observations["native_error"] = {**native, "message": str(exc)[:256]}
         status = "failed"
     finally:
         if app is not None:

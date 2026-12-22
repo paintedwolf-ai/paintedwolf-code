@@ -39,6 +39,7 @@ func (c *Catalog) InvalidateProject(projectID string) {
 	for root := range roots {
 		c.Trees.invalidateTrees(root, nil, repochange.Epoch{})
 		c.Literals.cache.invalidate(root, nil)
+		c.Captures.InvalidateRoot(root)
 		c.Trees.invalidateContent(root)
 	}
 }
@@ -91,6 +92,7 @@ func (c *Catalog) invalidateRootContent(rootPath string, paths []string) string 
 	rootPath = c.markRootStale(rootPath, true, paths...)
 	if rootPath != "" {
 		c.Literals.cache.invalidate(rootPath, paths)
+		c.Captures.InvalidateRoot(rootPath, paths...)
 		c.Trees.invalidateContent(rootPath)
 	}
 	return rootPath
@@ -280,7 +282,9 @@ func treeStoreEvictableLocked(store projectionStore) bool {
 		return false
 	}
 	if index, ok := store.(*indexStore); ok {
-		if index.holders > 0 || index.navigation.Active() || len(index.pins.held) > 0 || index.checkpoint.Active() || index.projections > 0 {
+		// A checkpoint write pins its generation. A write still waiting for its
+		// cooldown or I/O admission is canceled by retirement instead.
+		if index.holders > 0 || index.navigation.Active() || len(index.pins.held) > 0 || index.projections > 0 {
 			return false
 		}
 	}

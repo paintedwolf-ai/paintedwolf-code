@@ -29,6 +29,10 @@ _ONBOARDING_ADVANCE_LABELS = ("Continue", "Get started")
 _ATSPI_INTERFACE_UNAVAILABLE = (NotImplementedError, AttributeError)
 
 
+class ComposerNotFound(CaseUnavailable):
+    pass
+
+
 def _is_stale_atspi_error(error: Exception) -> bool:
     if getattr(error, "domain", None) in {"atspi_error", "g-dbus-error-quark"}:
         return True
@@ -672,6 +676,7 @@ def _is_composer_candidate_node(node, *, allow_settings_inputs: bool = False) ->
 def _find_installed_composer(
     ui: DesktopUI, timeout: float = 20.0, *, allow_settings_nav: bool = True,
     candidate_filter=None, expected_window=None, require_unique: bool = False, window_out: list | None = None,
+    probe_shell: bool = False,
 ):
     deadline = time.monotonic() + timeout
     nav_roles = {
@@ -717,6 +722,10 @@ def _find_installed_composer(
                     if window_out is not None:
                         window_out.append(matched[0][2])
                     return matched[0][0], matched[0][1]
+            # Only a complete pass over a settled shell can establish
+            # absence. A deadline or stale inventory must never start setup.
+            if probe_shell and not candidates and buttons.keys() & {"Files", "Settings", "All projects", "Open a folder…"}:
+                raise ComposerNotFound("installed-app-composer-control-not-found")
             nav_target = None
             if allow_settings_nav:
                 for lbl in ("Add AI provider", "AI providers"):
@@ -748,7 +757,9 @@ def _find_installed_composer(
                 continue
             raise CaseUnavailable("installed-app-composer-inventory-unavailable") from None
         time.sleep(0.15)
-    raise CaseUnavailable("installed-app-composer-control-not-found")
+    if probe_shell:
+        raise CaseUnavailable("installed-app-composer-inventory-unavailable")
+    raise ComposerNotFound("installed-app-composer-control-not-found")
 
 
 def _read_atspi_text(node) -> str:
@@ -836,16 +847,16 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                 observations["onboarding_dismissed"] = _dismiss_onboarding_if_present(ui)
                 composer_win: list = []
                 try:
-                    identity, composer = _find_installed_composer(ui, timeout=4.0, allow_settings_nav=False, window_out=composer_win)
-                except CaseUnavailable as first_err:
-                    if str(first_err) != "installed-app-composer-control-not-found":
-                        raise
+                    identity, composer = _find_installed_composer(ui, timeout=4.0, allow_settings_nav=False,
+                        require_unique=True, probe_shell=True, window_out=composer_win)
+                except ComposerNotFound:
                     project_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="pw-clipboard-project-"))).resolve()
                     provider = stack.enter_context(ProviderFixture.gui([{"name": "command", "arguments": {"command": "true"}}]))
                     turn = stack.enter_context(GuiToolTurn(app, provider, project_dir))
                     observations["session_setup"] = dict(turn.observations)
                     _invoke_named_control(ui, ("Got it",), timeout=2.0)
-                    identity, composer = _find_installed_composer(ui, timeout=20.0, allow_settings_nav=False, window_out=composer_win)
+                    identity, composer = _find_installed_composer(ui, timeout=20.0, allow_settings_nav=False,
+                        require_unique=True, window_out=composer_win)
                 expected_window = composer_win[0] if composer_win else None
                 observations["composer"] = {"pid": identity.get("pid"), "role": int(composer.getRole()), "name": composer.name or ""}
                 target_wid: str | None = None

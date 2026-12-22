@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from ci_policy.host_setup import require_frontend
 import release_upgrade.case as driver
 from release_upgrade import semantics
 from verification_tests.distribution.test_bundle_upgrade_prepare_execution import manifest
@@ -238,6 +239,7 @@ class PriorAppSemanticsTests(unittest.TestCase):
     """A launched app relays the corpus's pending editor update before the prior-app check reads it."""
 
     def setUp(self):
+        require_frontend("prior-app editor checks")
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))

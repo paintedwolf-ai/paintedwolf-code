@@ -2,8 +2,8 @@ package repochange
 
 import (
 	"context"
+	"log/slog"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -18,97 +18,10 @@ type debouncer struct {
 	pending map[string]*debounceEntry
 	active  map[*debounceEntry]struct{}
 	closed  bool
-	// flushed records when each dir last delivered, so a consumer that trusts
-	// delivered events can wait for the pipeline to drain first.
-	flushed map[string]time.Time
-	// wait pauses WaitQuiet for one interval; nil falls back to QuietWaitForTest
-	// or waitTimer.
-	wait func(context.Context, time.Duration) bool
-}
-
-// QuietWaitForTest overrides WaitQuiet's timed-wait function when a debouncer
-// has no instance-specific wait configured.
-var QuietWaitForTest atomic.Pointer[func(context.Context, time.Duration) bool]
-
-func (d *debouncer) waitFn() func(context.Context, time.Duration) bool {
-	d.mu.Lock()
-	fn := d.wait
-	d.mu.Unlock()
-	if fn != nil {
-		return fn
-	}
-	if override := QuietWaitForTest.Load(); override != nil {
-		return *override
-	}
-	return waitTimer
-}
-
-func waitTimer(ctx context.Context, pause time.Duration) bool {
-	timer := time.NewTimer(pause)
-	select {
-	case <-ctx.Done():
-		timer.Stop()
-		return false
-	case <-timer.C:
-		return true
-	}
-}
-
-// WaitQuiet blocks until dir has had no pending burst for grace, or until
-// maxWait elapses. It is the timed-wait fallback for roots whose watcher
-// barrier cannot be proven; callers with a provable barrier use
-// SettleRootStatus instead.
-func WaitQuiet(ctx context.Context, dir string, grace, maxWait time.Duration) bool {
-	return processWatchers().debounce.WaitQuiet(ctx, dir, grace, maxWait)
-}
-
-// WaitQuiet is the instance form of the package-level WaitQuiet.
-func (d *debouncer) WaitQuiet(ctx context.Context, dir string, grace, maxWait time.Duration) bool {
-	if d == nil {
-		return true
-	}
-	if maxWait <= 0 {
-		return false
-	}
-	key := physicalDir(dir)
-	if key == "" {
-		return false
-	}
-	started := time.Now()
-	deadline := started.Add(maxWait)
-	for {
-		d.mu.Lock()
-		_, busy := d.pending[key]
-		for entry := range d.active {
-			busy = busy || entry.root == key
-		}
-		last := d.flushed[key]
-		d.mu.Unlock()
-		if last.Before(started) {
-			// Fallback for roots without a provable watcher barrier: a write
-			// that landed just before the call may still be in flight on the
-			// platform stream, so the grace runs from the call itself.
-			last = started
-		}
-		quietFor := time.Since(last)
-		if !busy && quietFor >= grace {
-			return true
-		}
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return false
-		}
-		pause := grace - quietFor
-		if busy || pause <= 0 {
-			pause = d.currentDelay() / 4
-		}
-		if pause > remaining {
-			pause = remaining
-		}
-		if !d.waitFn()(ctx, pause) {
-			return false
-		}
-	}
+	// retiredWriteReported records the first change posted after retirement.
+	retiredWriteReported bool
+	// schedule arms delayed delivery for a pending burst; nil uses time.AfterFunc.
+	schedule func(time.Duration, func()) *time.Timer
 }
 
 type debounceEntry struct {
@@ -134,7 +47,7 @@ func newDebouncer(delay time.Duration) *debouncer {
 	if delay <= 0 {
 		delay = DefaultDebounce
 	}
-	return &debouncer{delay: delay, pending: map[string]*debounceEntry{}, active: map[*debounceEntry]struct{}{}, flushed: map[string]time.Time{}}
+	return &debouncer{delay: delay, pending: map[string]*debounceEntry{}, active: map[*debounceEntry]struct{}{}}
 }
 
 func (d *debouncer) currentDelay() time.Duration {
@@ -208,17 +121,29 @@ func (d *debouncer) NotifyWorktree(ctx context.Context, dir string, paths []stri
 	d.NotifyWorktreeChanges(ctx, dir, changes, source)
 }
 
+// RetiredWatcherRefusal is the reason attribute logged when a worktree change
+// arrives after the watcher lifetime retired.
+const RetiredWatcherRefusal = "watcher_lifetime_retired"
+
+// refuseAfterRetirement reports the first change posted after the watcher
+// lifetime retired. Retirement seals admission: a producer still posting is
+// released after its dependency, which the resource order should prevent.
+func refuseAfterRetirement(ctx context.Context, projectDir string) {
+	slog.WarnContext(ctx, "worktree change refused after watcher retirement",
+		"root", projectDir, "reason", RetiredWatcherRefusal)
+}
+
 // NotifyWorktreeChanges schedules a coalesced WorktreeChanged with structured path facts.
 func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, changes []WorktreeChange, source Source) <-chan struct{} {
 	if d == nil {
 		Notify(ctx, Event{ProjectDir: dir, Kind: WorktreeChanged, Changes: changes, Source: source})
 		return nil
 	}
-	projectDir := canonicalDir(dir)
-	key := physicalDir(dir)
-	if projectDir == "" || key == "" {
+	key := rootKey(dir)
+	if key == "" {
 		return nil
 	}
+	projectDir := absClean(dir)
 	if source == "" {
 		source = SourceMutation
 	}
@@ -227,10 +152,16 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 		return nil
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.closed {
+		report := !d.retiredWriteReported
+		d.retiredWriteReported = true
+		d.mu.Unlock()
+		if report {
+			refuseAfterRetirement(ctx, projectDir)
+		}
 		return nil
 	}
+	defer d.mu.Unlock()
 	ent := d.pending[key]
 	if ent == nil {
 		done := make(chan struct{})
@@ -240,9 +171,14 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 		ent = &debounceEntry{ctx: flushCtx, root: key, projectDir: projectDir, done: done, changes: map[string]WorktreeChangeKind{}, source: source, firstEpoch: first, epoch: first}
 		d.pending[key] = ent
 		d.active[ent] = struct{}{}
-		ent.timer = time.AfterFunc(d.delay, func() {
+		deliverFn := func() {
 			d.deliver(ent.ctx, key, ent)
-		})
+		}
+		if d.schedule != nil {
+			ent.timer = d.schedule(d.delay, deliverFn)
+		} else {
+			ent.timer = time.AfterFunc(d.delay, deliverFn)
+		}
 	}
 	if ent != nil && len(ent.changes) > 0 {
 		epoch := Advance(key)
@@ -289,6 +225,16 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 // every consumer reads as a whole-tree change.
 const maxDebouncePaths = 65536
 
+func debounceDeliveryDir(root, projectDir string) string {
+	if root == "" || projectDir == root {
+		return projectDir
+	}
+	if rootKey(projectDir) == root {
+		return projectDir
+	}
+	return root
+}
+
 func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry) {
 	d.mu.Lock()
 	if d.pending[key] != ent {
@@ -300,7 +246,6 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 	defer func() {
 		d.mu.Lock()
 		delete(d.active, ent)
-		d.flushed[key] = time.Now()
 		finishPublication(key, ent.firstEpoch, ent.done)
 		d.mu.Unlock()
 	}()
@@ -317,7 +262,7 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 		first = last.Value
 	}
 	Notify(ctx, Event{
-		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.changes),
+		ProjectDir: debounceDeliveryDir(ent.root, ent.projectDir), Kind: WorktreeChanged, Changes: worktreeChanges(ent.changes),
 		Source: ent.source, FirstWorktreeEpoch: first,
 		WorktreeEpoch: last.Value, EpochBootID: last.BootID,
 	})
@@ -328,8 +273,10 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 	if ent.afterGap {
 		first = ent.epoch.Value
 	}
+	// Revalidate deliveryDir after the first Notify callback in case an observer
+	// retargeted or removed the alias during the resync delivery.
 	Notify(ctx, Event{
-		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.after),
+		ProjectDir: debounceDeliveryDir(ent.root, ent.projectDir), Kind: WorktreeChanged, Changes: worktreeChanges(ent.after),
 		Source: ent.source, FirstWorktreeEpoch: first,
 		WorktreeEpoch: ent.epoch.Value, EpochBootID: ent.epoch.BootID,
 	})
@@ -349,7 +296,7 @@ func (d *debouncer) expedite(dir string) []<-chan struct{} {
 	if d == nil {
 		return nil
 	}
-	key := physicalDir(dir)
+	key := rootKey(dir)
 	if key == "" {
 		return nil
 	}
@@ -375,7 +322,7 @@ func (d *debouncer) retire(ctx context.Context) error {
 	entries := make([]*debounceEntry, 0, len(d.active))
 	for ent := range d.active {
 		entries = append(entries, ent)
-		if ent.timer.Stop() {
+		if ent.timer != nil && ent.timer.Stop() {
 			go d.deliver(context.WithoutCancel(ctx), ent.root, ent)
 		}
 	}

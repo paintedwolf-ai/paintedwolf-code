@@ -30,10 +30,14 @@ PROVIDER_NAME_FIELDS = ('Name (optional)', 'Name (optional) e.g. GPU box, Work a
 PROVIDER_URL_FIELDS = ('Endpoint URL', 'Endpoint URL http://127.0.0.1:8080/v1')
 
 
-def _visible_controls(ui: DesktopUI, deadline: float) -> tuple[dict[str, object], dict[str, object]]:
+PROVIDER_ROUTE_CONTROLS = ('AI providers', 'Rename display name', 'Add AI provider')
+
+
+def _visible_controls(ui: DesktopUI, deadline: float, *, provider_route=False) -> tuple[dict[str, object], dict[str, object]]:
     """Collect visible push buttons and radio buttons in one bounded AT-SPI pass."""
     buttons: dict[str, object] = {}
     radios: dict[str, object] = {}
+    route = {name: [] for name in PROVIDER_ROUTE_CONTROLS}
     push_role = ui.api.ROLE_PUSH_BUTTON
     radio_role = getattr(ui.api, 'ROLE_RADIO_BUTTON', None)
     try:
@@ -46,20 +50,94 @@ def _visible_controls(ui: DesktopUI, deadline: float) -> tuple[dict[str, object]
                     name = (node.name or '').strip()
                     if not name:
                         continue
+                    if role == push_role and provider_route and name in route:
+                        route[name].append((window, node))
                     if role == push_role and name not in buttons:
                         buttons[name] = node
                     elif radio_role is not None and role == radio_role and name not in radios:
                         radios[name] = node
                 except Exception as error:
                     if retry_inventory(ui.app, error):
+                        if provider_route:
+                            return _refuse_provider_view(ui, 'inventory-retry')
                         continue
                     raise
     except CaseUnavailable:
-        pass
+        if provider_route:
+            return _refuse_provider_view(ui, 'inventory-incomplete')
     except Exception as error:
         if not retry_inventory(ui.app, error):
             raise
+        if provider_route:
+            return _refuse_provider_view(ui, 'inventory-retry')
+    if provider_route:
+        resolved = _provider_route_controls(ui, route)
+        if isinstance(resolved, str):
+            return _refuse_provider_view(ui, resolved)
+        for name in PROVIDER_ROUTE_CONTROLS:
+            buttons.pop(name, None)
+        buttons.update(resolved)
     return buttons, radios
+
+
+def _refuse_provider_view(ui, reason: str) -> tuple[dict, dict]:
+    observations = getattr(ui.app, 'observations', None)
+    if isinstance(observations, dict):
+        refusals = observations.setdefault('provider_route_refusals', [])
+        if len(refusals) < 16 and (not refusals or refusals[-1] != reason):
+            refusals.append(reason)
+    return {}, {}
+
+
+def _provider_route_controls(ui, found: dict[str, list]) -> dict[str, object] | str:
+    """Resolve the provider list or one provider detail view from a complete inventory.
+
+    The Settings fold keeps its AI providers section link while a provider
+    detail replaces Add AI provider with a Back control of the same label.
+    The Back control shares the detail panel with Rename display name.
+    """
+    sections, renames, adds = (found[name] for name in PROVIDER_ROUTE_CONTROLS)
+    if len(renames) > 1 or len(adds) > 1:
+        return 'ambiguous-provider-navigation-control'
+    if not renames:
+        if len(sections) > 1:
+            return 'ambiguous-provider-navigation-control'
+        return {name: rows[0][1] for name, rows in found.items() if rows}
+    if adds:
+        return 'provider-list-and-detail-together'
+    window, rename = renames[0]
+    if not sections or len(sections) > 2 or any(owner is not window for owner, _ in sections):
+        return 'provider-detail-back-not-in-window'
+    back = sections[0][1]
+    if len(sections) == 2:
+        depths = [_shared_depth(ui, node, rename) for _, node in sections]
+        if None in depths or depths[0] == depths[1]:
+            return 'ambiguous-provider-detail-back'
+        back = sections[depths.index(max(depths))][1]
+    return {'AI providers': back, 'Rename display name': rename}
+
+
+def _ancestry(node, limit: int = 64) -> list | None:
+    chain = []
+    while node is not None:
+        if len(chain) == limit:
+            return None
+        chain.append(node)
+        node = node.parent
+    return chain[::-1]
+
+
+def _shared_depth(ui, left, right) -> int | None:
+    """Count accessible ancestors shared by two nodes, from the root."""
+    paths = _ancestry(left), _ancestry(right)
+    if None in paths:
+        return None
+    depth = 0
+    for a, b in zip(*paths):
+        if not ui._same_accessible(a, b):
+            break
+        depth += 1
+    return depth
 
 
 def _activate_control(node) -> bool:
@@ -211,12 +289,13 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
     deadline = time.monotonic() + timeout
     expanded = getattr(ui.api, 'STATE_EXPANDED', None)
     forward = ('AI providers', 'Add a provider', 'Settings')
-    previous = None
+    previous = section_action = None
+    detail_closed = False
     route = []
     ui.app.observations['provider_route_states'] = route
 
     while ui.app.process.poll() is None and time.monotonic() < deadline:
-        buttons, _ = _visible_controls(ui, min(deadline, time.monotonic() + 5.0))
+        buttons, _ = _visible_controls(ui, min(deadline, time.monotonic() + 5.0), provider_route=True)
         node = buttons.get('Settings')
         try:
             if node is not None:
@@ -249,7 +328,19 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
             raise
         if 'Add AI provider' in buttons:
             return nav
-        for label in forward:
+        # Selecting a provider replaces Add with a Back button bearing
+        # the same label as the Settings section. Only act on a distinct
+        # detail control once, then wait for the provider list.
+        if 'Rename display name' in buttons:
+            back = buttons.get('AI providers')
+            if (not detail_closed and back is not None
+                    and (section_action is None or not ui._same_accessible(back, section_action))):
+                if not _activate_control(back):
+                    raise CaseUnavailable('provider-detail-back-refused')
+                detail_closed = True
+                nav.append('AI providers')
+                forward = ()
+        for label in (() if 'Rename display name' in buttons else forward):
             node = buttons.get(label)
             if node is None:
                 continue
@@ -261,17 +352,22 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
             if _activate_control(node):
                 if label == 'Settings':
                     previous = node
+                if label == 'AI providers':
+                    section_action = node
                 nav.append(label)
                 forward = forward[:forward.index(label)]
                 break
         time.sleep(0.15)
-    return nav
+    error = CaseUnavailable('provider-list-not-observed')
+    error.navigation = nav
+    raise error
 
 
 def _open_provider_form(ui) -> list[str]:
     onboarding = dismiss_first_run_gate(ui)
-    navigation = open_ai_providers_settings(ui)
+    navigation = []
     try:
+        navigation = open_ai_providers_settings(ui)
         ui.click('Add AI provider')
     except CaseUnavailable as error:
         if isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
@@ -280,9 +376,10 @@ def _open_provider_form(ui) -> list[str]:
             observations['desktop_control'] = {
                 **observations.get('desktop_control', {}),
                 'onboarding_actions': onboarding[-8:],
-                'settings_navigation': navigation,
+                'settings_navigation': getattr(error, 'navigation', navigation),
                 'visible_route_controls': sorted(buttons.keys() & (SETTLED_SHELL_BUTTONS | {'Add a provider'})),
                 'route_states': ui.app.observations.get('provider_route_states', []),
+                'route_refusals': ui.app.observations.get('provider_route_refusals', []),
             }
             error.observations = observations
         raise

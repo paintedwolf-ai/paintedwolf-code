@@ -82,11 +82,11 @@ func newActivityExitFixture(t *testing.T) *programtest.Fixture {
 		}, "grep": {
 			Tool: "grep",
 			Prepare: func(_ context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, err := grep.Prepare(paths, dispatch, request)
+				prepared, err := grep.Prepare(t.Context(), paths, dispatch, request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
-				return command.NativePrepared{Mode: search.EffectMode(prepared.Argv), Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+				return command.NativePrepared{Mode: prepared.Mode(), Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 			},
 		}}
 		return command.ProgramOwners{Natives: natives}, nil

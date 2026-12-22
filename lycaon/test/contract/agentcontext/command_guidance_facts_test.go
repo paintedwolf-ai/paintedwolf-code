@@ -137,10 +137,11 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 
 			facts := prompts.ExtractCommandGuidanceFacts(vars)
 			for key, want := range map[string]bool{
-				"profile_command_mutation": !tc.readOnly,
-				"command_external_hidden":  tc.externalHidden,
-				"command_external_shown":   !tc.externalHidden,
-				"reviews_confined_writes":  tc.posture == gate.PostureStrict,
+				"can_indexed_command_search": len(tc.roots) > 0,
+				"profile_command_mutation":   !tc.readOnly,
+				"command_external_hidden":    tc.externalHidden,
+				"command_external_shown":     !tc.externalHidden,
+				"reviews_confined_writes":    tc.posture == gate.PostureStrict,
 			} {
 				if got, ok := facts[key].(bool); !ok || got != want {
 					t.Errorf("%s = %#v, want %v", key, facts[key], want)
@@ -177,6 +178,9 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 		}
 		if facts["profile_has_command"] != false {
 			t.Fatalf("no-folder profile_has_command = %#v, want false", facts["profile_has_command"])
+		}
+		if facts["can_indexed_command_search"] != false {
+			t.Fatalf("no-folder can_indexed_command_search = %#v, want false", facts["can_indexed_command_search"])
 		}
 	})
 }

@@ -293,6 +293,37 @@ def _find_or_open_editable_entry(ui: DesktopUI, *, timeout: float = 20.0):
     raise CaseUnavailable("installed-clipboard-control-not-found:editable-entry")
 
 
+def _require_owned_selection(entry, canary: str) -> None:
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            text = entry.queryText()
+            if (text.characterCount == len(canary) and text.getNSelections() == 1
+                    and tuple(text.getSelection(0)) == (0, len(canary))
+                    and text.getText(0, len(canary)) == canary):
+                return
+        except Exception as error:
+            raise CaseFailed("installed clipboard selection could not be observed") from error
+        if time.monotonic() >= deadline:
+            raise CaseFailed("installed clipboard entry did not select the exact fixture")
+        time.sleep(0.05)
+
+
+def _await_copy_handoff(env, xclip_bin, canary) -> int:
+    # Dispatching Ctrl+C is asynchronous. A prior owner can still respond
+    # until the installed app processes the copy. Never repeat the gesture.
+    deadline = time.monotonic() + 5
+    attempts = 0
+    while True:
+        attempts += 1
+        receipt = _read_clipboard(env, xclip_bin, timeout=5.0)
+        if receipt["returncode"] == 0 and receipt["text"] == canary:
+            return attempts
+        if time.monotonic() >= deadline:
+            raise CaseFailed("installed app did not serve copied CLIPBOARD canary while running")
+        time.sleep(0.05)
+
+
 def _copy_canary_from_installed_app(
     app: InstalledApp,
     ui: DesktopUI,
@@ -344,12 +375,19 @@ def _copy_canary_from_installed_app(
     if active_x11_window(env, xdotool_bin) != wid:
         raise CaseUnavailable("x11-window-activation-failed")
 
+    name, role = entry.name, entry.getRole()
     for cmd in (
         [xdotool_bin, "key", "--clearmodifiers", "ctrl+a"],
         [xdotool_bin, "type", "--clearmodifiers", "--delay", "10", canary],
         [xdotool_bin, "key", "--clearmodifiers", "ctrl+a"],
         [xdotool_bin, "key", "--clearmodifiers", "ctrl+c"],
     ):
+        if cmd[-1] == "ctrl+c":
+            _require_owned_selection(entry, canary)
+        if not ui._wait_for_entry_focus(role, name, identity, require_showing=True, dialog_name=None, node=entry):
+            raise CaseFailed("installed clipboard entry lost ownership or focus")
+        if active_x11_window(env, xdotool_bin) != wid:
+            raise CaseFailed("installed clipboard window lost focus before keyboard input")
         res = subprocess.run(
             cmd,
             stdin=subprocess.DEVNULL,
@@ -399,8 +437,8 @@ def _run_clipboard_case(binding: dict, case: str, root: Path, *, verify_replacem
             {"reason": "clipboard-manager-present-in-session", "clipboard_managers": managers},
         )
 
-    canary = f"PW-CLIPBOARD-{uuid.uuid4().hex[:12].upper()}"
-    replacement = f"PW-REPLACEMENT-{uuid.uuid4().hex[:12].upper()}"
+    canary = f"PW-CLIPBOARD-{uuid.uuid4().hex.upper()}"
+    replacement = f"PW-REPLACEMENT-{uuid.uuid4().hex.upper()}"
     observations: dict = {
         "clipboard_managers_detected": managers,
         "canary_length": len(canary),
@@ -429,6 +467,7 @@ def _run_clipboard_case(binding: dict, case: str, root: Path, *, verify_replacem
                     app, ui, env, xdotool_bin, canary
                 )
 
+            observations["copy_handoff_reads"] = _await_copy_handoff(env, xclip_bin, canary)
             reads_while_running: list[dict] = []
             for _ in range(2):
                 read_obs = _read_clipboard(env, xclip_bin, timeout=5.0)
@@ -450,9 +489,16 @@ def _run_clipboard_case(binding: dict, case: str, root: Path, *, verify_replacem
             if post_health["status"] != 200:
                 raise CaseFailed(f"installed app engine unhealthy after copy: {post_health['status']}")
 
-        # App has now exited cleanly via context manager exit; verify post-exit CLIPBOARD lifetime.
-        app.stop()
+            if app.process.poll() is not None:
+                raise CaseFailed("clipboard owner exited before controlled shutdown")
+
+        # stop_stack asks the process group to terminate. Neither a crash
+        # nor a forced SIGKILL proves a successful clipboard handoff.
         assert env is not None
+        code = app.observations.get("exit_code")
+        if (type(code) is not int or code not in {0, -signal.SIGTERM}
+                or app.observations.get("capture_complete") is not True or app.observations.get("output_limit")):
+            raise CaseFailed("clipboard owner desktop did not shut down cleanly")
         post_exit = _read_clipboard(env, xclip_bin, timeout=5.0)
         observations["post_exit_read"] = {
             "returncode": post_exit["returncode"],

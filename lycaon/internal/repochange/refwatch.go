@@ -210,7 +210,7 @@ func (w *refObserver) reconcile(ctx context.Context, register func(string) addOu
 	}
 	index := filepath.Join(repo.GitDir, "index")
 	if w.refChanged(index) {
-		Notify(ctx, Event{ProjectDir: w.root, Kind: IndexChanged, Source: SourceWatcher})
+		Notify(ctx, Event{ProjectDir: w.notifyDir(), Kind: IndexChanged, Source: SourceWatcher})
 	}
 	// Branch directories created in the gap are registered as observe would have.
 	newDir := func(dir string) {
@@ -339,9 +339,19 @@ func (w *refObserver) schedule(ctx context.Context) {
 		}
 		w.mu.Unlock()
 		if current {
-			Notify(deliveryCtx, Event{ProjectDir: w.root, Kind: HeadMoved, Source: SourceWatcher})
+			Notify(deliveryCtx, Event{ProjectDir: w.notifyDir(), Kind: HeadMoved, Source: SourceWatcher})
 		}
 	})
+}
+
+func (w *refObserver) notifyDir() string {
+	if w.physicalRoot == "" || w.root == w.physicalRoot {
+		return w.root
+	}
+	if rootKey(w.root) == rootKey(w.physicalRoot) {
+		return w.root
+	}
+	return w.physicalRoot
 }
 
 func (w *refObserver) close() {

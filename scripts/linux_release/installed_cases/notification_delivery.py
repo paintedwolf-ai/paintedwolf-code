@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from .desktop_ui import DesktopUI
-from .notification_chat import _HeldCompletion, _background_owned_window, _finished_notice
+from .notification_chat import _HeldCompletion, _background_owned_window, _finished_notice, _release_background_completion
 from .records import CaseFailed, CaseUnavailable
 from .ui_adapter import GuiToolTurn
 
@@ -32,11 +32,7 @@ def _background_turn(ui, env: dict, xdotool: str, identity: dict, provider, turn
         if not provider.finished.wait(20):
             raise CaseUnavailable('installed chat did not reach the held fixture completion')
         window = _background_owned_window(ui, env, xdotool, identity)
-        # Composer readiness and first-run checks can delay Send. Hold a real
-        # in-flight turn beyond Den's four-second finished-notification floor.
-        time.sleep(5)
-        released_at = time.monotonic()
-        provider.release.set()
+        released_at = _release_background_completion(provider)
         receipt = _finished_notice(bus, offset, released_at)
         if ui._active_x11_window(env, xdotool) == window:
             raise CaseFailed('installed app entered the foreground before background delivery was proved')

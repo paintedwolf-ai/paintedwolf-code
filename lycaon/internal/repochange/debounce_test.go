@@ -45,6 +45,7 @@ func TestDebouncer_CoalescesWorktreeBurst(t *testing.T) {
 }
 
 func TestNotifyWorktreeDebounced_EmitsWithSource(t *testing.T) {
+	holdWatcherLifetime(t)
 	t.Cleanup(func() { ResetDebouncerForTest(context.Background()) }) // t.Context() is already canceled during cleanup
 
 	var got Event
@@ -70,6 +71,7 @@ func TestNotifyWorktreeDebounced_EmitsWithSource(t *testing.T) {
 
 // Flush callbacks may queue more work while the lock is released.
 func TestFlushForTestDeliversWorkQueuedDuringTheFlush(t *testing.T) {
+	holdWatcherLifetime(t)
 	t.Cleanup(func() { ResetDebouncerForTest(context.Background()) })
 
 	dir := t.TempDir()
@@ -101,7 +103,8 @@ func TestDebouncerPreservesStructuredChangeKinds(t *testing.T) {
 	t.Cleanup(func() { ResetDebouncerForTest(context.Background()) })
 
 	dir := t.TempDir()
-	wantDir := canonicalDir(dir)
+	wantDir, err := filepath.Abs(dir)
+	testutil.FailErr(t, "abs", err)
 	var mu sync.Mutex
 	var got Event
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
@@ -148,4 +151,12 @@ func TestStructuralPathsDistinguishesContentOnlyFromResync(t *testing.T) {
 	if structural := StructuralPaths(unknown); structural.Full || len(structural.Paths) != 1 || structural.Paths[0] != "file.go" {
 		t.Fatalf("unknown structural paths = %+v, want path-conservative", structural)
 	}
+}
+
+// holdWatcherLifetime keeps the process registry and its debouncer open for the
+// test, as an engine does, whatever an earlier test released.
+func holdWatcherLifetime(t *testing.T) {
+	t.Helper()
+	release := AcquireWatcherLifetime()
+	t.Cleanup(func() { testutil.FailErr(t, "release watcher lifetime", release(context.Background())) })
 }

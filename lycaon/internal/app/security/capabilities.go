@@ -9,7 +9,7 @@ import (
 )
 
 func (b *Runtime) BuildCapabilities(registry *tools.DefaultRegistry, authority interface{ SetSecretResolver(*secretcap.Service) }) error {
-	if b.Capabilities != nil {
+	if b.Capabilities() != nil {
 		return nil
 	}
 	remember := func(rootSessionID string, values []secretmatch.Remembered) {
@@ -35,6 +35,6 @@ func (b *Runtime) BuildCapabilities(registry *tools.DefaultRegistry, authority i
 		return fmt.Errorf("secret capability tools: %w", err)
 	}
 	authority.SetSecretResolver(service)
-	b.Capabilities = service
+	b.SetCapabilities(service)
 	return nil
 }

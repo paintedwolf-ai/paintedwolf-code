@@ -63,6 +63,7 @@ func newRevisionFixture(t *testing.T, files map[string]string) *revisionFixture 
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	service := editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, adapterRoots{p: p})
+	t.Cleanup(func() { testutil.FailErr(t, "close editor documents", service.Close(context.Background())) })
 	adapter := editorDocumentsAdapter{service: service}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "coordinator", Tools: map[string]bool{"read": true, "write": true}}})
 	f := &revisionFixture{service: service, adapter: adapter, project: p, rootID: rootID, root: root, revisions: native.ExecutionRevisions{Boundary: boundary},

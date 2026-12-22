@@ -14,12 +14,13 @@ import (
 	"github.com/lycaon/lycaon/internal/logoutline"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/odvcencio/gotreesitter"
 )
 
 const (
 	analysisCacheMaxEntries = 512
 	analysisCacheByteBudget = 32 << 20
-	analysisCacheKeyVersion = "1"
+	analysisCacheKeyVersion = "2"
 )
 
 type analysisCacheEntry struct {
@@ -79,13 +80,36 @@ func newAnalysisCache(maxEntries int, maxBytes int64) *analysisCache {
 func ProcessCacheStats() CacheStats { return processAnalysisCache.stats() }
 
 func (c *analysisCache) analyze(ctx context.Context, filenameHint string, src []byte, build func() Result) Result {
-	key := analysisCacheKey(filenameHint, src)
+	return c.analyzeScope(ctx, filenameHint, src, repomap.NavigationFacts, build)
+}
+
+func (c *analysisCache) analyzeScope(ctx context.Context, filenameHint string, src []byte, scope repomap.FactScope, build func() Result) Result {
+	fullKey := analysisCacheKey(filenameHint, src)
+	key := fullKey
+	if scope == repomap.DefinitionFacts {
+		key = "definitions:" + fullKey
+	}
 	var flight *analysisFlight
 	for {
 		if ctx.Err() != nil {
 			return canceledAnalysis(ctx, filenameHint, src)
 		}
 		c.mu.Lock()
+		// A successful navigation projection contains all definition facts.
+		// Never reuse a failed embedded parse or serve a narrow flight as full.
+		if scope == repomap.DefinitionFacts {
+			if element := c.entries[fullKey]; element != nil {
+				cached := element.Value.(*analysisCacheEntry)
+				if cached.expires.IsZero() {
+					c.hits++
+					c.order.MoveToFront(element)
+					result := cached.result
+					result.Calls, result.Units, result.Callables = nil, nil, nil
+					c.mu.Unlock()
+					return cloneResult(result)
+				}
+			}
+		}
 		if element := c.entries[key]; element != nil {
 			cached := element.Value.(*analysisCacheEntry)
 			if !cached.expires.IsZero() && time.Now().After(cached.expires) {
@@ -107,7 +131,7 @@ func (c *analysisCache) analyze(ctx context.Context, filenameHint string, src []
 			case <-ctx.Done():
 				return canceledAnalysis(ctx, filenameHint, src)
 			case <-active.done:
-				if analysisWasCanceled(active.result) {
+				if transientAnalysisFailure(active.result) {
 					continue
 				}
 				return cloneResult(active.result)
@@ -128,8 +152,8 @@ func (c *analysisCache) analyze(ctx context.Context, filenameHint string, src []
 
 	c.mu.Lock()
 	flight.result = retained
-	// Request cancellation is excluded from the source cache.
-	if !analysisWasCanceled(retained) && weight <= c.maxBytes/4 {
+	// Caller cancellation and operation-local pressure cannot poison another flight.
+	if !transientAnalysisFailure(retained) && weight <= c.maxBytes/4 {
 		c.storeLocked(key, retained, weight)
 	} else {
 		c.bypasses++
@@ -140,8 +164,8 @@ func (c *analysisCache) analyze(ctx context.Context, filenameHint string, src []
 	return cloneResult(retained)
 }
 
-func analysisWasCanceled(result Result) bool {
-	return result.ParseFailure != nil && (result.ParseFailure.Reason == "canceled" || result.ParseFailure.Reason == "deadline")
+func transientAnalysisFailure(result Result) bool {
+	return result.ParseFailure != nil && (result.ParseFailure.Reason == "canceled" || result.ParseFailure.Reason == "deadline" || result.ParseFailure.Reason == string(gotreesitter.ParseStopMemoryBudget))
 }
 
 func canceledAnalysis(ctx context.Context, filename string, src []byte) Result {
@@ -191,7 +215,16 @@ func analysisResultBytes(key string, result Result) int64 {
 		size += int64(32 + len(symbol.Kind) + len(symbol.Name))
 	}
 	for _, definition := range result.Definitions {
-		size += int64(64 + len(definition.Kind) + len(definition.Name))
+		size += int64(88 + len(definition.Kind) + len(definition.Name))
+	}
+	for _, call := range result.Calls {
+		size += int64(64 + len(call.Name))
+	}
+	for _, unit := range result.Units {
+		size += int64(64 + len(unit.Kind) + len(unit.Name))
+	}
+	for _, callable := range result.Callables {
+		size += int64(96 + len(callable.Kind) + len(callable.Name) + len(callable.Scope) + len(callable.HeaderHash) + len(callable.BodyHash))
 	}
 	for _, diagnostic := range result.Errors {
 		size += int64(32 + len(diagnostic.Snippet) + len(diagnostic.Kind))
@@ -239,6 +272,9 @@ func cloneResult(result Result) Result {
 	}
 	cloned.Symbols = append([]Symbol(nil), result.Symbols...)
 	cloned.Definitions = append([]repomap.DefinitionSpan(nil), result.Definitions...)
+	cloned.Calls = append([]repomap.CallReference(nil), result.Calls...)
+	cloned.Units = append([]repomap.StructuralUnit(nil), result.Units...)
+	cloned.Callables = append([]repomap.CallableFact(nil), result.Callables...)
 	cloned.Errors = append([]SyntaxDiagnostic(nil), result.Errors...)
 	if result.Parses != nil {
 		parses := *result.Parses

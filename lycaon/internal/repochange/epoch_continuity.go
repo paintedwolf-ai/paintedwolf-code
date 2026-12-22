@@ -6,6 +6,31 @@ import (
 	"strings"
 )
 
+// EpochProbe binds a previously resolved root to its in-memory epoch counter.
+// Capturing a probe resolves the physical path. Trying it never resolves paths
+// or waits on a publisher. It cannot authorize reads or establish watch health.
+type EpochProbe struct{ physical string }
+
+// CaptureEpoch records the identity used by CurrentEpoch for a background open.
+func CaptureEpoch(root string) (Epoch, EpochProbe) {
+	key := rootKey(root)
+	return CurrentEpochByKey(key), EpochProbe{physical: key}
+}
+
+// TryEpochSnapshot reads the counter only. Matching values do not establish
+// watch coverage. Missing keys and publications in progress have no snapshot.
+func TryEpochSnapshot(p EpochProbe) (Epoch, bool) {
+	if p.physical == "" || !epochMu.TryLock() {
+		return Epoch{}, false
+	}
+	defer epochMu.Unlock()
+	value := epochByDir[p.physical]
+	if value == 0 || epochBoot == "" {
+		return Epoch{}, false
+	}
+	return Epoch{BootID: epochBoot, Value: value}, true
+}
+
 // ContiguousAfter reports whether ev covers every generation after prior without a gap.
 func (ev Event) ContiguousAfter(prior Epoch) bool {
 	if prior.BootID == "" || ev.EpochBootID != prior.BootID || ev.WorktreeEpoch <= prior.Value {
@@ -33,7 +58,7 @@ func normalizeDebouncedChanges(projectDir, key string, changes []WorktreeChange,
 	return normalized
 }
 
-func canonicalDir(root string) string {
+func absClean(root string) string {
 	if strings.TrimSpace(root) == "" {
 		return ""
 	}
@@ -44,6 +69,6 @@ func canonicalDir(root string) string {
 	return filepath.Clean(abs)
 }
 
-func physicalDir(root string) string {
-	return fspath.CanonicalPath(canonicalDir(root))
+func rootKey(root string) string {
+	return fspath.CanonicalPath(absClean(root))
 }

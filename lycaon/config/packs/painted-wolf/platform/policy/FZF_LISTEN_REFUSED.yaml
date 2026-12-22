@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: FZF_LISTEN_REFUSED
+kind: policy
+on: tool.rejected
+selector:
+  tools:
+    - command
+    - terminal_open
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "FZF_LISTEN_REFUSED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:fzf_listen_refused
+message: fzf listen endpoint is not authorized or unsupported
+what: '`{{ tool }}()` refused the fzf listen endpoint because the listen grant or platform socket support is unavailable.'
+cause: The fzf command requested `--listen` without a matching live listen grant or on a platform that does not support the requested socket type.
+why: Live fzf listeners require an explicit host listen grant and supported local socket binding.
+fix: Remove `--listen`, use an authorized loopback endpoint, or request a live listen grant before retrying.
+instead: Run fzf without `--listen` or request an authorized listener
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+  - id: terminal_open
+    tool: terminal_open
+    vars:
+      tool: terminal_open

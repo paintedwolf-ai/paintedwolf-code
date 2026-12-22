@@ -145,7 +145,8 @@
     "test:nativegen:macos": {
       "options": [],
       "packages": [
-        "./internal/llm/providers/nativegen"
+        "./internal/llm/providers/nativegen",
+        "./internal/sourcecatalog/declindex"
       ]
     },
     "test:wiring": {
@@ -1859,7 +1860,8 @@
       "runner": "macos-15",
       "changes": [
         "updater-native",
-        "nativegen-macos"
+        "nativegen-macos",
+        "declindex-macos"
       ]
     }
   },
@@ -2127,6 +2129,11 @@
       },
       "command-scale": {
         "lane_arguments": true
+      },
+      "declindex-macos": {
+        "paths": [
+          "lycaon/internal/sourcecatalog/declindex/*"
+        ]
       },
       "nativegen-macos": {
         "paths": [

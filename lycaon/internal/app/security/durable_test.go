@@ -41,7 +41,7 @@ func managedScreeningFixture(t *testing.T) (*Runtime, *secretmatch.Matcher, *ses
 	testutil.FailErr(t, "build fingerprinter", err)
 	matcher.SetFingerprinter(fp)
 	b.InstallEvidence(t.Context(), matcher, fp)
-	b.Capabilities = secretcap.NewWithStore(database, values, func(root string, values []secretmatch.Remembered) { b.Harvest.Remember(root, values...) })
+	b.SetCapabilities(secretcap.NewWithStore(database, values, func(root string, values []secretmatch.Remembered) { b.Harvest.Remember(root, values...) }))
 	b.BindTranscript(matcher, nil)
 	t.Cleanup(b.ReleaseRedactors)
 	return b, matcher, sessionstore.NewSQL(database), values
@@ -52,7 +52,7 @@ func TestManagedSecretsAreScreenedBeforeTranscriptPersistenceAndPublication(t *t
 	database := store.DB()
 	owner := testdbseed.OwnerID(t, database)
 	raw := "orchard-secret-synthetic-only-9d41"
-	put, err := b.Capabilities.Put(t.Context(), secretcap.PutRequest{
+	put, err := b.Capabilities().Put(t.Context(), secretcap.PutRequest{
 		ProjectID: testdbseed.DefaultProjectID, OperationID: "file-mark", Name: "Orchard file token",
 		Purpose: "durable screening test", Scope: secretcap.ScopeProject, Origin: secretcap.OriginFileMarked,
 		PersonID: owner, Value: raw,
@@ -81,7 +81,7 @@ func TestManagedSecretsAreScreenedBeforeTranscriptPersistenceAndPublication(t *t
 		t.Fatal("unattributed diagnostic retained managed bytes")
 	}
 	// Scoped request evidence supplies the current capability reference.
-	evidence, err := b.Capabilities.ScreeningValues(t.Context(), testdbseed.DefaultProjectID, "root-1")
+	evidence, err := b.Capabilities().ScreeningValues(t.Context(), testdbseed.DefaultProjectID, "root-1")
 	testutil.FailErr(t, "resolve request evidence", err)
 	request := secretmatch.WithScreeningValues(t.Context(), evidence)
 	projected, _ := llm.RedactMessageForStorage(request, matcher, wire.Message{Content: raw})
@@ -89,12 +89,12 @@ func TestManagedSecretsAreScreenedBeforeTranscriptPersistenceAndPublication(t *t
 		t.Fatalf("current request lost its scoped handle: %q", projected.Content)
 	}
 
-	_, err = b.Capabilities.ReplaceValue(t.Context(), secretcap.ReplaceValueRequest{ProjectID: testdbseed.DefaultProjectID, Reference: put.Metadata.Reference, Value: "orchard-rotated-secret-only"})
+	_, err = b.Capabilities().ReplaceValue(t.Context(), secretcap.ReplaceValueRequest{ProjectID: testdbseed.DefaultProjectID, Reference: put.Metadata.Reference, Value: "orchard-rotated-secret-only"})
 	testutil.FailErr(t, "rotate project secret", err)
-	_, err = b.Capabilities.RevokeProject(t.Context(), testdbseed.DefaultProjectID, put.Metadata.Reference, owner)
+	_, err = b.Capabilities().RevokeProject(t.Context(), testdbseed.DefaultProjectID, put.Metadata.Reference, owner)
 	testutil.FailErr(t, "revoke project secret", err)
-	b.Capabilities = secretcap.NewWithStore(database, values, nil)
-	testutil.FailErr(t, "restore evidence after restart", b.Capabilities.Reconcile(t.Context()))
+	b.SetCapabilities(secretcap.NewWithStore(database, values, nil))
+	testutil.FailErr(t, "restore evidence after restart", b.Capabilities().Reconcile(t.Context()))
 	retained, _ := llm.RedactMessageForStorage(t.Context(), matcher, wire.Message{Content: raw + " orchard-rotated-secret-only"})
 	assertManagedMessageScreened(t, retained, raw, "orchard-rotated-secret-only")
 }
@@ -122,11 +122,11 @@ func TestMarkingAProjectSecretRescreensExistingTaskHistory(t *testing.T) {
 			requestCtx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if cancelOnCommit {
-				b.Capabilities.AddScreeningInvalidationObserver(func(context.Context, string) { cancel() })
+				b.Capabilities().AddScreeningInvalidationObserver(func(context.Context, string) { cancel() })
 			}
 			mgr := session.NewHost(store, session.Models{Client: nil, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 			b.BindTranscript(matcher, mgr.Runner.Transcript)
-			put, err := b.Capabilities.Put(requestCtx, secretcap.PutRequest{
+			put, err := b.Capabilities().Put(requestCtx, secretcap.PutRequest{
 				ProjectID: testdbseed.DefaultProjectID, OperationID: "late-mark", Name: "Late token", Purpose: "screen earlier reads",
 				Scope: secretcap.ScopeProject, Origin: secretcap.OriginFileMarked, PersonID: testdbseed.OwnerID(t, store.DB()), Value: raw,
 			})
@@ -161,7 +161,7 @@ func TestTranscriptSweepUsesTheCapabilityVisibleToItsTree(t *testing.T) {
 		msg := wire.Message{ID: "prior-" + root, Role: wire.MessageRoleTool, Content: value}
 		testutil.FailErr(t, "append prior observation", store.Transcript.AppendMessages(t.Context(), root, msg))
 	}
-	put, err := b.Capabilities.Put(t.Context(), secretcap.PutRequest{
+	put, err := b.Capabilities().Put(t.Context(), secretcap.PutRequest{
 		ProjectID: testdbseed.DefaultProjectID, ChatSessionID: "root-1", SessionID: "root-1",
 		OperationID: "chat-adoption", Name: "Fixture", Purpose: "check transcript references",
 		Scope: secretcap.ScopeChat, Origin: secretcap.OriginDetected, Value: value,
@@ -172,7 +172,7 @@ func TestTranscriptSweepUsesTheCapabilityVisibleToItsTree(t *testing.T) {
 	service.SetRedactor(func(ctx context.Context, message wire.Message) (wire.Message, bool) {
 		return llm.RedactMessageForStorage(ctx, matcher, message)
 	})
-	service.SetSweepEvidence(b.Capabilities.ScreeningValues)
+	service.SetSweepEvidence(b.Capabilities().ScreeningValues)
 	for _, root := range []string{"root-1", "root-2"} {
 		service.SweepSessionTree(t.Context(), root, 1)
 		message, err := store.Transcript.GetMessage(t.Context(), root, "prior-"+root)
@@ -195,7 +195,7 @@ func TestRuntimeRedactorRebindingRetainsManagedScreening(t *testing.T) {
 	b.InstallEvidence(t.Context(), matcher, b.Fingerprinter)
 	b.BindTranscript(matcher, nil)
 	raw := "orchard-rebound-secret-synthetic-only"
-	_, err := b.Capabilities.Put(t.Context(), secretcap.PutRequest{
+	_, err := b.Capabilities().Put(t.Context(), secretcap.PutRequest{
 		ProjectID: testdbseed.DefaultProjectID, OperationID: "rebound-screen", Name: "Rebound token", Purpose: "owner replacement screening",
 		Scope: secretcap.ScopeProject, Origin: secretcap.OriginFileMarked, PersonID: testdbseed.OwnerID(t, store.DB()), Value: raw,
 	})

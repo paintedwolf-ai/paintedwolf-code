@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: FZF_EFFECT_REFUSED
+kind: policy
+on: tool.rejected
+selector:
+  tools:
+    - command
+    - terminal_open
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "FZF_EFFECT_REFUSED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:fzf_effect_refused
+message: fzf effectful action is not authorized
+what: '`{{ tool }}()` refused an effectful fzf action because the required host authority was not granted.'
+cause: The fzf invocation requested a side-effecting action outside its granted capabilities.
+why: Interactive fzf sessions cannot perform effectful actions without explicit host authorization.
+fix: Remove the effectful fzf action or obtain the required host approval before retrying.
+instead: Use a read-only fzf invocation or request explicit approval
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+  - id: terminal_open
+    tool: terminal_open
+    vars:
+      tool: terminal_open

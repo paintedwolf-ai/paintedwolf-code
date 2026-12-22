@@ -218,3 +218,31 @@ class DistributionSigningTests(DocumentFixture):
         self.assertEqual(document['channel'], 'preview')
         self.assertEqual(len(document['repositories']), 2)
         self.assertEqual(result['distribution_sha256'], hashlib.sha256(canonical(document)).hexdigest())
+
+
+class MinisignKeyGenerationTests(unittest.TestCase):
+    def _write_fake_minisign(self, directory, stdout):
+        tool = Path(directory) / 'minisign'
+        tool.write_text(f"#!/bin/sh\nprintf '%s\\n' '{stdout}'\n")
+        tool.chmod(0o755)
+        return str(tool)
+
+    def test_minisign_v0_omits_ed25519_flag(self):
+        from scripts.verification_tests.distribution.distribution_document_fixtures import minisign_generate_args
+        with tempfile.TemporaryDirectory() as directory:
+            tool = self._write_fake_minisign(directory, 'minisign 0.12')
+            self.assertEqual(minisign_generate_args(tool), ['-G', '-W'])
+
+    def test_minisign_v2_requests_ed25519_explicitly(self):
+        from scripts.verification_tests.distribution.distribution_document_fixtures import minisign_generate_args
+        with tempfile.TemporaryDirectory() as directory:
+            tool = self._write_fake_minisign(directory, 'minisign 2.0.1')
+            self.assertEqual(minisign_generate_args(tool), ['-G', '-E', '-W'])
+
+    def test_malformed_minisign_version_output_is_rejected(self):
+        from scripts.verification_tests.distribution.distribution_document_fixtures import minisign_generate_args
+        for output in ('', 'minisign', 'minisign 2', 'minisign two.zero', 'other 2.0.1', 'minisign 2.0.1 extra'):
+            with self.subTest(output=output), tempfile.TemporaryDirectory() as directory:
+                tool = self._write_fake_minisign(directory, output)
+                with self.assertRaises(ValueError):
+                    minisign_generate_args(tool)
