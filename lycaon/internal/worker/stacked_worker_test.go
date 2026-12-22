@@ -424,4 +424,10 @@ func TestStackedChildPrivateGitDivergence(t *testing.T) {
 	t.Run("materialized", func(t *testing.T) {
 		runCase(t, nil)
 	})
+	t.Run("real mount", func(t *testing.T) {
+		selector := workspace.HostSelector()
+		selector.BudgetFor = adaptertest.ZeroBudget
+		skipWithoutMount(t, selector)
+		runCase(t, selector)
+	})
 }

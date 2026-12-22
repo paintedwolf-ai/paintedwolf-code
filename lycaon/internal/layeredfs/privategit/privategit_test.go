@@ -738,3 +738,56 @@ func TestHasDivergenceAfterCommitLandedAndRefreshed(t *testing.T) {
 		t.Fatal("unchanged round in refreshed workspace after landing falsely reported divergence")
 	}
 }
+
+// Decision 073: When a stacked child's parent has not landed and the destination
+// trunk cannot be read, ExportCheckpointObjects must not fall back to InitialRefs
+// (which includes the unlanded parent commit) and omit the parent's commits.
+func TestExportCheckpointObjectsIncludesParentCommitsWhenTrunkUnreadable(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	srcDir := t.TempDir()
+	gittest.Init(t, srcDir)
+	testutil.FailErr(t, "write base.txt", os.WriteFile(filepath.Join(srcDir, "base.txt"), []byte("base\n"), 0o644))
+	gittest.CommitAll(t, srcDir, "initial")
+
+	backingDir := t.TempDir()
+	mgr := newTestManager(t, backingDir)
+	viewID := "view-stacked-child"
+	core := newMountedViewWithManager(t, mgr, viewID, srcDir)
+	_, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"})
+	testutil.FailErr(t, "init private git", err)
+
+	gitDir, err := readyPrivateGitDir(mgr, viewID, ".")
+	testutil.FailErr(t, "readyPrivateGitDir", err)
+	wt := t.TempDir()
+	// Simulate an unlanded parent commit applied to the child before RecordInitialState.
+	gittest.Run(t, wt, "--git-dir="+gitDir, "--work-tree="+wt, "commit", "--allow-empty", "-m", "unlanded parent commit")
+	parentOID := strings.TrimSpace(gittest.Run(t, wt, "--git-dir="+gitDir, "rev-parse", "HEAD"))
+	testutil.FailErr(t, "RecordInitialState after parent", mgr.RecordInitialState(ctx, viewID))
+
+	// Child makes its own commit on top of the unlanded parent commit.
+	gittest.Run(t, wt, "--git-dir="+gitDir, "--work-tree="+wt, "commit", "--allow-empty", "-m", "child commit")
+	childOID := strings.TrimSpace(gittest.Run(t, wt, "--git-dir="+gitDir, "rev-parse", "HEAD"))
+
+	cp, err := mgr.CaptureCheckpointGitState(ctx, viewID, "cp-stacked-child")
+	testutil.FailErr(t, "CaptureCheckpointGitState", err)
+
+	// Make the destination trunk repository unreadable so exportBoundary cannot query it.
+	testutil.FailErr(t, "remove trunk .git", os.RemoveAll(filepath.Join(srcDir, ".git")))
+
+	exportDir := t.TempDir()
+	testutil.FailErr(t, "ExportCheckpointObjects", mgr.ExportCheckpointObjects(ctx, viewID, cp, exportDir))
+
+	idxMatches, err := filepath.Glob(filepath.Join(exportDir, "pack", "*.idx"))
+	testutil.FailErr(t, "glob exported pack idx", err)
+	if len(idxMatches) == 0 {
+		t.Fatalf("expected exported pack index in %s", filepath.Join(exportDir, "pack"))
+	}
+	packListing := gittest.Run(t, exportDir, "verify-pack", "-v", idxMatches[0])
+	if !strings.Contains(packListing, childOID) {
+		t.Fatalf("exported pack missing child commit %s:\n%s", childOID, packListing)
+	}
+	if !strings.Contains(packListing, parentOID) {
+		t.Fatalf("exported pack omitted unlanded parent commit %s when trunk was unreadable:\n%s", parentOID, packListing)
+	}
+}
