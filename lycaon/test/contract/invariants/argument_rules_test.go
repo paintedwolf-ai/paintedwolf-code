@@ -33,7 +33,11 @@ func (tc argumentCase) checkKey(t *testing.T, family invariants.Family, key stri
 	if !strings.Contains(tc.source, "$") || tc.bad == tc.good {
 		t.Fatalf("%s needs a distinct seed and control", tc.rule)
 	}
-	rule := invariantstest.Bare(invariantstest.Rule(t, family, tc.rule))
+	tc.checkRule(t, invariantstest.Bare(invariantstest.Rule(t, family, tc.rule)), key)
+}
+
+func (tc argumentCase) checkRule(t *testing.T, rule invariants.Invariant, key string) {
+	t.Helper()
 	for _, pair := range []struct {
 		value string
 		want  invariantstest.Outcome

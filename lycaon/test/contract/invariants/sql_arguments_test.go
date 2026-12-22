@@ -127,3 +127,24 @@ func probe() string { return "$ FROM sessions WHERE id = ?" }
 		})
 	}
 }
+
+func TestNoRowsHandling(t *testing.T) {
+	t.Parallel()
+	const file = "internal/db/query.go"
+	const prelude = `package db
+import "database/sql"
+func IsNoRows(error) bool { return false }
+`
+	for name, tc := range map[string]argumentCase{
+		"return": {
+			"production-go-does-not-return-err-no-rows", file,
+			prelude + "func probe() error { return $ }\n", "sql.ErrNoRows", "sql.ErrTxDone", 4, nil,
+		},
+		"compare": {
+			"err-no-rows-is-matched-with-errors-is", file,
+			prelude + "func probe(err error) bool { return err == $ }\n", "sql.ErrNoRows", "sql.ErrTxDone", 4, nil,
+		},
+	} {
+		t.Run(name, func(t *testing.T) { tc.checkFamily(t, sqlschema.Family) })
+	}
+}

@@ -35,6 +35,18 @@ var schemaRules = []invariants.Invariant{
 	{Name: "enum-columns-match-go", Anchors: []invariants.Anchor{schema}, Check: enumColumnsMatchGo},
 }
 
+// SQLite reports object names without source positions. Anchor a finding
+// to the defining statement in the schema that was loaded.
+func schemaObject(r *invariants.Run, kind, name, key string) snib.InputSite {
+	text := r.Text(invariants.SchemaPath)
+	pattern := `(?im)^[ \t]*CREATE\s+` + kind + `\s+(?:IF\s+NOT\s+EXISTS\s+)?["\[]?` + regexp.QuoteMeta(name) + `\b`
+	at := regexp.MustCompile(pattern).FindStringIndex(text)
+	if at == nil {
+		r.Fatalf("cannot locate %s %s in schema.sql", kind, name)
+	}
+	return invariants.TextSite(invariants.SchemaPath, text, at[0], key)
+}
+
 // Session deletion spans rows without shared foreign keys. Only the
 // deletion transaction may issue these statements.
 func sessionDeleteHasOneWritePath(r *invariants.Run) {
@@ -58,7 +70,7 @@ func sessionDeleteHasOneWritePath(r *invariants.Run) {
 func noTriggerWritesTheOutbox(r *invariants.Run) {
 	for _, trigger := range outbox.Triggers(r) {
 		if strings.Contains(strings.ToLower(trigger.SQL), "event_outbox") {
-			r.Report("trigger %s writes event_outbox", trigger.Name)
+			r.ReportInput(schemaObject(r, "TRIGGER", trigger.Name, trigger.Name), "trigger %s writes event_outbox", trigger.Name)
 		}
 	}
 }
@@ -82,7 +94,7 @@ func eventTablesHaveNoInsertingTriggers(r *invariants.Run) {
 		}
 		for _, into := range outbox.TriggerInserts(trigger.SQL) {
 			if !strings.Contains(into, "_fts") && !housekeepingTables[into] {
-				r.Report("trigger %s on event table %s inserts into %s", trigger.Name, trigger.Table, into)
+				r.ReportInput(schemaObject(r, "TRIGGER", trigger.Name, trigger.Name), "trigger %s on event table %s inserts into %s", trigger.Name, trigger.Table, into)
 			}
 		}
 	}
@@ -110,8 +122,8 @@ var (
 func recordStampsAreNeverDomainTime(r *invariants.Run) {
 	check := func(rel string, text string, patterns ...*regexp.Regexp) {
 		for _, pattern := range patterns {
-			if match := pattern.FindString(text); match != "" && !exemptCache(r, rel) {
-				r.Report("lycaon/%s: %s", rel, match)
+			if m := pattern.FindStringIndex(text); m != nil && !exemptCache(r, rel) {
+				r.ReportInput(invariants.TextSite("lycaon/"+rel, text, m[0], rel), "uses a record stamp as domain time: %s", text[m[0]:m[1]])
 			}
 		}
 	}
@@ -188,7 +200,7 @@ func enumColumnsMatchGo(r *invariants.Run) {
 	for _, c := range enumColumns {
 		values, ok := checkValues(r, tableSQL(r, c.table), c.column)
 		if !ok {
-			r.Report("%s.%s has no CHECK listing its values", c.table, c.column)
+			r.ReportInput(schemaObject(r, "TABLE", c.table, c.table+"."+c.column), "%s.%s has no CHECK listing its values", c.table, c.column)
 			continue
 		}
 		r.Agree(snib.Side{Name: "stored Go values", Items: c.items}, snib.Side{Name: c.table + "." + c.column, Items: values})
@@ -230,20 +242,20 @@ func everyTableDeclaresItsLifetime(r *invariants.Run) {
 	for _, table := range sortedKeys(parents) {
 		lifetime, ok := lifetimes[table]
 		if !ok {
-			r.Report("%s has no entry in tableLifetimes", table)
+			r.ReportInput(schemaObject(r, "TABLE", table, table), "%s has no entry in tableLifetimes", table)
 			continue
 		}
 		switch lifetime.Class {
 		case lifetimeCascadeOwned:
 			if !parents[table][lifetime.Owner] {
-				r.Report("%s has no ON DELETE CASCADE foreign key to its owner %s", table, lifetime.Owner)
+				r.ReportInput(schemaObject(r, "TABLE", table, table), "%s has no ON DELETE CASCADE foreign key to its owner %s", table, lifetime.Owner)
 			}
 		case lifetimeForever, lifetimeReceiptWithRetention, lifetimeProjection, lifetimeCache:
 			if lifetime.Reason == "" || lifetime.Owner != "" {
-				r.Report("%s: %s needs a reason and no owner", table, lifetime.Class)
+				r.ReportInput(schemaObject(r, "TABLE", table, table), "%s: %s needs a reason and no owner", table, lifetime.Class)
 			}
 		default:
-			r.Report("%s: unknown lifetime class %s", table, lifetime.Class)
+			r.ReportInput(schemaObject(r, "TABLE", table, table), "%s: unknown lifetime class %s", table, lifetime.Class)
 		}
 	}
 	for _, table := range sortedKeys(lifetimes) {
