@@ -638,7 +638,10 @@ func checkPreopenComposite(
 	if !ok || tv.Type == nil {
 		return
 	}
-	curID, _, _ := invariants.IdentityOf(curFn)
+	var curID invariants.Identity
+	if curFn != nil {
+		curID, _, _ = invariants.IdentityOf(curFn)
+	}
 	if isRawHostDirType(modulePath, tv.Type) && !isNewHostDirSysFS(modulePath, curID) {
 		r.ReportAt(lit.Pos(), "%s: constructs hostDirSysFS literal directly outside newHostDirSysFS", funcNameOrAnon(curFn))
 		return
