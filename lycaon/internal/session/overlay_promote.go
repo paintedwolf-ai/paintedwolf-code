@@ -357,6 +357,25 @@ func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roo
 	return workercompletion.ChangedEntriesFromPaths(paths), nil
 }
 
+// CheckpointChangedPaths returns the filtered promote candidate paths from the
+// entries of checkpointID's own sealed checkpoint manifest (not the composed
+// chain or live workspace). It returns nil when checkpointID is empty or the
+// task has no checkpoint store.
+func CheckpointChangedPaths(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]string, error) {
+	checkpointID = strings.TrimSpace(checkpointID)
+	if task == nil || checkpointID == "" {
+		return nil, nil
+	}
+	_, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID)
+	if err != nil {
+		return nil, err
+	}
+	if !hasCheckpoint {
+		return nil, nil
+	}
+	return CheckpointManifestChangedPaths(manifest, roots), nil
+}
+
 // CheckpointManifestChangedPaths returns the filtered promote candidate paths of manifest.
 func CheckpointManifestChangedPaths(manifest checkpoint.Manifest, roots []projectroot.RootRef) []string {
 	changed := make([]string, 0, len(manifest.Entries))

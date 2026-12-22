@@ -34,6 +34,17 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	}
 	task, mergeStatus, teardown := prepared.task, prepared.mergeStatus, prepared.teardown
 	overlayPath, checkpointID := prepared.overlayPath, prepared.checkpointID
+	if result.ChangeReport == nil && result.Status != string(api.WorkerSummaryStatusNeedsDecision) {
+		changed, err := q.resultChangedPathsSincePrevious(ctx, task, checkpointID, overlayPath)
+		if err != nil {
+			q.Branches.discardOverlay(ctx, overlayPath)
+			return false, err
+		}
+		result.ChangeReport = &api.WorkerChangeReport{
+			ChangedPaths:   append([]string(nil), changed...),
+			WorkspaceDirty: len(changed) > 0,
+		}
+	}
 	jobID := claimed.ID
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, result.Status != string(api.WorkerSummaryStatusNeedsDecision), result.Summary, result.ChangeReport)
 	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, teardown, overlayPath, checkpointID, criteriaJSON)
@@ -51,6 +62,26 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 		q.notifyRoundSettled(ctx, task)
 	}
 	return true, nil
+}
+
+// ResultChangedPaths returns a copy of the files changed since the previous
+// result as stored on result, or nil when none were recorded.
+func ResultChangedPaths(result *api.WorkerResult) []string {
+	if result == nil || result.ChangeReport == nil || len(result.ChangeReport.ChangedPaths) == 0 {
+		return nil
+	}
+	return append([]string(nil), result.ChangeReport.ChangedPaths...)
+}
+
+func (q *SQLQueue) resultChangedPathsSincePrevious(ctx context.Context, task *api.WorkerTask, checkpointID, overlayPath string) ([]string, error) {
+	roots := q.Branches.rootRefs(ctx, task)
+	if strings.TrimSpace(checkpointID) != "" {
+		return session.CheckpointChangedPaths(task, roots, checkpointID)
+	}
+	if strings.TrimSpace(overlayPath) != "" {
+		return session.OverlayWorkspaceChangedPaths(ctx, task, roots, ""), nil
+	}
+	return nil, nil
 }
 
 // WorkerResultStatusMissingCode settles a result that declares no settlement
