@@ -3,12 +3,15 @@ package heldcall
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
@@ -419,5 +422,26 @@ func TestCallThatCannotBeRecordedStaysInTheForeground(t *testing.T) {
 	testutil.FailErr(t, "run", err)
 	if outcome.Handle != "" || outcome.Settled == nil || outcome.Settled.Content != "late" || registry.HasHandles("s") {
 		t.Fatalf("outcome = %+v, want the call's own result and no handle", outcome)
+	}
+}
+
+func TestARefusedHeldCallRecordsItsToolAndCodes(t *testing.T) {
+	rec, ledger := &recorder{settledCh: make(chan string, 1)}, &runLedger{}
+	registry := New(rec.publish, rec.onSettle, ledger)
+	ledger.registry = registry
+	release := make(chan struct{})
+	outcome, err := registry.Run(t.Context(), spec("find", "a", time.Millisecond), func(context.Context) Settled {
+		<-release
+		facts := guidance.ToolResultFacts{}.WithCode(policycode.HeldCallNotFound).WithOutcome(api.ToolResultOutcomeRejected)
+		return Settled{Outcome: facts.Resolution(), Facts: facts}
+	})
+	testutil.FailErr(t, "run", err)
+	close(release)
+	awaitSettleCallback(t, rec, outcome.Handle)
+	ledger.mu.Lock()
+	defer ledger.mu.Unlock()
+	if ledger.starts[0].Tool != "find" || !slices.Equal(ledger.ends[0].RejectionCodes, []string{policycode.HeldCallNotFound.String()}) ||
+		ledger.ends[0].Outcome != processruns.OutcomeFailed {
+		t.Fatalf("start = %+v, end = %+v", ledger.starts[0], ledger.ends[0])
 	}
 }
