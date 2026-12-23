@@ -42,6 +42,18 @@ func seedSession(t *testing.T, store *db.Store, sessionID, parentID string) {
 	}
 }
 
+func bindDoneScan(t *testing.T, store *db.Store, scanID, sessionID string) {
+	t.Helper()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := store.ExecContext(t.Context(), `
+		INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at, reuse_key)
+		VALUES (?, '/tmp/s', '["security"]', 'complete', ?, ?)`, scanID, now, "rk-"+scanID)
+	testutil.FailErr(t, "seed scan "+scanID, err)
+	_, err = store.ExecContext(t.Context(), `
+		INSERT INTO session_scan_bindings (session_id, scan_id, created_at) VALUES (?, ?, ?)`, sessionID, scanID, now)
+	testutil.FailErr(t, "bind scan "+scanID, err)
+}
+
 func idleGuards(idle, pendingInput bool) questionrelations.GuardFacts {
 	return questionrelations.GuardFacts{
 		WorkerCycleIsIdle: func(context.Context, *sql.Tx, string) (bool, error) {
@@ -304,8 +316,8 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 	if err != nil || len(tasks) != 1 {
 		t.Fatalf("ReadTasks = (%+v, %v), want 1 task", tasks, err)
 	}
-	if tasks[0].StartedSeq != 0 || tasks[0].SettledSeq != nil {
-		t.Fatalf("task watermarks = (started=%d, settled=%v), want started=0 settled=nil (no cross-epoch bound)", tasks[0].StartedSeq, tasks[0].SettledSeq)
+	if tasks[0].StartedSeq != nil || tasks[0].SettledSeq != nil {
+		t.Fatalf("bounds = (%v, %v), want none: the task finished before this epoch", tasks[0].StartedSeq, tasks[0].SettledSeq)
 	}
 }
 
@@ -422,7 +434,7 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSurvivePruning(t *t
 	// Task watermarks under full grants: started_seq = 1, settled_seq = 4
 	// (includes result_published at seq=4, NOT overwritten to 5 by duplicate settle!).
 	tasks, err := questionrelations.ReadTasks(ctx, fullRC, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
-	if err != nil || len(tasks) != 1 || tasks[0].StartedSeq != 1 || tasks[0].SettledSeq == nil || *tasks[0].SettledSeq != 4 {
+	if err != nil || len(tasks) != 1 || tasks[0].StartedSeq == nil || *tasks[0].StartedSeq != 1 || tasks[0].SettledSeq == nil || *tasks[0].SettledSeq != 4 {
 		t.Fatalf("job-1 watermarks = %+v, want started_seq=1 settled_seq=4", tasks)
 	}
 	_ = rtx.Rollback()
@@ -448,7 +460,7 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSurvivePruning(t *t
 		Tx:    rtx2,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
 	}, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
-	if err != nil || len(tasksAfterPrune) != 1 || tasksAfterPrune[0].StartedSeq != 1 || tasksAfterPrune[0].SettledSeq == nil || *tasksAfterPrune[0].SettledSeq != 4 {
+	if err != nil || len(tasksAfterPrune) != 1 || tasksAfterPrune[0].StartedSeq == nil || *tasksAfterPrune[0].StartedSeq != 1 || tasksAfterPrune[0].SettledSeq == nil || *tasksAfterPrune[0].SettledSeq != 4 {
 		t.Fatalf("job-1 watermarks after prune = %+v, want unchanged started_seq=1 settled_seq=4", tasksAfterPrune)
 	}
 }
@@ -638,6 +650,9 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 		testutil.FailErr(t, "insert job-1", err)
 	}
 
+	bindDoneScan(t, store, "scan-pre", "coord-1")
+	bindDoneScan(t, store, "scan-mid", "coord-1")
+
 	// Production AppendEventTx + RecordTaskStartedTx / RecordTaskSettledTx only;
 	// zero manual EnsureVisibilityBasisTx pre-materialization.
 	tx, err := store.BeginTx(ctx, nil)
@@ -646,9 +661,9 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 	}
 	// Withheld session event before task start.
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "verification_recorded", SourceRecordID: "ver-pre", SessionID: "coord-1",
+		Kind: "scan_finished", TaskID: "scan-pre", SourceRecordID: "scan-pre", TaskOutcome: "succeeded",
 	}); err != nil {
-		testutil.FailErr(t, "append withheld verification 1", err)
+		testutil.FailErr(t, "append withheld scan 1", err)
 	}
 	// Allowed coordination kind #1 before task start.
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
@@ -662,9 +677,9 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 	}
 	// Interleaved withheld session event.
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "verification_recorded", SourceRecordID: "ver-mid", SessionID: "coord-1",
+		Kind: "scan_finished", TaskID: "scan-mid", SourceRecordID: "scan-mid", TaskOutcome: "succeeded",
 	}); err != nil {
-		testutil.FailErr(t, "append withheld verification 2", err)
+		testutil.FailErr(t, "append withheld scan 2", err)
 	}
 	// Allowed coordination kind #2 (worker_finished) and kind #3 (result_published).
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
@@ -718,7 +733,7 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 
 	// Task watermarks on restricted basis: started_seq=1, settled_seq=3.
 	tasks, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
-	if err != nil || len(tasks) != 1 || tasks[0].StartedSeq != 1 || tasks[0].SettledSeq == nil || *tasks[0].SettledSeq != 3 {
+	if err != nil || len(tasks) != 1 || tasks[0].StartedSeq == nil || *tasks[0].StartedSeq != 1 || tasks[0].SettledSeq == nil || *tasks[0].SettledSeq != 3 {
 		t.Fatalf("restricted tasks = (%+v, %v), want started_seq=1 settled_seq=3", tasks, err)
 	}
 	_ = rtx.Rollback()
@@ -753,7 +768,7 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 		t.Fatalf("post-prune last event = %+v, want result_published seq=3 epoch=%s", last, visEpoch)
 	}
 	afterTasks, err := questionrelations.ReadTasks(ctx, rc2, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
-	if err != nil || len(afterTasks) != 1 || afterTasks[0].StartedSeq != 1 || afterTasks[0].SettledSeq == nil || *afterTasks[0].SettledSeq != 3 {
+	if err != nil || len(afterTasks) != 1 || afterTasks[0].StartedSeq == nil || *afterTasks[0].StartedSeq != 1 || afterTasks[0].SettledSeq == nil || *afterTasks[0].SettledSeq != 3 {
 		t.Fatalf("post-prune restricted tasks = (%+v, %v), want unchanged started_seq=1 settled_seq=3", afterTasks, err)
 	}
 }
@@ -779,6 +794,8 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "insert job-late", err)
 	}
+	bindDoneScan(t, store, "scan-1", "worker-reused")
+	bindDoneScan(t, store, "scan-2", "worker-reused")
 
 	tx, err := store.BeginTx(ctx, nil)
 	if err != nil {
@@ -790,12 +807,12 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 	}
 	// Two unrelated visible events occur in worker-reused BEFORE it is bound to job-late.
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "verification_recorded", SourceRecordID: "ver-1", SessionID: "worker-reused",
+		Kind: "scan_finished", TaskID: "scan-1", SourceRecordID: "scan-1", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append prior child event 1", err)
 	}
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "verification_recorded", SourceRecordID: "ver-2", SessionID: "worker-reused",
+		Kind: "scan_finished", TaskID: "scan-2", SourceRecordID: "scan-2", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append prior child event 2", err)
 	}
@@ -833,7 +850,7 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 		Tx:    rtx,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
 	}, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
-	if err != nil || len(parentTasks) != 1 || parentTasks[0].StartedSeq != 0 || parentTasks[0].SettledSeq == nil || *parentTasks[0].SettledSeq != 1 {
+	if err != nil || len(parentTasks) != 1 || parentTasks[0].StartedSeq == nil || *parentTasks[0].StartedSeq != 0 || parentTasks[0].SettledSeq == nil || *parentTasks[0].SettledSeq != 1 {
 		t.Fatalf("parent tasks = (%+v, %v), want started_seq=0 settled_seq=1", parentTasks, err)
 	}
 
@@ -842,7 +859,7 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 		Tx:    rtx,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "worker-reused", IsWorker: true}},
 	}, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
-	if err != nil || len(childTasks) != 1 || childTasks[0].StartedSeq != 2 || childTasks[0].SettledSeq == nil || *childTasks[0].SettledSeq != 3 {
+	if err != nil || len(childTasks) != 1 || childTasks[0].StartedSeq == nil || *childTasks[0].StartedSeq != 2 || childTasks[0].SettledSeq == nil || *childTasks[0].SettledSeq != 3 {
 		t.Fatalf("late child tasks = (%+v, %v), want started_seq=2 settled_seq=3", childTasks, err)
 	}
 }

@@ -225,7 +225,8 @@ type EventKindSpec struct {
 }
 
 // eventCatalog is the single authoritative catalog of closed event kinds,
-// shared by AppendEventTx and ReadEvents.
+// shared by AppendEventTx and ReadEvents. A kind joins it with its writer,
+// because an agent may wait on any kind listed here.
 var eventCatalog = map[string]EventKindSpec{
 	"worker_finished": {
 		Kind:           "worker_finished",
@@ -289,44 +290,6 @@ var eventCatalog = map[string]EventKindSpec{
 		Audience:       AudienceScanSession,
 		HasTaskID:      true,
 		HasTaskOutcome: true,
-	},
-	"gate_accepted": {
-		Kind:                "gate_accepted",
-		PermissionKind:      "session",
-		Audience:            AudienceOwnedSession,
-		HasRequirementID:    true,
-		HasRequirementState: true,
-	},
-	"gate_withdrawn": {
-		Kind:                "gate_withdrawn",
-		PermissionKind:      "session",
-		Audience:            AudienceOwnedSession,
-		HasRequirementID:    true,
-		HasRequirementState: true,
-		HasReason:           true,
-	},
-	"objective_declared": {
-		Kind:                "objective_declared",
-		PermissionKind:      "session",
-		Audience:            AudienceOwnedSession,
-		HasRequirementID:    true,
-		HasRequirementState: true,
-		IsVerification:      true,
-	},
-	"verification_recorded": {
-		Kind:           "verification_recorded",
-		PermissionKind: "session",
-		Audience:       AudienceOwnedSession,
-		IsVerification: true,
-	},
-	"objective_decided": {
-		Kind:                "objective_decided",
-		PermissionKind:      "session",
-		Audience:            AudienceOwnedSession,
-		HasRequirementID:    true,
-		HasRequirementState: true,
-		HasReason:           true,
-		IsVerification:      true,
 	},
 }
 

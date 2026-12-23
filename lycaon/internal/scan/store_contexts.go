@@ -139,10 +139,7 @@ func bindScanContextsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID
 			return false, err
 		}
 		if rows > 0 && tx != nil {
-			// Authorized late scan binding: if scan_finished was already recorded
-			// for an earlier session, attach this newly bound session without
-			// weakening AppendEventTx's immutable replay deduplication.
-			if _, err := questionledgers.AttachScanAudienceTx(ctx, tx, scanID, sessionID); err != nil {
+			if err := joinScanTaskTx(ctx, tx, scanID, sessionID); err != nil {
 				return false, err
 			}
 		}
@@ -157,9 +154,20 @@ func attachTransferredScanAudienceTx(ctx context.Context, qtx *db.Queries, tx *s
 		return err
 	}
 	for _, sid := range sessions {
-		if _, err := questionledgers.AttachScanAudienceTx(ctx, tx, scanID, sid); err != nil {
+		if err := joinScanTaskTx(ctx, tx, scanID, sid); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// joinScanTaskTx records where the scan starts for a session bound to it late,
+// then attaches the completion another session's binding already recorded, so
+// the completion falls inside the task's bounds.
+func joinScanTaskTx(ctx context.Context, tx *sql.Tx, scanID, sessionID string) error {
+	if err := questionledgers.RecordTaskStartedTx(ctx, tx, "scan", scanID); err != nil {
+		return err
+	}
+	_, err := questionledgers.AttachScanAudienceTx(ctx, tx, scanID, sessionID)
+	return err
 }

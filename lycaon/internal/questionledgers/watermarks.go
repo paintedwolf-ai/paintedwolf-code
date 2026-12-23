@@ -105,11 +105,14 @@ func RecordTaskSettledTx(ctx context.Context, tx *sql.Tx, taskKind, taskID strin
 				return err
 			}
 		}
+		// Pruning can remove the newest events, so the highest one left may be
+		// older than the task's start.
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO task_event_watermarks (task_id, task_kind, session_id, ledger_epoch, started_global_seq, settled_global_seq)
 			VALUES (?, ?, ?, ?, 0, ?)
 			ON CONFLICT(task_id, session_id, ledger_epoch) DO UPDATE
-			SET settled_global_seq = COALESCE(task_event_watermarks.settled_global_seq, excluded.settled_global_seq)`,
+			SET settled_global_seq = COALESCE(task_event_watermarks.settled_global_seq,
+			    MAX(task_event_watermarks.started_global_seq, excluded.settled_global_seq))`,
 			taskID, taskKind, sessionID, epoch, maxGlobalSeq,
 		); err != nil {
 			return fmt.Errorf("record task settled global watermark: %w", err)
@@ -137,42 +140,34 @@ func RecordTaskSettledTx(ctx context.Context, tx *sql.Tx, taskKind, taskID strin
 	return nil
 }
 
-// ReadTaskWatermarkTx reads the durable (started_seq, settled_seq) bounds for
-// (taskID, sessionID, ledgerEpoch, basisKey) strictly from the materialized
-// task_visible_watermarks table so bounds never shift under retention pruning.
-func ReadTaskWatermarkTx(ctx context.Context, tx *sql.Tx, taskID, sessionID, ledgerEpoch, basisKey string) (int64, *int64, error) {
-	if tx == nil || ledgerEpoch == "" || basisKey == "" {
-		return 0, nil, nil
-	}
-	taskID = strings.TrimSpace(taskID)
-	sessionID = strings.TrimSpace(sessionID)
+// TaskBounds are a task's durable positions in one reader's event sequence.
+type TaskBounds struct {
+	Started int64
+	Settled *int64 // nil until the task is done
+}
 
+// ReadTaskBoundsTx reads a task's bounds for one reader. It reports false when
+// none were recorded in this ledger epoch. Pruning never moves a bound.
+func ReadTaskBoundsTx(ctx context.Context, tx *sql.Tx, taskID, sessionID, ledgerEpoch, basisKey string) (TaskBounds, bool, error) {
+	if tx == nil || ledgerEpoch == "" || basisKey == "" {
+		return TaskBounds{}, false, nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
 	visEpoch, ok, err := LookupVisibilityBasisTx(ctx, tx, sessionID, ledgerEpoch, basisKey)
-	if err != nil {
-		return 0, nil, err
+	if err != nil || !ok {
+		return TaskBounds{}, false, err
 	}
-	if !ok {
-		return 0, nil, nil
-	}
-	var started int64
-	var settled sql.NullInt64
+	var bounds TaskBounds
 	err = tx.QueryRowContext(ctx, `
 		SELECT started_seq, settled_seq
 		FROM task_visible_watermarks
 		WHERE task_id = ? AND session_id = ? AND visible_epoch = ?`,
-		taskID, sessionID, visEpoch,
-	).Scan(&started, &settled)
+		strings.TrimSpace(taskID), sessionID, visEpoch,
+	).Scan(&bounds.Started, &bounds.Settled)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil, nil
+		return TaskBounds{}, false, nil
 	}
-	if err != nil {
-		return 0, nil, err
-	}
-	if !settled.Valid {
-		return started, nil, nil
-	}
-	v := settled.Int64
-	return started, &v, nil
+	return bounds, err == nil, err
 }
 
 func backfillTaskVisibleWatermarksTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerEpoch, visEpoch string) error {
@@ -207,19 +202,23 @@ func backfillTaskVisibleWatermarksTx(ctx context.Context, tx *sql.Tx, sessionID,
 	}
 	for _, w := range list {
 		var sSeq int64
-		_ = tx.QueryRowContext(ctx, `
+		if err := tx.QueryRowContext(ctx, `
 			SELECT COALESCE(MAX(seq), 0) FROM event_log_visible_seq
 			WHERE visible_epoch = ? AND global_seq <= ?`,
 			visEpoch, w.started,
-		).Scan(&sSeq)
+		).Scan(&sSeq); err != nil {
+			return fmt.Errorf("backfill start watermark of %s: %w", w.taskID, err)
+		}
 		var fSeq sql.NullInt64
 		if w.settled.Valid {
 			var v int64
-			_ = tx.QueryRowContext(ctx, `
+			if err := tx.QueryRowContext(ctx, `
 				SELECT COALESCE(MAX(seq), 0) FROM event_log_visible_seq
 				WHERE visible_epoch = ? AND global_seq <= ?`,
 				visEpoch, w.settled.Int64,
-			).Scan(&v)
+			).Scan(&v); err != nil {
+				return fmt.Errorf("backfill settled watermark of %s: %w", w.taskID, err)
+			}
 			fSeq = sql.NullInt64{Int64: v, Valid: true}
 		}
 		if _, err := tx.ExecContext(ctx, `

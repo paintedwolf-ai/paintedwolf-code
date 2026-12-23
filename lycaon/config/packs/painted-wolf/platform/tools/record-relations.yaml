@@ -721,7 +721,7 @@ relations:
     kind: coordination
     owner: workers
     evidence: { kind: none }
-    untrusted: [worker, label, brief, shelve_reason]
+    untrusted: [worker, brief, shelve_reason]
     persistable: false
     completeness: delivery_only
     reader: none

@@ -56,6 +56,24 @@ func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Reques
 	return out, nil
 }
 
+// readTaskBounds places a task in the reader's event sequence. An unfinished
+// task with no recorded start began before every event of the epoch. A finished
+// one ended before the ledger could record it, so its bounds are unknown and
+// both read NULL.
+func readTaskBounds(ctx context.Context, rc ReaderContext, taskID, epoch, permScope string, state TaskState) (started, settled *int64, err error) {
+	bounds, recorded, err := questionledgers.ReadTaskBoundsTx(ctx, rc.Tx, taskID, rc.sessionID(), epoch, permScope)
+	if err != nil {
+		return nil, nil, err
+	}
+	if state != TaskDone {
+		return &bounds.Started, nil, nil
+	}
+	if !recorded {
+		return nil, nil, nil
+	}
+	return &bounds.Started, bounds.Settled, nil
+}
+
 func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, error) {
 	results, err := workerrecords.ReadWorkerResultsTx(ctx, rc.Tx, sessionID, rc.isWorker(), jobIDFilter)
 	if err != nil {
@@ -68,12 +86,9 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 		if err != nil {
 			return nil, fmt.Errorf("map worker status for job %s: %w", r.JobID, err)
 		}
-		startedSeq, settledSeq, err := questionledgers.ReadTaskWatermarkTx(ctx, rc.Tx, r.JobID, sessionID, activeEpoch, permScope)
+		startedSeq, settledSeq, err := readTaskBounds(ctx, rc, r.JobID, activeEpoch, permScope, mapped.State)
 		if err != nil {
 			return nil, err
-		}
-		if mapped.State != TaskDone {
-			settledSeq = nil
 		}
 		acc := int64(0)
 		if r.Accounted {
@@ -102,13 +117,21 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 	return out, nil
 }
 
+// sessionScanPredicate selects the scans a session asked for. A scan that
+// another one replaced is no longer bound to the session, but keeps the bounds
+// recorded for it.
+const sessionScanPredicate = `cs.id IN (
+			SELECT scan_id FROM session_scan_bindings WHERE session_id = ?
+			UNION
+			SELECT task_id FROM task_event_watermarks WHERE session_id = ? AND task_kind = 'scan'
+		)`
+
 func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, error) {
 	query := `
 		SELECT DISTINCT cs.id, cs.status, COALESCE(cs.started_at, '')
-		FROM session_scan_bindings ssb
-		JOIN code_scans cs ON cs.id = ssb.scan_id
-		WHERE ssb.session_id = ?`
-	args := []any{sessionID}
+		FROM code_scans cs
+		WHERE ` + sessionScanPredicate
+	args := []any{sessionID, sessionID}
 	if scanIDFilter != "" {
 		query += ` AND cs.id = ?`
 		args = append(args, scanIDFilter)
@@ -132,12 +155,9 @@ func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilte
 		if err != nil {
 			return nil, fmt.Errorf("map scan status for %s: %w", id, err)
 		}
-		startedSeq, settledSeq, err := questionledgers.ReadTaskWatermarkTx(ctx, rc.Tx, id, sessionID, activeEpoch, permScope)
+		startedSeq, settledSeq, err := readTaskBounds(ctx, rc, id, activeEpoch, permScope, mapped.State)
 		if err != nil {
 			return nil, err
-		}
-		if mapped.State != TaskDone {
-			settledSeq = nil
 		}
 		var resultRef *string
 		if mapped.State == TaskDone {
@@ -187,6 +207,14 @@ func ReadWorkerDetails(ctx context.Context, rc ReaderContext, req recordrelation
 			Worker:          r.WorkerName,
 			Round:           r.Round,
 			Brief:           optString(r.Brief),
+			ReviewOf:        optString(r.ReviewOf),
+			RootId:          optString(r.RootID),
+			WorkflowRunId:   optString(r.WorkflowRunID),
+			WorkflowPhase:   optString(r.WorkflowPhase),
+			WorkflowWorkId:  optString(r.WorkflowWorkID),
+			SpawnReason:     optString(r.SpawnReason),
+			Turns:           r.Turns,
+			ToolCalls:       r.ToolCalls,
 			ExecutionTarget: optString(r.ExecutionTarget),
 			Disposition:     optString(r.Disposition),
 			ShelveReason:    optString(r.ShelveReason),
@@ -212,11 +240,14 @@ func ReadScanDetails(ctx context.Context, rc ReaderContext, req recordrelations.
 	}
 	query := `
 		SELECT DISTINCT cs.id, COALESCE(cs.categories_json, '[]'),
-		       COALESCE((SELECT COUNT(*) FROM scan_finding_entries sfe WHERE sfe.scan_id = cs.id), 0)
-		FROM session_scan_bindings ssb
-		JOIN code_scans cs ON cs.id = ssb.scan_id
-		WHERE ssb.session_id = ?`
-	args := []any{sessionID}
+		       CASE WHEN fs.id IS NOT NULL THEN
+		           (SELECT COUNT(*) FROM scan_finding_entries e WHERE e.finding_set_id = fs.id)
+		       END
+		FROM code_scans cs
+		LEFT JOIN scan_run_facts f ON f.scan_id = cs.id
+		LEFT JOIN scan_finding_sets fs ON fs.id = f.finding_set_id
+		WHERE ` + sessionScanPredicate
+	args := []any{sessionID, sessionID}
 	if id := stringFilter(req, "id"); id != "" {
 		query += ` AND cs.id = ?`
 		args = append(args, id)
@@ -232,15 +263,14 @@ func ReadScanDetails(ctx context.Context, rc ReaderContext, req recordrelations.
 	var out []recordrelations.ScanDetailsRow
 	for rows.Next() {
 		var id, cats string
-		var findings int64
+		var findings *int64
 		if err := rows.Scan(&id, &cats, &findings); err != nil {
 			return nil, err
 		}
-		f := findings
 		out = append(out, recordrelations.ScanDetailsRow{
 			Id:           id,
 			Categories:   optString(cats),
-			FindingCount: &f,
+			FindingCount: findings,
 		})
 	}
 	return out, rows.Err()

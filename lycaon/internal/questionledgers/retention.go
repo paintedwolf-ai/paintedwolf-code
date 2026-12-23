@@ -24,9 +24,8 @@ type RetentionOptions struct {
 // rows for sessionID in the current active ledger epoch beyond the retention
 // bound, and removes orphaned event_log rows no session still references.
 //
-// Reservations are checked by the single stable private occurrence identity
-// (`event:event_log:<global_seq>` or `task:<task_id>`), completely independent
-// of which visibility basis or grant set is currently active.
+// A reserved presentation pins its own event, and every event of the task it
+// presents, whatever the session may currently see.
 func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opts RetentionOptions) (int64, error) {
 	if tx == nil {
 		return 0, errors.New("questionledgers: transaction required")
@@ -44,6 +43,10 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 		limit = DefaultSettledEventRetentionLimit
 	}
 
+	reservedTasks, err := reservedPresentationTasksTx(ctx, tx, sessionID)
+	if err != nil {
+		return 0, err
+	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT e.global_seq, e.kind, COALESCE(e.task_id, ''), COALESCE(e.requirement_id, ''),
 		       e.is_verification, e.audit_referenced,
@@ -67,8 +70,7 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 		           SELECT 1 FROM presentation_arbitrations pa
 		           WHERE pa.destination_session_id = a.session_id
 		             AND pa.state = 'reserved'
-		             AND (pa.occurrence_key = ('event:event_log:' || CAST(e.global_seq AS TEXT))
-		                  OR (e.task_id IS NOT NULL AND pa.occurrence_key = ('task:' || e.task_id)))
+		             AND pa.occurrence_key = ('event:event_log:' || CAST(e.global_seq AS TEXT))
 		       ) AS active_reservation
 		FROM event_log_audience a
 		JOIN event_log e ON e.global_seq = a.global_seq
@@ -90,7 +92,7 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 			_ = rows.Close()
 			return 0, fmt.Errorf("scan retention candidate: %w", err)
 		}
-		if isVerif != 0 || auditRef != 0 || openDec != 0 || activeRes != 0 || opts.PinnedGlobalSeqs[globalSeq] {
+		if isVerif != 0 || auditRef != 0 || openDec != 0 || activeRes != 0 || reservedTasks[taskID] || opts.PinnedGlobalSeqs[globalSeq] {
 			continue
 		}
 		if unaccounted != 0 && (kind == "worker_finished" || kind == "result_published" || kind == "scan_finished") {
@@ -164,4 +166,27 @@ func CleanupOrphanedEventsTx(ctx context.Context, tx *sql.Tx) (int64, error) {
 		return 0, fmt.Errorf("cleanup orphaned event_log rows: %w", err)
 	}
 	return res.RowsAffected()
+}
+
+// reservedPresentationTasksTx returns the tasks whose completion still waits
+// to be presented to the session.
+func reservedPresentationTasksTx(ctx context.Context, tx *sql.Tx, sessionID string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT occurrence_key FROM presentation_arbitrations
+		WHERE destination_session_id = ? AND state = 'reserved'`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("query reserved presentations: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	tasks := map[string]bool{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, fmt.Errorf("scan reserved presentation: %w", err)
+		}
+		if _, id, _, ok := ParseTaskOccurrenceKey(key); ok {
+			tasks[id] = true
+		}
+	}
+	return tasks, rows.Err()
 }

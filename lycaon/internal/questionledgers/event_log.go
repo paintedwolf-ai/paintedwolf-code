@@ -48,8 +48,8 @@ type EventInput struct {
 	Reason           string
 	PayloadJSON      string
 	AuditReferenced  bool
-	// SessionID is required only for AudienceOwnedSession kinds (gates,
-	// verification, objectives); ignored for topology-derived kinds.
+	// SessionID is required only for AudienceOwnedSession kinds; ignored for
+	// topology-derived kinds.
 	SessionID string
 	CreatedAt time.Time
 }
@@ -283,7 +283,7 @@ func LookupVisibilityBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerE
 
 // AppendEventTx validates in against EventCatalog, derives visible sessions
 // from authoritative database topology, writes one event to event_log in tx
-// under idempotency key (epoch, kind, COALESCE(task_id, ''), round,
+// under idempotency key (epoch, kind, COALESCE(task_id, ""), round,
 // source_record_id), records its private audience in event_log_audience, and
 // advances every materialized visibility basis for each visible session whose
 // basis includes the event's catalog permission kind.
