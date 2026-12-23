@@ -10,13 +10,22 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 )
 
+// HostTurnBlocked reports a session whose last turn leaves the next step to the
+// person. A host turn the app's own exit interrupted does not.
 func (m *Journal) HostTurnBlocked(ctx context.Context, sessionID string) bool {
-	status, err := m.store.LatestTurnStatus(ctx, sessionID)
+	last, err := m.store.LatestTurnState(ctx, sessionID)
 	if err != nil {
 		slog.WarnContext(ctx, "read turn status for automatic continuation", "session_id", sessionID, "error", err)
 		return true
 	}
-	return status == store.TurnStatusFailed || status == store.TurnStatusInterrupted
+	switch last.Status {
+	case store.TurnStatusFailed:
+		return true
+	case store.TurnStatusInterrupted:
+		return last.Origin == store.TurnOriginUser || last.StoppedBy != store.TurnStopAppExit
+	default:
+		return false
+	}
 }
 
 // RetryStoppedAt returns when the session head explicitly stopped automatic provider recovery.

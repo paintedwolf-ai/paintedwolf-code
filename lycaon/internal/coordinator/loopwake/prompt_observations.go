@@ -18,6 +18,10 @@ func (l *PromptObservations) ObservePrompt(ctx context.Context, sessionID string
 	}
 }
 func (l *PromptObservations) wakeConsumed(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
+	// Only the message that closes a row consumes an owed result.
+	if pending.owed {
+		return false
+	}
 	if _, ready := l.Deliveries.waitWinner(sessionID); ready {
 		return false
 	}

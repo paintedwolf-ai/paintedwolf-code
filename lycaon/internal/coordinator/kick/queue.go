@@ -307,15 +307,6 @@ func (q *sessionKickQueue) dropStaged(item *kickQueueItem) {
 	}
 }
 
-func (q *sessionKickQueue) pendingClaim(lease uint64) (string, PresentationClaim) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.staged != nil && q.staged.lease == lease {
-		return q.staged.subject, q.staged.meta.presentationClaim
-	}
-	return "", PresentationClaim{}
-}
-
 func (q *sessionKickQueue) ack(lease uint64) string {
 	q.mu.Lock()
 	defer q.mu.Unlock()

@@ -95,20 +95,19 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 		}
 		if mgr.Coordinator.Scans != nil {
 			mgr.Coordinator.Scans.WatchSessions = watchStore.LiveScanWatchSessions
-			mgr.Coordinator.Scans.OnWatchScanFinished = func(ctx context.Context, sessionID string, scan api.CodeScan) bool {
+			mgr.Coordinator.Scans.OnWatchScanFinished = func(ctx context.Context, sessionID string, scan api.CodeScan) {
 				var cats []string
 				for _, c := range scan.Categories {
 					if s := strings.TrimSpace(string(c)); s != "" {
 						cats = append(cats, s)
 					}
 				}
-				claimed, _ := watchStore.RecordScanDone(ctx, sessionID, watch.ScanDoneFact{
+				_, _ = watchStore.RecordScanDone(ctx, sessionID, watch.ScanDoneFact{
 					ScanID:        scan.ID,
 					Status:        string(scan.Status),
 					Categories:    strings.Join(cats, ", "),
 					FindingsCount: scan.FindingsCount,
 				})
-				return claimed
 			}
 		}
 	}
@@ -147,7 +146,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 			_ = watchStore.RetireOwner(ctx, watch.JobOwner(childSessionID, jobID))
 		}
 	}
-	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) bool {
+	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) {
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
 		outcome := "satisfied"
 		switch status {
@@ -157,7 +156,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 			outcome = "needs_decision"
 		}
 		idle, overlay := coordinatorLevelFacts(b, ctx, parentSessionID)
-		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
+		_, _ = watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
 			Kind:                  "terminal",
 			WorkerHandle:          workerName,
 			JobID:                 jobID,
@@ -168,7 +167,6 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 			AllWorkersIdle:        idle,
 			OverlayPromotePending: overlay,
 		})
-		return claimed
 	}
 }
 

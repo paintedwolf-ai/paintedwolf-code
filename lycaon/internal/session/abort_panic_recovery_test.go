@@ -312,7 +312,7 @@ func TestStopInterruptsStreamingTurnWithUserAttribution(t *testing.T) {
 	if err := <-done; !errors.Is(err, lifecycle.ErrStopping) {
 		t.Fatalf("stopped prompt returned %v", err)
 	}
-	status, err := st.Turns.LatestTurnStatus(ctx, sess.ID)
+	last, err := st.Turns.LatestTurnState(ctx, sess.ID)
 	testutil.FailErr(t, "read turn journal", err)
 	var message string
 	testutil.FailErr(t, "read persisted interruption attribution", st.DB().QueryRowContext(ctx, "SELECT error FROM turns WHERE session_id=?", sess.ID).Scan(&message))
@@ -320,7 +320,7 @@ func TestStopInterruptsStreamingTurnWithUserAttribution(t *testing.T) {
 		t.Fatalf("failure reports=%d journal reason=%s", failures.Load(), message)
 	}
 	turns := mgr.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Turns.Snapshot()
-	if status != store.TurnStatusInterrupted || len(turns) != 1 || turns[0].Outcome != api.TurnOutcomeKindCanceled || turns[0].CanceledBy != api.TurnCancellationSourceUser {
-		t.Fatalf("journal=%s outcomes=%+v", status, turns)
+	if last.Status != store.TurnStatusInterrupted || last.StoppedBy != store.TurnStopPerson || len(turns) != 1 || turns[0].Outcome != api.TurnOutcomeKindCanceled || turns[0].CanceledBy != api.TurnCancellationSourceUser {
+		t.Fatalf("journal=%s outcomes=%+v", last.Status, turns)
 	}
 }

@@ -177,14 +177,14 @@ func TestStopKeepsTheChatsApprovedSandboxGrants(t *testing.T) {
 	}
 }
 
-func TestForgetJobClearsUnclaimedWakePayloads(t *testing.T) {
+func TestForgetJobClearsItsDigest(t *testing.T) {
 	m := newForgetTestManager(t)
 	const job = "job-1"
 	m.Workers.Digests.Put(job, "digest")
 
 	m.Workers.Digests.Forget(job)
 
-	if digest := m.Workers.Digests.Take(job); digest != "" {
+	if digest := m.Workers.Digests.Digest(job); digest != "" {
 		t.Error("workerDigests survived ForgetJob")
 	}
 }

@@ -2,15 +2,18 @@ package guidancedelivery
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -28,14 +31,13 @@ type TranscriptStore interface {
 }
 type Transcript interface {
 	Append(context.Context, string, ...api.Message) error
+	AppendWith(ctx context.Context, sessionID string, commit func(*sql.Tx) error, msgs ...api.Message) error
 }
 type CycleState interface {
 	ForSession(context.Context, *api.Session) surface.ImplementSessionState
 }
 type RoundNotices interface {
 	RoundRunning(string) bool
-	CompletionOwed(context.Context, string, string) (bool, workeroutcomes.ResultFacts, error)
-	ObserveCompletion(context.Context, string, string) (workeroutcomes.CompletionObservation, error)
 }
 type WorkflowDomains struct {
 	Policy WorkflowPolicy
@@ -74,10 +76,10 @@ type Service struct {
 	gateFeedback    *feedback.GateFeedbackCatalog
 	rejectFmt       *guidance.StaticRejectFormatter
 	renderer        *oar.Renderer
-	kicks              *kick.KickEngine
-	anchors            *anchor.Bus
-	onKickAdmitted     func(ctx context.Context, sessionID, kickID, subject, receiptID string)
-	onKickAdmittedErr  func(ctx context.Context, sessionID, kickID, subject, receiptID string, claim kick.PresentationClaim) error
+	kicks           *kick.KickEngine
+	anchors         *anchor.Bus
+	owed            db.DBTX
+	presenters      map[owedresults.Kind]OwedPresenter
 }
 
 func New(sessionStore Sessions, transcriptStore TranscriptStore, transcript Transcript, state CycleState, rounds RoundNotices, closure Closure) *Service {
@@ -86,16 +88,6 @@ func New(sessionStore Sessions, transcriptStore TranscriptStore, transcript Tran
 func (m *Service) Bind(kicks *kick.KickEngine, anchors *anchor.Bus) {
 	m.kicks = kicks
 	m.anchors = anchors
-}
-func (m *Service) SetKickAdmittedObserver(fn func(ctx context.Context, sessionID, kickID, subject, receiptID string)) {
-	if m != nil {
-		m.onKickAdmitted = fn
-	}
-}
-func (m *Service) SetKickAdmittedWithClaimObserver(fn func(ctx context.Context, sessionID, kickID, subject, receiptID string, claim kick.PresentationClaim) error) {
-	if m != nil {
-		m.onKickAdmittedErr = fn
-	}
 }
 func (m *Service) SetWorkers(workers workeroutcomes.CycleLedger)     { m.workers = workers }
 func (m *Service) SetWorkflow(workflows *WorkflowDomains)            { m.workflows = workflows }

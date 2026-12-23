@@ -50,6 +50,9 @@ type WorkerQueue interface {
 	ResumeReadyWaits(ctx context.Context) (int, error)
 	Fail(ctx context.Context, claimed *api.WorkerTask, err error) (bool, error)
 	RequestCancellation(ctx context.Context, id string) (bool, error)
+	// RecordCoordinatorStop marks a job the coordinator itself asked to stop.
+	// Its cancellation is no news to the coordinator.
+	RecordCoordinatorStop(ctx context.Context, id string) error
 	RequestClaimCancellation(ctx context.Context, claimed *api.WorkerTask) (bool, error)
 	// StopExecution fences the job and joins runtime without discarding its workspace.
 	StopExecution(ctx context.Context, id string) error
@@ -62,6 +65,9 @@ type WorkerQueue interface {
 	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
 	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
 	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
+	// TurnLostAgain reports a job whose recovered turn the app lost a second
+	// time. Its turn does not run again by itself.
+	TurnLostAgain(ctx context.Context, jobID string) (bool, error)
 	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
 	MarkOutcomeDelivered(ctx context.Context, jobID string) error
 }

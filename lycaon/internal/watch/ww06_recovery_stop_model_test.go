@@ -43,31 +43,6 @@ func ww06RestartStore(t *testing.T, database db.Handle, clock Clock) *Store {
 	return restarted
 }
 
-func ww06QueryPresentationClaim(t *testing.T, database db.Handle, sessionID, scope, occID string) (claimKind, state, receiptID string, found bool) {
-	t.Helper()
-	occKey := "task:" + strings.TrimSpace(occID)
-	if strings.HasPrefix(scope, "job:") {
-		occKey = "task:" + scope + ":" + strings.TrimSpace(occID)
-	}
-	var rawState string
-	err := database.QueryRowContext(t.Context(),
-		`SELECT claimant_id, state, COALESCE(receipt_id, '') FROM presentation_arbitrations
-		 WHERE destination_session_id = ? AND occurrence_key = ?`,
-		sessionID, occKey).Scan(&claimKind, &rawState, &receiptID)
-	if err != nil {
-		return "", "", "", false
-	}
-	switch rawState {
-	case "presented":
-		state = "admitted"
-	case "reserved":
-		state = "queued"
-	default:
-		state = rawState
-	}
-	return claimKind, state, receiptID, true
-}
-
 func ww06CountCommittedDeliveriesForMatch(t *testing.T, database db.Handle, watchID string) int {
 	t.Helper()
 	var n int
@@ -136,14 +111,14 @@ func checkWW06RestartAtSourcePublication(t *testing.T, base time.Time) {
 
 	// Publish source completion fact.
 	occID := "occ-c19-pub-1"
-	pubOut, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
+	pubOut, err := store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: occID,
 		Handle:       "cmd-pub-1",
 		Outcome:      "satisfied",
 		Report:       "exit_code=0",
 	})
 	testutil.FailErr(t, "publish process completion", err)
-	if !pubOut.Claimed || len(pubOut.Matches) != 1 {
+	if len(pubOut) != 1 {
 		t.Fatalf("expected 1 published match, got %+v", pubOut)
 	}
 
@@ -151,14 +126,14 @@ func checkWW06RestartAtSourcePublication(t *testing.T, base time.Time) {
 	store = ww06RestartStore(t, database, clock)
 
 	// Duplicate publication after restart must be ignored.
-	dupOut, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
+	dupOut, err := store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: occID,
 		Handle:       "cmd-pub-1",
 		Outcome:      "satisfied",
 		Report:       "exit_code=0",
 	})
 	testutil.FailErr(t, "duplicate publish after restart", err)
-	if len(dupOut.Matches) != 0 {
+	if len(dupOut) != 0 {
 		t.Fatalf("duplicate publication matched after restart: %+v", dupOut)
 	}
 
@@ -170,10 +145,6 @@ func checkWW06RestartAtSourcePublication(t *testing.T, base time.Time) {
 	}
 	testutil.FailErr(t, "commit after post-pub restart", CommitCollectBatch(t.Context(), store, owner.SessionID, batch.DeliveryID))
 
-	_, state, receiptID, found := ww06QueryPresentationClaim(t, database, owner.SessionID, "session", occID)
-	if !found || state != "admitted" || receiptID != batch.DeliveryID {
-		t.Fatalf("presentation claim parity mismatch: found=%v state=%q receipt=%q want=%q", found, state, receiptID, batch.DeliveryID)
-	}
 	if got := ww06CountCommittedDeliveriesForMatch(t, database, rec.WatchID); got != 1 {
 		t.Fatalf("committed deliveries = %d, want 1", got)
 	}
@@ -292,10 +263,6 @@ func checkWW06RestartAtDeliveryClaim(t *testing.T, base time.Time) {
 	if okAfter || len(afterCommit.Matches) != 0 {
 		t.Fatalf("duplicate delivery available after commit: %+v", afterCommit)
 	}
-	_, state, receiptID, found := ww06QueryPresentationClaim(t, database, owner.SessionID, "session", occID)
-	if !found || state != "admitted" || receiptID != batch1.DeliveryID {
-		t.Fatalf("claim parity after post-claim restart: found=%v state=%q receipt=%q want=%q", found, state, receiptID, batch1.DeliveryID)
-	}
 }
 
 func checkWW06RestartAtAdmission(t *testing.T, base time.Time) {
@@ -355,13 +322,6 @@ func checkWW06RestartAtAdmission(t *testing.T, base time.Time) {
 	}
 	if got := ww06CountCommittedDeliveriesForMatch(t, database, rec.WatchID); got != 1 {
 		t.Fatalf("committed deliveries = %d, want 1", got)
-	}
-	_, state, receiptID, found := ww06QueryPresentationClaim(t, database, owner.SessionID, "session", occID)
-	if !found || state != "admitted" || receiptID != admittedIDs[0] {
-		// Ensure admission parity if presentation claim was created on collect/process path.
-		if found && (state != "admitted" || receiptID != admittedIDs[0]) {
-			t.Fatalf("presentation claim mismatch: state=%q receipt=%q want=%q", state, receiptID, admittedIDs[0])
-		}
 	}
 }
 

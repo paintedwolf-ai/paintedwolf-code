@@ -1304,6 +1304,18 @@ type ModelOutputs struct {
 	SettledAt         string `json:"settled_at"`
 }
 
+type OwedResults struct {
+	SessionID  string         `json:"session_id"`
+	Kind       string         `json:"kind"`
+	SourceID   string         `json:"source_id"`
+	Attempt    int64          `json:"attempt"`
+	OpenedAt   string         `json:"opened_at"`
+	StartsTurn int64          `json:"starts_turn"`
+	ClosedAt   sql.NullString `json:"closed_at"`
+	ClosedBy   sql.NullString `json:"closed_by"`
+	ClosedRef  sql.NullString `json:"closed_ref"`
+}
+
 type PendingCheckpointScopes struct {
 	CheckpointID string `json:"checkpoint_id"`
 	SessionID    string `json:"session_id"`
@@ -1324,40 +1336,6 @@ type PersonActions struct {
 	SubjectJson    string `json:"subject_json"`
 	Status         int64  `json:"status"`
 	RecordedAt     string `json:"recorded_at"`
-}
-
-type PresentationAdmissions struct {
-	OccurrenceKey        string `json:"occurrence_key"`
-	DestinationSessionID string `json:"destination_session_id"`
-	ClaimantKind         string `json:"claimant_kind"`
-	ClaimantID           string `json:"claimant_id"`
-	ReceiptID            string `json:"receipt_id"`
-	AdmittedAt           string `json:"admitted_at"`
-}
-
-type PresentationArbitrations struct {
-	ArbitrationID        string `json:"arbitration_id"`
-	OccurrenceKey        string `json:"occurrence_key"`
-	DestinationSessionID string `json:"destination_session_id"`
-	State                string `json:"state"`
-	ClaimantKind         string `json:"claimant_kind"`
-	ClaimantID           string `json:"claimant_id"`
-	ClaimGeneration      int64  `json:"claim_generation"`
-	ReceiptID            string `json:"receipt_id"`
-	SuppressedBy         string `json:"suppressed_by"`
-	CreatedAt            string `json:"created_at"`
-	UpdatedAt            string `json:"updated_at"`
-}
-
-type PresentationReferenceMatches struct {
-	MatchID              string `json:"match_id"`
-	OccurrenceKey        string `json:"occurrence_key"`
-	DestinationSessionID string `json:"destination_session_id"`
-	WatchID              string `json:"watch_id"`
-	PresentationID       string `json:"presentation_id"`
-	ProjectedRowsJson    string `json:"projected_rows_json"`
-	CausalAncestryJson   string `json:"causal_ancestry_json"`
-	CreatedAt            string `json:"created_at"`
 }
 
 type ProjectPromotions struct {
@@ -2462,6 +2440,8 @@ type Turns struct {
 	UpdatedAt       string         `json:"updated_at"`
 	CompletedAt     sql.NullString `json:"completed_at"`
 	ProgressedAt    string         `json:"progressed_at"`
+	StoppedBy       string         `json:"stopped_by"`
+	LossRecovered   int64          `json:"loss_recovered"`
 }
 
 type VaultUnlocks struct {
@@ -2526,18 +2506,6 @@ type WatchMatches struct {
 	DeliveryID         sql.NullString `json:"delivery_id"`
 	CreatedAt          string         `json:"created_at"`
 	ReceiptHandle      sql.NullString `json:"receipt_handle"`
-}
-
-type WatchPresentationClaims struct {
-	ClaimID              string         `json:"claim_id"`
-	SessionID            string         `json:"session_id"`
-	WorkerJobID          sql.NullString `json:"worker_job_id"`
-	DestinationScope     string         `json:"destination_scope"`
-	ProducerOccurrenceID string         `json:"producer_occurrence_id"`
-	ClaimKind            string         `json:"claim_kind"`
-	State                string         `json:"state"`
-	ReceiptID            string         `json:"receipt_id"`
-	CreatedAt            string         `json:"created_at"`
 }
 
 type WatchRegistrations struct {
@@ -2674,53 +2642,54 @@ type WorkerFindingDelivery struct {
 }
 
 type WorkerJobs struct {
-	ID                  string         `json:"id"`
-	ProjectID           string         `json:"project_id"`
-	WorkspaceRootID     sql.NullString `json:"workspace_root_id"`
-	WorkspacePath       string         `json:"workspace_path"`
-	WorkspaceKey        string         `json:"workspace_key"`
-	DelegationID        sql.NullString `json:"delegation_id"`
-	LegID               sql.NullString `json:"leg_id"`
-	ParentSessionID     sql.NullString `json:"parent_session_id"`
-	SourceToolCallID    string         `json:"source_tool_call_id"`
-	SourceArgsDigest    string         `json:"source_args_digest"`
-	ChildSessionID      sql.NullString `json:"child_session_id"`
-	WorkflowRunID       sql.NullString `json:"workflow_run_id"`
-	WorkflowPhase       string         `json:"workflow_phase"`
-	WorkflowWorkID      string         `json:"workflow_work_id"`
-	ExecutionTarget     string         `json:"execution_target"`
-	RunnerID            sql.NullString `json:"runner_id"`
-	ClaimedBy           sql.NullString `json:"claimed_by"`
-	ClaimToken          sql.NullString `json:"claim_token"`
-	Attempt             int64          `json:"attempt"`
-	HeartbeatAt         sql.NullString `json:"heartbeat_at"`
-	LeaseExpiresAt      sql.NullString `json:"lease_expires_at"`
-	AgentType           string         `json:"agent_type"`
-	Status              string         `json:"status"`
-	SpawnReason         sql.NullString `json:"spawn_reason"`
-	Prompt              string         `json:"prompt"`
-	Brief               string         `json:"brief"`
-	FilesJson           sql.NullString `json:"files_json"`
-	ScopeJson           sql.NullString `json:"scope_json"`
-	ResultJson          sql.NullString `json:"result_json"`
-	Error               sql.NullString `json:"error"`
-	FailureJson         sql.NullString `json:"failure_json"`
-	CreatedAt           string         `json:"created_at"`
-	StartedAt           sql.NullString `json:"started_at"`
-	CompletedAt         sql.NullString `json:"completed_at"`
-	WorkspaceBaselineID sql.NullString `json:"workspace_baseline_id"`
-	WorkspaceOverlayID  sql.NullString `json:"workspace_overlay_id"`
-	WorkspaceRelpath    sql.NullString `json:"workspace_relpath"`
-	MergeStatus         sql.NullString `json:"merge_status"`
-	OverlayID           sql.NullString `json:"overlay_id"`
-	MaxToolLoops        sql.NullInt64  `json:"max_tool_loops"`
-	BudgetRequestJson   string         `json:"budget_request_json"`
-	ToolLoopsUsed       sql.NullInt64  `json:"tool_loops_used"`
-	ToolCallsUsed       sql.NullInt64  `json:"tool_calls_used"`
-	CancelRequestedAt   sql.NullString `json:"cancel_requested_at"`
-	MergeClaimToken     sql.NullString `json:"merge_claim_token"`
-	MergeHeartbeatAt    sql.NullString `json:"merge_heartbeat_at"`
-	MergeLeaseExpiresAt sql.NullString `json:"merge_lease_expires_at"`
+	ID                    string         `json:"id"`
+	ProjectID             string         `json:"project_id"`
+	WorkspaceRootID       sql.NullString `json:"workspace_root_id"`
+	WorkspacePath         string         `json:"workspace_path"`
+	WorkspaceKey          string         `json:"workspace_key"`
+	DelegationID          sql.NullString `json:"delegation_id"`
+	LegID                 sql.NullString `json:"leg_id"`
+	ParentSessionID       sql.NullString `json:"parent_session_id"`
+	SourceToolCallID      string         `json:"source_tool_call_id"`
+	SourceArgsDigest      string         `json:"source_args_digest"`
+	ChildSessionID        sql.NullString `json:"child_session_id"`
+	WorkflowRunID         sql.NullString `json:"workflow_run_id"`
+	WorkflowPhase         string         `json:"workflow_phase"`
+	WorkflowWorkID        string         `json:"workflow_work_id"`
+	ExecutionTarget       string         `json:"execution_target"`
+	RunnerID              sql.NullString `json:"runner_id"`
+	ClaimedBy             sql.NullString `json:"claimed_by"`
+	ClaimToken            sql.NullString `json:"claim_token"`
+	Attempt               int64          `json:"attempt"`
+	HeartbeatAt           sql.NullString `json:"heartbeat_at"`
+	LeaseExpiresAt        sql.NullString `json:"lease_expires_at"`
+	AgentType             string         `json:"agent_type"`
+	Status                string         `json:"status"`
+	SpawnReason           sql.NullString `json:"spawn_reason"`
+	Prompt                string         `json:"prompt"`
+	Brief                 string         `json:"brief"`
+	FilesJson             sql.NullString `json:"files_json"`
+	ScopeJson             sql.NullString `json:"scope_json"`
+	ResultJson            sql.NullString `json:"result_json"`
+	Error                 sql.NullString `json:"error"`
+	FailureJson           sql.NullString `json:"failure_json"`
+	CreatedAt             string         `json:"created_at"`
+	StartedAt             sql.NullString `json:"started_at"`
+	CompletedAt           sql.NullString `json:"completed_at"`
+	WorkspaceBaselineID   sql.NullString `json:"workspace_baseline_id"`
+	WorkspaceOverlayID    sql.NullString `json:"workspace_overlay_id"`
+	WorkspaceRelpath      sql.NullString `json:"workspace_relpath"`
+	MergeStatus           sql.NullString `json:"merge_status"`
+	OverlayID             sql.NullString `json:"overlay_id"`
+	MaxToolLoops          sql.NullInt64  `json:"max_tool_loops"`
+	BudgetRequestJson     string         `json:"budget_request_json"`
+	ToolLoopsUsed         sql.NullInt64  `json:"tool_loops_used"`
+	ToolCallsUsed         sql.NullInt64  `json:"tool_calls_used"`
+	CancelRequestedAt     sql.NullString `json:"cancel_requested_at"`
+	MergeClaimToken       sql.NullString `json:"merge_claim_token"`
+	MergeHeartbeatAt      sql.NullString `json:"merge_heartbeat_at"`
+	MergeLeaseExpiresAt   sql.NullString `json:"merge_lease_expires_at"`
+	CanceledByCoordinator int64          `json:"canceled_by_coordinator"`
 }
 
 type WorkerMessageDeliveries struct {

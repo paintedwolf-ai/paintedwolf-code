@@ -95,32 +95,19 @@ func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInpu
 	return recorded, true, nil
 }
 
-// ProcessPresentationOutcome summarizes how process completion matched watches and presentation claims.
-type ProcessPresentationOutcome struct {
-	Matches         []RecordedMatch
-	Claimed         bool
-	TransferredKick bool
-}
-
 // RecordProcessDone delivers a process_done completion to every matching live watch in the session.
 func (s *Store) RecordProcessDone(ctx context.Context, sessionID string, fact ProcessCompletionFact) ([]RecordedMatch, error) {
-	res, err := s.RecordProcessCompletion(ctx, sessionID, fact)
-	return res.Matches, err
-}
-
-// RecordProcessCompletion records process_done matches and coordinates presentation claims per owner.
-func (s *Store) RecordProcessCompletion(ctx context.Context, sessionID string, fact ProcessCompletionFact) (ProcessPresentationOutcome, error) {
 	if !s.Configured() {
-		return ProcessPresentationOutcome{}, nil
+		return nil, nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	handle := strings.TrimSpace(fact.Handle)
 	if sessionID == "" || handle == "" {
-		return ProcessPresentationOutcome{}, nil
+		return nil, nil
 	}
 	targets, err := matchingProcessWatches(s, ctx, sessionID, handle)
 	if err != nil || len(targets) == 0 {
-		return ProcessPresentationOutcome{}, err
+		return nil, err
 	}
 	occ := strings.TrimSpace(fact.OccurrenceID)
 	if occ == "" {
@@ -130,35 +117,8 @@ func (s *Store) RecordProcessCompletion(ctx context.Context, sessionID string, f
 	if outcome == "" {
 		outcome = "satisfied"
 	}
-	var res ProcessPresentationOutcome
+	var matches []RecordedMatch
 	for _, reg := range targets {
-		decision, err := ClaimPresentation(ctx, s, reg.Owner, occ, ClaimWatchEvidence, false, "")
-		if err != nil {
-			return res, err
-		}
-		if decision.TransferredKick {
-			res.TransferredKick = true
-		}
-		if decision.AlreadyAdmitted {
-			_, _ = recordAlreadyAdmittedMatch(s, ctx, reg.WatchID, MatchInput{
-				SourceKind:   ConditionProcessDone,
-				OccurrenceID: occ,
-				Outcome:      outcome,
-				RetainedRef:  decision.ExistingReceiptID,
-				Evidence: map[string]any{
-					"kind":             ConditionProcessDone,
-					"handle":           handle,
-					"outcome":          outcome,
-					"code":             fact.Code,
-					"admitted_receipt": decision.ExistingReceiptID,
-				},
-			}, map[string]string{"process_done:" + handle: occ}, decision.ExistingReceiptID)
-			res.Claimed = true
-			continue
-		}
-		if !decision.Granted {
-			continue
-		}
 		match, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 			SourceKind:   ConditionProcessDone,
 			OccurrenceID: occ,
@@ -172,45 +132,13 @@ func (s *Store) RecordProcessCompletion(ctx context.Context, sessionID string, f
 			},
 		}, map[string]string{"process_done:" + handle: occ})
 		if err != nil {
-			return res, err
+			return matches, err
 		}
 		if ok {
-			res.Matches = append(res.Matches, match)
-			res.Claimed = true
+			matches = append(matches, match)
 		}
 	}
-	return res, nil
-}
-
-func recordAlreadyAdmittedMatch(s *Store, ctx context.Context, watchID string, input MatchInput, cursorUpdates map[string]string, existingReceipt string) (bool, error) {
-	now := s.clock.Now()
-	nowStr := now.UTC().Format(time.RFC3339Nano)
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	recorded, inserted, err := insertMatchTx(ctx, tx, watchID, input, cursorUpdates, now)
-	if err != nil || !inserted {
-		return false, err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE watch_matches SET reservation_state = 'delivered', delivery_id = NULLIF(?, '') WHERE match_id = ?`,
-		strings.TrimSpace(existingReceipt), recorded.MatchID); err != nil {
-		return false, err
-	}
-	reg, err := loadRegistrationByIDTx(ctx, tx, watchID)
-	if err == nil {
-		_ = releaseCompletedOneShotSlotTx(ctx, tx, &reg, nowStr)
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	if reg.Lifecycle.State == StateTerminal {
-		retireWatchRuntime(s, reg.WatchID)
-	}
-	return true, nil
+	return matches, nil
 }
 
 func matchingProcessWatches(s *Store, ctx context.Context, sessionID, handle string) ([]Registration, error) {

@@ -64,6 +64,10 @@ func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActi
 	if l == nil {
 		return "", false
 	}
+	if in.Owed {
+		reason := l.actionabilityReason(ctx, in)
+		return reason, reason != ""
+	}
 	// Always-wake facts bypass worker-idle gating.
 	// Dormant terminal transitions do not start another model turn.
 	if isAlwaysWakeInform(in.Inform) || (isAlwaysWakeNudge(in.Wake) && strings.TrimSpace(in.CompletingJobID) != "") {

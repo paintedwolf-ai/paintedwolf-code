@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -89,6 +90,9 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 		return false, decErr
 	}
 	if err := q.DeleteWorkerDecisionByJob(ctx, id); err != nil {
+		return false, err
+	}
+	if err := owedresults.WithdrawQuestionTx(ctx, tx, id); err != nil {
 		return false, err
 	}
 	cancelMergeStatus := api.WorkerMergeStatus("")

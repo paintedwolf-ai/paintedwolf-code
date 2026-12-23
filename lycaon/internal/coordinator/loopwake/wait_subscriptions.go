@@ -24,7 +24,6 @@ type WaitSubscriptionsDeps struct {
 	ScanCycleOpen             func(ctx context.Context, sessionID string) bool
 	WorkerCycleIdle           WorkerCycleIdle
 	WorkerName                func(ctx context.Context, jobID string) string
-	CompletionOwed            func(ctx context.Context, sessionID, jobID string) (bool, error)
 }
 type WaitSubscriptions struct {
 	Policy *HostWakePolicy
@@ -95,13 +94,6 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 	pending pendingLoopWake,
 ) (handled, preserveSleep bool) {
 	wake, legID, completingJobID, env := pending.wake, pending.legID, pending.completingJobID, pending.env
-	if owed, err := l.checkWorkerCompletion(ctx, sessionID, wake, completingJobID); err != nil {
-		l.Nudges.deferForReadRetry(ctx, sessionID, pending)
-		return true, true
-	} else if !owed {
-		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
-		return true, true
-	}
 	store := l.durableWaitStore()
 	if store == nil {
 		return false, false
@@ -175,23 +167,34 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 	}
 	return false, false
 }
+
+// resolveSubscribedWorkerWait ends the session's wait on a settled job that no
+// owed row covers, such as one its coordinator stopped.
 func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, sessionID, jobID string) {
-	store := l.durableWaitStore()
-	if store == nil || strings.TrimSpace(jobID) == "" {
+	if strings.TrimSpace(jobID) == "" {
 		return
 	}
-	if owed, err := l.completionOwed(ctx, sessionID, jobID); err != nil || !owed {
+	l.resolveOwedWait(ctx, sessionID, OwedResult{Wake: anchor.WorkerTaskFinished, Subject: jobID})
+}
+
+// resolveOwedWait ends the session's wait when the finished result satisfies it.
+func (l *WaitSubscriptions) resolveOwedWait(ctx context.Context, sessionID string, result OwedResult) {
+	store := l.durableWaitStore()
+	if store == nil {
 		return
 	}
 	lease, active, err := store.ForSession(ctx, sessionID)
 	if err != nil || !active || lease.WorkerJobID != "" {
 		return
 	}
+	jobID := result.jobID()
 	triggers, _ := triggersFromConditions(lease.Conditions)
 	winner, matched := waitConditionForWake(triggers, waitMatchInput{
-		Wake: anchor.WorkerTaskFinished, CompletingJobID: jobID,
-		Worker:    l.workerName(ctx, jobID, ""),
-		CycleIdle: l.Cycles.workerCycleIdle(ctx, sessionID, jobID),
+		Wake: result.Wake, CompletingJobID: jobID, Subject: result.Subject,
+		Worker:            l.workerName(ctx, jobID, ""),
+		WorkerHandles:     workerHandlesFromConditions(lease.Conditions),
+		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, jobID),
+		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID),
 	})
 	if !matched {
 		return
@@ -323,7 +326,6 @@ func (l *WaitSubscriptions) waitWakeAccepted(
 		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, completingJobID),
 		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID),
 		NeedsDecision:     env.HasWorkerDecision(),
-		CompletionNotOwed: !l.completionAdmittedNow(ctx, sessionID, wake, completingJobID),
 	}
 	return waitEventMatches(triggers, in)
 }
@@ -338,15 +340,10 @@ func (l *WaitSubscriptions) matchesActiveWait(ctx context.Context, sessionID str
 		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, pending.completingJobID),
 		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID), NeedsDecision: pending.env.HasWorkerDecision(),
-		CompletionNotOwed: !l.completionAdmittedNow(ctx, sessionID, pending.wake, pending.completingJobID),
 	})
 	return matched
 }
 
-func (l *WaitSubscriptions) completionAdmittedNow(ctx context.Context, sessionID string, wake anchor.ID, completingJobID string) bool {
-	owed, err := l.checkWorkerCompletion(ctx, sessionID, wake, completingJobID)
-	return err == nil && owed
-}
 func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
 	wake, inform, legID, completingJobID, env := pending.wake, pending.inform, pending.legID, pending.completingJobID, pending.env
 	if l.resumePendingWait(ctx, sessionID, pending) {

@@ -153,18 +153,13 @@ func buildDeliveryBoundaryObservation(taskCtx context.Context, s *Store, snap de
 	if err != nil {
 		return watchdiag.Observation{}, err
 	}
-	presentations, err := loadDiagAdmittedPresentationClaims(taskCtx, s, snap, targetOccs)
-	if err != nil {
-		return watchdiag.Observation{}, err
-	}
 
 	obs := watchdiag.Observation{
-		SessionID:     snap.routedSessionID,
-		WorkerJobID:   snap.routedWorkerJobID,
-		ClockDomain:   snap.clockDomain,
-		Truncated:     truncated,
-		Deliveries:    deliveries,
-		Presentations: presentations,
+		SessionID:   snap.routedSessionID,
+		WorkerJobID: snap.routedWorkerJobID,
+		ClockDomain: snap.clockDomain,
+		Truncated:   truncated,
+		Deliveries:  deliveries,
 		OwningSource: watchdiag.OwningSource{
 			Component:   "watch_delivery",
 			Phase:       "delivery_boundary_commit",
@@ -288,85 +283,4 @@ func loadDiagCommittedDeliveries(
 		return nil, false, err
 	}
 	return out, truncated, nil
-}
-
-// loadDiagAdmittedPresentationClaims reads actual admitted presentation claims
-// separately from watch_deliveries rows so delivery-row contradictions remain
-// distinct from model presentation claims.
-func loadDiagAdmittedPresentationClaims(
-	ctx context.Context,
-	s *Store,
-	snap deliveryBoundarySnapshot,
-	targetOccs map[string]struct{},
-) ([]watchdiag.PresentationFact, error) {
-	if len(targetOccs) == 0 {
-		return nil, nil
-	}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT arbitration_id, destination_session_id, occurrence_key, claimant_id, COALESCE(receipt_id, '')
-		 FROM presentation_arbitrations
-		 WHERE destination_session_id = ? AND state = 'presented'
-		 ORDER BY created_at DESC
-		 LIMIT ?`,
-		snap.routedSessionID, maxDiagCommittedDeliveriesScan)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	watchByOcc := make(map[string]RecordedMatch, len(snap.matches))
-	for _, m := range snap.matches {
-		watchByOcc[m.OccurrenceID] = m
-	}
-
-	var out []watchdiag.PresentationFact
-	for rows.Next() {
-		var claimID, sessID, occKey, claimKind, receiptID string
-		if err := rows.Scan(&claimID, &sessID, &occKey, &claimKind, &receiptID); err != nil {
-			return nil, err
-		}
-		occID := strings.TrimPrefix(occKey, "task:")
-		jobID := ""
-		if strings.HasPrefix(occID, "job:") {
-			rest := strings.TrimPrefix(occID, "job:")
-			if idx := strings.IndexByte(rest, ':'); idx > 0 {
-				jobID = rest[:idx]
-				occID = rest[idx+1:]
-			}
-		}
-		m, wanted := watchByOcc[occID]
-		if !wanted {
-			continue
-		}
-		owner := snap.regOwners[m.WatchID]
-		handle := m.Handle
-		if handle == "" {
-			handle = owner.handle
-		}
-		out = append(out, watchdiag.PresentationFact{
-			ClaimID:           claimID,
-			WatchID:           m.WatchID,
-			Handle:            handle,
-			OccurrenceID:      occID,
-			OwnerSessionID:    owner.sessionID,
-			OwnerWorkerJobID:  owner.workerJobID,
-			RoutedSessionID:   sessID,
-			RoutedWorkerJobID: jobID,
-			Kind:              claimKind,
-			Committed:         true,
-			TurnID:            receiptID,
-			ClockDomain:       snap.clockDomain,
-			OwningSource: watchdiag.OwningSource{
-				Component:   "presentation_arbitrations",
-				Phase:       "presentation_claim_admitted",
-				ClockDomain: snap.clockDomain,
-				EvidenceRef: claimID,
-			},
-			EvidenceRef: claimID,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
 }

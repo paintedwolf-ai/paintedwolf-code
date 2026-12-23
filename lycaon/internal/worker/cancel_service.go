@@ -76,6 +76,9 @@ func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, 
 	if strings.TrimSpace(task.ParentSessionID) != sessionID {
 		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelSessionMismatchCode, map[string]any{"job_id": jobID})
 	}
+	if err := s.Queue.RecordCoordinatorStop(ctx, jobID); err != nil {
+		return api.WorkerCancelResult{}, fmt.Errorf("record coordinator stop: %w", err)
+	}
 	return s.cancelTask(ctx, task, sessionID, reason, CancelGraceful)
 }
 

@@ -112,7 +112,7 @@ func DrainPendingWorkerJobs(ctx context.Context, h *Harness, projectID, parentSe
 		return errors.New("harness worker queue or session manager missing")
 	}
 	exec := WiringWorkerExecutor(h)
-	bridge := &worker.SessionOutcomeBridge{Workers: h.Sessions.Manager.Coordinator.Workers, Loop: h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges, Results: h.Sessions.Manager.Workers.Results, State: h.Sessions.Manager.Workers.State, Closure: h.Sessions.Manager.Coordinator.ProgressClosure}
+	bridge := &worker.SessionOutcomeBridge{Workers: h.Sessions.Manager.Coordinator.Workers, Results: h.Sessions.Manager.Workers.Results, Closure: h.Sessions.Manager.Coordinator.ProgressClosure}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err

@@ -977,43 +977,6 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	store, clk, owner := openWW04ManualStore(t, base)
 	auth := Authority{RootSessionID: owner.SessionID}
 
-	// Derived watch + explicit watch on same command handle + direct wait presentation claim.
-	derived, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-bg-1", 42)
-	testutil.FailErr(t, "handoff derived command", err)
-	if derived.WatchHandle == "" || derived.WaitCondition.Kind != ConditionWatchMatch || derived.OutputCursor != 42 {
-		t.Fatalf("unexpected derived handoff: %+v", derived)
-	}
-	explicit, err := store.Register(t.Context(), RegisterRequest{
-		Owner:      owner,
-		Delivery:   DeliveryCollect,
-		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-bg-1"}}},
-	})
-	testutil.FailErr(t, "register explicit watch on same command", err)
-
-	// Direct process wait claims and admits the occurrence first.
-	dec, err := ClaimPresentation(t.Context(), store, owner, "process_done:cmd-bg-1", ClaimDirectWait, true, "direct-receipt-1")
-	testutil.FailErr(t, "direct wait claim", err)
-	if !dec.Granted {
-		t.Fatalf("expected direct wait claim granted, got %+v", dec)
-	}
-
-	// Process completion arrives: both derived and explicit watches reconcile against the already-admitted claim
-	// so zero duplicate pending matches are queued for model delivery.
-	outcome, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
-		OccurrenceID: "process_done:cmd-bg-1",
-		Handle:       "cmd-bg-1",
-		Outcome:      "satisfied",
-		Report:       "exit_code=0",
-	})
-	testutil.FailErr(t, "record process completion after direct admit", err)
-	if !outcome.Claimed || len(outcome.Matches) != 0 {
-		t.Fatalf("expected already-admitted reconciliation with 0 new pending matches, got %+v", outcome)
-	}
-	if _, hasDup, err := ReserveCollectBatch(t.Context(), store, owner, "req:c12:nodup"); err != nil || hasDup {
-		t.Fatalf("duplicate model delivery after direct wait admit: hasDup=%v err=%v", hasDup, err)
-	}
-	_ = explicit
-
 	// Shell join reconciliation: ReconcileShellJoin settles derived watch without model delivery.
 	joinedHandoff, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-joined-2", 0)
 	testutil.FailErr(t, "handoff joined command", err)
@@ -1042,7 +1005,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	if !parkedH1.Parked {
 		t.Fatal("H1 expected parked lease")
 	}
-	_, err = store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
+	_, err = store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: "h1:exit:0", Handle: "cmd-h1", Outcome: "satisfied", Report: "exit_code=0",
 	})
 	testutil.FailErr(t, "complete h1", err)
@@ -1053,7 +1016,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	// H2: exit before select -> immediate in-turn delivery, no duplicate collect.
 	h2, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h2", 0)
 	testutil.FailErr(t, "handoff h2", err)
-	_, err = store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
+	_, err = store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: "h2:exit:128", Handle: "cmd-h2", Outcome: "satisfied", Report: "exit_code=128",
 	})
 	testutil.FailErr(t, "complete h2", err)
@@ -1070,7 +1033,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	// H3: quiet derived collection without explicit wait.
 	h3, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h3", 0)
 	testutil.FailErr(t, "handoff h3", err)
-	_, err = store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
+	_, err = store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: "h3:exit:0", Handle: "cmd-h3", Outcome: "satisfied", Report: "exit_code=0",
 	})
 	testutil.FailErr(t, "complete h3", err)

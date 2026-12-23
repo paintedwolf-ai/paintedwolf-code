@@ -43,7 +43,7 @@ func (m *Service) PromptWorker(ctx context.Context, id, jobID, text string) (*pr
 
 func (m *Service) PromptWorkerResume(ctx context.Context, id, jobID, leaseID string, winner awaitstore.Condition, onAdmitted func() error) (*promptresult.Result, error) {
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
-		SubmissionID: strings.TrimSpace(leaseID), WorkerJobID: strings.TrimSpace(jobID), Text: loopwake.WaitEndedText(winner),
+		SubmissionID: strings.TrimSpace(leaseID), WorkerJobID: strings.TrimSpace(jobID), Text: loopwake.WaitEndedText(winner), ShowsResults: loopwake.WaitShows(winner),
 		HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
 	}, m.waitObservation(ctx, id, strings.TrimSpace(leaseID), winner, onAdmitted))
 }
@@ -59,7 +59,7 @@ func (m *Service) WaitResume(ctx context.Context, id string, delivery loopwake.W
 		return nil, nil
 	}
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
-		SubmissionID: strings.TrimSpace(delivery.LeaseID), Text: loopwake.WaitEndedText(delivery.Condition),
+		SubmissionID: strings.TrimSpace(delivery.LeaseID), Text: loopwake.WaitEndedText(delivery.Condition), ShowsResults: loopwake.WaitShows(delivery.Condition),
 		HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
 	}, m.waitObservation(ctx, id, strings.TrimSpace(delivery.LeaseID), delivery.Condition, delivery.Admitted))
 }
@@ -116,7 +116,7 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 	if m.Gate != nil && m.Gate.InProgress(ctx, id) {
 		return false, false
 	}
-	if queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, id); err != nil || len(queued) > 0 {
+	if queued, err := m.submissionStore.ListRunnablePromptSubmissions(ctx, id); err != nil || len(queued) > 0 {
 		return false, true
 	}
 	if m.queue != nil && len(m.queue.Snapshot(id).QueueItems) > 0 {
@@ -169,7 +169,7 @@ func (m *Service) RouteDraft(ctx context.Context, row *store.PromptSubmission, u
 }
 
 func (m *Service) HeadDispatchable(ctx context.Context, sessionID string) (bool, error) {
-	queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
+	queued, err := m.submissionStore.ListRunnablePromptSubmissions(ctx, sessionID)
 	if err != nil {
 		return false, fmt.Errorf("read queued prompt order before draft drain: %w", err)
 	}

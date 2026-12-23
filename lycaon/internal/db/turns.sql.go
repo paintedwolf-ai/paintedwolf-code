@@ -215,8 +215,9 @@ SET status = ?1, revision = revision + 1,
     final_output_id = NULLIF(?2, ''),
     result_json = NULLIF(?3, ''), error = ?4,
     updated_at = ?5, completed_at = ?6,
+    stopped_by = ?7,
     progressed_at = ?5
-WHERE id = ?7 AND active_attempt_id = ?8 AND status = 'running'
+WHERE id = ?8 AND active_attempt_id = ?9 AND status = 'running'
 `
 
 type FinishTurnHeadParams struct {
@@ -226,6 +227,7 @@ type FinishTurnHeadParams struct {
 	Error           string         `json:"error"`
 	UpdatedAt       string         `json:"updated_at"`
 	CompletedAt     sql.NullString `json:"completed_at"`
+	StoppedBy       string         `json:"stopped_by"`
 	ID              string         `json:"id"`
 	ActiveAttemptID sql.NullString `json:"active_attempt_id"`
 }
@@ -238,6 +240,7 @@ func (q *Queries) FinishTurnHead(ctx context.Context, arg FinishTurnHeadParams) 
 		arg.Error,
 		arg.UpdatedAt,
 		arg.CompletedAt,
+		arg.StoppedBy,
 		arg.ID,
 		arg.ActiveAttemptID,
 	)
@@ -266,17 +269,23 @@ func (q *Queries) GetLatestCompletedTurnOutcome(ctx context.Context, sessionID s
 	return i, err
 }
 
-const getLatestTurnStatus = `-- name: GetLatestTurnStatus :one
-SELECT turn.status FROM session_turn_heads head
+const getLatestTurnState = `-- name: GetLatestTurnState :one
+SELECT turn.status, turn.origin, turn.stopped_by FROM session_turn_heads head
 JOIN turns turn ON turn.id = head.turn_id
 WHERE head.session_id = ?
 `
 
-func (q *Queries) GetLatestTurnStatus(ctx context.Context, sessionID string) (string, error) {
-	row := q.db.QueryRowContext(ctx, getLatestTurnStatus, sessionID)
-	var status string
-	err := row.Scan(&status)
-	return status, err
+type GetLatestTurnStateRow struct {
+	Status    string `json:"status"`
+	Origin    string `json:"origin"`
+	StoppedBy string `json:"stopped_by"`
+}
+
+func (q *Queries) GetLatestTurnState(ctx context.Context, sessionID string) (GetLatestTurnStateRow, error) {
+	row := q.db.QueryRowContext(ctx, getLatestTurnState, sessionID)
+	var i GetLatestTurnStateRow
+	err := row.Scan(&i.Status, &i.Origin, &i.StoppedBy)
+	return i, err
 }
 
 const getModelOutput = `-- name: GetModelOutput :one
@@ -308,7 +317,7 @@ func (q *Queries) GetModelOutput(ctx context.Context, id string) (ModelOutputs, 
 const getTurn = `-- name: GetTurn :one
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at
+       created_at, updated_at, completed_at, progressed_at, stopped_by, loss_recovered
 FROM turns
 WHERE id = ?
 `
@@ -332,6 +341,8 @@ func (q *Queries) GetTurn(ctx context.Context, id string) (Turns, error) {
 		&i.UpdatedAt,
 		&i.CompletedAt,
 		&i.ProgressedAt,
+		&i.StoppedBy,
+		&i.LossRecovered,
 	)
 	return i, err
 }
@@ -548,7 +559,7 @@ func (q *Queries) ListPendingModelOutputs(ctx context.Context) ([]ModelOutputs, 
 const listRecoveringTurns = `-- name: ListRecoveringTurns :many
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at
+       created_at, updated_at, completed_at, progressed_at, stopped_by, loss_recovered
 FROM turns
 WHERE status = 'recovering'
 ORDER BY created_at, id
@@ -580,6 +591,8 @@ func (q *Queries) ListRecoveringTurns(ctx context.Context) ([]Turns, error) {
 			&i.UpdatedAt,
 			&i.CompletedAt,
 			&i.ProgressedAt,
+			&i.StoppedBy,
+			&i.LossRecovered,
 		); err != nil {
 			return nil, err
 		}
@@ -724,11 +737,17 @@ func (q *Queries) NextTurnAttempt(ctx context.Context, turnID string) (int64, er
 
 const recoverRunningTurns = `-- name: RecoverRunningTurns :exec
 UPDATE turns
-SET status = CASE WHEN origin IN ('user', 'worker') THEN 'recovering' ELSE 'interrupted' END,
+SET status = CASE WHEN status = 'interrupted' OR (origin IN ('user', 'worker', 'loop_wake') AND loss_recovered = 0)
+                  THEN 'recovering' ELSE 'interrupted' END,
     revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN origin IN ('user', 'worker') THEN NULL ELSE ? END,
-    error = 'host stopped during turn execution'
+    completed_at = CASE WHEN status = 'interrupted' OR (origin IN ('user', 'worker', 'loop_wake') AND loss_recovered = 0)
+                        THEN NULL ELSE ? END,
+    error = 'host stopped during turn execution',
+    stopped_by = CASE WHEN status = 'running' THEN 'app_loss' ELSE stopped_by END,
+    loss_recovered = CASE WHEN status = 'running' THEN 1 ELSE loss_recovered END
 WHERE status = 'running'
+   OR (origin = 'loop_wake' AND status = 'interrupted' AND stopped_by = 'app_exit'
+       AND EXISTS (SELECT 1 FROM session_turn_heads head WHERE head.turn_id = turns.id))
 `
 
 type RecoverRunningTurnsParams struct {
@@ -736,6 +755,10 @@ type RecoverRunningTurnsParams struct {
 	CompletedAt sql.NullString `json:"completed_at"`
 }
 
+// A turn the app lost runs again once; a turn lost again while recovered waits
+// for the person. A closeout or grounding turn belongs to its worker job's
+// claim, which runs it again. The app's own exit interrupted the last host turn
+// on purpose, so that one always continues.
 func (q *Queries) RecoverRunningTurns(ctx context.Context, arg RecoverRunningTurnsParams) error {
 	_, err := q.db.ExecContext(ctx, recoverRunningTurns, arg.UpdatedAt, arg.CompletedAt)
 	return err
@@ -744,7 +767,8 @@ func (q *Queries) RecoverRunningTurns(ctx context.Context, arg RecoverRunningTur
 const resumeTurn = `-- name: ResumeTurn :execrows
 UPDATE turns
 SET status = 'running', revision = revision + 1, active_attempt_id = ?,
-    error = '', updated_at = ?, completed_at = NULL
+    error = '', updated_at = ?, completed_at = NULL, stopped_by = '',
+    loss_recovered = CASE WHEN status = 'recovering' THEN loss_recovered ELSE 0 END
 WHERE id = ? AND status IN ('recovering', 'failed', 'interrupted')
 `
 
@@ -802,4 +826,20 @@ func (q *Queries) TouchTurnProgress(ctx context.Context, arg TouchTurnProgressPa
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const workerJobTurnLostAgain = `-- name: WorkerJobTurnLostAgain :one
+SELECT EXISTS (
+    SELECT 1 FROM worker_turns link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.worker_job_id = ? AND turn.origin = 'worker'
+      AND turn.status = 'interrupted' AND turn.stopped_by = 'app_loss'
+)
+`
+
+// A job whose turn the app lost twice is not claimed again.
+func (q *Queries) WorkerJobTurnLostAgain(ctx context.Context, workerJobID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, workerJobTurnLostAgain, workerJobID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }

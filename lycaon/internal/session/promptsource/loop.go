@@ -46,13 +46,16 @@ type Loop struct {
 	TranscriptStore Transcript
 	Settlement      *turnsettlement.Service
 	State           *workeroutcomes.State
-	Results         *workeroutcomes.Results
 	Submissions     *submissions.Service
 	Turns           *execution.Journal
 	Workers         workeroutcomes.CycleLedger
 	Workflow        *loopwake.WorkflowDomains
 	// WorkerNames names the worker whose round a job runs.
 	WorkerNames func(ctx context.Context, jobID string) (string, bool, error)
+	// Owed lists the results a session has not been shown.
+	Owed loopwake.OwedResults
+	// JobOwed reports whether a session was ever owed a job's result.
+	JobOwed func(ctx context.Context, sessionID, jobID string) (bool, error)
 }
 
 func (m *Loop) Build() loopwake.LoopDeps {
@@ -150,13 +153,8 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				}
 				return name
 			},
-			CompletionOwed: func(ctx context.Context, sessionID, jobID string) (bool, error) {
-				if m == nil || m.Results == nil {
-					return true, nil
-				}
-				owed, _, err := m.Results.CompletionOwed(ctx, sessionID, jobID)
-				return owed, err
-			},
+			OwedResults: m.Owed,
+			JobOwed:     m.JobOwed,
 			HostWakeOverlayPromoteDue: func(ctx context.Context, sessionID string) bool {
 				if m == nil {
 					return false

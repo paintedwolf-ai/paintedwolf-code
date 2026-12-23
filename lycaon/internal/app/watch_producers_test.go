@@ -159,7 +159,7 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	mgr := b.sessions.Manager
 	mgr.Coordinator.Workers.OnWatchTerminal(t.Context(), parent.ID, "job-1")
 	mgr.Coordinator.Workers.OnWatchRunning(t.Context(), parent.ID, "job-1", "fixer", "notice", "notice", "occ-1", "working")
-	_ = mgr.Coordinator.Scans.OnWatchScanFinished(t.Context(), parent.ID, api.CodeScan{
+	mgr.Coordinator.Scans.OnWatchScanFinished(t.Context(), parent.ID, api.CodeScan{
 		ID:            "scan-1",
 		Status:        api.CodeScanStatusComplete,
 		Categories:    []api.ScanCategory{"security", "quality"},
@@ -176,10 +176,10 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	}
 	failure := probe.register(t, awaitstore.Condition{Kind: "worker_failed", Handles: []string{"job-failed"}}, watch.Authority{})
 	for _, st := range []string{"complete", "failed", "needs_decision"} {
-		_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done")
+		bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done")
 	}
 
-	_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done")
+	bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done")
 	probe.expectMatch(t, failure, "worker_failed")
 
 	repochange.Notify(t.Context(), repochange.Event{Kind: repochange.WorktreeChanged, ProjectDir: rootDir})

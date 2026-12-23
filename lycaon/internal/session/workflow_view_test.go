@@ -143,8 +143,8 @@ func (r *recordingWorkflowView) TryResolveUserFeedback(ctx context.Context, sess
 	return r.feedbackErr
 }
 
-func (r *recordingWorkflowView) StampAndAppendMessages(ctx context.Context, sessionID string, msgs ...api.Message) error {
-	r.record("StampAndAppendMessages")
+func (r *recordingWorkflowView) StampMessages(ctx context.Context, sessionID string, msgs []api.Message) error {
+	r.record("StampMessages")
 	return nil
 }
 

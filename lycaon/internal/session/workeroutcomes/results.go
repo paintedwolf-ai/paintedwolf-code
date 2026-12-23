@@ -145,7 +145,7 @@ func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completing
 	if task, ok := m.TaskByID(jobID); ok {
 		env.CompletedAt = task.CompletedAt
 	}
-	if digest := m.digests.Take(jobID); digest != "" {
+	if digest := m.digests.Digest(jobID); digest != "" {
 		env.WorkerDigest = digest
 	}
 	if m.decisions != nil {

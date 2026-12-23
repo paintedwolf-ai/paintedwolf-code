@@ -96,9 +96,8 @@ func TestScanFinishedNotifiesUnwokenWatchSessions(t *testing.T) {
 		WatchSessions: func(context.Context) ([]string, error) {
 			return []string{"sleeping-sess", "unrequested-sess", "watch-sess"}, nil
 		},
-		OnWatchScanFinished: func(_ context.Context, sessionID string, _ api.CodeScan) bool {
+		OnWatchScanFinished: func(_ context.Context, sessionID string, _ api.CodeScan) {
 			watched = append(watched, sessionID)
-			return true
 		},
 	}
 	scans.Finished(t.Context(), api.CodeScan{

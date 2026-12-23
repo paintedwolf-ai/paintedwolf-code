@@ -235,9 +235,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"task_event_watermarks":           cascadeOwnedBy("sessions"),
 	"task_visible_watermarks":         cascadeOwnedBy("event_log_visibility_epochs"),
 	"worker_decision_log":             cascadeOwnedBy("sessions"),
-	"presentation_arbitrations":       cascadeOwnedBy("sessions"),
-	"presentation_admissions":         cascadeOwnedBy("sessions"),
-	"presentation_reference_matches":  cascadeOwnedBy("sessions"),
+	"owed_results":                    cascadeOwnedBy("sessions"),
 	"worker_dependencies":             cascadeOwnedBy("workers"),
 	"worker_messages":                 cascadeOwnedBy("workers"),
 	"worker_message_deliveries":       cascadeOwnedBy("workers"),
@@ -266,5 +264,4 @@ var tableLifetimes = map[string]tableLifetime{
 	"watch_deliveries":                cascadeOwnedBy("sessions"),
 	"watch_wait_selections":           cascadeOwnedBy("wait_leases"),
 	"watch_session_state":             cascadeOwnedBy("sessions"),
-	"watch_presentation_claims":       cascadeOwnedBy("sessions"),
 }

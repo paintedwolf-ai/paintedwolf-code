@@ -200,6 +200,17 @@ func (q *SQLQueue) RequestCancellation(ctx context.Context, jobID string) (bool,
 	return n == 1, err
 }
 
+func (q *SQLQueue) TurnLostAgain(ctx context.Context, jobID string) (bool, error) {
+	lost, err := q.store.queries.WorkerJobTurnLostAgain(ctx, jobID)
+	return lost != 0, err
+}
+
+func (q *SQLQueue) RecordCoordinatorStop(ctx context.Context, jobID string) error {
+	return q.Branches.retryOnFullDisk(func() error {
+		return q.store.queries.RecordCoordinatorStop(ctx, jobID)
+	})
+}
+
 // RequestClaimCancellation preserves a stopped attempt when runtime cleanup must be retried.
 func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
 	if claimed == nil || claimed.ClaimToken == "" {

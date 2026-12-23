@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -321,32 +322,14 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 		_ = tx.Rollback()
 		t.Fatalf("post-prune counts: current_epoch=%d (want 3), old_audited=%d (want 1)", curCount, oldAuditedCount)
 	}
-	// Verify pending presentation reservation keyed on private EventOccurrence(global_seq)
-	// survives pruning regardless of visibility basis.
-	pinnedEv, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "notice", TaskID: "job-1", Round: 1, SourceRecordID: "pinned-res-1",
-	})
-	if err != nil {
-		_ = tx.Rollback()
-		testutil.FailErr(t, "append pinned event", err)
-	}
-	if _, err := questionledgers.ArbitratePresentation(ctx, tx, questionledgers.EventOccurrence(pinnedEv.GlobalSeq), "coord-1", questionledgers.Claimant{
-		Kind: questionledgers.ClaimantAmbientPending,
-		ID:   "fallback_kick",
-	}); err != nil {
-		_ = tx.Rollback()
-		testutil.FailErr(t, "reserve pinned event", err)
-	}
 	// A completion still to be presented keeps the events of its task.
 	seedWorkerJobTx(t, tx, "job-unpresented", "coord-1")
 	unpresented, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind: "worker_finished", TaskID: "job-unpresented", SourceRecordID: "unpresented-1", TaskOutcome: "succeeded",
 	})
 	testutil.FailErr(t, "append unpresented completion", err)
-	occ, claimID, err := questionledgers.TaskOccurrence(questionledgers.TaskPresentationWorkerTerminal, "job-unpresented")
-	testutil.FailErr(t, "name unpresented completion", err)
-	_, err = questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{Kind: questionledgers.ClaimantAmbient, ID: claimID})
-	testutil.FailErr(t, "reserve unpresented completion", err)
+	testutil.FailErr(t, "open unpresented completion", owedresults.OpenTx(ctx, tx, "coord-1",
+		owedresults.Occurrence{Kind: owedresults.KindWorkerResult, SourceID: "job-unpresented", Attempt: 1}, time.Now()))
 	for i := 0; i < 4; i++ {
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 			Kind: "notice", TaskID: "job-1", Round: 1, SourceRecordID: fmt.Sprintf("after-pin-%d", i),
@@ -357,118 +340,12 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 	}
 	if _, err := questionledgers.PruneSettledEventsTx(ctx, tx, "coord-1", questionledgers.RetentionOptions{Limit: 1}); err != nil {
 		_ = tx.Rollback()
-		testutil.FailErr(t, "prune with reservation", err)
-	}
-	var pinnedStill int
-	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, pinnedEv.GlobalSeq).Scan(&pinnedStill)
-	if pinnedStill != 1 {
-		_ = tx.Rollback()
-		t.Fatalf("reserved event global_seq=%d was dropped by pruning", pinnedEv.GlobalSeq)
+		testutil.FailErr(t, "prune with an owed result", err)
 	}
 	var unpresentedStill int
 	testutil.FailErr(t, "count unpresented completion", tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, unpresented.GlobalSeq).Scan(&unpresentedStill))
 	if unpresentedStill != 1 {
 		t.Fatal("the completion still to be presented was dropped by pruning")
-	}
-	if err := tx.Commit(); err != nil {
-		testutil.FailErr(t, "commit", err)
-	}
-}
-
-func TestPresentationArbiterHostOnlyPrimaryAndAgentReferenceMatches(t *testing.T) {
-	ctx := context.Background()
-	store := openLedgerTestDB(t)
-	seedSession(t, store, "coord-1", "")
-	seedSession(t, store, "coord-2", "")
-
-	occ := questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "job-42"}
-
-	tx, err := store.BeginTx(ctx, nil)
-	if err != nil {
-		testutil.FailErr(t, "begin tx", err)
-	}
-
-	// Control: an agent watch attempting to claim primary presentation is refused.
-	_, err = questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
-		Kind: questionledgers.ClaimantAgentWatch,
-		ID:   "watch-agent-1",
-	})
-	if !errors.Is(err, questionledgers.ErrAgentPrimaryClaimRefused) {
-		t.Fatalf("agent primary claim err = %v, want ErrAgentPrimaryClaimRefused", err)
-	}
-
-	// Empty initial claimant ID is rejected (fail closed).
-	if _, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
-		Kind: questionledgers.ClaimantAmbientPending,
-		ID:   "",
-	}); !errors.Is(err, questionledgers.ErrClaimantIDRequired) {
-		t.Fatalf("empty initial claimant err = %v, want ErrClaimantIDRequired", err)
-	}
-
-	// Ambient pending reservation converts to host plan and suppresses ambient.
-	res, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
-		Kind: questionledgers.ClaimantAmbientPending,
-		ID:   "fallback_kick",
-	})
-	if err != nil || !res.Granted {
-		t.Fatalf("ambient_pending reserve = (%+v, %v), want Granted=true", res, err)
-	}
-	planRes, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
-		Kind:      questionledgers.ClaimantHostPlan,
-		ID:        "promotion_pending",
-		ReceiptID: "rcpt-plan-1",
-	})
-	if err != nil || !planRes.Granted || !planRes.SuppressedAmbient || planRes.ClaimGeneration <= res.ClaimGeneration {
-		t.Fatalf("host_plan claim = (%+v, %v), want Granted=true SuppressedAmbient=true bumped generation", planRes, err)
-	}
-	// Stale acknowledgment from the pre-transfer ambient owner is rejected.
-	if err := questionledgers.MarkPresentedTx(ctx, tx, res.ArbitrationID, res.Owner(), "rcpt-stale-ambient"); !errors.Is(err, questionledgers.ErrPresentationOwnershipLost) {
-		t.Fatalf("stale pre-transfer ack err = %v, want ErrPresentationOwnershipLost", err)
-	}
-	if err := questionledgers.MarkPresentedTx(ctx, tx, planRes.ArbitrationID, planRes.Owner(), "rcpt-plan-1"); err != nil {
-		testutil.FailErr(t, "mark presented", err)
-	}
-
-	// Second primary claim for the same destination is denied.
-	dupRes, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
-		Kind: questionledgers.ClaimantAmbient,
-		ID:   "ambient-dup",
-	})
-	if err != nil || dupRes.Granted || dupRes.State != questionledgers.PresentationPresented {
-		t.Fatalf("duplicate primary claim = (%+v, %v), want Granted=false State=presented", dupRes, err)
-	}
-
-	// Independent destination gets its own primary presentation.
-	otherRes, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-2", questionledgers.Claimant{
-		Kind: questionledgers.ClaimantAmbient,
-		ID:   "ambient-coord-2",
-	})
-	if err != nil || !otherRes.Granted {
-		t.Fatalf("second destination claim = (%+v, %v), want Granted=true", otherRes, err)
-	}
-
-	// Agent watch records a reference match without affecting primary presentation.
-	matchID, err := questionledgers.RecordReferenceMatchTx(ctx, tx, questionledgers.ReferenceMatchInput{
-		Occurrence:           occ,
-		DestinationSessionID: "coord-1",
-		WatchID:              "watch-agent-1",
-		PresentationID:       planRes.ArbitrationID,
-		ProjectedRowsJSON:    `[{"id":"job-42"}]`,
-		CausalAncestry:       []string{"watch-agent-1"},
-	})
-	if err != nil || matchID == "" {
-		t.Fatalf("record reference match = (%q, %v), want non-empty matchID", matchID, err)
-	}
-
-	// Verify arbiter wrote nothing to worker_outcome_deliveries or worker_result_dispositions.
-	for _, tbl := range []string{"worker_outcome_deliveries", "worker_result_dispositions"} {
-		var count int
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tbl).Scan(&count); err != nil {
-			testutil.FailErr(t, "check "+tbl, err)
-		}
-		if count != 0 {
-			t.Fatalf("presentation arbiter mutated %s: count=%d, want 0", tbl, count)
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		testutil.FailErr(t, "commit", err)
@@ -511,138 +388,14 @@ func TestDecisionLogRollbackAtomicity(t *testing.T) {
 	}
 }
 
-func TestArbiterGuardedSameClaimantRecoverySingleAckAndSessionDeletion(t *testing.T) {
+func TestSessionDeletionLeavesNoOrphanedEvents(t *testing.T) {
 	ctx := context.Background()
 	store := openLedgerTestDB(t)
 	seedSession(t, store, "coord-1", "")
 	seedSession(t, store, "worker-1", "coord-1")
 	seedWorkerJob(t, store, "job-rec", "coord-1", "worker-1")
-
 	tx, err := store.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin tx", err)
-	occ := questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "worker_terminal:job-rec"}
-
-	// 1. Claimant reserves presentation, then crashes before MarkPresentedTx.
-	first, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
-		Kind:      questionledgers.ClaimantAmbient,
-		ID:        "worker_outcome:job-rec",
-		ReceiptID: "rcpt-initial",
-	})
-	testutil.FailErr(t, "initial reserve", err)
-	if !first.Granted || first.Recovered {
-		t.Fatalf("initial reserve = %+v, want Granted=true Recovered=false", first)
-	}
-
-	// 2. Different claimant is denied, empty claimant ID returns ErrClaimantIDRequired,
-	// and a concurrent live callback without AllowRecovery is denied.
-	other, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
-		Kind: questionledgers.ClaimantAmbient,
-		ID:   "other_claimant",
-	})
-	testutil.FailErr(t, "other claimant denied", err)
-	if other.Granted {
-		t.Fatalf("other claimant must not steal reservation: %+v", other)
-	}
-	if _, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
-		Kind: questionledgers.ClaimantAmbient,
-		ID:   "",
-	}); !errors.Is(err, questionledgers.ErrClaimantIDRequired) {
-		t.Fatalf("empty claimant ID err = %v, want ErrClaimantIDRequired", err)
-	}
-	concurrentLive, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
-		Kind:      questionledgers.ClaimantAmbient,
-		ID:        "worker_outcome:job-rec",
-		ReceiptID: "rcpt-initial",
-	})
-	testutil.FailErr(t, "concurrent live callback denied", err)
-	if concurrentLive.Granted {
-		t.Fatalf("concurrent live callback without AllowRecovery must be denied: %+v", concurrentLive)
-	}
-
-	// 3. Recovery with a changed receipt is rejected; recovery with the matching
-	// receipt bumps claim_generation and fences the stale first owner.
-	if _, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
-		Kind:          questionledgers.ClaimantAmbient,
-		ID:            "worker_outcome:job-rec",
-		ReceiptID:     "rcpt-changed-mismatch",
-		AllowRecovery: true,
-	}); !errors.Is(err, questionledgers.ErrPresentationReceiptMismatch) {
-		t.Fatalf("changed receipt recovery err = %v, want ErrPresentationReceiptMismatch", err)
-	}
-	rec, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
-		Kind:          questionledgers.ClaimantAmbient,
-		ID:            "worker_outcome:job-rec",
-		ReceiptID:     "rcpt-initial",
-		AllowRecovery: true,
-	})
-	testutil.FailErr(t, "same-claimant recovery", err)
-	if !rec.Granted || !rec.Recovered || rec.ArbitrationID != first.ArbitrationID || rec.ClaimGeneration != first.ClaimGeneration+1 {
-		t.Fatalf("same-claimant recovery = %+v, want Granted=true Recovered=true bumped generation", rec)
-	}
-	if err := questionledgers.MarkPresentedTx(ctx, tx, first.ArbitrationID, first.Owner(), "rcpt-stale"); !errors.Is(err, questionledgers.ErrPresentationOwnershipLost) {
-		t.Fatalf("stale pre-recovery ack err = %v, want ErrPresentationOwnershipLost", err)
-	}
-
-	// 4. Single acknowledgment: first MarkPresentedTx with current owner succeeds;
-	// second returns ErrPresentationAlreadyAcknowledged and preserves the first receipt.
-	testutil.FailErr(t, "first MarkPresentedTx", questionledgers.MarkPresentedTx(ctx, tx, rec.ArbitrationID, rec.Owner(), "rcpt-final-1"))
-	err = questionledgers.MarkPresentedTx(ctx, tx, rec.ArbitrationID, rec.Owner(), "rcpt-overwrite-attempt")
-	if !errors.Is(err, questionledgers.ErrPresentationAlreadyAcknowledged) {
-		t.Fatalf("second MarkPresentedTx err = %v, want ErrPresentationAlreadyAcknowledged", err)
-	}
-	if err := questionledgers.MarkPresentedTx(ctx, tx, "missing-arb-id", rec.Owner(), "rcpt"); !errors.Is(err, questionledgers.ErrArbitrationNotFound) {
-		t.Fatalf("missing arbitration err = %v, want ErrArbitrationNotFound", err)
-	}
-	var storedReceipt string
-	testutil.FailErr(t, "read stored receipt", tx.QueryRowContext(ctx,
-		`SELECT receipt_id FROM presentation_arbitrations WHERE arbitration_id = ?`, rec.ArbitrationID).Scan(&storedReceipt))
-	if storedReceipt != "rcpt-final-1" {
-		t.Fatalf("stored receipt = %q, want rcpt-final-1", storedReceipt)
-	}
-
-	// 5. Durable admission recovery settles a reserved row without re-delivery.
-	occDur := questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "worker_terminal:job-durable"}
-	durClaimant := questionledgers.Claimant{
-		Kind:      questionledgers.ClaimantAmbient,
-		ID:        "worker_outcome:job-durable",
-		ReceiptID: "rcpt-durable-1",
-	}
-	durRes, err := questionledgers.ArbitratePresentation(ctx, tx, occDur, "coord-1", durClaimant)
-	testutil.FailErr(t, "reserve durable occ", err)
-	if !durRes.Granted {
-		t.Fatalf("durable reserve = %+v, want Granted=true", durRes)
-	}
-	confirmed, err := questionledgers.ConfirmDurableAdmissionTx(ctx, tx, occDur, "coord-1", durClaimant, "rcpt-durable-1")
-	testutil.FailErr(t, "confirm durable admission", err)
-	if !confirmed {
-		t.Fatalf("ConfirmDurableAdmissionTx = false, want true")
-	}
-	var durState, durReceipt string
-	testutil.FailErr(t, "read durable row", tx.QueryRowContext(ctx,
-		`SELECT state, receipt_id FROM presentation_arbitrations WHERE arbitration_id = ?`, durRes.ArbitrationID).Scan(&durState, &durReceipt))
-	if durState != string(questionledgers.PresentationPresented) || durReceipt != "rcpt-durable-1" {
-		t.Fatalf("durable row = (%q, %q), want (presented, rcpt-durable-1)", durState, durReceipt)
-	}
-
-	// Same claimant retry AFTER acknowledgment is denied.
-	afterAck, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
-		Kind: questionledgers.ClaimantAmbient,
-		ID:   "worker_outcome:job-rec",
-	})
-	testutil.FailErr(t, "retry after ack", err)
-	if afterAck.Granted || afterAck.State != questionledgers.PresentationPresented {
-		t.Fatalf("retry after ack = %+v, want Granted=false State=presented", afterAck)
-	}
-
-	// Record an event and reference match for coord-1, then delete coord-1 and
-	// verify session deletion cascades arbiter rows and cleans orphaned events.
-	_, err = questionledgers.RecordReferenceMatchTx(ctx, tx, questionledgers.ReferenceMatchInput{
-		Occurrence:           occ,
-		DestinationSessionID: "coord-1",
-		WatchID:              "w-del-1",
-		PresentationID:       rec.ArbitrationID,
-	})
-	testutil.FailErr(t, "record reference match", err)
 	_, err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "notice",
 		TaskID:         "job-rec",
@@ -660,7 +413,7 @@ func TestArbiterGuardedSameClaimantRecoverySingleAckAndSessionDeletion(t *testin
 	if cleaned != 1 {
 		t.Fatalf("cleaned orphaned events = %d, want 1", cleaned)
 	}
-	for _, tbl := range []string{"presentation_arbitrations", "presentation_reference_matches", "event_log_audience", "event_log"} {
+	for _, tbl := range []string{"event_log_audience", "event_log"} {
 		var n int
 		testutil.FailErr(t, "count "+tbl, delTx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tbl).Scan(&n))
 		if n != 0 {

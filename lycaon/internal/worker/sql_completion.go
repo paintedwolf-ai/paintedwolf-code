@@ -96,7 +96,11 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	if attemptRows != 1 {
 		return JobCompletion{}, fmt.Errorf("running worker %s missing active attempt", id)
 	}
-	if !suspended {
+	if suspended {
+		if err := openQuestionTx(ctx, q, tx, id); err != nil {
+			return JobCompletion{}, err
+		}
+	} else {
 		resultID := uuid.NewString()
 		if err := q.InsertWorkerResult(ctx, db.InsertWorkerResultParams{
 			ID: resultID, WorkerJobID: id, Status: "complete", ResultJson: resultJSON,

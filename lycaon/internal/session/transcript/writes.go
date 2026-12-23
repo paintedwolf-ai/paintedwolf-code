@@ -2,12 +2,23 @@ package transcript
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (m *Service) Append(ctx context.Context, sessionID string, msgs ...api.Message) error {
+	return m.append(ctx, sessionID, msgs, nil)
+}
+
+// AppendWith appends msgs in one transaction with commit; an error from commit
+// writes neither.
+func (m *Service) AppendWith(ctx context.Context, sessionID string, commit func(*sql.Tx) error, msgs ...api.Message) error {
+	return m.append(ctx, sessionID, msgs, commit)
+}
+
+func (m *Service) append(ctx context.Context, sessionID string, msgs []api.Message, commit func(*sql.Tx) error) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) {
 		return fmt.Errorf("session store not configured")
 	}
@@ -19,9 +30,16 @@ func (m *Service) Append(ctx context.Context, sessionID string, msgs ...api.Mess
 		return err
 	}
 	if m.workflows != nil {
-		err = m.workflows.Transcript.StampAndAppendMessages(ctx, sessionID, stamped...)
-	} else {
+		if err := m.workflows.Transcript.StampMessages(ctx, sessionID, stamped); err != nil {
+			return err
+		}
+	}
+	if commit == nil {
 		err = m.transcriptStore.AppendMessages(ctx, sessionID, stamped...)
+	} else {
+		err = m.transcriptStore.AppendMessagesWith(ctx, sessionID, func(tx *sql.Tx) ([]api.Message, error) {
+			return stamped, commit(tx)
+		})
 	}
 	if err != nil {
 		return err

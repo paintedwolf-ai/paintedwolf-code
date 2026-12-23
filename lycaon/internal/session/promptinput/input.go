@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -48,6 +49,9 @@ type Input struct {
 	// Continuation delivers explicit user direction inside the open visible turn.
 	Continuation bool                `json:"continuation,omitempty"`
 	Recovery     *api.PromptRecovery `json:"recovery,omitempty"`
+	// ShowsResults names, by kind, the finished sources whose report the text
+	// carries. Recording the text closes what the session is owed for them.
+	ShowsResults map[owedresults.Kind][]string `json:"shows_results,omitempty"`
 }
 
 // ReadJournal restores the input for replay or asks for re-entry on a new device.

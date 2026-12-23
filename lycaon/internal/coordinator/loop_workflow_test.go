@@ -164,7 +164,7 @@ func TestLoopShouldLoopWakeIgnoresApprovePhaseName(t *testing.T) {
 	}
 }
 
-func TestLoopScheduleLegFinished(t *testing.T) {
+func TestLoopQueuesGuidanceWhileBusy(t *testing.T) {
 	engine := loopwake.NewLoopEngine()
 	kicked := false
 	deps := loopwake.LoopDeps{
@@ -181,9 +181,9 @@ func TestLoopScheduleLegFinished(t *testing.T) {
 	})
 	deps.QueueInform = func(context.Context, string, anchor.ID, anchor.Envelope) { kicked = true }
 	engine.SetDeps(deps)
-	engine.Nudges.NudgeLegFinished(context.Background(), "s1", "leg-1", anchor.Envelope{})
+	engine.Nudges.Nudge(context.Background(), "s1", anchor.FeedbackPending, anchor.FeedbackPending, "", anchor.Envelope{})
 	if !kicked {
-		t.Fatal("expected leg finished kick while session busy")
+		t.Fatal("expected queued guidance while session busy")
 	}
 }
 

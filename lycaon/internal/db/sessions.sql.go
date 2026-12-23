@@ -1094,11 +1094,31 @@ func (q *Queries) InsertSessionEntry(ctx context.Context, arg InsertSessionEntry
 	return err
 }
 
+const interruptLostTurnSubmissions = `-- name: InterruptLostTurnSubmissions :exec
+UPDATE prompt_submissions
+SET status = 'interrupted', completed_at = ?, error = 'host stopped during prompt execution'
+WHERE status IN ('queued', 'running') AND origin = 'user' AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.status = 'interrupted' AND turn.stopped_by = 'app_loss'
+)
+`
+
+// The prompts of a turn that recovery left to the person do not run again.
+func (q *Queries) InterruptLostTurnSubmissions(ctx context.Context, completedAt sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, interruptLostTurnSubmissions, completedAt)
+	return err
+}
+
 const interruptRecoveringHostPromptSubmissions = `-- name: InterruptRecoveringHostPromptSubmissions :exec
 UPDATE prompt_submissions
 SET status = 'interrupted', error = 'host stopped during a host-initiated turn',
     completed_at = ?
-WHERE status IN ('queued', 'running') AND origin != 'user'
+WHERE status IN ('queued', 'running') AND origin != 'user' AND NOT EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.origin = 'loop_wake' AND turn.status = 'recovering'
+)
 `
 
 func (q *Queries) InterruptRecoveringHostPromptSubmissions(ctx context.Context, completedAt sql.NullString) error {
@@ -1629,105 +1649,6 @@ func (q *Queries) ListPromptAttachmentReclaimCandidates(ctx context.Context, arg
 	return items, nil
 }
 
-const listQueuedUserPromptSubmissionIDs = `-- name: ListQueuedUserPromptSubmissionIDs :many
-SELECT id FROM prompt_submissions
-WHERE status = 'queued' AND origin = 'user'
-ORDER BY session_id, admission_seq
-`
-
-func (q *Queries) ListQueuedUserPromptSubmissionIDs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listQueuedUserPromptSubmissionIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listQueuedUserPromptSubmissionsBySession = `-- name: ListQueuedUserPromptSubmissionsBySession :many
-SELECT id, session_id, admission_seq, project_id, input_digest, input_json, status,
-       COALESCE(claim_token, '') AS claim_token,
-       COALESCE(result_json, '') AS result_json,
-       error, error_code, created_at, started_at, completed_at, origin,
-       COALESCE(submitted_by, '') AS submitted_by
-FROM prompt_submissions
-WHERE session_id = ? AND status = 'queued' AND origin = 'user'
-ORDER BY admission_seq
-`
-
-type ListQueuedUserPromptSubmissionsBySessionRow struct {
-	ID           string         `json:"id"`
-	SessionID    string         `json:"session_id"`
-	AdmissionSeq int64          `json:"admission_seq"`
-	ProjectID    string         `json:"project_id"`
-	InputDigest  string         `json:"input_digest"`
-	InputJson    string         `json:"input_json"`
-	Status       string         `json:"status"`
-	ClaimToken   string         `json:"claim_token"`
-	ResultJson   string         `json:"result_json"`
-	Error        string         `json:"error"`
-	ErrorCode    string         `json:"error_code"`
-	CreatedAt    string         `json:"created_at"`
-	StartedAt    sql.NullString `json:"started_at"`
-	CompletedAt  sql.NullString `json:"completed_at"`
-	Origin       string         `json:"origin"`
-	SubmittedBy  string         `json:"submitted_by"`
-}
-
-func (q *Queries) ListQueuedUserPromptSubmissionsBySession(ctx context.Context, sessionID string) ([]ListQueuedUserPromptSubmissionsBySessionRow, error) {
-	rows, err := q.db.QueryContext(ctx, listQueuedUserPromptSubmissionsBySession, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListQueuedUserPromptSubmissionsBySessionRow
-	for rows.Next() {
-		var i ListQueuedUserPromptSubmissionsBySessionRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.SessionID,
-			&i.AdmissionSeq,
-			&i.ProjectID,
-			&i.InputDigest,
-			&i.InputJson,
-			&i.Status,
-			&i.ClaimToken,
-			&i.ResultJson,
-			&i.Error,
-			&i.ErrorCode,
-			&i.CreatedAt,
-			&i.StartedAt,
-			&i.CompletedAt,
-			&i.Origin,
-			&i.SubmittedBy,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRewindOperationsForRecovery = `-- name: ListRewindOperationsForRecovery :many
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
        COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
@@ -1822,6 +1743,112 @@ func (q *Queries) ListRewindOperationsForRecoverySession(ctx context.Context, se
 			&i.Error,
 			&i.ResponseJson,
 			&i.CheckpointAnchorIdsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunnablePromptSubmissionIDs = `-- name: ListRunnablePromptSubmissionIDs :many
+SELECT id FROM prompt_submissions
+WHERE prompt_submissions.status = 'queued' AND (prompt_submissions.origin = 'user' OR (prompt_submissions.origin = 'loop_wake' AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id AND turn.status = 'recovering')))
+ORDER BY session_id, admission_seq
+`
+
+// Person prompts, and host turns that recovery runs again.
+func (q *Queries) ListRunnablePromptSubmissionIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listRunnablePromptSubmissionIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunnablePromptSubmissionsBySession = `-- name: ListRunnablePromptSubmissionsBySession :many
+SELECT id, session_id, admission_seq, project_id, input_digest, input_json, status,
+       COALESCE(claim_token, '') AS claim_token,
+       COALESCE(result_json, '') AS result_json,
+       error, error_code, created_at, started_at, completed_at, origin,
+       COALESCE(submitted_by, '') AS submitted_by
+FROM prompt_submissions
+WHERE prompt_submissions.session_id = ? AND prompt_submissions.status = 'queued' AND (prompt_submissions.origin = 'user' OR (prompt_submissions.origin = 'loop_wake' AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id AND turn.status = 'recovering')))
+ORDER BY admission_seq
+`
+
+type ListRunnablePromptSubmissionsBySessionRow struct {
+	ID           string         `json:"id"`
+	SessionID    string         `json:"session_id"`
+	AdmissionSeq int64          `json:"admission_seq"`
+	ProjectID    string         `json:"project_id"`
+	InputDigest  string         `json:"input_digest"`
+	InputJson    string         `json:"input_json"`
+	Status       string         `json:"status"`
+	ClaimToken   string         `json:"claim_token"`
+	ResultJson   string         `json:"result_json"`
+	Error        string         `json:"error"`
+	ErrorCode    string         `json:"error_code"`
+	CreatedAt    string         `json:"created_at"`
+	StartedAt    sql.NullString `json:"started_at"`
+	CompletedAt  sql.NullString `json:"completed_at"`
+	Origin       string         `json:"origin"`
+	SubmittedBy  string         `json:"submitted_by"`
+}
+
+// What the session's queue runs next: person prompts, and host turns that
+// recovery runs again.
+func (q *Queries) ListRunnablePromptSubmissionsBySession(ctx context.Context, sessionID string) ([]ListRunnablePromptSubmissionsBySessionRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRunnablePromptSubmissionsBySession, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRunnablePromptSubmissionsBySessionRow
+	for rows.Next() {
+		var i ListRunnablePromptSubmissionsBySessionRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.AdmissionSeq,
+			&i.ProjectID,
+			&i.InputDigest,
+			&i.InputJson,
+			&i.Status,
+			&i.ClaimToken,
+			&i.ResultJson,
+			&i.Error,
+			&i.ErrorCode,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Origin,
+			&i.SubmittedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -3334,6 +3361,23 @@ func (q *Queries) PromptAttachmentBlobRetained(ctx context.Context, arg PromptAt
 	var retained int64
 	err := row.Scan(&retained)
 	return retained, err
+}
+
+const requeueRecoveringHostPromptSubmissions = `-- name: RequeueRecoveringHostPromptSubmissions :exec
+UPDATE prompt_submissions
+SET status = 'queued', claim_token = NULL, started_at = NULL,
+    error = '', error_code = '', completed_at = NULL
+WHERE origin = 'loop_wake' AND status IN ('queued', 'running', 'interrupted') AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.origin = 'loop_wake' AND turn.status = 'recovering'
+)
+`
+
+// A recovering host turn runs again from the receipt that started it.
+func (q *Queries) RequeueRecoveringHostPromptSubmissions(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, requeueRecoveringHostPromptSubmissions)
+	return err
 }
 
 const requeueRunningUserPromptSubmissions = `-- name: RequeueRunningUserPromptSubmissions :exec

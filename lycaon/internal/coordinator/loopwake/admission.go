@@ -27,6 +27,7 @@ type Admission struct {
 	Turns           *HostTurns
 	Nudges          *Nudges
 	Facts           *SessionFacts
+	Owed            *OwedTurns
 }
 
 func (l *Admission) setDeps(deps AdmissionDeps) { l.depsMu.Lock(); l.deps = deps; l.depsMu.Unlock() }
@@ -52,7 +53,9 @@ func (l *Admission) BeginPromptExecution(ctx context.Context, sessionID string) 
 		if !l.promptExecution.CompareAndDelete(sessionID, token) {
 			return
 		}
-		l.Nudges.schedulePendingDrain(context.WithoutCancel(ctx), sessionID, true)
+		ctx := context.WithoutCancel(ctx)
+		l.Owed.askAfterTurn(ctx, sessionID)
+		l.Nudges.schedulePendingDrain(ctx, sessionID, true)
 	}
 }
 func (l *Admission) PromptExecutionActive(sessionID string) bool {

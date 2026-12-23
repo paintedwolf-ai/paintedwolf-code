@@ -3,21 +3,17 @@ package worker
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"sync/atomic"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type proofCountSessions struct {
 	proofCalls    atomic.Int32
-	nudgeCalls    atomic.Int32
 	terminalCalls atomic.Int32
 	armedJobs     []string
-	shouldNudge   bool
 	proofErr      error
 }
 
@@ -63,22 +59,6 @@ func (s *proofCountSessions) Terminal(context.Context, string, string) {
 	s.terminalCalls.Add(1)
 }
 
-func (s *proofCountSessions) NudgeLegFinished(context.Context, string, string, anchor.Envelope) *actionoutcome.Ticket {
-	return nil
-}
-
-func (s *proofCountSessions) ShouldNudge(context.Context, string, string, string) bool {
-	return s.shouldNudge
-}
-
-func (s *proofCountSessions) AfterTerminal(context.Context, string, string, anchor.Envelope) {
-	s.nudgeCalls.Add(1)
-}
-
-func (s *proofCountSessions) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
-}
-
 func (s *proofCountSessions) Arm(_ context.Context, _ string, jobID string) {
 	s.armedJobs = append(s.armedJobs, jobID)
 }
@@ -97,8 +77,8 @@ func TestOnlyCompletedWorkArmsTheProgressLatch(t *testing.T) {
 		{"cancelled", false},
 	} {
 		t.Run(tc.status, func(t *testing.T) {
-			sessions := &proofCountSessions{shouldNudge: true}
-			bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+			sessions := &proofCountSessions{}
+			bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Closure: sessions}
 			if err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: tc.status}); err != nil {
 				t.Fatalf("OnWorkerComplete: %v", err)
 			}
@@ -107,8 +87,8 @@ func TestOnlyCompletedWorkArmsTheProgressLatch(t *testing.T) {
 			}
 		})
 	}
-	sessions := &proofCountSessions{shouldNudge: true}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+	sessions := &proofCountSessions{}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Closure: sessions}
 	if err := bridge.OnWorkerFailed(t.Context(), "job-1", errors.New("provider failed")); err != nil {
 		t.Fatalf("OnWorkerFailed: %v", err)
 	}
@@ -118,8 +98,8 @@ func TestOnlyCompletedWorkArmsTheProgressLatch(t *testing.T) {
 }
 
 func TestOnWorkerCompleteRecordsTerminalProofOnce(t *testing.T) {
-	sessions := &proofCountSessions{shouldNudge: true}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+	sessions := &proofCountSessions{}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Closure: sessions}
 	ctx := context.Background()
 	result := api.WorkerResult{Status: "complete"}
 	if err := bridge.OnWorkerComplete(ctx, "job-1", result); err != nil {
@@ -128,16 +108,13 @@ func TestOnWorkerCompleteRecordsTerminalProofOnce(t *testing.T) {
 	if got := sessions.proofCalls.Load(); got != 1 {
 		t.Fatalf("RecordWorkerTerminalProofAfterQueueComplete calls = %d want 1", got)
 	}
-	if got := sessions.nudgeCalls.Load(); got != 1 {
-		t.Fatalf("coordinator nudge calls = %d want 1", got)
-	}
 }
 
-func TestOnWorkerCompleteDefersWakeWhenProofFails(t *testing.T) {
+func TestOnWorkerCompleteStopsBeforeInnerWhenProofFails(t *testing.T) {
 	proofErr := errors.New("workflow run revision conflict")
-	sessions := &proofCountSessions{shouldNudge: true, proofErr: proofErr}
+	sessions := &proofCountSessions{proofErr: proofErr}
 	inner := &outcomeCountRecorder{}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions, Inner: inner}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Closure: sessions, Inner: inner}
 	err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: "complete"})
 	if err == nil {
 		t.Fatal("terminal proof failure must still surface as an error")
@@ -148,15 +125,12 @@ func TestOnWorkerCompleteDefersWakeWhenProofFails(t *testing.T) {
 	if got := inner.completeCalls.Load(); got != 0 {
 		t.Fatalf("inner completion calls = %d want 0 before proof settles", got)
 	}
-	if got := sessions.nudgeCalls.Load(); got != 0 {
-		t.Fatalf("coordinator nudge calls = %d want 0 until projection retries", got)
-	}
 }
 
 func TestOnWorkerCompleteStillSettlesInnerRecorderWithoutSessionTask(t *testing.T) {
 	inner := &outcomeCountRecorder{}
 	bridge := &SessionOutcomeBridge{
-		Workers: &noTaskSessions{proofCountSessions: &proofCountSessions{}}, Loop: &noTaskSessions{proofCountSessions: &proofCountSessions{}},
+		Workers: &noTaskSessions{proofCountSessions: &proofCountSessions{}},
 		Results: &noTaskSessions{proofCountSessions: &proofCountSessions{}},
 		Inner:   inner,
 	}
@@ -168,91 +142,13 @@ func TestOnWorkerCompleteStillSettlesInnerRecorderWithoutSessionTask(t *testing.
 	}
 }
 
-func TestOnWorkerCompletePartialWakesCoordinator(t *testing.T) {
-	sessions := &proofCountSessions{shouldNudge: true}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
-	ctx := context.Background()
-	result := api.WorkerResult{Status: "partial"}
-	if err := bridge.OnWorkerComplete(ctx, "job-partial", result); err != nil {
-		t.Fatalf("OnWorkerComplete: %v", err)
-	}
-	if got := sessions.nudgeCalls.Load(); got != 1 {
-		t.Fatalf("coordinator nudge calls = %d want 1 for partial worker", got)
-	}
-}
-
-func TestOnWorkerCompleteCanceledSkipsCoordinatorWake(t *testing.T) {
-	sessions := &proofCountSessions{shouldNudge: true}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
-	ctx := context.Background()
-	result := api.WorkerResult{Status: "canceled"}
-	if err := bridge.OnWorkerComplete(ctx, "job-canceled", result); err != nil {
-		t.Fatalf("OnWorkerComplete: %v", err)
-	}
-	if got := sessions.nudgeCalls.Load(); got != 0 {
-		t.Fatalf("coordinator nudge calls = %d want 0 for canceled worker", got)
-	}
-}
-
-func TestOnWorkerCompleteSkipsNudgeWhenShouldNudgeFalse(t *testing.T) {
-	sessions := &proofCountSessions{shouldNudge: false}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
-	ctx := context.Background()
-	result := api.WorkerResult{Status: "complete"}
-	if err := bridge.OnWorkerComplete(ctx, "job-1", result); err != nil {
-		t.Fatalf("OnWorkerComplete: %v", err)
-	}
-	if got := sessions.proofCalls.Load(); got != 1 {
-		t.Fatalf("proof calls = %d want 1", got)
-	}
-	if got := sessions.nudgeCalls.Load(); got != 0 {
-		t.Fatalf("coordinator nudge calls = %d want 0 when ShouldNudge false", got)
-	}
-}
-
-func TestOnWorkerFailedWakesCoordinator(t *testing.T) {
-	sessions := &proofCountSessions{shouldNudge: true}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
-	ctx := context.Background()
-	if err := bridge.OnWorkerFailed(ctx, "job-dead", errors.New("provider openai-1: openai error 400")); err != nil {
-		t.Fatalf("OnWorkerFailed: %v", err)
-	}
-	if got := sessions.nudgeCalls.Load(); got != 1 {
-		t.Fatalf("coordinator nudge calls = %d want 1 for failed worker", got)
-	}
-}
-
-func TestOnWorkerFailedCancelSkipsCoordinatorWake(t *testing.T) {
-	sessions := &proofCountSessions{shouldNudge: true}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
-	ctx := context.Background()
-	if err := bridge.OnWorkerFailed(ctx, "job-cancel", context.Canceled); err != nil {
-		t.Fatalf("OnWorkerFailed: %v", err)
-	}
-	if got := sessions.nudgeCalls.Load(); got != 0 {
-		t.Fatalf("coordinator nudge calls = %d want 0 for canceled worker", got)
-	}
-}
-
-func TestOnWorkerFailedSkipsNudgeWhenShouldNudgeFalse(t *testing.T) {
-	sessions := &proofCountSessions{shouldNudge: false}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
-	ctx := context.Background()
-	if err := bridge.OnWorkerFailed(ctx, "job-dead", errors.New("host death")); err != nil {
-		t.Fatalf("OnWorkerFailed: %v", err)
-	}
-	if got := sessions.nudgeCalls.Load(); got != 0 {
-		t.Fatalf("coordinator nudge calls = %d want 0 when ShouldNudge false", got)
-	}
-}
-
 func TestOnWorkerCompleteRecordsProofForDelegationLeg(t *testing.T) {
-	sessions := &proofCountSessions{shouldNudge: true}
+	sessions := &proofCountSessions{}
 	leg := &legSessions{
 		proofCountSessions: sessions,
 		legID:              "leg-1",
 	}
-	bridge := &SessionOutcomeBridge{Workers: leg, Loop: leg, Results: leg, State: leg, Closure: leg}
+	bridge := &SessionOutcomeBridge{Workers: leg, Results: leg, Closure: leg}
 	ctx := context.Background()
 	result := api.WorkerResult{Status: "complete"}
 	if err := bridge.OnWorkerComplete(ctx, "job-2", result); err != nil {

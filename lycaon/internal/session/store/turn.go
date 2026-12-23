@@ -24,6 +24,20 @@ const (
 	TurnStatusInterrupted TurnStatus = "interrupted"
 )
 
+// TurnStop is what stopped an interrupted turn. It is empty for a turn that was
+// not stopped and when the source is not known.
+type TurnStop string
+
+const (
+	// TurnStopPerson is a person's stop.
+	TurnStopPerson TurnStop = "person"
+	// TurnStopAppExit is the app shutting down in order.
+	TurnStopAppExit TurnStop = "app_exit"
+	// TurnStopAppLoss is the app ending without shutting down. Only recovery
+	// writes it.
+	TurnStopAppLoss TurnStop = "app_loss"
+)
+
 // TurnPhase is the last durable restart boundary reached by an attempt.
 type TurnPhase string
 

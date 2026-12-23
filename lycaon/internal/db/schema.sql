@@ -1280,7 +1280,11 @@ CREATE TABLE IF NOT EXISTS turns (
     -- When the turn last did durable work: its start, a checkpoint, or its
     -- finish. Recovery and resume fence the head without moving it, so an
     -- abandoned turn clock stops where the work stopped.
-    progressed_at TEXT NOT NULL
+    progressed_at TEXT NOT NULL,
+    -- What stopped an interrupted turn; '' when it was something else or is not known.
+    stopped_by TEXT NOT NULL DEFAULT '' CHECK (stopped_by IN ('', 'person', 'app_exit', 'app_loss')),
+    -- 1 once the turn was recovered from an app that ended without exiting.
+    loss_recovered INTEGER NOT NULL DEFAULT 0 CHECK (loss_recovered IN (0, 1))
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_turns_session_created
@@ -1954,7 +1958,9 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     cancel_requested_at TEXT,
     merge_claim_token TEXT,
     merge_heartbeat_at TEXT,
-    merge_lease_expires_at TEXT
+    merge_lease_expires_at TEXT,
+    -- 1 when the coordinator itself asked for the cancellation, so the result is no news to it.
+    canceled_by_coordinator INTEGER NOT NULL DEFAULT 0 CHECK (canceled_by_coordinator IN (0, 1))
 ) STRICT;
 
 CREATE INDEX idx_worker_jobs_cancellation ON worker_jobs(status, lease_expires_at)
@@ -5328,22 +5334,6 @@ CREATE TABLE watch_session_state (
     queued_wake_batch_id TEXT
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE watch_presentation_claims (
-    claim_id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
-    destination_scope TEXT NOT NULL CHECK (destination_scope != ''),
-    producer_occurrence_id TEXT NOT NULL CHECK (producer_occurrence_id != ''),
-    claim_kind TEXT NOT NULL CHECK (claim_kind IN ('direct_wait','watch_evidence','collected_frame','fallback_kick')),
-    state TEXT NOT NULL CHECK (state IN ('queued','admitted')),
-    receipt_id TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    UNIQUE (session_id, destination_scope, producer_occurrence_id)
-) STRICT;
-
-CREATE INDEX idx_watch_presentation_claims_session_fk ON watch_presentation_claims(session_id);
-CREATE INDEX idx_watch_presentation_claims_worker_job_fk ON watch_presentation_claims(worker_job_id);
-
 -- Home submissions: the reserved project, chat and first prompt of each launch.
 CREATE TABLE IF NOT EXISTS home_starts (
     launch_id TEXT PRIMARY KEY,
@@ -5584,50 +5574,25 @@ CREATE INDEX IF NOT EXISTS idx_worker_decision_log_child
 CREATE INDEX IF NOT EXISTS idx_worker_decision_log_job
     ON worker_decision_log(job_id, created_at);
 
--- Transactional presentation arbiter records. Internal only: no relation reads
--- these tables, and presentation never mutates delivery or accounting facts.
-CREATE TABLE IF NOT EXISTS presentation_arbitrations (
-    arbitration_id TEXT PRIMARY KEY CHECK (arbitration_id != ''),
-    occurrence_key TEXT NOT NULL CHECK (occurrence_key != ''),
-    destination_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    state TEXT NOT NULL CHECK (state IN ('observed', 'matched', 'reserved', 'presented')),
-    claimant_kind TEXT NOT NULL CHECK (claimant_kind IN ('ambient_pending', 'ambient', 'host_plan')),
-    claimant_id TEXT NOT NULL CHECK (claimant_id != ''),
-    claim_generation INTEGER NOT NULL DEFAULT 1 CHECK (claim_generation > 0),
-    receipt_id TEXT NOT NULL DEFAULT '',
-    suppressed_by TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    UNIQUE (occurrence_key, destination_session_id)
+-- One finished result a session has not been shown. The row opens with the
+-- fact and closes with the message that shows it; the result itself stays in
+-- its own record.
+CREATE TABLE owed_results (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('worker_result', 'worker_question', 'scan', 'process')),
+    source_id TEXT NOT NULL CHECK (source_id != ''),
+    attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+    opened_at TEXT NOT NULL,
+    -- 0 for a row an upgrade or a rewind left owed: only a turn that starts for
+    -- another reason shows it.
+    starts_turn INTEGER NOT NULL DEFAULT 1 CHECK (starts_turn IN (0, 1)),
+    closed_at TEXT,
+    closed_by TEXT CHECK (closed_by IN ('opening', 'wait', 'read', 'subscription')),
+    -- The message or response that showed the result.
+    closed_ref TEXT CHECK (closed_ref != ''),
+    PRIMARY KEY (session_id, kind, source_id, attempt),
+    CHECK ((closed_at IS NULL) = (closed_by IS NULL) AND (closed_at IS NULL) = (closed_ref IS NULL))
 ) STRICT, WITHOUT ROWID;
 
-CREATE INDEX IF NOT EXISTS idx_presentation_arbitrations_dest_state
-    ON presentation_arbitrations(destination_session_id, state);
-
-CREATE TABLE IF NOT EXISTS presentation_admissions (
-    occurrence_key         TEXT NOT NULL CHECK (occurrence_key != ''),
-    destination_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    claimant_kind          TEXT NOT NULL CHECK (claimant_kind IN ('ambient_pending', 'ambient', 'host_plan')),
-    claimant_id            TEXT NOT NULL CHECK (claimant_id != ''),
-    receipt_id             TEXT NOT NULL CHECK (receipt_id != ''),
-    admitted_at            TEXT NOT NULL,
-    PRIMARY KEY (occurrence_key, destination_session_id)
-) STRICT, WITHOUT ROWID;
-
-CREATE INDEX IF NOT EXISTS idx_presentation_admissions_destination
-    ON presentation_admissions(destination_session_id);
-
-CREATE TABLE IF NOT EXISTS presentation_reference_matches (
-    match_id TEXT PRIMARY KEY CHECK (match_id != ''),
-    occurrence_key TEXT NOT NULL CHECK (occurrence_key != ''),
-    destination_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    watch_id TEXT NOT NULL CHECK (watch_id != ''),
-    presentation_id TEXT NOT NULL DEFAULT '',
-    projected_rows_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(projected_rows_json)),
-    causal_ancestry_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(causal_ancestry_json)),
-    created_at TEXT NOT NULL,
-    UNIQUE (occurrence_key, destination_session_id, watch_id)
-) STRICT, WITHOUT ROWID;
-
-CREATE INDEX IF NOT EXISTS idx_presentation_reference_matches_dest
-    ON presentation_reference_matches(destination_session_id, occurrence_key);
+CREATE INDEX idx_owed_results_open ON owed_results(session_id, opened_at) WHERE closed_at IS NULL;
+CREATE INDEX idx_owed_results_closed_ref ON owed_results(session_id, closed_ref) WHERE closed_ref IS NOT NULL;

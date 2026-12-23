@@ -1,6 +1,7 @@
 package loopwake
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,6 +27,8 @@ type pendingLoopWake struct {
 	runID           string
 	revision        int64
 	postTurnDrain   bool
+	// owed marks a wake for the session's open result rows.
+	owed bool
 }
 
 type sessionNudgeQueue struct {
@@ -49,6 +52,11 @@ func (q *sessionNudgeQueue) push(n pendingLoopWake) {
 	index := sort.Search(len(q.nudges), func(i int) bool { return q.nudges[i].seq >= n.seq })
 	if n.seq > 0 && index < len(q.nudges) && q.nudges[index].seq == n.seq {
 		n.ticket.QueuedRetry()
+		return
+	}
+	if n.owed && slices.ContainsFunc(q.nudges, func(queued pendingLoopWake) bool { return queued.owed }) {
+		// One turn shows everything owed.
+		n.recordPolicySkip(api.WakeReasonTurnRearm)
 		return
 	}
 	n.queue = q

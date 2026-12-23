@@ -37,7 +37,7 @@ INSERT INTO worker_turns (worker_job_id, turn_id) VALUES (?, ?);
 -- name: GetTurn :one
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at
+       created_at, updated_at, completed_at, progressed_at, stopped_by, loss_recovered
 FROM turns
 WHERE id = ?;
 
@@ -47,7 +47,8 @@ SELECT COALESCE(MAX(attempt), 0) + 1 FROM turn_attempts WHERE turn_id = ?;
 -- name: ResumeTurn :execrows
 UPDATE turns
 SET status = 'running', revision = revision + 1, active_attempt_id = ?,
-    error = '', updated_at = ?, completed_at = NULL
+    error = '', updated_at = ?, completed_at = NULL, stopped_by = '',
+    loss_recovered = CASE WHEN status = 'recovering' THEN loss_recovered ELSE 0 END
 WHERE id = ? AND status IN ('recovering', 'failed', 'interrupted');
 
 -- name: CheckpointTurnAttempt :execrows
@@ -132,6 +133,7 @@ SET status = sqlc.arg(status), revision = revision + 1,
     final_output_id = NULLIF(sqlc.arg(final_output_id), ''),
     result_json = NULLIF(sqlc.arg(result_json), ''), error = sqlc.arg(error),
     updated_at = sqlc.arg(updated_at), completed_at = sqlc.arg(completed_at),
+    stopped_by = sqlc.arg(stopped_by),
     progressed_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND active_attempt_id = sqlc.arg(active_attempt_id) AND status = 'running';
 
@@ -187,18 +189,28 @@ SET status = 'interrupted', error = 'host stopped during turn execution',
     updated_at = ?, completed_at = ?
 WHERE status = 'running';
 
+-- A turn the app lost runs again once; a turn lost again while recovered waits
+-- for the person. A closeout or grounding turn belongs to its worker job's
+-- claim, which runs it again. The app's own exit interrupted the last host turn
+-- on purpose, so that one always continues.
 -- name: RecoverRunningTurns :exec
 UPDATE turns
-SET status = CASE WHEN origin IN ('user', 'worker') THEN 'recovering' ELSE 'interrupted' END,
+SET status = CASE WHEN status = 'interrupted' OR (origin IN ('user', 'worker', 'loop_wake') AND loss_recovered = 0)
+                  THEN 'recovering' ELSE 'interrupted' END,
     revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN origin IN ('user', 'worker') THEN NULL ELSE ? END,
-    error = 'host stopped during turn execution'
-WHERE status = 'running';
+    completed_at = CASE WHEN status = 'interrupted' OR (origin IN ('user', 'worker', 'loop_wake') AND loss_recovered = 0)
+                        THEN NULL ELSE ? END,
+    error = 'host stopped during turn execution',
+    stopped_by = CASE WHEN status = 'running' THEN 'app_loss' ELSE stopped_by END,
+    loss_recovered = CASE WHEN status = 'running' THEN 1 ELSE loss_recovered END
+WHERE status = 'running'
+   OR (origin = 'loop_wake' AND status = 'interrupted' AND stopped_by = 'app_exit'
+       AND EXISTS (SELECT 1 FROM session_turn_heads head WHERE head.turn_id = turns.id));
 
 -- name: ListRecoveringTurns :many
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at
+       created_at, updated_at, completed_at, progressed_at, stopped_by, loss_recovered
 FROM turns
 WHERE status = 'recovering'
 ORDER BY created_at, id
@@ -220,8 +232,16 @@ WHERE turns.session_id = sqlc.arg(target_session_id) AND turns.id IN (
       AND message.session_id = sqlc.arg(target_session_id) AND message.ord >= sqlc.arg(ord)
 );
 
--- name: GetLatestTurnStatus :one
-SELECT turn.status FROM session_turn_heads head
+-- A job whose turn the app lost twice is not claimed again.
+-- name: WorkerJobTurnLostAgain :one
+SELECT EXISTS (
+    SELECT 1 FROM worker_turns link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.worker_job_id = ? AND turn.origin = 'worker'
+      AND turn.status = 'interrupted' AND turn.stopped_by = 'app_loss'
+);
+
+-- name: GetLatestTurnState :one
+SELECT turn.status, turn.origin, turn.stopped_by FROM session_turn_heads head
 JOIN turns turn ON turn.id = head.turn_id
 WHERE head.session_id = ?;
 

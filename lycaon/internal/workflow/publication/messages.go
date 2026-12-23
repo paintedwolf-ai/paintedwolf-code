@@ -78,8 +78,16 @@ func (m *Messages) PublishPatch(ctx context.Context, sessionID string, msg api.M
 	m.Events.PublishMessagePatch(ctx, key, sessionID, msg)
 }
 
-// StampAndAppendMessages sets workflow_run_id on messages while a run is active.
+// StampAndAppendMessages appends messages stamped with the active run.
 func (m *Messages) StampAndAppendMessages(ctx context.Context, sessionID string, msgs ...api.Message) error {
+	if err := m.StampMessages(ctx, sessionID, msgs); err != nil {
+		return err
+	}
+	return m.TranscriptStore.AppendMessages(ctx, sessionID, msgs...)
+}
+
+// StampMessages sets workflow_run_id on messages while a run is active.
+func (m *Messages) StampMessages(ctx context.Context, sessionID string, msgs []api.Message) error {
 	if m == nil || (m.SessionStore == nil || m.TranscriptStore == nil) {
 		return fmt.Errorf("session store not configured")
 	}
@@ -95,5 +103,5 @@ func (m *Messages) StampAndAppendMessages(ctx context.Context, sessionID string,
 			msgs[i].WorkflowRunID = active.ID
 		}
 	}
-	return m.TranscriptStore.AppendMessages(ctx, sessionID, msgs...)
+	return nil
 }

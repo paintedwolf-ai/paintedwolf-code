@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/questionledgers"
 )
 
 // AmbientWakeGate evaluates session and workflow eligibility before admitting an ambient wake turn.
@@ -286,26 +285,6 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 	}
 	deliveryID := uuid.NewString()
 	nowStr := now.UTC().Format(time.RFC3339Nano)
-	owner := SessionOwner(sessionID)
-	var presClaims []PresentationClaim
-	seenOcc := make(map[string]struct{}, len(claimed))
-	for _, m := range claimed {
-		occID := strings.TrimSpace(m.OccurrenceID)
-		if occID == "" {
-			continue
-		}
-		if _, dup := seenOcc[occID]; dup {
-			continue
-		}
-		seenOcc[occID] = struct{}{}
-		dec, err := claimPresentationTx(ctx, tx, owner, occID, ClaimCollectedFrame, false, deliveryID)
-		if err != nil {
-			return CollectedBatch{}, false, err
-		}
-		if dec.Granted && dec.Claim.ArbitrationID != "" {
-			presClaims = append(presClaims, dec.Claim)
-		}
-	}
 	for _, id := range matchIDs {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE watch_matches SET reservation_state = 'reserved', delivery_id = ? WHERE match_id = ?`,
@@ -314,12 +293,11 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		}
 	}
 	batch := CollectedBatch{
-		DeliveryID:         deliveryID,
-		RequestKey:         deliveryID,
-		Matches:            claimed,
-		PresentationClaims: presClaims,
-		Overflow:           overflow,
-		ActiveHandles:      activeHandleNames(regs),
+		DeliveryID:    deliveryID,
+		RequestKey:    deliveryID,
+		Matches:       claimed,
+		Overflow:      overflow,
+		ActiveHandles: activeHandleNames(regs),
 	}
 	mJSON, err := json.Marshal(matchIDs)
 	if err != nil {
@@ -415,10 +393,8 @@ func commitAmbientWakeAdmission(ctx context.Context, s *Store, sessionID, delive
 	}
 	var batch CollectedBatch
 	batchParsed := json.Unmarshal([]byte(payloadJSON), &batch) == nil
-	if batchParsed && len(batch.PresentationClaims) > 0 {
-		if err := markPresentationAdmittedClaimsTx(ctx, tx, batch.PresentationClaims, deliveryID); err != nil {
-			return err
-		}
+	if err := closeOwedByDeliveryTx(ctx, tx, sessionID, deliveryID); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
@@ -446,25 +422,15 @@ func releaseAmbientWakeBatch(ctx context.Context, s *Store, sessionID, deliveryI
 }
 
 func releaseAmbientTx(ctx context.Context, tx *sql.Tx, sessionID, deliveryID string) error {
-	var state, payloadJSON string
+	var state string
 	err := tx.QueryRowContext(ctx,
-		`SELECT state, payload_json FROM watch_deliveries WHERE delivery_id = ? AND session_id = ?`,
-		deliveryID, sessionID).Scan(&state, &payloadJSON)
+		`SELECT state FROM watch_deliveries WHERE delivery_id = ? AND session_id = ?`,
+		deliveryID, sessionID).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) || state != "reserved" {
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	var batch CollectedBatch
-	if json.Unmarshal([]byte(payloadJSON), &batch) == nil {
-		for _, c := range batch.PresentationClaims {
-			if err := questionledgers.ReleasePresentationTx(ctx, tx, c.ArbitrationID, c.Owner, presentationClaimant(ClaimWatchEvidence, "")); err != nil &&
-				!errors.Is(err, questionledgers.ErrPresentationOwnershipLost) &&
-				!errors.Is(err, questionledgers.ErrArbitrationNotFound) {
-				return err
-			}
-		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE watch_matches SET reservation_state = 'pending', delivery_id = NULL WHERE delivery_id = ? AND reservation_state = 'reserved'`,

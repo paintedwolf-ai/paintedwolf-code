@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -32,6 +33,15 @@ func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sq
 	}
 
 	now := time.Now().UTC()
+	// The coordinator knows of the cancellation it asked for.
+	stoppedByCoordinator := jobStatus == api.WorkerStatusCanceled && subject.CanceledByCoordinator != 0
+	if parent := strings.TrimSpace(subject.ParentSessionID); parent != "" && !stoppedByCoordinator {
+		if err := owedresults.OpenTx(ctx, tx, parent, owedresults.Occurrence{
+			Kind: owedresults.KindWorkerResult, SourceID: jobID, Attempt: subject.Attempt,
+		}, now); err != nil {
+			return err
+		}
+	}
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "worker_finished",
 		TaskID:         jobID,
@@ -91,4 +101,20 @@ func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sq
 		return err
 	}
 	return nil
+}
+
+// openQuestionTx records that the coordinator has not been shown the question
+// the job parked with.
+func openQuestionTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, jobID string) error {
+	subject, err := qtx.GetWorkerCompletionSubject(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	parent := strings.TrimSpace(subject.ParentSessionID)
+	if parent == "" {
+		return nil
+	}
+	return owedresults.OpenTx(ctx, tx, parent, owedresults.Occurrence{
+		Kind: owedresults.KindWorkerQuestion, SourceID: jobID, Attempt: subject.Attempt,
+	}, time.Now().UTC())
 }

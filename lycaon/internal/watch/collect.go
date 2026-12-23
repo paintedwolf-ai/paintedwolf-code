@@ -10,18 +10,16 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/questionledgers"
 )
 
 // CollectedBatch holds matches reserved for one model request and committed after its response.
 type CollectedBatch struct {
-	DeliveryID         string                       `json:"delivery_id"`
-	RequestKey         string                       `json:"request_key"`
-	Matches            []RecordedMatch              `json:"matches"`
-	PresentationClaims []PresentationClaim          `json:"presentation_claims,omitempty"`
-	Overflow           *OverflowSummary             `json:"overflow,omitempty"`
-	ActiveHandles      []string                     `json:"active_handles,omitempty"`
-	DecisionStatus     map[string]map[string]string `json:"decision_status,omitempty"`
+	DeliveryID     string                       `json:"delivery_id"`
+	RequestKey     string                       `json:"request_key"`
+	Matches        []RecordedMatch              `json:"matches"`
+	Overflow       *OverflowSummary             `json:"overflow,omitempty"`
+	ActiveHandles  []string                     `json:"active_handles,omitempty"`
+	DecisionStatus map[string]map[string]string `json:"decision_status,omitempty"`
 }
 
 type redactedMatchEvidence struct {
@@ -140,25 +138,6 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 	}
 
 	deliveryID := uuid.NewString()
-	var presClaims []PresentationClaim
-	seenOcc := make(map[string]struct{}, len(claimed))
-	for _, m := range claimed {
-		occID := strings.TrimSpace(m.OccurrenceID)
-		if occID == "" {
-			continue
-		}
-		if _, dup := seenOcc[occID]; dup {
-			continue
-		}
-		seenOcc[occID] = struct{}{}
-		dec, err := claimPresentationTx(ctx, tx, owner, occID, ClaimCollectedFrame, false, deliveryID)
-		if err != nil {
-			return CollectedBatch{}, false, err
-		}
-		if dec.Granted && dec.Claim.ArbitrationID != "" {
-			presClaims = append(presClaims, dec.Claim)
-		}
-	}
 	for _, id := range matchIDs {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE watch_matches SET reservation_state = 'reserved', delivery_id = ? WHERE match_id = ? AND reservation_state = 'pending'`,
@@ -167,13 +146,12 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 		}
 	}
 	batch := CollectedBatch{
-		DeliveryID:         deliveryID,
-		RequestKey:         requestKey,
-		Matches:            claimed,
-		PresentationClaims: presClaims,
-		Overflow:           overflow,
-		ActiveHandles:      activeHandleNames(regs),
-		DecisionStatus:     decisionStatus,
+		DeliveryID:     deliveryID,
+		RequestKey:     requestKey,
+		Matches:        claimed,
+		Overflow:       overflow,
+		ActiveHandles:  activeHandleNames(regs),
+		DecisionStatus: decisionStatus,
 	}
 	mJSON, err := json.Marshal(matchIDs)
 	if err != nil {
@@ -257,8 +235,9 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 	}
 	var batch CollectedBatch
 	batchParsed := json.Unmarshal([]byte(payloadJSON), &batch) == nil
-	if batchParsed && len(batch.PresentationClaims) > 0 {
-		if err := markPresentationAdmittedClaimsTx(ctx, tx, batch.PresentationClaims, deliveryID); err != nil {
+	// A worker's own watches are not what its session is owed.
+	if workerJobID == "" {
+		if err := closeOwedByDeliveryTx(ctx, tx, strings.TrimSpace(sessionID), strings.TrimSpace(deliveryID)); err != nil {
 			return err
 		}
 	}
@@ -282,10 +261,10 @@ func ReleaseCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID st
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var state, payloadJSON, workerJobID string
+	var state string
 	err = tx.QueryRowContext(ctx,
-		`SELECT state, payload_json, COALESCE(worker_job_id, '') FROM watch_deliveries WHERE delivery_id = ? AND session_id = ?`,
-		strings.TrimSpace(deliveryID), strings.TrimSpace(sessionID)).Scan(&state, &payloadJSON, &workerJobID)
+		`SELECT state FROM watch_deliveries WHERE delivery_id = ? AND session_id = ?`,
+		strings.TrimSpace(deliveryID), strings.TrimSpace(sessionID)).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) || state != "reserved" {
 		return nil
 	}
@@ -302,20 +281,9 @@ func ReleaseCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID st
 		deliveryID); err != nil {
 		return err
 	}
-	var batch CollectedBatch
-	if json.Unmarshal([]byte(payloadJSON), &batch) == nil {
-		for _, c := range batch.PresentationClaims {
-			if err := questionledgers.ReleasePresentationTx(ctx, tx, c.ArbitrationID, c.Owner, presentationClaimant(ClaimWatchEvidence, "")); err != nil &&
-				!errors.Is(err, questionledgers.ErrPresentationOwnershipLost) &&
-				!errors.Is(err, questionledgers.ErrArbitrationNotFound) {
-				return err
-			}
-		}
-	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	_ = workerJobID
 	return nil
 }
 

@@ -415,26 +415,9 @@ func (b *serveBuilder) wireOrchestrator() error {
 		return err
 	}
 	workerOutcomes := &worker.SessionOutcomeBridge{
-		Workers:       b.sessions.Manager.Coordinator.Workers,
-		Loop:          b.sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges,
-		Results:       b.sessions.Manager.Workers.Results,
-		State:         b.sessions.Manager.Workers.State,
-		Closure:       b.sessions.Manager.Coordinator.ProgressClosure,
-		Presentations: b.presentations,
-		TaskLookup: func(_ context.Context, jobID string) (*wire.WorkerTask, error) {
-			task, ok := b.workerRuntime.Tasks.Get(jobID)
-			if !ok || task == nil {
-				return nil, fmt.Errorf("worker task %s not found", jobID)
-			}
-			return task, nil
-		},
-		Redeliver: guidanceRedeliver(b.sessions.Manager.Coordinator.Guidance),
-	}
-	b.redelivery = &PresentationRedelivery{
-		Database:      b.storage.Database,
-		Presentations: b.presentations,
-		Scans:         b.sessions.Manager.Coordinator.Scans,
-		Redeliverers:  []PresentationRedeliverer{b.sessions.Manager.Coordinator.Scans, workerOutcomes},
+		Workers: b.sessions.Manager.Coordinator.Workers,
+		Results: b.sessions.Manager.Workers.Results,
+		Closure: b.sessions.Manager.Coordinator.ProgressClosure,
 	}
 	bindWorkerOutcomeWatches(b, workerOutcomes)
 	var executor worker.WorkerExecutor = b.workerRuntime.Executor
