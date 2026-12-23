@@ -142,6 +142,20 @@ func callReferences(
 	return out
 }
 
+func findNodeByByteSpan(root *gotreesitter.Node, startByte, endByte uint32) *gotreesitter.Node {
+	if root == nil || endByte <= startByte {
+		return nil
+	}
+	curr := root.NamedDescendantForByteRange(startByte, endByte)
+	for curr != nil {
+		if curr.StartByte() == startByte && curr.EndByte() == endByte {
+			return curr
+		}
+		curr = curr.Parent()
+	}
+	return nil
+}
+
 type quoteStep int
 
 const (

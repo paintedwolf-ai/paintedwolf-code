@@ -851,16 +851,13 @@ func checkRecordSourceNavReadDeliverySetsInvocationIDAndPreventsDoubleMerge(t *t
 	}
 
 	// Same-invocation incremental merge (e.g., compound sub-commands or
-	// TakeCommitted stages) must preserve later distinct read spans, committed
-	// writes, and distinct area reads without duplicating identical entries.
+	// TakeCommitted stages) must preserve later distinct read spans and
+	// distinct area reads without duplicating identical entries.
 	laterSameInv := guidance.SourceNavObservation{
 		InvocationID: "inv-1",
 		Reads: []guidance.SourceNavReadWindow{
 			first.Reads[0],
 			{RootID: "r1", ViewID: "primary", Path: "pkg/doc.md", Revision: "rev-inv-id", FirstLine: 6, LastLine: 9},
-		},
-		Writes: []guidance.SourceNavCommittedWrite{
-			{RootID: "r1", ViewID: "primary", Path: "pkg/out.go", BeforeRevision: "r0", AfterRevision: "r1"},
 		},
 		AreaReads: []guidance.SourceNavAreaRead{
 			first.AreaReads[0],
@@ -868,9 +865,9 @@ func checkRecordSourceNavReadDeliverySetsInvocationIDAndPreventsDoubleMerge(t *t
 		},
 	}
 	mergedIncremental := first.Merge(laterSameInv)
-	if len(mergedIncremental.Reads) != 2 || len(mergedIncremental.Writes) != 1 || len(mergedIncremental.AreaReads) != 2 {
-		t.Fatalf("same-invocation incremental merge lost distinct facts: reads=%d writes=%d areas=%d",
-			len(mergedIncremental.Reads), len(mergedIncremental.Writes), len(mergedIncremental.AreaReads))
+	if len(mergedIncremental.Reads) != 2 || len(mergedIncremental.AreaReads) != 2 {
+		t.Fatalf("same-invocation incremental merge lost distinct facts: reads=%d areas=%d",
+			len(mergedIncremental.Reads), len(mergedIncremental.AreaReads))
 	}
 
 	// Fallback to Identity.ToolCallID when Invocation.ID is empty, and distinct

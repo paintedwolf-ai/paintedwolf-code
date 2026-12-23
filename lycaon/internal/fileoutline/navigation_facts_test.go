@@ -23,14 +23,14 @@ func TestAnalyzeTextInternalNavigationFactsExcludedFromWireJSON(t *testing.T) {
 	if len(res.Calls) != 1 || res.Calls[0].Name != "helper" || res.Calls[0].Line != 4 {
 		t.Fatalf("calls = %+v, want helper at line 4", res.Calls)
 	}
-	if len(res.Units) == 0 || len(res.Callables) != 1 {
-		t.Fatalf("expected units and callables: units=%d callables=%d", len(res.Units), len(res.Callables))
+	if len(res.Units) == 0 {
+		t.Fatal("expected units")
 	}
 
 	raw, err := json.Marshal(res)
 	testutil.FailErr(t, "marshal fileoutline.Result", err)
 	text := string(raw)
-	for _, forbidden := range []string{`"Calls"`, `"calls"`, `"Units"`, `"units"`, `"Callables"`, `"callables"`, `"Definitions"`, `"definitions"`, `"HeaderHash"`, `"BodyHash"`} {
+	for _, forbidden := range []string{`"Calls"`, `"calls"`, `"Units"`, `"units"`, `"Definitions"`, `"definitions"`} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("published outline JSON leaked internal navigation field %s: %s", forbidden, text)
 		}

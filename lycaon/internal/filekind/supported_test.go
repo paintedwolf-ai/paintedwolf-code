@@ -24,14 +24,33 @@ func TestGrammarSupportFollowsTheCatalog(t *testing.T) {
 		t.Fatal("an unnamed grammar has support")
 	}
 	for name, raw := range map[string]string{
-		"unregistered": "grammars: [{name: not-a-grammar, structural_navigation: true}]\n",
-		"repeated":     "grammars: [{name: go, structural_navigation: true}, {name: go, embedded_scripts: true}]\n",
+		"unregistered": "grammars: [{name: not-a-grammar, structural_navigation: true, comments: [comment]}]\n",
+		"repeated":     "grammars: [{name: go, structural_navigation: true, comments: [comment]}, {name: go, embedded_scripts: true}]\n",
+		"no comments":  "grammars: [{name: go, structural_navigation: true}]\n",
 		"no support":   "grammars: [{name: go}]\n",
-		"field":        "grammars: [{name: go, structural_navigation: true, other: true}]\n",
+		"field":        "grammars: [{name: go, structural_navigation: true, comments: [comment], other: true}]\n",
 	} {
 		read := func(config.Rel) ([]byte, error) { return []byte(raw), nil }
 		if _, err := loadGrammarSupport(read); err == nil {
 			t.Fatalf("%s catalog accepted", name)
 		}
+	}
+}
+
+func TestEmbeddedElementsResolveInTheirHostGrammarOnly(t *testing.T) {
+	declared := 0
+	for _, entry := range supportCatalog() {
+		for _, spec := range entry.EmbeddedElements {
+			declared++
+			if got, ok := EmbeddedElement(entry.Name, spec.ElementKind); !ok || got != spec {
+				t.Errorf("%s %s = %+v, %v; want %+v", entry.Name, spec.ElementKind, got, ok, spec)
+			}
+			if _, ok := EmbeddedElement("go", spec.ElementKind); ok {
+				t.Errorf("go hosts %s", spec.ElementKind)
+			}
+		}
+	}
+	if declared == 0 {
+		t.Error("the catalog declares no embedded element")
 	}
 }
