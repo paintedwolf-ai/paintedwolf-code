@@ -78,7 +78,7 @@ func repositoryWith(t *testing.T, source *invariants.Corpus, extra map[string]st
 	}
 	maps.Copy(files, extra)
 	root := t.TempDir()
-	for _, tree := range []string{"docs/openapi", "lycaon-den/src", "lycaon-den/shared", "lycaon/config", "schemas", "scripts"} {
+	for _, tree := range []string{"docs/openapi", "docs/openapi.yaml", "lycaon-den/src", "lycaon-den/shared", "lycaon/config", "schemas", "scripts"} {
 		from := source.Path(tree)
 		contractcheck.FailErr(t, "link "+tree, filepath.WalkDir(from, func(file string, entry fs.DirEntry, err error) error {
 			if err != nil {
