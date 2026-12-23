@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -478,9 +479,9 @@ func TestCredentialFolderSpellingChangeMovesItsValues(t *testing.T) {
 				t.Fatalf("root holds %d entries, want the renamed folder", len(entries))
 			}
 			files.index.mu.Lock()
-			known := maps.Clone(files.index.roots[credentialRootKey("proj-1", "r1")].known)
+			known := slices.Collect(maps.Keys(files.index.roots[credentialRootKey("proj-1", "r1")].known))
 			files.index.mu.Unlock()
-			if want := entries[0].Name() + "/.env"; len(known) != 1 || !known[want] {
+			if want := entries[0].Name() + "/.env"; !slices.Equal(known, []string{want}) {
 				t.Fatalf("known paths = %+q, want only %+q", known, want)
 			}
 			if active := activeCredentialSecrets(files, "proj-1"); len(active) != 1 || !active["spelling-two-2222"] {
