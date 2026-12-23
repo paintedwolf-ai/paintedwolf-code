@@ -26,10 +26,11 @@ func newStorageTopologyFixture(t *testing.T, name, sessionID, wfRunID string) (*
 		insertWorkflowRun(t, sqlDB, wfRunID, sessionID)
 	}
 	records := workerrecords.New(sqlDB)
-	sqlQueue := worker.NewSQLServices(sqlDB, 8).Queue
+	services := worker.NewSQLServices(sqlDB, 8)
+	sqlQueue := services.Queue
 	sqlQueue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	iq := &interceptQueue{WorkerQueue: sqlQueue}
-	rt := workertopology.New(records, iq)
+	rt := workertopology.New(records, iq, services.Tasks)
 	return sqlDB, records, sqlQueue, iq, rt
 }
 
@@ -143,7 +144,7 @@ func TestRuntimeAbortOnlyNeedsDecisionUnitsClosesWorkersAndConverges(t *testing.
 	testutil.FailErr(t, "idempotent AbortBatch", rt.AbortBatch(ctx, batch.ID, "human_abort"))
 
 	// Cold reload from SQLite storage sees both closed needs_decision units as canceled.
-	cold := workertopology.New(records, sqlQueue)
+	cold := workertopology.New(records, sqlQueue, rt.Tasks)
 	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, wfRunID)
 	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
 	if !ok {
@@ -261,7 +262,7 @@ func TestRuntimeGetBatchPromotesAbortedAfterPartialAbortFailure(t *testing.T) {
 	if aErr := rt.AbortBatch(ctx, batch.ID, "human_abort"); !errors.Is(aErr, failSecond) {
 		t.Fatalf("first AbortBatch err = %v, want %v", aErr, failSecond)
 	}
-	if task, ok := sqlQueue.Get(u1.JobID); !ok || task.Status != api.WorkerStatusCanceled {
+	if task, ok := rt.Tasks.Get(u1.JobID); !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("probe-1 job = (%v, %+v), want canceled", ok, task)
 	}
 

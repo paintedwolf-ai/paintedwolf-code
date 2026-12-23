@@ -56,6 +56,7 @@ func (f *failingLedger) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTa
 type lifecycleFixture struct {
 	db           *db.Store
 	queue        *worker.SQLQueue
+	tasks        *worker.TaskReads
 	records      *workerrecords.Store
 	decisions    *stubChildDecisions
 	approvals    map[string]bool
@@ -80,6 +81,7 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 	return &lifecycleFixture{
 		db:           sqlDB,
 		queue:        svcs.Queue,
+		tasks:        svcs.Tasks,
 		records:      workerrecords.New(sqlDB),
 		decisions:    &stubChildDecisions{byChild: map[string]api.WorkerDecisionRequest{}},
 		approvals:    map[string]bool{},
@@ -215,8 +217,8 @@ func (f *lifecycleFixture) read(t *testing.T) workeroutcomes.ParentReading {
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               f.queue,
-		BoundedLedger:        f.queue.ParentReads,
+		Ledger:               f.tasks,
+		BoundedLedger:        f.tasks.ParentReads,
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records:   f.records,
 			Decisions: f.decisions,
@@ -497,7 +499,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 			ProjectID:            f.projectID,
 			CoordinatorSessionID: f.parentID,
 			WorkerEnabled:        true,
-			Ledger:               &failingLedger{CycleLedger: f.queue, listErr: errors.New("sqlite busy")},
+			Ledger:               &failingLedger{CycleLedger: f.tasks, listErr: errors.New("sqlite busy")},
 		})
 		uerr, ok = workeroutcomes.IsReadUnknown(err)
 		if !ok || uerr.Kind != workeroutcomes.ReadUnknownReadFailed || r.Known || r.WholeSetWait("").Satisfied {
@@ -511,7 +513,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 			ProjectID:            f.projectID,
 			CoordinatorSessionID: f.parentID,
 			WorkerEnabled:        true,
-			Ledger:               f.queue,
+			Ledger:               f.tasks,
 			Facts: workeroutcomes.WorkerFactsPort{
 				Records: f.records,
 				Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (bool, error) {
@@ -642,8 +644,8 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               f.queue,
-		BoundedLedger:        f.queue.ParentReads,
+		Ledger:               f.tasks,
+		BoundedLedger:        f.tasks.ParentReads,
 		Facts:                workeroutcomes.WorkerFactsPort{Records: f.records},
 		Generations:          mutator,
 	})
@@ -663,7 +665,7 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 }
 
 type spyBoundedLedger struct {
-	*worker.SQLQueue
+	*worker.TaskReads
 	fullPendingCalls   int
 	fullCompleteCalls  int
 	parentPendingCalls int
@@ -672,14 +674,14 @@ type spyBoundedLedger struct {
 
 func (s *spyBoundedLedger) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
 	s.fullPendingCalls++
-	return s.SQLQueue.ListPendingOutcomes(ctx)
+	return s.TaskReads.ListPendingOutcomes(ctx)
 }
 
 func (s *spyBoundedLedger) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	if slices.Contains(status, api.WorkerStatusComplete) {
 		s.fullCompleteCalls++
 	}
-	return s.SQLQueue.ListBySession(ctx, projectID, sessionID, status...)
+	return s.TaskReads.ListBySession(ctx, projectID, sessionID, status...)
 }
 
 func (s *spyBoundedLedger) ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
@@ -727,7 +729,7 @@ func TestBoundedParentReadIgnoresHistoryAndUnrelatedParents(t *testing.T) {
 		f.settleJob(t, w, ord, j, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
 	}
 
-	spy := &spyBoundedLedger{SQLQueue: f.queue}
+	spy := &spyBoundedLedger{TaskReads: f.tasks}
 	reading, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,

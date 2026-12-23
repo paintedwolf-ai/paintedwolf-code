@@ -69,7 +69,7 @@ func (l *deliveryLog) count(outcome string) int {
 func TestEndedRoundLetsTheNextStartWithoutMaintenance(t *testing.T) {
 	stop := func(t *testing.T, c *observedChain) {
 		t.Helper()
-		_, err := (&worker.CancelService{Queue: c.queue}).CancelJob(t.Context(), "job-1", "wrong file")
+		_, err := (&worker.CancelService{Queue: c.queue, Tasks: c.tasks()}).CancelJob(t.Context(), "job-1", "wrong file")
 		testutil.FailErr(t, "stop the round", err)
 	}
 	for name, tc := range map[string]struct {
@@ -108,7 +108,7 @@ func TestEndedRoundLetsTheNextStartWithoutMaintenance(t *testing.T) {
 			cfg := worker.DefaultWorkersConfig()
 			cfg.Poller.MaintenanceIntervalMs = int(time.Hour / time.Millisecond)
 			log := &deliveryLog{}
-			poller := worker.NewLocalWorkerPoller(q, log, cfg, log)
+			poller := worker.NewLocalWorkerPoller(q, c.tasks(), log, cfg, log)
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() { done <- poller.Run(ctx) }()

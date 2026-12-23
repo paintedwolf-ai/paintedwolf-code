@@ -1677,6 +1677,37 @@
         "checkstyle"
       ]
     },
+    "GraphEdgeKind": {
+      "values": [
+        "value",
+        "argument",
+        "result",
+        "control",
+        "effect",
+        "member",
+        "contains",
+        "resolves",
+        "invokes",
+        "imports",
+        "selector_input"
+      ],
+      "groups": {
+        "dependency": [
+          "value",
+          "argument",
+          "result",
+          "control",
+          "effect"
+        ]
+      }
+    },
+    "GraphSupport": {
+      "values": [
+        "supported",
+        "partial",
+        "inapplicable"
+      ]
+    },
     "HistoryStorageLaneId": {
       "values": [
         "store.db",

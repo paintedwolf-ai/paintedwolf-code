@@ -116,18 +116,19 @@ func newProductionTopologyFixtureOn(t *testing.T, sqlDB *db.Store, sessionID, wf
 		insertWorkflowRun(t, sqlDB, wfRunID, sessionID)
 	}
 	records := workerrecords.New(sqlDB)
-	sqlQueue := worker.NewSQLServices(sqlDB, 8).Queue
+	services := worker.NewSQLServices(sqlDB, 8)
+	sqlQueue := services.Queue
 	sqlQueue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	iq := &interceptQueue{WorkerQueue: sqlQueue}
-	rt := workertopology.New(records, iq)
+	rt := workertopology.New(records, iq, services.Tasks)
 	return records, sqlQueue, iq, rt
 }
 
 // requireNoPendingOutcome checks that a unit which never began has nothing to
 // report to its coordinator.
-func requireNoPendingOutcome(t *testing.T, queue *worker.SQLQueue) {
+func requireNoPendingOutcome(t *testing.T, tasks worker.WorkerTasks) {
 	t.Helper()
-	pending, err := queue.ListPendingOutcomes(t.Context())
+	pending, err := tasks.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "pending outcomes", err)
 	if len(pending) != 0 {
 		t.Fatalf("pending outcomes = %+v, want none", pending)
@@ -184,11 +185,11 @@ func TestRuntimeAbortDuringEnqueueCleansUpHeldJobWithoutOrphanOrRound(t *testing
 	testutil.FailErr(t, "AbortBatch", <-abortDone)
 
 	// Held job must be durably canceled (no orphaned held job).
-	task, ok := sqlQueue.Get(jobID)
+	task, ok := rt.Tasks.Get(jobID)
 	if !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("held job %s = (%v, %+v), want canceled", jobID, ok, task)
 	}
-	requireNoPendingOutcome(t, sqlQueue)
+	requireNoPendingOutcome(t, rt.Tasks)
 	// No round should have been admitted, and the worker must be durably closed.
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
 	rounds, err := records.Rounds(ctx, actor, units[0].WorkerID)
@@ -203,7 +204,7 @@ func TestRuntimeAbortDuringEnqueueCleansUpHeldJobWithoutOrphanOrRound(t *testing
 	}
 
 	// Cold reload projects durable canceled terminal evidence.
-	cold := workertopology.New(records, sqlQueue)
+	cold := workertopology.New(records, sqlQueue, rt.Tasks)
 	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, wfRunID)
 	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
 	if !ok {
@@ -264,7 +265,7 @@ func TestRuntimeAbortDuringAdmittedReleaseCancelsJobAndSettlesRound(t *testing.T
 	testutil.FailErr(t, "AbortBatch", <-abortDone)
 
 	// Job must be canceled and its admitted round durably settled.
-	task, ok := sqlQueue.Get(jobID)
+	task, ok := rt.Tasks.Get(jobID)
 	if !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("job %s = (%v, %+v), want canceled", jobID, ok, task)
 	}
@@ -276,7 +277,7 @@ func TestRuntimeAbortDuringAdmittedReleaseCancelsJobAndSettlesRound(t *testing.T
 	}
 
 	// Cold reload projects durable canceled terminal evidence.
-	cold := workertopology.New(records, sqlQueue)
+	cold := workertopology.New(records, sqlQueue, rt.Tasks)
 	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, wfRunID)
 	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
 	if !ok {
@@ -321,11 +322,11 @@ func TestRuntimeFailedAdmissionCleansUpHeldJob(t *testing.T) {
 	if jobID == "" {
 		t.Fatal("expected held job to have been enqueued before AdmitRound")
 	}
-	task, ok := sqlQueue.Get(jobID)
+	task, ok := rt.Tasks.Get(jobID)
 	if !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("orphaned held job %s = (%v, %+v), want canceled", jobID, ok, task)
 	}
-	requireNoPendingOutcome(t, sqlQueue)
+	requireNoPendingOutcome(t, rt.Tasks)
 }
 
 func TestRuntimeFailedReleaseCleansUpHeldJobAndSettlesRound(t *testing.T) {
@@ -355,7 +356,7 @@ func TestRuntimeFailedReleaseCleansUpHeldJobAndSettlesRound(t *testing.T) {
 	}
 
 	jobID := iq.lastEnqueuedJob()
-	task, ok := sqlQueue.Get(jobID)
+	task, ok := rt.Tasks.Get(jobID)
 	if !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("held job %s = (%v, %+v), want canceled", jobID, ok, task)
 	}
@@ -375,9 +376,10 @@ func TestRuntimeUnrelatedBatchesDoNotBlockAndStaleUpdatesDoNotResurrect(t *testi
 	testdbseed.InsertSession(t, sqlDB, sessionB, testdbseed.DefaultProjectID)
 
 	records := workerrecords.New(sqlDB)
-	sqlQueue := worker.NewSQLServices(sqlDB, 8).Queue
+	services := worker.NewSQLServices(sqlDB, 8)
+	sqlQueue := services.Queue
 	iq := &interceptQueue{WorkerQueue: sqlQueue}
-	rt := workertopology.New(records, iq)
+	rt := workertopology.New(records, iq, services.Tasks)
 	ctx := t.Context()
 
 	batchA, unitsA, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
@@ -518,7 +520,7 @@ func TestRuntimeAbortQueueCancelFailureBeforeAdmitPreservesPendingJobAndRecovers
 	}
 
 	// Durable state before recovery: held job still held, batch still active.
-	task, ok := sqlQueue.Get(jobID)
+	task, ok := rt.Tasks.Get(jobID)
 	if !ok || task.Status != api.WorkerStatusHeld {
 		t.Fatalf("pre-recovery job %s = (%v, %+v), want held", jobID, ok, task)
 	}
@@ -534,7 +536,7 @@ func TestRuntimeAbortQueueCancelFailureBeforeAdmitPreservesPendingJobAndRecovers
 	iq.mu.Unlock()
 	testutil.FailErr(t, "retry AbortBatch", rt.AbortBatch(ctx, batch.ID, "human_abort"))
 
-	task, ok = sqlQueue.Get(jobID)
+	task, ok = rt.Tasks.Get(jobID)
 	if !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("recovered job %s = (%v, %+v), want canceled", jobID, ok, task)
 	}
@@ -549,7 +551,7 @@ func TestRuntimeAbortQueueCancelFailureBeforeAdmitPreservesPendingJobAndRecovers
 	if gotBatch.Status != orchestration.TopologyBatchAborted {
 		t.Fatalf("post-recovery batch status = %q, want aborted", gotBatch.Status)
 	}
-	cold := workertopology.New(records, sqlQueue)
+	cold := workertopology.New(records, sqlQueue, rt.Tasks)
 	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, wfRunID)
 	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
 	if !ok {
@@ -625,7 +627,7 @@ func TestRuntimeAbortQueueCancelFailureAfterAdmitRetriesJobAndSettlesRound(t *te
 	if gotUnit.Status.IsTerminal() {
 		t.Fatalf("pre-recovery unit status = %q, must remain non-terminal until cancel succeeds", gotUnit.Status)
 	}
-	task, ok := sqlQueue.Get(jobID)
+	task, ok := rt.Tasks.Get(jobID)
 	if !ok || task.Status != api.WorkerStatusHeld {
 		t.Fatalf("pre-recovery job %s = (%v, %+v), want held", jobID, ok, task)
 	}
@@ -642,7 +644,7 @@ func TestRuntimeAbortQueueCancelFailureAfterAdmitRetriesJobAndSettlesRound(t *te
 	iq.mu.Unlock()
 	testutil.FailErr(t, "retry AbortBatch", rt.AbortBatch(ctx, batch.ID, "human_abort"))
 
-	task, ok = sqlQueue.Get(jobID)
+	task, ok = rt.Tasks.Get(jobID)
 	if !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("recovered job %s = (%v, %+v), want canceled", jobID, ok, task)
 	}
@@ -731,7 +733,7 @@ func TestRuntimeAbortCanceledWaitReturnsWithoutUnsafeDispatchAndRetriesCleanly(t
 
 	// Retry AbortBatch with a live context: commits TopologyBatchAborted cleanly.
 	testutil.FailErr(t, "retry AbortBatch", rt.AbortBatch(ctx, batch.ID, "human_abort"))
-	task, ok := sqlQueue.Get(jobID)
+	task, ok := rt.Tasks.Get(jobID)
 	if !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("job %s = (%v, %+v), want canceled", jobID, ok, task)
 	}
@@ -740,7 +742,7 @@ func TestRuntimeAbortCanceledWaitReturnsWithoutUnsafeDispatchAndRetriesCleanly(t
 	if gotBatch.Status != orchestration.TopologyBatchAborted {
 		t.Fatalf("batch status = %q, want aborted", gotBatch.Status)
 	}
-	cold := workertopology.New(records, sqlQueue)
+	cold := workertopology.New(records, sqlQueue, rt.Tasks)
 	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, wfRunID)
 	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
 	if !ok {
@@ -834,7 +836,7 @@ func TestRuntimeAbortAfterAdmitLastUnitConfirmsAborted(t *testing.T) {
 			testutil.FailErr(t, "AbortBatch", <-abortDone)
 
 			// Job canceled, round settled, batch confirmed TopologyBatchAborted.
-			task, ok := sqlQueue.Get(jobID)
+			task, ok := rt.Tasks.Get(jobID)
 			if !ok || task.Status != api.WorkerStatusCanceled {
 				t.Fatalf("job %s = (%v, %+v), want canceled", jobID, ok, task)
 			}
@@ -1152,7 +1154,7 @@ func TestRuntimePreAdmitHeldJobAbortLostAckRecoversAcrossRestart(t *testing.T) {
 	if _, hasIntent, iErr := records.BatchAbortIntent(ctx, actor, batch.ID); iErr != nil || !hasIntent {
 		t.Fatalf("BatchAbortIntent = (%v, %v), want durable intent persisted before pre-admit cancel", hasIntent, iErr)
 	}
-	if task, ok := sqlQueue.Get(heldJobID); !ok || task.Status != api.WorkerStatusCanceled {
+	if task, ok := rt.Tasks.Get(heldJobID); !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("held job %s status = (%v, %+v), want canceled", heldJobID, ok, task)
 	}
 	kind, _, hasHeldOp, opErr := records.Operation(ctx, actor, "topology:"+batch.ID+":abort:held:"+units[1].ID)
@@ -1174,7 +1176,7 @@ func TestRuntimePreAdmitHeldJobAbortLostAckRecoversAcrossRestart(t *testing.T) {
 	// A restarted host knows the batch only through its workers.
 	restore := func(name string) (*workertopology.Runtime, string) {
 		t.Helper()
-		rt := workertopology.New(records, sqlQueue)
+		rt := workertopology.New(records, sqlQueue, rt.Tasks)
 		restoredID, found, err := rt.BatchByWorkflowRun(ctx, wfRunID)
 		testutil.FailErr(t, name+" BatchByWorkflowRun", err)
 		if !found {
@@ -1349,7 +1351,7 @@ func TestRuntimePreAdmitHeldJobIndependentCancelDoesNotClaimAbortWin(t *testing.
 	_, err = records.Close(ctx, actor, workerrecords.Op{ID: "independent:close:" + units[1].ID}, units[1].WorkerID, "external_close")
 	testutil.FailErr(t, "independent Close", err)
 
-	restarted := workertopology.New(records, sqlQueue)
+	restarted := workertopology.New(records, sqlQueue, rt.Tasks)
 	_, _, err = restarted.CreateBatch(ctx, batchSpec, unitSpecs)
 	testutil.FailErr(t, "restarted CreateBatch", err)
 

@@ -84,6 +84,12 @@ func SetAttachments(attached Attachments) func() {
 	return watcherLifetimes.attachments.set(attached)
 }
 
+// RootAttached reports whether a project attaches root. Every root counts as
+// attached while no authority is registered.
+func RootAttached(ctx context.Context, root string) bool {
+	return allowsRootWatch(ctx, watcherLifetimes.attachments.snapshot(), root)
+}
+
 // EnsureAttachedRoot starts watching a root only while a project attaches it.
 func EnsureAttachedRoot(ctx context.Context, root string) {
 	processWatchers().ensure(ctx, root, true)
