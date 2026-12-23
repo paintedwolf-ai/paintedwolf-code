@@ -31,6 +31,14 @@ Post-turn nudges carry decisions that could not reject a finished generation. To
 
 Success is never inferred from a friendly message. The producer states success, failure or a no-op in the result envelope, and the host persists that state before rendering copy. A result that the agent must branch on carries a structured discriminator, not text such as "nothing changed".
 
+## Reasons
+
+One code can have several causes that need different words. The host then gives one value from a declared [vocabulary](openapi/vocab/README.md), and the policy has an entry with a cause and a fix for each value in `x-paintedwolf-reasons`. Its copy binds `paintedwolf.reason_cause` and `paintedwolf.reason_fix`, which resolve to the entry of the occurrence. Loading refuses a value without an entry, an entry without a value and a scenario with a value that the vocabulary does not have.
+
+A set of booleans, or a sentence as a fact, would let two causes be true at once and put words into Go. A new cause is one line in the vocabulary and one entry in the policy, and a test must reach it through a real host path.
+
+Text that a program inside the runtime shows, such as the exceptions of Python's `sqlite3` module about a session database, also comes from the pack: the module names an entry by key.
+
 ## Reachable remedies
 
 Feedback must not tell an agent to call a tool it does not have, approve its own request, write outside its scope or bypass a workflow gate. An unreachable remedy is worse than none: the agent retries it, the schema refuses again, and the pair loops until the turn dies. When no direct remedy exists, the feedback names who must act (the coordinator, the person or a device setting), and the agent returns that dependency.

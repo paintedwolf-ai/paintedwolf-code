@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -115,4 +116,28 @@ type reviewRegistry struct{ scope workspace.Scope }
 
 func (r reviewRegistry) WithInventory(_ context.Context, fn func(workspace.Inventory) error) error {
 	return fn(workspace.Inventory{Scope: r.scope, Roots: []workspace.Root{{ID: "one", Label: "Root", Visible: true, Authority: "scope"}}})
+}
+
+// In every state, a reviewer is offered only what that state accepts: nothing
+// in a chat that decides nothing, and no source change whose command is gone.
+func TestReviewerIsOfferedOnlyWhatItMayDecide(t *testing.T) {
+	offered := 0
+	for _, state := range workspace.AllReviewStateValues() {
+		none, err := databaseReviewer{}.actions(t.Context(), state, relation.Origin{})
+		testutil.FailErr(t, "actions of a chat that asks", err)
+		if len(none) != 0 {
+			t.Errorf("%s: a chat that decides nothing is offered %v", state, none)
+		}
+		kept, err := databaseReviewer{decides: true}.actions(t.Context(), state, relation.Origin{})
+		testutil.FailErr(t, "actions without the command", err)
+		offered += len(kept)
+		for _, action := range kept {
+			if !state.Offers(workspace.ReviewAction(action)) || action == string(workspace.ActionInspect) || action == string(workspace.ActionApply) {
+				t.Errorf("%s: offered %s without the command", state, action)
+			}
+		}
+	}
+	if offered == 0 {
+		t.Fatal("no state offers an action that needs no command")
+	}
 }
