@@ -161,6 +161,9 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return gate.Admit(ctx, w)
 				}
 				result, err := shell.Run(ctx, in)
+				if result.Untrusted {
+					command.MarkUntrustedOutput(ctx)
+				}
 				gate.Finish(ctx, result, err)
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.NoEffect}
 				if n := len(result.Commits); n != 0 {
@@ -282,7 +285,11 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	if !ok {
 		return nil, workspace.ErrUnavailable
 	}
-	return withReach.WithReach(&reach), nil
+	wrapped := withReach.WithReach(&reach)
+	if tc.Host.RecordReaders != nil {
+		return &recordReadersBroker{Broker: wrapped, readers: tc.Host.RecordReaders}, nil
+	}
+	return wrapped, nil
 }
 
 func bindRecordsAuthority(tc *tools.ToolContext, getGate func() hitl.ApprovalGate, getReviews func() *toolexecution.Approvals) {
@@ -389,6 +396,22 @@ func buildRecordsTopology(tc tools.ToolContext) recordrelations.Topology {
 		ReviewAssignments:   cloneSet(tc.Host.ReviewAssignments),
 		ChildWorkerSessions: clonePairs(tc.Host.ChildWorkerSessions),
 	}
+}
+
+type recordReadersBroker struct {
+	shell.Broker
+	readers *recordrelations.Readers
+}
+
+func (b *recordReadersBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
+	lease, err := b.Broker.Open(ctx, operand, readonly)
+	if err != nil {
+		return nil, err
+	}
+	if b.readers != nil && lease.RecordReaders == nil {
+		lease.RecordReaders = b.readers
+	}
+	return lease, nil
 }
 
 // One invocation can acquire the same verified root more than once. Each

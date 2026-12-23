@@ -350,6 +350,26 @@ func TestRouteExternalStreamClasses(t *testing.T) {
 	}
 }
 
+func TestMarkUntrustedOutputDirectAndPiped(t *testing.T) {
+	// Direct top-level untrusted output (e.g. sqlite3 reading web observation body).
+	directRun := &programRun{}
+	tDirect := directRun.beginOpTracker()
+	MarkUntrustedOutput(withOpTracker(context.Background(), tDirect))
+	directRun.finishOpTracker(context.Background(), tDirect, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
+	if !directRun.provenance.directExternalOutput {
+		t.Fatal("direct untrusted record output must mark directExternalOutput")
+	}
+
+	// Piped untrusted output (e.g. sqlite3 ... | jq ...).
+	pipedRun := &programRun{}
+	tPiped := pipedRun.beginOpTracker()
+	MarkUntrustedOutput(withOpTracker(context.Background(), tPiped))
+	pipedRun.finishOpTracker(context.Background(), tPiped, outputStreamClass{piped: true}, true, outputStreamClass{}, false)
+	if !pipedRun.provenance.pipedExternalOutput {
+		t.Fatal("piped untrusted record output must mark pipedExternalOutput")
+	}
+}
+
 func TestCustodyFileStateAndLookup(t *testing.T) {
 	run := &programRun{}
 	run.addCustodyFile("", []string{"https://x.example"})

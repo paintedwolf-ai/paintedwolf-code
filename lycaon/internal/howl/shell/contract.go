@@ -25,6 +25,19 @@ type Invocation struct {
 	Binding    string
 	Previews   Previews
 	AdmitWrite func(context.Context, Write) error
+	// ValidateRequests optionally validates and reserves staged host requests
+	// before SQLite commits, causing no visible host effect on failure.
+	ValidateRequests func(context.Context, []HostRequest) error
+	// ApplyRequests durably settles host-owned requests after their owning SQL
+	// transaction commits. Staging or committing host requests without an owner
+	// fails closed.
+	ApplyRequests func(context.Context, []HostRequest) error
+	// IsMintedID reports whether id is a genuinely host-minted identifier for
+	// (table, column). When nil, minted-ID columns default to protected.
+	IsMintedID func(table, column, id string) bool
+	// CopyState optionally shares host-invocation copy-refusal and untrusted
+	// state across multiple connections or readers in one invocation.
+	CopyState *CopyState
 	// DeadlineAfter optionally supplies statement deadline timers in place of
 	// the wall clock. Production callers leave it nil.
 	DeadlineAfter func(time.Duration) (<-chan time.Time, func())
@@ -73,6 +86,10 @@ type Result struct {
 	Status             int
 	IncompleteEvidence bool
 	OutputTruncated    bool
+	// Untrusted is true when any cursor fetched a row with its untrusted flag
+	// set while an untrusted column of that relation was in the statement's
+	// read set.
+	Untrusted bool
 	// UnresolvedCalls counts call sites that incomplete reads of calls
 	// omitted because no unique callee was proven. They are listed in
 	// unresolved_calls.

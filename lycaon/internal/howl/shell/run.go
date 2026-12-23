@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -194,6 +195,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		defer s.module.End()
 		s.records.BeginStatement(ctx, s.statements)
 		defer s.records.End()
+		s.records.SetReadColumns(recordReadColumns(p))
 		defer func() { s.store.tracing = nil }()
 		if len(p.Writes) != 0 {
 			// Any write may add temp pages: its own, or the evidence the
@@ -218,6 +220,17 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if err != nil {
 		return err
 	}
+	metadataOnly := p.Explain != 0 || (len(p.Tokens) > 0 && strings.EqualFold(p.Tokens[0], "pragma"))
+	nonPersistable := nonPersistableRelations(p, deps)
+	if p.Persistent() {
+		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
+			return classify(RecordsCopyRefused, copyErr)
+		}
+	} else if !metadataOnly {
+		for _, rel := range nonPersistable {
+			s.copyState.RecordRead(rel)
+		}
+	}
 	if s.reader != nil && deps.incomplete() {
 		return ErrPartial
 	}
@@ -232,10 +245,18 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		return err
 	}
 	if err := s.execute(ctx, p, deps); err != nil {
+		if s.records.Untrusted() {
+			s.result.Untrusted = true
+			s.copyState.MarkUntrusted()
+		}
 		if cause := s.records.Failure(); cause != nil {
 			return errors.Join(cause, err)
 		}
 		return err
+	}
+	if s.records.Untrusted() {
+		s.result.Untrusted = true
+		s.copyState.MarkUntrusted()
 	}
 	for _, cov := range s.records.StatementCoverage() {
 		deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation), Reason: string(cov.Entry.Reason)})
@@ -441,6 +462,57 @@ func (s *session) checkRecordsAsk(ctx context.Context, p *admit.Plan) error {
 		}
 	}
 	return nil
+}
+
+func recordReadColumns(p *admit.Plan) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for o, cols := range p.Reads {
+		if _, ok := recordrelations.Lookup(o.Name); !ok {
+			continue
+		}
+		dst := out[o.Name]
+		if dst == nil {
+			dst = map[string]bool{}
+			out[o.Name] = dst
+		}
+		for c := range cols {
+			dst[c] = true
+		}
+	}
+	return out
+}
+
+func nonPersistableRelations(p *admit.Plan, deps proof) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(name string) {
+		if seen[name] {
+			return
+		}
+		if rel, ok := recordrelations.Lookup(name); ok && !rel.Persistable {
+			seen[name] = true
+			out = append(out, string(rel.Name))
+		}
+	}
+	for o := range p.Reads {
+		add(o.Name)
+	}
+	for _, src := range deps {
+		add(src.Relation)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func persistentTarget(p *admit.Plan) string {
+	var names []string
+	for o := range p.Writes {
+		if o.DB == "main" {
+			names = append(names, o.Name)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ")
 }
 
 func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err error) {
