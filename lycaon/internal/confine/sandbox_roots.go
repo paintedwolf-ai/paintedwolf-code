@@ -27,8 +27,8 @@ type SandboxRoot struct {
 }
 
 // SandboxRoots lists the paths req's boundary was opened for, each with the
-// accesses that boundary's own rules allow there. A path they refuse is
-// absent. ok is false when no boundary can be established.
+// accesses that boundary's own rules allow there. A path they refuse to read
+// is absent. ok is false when no boundary can be established.
 func SandboxRoots(req Request) ([]SandboxRoot, bool) {
 	c, ok := ConfinementFor(req, "inventory")
 	if !ok {
@@ -53,6 +53,9 @@ func SandboxRoots(req Request) ([]SandboxRoot, bool) {
 				continue
 			}
 			listed[path] = true
+			if !rules.Verdict(AccessRead, path).Allowed {
+				continue
+			}
 			for _, access := range []FilesystemAccess{AccessRead, AccessWrite} {
 				if rules.Verdict(access, path).Allowed {
 					out = append(out, SandboxRoot{Path: path, Access: access, Source: opened.source})

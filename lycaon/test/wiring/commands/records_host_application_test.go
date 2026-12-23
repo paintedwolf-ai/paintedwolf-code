@@ -1,0 +1,110 @@
+package commands
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"slices"
+	"strconv"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/test/wiring"
+)
+
+const listenerFixtureVerb = "fixture-listener"
+
+// runListenerFixture listens on a loopback port until it is stopped.
+func runListenerFixture(port string) int {
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return 1
+		}
+		_ = conn.Close()
+	}
+}
+
+// A session joins its background job to the port it listens on in one capture,
+// on both surfaces. Another process's listener stays out of sight, without
+// error, until the call is approved for process control, and is never owned.
+func TestApplicationHostRecordsShowTheSessionsOwnListener(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
+	testutil.FailErr(t, "require confined command execution", confine.RequireApplied(confine.Enforcing()))
+	r := newRecordsRoots(t)
+	self, err := os.Executable()
+	testutil.FailErr(t, "find test executable", err)
+
+	foreign, err := net.Listen("tcp", "127.0.0.1:0")
+	testutil.FailErr(t, "open unrelated listener", err)
+	t.Cleanup(func() { _ = foreign.Close() })
+	foreignPort := foreign.Addr().(*net.TCPAddr).Port
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	testutil.FailErr(t, "reserve port", err)
+	port := free.Addr().(*net.TCPAddr).Port
+	testutil.FailErr(t, "release port", free.Close())
+
+	start := wiring.CitableStep{Tool: "command", Args: map[string]any{
+		"command":            fmt.Sprintf("external -- '%s' %s %d & printf started", self, listenerFixtureVerb, port),
+		"capability_request": map[string]any{"local_listen": map[string]any{"ports": []any{port}}},
+	}}
+	recordsTurn(t, r.run, start)
+	jobs := r.run.h.Sessions.Manager.Processes.Background
+	active := jobs.ActiveJobs(r.run.session)
+	if len(active) != 1 {
+		t.Fatalf("background jobs = %+v", active)
+	}
+	t.Cleanup(func() { jobs.Kill(r.run.session, active[0].Handle) })
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	testutil.WaitFor(t, "background job listens", func() bool {
+		conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", address)
+		if err != nil {
+			return false
+		}
+		return conn.Close() == nil
+	})
+
+	sql := []string{
+		`SELECT 'port', l.port || '|' || l.owned || '|' || p.owned || '|' || (l.captured_at = p.captured_at) || '|' || coalesce(p.job_id, '-') || '|' || coalesce(l.job_id, '-')
+FROM listening_ports l JOIN processes p ON p.pid = l.pid AND p.incarnation = l.incarnation WHERE l.port IN (` + fmt.Sprintf("%d, %d", port, foreignPort) + `) ORDER BY l.owned DESC`,
+		`SELECT 'control', state || '|' || coalesce(scope, '-') FROM grants WHERE name = 'process_control'`,
+		`SELECT 'project', source FROM sandbox_roots WHERE access = 'write' AND source = 'attached_root' LIMIT 1`,
+		`SELECT 'system', count(*) FROM system_info WHERE cpu_count > 0 AND memory_bytes > 0`,
+	}
+	approve := func(step wiring.CitableStep) wiring.CitableStep {
+		if step.Tool == "" {
+			step.Tool, step.Args = "command", map[string]any{"command": step.Command}
+			step.Command = ""
+		}
+		step.Args["capability_request"] = map[string]any{"process_control": true}
+		return step
+	}
+	own := fmt.Sprintf("%d|1|1|1|%s|%s", port, active[0].Handle, active[0].Handle)
+	other := fmt.Sprintf("%d|0|0|1|-|-", foreignPort)
+	plain := recordsShellStep("records", nil, sql)
+	for i, out := range recordsTurn(t, r.run, plain, recordsPythonStep("records", nil, sql), approve(plain)) {
+		tool, wantPorts, wantControl := "command", []string{own}, []string{"requestable|-"}
+		if i == 1 {
+			tool = "python"
+		}
+		if i == 2 {
+			wantPorts, wantControl = []string{own, other}, []string{"granted|once"}
+		}
+		got := recordsRows(completedProbeStdout(t, out, tool))
+		if !slices.Equal(got["port"], wantPorts) || !slices.Equal(got["control"], wantControl) {
+			t.Errorf("read %d: ports %q, control %q; want %q, %q", i, got["port"], got["control"], wantPorts, wantControl)
+		}
+		if !slices.Equal(got["project"], []string{"attached_root"}) || !slices.Equal(got["system"], []string{"1"}) {
+			t.Errorf("read %d: project %q, system %q", i, got["project"], got["system"])
+		}
+	}
+}

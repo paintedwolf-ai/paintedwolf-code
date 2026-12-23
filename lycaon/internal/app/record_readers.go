@@ -23,8 +23,8 @@ import (
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
@@ -45,14 +45,14 @@ type recordReaders struct {
 	workflows *workflows.Runtime
 	costs     cost.CostTracker
 	jobs      *bgprocess.Registry
-	records   profiles.SessionReader
+	stored    *store.Repositories
 }
 
 func (b *serveBuilder) recordReaders() recordReaders {
 	return recordReaders{
 		host: b.execution.Host, git: b.git.mgr, sessions: b.sessions, workers: b.workerRuntime,
 		boards: b.boards, security: b.security, workflows: b.workflows, costs: b.providers.Costs,
-		jobs: b.interactions.Processes, records: b.storage.Sessions.Sessions,
+		jobs: b.interactions.Processes, stored: b.storage.Sessions,
 	}
 }
 
@@ -95,7 +95,7 @@ func (r recordReaders) bindHost(_ context.Context, tctx tools.ToolContext, reade
 
 // hostResources reads the snapshot and reach the session's own prompt states.
 func (r recordReaders) hostResources(ctx context.Context, tctx tools.ToolContext) (hostresources.Snapshot, hostresources.Reach, error) {
-	sess, err := r.records.Get(ctx, tctx.Identity.SessionID)
+	sess, err := r.stored.Sessions.Get(ctx, tctx.Identity.SessionID)
 	if err != nil {
 		return hostresources.Snapshot{}, hostresources.Reach{}, err
 	}
