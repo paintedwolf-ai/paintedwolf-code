@@ -88,7 +88,7 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    services.Queue.ReleaseAdmitted,
-		Withdraw:   services.Queue.WithdrawUnadmitted,
+		Cancel:     services.Queue.Cancel,
 	}
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))

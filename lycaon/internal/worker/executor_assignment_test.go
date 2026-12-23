@@ -876,9 +876,9 @@ func markJobDelivered(t *testing.T, f *settlementFixture, jobID string) {
 
 func newOpsForFixture(f *settlementFixture) *workerops.Service {
 	return &workerops.Service{
-		Reader:   workerops.Reader{Records: f.records, Jobs: f.q},
-		Release:  f.q.ReleaseAdmitted,
-		Withdraw: f.q.WithdrawUnadmitted,
+		Reader:  workerops.Reader{Records: f.records, Jobs: f.q},
+		Release: f.q.ReleaseAdmitted,
+		Cancel:  f.q.Cancel,
 	}
 }
 

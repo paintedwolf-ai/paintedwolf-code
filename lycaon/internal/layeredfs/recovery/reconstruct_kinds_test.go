@@ -29,6 +29,7 @@ func TestCheckpointEntryReplacesAnyKindTheViewHolds(t *testing.T) {
 			rel := string(held) + "-to-" + string(want)
 			onDisk := filepath.Join(fx.trunkDir, rel)
 			switch held {
+			case layeredfs.EntryAbsent, layeredfs.EntryFIFO, layeredfs.EntrySocket:
 			case layeredfs.EntryRegular:
 				writeFile(t, onDisk, "project\n")
 			case layeredfs.EntryDirectory:
@@ -43,6 +44,7 @@ func TestCheckpointEntryReplacesAnyKindTheViewHolds(t *testing.T) {
 				Base: layeredfs.BaseCapture{Path: path, Kind: layeredfs.EntryAbsent},
 			}
 			switch want {
+			case layeredfs.EntryAbsent, layeredfs.EntryFIFO, layeredfs.EntrySocket:
 			case layeredfs.EntryRegular:
 				entry.Final = layeredfs.ChangeFinalAttr{Mode: 0o644, SHA256: sha, Size: int64(len(body))}
 			case layeredfs.EntryDirectory:

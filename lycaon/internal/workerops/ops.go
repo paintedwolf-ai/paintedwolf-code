@@ -132,8 +132,8 @@ type Service struct {
 	// Release makes a round's job, enqueued held, claimable once the round
 	// is recorded.
 	Release func(ctx context.Context, jobID string) error
-	// Withdraw ends a job queued for a round that was not admitted.
-	Withdraw func(ctx context.Context, jobID string) error
+	// Cancel ends a job queued for a round that was not admitted.
+	Cancel func(ctx context.Context, jobID string, result *api.WorkerResult) error
 	// WakeParked settles a parked round's wait because an instruction
 	// arrived; the worker resumes and reads it at its next model call.
 	WakeParked func(ctx context.Context, jobID string) error
@@ -268,7 +268,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if err != nil {
 		if workerrecords.AdmissionRefused(err) {
 			// The job was queued held for this round, so nothing else will end it.
-			err = errors.Join(err, s.Withdraw(context.WithoutCancel(ctx), jobID))
+			err = errors.Join(err, s.Cancel(context.WithoutCancel(ctx), jobID, nil))
 		}
 		return Receipt{}, staleRound(w.Name, err)
 	}

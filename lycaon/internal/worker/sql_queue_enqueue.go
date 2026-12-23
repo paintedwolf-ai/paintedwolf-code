@@ -191,10 +191,17 @@ func recheckContinuationAdmission(ctx context.Context, store *SQLStore, task *ap
 
 // Cancel aborts or settles a canceled worker.
 func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerResult) error {
+	_, err := q.CancelTransition(ctx, jobID, result)
+	return err
+}
+
+// CancelTransition aborts or settles a canceled worker and reports whether this
+// call won the cancellation transition.
+func (q *SQLQueue) CancelTransition(ctx context.Context, jobID string, result *api.WorkerResult) (bool, error) {
 	if err := q.StopExecution(ctx, jobID); err != nil {
-		return err
+		return false, err
 	}
-	return q.FinishCanceled(ctx, jobID, result)
+	return finishCanceledTransition(ctx, q, jobID, result)
 }
 
 // StopExecution retains the workspace until runtime has released it.
@@ -344,8 +351,13 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 
 // FinishCanceled records cancellation after execution exits and its runtime settled.
 func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
+	_, err := finishCanceledTransition(ctx, q, jobID, result)
+	return err
+}
+
+func finishCanceledTransition(ctx context.Context, q *SQLQueue, jobID string, result *api.WorkerResult) (bool, error) {
 	if err := q.Branches.settleCanceledRuntime(ctx, jobID); err != nil {
-		return err
+		return false, err
 	}
 	if result == nil {
 		q.mu.Lock()
@@ -353,7 +365,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		q.mu.Unlock()
 		result = cancellationResultForJob(ctx, q, jobID, deps)
 	}
-	return q.finalizeCanceled(ctx, jobID, result)
+	return finalizeCanceled(ctx, q, jobID, result)
 }
 
 // ReleaseAdmitted makes a job enqueued held claimable once its worker round
@@ -366,15 +378,6 @@ func (q *SQLQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
 	q.NotifyRunnable()
 	q.changes.byID(ctx, jobID)
 	return nil
-}
-
-// WithdrawUnadmitted ends a job whose worker round was refused. The refusal is
-// what its caller reports, so the job delivers no outcome of its own.
-func (q *SQLQueue) WithdrawUnadmitted(ctx context.Context, jobID string) error {
-	if err := q.store.MarkOutcomeDelivered(ctx, jobID); err != nil {
-		return err
-	}
-	return q.Cancel(ctx, jobID, nil)
 }
 
 // Hold moves a pending job to held without terminating it.
@@ -396,14 +399,14 @@ func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
 	return nil
 }
 
-func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
+func finalizeCanceled(ctx context.Context, q *SQLQueue, jobID string, result *api.WorkerResult) (bool, error) {
 	// Read the workspace before the cancel clears it.
 	task, ok := q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
 	if !ok {
-		return fmt.Errorf("job not found: %s", jobID)
+		return false, fmt.Errorf("job not found: %s", jobID)
 	}
 	if task.Status.IsTerminal() {
-		return nil
+		return false, nil
 	}
 	kept := q.Branches.keptCheckpoint(ctx, task)
 	q.Branches.recordStoppedChanges(ctx, task, kept, result)
@@ -413,10 +416,10 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 		won, next, err = q.store.cancelJob(ctx, jobID, result, kept)
 		return err
 	}); err != nil {
-		return err
+		return false, err
 	}
 	if !won {
-		return nil
+		return false, nil
 	}
 	if kept == "" {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
@@ -425,5 +428,5 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 	if next.nextJobID != "" {
 		q.changes.byID(ctx, next.nextJobID)
 	}
-	return nil
+	return true, nil
 }

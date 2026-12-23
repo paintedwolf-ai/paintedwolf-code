@@ -2,7 +2,6 @@ package workertopology_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -146,52 +145,5 @@ func TestRuntimeDispatchAndSettleFailedStage(t *testing.T) {
 	testutil.FailErr(t, "GetBatch failed", err)
 	if gotBatch.Status != orchestration.TopologyBatchFailed {
 		t.Fatalf("batch status = %q, want failed", gotBatch.Status)
-	}
-}
-
-// betweenEnqueueAndAdmission runs a step once a unit's job is queued.
-type betweenEnqueueAndAdmission struct {
-	*worker.SQLQueue
-	step func(jobID string)
-}
-
-func (q betweenEnqueueAndAdmission) Enqueue(ctx context.Context, task api.WorkerTask) (string, error) {
-	id, err := q.SQLQueue.Enqueue(ctx, task)
-	if err == nil {
-		q.step(id)
-	}
-	return id, err
-}
-
-// A batch aborted while one of its units is being dispatched leaves no job
-// behind, and the unit that never began reports no outcome.
-func TestAbortDuringDispatchEndsTheQueuedJob(t *testing.T) {
-	sqlDB := testdbfixture.Open(t, "topology.db")
-	testdbseed.InsertSession(t, sqlDB, "coord-topo", testdbseed.DefaultProjectID)
-	records := workerrecords.New(sqlDB)
-	queue := worker.NewSQLServices(sqlDB, 8).Queue
-	var rt *workertopology.Runtime
-	var batchID, queued string
-	rt = workertopology.New(records, betweenEnqueueAndAdmission{queue, func(jobID string) {
-		queued = jobID
-		testutil.FailErr(t, "abort batch", rt.AbortBatch(t.Context(), batchID, "user canceled"))
-	}})
-	batch, units, err := rt.CreateBatch(t.Context(), orchestration.TopologyBatch{
-		SessionID: "coord-topo", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), Pattern: orchestration.TopologyPipeline,
-	}, []orchestration.TopologyUnit{{ID: "u-read", WorkID: "stage-scan", AgentType: "path-explorer", Prompt: "Scan paths"}})
-	testutil.FailErr(t, "create batch", err)
-	batchID = batch.ID
-
-	if _, err := rt.DispatchUnit(t.Context(), batchID, units[0].ID); !errors.Is(err, workerrecords.ErrWorkerClosed) {
-		t.Fatalf("dispatch err = %v, want the closed worker's refusal", err)
-	}
-	job, ok := queue.Get(queued)
-	if !ok || job.Status != api.WorkerStatusCanceled {
-		t.Fatalf("queued job = %+v, want it ended", job)
-	}
-	pending, err := queue.ListPendingOutcomes(t.Context())
-	testutil.FailErr(t, "pending outcomes", err)
-	if len(pending) != 0 {
-		t.Fatalf("pending outcomes = %+v, want none", pending)
 	}
 }

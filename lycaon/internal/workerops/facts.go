@@ -309,26 +309,30 @@ func (r Reader) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecor
 	if !ok || latest.SettledAt == "" {
 		return w.Name, false, nil
 	}
-	job, _ := r.job(latest.JobID)
-	disp := snap.Dispositions[latest.ResultID]
-	fact := workeroutcomes.WorkerRoundFact{
+	return w.Name, workeroutcomes.WorkerRoundStoppedWithWorkLeft(r.roundFact(w, snap.Dispositions, latest)), nil
+}
+
+// roundFact reads one round as the fact worker outcomes derive from.
+func (r Reader) roundFact(w workerrecords.Worker, dispositions map[string]workerrecords.Disposition, round workerrecords.Round) workeroutcomes.WorkerRoundFact {
+	job, _ := r.job(round.JobID)
+	disp := dispositions[round.ResultID]
+	return workeroutcomes.WorkerRoundFact{
 		WorkerRecordID: w.ID,
 		WorkerHandle:   w.Name,
 		WorkerClosed:   w.ClosedAt != "",
 		StopRequested:  w.StopRequestedAt != "",
-		JobID:          latest.JobID,
-		Round:          int(latest.Ordinal),
-		Settled:        latest.SettledAt != "",
+		JobID:          round.JobID,
+		Round:          int(round.Ordinal),
+		Settled:        round.SettledAt != "",
 		JobStatus:      job.Status,
-		ResultID:       latest.ResultID,
-		CheckpointID:   latest.CheckpointID,
+		ResultID:       round.ResultID,
+		CheckpointID:   round.CheckpointID,
 		Result:         job.Result,
-		NextRound:      int(latest.NextRound),
-		NextRefused:    latest.NextRefused,
+		NextRound:      int(round.NextRound),
+		NextRefused:    round.NextRefused,
 		Accounted:      disp.AccountedAt != "",
 		ChangeState:    disp.ChangeState,
 	}
-	return w.Name, workeroutcomes.WorkerRoundStoppedWithWorkLeft(fact), nil
 }
 
 func (r Reader) job(jobID string) (api.WorkerTask, bool) {

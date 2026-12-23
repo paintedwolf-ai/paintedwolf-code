@@ -342,7 +342,11 @@ func roundOutcomeFacts(r WorkerRoundFact) (
 		status = api.WorkerSummaryStatusFailed
 	case api.WorkerStatusCanceled:
 		status = api.WorkerSummaryStatusCanceled
-	case api.WorkerStatusComplete, api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
+	case api.WorkerStatusComplete:
+		if status == "" {
+			status = api.WorkerSummaryStatusComplete
+		}
+	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
 	}
 	if r.Result != nil {
 		summary = strings.TrimSpace(r.Result.Summary)

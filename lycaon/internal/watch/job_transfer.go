@@ -93,7 +93,9 @@ func (s *Store) TransferJobWatches(ctx context.Context, sessionID, fromJobID, to
 		nextReg := reg
 		nextReg.Owner.WorkerJobID = toJobID
 		nextReg.Owner = nextReg.Owner.Normalized()
-		publishAgentWatchEventTx(ctx, s, tx, nextReg, reg.Lifecycle.Revision+1)
+		if err := publishAgentWatchEventTx(ctx, s, tx, nextReg, reg.Lifecycle.Revision+1); err != nil {
+			return JobTransferReceipt{}, err
+		}
 		transferredWatchIDs = append(transferredWatchIDs, reg.WatchID)
 		if reg.Lifecycle.State == StateLive {
 			receipt.CarriedHandles = append(receipt.CarriedHandles, reg.Handle)

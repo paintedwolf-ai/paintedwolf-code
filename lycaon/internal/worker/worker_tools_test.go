@@ -74,7 +74,7 @@ func newWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    f.queue.ReleaseAdmitted,
-		Withdraw:   f.queue.WithdrawUnadmitted,
+		Cancel:     f.queue.Cancel,
 	}
 	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{Ops: f.ops, Queue: f.queue, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt}))
 	return f

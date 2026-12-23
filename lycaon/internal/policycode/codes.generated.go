@@ -325,6 +325,7 @@ var (
 	OverlayPromoteNoPaths                       = Code{"OVERLAY_PROMOTE_NO_PATHS", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNotFound                      = Code{"OVERLAY_PROMOTE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNotPending                    = Code{"OVERLAY_PROMOTE_NOT_PENDING", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteParentRejected                = Code{"OVERLAY_PROMOTE_PARENT_REJECTED", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteResolutionsRequired           = Code{"OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSessionMismatch               = Code{"OVERLAY_PROMOTE_SESSION_MISMATCH", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSpill                         = Code{"OVERLAY_PROMOTE_SPILL", api.ToolResultUiVisibilityBenign}
