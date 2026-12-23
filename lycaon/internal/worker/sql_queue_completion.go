@@ -75,7 +75,7 @@ func (b *BranchService) resultChangedPaths(ctx context.Context, task *api.Worker
 		return session.CheckpointChangedPaths(task, roots, checkpointID)
 	}
 	if strings.TrimSpace(overlayPath) != "" {
-		return session.OverlayWorkspaceChangedPaths(ctx, task, roots, ""), nil
+		return session.InspectOverlayChanges(ctx, task, roots, "")
 	}
 	return nil, nil
 }
@@ -258,11 +258,15 @@ func (q *SQLQueue) evaluateRoundCriteria(
 	roots := q.Branches.rootRefs(ctx, task)
 	var diverged []string
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
-		if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot); handled && err == nil {
-			diverged = paths
-		} else {
-			diverged = session.OverlayWorkspaceDivergencePaths(task, roots) //nolint:contextcheck // Divergence summary inspects baseline snapshots synchronously.
+		paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot)
+		if !handled {
+			paths, err = session.OverlayWorkspaceDivergencePaths(ctx, task, roots)
 		}
+		if err != nil {
+			workerWorkspaceLog.Warn("round settles without criteria outcomes", "job_id", task.ID, "error", err)
+			return ""
+		}
+		diverged = paths
 	}
 	projectDir := strings.TrimSpace(task.WorkspacePath)
 	if projectDir == "" {

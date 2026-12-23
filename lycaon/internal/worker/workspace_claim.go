@@ -328,7 +328,8 @@ func (b *BranchService) overlayDivergesFromProject(ctx context.Context, task *ap
 	b.mu.Lock()
 	projects := b.projects
 	b.mu.Unlock()
-	return len(session.OverlayWorkspaceDivergencePaths(task, TaskRootRefs(ctx, task, projects))) > 0 //nolint:contextcheck // The divergence summary reads the core, which takes no context.
+	paths, err := session.OverlayWorkspaceDivergencePaths(ctx, task, TaskRootRefs(ctx, task, projects))
+	return err != nil || len(paths) > 0
 }
 
 func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.WorkerTask) {
