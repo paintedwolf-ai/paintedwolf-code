@@ -41,7 +41,7 @@ func unboundInotifyRoot(t *testing.T, maxDirs int) *inotifyRoot {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve root", err)
 	testutil.FailErr(t, "mkdir .git", os.Mkdir(filepath.Join(root, ".git"), 0o755))
-	fixture := &inotifyRoot{t: t, root: root, registry: &watcherRegistry{byDir: map[string]*worktreeWatcher{}, maxDirs: maxDirs, budget: descriptors.NewWatchRegistrations(maxDirs)}}
+	fixture := &inotifyRoot{t: t, root: root, registry: newLimitedWatcherRegistry(maxDirs, maxDirs)}
 	t.Cleanup(fixture.registry.CloseAll)
 	unbind := RegisterObserver(func(_ context.Context, event Event) {
 		if event.ProjectDir != root || event.Kind != WorktreeChanged || event.Source != SourceWatcher {
