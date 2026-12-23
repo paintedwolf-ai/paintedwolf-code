@@ -163,7 +163,6 @@ func (m *Context) Build() promptloop.ContextDeps {
 				presence.Pages = m.Pages.CountLive(sessionID) > 0
 			}
 			if m != nil {
-				presence.HeldCalls = m.Processes.Held.HasHandles(sessionID)
 				presence.Watches = m.Processes.HasActionableWatches(ctx, sessionID)
 			}
 			return presence

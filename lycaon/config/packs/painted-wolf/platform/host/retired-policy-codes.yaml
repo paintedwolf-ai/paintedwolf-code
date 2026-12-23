@@ -44,6 +44,9 @@ retired_codes:
   GREP_PATH_NOT_FOUND: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.grep_path_not_found, version: 1}}
   GREP_REGEX_INVALID: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.grep_regex_invalid, version: 1}}
   GREP_SCOPE_REQUIRED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.grep_scope_required, version: 1}}
+  HELD_CALL_CAP_REACHED: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  HELD_CALL_DUPLICATE_RUNNING: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  HELD_CALL_NOT_FOUND: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   HTTP_REQUEST_RESPONSE_PATH_DENIED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.http_request_response_path_denied, version: 1}}
   JQ_PATH_NOT_FOUND: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.jq_path_not_found, version: 1}}
   JQ_PATH_REQUIRED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.jq_path_required, version: 1}}

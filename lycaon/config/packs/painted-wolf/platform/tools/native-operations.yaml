@@ -159,9 +159,6 @@ grant_identity_neutral_args:
     - offset
     - max_results
 
-chunkable_payload:
-  - write
-
 bounded_in_process:
   - read
   - write
@@ -192,22 +189,6 @@ bounded_in_process:
   - git_checkout
   - git_merge
   - git_stash
-  - git_stash_list
-
-detach_after_budget:
-  - find
-  - grep
-  - wc
-  - list_dir
-  - diff
-  - git_status
-  - git_diff
-  - git_log
-  - git_show
-  - git_blame
-  - git_compare
-  - git_branches
-  - git_ref
   - git_stash_list
 
 session_scope:

@@ -110,7 +110,7 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 				StartedAt: now.Add(-3 * time.Second), WatchHandle: "watch-1",
 			}}
 			waitSchema := reader.ProjectedSchema("wait")
-			jobsRendered := inject.RenderCommandJobsBlock(t.Context(), renderer, reader, waitSchema, "sess-1", jobs, nil, now, tc.surfaceID)
+			jobsRendered := inject.RenderCommandJobsBlock(t.Context(), renderer, reader, waitSchema, "sess-1", jobs, now, tc.surfaceID)
 			if !strings.Contains(jobsRendered, "handle=cmd-1") || !strings.Contains(jobsRendered, "watch=watch-1") {
 				t.Fatalf("missing watched job ledger row:\n%s", jobsRendered)
 			}
@@ -125,7 +125,6 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 				t.Fatalf("watch_control guidance = %t, projected offer = %t:\n%s", got, want, jobsRendered)
 			}
 
-			vars["held_call_handle"] = ""
 			vars["command_completion"] = "handle=cmd-1 exit_code=0"
 			finRendered, fErr := engine.Render(context.Background(), "guidance/coordinator-process-finished.md", vars)
 			contractcheck.FailErr(t, "render coordinator-process-finished", fErr)

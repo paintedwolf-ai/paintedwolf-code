@@ -211,16 +211,12 @@ anchors:
 
   - id: process.finished
     title: Process finished
-    description: Command/verify process or held call reaches terminal while an agent waits on process_done.
+    description: A command or verify process ends while an agent waits on process_done.
     trigger_class: wait_trigger
     surface: coordinator
     planes: [inform]
     envelope:
-      vars:
-        held_call_handle: { type: string }
-        held_call_tool: { type: string }
-        held_call_outcome: { type: string }
-        held_result_call: { type: string }
+      vars: {}
 
   - id: process.refused
     title: Process refused
@@ -640,8 +636,8 @@ anchors:
   - id: inject.command_jobs
     title: Live handles inject
     description: >-
-      Host-authoritative ledger of running command jobs, command jobs that
-      exited before the agent observed them, and held tool calls.
+      Host-authoritative ledger of running command jobs and command jobs that
+      exited before the agent observed them.
     trigger_class: assembly_inject
     surface: agent
     planes: [inform]
@@ -651,7 +647,6 @@ anchors:
         wait_process_done_allowed: { type: "bool", required: true }
         has_running: { type: "bool", required: true }
         has_exited: { type: "bool", required: true }
-        has_held: { type: "bool", required: true }
         has_watched: { type: "bool", required: true }
         has_unwatched_wait: { type: "bool", required: true }
 

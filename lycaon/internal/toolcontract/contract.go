@@ -36,15 +36,12 @@ type TurnOrder uint8
 
 const (
 	TurnOrderNormal TurnOrder = iota
-	TurnOrderLate
 	TurnOrderTerminal
 )
 
 // String returns the catalog order value.
 func (o TurnOrder) String() string {
 	switch o {
-	case TurnOrderLate:
-		return nativemanifest.TurnOrderLate
 	case TurnOrderTerminal:
 		return nativemanifest.TurnOrderTerminal
 	default:
@@ -228,8 +225,6 @@ type Contract struct {
 	ChunkablePayload bool
 	// SurveyNeutral preserves the read-only streak for bookkeeping calls.
 	SurveyNeutral bool
-	// DetachAfterBudget lets a call outlive its foreground wait as a held call.
-	DetachAfterBudget bool
 	// SessionScope is the session shape this tool belongs to. Empty admits both.
 	SessionScope SessionScope
 	// SocketArg names the argument whose AF_UNIX socket the tool dials itself;
@@ -395,7 +390,6 @@ func (c Contract) Digest() string {
 		strconv.Itoa(int(c.Order)), strconv.Itoa(int(c.Lifecycle)),
 		string(c.Evidence()), string(c.Recovery()),
 		strconv.FormatUint(uint64(c.Capabilities), 10),
-		strconv.FormatBool(c.DetachAfterBudget),
 	}
 	if c.SocketArg != "" {
 		fields = append(fields, "socket_arg:"+c.SocketArg)

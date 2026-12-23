@@ -35,7 +35,6 @@ func TestResourceControlsAreOneFamilyWithoutTheirLauncher(t *testing.T) {
 		nativemanifest.ResourceFactCommandJobs: {CommandJobs: true},
 		nativemanifest.ResourceFactTerminals:   {Terminals: true},
 		nativemanifest.ResourceFactPages:       {Pages: true},
-		nativemanifest.ResourceFactHeldCalls:   {HeldCalls: true},
 		nativemanifest.ResourceFactWatches:     {Watches: true},
 	}
 	for fact, want := range controls {

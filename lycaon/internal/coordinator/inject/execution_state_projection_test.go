@@ -146,7 +146,6 @@ func TestBatchCountsOnceAndPollsDoNotAge_ACEXEC03(t *testing.T) {
 		{"command output", []api.Message{poll("p1", "command_output")}, 0},
 		{"terminal read", []api.Message{poll("p2", "terminal_read")}, 0},
 		{"terminal snapshot", []api.Message{poll("p3", "terminal_snapshot")}, 0},
-		{"held result", []api.Message{poll("p4", "held_result")}, 0},
 		{"wait", []api.Message{poll("p5", "wait")}, 0},
 		{"poll plus action counts", []api.Message{poll("p6", "command_output"), poll("p6", "read")}, 1},
 		{"returned while running", []api.Message{receiptMessage(receiptSpec{batch: "live", call: "live", tool: "command", digest: "live", running: true})}, 0},

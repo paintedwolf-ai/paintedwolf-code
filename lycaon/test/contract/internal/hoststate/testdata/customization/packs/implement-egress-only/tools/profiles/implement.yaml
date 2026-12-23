@@ -21,8 +21,6 @@ tools:
   terminal_snapshot: sticky
   command_output: sticky
   command_stop: sticky
-  held_result: true
-  held_stop: true
   wait: sticky
 deny_tools:
   - plan_from_blueprint

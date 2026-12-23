@@ -940,6 +940,12 @@
       "grep": [
         "command"
       ],
+      "held_result": [
+        "command_output"
+      ],
+      "held_stop": [
+        "command_stop"
+      ],
       "http_request": [
         "command"
       ],

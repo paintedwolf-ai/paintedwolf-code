@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -215,7 +214,6 @@ func runCT02CoordinatorDisclosureNarrowed(t *testing.T) {
 	resourceExclusive := []string{
 		"command_output", "command_stop",
 		"terminal_send", "terminal_read", "terminal_snapshot", "terminal_close",
-		"held_result", "held_stop",
 		"code_rewrite",
 	}
 	for idx, req := range reqs {
@@ -665,7 +663,6 @@ func runCT02A3PhasesAndAsk(t *testing.T) {
 	forbidden := []string{
 		"code_rewrite", "command_output", "command_stop",
 		"terminal_send", "terminal_read", "terminal_snapshot", "terminal_close",
-		"held_result", "held_stop",
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -818,53 +815,6 @@ func runCT02A3RetainedJobAndPTY(t *testing.T) {
 			}
 		}
 	})
-
-	t.Run("retained_held_call_keeps_held_controls_promoted", func(t *testing.T) {
-		rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
-			Responses: []llm.MockResponseEntry{{Pattern: "check after held settles", FollowUpText: "held settled"}},
-		}))
-		h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
-		h.Start(t)
-		dir := t.TempDir()
-		WriteTestProjectApprovalsAllowWrite(t, dir)
-		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
-		testutil.FailErr(t, "create session", err)
-
-		held := h.Sessions.Manager.Processes.Held
-		release := make(chan struct{})
-		out, err := held.Run(t.Context(), heldcall.Spec{
-			DisplayTitle: "ct02 retained held",
-			ProjectID:    sess.ProjectID,
-			SessionID:    sess.ID,
-			ToolCallID:   "ct02-held-ret-1",
-			Tool:         "command",
-			Budget:       5 * time.Millisecond,
-		}, func(runCtx context.Context) heldcall.Settled {
-			select {
-			case <-release:
-			case <-runCtx.Done():
-			}
-			return heldcall.Settled{Tool: "command", Content: "done", Outcome: wire.ToolResultOutcomeCompleted}
-		})
-		testutil.FailErr(t, "held.Run", err)
-		close(release)
-		testutil.WaitFor(t, "held call settles into retained handle", func() bool {
-			st, stErr := held.Status(sess.ID, out.Handle)
-			return stErr == nil && st.Known && !st.Running && st.Settled != nil && held.HasHandles(sess.ID)
-		})
-
-		ct02PromptAndWait(t, h, sess.ID, "check after held settles")
-		reqs := conversationRequests(rec)
-		if len(reqs) == 0 {
-			t.Fatal("expected model request after retained held call")
-		}
-		last := ct02OfferedNames(reqs[len(reqs)-1])
-		for _, want := range []string{"held_result", "held_stop"} {
-			if !slices.Contains(last, want) {
-				t.Fatalf("retained held handle did not keep %q promoted (offered=%v)", want, last)
-			}
-		}
-	})
 }
 
 func runCT02A3RestoredSession(t *testing.T) {
@@ -937,7 +887,6 @@ func runCT02A3RestoredSession(t *testing.T) {
 	for _, stale := range []string{
 		"command_output", "command_stop",
 		"terminal_send", "terminal_read", "terminal_snapshot", "terminal_close",
-		"held_result", "held_stop",
 	} {
 		if slices.Contains(afterOffered, stale) {
 			t.Fatalf("restored session unexpectedly offered stale handle-gated tool %q: %v", stale, afterOffered)

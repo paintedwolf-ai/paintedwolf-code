@@ -443,7 +443,7 @@ func FreezeTurnAuthority(ctx context.Context, state CoordinatorState) (TurnAutho
 
 // FreezeTurnAuthorityWithResources computes the production tool list, schema
 // projections, native program reach, and Reader for state under explicit live
-// resource presence (active background jobs or held calls).
+// resource presence (for example active background jobs).
 func FreezeTurnAuthorityWithResources(
 	ctx context.Context,
 	state CoordinatorState,

@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -26,7 +25,6 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	service := newCompletionFixtureService(t, f)
 	service.Background = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
-	service.Held = heldcall.New(nil, nil)
 	t.Cleanup(func() { _ = service.Background.Lifecycle.Close(context.Background()) })
 
 	var mu sync.Mutex
@@ -88,27 +86,6 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 	testutil.FailErr(t, "read completion after rebuilding the service", err)
 	if !known || got.Handle != handle || got.Outcome != "satisfied" {
 		t.Fatalf("restarted completion = %+v, known=%v", got, known)
-	}
-
-	// Held call settlement also records publication phase.
-	releaseHeld := make(chan struct{})
-	outcome, err := service.Held.Run(t.Context(), heldcall.Spec{
-		SessionID: "session", Tool: "grep", Budget: time.Millisecond,
-	}, func(ctx context.Context) heldcall.Settled {
-		select {
-		case <-releaseHeld:
-		case <-ctx.Done():
-		}
-		return heldcall.Settled{Outcome: api.ToolResultOutcomeCompleted, Content: secretOutput}
-	})
-	close(releaseHeld)
-	testutil.FailErr(t, "run held call", err)
-	if outcome.Handle != "" {
-		testutil.WaitFor(t, "held call settles", func() bool {
-			st, sErr := service.Held.Status("session", outcome.Handle)
-			return sErr == nil && st.Settled != nil
-		})
-		service.HandleHeldCallSettled("session", outcome.Handle)
 	}
 
 	mu.Lock()

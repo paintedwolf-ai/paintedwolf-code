@@ -85,7 +85,6 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"label":                            true, // detached root label in enqueueRootDetachCanceledKick
 	"evidence_digest":                  true,
 	"command_refusal":                  true,
-	"held_call_handle":                 true, // host-supplied handle of a settled held call
 	"scan_categories":                  true,
 	"scan_findings_count":              true,
 	"scan_id":                          true,

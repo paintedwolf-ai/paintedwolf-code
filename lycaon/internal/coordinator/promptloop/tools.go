@@ -352,28 +352,18 @@ func (l *toolInvocations) executeToolCall(
 	activity := l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindRunningTool, tc.Name, tc.ID)
 	defer activity.finish()
 	toolCtx.Effects.ReportProgress = activity.report
-	// A held call keeps its presence until it settles, under its own context.
-	runTool := func(runCtx context.Context) toolInvocation {
-		runToolCtx := toolCtx
-		if presence := l.Deps.AgentPresence; presence != nil {
-			call := agentpresence.Call{SessionID: sessionID, ToolCallID: tc.ID, Tool: tc.Name}
-			runToolCtx.Effects.Presence = callPresence{ctx: runCtx, tracker: presence, call: call}
-			defer presence.CallEnded(runCtx, call)
-		}
-		start := time.Now()
-		output, runErr := l.Context.Deps.Tools.Run(runCtx, tc.Name, tc.Args, runToolCtx)
-		return l.finalizeToolRun(runCtx, sess, completedToolRun{
-			sessionID: sessionID, responseID: assistantMessageID, call: tc, toolCtx: runToolCtx,
-			receipt: receipt, contract: def.Contract, output: output, runErr: runErr,
-			startedAt: start, doomPreCount: doomPreCount,
-		})
+	if presence := l.Deps.AgentPresence; presence != nil {
+		call := agentpresence.Call{SessionID: sessionID, ToolCallID: tc.ID, Tool: tc.Name}
+		toolCtx.Effects.Presence = callPresence{ctx: ctx, tracker: presence, call: call}
+		defer presence.CallEnded(ctx, call)
 	}
-	if def.Contract.DetachAfterBudget && l.Deps.HeldCalls != nil {
-		return l.Batch.runHeldToolCall(ctx, sess, tc, toolCtx, heldToolCall{
-			receipt: receipt, contract: def.Contract, argsDigest: argsDigest, run: runTool,
-		})
-	}
-	return runTool(ctx)
+	start := time.Now()
+	output, runErr := l.Context.Deps.Tools.Run(ctx, tc.Name, tc.Args, toolCtx)
+	return l.finalizeToolRun(ctx, sess, completedToolRun{
+		sessionID: sessionID, responseID: assistantMessageID, call: tc, toolCtx: toolCtx,
+		receipt: receipt, contract: def.Contract, output: output, runErr: runErr,
+		startedAt: start, doomPreCount: doomPreCount,
+	})
 }
 
 func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session, run completedToolRun) (result toolInvocation) {

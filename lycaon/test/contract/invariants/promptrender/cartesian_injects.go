@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -150,7 +149,6 @@ func runCoordinatorInjectRenders(
 		{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "verify", StartedAt: now.Add(-2 * time.Minute), Exited: true, ExitCode: 1, Refusals: 2},
 		{Handle: "cmd-clean", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-1 * time.Minute), Exited: true, ExitCode: 0, Refusals: 0},
 	}
-	heldRunning := []heldcall.Running{{Handle: "held-1", Tool: "ask_user", Elapsed: 15 * time.Second}}
 
 	firstOfReader := map[int]bool{}
 	for _, i := range distinctReaderIndexes(len(cReps), func(i int) prompts.Reader { return cReps[i].auth.Reader }) {
@@ -159,26 +157,18 @@ func runCoordinatorInjectRenders(
 	for idx, cr := range cReps {
 		resolveNamed := resolver.forCoordinatorState(cr.state)
 
-		// command-jobs: running, exited and held; exited only; running only.
+		// command-jobs: running and exited; exited only; running only.
 		jobSets := [][]bgprocess.JobSnapshot{jobsBoth, jobsBoth[1:], jobsBoth[:1]}
-		// Live jobs and held calls project their control tools onto the turn.
-		jobAuths := map[bool]hoststate.TurnAuthority{}
+		// Live jobs project their control tools onto the turn.
+		jobAuth, err := hoststate.FreezeTurnAuthorityWithResources(ctx, cr.state, toolcontract.ResourcePresence{CommandJobs: true})
+		if err != nil {
+			return err
+		}
 		for jIdx, jobs := range jobSets {
-			var held []heldcall.Running
-			if jIdx == 0 {
-				held = heldRunning
-			} else if !firstOfReader[idx] {
+			if jIdx > 0 && !firstOfReader[idx] {
 				continue
 			}
-			jobAuth, ok := jobAuths[len(held) > 0]
-			if !ok {
-				a, err := hoststate.FreezeTurnAuthorityWithResources(ctx, cr.state, toolcontract.ResourcePresence{CommandJobs: true, HeldCalls: len(held) > 0})
-				if err != nil {
-					return err
-				}
-				jobAuth, jobAuths[len(held) > 0] = a, a
-			}
-			cmdBlock := inject.RenderCommandJobsBlock(ctx, injRenderer, jobAuth.Reader, jobAuth.Schemas["wait"], "sess-inj", jobs, held, now, "coordinator")
+			cmdBlock := inject.RenderCommandJobsBlock(ctx, injRenderer, jobAuth.Reader, jobAuth.Schemas["wait"], "sess-inj", jobs, now, "coordinator")
 			if cmdBlock != "" {
 				sum.InjectAndGuidanceCount++
 				lbl := "inject/command-jobs (" + cr.state.ID + ")"

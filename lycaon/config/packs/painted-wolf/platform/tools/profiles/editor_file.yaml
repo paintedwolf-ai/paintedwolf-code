@@ -22,8 +22,6 @@ tools:
   secret_generate: sticky
   secret_list: sticky
   secret_revoke: sticky
-  held_result: true
-  held_stop: true
   watch: sticky
   watch_control: true
 wait_conditions: [process_done, output_idle, watch_match, http_ready, port_ready]

@@ -29,8 +29,6 @@ tools:
   scan_compare: true
   web_search: sticky
   command: sticky
-  held_result: true
-  held_stop: true
   verify: sticky
   secret_generate: sticky
   secret_list: sticky

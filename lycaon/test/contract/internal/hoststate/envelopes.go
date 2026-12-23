@@ -239,7 +239,7 @@ func pluralThresholdForVar(name string) int {
 
 func sampleStringForVar(name string) string {
 	switch name {
-	case "tool", "held_call_tool", "trigger_tool":
+	case "tool", "trigger_tool":
 		return "command"
 	case "profile":
 		return "coordinator"

@@ -60,8 +60,6 @@ multi_root:
   none:
     - command_output
     - command_stop
-    - held_result
-    - held_stop
     - request_tools
     - complete_leg
     - recall
@@ -251,9 +249,6 @@ families:
   command_job:
     - command_output
     - command_stop
-  held_call:
-    - held_result
-    - held_stop
   terminal:
     - terminal_send
     - terminal_read
@@ -270,10 +265,6 @@ resource_implied:
   command_jobs:
     - command_output
     - command_stop
-    - wait
-  held_calls:
-    - held_result
-    - held_stop
     - wait
   watches:
     - watch_control
@@ -363,7 +354,6 @@ tool_classes:
     - command_output
     - terminal_read
     - terminal_snapshot
-    - held_result
     - wait
   # Settles or inspects worker results, in the order the progress procedure
   # names them.
@@ -428,16 +418,6 @@ tool_classes:
   ends_worker_cycle:
     - complete_leg
     - request_decision
-  # Read-only repository survey tools tracked in usage analysis.
-  survey_tool:
-    - list_dir
-    - find
-    - grep
-    - read
-  # Targeted file-inspection tools tracked in usage analysis.
-  targeted_inspection:
-    - grep
-    - read
   # Browser page tools that resolve static served-tree paths for approval review.
   static_page_target:
     - page_open
@@ -525,8 +505,6 @@ approval_reversibility:
   ask_user: reversible
   command: recoverable
   command_output: reversible
-  held_result: reversible
-  held_stop: reversible
   complete_leg: reversible
   command_stop: recoverable
   capture_page: recoverable
@@ -598,8 +576,6 @@ owner:
   ask_user: checkpoints
   command: processes
   command_output: processes
-  held_result: held_calls
-  held_stop: held_calls
   complete_leg: workers
   command_stop: processes
   capture_page: browser
@@ -671,8 +647,6 @@ batch_policy:
   ask_user: serial
   command: serial
   command_output: serial
-  held_result: serial
-  held_stop: serial
   complete_leg: serial
   command_stop: serial
   capture_page: serial
@@ -764,8 +738,6 @@ lifecycle:
   ask_user: db_transaction
   command: effect_attempt
   command_output: ephemeral_control
-  held_result: ephemeral_control
-  held_stop: ephemeral_control
   complete_leg: db_transaction
   command_stop: ephemeral_control
   capture_page: effect_attempt
@@ -841,8 +813,6 @@ ask_allowed:
   - complete_leg
   - fanout_plan
   - fetch_url
-  - held_result
-  - held_stop
   - instruct_worker
   - message_coordinator
   - pack_board
@@ -872,6 +842,6 @@ ask_allowed:
   - workflow_catalog_summaries
   - workflow_transition
 
+# Tools whose arguments can be cut into several complete calls.
 chunkable_payload:
-
-detach_after_budget:
+  - command

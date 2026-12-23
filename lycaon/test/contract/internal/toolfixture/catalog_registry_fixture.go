@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/findings/findingstest"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -43,7 +42,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/heldtools"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
@@ -277,9 +275,6 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 	bgReg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	if err := native.RegisterTerminalSessionTools(rt.Registry, bgReg); err != nil {
 		contractcheck.FailErr(t, "native.RegisterTerminalSessionTools failed", err)
-	}
-	if err := heldtools.Register(rt.Registry, heldcall.New(nil, nil)); err != nil {
-		contractcheck.FailErr(t, "heldtools.Register failed", err)
 	}
 	wireContractProgramServices(t, rt, sqlDB)
 	if err := native.RegisterRecallTool(rt.Registry, recall.NewService(sqlDB, t.TempDir())); err != nil {

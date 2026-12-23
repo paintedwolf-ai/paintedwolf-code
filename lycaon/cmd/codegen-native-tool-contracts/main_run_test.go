@@ -129,13 +129,6 @@ func TestRunReturnsManifestValidationErrors(t *testing.T) {
 			want: "chunkable_payload",
 		},
 		{
-			name: "detach after budget",
-			mutate: func(cfg *nativemanifest.Config) {
-				cfg.DetachAfterBudget = append(cfg.DetachAfterBudget, "missing_tool")
-			},
-			want: "detach_after_budget",
-		},
-		{
 			name: "session scope",
 			mutate: func(cfg *nativemanifest.Config) {
 				cfg.SessionScope["missing_tool"] = "worker_child"

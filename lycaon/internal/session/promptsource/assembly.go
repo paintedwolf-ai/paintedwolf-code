@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
@@ -130,12 +129,6 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 				return nil
 			}
 			return m.Processes.LedgerJobs(sessionID)
-		},
-		HeldCalls: func(sessionID string) []heldcall.Running {
-			if m == nil {
-				return nil
-			}
-			return m.Processes.Held.Ledger(sessionID)
 		},
 		TurnSourceBriefs:       m.Briefs.Recorded,
 		ModelVision:            m.Model.Vision,

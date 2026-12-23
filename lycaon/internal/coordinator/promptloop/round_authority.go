@@ -102,7 +102,7 @@ func (l *PromptLoop) appendAgentEnabledNudge(ctx context.Context, sess *api.Sess
 		var hasRunningJobs, hasActiveWorkers bool
 		if l.Context != nil && l.Context.Deps.LiveResources != nil {
 			res := l.Context.Deps.LiveResources(ctx, sessionID)
-			hasRunningJobs = res.CommandJobs || res.HeldCalls
+			hasRunningJobs = res.CommandJobs
 		}
 		if l.Context != nil && l.Context.Deps.ImplementSessionState != nil && sess != nil {
 			impl := l.Context.Deps.ImplementSessionState(ctx, sess)
