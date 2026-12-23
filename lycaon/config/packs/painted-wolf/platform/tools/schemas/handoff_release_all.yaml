@@ -1,4 +1,5 @@
 description: Release every path reservation held by the caller agent on the session plane.
+path_arguments: []
 schema:
   type: object
   properties:

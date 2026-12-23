@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from verification_lifecycle.go_flags import cgo_analysis_environment
 from verification_plan import go_selection, validate_selection
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,8 +46,10 @@ def commands(mode, binary, arguments):
 
 def main(arguments):
     mode, binary, *extra = arguments
+    go_dir = ROOT / 'lycaon'
+    env = cgo_analysis_environment(os.environ, go_dir)
     for command in commands(mode, binary, extra):
-        result = subprocess.call(command, cwd=ROOT / 'lycaon')
+        result = subprocess.call(command, cwd=go_dir, env=env)
         if result:
             return result
     return 0

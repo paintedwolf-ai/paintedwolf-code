@@ -9,6 +9,7 @@ import {
 } from "../composer/composer-document-store.ts";
 import { pendingAttachmentsFromRestore } from "../transcript/content/restore-attachments.ts";
 import { applySessionTranscriptSnapshot } from "../session/session-transcript-hydrate.ts";
+import { MESSAGE_KIND, MESSAGE_ROLE, MESSAGE_VISIBILITY } from "../../api/vocab.generated.ts";
 
 /** Recovery actions rewind an ask and restore its composer draft. */
 export type RecoveryAction = "edit" | "rewind";
@@ -24,8 +25,8 @@ export type RecoveryTarget = {
 
 /** Rewind anchors are visible user messages. */
 export function isRewindAnchor(msg: Message): boolean {
-  return msg.role === "user" && msg.visibility !== "internal"
-    && msg.kind !== "workflow_boundary" && msg.kind !== "user_continuation";
+  return msg.role === MESSAGE_ROLE.USER && msg.visibility !== MESSAGE_VISIBILITY.INTERNAL
+    && msg.kind !== MESSAGE_KIND.WORKFLOW_BOUNDARY && msg.kind !== MESSAGE_KIND.USER_CONTINUATION;
 }
 
 /** Return the newest rewind anchor. */

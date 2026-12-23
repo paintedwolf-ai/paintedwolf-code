@@ -36,7 +36,7 @@ func TestACOC02EditMissOnOwnCommandEffectsIsAnOrdinaryMiss(t *testing.T) {
 			}
 			err := EditMiss(context.Background(), provenanceCtx(dir, ledger), "main.go", filepath.Join(dir, "main.go"), "package main\n", "package moved", "package main")
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != tc.wantCode {
+			if !errors.As(err, &reject) || reject.Code.String() != tc.wantCode {
 				t.Fatalf("edit miss = %v, want %s", err, tc.wantCode)
 			}
 			if tc.wantCount > 0 && reject.Data["change_count"] != tc.wantCount {

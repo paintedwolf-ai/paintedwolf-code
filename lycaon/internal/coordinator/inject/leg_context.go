@@ -47,13 +47,9 @@ type ReservedPath struct {
 	LegLabel string
 }
 
-// BuildWorkerPromptContext applies default L3 fields from leg input.
+// BuildWorkerPromptContext returns the worker prompt context from leg input.
 func BuildWorkerPromptContext(leg WorkerLegContext) WorkerLegContext {
-	out := leg
-	if out.TopologyPattern == "" {
-		out.TopologyPattern = "pipeline"
-	}
-	return out
+	return leg
 }
 
 // SiblingNotePage is the bounded peer context prepared for one model request.

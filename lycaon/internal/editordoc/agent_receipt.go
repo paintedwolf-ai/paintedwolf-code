@@ -58,7 +58,7 @@ func (e agentEditPlanner) replayAgentEdit(ctx context.Context, d *Document, in A
 		if err != nil {
 			return nil, err
 		}
-		if mutation.Status == "prepared" || mutation.Status == "file_applied" {
+		if mutation.Status == MutationPrepared || mutation.Status == MutationFileApplied {
 			p, err := s.projectBranch(ctx, d.ProjectID, d.BranchID)
 			if err != nil {
 				return nil, err
@@ -71,7 +71,7 @@ func (e agentEditPlanner) replayAgentEdit(ctx context.Context, d *Document, in A
 				return nil, err
 			}
 		}
-		saved = mutation.Status == "complete"
+		saved = mutation.Status == MutationComplete
 		if err := s.store.db.QueryRowContext(ctx, `SELECT held_version_id,publication_error FROM editor_agent_receipts WHERE document_id=? AND operation_id=?`, d.ID, in.OperationID).Scan(&held, &publicationError); err != nil {
 			return nil, err
 		}

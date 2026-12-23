@@ -1,0 +1,10 @@
+# EditorReplicaRole: stored in editor_replicas.role.
+name: EditorReplicaRole
+go_package: lycaon/internal/db
+go_const_prefix: EditorReplicaRole
+description: Which participant an editor replica belongs to.
+values:
+  - id: person
+  - id: agent
+  - id: host
+  - id: filesystem

@@ -121,7 +121,15 @@ export function SourceDiffRow(props: Props) {
   function openFullscreen() {
     const reader = access(); if (!reader) return;
     setOpenOverride(true);
-    openDiffViewer({ projectId: props.source.projectId, path: path(), reader, change: change() });
+    const target = navigationTarget();
+    openDiffViewer({
+      projectId: props.source.projectId,
+      path: path(),
+      reader,
+      change: change(),
+      rootId: target?.root_id ?? props.source.rootId(activeIndex()),
+      fileId: target?.file_id,
+    });
   }
 
   const inlineWrap = () => diffWordWrapPref();

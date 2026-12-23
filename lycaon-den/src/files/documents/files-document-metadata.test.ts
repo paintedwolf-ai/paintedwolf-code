@@ -5,7 +5,7 @@ import { createRoot, createSignal } from "solid-js";
 import { DocumentFixture } from "../../test/document-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { documentOutbox } from "./document-outbox.ts";
-import { createFileDocumentMetadata, refreshFileDocumentMetadata } from "./files-document-metadata.ts";
+import { createFileDocumentMetadata, refreshFileDocumentMetadata, refreshFileDocumentRetention } from "./files-document-metadata.ts";
 import { markFilesBufferTyping } from "./project-files-buffer-io.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
 import { projectFilesState, suspendFilesBufferContent } from "./files-buffer-state.ts";
@@ -73,4 +73,26 @@ it("publishes retained tabs when an offline window reconnects", async () => {
   setClient(stubClient({ replaceEditorDocumentRetention: publish }));
   await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
   expect(publish.mock.calls[0]).toEqual([project, expect.any(String), ["document-1"], undefined]);
+});
+
+it("ignores unknown and prototype map keys without invoking registered callbacks", async () => {
+  const read = vi.fn(async () => ({ documents: [], missing: [] }));
+  const publish = vi.fn(async () => undefined);
+  openFilesBuffer(project, { rootId: "root-1", rootLabel: "Root", path: "a.txt", documentId: "document-1", intent: "permanent" });
+  const client = stubClient({ readEditorDocumentStatuses: read, replaceEditorDocumentRetention: publish });
+  let stop!: () => void;
+  createRoot(cleanup => { stop = cleanup; dispose = cleanup; createFileDocumentMetadata(project, () => client); });
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
+  publish.mockClear();
+
+  for (const key of ["unknown-project", "__proto__", "constructor", "toString"]) {
+    await expect(refreshFileDocumentMetadata(key)).resolves.toBeUndefined();
+    expect(() => refreshFileDocumentRetention(key)).not.toThrow();
+  }
+  expect(read).not.toHaveBeenCalled();
+  expect(publish).not.toHaveBeenCalled();
+
+  stop();
+  await expect(refreshFileDocumentMetadata(project)).resolves.toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
 });

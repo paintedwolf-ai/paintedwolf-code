@@ -4,13 +4,14 @@ import json
 import pathlib
 import sqlite3
 import uuid
+from vocab_catalog import session_settled_statuses
 
 
 def _settle_turn(application, session_id):
     application.request(f'/v1/sessions/{session_id}/abort', {})
     application.wait_for(
         lambda: (application.request('/harness/llm/pending').get('session_id') != session_id
-                 and application.request(f'/v1/sessions/{session_id}').get('status') in {'idle', 'interrupted', 'completed'}),
+                 and application.request(f'/v1/sessions/{session_id}').get('status') in session_settled_statuses()),
         'session abort settle',
     )
 

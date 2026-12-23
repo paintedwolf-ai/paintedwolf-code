@@ -16,6 +16,8 @@ from ..driver_provenance import collect_run_provenance
 from ..live_controls import wait_catalog_settled
 from ..seeds import BASE_SEED_PRIMARY, ReplaySelector, seed_rng
 from .cf04_common import (
+    sidecar_report, sidecar_summary,
+    primary_root,
     CF04SidecarClient,
     finalize_family_evidence,
     sha256_bytes,
@@ -84,7 +86,7 @@ def _verify_k06_scenario(
     defects: list[dict[str, object]] = []
     # Attach initial root via POST /v1/projects, then attach remaining roots via POST /v1/projects/{id}/roots
     first_label, first_path, _ = root_dirs[0]
-    proj = client.create_project([{"path": str(first_path.resolve()), "label": first_label, "is_primary": True}])
+    proj = client.create_project([primary_root(first_path, first_label)])
     project_id = str(proj["id"])
     root_ids_by_path: dict[str, str] = {}
     for r in proj.get("roots") or []:
@@ -483,10 +485,6 @@ def run_k06_suite(
             )
 
             all_results = generated_results + edge_results
-            gen_passed = sum(1 for r in generated_results if r["verdict"] == "PASS")
-            gen_failed = len(generated_results) - gen_passed
-            edge_passed = sum(1 for r in edge_results if r["verdict"] == "PASS")
-            edge_failed = len(edge_results) - edge_passed
 
             defect_counts: dict[str, int] = {}
             first_failure: dict[str, object] | None = None
@@ -497,22 +495,10 @@ def run_k06_suite(
                 if first_failure is None and r["verdict"] != "PASS":
                     first_failure = r
 
-            report = {
-                "family": "K06",
-                "lane": "sidecar",
-                "base_seed": base_seed,
-                "generated_planned": instance_count,
-                "generated_executed": len(generated_results),
-                "generated_passed": gen_passed,
-                "generated_failed": gen_failed,
-                "edges_planned": 3,
-                "edges_executed": len(edge_results),
-                "edges_passed": edge_passed,
-                "edges_failed": edge_failed,
-                "defect_counts": defect_counts,
-                "generated_results": generated_results,
-                "edge_results": edge_results,
-            }
+            report = sidecar_report(
+                family="K06", base_seed=base_seed, generated_planned=instance_count, edges_planned=3,
+                generated_results=generated_results, edge_results=edge_results, defect_counts=defect_counts,
+            )
             report_path = out / "k06_results.json"
             report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
@@ -558,14 +544,7 @@ def run_k06_suite(
                 out,
                 provenance,
                 artifacts,
-                {
-                    "family": "K06",
-                    "generated_passed": gen_passed,
-                    "generated_failed": gen_failed,
-                    "edges_passed": edge_passed,
-                    "edges_failed": edge_failed,
-                    "defect_counts": defect_counts,
-                },
+                sidecar_summary(report),
                 replay_command=replay_cmd,
                 launch_receipt=launch_receipt,
             )
@@ -600,14 +579,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         json.dumps(
-            {
-                "family": "K06",
-                "generated_passed": report["generated_passed"],
-                "generated_failed": report["generated_failed"],
-                "edges_passed": report["edges_passed"],
-                "edges_failed": report["edges_failed"],
-                "defect_counts": report["defect_counts"],
-            },
+            sidecar_summary(report),
             indent=2,
             sort_keys=True,
         )

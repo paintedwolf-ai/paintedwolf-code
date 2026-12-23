@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func writeProjectOverlay(t *testing.T, body string) string {
@@ -45,7 +46,7 @@ packs:
 	// The refusal is visible: Settings has to be able to say the line did nothing.
 	found := false
 	for _, row := range cat.Rejected {
-		if row.ID == "aws-cli" && row.Code == RejectInvalidEntry {
+		if row.ID == "aws-cli" && row.Code == api.DetectionPackRejectInvalidEntry {
 			found = true
 		}
 	}
@@ -91,16 +92,16 @@ packs:
 
 	// Codes, not prose: Settings branches on the code to explain the row, so the
 	// code is the part that is contract.
-	byID := map[string]string{}
+	byID := map[string]api.DetectionPackRejectCode{}
 	for _, row := range cat.Rejected {
 		byID[row.ID] = row.Code
 	}
-	for id, want := range map[string]string{
-		"aws-cli":         RejectProjectFieldsForbidden,
-		"not-a-real-pack": RejectProjectUnknownID,
-		"azure-cli":       RejectDuplicateID,
-		"gcloud-cli":      RejectInvalidEntry,
-		"":                RejectInvalidEntry, // the row that named no pack
+	for id, want := range map[string]api.DetectionPackRejectCode{
+		"aws-cli":         api.DetectionPackRejectProjectFieldsForbidden,
+		"not-a-real-pack": api.DetectionPackRejectProjectUnknownID,
+		"azure-cli":       api.DetectionPackRejectDuplicateID,
+		"gcloud-cli":      api.DetectionPackRejectInvalidEntry,
+		"":                api.DetectionPackRejectInvalidEntry, // the row that named no pack
 	} {
 		if got := byID[id]; got != want {
 			t.Errorf("rejected[%q] code = %q, want %q (all: %+v)", id, got, want, cat.Rejected)
@@ -141,7 +142,7 @@ packs:
 	if _, ok := cat.PackByID("invented-pack"); ok {
 		t.Fatal("project tier created a pack")
 	}
-	if len(cat.Rejected) != 1 || cat.Rejected[0].Code != RejectProjectUnknownID {
+	if len(cat.Rejected) != 1 || cat.Rejected[0].Code != api.DetectionPackRejectProjectUnknownID {
 		t.Fatalf("rejected = %+v", cat.Rejected)
 	}
 	if cat.Rejected[0].ID != "invented-pack" {
@@ -157,8 +158,8 @@ func TestProjectOverlayUnreadableRefusesWholeTier(t *testing.T) {
 	cat, err := LoadCatalog(deviceInput(t, t.TempDir(), projectDir))
 	testutil.FailErr(t, "LoadCatalog", err)
 
-	if len(cat.Rejected) != 1 || cat.Rejected[0].Code != RejectProjectUnreadable {
-		t.Fatalf("rejected = %+v, want one %s row", cat.Rejected, RejectProjectUnreadable)
+	if len(cat.Rejected) != 1 || cat.Rejected[0].Code != api.DetectionPackRejectProjectUnreadable {
+		t.Fatalf("rejected = %+v, want one %s row", cat.Rejected, api.DetectionPackRejectProjectUnreadable)
 	}
 	// The detail names the file at the path the person edits, not an absolute one
 	// that would carry their home directory to the UI.

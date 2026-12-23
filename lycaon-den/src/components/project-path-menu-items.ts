@@ -72,7 +72,7 @@ export function projectPathMenuItems(
         return openSourceLocation({ action: "reveal", intent: "permanent", projectId: opts.projectId, rootId: root.id, path: candidate, entryKind: opts.entryKind });
       }),
     } : undefined,
-    openIn: { absolutePath: abs, projectRoots: rootPaths, entryKind: opts.entryKind, line: opts.line,
+    openIn: { absolutePath: abs, projectId: opts.projectId, projectRoots: rootPaths, entryKind: opts.entryKind, line: opts.line,
       unavailable: opts.jobId ? unavailable.description : undefined },
     copyAbsolute: abs ? opts.jobId ? unavailable : () => copyTextToClipboard(abs) : null,
     copyRelative: rel ? () => copyTextToClipboard(rel) : null,

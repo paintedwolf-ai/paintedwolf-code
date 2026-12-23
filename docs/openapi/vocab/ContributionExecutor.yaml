@@ -1,0 +1,9 @@
+# ContributionExecutor — the runtime that dispatches a command, fixed by its action kind.
+name: ContributionExecutor
+description: Which executor dispatches a command; fixed by the action kind.
+go_const_prefix: ContributionExecutor
+values:
+  - id: den
+    comment: Den runs the command itself.
+  - id: host
+    comment: the host runs the command through an invoke route.

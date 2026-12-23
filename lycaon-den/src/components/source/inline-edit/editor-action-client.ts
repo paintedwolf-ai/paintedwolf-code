@@ -7,6 +7,7 @@ import type {
 } from "../../../api/types.ts";
 import { contributionFrame } from "../../../contributions/contribution-store.ts";
 import { dispatchContributionCommand } from "../../../contributions/dispatch.ts";
+import { SESSION_STATUS } from "../../../api/vocab.generated.ts";
 
 /** Action result destination. */
 export type EditorActionOutput = "prose" | "edits";
@@ -27,12 +28,13 @@ export function nextTranscriptPosition(
 
 const DEFAULT_TIMEOUT_MS = 180_000;
 
-/** Route inspect output to prose and write output to hunk review. */
-export function editorActionOutput(commandId: string): EditorActionOutput {
+/** A writing action's output goes to hunk review and a read-only one's to prose; an undeclared action has none. */
+export function editorActionOutput(commandId: string): EditorActionOutput | undefined {
   const frame = contributionFrame();
   const command = frame?.commands.find((c) => c.id === commandId);
   const action = frame?.editor_actions.find((a) => a.id === command?.action_ref);
-  return action?.preset === "inspect_file" ? "prose" : "edits";
+  if (!action) return undefined;
+  return action.writes ? "edits" : "prose";
 }
 
 export async function runEditorAction(args: {
@@ -121,10 +123,10 @@ export async function waitEditorAction(
     const sess = await client.getSession(sessionId);
     throwIfAborted(opts.signal);
     last = sess.status;
-    if (last === "error") {
+    if (last === SESSION_STATUS.ERROR) {
       throw new Error("The editor action failed before it completed.");
     }
-    if (actionOrd !== undefined && last === "idle") return actionOrd;
+    if (actionOrd !== undefined && last === SESSION_STATUS.IDLE) return actionOrd;
     await sleep(200, opts.signal);
   }
   throw new Error(`Editor action timed out (last status: ${last})`);

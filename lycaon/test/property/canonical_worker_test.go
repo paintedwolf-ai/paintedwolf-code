@@ -18,17 +18,19 @@ import (
 	"pgregory.net/rapid"
 )
 
-func TestOneCanonicalWorkerCard(t *testing.T) {
+func TestOneCanonicalWorkerCard(tb *testing.T) {
 	ctx := context.Background()
 
-	store := storetest.New(t, testdbseed.DefaultProjectID)
-	rapid.Check(t, func(t *rapid.T) {
+	store := storetest.New(tb, testdbseed.DefaultProjectID)
+	rapid.Check(tb, func(t *rapid.T) {
 		mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 		sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 		failErr(t, "create session", err)
 		defer func() { failErr(t, "delete property session", store.Sessions.Delete(ctx, sess.ID)) }()
 
 		jobID := uuid.NewString()
+		childSessionID := "child-" + jobID
+		testdbseed.InsertWorkerJob(tb, store.DB(), jobID, childSessionID)
 		canonicalID := uuid.NewString()
 		enqueue := `{"job_id":"` + jobID + `","status":"enqueued"}`
 		failErr(t, "seed canonical row", store.Transcript.AppendMessages(ctx, sess.ID, api.Message{
@@ -43,30 +45,43 @@ func TestOneCanonicalWorkerCard(t *testing.T) {
 		stepCount := rapid.IntRange(1, 6).Draw(t, "steps")
 		var lastStatus api.WorkerSummaryStatus
 		var lastEnvelope string
+		var terminalEmitted bool
 		for i := 0; i < stepCount; i++ {
-			lastStatus = statusGen.Draw(t, "status_"+strconv.Itoa(i))
-			childSessionID := "child-" + jobID
+			status := statusGen.Draw(t, "status_"+strconv.Itoa(i))
 			agentType := "implementer"
 			envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 				JobID:          jobID,
 				ChildSessionID: childSessionID,
 				AgentType:      agentType,
-				State:          string(lastStatus),
-				Summary:        "x",
+				State:          string(status),
+				Summary:        "step-" + strconv.Itoa(i),
 			})
-			lastEnvelope = envelope
-			failErr(t, "project worker card", mgr.Workers.Cards.Project(ctx, sess.ID, jobID, &api.WorkerSummaryMeta{
+			ws := &api.WorkerSummaryMeta{
 				WorkerID:       jobID,
 				ChildSessionID: childSessionID,
 				AgentType:      agentType,
-				Status:         lastStatus,
+				Status:         status,
 				Envelope:       envelope,
-			}))
+			}
+			isNonterminal := !status.IsJobFinal()
+			if isNonterminal {
+				failErr(t, "project nonterminal worker occurrence", mgr.Workers.Cards.ProjectOccurrence(ctx, sess.ID, jobID, "occ-"+strconv.Itoa(i), ws))
+				lastStatus = status
+				lastEnvelope = envelope
+			} else {
+				failErr(t, "project terminal worker card", mgr.Workers.Cards.Project(ctx, sess.ID, jobID, ws))
+				if !terminalEmitted {
+					terminalEmitted = true
+					lastStatus = status
+					lastEnvelope = envelope
+				}
+			}
 		}
 
 		all, err := store.Transcript.GetMessages(ctx, sess.ID)
 		failErr(t, "get messages", err)
 		toolRows := 0
+		terminalRows := 0
 		var canonical *api.Message
 		for i := range all {
 			if all[i].Role == api.MessageRoleTool && all[i].ToolResult != nil &&
@@ -74,28 +89,42 @@ func TestOneCanonicalWorkerCard(t *testing.T) {
 				toolRows++
 				canonical = &all[i]
 			}
+			if all[i].Role == api.MessageRoleUser && all[i].Origin == api.MessageOriginHost &&
+				all[i].WorkerSummary != nil && all[i].WorkerSummary.WorkerID == jobID &&
+				all[i].WorkerSummary.Status.IsJobFinal() {
+				terminalRows++
+			}
 		}
 		if toolRows != 1 {
-			t.Fatalf("tool rows for job = %d want 1 — one canonical row per job, never a second (patched %d steps)", toolRows, stepCount)
+			t.Fatalf("tool rows for job = %d want 1 — one canonical dispatch row per job (projected %d steps)", toolRows, stepCount)
+		}
+		if terminalEmitted && terminalRows != 1 {
+			t.Fatalf("terminal summary rows for job = %d want 1 (idempotent terminal delivery)", terminalRows)
 		}
 		if canonical.ID != canonicalID {
-			t.Fatalf("canonical id mutated by patch: was %s now %s", canonicalID, canonical.ID)
+			t.Fatalf("canonical id mutated: was %s now %s", canonicalID, canonical.ID)
 		}
 		if canonical.Ord != canonicalOrd {
-			t.Fatalf("canonical ord mutated by patch: was %d now %d — ord is the immutable creation ordinal", canonicalOrd, canonical.Ord)
+			t.Fatalf("canonical ord mutated: was %d now %d — ord is the immutable creation ordinal", canonicalOrd, canonical.Ord)
 		}
-		// The card carries the latest completion envelope.
-		if canonical.Content != lastEnvelope {
-			t.Fatalf("canonical content = %q want the latest completion envelope %q", canonical.Content, lastEnvelope)
-		}
-		if canonical.Content == enqueue {
-			t.Fatalf("canonical content still the enqueue placeholder after %d patches", stepCount)
+		if canonical.Content != enqueue || canonical.WorkerSummary != nil {
+			t.Fatalf("stored dispatch row mutated: content=%q summary=%#v", canonical.Content, canonical.WorkerSummary)
 		}
 
-		if lastStatus == api.WorkerSummaryStatusNeedsDecision {
-			if canonical.WorkerSummary == nil || canonical.WorkerSummary.Status != api.WorkerSummaryStatusNeedsDecision {
-				t.Fatalf("needs_decision must be a status on the canonical row, not a second card: %#v", canonical.WorkerSummary)
+		// Transcript page projection projects the latest summary onto the one canonical card.
+		page, err := mgr.Runner.Transcript.GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 50})
+		failErr(t, "get transcript page", err)
+		var projectedCard *api.Message
+		for i := range page.Messages {
+			if page.Messages[i].ID == canonicalID {
+				projectedCard = &page.Messages[i]
 			}
+		}
+		if projectedCard == nil || projectedCard.WorkerSummary == nil {
+			t.Fatalf("transcript page missing projected worker summary on canonical card %s: %+v", canonicalID, page.Messages)
+		}
+		if projectedCard.WorkerSummary.Status != lastStatus || projectedCard.WorkerSummary.Envelope != lastEnvelope {
+			t.Fatalf("projected card = (%s, %q) want (%s, %q)", projectedCard.WorkerSummary.Status, projectedCard.WorkerSummary.Envelope, lastStatus, lastEnvelope)
 		}
 	})
 }

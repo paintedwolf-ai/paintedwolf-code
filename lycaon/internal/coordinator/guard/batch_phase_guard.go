@@ -9,11 +9,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const (
-	CoordinatorBatchAlreadyClosedCode = "COORDINATOR_BATCH_ALREADY_CLOSED"
-	CoordinatorBatchWrongPhaseCode    = "COORDINATOR_BATCH_WRONG_PHASE"
-)
-
 // BatchTurnGuard carries synchronous in-turn host state for batch lifecycle guards.
 type BatchTurnGuard struct {
 	SynthesisAcceptedThisTurn bool

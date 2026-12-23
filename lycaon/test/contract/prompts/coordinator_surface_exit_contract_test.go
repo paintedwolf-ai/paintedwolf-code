@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -30,10 +31,10 @@ func TestCoordinatorSurfaceExitCatalog(t *testing.T) {
 
 	var reports []string
 	for id, exit := range exits {
-		if surface.SurfaceDeliversReport(id) != (exit == surface.ExitReport) {
+		if surface.SurfaceDeliversReport(id) != (exit == surfacecatalog.ExitReport) {
 			t.Errorf("closeout guard disagrees with catalog for %q (exit=%s)", id, exit)
 		}
-		if exit == surface.ExitReport {
+		if exit == surfacecatalog.ExitReport {
 			reports = append(reports, id)
 		}
 	}

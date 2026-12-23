@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func journalDB(t *testing.T) db.Handle {
@@ -175,7 +176,7 @@ func TestJournalRejectsMismatchedScopeIdentity(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		scope      string
+		scope      api.ExtensionsDesiredScope
 		projectDir string
 	}{
 		{name: "project without dir", scope: "project"},

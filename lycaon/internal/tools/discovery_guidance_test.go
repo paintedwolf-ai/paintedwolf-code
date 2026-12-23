@@ -101,7 +101,13 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		gc := oar.NewGuardContext()
 		RegisterRecoveryFacts(toolreach.WithRequest(t.Context(), req), gc)
 		testutil.FailErr(t, "AssembleFacts", oar.AssembleFacts(gc, allFactRefs))
-		return gc.ObservationData
+		act, err := oar.ProjectActivation(gc)
+		testutil.FailErr(t, "ProjectActivation", err)
+		out := make(map[string]any, len(allFactRefs))
+		for _, ref := range allFactRefs {
+			out[oar.BareFactName(ref)] = act[ref]
+		}
+		return out
 	}
 
 	callableReq := toolreach.Offered([]string{"command"}).
@@ -184,7 +190,12 @@ func TestRegisterRecoveryFactsTaskAndSurfaceSnapshotHandles(t *testing.T) {
 		gc.Session.TurnTools = turnTools
 		RegisterRecoveryFacts(toolreach.WithRequest(t.Context(), req), gc)
 		testutil.FailErr(t, "AssembleFacts", oar.AssembleFacts(gc, refs))
-		return gc.ObservationData
+		act, err := oar.ProjectActivation(gc)
+		testutil.FailErr(t, "ProjectActivation", err)
+		return map[string]any{
+			"task_callable":            act["paintedwolf.task_callable"],
+			"surface_snapshot_handles": act["paintedwolf.surface_snapshot_handles"],
+		}
 	}
 	for _, tc := range []struct {
 		name      string
@@ -230,7 +241,9 @@ func TestRegisterRecoveryFactsAskUserSecretFollowsModeAndSchema(t *testing.T) {
 		req := toolreach.Offered([]string{"ask_user"}).WithSchemas(map[string]map[string]any{"ask_user": tc.schema})
 		RegisterRecoveryFacts(toolreach.WithRequest(t.Context(), req), gc)
 		testutil.FailErr(t, "AssembleFacts", oar.AssembleFacts(gc, []string{"paintedwolf.ask_user_secret_allowed"}))
-		if got := gc.ObservationData["ask_user_secret_allowed"]; got != tc.want {
+		act, err := oar.ProjectActivation(gc)
+		testutil.FailErr(t, "ProjectActivation", err)
+		if got := act["paintedwolf.ask_user_secret_allowed"]; got != tc.want {
 			t.Errorf("%s: ask_user_secret_allowed = %v, want %t", tc.name, got, tc.want)
 		}
 	}

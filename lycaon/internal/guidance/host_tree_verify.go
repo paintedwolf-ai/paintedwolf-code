@@ -1,14 +1,21 @@
 package guidance
 
 import (
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // maxTreeVerifyBytes caps the working-tree file a host citation check will read.
-const maxTreeVerifyBytes = 4 << 20 // 4 MiB
+var maxTreeVerifyBytes int64 = 4 << 20 // 4 MiB
+
+// beforeTreeVerifyRead is a test hook invoked after the opened handle's size
+// check and before the bounded read.
+var beforeTreeVerifyRead func()
 
 // HostVerifyFindingAgainstTree reports whether a finding's verbatim excerpt is true
 // on disk at the cited path. Survey-grade observation registers a file without a
@@ -27,12 +34,8 @@ func HostVerifyFindingAgainstTree(roots evidence.CitationRoots, citedPath string
 	if !ok {
 		return false
 	}
-	info, err := os.Stat(abs)
-	if err != nil || info.IsDir() || info.Size() > maxTreeVerifyBytes {
-		return false
-	}
-	data, err := os.ReadFile(abs)
-	if err != nil {
+	data, ok := readTreeVerifyFile(roots, abs)
+	if !ok {
 		return false
 	}
 	content := string(data)
@@ -43,4 +46,64 @@ func HostVerifyFindingAgainstTree(roots evidence.CitationRoots, citedPath string
 	}
 	matched, _ := evidence.VerifyFileRegion(rec, evidence.Claim{Path: display, Line: line, Excerpt: excerpt})
 	return matched
+}
+
+func readTreeVerifyFile(roots evidence.CitationRoots, abs string) ([]byte, bool) {
+	candidates := make([]string, 0, len(roots.Roots)+1)
+	for _, r := range roots.Roots {
+		if p := strings.TrimSpace(r.Path); p != "" {
+			candidates = append(candidates, p)
+		}
+	}
+	if p := strings.TrimSpace(roots.ProjectDir); p != "" {
+		candidates = append(candidates, p)
+	}
+	cleanAbs := filepath.Clean(abs)
+	resolvedAbs := cleanAbs
+	if r, err := filepath.EvalSymlinks(filepath.Dir(cleanAbs)); err == nil {
+		resolvedAbs = filepath.Join(filepath.Clean(r), filepath.Base(cleanAbs))
+	}
+	for _, rootDir := range candidates {
+		cleanRoot := filepath.Clean(rootDir)
+		rel, err := filepath.Rel(cleanRoot, cleanAbs)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			resolvedRoot := cleanRoot
+			if r, evalErr := filepath.EvalSymlinks(cleanRoot); evalErr == nil {
+				resolvedRoot = filepath.Clean(r)
+			}
+			rel, err = filepath.Rel(resolvedRoot, resolvedAbs)
+			if err != nil || rel == "." || !filepath.IsLocal(rel) {
+				continue
+			}
+			cleanRoot = resolvedRoot
+		}
+		readRoot, err := fseffect.OpenReadRoot(cleanRoot)
+		if err != nil {
+			continue
+		}
+		f, err := readRoot.Open(rel)
+		_ = readRoot.Close()
+		if err != nil {
+			return nil, false
+		}
+		data, ok := readBoundedTreeVerifyHandle(f)
+		_ = f.Close()
+		return data, ok
+	}
+	return nil, false
+}
+
+func readBoundedTreeVerifyHandle(f *os.File) ([]byte, bool) {
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxTreeVerifyBytes {
+		return nil, false
+	}
+	if hook := beforeTreeVerifyRead; hook != nil {
+		hook()
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxTreeVerifyBytes+1))
+	if err != nil || int64(len(data)) > maxTreeVerifyBytes {
+		return nil, false
+	}
+	return data, true
 }

@@ -13,6 +13,9 @@ import (
 type Conventions struct {
 	// ExecutableSuffix ends an executable's file name.
 	ExecutableSuffix string
+	// DriveLetters is true where file paths use Windows-style drive letters
+	// (e.g., C:\...) and file:// URLs carry a leading slash before the drive.
+	DriveLetters bool
 	// PermissionBits is true where POSIX mode bits decide whether a file may
 	// be executed or written; false where access control lists decide.
 	PermissionBits bool
@@ -69,6 +72,7 @@ var conventions = map[CatalogPlatform]Conventions{
 	CatalogUnsupported: unixConventions,
 	CatalogWindows: {
 		ExecutableSuffix: ".exe",
+		DriveLetters:     true,
 		// A command line holds 32,767 UTF-16 units; quoting and expansion
 		// take the rest.
 		ArgumentBatchBytes: 8 << 10,

@@ -1,5 +1,6 @@
 import { createSignal, onCleanup } from "solid-js";
-import type { FolderDetect } from "../../api/types.ts";
+import type { CLIOpenEvent, FolderDetect } from "../../api/types.ts";
+import { CLI_OPEN_ACTION } from "../../api/vocab.generated.ts";
 import { invalidateContributionFrame } from "../../contributions/contribution-store.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { pickProjectFolder } from "../../platform/files/folder.ts";
@@ -325,4 +326,18 @@ export function createProjectOpening(options: {
     openFolderPath, openFolderDetect, openFolderBusy,
     startOpenFolder, proposeFolderAsProject, confirmOpenFolder, closeOpenFolder, submitClone, openCloneDialog
   };
+}
+
+export function handleCLIOpenEvent(
+  ev: CLIOpenEvent,
+  handlers: {
+    openProject: (projectId: string) => void;
+    proposeFolderAsProject: (path: string, opts?: { forceNew?: boolean }) => Promise<void>;
+  },
+): void {
+  if (ev.action === CLI_OPEN_ACTION.OPEN && ev.project_id) {
+    handlers.openProject(ev.project_id);
+  } else if (ev.action === CLI_OPEN_ACTION.CREATE) {
+    void handlers.proposeFolderAsProject(ev.path, { forceNew: true });
+  }
 }

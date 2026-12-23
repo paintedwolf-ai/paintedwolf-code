@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -31,13 +32,11 @@ func runCommandTerminalCapture(
 	extraWriteRoots []string,
 	toolName string,
 ) (RunOutcome, error) {
-	if toolName != "command" {
-		return RunOutcome{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "terminal_capture_is_command_only"})
+	if contract, ok := toolcontract.Lookup(toolName); !ok || !contract.Supports(toolcontract.CapabilityTerminalCapture) {
+		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "terminal_capture_is_command_only"})
 	}
-	for _, key := range []string{"snapshot_capture", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
-		if value, exists := args[key]; exists && value != nil && value != false && value != "" {
-			return RunOutcome{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "terminal_capture_incompatible", "field": key})
-		}
+	if field := tools.CommandCaptureConflict(args, tools.CommandTerminalCapture); field != "" {
+		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "terminal_capture_incompatible", "field": field})
 	}
 	plan, err := tctx.CommandPlan(args)
 	if err != nil {

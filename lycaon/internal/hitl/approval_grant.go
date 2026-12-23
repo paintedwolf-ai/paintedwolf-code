@@ -25,7 +25,7 @@ const (
 
 // ApprovalGrantPredicate is a host-derived reuse predicate.
 type ApprovalGrantPredicate struct {
-	Category     string                      `json:"category"`
+	Category     ApprovalGrantCategory       `json:"category"`
 	Pattern      string                      `json:"pattern"`
 	Path         *pathgrant.Path             `json:"path,omitempty,omitzero" yaml:"path,omitempty"`
 	LocalPort    *LocalPort                  `json:"local_port,omitempty,omitzero" yaml:"local_port,omitempty"`
@@ -36,47 +36,47 @@ type ApprovalGrantPredicate struct {
 }
 
 // ApprovalGrantCategoryPath covers filesystem path access grants.
-const ApprovalGrantCategoryPath = "path"
+const ApprovalGrantCategoryPath = ApprovalGrantCategory(api.ApprovalGrantCategoryPath)
 
 // ApprovalGrantCategoryActionSet is the lease-only category for exact planned calls.
-const ApprovalGrantCategoryActionSet = "action_set"
+const ApprovalGrantCategoryActionSet = ApprovalGrantCategory(api.ApprovalGrantCategoryActionSet)
 
 // ApprovalGrantCategoryPackageCoordinate authorizes execution of verified package coordinates.
-const ApprovalGrantCategoryPackageCoordinate = "package_coordinate"
+const ApprovalGrantCategoryPackageCoordinate = ApprovalGrantCategory(api.ApprovalGrantCategoryPackageCoordinate)
 
 // ApprovalGrantCategorySecret covers exact host-keyed secret identities.
-const ApprovalGrantCategorySecret = "secret"
+const ApprovalGrantCategorySecret = ApprovalGrantCategory(api.ApprovalGrantCategorySecret)
 
 // ApprovalGrantCategorySecretRedact authorizes redaction, not disclosure.
-const ApprovalGrantCategorySecretRedact = "secret_redact"
+const ApprovalGrantCategorySecretRedact = ApprovalGrantCategory(api.ApprovalGrantCategorySecretRedact)
 
 // ApprovalGrantCategorySocketCapability marks a synthetic chat offer for AF_UNIX grants.
 // Socket authority is recorded by SocketCapabilityRuntime, not sessionGrants.
-const ApprovalGrantCategorySocketCapability = "socket_capability"
+const ApprovalGrantCategorySocketCapability ApprovalGrantCategory = "socket_capability"
 
 // ApprovalGrantCategorySocketPath is a durable exact AF_UNIX local-service lease.
-const ApprovalGrantCategorySocketPath = "socket_path"
+const ApprovalGrantCategorySocketPath = ApprovalGrantCategory(api.ApprovalGrantCategorySocketPath)
 
 // ApprovalGrantCategoryDirectIP marks a chat lease stored by the capability runtime.
-const ApprovalGrantCategoryDirectIP = "direct_ip"
+const ApprovalGrantCategoryDirectIP = ApprovalGrantCategory(api.ApprovalGrantCategoryDirectIP)
 
 // ApprovalGrantCategoryHost covers outbound network host patterns.
-const ApprovalGrantCategoryHost = "host"
+const ApprovalGrantCategoryHost = ApprovalGrantCategory(api.ApprovalGrantCategoryHost)
 
 // ApprovalGrantCategoryMCP covers MCP tool grants.
-const ApprovalGrantCategoryMCP = "mcp"
+const ApprovalGrantCategoryMCP = ApprovalGrantCategory(api.ApprovalGrantCategoryMCP)
 
 // Provider trust is stored with the provider configuration.
-const ApprovalGrantCategoryTrustDestination = "trust_destination"
+const ApprovalGrantCategoryTrustDestination ApprovalGrantCategory = "trust_destination"
 
 // Command-network grants cover the exact command while retaining mediated observation.
-const ApprovalGrantCategoryEgressCommand = "egress_command"
+const ApprovalGrantCategoryEgressCommand = ApprovalGrantCategory(api.ApprovalGrantCategoryEgressCommand)
 
 // ApprovalGrantCategoryLocalPort covers local-network port grants (listen and/or connect).
-const ApprovalGrantCategoryLocalPort = "local_port"
+const ApprovalGrantCategoryLocalPort = ApprovalGrantCategory(api.ApprovalGrantCategoryLocalPort)
 
 // ApprovalGrantCategoryControlPlane covers one-use control-plane access permits.
-const ApprovalGrantCategoryControlPlane = "control_plane"
+const ApprovalGrantCategoryControlPlane ApprovalGrantCategory = "control_plane"
 
 // ApprovalGrantWitness is the attached jail a grant was offered under.
 type ApprovalGrantWitness struct {

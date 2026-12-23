@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
@@ -94,8 +95,8 @@ func runAskFirstAndResumedScenario(t *testing.T, oracle *reachOracle) {
 			t.Fatalf("Ask request %d failed reach check:\n%s", i, strings.Join(viols, "\n"))
 		}
 	}
-	if !slices.Contains(codes, "DISALLOWED_AGENT") && !slices.Contains(codes, tools.AskModeActiveCode) {
-		t.Fatalf("expected DISALLOWED_AGENT or %s among Ask refusal codes, got %v", tools.AskModeActiveCode, codes)
+	if !slices.Contains(codes, "DISALLOWED_AGENT") && !slices.Contains(codes, policycode.SessionAskModeActive.String()) {
+		t.Fatalf("expected DISALLOWED_AGENT or %s among Ask refusal codes, got %v", policycode.SessionAskModeActive, codes)
 	}
 }
 
@@ -163,6 +164,7 @@ func runMidTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 	WaitForSessionIdleGate(t, h, ctx, sess.ID)
 
 	bgTC.Identity.ToolCallID = "deny-escalate-in-ask"
+	bgTC.Turn.TurnWorkerRoster = ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
 	if _, escErr := h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
 		"worker": "ask-scout", "instructions": "Rewrite note.txt.", "agent_type": orchestration.ProfileImplementer,
 	}, bgTC); escErr == nil {
@@ -216,6 +218,7 @@ func verifyPostUpgradeChildRetentionAndRequests(
 
 	// Continuing ask-scout as repo-researcher after root upgrade keeps it in read scope.
 	agentTC.Identity.ToolCallID = "continue-ask-scout-readonly"
+	agentTC.Turn.TurnWorkerRoster = ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
 	_, contErr := h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
 		"worker": scoutName, "instructions": "Read note.txt in Ask mode. Follow-up check.",
 	}, agentTC)
@@ -227,6 +230,7 @@ func verifyPostUpgradeChildRetentionAndRequests(
 	WaitForSessionIdleGate(t, h, ctx, sess.ID)
 
 	bgTC.Identity.ToolCallID = "deny-escalate-after-upgrade"
+	bgTC.Turn.TurnWorkerRoster = ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
 	if _, escErr := h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
 		"worker": scoutName, "instructions": "Rewrite note.txt.", "agent_type": orchestration.ProfileImplementer,
 	}, bgTC); escErr == nil {
@@ -433,7 +437,7 @@ func TestAskModeProjectedRequests(t *testing.T) {
 
 	// A read-only workflow surfaces ask_user in Ask mode.
 	_, err = h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: "recon-pack", WorkflowVersion: activeWorkflowVersion("recon-pack"),
+		WorkflowID: "recon-pack", WorkflowVersion: activeWorkflowVersion(t, h, "recon-pack"),
 	})
 	testutil.FailErr(t, "start recon-pack in Ask", err)
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect Ask workflow ask_user projection.")

@@ -1,3 +1,4 @@
+import { MANAGED_SECRET_ORIGIN, MANAGED_SECRET_SCOPE } from "../../api/vocab.generated.ts";
 import { useResidentPresence } from "../../ui/resident-presence-context.tsx";
 import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
 import { managedSecretId } from "../../api/managed-secret-reference.ts";
@@ -11,7 +12,7 @@ import {
   untrack,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import type { ManagedSecret, ManagedSecretUse } from "../../api/types.ts";
+import type { ManagedSecret, ManagedSecretOrigin, ManagedSecretUse } from "../../api/types.ts";
 import { InlineNotice } from "../../notices/InlineNotice.tsx";
 import {
   noticeFromCaught,
@@ -32,7 +33,7 @@ import {
   secretRowSummary,
   secretStateLabel,
   originFilterLabel,
-  stateFilterLabel,
+  SECRET_STATE_FILTERS,
 } from "../../settings/security/managed-secrets-copy.ts";
 import {
   DEFAULT_SECRET_FILTER,
@@ -70,17 +71,22 @@ export const SECRETS_PAGE_SIZE = 10;
 
 const COPIED_MS = 1400;
 
-const STATE_FILTERS: SecretStateFilter[] = ["live", "all", "revoked"];
+const ORIGIN_FILTER_ORDER: Readonly<Record<ManagedSecretOrigin, number>> = {
+  generated: 0,
+  settings_entered: 1,
+  ask_user_response: 2,
+  file_marked: 3,
+  composer_marked: 4,
+  detected: 5,
+  cookie_jar: 6,
+  token_jar: 7,
+};
+
 const ORIGIN_FILTERS: SecretOriginFilter[] = [
   "all",
-  "generated",
-  "settings_entered",
-  "ask_user_response",
-  "file_marked",
-  "composer_marked",
-  "detected",
-  "cookie_jar",
-  "token_jar",
+  ...(Object.values(MANAGED_SECRET_ORIGIN) as ManagedSecretOrigin[]).sort(
+    (a, b) => ORIGIN_FILTER_ORDER[a] - ORIGIN_FILTER_ORDER[b],
+  ),
 ];
 
 export function ManagedSecretsPanel(props: Props) {
@@ -560,7 +566,7 @@ export function ManagedSecretsPanel(props: Props) {
         return (
           <ManagedSecretValueForm
             restoring={secret.state === "unavailable"}
-            markedInFile={secret.origin === "file_marked"}
+            markedInFile={secret.origin === MANAGED_SECRET_ORIGIN.FILE_MARKED}
             busy={busy()}
             onCancel={() => setMode("facts")}
             onSubmit={(value) =>
@@ -676,10 +682,7 @@ export function ManagedSecretsPanel(props: Props) {
               aria-label={C.filterState}
               data-testid="managed-secrets-filter-state"
               value={filter().state}
-              options={STATE_FILTERS.map((state) => ({
-                value: state,
-                label: stateFilterLabel(state),
-              }))}
+              options={SECRET_STATE_FILTERS}
               onValueChange={(value) =>
                 patchFilter({ state: value as SecretStateFilter })
               }
@@ -769,7 +772,7 @@ export function ManagedSecretsPanel(props: Props) {
                 <ManagedSecretAddForm
                   busy={busy()}
                   existingVariables={items()
-                    .filter((s) => s.scope === "project" && Boolean(s.variable))
+                    .filter((s) => s.scope === MANAGED_SECRET_SCOPE.PROJECT && Boolean(s.variable))
                     .map((s) => s.variable as string)}
                   onCancel={closeDetail}
                   onSubmit={(draft) => void addSecret(draft)}

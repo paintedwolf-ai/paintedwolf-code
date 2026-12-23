@@ -9,7 +9,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
-	"github.com/lycaon/lycaon/internal/httpaction"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -22,9 +23,9 @@ func TestCurlPostResponseJarRefusal(t *testing.T) {
 		code string
 		args []string
 	}{
-		{"cookie persistence", httpaction.CookieJarFailedCode, []string{"--managed-cookie-jar", "fixture"}},
-		{"token persistence", httpaction.TokenJarFailedCode, []string{"--managed-token-jar", "fixture", "--capture-token", "session=header:X-Receipt"}},
-		{"token capture", httpaction.TokenCaptureFailedCode, []string{"--managed-token-jar", "fixture", "--capture-token", "session=header:X-Absent"}},
+		{"cookie persistence", policycode.HttpRequestCookieJarFailed.String(), []string{"--managed-cookie-jar", "fixture"}},
+		{"token persistence", policycode.HttpRequestTokenJarFailed.String(), []string{"--managed-token-jar", "fixture", "--capture-token", "session=header:X-Receipt"}},
+		{"token capture", policycode.HttpRequestTokenCaptureFailed.String(), []string{"--managed-token-jar", "fixture", "--capture-token", "session=header:X-Absent"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -37,7 +38,7 @@ func TestCurlPostResponseJarRefusal(t *testing.T) {
 			var received atomic.Int32
 			srv := fixedServer(t, func(w http.ResponseWriter, _ *http.Request) {
 				received.Add(1)
-				if tc.code != httpaction.TokenCaptureFailedCode {
+				if tc.code != policycode.HttpRequestTokenCaptureFailed.String() {
 					if err := db.Close(); err != nil {
 						t.Error("fixture store close failed")
 					}
@@ -48,7 +49,7 @@ func TestCurlPostResponseJarRefusal(t *testing.T) {
 			})
 			got := h.curl(t.Context(), append(tc.args, srv.URL)...)
 			t.Logf("requests=%d exit=%d terminal=%s stop=%q effect=%s", received.Load(), got.result.Status, got.result.Terminal, got.result.StopCode, got.result.EffectCertainty)
-			if received.Load() != 1 || got.result.Status != 2 || got.result.Terminal != toolcontract.ProducerRefused || got.result.StopCode != tc.code || got.result.EffectCertainty != toolcontract.EffectCompleted || !strings.Contains(got.stderr, tc.code) {
+			if received.Load() != 1 || got.result.Status != 2 || got.result.Terminal != toolcontract.ProducerRefused || got.result.StopCode.String() != tc.code || got.result.EffectCertainty != toolcontract.EffectCompleted || !strings.Contains(got.stderr, tc.code) {
 				t.Error("curl lost the completed exchange or its typed settlement refusal")
 			}
 		})

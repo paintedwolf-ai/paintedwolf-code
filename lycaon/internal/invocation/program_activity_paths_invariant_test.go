@@ -48,9 +48,9 @@ func TestEveryCommandPresentsWorkspacePaths(t *testing.T) {
 
 func checkCatalogPresentsWorkspacePaths(t *testing.T, catalog toolcontract.LanguageCatalog, display func(string) string, reads, writes [][2]string) int {
 	t.Helper()
-	recorded := func(name, family string, classes []string, pick int) activityInput {
+	recorded := func(name string, classes []string, pick int) activityInput {
 		in := activityFixture(name, "root", name, name, 0)
-		in.family, in.receipt.EffectClasses = family, classes
+		in.receipt.EffectClasses = classes
 		if slices.Contains(classes, "mutation") {
 			in.receipt.Lifecycle = "mutating"
 		}
@@ -69,14 +69,14 @@ func checkCatalogPresentsWorkspacePaths(t *testing.T, catalog toolcontract.Langu
 	for _, command := range catalog.Commands {
 		for _, name := range append([]string{command.Name}, command.Aliases...) {
 			for _, classes := range [][]string{{"read_only"}, {"mutation"}} {
-				host, workspace := recorded(name, command.Family, classes, 0), recorded(name, command.Family, classes, 1)
+				host, workspace := recorded(name, classes, 0), recorded(name, classes, 1)
 				displayActivityPaths(host.arguments, display)
 				if activityPresentation(host) != activityPresentation(workspace) || activitySubject(host) != activitySubject(workspace) {
 					t.Fatalf("%s %v: host-recorded %q/%+v, workspace-recorded %q/%+v", name, classes,
 						activitySubject(host), activityPresentation(host), activitySubject(workspace), activityPresentation(workspace))
 				}
-				g := activityGroup{input: host, counts: activityCounts{total: 1}}
-				w := activityGroup{input: workspace, counts: activityCounts{total: 1}}
+				g := activityGroup{input: host, rule: activityPresentation(host), counts: activityCounts{total: 1}}
+				w := activityGroup{input: workspace, rule: activityPresentation(workspace), counts: activityCounts{total: 1}}
 				if activityStepLabel(g) != activityStepLabel(w) {
 					t.Fatalf("%s %v: step %q, want %q", name, classes, activityStepLabel(g), activityStepLabel(w))
 				}

@@ -46,7 +46,7 @@ func (c *liveClient) observeSubmission(ctx context.Context, sessionID, submissio
 }
 
 func executionObservationFailure(observation sessionobservation.ExecutionObservation) error {
-	if observation.Settled && (!observation.SubmissionStatus.Terminal() || len(observation.Blockers) != 0) {
+	if observation.Settled && (!observation.SubmissionStatus.IsTerminal() || len(observation.Blockers) != 0) {
 		return &ExecutionFailure{Kind: "harness", Code: "execution_contract_invalid"}
 	}
 	return executionTreeFailure(observation)

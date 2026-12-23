@@ -35,7 +35,7 @@ func TestNativeTrashInterruptionDoesNotInventRecoveryReceipt(t *testing.T) {
 	testutil.FailErr(t, "recover interrupted operation", restarted.Recover(t.Context()))
 	row, found, err := restarted.Journal.load(t.Context(), id)
 	testutil.FailErr(t, "read interrupted operation", err)
-	if !found || row.Status != sourceMutationFailed || row.Error == "" {
+	if !found || row.Status != SourceMutationFailed || row.Error == "" {
 		t.Fatalf("unacknowledged receipt became successful: %+v", row)
 	}
 	if err := restarted.Delete(t.Context(), id, p, SourceDeleteRequest{RootID: p.Roots[0].ID, Path: "selected"}); !errors.Is(err, ErrSourceTrashUnavailable) {

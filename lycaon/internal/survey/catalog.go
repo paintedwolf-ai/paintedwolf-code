@@ -37,6 +37,8 @@ type Bundle struct {
 	ID          string  `yaml:"id"`
 	Description string  `yaml:"description"`
 	Probes      []Probe `yaml:"probes"`
+	// DigestExtensions adds the most common file extensions to the digest.
+	DigestExtensions bool `yaml:"digest_extensions"`
 }
 
 // Catalog holds loaded survey bundles keyed by id.

@@ -3,7 +3,7 @@ id: SURVEY_BUNDLE_UNKNOWN
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.available, paintedwolf.bundle, paintedwolf.can_survey_repo, paintedwolf.command_form, paintedwolf.command_repo_map_reachable, paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.unknown_target]
+requires_facts: [paintedwolf.available, paintedwolf.bundle, paintedwolf.can_survey_repo, paintedwolf.command_form, paintedwolf.command_repo_map_reachable, paintedwolf.operation, paintedwolf.rejection_code]
 when: paintedwolf.operation == "survey_repo" && paintedwolf.rejection_code == "SURVEY_BUNDLE_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable

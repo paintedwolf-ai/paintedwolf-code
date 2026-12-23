@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testsecret"
@@ -152,7 +153,7 @@ func TestCurlBodyFormsNameTheirFiles(t *testing.T) {
 // every other reference the request sends is: a release lets it open the
 // key, and a decline refuses before anything is read or sent.
 func TestCurlReviewsAReferencedPassphrase(t *testing.T) {
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "matcher", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("p", 32)))
 	testutil.FailErr(t, "fingerprinter", err)
@@ -184,7 +185,7 @@ func TestCurlReviewsAReferencedPassphrase(t *testing.T) {
 				}
 				return
 			}
-			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != toolrejection.OutboundSecretDeniedCode || got != "" {
+			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.OutboundSecretDenied || got != "" {
 				t.Fatalf("declined passphrase = %q, %v", got, err)
 			}
 		})

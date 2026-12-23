@@ -43,6 +43,38 @@ describe("sendChatPrompt", () => {
     });
   }
 
+  it.each([
+    ["queued", "hold"],
+    ["running", "hold"],
+    ["unfamiliar", "hold"],
+    ["constructor", "hold"],
+    ["complete", "release"],
+    ["failed", "reject"],
+    ["interrupted", "reject"],
+    ["canceled", "reject"],
+  ])("handles a %s receipt once and releases only authoritative holds", async (status, disposition) => {
+    const store = createAppStore();
+    store.actions.setCurrentSession(idle);
+    const client = promptClient({ sendPrompt: vi.fn().mockResolvedValue({ status, session_revision: 7 }) });
+    const send = sendChatPrompt(store, stalledRecents(), async () => client,
+      idle.id, idle.project_id, idle.workspace_path, emptyProjects, "Hi");
+    if (disposition === "reject") {
+      await expect(send).rejects.toThrow();
+      expect(store.state.pendingSends[idle.id]?.length ?? 0).toBe(0);
+    } else {
+      await send;
+      expect(store.state.pendingSends[idle.id]?.[0]?.state).toBe("accepted");
+    }
+    const held = () => store.state.sessionActivity[idle.id]?.promptSubmissions;
+    if (disposition === "hold") {
+      store.actions.releasePromptSubmissionsThrough(idle.id, 7);
+      expect(held()).toMatchObject([{ revision: 7 }]);
+      store.actions.releasePromptSubmissionsThrough(idle.id, 8);
+    }
+    expect(held()).toBeUndefined();
+    expect(client.sendPrompt).toHaveBeenCalledOnce();
+  });
+
   it("includes the selected Ask mode even while first-send preparation is pending", async () => {
     syncChatPrefsFromSnapshot();
     const appStore = createAppStore();

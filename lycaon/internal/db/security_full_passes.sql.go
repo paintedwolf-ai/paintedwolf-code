@@ -75,23 +75,14 @@ func (q *Queries) FullPassOwedForSession(ctx context.Context, sessionID string) 
 }
 
 const getFullPass = `-- name: GetFullPass :one
-SELECT id, canonical_path, scanners_json, trigger, requested_at, started_at
+SELECT id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json, start_order
 FROM security_full_passes
 WHERE id = ?1
 `
 
-type GetFullPassRow struct {
-	ID            string `json:"id"`
-	CanonicalPath string `json:"canonical_path"`
-	ScannersJson  string `json:"scanners_json"`
-	Trigger       string `json:"trigger"`
-	RequestedAt   string `json:"requested_at"`
-	StartedAt     string `json:"started_at"`
-}
-
-func (q *Queries) GetFullPass(ctx context.Context, id string) (GetFullPassRow, error) {
+func (q *Queries) GetFullPass(ctx context.Context, id string) (SecurityFullPasses, error) {
 	row := q.db.QueryRowContext(ctx, getFullPass, id)
-	var i GetFullPassRow
+	var i SecurityFullPasses
 	err := row.Scan(
 		&i.ID,
 		&i.CanonicalPath,
@@ -99,6 +90,8 @@ func (q *Queries) GetFullPass(ctx context.Context, id string) (GetFullPassRow, e
 		&i.Trigger,
 		&i.RequestedAt,
 		&i.StartedAt,
+		&i.RequiredRootsJson,
+		&i.StartOrder,
 	)
 	return i, err
 }
@@ -288,7 +281,7 @@ func (q *Queries) ListFullPassWorkflowRuns(ctx context.Context, passID string) (
 }
 
 const listFullPassesForPath = `-- name: ListFullPassesForPath :many
-SELECT id, canonical_path, scanners_json, trigger, requested_at, started_at
+SELECT id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json, start_order
 FROM security_full_passes
 WHERE canonical_path = ?1
 ORDER BY requested_at DESC, rowid DESC
@@ -300,24 +293,15 @@ type ListFullPassesForPathParams struct {
 	MaxPasses     int64  `json:"max_passes"`
 }
 
-type ListFullPassesForPathRow struct {
-	ID            string `json:"id"`
-	CanonicalPath string `json:"canonical_path"`
-	ScannersJson  string `json:"scanners_json"`
-	Trigger       string `json:"trigger"`
-	RequestedAt   string `json:"requested_at"`
-	StartedAt     string `json:"started_at"`
-}
-
-func (q *Queries) ListFullPassesForPath(ctx context.Context, arg ListFullPassesForPathParams) ([]ListFullPassesForPathRow, error) {
+func (q *Queries) ListFullPassesForPath(ctx context.Context, arg ListFullPassesForPathParams) ([]SecurityFullPasses, error) {
 	rows, err := q.db.QueryContext(ctx, listFullPassesForPath, arg.CanonicalPath, arg.MaxPasses)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListFullPassesForPathRow
+	var items []SecurityFullPasses
 	for rows.Next() {
-		var i ListFullPassesForPathRow
+		var i SecurityFullPasses
 		if err := rows.Scan(
 			&i.ID,
 			&i.CanonicalPath,
@@ -325,6 +309,8 @@ func (q *Queries) ListFullPassesForPath(ctx context.Context, arg ListFullPassesF
 			&i.Trigger,
 			&i.RequestedAt,
 			&i.StartedAt,
+			&i.RequiredRootsJson,
+			&i.StartOrder,
 		); err != nil {
 			return nil, err
 		}
@@ -340,31 +326,22 @@ func (q *Queries) ListFullPassesForPath(ctx context.Context, arg ListFullPassesF
 }
 
 const listFullPassesForWorkflowRun = `-- name: ListFullPassesForWorkflowRun :many
-SELECT pass.id, pass.canonical_path, pass.scanners_json, pass.trigger, pass.requested_at, pass.started_at
+SELECT pass.id, pass.canonical_path, pass.scanners_json, pass.trigger, pass.requested_at, pass.started_at, pass.required_roots_json, pass.start_order
 FROM security_full_passes AS pass
 JOIN full_pass_workflow_bindings AS binding ON binding.pass_id = pass.id
 WHERE binding.workflow_run_id = ?1
 ORDER BY pass.requested_at DESC, pass.rowid DESC
 `
 
-type ListFullPassesForWorkflowRunRow struct {
-	ID            string `json:"id"`
-	CanonicalPath string `json:"canonical_path"`
-	ScannersJson  string `json:"scanners_json"`
-	Trigger       string `json:"trigger"`
-	RequestedAt   string `json:"requested_at"`
-	StartedAt     string `json:"started_at"`
-}
-
-func (q *Queries) ListFullPassesForWorkflowRun(ctx context.Context, workflowRunID string) ([]ListFullPassesForWorkflowRunRow, error) {
+func (q *Queries) ListFullPassesForWorkflowRun(ctx context.Context, workflowRunID string) ([]SecurityFullPasses, error) {
 	rows, err := q.db.QueryContext(ctx, listFullPassesForWorkflowRun, workflowRunID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListFullPassesForWorkflowRunRow
+	var items []SecurityFullPasses
 	for rows.Next() {
-		var i ListFullPassesForWorkflowRunRow
+		var i SecurityFullPasses
 		if err := rows.Scan(
 			&i.ID,
 			&i.CanonicalPath,
@@ -372,6 +349,8 @@ func (q *Queries) ListFullPassesForWorkflowRun(ctx context.Context, workflowRunI
 			&i.Trigger,
 			&i.RequestedAt,
 			&i.StartedAt,
+			&i.RequiredRootsJson,
+			&i.StartOrder,
 		); err != nil {
 			return nil, err
 		}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -24,7 +25,7 @@ func TestArchivePreflightIncludesHiddenMetadataLinks(t *testing.T) {
 			}
 			result := h.run("", "cp", "-a", "src", "copy")
 			reject := toolrejection.AsToolReject(result.err)
-			if reject == nil || reject.Code != "COMMAND_NATIVE_FORM_UNSUPPORTED" {
+			if reject == nil || reject.Code != policycode.CommandNativeFormUnsupported {
 				t.Fatalf("archive result %+v err=%v", result.result, result.err)
 			}
 			if _, err := os.Lstat(filepath.Join(h.root, "copy")); !errors.Is(err, fs.ErrNotExist) {
@@ -54,7 +55,7 @@ func TestMutationTreePreflightCountsRootAndPreservesReadPolicy(t *testing.T) {
 	}
 	setLimit(0)
 	reject := toolrejection.AsToolReject(inv.visitTree(filepath.Join(h.root, "single"), nil, visit))
-	if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["observed"] != int64(1) {
+	if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["observed"] != int64(1) {
 		t.Fatalf("root count refusal %+v", reject)
 	}
 	setLimit(100)
@@ -100,7 +101,7 @@ func TestVerboseRemovalSurveysMetadataDirectories(t *testing.T) {
 	}
 	result := h.run("", "rm", "-r", "-v", "tree")
 	reject := toolrejection.AsToolReject(result.err)
-	if reject == nil || reject.Code != "GIT_INTERNALS_WRITE_DENIED" {
+	if reject == nil || reject.Code != policycode.GitInternalsWriteDenied {
 		t.Fatalf("metadata confinement lost: %+v %v", result.result, result.err)
 	}
 	if _, err := os.Lstat(filepath.Join(h.root, "tree/.git/config")); err != nil {

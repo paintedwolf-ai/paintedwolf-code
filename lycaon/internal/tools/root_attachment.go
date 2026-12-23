@@ -3,13 +3,10 @@ package tools
 import (
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
-
-// RootNotAttachedCode refuses a path or label that named a folder this
-// project no longer has attached, or no longer has at that path.
-const RootNotAttachedCode = "ROOT_NOT_ATTACHED"
 
 // AttachedFolders lists the call's folders as @label tokens — the session
 // folder marked — then the session's virtual folders, for refusals that name
@@ -86,7 +83,7 @@ func rootNotAttachedReject(tctx ToolContext, path string, retired projectroot.Re
 	if retired.Reason != projectroot.RootDetached {
 		data["current_label"] = retired.Successor.Label
 	}
-	return &toolrejection.ToolReject{Code: RootNotAttachedCode, Data: data}
+	return &toolrejection.ToolReject{Code: policycode.RootNotAttached, Data: data}
 }
 
 // ValidateRootsCurrent refuses an action whose captured roots include one

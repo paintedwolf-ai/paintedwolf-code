@@ -25,15 +25,15 @@ REPO_ROOT = BENCHMARK_DIR.parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from application_environment import application_environment  # noqa: E402
-from capture_storage import checkpoint_closed_store  # noqa: E402
+from application_environment import application_environment, sidecar_overrides  # noqa: E402
+from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.handle_await import parse_content_json  # noqa: E402
 from portable_command.harness import SSECollector, create_isolated_session  # noqa: E402
 from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from progress import save  # noqa: E402
 
 from wait_watch.barriers import BarrierTimeoutError, ProcessBarrier, TimerGuard  # noqa: E402
-from wait_watch.checker import SCHEMA_VERSION  # noqa: E402
+from wait_watch.checker import SuiteSummary, SCHEMA_VERSION  # noqa: E402
 from wait_watch.driver import (  # noqa: E402
     WaitWatchApplication,
     WaitWatchDriver,
@@ -50,6 +50,7 @@ from wait_watch.observers import (  # noqa: E402
     SourceObserver,
     StorageObserver,
     canonical_sha256,
+    Correlation,
     correlate_observers,
 )
 
@@ -96,7 +97,7 @@ def _finalize_slot_bundle(
 
     admission_obs.load_sse_jsonl(sse_path)
     admission_obs.load_phase_records(app_dir / "sidecar.log", session_id=session_id or None)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
 
     source_obs.set_facts({"slot_id": slot_id, "checks": checks, "details": details})
     source_snap = source_obs.snapshot()
@@ -110,19 +111,19 @@ def _finalize_slot_bundle(
         admission=admission_snap,
         rendered_input=rendered_snap,
         den=den_snap,
-        correlation={
-            "session_id": session_id,
-            "job_id": "",
-            "handle": str(details.get("primary_handle") or ""),
-            "invocation_id": str(details.get("primary_invocation_id") or ""),
-            "workspace_id": project_id,
-            "occurrence_id": str(details.get("primary_occurrence_id") or ""),
-            "claim_id": "",
-            "turn": rendered_snap.get("new_model_presentation_count", 0),
-            "revision": 1,
-            "event_seq": len(source_obs.events),
-            "clock_domain": "system",
-        },
+        correlation=Correlation(
+            session_id=session_id,
+            job_id="",
+            handle=str(details.get("primary_handle") or ""),
+            invocation_id=str(details.get("primary_invocation_id") or ""),
+            workspace_id=project_id,
+            occurrence_id=str(details.get("primary_occurrence_id") or ""),
+            claim_id="",
+            turn=rendered_snap.get("new_model_presentation_count", 0),
+            revision=1,
+            event_seq=len(source_obs.events),
+            clock_domain="system",
+        ),
     )
 
     elapsed_ms = round(time.monotonic() * 1000.0 - started_ms, 2)
@@ -272,7 +273,7 @@ def run_slot_c07(
                 checks["verbatim_watch_match_accepted"] = True
 
             if wait_parsed.get("status") == "parked":
-                _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
+                _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
             barrier.release()
             resumed_req = driver.await_pending("c07:resumed_pending")
             rendered_obs.record_pending(resumed_req, presentation_kind="new_model_presentation", handle=watch_handle)
@@ -292,7 +293,7 @@ def run_slot_c07(
 
     proc = getattr(application, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
 
     return _finalize_slot_bundle(
         slot_id=slot_id,
@@ -397,7 +398,7 @@ def run_slot_c08(
             timeout_ms=int(timeout_s * 1000),
             reason="WW04 C08 wait only on selected watch",
         )
-        _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
+        _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
         # Release unselected job first; verify wait lease stays armed and unselected watch stays pending (not
         # delivered to lease).
@@ -409,7 +410,7 @@ def run_slot_c08(
         mid_guard = TimerGuard(min(8.0, timeout_s), phase="c08.observe_unselected_pending", verdict="incomplete", dump_state=driver._dump_state)
 
         def _check_unselected_state() -> dict[str, Any] | None:
-            snap_mid = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+            snap_mid = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
             tables = snap_mid.get("tables") or {}
             leases = tables.get("wait_leases") or []
             armed = [l for l in leases if l.get("status") == "armed"]
@@ -427,7 +428,7 @@ def run_slot_c08(
         try:
             mid_state = mid_guard.poll(_check_unselected_state, detail="unselected match not observed while parked")
         except BarrierTimeoutError:
-            snap_mid = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+            snap_mid = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
             tables = snap_mid.get("tables") or {}
             armed = [l for l in (tables.get("wait_leases") or []) if l.get("status") == "armed"]
             mid_state = {"armed_leases": len(armed), "unsel_matches": [], "deliveries": tables.get("watch_deliveries") or []}
@@ -470,7 +471,7 @@ def run_slot_c08(
 
         # Check durable storage for exact single admission (== 1) of selected watch.
         sel_watch_id = str(w_sel.get("watch_id") or "")
-        snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         deliveries = snap.get("tables", {}).get("watch_deliveries") or []
         sel_deliveries = [
             d for d in deliveries
@@ -494,7 +495,7 @@ def run_slot_c08(
 
     proc = getattr(application, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
 
     return _finalize_slot_bundle(
         slot_id=slot_id,
@@ -527,7 +528,7 @@ class RestartableWaitWatchApplication(WaitWatchApplication):
                 self.process.kill()
                 self.process.wait()
         self.log.close()
-        checkpoint_closed_store(self.directory / "store.db", self.process)
+        checkpoint_closed_store(ledger_path(self.directory), self.process)
 
         binary, _ = resolve_engine_binary(REPO_ROOT, engine_bin)
         with socket.socket() as sock:
@@ -536,21 +537,10 @@ class RestartableWaitWatchApplication(WaitWatchApplication):
         self.url = f"http://127.0.0.1:{self.port}"
         self.log = (self.directory / "sidecar.log").open("a", encoding="utf-8")
         env = application_environment(
-            {
-                "LYCAON_CONFIG_DIR": str(self.config),
-                "LYCAON_CONFIG_ROOT": str(REPO_ROOT / "lycaon"),
-                "LYCAON_ENGINE_ROOT": str(REPO_ROOT / "lycaon-den/src-tauri/engine-root"),
-                "LYCAON_ADDR": f"127.0.0.1:{self.port}",
-                "LYCAON_API_TOKEN": self.token,
-                "LYCAON_DEV": "1",
-                "LYCAON_HARNESS": "1",
-                "LYCAON_LOG_LEVEL": "debug",
-                "LYCAON_LLM_MOCK": "1" if self.manual else "0",
-                "LYCAON_LLM_MANUAL": "1" if self.manual else "0",
-            }
+            sidecar_overrides(self, REPO_ROOT, manual_mode='1' if self.manual else '0')
         )
         self.process = subprocess.Popen(
-            [str(binary), "serve", "--db", str(self.directory / "store.db")],
+            [str(binary), "serve", "--db", str(ledger_path(self.directory))],
             cwd=REPO_ROOT,
             env=env,
             stdout=self.log,
@@ -636,7 +626,7 @@ def run_slot_c10_restart(
         )
         source_obs.record_event("sidecar_stopping_for_restart", handle=watch_handle)
 
-        # Phase 2: cold restart the sidecar in place on the same app_dir/store.db, inspect & cancel watch.
+        # Phase 2: cold restart the sidecar in place on the same app_dir/config/store.db, inspect & cancel watch.
         if sse1 is not None:
             sse1.close()
             sse1 = None
@@ -726,11 +716,11 @@ def run_slot_c10_restart(
 
     proc = getattr(app, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
 
     # Independently verify slot_released=1 in SQLite after restart cancel.
     if watch_handle:
-        snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         regs = snap.get("tables", {}).get("watch_registrations") or []
         matched_rows = [r for r in regs if r.get("handle") == watch_handle]
         final_row = matched_rows[-1] if matched_rows else {}
@@ -863,7 +853,7 @@ def run_slot_c12(
 
         # Independently verify foreground shell status (exit_code=0, pid= in stdout without watch- pollution)
         # is separate from background job handoff / SQLite derived watch & program records.
-        snap_c12 = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap_c12 = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         c12_tables = snap_c12.get("tables") or {}
         c12_progs = c12_tables.get("invocation_programs") or []
         c12_watches = c12_tables.get("watch_registrations") or []
@@ -900,7 +890,7 @@ def run_slot_c12(
 
     proc = getattr(application, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
 
     return _finalize_slot_bundle(
         slot_id=slot_id,
@@ -966,15 +956,15 @@ def main(argv: list[str] | None = None) -> int:
             "evidence_path": str(out_root / slot_id / "evidence-bundle.json"),
         }
 
-    summary = {
-        "schema_version": SCHEMA_VERSION,
-        "card": "WW04",
-        "candidate_head": _git_head(REPO_ROOT),
-        "host": _host_identity(),
-        "engine": str(args.engine),
-        "all_passed": all_passed,
-        "slots": results,
-    }
+    summary = SuiteSummary(
+        schema_version=SCHEMA_VERSION,
+        card="WW04",
+        candidate_head=_git_head(REPO_ROOT),
+        host=_host_identity(),
+        engine=str(args.engine),
+        all_passed=all_passed,
+        slots=results,
+    )
     summary_path = out_root / "ww04-summary.json"
     save(summary_path, summary)
     print(json.dumps(summary, indent=2, sort_keys=True))

@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -67,7 +68,7 @@ func TestWebSearchDisabledWhenSettingsOff(t *testing.T) {
 	if !errors.As(err, &reject) {
 		t.Fatalf("want ToolReject, got %T %v", err, err)
 	}
-	if reject.Code != webSearchDisabledCode || reject.Observation != webSearchDisabledObservation {
+	if reject.Code != policycode.WebSearchDisabled || reject.Observation != webSearchDisabledObservation {
 		t.Fatalf("reject = %+v", reject)
 	}
 }
@@ -117,7 +118,7 @@ func TestWebSearchRejectsInvalidQueryWithoutWarmHook(t *testing.T) {
 	if !errors.As(err, &reject) {
 		t.Fatalf("want ToolReject, got %T %v", err, err)
 	}
-	if reject.Code != "TOOL_ARGS_INVALID" {
+	if reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("reject = %+v", reject)
 	}
 	if fired.Load() {
@@ -144,7 +145,7 @@ func TestWebSearchRejectsWhenEveryProviderFails(t *testing.T) {
 	if !errors.As(err, &reject) {
 		t.Fatalf("want ToolReject, got %T %v", err, err)
 	}
-	if reject.Code != webSearchProvidersFailedCode || reject.Observation != webSearchProvidersFailedObservation {
+	if reject.Code != policycode.WebSearchProvidersFailed || reject.Observation != webSearchProvidersFailedObservation {
 		t.Fatalf("reject = %+v", reject)
 	}
 	if fired.Load() {

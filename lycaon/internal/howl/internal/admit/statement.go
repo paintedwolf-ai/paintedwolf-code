@@ -449,7 +449,7 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 	default:
 		return nil
 	}
-	if db == "temp" || db == "howl" || isSchema(target) || target == "sqlite_sequence" || strings.HasPrefix(target, "howl_") || strings.HasPrefix(target, "sqlite_") || strings.HasPrefix(target, "pragma_") {
+	if db == "temp" || db == schema.CatalogSchema || isSchema(target) || target == "sqlite_sequence" || strings.HasPrefix(target, "howl_") || strings.HasPrefix(target, "sqlite_") || strings.HasPrefix(target, "pragma_") {
 		return nil
 	}
 	if db != "" {
@@ -461,9 +461,9 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 		}
 		return nil
 	}
-	// Unqualified AuthRead: check every bound non-temp/non-howl schema that can hold target.
+	// Unqualified AuthRead: check every bound schema except temp and the catalog that can hold target.
 	for alias := range a.Schemas {
-		if alias == "temp" || alias == "howl" {
+		if alias == "temp" || alias == schema.CatalogSchema {
 			continue
 		}
 		isRootDB := !a.Sourceless[alias]

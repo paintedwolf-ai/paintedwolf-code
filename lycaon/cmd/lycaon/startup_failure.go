@@ -5,23 +5,25 @@ import (
 
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/hostlock"
+	"github.com/lycaon/lycaon/internal/shellcontract"
 )
 
 func startupFailureCode(err error) string {
-	code := "build_failed"
+	codes := shellcontract.Values.StartupFailureCodes
+	code := codes.BuildFailed
 	switch {
 	case errors.Is(err, hostlock.ErrStoreInstanceLocked):
-		code = "store_locked"
+		code = codes.StoreLocked
 	case errors.Is(err, credentialstore.ErrCustodianAbsent):
-		code = "credential_vault_custodian_absent"
+		code = codes.CredentialVaultCustodianAbsent
 	case errors.Is(err, credentialstore.ErrCustodianUnavailable):
-		code = "credential_vault_custodian_unavailable"
+		code = codes.CredentialVaultCustodianUnavailable
 	case errors.Is(err, credentialstore.ErrLauncherRefused):
-		code = "credential_vault_launcher_refused"
+		code = codes.CredentialVaultLauncherRefused
 	case errors.Is(err, credentialstore.ErrIdentityMissing):
-		code = "credential_vault_identity_missing"
+		code = codes.CredentialVaultIdentityMissing
 	case errors.Is(err, credentialstore.ErrVaultCorrupt):
-		code = "credential_vault_corrupt"
+		code = codes.CredentialVaultCorrupt
 	}
 	return code
 }

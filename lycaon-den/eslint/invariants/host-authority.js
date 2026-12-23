@@ -98,6 +98,7 @@ export default [
     name: "grounding-check-labels-come-from-the-wire",
     message: "Grounding check labels come from EvidenceMeta.ui_label on the wire; Den keeps no check-code label map.",
     files: [SRC],
+    ignores: ["src/api/vocab.generated.ts"],
     syntax: [
       "Property[key.name=/^(WORKER|SYNTH|INVEST)_[A-Z0-9_]+$/][value.type=/^(Literal|TemplateLiteral)$/]",
       "Property[key.value=/^(WORKER|SYNTH|INVEST)_[A-Z0-9_]+$/][value.type=/^(Literal|TemplateLiteral)$/]",

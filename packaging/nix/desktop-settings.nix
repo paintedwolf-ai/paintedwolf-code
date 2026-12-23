@@ -25,7 +25,7 @@ in rust.buildRustPackage {
   meta = {
     description = "Read-only desktop preferences observer for Painted Wolf Code";
     license = lib.licenses.asl20;
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = import ./supported-systems.nix;
     mainProgram = "pw-desktop-settings";
   };
 }

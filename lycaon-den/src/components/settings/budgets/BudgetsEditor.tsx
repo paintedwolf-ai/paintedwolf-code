@@ -20,7 +20,7 @@ import { SettingsEditorTitle, BudgetsIcon } from "../SettingsEditorTitle.tsx";
 import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
 import { ProjectSettingsRejected } from "../ProjectSettingsRejected.tsx";
-import { PROJECT_SETTINGS_REJECTED_COPY } from "../../../settings/project-settings-rejected-copy.ts";
+import { limitsRejectedConsequence } from "../../../settings/project-settings-rejected-copy.ts";
 
 type NumericLimitKey = { [K in keyof SettingsLimitsPatch]-?: NonNullable<SettingsLimitsPatch[K]> extends number ? K : never }[keyof SettingsLimitsPatch];
 
@@ -98,7 +98,7 @@ export function BudgetsEditor(props: Props) {
       </Show>
       <ProjectSettingsRejected
         rows={rejected()}
-        consequence={PROJECT_SETTINGS_REJECTED_COPY.limits}
+        consequence={limitsRejectedConsequence(rejected())}
         testId="budgets-rejected"
       />
       <ShowLatest when={draft()}>
@@ -196,11 +196,18 @@ export function BudgetsEditor(props: Props) {
               <h3 class="den-settings-subhead" {...chromeProps()}>Tool results</h3>
               <DenField label={settingLabel("max-tool-result-bytes")} {...settingAnchor("max-tool-result-bytes")}>
                 <DenNumberInput
-                  min={1024}
+                  min={0}
+                  data-testid="max-tool-result-bytes"
                   value={limitsSnap().max_tool_result_bytes ?? undefined}
                   onNumber={(n) => patchNumber("max_tool_result_bytes", n)}
                 />
               </DenField>
+              <p class="den-settings-hint">
+                Larger tool results are truncated before they reach the model. The
+                field shows the limit in effect. Enter 0 to use the limit derived from
+                the model's context window. That derived limit also caps any larger
+                value you save.
+              </p>
             </section>
 
             <section class="den-settings-section" {...settingAnchor("coordinator-loop")}>
@@ -227,7 +234,9 @@ export function BudgetsEditor(props: Props) {
                 />
               </DenField>
               <p class="den-settings-hint">
-                Per workflow run cap on coordinator loop wake cycles.
+                Per workflow run cap on coordinator loop wake cycles. The field shows
+                the cap in effect. Enter 0 to use the cap derived from the model's
+                context window.
               </p>
               </SettingsGovernedGroup>
             </section>

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -44,16 +45,24 @@ func TestSessionScopedToolsCompileAndRejectByCode(t *testing.T) {
 		if contract.AdmitsSession(worker) == contract.AdmitsSession(!worker) {
 			t.Errorf("%s: scope %q admits both session shapes", tool, scope)
 		}
-		if !rejectCodeNamesTool(hints, tool) {
+		if !outOfScopeRejectSelects(hints, tool, scope) {
 			t.Errorf("%s: no registered reject code names it; an out-of-scope call would "+
 				"refuse with a bare error and no branch", tool)
 		}
 	}
 }
 
-func rejectCodeNamesTool(hints *guidance.HintConfig, tool string) bool {
+// outOfScopeRejectSelects reports whether a registered reject card renders for
+// the tool's out-of-scope call: native operations declared for addressed
+// sessions share one refusal; worker-scoped tools refuse with their own code.
+func outOfScopeRejectSelects(hints *guidance.HintConfig, tool, scope string) bool {
 	if hints == nil {
 		return false
+	}
+	if scope == string(toolcontract.SessionScopeAddressed) {
+		code := policycode.OperationAddressedSessionOnly.String()
+		entry, ok := hints.HintCodes[code]
+		return ok && entry.Selects(code, tool, "") == nil
 	}
 	for _, entry := range hints.HintCodes {
 		for _, selected := range append(append([]string(nil), entry.Tools...), entry.Operations()...) {

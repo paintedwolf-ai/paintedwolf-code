@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/httpclient"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
@@ -107,7 +108,7 @@ func EnsureBinary(ctx context.Context, opts ResolveOptions) (ResolvedBrowser, er
 	// The shipped app carries its own tree, so a miss there is a broken install
 	// and gets a distinct code from a failed provision.
 	if !opts.AllowDownload {
-		return ResolvedBrowser{}, Reject("BROWSER_ENGINE_UNAVAILABLE", map[string]any{
+		return ResolvedBrowser{}, Reject(policycode.BrowserEngineUnavailable, map[string]any{
 			"reason": "no_bundled_browser",
 		})
 	}
@@ -116,7 +117,7 @@ func EnsureBinary(ctx context.Context, opts ResolveOptions) (ResolvedBrowser, er
 	if provisionErr != nil {
 		reason = "provision_failed"
 	}
-	return ResolvedBrowser{}, Reject("BROWSER_UNAVAILABLE", map[string]any{
+	return ResolvedBrowser{}, Reject(policycode.BrowserUnavailable, map[string]any{
 		"reason": reason,
 	})
 }
@@ -136,7 +137,8 @@ func ensureManaged(ctx context.Context, cacheDir string, policy httpclient.Retry
 	if root == "" {
 		return "", fmt.Errorf("browser cache dir unavailable")
 	}
-	if err := os.MkdirAll(root, 0o755); err != nil { //nolint:gosec // G301 — managed browser cache under ~/.config/paintedwolf
+	parentDir := filepath.Dir(root)
+	if err := os.MkdirAll(parentDir, 0o755); err != nil { //nolint:gosec // G301 — managed browser cache under ~/.config/paintedwolf
 		return "", err
 	}
 
@@ -162,7 +164,7 @@ func ensureManaged(ctx context.Context, cacheDir string, policy httpclient.Retry
 		return "", err
 	}
 
-	staging, err := os.MkdirTemp(filepath.Dir(root), "staging-*")
+	staging, err := os.MkdirTemp(parentDir, "staging-*")
 	if err != nil {
 		return "", err
 	}
@@ -175,26 +177,38 @@ func ensureManaged(ctx context.Context, cacheDir string, policy httpclient.Retry
 	if err != nil {
 		return "", err
 	}
-	srcDir := filepath.Dir(srcBin)
-	if err := mirrorDir(srcDir, root); err != nil {
+	publishStage, err := os.MkdirTemp(parentDir, "install-*")
+	if err != nil {
 		return "", err
 	}
-	dstBin := filepath.Join(root, headlessShellName())
+	defer func() { _ = os.RemoveAll(publishStage) }()
 	if (hostos.Host{}).Conventions().PermissionBits {
-		if err := os.Chmod(dstBin, 0o755); err != nil { //nolint:gosec // G302 — chrome-headless-shell must be executable
+		if err := os.Chmod(publishStage, 0o755); err != nil { //nolint:gosec // G302 — managed browser cache dir
 			return "", err
 		}
 	}
-	if runtime.GOOS == "darwin" {
-		_ = clearMacQuarantine(dstBin)
+	srcDir := filepath.Dir(srcBin)
+	if err := mirrorDir(srcDir, publishStage); err != nil {
+		return "", err
 	}
-	marker := filepath.Join(root, ".complete")
+	stagedBin := filepath.Join(publishStage, headlessShellName())
+	if (hostos.Host{}).Conventions().PermissionBits {
+		if err := os.Chmod(stagedBin, 0o755); err != nil { //nolint:gosec // G302 — chrome-headless-shell must be executable
+			return "", err
+		}
+	}
+	_ = clearMacQuarantine(stagedBin)
+	marker := filepath.Join(publishStage, ".complete")
 	if err := os.WriteFile(marker, []byte(version+"\n"), 0o644); err != nil { //nolint:gosec // G306 — version marker is non-secret
 		return "", err
 	}
-	if !isExecutable(dstBin) {
-		return "", fmt.Errorf("provisioned browser is not executable: %s", dstBin)
+	if !isExecutable(stagedBin) {
+		return "", fmt.Errorf("provisioned browser is not executable: %s", stagedBin)
 	}
+	if err := publishBrowserStage(parentDir, filepath.Base(publishStage), filepath.Base(root)); err != nil {
+		return "", err
+	}
+	dstBin := filepath.Join(root, headlessShellName())
 	pruneSupersededManaged(ctx, cacheDir, version)
 	return dstBin, nil
 }
@@ -320,50 +334,87 @@ func downloadFile(ctx context.Context, url string, w io.Writer) error {
 	return nil
 }
 
+func publishBrowserStage(parentDir, stageName, targetName string) error {
+	parentRoot, err := os.OpenRoot(parentDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = parentRoot.Close() }()
+	if err := parentRoot.RemoveAll(targetName); err != nil {
+		return err
+	}
+	return parentRoot.Rename(stageName, targetName)
+}
+
+// unzipFlat extracts an archive that verifyPinnedArchive has already matched
+// to its pinned digest; only the destination confinement remains to enforce.
 func unzipFlat(zipPath, dest string) error {
 	r, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = r.Close() }()
+	extractRoot, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = extractRoot.Close() }()
 	for _, f := range r.File {
-		if filepath.IsAbs(f.Name) || sandbox.HasParentTraversal(f.Name) {
+		if f.Name == "" || strings.HasPrefix(f.Name, "/") || strings.HasPrefix(f.Name, "\\") || filepath.IsAbs(f.Name) || sandbox.HasParentTraversal(f.Name) {
 			return fmt.Errorf("zip entry escapes: %s", f.Name)
 		}
-		name := filepath.Clean(f.Name)
-		target := filepath.Join(dest, name)
-		if !strings.HasPrefix(target, filepath.Clean(dest)+string(os.PathSeparator)) && target != filepath.Clean(dest) {
+		name := filepath.Clean(filepath.FromSlash(f.Name))
+		if name == "." || !filepath.IsLocal(name) {
 			return fmt.Errorf("zip entry escapes: %s", f.Name)
+		}
+		mode := f.Mode()
+		if mode&os.ModeSymlink != 0 {
+			return fmt.Errorf("zip entry is symlink: %s", f.Name)
 		}
 		if f.FileInfo().IsDir() {
-			if err := os.MkdirAll(target, 0o755); err != nil { //nolint:gosec // G301 — CfT zip staging dirs
+			if err := extractRoot.MkdirAll(name, 0o755); err != nil {
 				return err
+			}
+			info, err := extractRoot.Lstat(name)
+			if err != nil {
+				return err
+			}
+			if !info.IsDir() {
+				return fmt.Errorf("zip directory collides with non-directory: %s", f.Name)
 			}
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // G301 — CfT zip staging dirs
-			return err
+		if !mode.IsRegular() {
+			return fmt.Errorf("zip entry is not a regular file: %s", f.Name)
 		}
-		if err := extractZipFile(f, target); err != nil {
+		if dir := filepath.Dir(name); dir != "." {
+			if err := extractRoot.MkdirAll(dir, 0o755); err != nil {
+				return err
+			}
+		}
+		if err := extractZipFile(extractRoot, f, name); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func extractZipFile(f *zip.File, target string) error {
+func extractZipFile(root *os.Root, f *zip.File, name string) error {
 	rc, err := f.Open()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rc.Close() }()
-	out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, f.Mode())
+	perm := f.Mode().Perm()
+	if perm == 0 {
+		perm = 0o644
+	}
+	out, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_EXCL, perm)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = out.Close() }()
-	_, err = io.Copy(out, rc) //nolint:gosec // G110 — pinned archive with hash verification
-	return err
+	_, err = io.Copy(out, rc) //nolint:gosec // G110 — entries come from the archive verified against its pinned SHA-256
+	return errors.Join(err, out.Close())
 }
 
 func findHeadlessShell(root string) (string, error) {
@@ -388,13 +439,23 @@ func findHeadlessShell(root string) (string, error) {
 	return "", fmt.Errorf("chrome-headless-shell binary not found in archive")
 }
 
-func copyFile(src, dst string) error {
+func copyFileIntoRoot(dstRoot *os.Root, src, rel string, mode os.FileMode) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755) //nolint:gosec // G302 — preserved executable bits for CfT helpers
+	perm := os.FileMode(0o755)
+	if mode != 0 && (hostos.Host{}).Conventions().PermissionBits {
+		perm = mode.Perm()
+		if perm&0o111 != 0 {
+			perm |= 0o111
+		}
+		if perm == 0 {
+			perm = 0o755
+		}
+	}
+	out, err := dstRoot.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_EXCL, perm)
 	if err != nil {
 		return err
 	}
@@ -405,55 +466,39 @@ func copyFile(src, dst string) error {
 
 // mirrorDir copies sibling resources into a flat runtime directory.
 func mirrorDir(src, dst string) error {
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(dst, 0o755); err != nil { //nolint:gosec // G301 — managed CfT install tree
 		return err
 	}
-	for _, e := range entries {
-		from := filepath.Join(src, e.Name())
-		to := filepath.Join(dst, e.Name())
-		if e.IsDir() {
-			if err := copyTree(from, to); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := copyFile(from, to); err != nil {
-			return err
-		}
-		info, err := e.Info()
-		if err == nil && info.Mode()&0o111 != 0 && (hostos.Host{}).Conventions().PermissionBits {
-			_ = os.Chmod(to, info.Mode()|0o111)
-		}
+	dstRoot, err := os.OpenRoot(dst)
+	if err != nil {
+		return err
 	}
-	return nil
-}
-
-func copyTree(src, dst string) error {
+	defer func() { _ = dstRoot.Close() }()
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlink in staged browser tree: %s", path)
 		}
 		rel, err := filepath.Rel(src, path)
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(dst, rel)
+		if rel == "." {
+			return nil
+		}
+		if !filepath.IsLocal(rel) {
+			return fmt.Errorf("staged browser entry escapes root: %s", rel)
+		}
 		if info.IsDir() {
-			return os.MkdirAll(target, 0o755) //nolint:gosec // G301 — managed CfT install tree
+			return dstRoot.MkdirAll(rel, 0o755)
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // G301 — managed CfT install tree
-			return err
+		if dir := filepath.Dir(rel); dir != "." {
+			if err := dstRoot.MkdirAll(dir, 0o755); err != nil {
+				return err
+			}
 		}
-		if err := copyFile(path, target); err != nil {
-			return err
-		}
-		if info.Mode()&0o111 != 0 && (hostos.Host{}).Conventions().PermissionBits {
-			_ = os.Chmod(target, info.Mode()|0o111)
-		}
-		return nil
+		return copyFileIntoRoot(dstRoot, path, rel, info.Mode())
 	})
 }

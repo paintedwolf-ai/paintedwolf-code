@@ -403,7 +403,7 @@ func SeedTestProvider(t *testing.T, base string, requiresAPIKey bool) (string, s
 	t.Cleanup(backend.Close)
 
 	body := fmt.Sprintf(
-		`{"id":%q,"base_url":%q,"requires_api_key":%t,"models":[{"id":%q,"capabilities":{"chat":{"state":"supported"},"streaming":{"state":"unknown"},"tools":{"state":"supported"},"vision":{"state":"unknown"},"reasoning":{"state":"unknown"},"structured_output":{"state":"unknown"},"prompt_caching":{"state":"unknown"}}}]}`,
+		`{"id":%q,"kind":"openai-compatible","base_url":%q,"requires_api_key":%t,"models":[{"id":%q,"capabilities":{"chat":{"state":"supported"},"streaming":{"state":"unknown"},"tools":{"state":"supported"},"vision":{"state":"unknown"},"reasoning":{"state":"unknown"},"structured_output":{"state":"unknown"},"prompt_caching":{"state":"unknown"}}}]}`,
 		testProviderID, backend.URL, requiresAPIKey, TestProviderModel,
 	)
 	OpenAPIPostJSON[wire.ProviderMeta](t, base, "/v1/providers", nil, body, http.StatusCreated)

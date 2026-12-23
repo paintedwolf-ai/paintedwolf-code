@@ -1,6 +1,7 @@
 import type { SourceComparisonSummary } from "../../../api/types.ts";
 import type { ScopeChangeKind } from "../../../files/components/files-scope-change-mark.ts";
 import type { ReaderSide } from "./source-reader-document.ts";
+import { SOURCE_CONTENT_AVAILABILITY } from "../../../api/vocab.generated.ts";
 
 /** What a comparison did to its file; `absent` means neither side has a file. */
 export type SourceReaderChange = ScopeChangeKind | "absent";
@@ -12,7 +13,7 @@ export function sourceChangeFromPresence(before: boolean, after: boolean): Sourc
 
 /** Availability is the host's presence fact; row kinds only describe lines. */
 export function sourceReaderChange(reader: Pick<SourceComparisonSummary, "before" | "after">): SourceReaderChange {
-  return sourceChangeFromPresence(reader.before.availability !== "absent", reader.after.availability !== "absent");
+  return sourceChangeFromPresence(reader.before.availability !== SOURCE_CONTENT_AVAILABILITY.ABSENT, reader.after.availability !== SOURCE_CONTENT_AVAILABILITY.ABSENT);
 }
 
 /** The change when it covers the whole file. */

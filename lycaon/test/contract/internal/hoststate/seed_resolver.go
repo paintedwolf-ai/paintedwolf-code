@@ -103,7 +103,7 @@ var (
 			Folderless:        folderless,
 			SessionModes:      sessionModes,
 			WorkflowStates:    []WorkflowState{WorkflowActivePhase, WorkflowAmbientIdle, WorkflowInFlightAndDelivered, WorkflowPendingOverlays, WorkflowWorkersInFlight},
-			RootTopologies:    []RootTopology{RootsDualGitFirst, RootsDualNeitherGit, RootsDualNonGitFirst, RootsNone, RootsSingleGit, RootsSingleNonGit},
+			RootTopologies:    []RootTopology{RootsDraft, RootsDualActiveSecond, RootsDualGitFirst, RootsDualNeitherGit, RootsDualNonGitFirst, RootsDualSiblingExactApproval, RootsNone, RootsSingleExactApproval, RootsSingleGit, RootsSingleNonGit},
 			LoadingModes:      []LoadingMode{LoadingAllLoaded, LoadingFloorOnly, LoadingPartlyLoaded},
 			ApprovalPostures:  gate.AllPostures(),
 			TempStates:        []TempState{TempNone, TempScratchOnly},

@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/executionmode"
+	"github.com/lycaon/lycaon/internal/llm/turnclass"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -16,10 +18,42 @@ import (
 // NoFolderAllowlistID identifies the reserved rootless floor row.
 const NoFolderAllowlistID = "no_folder_allowlist"
 
+// Execution modes a surface can declare: the steady execution-mode family a
+// turn on it runs in.
+const (
+	ExecutionModeInvestigate = executionmode.Investigate
+	ExecutionModeOrchestrate = executionmode.Orchestrate
+	ExecutionModeWrapup      = executionmode.Wrapup
+)
+
 // Card is surface banner copy.
 type Card struct {
 	Label string `yaml:"label"`
 	Rule  string `yaml:"rule"`
+}
+
+// ExitClass describes how a surface delivers its result.
+type ExitClass string
+
+const (
+	// ExitReport delivers a grounded closeout envelope.
+	ExitReport ExitClass = "report"
+	// ExitVerdict delivers a review-loop verdict.
+	ExitVerdict ExitClass = "verdict"
+	// ExitPlan delivers a confirmed plan artifact.
+	ExitPlan ExitClass = "plan"
+	// ExitNone has no user-facing result.
+	ExitNone ExitClass = "none"
+)
+
+// ParseExitClass validates a declared exit value.
+func ParseExitClass(s string) (ExitClass, error) {
+	switch c := ExitClass(strings.TrimSpace(s)); c {
+	case ExitReport, ExitVerdict, ExitPlan, ExitNone:
+		return c, nil
+	default:
+		return "", fmt.Errorf("invalid surface exit %q (want report|verdict|plan|none)", s)
+	}
 }
 
 // Surface is a coordinator surface declaration.
@@ -28,8 +62,18 @@ type Surface struct {
 	ActivityLabel  string                            `yaml:"activity_label"`
 	ModeRef        string                            `yaml:"mode_ref"`
 	Card           Card                              `yaml:"card"`
-	Exit           string                            `yaml:"exit"`
+	Exit           ExitClass                         `yaml:"exit"`
 	RequiresAgent  bool                              `yaml:"requires_agent"`
+	// ExecutionMode is the steady execution-mode family of a turn on this
+	// surface; empty when it has none.
+	ExecutionMode string `yaml:"execution_mode"`
+	// Template is the surface's coordinator prompt template; empty uses the
+	// session posture's template. A workflow phase's bound template wins.
+	Template string `yaml:"template"`
+	// AskTemplate is the template a turn on this surface uses in an ask session.
+	AskTemplate string `yaml:"ask_template"`
+	// TurnClass sets request controls for turns on this surface that offer tools.
+	TurnClass turnclass.Class `yaml:"turn_class"`
 	// ProseFinish lets a turn on this surface end with grounded prose to the person.
 	ProseFinish bool `yaml:"prose_finish"`
 	// PublishesMidTurnText publishes valid text accompanying tool calls as a note.
@@ -121,8 +165,17 @@ func validate(rows map[string]Surface) (Catalog, error) {
 			out.rows[id] = row
 			continue
 		}
+		if row.ExecutionMode != "" && !executionmode.Known(row.ExecutionMode) {
+			return Catalog{}, fmt.Errorf("coordinator surface %q: execution_mode %q is not investigate, orchestrate or wrapup", id, row.ExecutionMode)
+		}
 		if strings.TrimSpace(row.ModeRef) == "" {
 			return Catalog{}, fmt.Errorf("coordinator surface %q: mode_ref is required", id)
+		}
+		if row.Exit, err = ParseExitClass(string(row.Exit)); err != nil {
+			return Catalog{}, fmt.Errorf("coordinator surface %q: %w", id, err)
+		}
+		if !turnclass.Valid(row.TurnClass) {
+			return Catalog{}, fmt.Errorf("coordinator surface %q: turn_class %q is not %v", id, row.TurnClass, turnclass.All())
 		}
 		floor := nameSet(toolcontract.ExpandFamilies(row.Floor))
 		for _, name := range row.LoadableTools() {
@@ -180,6 +233,35 @@ func (c Catalog) Surface(id string) (Surface, error) {
 	row.Floor = append([]string(nil), row.Floor...)
 	row.Loadable = append([]string(nil), row.Loadable...)
 	return row, nil
+}
+
+// ExecutionMode returns the execution mode surfaceID declares: "" for a turn
+// without a surface and for a surface whose row declares no execution-mode
+// family. Surface ids come from this catalog, so an unknown id is a host
+// defect and is refused.
+func ExecutionMode(surfaceID string) string {
+	if strings.TrimSpace(surfaceID) == "" {
+		return ""
+	}
+	catalog, err := Load()
+	if err != nil {
+		panic(fmt.Sprintf("coordinator surfaces: %v", err))
+	}
+	row, err := catalog.Surface(surfaceID)
+	if err != nil {
+		panic(err.Error())
+	}
+	return row.ExecutionMode
+}
+
+// Declares reports whether surfaceID is a coordinator surface in this catalog.
+func Declares(surfaceID string) bool {
+	catalog, err := Load()
+	if err != nil {
+		panic(fmt.Sprintf("coordinator surfaces: %v", err))
+	}
+	_, err = catalog.Surface(surfaceID)
+	return err == nil
 }
 
 // CommandEffects resolves the command effects declared for surfaceID.

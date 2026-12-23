@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -197,8 +198,8 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
 	if respRefused.CopyRefused == nil || respRefused.CopyRefused.Target != "notes" || !slices.Contains(respRefused.CopyRefused.Relations, "messages") {
 		t.Fatalf("CopyRefused = %+v, want target=notes relations=[messages]", respRefused.CopyRefused)
 	}
-	if respRefused.Stop == nil || respRefused.Stop.Code != pythonruntime.StopRecordsCopyRefused {
-		t.Fatalf("Stop = %+v, want %q", respRefused.Stop, pythonruntime.StopRecordsCopyRefused)
+	if respRefused.Stop == nil || respRefused.Stop.Code != policycode.CommandRecordsCopyRefused {
+		t.Fatalf("Stop = %+v, want %q", respRefused.Stop, policycode.CommandRecordsCopyRefused)
 	}
 }
 
@@ -244,7 +245,7 @@ func TestF26NamespaceBoundaryInvariant(t *testing.T) {
 	for _, inside := range []string{"@db", "@db/records.db", "@db/RECORDS.DB"} {
 		sess, latch := newSess()
 		_, _, err := sess.handle(workspaceRequestFrame{Action: "protected", Root: inside, Operation: "open"})
-		if err == nil || latch.Stop() == nil || latch.Stop().Code != pythonruntime.StopDatabaseProtected {
+		if err == nil || latch.Stop() == nil || latch.Stop().Code != policycode.PythonDatabaseProtected {
 			t.Errorf("protected %s: err=%v stop=%+v, want StopDatabaseProtected", inside, err, latch.Stop())
 		}
 	}

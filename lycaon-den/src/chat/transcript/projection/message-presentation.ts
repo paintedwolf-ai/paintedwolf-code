@@ -3,6 +3,7 @@ import {
   MESSAGE_KIND_DEN_PRESENTATION,
   type MessageKindPresentation,
 } from "../../../api/message-kinds.generated.ts";
+import { MESSAGE_ROLE } from "../../../api/vocab.generated.ts";
 
 /** What Den draws for one row; `fallback` only for a kind this build does not know. */
 export type MessagePresentation = MessageKindPresentation | "tool" | "fallback";
@@ -19,11 +20,14 @@ export function messagePresentation(msg: Pick<Message, "kind" | "role">): Messag
       : "fallback";
   }
   switch (msg.role) {
-    case "user":
-    case "assistant":
-    case "tool":
+    case MESSAGE_ROLE.USER:
+    case MESSAGE_ROLE.ASSISTANT:
+    case MESSAGE_ROLE.TOOL:
       return msg.role;
+    case MESSAGE_ROLE.SYSTEM:
+      return "fallback";
     default:
+      msg.role satisfies never;
       return "fallback";
   }
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -48,13 +50,15 @@ func NewPostureRuleEngine(postures PostureRulesSource, rulesByPath map[string]*R
 }
 
 // validateBundledRules rejects a rule whose when clause cannot resolve, so a
-// resolution failure during evaluation is fatal.
+// resolution failure during evaluation is fatal, and a rule that raises a code
+// the policy registry holds no row for.
 func validateBundledRules(registry *conditions.ConditionRegistry, rulesByPath map[string]*RulesConfig) error {
 	paths := make([]string, 0, len(rulesByPath))
 	for path := range rulesByPath {
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
+	var codes []string
 	for _, path := range paths {
 		cfg := rulesByPath[path]
 		if cfg == nil {
@@ -64,9 +68,12 @@ func validateBundledRules(registry *conditions.ConditionRegistry, rulesByPath ma
 			if err := ValidateWhen(registry, rule.When); err != nil {
 				return fmt.Errorf("%s rule %d: %w", path, i, err)
 			}
+			if id := denyCode(rule); id != "" {
+				codes = append(codes, id)
+			}
 		}
 	}
-	return nil
+	return hintregistry.RequireRows(codes)
 }
 
 // Evaluate runs ordered rules from posture-bound packs, manifest rule paths, then project overlay.
@@ -79,10 +86,13 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 	if e == nil {
 		return &RuleOutcome{Allowed: true}, nil
 	}
+	if eval.Ctx == nil {
+		eval.Ctx = ctx
+	}
 	if eval.SessionPosture == "" {
 		return &RuleOutcome{
 			Allowed: false,
-			Code:    "SPEC_POSTURE_UNRESOLVED",
+			Code:    policycode.SpecPostureUnresolved,
 			Message: "session posture required before tool execution",
 		}, nil
 	}
@@ -93,7 +103,7 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 		if err != nil {
 			return &RuleOutcome{ //nolint:nilerr // err.Error() carried as RuleOutcome.Message
 				Allowed: false,
-				Code:    "POSTURE_UNKNOWN",
+				Code:    policycode.PostureUnknown,
 				Message: err.Error(),
 			}, nil
 		}

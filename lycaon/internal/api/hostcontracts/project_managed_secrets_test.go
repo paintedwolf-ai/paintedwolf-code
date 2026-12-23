@@ -59,6 +59,7 @@ func TestProjectManagedSecretsAPIListsMetadataAndRevokesWithoutRevealing(t *test
 		Store:    sessionstore.NewSQL(database),
 		Projects: project.NewSQLRegistry(database)}, Approvals: hostapi.ApprovalsDependencies{
 		ManagedSecrets: secrets}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	list := httptest.NewRecorder()
 	srv.ServeHTTP(list, contractfixture.NewAuthedRequest(

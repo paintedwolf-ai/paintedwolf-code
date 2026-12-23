@@ -18,7 +18,7 @@ func TestAnthropicUserImageBlock_visionEmitsBase64Source(t *testing.T) {
 	})
 	t.Cleanup(func() { providerwire.SetVisualBytesResolver(nil) })
 
-	_, out := ProjectMessages([]api.Message{{
+	_, out := ProjectMessagesWith(nil, []api.Message{{
 		Role:        api.MessageRoleUser,
 		Content:     "describe",
 		ArtifactIDs: []string{"art-1"},
@@ -47,7 +47,7 @@ func TestAnthropicUserImageBlock_nonVisionStaysTextOnly(t *testing.T) {
 	})
 	t.Cleanup(func() { providerwire.SetVisualBytesResolver(nil) })
 
-	_, out := ProjectMessages([]api.Message{{
+	_, out := ProjectMessagesWith(nil, []api.Message{{
 		Role:        api.MessageRoleUser,
 		Content:     "describe",
 		ArtifactIDs: []string{"art-1"},
@@ -63,7 +63,7 @@ func TestAnthropicUserImageBlock_nonVisionStaysTextOnly(t *testing.T) {
 }
 
 func TestAnthropicUserImageBlock_textOnlyUnchanged(t *testing.T) {
-	_, out := ProjectMessages([]api.Message{{
+	_, out := ProjectMessagesWith(nil, []api.Message{{
 		Role:    api.MessageRoleUser,
 		Content: "hello",
 	}}, nil, true, "sess-1", "", "")

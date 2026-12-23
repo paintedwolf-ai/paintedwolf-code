@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_SOCKET_PATH_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_socket
+x-paintedwolf-families: [isolation]
 message: the structured socket path request is invalid
 what: 'The requested socket (`capability_request.socket_paths` or a tool''s socket argument) was rejected before use because one or more paths failed host validation. Raw model paths never reach the sandbox profile.'
 cause: 'The structured path failed validation: {{ paintedwolf.rejection_reason }}.'

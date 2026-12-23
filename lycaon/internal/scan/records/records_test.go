@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
@@ -303,7 +304,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 			"scan-1->scan-2": {NewFindings: []api.SecurityFinding{finding}},
 		},
 		compareErr: map[string]error{
-			"scan-1->scan-running": &scanbase.CompareReject{Code: scanbase.CompareRejectNotComplete},
+			"scan-1->scan-running": &scanbase.CompareReject{Code: policycode.ScanCompareNotComplete},
 		},
 	}
 	passes := &stubPassStore{
@@ -372,7 +373,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 	// 5. Coded errors flow cleanly through public shell.Run + shell.RecordsCodedReject.
 	_, err = runSQL(ctx, readers, false, "SELECT * FROM scan_totals_for_pass('missing-pass')")
 	var coded recordrelations.CodedError
-	if err == nil || shell.Kind(err) != shell.RecordsCoded || !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectPassNotFound {
+	if err == nil || shell.Kind(err) != shell.RecordsCoded || !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanPassNotFound {
 		t.Fatalf("unknown pass: err=%v kind=%v", err, shell.Kind(err))
 	}
 
@@ -419,7 +420,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 	provNoWf := &scanrecords.Provider{Coordinator: coord, Passes: passes}
 	provNoWf.BindRoot(noWfReaders, scope, "")
 	_, err = runSQL(ctx, noWfReaders, false, "SELECT * FROM scan_accounting('opengrep', 'rev-1')")
-	if err == nil || shell.Kind(err) != shell.RecordsCoded || !errors.As(err, &coded) || coded.RejectCode() != scanrecords.ScanAccountingNotInWorkflowCode {
+	if err == nil || shell.Kind(err) != shell.RecordsCoded || !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanAccountingNotInWorkflow {
 		t.Fatalf("outside workflow: err=%v kind=%v", err, shell.Kind(err))
 	}
 }
@@ -646,13 +647,13 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 		t.Fatalf("p1 direct foreign scan_id leaked finding: %q", foreignFinding)
 	}
 	var coded recordrelations.CodedError
-	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_totals('scan-p2')"); !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectNotFound {
+	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_totals('scan-p2')"); !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanNotFound {
 		t.Fatalf("p1 scan_totals(foreign) err = %v, want SCAN_NOT_FOUND", err)
 	}
-	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_totals_for_pass('pass-p2')"); !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectPassNotFound {
+	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_totals_for_pass('pass-p2')"); !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanPassNotFound {
 		t.Fatalf("p1 scan_totals_for_pass(foreign) err = %v, want SCAN_PASS_NOT_FOUND", err)
 	}
-	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_comparison('scan-p2', 'scan-p1')"); !errors.As(err, &coded) || coded.RejectCode() != scanbase.CompareRejectProjectMismatch {
+	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_comparison('scan-p2', 'scan-p1')"); !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanCompareProjectMismatch {
 		t.Fatalf("p1 scan_comparison(foreign) err = %v, want SCAN_COMPARE_PROJECT_MISMATCH", err)
 	}
 
@@ -682,7 +683,7 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 	if staleFindings != "" {
 		t.Fatalf("stale incarnation leaked scan_findings: %q", staleFindings)
 	}
-	if _, err := runSQL(ctx, staleReaders, false, "SELECT * FROM scan_totals('scan-p1')"); !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectNotFound {
+	if _, err := runSQL(ctx, staleReaders, false, "SELECT * FROM scan_totals('scan-p1')"); !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanNotFound {
 		t.Fatalf("stale incarnation scan_totals err = %v, want SCAN_NOT_FOUND", err)
 	}
 

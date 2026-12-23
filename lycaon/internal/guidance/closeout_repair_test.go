@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -52,8 +53,8 @@ func TestHistoricalCitationKeepsExactObservationAndNamespace(t *testing.T) {
 	}{
 		{"historical", "worker:read#1", "<<<<<<< HEAD", ""},
 		{"current", "worker:read#2", "resolved cards", ""},
-		{"paraphrase", "worker:read#1", "the earlier merge-conflict marker", InvestCitationUnverifiableCode},
-		{"contradiction", "worker:read#1", "resolved cards", InvestCitationUnverifiableCode},
+		{"paraphrase", "worker:read#1", "the earlier merge-conflict marker", policycode.InvestCitationUnverifiable.String()},
+		{"contradiction", "worker:read#1", "resolved cards", policycode.InvestCitationUnverifiable.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			report := CoordinatorCompletionReport{Synthesis: "File observation.", CitedEvidence: []CoordinatorCitedEvidence{{Evidence: tc.handle, Path: old.Path, Line: 1, Excerpt: tc.excerpt}}}
@@ -71,11 +72,11 @@ func TestRetainedFallbackKeepsResolvableCitationsAndNeverAddsUnrelatedOnes(t *te
 		{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "unrelated.go"},
 	})}
 	draft, _ := repairDraft(t, "Original report [command#1] [read#9].", ev)
-	result, grounding := AssembleRetainedCloseout(evidence.CitationRoots{}, "implement_investigate", ev, draft, nil, InvestHandleNotObservedCode, 3)
+	result, grounding := AssembleRetainedCloseout(evidence.CitationRoots{}, "implement_investigate", ev, draft, nil, policycode.InvestHandleNotObserved.String(), 3)
 	if result.Synthesis != "Original report." || len(result.CitedEvidence) != 1 || result.CitedEvidence[0].Evidence != "command#1" {
 		t.Fatalf("fallback = %+v", result)
 	}
-	if grounding.Traced || !grounding.HostAssembled || grounding.RetryCount != 3 || grounding.HintCode != InvestHandleNotObservedCode {
+	if grounding.Traced || !grounding.HostAssembled || grounding.RetryCount != 3 || grounding.HintCode != policycode.InvestHandleNotObserved.String() {
 		t.Fatalf("fallback audit = %+v", grounding)
 	}
 	for _, citation := range grounding.CitedEvidence {
@@ -86,10 +87,10 @@ func TestRetainedFallbackKeepsResolvableCitationsAndNeverAddsUnrelatedOnes(t *te
 }
 
 func TestRepairsReportDocumentFollowsTheCycleCodes(t *testing.T) {
-	if !RepairsReportDocument([]string{"SYNTH_HANDLE_NOT_IN_LEGS", ReportInventoryUnaccountedCode}) || RepairsReportDocument([]string{"SYNTH_HANDLE_NOT_IN_LEGS"}) {
+	if !RepairsReportDocument([]string{"SYNTH_HANDLE_NOT_IN_LEGS", policycode.ReportInventoryUnaccounted.String()}) || RepairsReportDocument([]string{"SYNTH_HANDLE_NOT_IN_LEGS"}) {
 		t.Fatal("document repair must follow the rejection codes on the cycle")
 	}
-	if PresentationObservation(PresentMarkdownEmbedCode) == "" || PresentationObservation(PresentImageUnobservedCode) == "" || PresentationObservation("SYNTH_HANDLE_NOT_IN_LEGS") != "" {
+	if PresentationObservation(policycode.PresentMarkdownEmbed.String()) == "" || PresentationObservation(policycode.PresentImageUnobserved.String()) == "" || PresentationObservation("SYNTH_HANDLE_NOT_IN_LEGS") != "" {
 		t.Fatal("presentation codes are the two image refusals")
 	}
 }
@@ -149,7 +150,7 @@ func TestURLRepairKeepsObservedURLsWithoutMarkingMissingURLsMatched(t *testing.T
 	roots := evidence.CitationRoots{}
 	draft, resolved := repairDraft(t, "The [docs]("+observed+") and the [spec]("+missing+").", ev)
 	eval := EvaluateDraftCitations(draft, resolved)
-	if eval.Code != InvestURLNotObservedCode || len(eval.UnobservedURLs) != 1 || eval.UnobservedURLs[0] != missing {
+	if eval.Code != policycode.InvestUrlNotObserved.String() || len(eval.UnobservedURLs) != 1 || eval.UnobservedURLs[0] != missing {
 		t.Fatalf("URL evaluation = %+v", eval)
 	}
 	g := BuildCloseoutCitationGrounding(roots, "implement_investigate", draft.Report(), ev, eval)
@@ -186,11 +187,11 @@ func TestExhaustedCitationRepairAttachesObservedSourcesWhenNoneRemain(t *testing
 	})}
 	draft, _ := repairDraft(t, "The package was inspected [read#999].", ev)
 	draft.setDocument(&WorkflowRunReportDocument{Headline: "Package overview"})
-	report, grounding := AssembleRetainedCloseout(evidence.CitationRoots{}, "implement_investigate", ev, draft, nil, InvestHandleNotObservedCode, 3)
+	report, grounding := AssembleRetainedCloseout(evidence.CitationRoots{}, "implement_investigate", ev, draft, nil, policycode.InvestHandleNotObserved.String(), 3)
 	if report.Synthesis != "The package was inspected." || report.Headline != "Package overview" {
 		t.Fatalf("fallback changed the answer: %+v", report)
 	}
-	if grounding == nil || !grounding.HostAssembled || grounding.Traced || grounding.RetryCount != 3 || grounding.HintCode != InvestHandleNotObservedCode {
+	if grounding == nil || !grounding.HostAssembled || grounding.Traced || grounding.RetryCount != 3 || grounding.HintCode != policycode.InvestHandleNotObserved.String() {
 		t.Fatalf("fallback lost its provenance or repair outcome: %+v", grounding)
 	}
 	if len(grounding.CitedEvidence) != 1 || grounding.CitedEvidence[0].Handle != "read#1" {

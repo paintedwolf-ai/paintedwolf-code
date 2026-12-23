@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from grounding.slot_selectors import FIXED_FAMILIES, WORDING_VARIANTS
+from grounding.slot_selectors import FIXED_FAMILIES, WORDING_VARIANTS, slot_counts
 
 
 GB06_FAMILY_IDS: tuple[str, ...] = ("W01", "W02", "W03", "W04")
@@ -113,9 +113,4 @@ def validate_gb06_catalog() -> dict[str, int]:
         if len(fam_slots) != meta.sidecar_count or meta.in_process_count != 0:
             raise ValueError(f"{fam_id} mismatch: catalog={len(fam_slots)} vs ledger=({meta.sidecar_count}, {meta.in_process_count})")
         total_sidecar += len(fam_slots)
-    return {
-        "sidecar_slots": total_sidecar,
-        "in_process_slots": 0,
-        "base_slots": total_sidecar,
-        "d5_tripled_per_platform": total_sidecar * len(WORDING_VARIANTS),
-    }
+    return slot_counts(total_sidecar, 0)

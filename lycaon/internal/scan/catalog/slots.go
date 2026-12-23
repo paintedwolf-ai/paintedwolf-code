@@ -9,15 +9,16 @@ import (
 )
 
 // CategorySecurity is a cross-slot tag.
-const CategorySecurity = "security"
+const CategorySecurity = string(api.ScanCategorySecurity)
 
 // SlotCategories returns slots in display order, each with one selected scanner.
 func SlotCategories() []string {
-	return []string{
-		string(api.ScanCategorySAST),
-		string(api.ScanCategorySCA),
-		string(api.ScanCategorySecret),
+	categories := api.ScanCategorySlotValues()
+	slots := make([]string, len(categories))
+	for i, category := range categories {
+		slots[i] = string(category)
 	}
+	return slots
 }
 
 // PrimaryCategory returns the slot a scanner competes for: its first category
@@ -35,12 +36,7 @@ func PrimaryCategory(categories []string) string {
 
 // IsSlotCategory reports whether category maps to a scanner slot.
 func IsSlotCategory(category string) bool {
-	for _, c := range SlotCategories() {
-		if c == category {
-			return true
-		}
-	}
-	return false
+	return api.ScanCategory(category).IsSlot()
 }
 
 // SelectScannerForCategory replaces the slot selection; an empty ID clears it.

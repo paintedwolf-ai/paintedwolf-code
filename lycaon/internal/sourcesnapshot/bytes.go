@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/exec"
@@ -65,22 +66,37 @@ func gitBlob(ctx context.Context, entry Entry) ([]byte, error) {
 
 // readLiveVerified checks the recorded digest, or metadata before and after reading.
 func readLiveVerified(ctx context.Context, entry Entry) ([]byte, error) {
-	abs := absPath(entry.RootPath, entry.Path)
-	before, err := os.Lstat(abs)
+	root, err := os.OpenRoot(entry.RootPath)
 	if err != nil {
 		return nil, err
 	}
-	if !entry.liveMetadataCompatible(before) {
+	defer func() { _ = root.Close() }()
+	relPath := filepath.FromSlash(entry.Path)
+	before, err := root.Lstat(relPath)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.liveMetadataCompatible(before) || before.Size() < 0 || before.Size() > maxHashBytes {
 		return nil, errChanged
 	}
-	file, err := os.Open(abs)
+	file, err := root.Open(relPath)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
-	raw, err := io.ReadAll(contextio.Reader{Context: ctx, Source: file})
+	opened, err := file.Stat()
 	if err != nil {
 		return nil, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(before, opened) || !sameFileVersion(before, opened) {
+		return nil, errChanged
+	}
+	raw, err := io.ReadAll(io.LimitReader(contextio.Reader{Context: ctx, Source: file}, before.Size()+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) != before.Size() {
+		return nil, errChanged
 	}
 	after, err := file.Stat()
 	if err != nil {
@@ -117,7 +133,7 @@ func (s *Store) Digest(ctx context.Context, entry Entry) (string, error) {
 	if !entry.liveMetadataCompatible(before) {
 		return "", fmt.Errorf("%w: %s", ErrContentUnavailable, entry.Path)
 	}
-	observed, err := hashFile(ctx, abs, before)
+	observed, err := hashFile(ctx, entry.RootPath, entry.Path, before)
 	if errors.Is(err, errChanged) {
 		return "", fmt.Errorf("%w: %s", ErrContentUnavailable, entry.Path)
 	}
@@ -145,7 +161,7 @@ func (e Entry) liveContentMatches(ctx context.Context) bool {
 	if e.statMatches(info) {
 		return true
 	}
-	observed, err := hashFile(ctx, abs, info)
+	observed, err := hashFile(ctx, e.RootPath, e.Path, info)
 	return err == nil && observed.entry(e.RootPath, e.Path).SameContent(e)
 }
 

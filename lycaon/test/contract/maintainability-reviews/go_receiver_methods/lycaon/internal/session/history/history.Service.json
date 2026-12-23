@@ -4,15 +4,18 @@
   "kind": "runtime_service",
   "workstream": "local-inference",
   "disposition": "retain",
-  "reason": "Retain one canonical history and compaction publication boundary at 51 methods. The merge of main added the request-fit machinery; the omission-notice, canonical-tail-bounds, and current-request helpers are plain functions with explicit dependencies, and the uncalled CitationGroundingRetries accessor is removed, holding the merged count below its base. Idle preparation reads bounded canonical rows and applies the same persisted view on a private session copy; focused preparation, receiver-restoration, and reduction contracts cover the unchanged publication paths.",
-  "reviewed_commit": "387459d7f7f8de43ab54b4b868c3537988e015bc",
-  "ceiling": 51,
+  "reason": "Retain one canonical history and compaction publication boundary at 52 methods, two above the 50 at its change base. Pending enrichment now owns its own state (revision sequence, adoption LRU and their lock), replacing a package-global mutex, and the projection free functions that took the service as a parameter to stay off the receiver are methods again: projectSnapshot, projectFromConsistentSnapshot, reprojectAfterNecessaryCut, renderingAuthorityKey and applyViewWithSnapshot read the service's stores and enrichment owner. View and canonical tail shaping stay plain functions over explicit cutoffs and recall dependencies, and the snapshot-less fallback projection is deleted. Restoring every former helper as a method would measure about 1,800 lines, past the hard limit, so the remaining split follows the state each piece reads. Snapshot projection, enrichment adoption, cutoff reserve and reduction contracts cover the boundary.",
+  "reviewed_commit": "57420da3bfabb0d670e02cf71589fe71b961aaf4",
+  "ceiling": 52,
   "boundaries": {
-    "lycaon/internal/session/history/reduction_synthesis_test.go": "cd453e275138a51607bbdb31fe94da2e43d9a8092860ed34010a85aafabac450",
-    "lycaon/internal/session/history/reduction_submission_test.go": "2a9e3064b77a27fb3f760effea36047272fe7eb6ad56255139cafc30730da9d1",
-    "lycaon/internal/session/history/reduction_rescue_test.go": "7501f276e7909cb990fda84f3809fef8c87953787a8d58a6db4cebcaf1860433",
-    "lycaon/internal/session/history/compaction_snapshot_test.go": "cb60879e68adf95379e33bbd5d97f2eab486287936ef4b0aa016e27ded13e681",
-    "lycaon/internal/session/history/preparation_projection_test.go": "b2236be0c360d28e04bf4af2c1dd697dcbf523331d28d8e641c11fad55c02594"
+    "lycaon/internal/session/history/validated_history_test.go": "81da8c1b1eb74c67aaa1312d9e0471519181adf703f17ec82e3f79d85e8cfa11",
+    "lycaon/internal/session/history/pending_enrichment_test.go": "39923087f1e284cf3082e351377793bc5de1d04edbf4e4bcdc3ffdcbdbe37d09",
+    "lycaon/internal/session/history/cutoff_reserve_test.go": "b57fb92847520edcf9d56a484b8ba97393672d2de4a6b835245335248f9efb36",
+    "lycaon/internal/session/history/compaction_snapshot_test.go": "73570dc6a0453e9aa7ab10b610b7b55fe66d5739892fc160124ed4c192c2315f",
+    "lycaon/internal/session/history/preparation_projection_test.go": "ea3c226cb47ef069d588c306a30c0d1ff2d8d15315155bffb442c871a69dc419",
+    "lycaon/internal/session/history/reduction_rescue_test.go": "95bda4cf884c543f60623b5755d31a8add2b737546236a29c9091b14822e65b6",
+    "lycaon/internal/session/history/reduction_submission_test.go": "1809a71720fdf41ef1e773f6faf151bce009a03b58441fd9459b7a62485255a0",
+    "lycaon/internal/session/history/reduction_synthesis_test.go": "17cd32dd69040bf880f6f37dc11131bcfab1624fabceb96ca1ec29e63fd19b5c"
   },
-  "reviewed_shape": "b4aa2f29809dec41aec91ff8cbf3222a7a26a3dd641891d6540acee22f8c7000"
+  "reviewed_shape": "5ce470d9c072b0eb03971afe21f10cdf4360c9f014b0ce34172fc87f3ac6b7fc"
 }

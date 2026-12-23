@@ -6,7 +6,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"regexp"
 	"strconv"
 )
 
@@ -15,8 +14,9 @@ const (
 	projectRootsPath    = "lycaon/internal/projectroot/roots.go"
 )
 
-// virtualRootLabel matches the constants that name host namespaces agents address like roots.
-var virtualRootLabel = regexp.MustCompile(`^Virtual[A-Z][A-Za-z]*Label$`)
+// virtualRootDeclaration is the projectroot variable that lists every host
+// namespace agents address like roots.
+const virtualRootDeclaration = "virtualRootLabels"
 
 type schemaNode struct {
 	Type       any                   `json:"type"`
@@ -57,7 +57,6 @@ func themeKeys(source releaseSource) (map[string]string, error) {
 	return keys, walk("", root)
 }
 
-// virtualRoots reads the virtual root labels from the projectroot constants.
 func virtualRoots(source releaseSource) (map[string]string, error) {
 	raw, err := source.show(projectRootsPath)
 	if err != nil {
@@ -67,32 +66,103 @@ func virtualRoots(source releaseSource) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	labels := map[string]string{}
+	constants := map[string]string{}
+	var elements []ast.Expr
+	declared := false
+	var predicate *ast.FuncDecl
 	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "IsVirtualRootLabel" && fn.Recv == nil {
+			predicate = fn
+		}
 		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.CONST {
+		if !ok {
 			continue
 		}
 		for _, spec := range gen.Specs {
-			value := spec.(*ast.ValueSpec)
+			value, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
 			for i, name := range value.Names {
-				if !virtualRootLabel.MatchString(name.Name) || i >= len(value.Values) {
+				if i >= len(value.Values) {
 					continue
 				}
-				literal, ok := value.Values[i].(*ast.BasicLit)
-				if !ok || literal.Kind != token.STRING {
-					return nil, fmt.Errorf("virtual root %s is not a string literal", name.Name)
+				switch {
+				case gen.Tok == token.CONST:
+					if literal, ok := value.Values[i].(*ast.BasicLit); ok && literal.Kind == token.STRING {
+						constants[name.Name], _ = strconv.Unquote(literal.Value)
+					}
+				case gen.Tok == token.VAR && name.Name == virtualRootDeclaration:
+					list, ok := value.Values[i].(*ast.CompositeLit)
+					if !ok {
+						return nil, fmt.Errorf("%s: %s is not a list literal", projectRootsPath, virtualRootDeclaration)
+					}
+					declared, elements = true, list.Elts
 				}
-				label, err := strconv.Unquote(literal.Value)
-				if err != nil {
-					return nil, err
-				}
-				labels[label] = ""
 			}
 		}
 	}
+	labels := map[string]string{}
+	if !declared {
+		element, err := releasedVirtualRoot(predicate)
+		if err != nil {
+			return nil, err
+		}
+		elements = []ast.Expr{element}
+	}
+	for _, element := range elements {
+		ident, ok := element.(*ast.Ident)
+		label, known := "", false
+		if ok {
+			label, known = constants[ident.Name]
+		}
+		if !known || label == "" {
+			return nil, fmt.Errorf("%s: %s lists an element that is not a string constant", projectRootsPath, virtualRootDeclaration)
+		}
+		labels[label] = ""
+	}
 	if len(labels) == 0 {
-		return nil, fmt.Errorf("%s declares no virtual roots", projectRootsPath)
+		return nil, fmt.Errorf("%s: %s declares no virtual roots", projectRootsPath, virtualRootDeclaration)
 	}
 	return labels, nil
+}
+
+// The released predicate identifies the namespace directly by comparison.
+func releasedVirtualRoot(fn *ast.FuncDecl) (ast.Expr, error) {
+	invalid := fmt.Errorf("%s: missing or unsupported virtual root declaration", projectRootsPath)
+	if fn == nil || fn.Body == nil || len(fn.Body.List) != 1 || len(fn.Type.Params.List) != 1 || len(fn.Type.Params.List[0].Names) != 1 {
+		return nil, invalid
+	}
+	ret, ok := fn.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != 1 {
+		return nil, invalid
+	}
+	match := func(expr ast.Expr, name string, count int) []ast.Expr {
+		call, ok := expr.(*ast.CallExpr)
+		if !ok || len(call.Args) != count {
+			return nil
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != name {
+			return nil
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		if !ok || pkg.Name != "strings" {
+			return nil
+		}
+		return call.Args
+	}
+	equal := match(ret.Results[0], "EqualFold", 2)
+	if equal == nil {
+		return nil, invalid
+	}
+	trim := match(equal[0], "TrimSpace", 1)
+	if trim == nil {
+		return nil, invalid
+	}
+	arg, ok := trim[0].(*ast.Ident)
+	if !ok || arg.Name != fn.Type.Params.List[0].Names[0].Name {
+		return nil, invalid
+	}
+	return equal[1], nil
 }

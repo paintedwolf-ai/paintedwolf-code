@@ -242,7 +242,7 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 			if strings.HasPrefix(table, "howl_") || strings.HasPrefix(name, "sqlite_") {
 				continue
 			}
-			if s.store.policy.Reach != nil && db != "temp" && db != "howl" {
+			if s.store.policy.Reach != nil && db != "temp" && db != schema.CatalogSchema {
 				if allowed, _ := s.store.policy.Reach.CanReadObject(admit.Fold(table), !s.store.policy.Sourceless[db]); !allowed {
 					continue
 				}

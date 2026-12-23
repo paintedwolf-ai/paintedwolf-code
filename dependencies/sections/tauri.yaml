@@ -107,6 +107,11 @@ packages:
     friction: moderate
     notes: |
       Credential UI and window APIs; unverified on Windows.
+  windows-future:
+    urgency: moderate
+    friction: moderate
+    notes: |
+      WinRT async operations for the presence prompt; moves with `windows`. Unverified on Windows.
   windows-sys:
     urgency: moderate
     friction: moderate

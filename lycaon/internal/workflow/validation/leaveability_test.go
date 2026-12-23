@@ -1,10 +1,12 @@
 package validation_test
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
@@ -38,17 +40,17 @@ func TestRequiredSurfaceToolsFromAdvancePolicy(t *testing.T) {
 		ID: "x", Version: "1.0.0",
 		PhaseDefs: []workflowdef.PhaseDef{{
 			ID:                 "work",
-			AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetCoordinator,
+			AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 			CompleteWhen:       vocabulary.CompleteWhenGatesSatisfied,
 			Gates:              []string{"human_approval"},
 		}},
 	})
 	p := m.PhaseDefs[0]
 	tools := workflowvalidation.RequiredSurfaceToolsForPhase(m, p)
-	if !containsStr(tools, workflowvalidation.ToolWorkflowAdvance) {
+	if !containsStr(tools, toolcontract.ToolWorkflowAdvance) {
 		t.Fatalf("coordinator advance requires workflow_advance; got %v", tools)
 	}
-	if containsStr(tools, workflowvalidation.ToolAskUser) {
+	if containsStr(tools, toolcontract.ToolAskUser) {
 		t.Fatalf("human_approval alone must not require ask_user; got %v", tools)
 	}
 }
@@ -58,7 +60,7 @@ func TestValidateResolvedSurfaceToolsHITL(t *testing.T) {
 		ID: "x", Version: "1.0.0",
 		PhaseDefs: []workflowdef.PhaseDef{{
 			ID:                 "intake",
-			AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetCoordinator,
+			AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 			CompleteWhen:       vocabulary.CompleteWhenGatesSatisfied,
 			Gates:              []string{"hitl_consulted:intake"},
 		}},
@@ -125,7 +127,7 @@ func TestSurfaceMissingUpdateProgressUsesHostSSOT(t *testing.T) {
 	if !progress.SurfaceMissingUpdateProgress([]string{"edit", "read"}) {
 		t.Fatal("edit is progress-gated; missing update_progress should fail")
 	}
-	if progress.SurfaceMissingUpdateProgress([]string{"edit", progress.AuthoringToolID}) {
+	if progress.SurfaceMissingUpdateProgress([]string{"edit", toolcontract.ToolUpdateProgress}) {
 		t.Fatal("update_progress present should pass")
 	}
 	if progress.SurfaceMissingUpdateProgress([]string{"read", "wait"}) {

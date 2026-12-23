@@ -7,9 +7,10 @@ import {
   indentMore,
   insertNewlineAndIndent,
 } from "@codemirror/commands";
+import { forceParsing } from "@codemirror/language";
 import { EditorSelection, Transaction } from "@codemirror/state";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { stepEditorHistory } from "../../components/source/editor/editor-history.ts";
 import { prettyOutcomeOf } from "../../components/source/pretty/pretty-layout.ts";
@@ -364,6 +365,32 @@ describe("FilesEditor Source-Native Editable Pretty Integration (Decisions 004 &
     render(() => <FilesEditor {...props} />);
     const view = getFilesEditorView(PROJECT, buf.key)!;
     expect(prettyOutcomeOf(view.state).kind).toBe("active");
+    expect(forceParsing(view, view.state.doc.length, 5_000)).toBe(true);
     expect(view.dom.querySelectorAll(".pw-pretty-break").length).toBeGreaterThan(0);
+  });
+
+  it("renders Pretty breaks on extensionless scripts after deferred parsing completes", () => {
+    const args = Array.from({ length: 30 }, (_, i) => `arg_${i}`).join(", ");
+    const buf = loadedBuffer({
+      path: "bin/deploy",
+      content: `def deploy(targets, dry_run): return compute(${args})\n`,
+      language: "python",
+    });
+    void saveEditorLineLayout("pretty");
+    flush();
+    let clock = 0;
+    const starved = vi.spyOn(Date, "now").mockImplementation(() => (clock += 1_000));
+    let view: ReturnType<typeof getFilesEditorView>;
+    try {
+      const props = editorProps(buf);
+      render(() => <FilesEditor {...props} />);
+      view = getFilesEditorView(PROJECT, buf.key)!;
+      expect(prettyOutcomeOf(view.state).kind).toBe("active");
+      expect(view.dom.querySelectorAll(".pw-pretty-break")).toHaveLength(0);
+    } finally {
+      starved.mockRestore();
+    }
+    expect(forceParsing(view!, view!.state.doc.length, 5_000)).toBe(true);
+    expect(view!.dom.querySelectorAll(".pw-pretty-break").length).toBeGreaterThan(0);
   });
 });

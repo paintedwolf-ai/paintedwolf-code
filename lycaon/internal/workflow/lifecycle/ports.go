@@ -14,7 +14,7 @@ type RunReader interface {
 	Get(context.Context, string) (*api.WorkflowRun, error)
 	ActiveBySession(context.Context, string) (*api.WorkflowRun, error)
 	GetScaffoldVars(context.Context, string) (map[string]any, error)
-	ListBySession(context.Context, string, int, []string) ([]api.WorkflowRun, error)
+	ListBySession(context.Context, string, int, []api.WorkflowRunStatus) ([]api.WorkflowRun, error)
 }
 
 type StartRepository interface {
@@ -44,7 +44,7 @@ type Turns interface {
 type WorkerStop interface {
 	CancelWorkersByRunID(context.Context, string, string) error
 	SettleWorkerCancellationsByRunID(context.Context, string, string) error
-	HoldPendingWorkersByRunID(context.Context, string) error
+	HoldPendingWorkersByRunID(context.Context, string, string) error
 	WithdrawPlannedWorkersByRunID(context.Context, string) error
 }
 

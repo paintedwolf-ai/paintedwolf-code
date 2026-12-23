@@ -1,0 +1,21 @@
+name: CommandProgramState
+go_const_prefix: CommandProgramState
+description: Lifecycle state of one command program receipt.
+groups:
+  active: The program is still running or waiting on a process it started.
+  terminal: The program has settled.
+  unsuccessful: The program was refused, failed or was interrupted.
+values:
+  - id: running
+    groups: [active]
+  - id: waiting
+    groups: [active]
+  - id: completed
+    groups: [terminal]
+  - id: rejected
+    groups: [terminal, unsuccessful]
+    comment: "is a program the host refused before any execution ran."
+  - id: failed
+    groups: [terminal, unsuccessful]
+  - id: interrupted
+    groups: [terminal, unsuccessful]

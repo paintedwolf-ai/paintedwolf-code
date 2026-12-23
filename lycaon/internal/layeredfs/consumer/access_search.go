@@ -6,10 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"io"
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -71,11 +74,10 @@ func (e *Engine) ReadEvidence(_ context.Context, qpath layeredfs.QualifiedPath) 
 	if _, ok := e.rootsByID[nq.RootID]; !ok {
 		return EvidenceReadResult{}, ErrUnknownRoot
 	}
-	absMountPath, err := e.ResolveMountedPath(nq)
-	if err != nil {
+	if _, err := e.ResolveMountedPath(nq); err != nil {
 		return EvidenceReadResult{}, err
 	}
-	data, layer, mode, modTime, ino, dev, err := e.readMountedOrCore(nq, absMountPath)
+	data, layer, mode, modTime, ino, dev, err := e.readMountedOrCore(nq)
 	if err != nil {
 		if e.tracker != nil && errors.Is(err, fs.ErrNotExist) {
 			e.tracker.RecordNegativeLookup(nq)
@@ -99,7 +101,10 @@ func (e *Engine) ReadEvidence(_ context.Context, qpath layeredfs.QualifiedPath) 
 	}, nil
 }
 
-func (e *Engine) readMountedOrCore(nq layeredfs.QualifiedPath, absMountPath string) ([]byte, layeredfs.LayerSource, fs.FileMode, int64, uint64, uint64, error) {
+// mountedEvidenceReadLimit bounds direct mounted-file reads.
+var mountedEvidenceReadLimit int64 = 64 << 20
+
+func (e *Engine) readMountedOrCore(nq layeredfs.QualifiedPath) ([]byte, layeredfs.LayerSource, fs.FileMode, int64, uint64, uint64, error) {
 	if e.core != nil {
 		attr, sErr := e.core.Lstat(nq)
 		if sErr != nil {
@@ -113,16 +118,52 @@ func (e *Engine) readMountedOrCore(nq layeredfs.QualifiedPath, absMountPath stri
 			return data, attr.Layer, attr.Mode, attr.ModTime.UnixNano(), 0, 0, err
 		}
 	}
-	info, err := os.Lstat(absMountPath)
+	mntRoot, ok := e.mountedPaths[nq.RootID]
+	if !ok || mntRoot == "" {
+		return nil, layeredfs.LayerTrunk, 0, 0, 0, 0, fmt.Errorf("%w: %s", ErrUnknownRoot, nq.RootID)
+	}
+	if nq.Rel == "" || nq.Rel == "." {
+		return nil, layeredfs.LayerTrunk, 0, 0, 0, 0, fs.ErrInvalid
+	}
+	root, err := os.OpenRoot(mntRoot)
 	if err != nil {
 		return nil, layeredfs.LayerTrunk, 0, 0, 0, 0, err
 	}
-	if !info.Mode().IsRegular() {
+	defer func() { _ = root.Close() }()
+	rel := filepath.FromSlash(nq.Rel)
+	linfo, err := root.Lstat(rel)
+	if err != nil {
+		return nil, layeredfs.LayerTrunk, 0, 0, 0, 0, err
+	}
+	if !linfo.Mode().IsRegular() {
+		return nil, layeredfs.LayerTrunk, linfo.Mode(), 0, 0, 0, fs.ErrInvalid
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, layeredfs.LayerTrunk, 0, 0, 0, 0, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, layeredfs.LayerTrunk, 0, 0, 0, 0, err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(linfo, info) {
 		return nil, layeredfs.LayerTrunk, info.Mode(), 0, 0, 0, fs.ErrInvalid
 	}
-	data, err := os.ReadFile(absMountPath)
+	limit := mountedEvidenceReadLimit
+	if limit > 0 && info.Size() > limit {
+		return nil, layeredfs.LayerTrunk, info.Mode(), 0, 0, 0, fmt.Errorf("%w: %s exceeds %d bytes", fs.ErrInvalid, nq.Rel, limit)
+	}
+	reader := io.Reader(f)
+	if limit > 0 {
+		reader = io.LimitReader(f, limit+1)
+	}
+	data, err := io.ReadAll(reader)
 	if err != nil {
 		return nil, layeredfs.LayerTrunk, 0, 0, 0, 0, err
+	}
+	if limit > 0 && int64(len(data)) > limit {
+		return nil, layeredfs.LayerTrunk, info.Mode(), 0, 0, 0, fmt.Errorf("%w: %s exceeds %d bytes", fs.ErrInvalid, nq.Rel, limit)
 	}
 	ino, dev := statInoDev(info)
 	return data, layeredfs.LayerTrunk, info.Mode(), info.ModTime().UnixNano(), ino, dev, nil

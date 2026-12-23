@@ -13,13 +13,13 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -128,7 +128,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 				t.Fatalf("stale listing reached a different boundary: %+v", out)
 			}
 		} else {
-			programtest.RequirePathRefusal(t, script, raw, err, toolrejection.ToolOwnerFailedCode)
+			programtest.RequirePathRefusal(t, script, raw, err, policycode.ToolOwnerFailed.String())
 		}
 		if launches.Load() != 0 {
 			t.Fatal("listing launched a process")
@@ -169,11 +169,11 @@ func TestDatabaseListingAuthority(t *testing.T) {
 		if !policy || launches.Load() != 0 {
 			t.Fatalf("missing %s %+v", effect, reviews)
 		}
-		want := isolation.CodeApprovalUnavailable
+		want := policycode.SandboxApprovalUnavailable
 		if effect == settings.ApprovalEffectDeny {
-			want = hitl.CodeApprovalRuleDenied
+			want = policycode.ApprovalRuleDenied
 		}
-		requireListingBlockedAtApproval(t, raw, err, want)
+		requireListingBlockedAtApproval(t, raw, err, want.String())
 	}
 }
 
@@ -327,7 +327,7 @@ func TestDatabasePathReview(t *testing.T) {
 		// A visible entry is protected; an unset namespace variable or a
 		// name outside the view is unknown.
 		type pathProbe struct{ script, code string }
-		protected, unknown := projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseNameUnknownCode
+		protected, unknown := policycode.CommandDatabaseOperandProtected.String(), policycode.CommandDatabaseNameUnknown.String()
 		probes := []pathProbe{
 			{`p="${db_2}./@db/root.db"; cat "$p"`, unknown},
 			{`p="${db_2}./@db"; p+=/root.db; cat "$p"`, unknown},

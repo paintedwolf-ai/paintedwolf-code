@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -27,7 +28,7 @@ type ParseOptions struct {
 // SyntaxDiagnostic is a typed admission refusal. Diagnostic text is never an
 // authority decision or a proof of an exact source correction.
 type SyntaxDiagnostic struct {
-	Code       string
+	Code       policycode.Code
 	Span       toolcontract.SourceSpan
 	Expected   string
 	Limit      string
@@ -90,23 +91,23 @@ func parseProgram(ctx context.Context, source []byte, options ParseOptions, memo
 		maximum = languageLimit(catalog, "source_bytes")
 	}
 	if int64(len(source)) > maximum {
-		return nil, &SyntaxDiagnostic{Code: "COMMAND_LIMIT_EXCEEDED", Span: unitStart(), Expected: "a bounded syntax unit", Limit: map[bool]string{true: "source_bytes", false: "program_bytes"}[options.Sourced], Unit: "bytes", Maximum: maximum, Observed: int64(len(source))}
+		return nil, &SyntaxDiagnostic{Code: policycode.CommandLimitExceeded, Span: unitStart(), Expected: "a bounded syntax unit", Limit: map[bool]string{true: "source_bytes", false: "program_bytes"}[options.Sourced], Unit: "bytes", Maximum: maximum, Observed: int64(len(source))}
 	}
 	if options.Version != 0 && options.Version != toolcontract.LanguageVersion {
-		return nil, &SyntaxDiagnostic{Code: "COMMAND_SYNTAX_UNSUPPORTED", Span: unitStart(), Expected: "language version 1"}
+		return nil, &SyntaxDiagnostic{Code: policycode.CommandSyntaxUnsupported, Span: unitStart(), Expected: "language version 1"}
 	}
 	if diagnostic := programEncodingDiagnostic(source, options.Sourced); diagnostic != nil {
 		return nil, diagnostic
 	}
 
 	if options.CatalogDigest != "" && options.CatalogDigest != toolcontract.LanguageCatalogDigest() {
-		return nil, &SyntaxDiagnostic{Code: "COMMAND_SYNTAX_UNSUPPORTED", Span: unitStart(), Expected: "the frozen compiled language/catalog identity"}
+		return nil, &SyntaxDiagnostic{Code: policycode.CommandSyntaxUnsupported, Span: unitStart(), Expected: "the frozen compiled language/catalog identity"}
 	}
 	// A source label is a path operand or an inline label. Reuse the declared
 	// per-argument byte ceiling; never retain a caller's large substring backing.
 	labelMaximum := languageLimit(catalog, "argument_bytes")
 	if int64(len(options.SourceName)) > labelMaximum {
-		return nil, &SyntaxDiagnostic{Code: "COMMAND_LIMIT_EXCEEDED", Span: unitStart(), Expected: "a bounded source-unit label", Limit: "argument_bytes", Unit: "bytes", Maximum: labelMaximum, Observed: int64(len(options.SourceName))}
+		return nil, &SyntaxDiagnostic{Code: policycode.CommandLimitExceeded, Span: unitStart(), Expected: "a bounded source-unit label", Limit: "argument_bytes", Unit: "bytes", Maximum: labelMaximum, Observed: int64(len(options.SourceName))}
 	}
 	if err := pool.ReserveHeap(int64(len(options.SourceName)), syntax.Pos{}); err != nil {
 		return nil, parserDiagnostic(err, len(source))
@@ -230,13 +231,13 @@ func nodeSpan(n syntax.Node) toolcontract.SourceSpan {
 }
 func (c *programCompiler) unsupported(n syntax.Node, expected string) {
 	if c.err == nil {
-		c.err = &SyntaxDiagnostic{Code: "COMMAND_SYNTAX_UNSUPPORTED", Span: c.span(n), Expected: expected, Parser: &toolcontract.ParserDiagnostic{Kind: "unsupported_form", Message: expected}}
+		c.err = &SyntaxDiagnostic{Code: policycode.CommandSyntaxUnsupported, Span: c.span(n), Expected: expected, Parser: &toolcontract.ParserDiagnostic{Kind: "unsupported_form", Message: expected}}
 	}
 }
 func (c *programCompiler) limit(n syntax.Node, id string, observed int64) {
 	maximum := languageLimit(c.catalog, id)
 	if c.err == nil && observed > maximum {
-		c.err = &SyntaxDiagnostic{Code: "COMMAND_LIMIT_EXCEEDED", Span: c.span(n), Expected: "bounded " + id, Limit: id, Unit: languageLimitUnit(c.catalog, id), Maximum: maximum, Observed: observed}
+		c.err = &SyntaxDiagnostic{Code: policycode.CommandLimitExceeded, Span: c.span(n), Expected: "bounded " + id, Limit: id, Unit: languageLimitUnit(c.catalog, id), Maximum: maximum, Observed: observed}
 	}
 }
 func (c *programCompiler) nativeName(name string) bool {

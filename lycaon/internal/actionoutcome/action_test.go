@@ -113,6 +113,26 @@ func TestClosedLeaseReplaysToLateAction(t *testing.T) {
 	}
 }
 
+// Settlement inside the turn binds batch presentation to the lease the turn
+// was admitted for, after BeginTurn has taken the delivery witness.
+func TestAdmittedTurnKeepsItsLeaseAndIndependentWorkDoesNot(t *testing.T) {
+	var sessions Sessions
+	s := sessions.For("s")
+	turnCtx, turn := BeginTurn(WithLease(t.Context(), "lease", &Handoff{}), s.Turns, "s", "turn")
+	defer turn.Finish(nil, nil, "")
+	if got := CurrentLeaseID(turnCtx); got != "lease" {
+		t.Fatalf("admitted turn lease = %q", got)
+	}
+	if got := CurrentLeaseID(IndependentWork(turnCtx)); got != "" {
+		t.Fatalf("independent work inherited lease %q", got)
+	}
+	plainCtx, plain := BeginTurn(t.Context(), s.Turns, "s", "plain")
+	defer plain.Finish(nil, nil, "")
+	if got := CurrentLeaseID(plainCtx); got != "" {
+		t.Fatalf("turn without a lease reads %q", got)
+	}
+}
+
 func TestInvalidSecondDispositionPreservesFirst(t *testing.T) {
 	var sessions Sessions
 	s := sessions.For("s")

@@ -1,20 +1,25 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/detectionpack"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func rootsCtx(paths ...string) tools.ToolContext {
@@ -205,7 +210,7 @@ func TestValidateRootsForActionPublishRegisteredCode(t *testing.T) {
 		"attached": tools.ValidateAttachedRootsForAction([]string{"relative"}),
 		"granted":  tools.ValidateGrantedRootsForAction([]string{"relative"}),
 	} {
-		if reject == nil || reject.Code != "SANDBOX_CAPABILITY_REQUEST_INVALID" {
+		if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 			t.Fatalf("%s reject = %+v, want SANDBOX_CAPABILITY_REQUEST_INVALID", name, reject)
 		}
 		if reject.Data["reason"] != confine.WriteRootCodeNotAbsolute {
@@ -223,8 +228,8 @@ func TestValidateAttachedRootsForActionAdmitsAncestorsAndRefusesProtectedRoots(t
 
 	cfgRoot, err := configdir.Root()
 	testutil.FailErr(t, "resolve configdir root", err)
-	previousKeys := confine.SetKeyMaterialPathsSource(func() []string { return []string{"~/.ssh/"} })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(previousKeys) })
+	previousKeys := confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: []string{"~/.ssh/"}} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(previousKeys) })
 
 	cases := []struct {
 		name       string
@@ -274,7 +279,7 @@ func TestValidateAttachedRootsForActionAdmitsAncestorsAndRefusesProtectedRoots(t
 		if reject == nil {
 			t.Fatalf("%s: expected ValidateAttachedRootsForAction to refuse %q", tc.name, tc.dir)
 		}
-		if reject.Code != tc.wantCode || reject.Data["reason"] != tc.wantReason {
+		if reject.Code.String() != tc.wantCode || reject.Data["reason"] != tc.wantReason {
 			t.Fatalf("%s: reject = %+v, want code=%q reason=%q", tc.name, reject, tc.wantCode, tc.wantReason)
 		}
 	}
@@ -284,5 +289,86 @@ func TestValidateAttachedRootsForActionAdmitsAncestorsAndRefusesProtectedRoots(t
 	}
 	if reject := tools.ValidateAttachedRootsForAction([]string{string(filepath.Separator)}); reject != nil {
 		t.Fatalf("filesystem root reject = %+v", reject)
+	}
+}
+
+func TestApplyPreInvokeBoundaryOSCredentialStores(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
+	admissiontest.Enable(t)
+	bundled, err := detectionpack.BundledOSCredentialStores()
+	testutil.FailErr(t, "load bundled OS credential stores", err)
+	declared := confine.OSCredentialStores{Paths: bundled.Paths, Readable: bundled.Readable}
+	kmPaths, err := detectionpack.BundledKeyMaterialPaths()
+	testutil.FailErr(t, "load bundled key-material floor", err)
+	root := fspath.CanonicalPath(t.TempDir())
+
+	home := fspath.CanonicalPath(t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "paintedwolf"))
+	sshDir := filepath.Join(home, ".ssh")
+	testutil.FailErr(t, "mkdir .ssh", os.MkdirAll(sshDir, 0o700))
+	sshKey := filepath.Join(sshDir, "id_ed25519")
+	testutil.FailErr(t, "write ssh key", os.WriteFile(sshKey, []byte("ssh-secret"), 0o600))
+
+	var credFile string
+	var unrelated confine.OSCredentialStores
+	switch runtime.GOOS {
+	case "linux":
+		dir := filepath.Join(home, ".local", "share", "keyrings")
+		testutil.FailErr(t, "mkdir keyrings", os.MkdirAll(dir, 0o700))
+		credFile = filepath.Join(dir, "login.keyring")
+		unrelated = confine.OSCredentialStores{Paths: []string{"~/Library/Keychains/"}, Readable: []string{"~/.unrelated-cred-store/"}}
+	case "darwin":
+		dir := filepath.Join(home, "Library", "Keychains")
+		testutil.FailErr(t, "mkdir Keychains", os.MkdirAll(dir, 0o700))
+		credFile = filepath.Join(dir, "login.keychain-db")
+		unrelated = confine.OSCredentialStores{Paths: []string{"~/.local/share/keyrings/"}, Readable: []string{"~/.local/share/keyrings/"}}
+	default:
+		t.Skip("OS credential store verdict paths are Linux/Darwin-specific")
+	}
+	testutil.FailErr(t, "write cred file", os.WriteFile(credFile, []byte("cred-secret"), 0o600))
+
+	// boundaryFor installs stores as the boot key-material source, then derives
+	// the gate and spawn boundaries for one invocation.
+	boundaryFor := func(t *testing.T, stores confine.OSCredentialStores, grant bool) map[string]confine.Boundary {
+		t.Helper()
+		prev := confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: kmPaths, OSStores: stores} })
+		t.Cleanup(func() { confine.SetKeyMaterialSource(prev) })
+		executor := NewExecutor(nil, nil, "")
+		_, returnedTC, _, err := executor.applyPreInvokeBoundary(t.Context(), "read", "coordinator", map[string]any{}, rootsCtx(root))
+		testutil.FailErr(t, "applyPreInvokeBoundary", err)
+		returnedTC.Execution.CredentialStore = grant
+		gateReq := executor.Boundary.actionConfineRequest(t.Context(), returnedTC)
+		spawnReq := hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(returnedTC, executor.Boundary.overlayWriteRoots(t.Context(), returnedTC)))
+		out := map[string]confine.Boundary{}
+		for name, req := range map[string]confine.Request{"gate": gateReq, "spawn": spawnReq} {
+			c, ok := confine.DefaultConfinement(req)
+			if !ok || c == nil {
+				t.Fatalf("%s DefaultConfinement unavailable after host established confinement", name)
+			}
+			out[name] = confine.BoundaryOf(c)
+		}
+		return out
+	}
+
+	for name, b := range boundaryFor(t, declared, false) {
+		if b.Filesystem.Verdict(confine.AccessRead, credFile).Allowed || b.Filesystem.Verdict(confine.AccessRead, sshKey).Allowed {
+			t.Fatalf("%s declared stores without grant allowed a protected read", name)
+		}
+	}
+	for name, b := range boundaryFor(t, declared, true) {
+		if !b.Filesystem.Verdict(confine.AccessRead, credFile).Allowed {
+			t.Fatalf("%s declared stores with grant denied reading %s", name, credFile)
+		}
+		if b.Filesystem.Verdict(confine.AccessWrite, credFile).Allowed || b.Filesystem.Verdict(confine.AccessRead, sshKey).Allowed {
+			t.Fatalf("%s declared stores with grant opened more than a credential-store read", name)
+		}
+	}
+	for label, stores := range map[string]confine.OSCredentialStores{"empty": {}, "unrelated": unrelated} {
+		for name, b := range boundaryFor(t, stores, true) {
+			if b.Filesystem.Verdict(confine.AccessRead, credFile).Allowed || b.Filesystem.Verdict(confine.AccessRead, sshKey).Allowed {
+				t.Fatalf("%s %s stores with grant allowed a protected read", name, label)
+			}
+		}
 	}
 }

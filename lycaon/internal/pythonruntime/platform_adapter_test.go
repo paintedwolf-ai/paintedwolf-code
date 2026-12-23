@@ -211,6 +211,7 @@ func TestCrossTargetSelectionSigningAndUnknownTriples(t *testing.T) {
 		desc.ABIVersion = ExpectedNativeEngineABIVersion
 		desc.ABIHeaderSHA256 = ExpectedNativeEngineABIHeaderSHA256
 		desc.CPython.Version = "3.12.0"
+		desc.License = "PSF-2.0 AND Apache-2.0"
 		desc.CPython.WasmSHA256 = validSHA
 		desc.Metering.MeteredWasmSHA256 = validSHA
 		desc.ImportInventory.Count = ExpectedNativeEngineImportCount

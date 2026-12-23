@@ -3,6 +3,8 @@ package nativegen
 import (
 	_ "embed"
 	"encoding/json"
+	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/modelstore"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -13,20 +15,77 @@ type tierMemory struct {
 }
 
 type tier struct {
-	id, name, description string
-	unified, discrete     tierMemory
+	id, shortName, name, description string
+	unified, discrete                tierMemory
 }
 
-// The 44,800-token Vulkan plan includes weights, KV storage and workspace.
-const largeVulkanWorkingSet = 16_646_471_680
+type tierMemorySpec struct {
+	MinimumBytes     uint64 `json:"minimum_bytes"`
+	RecommendedBytes uint64 `json:"recommended_bytes"`
+	WorkingSetBytes  uint64 `json:"working_set_bytes"`
+}
 
-var tiers = [...]tier{
-	{DefaultModelID, "Small", "Leaves the most memory for your other apps.",
-		tierMemory{8 << 30, 8 << 30, 5 << 30}, tierMemory{8 << 30, 8 << 30, 5 << 30}},
-	{"gemma4-12b-paintedwolf", "Medium", "A balance of model size and memory use for everyday coding.",
-		tierMemory{16 << 30, 24 << 30, 8 << 30}, tierMemory{12 << 30, 16 << 30, 8 << 30}},
-	{"gemma4-26b-paintedwolf", "Large", "The most parameters, for devices with more memory.",
-		tierMemory{24 << 30, 32 << 30, 15 << 30}, tierMemory{0, 24 << 30, largeVulkanWorkingSet}},
+type tierSpec struct {
+	ID          string         `json:"id"`
+	ShortName   string         `json:"short_name"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Unified     tierMemorySpec `json:"unified"`
+	Discrete    tierMemorySpec `json:"discrete"`
+}
+
+//go:embed tiers.json
+var tiersJSON []byte
+
+var tiers = loadTiers()
+
+func loadTiers() []tier {
+	var specs []tierSpec
+	if err := json.Unmarshal(tiersJSON, &specs); err != nil {
+		panic(fmt.Sprintf("nativegen: decode tiers.json: %v", err))
+	}
+	if len(specs) == 0 {
+		panic("nativegen: tiers.json must declare at least one tier")
+	}
+	seenIDs := make(map[string]struct{}, len(specs))
+	seenShort := make(map[string]struct{}, len(specs))
+	out := make([]tier, 0, len(specs))
+	for _, s := range specs {
+		if s.ID == "" || strings.TrimSpace(s.ID) != s.ID {
+			panic(fmt.Sprintf("nativegen: invalid tier id %q", s.ID))
+		}
+		if s.ShortName == "" || strings.TrimSpace(s.ShortName) != s.ShortName {
+			panic(fmt.Sprintf("nativegen: invalid tier short_name %q for %q", s.ShortName, s.ID))
+		}
+		if _, dup := seenIDs[s.ID]; dup {
+			panic(fmt.Sprintf("nativegen: duplicate tier id %q", s.ID))
+		}
+		if _, dup := seenShort[s.ShortName]; dup {
+			panic(fmt.Sprintf("nativegen: duplicate tier short_name %q", s.ShortName))
+		}
+		seenIDs[s.ID] = struct{}{}
+		seenShort[s.ShortName] = struct{}{}
+		out = append(out, tier{
+			id:          s.ID,
+			shortName:   s.ShortName,
+			name:        s.Name,
+			description: s.Description,
+			unified: tierMemory{
+				minimum:     s.Unified.MinimumBytes,
+				recommended: s.Unified.RecommendedBytes,
+				workingSet:  s.Unified.WorkingSetBytes,
+			},
+			discrete: tierMemory{
+				minimum:     s.Discrete.MinimumBytes,
+				recommended: s.Discrete.RecommendedBytes,
+				workingSet:  s.Discrete.WorkingSetBytes,
+			},
+		})
+	}
+	if out[0].id != DefaultModelID {
+		panic(fmt.Sprintf("nativegen: tiers.json first tier %q != DefaultModelID %q", out[0].id, DefaultModelID))
+	}
+	return out
 }
 
 //go:embed release-pins.json

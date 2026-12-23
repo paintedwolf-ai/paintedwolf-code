@@ -128,6 +128,8 @@ func pinnableCharterRow(msg api.Message) bool {
 	}
 	switch msg.Role {
 	case api.MessageRoleUser, api.MessageRoleSystem:
+	case api.MessageRoleAssistant, api.MessageRoleTool:
+		return false
 	default:
 		return false
 	}

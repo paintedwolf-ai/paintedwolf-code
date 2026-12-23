@@ -28,15 +28,6 @@ func hostNameservers(conf string) []netip.AddrPort {
 	return out
 }
 
-// HostResolvers lists the resolvers resolv.conf names, for a direct-IP plan.
-func HostResolvers(conf string) []string {
-	var out []string
-	for _, ap := range hostNameservers(conf) {
-		out = append(out, ap.String())
-	}
-	return out
-}
-
 // sandboxResolvConf keeps the host's search and options lines and names only
 // the stub; empty when the host already names exactly the stub.
 func sandboxResolvConf(conf string) string {

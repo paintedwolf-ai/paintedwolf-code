@@ -140,3 +140,51 @@ func TestRgJSONBinaryRecordsKeepOriginalOffsetsAndInput(t *testing.T) {
 		t.Fatalf("binary source identity changed: %+v", pins)
 	}
 }
+
+func TestRgJSONRoundTripsUnusualFilenames(t *testing.T) {
+	unusualNames := []string{
+		`quote"name.txt`,
+		`back\slash.txt`,
+		`json{"k":"v"},[1].txt`,
+		"space & café.txt",
+	}
+	tree := make(map[string]string, len(unusualNames))
+	for _, name := range unusualNames {
+		tree[name] = "prefix alpha suffix\n"
+	}
+	h := newHarness(t, tree)
+	for _, name := range unusualNames {
+		t.Run(name, func(t *testing.T) {
+			res := h.exec("", "rg", "--json", "alpha", name)
+			if res.err != nil || res.result.Status != 0 {
+				t.Fatalf("search %q: err=%v status=%d", name, res.err, res.result.Status)
+			}
+			lines := strings.Split(strings.TrimSpace(res.stdout), "\n")
+			if len(lines) != 4 {
+				t.Fatalf("expected 4 JSONL events for %q, got %d:\n%s", name, len(lines), res.stdout)
+			}
+			wantTypes := []string{"begin", "match", "end", "summary"}
+			for i, line := range lines {
+				var ev struct {
+					Type string `json:"type"`
+					Data struct {
+						Path *struct {
+							Text string `json:"text"`
+						} `json:"path"`
+					} `json:"data"`
+				}
+				if err := json.Unmarshal([]byte(line), &ev); err != nil {
+					testutil.FailErr(t, "unmarshal "+wantTypes[i], err)
+				}
+				if ev.Type != wantTypes[i] {
+					t.Fatalf("event %d type = %q want %q", i, ev.Type, wantTypes[i])
+				}
+				if ev.Type != "summary" {
+					if ev.Data.Path == nil || ev.Data.Path.Text != name {
+						t.Fatalf("event %s path = %+v want %q", ev.Type, ev.Data.Path, name)
+					}
+				}
+			}
+		})
+	}
+}

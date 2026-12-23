@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -19,7 +20,7 @@ import (
 
 func TestCompactionExternalProviderReceivesEvidenceWithoutLiveTools(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	external := &captureProvider{id: "external"}
+	external := &captureProvider{id: "external", response: `{"facts":["inspected unique-source.go"],"completed":[],"reacquire":[]}`}
 	local := &captureProvider{id: IncludedProviderID}
 	registry := newTestRegistry()
 	testutil.FailErr(t, "register external", registry.Register(external))
@@ -29,13 +30,15 @@ func TestCompactionExternalProviderReceivesEvidenceWithoutLiveTools(t *testing.T
 		Coordinator: ModelRef{ProviderID: IncludedProviderID, Model: "included"},
 		Lite:        ModelRef{ProviderID: "external", Model: "external-model"},
 	}), Purpose: "compaction_turn"}
-	input, err := compaction.BuildCompactionInput(t.Context(), compaction.SessionInfo{}, []compaction.ContextMessage{
-		{Role: "assistant", ToolCalls: []api.ToolCall{{ID: "call-1", Name: "read", Args: map[string]any{"path": "unique-source.go"}}}},
-		{Role: "system", Content: "progress event"},
-		{Role: "tool", ToolCallID: "call-1", ToolName: "read", Content: "result body"},
-	}, 4096, 256)
-	testutil.FailErr(t, "build source page", err)
-	_, err = summarizer.Summarize(compaction.WithSummaryFormat(t.Context()), "Summarize evidence.", input.Text, 512)
+	cfg := testCompactionConfig()
+	cfg.SummaryInputTokens = 4096
+	cfg.SummaryMessageTokens = 256
+	cfg.SummaryOutputTokens = 512
+	_, err := compaction.NewSimpleCompactor(cfg, summarizer).EnrichContinuation(t.Context(), compaction.SessionInfo{}, []api.Message{
+		{ID: "m1", Ord: 1, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "call-1", Name: "read", Args: map[string]any{"path": "unique-source.go"}}}},
+		{ID: "m2", Ord: 2, Role: api.MessageRoleSystem, Content: "progress event"},
+		{ID: "m3", Ord: 3, Role: api.MessageRoleTool, Content: "result body", ToolResult: &api.ToolResult{ToolCallID: "call-1", Tool: "read", Content: "result body"}},
+	}, &messageview.Continuation{ThroughOrd: 3}, nil)
 	testutil.FailErr(t, "summarize external", err)
 	if external.last.Model != "external-model" || local.last.Model != "" {
 		t.Fatal("explicit external selection changed")
@@ -104,7 +107,7 @@ func TestCompactionBudgetGuardReducesPagesOrRetainsReferences(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	for _, impossible := range []bool{false, true} {
 		t.Run(fmt.Sprint(impossible), func(t *testing.T) {
-			provider := &captureProvider{id: "bounded", response: `{"facts":["observed"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`}
+			provider := &captureProvider{id: "bounded", response: `{"facts":["observed"],"completed":[],"reacquire":[]}`}
 			registry := &Registry{}
 			registry.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 				Providers: map[string]modelcall.Provider{"bounded": provider},

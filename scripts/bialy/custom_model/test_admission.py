@@ -58,6 +58,30 @@ class Admission(unittest.TestCase):
                 seal([path], approved, sources, {'run_id': 'fixture', 'lineage_sha256': 'fixture', 'host_commit': 'a'*40}, root / 'forged.json', key)
             self.assertFalse((root / 'forged.json').exists())
 
+    def test_factory_sources_need_an_admitted_chain_before_sealing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'train.jsonl'
+            row = {'split_group': 'task'}
+            path.write_text(json.dumps(row) + '\n')
+            key = fixture_source(root, {'train': path})
+            approved = {digest(row): {'root': 'task', 'partition': 'train', 'sources': ['derived']}}
+            authority = {'run_id': 'fixture', 'lineage_sha256': 'fixture', 'host_commit': 'a'*40}
+            out = root / 'derived.json'
+            for kind in ('factory_capture', 'factory_review'):
+                sources = {'derived': {'source_class': kind, 'training_allowed': True},
+                           'origin': {'source_class': 'synthetic', 'training_allowed': True}}
+                for parents in ([], ['missing'], ['derived'], ['origin', 'missing']):
+                    with self.subTest(kind=kind, parents=parents):
+                        sources['derived']['parents'] = parents
+                        with self.assertRaises(ValueError):
+                            seal([path], approved, sources, authority, out, key)
+                        self.assertFalse(out.exists())
+                sources['derived']['parents'] = ['origin']
+                seal([path], approved, sources, authority, out, key)
+                self.assertTrue(out.is_file())
+                out.unlink()
+
     def test_derived_dataset_revalidates_parent_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

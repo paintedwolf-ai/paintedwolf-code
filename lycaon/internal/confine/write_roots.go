@@ -23,6 +23,12 @@ func osDefaultWriteRoots() []string {
 	return append(standardCacheDataRoots(), platformUserCache())
 }
 
+// DefaultWriteRootHolds reports whether path lies at or under an OS default
+// write root.
+func DefaultWriteRootHolds(path string) bool {
+	return PathWithinRoots(path, osDefaultWriteRoots())
+}
+
 // WorkspaceRoots separates session storage from a single invocation’s private stage.
 type WorkspaceRoots struct {
 	SessionScratch string

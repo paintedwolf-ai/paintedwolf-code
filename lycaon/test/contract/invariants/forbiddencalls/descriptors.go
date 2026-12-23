@@ -3,12 +3,17 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
-	"go/types"
 	"runtime"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
+
+var catalogSQLiteTargets = []invariants.Identity{
+	{Pkg: "database/sql", Name: "Open"},
+	{Pkg: "database/sql", Name: "OpenDB"},
+	{Pkg: "modernc.org/sqlite", Name: "NewConnector"},
+}
 
 // Catalog connections are charged on driver connect/close. Returning a DB
 // pool from an uncharged open silently bypasses physical connection ownership.
@@ -17,11 +22,9 @@ var descriptorAdmission = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/db", "OpenCatalog")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/sourcecatalog") {
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if (pkg == "database/sql" && (name == "Open" || name == "OpenDB")) || (pkg == "modernc.org/sqlite" && name == "NewConnector") {
-					r.ReportAt(sel.Pos(), "catalog SQLite requires db.OpenCatalog for physical handle admission")
-				}
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "catalog SQLite requires db.OpenCatalog for physical handle admission")
+			}, catalogSQLiteTargets...)
 		}
 	}},
 }
@@ -83,10 +86,12 @@ func (door admissionDoor) rule() invariants.Invariant {
 		Check: func(r *invariants.Run) {
 			pkg := r.TypedPackage(dir)
 			var fn *ast.FuncDecl
-			for _, file := range pkg.Syntax() {
+			var fnFile *invariants.GoFile
+			for i, file := range pkg.Syntax() {
 				for _, decl := range file.Decls {
 					if candidate, ok := decl.(*ast.FuncDecl); ok && funcKey(candidate) == door.owner {
 						fn = candidate
+						fnFile = pkg.Files[i]
 					}
 				}
 			}
@@ -98,22 +103,20 @@ func (door admissionDoor) rule() invariants.Invariant {
 			}
 			var firstGate, firstOpen token.Pos
 
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
+			invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
+				var target string
+				res := r.ResolveCall(fnFile, call)
+				switch {
+				case res.IsResolved() && res.Object.Pkg != "":
+					target = strings.TrimPrefix(res.Object.Pkg, engineInternal) + "." + res.Object.Name
+				case res.IsDynamicCall():
+					if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+						target = door.dir + "." + id.Name
+					}
 				}
-				var obj types.Object
-				switch fun := ast.Unparen(call.Fun).(type) {
-				case *ast.Ident:
-					obj = pkg.Info.Uses[fun]
-				case *ast.SelectorExpr:
-					obj = pkg.Info.Uses[fun.Sel]
+				if target == "" {
+					return
 				}
-				if obj == nil || obj.Pkg() == nil {
-					return true
-				}
-				target := strings.TrimPrefix(obj.Pkg().Path(), engineInternal) + "." + obj.Name()
 
 				if target == door.gate && firstGate == token.NoPos {
 					firstGate = call.Pos()
@@ -121,7 +124,6 @@ func (door admissionDoor) rule() invariants.Invariant {
 				if target == door.open && firstOpen == token.NoPos {
 					firstOpen = call.Pos()
 				}
-				return true
 			})
 			if firstGate == token.NoPos || firstOpen == token.NoPos || firstGate >= firstOpen {
 				r.ReportAt(fn.Pos(), "%s must reserve via %s before %s", door.owner, door.gate, door.open)

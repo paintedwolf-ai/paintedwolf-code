@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -19,7 +20,7 @@ func TestEvaluateBlockSchemaObservation(t *testing.T) {
 
 	gc := NewGuardContext()
 	gc.Invocation.Tool = "grep"
-	gc.ObservedRejectCode = "GREP_REGEX_INVALID"
+	gc.ObservedRejectCode = policycode.GrepRegexInvalid
 	gc.Invocation.ArgValidationErrors = []string{"regex_invalid"}
 	gc.PutRejectData("GREP_REGEX_INVALID", map[string]any{"detail": "bad", "pattern": "["})
 	res, err := p.EvaluateBlock(context.Background(), AnchorToolRejected, gc)
@@ -27,7 +28,7 @@ func TestEvaluateBlockSchemaObservation(t *testing.T) {
 	if !res.Enforced || res.Decision == nil {
 		t.Fatalf("want 1 enforced decision, got %#v", res)
 	}
-	if res.Decision.Code != "GREP_REGEX_INVALID" {
+	if res.Decision.Code != policycode.GrepRegexInvalid {
 		t.Fatalf("got %s", res.Decision.Code)
 	}
 	if res.Decision.Data["detail"] != "bad" {
@@ -47,7 +48,7 @@ func TestEvaluateBlockRejectDataBeforeEval(t *testing.T) {
 
 	gc := NewGuardContext()
 	gc.Invocation.Tool = "read"
-	gc.ObservedRejectCode = "READ_PATH_NOT_FOUND"
+	gc.ObservedRejectCode = policycode.ReadPathNotFound
 	gc.Rejection.NotFound = true
 	gc.PutRejectData("READ_PATH_NOT_FOUND", map[string]any{"path": "weather_cli/cli.py"})
 	res, err := p.EvaluateBlock(context.Background(), AnchorToolRejected, gc)
@@ -55,7 +56,7 @@ func TestEvaluateBlockRejectDataBeforeEval(t *testing.T) {
 	if !res.Enforced || res.Decision == nil {
 		t.Fatalf("want 1 enforced decision, got %#v", res)
 	}
-	if res.Decision.Code != "READ_PATH_NOT_FOUND" {
+	if res.Decision.Code != policycode.ReadPathNotFound {
 		t.Fatalf("got %s", res.Decision.Code)
 	}
 	if res.Decision.Data["path"] != "weather_cli/cli.py" {
@@ -85,7 +86,7 @@ func TestEvaluateBlockDormantUntilAnchorEnabled(t *testing.T) {
 	p.EnableAnchor(AnchorToolPreInvoke)
 	res, err = p.EvaluateBlock(context.Background(), AnchorToolPreInvoke, NewGuardContext())
 	testutil.FailErr(t, "eval enabled", err)
-	if res.Decision == nil || res.Decision.Code != "ALWAYS" {
+	if res.Decision == nil || res.Decision.Rule != "ALWAYS" {
 		t.Fatalf("enabled anchor did not decide: %#v", res)
 	}
 }
@@ -103,7 +104,7 @@ func TestEvaluateBlockEmptyWhenFires(t *testing.T) {
 	p.EnableAnchor(AnchorToolPreInvoke)
 	res, err := p.EvaluateBlock(context.Background(), AnchorToolPreInvoke, NewGuardContext())
 	testutil.FailErr(t, "eval", err)
-	if res.Decision == nil || res.Decision.Effect != oarcore.EffectWarn || res.Decision.Code != "ALWAYS" {
+	if res.Decision == nil || res.Decision.Effect != oarcore.EffectWarn || res.Decision.Rule != "ALWAYS" {
 		t.Fatalf("empty when must fire: %#v", res.Decision)
 	}
 }

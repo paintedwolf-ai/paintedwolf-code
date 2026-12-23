@@ -33,8 +33,11 @@ function severityLabel(severity: AppNotice["severity"]): string {
       return "Warning";
     case "info":
       return "";
-    default:
+    case "error":
       return "Error";
+    default:
+      severity satisfies never;
+      return "Notice";
   }
 }
 

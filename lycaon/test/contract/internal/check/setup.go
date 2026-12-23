@@ -16,7 +16,7 @@ func Setup() {
 	if err != nil {
 		panic(err)
 	}
-	confine.SetKeyMaterialPathsSource(func() []string { return keyPaths })
+	confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: keyPaths} })
 	credentialPaths, err := detectionpack.BundledCredentialStorePaths()
 	if err != nil {
 		panic(err)

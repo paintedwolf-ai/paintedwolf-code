@@ -1,0 +1,9 @@
+# BlueprintApprovalStatus: stored in blueprint_approvals.status.
+name: BlueprintApprovalStatus
+go_package: lycaon/internal/db
+go_const_prefix: BlueprintApprovalStatus
+description: Whether a blueprint approval stands.
+values:
+  - id: approved
+  - id: superseded
+  - id: revoked

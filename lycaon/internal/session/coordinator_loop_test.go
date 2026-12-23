@@ -354,7 +354,7 @@ func TestImplementWorkerSummaryLoopWakesWithCompletingJobStillRunning(t *testing
 	child, err := store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: orchestration.ProfilePathExplorer})
 	testutil.FailErr(t, "create child", err)
 
-	jobID, err := q.Enqueue(ctx, wire.WorkerTask{
+	jobID := claimLoopWorker(t, q, wire.WorkerTask{
 		ParentSessionID: sess.ID,
 		ChildSessionID:  child.ID,
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
@@ -362,12 +362,6 @@ func TestImplementWorkerSummaryLoopWakesWithCompletingJobStillRunning(t *testing
 		Prompt:    "find files",
 		Brief:     "fixture",
 	})
-	testutil.FailErr(t, "Enqueue", err)
-	claimed, err := q.ClaimNext(ctx, worker.ClaimRequest{ExecutionTarget: wire.ExecutionTargetLocal})
-	testutil.FailErr(t, "ClaimNext", err)
-	if claimed.ID != jobID {
-		t.Fatalf("claimed = %s want %s", claimed.ID, jobID)
-	}
 
 	if _, err := mgr.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
 		Summary:        "Found linux_cli_adventure.html",
@@ -436,7 +430,7 @@ func TestImplementWorkerCompleteFiresSingleLoopWake(t *testing.T) {
 	child, err := store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: orchestration.ProfilePathExplorer})
 	testutil.FailErr(t, "create child", err)
 
-	jobID, err := q.Enqueue(ctx, wire.WorkerTask{
+	jobID := claimLoopWorker(t, q, wire.WorkerTask{
 		ParentSessionID: sess.ID,
 		ChildSessionID:  child.ID,
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
@@ -444,12 +438,6 @@ func TestImplementWorkerCompleteFiresSingleLoopWake(t *testing.T) {
 		Prompt:    "find files",
 		Brief:     "fixture",
 	})
-	testutil.FailErr(t, "Enqueue", err)
-	claimed, err := q.ClaimNext(ctx, worker.ClaimRequest{ExecutionTarget: wire.ExecutionTargetLocal})
-	testutil.FailErr(t, "ClaimNext", err)
-	if claimed.ID != jobID {
-		t.Fatalf("claimed = %s want %s", claimed.ID, jobID)
-	}
 
 	if _, err := mgr.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
 		Summary:        "Found linux_cli_adventure.html",
@@ -551,7 +539,7 @@ func TestImplementWorkerSummaryLoopWakesCoordinator(t *testing.T) {
 		testutil.FailErr(t, "store.AppendMessages failed", err)
 	}
 
-	jobID, err := q.Enqueue(ctx, wire.WorkerTask{
+	jobID := claimLoopWorker(t, q, wire.WorkerTask{
 		ParentSessionID: sess.ID,
 		ChildSessionID:  child.ID,
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
@@ -559,12 +547,6 @@ func TestImplementWorkerSummaryLoopWakesCoordinator(t *testing.T) {
 		Prompt:    "build game.py",
 		Brief:     "fixture",
 	})
-	testutil.FailErr(t, "Enqueue", err)
-	claimed, err := q.ClaimNext(ctx, worker.ClaimRequest{ExecutionTarget: wire.ExecutionTargetLocal})
-	testutil.FailErr(t, "ClaimNext", err)
-	if claimed.ID != jobID {
-		t.Fatalf("claimed = %s want %s", claimed.ID, jobID)
-	}
 
 	if _, err := mgr.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
 		Summary:        "Created game.py",
@@ -600,6 +582,18 @@ func TestImplementWorkerSummaryLoopWakesCoordinator(t *testing.T) {
 func autoContinuePtrTime(t time.Time) *time.Time {
 	u := t.UTC()
 	return &u
+}
+
+func claimLoopWorker(t *testing.T, q worker.WorkerQueue, task wire.WorkerTask) string {
+	t.Helper()
+	jobID, err := q.Enqueue(t.Context(), task)
+	testutil.FailErr(t, "enqueue loop worker", err)
+	claimed, err := q.ClaimNext(t.Context(), worker.ClaimRequest{ExecutionTarget: wire.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim loop worker", err)
+	if claimed == nil || claimed.ID != jobID {
+		t.Fatalf("expected to claim worker job %s, got %v", jobID, claimed)
+	}
+	return jobID
 }
 
 // simulateWorkerJobComplete applies the queue and session terminal hooks.
@@ -651,14 +645,24 @@ func TestImplementWorkerSummaryPartialSkipsLoopWake(t *testing.T) {
 	testutil.FailErr(t, "create session in store", err)
 	child, err := store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "touch game.py"})
 	testutil.FailErr(t, "store.CreateChild failed", err)
+	jobID := claimLoopWorker(t, queue, wire.WorkerTask{
+		ParentSessionID: sess.ID,
+		ChildSessionID:  child.ID,
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		AgentType:       orchestration.ProfileImplementer,
+		Prompt:          "touch game.py",
+		Brief:           "fixture",
+	})
 	if err := store.Transcript.AppendMessages(ctx, child.ID,
 		wire.Message{
-			Role: wire.MessageRoleAssistant,
+			Role:     wire.MessageRoleAssistant,
+			WorkerID: jobID,
 			ToolCalls: []wire.ToolCall{
 				{ID: "tc1", Name: "command", Args: map[string]any{"command": "echo hi > game.py"}},
 			},
 		},
-		wire.Message{Role: wire.MessageRoleTool, Content: "ok"},
+		wire.Message{Role: wire.MessageRoleTool, WorkerID: jobID, Content: "ok"},
 	); err != nil {
 		testutil.FailErr(t, "store.AppendMessages failed", err)
 	}
@@ -666,7 +670,7 @@ func TestImplementWorkerSummaryPartialSkipsLoopWake(t *testing.T) {
 	status, err := mgr.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
 		Status:         string(wire.WorkerSummaryStatusComplete),
 		Summary:        "Created game.py",
-		JobID:          "job-command-only",
+		JobID:          jobID,
 		AgentType:      orchestration.ProfileImplementer,
 		ChildSessionID: child.ID,
 		CompletedAt:    autoContinuePtrTime(time.Now().UTC()),

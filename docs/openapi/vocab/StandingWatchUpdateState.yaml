@@ -1,0 +1,6 @@
+name: StandingWatchUpdateState
+description: State a standing watch update may request.
+go_const_prefix: StandingWatchUpdateState
+values:
+  - id: enabled
+    comment: "enables a disabled watch."

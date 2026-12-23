@@ -3,14 +3,17 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 // NotifyEvents wakes the host outbox after a watch or run transaction commits.
@@ -23,11 +26,11 @@ func NotifyEvents(s *Store) {
 	}
 }
 
-func publishAgentWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, revision int) {
+func publishAgentWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, revision int) error {
 	if s == nil || s.standing == nil {
-		return
+		return nil
 	}
-	publishWatchEventTx(ctx, s.standing, tx, "watch.updated", reg.Owner.ProjectID, reg.Owner.SessionID, reg.WatchID, "", revision)
+	return publishWatchEventTx(ctx, s.standing, tx, "watch.updated", reg.Owner.ProjectID, reg.Owner.SessionID, reg.WatchID, "", revision)
 }
 
 // ListProjectAgentWatches returns session- and job-owned watch registrations in projectID.
@@ -35,10 +38,7 @@ func ListProjectAgentWatches(ctx context.Context, s *Store, projectID string) ([
 	if !s.Configured() || strings.TrimSpace(projectID) == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+`
-		FROM watch_registrations
-		WHERE project_id = ? AND owner_kind IN ('session', 'job')
-		ORDER BY created_at ASC, seq ASC, watch_id ASC`, strings.TrimSpace(projectID))
+	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+projectAgentWatchesSQL, strings.TrimSpace(projectID))
 	if err != nil {
 		return nil, err
 	}
@@ -73,10 +73,7 @@ func ListSessionAgentWatches(ctx context.Context, s *Store, sessionID string) ([
 	if !s.Configured() || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+`
-		FROM watch_registrations
-		WHERE session_id = ? AND owner_kind IN ('session', 'job')
-		ORDER BY seq ASC`, strings.TrimSpace(sessionID))
+	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+sessionAgentWatchesSQL, strings.TrimSpace(sessionID))
 	if err != nil {
 		return nil, err
 	}
@@ -97,9 +94,7 @@ func GetSessionAgentWatch(ctx context.Context, s *Store, sessionID, handle strin
 	if !s.Configured() {
 		return Registration{}, &UnknownHandleError{Handle: handle}
 	}
-	reg, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+`
-		FROM watch_registrations
-		WHERE session_id = ? AND handle = ? AND owner_kind IN ('session', 'job')`,
+	reg, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+sessionAgentWatchSQL,
 		strings.TrimSpace(sessionID), strings.TrimSpace(handle)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Registration{}, &UnknownHandleError{Handle: handle}
@@ -143,9 +138,10 @@ func LoadFinalReceipt(ctx context.Context, database db.DBTX, watchID string) (*C
 	var cancelRec *CancelReceipt
 	if savedReceipt != "" {
 		var r CancelReceipt
-		if json.Unmarshal([]byte(savedReceipt), &r) == nil && r.Handle != "" {
-			cancelRec = &r
+		if err := json.Unmarshal([]byte(savedReceipt), &r); err != nil {
+			return nil, nil, nil, err
 		}
+		cancelRec = &r
 	}
 	var m RecordedMatch
 	var evidenceStr, createdStr string
@@ -175,17 +171,8 @@ func ListWatchRunsWindow(ctx context.Context, s *Store, projectID string, endedS
 	if !s.Configured() || strings.TrimSpace(projectID) == "" {
 		return nil, nil
 	}
-	sinceStr := endedSince.UTC().Format(time.RFC3339Nano)
-	rows, err := s.db.QueryContext(ctx, `SELECT run_id, watch_id, project_id, run_key, status,
-		scheduled_for, COALESCE(session_id, ''), missed_count, condition_detail_json,
-		COALESCE(gate_snapshot_json, ''), prompt_snapshot, spend_limit_usd, allow_unpriced,
-		created_at, COALESCE(started_at, ''), COALESCE(ended_at, '')
-		FROM watch_runs
-		WHERE project_id = ?
-		  AND (status IN ('pending', 'queued', 'running', 'waiting_for_owner')
-		       OR (ended_at IS NOT NULL AND ended_at != '' AND ended_at >= ?))
-		ORDER BY scheduled_for DESC, created_at DESC, run_id DESC`,
-		strings.TrimSpace(projectID), sinceStr)
+	pid := strings.TrimSpace(projectID)
+	rows, err := s.db.QueryContext(ctx, watchRunsWindowSQL, pid, pid, endedSince.UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return nil, err
 	}
@@ -197,6 +184,9 @@ func ListWatchRunsWindow(ctx context.Context, s *Store, projectID string, endedS
 			return nil, sErr
 		}
 		out[r.WatchID] = append(out[r.WatchID], r)
+	}
+	for _, runs := range out {
+		slices.SortFunc(runs, recentRunOrder)
 	}
 	return out, rows.Err()
 }
@@ -231,39 +221,12 @@ func LoadWatchEventRecordTx(ctx context.Context, s *Store, tx *sql.Tx, projectID
 	return nil, &reg, nil
 }
 
-// LoadWatchRunEventRecordTx loads a watch run and its standing watch name inside tx.
-func LoadWatchRunEventRecordTx(ctx context.Context, tx *sql.Tx, runID string) (WatchRun, string, int, error) {
-	run, err := scanWatchRun(tx.QueryRowContext(ctx, `SELECT run_id, watch_id, project_id, run_key, status,
-		scheduled_for, COALESCE(session_id, ''), missed_count, condition_detail_json,
-		COALESCE(gate_snapshot_json, ''), prompt_snapshot, spend_limit_usd, allow_unpriced,
-		created_at, COALESCE(started_at, ''), COALESCE(ended_at, '')
-		FROM watch_runs WHERE run_id = ?`, strings.TrimSpace(runID)))
-	if err != nil {
-		return WatchRun{}, "", 0, err
-	}
-	var name string
-	var rev int
-	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(sws.name, ''), COALESCE(wr.revision, 1)
-		FROM watch_registrations wr
-		LEFT JOIN standing_watch_settings sws ON sws.watch_id = wr.watch_id
-		WHERE wr.watch_id = ?`, run.WatchID).Scan(&name, &rev)
-	if rev <= 0 {
-		rev = 1
-	}
-	return run, name, rev, nil
-}
-
 // IsAgentWatchKeepable reports whether reg is live and uses only person-ownable conditions.
 func IsAgentWatchKeepable(reg Registration) bool {
 	if reg.Owner.Kind == OwnerPerson || reg.Lifecycle.State != StateLive || len(reg.Conditions) == 0 {
 		return false
 	}
-	for _, c := range reg.Conditions {
-		if c.Kind != "timer" && c.Kind != "git_ref" && c.Kind != "file_change" {
-			return false
-		}
-	}
-	return true
+	return allConditions(reg.Conditions, watchkind.IsStanding)
 }
 
 // SummarizeConditions formats watch conditions for Activity rows and proposal cards.
@@ -350,9 +313,9 @@ func formatCalendarDaysSummary(days any) string {
 	switch v := days.(type) {
 	case string:
 		switch strings.ToLower(strings.TrimSpace(v)) {
-		case "every_day":
+		case calendarEveryDay:
 			return "Every day"
-		case "weekdays":
+		case calendarWeekdays:
 			return "Weekdays"
 		default:
 			if len(v) > 0 {
@@ -376,9 +339,9 @@ func formatCalendarDaysSummary(days any) string {
 func joinDayNames(days []string) string {
 	if len(days) == 1 {
 		switch strings.ToLower(strings.TrimSpace(days[0])) {
-		case "every_day":
+		case calendarEveryDay:
 			return "Every day"
-		case "weekdays":
+		case calendarWeekdays:
 			return "Weekdays"
 		}
 	}
@@ -394,3 +357,15 @@ func joinDayNames(days []string) string {
 	}
 	return strings.Join(out, ", ")
 }
+
+//go:embed watch_runs_window.sql
+var watchRunsWindowSQL string
+
+//go:embed session_agent_watch.sql
+var sessionAgentWatchSQL string
+
+//go:embed session_agent_watches.sql
+var sessionAgentWatchesSQL string
+
+//go:embed project_agent_watches.sql
+var projectAgentWatchesSQL string

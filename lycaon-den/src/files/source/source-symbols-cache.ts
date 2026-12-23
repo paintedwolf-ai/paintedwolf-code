@@ -1,6 +1,7 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceSymbol } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeSourceAnalysisDegraded } from "../../api/vocab-groups.generated.ts";
 
 const MAX_ENTRIES = 256;
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -66,6 +67,8 @@ export async function fetchCachedSourceSymbols(args: {
   client: LycaonClient;
   projectId: string;
   rootId: string;
+  isOutside?: boolean;
+  fileId?: string;
   path: string;
   sha256: string | null;
   sessionId?: string;
@@ -75,8 +78,9 @@ export async function fetchCachedSourceSymbols(args: {
   args.signal?.throwIfAborted();
   const sha = args.sha256?.trim() ?? "";
   if (!sha) return [];
+  if (args.isOutside && !args.fileId) return [];
   const wtKey = Array.isArray(args.worktreeId) ? args.worktreeId.join(",") : (args.worktreeId ?? "");
-  const key = [args.projectId, args.sessionId?.trim() ?? "", wtKey, args.rootId, args.path, sha].join("\0");
+  const key = [args.projectId, args.sessionId?.trim() ?? "", wtKey, args.rootId, args.fileId ?? "", args.path, sha].join("\0");
   const cache = cacheFor(args.client);
   const failure = cache.failures.get(key);
   if (failure && failure.until > Date.now()) throw failure.error;
@@ -92,7 +96,7 @@ export async function fetchCachedSourceSymbols(args: {
     const controller = new AbortController();
     const next: Flight = { controller, users: 0, result: Promise.resolve([]) };
     next.result = args.client.listProjectSourceSymbols(args.projectId, args.path, {
-      rootId: args.rootId, sessionId: args.sessionId, ...(args.worktreeId ? { worktreeId: args.worktreeId } : {}), signal: controller.signal,
+      ...(args.fileId ? { fileId: args.fileId } : {}), rootId: args.rootId, sessionId: args.sessionId, ...(args.worktreeId ? { worktreeId: args.worktreeId } : {}), signal: controller.signal,
     }).then((response): Symbols => {
       controller.signal.throwIfAborted();
       // A file may change between the buffer read and the outline request.
@@ -101,8 +105,7 @@ export async function fetchCachedSourceSymbols(args: {
       retain(cache, key, symbols);
       return symbols;
     }).catch((error: unknown) => {
-      if (error instanceof LycaonApiError &&
-        (error.code === "source_analysis_incomplete" || error.code === "source_analysis_unavailable")) {
+      if (error instanceof LycaonApiError && isApiErrorCodeSourceAnalysisDegraded(error.code)) {
         cache.failures.set(key, { error, until: Date.now() + 30_000 });
         while (cache.failures.size > 64) {
           const oldest = cache.failures.keys().next().value;

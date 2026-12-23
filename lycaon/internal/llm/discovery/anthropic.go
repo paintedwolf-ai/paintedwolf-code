@@ -11,6 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerhttp"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type anthropicModelListResponse struct {
@@ -104,15 +106,15 @@ func (m anthropicModelRecord) modelEntry(id string) modelinfo.Entry {
 		return entry
 	}
 	thinking := m.Capabilities.Thinking
-	c := &modelinfo.ThinkingCapabilities{State: "supported"}
+	c := &modelinfo.ThinkingCapabilities{State: api.ThinkingCapabilityStateSupported}
 	entry.DiscoveredThinking = c
 	if !thinking.Supported {
-		c.State = "unsupported"
+		c.State = api.ThinkingCapabilityStateUnsupported
 		return entry
 	}
 	// Disabled support is not part of this API response. Only a declared model
 	// rule can establish it, even when thinking itself is supported.
-	if rule, ok := modelinfo.MatchThinkingRule(id); ok && rule.Controls != nil {
+	if rule, ok := modelinfo.MatchThinkingRuleFor(providerkind.ModelIDNamespaceNone, id); ok && rule.Controls != nil {
 		c.CanDisable = rule.Controls.CanDisable && !rule.AlwaysOn
 	}
 	if thinking.Types.Adaptive.Supported {
@@ -134,7 +136,7 @@ func (m anthropicModelRecord) modelEntry(id string) modelinfo.Entry {
 		entry.DiscoveredThinkStyle = string(modelinfo.ThinkStyleBudgetTokens)
 		c.Budget = &modelinfo.ThinkingBudgetRange{Min: 1024}
 	} else {
-		c.State = "unknown"
+		c.State = api.ThinkingCapabilityStateUnknown
 		c.CanDisable = false
 	}
 	return entry

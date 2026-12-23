@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/httpevidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
@@ -234,7 +235,7 @@ func TestPythonReceiptA19PartialMoveRefusalAndHTTP(t *testing.T) {
 				Family:              pythonruntime.EffectFilesystemWrite,
 				Operation:           "open",
 				Decision:            pythonruntime.DecisionDeny,
-				StopCode:            pythonruntime.StopEffectNotAllowed,
+				StopCode:            policycode.CommandEffectNotAllowed,
 				AuthoritativeTarget: pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "root-1", RelPath: ".git/hooks/pre-commit"},
 				Reason:              "protected path with token=ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3",
 			},
@@ -344,7 +345,7 @@ func TestPythonReceiptScreensAllGuestControlledFieldsAndPreservesDistinctReads(t
 			CleanCompletion: false,
 			ExitCode:        1,
 			Stop: &pythonruntime.TerminalStop{
-				Code:                     pythonruntime.StopEffectNotAllowed,
+				Code:                     policycode.CommandEffectNotAllowed,
 				Reason:                   "stopped on " + secretAlpha,
 				ControlledHeader:         "Authorization: Bearer " + secretHeader,
 				Redirects:                httpevidence.RedirectHops{{Status: 307, URL: "https://example.test/start", Location: "https://example.test/next?token=" + secretRedirect}},
@@ -411,7 +412,7 @@ func TestPythonReceiptScreensAllGuestControlledFieldsAndPreservesDistinctReads(t
 				Family:              pythonruntime.EffectFilesystemWrite,
 				Operation:           "open",
 				Decision:            pythonruntime.DecisionDeny,
-				StopCode:            pythonruntime.StopEffectNotAllowed,
+				StopCode:            policycode.CommandEffectNotAllowed,
 				AuthoritativeTarget: srcTarget,
 				Reason:              "denied path " + secretBeta,
 			},
@@ -448,8 +449,8 @@ func TestPythonReceiptScreensAllGuestControlledFieldsAndPreservesDistinctReads(t
 	// Check rendered JSONL document lines and preserved stop code + screened reason.
 	loaded, _, err := receipts.LoadPythonReceipt(ctx, execID)
 	testutil.FailErr(t, "load screened receipt", err)
-	if loaded.Stop == nil || loaded.Stop.Code != pythonruntime.StopEffectNotAllowed || loaded.Stop.Reason != "stopped on [REDACTED]" || loaded.Stop.At == nil || !loaded.Stop.At.Equal(latchedAt) {
-		t.Fatalf("loaded.Stop = %+v, want code=%q reason=%q at=%v", loaded.Stop, pythonruntime.StopEffectNotAllowed, "stopped on [REDACTED]", latchedAt)
+	if loaded.Stop == nil || loaded.Stop.Code != policycode.CommandEffectNotAllowed || loaded.Stop.Reason != "stopped on [REDACTED]" || loaded.Stop.At == nil || !loaded.Stop.At.Equal(latchedAt) {
+		t.Fatalf("loaded.Stop = %+v, want code=%q reason=%q at=%v", loaded.Stop, policycode.CommandEffectNotAllowed, "stopped on [REDACTED]", latchedAt)
 	}
 	lines, err := pythonevidence.ReceiptDocumentLines(loaded)
 	testutil.FailErr(t, "render screened document lines", err)

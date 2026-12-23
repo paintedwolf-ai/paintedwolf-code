@@ -124,11 +124,11 @@ func TestProjectManagedSecretRevealRequiresNativeProofAndAuditsSuccess(t *testin
 	bad := begin()
 	contractfixture.CallSecrets(t, srv, http.MethodPost,
 		base+"/"+id+"/reveal-challenges/"+bad.ChallengeID+"/complete",
-		map[string]any{"authenticator": presence.AuthenticatorMacOS, "signature": "invalid"},
+		map[string]any{"authenticator": string(wire.PresenceAuthenticatorMacOS), "signature": "invalid"},
 		http.StatusForbidden)
 
 	challenge := begin()
-	message := presence.SigningMessage(challenge.ProofPayload, presence.AuthenticatorMacOS)
+	message := presence.SigningMessage(challenge.ProofPayload, string(wire.PresenceAuthenticatorMacOS))
 	signature := base64.RawURLEncoding.EncodeToString(ed25519.Sign(privateKey, message))
 	encoded, err := json.Marshal(wire.CompleteManagedSecretRevealRequest{
 		Authenticator: wire.PresenceAuthenticatorMacOS, Signature: signature,

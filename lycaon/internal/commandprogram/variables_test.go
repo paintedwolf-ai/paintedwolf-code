@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -83,7 +84,7 @@ func TestVariablesRefuseInvalidAndOversizedState(t *testing.T) {
 		"export": scope.Export(ctx, "bad-name"),
 	} {
 		var refused *ExpansionError
-		if !errors.As(err, &refused) || refused.Code == codeLimitExceeded {
+		if !errors.As(err, &refused) || refused.Code.String() == policycode.CommandLimitExceeded.String() {
 			t.Errorf("%s: err = %v, want a typed refusal", name, err)
 		}
 	}

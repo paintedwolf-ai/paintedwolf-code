@@ -27,14 +27,14 @@ Confinement answers whether an effect stayed inside permitted capability, not wh
 
 Each quiet is a decision with an accepted cost; changing one means revisiting its reason.
 
-- **Recoverable work is quiet.** Source history keeps what the agent changes in attached folders, so a mistaken edit is undone rather than prevented.
-- **Observed work is quiet.** A destination the broker records can be audited afterwards, so a new host is not a card by itself. Once the chat has read untrusted content, its next send to a host asks once, because the choice of destination may not be the agent's own.
-- **Unobserved authority asks, once per chat.** Direct network, services the chat did not start, OS credential store reads, process control and host execution ask at every posture, because only the person can vouch for what the host cannot witness.
-- **Local development is contained.** The chat's own servers stay quiet; asking about other services guards against local SSRF.
-- **Default roots follow operating-system conventions.** A list of ecosystems would always be one behind. Tool homes stay out to bound the cost that a cache can hold a program that later runs.
-- **Light keeps only what no posture can drop:** outbound secrets, changed tools, critical detections, unobserved channels. **With approvals off**, every capability is granted and the sandbox is the only floor.
-- **Detections are what the quiet protects.** No capability approval silences a detection or a person's own ask rule.
-- **Without the sandbox, everything asks.** A host that cannot apply the sandbox refuses the launch rather than falling back to asking.
+- **Recoverable work is quiet.** Source history keeps agent changes in attached folders, so mistakes are undone rather than prevented.
+- **Observed work is quiet.** A recorded destination can be audited afterwards, so a new host does not ask alone. After reading untrusted content, the chat's next send to a host asks once.
+- **Unobserved authority asks, once per chat.** Direct network, unowned services, OS credential store reads, process control and host execution ask at every posture.
+- **Local development is contained.** The chat's own servers stay quiet; other services ask to guard against local SSRF.
+- **Default roots follow OS conventions.** Ecosystem lists lag behind; tool homes stay out so caches cannot hold programs that later run.
+- **Light keeps only non-droppable gates:** outbound secrets, changed tools, critical detections, unobserved channels. **With approvals off**, every capability is granted and the sandbox is the floor.
+- **Detections protect the quiet.** No capability approval silences a detection or a person's ask rule.
+- **Without the sandbox, launch fails.** A host that cannot apply the sandbox refuses rather than falling back to asking.
 
 ## Name vs place
 
@@ -58,7 +58,9 @@ The host serves its owner over loopback. Loopback is not caller identity: a proc
 | Model output and tool arguments | Unintended mutation, command injection, disclosure, runaway work |
 | Fetched pages and search results | Instruction injection, hostile markup, misleading provenance |
 | MCP definitions and results | Capability widening, schema manipulation, external effects |
-| Same-user local process | API access, provider spend, state mutation, release of a stored value (refused unless [native presence unlocked the chat](secrets.md#unlocking-a-chat-and-revealing-a-value)) |
+| Same-user local process | API access, provider spend, state mutation, stored-value release (requires [native presence](secrets.md#unlocking-a-chat-and-revealing-a-value)) |
+| Backup archives | Symlink escape on restore (untrusted whoever created it; restore accepts only relative links without `..` resolving inside the restore root) |
+| Den web view | Arbitrary local file read or open after rendered-content compromise (sends a project ID; Rust resolves and caches roots from the engine) |
 
 The host trusts the installed binary and its catalogs, the operating system's enforcement primitives, protected credential storage, and human decisions over host-authored plans.
 

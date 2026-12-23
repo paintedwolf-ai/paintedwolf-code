@@ -31,7 +31,7 @@ func CanonicalKeyOf(target pythonruntime.CanonicalTarget) CanonicalKey {
 }
 
 func cleanRelPath(rel string) string {
-	rel = strings.TrimSpace(rel)
+	// Preserve exact filename bytes (including leading or trailing whitespace).
 	if rel == "" || rel == "." || rel == "/" {
 		return ""
 	}
@@ -67,20 +67,33 @@ type RevisionPin struct {
 // program execution. Once pinned, later probes and rereads MUST NEVER refresh
 // an unretired pin; only an authoritative host commit advances it.
 type RevisionPinTable struct {
-	mu   sync.Mutex
-	pins map[CanonicalKey]RevisionPin
-	now  func() time.Time
+	mu    sync.Mutex
+	pins  map[CanonicalKey]RevisionPin
+	now   func() time.Time
+	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey
 }
 
-// NewRevisionPinTable creates an empty RevisionPinTable.
-func NewRevisionPinTable(now func() time.Time) *RevisionPinTable {
+// NewRevisionPinTableWithKeyFn creates an empty RevisionPinTable using keyFn
+// to map targets to canonical keys (supporting per-root name folding).
+func NewRevisionPinTableWithKeyFn(now func() time.Time, keyFn func(pythonruntime.CanonicalTarget) CanonicalKey) *RevisionPinTable {
 	if now == nil {
 		now = time.Now
 	}
-	return &RevisionPinTable{
-		pins: make(map[CanonicalKey]RevisionPin),
-		now:  now,
+	if keyFn == nil {
+		keyFn = CanonicalKeyOf
 	}
+	return &RevisionPinTable{
+		pins:  make(map[CanonicalKey]RevisionPin),
+		now:   now,
+		keyFn: keyFn,
+	}
+}
+
+func (t *RevisionPinTable) keyOf(target pythonruntime.CanonicalTarget) CanonicalKey {
+	if t.keyFn != nil {
+		return t.keyFn(target)
+	}
+	return CanonicalKeyOf(target)
 }
 
 // PinEarliest records baseRev for target if no active pin already exists.
@@ -89,7 +102,7 @@ func NewRevisionPinTable(now func() time.Time) *RevisionPinTable {
 func (t *RevisionPinTable) PinEarliest(target pythonruntime.CanonicalTarget, baseRev DocumentRevision, origin PinOrigin) (RevisionPin, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	k := CanonicalKeyOf(target)
+	k := t.keyOf(target)
 	if existing, ok := t.pins[k]; ok {
 		return existing, false
 	}
@@ -116,7 +129,7 @@ func (t *RevisionPinTable) PinEarliest(target pythonruntime.CanonicalTarget, bas
 func (t *RevisionPinTable) Get(target pythonruntime.CanonicalTarget) (RevisionPin, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	pin, ok := t.pins[CanonicalKeyOf(target)]
+	pin, ok := t.pins[t.keyOf(target)]
 	return pin, ok
 }
 
@@ -129,7 +142,7 @@ func (t *RevisionPinTable) AdvanceAfterCommit(target pythonruntime.CanonicalTarg
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	k := CanonicalKeyOf(target)
+	k := t.keyOf(target)
 	existing := t.pins[k]
 	updatedTarget := target
 	if committed.DocumentID != "" {

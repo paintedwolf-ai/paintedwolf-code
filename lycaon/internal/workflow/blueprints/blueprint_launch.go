@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/blueprintfile"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -25,14 +26,21 @@ func LaunchSourceCompatible(sourcePath string) bool {
 	return blueprint.ValidateConventionPath(filepath.ToSlash(strings.TrimSpace(sourcePath))) == nil
 }
 
-// CompatibleWorkflowIDs returns blueprint-supporting workflow ids for a convention source.
-// Plan is sorted first among matches. One entry per workflow id.
-func CompatibleWorkflowIDs(sourcePath string, manifests []workflowdef.Manifest) []string {
+// Compatibility describes the workflows that can start from a blueprint.
+type Compatibility struct {
+	IDs   []string
+	Label string
+}
+
+// CompatibleWorkflows returns distinct eligible IDs in launch order and their display label.
+func CompatibleWorkflows(sourcePath string, manifests []workflowdef.Manifest) Compatibility {
+	result := Compatibility{Label: "Blueprint"}
 	sourcePath = strings.TrimSpace(sourcePath)
 	if sourcePath == "" || !LaunchSourceCompatible(sourcePath) {
-		return nil
+		return result
 	}
-	seen := map[string]struct{}{}
+	labels := map[string]string{}
+	featured := map[string]bool{}
 	var ids []string
 	for _, m := range manifests {
 		if !workflowdef.SupportsBlueprints(m) {
@@ -49,22 +57,25 @@ func CompatibleWorkflowIDs(sourcePath string, manifests []workflowdef.Manifest) 
 		if id == "" {
 			continue
 		}
-		if _, ok := seen[id]; ok {
+		if _, ok := labels[id]; ok {
 			continue
 		}
-		seen[id] = struct{}{}
+		labels[id] = m.BlueprintLabel
+		featured[id] = m.Featured != nil && *m.Featured
 		ids = append(ids, id)
 	}
+	// Featured workflows come first; the first entry is the default target.
 	sort.SliceStable(ids, func(i, j int) bool {
-		if ids[i] == "plan" {
-			return true
-		}
-		if ids[j] == "plan" {
-			return false
+		if featured[ids[i]] != featured[ids[j]] {
+			return featured[ids[i]]
 		}
 		return ids[i] < ids[j]
 	})
-	return ids
+	result.IDs = ids
+	if len(ids) == 1 && labels[ids[0]] != "" {
+		result.Label = labels[ids[0]]
+	}
+	return result
 }
 
 // ResolveLaunchTarget picks the manifest for a blueprint launch. An empty
@@ -72,7 +83,7 @@ func CompatibleWorkflowIDs(sourcePath string, manifests []workflowdef.Manifest) 
 func ResolveLaunchTarget(sourcePath, targetWorkflowID string, manifests []workflowdef.Manifest) (workflowdef.Manifest, error) {
 	sourcePath = strings.TrimSpace(sourcePath)
 	targetWorkflowID = strings.TrimSpace(targetWorkflowID)
-	compat := CompatibleWorkflowIDs(sourcePath, manifests)
+	compat := CompatibleWorkflows(sourcePath, manifests).IDs
 	if len(compat) == 0 {
 		return workflowdef.Manifest{}, runstate.ErrBlueprintLaunchIncompatible
 	}
@@ -127,11 +138,8 @@ func (m *Service) LaunchFromBlueprint(
 	}
 
 	title := strings.TrimSpace(source.Title)
-	if title == "" {
-		title = strings.TrimSpace(target.ID)
-	}
-	if title == "" || strings.EqualFold(title, "plan") {
-		title = "blueprint"
+	if blueprintfile.IsPlaceholderTitle(title) {
+		title = blueprintfile.PlaceholderTitle
 	}
 	content := blueprint.ResetToDraftFrontmatter(source.Content)
 	seed, err := seeders.Create(ctx, source.ProjectID, title, "", target.ID, content)

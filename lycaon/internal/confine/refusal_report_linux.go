@@ -16,6 +16,29 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
 )
 
+// helperRefusalFDArg is the refusal pipe this helper was given, or -1.
+var helperRefusalFDArg = -1
+var helperSettleFDArg = -1
+
+func resetHelperReportFDs() {
+	helperRefusalFDArg = -1
+	helperSettleFDArg = -1
+}
+
+func setHelperRefusalFD(fd int) { helperRefusalFDArg = fd }
+
+func setHelperSettleFD(fd int) { helperSettleFDArg = fd }
+
+// feedFor is the feed of a bound action's tag; nil for an unbound one.
+func (w *refusalWatchT) feedFor(tag string) *refusalFeed {
+	if tag == "" {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.feeds[tag]
+}
+
 // supervisedRefusalReports is true on Linux: no system stream exists, and
 // each launch's supervising helper reports the socket calls it refused on a
 // pipe of its own.

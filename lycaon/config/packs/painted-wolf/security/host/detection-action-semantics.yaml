@@ -2,6 +2,27 @@
 # not authorize an action and cannot suppress a detection. Device overlays may
 # add provider-specific identities in detection-action-semantics.yaml.
 version: 1
+# Where an action declares the endpoint it reaches: command options, tool
+# argument paths and environment variables. Effect reach classifies the first
+# declared value; an action declaring none keeps its unproven reach.
+explicit_endpoints:
+  options: ["--endpoint-url", "--endpoint", "--base-url"]
+  argument_paths:
+    - endpoint_url
+    - endpoint
+    - base_url
+    - config.endpoint_url
+    - config.endpoint
+    - config.base_url
+    - client.endpoint_url
+    - client.endpoint
+    - client.base_url
+  environment:
+    - AWS_ENDPOINT_URL
+    - AWS_ENDPOINT_URL_S3
+    - AWS_ENDPOINT_URL_IAM
+    - LOCALSTACK_HOSTNAME
+    - LOCALSTACK_HOST
 mappings:
   - id: structured-financial-charge
     description: Recognizes structured operations that create or capture a charge.

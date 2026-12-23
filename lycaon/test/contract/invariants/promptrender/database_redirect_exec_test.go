@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -287,7 +288,7 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 func assertCommandTypedStop(t *testing.T, raw string, err error, wantCodes ...string) {
 	t.Helper()
 	if err != nil {
-		if reject := toolrejection.AsToolReject(err); reject != nil && slices.Contains(wantCodes, reject.Code) {
+		if reject := toolrejection.AsToolReject(err); reject != nil && slices.Contains(wantCodes, reject.Code.String()) {
 			return
 		}
 		if refusal, ok := guidance.RefusalFromError(err); ok && slices.Contains(wantCodes, refusal.Code()) {
@@ -442,7 +443,7 @@ func TestDatabaseRedirectUnavailableTargetFailsExecution(t *testing.T) {
 			probe := base
 			probe.Command, probe.ArgsJSON, probe.VisibleCount = tc.command, "", tc.visibleCount
 			raw, err := h.invokeRaw(t, probe, spec)
-			assertCommandTypedStop(t, raw, err, projectpaths.DatabaseNameUnknownCode)
+			assertCommandTypedStop(t, raw, err, policycode.CommandDatabaseNameUnknown.String())
 		})
 	}
 }

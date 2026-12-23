@@ -106,8 +106,7 @@ components:
       required: [id, stored_bytes, logical_bytes, shared_bytes]
       properties:
         id:
-          type: string
-          pattern: '^[a-z0-9_-]+$'
+          $ref: './history-storage-lane-id.generated.yaml#/components/schemas/HistoryStorageLaneId'
         stored_bytes:
           type: integer
           format: int64

@@ -3,9 +3,12 @@ package closeoutassembly
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -94,7 +97,7 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	visibleRoots := map[string]bool{"root-a": true}
 
 	eval := guidance.VerdictGroundingEval{
-		Code:             guidance.VerdictCitationUngroundedCode,
+		Code:             policycode.SubmitVerdictCitationUngrounded,
 		UngroundedSample: []string{"command#1"},
 	}
 	attachVerdictUncredited(authCtx, sessID, 1, visibleRoots, &eval)
@@ -103,7 +106,7 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	}
 
 	narrowed := guidance.VerdictGroundingEval{
-		Code:             guidance.VerdictCitationUngroundedCode,
+		Code:             policycode.SubmitVerdictCitationUngrounded,
 		UngroundedSample: []string{"command#1"},
 	}
 	attachVerdictUncredited(narrowedCtx, sessID, 1, visibleRoots, &narrowed)
@@ -113,7 +116,7 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 
 	for _, h := range []string{"command#999999", "recall#99", "read#9"} {
 		unrelated := guidance.VerdictGroundingEval{
-			Code:             guidance.VerdictCitationUngroundedCode,
+			Code:             policycode.SubmitVerdictCitationUngrounded,
 			UngroundedSample: []string{h},
 		}
 		attachVerdictUncredited(authCtx, sessID, 1, visibleRoots, &unrelated)
@@ -123,11 +126,91 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	}
 
 	laterTurn := guidance.VerdictGroundingEval{
-		Code:             guidance.VerdictCitationUngroundedCode,
+		Code:             policycode.SubmitVerdictCitationUngrounded,
 		UngroundedSample: []string{"command#1"},
 	}
 	attachVerdictUncredited(authCtx, sessID, 2, visibleRoots, &laterTurn)
 	if laterTurn.UncreditedReason != "" || laterTurn.UncreditedQuery != "" {
 		t.Fatalf("later turn verdict eval = %+v want omitted", laterTurn)
+	}
+}
+
+type groundingEvidence struct {
+	ledgers map[string]evidence.Ledger
+	legs    []guidance.EvidenceLeg
+	tasks   []api.WorkerTask
+}
+
+func (g groundingEvidence) LoadLedger(_ context.Context, sessionID string) (evidence.Ledger, error) {
+	if ledger, ok := g.ledgers[sessionID]; ok {
+		return ledger, nil
+	}
+	return evidence.InitLedger(), nil
+}
+func (g groundingEvidence) WorkerLegs(context.Context, string, time.Time) ([]guidance.EvidenceLeg, error) {
+	return g.legs, nil
+}
+func (groundingEvidence) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, nil
+}
+func (g groundingEvidence) Tasks(context.Context, string, time.Time) ([]api.WorkerTask, error) {
+	return g.tasks, nil
+}
+
+// TestEvaluateVerdictGroundingBindsReviewerEvidence: with the skeptic's
+// closeout citation assembled and the critic owing a review it never completed,
+// the critic stays uncited; with no closeout citation, both reviewers' observed
+// evidence grounds the verdict as an untraced host assembly.
+func TestEvaluateVerdictGroundingBindsReviewerEvidence(t *testing.T) {
+	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID: "job-skeptic", ChildSessionID: "child-skeptic", AgentType: "skeptic", State: "complete",
+		Report: workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Challenged the claims."},
+	})
+	request := api.Message{Role: api.MessageRoleUser, Content: "review this"}
+	skepticCloseout := api.Message{Role: api.MessageRoleTool, WorkerSummary: &api.WorkerSummaryMeta{
+		WorkerID: "job-skeptic", LegID: "leg-skeptic", ChildSessionID: "child-skeptic",
+		AgentType: "skeptic", Status: api.WorkerSummaryStatusComplete, Envelope: envelope,
+		Grounding: &api.CitationGrounding{Traced: true, CitedEvidence: []api.CitationGroundingCitedEvidence{{Handle: "read#1"}}},
+	}}
+	completed := func(agent string) api.WorkerTask {
+		return api.WorkerTask{
+			ID: "job-" + agent, AgentType: agent, Status: api.WorkerStatusComplete, ParentSessionID: "parent",
+			ChildSessionID: "child-" + agent, LegID: "leg-" + agent,
+			Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}},
+		}
+	}
+	reader := func(tasks ...api.WorkerTask) groundingEvidence {
+		return groundingEvidence{
+			ledgers: map[string]evidence.Ledger{
+				"child-skeptic": evidence.AssembleLedger([]evidence.Record{{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "auth/session.go"}}),
+				"child-critic":  evidence.AssembleLedger([]evidence.Record{{Handle: "read#2", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "auth/token.go"}}),
+			},
+			legs: []guidance.EvidenceLeg{
+				{ChildSessionID: "child-skeptic", LegID: "leg-skeptic"},
+				{ChildSessionID: "child-critic", LegID: "leg-critic"},
+			},
+			tasks: tasks,
+		}
+	}
+	evaluate := func(history []api.Message, ev groundingEvidence) guidance.VerdictGroundingEval {
+		s := New(closeoutSession{msgs: history}, closeoutSession{msgs: history}, ev, closeoutRoots{t.TempDir()}, ev)
+		eval, err := s.EvaluateVerdictGrounding(t.Context(), "parent", nil, nil, []string{"skeptic", "critic"})
+		if err != nil {
+			t.Fatalf("evaluate verdict grounding: %v", err)
+		}
+		return eval
+	}
+
+	uncited := evaluate([]api.Message{request, skepticCloseout}, reader(completed("skeptic")))
+	if uncited.Code != policycode.SubmitVerdictReviewerUncited || len(uncited.UncitedReviewers) != 1 || uncited.UncitedReviewers[0] != "critic" {
+		t.Fatalf("evaluation = %+v want the critic uncited", uncited)
+	}
+
+	observed := evaluate([]api.Message{request}, reader(completed("skeptic"), completed("critic")))
+	if !observed.Code.IsZero() || observed.Grounding == nil {
+		t.Fatalf("evaluation = %+v want accepted grounding", observed)
+	}
+	if !observed.Grounding.HostAssembled || observed.Grounding.Traced || observed.Grounding.HintCode != policycode.SubmitVerdictCitationsRequired.String() {
+		t.Fatalf("grounding = %+v want untraced host assembly forced by %s", observed.Grounding, policycode.SubmitVerdictCitationsRequired)
 	}
 }

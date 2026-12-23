@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOU
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-families: [isolation]
 message: downloaded package code needs a fresh boundary
 what: 'the package action `{{ paintedwolf.command }}` needs a fresh remote-package execution boundary.'
 cause: 'an already-running terminal cannot remove inherited secrets or narrow file and network access after it starts.'

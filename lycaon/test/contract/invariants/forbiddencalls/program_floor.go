@@ -219,41 +219,71 @@ var templates = []invariants.Invariant{{
 	Name:    "pongo-templates-carry-the-host-ceiling",
 	Anchors: []invariants.Anchor{invariants.Func("internal/pongoplain", "Compile"), invariants.Func("internal/pongoplain", "Execute")},
 	Check: func(r *invariants.Run) {
-		render := pongoTemplateMethods(r)
+		render, pongo := pongoTemplateMethods(r)
+		compileTarget := invariants.Identity{Pkg: pongoplainPkg, Name: "Compile"}
+		var pongoMethodTargets []invariants.Identity
+		for name := range render {
+			pongoMethodTargets = append(pongoMethodTargets, invariants.Identity{Pkg: pongoPkg, Recv: "Template", Name: name})
+		}
+		for _, name := range pongoSetCeilingMutators {
+			pongoMethodTargets = append(pongoMethodTargets, invariants.Identity{Pkg: pongoPkg, Recv: "TemplateSet", Name: name})
+		}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal", "cmd", "pkg", "config", "test") {
 			inside := invariants.Under(f, "internal/pongoplain")
 			hasPongo := f.Imports(pongoPkg)
 			if f.DotImports(pongoPkg) && !inside {
 				r.Report("%s dot-imports pongo2", f.Rel)
+				continue
 			}
 			if f.DotImports(pongoplainPkg) {
 				r.Report("%s dot-imports pongoplain", f.Rel)
 			}
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return
-				}
-				switch {
-				case pkg == pongoplainPkg:
-					if name == "Compile" && len(call.Args) == 1 && isAssembledSource(f, call.Args[0]) {
+			if !inside {
+				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+					if ref.Use != invariants.RefCall {
+						r.ReportAt(ref.Pos, "pongoplain.Compile used as a value; its arguments cannot be checked")
+						return
+					}
+					call := ref.Node.(*ast.CallExpr)
+					if len(call.Args) == 1 && isAssembledSource(r, f, call.Args[0]) {
 						r.ReportAt(call.Pos(), "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
 					}
-				case inside || !hasPongo:
-				case pkg == pongoPkg:
-					r.ReportAt(call.Pos(), "pongo2.%s outside internal/pongoplain carries no tag ceiling", name)
-				case render[sel.Sel.Name]:
-					r.ReportAt(call.Pos(), ".%s renders outside pongoplain.Execute", sel.Sel.Name)
-				case contains(pongoSetCeilingMutators, sel.Sel.Name):
-					r.ReportAt(call.Pos(), ".%s re-opens a template set after pongoplain built its ceiling", sel.Sel.Name)
+				}, compileTarget)
+			}
+			if inside || !hasPongo {
+				continue
+			}
+			r.PackageRefs(f, f.Syntax(), pongoPkg, func(ref invariants.Reference) {
+				if ref.ObjKind == invariants.ObjType {
+					return
 				}
+				if _, isType := pongo.Scope().Lookup(ref.Object.Name).(*types.TypeName); isType {
+					return
+				}
+				if ref.Use != invariants.RefCall {
+					r.ReportAt(ref.Pos, "pongo2.%s used as a value outside internal/pongoplain; its arguments cannot be checked", ref.Object.Name)
+					return
+				}
+				r.ReportAt(ref.Pos, "pongo2.%s outside internal/pongoplain carries no tag ceiling", ref.Object.Name)
 			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall {
+					r.ReportAt(ref.Pos, ".%s used as a value; its arguments cannot be checked", ref.Object.Name)
+					return
+				}
+				switch ref.Object.Recv {
+				case "Template":
+					r.ReportAt(ref.Pos, ".%s renders outside pongoplain.Execute", ref.Object.Name)
+				case "TemplateSet":
+					r.ReportAt(ref.Pos, ".%s re-opens a template set after pongoplain built its ceiling", ref.Object.Name)
+				}
+			}, pongoMethodTargets...)
 		}
 	},
 }}
 
 // pongoTemplateMethods derives the exported methods of *pongo2.Template.
-func pongoTemplateMethods(r *invariants.Run) map[string]bool {
+func pongoTemplateMethods(r *invariants.Run) (map[string]bool, *types.Package) {
 	var pongo *types.Package
 	for _, imp := range r.TypedPackage("internal/pongoplain").Types.Imports() {
 		if imp.Path() == pongoPkg {
@@ -275,18 +305,21 @@ func pongoTemplateMethods(r *invariants.Run) map[string]bool {
 		}
 	}
 	r.Expect(len(methods), "exported *pongo2.Template methods")
-	return methods
+	return methods, pongo
 }
 
 // isAssembledSource reports template source built by concatenation or
 // fmt.Sprint*, rather than passed through.
-func isAssembledSource(f *invariants.GoFile, arg ast.Expr) bool {
+func isAssembledSource(r *invariants.Run, f *invariants.GoFile, arg ast.Expr) bool {
 	switch v := arg.(type) {
 	case *ast.BinaryExpr:
 		return v.Op == token.ADD
 	case *ast.CallExpr:
-		pkg, name, ok := f.Qualified(v.Fun)
-		return ok && pkg == "fmt" && strings.HasPrefix(name, "Sprint")
+		if !strings.HasPrefix(invariants.CalleeName(v), "Sprint") {
+			return false
+		}
+		id, ok := r.Qualified(f, v.Fun)
+		return ok && id.Pkg == "fmt" && strings.HasPrefix(id.Name, "Sprint")
 	}
 	return false
 }

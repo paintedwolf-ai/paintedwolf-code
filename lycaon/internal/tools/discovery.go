@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -26,7 +27,7 @@ func DiscoveryPage(ctx context.Context, tctx ToolContext, tool, need, cursor, st
 	}
 	page, err := turnload.Discover(scope, need, cursor, status, failure, entries, instructions, order...)
 	if err != nil {
-		return nil, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error()})
+		return nil, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": err.Error()})
 	}
 	return page, nil
 }

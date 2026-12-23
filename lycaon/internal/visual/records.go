@@ -124,7 +124,11 @@ func (r *Records) Commit(ctx context.Context, rec ArtifactRecord) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := r.queries.WithTx(tx)
-	written, err := qtx.UpsertArtifact(ctx, upsertParams(rec))
+	params, err := upsertParams(rec)
+	if err != nil {
+		return err
+	}
+	written, err := qtx.UpsertArtifact(ctx, params)
 	if err != nil {
 		return err
 	}
@@ -173,7 +177,11 @@ func (c recordsCatalog) BindEvidenceHandleTx(ctx context.Context, tx *sql.Tx, pr
 	}
 	rec.EvidenceHandle = handle
 	rec = normalizeRecord(rec)
-	if _, err := qtx.UpsertArtifact(ctx, upsertParams(rec)); err != nil {
+	params, err := upsertParams(rec)
+	if err != nil {
+		return err
+	}
+	if _, err := qtx.UpsertArtifact(ctx, params); err != nil {
 		return err
 	}
 	if write := r.projection.Write; write != nil {

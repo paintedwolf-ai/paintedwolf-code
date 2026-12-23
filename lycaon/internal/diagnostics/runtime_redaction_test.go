@@ -17,7 +17,7 @@ import (
 
 func TestBundleUsesRuntimeExactEvidence(t *testing.T) {
 	const value = "shapeless-file-canary-3399"
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{{Secret: value, RuleID: secretmatch.HarvestRuleID}}

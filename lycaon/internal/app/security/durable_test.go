@@ -35,7 +35,7 @@ func managedScreeningFixture(t *testing.T) (*Runtime, *secretmatch.Matcher, *ses
 		Namespace: credentialstore.NamespaceManagedSecrets, Context: "durable screening test",
 	}, func(string) bool { return true })
 	b := New(t.Context(), database, nil, nil, nil)
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x5a}, 32))
 	testutil.FailErr(t, "build fingerprinter", err)

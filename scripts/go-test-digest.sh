@@ -184,7 +184,7 @@ else
   if [[ -z "${GO_TEST_TIMEOUT_SECONDS}" ]]; then
     GO_TEST_TIMEOUT_SECONDS="$(python3 "${ROOT}/scripts/test-execution.py" backstop --name "${NAME}")"
   fi
-  # No package fails on elapsed time; the watchdog below is the run's one limit.
+  # The watchdog below is the run's one limit; the exec program gives each binary what is left of it.
   TEST_ARGS=(-json -p "${P_PKGS}")
   # The exec wrapper chooses test parallelism when it knows the package.
   if [[ -z "${PW_TEST_STAGE_EVENTS:-}" ]] || (( P_INTRA < GOMAXPROCS )); then
@@ -199,7 +199,8 @@ else
   TEST_ARGS+=("${PKGS[@]}")
 fi
 
-python3 "$ROOT/scripts/process-group-watchdog.py" --validate "${GO_TEST_TIMEOUT_SECONDS}"
+PW_TEST_WATCHDOG_DEADLINE="$(python3 "$ROOT/scripts/process-group-watchdog.py" --deadline "${GO_TEST_TIMEOUT_SECONDS}")"
+export PW_TEST_WATCHDOG_DEADLINE
 python3 "$ROOT/scripts/test-execution.py" go-arguments -- "${TEST_ARGS[@]}" >"${RUN_DIR}/bounded-go.argv"
 BOUNDED_GO=()
 while IFS= read -r -d '' arg; do
@@ -235,6 +236,23 @@ python3 "${MANIFEST_TOOL}" create \
 
 # Shared stages run each test binary through the early-outcome program; the replay manifest keeps
 # the plain invocation, which does not depend on this snapshot's scripts.
+if [[ -z "${PW_TEST_STAGE_RESULT:-}" && -z "${REPLAY_MANIFEST}" && -n "${PW_TEST_NESTED_PACKAGES:-}" && \
+      -n "${PW_TEST_NESTED_PACKAGE_STARTS:-}" && -n "${PW_TEST_NESTED_STAGE_EVENTS:-}" && \
+      -n "${PW_TEST_NESTED_STAGE_RAW:-}" && ${#RACE_FLAG[@]} -eq 0 ]]; then
+  if python3 -c '
+import json, os, sys
+pkgs = [p for p in json.loads(os.environ["PW_TEST_NESTED_PACKAGES"]) if isinstance(p, str) and p]
+if not pkgs:
+    sys.exit(1)
+with open(os.environ["PW_TEST_NESTED_PACKAGE_STARTS"], "a", encoding="utf-8") as stream:
+    stream.write(json.dumps({"packages": sorted(set(pkgs))}, separators=(",", ":")) + "\n")
+'; then
+    export PW_TEST_STAGE_EVENTS="${PW_TEST_NESTED_STAGE_EVENTS}"
+    export PW_TEST_PACKAGE_STARTS="${PW_TEST_NESTED_PACKAGE_STARTS}"
+    GO_RAW="${PW_TEST_NESTED_STAGE_RAW}"
+  fi
+fi
+unset PW_TEST_NESTED_PACKAGES
 EXEC_ARGS=()
 if [[ -n "${PW_TEST_STAGE_EVENTS:-}" ]]; then
   EXEC_ARGS=(-exec "${ROOT}/scripts/go-test-exec.py")

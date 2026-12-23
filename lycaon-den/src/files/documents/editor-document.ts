@@ -14,6 +14,7 @@ import { destroyFilesEditor, getFilesEditorView } from "../editor/files-editor-h
 import { createEditorDocumentRegistry } from "./editor-document-registry.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { EditorDocument, EditorDocumentEvent, SecretScreen, SecretScreenStatus, SourceEncoding } from "../../api/types.ts";
+import { API_ERROR_CODE, SOURCE_ENCODING } from "../../api/vocab.generated.ts";
 import { clientIdentity, prepareClientIdentity } from "../../platform/connection/client-identity.ts";
 import type { EolKind } from "../../components/source/editor/eol.ts";
 import type { EditorDraft, EditorDraftSource } from "./editor-draft.ts";
@@ -256,7 +257,7 @@ async function openReplica(projectId: string, buffer: EditorDraft, connection: C
   if (!client) throw new BackendTransportError(new Error("Waiting for the connection to open this file for editing."), "unreachable");
   const sessionId = connection?.sessionId();
   await prepareClientIdentity();
-  const decodeAs = buffer.encoding === "utf-16le" || buffer.encoding === "utf-16be" ? buffer.encoding : undefined;
+  const decodeAs = buffer.encoding === SOURCE_ENCODING.UTF_16LE || buffer.encoding === SOURCE_ENCODING.UTF_16BE ? buffer.encoding : undefined;
   const worktreeId = bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
   const openByAddress = () => {
     const req = {
@@ -272,7 +273,7 @@ async function openReplica(projectId: string, buffer: EditorDraft, connection: C
     try {
       document = await client.createEditorDocumentSnapshot(projectId, buffer.documentId, { client_id: clientIdentity() });
     } catch (error) {
-      if (error instanceof LycaonApiError && error.code === "editor_document_not_found") {
+      if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
         document = await openByAddress();
       } else {
         throw error;

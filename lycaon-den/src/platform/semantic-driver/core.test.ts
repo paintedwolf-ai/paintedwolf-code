@@ -40,6 +40,37 @@ describe("semantic-driver core", () => {
     expect(isVisible(el)).toBe(false);
   });
 
+  it("resolves mixed locators by specificity without falling through a missing target", () => {
+    const text = document.createElement("button");
+    text.textContent = "Publish";
+    const label = document.createElement("input");
+    label.setAttribute("aria-label", "Save");
+    const role = document.createElement("button");
+    role.textContent = "Save draft";
+    const selector = document.createElement("button");
+    selector.id = "submit";
+    const testid = document.createElement("button");
+    testid.dataset.testid = "confirm";
+    const controls = [text, label, role, selector, testid];
+    for (const order of [controls, [...controls].reverse()]) {
+      document.body.replaceChildren(...order);
+      order.forEach(markVisible);
+      const names = { label: "Save", text: "Publish" };
+      const byRole = { ...names, role: "button" };
+      const bySelector = { ...byRole, selector: "#submit" };
+      expect(findTarget({ ...bySelector, testid: "confirm" })).toBe(testid);
+      expect(findTarget(bySelector)).toBe(selector);
+      expect(findTarget(byRole)).toBe(role);
+      expect(findTarget(names)).toBe(label);
+      expect(findTarget({ text: names.text })).toBe(text);
+      expect(findTarget({ role: "button", text: names.text })).toBe(text);
+      testid.remove();
+      expect(findTarget({ ...bySelector, testid: "confirm" })).toBeNull();
+      selector.remove();
+      expect(findTarget(bySelector)).toBeNull();
+    }
+  });
+
   it("text finds a button whose child holds the name", () => {
     const btn = document.createElement("button");
     markVisible(btn);

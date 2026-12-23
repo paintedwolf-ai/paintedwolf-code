@@ -1,8 +1,6 @@
 package guard_test
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"context"
 	"strings"
 	"testing"
@@ -10,7 +8,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -84,7 +84,7 @@ func TestEvaluateCoordinatorCloseoutGrounding_uncitedAnswerReturnsCitationsRequi
 		context.Background(), ledger, sess, history, toolcontract.SurfaceImplementInvestigate, markdownDraft("## Found foo\n\nUpdated internal/foo.go."), evidence.CitationRoots{ProjectDir: root},
 	)
 	testutil.FailErr(t, "guard.EvaluateCoordinatorCloseoutGrounding failed", err)
-	if verdict.Code != guidance.InvestCitationsRequiredCode || !verdict.CitationsRequired {
+	if verdict.Code != policycode.InvestCitationsRequired.String() || !verdict.CitationsRequired {
 		t.Fatalf("verdict = %+v", verdict)
 	}
 	if verdict.Grounding != nil {
@@ -99,10 +99,10 @@ func TestEvaluateCoordinatorCloseoutGrounding_validatesSuppliedReferencesOnExemp
 	sess := &api.Session{ID: "parent-1", WorkspacePath: root}
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "who wins?"}}
 	for _, tc := range []struct{ name, content, code string }{
-		{"fabricated handle", "No preference [read#9:1].", guidance.InvestHandleNotObservedCode},
-		{"fabricated path", `No preference [phantom.go:1 "x"].`, guidance.InvestHandleNotObservedCode},
-		{"unobserved link", "No preference, per [a page](https://example.test/x).", guidance.InvestURLNotObservedCode},
-		{"artifact never produced", "No preference.\n[artifact:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee]", guidance.InvestHandleNotObservedCode},
+		{"fabricated handle", "No preference [read#9:1].", policycode.InvestHandleNotObserved.String()},
+		{"fabricated path", `No preference [phantom.go:1 "x"].`, policycode.InvestHandleNotObserved.String()},
+		{"unobserved link", "No preference, per [a page](https://example.test/x).", policycode.InvestUrlNotObserved.String()},
+		{"artifact never produced", "No preference.\n[artifact:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee]", policycode.InvestHandleNotObserved.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

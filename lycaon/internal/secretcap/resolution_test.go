@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestResolutionPinsVersionAndKeepsProvenancePrivate(t *testing.T) {
@@ -253,7 +254,7 @@ func TestHandOffNeedsAReleaseAndAnUnlock(t *testing.T) {
 
 	const unlockID = "11111111-1111-4111-8111-111111111111"
 	unlocks.Open(presence.NewUnlock("root-1", presence.Verified{
-		ChallengeID: unlockID, PersonID: testOwner(t, service), Authenticator: presence.AuthenticatorMacOS,
+		ChallengeID: unlockID, PersonID: testOwner(t, service), Authenticator: string(api.PresenceAuthenticatorMacOS),
 		WindowLabel: "main", VerifiedAt: time.Now(),
 	}))
 	unlocked, unlockedFingerprints := resolveReferences(t, service, matcher, person.Reference)

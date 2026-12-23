@@ -3,18 +3,21 @@ package toolexecution
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/pathgrant"
+	"maps"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,11 +25,11 @@ func (e *Approvals) awaitApproval(
 	ctx context.Context,
 	tool string,
 	args map[string]any,
-	tc tools.ToolContext,
+	tcPtr *tools.ToolContext,
 	approvalResult *hitl.ApprovalResult,
 	confReq confine.Request,
 ) (map[string]any, error) {
-	targets := nativePathTargets(tool, args, tc)
+	tc := *tcPtr
 	action := hitl.ProposedAction{
 		Mutations: hitl.ActionMutations{
 			AgentPolicy: policyWriteTargets(confReq, tc.ActiveRootPath()),
@@ -37,9 +40,9 @@ func (e *Approvals) awaitApproval(
 			Tool:               tool,
 			EntryTool:          tc.Invocation.EntryTool,
 			Args:               args,
-			Files:              append(filesForAction(tool, args, targets), policyWritePaths(confReq)...),
+			Files:              append(filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
-			NativePathTargets:  targets,
+			NativePathTargets:  nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
 		},
@@ -58,8 +61,7 @@ func (e *Approvals) awaitApproval(
 		},
 		Sockets: hitl.ActionSockets{
 			SocketGrants:            append([]confine.SocketGrant(nil), tc.Socket.SocketGrants...),
-			SocketScopes:            append([]string(nil), tc.Socket.SocketScopes...),
-			SocketGrantStates:       append([]string(nil), tc.Socket.SocketGrantStates...),
+			SocketScopes:            maps.Clone(tc.Socket.SocketScopes),
 			AuthorizedSocketDigests: append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
 		},
 		Egress: hitl.ActionEgress{
@@ -87,20 +89,26 @@ func (e *Approvals) awaitApproval(
 	}
 	if action.Invocation.BoundStages != nil {
 		action.Presentation.Command = strings.Join(action.Invocation.BoundCommands(), " | ")
-	} else if tool == "command" || tool == "verify" || tool == "terminal_open" {
+	} else if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		action.Presentation.Command = commandsurface.PrimaryCommandLine(args, nil)
-	} else if tool == "python" {
-		if script, _ := args["script"].(string); strings.TrimSpace(script) != "" {
-			if abs, err := tools.ApprovalFolderVariablePath(tc, script); err == nil && abs != "" {
-				action.Presentation.Command = abs
-			} else {
-				action.Presentation.Command = script
-			}
-		} else if mod, _ := args["module"].(string); strings.TrimSpace(mod) != "" {
-			action.Presentation.Command = "-m " + mod
+	} else if toolcontract.IsClass(tool, toolcontract.ClassPythonExecution) {
+		validated, err := projectpaths.ValidatePythonToolArgs(args)
+		if err != nil {
+			return nil, err
 		}
+		boundInv, err := projectpaths.BindPythonApproval(ctx, tc, validated)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case boundInv.HasScript:
+			action.Presentation.Command = boundInv.Script.GuestPath
+		case validated.Mode == pythoncatalog.ModeModule:
+			action.Presentation.Command = "-m " + validated.Module
+		}
+		tcPtr.Host.BoundPython = &boundInv
 	}
-	if tool == "command_stop" && e.backgroundCommand != nil {
+	if tool == toolcontract.ToolCommandStop && e.backgroundCommand != nil {
 		handle, _ := args["handle"].(string)
 		action.Presentation.Command = e.backgroundCommand(tc.Identity.SessionID, handle)
 	}
@@ -169,11 +177,11 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 		recordAuthorizedCheckpoint(ctx, action, final)
 		return args, nil
 	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
-		return nil, e.approvalRefusal(approvaloutcome.CodeApprovalDenied)
+		return nil, e.approvalRefusal(policycode.ApprovalDenied)
 	case final.Status == hitl.DecisionStatusExpired:
-		return nil, e.approvalRefusal(approvaloutcome.CodeApprovalExpired)
+		return nil, e.approvalRefusal(policycode.ApprovalExpired)
 	case final.Status == hitl.DecisionStatusCanceled:
-		return nil, e.approvalRefusal(approvaloutcome.CodeApprovalCanceled)
+		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
 	default:
 		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
 	}

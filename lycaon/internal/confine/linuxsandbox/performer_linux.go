@@ -18,6 +18,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/helperprocess"
 )
 
 // The performer creates, links, and moves names for the sandbox. The inner
@@ -31,7 +33,7 @@ import (
 
 // PerformerFlag, as a binary's first argument, starts it as the sandbox's
 // performer; the binary that carries the confinement helper dispatches it.
-const PerformerFlag = "--create-performer"
+const PerformerFlag = helperprocess.CreatePerformer
 
 // performerFD is the performer's end of its socket to the supervisor.
 const performerFD = 3

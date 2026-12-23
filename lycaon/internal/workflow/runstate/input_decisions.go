@@ -1,10 +1,10 @@
 package runstate
 
 import (
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func FeedbackPending(vars map[string]any, phaseID string) bool {
@@ -29,14 +29,14 @@ func PendingFeedbackFromVars(vars map[string]any) (api.PendingFeedback, bool) {
 		return api.PendingFeedback{
 			PhaseID:      phaseID,
 			Prompt:       prompt,
-			ResponseType: string(workflowdef.FeedbackResponseText),
+			ResponseType: api.FeedbackResponseText,
 		}, true
 	}
 	if phaseID, prompt, ok := PendingDecisionPhase(vars); ok {
 		out := api.PendingFeedback{
 			PhaseID:      phaseID,
 			Prompt:       prompt,
-			ResponseType: string(workflowdef.FeedbackResponseSingleChoice),
+			ResponseType: api.FeedbackResponseSingleChoice,
 		}
 		return out, true
 	}

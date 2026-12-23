@@ -5,17 +5,16 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/gitargv"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // gitPathTargets follows the already parsed Git subcommand and pathspec
 // boundary. Refs, remote names and messages never become file authority.
-func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode string, paths *projectpaths.ProgramPaths) []commandprogram.PathTarget {
+func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcontract.OperationMode, paths *projectpaths.ProgramPaths) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
 	_, mutating := mutateForms[argv.Command]
-	if argv.Command == "git clean" && mode == "dry-run" || argv.Command == "git stash" && mode == "show" {
-		mutating = false
-	}
+	mutating = mutating && !mode.ReadOnly
 	// Keep the original field through -C normalization so a reserved
 	// name cannot become an ordinary absolute path beneath the checkout.
 	directory := paths.Cwd().Abs
@@ -46,20 +45,18 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode string,
 	}
 	operands := argv.Operands()
 	afterDash := operands[len(operands)-len(parsed.afterDash):]
+	if mode.WritesPathspec {
+		for _, path := range afterDash {
+			addOperand(path, true)
+		}
+	}
+	if index := mode.WritesOperand; index != nil && len(operands) > *index {
+		addOperand(operands[*index], true)
+	}
 	switch argv.Command {
 	case "git clean", "git restore", "git rm", "git mv":
 		for _, path := range operands {
 			addOperand(path, true)
-		}
-	case "git checkout":
-		if mode == "paths" {
-			for _, path := range afterDash {
-				addOperand(path, true)
-			}
-		}
-	case "git worktree":
-		if len(operands) > 1 && (operands[0].Value == "add" || operands[0].Value == "remove") {
-			addOperand(operands[1], true)
 		}
 	case "git init":
 		if len(operands) == 1 {

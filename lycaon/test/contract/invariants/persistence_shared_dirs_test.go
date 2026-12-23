@@ -57,6 +57,16 @@ func TestPersistenceSharedDirsInvariantFailClosed(t *testing.T) {
 			}),
 			want: invariantstest.Violates,
 		},
+		"seeded value use of os.Remove": {
+			rule: rule,
+			files: invariantstest.With(persistenceSharedDirsTree, map[string]string{
+				"lycaon/internal/blobstore/blobstore.go": "package blobstore\n\nimport \"os\"\n\ntype Store struct{}\n\n" +
+					"func (Store) Put() {}\nfunc (Store) Maintain() {}\n" +
+					"func (Store) removeBlob(dir string) { _ = os.RemoveAll(dir) }\n" +
+					"func (Store) releaseStage(path string) { _ = os.Remove }\n",
+			}),
+			want: invariantstest.Violates,
+		},
 		"renamed anchor": {
 			rule: rule,
 			files: invariantstest.With(persistenceSharedDirsTree, map[string]string{
@@ -84,7 +94,11 @@ func TestPersistenceSharedDirsInvariantFailClosed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule), tc.want, 1)
+			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
+			invariantstest.Expect(t, res, tc.want, 1)
+			if name == "seeded value use of os.Remove" {
+				invariantstest.ExpectSite(t, res.Violations, "internal/blobstore/blobstore.go", 10, "")
+			}
 		})
 	}
 }

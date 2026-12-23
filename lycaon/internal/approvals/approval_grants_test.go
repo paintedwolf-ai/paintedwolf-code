@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/approvals"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,19 +19,19 @@ func TestApprovalGrantsMapsBoundedLeasesAndUnavailableRoot(t *testing.T) {
 	grants := approvals.ApprovalGrants([]hitl.ApprovalGrant{
 		{
 			ID: "grant-root", Scope: hitl.ApprovalGrantScopeDevice,
-			Predicate: hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryPath), Pattern: existing, Path: &pathgrant.Path{Path: existing, Access: pathgrant.AccessWrite, Tree: true}},
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: existing, Path: &pathgrant.Path{Path: existing, Access: pathgrant.AccessWrite, Tree: true}},
 			Title:     "Allow on this device for 30 days", Coverage: existing,
 			GrantedAt: now, ExpiresAt: &expires, ExpiresWhen: "in 30 days", ReaskWhen: "confinement changes",
 		},
 		{
 			ID: "grant-missing", Scope: hitl.ApprovalGrantScopeProject,
-			Predicate: hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryPath), Pattern: missing, Path: &pathgrant.Path{Path: missing, Access: pathgrant.AccessWrite, Tree: true}},
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: missing, Path: &pathgrant.Path{Path: missing, Access: pathgrant.AccessWrite, Tree: true}},
 			Title:     "Allow for this project for 7 days", Coverage: missing,
 			GrantedAt: now, ExpiresAt: &expires, ExpiresWhen: "in 7 days", ReaskWhen: "project changes",
 		},
 		{
 			ID: "grant-file", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
-			Predicate: hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryPath), Pattern: existing, Path: &pathgrant.Path{Path: existing, Access: pathgrant.AccessRead, Tree: false}},
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: existing, Path: &pathgrant.Path{Path: existing, Access: pathgrant.AccessRead, Tree: false}},
 			Title:     "Allow for this chat", Coverage: existing,
 			GrantedAt: now, ExpiresWhen: "when this chat is deleted", ReaskWhen: "chat deleted",
 		},
@@ -81,12 +80,12 @@ func TestApprovalGrantsMapsStructuredSubjectsAndSocketUnavailable(t *testing.T) 
 		},
 		{
 			ID: "grant-resources", Scope: hitl.ApprovalGrantScopeDevice,
-			Predicate: hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryHostResource), Pattern: "audio.input, screen.capture"},
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHostResource, Pattern: "audio.input, screen.capture"},
 			GrantedAt: now,
 		},
 		{
 			ID: "grant-sock", Scope: hitl.ApprovalGrantScopeProject,
-			Predicate:    hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategorySocketPath), Pattern: missingSock},
+			Predicate:    hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: missingSock},
 			ApprovedPath: missingSock, ResolvedPath: missingSock,
 			GrantedAt: now,
 		},

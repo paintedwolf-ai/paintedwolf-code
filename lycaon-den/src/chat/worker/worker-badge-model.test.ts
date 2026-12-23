@@ -180,4 +180,119 @@ describe("worker-badge-model", () => {
       active: false,
     });
   });
+
+  it("excludes a completed worker when the board snapshot still lags with state 'working'", () => {
+    const alpha = task({
+      label: "alpha",
+      id: "job-alpha",
+      worker_record_id: "rec-alpha",
+      worker_name: "alpha",
+      round: 1,
+      status: "complete",
+      result_disposition: "open",
+    });
+    const beta = task({
+      label: "beta",
+      id: "job-beta",
+      worker_record_id: "rec-beta",
+      worker_name: "beta",
+      round: 1,
+      status: "running",
+    });
+    const staleBoard = boardOf([
+      {
+        worker_id: "rec-alpha",
+        name: "alpha",
+        agent_type: "implementer",
+        latest_job_id: "job-alpha",
+        state: "working",
+      } as NonNullable<BoardView["workers"]>[number],
+      {
+        worker_id: "rec-beta",
+        name: "beta",
+        agent_type: "implementer",
+        latest_job_id: "job-beta",
+        state: "working",
+      } as NonNullable<BoardView["workers"]>[number],
+    ]);
+
+    expect(workersTabBadge([alpha, beta], [], staleBoard)).toEqual({
+      kind: "running",
+      count: 1,
+      label: "1 running",
+      active: false,
+    });
+  });
+
+  it("excludes failed and canceled workers even when a stale board row says 'working' or 'asking'", () => {
+    const failed = task({
+      label: "failed-worker",
+      id: "job-failed",
+      worker_record_id: "rec-failed",
+      worker_name: "failed-worker",
+      status: "failed",
+    });
+    const canceled = task({
+      label: "canceled-worker",
+      id: "job-canceled",
+      worker_record_id: "rec-canceled",
+      worker_name: "canceled-worker",
+      status: "canceled",
+    });
+    const staleBoard = boardOf([
+      {
+        worker_id: "rec-failed",
+        name: "failed-worker",
+        agent_type: "implementer",
+        latest_job_id: "job-failed",
+        state: "working",
+      } as NonNullable<BoardView["workers"]>[number],
+      {
+        worker_id: "rec-canceled",
+        name: "canceled-worker",
+        agent_type: "implementer",
+        latest_job_id: "job-canceled",
+        state: "asking",
+      } as NonNullable<BoardView["workers"]>[number],
+    ]);
+
+    expect(workersTabBadge([failed, canceled], [], staleBoard)).toBeUndefined();
+  });
+
+  it("counts a newly running Round 2 job even when the board still holds Round 1's 'delivered' state", () => {
+    const r1 = task({
+      label: "reviewer",
+      id: "job-r1",
+      worker_record_id: "rec-reviewer",
+      worker_name: "reviewer",
+      round: 1,
+      status: "complete",
+    });
+    const r2 = task({
+      label: "reviewer",
+      id: "job-r2",
+      worker_record_id: "rec-reviewer",
+      worker_name: "reviewer",
+      round: 2,
+      status: "running",
+      created_at: "2026-12-01T00:05:00Z",
+    });
+    const staleBoard = boardOf([
+      {
+        worker_id: "rec-reviewer",
+        name: "reviewer",
+        agent_type: "implementer",
+        latest_job_id: "job-r1",
+        round: 1,
+        state: "delivered",
+      } as NonNullable<BoardView["workers"]>[number],
+    ]);
+
+    expect(workersTabBadge([r1, r2], [], staleBoard)).toEqual({
+      kind: "running",
+      count: 1,
+      label: "1 running",
+      active: false,
+    });
+  });
 });

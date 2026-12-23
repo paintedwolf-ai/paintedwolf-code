@@ -108,7 +108,7 @@ func realizationWriteRootGrant(action hitl.ProposedAction, root string) hitl.App
 		canonical = strings.TrimSpace(root)
 	}
 	raw := strings.Join([]string{
-		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryPath,
+		string(hitl.ApprovalGrantScopeChat), string(hitl.ApprovalGrantCategoryPath),
 		canonical, string(pathgrant.AccessWrite), "tree", action.Scope.ChatSession(),
 	}, "\x00")
 	sum := sha256.Sum256([]byte(raw))

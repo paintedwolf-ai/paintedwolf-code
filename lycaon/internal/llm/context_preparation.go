@@ -17,14 +17,15 @@ type preparationSecretScreen interface {
 	ScreenPreparation(context.Context, modelcall.CompletionRequest) (bool, error)
 }
 
-// CanPrepareContext reports configured local preparation without starting a runtime.
+// CanPrepareContext reports whether a configured provider's adapter prepares
+// context, without starting a runtime.
 func (r *Registry) CanPrepareContext(providerID string) bool {
 	if r == nil {
 		return false
 	}
 	snapshot := r.snapshot.Load()
 	id := strings.TrimSpace(providerID)
-	if snapshot == nil || !snapshot.configured[id] || snapshot.entries[id].Kind != "nativegen" {
+	if snapshot == nil || !snapshot.configured[id] {
 		return false
 	}
 	_, ok := contextPreparer(snapshot.providers[id])
@@ -38,7 +39,7 @@ func (r *Registry) PrepareContext(ctx context.Context, selection *ModelSelection
 	}
 	snapshot := r.snapshot.Load()
 	id := strings.TrimSpace(selection.ProviderID)
-	if snapshot == nil || !snapshot.configured[id] || snapshot.entries[id].Kind != "nativegen" {
+	if snapshot == nil || !snapshot.configured[id] {
 		return modelcall.ContextPreparation{}, nil
 	}
 	provider := snapshot.providers[id]

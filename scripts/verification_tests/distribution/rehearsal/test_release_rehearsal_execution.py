@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from release_assembly import artifact_limits as limits
 from release_assembly import rehearsal
-from updater_signature import rehearsal_signature, signed_version
+from updater_signature import rehearsal_signature, require_version, signed_version
 
 
 class FixtureKey:
@@ -106,24 +106,29 @@ class AssemblyTests(unittest.TestCase):
         self.assertIn("0.0.1", checks["assembly"]["seeded_signature_for_another_version"])
         self.assertIn("download limit", checks["limits"]["seeded_over_upload_limit"])
 
-    def test_the_disposable_key_signs_prehashed_with_a_version_bound_comment(self):
-        commands = []
-        def run(arguments, **_):
-            commands.append(arguments)
-            if "-G" in arguments:
-                Path(arguments[arguments.index("-p") + 1]).write_text("untrusted comment: key\nRWQ\n")
-            else:
-                Path(arguments[arguments.index("-x") + 1]).write_text("signature document\n")
-        with patch.object(rehearsal, "run", side_effect=run):
-            key = rehearsal.Key(self.root / "key")
-            artifact = self.root / "artifact"
-            artifact.write_bytes(b"artifact")
-            document = key.sign(artifact, "1.1.0")
-        self.assertEqual(base64.b64decode(key.public), b"untrusted comment: key\nRWQ\n")
-        self.assertEqual(base64.b64decode(document), b"signature document\n")
-        self.assertNotIn("-l", commands[1])
-        self.assertEqual(commands[1][commands[1].index("-t") + 1], "timestamp:0\tfile:artifact\tversion:1.1.0")
+    def test_rehearsal_signatures_bind_the_artifact_and_trusted_version(self):
+        key = rehearsal.Key(self.root / "key")
+        artifact = self.root / "artifact"
+        artifact.write_bytes(b"artifact")
+        version = "1.1.0"
+        document = key.sign(artifact, version)
+        rehearsal.feed_signing.verify(artifact, document, key.public)
+        require_version(document, version, artifact.name)
+        # The updater accepts prehashed Ed25519 signatures (ED).
+        raw = base64.b64decode(document, validate=True)
+        self.assertEqual(base64.b64decode(raw.splitlines()[1], validate=True)[:2], b"ED")
         self.assertFalse(list(self.root.glob("*.minisig")))
+
+        other = "1.2.0"
+        with self.assertRaises(ValueError):
+            require_version(document, other, artifact.name)
+        rebound = base64.b64encode(raw.replace(version.encode(), other.encode())).decode()
+        require_version(rebound, other, artifact.name)
+        with self.assertRaises(ValueError):
+            rehearsal.feed_signing.verify(artifact, rebound, key.public)
+        artifact.write_bytes(b"different artifact")
+        with self.assertRaises(ValueError):
+            rehearsal.feed_signing.verify(artifact, document, key.public)
 
 
 class MacosTests(unittest.TestCase):

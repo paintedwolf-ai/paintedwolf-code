@@ -1,13 +1,16 @@
 package toolhost
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -97,7 +100,7 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 	assertRecordsUnavailable := func(surface string, err error) {
 		t.Helper()
 		var tr *toolrejection.ToolReject
-		if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+		if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
 			t.Fatalf("%s: expected COMMAND_RECORDS_NOT_AVAILABLE, got %v", surface, err)
 		}
 	}
@@ -107,7 +110,9 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 	_, err = projectpaths.ResolveRead(ctx, boundary, tc, allowedVersionPath)
 	assertRecordsUnavailable("shell/unavailable-rules", err)
 
-	pyMat := pythonVersionFileMaterializer(boundary, tc)
+	pyMat := func(ctx context.Context, guestPath string) error {
+		return versionFileMaterializer(boundary, tc)(ctx, strings.TrimPrefix(guestPath, "@output/"))
+	}
 	assertRecordsUnavailable("python/unavailable-rules", pyMat(ctx, allowedVersionPath))
 
 	_, _, err = sourcerelations.StageExternalVersionArgs(ctx, boundary, tc, []string{"cat", allowedVersionPath})
@@ -137,7 +142,7 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 	//     withheld across shell, Python, and installed launch.
 	_, err = projectpaths.ResolveRead(ctx, boundary, tc, deniedVersionPath)
 	var deniedTR *toolrejection.ToolReject
-	if !errors.As(err, &deniedTR) || deniedTR.Code != "READ_PATH_NOT_FOUND" {
+	if !errors.As(err, &deniedTR) || deniedTR.Code != policycode.ReadPathNotFound {
 		t.Fatalf("shell/denied-path: expected READ_PATH_NOT_FOUND, got %v", err)
 	}
 	if err := pyMat(ctx, deniedVersionPath); !errors.Is(err, os.ErrNotExist) {

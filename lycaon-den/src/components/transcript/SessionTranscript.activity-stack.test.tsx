@@ -57,7 +57,7 @@ function buildMultiIntervalTurnFixture(baseOrd = 1297): Message[] {
   const at = (offset: number) => stamp(baseOrd + offset);
   const act115: CommandActivity = {
     id: "act-115",
-    group: "Running programs",
+    group: "Running programs", headline_tier: 1,
     label: "Run generator",
     subject: "gen-patch",
     directory: ".",
@@ -70,7 +70,7 @@ function buildMultiIntervalTurnFixture(baseOrd = 1297): Message[] {
   const act348: CommandActivity[] = [
     {
       id: "act-348-patch",
-      group: "Editing files",
+      group: "Editing files", headline_tier: 1,
       label: "Write patch",
       subject: "/private/tmp/st03-gen.patch",
       directory: ".",
@@ -82,7 +82,7 @@ function buildMultiIntervalTurnFixture(baseOrd = 1297): Message[] {
     },
     {
       id: "act-348-alpha",
-      group: "Editing files",
+      group: "Editing files", headline_tier: 1,
       label: "Apply alpha",
       subject: "pkg/alpha.go",
       directory: ".",
@@ -224,7 +224,7 @@ function buildMultiIntervalTurnFixture(baseOrd = 1297): Message[] {
           [
             {
               id: "act-122",
-              group: "Running programs",
+              group: "Running programs", headline_tier: 1,
               label: "Run command",
               subject: "rm -rf /outside/protected",
               directory: ".",

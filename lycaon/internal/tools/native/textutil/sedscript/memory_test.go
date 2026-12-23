@@ -68,7 +68,7 @@ func TestTransformRefusalPreservesPatternAndPriorOutput(t *testing.T) {
 				if !errors.As(err, &record) || record.Resource != tc.wantLimit || record.Maximum != tc.maximum || record.Observed != tc.observed {
 					t.Fatalf("record refusal: %+v", err)
 				}
-			} else if !errors.As(err, &budget) || budget.Account != tc.wantLimit || budget.Maximum != tc.maximum || budget.Observed != tc.observed {
+			} else if !errors.As(err, &budget) || budget.LimitID != toolcontract.MemoryAccountLimitID(tc.wantLimit) || budget.Maximum != tc.maximum || budget.Observed != tc.observed {
 				t.Fatalf("working refusal: %+v", err)
 			}
 			first := strings.Split(tc.input, "\n")[0]
@@ -97,7 +97,7 @@ func TestAppendQueueAdmissionStopsBranchBeforeGrowth(t *testing.T) {
 	m, memory := admittedMachine(t, "p\n:again\na text\nb again", 32, 512, io.Discard)
 	_, err := m.Stream(&lines{text: "a\n", delimiter: '\n'}, nil)
 	var budget *toolcontract.ProgramMemoryLimitError
-	if !errors.As(err, &budget) || budget.Account != "working" || budget.Maximum != 512 || budget.Observed <= 512 || len(m.appends) != 4 || cap(m.appends) != 4 || memory.InUse().Working != 449 {
+	if !errors.As(err, &budget) || budget.LimitID != toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountWorking) || budget.Maximum != 512 || budget.Observed <= 512 || len(m.appends) != 4 || cap(m.appends) != 4 || memory.InUse().Working != 449 {
 		t.Fatalf("append queue admission: %v len/cap=%d/%d usage=%+v", err, len(m.appends), cap(m.appends), memory.InUse())
 	}
 }
@@ -156,7 +156,7 @@ func TestParseAdmissionChargesAndReleasesEveryScriptStructure(t *testing.T) {
 		testutil.FailErr(t, "create tight memory", err)
 		prog, err := Parse(t.Context(), tight, richScript, false, engine{posix})
 		var limit *toolcontract.ProgramMemoryLimitError
-		if prog != nil || !errors.As(err, &limit) || limit.Account != "working" || limit.Maximum != ceiling || limit.Observed <= ceiling {
+		if prog != nil || !errors.As(err, &limit) || limit.LimitID != "evaluation_memory_bytes" || limit.Maximum != ceiling || limit.Observed <= ceiling {
 			t.Fatalf("ceiling %d: prog=%v err=%v", ceiling, prog, err)
 		}
 		if tight.InUse() != (toolcontract.ProgramMemoryUsage{}) {

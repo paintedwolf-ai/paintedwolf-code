@@ -12,6 +12,10 @@ import { createSurfaceQuery } from "../../ui/surface-query.ts";
 import { createDebounced } from "../../ui/debounced.ts";
 import { FINDINGS_PAGE_SIZE } from "../../lib/scan-findings-table.ts";
 import { ledgerEntryKey } from "../../lib/ledger-display.ts";
+import {
+  FINDING_LEDGER_STATE_GROUPS,
+  isFindingLedgerStateOpen,
+} from "../../api/vocab-groups.generated.ts";
 import type { SortDirection, SortState } from "../../list/list-sort.ts";
 
 /** Project finding ledger with store-side filtering, ordering, and paging. */
@@ -27,24 +31,30 @@ export type FindingLedgerModel = ReturnType<typeof createFindingLedger>;
 export type LedgerTab = "open" | "all";
 
 /** States displayed in the Open tab. */
-const OPEN_STATES: FindingLedgerState[] = ["open", "reopened"];
+const OPEN_STATES = (Object.keys(FINDING_LEDGER_STATE_GROUPS) as FindingLedgerState[]).filter(
+  isFindingLedgerStateOpen,
+);
 
 /** Sort columns supported by the findings query. */
-const SORT_KEYS = new Set<string>([
-  "severity",
-  "finding",
-  "location",
-  "state",
-  "first_seen",
-  "last_seen",
-]);
+const SORT_KEYS = {
+  severity: true,
+  finding: true,
+  location: true,
+  state: true,
+  first_seen: true,
+  last_seen: true,
+} as const satisfies Record<FindingLedgerSort, true>;
+
+function isFindingLedgerSort(value: string): value is FindingLedgerSort {
+  return Object.hasOwn(SORT_KEYS, value);
+}
 
 function toLedgerSort(sort: SortState): {
   sort: FindingLedgerSort;
   order: SortDirection;
 } {
-  if (sort && SORT_KEYS.has(sort.key)) {
-    return { sort: sort.key as FindingLedgerSort, order: sort.dir };
+  if (sort && isFindingLedgerSort(sort.key)) {
+    return { sort: sort.key, order: sort.dir };
   }
   return { sort: "severity", order: "desc" };
 }

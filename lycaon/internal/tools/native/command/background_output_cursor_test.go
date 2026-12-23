@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -235,7 +236,7 @@ func TestCommandOutputRejectsInvalidCursorsLocally(t *testing.T) {
 	for _, bad := range []any{-1, 1.5, "", "abc", "-5", "01", " 5"} {
 		args := map[string]any{"handle": handle, "cursor": bad}
 		reject := tools.ValidateCallArguments("command_output", args, projectedSchema, tctx)
-		if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+		if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("ValidateCallArguments(%#v) = %#v, want TOOL_ARGS_INVALID", bad, reject)
 		}
 	}
@@ -244,7 +245,7 @@ func TestCommandOutputRejectsInvalidCursorsLocally(t *testing.T) {
 	for _, bad := range []any{-1, 1.5, "", "abc", "-5", "01", "9999999999999999999", true} {
 		_, runErr := outputTool.Run(t.Context(), map[string]any{"handle": handle, "cursor": bad}, tctx)
 		var reject *toolrejection.ToolReject
-		if !errors.As(runErr, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+		if !errors.As(runErr, &reject) || reject.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("Run(%#v) err = %v, want TOOL_ARGS_INVALID ToolReject", bad, runErr)
 		}
 	}

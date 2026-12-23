@@ -23,6 +23,7 @@ const (
 	AnchorWorkerReportCheck        = "worker.report_check"
 	AnchorToolPost                 = "tool.post_invoke"
 	AnchorCredentialAssignment     = "credential.assignment"
+	AnchorReferencePublication     = "credential.reference_publication"
 	// Content-safety anchors implementing the three core model-IO anchors.
 	AnchorContentInput      = "content.input"
 	AnchorContentOutput     = "content.output"
@@ -95,8 +96,9 @@ func (p *GuardPipeline) EvaluateBlock(ctx context.Context, anchor string, gc *Gu
 	p.registerFactProviders(gc)
 	p.observeActivity(gc)
 	gc.DeriveToolClassFacts()
-	holder := newEvalHolder(gc, rules, p.counters)
-	publishOccurrenceAnchor(gc, anchor, p.declaration())
+	decl := p.declaration()
+	holder := newEvalHolderWithDecl(gc, rules, p.counters, decl)
+	publishOccurrenceAnchor(gc, anchor, decl)
 	p.counters.applyRunCounts(gc, anchor)
 
 	matched, selectionErrors := p.selectRulesForAnchor(rules, anchor, gc)
@@ -129,9 +131,9 @@ func rejectDataFor(gc *GuardContext, code string) map[string]any {
 	if _, ok := out["tool"]; !ok && gc.Invocation.Tool != "" {
 		out["tool"] = gc.Invocation.Tool
 	}
-	if gc.Session.Role != "" {
+	if role := gc.SessionRole(); role != "" {
 		if _, ok := out["profile"]; !ok {
-			out["profile"] = gc.Session.Role
+			out["profile"] = role
 		}
 	}
 	out["worker_leg"] = gc.Session.WorkerLeg

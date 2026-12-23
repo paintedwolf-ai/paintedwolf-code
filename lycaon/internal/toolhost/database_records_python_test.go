@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -123,7 +124,7 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 		name   string
 		reason shell.ErrorKind
 		err    error
-		code   string
+		code   policycode.Code
 	}{
 		{
 			name:   "not-available-withheld-kind",
@@ -136,7 +137,7 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 					Reader:   "coordinator",
 				},
 			},
-			code: "COMMAND_RECORDS_NOT_AVAILABLE",
+			code: policycode.CommandRecordsNotAvailable,
 		},
 		{
 			name:   "not-available-scope-widening",
@@ -151,19 +152,19 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 					Reason:   "scope_widening",
 				},
 			},
-			code: "COMMAND_RECORDS_NOT_AVAILABLE",
+			code: policycode.CommandRecordsNotAvailable,
 		},
 		{
 			name:   "read-only-records-db",
 			reason: shell.RecordsReadOnly,
 			err:    roRecordsDBErr,
-			code:   "COMMAND_RECORDS_READ_ONLY",
+			code:   policycode.CommandRecordsReadOnly,
 		},
 		{
 			name:   "read-only-relation",
 			reason: shell.RecordsReadOnly,
 			err:    roRelationErr,
-			code:   "COMMAND_RECORDS_READ_ONLY",
+			code:   policycode.CommandRecordsReadOnly,
 		},
 		{
 			name:   "filter-required",
@@ -175,7 +176,7 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 					Column:   "handle_id",
 				},
 			},
-			code: "COMMAND_RECORDS_FILTER_REQUIRED",
+			code: policycode.CommandRecordsFilterRequired,
 		},
 		{
 			name:   "copy-refused",
@@ -187,7 +188,7 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 					Target:    "notes",
 				},
 			},
-			code: "COMMAND_RECORDS_COPY_REFUSED",
+			code: policycode.CommandRecordsCopyRefused,
 		},
 	}
 
@@ -268,7 +269,7 @@ func TestPythonObservedRefusalsWithholdCausalTerminalStop(t *testing.T) {
 		CopyRefused: &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "notes"},
 	}
 	tr, code := resolvePythonTerminalReject(copyResp, tc, f.Boundary)
-	if tr == nil || code != "COMMAND_RECORDS_COPY_REFUSED" || tr.DatabaseRecovery == nil {
+	if tr == nil || code != policycode.CommandRecordsCopyRefused.String() || tr.DatabaseRecovery == nil {
 		t.Fatalf("host-proven CopyRefused stop = (%+v, %q), want COMMAND_RECORDS_COPY_REFUSED with DatabaseRecovery", tr, code)
 	}
 }

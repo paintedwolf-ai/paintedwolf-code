@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
 
 type GenerationRequest struct {
@@ -27,7 +28,7 @@ type modelGenerator struct {
 
 // NewModelGenerator returns nil when provider utility calls are unavailable.
 func NewModelGenerator(service *llm.Service, tracker cost.CostTracker) Generator {
-	if !llm.ProviderUtilityCallsEnabled() || service == nil || service.Registry == nil || service.Policy == nil {
+	if service == nil || !service.UtilityCallsEnabled() || service.Registry == nil || service.Policy == nil {
 		return nil
 	}
 	return &modelGenerator{service: service, cost: tracker}
@@ -40,7 +41,7 @@ func (g *modelGenerator) Generate(ctx context.Context, request GenerationRequest
 	}
 	generator := g.service.BindSummarizer(&llm.RegistrySummarizer{
 		Scope: llm.SettingsScopeProject, ProjectID: request.ProjectID, ProjectDir: request.ProjectDir,
-		Cost: g.cost, Purpose: "file_briefing", Class: class,
+		Cost: g.cost, Purpose: "file_briefing", ProducerKind: modelcall.ProducerFileBriefing, Class: class,
 	})
 	return generator.SummarizeStreamOnce(ctx, request.SystemPrompt, request.Prompt, request.MaxTokens, onDelta)
 }

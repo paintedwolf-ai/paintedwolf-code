@@ -73,6 +73,9 @@ export function createFilesTabCommands(options: FilesTabCommandsOptions) {
         path: existing.path,
         jobId: existing.jobId,
         workspaceKey: existing.workspaceKey,
+        ...(existing.source === "trust_change" || existing.source === "git_preview"
+          ? { previewSource: existing, kind: existing.kind, diffPreview: existing.diffPreview }
+          : {}),
         intent: "transient",
         revealLine: entry.line,
       });

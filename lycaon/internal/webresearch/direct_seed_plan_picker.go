@@ -19,7 +19,7 @@ func planPageCandidates(plan seedPlan) []indexCandidate {
 	var out []indexCandidate
 	for _, seed := range plan.seeds {
 		if page := pageSeedURL(seed); page != "" {
-			out = append(out, indexCandidate{URL: page, Title: sitemapTitle(page), Source: "llm_seed"})
+			out = append(out, indexCandidate{URL: page, Title: sitemapTitle(page), Source: sourceModelSeed})
 		}
 	}
 	return out

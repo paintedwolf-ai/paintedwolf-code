@@ -1,0 +1,15 @@
+name: ProcessSignalName
+go_package: lycaon/internal/hostprocess
+go_const_prefix: signalName
+description: Named process signal admitted by the session operation.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/process_signal.yaml
+values:
+  - id: TERM
+  - id: KILL
+  - id: INT
+  - id: HUP
+  - id: STOP
+  - id: CONT
+  - id: USR1
+  - id: USR2

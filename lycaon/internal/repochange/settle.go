@@ -10,16 +10,6 @@ import (
 // SentinelDeviceCheckForTest overrides the sentinel same-volume admission check.
 var SentinelDeviceCheckForTest atomic.Pointer[func(a, b string) bool]
 
-func checkSentinelDevice(a, b string, fallback func(a, b string) bool) bool {
-	if fn := SentinelDeviceCheckForTest.Load(); fn != nil {
-		return (*fn)(a, b)
-	}
-	if fallback != nil {
-		return fallback(a, b)
-	}
-	return true
-}
-
 // SettleRootStatus flushes the root's platform watcher barrier, expedites any
 // pending debounced burst, and waits for delivery under one maxWait deadline.
 func SettleRootStatus(ctx context.Context, root string, maxWait time.Duration) SettleStatus {
@@ -48,36 +38,56 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 	r.mu.Lock()
 	w := r.byDir[key]
 	r.mu.Unlock()
+	status := SettleQuiet
 	if w != nil {
-		if status := w.flushStatus(settleCtx); status != SettleQuiet {
-			return status
+		// Both opening streams must drain before the watcher can flush.
+		if w.isStarting() {
+			r.debounce.expedite(key)
+			r.credDebounce.expedite(key)
 		}
-	}
-	for _, done := range r.debounce.expedite(key) {
-		select {
-		case <-done:
-		case <-settleCtx.Done():
+		status = w.flushStatus(settleCtx)
+		if status == SettleUnsettled {
 			return SettleUnsettled
 		}
+	}
+	for _, d := range []*debouncer{r.debounce, r.credDebounce} {
+		for _, done := range d.expedite(key) {
+			select {
+			case <-done:
+			case <-settleCtx.Done():
+				return SettleUnsettled
+			}
+		}
+	}
+	if settleCtx.Err() != nil {
+		return SettleUnsettled
 	}
 	if w == nil {
 		return SettleUnwatched
 	}
-	return SettleQuiet
+	return status
 }
 
 // flushStatus drains events up to "now" from the platform watcher through the
-// worktree loop into the debouncer.
+// worktree loop into the debouncer. Even when the platform barrier reports
+// SettleUnproven, syncCh and stream-error checks still run within ctx so
+// blocked loops, shutdown, and cancellation fail closed.
 func (w *worktreeWatcher) flushStatus(ctx context.Context) SettleStatus {
 	if w == nil {
 		return SettleQuiet
 	}
 	w.mu.Lock()
 	errorsBefore := w.streamErrors
+	closed := w.closed
 	w.mu.Unlock()
+	if closed {
+		return SettleUnsettled
+	}
+	flushResult := SettleQuiet
 	if flusher, ok := w.watcher.(flushingPlatformWatcher); ok {
-		if status := flusher.Flush(ctx); status != SettleQuiet {
-			return status
+		flushResult = flusher.Flush(ctx)
+		if flushResult == SettleUnsettled {
+			return SettleUnsettled
 		}
 	}
 	ack := make(chan SettleStatus, 1)
@@ -94,12 +104,16 @@ func (w *worktreeWatcher) flushStatus(ctx context.Context) SettleStatus {
 			return status
 		}
 		w.mu.Lock()
+		closed := w.closed
 		interrupted := w.faulted || w.streamErrors != errorsBefore
 		w.mu.Unlock()
+		if closed {
+			return SettleUnsettled
+		}
 		if interrupted {
 			return SettleUnproven
 		}
-		return SettleQuiet
+		return flushResult
 	case <-w.done:
 		return SettleUnsettled
 	case <-ctx.Done():
@@ -128,8 +142,9 @@ func (w *worktreeWatcher) drainPending(ctx context.Context) SettleStatus {
 			if !ok {
 				return SettleUnsettled
 			}
-			w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
-			w.refs.reconcile(ctx, w.addMeasuredDir)
+			w.bumpLossEpoch()
+			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
+			w.refs.reconcile(ctx, w.addRefDir)
 		default:
 			return status
 		}

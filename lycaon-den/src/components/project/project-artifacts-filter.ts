@@ -1,4 +1,5 @@
 import type { VisualArtifactSource } from "../../api/types.ts";
+import { VISUAL_ARTIFACT_SOURCE } from "../../api/vocab.generated.ts";
 
 export type ArtifactSourceFilter = "all" | VisualArtifactSource;
 /** `"all"` or a concrete session_id. */
@@ -6,15 +7,15 @@ export type ArtifactChatFilter = string;
 
 export function artifactSourceLabel(source: VisualArtifactSource): string {
   switch (source) {
-    case "render":
+    case VISUAL_ARTIFACT_SOURCE.RENDER:
       return "Render";
-    case "capture":
+    case VISUAL_ARTIFACT_SOURCE.CAPTURE:
       return "Capture";
-    case "fetch":
+    case VISUAL_ARTIFACT_SOURCE.FETCH:
       return "Fetch";
-    case "user":
+    case VISUAL_ARTIFACT_SOURCE.USER:
       return "User";
-    case "workspace":
+    case VISUAL_ARTIFACT_SOURCE.WORKSPACE:
       return "Workspace";
   }
 }

@@ -11,12 +11,6 @@ import (
 )
 
 const (
-	UseResolved        = "resolved"
-	UseRevoked         = "revoked"
-	UseAgentUseExpired = "agent_use_expired"
-	UseUnavailable     = "unavailable"
-	UseOutOfScope      = "out_of_scope"
-
 	maxUseHistory = 200
 )
 

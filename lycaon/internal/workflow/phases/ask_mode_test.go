@@ -18,7 +18,7 @@ func TestAskWorkflowParksBeforeAgentPhase(t *testing.T) {
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID: "read", CompleteWhen: "gates_satisfied", Next: "work",
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 			},
 			{
 				ID: "work", CompleteWhen: "gates_satisfied",

@@ -107,7 +107,7 @@ func searchTestFromResult(result WebSearchResult) SearchTestResult {
 	if len(result.ProvidersSkipped) > 0 {
 		sk := result.ProvidersSkipped[0]
 		if sk.Reason != "" {
-			return SearchTestResult{OK: false, Error: sk.Reason}
+			return SearchTestResult{OK: false, Error: string(sk.Reason)}
 		}
 	}
 	return SearchTestResult{OK: false, Error: "search returned no results"}
@@ -187,10 +187,10 @@ func providerMeta(entry CatalogEntry, reg *Registry, settings Settings, creds *C
 	}
 	slot := credentialSlot(entry)
 	credPresent := false
-	credentialSource := "none"
+	credentialSource := wire.WebResearchCredentialSourceNone
 	if slot != "" && creds != nil {
 		credentialSource = creds.CredentialSource(slot)
-		credPresent = credentialSource == "stored" || credentialSource == "environment"
+		credPresent = credentialSource != wire.WebResearchCredentialSourceNone
 	}
 	var rejected *wire.WebResearchCredentialRejection
 	if rej, ok := reg.credentialRejection(entry.ID, settings); ok {

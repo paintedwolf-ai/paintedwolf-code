@@ -48,3 +48,15 @@ func TestWorkflowTopicStaysImmediateSoUnrevisionedEventsCannotCoalesce(t *testin
 			"window lets them coalesce with run transitions on the same session key", got, DebounceImmediate)
 	}
 }
+
+func TestEveryEventTopicDeclaresItsDelivery(t *testing.T) {
+	topics := api.AllEventTopicValues()
+	if len(topicTable) != len(topics) {
+		t.Fatalf("declared topics %d, wire topics %d", len(topicTable), len(topics))
+	}
+	for _, topic := range topics {
+		if _, ok := topicTable[topic]; !ok {
+			t.Fatalf("topic %q has no declared delivery", topic)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -40,7 +41,7 @@ func TestRecoverySettlesOtherDocumentsAfterOneLedgerFailure(t *testing.T) {
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	recorder := &selectiveRecoveryRecorder{captureRecorder: captureRecorder{Store: sourceledger.New(database, t.TempDir(), sourceledger.Timing{})}}
 	store := NewStore(database)
-	service := New(store, recorder, recorder.History, fixedRoots{p: p})
+	service := New(store, recorder, recorder.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	operations := make([]string, 0, 2)
 	for _, name := range []string{"blocked.txt", "available.txt"} {
@@ -60,7 +61,7 @@ func TestRecoverySettlesOtherDocumentsAfterOneLedgerFailure(t *testing.T) {
 	if err := service.Recover(t.Context()); err == nil {
 		t.Fatal("recovery hid the remaining ledger failure")
 	}
-	for i, want := range []string{"file_applied", "complete"} {
+	for i, want := range []MutationStatus{MutationFileApplied, MutationComplete} {
 		mutation, err := store.Mutation(t.Context(), operations[i])
 		testutil.FailErr(t, "read recovered mutation", err)
 		if mutation.Status != want {
@@ -81,7 +82,7 @@ func TestRecoveryPreservesDraftAndSettlesUnavailableTarget(t *testing.T) {
 			p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 			recorder := &captureRecorder{Store: sourceledger.New(database, t.TempDir(), sourceledger.Timing{}), err: errors.New("injected ledger outage")}
 			store := NewStore(database)
-			service := New(store, recorder, recorder.History, fixedRoots{p: p})
+			service := New(store, recorder, recorder.History, fixedRoots{p: p}, documentcore.New)
 			closeServiceAtCleanup(t, service)
 			doc, err := service.Open(t.Context(), p, "a.txt", rootID, "", "window", nil)
 			testutil.FailErr(t, "open document", err)

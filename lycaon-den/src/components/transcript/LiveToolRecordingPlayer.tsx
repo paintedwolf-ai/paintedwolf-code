@@ -4,6 +4,7 @@ import { useVisualArtifactSource } from "../../chat/visual/visual-artifact-src.t
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { artifactWasDeleted, useArtifactDeletion } from "../../chat/visual/artifact-change-store.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 type Props = {
   client: LycaonClient;
@@ -28,7 +29,7 @@ function RecordingMedia(props: Props) {
   const failed = () => error() !== undefined || mediaError();
   const errorMessage = () => {
     const failure = error();
-    return failure instanceof LycaonApiError && failure.code === "artifact_deleted"
+    return failure instanceof LycaonApiError && failure.code === API_ERROR_CODE.ARTIFACT_DELETED
       ? "This artifact was deleted." : "Recording could not be played.";
   };
 

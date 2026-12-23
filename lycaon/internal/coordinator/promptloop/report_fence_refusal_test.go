@@ -5,17 +5,84 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonshape"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func TestDocumentFieldsRequireRunReportBinding(t *testing.T) {
+	report := guidance.CoordinatorCompletionReport{
+		Headline: "Conclusion", Summary: "Assessment", Limits: []string{"Unchecked"},
+		Findings: []guidance.CoordinatorFinding{{Title: "Finding"}},
+	}
+	for _, binding := range []CompletionReportBinding{{}, {RunID: "plan", Phase: "research"}} {
+		meta := completionReportMeta("implement_synthesis", binding, report)
+		if meta.Scope == api.CompletionReportScopeRun || meta.Headline != "" || meta.Summary != "" || len(meta.Findings) != 0 || len(meta.Limits) != 0 {
+			t.Fatalf("ordinary completion retained document fields: %+v", meta)
+		}
+	}
+	meta := completionReportMeta("implement_synthesis", CompletionReportBinding{RunID: "survey", Phase: "report", PhaseDeliversRunReport: true}, report)
+	if meta.Scope != api.CompletionReportScopeRun || meta.Headline == "" || len(meta.Findings) != 1 {
+		t.Fatalf("enabled report lost document fields: %+v", meta)
+	}
+}
+
+func testReportFrame() inject.CoordinatorTurnFrame {
+	return inject.CoordinatorTurnFrame{
+		RunContext: api.CoordinatorRunContext{RunID: "report-run", CurrentPhase: "report"},
+		Runtime:    inject.WorkflowRuntimeSnapshot{ReportDocumentEnabled: true},
+	}
+}
+
+func TestReviewResultRetainsOfferedPhaseForReplay(t *testing.T) {
+	st := &promptLoopTurnState{}
+	st.coordinatorFrame.RunContext.RunID = "run"
+	st.coordinatorFrame.RunContext.CurrentPhase = "claims"
+	original := &api.ToolResult{Tool: "submit_verdict", Feedback: []api.ToolFeedback{{Code: policycode.ToolArgsInvalid.String()}}}
+	msg := api.Message{ToolResult: original}
+	bindReviewResult(&msg, st)
+	if msg.WorkflowRunID != "run" || msg.ToolResult.Feedback[0].Details["workflow_phase"] != "claims" {
+		t.Fatalf("missing review binding: %+v", msg)
+	}
+	if original.Feedback[0].Details != nil {
+		t.Fatal("binding mutated the invocation's feedback")
+	}
+}
+
+// The durable row carries the run and phase that offered the call, so repair
+// accounting reads them from the transcript rather than the advancing run.
+func TestRejectedVerdictPersistsWithOfferedBinding(t *testing.T) {
+	var persisted []api.Message
+	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Projection: ProjectionDeps{AppendMessages: func(_ context.Context, _ string, rows ...api.Message) error {
+			persisted = append(persisted, rows...)
+			return nil
+		}},
+	})
+	st := &promptLoopTurnState{}
+	st.coordinatorFrame.RunContext.RunID = "run"
+	st.coordinatorFrame.RunContext.CurrentPhase = "claims"
+	msg := api.Message{ID: "result", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "submit_verdict", ToolCallID: "call", AssistantMessageID: "response", Outcome: api.ToolResultOutcomeRejected, Feedback: []api.ToolFeedback{{Code: policycode.ToolArgsInvalid.String()}}}}
+	var last time.Time
+	_, err := loop.Batch.persistClassifiedToolOutcome(t.Context(), "session", &api.Session{ID: "session"}, nil, toolCallOutcome{toolMsg: msg, toolName: "submit_verdict"}, &last, st)
+	testutil.FailErr(t, "persist rejected verdict", err)
+	for _, row := range persisted {
+		if row.ToolResult != nil && row.WorkflowRunID == "run" && row.ToolResult.Feedback[0].Details["workflow_phase"] == "claims" {
+			return
+		}
+	}
+	t.Fatalf("persisted rows lost the offered workflow binding: %+v", persisted)
+}
 
 // Unread members take precedence and survive document repair.
 func TestUnreadReportFenceIsRefusedByName(t *testing.T) {
@@ -45,23 +112,23 @@ func TestUnreadReportFenceIsRefusedByName(t *testing.T) {
 			HintConfig: hints,
 			RejectFmt:  guidance.NewStaticRejectFormatter(hints),
 			EvaluateCloseoutBlock: func(_ context.Context, _ *api.Session, gc *oar.GuardContext) (*oar.Decision, error) {
-				code := guidance.ReportFenceUnreadableCode
-				if gc.Rejection.RejectObservation != guidance.ReportDocumentObservation(code) {
+				code := policycode.ReportFenceUnreadable
+				if gc.Rejection.RejectObservation != guidance.ReportDocumentObservation(code.String()) {
 					t.Fatalf("observation = %q, want the unreadable fence first", gc.Rejection.RejectObservation)
 				}
-				return &oar.Decision{Code: code, Data: gc.RejectData[code]}, nil
+				return &oar.Decision{Code: code, Data: gc.RejectData[code.String()]}, nil
 			},
 			CloseoutTrackingDeps: CloseoutTrackingDeps{
 				NoteCloseoutGroundingReject: func(_ context.Context, _, code, _ string, _ guidance.CloseoutDraft, unread []jsonshape.Issue) (int, string) {
 					noted.code, noted.unread = code, unread
 					return 1, ""
 				},
-				RenderHostKick: func(_ context.Context, reader prompts.Reader, _ string, data map[string]any) (string, error) {
+				RenderRepairKick: func(_ context.Context, reader prompts.Reader, _ string, data map[string]any) (string, error) {
 					if _, ok := data["retained_document"]; ok {
 						kick = data
 					}
 					var err error
-					rendered, err = engine.RenderKick(t.Context(), reader, "coordinator-report-document", data)
+					rendered, err = engine.RenderRepairKick(t.Context(), reader, "coordinator-report-document", data)
 					return rendered, err
 				},
 			},
@@ -79,7 +146,7 @@ func TestUnreadReportFenceIsRefusedByName(t *testing.T) {
 	out, err := loop.Closeout.handleAcceptedCloseoutReport(t.Context(), &api.Session{ID: "s1", WorkspacePath: t.TempDir()}, "s1", "coordinator_security_synthesis", st, st.history, assistant, read)
 	testutil.FailErr(t, "refuse the unread fence", err)
 
-	if !out.retry || noted.code != guidance.ReportFenceUnreadableCode || len(noted.unread) != 2 {
+	if !out.retry || noted.code != policycode.ReportFenceUnreadable.String() || len(noted.unread) != 2 {
 		t.Fatalf("outcome = %+v, noted = %+v; want a document retry that keeps both unread members", out, noted)
 	}
 	if kick == nil || kick["run_report"] != true || !strings.Contains(kick["offenders_sample"].(string), "`findings[].ask` (2): `ask` is a top-level report field") {
@@ -112,7 +179,7 @@ func TestUnreadReportFencePrecedesArtifactEmbed(t *testing.T) {
 	}
 	observed, err := loop.Closeout.observeCloseoutReport(t.Context(), &api.Session{ID: "session"}, nil, "coordinator_security_synthesis", read, true, toolreach.Request{})
 	testutil.FailErr(t, "observe unread fence with embed", err)
-	if observed.facts.Rejection.RejectObservation != guidance.ReportDocumentObservation(guidance.ReportFenceUnreadableCode) {
+	if observed.facts.Rejection.RejectObservation != guidance.ReportDocumentObservation(policycode.ReportFenceUnreadable.String()) {
 		t.Fatalf("unread fence was masked by embed: %s", observed.facts.Rejection.RejectObservation)
 	}
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -78,7 +79,7 @@ type options struct {
 }
 
 func usage(word, expected string) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{"command": "curl", "word": word, "reason": expected, "expected": expected, "expected_form": "curl [OPTIONS] URL"}}
+	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": "curl", "word": word, "reason": expected, "expected": expected, "expected_form": "curl [OPTIONS] URL"}}
 }
 
 // parseOptions reads the bound forms in argv order. Values are data: header
@@ -131,7 +132,7 @@ func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 			o.tls.pass = value
 		case "--cert-type":
 			if !strings.EqualFold(value, "PEM") {
-				return options{}, &toolrejection.ToolReject{Code: "COMMAND_OPTION_UNSUPPORTED", Data: map[string]any{
+				return options{}, &toolrejection.ToolReject{Code: policycode.CommandOptionUnsupported, Data: map[string]any{
 					"command": "curl", "word": value, "expected": "PEM; convert DER or PKCS#12 material to PEM first", "expected_form": "curl --cert-type PEM"}}
 			}
 		case "-T":
@@ -154,7 +155,7 @@ func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 			}
 			connectTo = append(connectTo, mapping)
 		case "-k":
-			return options{}, &toolrejection.ToolReject{Code: "COMMAND_TLS_VERIFICATION_REQUIRED", Data: map[string]any{"command": "curl", "option": option.Spelling}}
+			return options{}, &toolrejection.ToolReject{Code: policycode.CommandTlsVerificationRequired, Data: map[string]any{"command": "curl", "option": option.Spelling}}
 		case "--compressed":
 			o.compressed = true
 		case "-A":

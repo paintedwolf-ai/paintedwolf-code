@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -120,20 +121,122 @@ func TestMockProviderSkipsTaskEntryWithoutTaskSurface(t *testing.T) {
 }
 
 func TestMockProviderCallsVerifyAfterSourceEvidenceHold(t *testing.T) {
+	code := policycode.SourceEvidenceUnmetBeforeCloseout.String()
 	p := NewMockProvider(&MockConfig{
-		Responses: []MockResponseEntry{{Pattern: "implement", FollowUpText: "done"}},
+		Responses: []MockResponseEntry{{Pattern: "implement", Text: "implemented", FollowUpText: "done"}},
 	})
-	completion, err := p.Complete(context.Background(), modelcall.CompletionRequest{
-		Messages: []api.Message{
-			{Role: api.MessageRoleUser, Content: "implement the change"},
-			{Role: api.MessageRoleUser, Content: "Code: SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT\nRun verify"},
-		},
-		Tools: []tools.ToolMeta{{Name: "verify"}},
+	verifyTools := []tools.ToolMeta{{Name: "verify"}}
+	proseHold := "Code: " + code + "\nRun verify"
+
+	t.Run("structured host repair guidance triggers verify", func(t *testing.T) {
+		for _, signalID := range []string{
+			api.RepairSignal(api.ToolFeedback{Code: code}),
+			api.DraftRecoverySignal("draft-1", api.RepairSignal(api.ToolFeedback{Code: code})),
+		} {
+			completion, err := p.Complete(context.Background(), modelcall.CompletionRequest{
+				Messages: []api.Message{
+					{Role: api.MessageRoleUser, Content: "implement the change"},
+					{
+						Role:         api.MessageRoleUser,
+						Origin:       api.MessageOriginHost,
+						Authority:    api.ContentAuthoritySystem,
+						Visibility:   api.MessageVisibilityInternal,
+						Kind:         api.MessageKindCoordinatorGuidance,
+						HostSignalID: signalID,
+						Content:      "Run verification before closeout.",
+					},
+				},
+				Tools: verifyTools,
+			})
+			testutil.FailErr(t, "Complete", err)
+			if len(completion.ToolCalls) != 1 || completion.ToolCalls[0].Name != "verify" {
+				t.Fatalf("signal %q: tool calls = %+v want verify", signalID, completion.ToolCalls)
+			}
+		}
 	})
-	testutil.FailErr(t, "Complete", err)
-	if len(completion.ToolCalls) != 1 || completion.ToolCalls[0].Name != "verify" {
-		t.Fatalf("tool calls = %+v want verify", completion.ToolCalls)
-	}
+
+	t.Run("structured tool rejection evidence triggers verify", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			result *api.ToolResult
+		}{
+			{
+				name:   "codes",
+				result: &api.ToolResult{Tool: "write", Outcome: api.ToolResultOutcomeRejected, Codes: []string{code}},
+			},
+			{
+				name:   "feedback",
+				result: &api.ToolResult{Tool: "write", Outcome: api.ToolResultOutcomeRejected, Feedback: []api.ToolFeedback{{Code: code}}},
+			},
+		}
+		for _, tc := range cases {
+			completion, err := p.Complete(context.Background(), modelcall.CompletionRequest{
+				Messages: []api.Message{
+					{Role: api.MessageRoleUser, Content: "implement the change"},
+					{Role: api.MessageRoleTool, Content: "rejected", ToolResult: tc.result},
+				},
+				Tools: verifyTools,
+			})
+			testutil.FailErr(t, "Complete", err)
+			if len(completion.ToolCalls) != 1 || completion.ToolCalls[0].Name != "verify" {
+				t.Fatalf("%s: tool calls = %+v want verify", tc.name, completion.ToolCalls)
+			}
+		}
+	})
+
+	t.Run("identical text in unrelated user or tool content does not trigger verify", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			messages []api.Message
+		}{
+			{
+				name: "user prompt mentioning policy code",
+				messages: []api.Message{
+					{Role: api.MessageRoleUser, Content: "implement " + proseHold},
+				},
+			},
+			{
+				name: "second user prompt repeating code text",
+				messages: []api.Message{
+					{Role: api.MessageRoleUser, Content: "implement the change"},
+					{Role: api.MessageRoleUser, Content: proseHold},
+				},
+			},
+			{
+				name: "tool output containing policy code prose",
+				messages: []api.Message{
+					{Role: api.MessageRoleUser, Content: "implement the change"},
+					{Role: api.MessageRoleTool, Content: proseHold, ToolResult: &api.ToolResult{Tool: "read", Outcome: api.ToolResultOutcomeCompleted}},
+				},
+			},
+			{
+				name: "withdrawn host repair guidance",
+				messages: []api.Message{
+					{Role: api.MessageRoleUser, Content: "implement the change"},
+					{
+						Role:         api.MessageRoleUser,
+						Origin:       api.MessageOriginHost,
+						Authority:    api.ContentAuthoritySystem,
+						Visibility:   api.MessageVisibilityInternal,
+						Kind:         api.MessageKindCoordinatorGuidance,
+						HostSignalID: api.RepairSignal(api.ToolFeedback{Code: code}),
+						DraftStatus:  api.DraftStatusWithdrawn,
+						Content:      proseHold,
+					},
+				},
+			},
+		}
+		for _, tc := range cases {
+			completion, err := p.Complete(context.Background(), modelcall.CompletionRequest{
+				Messages: tc.messages,
+				Tools:    verifyTools,
+			})
+			testutil.FailErr(t, "Complete", err)
+			if len(completion.ToolCalls) != 0 {
+				t.Fatalf("%s: unexpected tool calls %+v", tc.name, completion.ToolCalls)
+			}
+		}
+	})
 }
 
 func TestMockProviderStream(t *testing.T) {

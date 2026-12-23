@@ -10,7 +10,7 @@ import (
 
 func TestVerificationFailureDoesNotDowngradeDeliveredWork(t *testing.T) {
 	proof := workercompletion.WorkerCompletionProof{
-		ChangedPaths: []string{"material"}, SourceRevision: "content", SourceRootDigest: "root",
+		ChangedPaths: []string{"material"}, Changed: &api.ChangedPathSummary{Files: 1, Sample: []string{"material"}}, SourceRevision: "content", SourceRootDigest: "root",
 		Verification: &verification.Assessment{Method: verification.Blocked, Reason: "Required service is unavailable."},
 	}
 	report := workercompletion.EnrichWorkerCompletionReport(workercompletion.WorkerCompletionReport{LegStatus: "complete"}, proof, "complete")
@@ -34,7 +34,7 @@ func TestVerificationTerminalJoinReplacesLaunchWithoutDuplication(t *testing.T) 
 }
 
 func TestVerificationLatestFailureRemainsVisible(t *testing.T) {
-	proof := workercompletion.WorkerCompletionProof{ChangedPaths: []string{"material"}, SourceRevision: "content", SourceRootDigest: "root",
+	proof := workercompletion.WorkerCompletionProof{ChangedPaths: []string{"material"}, Changed: &api.ChangedPathSummary{Files: 1, Sample: []string{"material"}}, SourceRevision: "content", SourceRootDigest: "root",
 		InvocationReceipts: []workercompletion.WorkerInvocationReceipt{
 			{ID: "old", Tool: "verify", Command: "check  all", Status: api.InvocationStatusCompleted, Verdict: "passed", SourceRevision: "content", SourceRootDigest: "root"},
 			{ID: "latest", Tool: "verify", Command: "check all", Status: api.InvocationStatusCompleted, Verdict: "failed", SourceRevision: "content", SourceRootDigest: "root"},
@@ -48,7 +48,7 @@ func TestVerificationLatestFailureRemainsVisible(t *testing.T) {
 
 func TestVerificationOrdinaryCommandIsNotCheckEvidence(t *testing.T) {
 	declared := ""
-	proof := workercompletion.WorkerCompletionProof{DeclaredCommand: &declared, ChangedPaths: []string{"material"}, SourceRevision: "content", SourceRootDigest: "root",
+	proof := workercompletion.WorkerCompletionProof{DeclaredCommand: &declared, ChangedPaths: []string{"material"}, Changed: &api.ChangedPathSummary{Files: 1, Sample: []string{"material"}}, SourceRevision: "content", SourceRootDigest: "root",
 		InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{ID: "ordinary", Tool: "command", Command: "inspect-state", Status: api.InvocationStatusCompleted, Verdict: "passed", SourceRevision: "content", SourceRootDigest: "root"}},
 	}
 	status, _, _ := workercompletion.SourceEvidenceView(proof)

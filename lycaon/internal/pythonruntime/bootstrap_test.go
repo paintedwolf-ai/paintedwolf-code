@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -85,6 +86,7 @@ func TestHostLifecycleRejectsAbruptZeroExit(t *testing.T) {
 	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
 		WasmBytes:           wasmFreshCounterModule(),
 		UseTrustedBootstrap: true,
+		WorkspaceMount:      "/test-ws",
 	})
 	testutil.FailErr(t, "new wazero runtime with trusted bootstrap", err)
 	defer rt.Close(ctx)
@@ -111,7 +113,8 @@ func TestHostLifecycleRejectsAbruptZeroExit(t *testing.T) {
 func TestExecuteHandlesSettlementConflictsAndPartialFailure(t *testing.T) {
 	ctx := context.Background()
 	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
-		WasmBytes: wasmFreshCounterModule(),
+		WasmBytes:      wasmFreshCounterModule(),
+		WorkspaceMount: "/test-ws",
 	})
 	testutil.FailErr(t, "new wazero runtime", err)
 	defer rt.Close(ctx)
@@ -139,8 +142,8 @@ func TestExecuteHandlesSettlementConflictsAndPartialFailure(t *testing.T) {
 		if res.CleanCompletion {
 			t.Fatal("expected CleanCompletion=false when SettlementReport has conflicts")
 		}
-		if res.Stop == nil || res.Stop.Code != StopRevisionConflict {
-			t.Fatalf("expected StopRevisionConflict, got %+v", res.Stop)
+		if res.Stop == nil || res.Stop.Code != policycode.CommandRevisionConflict {
+			t.Fatalf("expected policycode.CommandRevisionConflict, got %+v", res.Stop)
 		}
 	})
 

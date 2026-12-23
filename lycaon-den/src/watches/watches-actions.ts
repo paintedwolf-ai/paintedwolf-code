@@ -128,8 +128,9 @@ export async function runProjectStandingWatchNowAction(
   client: LycaonClient,
   projectId: string,
   watchId: string,
+  revision: number,
 ): Promise<WatchRun> {
-  const run = await client.runStandingWatchNow(projectId, watchId);
+  const run = await client.runStandingWatchNow(projectId, watchId, { revision });
   void refreshProjectWatches(client, projectId);
   return run;
 }
@@ -138,7 +139,8 @@ export async function deleteProjectStandingWatchAction(
   client: LycaonClient,
   projectId: string,
   watchId: string,
+  revision: number,
 ): Promise<void> {
-  await client.deleteStandingWatch(projectId, watchId);
+  await client.deleteStandingWatch(projectId, watchId, revision);
   removeStandingWatchFromStore(projectId, watchId);
 }

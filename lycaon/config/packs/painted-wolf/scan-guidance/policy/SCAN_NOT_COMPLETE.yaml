@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - command
-requires_facts: [paintedwolf.rejection_code, paintedwolf.scan_id, paintedwolf.status, paintedwolf.scan_wait_command]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.scan_id, paintedwolf.scan_wait_command, paintedwolf.status]
 when: paintedwolf.rejection_code == "SCAN_NOT_COMPLETE"
 effect: block
 x-paintedwolf-category: recoverable

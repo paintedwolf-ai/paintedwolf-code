@@ -179,12 +179,12 @@ func (r *grepRun) selectRecords(label string, reader io.Reader, maxBytes int64, 
 		if !errors.As(err, &budget) {
 			return err
 		}
-		if r.multiFile && recordStop(budget.Resource) {
+		if r.multiFile && inv.owners.recordStop(budget.Resource) {
 			return r.stopInput(label, budget, selectedHere, linesEmitted)
 		}
 		inv.warn(false, "%s: search limit %s exceeded (maximum %d, observed %d)", label, budget.Resource, budget.Maximum, budget.Observed)
-		if recordStop(budget.Resource) {
-			return &grepRecordStop{budget: budget, path: label, literal: r.matcher.Literal()}
+		if inv.owners.recordStop(budget.Resource) {
+			return &grepRecordStop{budget: budget, path: label, literal: r.matcher.Literal(), memory: inv.owners.memoryStop(budget.Resource)}
 		}
 		return err
 	}

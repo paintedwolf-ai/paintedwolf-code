@@ -204,7 +204,7 @@ func (b *rootBinder) versionRetained(ctx context.Context, versionID, relPath str
 	if err != nil {
 		return false, fmt.Errorf("read version %s: %w", versionID, err)
 	}
-	return ver.State == "content" &&
+	return ver.State == api.SourceVersionStateContent &&
 		(ver.RootID == "" || ver.RootID == b.cfg.Root.ID) &&
 		(relPath == "" || ver.Path == "" || ver.Path == relPath), nil
 }

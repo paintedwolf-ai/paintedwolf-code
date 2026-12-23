@@ -9,15 +9,14 @@ import (
 
 // LaneSyncTool reports whether toolName is an inline survey tool or operation.
 func LaneSyncTool(toolName string) bool {
-	toolName = strings.TrimSpace(strings.ToLower(toolName))
-	if toolName == "command" || strings.HasPrefix(toolName, "pack_") {
+	if toolcontract.IsClass(toolName, toolcontract.ClassInlineSurvey) {
 		return true
 	}
-	contract, ok := toolcontract.Lookup(toolName)
+	contract, ok := toolcontract.Lookup(strings.TrimSpace(strings.ToLower(toolName)))
 	if !ok || contract.Lifecycle != toolcontract.LifecycleReadOnly {
 		return false
 	}
-	return contract.Owner == "filesystem" || contract.Owner == "git"
+	return contract.Owner == toolcontract.OwnerFilesystem || contract.Owner == toolcontract.OwnerGit
 }
 
 // LaneSyncTools filters visible inline survey tools.

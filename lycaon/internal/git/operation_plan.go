@@ -133,13 +133,13 @@ func (p *operationPlan) merge(ctx context.Context, dir string) error {
 			p.args = append(p.args, "--no-commit")
 		}
 		p.args = append(p.args, "-m", message, "--end-of-options", source)
-	case "continue":
+	case actionContinue:
 		p.stage = r.Paths
 		p.args = []string{"commit", "--no-edit"}
 		if r.Message != "" {
 			p.args = append(p.args, "-m", r.Message)
 		}
-	case "abort":
+	case actionAbort:
 		p.args = []string{"merge", "--abort"}
 	default:
 		return operationRefusal("invalid_merge_action")

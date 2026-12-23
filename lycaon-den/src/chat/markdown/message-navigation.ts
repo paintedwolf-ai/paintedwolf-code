@@ -3,6 +3,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { NavigationReference } from "../../api/types.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
 import { buildProseNavigationIndex, type ProseNavigationIndex } from "./prose-navigation-index.ts";
+import { NAVIGATION_STATUS } from "../../api/vocab.generated.ts";
 
 export async function navigationContentHash(source: string): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
@@ -27,7 +28,7 @@ export function createMessageNavigation(props: Props, active: () => boolean) {
     source: () => {
       const { client, sessionId, messageId, navigation } = props;
       if (!active() || !client || !sessionId || !messageId || !navigation) return null;
-      if (![...navigation.references.values()].some((ref) => ref.status === "pending")) return null;
+      if (![...navigation.references.values()].some((ref) => ref.status === NAVIGATION_STATUS.PENDING)) return null;
       return { client, sessionId, messageId, content: content(), key: scope() };
     },
     load: async (source, signal) => {

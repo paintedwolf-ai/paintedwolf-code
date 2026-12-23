@@ -36,6 +36,27 @@ type Dep struct {
 var gemLineRE = regexp.MustCompile(`^\s*gem\s+['"]([^'"]+)['"]`)
 var cpanfileRequiresRE = regexp.MustCompile(`(?m)^\s*requires\s*(?:\(\s*)?['"]([^'"]+)['"]`)
 
+// manifestParser reads one dependency manifest kind.
+type manifestParser struct {
+	ecosystem string
+	parse     func(data []byte, add func(string))
+}
+
+// manifestParsers are the dependency manifests discovery finds, by basename,
+// with the parser that reads each.
+var manifestParsers = map[string]manifestParser{
+	"go.mod":           {EcosystemGo, parseGoMod},
+	"package.json":     {EcosystemNPM, parsePackageJSON},
+	"Cargo.toml":       {EcosystemCargo, parseCargoToml},
+	"pyproject.toml":   {EcosystemPyPI, parsePyProject},
+	"requirements.txt": {EcosystemPyPI, parseRequirements},
+	"Gemfile":          {EcosystemRubyGems, parseGemfile},
+	"composer.json":    {EcosystemComposer, parseComposerJSON},
+	"cpanfile":         {EcosystemMetaCPAN, parseCPANFile},
+	"META.json":        {EcosystemMetaCPAN, func(data []byte, add func(string)) { parseCPANMeta(data, false, add) }},
+	"META.yml":         {EcosystemMetaCPAN, func(data []byte, add func(string)) { parseCPANMeta(data, true, add) }},
+}
+
 // depsFromManifests extracts deduplicated dependencies from discovered
 // manifest paths under root, bounded to StackMaxDeps.
 func depsFromManifests(root string, relPaths []string) []Dep {
@@ -61,27 +82,8 @@ func depsFromManifests(root string, relPaths []string) []Dep {
 		if err != nil {
 			continue
 		}
-		switch base {
-		case "go.mod":
-			parseGoMod(data, addFor(EcosystemGo))
-		case "package.json":
-			parsePackageJSON(data, addFor(EcosystemNPM))
-		case "Cargo.toml":
-			parseCargoToml(data, addFor(EcosystemCargo))
-		case "pyproject.toml":
-			parsePyProject(data, addFor(EcosystemPyPI))
-		case "requirements.txt":
-			parseRequirements(data, addFor(EcosystemPyPI))
-		case "Gemfile":
-			parseGemfile(data, addFor(EcosystemRubyGems))
-		case "composer.json":
-			parseComposerJSON(data, addFor(EcosystemComposer))
-		case "cpanfile":
-			parseCPANFile(data, addFor(EcosystemMetaCPAN))
-		case "META.json":
-			parseCPANMeta(data, false, addFor(EcosystemMetaCPAN))
-		case "META.yml":
-			parseCPANMeta(data, true, addFor(EcosystemMetaCPAN))
+		if manifest, ok := manifestParsers[base]; ok {
+			manifest.parse(data, addFor(manifest.ecosystem))
 		}
 	}
 	return out

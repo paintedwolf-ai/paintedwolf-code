@@ -37,6 +37,7 @@ import { costChipView } from "../../cost/cost-format.ts";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
 import type { ProjectRoot } from "../../api/types.ts";
+import { COST_ESTIMATE_COVERAGE } from "../../api/vocab.generated.ts";
 import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
 import {
   SPEND_CEILING_WARN_RATIO,
@@ -51,6 +52,7 @@ import { TrustPopoverBody } from "../trust/TrustPopover.tsx";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import { CostSummaryPanel } from "./CostSummaryPanel.tsx";
 import { AnchoredSurface } from "../primitives/AnchoredSurface.tsx";
+import { APPROVAL_FIELD_SOURCE } from "../../api/vocab.generated.ts";
 
 type PopoverId = "trust" | "model" | "posture" | "cost";
 
@@ -200,12 +202,20 @@ export function ComposerStatusChips(props: Props) {
   const approvals = () => approvalsQuery.value() ?? null;
   const posture = () => approvals()?.approval_posture ?? null;
   const approvalsOff = () => approvals()?.never_ask === true;
-  const approvalsLabel = () =>
-    approvalsQuery.error() ? "Unavailable" : approvalsOff() ? "Off" : postureLabel(posture() ?? undefined);
+  const savedPostureLabel = () => {
+    const current = posture();
+    return current === null ? "" : postureLabel(current);
+  };
+  const approvalsLabel = () => {
+    if (approvalsQuery.error()) return "Unavailable";
+    if (approvalsOff()) return "Off";
+    const current = posture();
+    return current === null ? "Loading…" : postureLabel(current);
+  };
   const postureFromProject = () =>
-    approvals()?.field_sources?.approval_posture === "override";
+    approvals()?.field_sources?.approval_posture === APPROVAL_FIELD_SOURCE.OVERRIDE;
   const approvalsRestoredByProject = () =>
-    approvals()?.field_sources?.never_ask === "override" && !approvalsOff();
+    approvals()?.field_sources?.never_ask === APPROVAL_FIELD_SOURCE.OVERRIDE && !approvalsOff();
   const postureCard = () =>
     APPROVAL_POSTURE_CARDS.find((card) => card.id === posture());
 
@@ -411,7 +421,7 @@ export function ComposerStatusChips(props: Props) {
           onClick={() => toggle("cost")}
         >
           {/* The hollow dot marks incomplete pricing. */}
-          <Show when={costView()?.coverage === "lower_bound"}>
+          <Show when={costView()?.coverage === COST_ESTIMATE_COVERAGE.LOWER_BOUND}>
             <span class="den-status-chip__dot" role="img" aria-label="Lower bound" />
           </Show>
           <span class="den-status-chip__label" aria-label={costView()?.label ? undefined : "Estimated cost unavailable"}>{costView()?.label ?? ""}</span>
@@ -557,7 +567,7 @@ export function ComposerStatusChips(props: Props) {
               when={!approvalsOff()}
               fallback={
                 <p class="den-status-popover__hint">
-                  The advanced disable switch is active. Your {postureLabel(posture() ?? undefined)} level remains saved but is not applying.
+                  The advanced disable switch is active. Your {savedPostureLabel()} level remains saved but is not applying.
                 </p>
               }
             >

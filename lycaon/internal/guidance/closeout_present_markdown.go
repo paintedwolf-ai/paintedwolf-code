@@ -8,14 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/citationmd"
 )
 
-// PresentMarkdownEmbedCode marks visual IDs embedded directly in markdown.
-const PresentMarkdownEmbedCode = "PRESENT_MARKDOWN_EMBED"
-
-// PresentImageUnobservedCode marks an image whose source is neither a visual
-// artifact nor a URL the evidence observed: a remote or data URL the body
-// presents as if it were a capture.
-const PresentImageUnobservedCode = "PRESENT_IMAGE_UNOBSERVED"
-
 // closeoutArtifactUUID matches an artifact store id.
 var closeoutArtifactUUID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 

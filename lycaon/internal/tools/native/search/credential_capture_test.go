@@ -25,3 +25,5 @@ func TestCapturingInputDoesNotReportAttributedDelivery(t *testing.T) {
 	h.tc.Effects.CredentialFiles = noAttributedInputDelivery{}
 	h.exec("", "grep", "-F", "VISIBLE", ".env").expect(t, "filtered credential input", "VISIBLE=ok\n", "", 0)
 }
+
+func (noAttributedInputDelivery) RetryCoverage(string) {}

@@ -84,6 +84,10 @@ components:
         summarizer:
           $ref: cost.yaml#/components/schemas/CostBreakdown
           description: Summarizer utility calls (compaction, curate, commit draft, and similar).
+        cache_refresh:
+          x-go-pointer: true
+          $ref: cost.yaml#/components/schemas/CostBreakdown
+          description: Background prompt-cache refresh calls during host-managed waits.
     CostSummary:
       x-go-generate: true
       type: object
@@ -123,6 +127,10 @@ components:
         summarizer:
           $ref: cost.yaml#/components/schemas/CostBreakdown
           description: Summarizer utility calls (compaction, curate, commit draft, and similar).
+        cache_refresh:
+          x-go-pointer: true
+          $ref: cost.yaml#/components/schemas/CostBreakdown
+          description: Background prompt-cache refresh calls during host-managed waits.
         estimate_coverage:
           $ref: cost.yaml#/components/schemas/CostEstimateCoverage
         pricing_provenance:

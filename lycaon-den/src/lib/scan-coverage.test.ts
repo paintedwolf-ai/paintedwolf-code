@@ -147,4 +147,10 @@ describe("full scan projections", () => {
     expect(coverageChipState({ ...baseOverview, last_full: { assessment_id: "a1", requested_at: "t", coverage_status: "bounded", members: [] } })).toBe("bounded");
     expect(coverageChipState({ ...baseOverview, coverage_status: "partial" })).toBe("partial");
   });
+
+  it("handles an unknown full pass member phase explicitly", () => {
+    const unknownPhase: SecurityFullPassMember = { scanner_id: "sast", phase: "future_phase" as never };
+    expect(fullPassMemberStatus(unknownPhase)).toBe("Unknown");
+    expect(fullPassMemberReadout(unknownPhase)).toBe("");
+  });
 });

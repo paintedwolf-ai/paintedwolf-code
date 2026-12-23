@@ -19,12 +19,20 @@ func resolveCommit(ctx context.Context, dir, ref string) (string, error) {
 	}
 	if ctx.Err() == nil {
 		if validObjectID(ref) {
-			if kind, _, ok := readLooseGitObject(dir, ref); ok && kind == "commit" {
+			kind, _, ok, lErr := readLooseGitObject(dir, ref)
+			if lErr != nil {
+				return "", lErr
+			}
+			if ok && kind == "commit" {
 				return ref, nil
 			}
 		} else if ref == "HEAD" {
 			if state, err := readRepositoryMetadata(ctx, dir); err == nil && validObjectID(state.Head) {
-				if kind, _, ok := readLooseGitObject(dir, state.Head); ok && kind == "commit" {
+				kind, _, ok, lErr := readLooseGitObject(dir, state.Head)
+				if lErr != nil {
+					return "", lErr
+				}
+				if ok && kind == "commit" {
 					return state.Head, nil
 				}
 			}

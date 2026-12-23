@@ -1,0 +1,8 @@
+# ScanGuidanceSeverity — the compact severity scan guidance reports.
+name: ScanGuidanceSeverity
+description: The compact severity scan guidance reports; an error blocks the scan gate.
+go_const_prefix: ScanGuidanceSeverity
+values:
+  - id: error
+  - id: warning
+  - id: info

@@ -1,0 +1,17 @@
+# InventoryPhase: stored in source_inventory_state.phase.
+name: InventoryPhase
+go_package: lycaon/internal/sourceledger
+go_const_prefix: Inventory
+description: The project inventory lifecycle.
+groups:
+  recorded: A stored inventory row holds the phase; an uninitialized project has no row.
+values:
+  - id: uninitialized
+  - id: queued
+    groups: [recorded]
+  - id: scanning
+    groups: [recorded]
+  - id: ready
+    groups: [recorded]
+  - id: error
+    groups: [recorded]

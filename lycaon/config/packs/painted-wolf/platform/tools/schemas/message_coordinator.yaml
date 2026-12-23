@@ -1,4 +1,5 @@
 description: Tell your coordinator something while you keep working, such as evidence against your instructions or a finding that changes the plan. Set needs_reply when you want an answer; the coordinator is woken and its reply reaches you as a message. You never stop or wait here; use request_decision when you cannot proceed without an answer.
+path_arguments: []
 schema:
   type: object
   properties:

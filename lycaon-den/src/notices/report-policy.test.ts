@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LycaonApiError } from "../api/http.ts";
 import { clientNoticeError } from "./client-notices.ts";
+import { CLIENT_NOTICES, type ClientNoticeKind } from "./client-notices.generated.ts";
 import { shouldReportToNoticeRail } from "./report-policy.ts";
 import {
   BackendTransportError,
@@ -48,11 +49,10 @@ describe("shouldReportToNoticeRail", () => {
     expect(shouldReportToNoticeRail(err)).toBe(true);
   });
 
-  it("never reports client connectivity notices", () => {
-    expect(shouldReportToNoticeRail(clientNoticeError("offline"))).toBe(false);
-    expect(shouldReportToNoticeRail(clientNoticeError("fetch_failure"))).toBe(
-      false,
-    );
+  it("keeps a client notice off the rail exactly when its catalog entry declares connectivity", () => {
+    for (const kind of Object.keys(CLIENT_NOTICES) as ClientNoticeKind[]) {
+      expect(shouldReportToNoticeRail(clientNoticeError(kind)), kind).toBe(CLIENT_NOTICES[kind].connectivity !== true);
+    }
   });
 
   it("always reports structured API errors", () => {

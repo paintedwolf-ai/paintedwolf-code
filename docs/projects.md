@@ -61,7 +61,7 @@ Protected paths stay outside automatic observation and standing permissions. Inv
 
 ### Paths in command programs
 
-Each command program keeps its own working directory, starting in the session's folder; nothing carries to the next program. Command source does not expand `@`, so `npm install @acme/ui` keeps its meaning; folders are `$name` variables and scratch is `$scratch`. No path binding grants authority: the operation that uses a path checks it exactly as its absolute spelling. [Path addressing](tools.md#path-addressing) owns the details.
+Each command program and Python run keeps its own working directory, starting in the session's folder; nothing carries to the next program. Command source and Python code do not expand `@`, so `npm install @acme/ui` and `open("@types/index.d.ts")` keep their literal meaning; folders are `$name` variables (and `os.environ["name"]` in direct Python) and scratch is `$scratch`. No path binding grants authority: the operation that uses a path checks it exactly as its absolute spelling. [Path addressing](tools.md#path-addressing) owns the details.
 
 ### Root changes during a session
 

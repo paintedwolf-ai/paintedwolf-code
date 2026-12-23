@@ -16,17 +16,32 @@ import (
 
 const PolicyFilename = "history-retention.json"
 
-var classes = []string{"recordings", "checkpoints", "source_revisions", "scan_detail", "receipt_detail"}
+// History classes, as the retention policy and usage wire name them.
+const (
+	ClassRecordings      = "recordings"
+	ClassCheckpoints     = "checkpoints"
+	ClassSourceRevisions = "source_revisions"
+	ClassScanDetail      = "scan_detail"
+	ClassReceiptDetail   = "receipt_detail"
+)
+
+// classRules binds each class to its policy rule, in policy order.
+var classRules = []struct {
+	class string
+	rule  func(api.HistoryRetentionPolicy) api.HistoryRetentionRule
+}{
+	{ClassRecordings, func(p api.HistoryRetentionPolicy) api.HistoryRetentionRule { return p.Recordings }},
+	{ClassCheckpoints, func(p api.HistoryRetentionPolicy) api.HistoryRetentionRule { return p.Checkpoints }},
+	{ClassSourceRevisions, func(p api.HistoryRetentionPolicy) api.HistoryRetentionRule { return p.SourceRevisions }},
+	{ClassScanDetail, func(p api.HistoryRetentionPolicy) api.HistoryRetentionRule { return p.ScanDetail }},
+	{ClassReceiptDetail, func(p api.HistoryRetentionPolicy) api.HistoryRetentionRule { return p.ReceiptDetail }},
+}
 
 var ErrInvalidPolicy = errors.New("invalid history retention policy")
 
 func DefaultPolicy() api.HistoryRetentionPolicy {
 	forever := api.HistoryRetentionRule{Mode: "forever"}
 	return api.HistoryRetentionPolicy{Version: 1, Revision: 1, Recordings: forever, Checkpoints: forever, SourceRevisions: forever, ScanDetail: forever, ReceiptDetail: forever}
-}
-
-func rules(p api.HistoryRetentionPolicy) []api.HistoryRetentionRule {
-	return []api.HistoryRetentionRule{p.Recordings, p.Checkpoints, p.SourceRevisions, p.ScanDetail, p.ReceiptDetail}
 }
 
 func validatePolicy(p api.HistoryRetentionPolicy) (err error) {
@@ -38,22 +53,23 @@ func validatePolicy(p api.HistoryRetentionPolicy) (err error) {
 	if p.Version != 1 || p.Revision < 1 {
 		return errors.New("unsupported history retention policy version or revision")
 	}
-	for i, rule := range rules(p) {
+	for _, binding := range classRules {
+		rule := binding.rule(p)
 		switch rule.Mode {
 		case "forever":
 			if rule.MaxAgeDays != 0 || rule.MaxBytes != 0 {
-				return fmt.Errorf("%s: keep forever has no deletion limit", classes[i])
+				return fmt.Errorf("%s: keep forever has no deletion limit", binding.class)
 			}
 		case "max_age":
 			if rule.MaxAgeDays < 1 || rule.MaxAgeDays > 365000 || rule.MaxBytes != 0 {
-				return fmt.Errorf("%s: specify a positive age without a byte budget", classes[i])
+				return fmt.Errorf("%s: specify a positive age without a byte budget", binding.class)
 			}
 		case "max_bytes":
 			if rule.MaxBytes < 1 || rule.MaxAgeDays != 0 {
-				return fmt.Errorf("%s: specify a positive byte budget without an age", classes[i])
+				return fmt.Errorf("%s: specify a positive byte budget without an age", binding.class)
 			}
 		default:
-			return fmt.Errorf("%s: unsupported retention mode", classes[i])
+			return fmt.Errorf("%s: unsupported retention mode", binding.class)
 		}
 	}
 	return nil

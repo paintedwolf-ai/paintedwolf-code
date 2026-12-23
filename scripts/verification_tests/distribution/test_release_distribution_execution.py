@@ -246,7 +246,8 @@ class HaltPlanTests(unittest.TestCase):
         import subprocess
         import tempfile
         from pathlib import Path
-        rows = {(n, "stable"): {"bad": "2.0.0", "last_good": "1.0.0"} for n in [1, 2]}
+        rows = {(n, "stable"): {"generation": n, "channel": "stable", "action": "withdraw",
+                                "bad": "2.0.0", "last_good": "1.0.0"} for n in [1, 2]}
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             def run(command, **kwargs):
@@ -269,8 +270,9 @@ class HaltPlanTests(unittest.TestCase):
         fixture = json.loads(Path(__file__).resolve().parents[3].joinpath("lycaon-den/src-tauri/src/update_service/fixtures/signed-feed.json").read_text())
         registry = load_registry()
         registry["generations"][0]["feed_public_key"] = fixture["feed_public_key"]
-        rows = {(1, "stable"): {"generation": 1, "channel": "stable", "bad": "1.3.0", "last_good": "1.2.3"}}
-        plan = {"source_generation": 1, "feeds": list(rows.values())}
+        historic = {"generation": 1, "channel": "stable", "bad": "1.3.0", "last_good": "1.2.3"}
+        plan = {"source_generation": 1, "feeds": [historic]}
+        rows = {(1, "stable"): self.plan.feed_row(historic)}
         manifest = {"version": "1.2.3", "update_keys": release_binding(registry, "1.2.3")}
         before = {"version": "1.3.0"}
         with tempfile.TemporaryDirectory() as tmp:

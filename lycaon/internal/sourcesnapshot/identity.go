@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -184,7 +185,7 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 		s.onCapture(ref.Abs)
 	}
 	for range maxFileCaptureAttempts {
-		obs, err := hashFile(ctx, ref.Abs, info)
+		obs, err := hashFile(ctx, base.rootPath, ref.Path, info)
 		switch {
 		case errors.Is(err, errChanged):
 			base.reads++
@@ -197,6 +198,12 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 			}
 			if !info.Mode().IsRegular() {
 				return Entry{}, errSkipped
+			}
+			if info.Size() > maxHashBytes {
+				return Entry{
+					RootPath: base.rootPath, Path: ref.Path, Identity: IdentityStat,
+					Size: info.Size(), Mode: uint32(info.Mode()), ModifiedNS: info.ModTime().UnixNano(),
+				}, nil
 			}
 			continue
 		case os.IsNotExist(err):
@@ -216,9 +223,47 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 	return Entry{}, errUnstable
 }
 
+// openConfinedRegular opens rel confined to rootPath without following symlinks,
+// rejecting the file if its opened metadata no longer matches the prior stat (before).
+func openConfinedRegular(rootPath, rel string, before os.FileInfo) (*os.File, error) {
+	if before == nil || !before.Mode().IsRegular() || before.Size() < 0 {
+		return nil, errChanged
+	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	relPath := filepath.FromSlash(rel)
+	linfo, err := root.Lstat(relPath)
+	if err != nil {
+		return nil, err
+	}
+	if !linfo.Mode().IsRegular() {
+		return nil, errChanged
+	}
+	file, err := root.Open(relPath)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(linfo, opened) || !sameFileVersion(before, opened) {
+		_ = file.Close()
+		return nil, errChanged
+	}
+	return file, nil
+}
+
 // hashFile computes both digests in one pass and rejects concurrent changes.
-func hashFile(ctx context.Context, abs string, before os.FileInfo) (observation, error) {
-	file, err := os.Open(abs)
+func hashFile(ctx context.Context, rootPath, rel string, before os.FileInfo) (observation, error) {
+	if before == nil || !before.Mode().IsRegular() || before.Size() < 0 || before.Size() > maxHashBytes {
+		return observation{}, errChanged
+	}
+	file, err := openConfinedRegular(rootPath, rel, before)
 	if err != nil {
 		return observation{}, err
 	}
@@ -226,7 +271,8 @@ func hashFile(ctx context.Context, abs string, before os.FileInfo) (observation,
 	digest := sha256.New()
 	// The blob header includes the expected byte count.
 	gitSHA1 := sourceblob.GitBlobSHA1(before.Size())
-	copied, err := io.Copy(io.MultiWriter(digest, gitSHA1), contextio.Reader{Context: ctx, Source: file})
+	limited := io.LimitReader(contextio.Reader{Context: ctx, Source: file}, before.Size()+1)
+	copied, err := io.Copy(io.MultiWriter(digest, gitSHA1), limited)
 	if err != nil {
 		return observation{}, err
 	}

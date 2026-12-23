@@ -41,7 +41,7 @@ func TestResolveCitationAbsAllowsDotsInsideFilename(t *testing.T) {
 	if _, _, ok := evidence.ResolveCitationAbs(dir, "../outside"); ok {
 		t.Fatal("parent traversal accepted")
 	}
-	if got := evidence.NormalizeResolvePath("", name); got != name {
+	if got := evidence.NormalizeResolvePath(evidence.CitationRoots{}, name); got != name {
 		t.Fatalf("NormalizeResolvePath = %q want %q", got, name)
 	}
 }

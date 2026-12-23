@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -20,12 +21,12 @@ import (
 )
 
 func TestRejectReturnsToolReject(t *testing.T) {
-	err := Reject("JQ_TIMEOUT", map[string]any{"query": "."})
+	err := Reject(policycode.JqTimeout, map[string]any{"query": "."})
 	var rej *toolrejection.ToolReject
 	if !errors.As(err, &rej) {
 		t.Fatalf("got %T, want *toolrejection.ToolReject", err)
 	}
-	if rej.Code != "JQ_TIMEOUT" {
+	if rej.Code != policycode.JqTimeout {
 		t.Fatalf("Code = %q", rej.Code)
 	}
 	if rej.Data["query"] != "." {
@@ -34,7 +35,7 @@ func TestRejectReturnsToolReject(t *testing.T) {
 }
 
 func TestRejectNilDataIsEmptyMap(t *testing.T) {
-	err := Reject("JQ_PATH_REQUIRED", nil)
+	err := Reject(policycode.JqPathRequired, nil)
 	var rej *toolrejection.ToolReject
 	if !errors.As(err, &rej) {
 		t.Fatal("expected ToolReject")
@@ -49,7 +50,7 @@ func TestResolvePathRejectsDotDot(t *testing.T) {
 	b := testBoundary(t)
 	_, err := ResolvePath(context.Background(), b, testCtx(dir), "../etc/passwd")
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "SURVEY_PATH_ESCAPE" {
+	if !errors.As(err, &rej) || rej.Code != policycode.SurveyPathEscape {
 		t.Fatalf("err = %v, want SURVEY_PATH_ESCAPE", err)
 	}
 }

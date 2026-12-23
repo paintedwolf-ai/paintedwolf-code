@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -228,7 +229,7 @@ func TestSharedFindingsTransactionBoundariesF25(t *testing.T) {
 	}
 	_, err = writerConn.Execute("COMMIT", shell.Parameters{})
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "FINDING_UNGROUNDED" {
+	if !errors.As(err, &rej) || rej.Code != policycode.FindingUngrounded {
 		t.Fatalf("COMMIT with unobserved ref: err=%v, want FINDING_UNGROUNDED", err)
 	}
 	_, _ = writerConn.Execute("ROLLBACK", shell.Parameters{})

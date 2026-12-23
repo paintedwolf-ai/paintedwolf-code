@@ -2,13 +2,14 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -303,7 +304,7 @@ func TestInvokeRejectsUnencodableArgsWithoutSchema(t *testing.T) {
 	})
 	executor := NewExecutor(nil, reg, "implement")
 	args := map[string]any{"invalid": make(chan int)}
-	if reject := executor.validateInvocation(t.Context(), "untyped_tool", "implement", args, &tools.ToolContext{}); reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject := executor.validateInvocation(t.Context(), "untyped_tool", "implement", args, &tools.ToolContext{}); reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("unencodable arguments received wrong rejection: %+v", reject)
 	}
 	_, err := executor.Invoke(t.Context(), "untyped_tool", args, tools.ToolContext{})
@@ -336,7 +337,7 @@ func TestValidateToolArgsEnforcesAdditionalProperties(t *testing.T) {
 
 func TestInvalidHostSchemaDoesNotBlameArguments(t *testing.T) {
 	reject := tools.ValidateCallArguments("fixture", map[string]any{}, map[string]any{"type": "not-a-json-schema-type"}, tools.ToolContext{})
-	if reject == nil || reject.Code != toolrejection.ToolOwnerFailedCode || reject.ArgumentValidation {
+	if reject == nil || reject.Code != policycode.ToolOwnerFailed || reject.ArgumentValidation {
 		t.Fatalf("[OAR-FACT-10] invalid host schema was classified as an argument failure: %#v", reject)
 	}
 }
@@ -356,7 +357,7 @@ func TestValidateCallArgumentsIntrospectionMisnestedField(t *testing.T) {
 		"host_resources": []any{"colima"},
 	}
 	reject := tools.ValidateCallArguments("command", args, meta.ArgsSchema, tools.ToolContext{})
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected TOOL_ARGS_INVALID, got: %#v", reject)
 	}
 	assertMisplaced(t, reject.Data, []string{"host_resources"}, "", "capability_request")
@@ -393,7 +394,7 @@ func TestValidateCallArgumentsIntrospectionStringifiedJSON(t *testing.T) {
 		"host_resources": "[\"colima\"]",
 	}
 	reject := tools.ValidateCallArguments("command", args, meta.ArgsSchema, tools.ToolContext{})
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected TOOL_ARGS_INVALID, got: %#v", reject)
 	}
 	if reject.Data["json_encoded"] != true || reject.Data["field"] != "host_resources" {
@@ -429,7 +430,7 @@ func TestArgumentValidationDoesNotGuessTimeoutUnits(t *testing.T) {
 		"timeout": 5000,
 	}
 	reject := tools.ValidateCallArguments("command", args, meta.ArgsSchema, tools.ToolContext{})
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected TOOL_ARGS_INVALID, got: %#v", reject)
 	}
 	if reject.Data["did_you_mean"] != nil || reject.Data["replacement_args"] != nil {
@@ -457,7 +458,7 @@ func TestValidateCallArgumentsIntrospectionConflictKeys(t *testing.T) {
 		},
 	}
 	reject := tools.ValidateCallArguments("replace_lines", args, meta.ArgsSchema, tools.ToolContext{})
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected TOOL_ARGS_INVALID, got: %#v", reject)
 	}
 	conflicts, ok := reject.Data["conflict_keys"].([]string)
@@ -483,7 +484,7 @@ func TestValidateCallArgumentsIntrospectionMultipleMisnestedFields(t *testing.T)
 		"direct_ip":      map[string]any{},
 	}
 	reject := tools.ValidateCallArguments("command", args, meta.ArgsSchema, tools.ToolContext{})
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected TOOL_ARGS_INVALID, got: %#v", reject)
 	}
 	rep, ok := reject.Data["replacement_args"].(map[string]any)
@@ -525,7 +526,7 @@ func TestValidateCallArgumentsIntrospectionShortTypoNoFalsePositive(t *testing.T
 		"cat":     "dog",
 	}
 	reject := tools.ValidateCallArguments("command", args, meta.ArgsSchema, tools.ToolContext{})
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected TOOL_ARGS_INVALID, got: %#v", reject)
 	}
 	if didYouMean, ok := reject.Data["did_you_mean"]; ok && didYouMean != "" {
@@ -549,7 +550,7 @@ func TestValidateCallArgumentsIntrospectionUnknownJSONNotUnparsed(t *testing.T) 
 		"custom_opts": "[\"flag1\", \"flag2\"]",
 	}
 	reject := tools.ValidateCallArguments("command", args, meta.ArgsSchema, tools.ToolContext{})
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected TOOL_ARGS_INVALID, got: %#v", reject)
 	}
 	if reject.Data["json_encoded"] == true || reject.Data["json_malformed"] == true {
@@ -575,7 +576,7 @@ func TestValidateCallArgumentsIntrospectionNestedStringifiedJSON(t *testing.T) {
 		},
 	}
 	reject := tools.ValidateCallArguments("command", args, meta.ArgsSchema, tools.ToolContext{})
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected TOOL_ARGS_INVALID, got: %#v", reject)
 	}
 	if reject.Data["json_encoded"] != true || reject.Data["field"] != "capability_request.host_resources" {

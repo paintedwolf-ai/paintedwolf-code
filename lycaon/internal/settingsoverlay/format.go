@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -79,15 +81,28 @@ func CheckFormat(root string) error {
 	if strings.TrimSpace(root) == "" {
 		return nil
 	}
-	path := filepath.Join(Dir(root), BasenameIgnores)
-	if _, err := os.Lstat(path); err == nil {
-		if format < 3 {
-			return fmt.Errorf("%w: %s requires overlay_format: 3 in %s; review the ignore decisions and set that marker explicitly before loading or editing them", ErrFormatInvalid, path, FormatPath(root))
+	for _, name := range slices.Sorted(maps.Keys(formatMinimums)) {
+		path := filepath.Join(Dir(root), name)
+		if _, err := os.Lstat(path); err == nil {
+			if minimum := formatMinimums[name]; format < minimum {
+				return fmt.Errorf("%w: %s requires overlay_format: %d in %s; review its decisions and set that marker explicitly before loading or editing them", ErrFormatInvalid, path, minimum, FormatPath(root))
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("inspect overlay artifact %s: %w", path, err)
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("inspect overlay artifact %s: %w", path, err)
 	}
 	return nil
+}
+
+// formatMinimums are the overlay files that require at least an overlay
+// format when present.
+var formatMinimums = map[string]int{BasenameIgnores: 3}
+
+// FormatGatedFiles are the overlay basenames an invalid format marker blocks:
+// the marker file and every file with a format minimum. Writes to them repair
+// the overlay.
+func FormatGatedFiles() []string {
+	return append([]string{FormatFileName}, slices.Sorted(maps.Keys(formatMinimums))...)
 }
 
 // CheckFormats validates resolved overlay roots.

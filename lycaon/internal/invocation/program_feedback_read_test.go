@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -83,15 +84,15 @@ func TestProgramFeedbackTargetsRequestedIterationNotLastStoppedChild(t *testing.
 	f.start(t, earlier)
 	f.start(t, later)
 	for i, bound := range []toolcontract.BoundOperation{earlier, later} {
-		code := []string{"FIRST_OWNER_REFUSAL", "SECOND_OWNER_REFUSAL"}[i]
-		result := toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, StopCode: code, EffectCertainty: toolcontract.NoEffect, Evidence: toolcontract.OperationEvidence{Owner: "filesystem", Kind: "refusal"}}
-		testutil.FailErr(t, "settle actual independent iteration", f.recorder.SettleChild(t.Context(), bound.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: result, OwnerInvoked: true, DetailReference: "output:owner-refusal-" + code}))
+		code := []policycode.Code{policycode.ToolArgsInvalid, policycode.WritePathDenied}[i]
+		result := toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, StopCode: code, EffectCertainty: toolcontract.EffectNone, Evidence: toolcontract.OperationEvidence{Owner: "filesystem", Kind: "refusal"}}
+		testutil.FailErr(t, "settle actual independent iteration", f.recorder.SettleChild(t.Context(), bound.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: result, OwnerInvoked: true, DetailReference: "output:owner-refusal-" + code.String()}))
 	}
 	admission := feedbackAdmissionFunc(func(context.Context, int64) (func(), error) { return func() {}, nil })
 	lease, err := f.recorder.ReadProgramFeedback(t.Context(), f.session, f.program, earlier.Invocation().Identity.ExecutionID, 1, admission)
 	testutil.FailErr(t, "read exact earlier stopped iteration", err)
 	defer lease.Close()
-	if lease.Execution.ID != earlier.Invocation().Identity.ExecutionID || lease.Execution.StopCode != "FIRST_OWNER_REFUSAL" || !lease.Execution.OwnerInvoked {
+	if lease.Execution.ID != earlier.Invocation().Identity.ExecutionID || lease.Execution.StopCode != policycode.ToolArgsInvalid.String() || !lease.Execution.OwnerInvoked {
 		t.Fatalf("feedback substituted later loop child: %+v", lease.Execution)
 	}
 }
@@ -105,7 +106,7 @@ func TestProgramFeedbackBoundsNonzeroExecutions(t *testing.T) {
 		id := child.Invocation().Identity.ExecutionID
 		executions = append(executions, id)
 		testutil.FailErr(t, "settle child", f.recorder.SettleChild(t.Context(), id, toolcontract.ProgramChildSettlement{
-			Result: toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, OwnerInvoked: true, DetailReference: "output:child-detail",
+			Result: toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, OwnerInvoked: true, DetailReference: "output:child-detail",
 		}))
 	}
 	held := int64(0)
@@ -142,7 +143,7 @@ func TestProgramFeedbackAdmitsRetainedOutputPreviews(t *testing.T) {
 	f.start(t, child)
 	id := child.Invocation().Identity.ExecutionID
 	testutil.FailErr(t, "settle nonzero child", f.recorder.SettleChild(t.Context(), id, toolcontract.ProgramChildSettlement{
-		Result: toolcontract.ProducerResult{Status: 7, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, OwnerInvoked: true, DetailReference: "output:child-detail",
+		Result: toolcontract.ProducerResult{Status: 7, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, OwnerInvoked: true, DetailReference: "output:child-detail",
 	}))
 	admission := feedbackAdmissionFunc(func(context.Context, int64) (func(), error) { return func() {}, nil })
 	before, err := f.recorder.ReadProgramOutcomeFeedback(t.Context(), f.session, f.program, 1, admission)

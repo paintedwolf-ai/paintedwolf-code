@@ -3,9 +3,8 @@ id: COMMAND_OPERAND_INVALID
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.diagnostic_pre_evaluation, paintedwolf.parser_invalid_utf8, paintedwolf.parser_message, paintedwolf.parser_nul_byte, paintedwolf.parser_utf8_bom, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.source_column, paintedwolf.source_line]
 when: paintedwolf.rejection_code == "COMMAND_OPERAND_INVALID"
 effect: block

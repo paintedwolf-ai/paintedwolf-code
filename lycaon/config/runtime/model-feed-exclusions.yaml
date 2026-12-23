@@ -1,0 +1,14 @@
+# Model feed families that cannot hold a project conversation, matched exactly
+# on the feed's structured family field. A feed model in one of these
+# families is never offered as a conversation model, whatever its modality
+# metadata says. Every rule states its reason and evidence, as role
+# exclusions do (model-role-exclusions.yaml).
+rules:
+  - id: image
+    families: [dall-e, flux, gpt-image, ideogram, imagen, lucid, nano-banana, recraft, stable-diffusion, topazlabs]
+    reason: This model generates images rather than assistant responses.
+    evidence: The model feed lists an image generation family whose modality metadata can omit the image output.
+  - id: non-conversation
+    families: [codestral-embed, cohere-embed, gemini-embedding, lyria, mistral-embed, text-embedding, titan-embed]
+    reason: This model produces embeddings or music rather than assistant responses.
+    evidence: The model feed lists an embedding or music generation family.

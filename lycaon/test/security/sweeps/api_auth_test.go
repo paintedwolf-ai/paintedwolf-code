@@ -14,7 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -145,7 +146,7 @@ func TestCreateProjectAllowsAnyExistingDirectoryWhileActionGuardStaysFailClosed(
 	}
 
 	type refusal struct{ code, reason string }
-	secretStore := &refusal{isolation.CodeCapabilityRequestInvalid, confine.WriteRootCodeSecretStore}
+	secretStore := &refusal{policycode.SandboxCapabilityRequestInvalid.String(), confine.WriteRootCodeSecretStore}
 	cases := []struct {
 		name string
 		path string
@@ -170,7 +171,7 @@ func TestCreateProjectAllowsAnyExistingDirectoryWhileActionGuardStaysFailClosed(
 				t.Fatalf("%s: action refused with %s %v, want allowed", tc.name, reject.Code, reject.Data)
 			case tc.want != nil && reject == nil:
 				t.Fatalf("%s: action allowed, want %s %s", tc.name, tc.want.code, tc.want.reason)
-			case tc.want != nil && (reject.Code != tc.want.code || reject.Data["reason"] != tc.want.reason):
+			case tc.want != nil && (reject.Code.String() != tc.want.code || reject.Data["reason"] != tc.want.reason):
 				t.Fatalf("%s: refusal = %s %v, want %s %s", tc.name, reject.Code, reject.Data["reason"], tc.want.code, tc.want.reason)
 			}
 		})

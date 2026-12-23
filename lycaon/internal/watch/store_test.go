@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -20,8 +21,8 @@ func openTestWatchStore(t *testing.T) (*Store, *testutil.FakeClock, db.Handle, O
 	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "session-2", testdbseed.DefaultProjectID)
 	clock := testutil.NewFakeClock(time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC))
-	store := NewStore(database, clock)
-	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
+	store := NewStore(database, clock, ProjectRootAuthority(database))
+	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clock, database, owner
 }
 
@@ -173,7 +174,7 @@ func TestCrashRecoveryTieBreakingAndLegacyWaitsIntact(t *testing.T) {
 
 	// Simulate restart after dueTogether: handle w1 expiry beats call timeout, and w2 remains active.
 	clock.Set(dueTogether.Add(time.Second))
-	restarted := NewStore(database, clock)
+	restarted := NewStore(database, clock, ProjectRootAuthority(database))
 	var settled []wokeLease
 	restarted.SetLeaseWakeHandler(func(_ context.Context, lease awaitstore.Lease, winner awaitstore.Condition) {
 		settled = append(settled, wokeLease{lease: lease, winner: winner})
@@ -183,7 +184,7 @@ func TestCrashRecoveryTieBreakingAndLegacyWaitsIntact(t *testing.T) {
 	if len(settled) != 1 || settled[0].lease.ID != parked.Lease.ID {
 		t.Fatalf("expected 1 settled lease, got %+v", settled)
 	}
-	if settled[0].winner.Kind != ConditionWatchMatch || settled[0].winner.Outcome != string(OutcomeExpired) {
+	if settled[0].winner.Kind != ConditionWatchMatch || settled[0].winner.Outcome != awaitstore.OutcomeExpired {
 		t.Fatalf("expected handle expiry to beat timeout, got %+v", settled[0].winner)
 	}
 	if !strings.Contains(settled[0].winner.Report, `"watch-2"`) {
@@ -230,11 +231,41 @@ func TestCancelIdempotencyInspectAndReplacementProtection(t *testing.T) {
 	}
 
 	// Unowned handle from session-2 is refused.
-	otherOwner := Owner{ProjectID: owner.ProjectID, SessionID: "session-2"}
+	otherOwner := Owner{Kind: OwnerSession, ProjectID: owner.ProjectID, SessionID: "session-2"}
 	_, err = store.Inspect(t.Context(), otherOwner, rcpt.Handle)
 	var unknown *UnknownHandleError
 	if !errors.As(err, &unknown) {
 		t.Fatalf("expected UnknownHandleError for other session, got %v", err)
 	}
 	_ = clock
+}
+
+func TestProcessWatchEvidenceIsIndependentOfRegistrationTiming(t *testing.T) {
+	t.Parallel()
+	for _, done := range []bool{false, true} {
+		store, _, _, owner := openTestWatchStore(t)
+		fact := ProcessCompletionFact{Handle: "cmd-1", Outcome: "satisfied", Code: "exit", Report: "exit=0"}
+		store.SetProcessLookup(func(context.Context, string, string) (ProcessCompletionFact, bool, error) {
+			return fact, done, nil
+		})
+		rcpt, err := store.Register(t.Context(), RegisterRequest{
+			Owner:      owner,
+			Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{fact.Handle}}},
+		})
+		testutil.FailErr(t, "register watch", err)
+		if !done {
+			_, err := store.RecordProcessDone(t.Context(), owner.SessionID, fact)
+			testutil.FailErr(t, "complete after registration", err)
+		}
+		got, err := store.SelectOrPark(t.Context(), SelectRequest{Owner: owner, Handles: []string{rcpt.Handle}})
+		testutil.FailErr(t, "select completion", err)
+		if len(got.Matches) != 1 || got.Matches[0].OccurrenceID != "process_done:"+fact.Handle {
+			t.Fatalf("completed before registration=%t, matches=%+v", done, got.Matches)
+		}
+		var fields map[string]string
+		testutil.FailErr(t, "decode evidence", json.Unmarshal(got.Matches[0].Evidence, &fields))
+		if fields["handle"] != fact.Handle || fields["code"] != fact.Code || fields["report"] != fact.Report || fields["outcome"] != string(fact.Outcome) || fields["kind"] != ConditionProcessDone {
+			t.Errorf("completed before registration=%t, evidence=%v", done, fields)
+		}
+	}
 }

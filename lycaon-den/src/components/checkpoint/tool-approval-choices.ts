@@ -10,6 +10,7 @@ import {
   pathSubjectsSummary,
   splitCanonicalPath,
 } from "./path-access-model.ts";
+import { APPROVAL_OPTION_KIND, APPROVAL_OPTION_RUNG } from "../../api/vocab.generated.ts";
 
 export function useToolApprovalChoices(props: ApprovalCardProps) {
   const copy = APPROVALS_COPY.card;
@@ -85,11 +86,11 @@ export function useToolApprovalChoices(props: ApprovalCardProps) {
   });
   const optionMeta = (option: ApprovalOption): string => {
     const subjects = pathSubjects();
-    if (subjects.length === 0 || option.kind === "quiet") {
+    if (subjects.length === 0 || option.kind === APPROVAL_OPTION_KIND.QUIET) {
       return option.coverage;
     }
     const summary = pathSubjectsSummary(subjects, pathRungs());
-    return option.rung === "device" ? `${summary}, in any project` : summary;
+    return option.rung === APPROVAL_OPTION_RUNG.DEVICE ? `${summary}, in any project` : summary;
   };
   const primaryLabel = createMemo(() => {
     const option = recommended();

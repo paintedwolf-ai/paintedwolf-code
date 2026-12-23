@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +18,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -27,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -348,14 +350,43 @@ func TestDirectPythonToolSchemaAndValidation(t *testing.T) {
 	if strings.TrimSpace(os.Getenv(portablepython.EnvImageDir)) != "" {
 		svc := newRealPortablePythonService(t)
 		rt.Commands.SetPortablePython(svc)
+		wsDir := t.TempDir()
+		liveTC := tools.ToolContext{
+			Source: tools.InvocationSource{
+				ActiveRootID: "root-live",
+				Roots: []projectroot.RootRef{{
+					ID:        "root-live",
+					Label:     "main",
+					Variable:  "main",
+					Path:      wsDir,
+					IsPrimary: true,
+				}},
+			},
+		}
 		raw, err := rt.Registry.Run(context.Background(), "python", map[string]any{
 			"code": "print('TOOLHOST_LIVE_OK')",
-		}, tools.ToolContext{})
+		}, liveTC)
 		testutil.FailErr(t, "execute python tool via toolhost.Registry", err)
 		var decoded portablepython.ToolResponse
 		testutil.FailErr(t, "decode toolhost python response", json.Unmarshal([]byte(raw), &decoded))
 		if !decoded.CleanCompletion || decoded.ExitCode != 0 || strings.TrimSpace(decoded.Stdout) != "TOOLHOST_LIVE_OK" {
 			t.Fatalf("unexpected toolhost python response: %+v", decoded)
+		}
+		// Detached-root (no admitted folders) refuses ordinary code runs with CWD_OUT_OF_SCOPE.
+		if _, err := rt.Registry.Run(context.Background(), "python", map[string]any{
+			"code": "print('SHOULD_FAIL')",
+		}, tools.ToolContext{}); err == nil {
+			t.Fatal("expected detached-root python code run to fail with CWD_OUT_OF_SCOPE")
+		}
+		// Omitted-cwd help/inventory still succeeds without an admitted root.
+		helpRaw, err := rt.Registry.Run(context.Background(), "python", map[string]any{
+			"module": "portablepython.help",
+		}, tools.ToolContext{})
+		testutil.FailErr(t, "execute omitted-cwd help without admitted root", err)
+		var helpResp portablepython.ToolResponse
+		testutil.FailErr(t, "decode omitted-cwd help response", json.Unmarshal([]byte(helpRaw), &helpResp))
+		if !helpResp.CleanCompletion || helpResp.ExitCode != 0 {
+			t.Fatalf("unexpected omitted-cwd help response: %+v", helpResp)
 		}
 	}
 }
@@ -880,7 +911,7 @@ print("SHOULD_NOT_PRINT")
 	if resp.CleanCompletion {
 		t.Fatal("expected CleanCompletion=false when redirect is refused")
 	}
-	if resp.Stop == nil || resp.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" {
+	if resp.Stop == nil || resp.Stop.Code != policycode.SandboxTryLoopbackConnect {
 		t.Fatalf("expected StopEffectNotAllowed, got %+v (stderr=%q)", resp.Stop, resp.Stderr)
 	}
 	if strings.Contains(resp.Stdout, "SHOULD_NOT_PRINT") {
@@ -915,7 +946,7 @@ requests.get(sys.argv[1])
 	if resp.CleanCompletion {
 		t.Fatal("expected CleanCompletion=false on refused destination")
 	}
-	if resp.Stop == nil || resp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if resp.Stop == nil || resp.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("expected StopEffectNotAllowed, got %+v", resp.Stop)
 	}
 }

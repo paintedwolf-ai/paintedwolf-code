@@ -36,7 +36,7 @@ ORIGINS = {
     "cookie_jar": (Scope.CHAT, Custody.HOST),
     "token_jar": (Scope.CHAT, Custody.HOST),
 }
-JARS = frozenset(("cookie_jar", "token_jar"))
+JARS = frozenset(origin for origin, (_, custody) in ORIGINS.items() if custody is Custody.HOST)
 RESOLVING_SLOTS = {
     "command": ("argv", "environment_values"),
     "verify": ("argv", "environment_values"),

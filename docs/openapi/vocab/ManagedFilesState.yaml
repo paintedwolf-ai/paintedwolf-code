@@ -1,0 +1,8 @@
+# ManagedFilesState — cleanup receipt for a deleted project's engine-managed data.
+name: ManagedFilesState
+description: Independent receipt for the deleted project's engine-managed data directory.
+go_const_prefix: ManagedFilesState
+values:
+  - id: pending
+  - id: removed
+  - id: retained

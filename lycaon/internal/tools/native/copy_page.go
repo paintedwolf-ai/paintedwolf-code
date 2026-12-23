@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -50,7 +51,7 @@ func newCopyPage(ctx context.Context, tc tools.ToolContext, operation *CopyOpera
 }
 
 func (p *copyPage) Add(pair FilePair, maximum int64) error {
-	from, err := assertMutationFileSource(p.ctx, p.operation.tool.Boundary, p.tc, pair.From, p.tc.ProfileID(), "copy", "COPY_NOT_FOUND", "COPY_IS_DIRECTORY", "COPY_SYMLINK_ESCAPE", assertCopyWritePath)
+	from, err := assertMutationFileSource(p.ctx, p.operation.tool.Boundary, p.tc, pair.From, p.tc.ProfileID(), "copy", policycode.CopyNotFound, policycode.CopyIsDirectory, policycode.CopySymlinkEscape, assertCopyWritePath)
 	if err != nil {
 		return err
 	}

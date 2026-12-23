@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,7 +32,7 @@ func RenderOverlayRebaseConflictBanners(ctx context.Context, reach toolreach.Req
 			return "", err
 		}
 		block = strings.TrimSpace(block)
-		if block == "" || !strings.Contains(block, "OVERLAY_REBASE_CONFLICT") {
+		if block == "" || !strings.Contains(block, policycode.OverlayRebaseConflict.String()) {
 			return "", fmt.Errorf("overlay-rebase-conflict banner missing code for child %s", child.OverlayID)
 		}
 		out.WriteString("\n")
@@ -56,7 +57,7 @@ func RenderOverlayParentRejectedBanners(ctx context.Context, parentOverlayID str
 			return "", err
 		}
 		block = strings.TrimSpace(block)
-		if block == "" || !strings.Contains(block, "OVERLAY_PARENT_REJECTED") {
+		if block == "" || !strings.Contains(block, policycode.OverlayParentRejected.String()) {
 			return "", fmt.Errorf("overlay-parent-rejected banner missing code for child %s", childID)
 		}
 		out.WriteString("\n")

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -30,10 +31,6 @@ type InventoryAccounting struct {
 	Coverage        *workflowreview.Coverage
 	Verdicts        *workflowreview.Verdicts
 }
-
-// ScanAccountingNotInWorkflowCode rejects scan_accounting() when the session
-// has no active workflow run.
-const ScanAccountingNotInWorkflowCode = "SCAN_ACCOUNTING_NOT_IN_WORKFLOW"
 
 // InventoryAccountRow is one group's accounting status in a workflow run.
 type InventoryAccountRow struct {
@@ -75,7 +72,7 @@ type InventoryAccountingResult struct {
 func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID, rootCanonicalPath string, selector scanfindings.SetAside, expectedRevision string) (InventoryAccountingResult, error) {
 	if m == nil || m.Runs == nil {
 		return InventoryAccountingResult{}, &toolrejection.ToolReject{
-			Code: ScanAccountingNotInWorkflowCode,
+			Code: policycode.ScanAccountingNotInWorkflow,
 			Data: map[string]any{"reason": "no_active_workflow_run"},
 		}
 	}
@@ -85,7 +82,7 @@ func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID, 
 	}
 	if run == nil {
 		return InventoryAccountingResult{}, &toolrejection.ToolReject{
-			Code: ScanAccountingNotInWorkflowCode,
+			Code: policycode.ScanAccountingNotInWorkflow,
 			Data: map[string]any{"reason": "no_active_workflow_run"},
 		}
 	}
@@ -147,7 +144,7 @@ func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID, 
 	}
 	if expectedRevision != "" && expectedRevision != revision {
 		return InventoryAccountingResult{}, &toolrejection.ToolReject{
-			Code: "SCAN_INVENTORY_STALE",
+			Code: policycode.ScanInventoryStale,
 			Data: map[string]any{"inventory_revision": revision},
 		}
 	}
@@ -230,7 +227,7 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 		switch key {
 		case "scan_ids", "view", "inventory_revision", "selector", "offset", "limit", "project_dir":
 		default:
-			return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "scan_query", "field": key, "reason": "accounting_requires_complete_inventory"}}
+			return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "scan_query", "field": key, "reason": "accounting_requires_complete_inventory"}}
 		}
 	}
 	run, err := m.Runs.ActiveBySession(ctx, sessionID)
@@ -238,7 +235,7 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 		return "", err
 	}
 	if run == nil {
-		return "", &toolrejection.ToolReject{Code: workflowreview.SubmitVerdictUnavailableCode, Data: map[string]any{"reason": "no_active_workflow_run"}}
+		return "", &toolrejection.ToolReject{Code: policycode.ScanQueryAccountingInactive, Data: map[string]any{"reason": "no_active_workflow_run"}}
 	}
 	unlock := m.Vars.Lock(run.ID)
 	defer unlock()
@@ -258,7 +255,7 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 		return "", err
 	}
 	if !inventory.Settled {
-		return "", &toolrejection.ToolReject{Code: workflowreview.SubmitVerdictScansPendingCode}
+		return "", &toolrejection.ToolReject{Code: policycode.SubmitVerdictScansPending}
 	}
 	var ids []string
 	for _, scan := range inventory.Scans {
@@ -279,14 +276,14 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 	slices.Sort(requested)
 	requested = slices.Compact(requested)
 	if !slices.Equal(ids, requested) {
-		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"field": "scan_ids", "reason": "run_bound_scan_set_required"}}
+		return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": "scan_ids", "reason": "run_bound_scan_set_required"}}
 	}
 	revision, err := scanfindings.InventoryRevision(inventory.Scans)
 	if err != nil {
 		return "", err
 	}
 	if expected, _ := args["inventory_revision"].(string); expected != "" && expected != revision {
-		return "", &toolrejection.ToolReject{Code: "SCAN_INVENTORY_STALE", Data: map[string]any{"inventory_revision": revision}}
+		return "", &toolrejection.ToolReject{Code: policycode.ScanInventoryStale, Data: map[string]any{"inventory_revision": revision}}
 	}
 	verdicts, err := workflowpresentation.ReviewVerdicts(ctx, m.Verdicts, run, manifest)
 	if err != nil {

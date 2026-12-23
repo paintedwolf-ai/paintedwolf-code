@@ -238,7 +238,7 @@ class CredentialReviewTests(unittest.TestCase):
             program = dict(state="rejected", status=2, stop_code="OUTBOUND_SECRET_DENIED", failure_code="",
                            child_denied=False, ref_in_stdout=False)
             stack.enter_context(mock.patch.object(review, "program_receipt", return_value=program))
-            stack.enter_context(mock.patch.object(review, "_wait_session_idle", return_value=(True, "idle")))
+            stack.enter_context(mock.patch.object(review, "wait_session_idle", return_value=(True, "idle")))
             stack.enter_context(mock.patch.object(review.time, "sleep"))
             output = review.operation(turn, provider, remote, "decline", ref)
         self.assertEqual(output["tool_call_id"], host_id)

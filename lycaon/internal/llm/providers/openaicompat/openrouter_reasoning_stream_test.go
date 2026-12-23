@@ -149,7 +149,7 @@ func TestOpenRouterStreamAcceptsDetailsWithoutFlatReasoning(t *testing.T) {
 // Streaming requests retain the resolved transport controls.
 func TestOpenRouterStreamSendsGatewayControlsOnTheWire(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{
-		{Match: []string{"kimi-k2.7-code"}, Style: string(modelinfo.ThinkStyleThinkingType)},
+		{Prefixes: []string{"kimi-k2.7-code"}, Style: string(modelinfo.ThinkStyleThinkingType)},
 	})
 	var sent map[string]any
 	srv := streamReasoningServer(t, []string{

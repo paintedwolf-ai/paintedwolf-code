@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -101,10 +102,10 @@ func TestCompileHonorsCancellation(t *testing.T) {
 }
 
 func TestErrorsNameTheirCodes(t *testing.T) {
-	if got := (&PatternError{Code: CodeRegexInvalid, Pattern: "(", Offset: 1, Detail: "x"}).Error(); !strings.Contains(got, CodeRegexInvalid) {
+	if got := (&PatternError{Code: policycode.GrepRegexInvalid, Pattern: "(", Offset: 1, Detail: "x"}).Error(); !strings.Contains(got, policycode.GrepRegexInvalid.String()) {
 		t.Fatal(got)
 	}
-	if got := (&BudgetError{Resource: "regex_work_steps", Maximum: 1, Observed: 2}).Error(); !strings.Contains(got, CodeMatchBudget) || !strings.Contains(got, "regex_work_steps") {
+	if got := (&BudgetError{Resource: "regex_work_steps", Maximum: 1, Observed: 2}).Error(); !strings.Contains(got, policycode.GrepMatchBudget.String()) || !strings.Contains(got, "regex_work_steps") {
 		t.Fatal(got)
 	}
 	ctx, cancel := context.WithCancel(t.Context())

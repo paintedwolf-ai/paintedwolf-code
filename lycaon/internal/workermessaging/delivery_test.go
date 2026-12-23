@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -72,12 +73,12 @@ func TestEachSideGetsOnlyItsDirection(t *testing.T) {
 
 	toWorker, err := f.delivery.PrepareMessages(t.Context(), childSession)
 	testutil.FailErr(t, "worker page", err)
-	if toWorker.Recipient != workermessaging.RecipientWorker || len(toWorker.Lines) != 1 || toWorker.Lines[0].Body != "also fix the caller" {
+	if toWorker.Recipient != inject.RecipientWorker || len(toWorker.Lines) != 1 || toWorker.Lines[0].Body != "also fix the caller" {
 		t.Fatalf("worker page = %+v", toWorker)
 	}
 	toCoord, err := f.delivery.PrepareMessages(t.Context(), coordSession)
 	testutil.FailErr(t, "coordinator page", err)
-	if toCoord.Recipient != workermessaging.RecipientCoordinator || len(toCoord.Lines) != 1 ||
+	if toCoord.Recipient != inject.RecipientCoordinator || len(toCoord.Lines) != 1 ||
 		toCoord.Lines[0].Worker != "parser" || !toCoord.Lines[0].NeedsReply {
 		t.Fatalf("coordinator page = %+v", toCoord)
 	}

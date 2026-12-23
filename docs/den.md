@@ -82,9 +82,9 @@ After a restart while a turn is running, the **New** line starts where that read
 
 ## Composer and queue
 
-The composer addresses the session and stays its control surface while work runs. Its activity lane shows host state (running turn, workers, a parked question, an approval wait, a queued turn, stop progress, failure), never activity inferred from text.
+The composer addresses the session and stays its control surface while work runs. Its activity lane shows host state, never text-inferred activity: the running turn, its local preparation phase or stall, distinct from provider waiting, workers, parked question, approval wait, queued turn, stop progress, failure. Background leases such as title generation never mask that turn.
 
-Text sent while work is active joins the next-turn queue. **Send** on the queue moves its head into the current turn at the host's next safe boundary without restarting the task; while that reservation is outstanding the message holds its transcript seat and Send becomes **Cancel send**. The card names what the wait is for, such as a parked approval, because both facts are host state and not an inference from elapsed time. Stop, Send, Cancel send, Retry and Rewind are separate actions; [Session](session.md#session-recovery-rewind) owns their semantics.
+Text sent while work is active joins the next-turn queue. **Send** moves the queue's head into the current turn at the host's next safe boundary without restarting the task; while reserved, it holds its transcript seat and Send becomes **Cancel send**. The card names the wait's reason, such as a parked approval, from host state, never elapsed time. Stop, Send, Cancel send, Retry and Rewind are separate actions defined in [Session](session.md#session-recovery-rewind).
 
 ## Workers
 

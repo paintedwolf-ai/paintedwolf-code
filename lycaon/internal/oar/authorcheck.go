@@ -43,33 +43,55 @@ type RuleCheckOptions struct {
 	SchemaDir string
 	// AnchorCatalogPath is the host anchor catalog a rule must use.
 	AnchorCatalogPath string
+	// EffectiveCatalog, when non-nil, validates resolved policy rules from
+	// that catalog instead of bare on-disk policy directories. Any paths
+	// passed alongside it still contribute conformance fixtures.
+	EffectiveCatalog *extpacks.EffectiveCatalog
+}
+
+type admittedRule struct {
+	rule     *Rule
+	fallback string
+}
+
+func installRuleCheckCatalogs(opts RuleCheckOptions) error {
+	if catalog := strings.TrimSpace(opts.AnchorCatalogPath); catalog != "" {
+		if err := anchorcatalog.InstallFile(catalog); err != nil {
+			return fmt.Errorf("install anchor catalog: %w", err)
+		}
+	} else if err := anchorcatalog.InstallBundled(); err != nil {
+		return fmt.Errorf("install bundled anchor catalog: %w", err)
+	}
+	return InstallEngineDeclarationBundled(strings.TrimSpace(opts.SchemaDir))
 }
 
 // CheckRuleFiles validates rule documents and runs the conformance fixtures
 // that sit beside them. Paths may be rule files, directories of rules (a pack's
 // policy/ tree), or conformance fixture JSON. A directory is also searched for
-// a sibling conformance/ directory of fixtures.
+// a sibling conformance/ directory of fixtures. When opts.EffectiveCatalog is
+// set, policy rules are admitted from that resolved catalog while bare-file
+// admission remains strictly separated.
 //
 // The result set is one row per rule plus one row per fixture that names a
 // rule no checked file provided.
 func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) ([]RuleCheckResult, error) {
-	if len(paths) == 0 {
+	if opts.EffectiveCatalog == nil && len(paths) == 0 {
 		return nil, fmt.Errorf("no rule paths given")
 	}
 	// Install the catalog before loading rules.
-	if catalog := strings.TrimSpace(opts.AnchorCatalogPath); catalog != "" {
-		if err := anchorcatalog.InstallFile(catalog); err != nil {
-			return nil, fmt.Errorf("install anchor catalog: %w", err)
+	if err := installRuleCheckCatalogs(opts); err != nil {
+		return nil, err
+	}
+	var (
+		ruleDirs     []ruleCheckDir
+		fixtureFiles []string
+		err          error
+	)
+	if len(paths) > 0 {
+		ruleDirs, fixtureFiles, err = classifyRulePaths(paths)
+		if err != nil {
+			return nil, err
 		}
-	} else if err := anchorcatalog.InstallBundled(); err != nil {
-		return nil, fmt.Errorf("install bundled anchor catalog: %w", err)
-	}
-	if err := InstallEngineDeclarationBundled(strings.TrimSpace(opts.SchemaDir)); err != nil {
-		return nil, err
-	}
-	ruleDirs, fixtureFiles, err := classifyRulePaths(paths)
-	if err != nil {
-		return nil, err
 	}
 
 	loader, err := NewLoader(opts.SchemaDir)
@@ -99,47 +121,63 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 	}
 
 	var out []RuleCheckResult
-	checked := map[string]bool{}
-	for _, dir := range ruleDirs {
-		rs, err := loader.LoadDir(extpacks.OnDisk(dir.dir))
+	var admitted []admittedRule
+	if opts.EffectiveCatalog != nil {
+		rs, err := loader.LoadEffectivePolicyWithCatalog(opts.EffectiveCatalog)
 		if err != nil {
-			out = append(out, loadErrorResults(dir, err)...)
-			continue
+			return nil, fmt.Errorf("load effective policy: %w", err)
 		}
 		for _, rule := range rs.All() {
-			if len(dir.only) > 0 && !dir.only[rule.ID] {
-				continue
-			}
-			checked[rule.ID] = true
-			res := RuleCheckResult{RuleID: rule.ID, Path: ruleSourcePath(rule, dir.label)}
-			// A literal outside a fact's declared values never matches, so the
-			// rule would load and silently never fire.
-			if err := ValidateConditionFactValues(rule.When, nil); err != nil {
-				res.Code = RuleCheckConditionInvalid
-				res.Detail = err.Error()
-				out = append(out, res)
-				continue
-			}
-			for _, fx := range fixturesByRule[rule.ID] {
-				res.Scenarios++
-				if err := runner.RunFixture(ctx, fx); err != nil {
-					res.Code = RuleCheckScenarioMismatch
-					res.Detail = fmt.Sprintf("%s: %v", fixtureName(fx), err)
-					break
-				}
-			}
-			// Scenarios are the copy contract: render this Code with
-			// these vars and it says these things.
-			if res.Code == "" {
-				rendered, mismatch := checkRenderScenarios(rule)
-				res.Scenarios += rendered
-				if mismatch != "" {
-					res.Code = RuleCheckScenarioMismatch
-					res.Detail = mismatch
-				}
-			}
-			out = append(out, res)
+			admitted = append(admitted, admittedRule{rule: rule, fallback: rule.Source})
 		}
+	} else {
+		for _, dir := range ruleDirs {
+			rs, err := loader.LoadDir(extpacks.OnDisk(dir.dir))
+			if err != nil {
+				out = append(out, loadErrorResults(dir, err)...)
+				continue
+			}
+			for _, rule := range rs.All() {
+				if len(dir.only) > 0 && !dir.only[rule.ID] {
+					continue
+				}
+				admitted = append(admitted, admittedRule{rule: rule, fallback: dir.label})
+			}
+		}
+	}
+
+	checked := map[string]bool{}
+	for _, item := range admitted {
+		rule := item.rule
+		checked[rule.ID] = true
+		res := RuleCheckResult{RuleID: rule.ID, Path: ruleSourcePath(rule, item.fallback)}
+		// A literal outside a fact's declared values never matches, so the
+		// rule would load and silently never fire.
+		if err := ValidateConditionFactValues(rule.When, nil); err != nil {
+			res.Code = RuleCheckConditionInvalid
+			res.Detail = err.Error()
+			out = append(out, res)
+			continue
+		}
+		for _, fx := range fixturesByRule[rule.ID] {
+			res.Scenarios++
+			if err := runner.RunFixture(ctx, fx); err != nil {
+				res.Code = RuleCheckScenarioMismatch
+				res.Detail = fmt.Sprintf("%s: %v", fixtureName(fx), err)
+				break
+			}
+		}
+		// Scenarios are the copy contract: render this Code with
+		// these vars and it says these things.
+		if res.Code == "" {
+			rendered, mismatch := checkRenderScenarios(rule)
+			res.Scenarios += rendered
+			if mismatch != "" {
+				res.Code = RuleCheckScenarioMismatch
+				res.Detail = mismatch
+			}
+		}
+		out = append(out, res)
 	}
 
 	for id, fxs := range fixturesByRule {

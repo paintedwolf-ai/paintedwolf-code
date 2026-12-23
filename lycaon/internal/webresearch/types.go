@@ -5,14 +5,11 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/decide"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Date-only output preserves the source calendar date.
 const webHitDateLayout = "2006-01-02"
-
-// directWireProviderID is the built-in direct-search pipeline's provider id.
-// It lives in the enabled set beside catalog providers but has no catalog row.
-const directWireProviderID = "direct"
 
 // WebHit is one deduped search result.
 type WebHit struct {
@@ -26,8 +23,8 @@ type WebHit struct {
 
 // SkippedProvider records a provider that did not run.
 type SkippedProvider struct {
-	Provider string `json:"provider"`
-	Reason   string `json:"reason"`
+	Provider string        `json:"provider"`
+	Reason   OutcomeReason `json:"reason"`
 }
 
 // WebSearchResult is the web_search tool JSON payload.
@@ -79,7 +76,7 @@ func DefaultSettings(creds *CredentialStore, cfg *ConfigStore, cat *Catalog) Set
 		Config:                make(map[string]map[string]string),
 		MaxResultsDefault:     10,
 		PerProviderTimeoutSec: 8,
-		EnabledProviders:      []string{directWireProviderID},
+		EnabledProviders:      []string{string(api.WebSearchProviderDirect)},
 	}
 	if cfg != nil {
 		s.SearchEnabled = cfg.SearchEnabled()
@@ -103,7 +100,7 @@ func expandDirectBundledResults(s *Settings, cat *Catalog) {
 	if s == nil || cat == nil {
 		return
 	}
-	if !containsProviderID(s.EnabledProviders, directWireProviderID) {
+	if !containsProviderID(s.EnabledProviders, string(api.WebSearchProviderDirect)) {
 		s.SoftProviderIDs = nil
 		return
 	}

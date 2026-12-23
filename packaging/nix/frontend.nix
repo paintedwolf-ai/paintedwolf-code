@@ -50,7 +50,7 @@ stdenv.mkDerivation {
       autoPatchelf "$native"
     done < native-modules.list
     cd lycaon-den
-    bun run build
+    TAURI_ENV_PLATFORM=linux bun run build
     cd ..
     runHook postBuild
   '';
@@ -63,6 +63,6 @@ stdenv.mkDerivation {
   meta = {
     description = "Locked frontend assets for Painted Wolf Code";
     license = lib.licenses.asl20;
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = import ./supported-systems.nix;
   };
 }

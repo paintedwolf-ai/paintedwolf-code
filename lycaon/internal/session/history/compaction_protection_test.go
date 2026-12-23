@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -22,7 +23,7 @@ func TestWorkerCharterSurvivesBackgroundAndForcedCompaction(t *testing.T) {
 			cfg.ChunkTargetTokens = 40
 			cfg.ChunkMinSavingsTokens = 20
 			cfg.ChunkStrategyDefault = "truncate"
-			cfg.TargetTokens = 100
+			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TargetPct: 1})
 			mgr, st := newCompactionManager(t, cfg)
 			parent, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create coordinator", err)
@@ -84,7 +85,7 @@ func TestForceCompactDoesNotPublishUnchangedGeneration(t *testing.T) {
 
 func TestForceCompactReportsStoredGenerationForChunksAndNoop(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.TargetTokens = 200
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TargetPct: 1})
 	cfg.KeepRecentMessages = 1
 	cfg.ChunkTokenThreshold = 300
 	cfg.ChunkMinSavingsTokens = 100
@@ -161,7 +162,7 @@ func TestCompactionViewExcludesTranscriptChrome(t *testing.T) {
 			cfg.ChunkTargetTokens = 40
 			cfg.ChunkMinSavingsTokens = 20
 			cfg.ChunkStrategyDefault = "truncate"
-			cfg.TargetTokens = 100
+			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TargetPct: 1})
 			mgr, st := newCompactionManager(t, cfg)
 			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/archlint/reach"
@@ -119,4 +120,296 @@ func TestLoadEmittersTracksHostBindingHintCodes(t *testing.T) {
 	if emitters == nil {
 		t.Fatal("expected non-nil emitters")
 	}
+}
+
+func writeCompatibilityCatalog(write func(string, string)) {
+	write("registry.json", `{"hint_codes":{"LIVE_HINT":{"summary":"ok"}}}`)
+	write("anchors.yaml", "anchors:\n  - id: anchor.live\n")
+	write("packs/demo/policy/LIVE_HINT.yaml", "spec_version: \"1.0\"\nid: LIVE_HINT\nkind: hint\nmessage: ok\n")
+	write("packs/demo/facts.yaml", `host_facts:
+  - name: paintedwolf.callable
+    type: int
+  - name: paintedwolf.callable_dropped
+    type: int
+  - name: paintedwolf.callable_nil
+    type: int
+  - name: paintedwolf.callable_logged
+    type: int
+  - name: paintedwolf.property
+    type: int
+  - name: paintedwolf.property_nil
+    type: int
+  - name: paintedwolf.property_other
+    type: int
+  - name: paintedwolf.scalar
+    type: int
+  - name: paintedwolf.optional
+    type: int
+  - name: paintedwolf.published
+    type: int
+  - name: paintedwolf.recovered
+    type: int
+  - name: paintedwolf.computed
+    type: int
+  - name: paintedwolf.logged
+    type: int
+  - name: paintedwolf.imitation
+    type: int
+  - name: paintedwolf.logged_builder
+    type: int
+  - name: paintedwolf.method
+    type: int
+  - name: paintedwolf.truncated
+    type: int
+  - name: paintedwolf.nil_compute
+    type: int
+  - name: paintedwolf.nil_reader
+    type: int
+  - name: paintedwolf.discarded
+    type: int
+  - name: paintedwolf.unused
+    type: int
+  - name: paintedwolf.generated_only_active
+    type: string
+    diagnostic: true
+  - name: paintedwolf.real_published
+    type: string
+    diagnostic: true
+  - name: paintedwolf.compat_valid
+    type: string
+    diagnostic: true
+    compatibility_only: true
+  - name: paintedwolf.compat_non_diag
+    type: string
+    compatibility_only: true
+  - name: paintedwolf.compat_stale_produced
+    type: string
+    diagnostic: true
+    compatibility_only: true
+`)
+}
+
+func writeCompatibilityProgram(write func(string, string), providers string) {
+	write("mod/go.mod", "module example.com/compat\n\ngo 1.24\n")
+	write("mod/facts/fact_keys.generated.go", `package facts
+
+type FactKey[T any] struct { Name string }
+func NewFactKey[T any](name string) FactKey[T] { return FactKey[T]{name} }
+func NewProfileFactKey[T any](name, profile string) FactKey[T] { return FactKey[T]{name} }
+
+var (
+	KeyGeneratedOnlyActive = "paintedwolf.generated_only_active"
+	KeyCompatValid         = "paintedwolf.compat_valid"
+	Scalar = NewFactKey[int]("paintedwolf.scalar")
+	Optional = NewProfileFactKey[int]("paintedwolf.optional", "demo")
+	Published = NewFactKey[int]("paintedwolf.published")
+	Recovered = NewFactKey[int]("paintedwolf.recovered")
+	Computed = NewFactKey[int]("paintedwolf.computed")
+	Logged = NewFactKey[int]("paintedwolf.logged")
+	LoggedBuilder = NewFactKey[int]("paintedwolf.logged_builder")
+	Method = NewFactKey[int]("paintedwolf.method")
+	Truncated = NewFactKey[int]("paintedwolf.truncated")
+	Imitation = NewFactKey[int]("paintedwolf.imitation")
+	NilCompute = NewFactKey[int]("paintedwolf.nil_compute")
+	NilReader = NewFactKey[int]("paintedwolf.nil_reader")
+	Discarded = NewFactKey[int]("paintedwolf.discarded")
+	Unused = NewFactKey[int]("paintedwolf.unused")
+)
+`)
+	write("mod/toolcontract/props.go", `package toolcontract
+import "slices"
+type ToolPropertyBinding struct { FactName string; Read func() int }
+var toolPropertyBindings = []ToolPropertyBinding{
+	{"paintedwolf.property", func() int { return 2 }},
+	{"paintedwolf.property_nil", nil},
+}
+var Other = []ToolPropertyBinding{{"paintedwolf.property_other", func() int { return 1 }}}
+func ToolPropertyBindings() []ToolPropertyBinding { return slices.Clone(toolPropertyBindings) }
+`)
+	write("mod/facts/providers.go", providers)
+	write("mod/cmd/app/main.go", `package main
+
+import (
+	"fmt"
+	"example.com/compat/facts"
+)
+
+func PublishFact(out map[string]int, key facts.FactKey[int], value int) { println(key.Name) }
+func main() {
+	out := map[string]int{}
+	facts.PublishFact(out, facts.Published, 1)
+	facts.PublishRecoveryFact(out, facts.Recovered, 2)
+	facts.RegisterRecoveryProvider(out, facts.Computed, func() int { return 3 })
+	facts.RegisterRecoveryProvider(out, facts.NilCompute, nil)
+	PublishFact(out, facts.Imitation, 4)
+	facts.Run(out)
+	fmt.Println(facts.LoggedOnly(), facts.Logged, out, "unused", "paintedwolf.unused")
+	fmt.Println(map[string]any{"discarded": 2})
+	m := map[string]string{
+		"paintedwolf.real_published":        "ok",
+		"paintedwolf.compat_stale_produced": "stale",
+	}
+	fmt.Println("anchor.live", "LIVE_HINT", m, facts.KeyGeneratedOnlyActive, facts.KeyCompatValid)
+}
+`)
+}
+
+func TestCompatibilityOnlyFactsReachability(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(p), 0o755))
+		testutil.FailErr(t, "write "+rel, os.WriteFile(p, []byte(body), 0o600))
+	}
+	const providers = `package facts
+import "example.com/compat/toolcontract"
+func buildToolPropertyIndexes() map[string]toolcontract.ToolPropertyBinding {
+	out := make(map[string]toolcontract.ToolPropertyBinding)
+	for _, b := range toolcontract.ToolPropertyBindings() { out[b.FactName] = b }
+	return out
+}
+func bindToolProperty(p toolcontract.ToolPropertyBinding) binding { return binding{p.FactName,p.Read} }
+func toolPropertyRegistrations() []binding {
+	var list []binding
+	for _, p := range buildToolPropertyIndexes() { list = append(list, bindToolProperty(p)) }
+	return list
+}
+func publishToolPropertyBindings(out map[string]int) {
+	println(len(toolcontract.Other))
+	for _, p := range toolPropertyRegistrations() { if p.read != nil { out[p.name] = p.read() } }
+}
+func NewFunctionKey[T any](name string) FactKey[T] { return FactKey[T]{name} }
+func CallableBinding[T ~int](key FactKey[T], f func() T) binding { return bindScalar(key, f) }
+func hostFunctionRegistrations() []binding {
+	var regs []binding
+	CallableBinding(NewFunctionKey[int]("paintedwolf.callable_dropped"), func() int { return 1 })
+	println(CallableBinding(NewFunctionKey[int]("paintedwolf.callable_logged"), func() int { return 1 }).name)
+	for _, reg := range []binding{
+		CallableBinding(NewFunctionKey[int]("paintedwolf.callable"), func() int { return 1 }),
+		CallableBinding(NewFunctionKey[int]("paintedwolf.callable_nil"), nil),
+	} {
+		if len(reg.name) > 0 { regs = append(regs, reg) }
+	}
+	return regs
+}
+func buildHostBindingRegistrations() []binding { return append(hostTypedDomainBindings, hostFunctionRegistrations()...) }
+
+
+type binding struct { name string; read func() int }
+func bindScalar[T ~int](k FactKey[T], read func() T) binding {
+	if read == nil { return binding{} }
+	return binding{k.Name, func() int { return int(read()) }}
+}
+func bindOptionalScalar[T ~int](k FactKey[T], read func() (T, bool)) binding {
+	return binding{k.Name, func() int { v, _ := read(); return int(v) }}
+}
+var hostTypedDomainBindings = allTypedDomainBindings()
+func allTypedDomainBindings() []binding {
+	var rows []binding
+	rows = append(rows, build(5)...)
+	rows = append(rows, truncated()...)
+	return rows
+}
+func LoggedOnly() []binding {
+	return []binding{bindScalar(LoggedBuilder, func() int { return 2 })}
+}
+func truncated() []binding {
+	list := []binding{bindScalar(Truncated, func() int { return 3 })}
+	return list[:0]
+}
+type observer struct{}
+func (observer) PublishFact(k FactKey[int], n int) { println(k.Name, n) }
+func Run(out map[string]int) {
+	observer{}.PublishFact(Method, 0)
+	publishToolPropertyBindings(out)
+	for _, b := range buildHostBindingRegistrations() {
+		if b.read != nil { out[b.name] = b.read() }
+	}
+}
+func build(n int) []binding {
+	bindScalar(Discarded, func() int { return n })
+	return []binding{
+		bindScalar(Scalar, func() int { return n }),
+		bindOptionalScalar(Optional, func() (int, bool) { return n, true }),
+		bindScalar(NilReader, nil),
+	}
+}
+func PublishFact[T any](out map[string]T, k FactKey[T], v T) { out[k.Name] = v }
+func PublishRecoveryFact[T any](out map[string]T, k FactKey[T], v T) { out[k.Name] = v }
+func RegisterRecoveryProvider[T any](out map[string]T, k FactKey[T], compute func() T) {
+	if compute != nil { out[k.Name] = compute() }
+}
+func unused() { PublishFact(map[string]int{}, Unused, 1) }
+`
+	writeCompatibilityCatalog(write)
+	writeCompatibilityProgram(write, providers)
+
+	emitters, err := reach.LoadEmitters(dir, reach.EmitterSpec{
+		Registry: "registry.json",
+		Policies: "packs",
+		Facts:    "packs/demo/facts.yaml",
+		Anchors:  "anchors.yaml",
+		Plumbing: []string{"facts/fact_keys.generated.go"},
+	})
+	testutil.FailErr(t, "load emitters", err)
+
+	cfg := reach.Config{
+		Dir:      filepath.Join(dir, "mod"),
+		Patterns: []string{"./cmd/..."},
+		GOOS:     []string{"linux"},
+		Report:   regexp.MustCompile(`^example\.com/compat/`),
+		Product:  []string{"./cmd/app"},
+		Emitters: emitters,
+	}
+	got, err := reach.Run(cfg)
+	testutil.FailErr(t, "reach.Run", err)
+
+	var keys []string
+	for _, f := range got {
+		switch f.Kind {
+		case reach.KindUnproducedFact, reach.KindRetainedCompatibilityFact, reach.KindInvalidCompatibilityFact:
+			keys = append(keys, f.Kind+" "+f.Key)
+		}
+	}
+	sort.Strings(keys)
+	want := []string{
+		"invalid-compatibility-fact paintedwolf.compat_non_diag",
+		"invalid-compatibility-fact paintedwolf.compat_stale_produced",
+		"retained-compatibility-fact paintedwolf.compat_valid",
+		"unproduced-fact paintedwolf.callable_dropped",
+		"unproduced-fact paintedwolf.callable_logged",
+		"unproduced-fact paintedwolf.callable_nil",
+		"unproduced-fact paintedwolf.discarded",
+		"unproduced-fact paintedwolf.generated_only_active",
+		"unproduced-fact paintedwolf.imitation",
+		"unproduced-fact paintedwolf.logged",
+		"unproduced-fact paintedwolf.logged_builder",
+		"unproduced-fact paintedwolf.method",
+		"unproduced-fact paintedwolf.nil_compute",
+		"unproduced-fact paintedwolf.nil_reader",
+		"unproduced-fact paintedwolf.property_nil",
+		"unproduced-fact paintedwolf.property_other",
+		"unproduced-fact paintedwolf.truncated",
+		"unproduced-fact paintedwolf.unused",
+	}
+	if len(keys) != len(want) {
+		t.Fatalf("findings = %q, want %q", keys, want)
+	}
+	for i := range want {
+		if keys[i] != want[i] {
+			t.Fatalf("findings = %q, want %q", keys, want)
+		}
+	}
+
+	// Leave the accessor, descriptor, and reader reachable. Logging the
+	// descriptor instead of indexing it must remove its publication proof.
+	write("mod/facts/providers.go", strings.Replace(providers, "out[b.FactName] = b", "println(b.FactName)", 1))
+	withoutIndex, err := reach.Run(cfg)
+	testutil.FailErr(t, "recheck uninstalled properties", err)
+	for _, f := range withoutIndex {
+		if f.Kind == reach.KindUnproducedFact && f.Key == "paintedwolf.property" {
+			return
+		}
+	}
+	t.Fatal("logging a descriptor without indexing it still counted as publication")
 }

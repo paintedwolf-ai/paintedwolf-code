@@ -3,10 +3,8 @@ id: SCAN_PROJECT_DIR_HOST
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - scan_list
-    - scan_summary
-    - scan_query
+  x-paintedwolf-tools:
+    - {class: scan_drilldown}
 requires_facts: [paintedwolf.rejection_code, paintedwolf.supplied]
 when: paintedwolf.rejection_code == "SCAN_PROJECT_DIR_HOST"
 effect: block

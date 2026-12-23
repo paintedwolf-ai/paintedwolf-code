@@ -8,10 +8,15 @@ import uuid
 
 from .records import CaseUnavailable
 from .workflow import accepted
+from scripts.harness.checkpoint_requests import approve_option
 
 
 def token(value):
     return isinstance(value, str) and re.fullmatch('[A-Za-z0-9_.:-]+', value) is not None
+
+
+def approved_checkpoint(checkpoint, option):
+    return {'checkpoint_id': checkpoint, 'option_id': option, 'status': 'approved'}
 
 
 def selection(checkpoint: dict, session: str, calls: list[dict], arguments: dict) -> tuple[str, str]:
@@ -70,12 +75,11 @@ def approve_host_execution(turn, arguments: dict):
                 calls.extend(entries)
             checkpoint, option = selection(checkpoints[0], session, calls, arguments)
             result = accepted(app, 'POST', f'/v1/sessions/{session}/checkpoints/{checkpoint}',
-                              {'kind': 'tool_approval', 'action': 'approve', 'option_id': option}, {200})
+                              approve_option(option), {200})
             if (result.get('id') != checkpoint or result.get('session_id') != session
                     or result.get('kind') != 'tool_approval' or result.get('status') != 'approved'):
                 raise ValueError('installed approval did not resolve the selected one-shot checkpoint')
-            turn.observations['host_execution_approval'] = {
-                'checkpoint_id': checkpoint, 'option_id': option, 'status': 'approved'}
+            turn.observations['host_execution_approval'] = approved_checkpoint(checkpoint, option)
             return
         time.sleep(0.1)
     raise CaseUnavailable('installed host execution did not produce an approval checkpoint')

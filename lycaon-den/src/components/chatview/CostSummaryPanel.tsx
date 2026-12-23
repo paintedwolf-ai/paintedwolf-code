@@ -17,6 +17,7 @@ import {
 import { costRoles } from "../../cost/cost-roles.ts";
 import { formatNanoUsd } from "../../cost/nano-usd.ts";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
+import { COST_ESTIMATE_COVERAGE } from "../../api/vocab.generated.ts";
 
 /** In/out tokens for one breakdown row — rounded, exact counts on hover. */
 function tokenNote(totals: TokenTotals): JSX.Element {
@@ -54,7 +55,7 @@ export function CostSummaryPanel(props: Props) {
       >
         {(s) => {
           const view = () => estimateView(s());
-          const unpriced = () => view().coverage === "unpriced";
+          const unpriced = () => view().coverage === COST_ESTIMATE_COVERAGE.UNPRICED;
           return (
             <>
               <p class="den-settings-hint" data-testid="cost-summary-disclaimer">
@@ -69,7 +70,7 @@ export function CostSummaryPanel(props: Props) {
                   Pricing unavailable — tokens only
                 </p>
               </Show>
-              <Show when={view().coverage === "lower_bound"}>
+              <Show when={view().coverage === COST_ESTIMATE_COVERAGE.LOWER_BOUND}>
                 <p
                   class="den-settings-warn"
                   role="status"

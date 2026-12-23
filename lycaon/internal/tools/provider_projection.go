@@ -1,8 +1,10 @@
 package tools
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -11,7 +13,7 @@ func ProjectProviderToolMeta(meta ToolMeta) ToolMeta {
 	out := meta
 	out.Description = strings.TrimSpace(meta.Description)
 	out.ArgsSchema = toolschema.ProjectArgsSchema(meta.ArgsSchema)
-	if meta.Name == "update_progress" {
+	if meta.Name == toolcontract.ToolUpdateProgress {
 		props, _ := out.ArgsSchema["properties"].(map[string]any)
 		if _, has := props["objective"]; has {
 			// The full declaration shape is enforced at admission. Keep the common
@@ -20,4 +22,21 @@ func ProjectProviderToolMeta(meta ToolMeta) ToolMeta {
 		}
 	}
 	return out
+}
+
+// ProjectPythonDescription records the description parts granted for this request.
+func ProjectPythonDescription(meta ToolMeta, resolvesSecrets bool) ToolMeta {
+	meta.DescriptionParts = []string{"base"}
+	if clause := strings.TrimSpace(meta.DescriptionEffects[toolschema.PythonSecretClause]); resolvesSecrets && clause != "" {
+		meta.Description += " " + clause
+		meta.DescriptionParts = append(meta.DescriptionParts, toolschema.PythonSecretClause)
+	}
+	return meta
+}
+
+// Only the declared clause can explain a change to the Python description.
+func PythonDescriptionOption(raw, offered ToolMeta) (bool, bool) {
+	granted := slices.Contains(offered.DescriptionParts, toolschema.PythonSecretClause)
+	want := ProjectPythonDescription(raw, granted)
+	return granted, offered.Description == want.Description && slices.Equal(offered.DescriptionParts, want.DescriptionParts)
 }

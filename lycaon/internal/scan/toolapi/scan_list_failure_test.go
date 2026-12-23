@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	scan "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -33,7 +34,7 @@ func TestScanListRefusesCallerSuppliedWorkspaceBeforeQueryingInventory(t *testin
 	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}}}
 	result, err := runScanList(t.Context(), map[string]any{"project_dir": t.TempDir()}, tc, nil)
 	var reject *toolrejection.ToolReject
-	if result != "" || !errors.As(err, &reject) || reject.Code != ScanProjectDirHostBoundCode {
+	if result != "" || !errors.As(err, &reject) || reject.Code != policycode.ScanProjectDirHost {
 		t.Fatalf("workspace substitution result=%q err=%v", result, err)
 	}
 }

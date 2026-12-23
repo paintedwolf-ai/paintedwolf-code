@@ -3,8 +3,8 @@ id: JQ_FORMAT_INVALID
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.allowed, paintedwolf.format, paintedwolf.operation, paintedwolf.rejection_code]
-when: paintedwolf.operation in ["jq", "jq_edit"] && paintedwolf.rejection_code == "JQ_FORMAT_INVALID"
+requires_facts: [paintedwolf.allowed, paintedwolf.format, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "JQ_FORMAT_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq

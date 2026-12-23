@@ -106,7 +106,7 @@ func runPY12Code(t *testing.T, svc *portablepython.Service, wsDir, execID, code 
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			if op.Family == pythonruntime.EffectSubprocess || op.Family == pythonruntime.EffectHTTP {
 				forbiddenOps = append(forbiddenOps, fmt.Sprintf("%s:%s", op.Family, op.Operation))
-				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Reason: "py12_offline_parsing_only"}
+				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Condition: pythonadmission.ConditionMissingFile, Reason: "py12_offline_parsing_only"}
 			}
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 		},
@@ -901,7 +901,7 @@ assert m is not None and m["status"] == 504
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 				if op.Target.RelPath == "secret_denied.txt" {
-					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Reason: "py12_denied_workspace_read"}
+					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Condition: pythonadmission.ConditionMissingFile, Reason: "py12_denied_workspace_read"}
 				}
 				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 			},

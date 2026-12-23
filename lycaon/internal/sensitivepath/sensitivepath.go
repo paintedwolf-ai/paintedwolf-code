@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 )
 
 // Mode identifies the action direction matched by a location.
@@ -96,30 +97,35 @@ func Bundled() Layer { return Layer{bundled: config.AskTriggerPathsDir} }
 // Dir is a user or project overlay. Missing directories are empty layers.
 func Dir(path string) Layer { return Layer{dir: strings.TrimSpace(path)} }
 
-// Load merges layers by id and expands home-relative paths.
+// Load merges layers and expands home-relative paths. An overlay adds
+// locations under new IDs only: one that reuses a bundled or earlier ID is
+// refused with a securityoverlay.CollisionError, so no overlay can replace a
+// bundled location with fewer paths, a narrower mode or no protection.
 func Load(layers ...Layer) (*Catalog, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("sensitivepath: home directory: %w", err)
 	}
-	merged := map[string]Location{}
-	var order []string
+	var bundled []Location
+	var overlays [][]Location
 	for _, layer := range layers {
 		locs, err := layer.read()
 		if err != nil {
 			return nil, err
 		}
-		for _, loc := range locs {
-			if _, seen := merged[loc.ID]; !seen {
-				order = append(order, loc.ID)
-			}
-			merged[loc.ID] = loc
+		if layer.bundled != "" {
+			bundled = append(bundled, locs...)
+		} else {
+			overlays = append(overlays, locs)
 		}
+	}
+	merged, err := securityoverlay.AddNew(config.AskTriggerPathsDir.String(), func(loc Location) string { return loc.ID }, bundled, overlays...)
+	if err != nil {
+		return nil, fmt.Errorf("sensitivepath: %w", err)
 	}
 
 	cat := &Catalog{}
-	for _, id := range order {
-		loc := merged[id]
+	for _, loc := range merged {
 		for _, raw := range loc.Paths {
 			if expanded := expand(raw, home); expanded != "" {
 				cat.prefixes = append(cat.prefixes, prefixEntry{loc: loc, prefix: expanded})
@@ -141,6 +147,21 @@ func Load(layers ...Layer) (*Catalog, error) {
 		return len(a.prefix) > len(b.prefix)
 	})
 	return cat, nil
+}
+
+// ProtectedPaths returns the already-expanded authoritative path prefixes
+// declared on entries with protected: true (excluding basename globs).
+func (c *Catalog) ProtectedPaths() []string {
+	if c == nil || len(c.prefixes) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(c.prefixes))
+	for _, entry := range c.prefixes {
+		if entry.loc.Protected && entry.prefix != "" {
+			out = append(out, entry.prefix)
+		}
+	}
+	return out
 }
 
 func (l Layer) read() ([]Location, error) {

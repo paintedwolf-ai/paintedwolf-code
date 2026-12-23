@@ -34,6 +34,7 @@ const (
 	WakeReasonPromptInterrupted     WakeReason = "prompt_interrupted"
 	WakeReasonUserStopped           WakeReason = "user_stopped"
 	WakeReasonRewound               WakeReason = "rewound"
+	WakeReasonDuplicate             WakeReason = "duplicate"
 	WakeReasonTurnSettled           WakeReason = "turn_settled"
 	WakeReasonDefect                WakeReason = "defect"
 )
@@ -66,6 +67,7 @@ var allWakeReasonValues = []WakeReason{
 	WakeReasonPromptInterrupted,
 	WakeReasonUserStopped,
 	WakeReasonRewound,
+	WakeReasonDuplicate,
 	WakeReasonTurnSettled,
 	WakeReasonDefect,
 }

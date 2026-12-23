@@ -1,5 +1,6 @@
 /** One explicit destination boundary for Add-to-chat actions and chat drops. */
 
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { createSignal } from "solid-js";
 import {
   byteAttachmentIntakeReject,
@@ -9,6 +10,7 @@ import {
   composerAttachmentCapabilities,
   attachmentReceiptToPending,
   attachmentRejectCode,
+  isProjectedAttachmentKind,
   rejectMessageForCode,
   textToComposerAttachment,
   type ComposerPendingArtifact,
@@ -112,7 +114,7 @@ function refuseForBlock(block: ComposerBlockReason): string | null {
     // Soft send holds — stage chips into the draft; Send waits separately.
     case "session_preparing":
     case "workflow_paused":
-    default:
+    case null:
       return null;
   }
 }
@@ -231,7 +233,7 @@ function resolveLiteralRootFile(
   if (normalizedRel.split("/").includes("..")) return null;
   const rootN = normalizePathForJail(rootPath, platform);
   if (!rootN || !isAbsolutePath(rootN, platform)) return null;
-  const windows = platform === "windows";
+  const windows = platform === TAURI_PLATFORM.WINDOWS;
   const sep = windows ? "\\" : "/";
   const relOs = windows ? normalizedRel.replace(/\//g, "\\") : normalizedRel;
   const base = rootN.endsWith(sep) ? rootN.slice(0, -1) : rootN;
@@ -304,7 +306,7 @@ async function stageProjectFile(
     try {
       const bytes = await readPathBytes(
         absolutePath,
-        rootPaths,
+        projectId,
         composerAttachmentCapabilities()?.max_upload_bytes ?? 0,
       );
       const file = new File([new Uint8Array(bytes)], name, { type: projectionMime });
@@ -325,7 +327,7 @@ async function stageProjectFile(
         name,
         mediaType: "mime" in payload ? payload.mime : undefined,
       };
-      const projected = payload.kind === "document" || payload.kind === "video";
+      const projected = isProjectedAttachmentKind(payload.kind);
       if (!projected) revokeComposerAttachment(payload);
       const hasReference = pendingAttachmentsForSession(destination.sessionId).some(
         (attachment) =>
@@ -362,7 +364,7 @@ async function stageProjectFile(
       // Root-relative coordinates stay authoritative; preview failure never loses the reference.
       const bytes = await readPathBytes(
         absolutePath,
-        rootPaths,
+        projectId,
         composerAttachmentCapabilities()?.max_image_bytes ?? 0,
       );
       previewUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mediaType }));
@@ -644,7 +646,7 @@ export async function ingestDropClassification(
         const receipt = await importExternalAttachment(destination.projectId, classification.absolutePath);
         reference.mediaType = receipt.mime;
         const payload = attachmentReceiptToPending(receipt, { importedCopy: true });
-        return stageComposerMutation(destination, receipt.kind === "document" || receipt.kind === "video" ? [payload, reference] : [reference]);
+        return stageComposerMutation(destination, isProjectedAttachmentKind(receipt.kind) ? [payload, reference] : [reference]);
       } catch (error) {
         return stageComposerMutation(destination, [rejectChip(rejectMessageForCode(attachmentRejectCode(error)), reference.name)]);
       }
@@ -704,7 +706,7 @@ async function classifyDropItem(
   let kind: "file" | "folder" | "missing" = "missing";
   try {
     kind = inProject
-      ? await pathKind(item.absolutePath, rootPaths)
+      ? await pathKind(item.absolutePath, projectId)
       : await importPathKind(item.absolutePath);
   } catch {
     kind = "missing";

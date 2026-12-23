@@ -11,7 +11,7 @@ import (
 
 func TestTogetherHybridReasoningUsesEnabled(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{
-		{Match: []string{"qwen3"}, Style: string(modelinfo.ThinkStyleBooleanThink)},
+		{Prefixes: []string{"qwen3"}, Style: string(modelinfo.ThinkStyleBooleanThink)},
 	})
 	const model = "Qwen/Qwen3.5-9B"
 	p := New("together-1", "https://api.together.xyz/v1", "key", []modelinfo.Entry{{ID: model}}).
@@ -43,7 +43,7 @@ func TestTogetherHybridReasoningUsesEnabled(t *testing.T) {
 
 func TestTogetherAlwaysOnHybridDoesNotSendDisabled(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{
-		{Match: []string{"hybrid"}, Style: string(modelinfo.ThinkStyleBooleanThink), AlwaysOn: true},
+		{Prefixes: []string{"hybrid"}, Style: string(modelinfo.ThinkStyleBooleanThink), AlwaysOn: true},
 	})
 	p := New("together-1", "https://api.together.xyz/v1", "key", []modelinfo.Entry{{ID: "hybrid"}}).
 		WithProfile(providerprofile.Together())
@@ -55,7 +55,7 @@ func TestTogetherAlwaysOnHybridDoesNotSendDisabled(t *testing.T) {
 
 func TestTogetherUtilityCallDisablesReasoning(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{
-		{Match: []string{"qwen3"}, Style: string(modelinfo.ThinkStyleBooleanThink)},
+		{Prefixes: []string{"qwen3"}, Style: string(modelinfo.ThinkStyleBooleanThink)},
 	})
 	p := New("together-1", "https://api.together.xyz/v1", "key", []modelinfo.Entry{
 		{ID: "Qwen/Qwen3.5-9B"},

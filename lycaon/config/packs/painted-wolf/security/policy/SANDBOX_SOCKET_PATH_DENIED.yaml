@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_SOCKET_PATH_DENIED"
 effect: block
 x-paintedwolf-category: user-decision
 x-paintedwolf-emit: guard:sandbox_socket
+x-paintedwolf-families: [isolation]
 message: local-service socket authority declined
 what: Local-service socket authority was declined for this action.
 cause: The person answered the host approval request without granting the requested socket paths.

@@ -59,15 +59,18 @@ window.__wkReceiptSmoke = {
     return false;
   },
 
-  parseCommandStdout(toolResult) {
-    const raw = String(toolResult?.content || "");
-    const nl = raw.indexOf("\n");
-    const jsonPart = nl >= 0 ? raw.slice(nl + 1).trim() : raw.trim();
-    try {
-      const parsed = JSON.parse(jsonPart);
-      if (typeof parsed?.stdout === "string") return parsed.stdout;
-    } catch (_err) {}
-    return "";
+  async programStdout(token, sessionId, programId) {
+    if (!programId) return "";
+    const page = await this.api(
+      token,
+      "GET",
+      `/v1/sessions/${encodeURIComponent(sessionId)}/program-receipts/${encodeURIComponent(programId)}?limit=100`
+    );
+    return (page?.executions || [])
+      .flatMap((execution) => execution.outputs || [])
+      .filter((output) => output.stream === "stdout")
+      .map((output) => output.preview || "")
+      .join("\n");
   },
 
   checkOutputElement(el, uniqueMarker, surfaceName) {
@@ -109,7 +112,7 @@ window.__wkReceiptSmoke = {
             const tr = (body?.messages || []).find((m) => m.tool_result?.tool_call_id === expectedCallId)?.tool_result;
             const pid = tr?.command_program?.id || "";
             const state = tr?.command_program?.state || "";
-            const sidecarStdout = this.parseCommandStdout(tr);
+            const sidecarStdout = await this.programStdout(token, sessionId, pid);
             const sidecarStdoutHasMarker = sidecarStdout.includes(uniqueMarker);
             const markerAbsentFromSource = !String(commandSource || "").includes(uniqueMarker);
             const exactMatch = Boolean(

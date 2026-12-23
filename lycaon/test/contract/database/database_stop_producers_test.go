@@ -19,17 +19,16 @@ import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/curationctx"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
-	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -85,7 +84,7 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 	}
 
 	prefix := stop(`sqlite3 "$db/root.db" 'CREATE TABLE prefix(i); SELECT unlisted FROM prefix'`)
-	if prefix.Refusal.Code != toolhost.DatabaseStoppedCode || prefix.CompletedEffects != 1 || prefix.Refusal.Details["database_commits"] != float64(1) {
+	if prefix.Refusal.Code != policycode.CommandDatabaseStopped.String() || prefix.CompletedEffects != 1 || prefix.Refusal.Details["database_commits"] != float64(1) {
 		t.Fatalf("committed prefix %+v details=%v", prefix, prefix.Refusal.Details)
 	}
 	if kept := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT COUNT(*) FROM sqlite_schema WHERE name='prefix'"`); kept.Status != 0 || kept.Stdout != "1\n" {
@@ -99,7 +98,7 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 	}
 	for _, operand := range []string{`"$db/rot.db"`, `"$db/hidden.db"`, `"$db/root"`, `"$db/root.sqlite"`, `"$db/bindings.sqlite"`} {
 		unknown := stop(`sqlite3 ` + operand + ` 'SELECT 1'`)
-		if unknown.Refusal.Code != projectpaths.DatabaseNameUnknownCode || unknown.CompletedEffects != 0 || unknown.Refusal.Details["database_stale"] != nil {
+		if unknown.Refusal.Code != policycode.CommandDatabaseNameUnknown.String() || unknown.CompletedEffects != 0 || unknown.Refusal.Details["database_stale"] != nil {
 			t.Fatalf("unknown name %s: %+v details=%v", operand, unknown, unknown.Refusal.Details)
 		}
 	}
@@ -125,7 +124,7 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 
 	reg.Roots[0].Authority = "two"
 	stale := stop(`sqlite3 "$db/root.db" 'SELECT 1'`)
-	if stale.Refusal.Code != toolhost.DatabaseStateUnverifiedCode || stale.CompletedEffects != 0 || stale.Refusal.Details["database_stale"] != true {
+	if stale.Refusal.Code != policycode.CommandDatabaseStateUnverified.String() || stale.CompletedEffects != 0 || stale.Refusal.Details["database_stale"] != true {
 		t.Fatalf("changed binding %+v details=%v", stale, stale.Refusal.Details)
 	}
 }
@@ -167,8 +166,6 @@ func TestDatabaseUncertainPublicationFromRealProducer(t *testing.T) {
 	f.Configure = func(tc *tools.ToolContext) { tc.Host.Databases = frame }
 	f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), new(observedDatabaseGate)))
 	observations := installDatabaseRecoveryPlane(t, f, nil)
-	hints, err := guidance.LoadHintConfigStock()
-	testutil.FailErr(t, "hints", err)
 
 	// The saved database is the largest file the call can grow, so a limit at
 	// its current size refuses only the commit's new pages.
@@ -207,10 +204,10 @@ func TestDatabaseUncertainPublicationFromRealProducer(t *testing.T) {
 	if out.Refusal == nil || out.Refusal.Feedback == "" || out.Refusal.DeliveryFailure != nil {
 		t.Fatalf("outcome=%+v rejection=%+v", out, out.Refusal)
 	}
-	if out.Refusal.Code != toolhost.DatabaseStateUnverifiedCode || out.Refusal.Details["database_uncertain"] != true || out.Refusal.Details["database_commits"] != float64(0) {
+	if out.Refusal.Code != policycode.CommandDatabaseStateUnverified.String() || out.Refusal.Details["database_uncertain"] != true || out.Refusal.Details["database_commits"] != float64(0) {
 		t.Fatalf("failed commit stop %s details=%v", out.Refusal.Code, out.Refusal.Details)
 	}
-	if got := guidance.UiVisibilityForCode(hints, out.Refusal.Code); got != api.ToolResultUiVisibilityNormal {
+	if got := policycode.CommandDatabaseStateUnverified.UIVisibility(); got != api.ToolResultUiVisibilityNormal {
 		t.Fatalf("failed commit stop %s visibility %s", out.Refusal.Code, got)
 	}
 	if out.CompletedEffects != 0 || out.UncertainEffects != 1 {
@@ -228,7 +225,7 @@ func TestDatabaseUncertainPublicationFromRealProducer(t *testing.T) {
 // declares none, so it resolves at most once. Neither may offer a call.
 func requireNoRecoveryStep(t *testing.T, code string, observations []oar.ResolvedSteps) {
 	t.Helper()
-	if len(observations) > 1 || code == toolhost.DatabaseStoppedCode && len(observations) != 1 {
+	if len(observations) > 1 || code == policycode.CommandDatabaseStopped.String() && len(observations) != 1 {
 		t.Fatalf("%s: resolved next steps %v", code, observations)
 	}
 	for _, steps := range observations {
@@ -251,7 +248,7 @@ func TestRecordsFilterRequiredFacts(t *testing.T) {
 		for _, q := range rel.Requires {
 			seen++
 			cause := toolhost.DatabaseStop(shell.RecordsFilterRequired, &shell.StatementError{Index: 2, Err: &recordrelations.FilterRequiredError{Relation: rel.Name, Column: q.Column}}, shell.Result{})
-			if cause.Code != "COMMAND_RECORDS_FILTER_REQUIRED" || cause.Data["database_relation"] != string(rel.Name) ||
+			if cause.Code != policycode.CommandRecordsFilterRequired || cause.Data["database_relation"] != string(rel.Name) ||
 				cause.Data["records_required"] != q.Column || cause.Data["records_example"] != rel.Example() || cause.Data["database_statement"] != int64(2) {
 				t.Errorf("%s.%s: %s %v", rel.Name, q.Column, cause.Code, cause.Data)
 			}

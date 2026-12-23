@@ -12,8 +12,9 @@ import unittest
 from unittest.mock import patch
 
 from scripts.linux_release.native_repositories import assemble
-from scripts.linux_release.openpgp import ephemeral
+from scripts.linux_release.openpgp import ephemeral, selection
 from scripts.linux_release.repository_setup import build, package_identity
+from scripts.linux_release.repository_setup_rehearsal import setup_authority, verify_setup
 from scripts.linux_release.repository_setup_admission import admit_setup, snapshot
 from scripts.linux_release.repository_setup_archives import command, cpio, payload, rpm_files, tar_members
 from scripts.linux_release.signing import digest, sign
@@ -174,6 +175,31 @@ class RepositorySetupTests(unittest.TestCase):
                 self.assertEqual(sorted(path.name for path in output.iterdir()),
                                  sorted([receipt["package"]["file"], "SHA256SUMS", "SHA256SUMS.asc",
                                          "package-key.asc", "setup.json"]))
+
+    def test_setup_cannot_select_its_own_generation_or_signer(self):
+        signer, _ = selection(self.catalog, True)
+        for family in ("deb", "rpm"):
+            generation, _ = self.generations[family]
+            selected = setup_authority(generation, signer, ORIGIN)
+            receipt, output = self.build(family)
+            self.assertEqual(verify_setup(output, self.catalog, selected, receipt),
+                             output / receipt["package"]["file"])
+            for field, width in (("source_commit", 40), ("inventory_sha256", 64)):
+                other = dict(generation, **{field: "5" * width})
+                claim = setup_authority(other, signer, ORIGIN)
+                claim.pop("base_url")
+                alternate = dict(receipt, **claim)
+                with self.subTest(family=family, mismatch=field):
+                    # The very same signed package can be reconstructed under the alternate claim.
+                    self.assertEqual(self.admit(alternate, output), alternate)
+                    with self.assertRaises(ValueError):
+                        verify_setup(output, self.catalog, selected, alternate)
+            for changed in ({"key_fingerprint": "0" * 40}, {"signing_generation": True},
+                            {"format_version": True}, {"package": {"file": "../other"}}):
+                with self.subTest(family=family, changed=changed), self.assertRaises(ValueError):
+                    verify_setup(output, self.catalog, selected, dict(receipt, **changed))
+            with self.assertRaises(ValueError):
+                verify_setup(output, self.catalog, dict(selected, base_url="https://other.invalid"), receipt)
 
     def test_prerelease_setup_rpm_admits_only_its_tilde_ordering_requirement(self):
         receipt, output = self.build("rpm-prerelease")

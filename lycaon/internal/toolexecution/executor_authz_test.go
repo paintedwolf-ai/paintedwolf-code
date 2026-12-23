@@ -2,7 +2,7 @@ package toolexecution_test
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolexecution"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -11,9 +11,13 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -60,40 +64,55 @@ func TestExecutorSilentAutoAllowEmitsNoAuthzEvent(t *testing.T) {
 	}
 }
 
-func TestExecutorPolicyBlockEmitsToolDenied(t *testing.T) {
-	ledgerStore := authztest.NewStore(t, "sess-deny")
-	rec := authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: ledgerStore}}
-	reg := tools.NewDefaultRegistry()
-	if err := reg.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return "ok", nil
-	}); err != nil {
-		testutil.FailErr(t, "reg.Register failed", err)
-	}
-	exec := toolexecution.NewExecutor(stubPolicy{decision: &platform.PolicyDecision{
-		Blocked:     true,
-		RejectCode:  "TOOL_PROFILE_DENIED",
-		BlockReason: "TOOL_PROFILE_DENIED",
-	}}, reg, "implement")
-	exec.Approvals.SetAuthzRecorder(rec)
-	_, err := exec.Invoke(context.Background(), "write", map[string]any{"path": "x.go", "content": "x"}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-deny",
-			Agent: "implement"},
-	})
-	if err == nil {
-		t.Fatal("expected policy block")
-	}
-	rows, err := ledgerStore.ListEvents(context.Background(), "sess-deny")
-	if err != nil {
-		testutil.FailErr(t, "list events", err)
-	}
-	if len(rows) != 1 {
-		t.Fatalf("policy deny emitted %d authorization events, want 1", len(rows))
-	}
-	if rows[0].Action != authzcontext.EventActionToolDenied {
-		t.Fatalf("action = %q", rows[0].Action)
-	}
-	if rows[0].ResolvedBy != authzcontext.ResolvedBySystemDeny {
-		t.Fatalf("resolved_by = %q", rows[0].ResolvedBy)
+func TestExecutorValidatesBlockedDecisionsBeforeDispatchAndAudit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code policycode.Code
+	}{
+		{"profile", policycode.ToolProfileDenied},
+		{"coordinator", policycode.CoordinatorToolDenied},
+		{"missing", policycode.Code{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := authztest.NewStore(t, "sess-deny")
+			reg := tools.NewDefaultRegistry()
+			called := false
+			err := reg.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				called = true
+				return "ok", nil
+			})
+			testutil.FailErr(t, "register", err)
+			decision := &platform.PolicyDecision{
+				Blocked:     true,
+				RejectCode:  tc.code,
+				BlockReason: policycode.ToolProfileDenied.String(),
+			}
+			exec := toolexecution.NewExecutor(stubPolicy{decision: decision}, reg, "implement")
+			exec.Approvals.SetAuthzRecorder(authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: store}})
+			_, invokeErr := exec.Invoke(t.Context(), "write", map[string]any{"path": "x.go", "content": "x"}, tools.ToolContext{
+				Identity: tools.InvocationIdentity{SessionID: "sess-deny", Agent: "implement"},
+			})
+			if called || invokeErr == nil {
+				t.Fatalf("blocked dispatch called=%v, err=%v", called, invokeErr)
+			}
+			rows, err := store.ListEvents(t.Context(), "sess-deny")
+			testutil.FailErr(t, "list events", err)
+			rej := toolrejection.AsToolReject(invokeErr)
+			if tc.code.IsZero() {
+				var malformed *toolprofiles.InvalidPolicyDecisionError
+				if !errors.As(invokeErr, &malformed) || malformed.Tool != "write" || malformed.ProfileID != "implement" || rej != nil || len(rows) != 0 {
+					t.Fatalf("malformed decision: error %T, refusal %v, events %v", invokeErr, rej, rows)
+				}
+				return
+			}
+			if rej == nil || rej.Code != tc.code || rej.FailureClass != api.FailureClassPolicyRejection {
+				t.Fatalf("wrong refusal: %v", invokeErr)
+			}
+			if len(rows) != 1 || rows[0].Action != authzcontext.EventActionToolDenied ||
+				rows[0].ResolvedBy != authzcontext.ResolvedBySystemDeny || rows[0].RejectCode != tc.code.String() {
+				t.Fatalf("wrong policy denial audit: %v", rows)
+			}
+		})
 	}
 }
 

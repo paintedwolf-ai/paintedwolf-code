@@ -33,17 +33,15 @@ func VerifyProjectWideGate(pass PassRecord, proofs []Proof, expected GateExpecta
 	return scanbase.VerifyProjectWideGate(pass, proofs, expected)
 }
 
-// ScanAccountingNotInWorkflowCode is emitted when scan_accounting() is queried
-// outside an active workflow run.
-const ScanAccountingNotInWorkflowCode = "SCAN_ACCOUNTING_NOT_IN_WORKFLOW"
-
 // AccountingNotInWorkflowError is a typed coded error for scan_accounting()
 // outside an active workflow run.
 type AccountingNotInWorkflowError struct{}
 
-func (e *AccountingNotInWorkflowError) Error() string { return ScanAccountingNotInWorkflowCode }
-func (e *AccountingNotInWorkflowError) RejectCode() string {
-	return ScanAccountingNotInWorkflowCode
+func (e *AccountingNotInWorkflowError) Error() string {
+	return policycode.ScanAccountingNotInWorkflow.String()
+}
+func (e *AccountingNotInWorkflowError) RejectCode() policycode.Code {
+	return policycode.ScanAccountingNotInWorkflow
 }
 func (e *AccountingNotInWorkflowError) RejectData() map[string]any {
 	return map[string]any{"reason": "no_active_workflow_run"}

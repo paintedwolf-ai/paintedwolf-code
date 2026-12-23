@@ -8,16 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/webresearch"
 )
 
-type providerCatalog interface {
-	Entries() []webresearch.CatalogEntry
-	IDs() []string
-}
-
-func renderTypeScript(cat providerCatalog) ([]byte, error) {
-	if cat == nil {
-		return nil, fmt.Errorf("catalog has no providers")
-	}
-	providers := cat.Entries()
+func renderTypeScript(providers []webresearch.CatalogEntry) ([]byte, error) {
 	if len(providers) == 0 {
 		return nil, fmt.Errorf("catalog has no providers")
 	}

@@ -91,7 +91,7 @@ func checkDupOrConflictingTerminal(obs Observation, now time.Time) (Finding, boo
 	records := obs.TerminalRecords
 	if len(records) == 0 {
 		for _, ex := range obs.Executions {
-			if IsTerminalState(ex.State) {
+			if ex.State.IsTerminal() {
 				records = append(records, TerminalFact{
 					ExecutionID:     ex.ExecutionID,
 					State:           ex.State,
@@ -106,7 +106,7 @@ func checkDupOrConflictingTerminal(obs Observation, now time.Time) (Finding, boo
 	}
 	byExec := make(map[string][]TerminalFact, len(records))
 	for _, rec := range records {
-		if rec.ExecutionID == "" || !IsTerminalState(rec.State) {
+		if rec.ExecutionID == "" || !rec.State.IsTerminal() {
 			continue
 		}
 		byExec[rec.ExecutionID] = append(byExec[rec.ExecutionID], rec)
@@ -129,7 +129,7 @@ func checkDupOrConflictingTerminal(obs Observation, now time.Time) (Finding, boo
 			conflicting++
 		}
 		for _, item := range list {
-			states = append(states, item.State)
+			states = append(states, string(item.State))
 		}
 	}
 	if len(dupExecs) == 0 {
@@ -156,11 +156,11 @@ func sameTerminalOutcome(a, b TerminalFact) bool {
 }
 
 func checkMissingChildTerminal(obs Observation, now time.Time) (Finding, bool) {
-	if !obs.ProgramSettled || !IsTerminalState(obs.ProgramState) {
+	if !obs.ProgramSettled || !obs.ProgramState.IsTerminal() {
 		f := baseFinding(obs, now, RuleMissingChildTerminal, DispositionIncomplete)
 		f.Reason = "program_not_declared_complete"
 		f.Expected = map[string]any{"program_settled": true}
-		f.Observed = map[string]any{"program_settled": obs.ProgramSettled, "program_state": obs.ProgramState}
+		f.Observed = map[string]any{"program_settled": obs.ProgramSettled, "program_state": string(obs.ProgramState)}
 		return f, true
 	}
 	if obs.PageInconsistent {
@@ -178,12 +178,12 @@ func checkMissingChildTerminal(obs Observation, now time.Time) (Finding, bool) {
 		if !ex.Admitted {
 			continue
 		}
-		if !IsTerminalState(ex.State) {
+		if !ex.State.IsTerminal() {
 			missingExecs = append(missingExecs, ex.ExecutionID)
 			if ex.OperationID != "" {
 				opIDs = append(opIDs, ex.OperationID)
 			}
-			states = append(states, ex.State)
+			states = append(states, string(ex.State))
 		}
 	}
 	if len(missingExecs) == 0 {
@@ -192,14 +192,14 @@ func checkMissingChildTerminal(obs Observation, now time.Time) (Finding, bool) {
 	f := baseFinding(obs, now, RuleMissingChildTerminal, DispositionContradiction)
 	f.ExecutionIDs = missingExecs
 	f.OperationIDs = opIDs
-	f.Expected = map[string]any{"admitted_children_terminal": true, "program_state": obs.ProgramState}
+	f.Expected = map[string]any{"admitted_children_terminal": true, "program_state": string(obs.ProgramState)}
 	f.Observed = map[string]any{"missing_terminal_count": len(missingExecs), "non_terminal_states": states}
 	f.Reason = "admitted_child_missing_terminal_record"
 	return f, true
 }
 
 func checkStaleTerminalPresentation(obs Observation, now time.Time) (Finding, bool) {
-	if !obs.ProgramSettled || !IsTerminalState(obs.ProgramState) {
+	if !obs.ProgramSettled || !obs.ProgramState.IsTerminal() {
 		return Finding{}, false
 	}
 	if obs.PresentationUnsupported {
@@ -233,7 +233,7 @@ func checkStaleTerminalPresentation(obs Observation, now time.Time) (Finding, bo
 		return f, true
 	}
 	var reasons, staleExecs []string
-	if !IsTerminalState(pres.ProgramState) || pres.ProgramState != obs.ProgramState {
+	if !pres.ProgramState.IsTerminal() || pres.ProgramState != obs.ProgramState {
 		reasons = append(reasons, "program_state_mismatch")
 	}
 	if !sameIntPtr(pres.ProgramStatusCode, obs.ProgramStatusCode) {
@@ -246,7 +246,7 @@ func checkStaleTerminalPresentation(obs Observation, now time.Time) (Finding, bo
 		reasons = append(reasons, "stale_activity_revision")
 	}
 	for _, act := range pres.Activities {
-		if !IsTerminalState(act.State) {
+		if !act.State.IsSettled() {
 			reasons = append(reasons, "non_terminal_activity")
 			staleExecs = append(staleExecs, act.ExecutionIDs...)
 		}
@@ -257,13 +257,13 @@ func checkStaleTerminalPresentation(obs Observation, now time.Time) (Finding, bo
 		f := baseFinding(obs, now, RuleStaleTerminalPresentation, DispositionContradiction)
 		f.ExecutionIDs = staleExecs
 		f.Expected = map[string]any{
-			"program_state":     obs.ProgramState,
+			"program_state":     string(obs.ProgramState),
 			"status_code":       obs.ProgramStatusCode,
 			"stop_code":         obs.ProgramStopCode,
 			"activity_revision": obs.ActivityRevision,
 		}
 		f.Observed = map[string]any{
-			"program_state":      pres.ProgramState,
+			"program_state":      string(pres.ProgramState),
 			"status_code":        pres.ProgramStatusCode,
 			"stop_code":          pres.ProgramStopCode,
 			"activity_revision":  pres.ActivityRevision,

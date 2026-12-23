@@ -308,7 +308,7 @@ func (inv *invocation) jqArguments() (*jqArgs, error) {
 		case positional == "--args":
 			args.positional = append(args.positional, word)
 		case positional == "--jsonargs":
-			decoded, _, err := nativejq.DecodeDocuments([]byte(word), "json")
+			decoded, err := nativejq.DecodeJSONStream([]byte(word))
 			if err != nil || len(decoded) != 1 {
 				return nil, &usageFailure{"Invalid JSON text passed to --jsonargs"}
 			}
@@ -378,7 +378,7 @@ func (inv *invocation) variables(stream *inputs, positional []any) (out []native
 		case "--arg":
 			value = text
 		case "--argjson":
-			decoded, _, err := nativejq.DecodeDocuments([]byte(text), "json")
+			decoded, err := nativejq.DecodeJSONStream([]byte(text))
 			if err != nil || len(decoded) != 1 {
 				return nil, &usageFailure{"invalid JSON text passed to --argjson"}
 			}
@@ -398,7 +398,7 @@ func (inv *invocation) variables(stream *inputs, positional []any) (out []native
 			if option.Key == "--slurpfile" {
 				values := []any{}
 				if strings.TrimSpace(captured.text) != "" {
-					decoded, _, err := nativejq.DecodeDocuments([]byte(captured.text), "json")
+					decoded, err := nativejq.DecodeJSONStream([]byte(captured.text))
 					if err != nil {
 						_, _ = fmt.Fprintf(inv.stderr, "jq: Bad JSON in --slurpfile %s %s: %s\n", name, text, parseMessage(err, []byte(captured.text)))
 						stream.openErrors = true

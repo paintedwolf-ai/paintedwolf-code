@@ -1,8 +1,6 @@
 package forbiddencalls
 
 import (
-	"go/ast"
-
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -54,20 +52,23 @@ var citationSurfaces = []invariants.Invariant{{
 		},
 	},
 	Check: func(r *invariants.Run) {
+		targets := []invariants.Identity{
+			{Pkg: "github.com/lycaon/lycaon/internal/evidence", Name: "Resolve"},
+			{Pkg: "github.com/lycaon/lycaon/internal/evidence", Name: "ResolveObservation"},
+			{Pkg: "github.com/lycaon/lycaon/internal/citationmd", Name: "Parse"},
+		}
 		calls := 0
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				isEvidenceResolve := pkg == "github.com/lycaon/lycaon/internal/evidence" && (name == "Resolve" || name == "ResolveObservation")
-				isCitationParse := pkg == "github.com/lycaon/lycaon/internal/citationmd" && name == "Parse"
-				if !isEvidenceResolve && !isCitationParse {
-					return
-				}
+			if invariants.Under(f, "internal/evidence", "internal/citationmd") {
+				continue
+			}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				calls++
 				if citationSurfaceFiles[f.Rel] || r.Exempt(f.Rel) {
 					return
 				}
-				r.ReportAt(call.Pos(), "%s.%s called outside registered citation surfaces; register the surface in GB10 I1 or add a reasoned exemption", pkg, name)
-			})
+				r.ReportAt(ref.Pos, "%s called outside registered citation surfaces; register the surface in GB10 I1 or add a reasoned exemption", ref.Object)
+			}, targets...)
 		}
 		r.Expect(calls, "calls to citation resolution entry points")
 	},

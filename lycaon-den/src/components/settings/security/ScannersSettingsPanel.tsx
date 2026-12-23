@@ -1,3 +1,4 @@
+import { SCAN_CATEGORY } from "../../../api/vocab.generated.ts";
 import {
   settingAnchor,
   settingLabel,
@@ -78,9 +79,9 @@ const DEFAULT_SCAN_RUNTIME_FORM = {
 };
 
 const SCANNER_SLOT_SETTINGS: Record<ScannerSlot, SettingId> = {
-  sast: "scanner-sast",
-  sca: "scanner-sca",
-  secret: "scanner-secret",
+  [SCAN_CATEGORY.SAST]: "scanner-sast",
+  [SCAN_CATEGORY.SCA]: "scanner-sca",
+  [SCAN_CATEGORY.SECRET]: "scanner-secret",
 };
 
 function emptyCustomDraft(): CustomScannerForm {
@@ -104,8 +105,6 @@ function scannerScopeKind(slot: ScannerSlot): CreateCustomScannerRequest["scope_
       return "dependencies";
     case "secret":
       return "secrets";
-    default:
-      return "custom";
   }
 }
 

@@ -15,7 +15,7 @@ func typedFacts(result api.ToolResult) []api.ActionFact {
 	var facts []api.ActionFact
 	// A terminal verdict satisfied the review gate; any other sends the work round again.
 	if verdict := result.Verdict; verdict != nil {
-		facts = append(facts, resultFact(map[bool]string{true: "pass", false: "fail"}[verdict.Terminal]))
+		facts = append(facts, resultFact(map[bool]api.ActionResultOutcome{true: api.ActionResultOutcomePass, false: api.ActionResultOutcomeFail}[verdict.Terminal]))
 	}
 	omitted := result.FileEditsOmitted
 	if result.OverlayPromotion != nil {
@@ -44,7 +44,7 @@ func typedFacts(result api.ToolResult) []api.ActionFact {
 
 // statusFacts state how a call ended when its family has not: a refusal and
 // its code, or completion. A running process already states a success.
-func statusFacts(result api.ToolResult, facts []api.ActionFact) []api.ActionFact {
+func statusFacts(result api.ToolResult, facts []api.ActionFact, requireStatedResult bool) []api.ActionFact {
 	if _, ok := factOf(facts, api.ActionFactResult); ok {
 		return nil
 	}
@@ -63,7 +63,9 @@ func statusFacts(result api.ToolResult, facts []api.ActionFact) []api.ActionFact
 			out = append(out, stoppedByFact("host_stop", code))
 		}
 	case statusDone:
-		out = append(out, resultFact("completed"))
+		if !requireStatedResult {
+			out = append(out, resultFact(api.ActionResultOutcomeCompleted))
+		}
 	}
 	return out
 }

@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - view_video
-requires_facts: [paintedwolf.mime, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "VIDEO_UNDECODABLE"
 effect: block
 x-paintedwolf-category: recoverable

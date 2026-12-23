@@ -54,12 +54,15 @@ var processLaunch = []invariants.Invariant{{
 		invariants.GoPath("internal/exec/supervisor_linux.go"),
 	},
 	Check: func(r *invariants.Run) {
+		relay := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "relayThroughBroker"}
 		for _, rel := range []string{"internal/exec/pipeline.go", "internal/exec/supervisor_linux.go"} {
 			f := r.GoFile(rel)
 			routes := false
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
-				routes = routes || invariants.CalleeName(call) == "relayThroughBroker"
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use == invariants.RefCall {
+					routes = true
+				}
+			}, relay)
 			if !routes {
 				r.Report("%s does not route through relayThroughBroker", rel)
 			}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/curationctx"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,7 +21,14 @@ func (m *Service) SessionFromPrompt(ctx context.Context, sess *wire.Session, pro
 		return
 	}
 	projectDir := m.roots.SettingsPath(ctx, sess)
-	title := NameSession(ctx, m.namer(sess, "session_title", projectDir), text)
+	titleCtx := curationctx.WithSession(ctx, curationctx.Session{
+		SessionID:       sess.ID,
+		OwnerPersonID:   sess.OwnerPersonID,
+		ParentSessionID: sess.ParentSessionID,
+		ProjectID:       sess.ProjectID,
+		ProjectDir:      projectDir,
+	})
+	title := NameSession(titleCtx, m.namer(sess, "session_title", projectDir), text)
 	if title == "" {
 		return
 	}

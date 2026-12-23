@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/tlstest"
@@ -86,7 +87,7 @@ func TestCurlScopedTrustAddsATestCA(t *testing.T) {
 	h.write("unrelated.pem", "-----BEGIN NOTHING-----\n")
 
 	r := h.curl(t.Context(), "-sS", f.server.URL)
-	if r.result.Status != 60 || f.hits.Load() != 0 || !contains(r.stderr, "curl: (60) SSL certificate problem") || r.result.EffectCertainty != toolcontract.NoEffect {
+	if r.result.Status != 60 || f.hits.Load() != 0 || !contains(r.stderr, "curl: (60) SSL certificate problem") || r.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("untrusted CA reached the server: %+v %q hits=%d", r.result, r.stderr, f.hits.Load())
 	}
 	for _, trust := range [][]string{{"--cacert", "ca.pem"}, {"--capath", "certs"}} {
@@ -104,7 +105,7 @@ func TestCurlScopedTrustAddsATestCA(t *testing.T) {
 	}
 	for _, args := range [][]string{{"-k", "--cacert", "ca.pem"}, {"--cacert", "ca.pem", "--insecure"}} {
 		r := h.curl(t.Context(), append(args, f.server.URL)...)
-		if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != "COMMAND_TLS_VERIFICATION_REQUIRED" {
+		if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.CommandTlsVerificationRequired {
 			t.Fatalf("%v did not refuse: %v", args, r.err)
 		}
 	}
@@ -172,18 +173,18 @@ func TestCurlClientCertificateAndPassphrase(t *testing.T) {
 	presentIdentity = secretmatch.Withhold
 	hitsBefore := f.hits.Load()
 	declined := h.curl(t.Context(), "-sS", "--cacert", "ca.pem", "--cert", "bundle.pem", f.server.URL)
-	if reject := toolrejection.AsToolReject(declined.err); reject == nil || reject.Code != toolrejection.OutboundSecretDeniedCode || f.hits.Load() != hitsBefore {
+	if reject := toolrejection.AsToolReject(declined.err); reject == nil || reject.Code != policycode.OutboundSecretDenied || f.hits.Load() != hitsBefore {
 		t.Fatalf("declined identity was presented: %+v %v", declined.result, declined.err)
 	}
 	presentIdentity = secretmatch.SendUnchanged
 	for _, bad := range [][]string{{"--pass", "wrong"}, {}} {
 		r := h.curl(t.Context(), append(append([]string{"-sS", "--cacert", "ca.pem", "--cert", "client.pem", "--key", "client.key"}, bad...), f.server.URL)...)
-		if r.result.Status != 58 || r.result.EffectCertainty != toolcontract.NoEffect || !contains(r.stderr, "curl: (58) unable to use client certificate") {
+		if r.result.Status != 58 || r.result.EffectCertainty != toolcontract.EffectNone || !contains(r.stderr, "curl: (58) unable to use client certificate") {
 			t.Fatalf("%v opened the key: %+v %q", bad, r.result, r.stderr)
 		}
 		runs = append(runs, r)
 	}
-	if r := h.curl(t.Context(), "--cert-type", "DER", "--cert", "client.pem", f.server.URL); toolrejection.AsToolReject(r.err) == nil || toolrejection.AsToolReject(r.err).Code != "COMMAND_OPTION_UNSUPPORTED" {
+	if r := h.curl(t.Context(), "--cert-type", "DER", "--cert", "client.pem", f.server.URL); toolrejection.AsToolReject(r.err) == nil || toolrejection.AsToolReject(r.err).Code != policycode.CommandOptionUnsupported {
 		t.Fatalf("--cert-type DER accepted: %v", r.err)
 	}
 	if f.hits.Load() != 4 {
@@ -255,15 +256,15 @@ func TestCurlDialOverridesKeepTheURLHost(t *testing.T) {
 	hits := f.hits.Load()
 	h.tc.Local.OwnedLoopbackPorts = nil
 	r := h.curl(t.Context(), "-s", "--cacert", "ca.pem", "--resolve", "app.example.test:"+f.port+":127.0.0.1", "--connect-to", "app.example.test:443:app.example.test:"+f.port, "https://app.example.test/")
-	if reject := toolrejection.AsToolReject(r.err); r.result.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || reject == nil || reject.Data["port"] != uint16(port) || f.hits.Load() != hits {
+	if reject := toolrejection.AsToolReject(r.err); r.result.StopCode != policycode.SandboxTryLoopbackConnect || reject == nil || reject.Data["port"] != uint16(port) || f.hits.Load() != hits {
 		t.Fatalf("override reached loopback without authority: %+v %v", r.result, r.err)
 	}
 	r = h.curl(t.Context(), "-s", "--resolve", "app.example.test:443:10.0.0.7", "https://app.example.test/")
-	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != "HTTP_REQUEST_HOST_DENIED" || r.result.EffectCertainty != toolcontract.NoEffect {
+	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != policycode.HttpRequestHostDenied || r.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("private override address passed the destination policy: %+v %v", r.result, r.err)
 	}
 	for _, bad := range [][]string{{"--resolve", "app.example.test:443"}, {"--resolve", "app.example.test:443:not-an-ip"}, {"--resolve", "app.example.test:443:10.0.0.1,10.0.0.2"}, {"--connect-to", "a:1:b"}, {"--connect-to", "a:x:b:2"}} {
-		if reject := toolrejection.AsToolReject(h.curl(t.Context(), append(bad, "https://app.example.test/")...).err); reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" {
+		if reject := toolrejection.AsToolReject(h.curl(t.Context(), append(bad, "https://app.example.test/")...).err); reject == nil || reject.Code != policycode.CommandOperandInvalid {
 			t.Fatalf("%v accepted", bad)
 		}
 	}

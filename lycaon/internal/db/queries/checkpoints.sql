@@ -45,6 +45,7 @@ UPDATE checkpoints SET payload_json = ? WHERE id = ? AND status = ?;
 -- name: ResolveCheckpointForSession :execrows
 UPDATE checkpoints
 SET status = sqlc.arg(new_status), result_json = sqlc.arg(result_json),
+    carries_guidance = sqlc.arg(carries_guidance),
     resolved_at = sqlc.arg(resolved_at), resolved_by = sqlc.arg(resolved_by),
     resolved_by_person_id = sqlc.narg(resolved_by_person_id)
 WHERE id = sqlc.arg(id) AND session_id = sqlc.arg(session_id)
@@ -70,6 +71,7 @@ WHERE approval_operations.status = 'rolled_back';
 -- name: CommitApprovalCheckpoint :execrows
 UPDATE checkpoints
 SET status = 'approved', result_json = sqlc.arg(result_json),
+    carries_guidance = sqlc.arg(carries_guidance),
     resolved_at = sqlc.arg(resolved_at), resolved_by = sqlc.arg(resolved_by),
     resolved_by_person_id = sqlc.narg(resolved_by_person_id)
 WHERE id = sqlc.arg(id) AND session_id = sqlc.arg(session_id)

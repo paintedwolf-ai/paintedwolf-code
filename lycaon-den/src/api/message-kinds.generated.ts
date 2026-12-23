@@ -44,6 +44,21 @@ export type MessageKindPresentation =
   | "workflow_explain"
   | "workflow_feedback";
 
+export const MESSAGE_KIND_PRESENTATION = {
+  ASSISTANT: "assistant",
+  BLUEPRINT_CARD: "blueprint_card",
+  HIDDEN: "hidden",
+  HOST_NOTICE: "host_notice",
+  INDEX_WARMING: "index_warming",
+  PROGRESS_COMPLETE: "progress_complete",
+  PROGRESS_UPDATE: "progress_update",
+  TOOL: "tool",
+  USER: "user",
+  WORKFLOW_BOUNDARY: "workflow_boundary",
+  WORKFLOW_EXPLAIN: "workflow_explain",
+  WORKFLOW_FEEDBACK: "workflow_feedback",
+} as const satisfies Record<string, MessageKindPresentation>;
+
 /** Each kind's declared Den presentation. */
 export const MESSAGE_KIND_DEN_PRESENTATION: Readonly<Record<MessageKind, MessageKindPresentation>> = {
   "workflow_boundary": "workflow_boundary",

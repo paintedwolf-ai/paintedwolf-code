@@ -163,7 +163,7 @@ func (r *Runner) Run(ctx context.Context, bundleID, relPath string, scope Scope)
 		BundleID:       bundleID,
 		Path:           relPath,
 		Ledger:         ledger,
-		Digest:         buildDigest(bundleID, relPath, summaries, ledger, coverage),
+		Digest:         buildDigest(bundle, relPath, summaries, ledger, coverage),
 		ProbesRun:      probesRun,
 		ProbeSummaries: summaries,
 		Coverage:       coverage,

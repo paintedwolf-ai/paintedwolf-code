@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -92,7 +93,7 @@ func TestValidateRoutesNamesTheBrokenRule(t *testing.T) {
 	for reason, rules := range cases {
 		err := ValidateRoutes(rules)
 		var rej *browserengine.RejectError
-		if !errors.As(err, &rej) || rej.Code != "CAPTURE_ROUTE_INVALID" || rej.Data["reason"] != reason {
+		if !errors.As(err, &rej) || rej.Code != policycode.CaptureRouteInvalid || rej.Data["reason"] != reason {
 			t.Fatalf("%s: got %v", reason, err)
 		}
 	}
@@ -122,5 +123,24 @@ func TestRouteActionKeepsActiveRulesWhenReplacementIsInvalid(t *testing.T) {
 	route, _, ok := drive.routes.match("GET", mustURL(t, "https://example.test/items"))
 	if !ok || route.Status != 201 {
 		t.Fatalf("original route after rejected replacement = %+v, matched %v", route, ok)
+	}
+}
+
+func TestDeclaredFailuresProduceDistinctNetworkErrors(t *testing.T) {
+	errorsByName := make(map[string]bool)
+	for _, name := range AllBrowserRouteFailureValues() {
+		rule := RouteRule{URL: "/example", Fail: string(name)}
+		if err := ValidateRoutes([]RouteRule{rule}); err != nil {
+			t.Fatalf("declared route failure %q: %v", name, err)
+		}
+		answer := routeAnswer(rule, 0)
+		if answer.pass || answer.fail == "" || errorsByName[string(answer.fail)] {
+			t.Errorf("route failure %q produced invalid or shared error %q", name, answer.fail)
+		}
+		errorsByName[string(answer.fail)] = true
+		rule.Status = 200
+		if err := ValidateRoutes([]RouteRule{rule}); err == nil {
+			t.Errorf("failure %q admitted with response", name)
+		}
 	}
 }

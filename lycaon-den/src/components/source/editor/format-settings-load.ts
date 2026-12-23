@@ -40,9 +40,10 @@ export async function loadFormatSettingsForBuffer(args: {
   projectId: string;
   key: FileBufferKey;
   buffer: Pick<FileBuffer, "rootId" | "path" | "kind" | "jobId"> & Partial<Pick<FileBuffer, "worktreeId" | "branchId" | "checkoutUnavailable">>;
+  isOutside?: boolean;
   sessionId?: string;
 }): Promise<void> {
-  if (args.buffer.kind !== "text" || args.buffer.jobId || args.buffer.checkoutUnavailable) {
+  if (args.buffer.kind !== "text" || args.buffer.jobId || args.buffer.checkoutUnavailable || args.isOutside) {
     setFilesBufferFormatSettings(args.projectId, args.key, undefined);
     return;
   }
@@ -64,8 +65,10 @@ export async function refreshOpenFormatSettings(args: {
   client: LycaonClient;
   projectId: string;
   rootId: string;
+  isOutside?: boolean;
   sessionId?: string;
 }): Promise<void> {
+  if (args.isOutside) return;
   const refreshKey = `${args.projectId}\0${args.rootId}`;
   const generation = (refreshGeneration.get(refreshKey) ?? 0) + 1;
   refreshGeneration.set(refreshKey, generation);

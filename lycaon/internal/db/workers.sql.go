@@ -279,7 +279,11 @@ ON CONFLICT (result_id) DO UPDATE SET
     accounted_operation_id = CASE WHEN worker_result_dispositions.accounted_at IS NULL
         THEN excluded.accounted_operation_id ELSE worker_result_dispositions.accounted_operation_id END,
     accounted_at = COALESCE(worker_result_dispositions.accounted_at, excluded.accounted_at)
-WHERE worker_result_dispositions.change_state IN ('', 'shelved')
+WHERE worker_result_dispositions.change_state IN (
+    -- codegen:ChangeState.unsettled:start
+    '', 'shelved'
+    -- codegen:ChangeState.unsettled:end
+)
 `
 
 type DisposeWorkerResultsByJobParams struct {
@@ -1595,7 +1599,11 @@ JOIN worker_jobs j ON j.id = prior.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?
   AND j.merge_status = 'pending'
-  AND COALESCE(d.change_state, '') IN ('', 'shelved')
+  AND COALESCE(d.change_state, '') IN (
+      -- codegen:ChangeState.unsettled:start
+      '', 'shelved'
+      -- codegen:ChangeState.unsettled:end
+  )
 ORDER BY prior.ordinal
 `
 
@@ -1676,7 +1684,11 @@ JOIN worker_jobs j ON j.id = later.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?
   AND j.merge_status = 'pending'
-  AND COALESCE(d.change_state, '') IN ('', 'shelved')
+  AND COALESCE(d.change_state, '') IN (
+      -- codegen:ChangeState.unsettled:start
+      '', 'shelved'
+      -- codegen:ChangeState.unsettled:end
+  )
 ORDER BY later.ordinal
 `
 
@@ -2134,6 +2146,31 @@ func (q *Queries) RecordWorkerResultCriteriaOutcomes(ctx context.Context, arg Re
 	return result.RowsAffected()
 }
 
+const resolveHistoryWorkerID = `-- name: ResolveHistoryWorkerID :one
+WITH candidates(worker_id, priority) AS (
+    SELECT worker_id, 1 FROM worker_rounds WHERE job_id = ?2
+    UNION ALL
+    SELECT id, 2 FROM workers WHERE id = ?2
+    UNION ALL
+    SELECT id, 3 FROM workers WHERE child_session_id = ?2
+)
+SELECT w.id FROM candidates c JOIN workers w ON w.id = c.worker_id
+WHERE w.session_id = ?1
+ORDER BY c.priority LIMIT 1
+`
+
+type ResolveHistoryWorkerIDParams struct {
+	SessionID string `json:"session_id"`
+	Identity  string `json:"identity"`
+}
+
+func (q *Queries) ResolveHistoryWorkerID(ctx context.Context, arg ResolveHistoryWorkerIDParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, resolveHistoryWorkerID, arg.SessionID, arg.Identity)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const setWorkerResultChangeState = `-- name: SetWorkerResultChangeState :execrows
 INSERT INTO worker_result_dispositions (
     result_id, worker_id, change_state, change_operation_id, landed_change_id, shelve_reason, changed_at
@@ -2145,7 +2182,11 @@ ON CONFLICT (result_id) DO UPDATE SET
     change_state = excluded.change_state, change_operation_id = excluded.change_operation_id,
     landed_change_id = excluded.landed_change_id, shelve_reason = excluded.shelve_reason,
     changed_at = excluded.changed_at
-WHERE worker_result_dispositions.change_state IN ('', 'shelved')
+WHERE worker_result_dispositions.change_state IN (
+    -- codegen:ChangeState.unsettled:start
+    '', 'shelved'
+    -- codegen:ChangeState.unsettled:end
+)
 `
 
 type SetWorkerResultChangeStateParams struct {

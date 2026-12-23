@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptattach"
 )
 
@@ -34,7 +35,7 @@ func (d browserVideoDecoder) OverviewVideo(ctx context.Context, mime string, raw
 
 func videoDecodeError(err error) error {
 	var rej *browserengine.RejectError
-	if errors.As(err, &rej) && rej.Code == "VIDEO_UNDECODABLE" {
+	if errors.As(err, &rej) && rej.Code == policycode.VideoUndecodable {
 		reason, _ := rej.Data["reason"].(string)
 		return &promptattach.VideoUndecodableError{Reason: reason}
 	}

@@ -6,6 +6,7 @@ import type {
 } from "../../api/types.ts";
 import type { PendingCheckpoint } from "../checkpoint/checkpoint-model.ts";
 import { collapseWorkersByIdentity } from "./worker-identity.ts";
+import { CHECKPOINT_STATUS, WORKER_STATE } from "../../api/vocab.generated.ts";
 
 const WORKER_APPROVAL_KINDS = new Set<CheckpointKind>([
   "tool_approval",
@@ -42,7 +43,7 @@ export function pendingWorkerApprovals(
 
   const out: PendingWorkerApproval[] = [];
   for (const checkpoint of checkpoints) {
-    if (checkpoint.status !== "pending" || !WORKER_APPROVAL_KINDS.has(checkpoint.kind)) {
+    if (checkpoint.status !== CHECKPOINT_STATUS.PENDING || !WORKER_APPROVAL_KINDS.has(checkpoint.kind)) {
       continue;
     }
     const childSessionId = checkpoint.sessionId.trim();
@@ -87,7 +88,7 @@ export function boardWithWorkerApprovalState(
     const child = bw.child_session_id?.trim() ?? "";
     const latestJob = bw.latest_job_id?.trim() ?? "";
     const waitingForApproval =
-      bw.state === "working" &&
+      bw.state === WORKER_STATE.WORKING &&
       ((child && blockedChildren.has(child)) ||
         (latestJob && blockedJobs.has(latestJob)));
     if (!waitingForApproval) return bw;

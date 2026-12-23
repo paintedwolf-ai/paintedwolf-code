@@ -120,11 +120,6 @@ func applyScope(target *db.UpdateManagedSecretParams, row db.ManagedSecrets, sco
 	return nil
 }
 
-// agentAuthoredOrigin reports origins created without naming a person.
-func agentAuthoredOrigin(origin string) bool {
-	return origin == OriginGenerated || origin == OriginDetected || origin == OriginCookieJar || origin == OriginTokenJar
-}
-
 // RevokeByAgent revokes a visible capability whose current bytes the host
 // supplied. Custody, not origin, decides: a protected detection, a replaced
 // value, and a held value all carry bytes a person handed over.
@@ -171,11 +166,6 @@ func (s *Service) RevokeProject(ctx context.Context, projectID, reference, perso
 	}
 	return s.revokeRow(ctx, row, revoker{by: revokedByPerson, personID: personID})
 }
-
-const (
-	revokedByPerson = "person"
-	revokedByAgent  = "agent"
-)
 
 // revoker is who ended a capability: a person, or the agent that authored it.
 // allowed, when set, decides authority under the mutation lock so a concurrent
@@ -229,7 +219,7 @@ func (s *Service) HoldValue(ctx context.Context, projectID, reference string) (M
 	if row.RevokedAt.Valid {
 		return Metadata{}, ErrRevoked
 	}
-	if row.Origin == OriginCookieJar || row.Origin == OriginTokenJar {
+	if IsJarManagedSecretOrigin(row.Origin) {
 		return Metadata{}, fmt.Errorf("%w: a jar reaches services through the jar; revoke it instead", ErrInvalidUpdate)
 	}
 	current, ok, err := s.repository.currentVersion(ctx, row.ID)

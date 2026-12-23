@@ -45,6 +45,34 @@ func knownWhenKey(reg *conditions.ConditionRegistry, key string) bool {
 var legacyPostures = []string{"plan", "implement", "delegation", "security"}
 
 var rulesConfig = []invariants.Invariant{{
+	// Every bundled rule declares a denial. Incomplete or unknown actions
+	// must be rejected before a matching rule can decide a tool invocation.
+	Name:    "posture-rules-require-declared-denials",
+	Anchors: []invariants.Anchor{invariants.Func("internal/rules", "DecodeRulesConfig")},
+	Check: func(r *invariants.Run) {
+		for name, cfg := range postureRules(r) {
+			for _, rule := range cfg.Rules {
+				deny := rule.Then.Deny
+				for _, action := range []any{
+					nil, false, "deny", []string{"deny"}, map[string]any{},
+					map[string]any{"undeclared": deny},
+					map[string]any{"deny": nil},
+					map[string]any{"deny": true},
+					map[string]any{"deny": map[string]string{"code": deny.Code}},
+					map[string]any{"deny": map[string]string{"message": deny.Message}},
+					map[string]any{"deny": deny, "undeclared": true},
+				} {
+					entry := map[string]any{"id": rule.ID, "when": rule.When, "then": action}
+					data, err := yaml.Marshal(map[string]any{"rules": []any{entry}})
+					r.Must(err)
+					if _, err := rules.DecodeRulesConfig(data); err == nil {
+						r.Report("%s rule %s loaded invalid action %#v", name, rule.ID, action)
+					}
+				}
+			}
+		}
+	},
+}, {
 	// A posture rule's when keys are implemented and its posture is valid.
 	Name:    "rule-yaml-when-keys-are-implemented",
 	Anchors: []invariants.Anchor{invariants.Func("internal/rules", "RegisterRuleConditions")},

@@ -5,10 +5,17 @@
 package decide
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/config"
 )
 
 // Kind is a typed answer shape.
@@ -88,11 +95,60 @@ const (
 	HeadRetention Head = "retention"
 )
 
-// heads is the catalog of heads a shared backbone can serve.
-var heads = []Head{HeadTurnLoad, HeadUnitRank, HeadCodeRank, HeadWebRank, HeadRetention}
+// declared reports whether h names a head constant; its switch is exhaustive
+// over Head. A catalog entry without a constant is refused when it loads.
+func (h Head) declared() bool {
+	switch h {
+	case HeadTurnLoad, HeadUnitRank, HeadCodeRank, HeadWebRank, HeadRetention:
+		return true
+	}
+	return false
+}
+
+// headCatalog is decision-heads.json, which the native engine also embeds.
+type headCatalog struct {
+	Version int `json:"version"`
+	Heads   []struct {
+		Name    Head   `json:"name"`
+		Summary string `json:"summary"`
+	} `json:"heads"`
+}
+
+// parseHeadCatalog reads the head catalog, refusing an unknown version, an
+// unknown or repeated head.
+func parseHeadCatalog(raw []byte) ([]Head, error) {
+	var catalog headCatalog
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&catalog); err != nil {
+		return nil, fmt.Errorf("decision heads: %w", err)
+	}
+	if catalog.Version != 1 {
+		return nil, fmt.Errorf("decision heads: unsupported version %d", catalog.Version)
+	}
+	var out []Head
+	for _, entry := range catalog.Heads {
+		if !entry.Name.declared() || slices.Contains(out, entry.Name) {
+			return nil, fmt.Errorf("decision heads: head %q is unknown or repeated", entry.Name)
+		}
+		out = append(out, entry.Name)
+	}
+	return out, nil
+}
+
+var heads = sync.OnceValue(func() []Head {
+	raw, err := config.ReadEmbedded(config.DecisionHeads)
+	if err == nil {
+		var parsed []Head
+		if parsed, err = parseHeadCatalog(raw); err == nil {
+			return parsed
+		}
+	}
+	panic(err)
+})
 
 // Heads lists every head a shared backbone can serve, in catalog order.
-func Heads() []Head { return append([]Head(nil), heads...) }
+func Heads() []Head { return append([]Head(nil), heads()...) }
 
 // Engine identifies the model that produced an answer.
 type Engine struct {

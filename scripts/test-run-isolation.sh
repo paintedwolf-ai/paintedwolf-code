@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 
-# Short paths keep Unix sockets within platform limits.
-TEST_RUN_ROOT="/tmp/paintedwolf-test-runs-${UID}"
 TEST_RUN_LEASE_HELPER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-run-lease.py"
+
+TEST_RUN_ROOT="$(python3 "$(dirname "${TEST_RUN_LEASE_HELPER}")/artifact_paths.py" run-root)"
+PW_HOST_TMPDIR="$(dirname "${TEST_RUN_ROOT}")"
+export PW_HOST_TMPDIR
 
 test_run_prune_abandoned() {
   python3 "${TEST_RUN_LEASE_HELPER}" prune "${TEST_RUN_ROOT}"
@@ -17,13 +19,13 @@ test_run_create_isolation() {
   # Creation and collection share a lock until the new directory is leased.
   exec 9>"${TEST_RUN_ROOT}/.collection.lock"
   python3 "${TEST_RUN_LEASE_HELPER}" lock 9
-  TEST_RUN_DIR="$(mktemp -d "${TEST_RUN_ROOT}/${kind}.lease.XXXXXX")"
+  TEST_RUN_DIR="$(mktemp -d "${TEST_RUN_ROOT}/${kind:0:1}.XXXXXX")"
   exec 8>"${TEST_RUN_DIR}/.lease"
   python3 "${TEST_RUN_LEASE_HELPER}" lock 8
   exec 9>&-
   mkdir -p \
     "${TEST_RUN_DIR}/home" \
-    "${TEST_RUN_DIR}/tmp" \
+    "${TEST_RUN_DIR}/t" \
     "${TEST_RUN_DIR}/xdg-cache" \
     "${TEST_RUN_DIR}/xdg-config" \
     "${TEST_RUN_DIR}/xdg-data"
@@ -64,9 +66,8 @@ test_run_export_isolation() {
   export PATH="${goroot}/bin:${PATH}"
   # The container client's configuration selects the daemon that holds the reference images.
   export DOCKER_CONFIG="${DOCKER_CONFIG:-${HOME}/.docker}"
-  export PW_HOST_TMPDIR="${PW_HOST_TMPDIR:-${TMPDIR:-/tmp}}"
   export HOME="${run_dir}/home"
-  export TMPDIR="${run_dir}/tmp"
+  export TMPDIR="${run_dir}/t"
   # A configured `go env GOTMPDIR` would otherwise place build work outside the run.
   export GOTMPDIR="${TMPDIR}"
   export XDG_CACHE_HOME="${run_dir}/xdg-cache"

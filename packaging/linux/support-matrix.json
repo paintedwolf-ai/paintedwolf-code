@@ -1,5 +1,21 @@
 {
   "format_version": 1,
+  "channels": {
+    "stable": {
+      "prerelease": false,
+      "also_publishes": ["preview"],
+      "cask": "painted-wolf-code.rb",
+      "download_page": "/download/",
+      "repository_suffix": ""
+    },
+    "preview": {
+      "prerelease": true,
+      "also_publishes": [],
+      "cask": "painted-wolf-code@preview.rb",
+      "download_page": "/download/preview/",
+      "repository_suffix": "-preview"
+    }
+  },
   "floor_source": "lycaon/internal/platformfloor/linux_floor.txt",
   "recorded_environment_facts": [
     "distribution-and-release",
@@ -12,14 +28,25 @@
     "nix-version-and-locks-when-applicable",
     "source-commit-and-final-package-or-closure-identity"
   ],
+  "release_systems": {
+    "darwin": {"publication": "required", "updater": "application"},
+    "linux": {"publication": "together", "updater": "package_manager"},
+    "windows": {"publication": "candidate", "updater": "application"}
+  },
   "architectures": [
     {
       "id": "amd64",
-      "nix_system": "x86_64-linux"
+      "nix_system": "x86_64-linux",
+      "machine": "x86_64",
+      "release_systems": ["linux", "windows"],
+      "elf_machine": 62
     },
     {
       "id": "arm64",
-      "nix_system": "aarch64-linux"
+      "nix_system": "aarch64-linux",
+      "machine": "aarch64",
+      "release_systems": ["darwin", "linux"],
+      "elf_machine": 183
     }
   ],
   "installations": [
@@ -33,7 +60,12 @@
         736,
         450,
         456
-      ]
+      ],
+      "distribution_inventory": true,
+      "package_extension": "deb",
+      "package_signature": "detached",
+      "repository_setup": "package",
+      "repository_activation": "inrelease"
     },
     {
       "id": "rpm",
@@ -45,7 +77,12 @@
         736,
         450,
         456
-      ]
+      ],
+      "distribution_inventory": true,
+      "package_extension": "rpm",
+      "package_signature": "embedded-rpm",
+      "repository_setup": "package",
+      "repository_activation": "mirrorlist"
     },
     {
       "id": "pacman",
@@ -56,7 +93,12 @@
         941,
         942,
         943
-      ]
+      ],
+      "distribution_inventory": true,
+      "package_extension": "pkg.tar.zst",
+      "package_signature": "detached",
+      "repository_setup": "pacman-config",
+      "repository_activation": "signed-pair"
     },
     {
       "id": "nixos-system",
@@ -68,7 +110,8 @@
         929,
         931,
         932
-      ]
+      ],
+      "distribution_inventory": true
     },
     {
       "id": "nix-package",
@@ -79,7 +122,8 @@
         928,
         931,
         932
-      ]
+      ],
+      "distribution_inventory": false
     },
     {
       "id": "nix-profile",
@@ -90,7 +134,8 @@
         928,
         931,
         932
-      ]
+      ],
+      "distribution_inventory": false
     },
     {
       "id": "home-manager",
@@ -101,7 +146,8 @@
         928,
         931,
         932
-      ]
+      ],
+      "distribution_inventory": false
     },
     {
       "id": "nix-run",
@@ -112,9 +158,16 @@
         928,
         931,
         932
-      ]
+      ],
+      "distribution_inventory": false
     }
   ],
+  "tiers": {
+    "installed-functional": {"emulation_allowed": true, "manual_checklist": false},
+    "native-desktop": {"emulation_allowed": false, "manual_checklist": true},
+    "native-security": {"emulation_allowed": false, "manual_checklist": true},
+    "native-performance": {"emulation_allowed": false, "manual_checklist": true}
+  },
   "capabilities": [
     {
       "id": "conversation",
@@ -983,6 +1036,7 @@
               "almalinux",
               "centos"
             ],
+            "version_precision": "major",
             "version_id": "10",
             "snapshot_kind": "package-inventory",
             "channel": null
@@ -2564,5 +2618,76 @@
       "https://www.debian.org/releases/index.en.html",
       "https://nixos.org/blog/announcements/2026/nixos-2605/"
     ]
+  },
+  "nixos_factory_channels": ["nixos-26.05", "nixos-unstable"],
+  "desktops": {
+    "GNOME": {
+      "nixos_factory_component": "nixos-gnome-vm",
+      "session_ids": [
+        "gnome",
+        "gnome-xorg",
+        "ubuntu"
+      ],
+      "extracted_package_probe": true
+    },
+    "Plasma": {
+      "nixos_factory_component": "nixos-plasma-vm",
+      "session_ids": [
+        "kde",
+        "plasma",
+        "plasma-x11",
+        "plasmawayland"
+      ],
+      "extracted_package_probe": true
+    },
+    "Xfce": {
+      "session_ids": [
+        "xfce"
+      ],
+      "extracted_package_probe": true
+    },
+    "Cinnamon": {
+      "session_ids": [
+        "cinnamon",
+        "x-cinnamon"
+      ],
+      "extracted_package_probe": true
+    },
+    "MATE": {
+      "session_ids": [
+        "mate"
+      ],
+      "extracted_package_probe": true
+    },
+    "LXQt": {
+      "session_ids": [
+        "lxqt"
+      ],
+      "extracted_package_probe": true
+    },
+    "COSMIC": {
+      "session_ids": [
+        "cosmic"
+      ],
+      "extracted_package_probe": false
+    },
+    "Sway": {
+      "session_ids": [
+        "sway"
+      ],
+      "extracted_package_probe": false
+    },
+    "Hyprland": {
+      "session_ids": [
+        "hyprland"
+      ],
+      "extracted_package_probe": false
+    },
+    "i3": {
+      "session_ids": [
+        "i3"
+      ],
+      "extracted_package_probe": false
+    }
   }
 }

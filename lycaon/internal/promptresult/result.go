@@ -38,12 +38,101 @@ type OutputTruncatedOutcome struct {
 	Notice              string `json:"notice,omitempty"`
 }
 
+// EligibilityStatus classifies whether a turn's proposed final report may
+// establish ordinary assignment completion.
+type EligibilityStatus string
+
+const (
+	EligibilityStatusUnspecified   EligibilityStatus = ""
+	EligibilityStatusEligible      EligibilityStatus = "eligible"
+	EligibilityStatusBlockedReport EligibilityStatus = "blocked_report"
+	EligibilityStatusBlocked       EligibilityStatus = "blocked"
+	EligibilityStatusSideReply     EligibilityStatus = "side_reply"
+	EligibilityStatusExempt        EligibilityStatus = "exempt"
+	EligibilityStatusUnknown       EligibilityStatus = "unknown"
+)
+
+// EligibilityDisposition is the versioned shared disposition carried from
+// report admission through promptloop to turn settlement so settlement receives
+// the exact same decision without reconstructing booleans.
+type EligibilityDisposition struct {
+	TurnTools             []string          `json:"-"`
+	Status                EligibilityStatus `json:"status,omitempty"`
+	BlockReason           string            `json:"block_reason,omitempty"`
+	RemedyCode            string            `json:"remedy_code,omitempty"`
+	WorkerGeneration      int64             `json:"worker_generation,omitempty"`
+	ProgressVersion       int64             `json:"progress_version,omitempty"`
+	RunID                 string            `json:"run_id,omitempty"`
+	IntentID              string            `json:"intent_id,omitempty"`
+	PendingProgressCount  int               `json:"pending_progress_count,omitempty"`
+	PendingRows           []string          `json:"pending_rows,omitempty"`
+	HasActiveWorkers      bool              `json:"has_active_workers,omitempty"`
+	HasPendingDeliveries  bool              `json:"has_pending_deliveries,omitempty"`
+	HasUnaccountedResults bool              `json:"has_unaccounted_results,omitempty"`
+	HasUnresolvedOverlays bool              `json:"has_unresolved_overlays,omitempty"`
+	HasAskingDecisions    bool              `json:"has_asking_decisions,omitempty"`
+	HasActionablePrereqs  bool              `json:"has_actionable_prereqs,omitempty"`
+	HasOpenPartialOutcome bool              `json:"has_open_partial_outcome,omitempty"`
+	PlanTerminalWithNA    bool              `json:"plan_terminal_with_na,omitempty"`
+	SubstantiveKey        string            `json:"substantive_key,omitempty"`
+}
+
+// AllowsOrdinaryCompletion reports whether this disposition permits establishing
+// ordinary assignment completion.
+func (d *EligibilityDisposition) AllowsOrdinaryCompletion() bool {
+	if d == nil {
+		return true
+	}
+	return d.Status == EligibilityStatusEligible || d.Status == EligibilityStatusExempt || d.Status == EligibilityStatusUnspecified
+}
+
+// AllowsBlockedReport permits reporting a failure without closing the assignment.
+func (d *EligibilityDisposition) AllowsBlockedReport() bool {
+	return d != nil && d.Status == EligibilityStatusBlockedReport
+}
+
+// The zero value enforces ordinary completion.
+type CompletionBarrierMode int
+
+const (
+	CompletionBarrierOrdinary CompletionBarrierMode = iota
+	CompletionBarrierBlockedReport
+	CompletionBarrierSideReply
+)
+
+// IsSideReply reports whether the reply is a separate informational answer to a
+// direct user turn while a prior assignment continues independently.
+func (d *EligibilityDisposition) IsSideReply() bool {
+	return d != nil && d.Status == EligibilityStatusSideReply
+}
+
+// HasLiveDependency reports whether a live worker round or pending delivery
+// owns continuation of the assignment.
+func (d *EligibilityDisposition) HasLiveDependency() bool {
+	return d != nil && (d.HasActiveWorkers || d.HasPendingDeliveries)
+}
+
+// StaleAgainst reports whether the observed version or substantive facts
+// changed between d and current.
+func (d *EligibilityDisposition) StaleAgainst(current *EligibilityDisposition) bool {
+	if d == nil || current == nil {
+		return false
+	}
+	return d.WorkerGeneration != current.WorkerGeneration ||
+		d.ProgressVersion != current.ProgressVersion ||
+		d.RunID != current.RunID ||
+		d.IntentID != current.IntentID ||
+		d.Status != current.Status ||
+		d.SubstantiveKey != current.SubstantiveKey
+}
+
 // CloseoutBlocked records why a turn stopped at a gated closeout while the
 // workflow remains resumable at the named phase.
 type CloseoutBlocked struct {
 	Code           string   `json:"code"`
 	Phase          string   `json:"phase,omitempty"`
 	OpenGateLeaves []string `json:"open_gate_leaves,omitempty"`
+	PendingRows    []string `json:"pending_rows,omitempty"`
 	// Notice is the person-facing message the code's catalog entry rendered.
 	Notice string `json:"notice,omitempty"`
 }
@@ -56,6 +145,7 @@ type Result struct {
 	// OutcomeOutputTruncated.
 	OutputTruncated *OutputTruncatedOutcome `json:"output_truncated,omitempty"`
 	CloseoutBlocked *CloseoutBlocked        `json:"closeout_blocked,omitempty"`
+	Eligibility     *EligibilityDisposition `json:"eligibility,omitempty"`
 	// Reach is what the final model request could call. It is
 	// not persisted: a replayed or recovered result carries none.
 	Reach toolreach.Request `json:"-"`

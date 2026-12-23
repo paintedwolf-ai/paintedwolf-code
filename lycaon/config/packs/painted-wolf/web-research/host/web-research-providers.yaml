@@ -37,6 +37,7 @@ providers:
     hint: Get a key from Marginalia Search for independent open-web results.
 
   - id: google_cse
+    go_const_suffix: GoogleCSE
     kind: keyed_extra
     label: Google Programmable Search
     credential_slot: google-cse
@@ -109,6 +110,7 @@ providers:
     hint: Public Mwmbl search API. Override the endpoint only if you run your own instance.
 
   - id: hn
+    go_const_suffix: HN
     kind: keyless
     label: Hacker News
     default_endpoint: https://hn.algolia.com
@@ -136,6 +138,7 @@ providers:
       cooldown_429_s: 300
 
   - id: nixos_wiki
+    go_const_suffix: NixOSWiki
     kind: keyless
     family: mediawiki_rest
     label: NixOS Wiki
@@ -164,6 +167,7 @@ providers:
       cooldown_429_s: 300
 
   - id: mankier
+    go_const_suffix: ManKier
     kind: keyless
     label: ManKier
     default_endpoint: https://www.mankier.com
@@ -177,6 +181,7 @@ providers:
       cooldown_429_s: 300
 
   - id: ietf_rfc
+    go_const_suffix: IETFRFC
     kind: keyless
     label: IETF RFCs
     default_endpoint: https://datatracker.ietf.org
@@ -218,6 +223,7 @@ providers:
       cooldown_429_s: 600
 
   - id: mdn
+    go_const_suffix: MDN
     kind: keyless
     label: MDN Web Docs
     default_endpoint: https://developer.mozilla.org
@@ -231,6 +237,7 @@ providers:
       cooldown_429_s: 600
 
   - id: stackexchange
+    go_const_suffix: StackExchange
     kind: keyless
     family: stackexchange
     family_params:
@@ -257,6 +264,7 @@ providers:
       shared_key: stackexchange
 
   - id: stackexchange_apple
+    go_const_suffix: StackExchangeApple
     kind: keyless
     family: stackexchange
     family_params:
@@ -283,6 +291,7 @@ providers:
       shared_key: stackexchange
 
   - id: stackexchange_superuser
+    go_const_suffix: StackExchangeSuperUser
     kind: keyless
     family: stackexchange
     family_params:
@@ -309,6 +318,7 @@ providers:
       shared_key: stackexchange
 
   - id: stackexchange_askubuntu
+    go_const_suffix: StackExchangeAskUbuntu
     kind: keyless
     family: stackexchange
     family_params:
@@ -335,6 +345,7 @@ providers:
       shared_key: stackexchange
 
   - id: stackexchange_serverfault
+    go_const_suffix: StackExchangeServerFault
     kind: keyless
     family: stackexchange
     family_params:
@@ -361,6 +372,7 @@ providers:
       shared_key: stackexchange
 
   - id: stackexchange_unix
+    go_const_suffix: StackExchangeUnix
     kind: keyless
     family: stackexchange
     family_params:
@@ -413,6 +425,7 @@ providers:
       cooldown_429_s: 600
 
   - id: github
+    go_const_suffix: GitHub
     kind: keyless
     label: GitHub
     default_endpoint: https://api.github.com
@@ -432,6 +445,7 @@ providers:
       cooldown_429_s: 900
 
   - id: gitlab
+    go_const_suffix: GitLab
     kind: keyless
     label: GitLab
     default_endpoint: https://gitlab.com
@@ -447,6 +461,7 @@ providers:
       cooldown_429_s: 600
 
   - id: gdelt
+    go_const_suffix: GDELT
     kind: keyless
     label: GDELT
     default_endpoint: https://api.gdeltproject.org
@@ -460,6 +475,7 @@ providers:
       cooldown_429_s: 600
 
   - id: openalex
+    go_const_suffix: OpenAlex
     kind: keyless
     label: OpenAlex
     default_endpoint: https://api.openalex.org
@@ -486,6 +502,7 @@ providers:
       cooldown_429_s: 300
 
   - id: europepmc
+    go_const_suffix: EuropePMC
     kind: keyless
     label: Europe PMC
     default_endpoint: https://www.ebi.ac.uk
@@ -526,6 +543,7 @@ providers:
       cooldown_429_s: 300
 
   - id: internetarchive
+    go_const_suffix: InternetArchive
     kind: keyless
     label: Internet Archive
     default_endpoint: https://archive.org
@@ -539,6 +557,7 @@ providers:
       cooldown_429_s: 600
 
   - id: openlibrary
+    go_const_suffix: OpenLibrary
     kind: keyless
     label: Open Library
     default_endpoint: https://openlibrary.org
@@ -552,6 +571,7 @@ providers:
       cooldown_429_s: 300
 
   - id: huggingface
+    go_const_suffix: HuggingFace
     kind: keyless
     label: Hugging Face
     default_endpoint: https://huggingface.co
@@ -565,6 +585,7 @@ providers:
       cooldown_429_s: 300
 
   - id: crates_io
+    go_const_suffix: CratesIO
     kind: keyless
     family: custom
     label: crates.io
@@ -721,6 +742,7 @@ providers:
       cooldown_429_s: 300
 
   - id: cran
+    go_const_suffix: CRAN
     kind: keyless
     family: custom
     label: CRAN (R)
@@ -751,6 +773,7 @@ providers:
       cooldown_429_s: 600
 
   - id: metacpan
+    go_const_suffix: MetaCPAN
     kind: keyless
     family: custom
     label: MetaCPAN
@@ -765,6 +788,7 @@ providers:
       cooldown_429_s: 600
 
   - id: nvd
+    go_const_suffix: NVD
     kind: keyless
     label: NVD
     default_endpoint: https://services.nvd.nist.gov
@@ -778,6 +802,7 @@ providers:
       cooldown_429_s: 900
 
   - id: css_tricks
+    go_const_suffix: CSSTricks
     kind: keyless
     label: CSS-Tricks
     default_endpoint: https://css-tricks.com
@@ -791,6 +816,7 @@ providers:
       cooldown_429_s: 600
 
   - id: caniuse
+    go_const_suffix: CanIUse
     kind: keyless
     label: Can I Use
     default_endpoint: https://caniuse.com

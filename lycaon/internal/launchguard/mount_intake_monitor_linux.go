@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/launchverify"
 	"github.com/lycaon/lycaon/internal/pkgmanifest"
 	"golang.org/x/sys/unix"
 )
@@ -39,7 +40,7 @@ func monitorModuleIntake(spec EntrySpec, plan moduleViewPlan, socket, lifetime i
 	}
 	// Repeat actual closed-role custody in M_intake after the full caller
 	// identity seal; matching mountinfo text alone never grants an exemption.
-	desktop, err := spec.Generation.openSelected(filepath.Join(spec.Generation.LogicalInstallRoot, "bin/painted-wolf-code"), false)
+	desktop, err := spec.Generation.openSelected(filepath.Join(spec.Generation.LogicalInstallRoot, launchverify.RoleRelativePath(launchverify.RoleDesktopApp)), false)
 	if err != nil {
 		return err
 	}

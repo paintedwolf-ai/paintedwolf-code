@@ -1,32 +1,5 @@
 package pythoncatalog
 
-// taskSummaryForPY12Distribution returns concise task-oriented discovery phrases
-// for the 7 PY12 saved-evidence troubleshooting distributions.
-func taskSummaryForPY12Distribution(normalizedName string) string {
-	switch normalizedName {
-	case "jc":
-		return "parse saved diagnostic command output (ss, netstat, dig, clf) with explicit parser names"
-	case "dpkt":
-		return "reconstruct offline network timelines from saved pcap and pcapng captures"
-	case "dnspython":
-		return "decode saved DNS wire messages and zone text offline (allow_include=False)"
-	case "asn1crypto":
-		return "inspect PEM/DER X.509 certificate metadata, SANs and SPKI fingerprints offline"
-	case "drain3":
-		return "compare before/after unstructured log templates in memory (persistence_handler=None)"
-	case "parse":
-		return "extract typed fields from repeated text log layouts and count unmatched lines"
-	case "pyelftools":
-		return "inspect saved ELF headers, architecture, DT_NEEDED and build ID cross-platform"
-	case "numpy":
-		return "vectorized numerical arrays, linear algebra (lapack_lite) and FFT"
-	case "pandas":
-		return "typed CSV/tabular DataFrame joins, group-by aggregations and time-series analysis"
-	default:
-		return ""
-	}
-}
-
 // py12OnDemandExamples returns curated on-demand usage snippets for PY12
 // saved-evidence troubleshooting packages and existing stdlib workflows.
 func py12OnDemandExamples() []CapabilityExample {

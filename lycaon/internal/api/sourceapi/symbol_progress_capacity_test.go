@@ -49,7 +49,8 @@ func TestSymbolFederationDoesNotCycleBeyondRetainedProjectCapacity(t *testing.T)
 					terminal++
 				case projectsource.DeclarationTimeBudget, projectsource.DeclarationFilesSkipped,
 					projectsource.DeclarationCatalogWarming, projectsource.DeclarationCatalogIncomplete,
-					projectsource.DeclarationCatalogRefreshing, projectsource.DeclarationIndexWarming:
+					projectsource.DeclarationCatalogRefreshing, projectsource.DeclarationIndexWarming,
+					projectsource.DeclarationWatchUnproven:
 					t.Fatalf("prepared project has unexpected coverage gap: %+v", gap)
 				}
 			}

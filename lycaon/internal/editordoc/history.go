@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -48,12 +49,7 @@ func (c *SnapshotService) Changes(ctx context.Context, projectID, id string, bef
 	if _, err := s.checked(ctx, id, projectID); err != nil {
 		return nil, err
 	}
-	rows, err := s.store.db.QueryContext(ctx, `SELECT h.revision,h.epoch,h.operation_id,h.actor_kind,COALESCE(h.person_id,''),h.client_id,COALESCE(h.reverted_by,''),h.created_at,
- COALESCE(c.session_id,''),COALESCE(s.title,''),COALESCE(c.turn,0)
- FROM editor_document_changes h
- LEFT JOIN source_text_contributions c ON c.document_id=h.document_id AND c.epoch=h.epoch AND c.operation_id=h.operation_id
- LEFT JOIN sessions s ON s.id=c.session_id
- WHERE h.document_id=? AND h.actor_kind IN ('agent','restore') AND (?=0 OR h.revision<?) ORDER BY h.revision DESC LIMIT ?`, id, before, before, limit)
+	rows, err := s.store.db.QueryContext(ctx, revertibleChangesSQL, id, before, before, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -183,3 +179,6 @@ func (w semanticRewinder) prepareRevert(ctx context.Context, d *Document, in Rev
 	s.replicas.trim(ctx, d.ID, 0)
 	return nil
 }
+
+//go:embed revertible_changes.sql
+var revertibleChangesSQL string

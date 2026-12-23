@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
 
@@ -161,24 +162,14 @@ func TestModelFacingRenderEntryPointsRequireReader(t *testing.T) {
 
 		withFact := *eff
 		withFact.Loaded = maps.Clone(eff.Loaded)
-		withFact.Loaded["guidance/utility/session-title-system"] = extpacks.UnitEffective{
-			ID:           "guidance/utility/session-title-system",
-			Kind:         "guidance",
-			WinnerPackID: "painted-wolf/platform",
-			Content:      []byte("{% if profile_has_command %}Title{% endif %}"),
-		}
+		extpackstest.AddMarkdown(&withFact, "painted-wolf/platform", "guidance/utility/session-title-system", "{% if profile_has_command %}Title{% endif %}")
 		if _, err := prompts.CheckTemplateVocabulary(&withFact); err == nil {
 			t.Fatal("CheckTemplateVocabulary accepted reader capability fact in zero-tool utility template")
 		}
 
 		withToolClaim := *eff
 		withToolClaim.Loaded = maps.Clone(eff.Loaded)
-		withToolClaim.Loaded["guidance/utility/session-title-system"] = extpacks.UnitEffective{
-			ID:           "guidance/utility/session-title-system",
-			Kind:         "guidance",
-			WinnerPackID: "painted-wolf/platform",
-			Content:      []byte("Summarize the session and call `command` to inspect files."),
-		}
+		extpackstest.AddMarkdown(&withToolClaim, "painted-wolf/platform", "guidance/utility/session-title-system", "Summarize the session and call `command` to inspect files.")
 		if _, err := prompts.CheckTemplateVocabulary(&withToolClaim); err == nil {
 			t.Fatal("CheckTemplateVocabulary accepted callable tool claim in zero-tool utility template")
 		}

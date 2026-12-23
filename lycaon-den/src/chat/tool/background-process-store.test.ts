@@ -274,4 +274,43 @@ describe("background-process-store", () => {
       text: "",
     });
   });
+
+  it("tracks unknown liveness on status events and clears it on exit", () => {
+    applyBackgroundProcessEvent({
+      session_id: "s1",
+      process_id: "p-live",
+      stream: "stdout",
+      text: "hello\n",
+      end_offset: 6,
+      running: true,
+      liveness: "active",
+    });
+    applyBackgroundProcessEvent({
+      session_id: "s1",
+      process_id: "p-live",
+      stream: "status",
+      end_offset: 6,
+      running: true,
+      liveness: "unknown",
+    });
+    expect(getBackgroundProcessSnapshot("s1", "p-live")).toMatchObject({
+      running: true,
+      liveness: "unknown",
+      text: "hello\n",
+    });
+    applyBackgroundProcessEvent({
+      session_id: "s1",
+      process_id: "p-live",
+      stream: "exit",
+      end_offset: 6,
+      running: false,
+      exit_code: 0,
+    });
+    expect(getBackgroundProcessSnapshot("s1", "p-live")).toMatchObject({
+      running: false,
+      exitCode: 0,
+      text: "hello\n",
+    });
+    expect(getBackgroundProcessSnapshot("s1", "p-live")?.liveness).toBeUndefined();
+  });
 });

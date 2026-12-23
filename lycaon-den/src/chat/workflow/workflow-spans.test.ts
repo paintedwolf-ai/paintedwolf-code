@@ -934,7 +934,7 @@ describe("workflow-spans", () => {
 
     observeCommandActivity({
       session_id: "s-plain", tool_call_id: "call-plain", tool_name: "command",
-      activity_id: "approval", kind: "running_tool", status: "active", started_at: "t",
+      activity_id: "approval", kind: "running_tool", status: "active", role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "t",
       progress: {
         phase: "executing", files_searched: 0, files_skipped: 0, matches: 0,
         command_program: {
@@ -942,7 +942,7 @@ describe("workflow-spans", () => {
           catalog_digest: "catalog", source_digest: "source", source_ref: "source-ref",
           state: "waiting", detail_ref: "detail", progress_state: "unchanged", started_at: "t",
           activities: [{
-            id: "build", label: "Run process", subject: "cargo build", group: "Running programs",
+            id: "build", label: "Run process", subject: "cargo build", group: "Running programs", headline_tier: 1,
             state: "waiting", outcome: "Waiting", spans: [], execution_ids: [],
           }],
         },

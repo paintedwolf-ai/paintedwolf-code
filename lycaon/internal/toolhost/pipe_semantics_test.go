@@ -109,7 +109,7 @@ func TestProgramDiscoveryReportsWiredNativeUtilities(t *testing.T) {
 // child/program outputs, never on inter-stage pipes or file redirects.
 func TestPipeSemanticsSecretScreeningPreservesExactBytesAcrossPipesAndRedirects(t *testing.T) {
 	env := newPipeSemanticsEnv(t)
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build bundled secret matcher", err)
 	env.Runtime.Projector = captureprojection.New(matcher, nil)
 

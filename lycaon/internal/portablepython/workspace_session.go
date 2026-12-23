@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -196,7 +197,7 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		if !inNS || !slices.Contains(protectedOperations, q.Operation) {
 			return out, nil, errWorkspace
 		}
-		s.latch.Trigger(pythonruntime.TerminalStop{Code: pythonruntime.StopDatabaseProtected, Reason: q.Operation})
+		s.latch.Trigger(pythonruntime.TerminalStop{Code: policycode.PythonDatabaseProtected, Reason: q.Operation})
 		return out, nil, errWorkspace
 	}
 	if q.Action == "connect" {
@@ -314,8 +315,9 @@ func workspaceImportFree(ctx context.Context, inv pythonruntime.Invocation) bool
 		}
 		dir = path.Dir(script)
 	}
-	const mount = pythonruntime.DefaultGuestWorkspaceMount
-	if dir != mount && !strings.HasPrefix(dir, mount+"/") {
+	// The view answers only for attached folders, so a directory outside them
+	// fails every lookup below with something other than ENOENT.
+	if !path.IsAbs(dir) {
 		return false
 	}
 	for _, name := range pythonruntime.WorkspaceImportCandidates() {

@@ -100,7 +100,7 @@ func freezeCoordinatorPairs() ([]coordRep, error) {
 		}
 		out = append(out, coordRep{state: st, auth: auth})
 	}
-	return out, nil
+	return addCoordinatorLoads(ctx, out)
 }
 
 func freezeWorkerPairs() ([]workerRep, error) {
@@ -125,7 +125,7 @@ func freezeWorkerPairs() ([]workerRep, error) {
 		}
 		out = append(out, workerRep{ws: ws, auth: auth})
 	}
-	return out, nil
+	return addWorkerLoads(ctx, out)
 }
 
 func distinctCoordinatorReps(pairs []coordRep) []coordRep {

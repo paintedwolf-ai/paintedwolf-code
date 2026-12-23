@@ -58,6 +58,9 @@ func ValidateFlowTable(table FlowTable) error {
 			if !IsKnownFact(cond.Fact) {
 				return fmt.Errorf("coordinator flow: rule %d references unknown fact %q", i, cond.Fact)
 			}
+			if !cond.Comparator.valid() {
+				return fmt.Errorf("coordinator flow: rule %d fact %q has unsupported comparator %d", i, cond.Fact, cond.Comparator)
+			}
 		}
 		if rule.Out.UseFact != "" && !IsKnownFact(rule.Out.UseFact) {
 			return fmt.Errorf("coordinator flow: rule %d use_fact references unknown fact %q", i, rule.Out.UseFact)

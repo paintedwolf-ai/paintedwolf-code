@@ -4,6 +4,7 @@ import { requireSuccessfulResponse } from "../../api/http.ts";
 import type { Message, PromptStreamChunk } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { createLiveChunkBatch } from "./live-chunk-batch.ts";
+import { MESSAGE_LIVE_STATUS, MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 export type LiveStreamChunk = Partial<PromptStreamChunk>;
 
@@ -20,8 +21,8 @@ export function streamingMessageId(
   if (!messages?.length) return undefined;
   for (let i = messages.length - 1; i >= 0; i--) {
     const row = messages[i]!;
-    if (row.role !== "assistant") continue;
-    if (row.status === "streaming") return row.id?.trim() || undefined;
+    if (row.role !== MESSAGE_ROLE.ASSISTANT) continue;
+    if (row.status === MESSAGE_LIVE_STATUS.STREAMING) return row.id?.trim() || undefined;
   }
   return undefined;
 }
@@ -127,7 +128,7 @@ export async function followSessionLiveStream(opts: {
 
 // Settled rows ignore trailing live chunks.
 function isSettled(message: Pick<Message, "status">): boolean {
-  return message.status === "complete";
+  return message.status === MESSAGE_LIVE_STATUS.COMPLETE;
 }
 
 export function applyPaintedLiveChunk(

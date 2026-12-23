@@ -14,9 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 )
 
-// settleCapturedExecution reads the final outcome after the application closes.
-func settleCapturedExecution(ctx context.Context, capture string, result *CaseReport) error {
-	database, err := openFailureObserver(filepath.Join(capture, "store.db"))
+// settleCapturedExecution reads the final outcome from the closed application
+// ledger and the settlements the suite recorded in its capture.
+func settleCapturedExecution(ctx context.Context, ledger, capture string, result *CaseReport) error {
+	database, err := openFailureObserver(ledger)
 	if err != nil {
 		return err
 	}

@@ -78,6 +78,15 @@ func TestRegistryReadsDoNotWaitForRebuildDiscovery(t *testing.T) {
 }
 
 func TestRefreshModelsRechecksAmbientProvider(t *testing.T) {
+	credentialPath := filepath.Join(t.TempDir(), "application-default-credentials.json")
+	testutil.FailErr(t, "write ambient credentials", os.WriteFile(credentialPath, []byte(`{
+  "type": "authorized_user",
+  "client_id": "test-client",
+  "client_secret": "test-secret",
+  "refresh_token": "test-refresh-token"
+}`), 0o600))
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", credentialPath)
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "test-project")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" {
 			http.NotFound(w, r)
@@ -86,7 +95,7 @@ func TestRefreshModelsRechecksAmbientProvider(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[]}`))
 	}))
 	t.Cleanup(server.Close)
-	yaml := "providers:\n  - id: ambient\n    kind: openai-compatible\n    base_url: " + server.URL + "/v1\n    api_key_env: \"\"\n    ambient_auth: test-chain\n    models:\n      - id: model\n" + MinimalShipHTTPRetryYAML
+	yaml := "providers:\n  - id: ambient\n    kind: openai-compatible\n    base_url: " + server.URL + "/v1\n    api_key_env: \"\"\n    ambient_auth: google-adc\n    models:\n      - id: model\n" + MinimalShipHTTPRetryYAML
 	catalog := mustCatalogCloneShipToLocal(t, yaml)
 	registry, err := fixtureRegistry(t, catalog, credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age")), nil)
 	if err == nil {

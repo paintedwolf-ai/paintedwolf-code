@@ -125,6 +125,27 @@ func (l *SessionFacts) activeRunAndVars(ctx context.Context, sessionID string) (
 	}
 	return run, vars, true
 }
+
+// activeRunAndVarsStrict preserves lookup errors from ActiveBySession and
+// GetScaffoldVars instead of collapsing them into an absent run.
+func (l *SessionFacts) activeRunAndVarsStrict(ctx context.Context, sessionID string) (*api.WorkflowRun, map[string]any, error) {
+	deps := l.loopDeps()
+	if deps.WorkflowSource == nil {
+		return nil, nil, nil
+	}
+	run, err := deps.WorkflowSource.Runs.ActiveBySession(ctx, sessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if run == nil {
+		return nil, nil, nil
+	}
+	vars, err := deps.WorkflowSource.Runs.GetScaffoldVars(ctx, run.ID)
+	if err != nil {
+		return run, nil, err
+	}
+	return run, vars, nil
+}
 func (l *SessionFacts) activeRunID(ctx context.Context, sessionID string) string {
 	run, _, ok := l.activeRunAndVars(ctx, sessionID)
 	if !ok || run == nil {

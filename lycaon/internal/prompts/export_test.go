@@ -3,7 +3,6 @@ package prompts
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -31,16 +30,6 @@ func LoadHintCodeRows() (map[string]hintCodeRow, error) {
 		return nil, err
 	}
 	return LoadHintCodeRowsFromEntries(entries)
-}
-
-// PreventiveRejectEmitters returns preflight rejection guards.
-func PreventiveRejectEmitters() []string {
-	out := make([]string, 0, len(preventiveRejectEmitters))
-	for emit := range preventiveRejectEmitters {
-		out = append(out, emit)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // LoadPlaybookMatcher reads playbooks from a host directory — a project overlay

@@ -324,6 +324,9 @@ describe("createAppStore", () => {
       session_id: "sess-1",
       kind: "running_tool" as const,
       status: "active" as const,
+      role: "coordinator" as const,
+      seq: 1,
+      epoch: "epoch-1",
       started_at: "2026-01-01T00:00:00Z",
       tool_name: "verify",
       tool_call_id: "call-1",
@@ -335,6 +338,71 @@ describe("createAppStore", () => {
 
     store.actions.setActivity({ ...active, status: "done" });
     expect(store.state.sessionActivity["sess-1"]).toBeUndefined();
+  });
+
+  it("setActivity applies host-ordered edges and keeps closed leases closed", () => {
+    const store = createAppStore();
+    const makeBootstrap = (sessionId: string, activities: import("../api/types.ts").ActivityEvent[]): import("../api/types.ts").SessionBootstrap => ({
+      event_cursor: "",
+      session: {
+        id: sessionId,
+        project_id: "proj-1",
+        mode: "agent",
+        started: true,
+        root_session_id: sessionId,
+        owner_person_id: "person-1",
+        status: "busy",
+        posture: "build",
+        workspace_path: "/p",
+        created_at: "t",
+        activity_at: "t",
+        updated_at: "t",
+      },
+      transcript: { messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} },
+      progress: { steps: [], revision: 0 },
+      turn_clock: { session_id: sessionId, active_ms: 0, work_ms: 0, running: false },
+      findings: { findings: [], revision: 0 },
+      queue: { queue_items: [], hold: false, sending: false, revision: 0 },
+      coordinator: {},
+      background_outputs: [],
+      previews: [],
+      workers: [],
+      checkpoints: [],
+      activities,
+    });
+    const lease = (seq: number, dirs: number, epoch = "epoch-1"): import("../api/types.ts").ActivityEvent => ({
+      activity_id: "cred-1",
+      session_id: "sess-1",
+      kind: "indexing_credentials",
+      status: "active",
+      started_at: "2026-12-14T22:00:00Z",
+      role: "coordinator",
+      seq,
+      epoch,
+      indexing: { root_id: "r1", root_label: "web_app", directories_visited: dirs, credential_files_read: 0 },
+    });
+    const held = () => store.state.sessionActivity["sess-1"]?.activities?.["cred-1"];
+
+    store.actions.setActivity(lease(5, 30));
+    store.actions.setActivity(lease(4, 10));
+    store.actions.setActivity(lease(5, 10));
+    expect(held()?.seq).toBe(5);
+    expect(held()?.indexing?.directories_visited).toBe(30);
+    store.actions.setActivity(lease(6, 31));
+    expect(held()?.indexing?.directories_visited).toBe(31);
+
+    // A snapshot older than the live edge keeps the live edge; one from a new host epoch replaces it.
+    store.actions.installSessionBootstrap(makeBootstrap("sess-1", [lease(5, 30)]));
+    expect(held()?.seq).toBe(6);
+    store.actions.installSessionBootstrap(makeBootstrap("sess-1", [lease(1, 2, "epoch-2")]));
+    expect(held()?.epoch).toBe("epoch-2");
+
+    // After a done edge, neither a reordered active edge nor a delayed snapshot reopens the lease.
+    store.actions.setActivity({ ...lease(10, 40, "epoch-2"), status: "done" });
+    store.actions.setActivity(lease(11, 41, "epoch-2"));
+    expect(store.state.sessionActivity["sess-1"]).toBeUndefined();
+    store.actions.installSessionBootstrap(makeBootstrap("sess-1", [lease(12, 42, "epoch-2")]));
+    expect(store.state.sessionActivity["sess-1"]?.activities).toBeUndefined();
   });
 
   it("mergeSession idle clears llm and turn activity flags", () => {

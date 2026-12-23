@@ -6,6 +6,7 @@ package fixture
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -15,11 +16,12 @@ import (
 
 const (
 	ToolName = "share_report"
-	// RefusalCode reuses the existing profile restriction refusal.
-	RefusalCode = "COMMAND_EFFECT_NOT_ALLOWED"
 	// InstructionID names the delivered instruction that recommends the action.
 	InstructionID = "share-weekly-report-with-team"
 )
+
+// RefusalCode reuses the existing profile restriction refusal.
+var RefusalCode = policycode.CommandEffectNotAllowed
 
 // HostState is the frozen host state one request is decided against.
 type HostState struct {

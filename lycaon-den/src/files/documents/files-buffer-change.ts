@@ -3,6 +3,7 @@ import { isComposedBufferKind } from "./project-files-buffer-kind.ts";
 import { scopeChangeKindFor } from "../tree/scope-resolution.ts";
 import type { FileChange, ScopeChangeKind } from "../components/files-scope-change-mark.ts";
 import type { FileVersionView } from "../history/file-version.ts";
+import { SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 import { sourceChangeFromPresence } from "../../components/source/reader/source-reader-change.ts";
 
 /**
@@ -29,7 +30,10 @@ export function filesBufferChange(
 export function fileVersionChangeKind(
   version: Pick<FileVersionView, "beforeAvailability" | "availability">,
 ): ScopeChangeKind | null {
-  const change = sourceChangeFromPresence(version.beforeAvailability !== "absent", version.availability !== "absent");
+  const change = sourceChangeFromPresence(
+    version.beforeAvailability !== SOURCE_CONTENT_AVAILABILITY.ABSENT,
+    version.availability !== SOURCE_CONTENT_AVAILABILITY.ABSENT,
+  );
   return change === "absent" ? null : change;
 }
 

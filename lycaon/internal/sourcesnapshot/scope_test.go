@@ -77,7 +77,7 @@ func TestSnapshotRecordsBudgetBoundariesAsUnobserved(t *testing.T) {
 		t.Fatalf("admission = %q, want %q", snapshot.AdmissionMode, AdmissionScopeBounded)
 	}
 	unobserved := snapshot.Unobserved()
-	if len(unobserved) != 1 || unobserved[0].Path != "data" || unobserved[0].Reason != string(sandbox.BoundaryDirectoryCap) || unobserved[0].Entries != 5 {
+	if len(unobserved) != 1 || unobserved[0].Path != "data" || unobserved[0].Reason != sandbox.BoundaryDirectoryCap || unobserved[0].Entries != 5 {
 		t.Fatalf("unobserved = %+v", unobserved)
 	}
 	if snapshot.FileCount != 1 {
@@ -95,7 +95,7 @@ func (p scopeProvider) Capture(_ context.Context, root string) *sourcescope.Scop
 func TestDeltaKeepsAGenerationBoundedWhileTheBoundaryIsCarried(t *testing.T) {
 	store := openSnapshotStore(t)
 	root := t.TempDir()
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	writeSource(t, root, "src/main.go", "package main\n")
 	for i := range 8 {
 		writeSource(t, root, filepath.Join("data", "f"+string(rune('a'+i))), "x")

@@ -684,13 +684,13 @@ func TestSD07PersistableCopyLineageReadableByAnotherWorker(t *testing.T) {
 
 	// Actor 1 copies persistable scan_findings into a root table.
 	_, _, err := runSQL(t, brokerActor1, nil, "copy-scans", "root.db",
-		"ATTACH 'records.db' AS records; CREATE TABLE saved_scans AS SELECT fingerprint, summary FROM records.scan_findings")
+		"CREATE TABLE saved_scans AS SELECT fingerprint, summary FROM scan_findings")
 	if err != nil {
 		t.Fatalf("persistable copy of scan_findings failed: %v", err)
 	}
 
 	// Actor 2 (different per-actor records key, same root-A) reads the copied
-	// table and its lineage in howl.investigation_sources.
+	// table and its lineage in catalog.investigation_sources.
 	brokerActor2 := &copyFixtureBroker{
 		rootID:  "root-A",
 		recID:   "rec-actor-2",
@@ -704,7 +704,7 @@ func TestSD07PersistableCopyLineageReadableByAnotherWorker(t *testing.T) {
 		t.Fatalf("actor 2 read saved_scans: out=%q err=%v", rowsOut, err)
 	}
 	_, lineageOut, err := runSQL(t, brokerActor2, nil, "read-lineage", "root.db",
-		"SELECT object_name, root_id, relation FROM howl.investigation_sources WHERE object_name='saved_scans' AND relation='scan_findings'")
+		"SELECT object_name, root_id, relation FROM catalog.investigation_sources WHERE object_name='saved_scans' AND relation='scan_findings'")
 	if err != nil || strings.TrimSpace(lineageOut) != "saved_scans|root-A|scan_findings" {
 		t.Fatalf("actor 2 read investigation_sources: out=%q err=%v", lineageOut, err)
 	}

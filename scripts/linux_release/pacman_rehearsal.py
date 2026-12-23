@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import uuid
 
+from .native_package_records import PackageInput, PacmanSelection, RepositoryRehearsal
 from .openpgp import ephemeral
 from .repository_remote import PACKAGE, install
 from .pacman_repository import assemble
@@ -80,9 +81,9 @@ package() {{
         if len(packages) != 1:
             raise ValueError("native fixture construction is ambiguous")
         package = packages[0]
-        manifest = {"format_version": 1, "source_commit": "f" * 40, "version": version,
-                    "architecture": architecture, "packages": [{"file": package.name,
-                    "sha256": digest(package), "native_version": version + "-1"}]}
+        manifest = PacmanSelection(format_version=1, source_commit="f" * 40, version=version,
+                    architecture=architecture, packages=[PackageInput(file=package.name,
+                    sha256=digest(package), native_version=version + "-1")])
         destination = work / ("repository-" + version)
         receipt = assemble(manifest, source, destination, "preview", catalog,
                            catalog.parent / "rehearsal-secret.asc", True, PACKAGE)
@@ -198,10 +199,10 @@ package() {{
                 if (work / "r2-root/usr/share" / PACKAGE / "value").read_text() != version + "\n":
                     raise ValueError("R2 repository recovery changed the installed package")
         results.append({"version": version, "objects": len(receipt["objects"])})
-    return {"format_version": 1, "rehearsal": True, "application_qualified": False,
-            "architecture": platform.machine(), "published": False, "isolated_r2_published": r2_origin is not None,
-            "storage_prefix": storage_prefix if r2_origin is not None else None, "generations": results,
-            "cases": ["native-makepkg", "signed-database-and-files", "embedded-package-signature",
+    return RepositoryRehearsal(format_version=1, rehearsal=True, application_qualified=False,
+            architecture=platform.machine(), published=False, isolated_r2_published=r2_origin is not None,
+            storage_prefix=storage_prefix if r2_origin is not None else None, generations=results,
+            cases=["native-makepkg", "signed-database-and-files", "embedded-package-signature",
                       "wrong-key", "production-refuses-fixture", "changed-package", "missing-object",
                       "channel-mismatch", "retained-generations", "native-repository-Syu-upgrade",
                       "actual-pacman-file-ownership",
@@ -210,7 +211,7 @@ package() {{
                       "explicit-key-rotation", "installed-successor-key-refusal", "withdrawn-reoffer-refused"]
                      + (["r2-pacman-Syu-installed-upgrade", "r2-recovery-preserves-installed-package",
                          "r2-database-signature-mismatch-refused", "r2-stale-publisher-refused"]
-                        if r2_origin is not None else [])}
+                        if r2_origin is not None else []))
 
 
 def main():

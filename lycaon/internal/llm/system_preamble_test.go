@@ -48,7 +48,7 @@ func TestProviderStandingPrefixExcludesChangingHostContext(t *testing.T) {
 			}
 		}
 		t.Run("anthropic", func(t *testing.T) {
-			system, conversation := anthropicprovider.ProjectMessages(messages, nil, false, "", "", "")
+			system, conversation := anthropicprovider.ProjectMessagesWith(nil, messages, nil, false, "", "", "")
 			assertPartition(t, system, conversation)
 		})
 		t.Run("bedrock", func(t *testing.T) {
@@ -131,7 +131,7 @@ func TestWorkflowWakeStartsConversationWithoutUserHistory(t *testing.T) {
 			if len(wire.Messages) != 3 || wire.Messages[0].Role != "system" || wire.Messages[1].Role != "user" || wire.Messages[1].Content != messages[1].Content {
 				t.Fatalf("workflow wire = %s", body)
 			}
-			system, conversation := anthropicprovider.ProjectMessages(messages, nil, false, "", "", "")
+			system, conversation := anthropicprovider.ProjectMessagesWith(nil, messages, nil, false, "", "", "")
 			if len(system) != 1 || system[0].Text != messages[0].Content || len(conversation) != 1 || conversation[0].Role != "user" || len(conversation[0].Content) != 2 {
 				t.Fatalf("workflow request = %+v / %+v", system, conversation)
 			}

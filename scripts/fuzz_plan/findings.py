@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple, get_type_hints
 
 from verification_plan import FUZZ_TARGET, GO_MODULE, catalog
 
@@ -19,7 +20,19 @@ SIDECAR_SUFFIX = ".finding.json"
 README_NAME = "README.md"
 MAX_PUSH_ATTEMPTS = 5
 MODULE = GO_MODULE.name
-FINDING_FIELDS = ("package", "target", "id", "commit", "run_id", "failure_output", "reproduced")
+
+
+class Finding(NamedTuple):
+    package: str
+    target: str
+    id: str
+    commit: str
+    run_id: str
+    failure_output: str
+    reproduced: bool
+
+
+FINDING_FIELDS = get_type_hints(Finding)
 
 
 class FindingsError(ValueError):
@@ -83,11 +96,10 @@ def validate_entry(entry, targets, expected_path=None):
     missing = [key for key in FINDING_FIELDS if key not in entry]
     if missing:
         raise FindingsError(f"finding manifest entry missing fields: {', '.join(missing)}")
-    for key in ("package", "target", "id", "commit", "run_id", "failure_output"):
-        if not isinstance(entry[key], str):
-            raise FindingsError(f"finding manifest field {key!r} must be a string")
-    if not isinstance(entry["reproduced"], bool):
-        raise FindingsError("finding manifest field 'reproduced' must be a boolean")
+    for key, expected in FINDING_FIELDS.items():
+        if not isinstance(entry[key], expected):
+            kind = {str: "string", bool: "boolean"}[expected]
+            raise FindingsError(f"finding manifest field {key!r} must be a {kind}")
     rel_path = finding_rel_path(entry["package"], entry["target"], entry["id"])
     package, target, finding_id = validate_finding_path(rel_path, targets)
     if (package, target, finding_id) != (entry["package"], entry["target"], entry["id"]):

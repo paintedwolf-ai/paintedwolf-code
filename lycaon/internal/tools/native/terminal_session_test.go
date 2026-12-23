@@ -4,20 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/actioncard"
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestTerminalSendReadTools(t *testing.T) {
@@ -128,7 +132,7 @@ func TestTerminalOpenRejectsOversizedWinSize(t *testing.T) {
 		"command": "echo hi", "winsize": map[string]any{"cols": 241.0, "rows": 24.0},
 	}, tctx)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" || reject.Data["reason"] != "winsize_out_of_range" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["reason"] != "winsize_out_of_range" {
 		t.Fatalf("oversized winsize reject = %#v (err = %v)", reject, err)
 	}
 }
@@ -174,9 +178,43 @@ func TestTerminalOpenSendDefaultSnapshot(t *testing.T) {
 		t.Fatalf("open grid missing MENU: %v", opened.Snapshot.Lines)
 	}
 	handle := opened.ID
+	closed := false
 	defer func() {
-		_, _ = reg.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": handle}, tctx)
+		if !closed {
+			_, _ = reg.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": handle}, tctx)
+		}
 	}()
+	observed := map[string]bool{}
+	checkSession := func(tool string, closeConfirmed bool) {
+		t.Helper()
+		out := tctx.Effects.Out
+		card := actioncard.ForResult(actioncard.ResultInput{Result: api.ToolResult{
+			Tool: tool, ToolArgs: map[string]any{"id": handle}, Process: out.Process, CardFacts: out.CardFacts, Outcome: api.ToolResultOutcomeCompleted,
+		}})
+		if card == nil || card.FoldKey != "terminal:"+handle {
+			t.Fatalf("%s session identity: %+v", tool, card)
+		}
+		var completed, running int
+		for _, f := range card.Facts {
+			switch f.Kind {
+			case api.ActionFactResult:
+				if f.Outcome == api.ActionResultOutcomeCompleted {
+					completed++
+				}
+			case api.ActionFactProcess:
+				if f.State == "running" {
+					running++
+				}
+			default:
+			}
+		}
+		if closeConfirmed && (completed != 1 || running != 0) || !closeConfirmed && (running != 1 || completed != 0) {
+			t.Errorf("%s: %+v", tool, card.Facts)
+		}
+		observed[tool] = true
+		tctx.Effects.Out = &tools.ToolInvocationOut{}
+	}
+	checkSession(terminal.OpenToolName, false)
 
 	sendRaw, err := reg.Run(context.Background(), terminal.SendToolName, map[string]any{
 		"id": handle, "input": "hi{Enter}",
@@ -199,6 +237,18 @@ func TestTerminalOpenSendDefaultSnapshot(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("send grid missing ECHO:hi: %v", sent.Snapshot.Lines)
+	}
+	checkSession(terminal.SendToolName, false)
+	for _, tool := range []string{terminal.ReadToolName, terminal.SnapshotToolName, terminal.CloseToolName} {
+		_, err := reg.Run(t.Context(), tool, map[string]any{"id": handle}, tctx)
+		testutil.FailErr(t, tool, err)
+		closed = tool == terminal.CloseToolName
+		checkSession(tool, closed)
+	}
+	for _, tool := range toolcontract.ToolsByOwner(toolcontract.OwnerTerminals) {
+		if !observed[tool] {
+			t.Errorf("no handler observation for %s", tool)
+		}
 	}
 }
 

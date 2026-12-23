@@ -68,7 +68,7 @@ func catalogPlants(t *testing.T) []plant {
 	if n := manifest.Inventory.Skipped["example_mismatch"]; n != 0 {
 		t.Errorf("%d catalog rules are skipped because their examples do not match", n)
 	}
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	var plants []plant
 	var unrecognised []string

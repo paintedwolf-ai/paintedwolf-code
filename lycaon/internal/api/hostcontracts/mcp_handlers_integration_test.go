@@ -103,6 +103,7 @@ func TestMCPSettingsSSEOnToggle(t *testing.T) {
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: store, Projects: project.NewSQLRegistry(sessionFixture.DB()),
 		Sessions: session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolReg)}, Host: hostapi.HostDependencies{Events: hub}, External: hostapi.ExternalDependencies{MCP: reg}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	enabled := true
 	body, err := json.Marshal(wire.UpdateMcpProviderRequest{Enabled: &enabled})

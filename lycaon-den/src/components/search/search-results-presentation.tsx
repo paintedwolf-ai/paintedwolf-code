@@ -7,6 +7,7 @@ import { resolveListPaneSort } from "../../list/list-pane-model.ts";
 import { listPanePrefs } from "../../list/list-layout.ts";
 import { groupHitsByProject } from "../../search/search-query-model.ts";
 import { searchHitDisplay } from "../../search/search-hit-display.ts";
+import { SEARCH_COUNT_RELATION } from "../../api/vocab.generated.ts";
 type Options = Pick<SearchResultsController, "response" | "currentPage" | "pageIndex" | "searchPages" | "searchFrame" | "selectedHit" | "loading" | "searchFailed"> & {
  query: () => string;
  originProjectId: () => string | null;
@@ -54,7 +55,7 @@ export function createSearchResultsPresentation(options: Options) {
   const hitSummary = () => {
     const result = options.response();
     if (!result) return "No results";
-    const suffix = result.count_relation === "lower_bound" ? "+" : "";
+    const suffix = result.count_relation === SEARCH_COUNT_RELATION.LOWER_BOUND ? "+" : "";
     if (result.total_hits === 1) return suffix ? "1+ results" : "1 result";
     const range = `${(pageStart() + 1).toLocaleString()}–${pageEnd().toLocaleString()}`;
     return `${range} of ${result.total_hits.toLocaleString()}${suffix} results`;

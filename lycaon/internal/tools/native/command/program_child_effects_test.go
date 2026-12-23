@@ -97,7 +97,7 @@ func TestDispatcherPreflightUsesTheChildsSelectedMode(t *testing.T) {
 	if got := effects("find . -exec yq .a {} +"); !mutates(got) {
 		t.Errorf("a selector that cannot say = %v, want the union", got.Classes())
 	}
-	if !slices.Contains(asked, "sort file") || !slices.Contains(asked, "yq .a {} +") {
+	if !slices.Contains(asked, "sort file") || !slices.Contains(asked, "yq .a {}") {
 		t.Errorf("selectors asked %q", asked)
 	}
 }

@@ -2,6 +2,7 @@ package phases_test
 
 import (
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
+	"github.com/lycaon/lycaon/pkg/api"
 
 	"context"
 	"encoding/json"
@@ -28,7 +29,7 @@ func TestAutoAdvanceMarkerLifecycle(t *testing.T) {
 			PhaseDefs: []workflowdef.PhaseDef{{
 				ID:                 "stub",
 				Next:               "research",
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetCoordinator,
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 			}, {ID: "research"}},
 		})
 		mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"marker-coord@1.0.0": manifest})
@@ -94,7 +95,7 @@ func TestAutoAdvanceMarkerLifecycle(t *testing.T) {
 			PhaseDefs: []workflowdef.PhaseDef{{
 				ID:                 "stub",
 				Next:               "research",
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetCoordinator,
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 			}, {ID: "research"}},
 		})
 		mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"marker-pending@1.0.0": manifest})
@@ -195,7 +196,7 @@ func TestAdvanceMarkerConsumeReplaysThroughCommandJournal(t *testing.T) {
 		PhaseDefs: []workflowdef.PhaseDef{{
 			ID:                 "stub",
 			Next:               "research",
-			AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetCoordinator,
+			AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 		}, {ID: "research"}},
 	})
 	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"marker-replay@1.0.0": manifest})

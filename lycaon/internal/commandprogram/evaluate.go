@@ -5,7 +5,9 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // EvaluationPorts are the owners one program evaluation reaches. Evaluate
@@ -106,16 +108,16 @@ type SourceRecord struct {
 // Settlement projects the outcome onto the receipt owner's aggregate record.
 func (o ProgramOutcome) Settlement(detailReference string) toolcontract.ProgramSettlement {
 	status := o.Status
-	settlement := toolcontract.ProgramSettlement{State: "completed", Status: &status, DetailReference: detailReference}
+	settlement := toolcontract.ProgramSettlement{State: api.CommandProgramStateCompleted, Status: &status, DetailReference: detailReference}
 	if o.Stop != nil {
-		settlement.StopCode = o.Stop.Result.StopCode
+		settlement.StopCode = o.Stop.Result.StopCode.String()
 		switch o.Stop.Kind {
 		case StopAuthority:
-			settlement.State = "rejected"
+			settlement.State = api.CommandProgramStateRejected
 		case StopInterrupted:
-			settlement.State = "interrupted"
+			settlement.State = api.CommandProgramStateInterrupted
 		default:
-			settlement.State = "failed"
+			settlement.State = api.CommandProgramStateFailed
 		}
 	}
 	return settlement
@@ -125,7 +127,7 @@ func (o ProgramOutcome) Settlement(detailReference string) toolcontract.ProgramS
 // node. Effects settled before it remain recorded; nothing after it is admitted.
 type EvaluationRefusal struct {
 	SourceUnitID string
-	Code         string
+	Code         policycode.Code
 	Node         commandsurface.SyntaxLocation
 	Expected     string
 	Cause        error
@@ -143,7 +145,10 @@ func (e *EvaluationRefusal) Error() string {
 func (e *EvaluationRefusal) Unwrap() error { return e.Cause }
 
 // MachineErrorCode exposes the public rejection code for operation feedback.
-func (e *EvaluationRefusal) MachineErrorCode() string { return e.Code }
+func (e *EvaluationRefusal) MachineErrorCode() string { return e.Code.String() }
+
+// PolicyCode returns the policy code the refusal raises.
+func (e *EvaluationRefusal) PolicyCode() policycode.Code { return e.Code }
 
 // Evaluate walks one validated plan under the host statement scheduler. All
 // effects go through ports.Dispatch; status, host stops and resource ceilings

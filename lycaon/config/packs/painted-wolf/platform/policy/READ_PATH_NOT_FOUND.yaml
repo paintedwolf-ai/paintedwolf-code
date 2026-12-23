@@ -3,11 +3,12 @@ id: READ_PATH_NOT_FOUND
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.can_find, paintedwolf.can_list_dir, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.version_not_retained, paintedwolf.version_path]
-when: paintedwolf.operation in ["read", "edit", "write", "replace_lines", "code_rewrite", "jq_edit", "diff"] && paintedwolf.rejection_code == "READ_PATH_NOT_FOUND"
+requires_facts: [paintedwolf.can_find, paintedwolf.can_list_dir, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.version_not_retained, paintedwolf.version_path]
+when: paintedwolf.rejection_code == "READ_PATH_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:read
+x-paintedwolf-families: [peer_shared, path_not_found]
 message: read path does not exist
 what: '{% if paintedwolf.version_not_retained %}{{ tool }} could not open {{ paintedwolf.version_path }} — the source ledger did not retain bytes for that version of {{ paintedwolf.path }}.{% else %}{{ tool }} could not open {{ paintedwolf.path }} — path does not exist in the attached folders.{% endif %}'
 cause: '{% if paintedwolf.version_not_retained %}Version files exist only for versions whose bytes the ledger retained; absent, directory, evicted, or withheld versions have no file.{% else %}The path must name an existing file; directories and out-of-scope paths are rejected separately.{% endif %}'

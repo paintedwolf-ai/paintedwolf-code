@@ -6,23 +6,9 @@ import (
 	"io"
 	"strconv"
 	"strings"
-)
 
-// trClasses are the ASCII character classes; membership never depends on a locale.
-var trClasses = map[string]func(byte) bool{
-	"alnum":  func(c byte) bool { return isAlpha(c) || isDigit(c) },
-	"alpha":  isAlpha,
-	"blank":  func(c byte) bool { return c == ' ' || c == '\t' },
-	"cntrl":  func(c byte) bool { return c < 0x20 || c == 0x7f },
-	"digit":  isDigit,
-	"graph":  func(c byte) bool { return c > 0x20 && c < 0x7f },
-	"lower":  func(c byte) bool { return c >= 'a' && c <= 'z' },
-	"print":  func(c byte) bool { return c >= 0x20 && c < 0x7f },
-	"punct":  func(c byte) bool { return c > 0x20 && c < 0x7f && !isAlpha(c) && !isDigit(c) },
-	"space":  func(c byte) bool { return c == ' ' || (c >= '\t' && c <= '\r') },
-	"upper":  func(c byte) bool { return c >= 'A' && c <= 'Z' },
-	"xdigit": func(c byte) bool { return isDigit(c) || (lower(c) >= 'a' && lower(c) <= 'f') },
-}
+	"github.com/lycaon/lycaon/internal/textsearch"
+)
 
 func isAlpha(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
@@ -50,7 +36,7 @@ func parseTrSet(text string) (trSet, error) {
 	for i := 0; i < len(text); i++ {
 		if strings.HasPrefix(text[i:], "[:") {
 			if end := strings.Index(text[i:], ":]"); end > 2 {
-				member, ok := trClasses[text[i+2:i+end]]
+				member, ok := textsearch.POSIXClass(text[i+2 : i+end])
 				if !ok {
 					return fill, trSetError("a known [:class:]")
 				}

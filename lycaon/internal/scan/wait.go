@@ -57,11 +57,5 @@ func WaitForScanID(ctx context.Context, store *ReadStore, scanID string, poll ti
 
 // StatusTerminal reports whether a scan has stopped for good.
 func StatusTerminal(status api.CodeScanStatus) bool {
-	switch status {
-	case api.CodeScanStatusComplete, api.CodeScanStatusFailed, api.CodeScanStatusTimedOut,
-		api.CodeScanStatusCanceled, api.CodeScanStatusSuperseded:
-		return true
-	default:
-		return false
-	}
+	return status.IsTerminal()
 }

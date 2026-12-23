@@ -42,15 +42,20 @@ export function approvalOptionFixture(
   };
 }
 
+const DEFAULT_FIXTURE_GATE: ApprovalGate = "explicit_approval_request";
+const DEFAULT_FIXTURE_STAGE: ApprovalPlan["stage"] = "pre_spawn";
+
 export function approvalPlanFixture(input: PlanFixture = {}): ApprovalPlan {
   const tool = input.tool ?? "command";
   const command = input.command ?? "git status";
-  const primaryGate = input.presentation?.gate ?? "explicit_approval_request";
+  const primaryGate =
+    input.presentation?.gate !== undefined ? input.presentation.gate : DEFAULT_FIXTURE_GATE;
+  const stage = input.stage !== undefined ? input.stage : DEFAULT_FIXTURE_STAGE;
   const options = input.options ?? [approvalOptionFixture()];
   return {
     id: "approval_plan_fixture",
     action_digest: "action_digest_fixture",
-    stage: input.stage ?? "pre_spawn",
+    stage,
     subject: {
       kind: "action",
       title: input.title ?? `Approve ${tool}`,

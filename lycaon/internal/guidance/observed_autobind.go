@@ -29,7 +29,7 @@ func observedCitedEvidenceForWire(roots evidence.CitationRoots, ev evidence.Ledg
 	}
 	out := make([]api.CitationGroundingCitedEvidence, 0, len(cited))
 	for _, c := range cited {
-		path := normalizedReportPath(roots, c.Path, ev.ByPath)
+		path := evidence.ResolvePathKey(roots, c.Path, ev.ByPath)
 		if path == "" {
 			handle := strings.TrimSpace(c.Evidence)
 			if rec, ok := ev.Handles[handle]; ok && handle != "" && !rec.IsGate() && !ev.BodyUnavailable(handle) {

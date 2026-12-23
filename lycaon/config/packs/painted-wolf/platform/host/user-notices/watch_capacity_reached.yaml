@@ -1,0 +1,9 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: project }
+title: Watch capacity reached
+message: >-
+  There isn’t enough capacity to monitor all the requested conditions.
+suggested_action: Remove a condition or pause another standing watch that monitors files or Git refs, then try again.
+scenarios:
+  - id: default
+    vars: {}

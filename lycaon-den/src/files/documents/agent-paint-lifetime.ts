@@ -1,6 +1,7 @@
 /** Decides which agent marks a document paints and how strongly, over time. */
 import type { WindowColor } from "../../contributions/window-color-palette.ts";
 import { AGENT_LINGER_MS, type AgentMark } from "../components/agent-presence.ts";
+import { AGENT_INTENT_STATE } from "../../api/vocab.generated.ts";
 
 export const AGENT_FADE_IN_MS = 700;
 export const AGENT_FADE_OUT_MS = 1600;
@@ -69,7 +70,7 @@ export function nextAgentPaintChange(marks: readonly PaintedAgentMark[], now: nu
 
 function stepRank(mark: AgentMark): number {
   const source = mark.source;
-  return source.kind === "intent" ? (source.item.state === "awaiting_approval" ? 0 : 1)
+  return source.kind === "intent" ? (source.item.state === AGENT_INTENT_STATE.AWAITING_APPROVAL ? 0 : 1)
     : source.kind === "draft" ? 2 : 3;
 }
 

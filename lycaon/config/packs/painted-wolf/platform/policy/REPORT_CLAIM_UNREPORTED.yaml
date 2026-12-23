@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "report_claim_unreported"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-families: [fatal_report_defect, report_document]
 message: Open or overturned claims are missing from the run report
 what: 'The closeout leaves {{ paintedwolf.offender_count }} claim(s) the review left open or overturned without a finding: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}.'
 cause: An open or overturned claim is a conclusion the reader has to see; the report carries it as a finding with the claim's id.

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
@@ -170,7 +171,7 @@ func globRefusal(err error) error {
 		return nil
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
-	case errors.As(err, &pathErr) && pathErr.Code == "COMMAND_LIMIT_EXCEEDED":
+	case errors.As(err, &pathErr) && pathErr.Code == policycode.CommandLimitExceeded:
 		return err
 	}
 	return nil

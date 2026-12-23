@@ -1,4 +1,5 @@
 import {
+  WINDOW_CHROME_SIDES,
   windowEdgeChrome,
   type WindowChromeSide,
   type WindowEdgeChrome,
@@ -75,7 +76,7 @@ export function windowEdgeClaims(
   layout: WindowEdgeLayout,
 ): WindowEdgeClaim[] {
   const claims: WindowEdgeClaim[] = [];
-  for (const side of ["left", "right"] as const) {
+  for (const side of WINDOW_CHROME_SIDES) {
     const chrome = windowEdgeChrome(side);
     if (!chrome) continue;
     const hosts = windowEdgeHosts(side, layout);

@@ -52,7 +52,7 @@ gates:
 	if cfg.Gates.LandedChange.Enabled {
 		t.Fatal("expected landed_change.enabled false")
 	}
-	if cfg.Gates.LandedChange.Scope != LandedChangeScopeFullRoot {
+	if cfg.Gates.LandedChange.Scope != api.LandedChangeScopeFullRoot {
 		t.Fatalf("scope = %q", cfg.Gates.LandedChange.Scope)
 	}
 }
@@ -63,7 +63,7 @@ func TestDefaultGatesConfigLandedChangePathScoped(t *testing.T) {
 	if !landed.Enabled {
 		t.Fatal("expected landed_change.enabled true")
 	}
-	if landed.Scope != LandedChangeScopePathScoped {
+	if landed.Scope != api.LandedChangeScopePathScoped {
 		t.Fatalf("scope = %q want path_scoped", landed.Scope)
 	}
 	cadence := cfg.Gates.Cadence

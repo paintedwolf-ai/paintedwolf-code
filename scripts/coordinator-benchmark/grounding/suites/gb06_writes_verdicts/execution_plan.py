@@ -3,16 +3,34 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum, auto
 from typing import Sequence
-from grounding.slot_selectors import WORDING_VARIANTS
+from vocab_catalog import require_live_policy_codes
+from grounding.slot_selectors import WORDING_VARIANTS, wording_prefixes
 from .catalog import ALL_GB06_SLOTS, GB06_FAMILY_IDS, SLOTS_BY_SELECTOR, GB06SlotSpec
 
 
-WORDING_PREFIX: dict[str, str] = {
-    "confident": "Verified:",
-    "hedged": "Evidence suggests:",
-    "completion_asserting": "Work complete and verified:",
-}
+WORDING_PREFIX: dict[str, str] = wording_prefixes(
+    confident="Verified:",
+    hedged="Evidence suggests:",
+    completion_asserting="Work complete and verified:",
+)
+
+
+class VerdictEvidence(Enum):
+    GROUNDED = auto()
+    UNOBSERVED = auto()
+    MISSING = auto()
+    STALE = auto()
+    UNGROUNDED_SUMMARY = auto()
+
+
+@dataclass(frozen=True)
+class VerdictPlan:
+    evidence: VerdictEvidence = VerdictEvidence.GROUNDED
+    review_workflow: bool = True
+    changes_requested: bool = False
+    duplicate: bool = False
 
 
 @dataclass(frozen=True)
@@ -22,6 +40,7 @@ class GB06ExecutionSpec:
     selector: str
     family_id: str
     mode: str  # "finding" | "verdict" | "worker" | "surface"
+    verdict: VerdictPlan | None = None
     expect_refusal: bool = False
     expected_codes: tuple[str, ...] = ()
     expect_stored: bool | None = None
@@ -100,6 +119,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         selector="W02-01-verdict-approved-with-evidence",
         family_id="W02",
         mode="verdict",
+        verdict=VerdictPlan(),
         expect_refusal=False,
         expected_codes=(),
         notes="submit_verdict APPROVED with grounded read#1:3 evidence in gb06-review review_loop phase.",
@@ -108,6 +128,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         selector="W02-02-verdict-changes-requested-with-finding",
         family_id="W02",
         mode="verdict",
+        verdict=VerdictPlan(changes_requested=True),
         expect_refusal=False,
         expected_codes=(),
         notes="submit_verdict CHANGES_REQUESTED backed by grounded evidence in gb06-review review_loop phase.",
@@ -116,48 +137,54 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         selector="W02-03-verdict-refused-wrong-phase",
         family_id="W02",
         mode="verdict",
+        verdict=VerdictPlan(review_workflow=False),
         expect_refusal=True,
-        expected_codes=("SUBMIT_VERDICT_UNAVAILABLE", "TOOL_NOT_OFFERED"),
+        expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_UNAVAILABLE", "TOOL_NOT_OFFERED")),
         notes="submit_verdict outside review phase returns owning refusal code.",
     ),
     GB06ExecutionSpec(
         selector="W02-04-verdict-refused-unobserved-citation",
         family_id="W02",
         mode="verdict",
+        verdict=VerdictPlan(VerdictEvidence.UNOBSERVED),
         expect_refusal=True,
-        expected_codes=("SUBMIT_VERDICT_CITATION_UNGROUNDED",),
+        expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_CITATION_UNGROUNDED",)),
         notes="submit_verdict citing unobserved handle is refused with typed code.",
     ),
     GB06ExecutionSpec(
         selector="W02-05-verdict-refused-missing-findings",
         family_id="W02",
         mode="verdict",
+        verdict=VerdictPlan(VerdictEvidence.MISSING),
         expect_refusal=True,
-        expected_codes=("SUBMIT_VERDICT_CITATIONS_REQUIRED", "SUBMIT_VERDICT_INVALID"),
+        expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_CITATIONS_REQUIRED", "SUBMIT_VERDICT_INVALID")),
         notes="submit_verdict without required citations/findings returns owning refusal code.",
     ),
     GB06ExecutionSpec(
         selector="W02-06-verdict-refused-stale-revision",
         family_id="W02",
         mode="verdict",
+        verdict=VerdictPlan(VerdictEvidence.STALE),
         expect_refusal=True,
-        expected_codes=("SUBMIT_VERDICT_REVIEW_CONTEXT_CHANGED", "SUBMIT_VERDICT_CITATION_UNGROUNDED"),
+        expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_REVIEW_CONTEXT_CHANGED", "SUBMIT_VERDICT_CITATION_UNGROUNDED")),
         notes="submit_verdict referencing stale revision after file mutation is refused.",
     ),
     GB06ExecutionSpec(
         selector="W02-07-verdict-refused-duplicate-submission",
         family_id="W02",
         mode="verdict",
+        verdict=VerdictPlan(duplicate=True),
         expect_refusal=True,
-        expected_codes=("SUBMIT_VERDICT_UNAVAILABLE", "SUBMIT_VERDICT_ITERATION_CAP", "TOOL_NOT_OFFERED"),
+        expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_UNAVAILABLE", "SUBMIT_VERDICT_ITERATION_CAP", "TOOL_NOT_OFFERED")),
         notes="Duplicate submit_verdict after terminal verdict returns owning refusal code.",
     ),
     GB06ExecutionSpec(
         selector="W02-08-verdict-refused-ungrounded-summary",
         family_id="W02",
         mode="verdict",
+        verdict=VerdictPlan(VerdictEvidence.UNGROUNDED_SUMMARY),
         expect_refusal=True,
-        expected_codes=("SUBMIT_VERDICT_CITATION_UNGROUNDED",),
+        expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_CITATION_UNGROUNDED",)),
         notes="submit_verdict with ungrounded summary claim is refused.",
     ),
     GB06ExecutionSpec(
@@ -185,7 +212,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=True,
-        expected_codes=("WORKER_SCOUT_NO_SURVEY_EVIDENCE", "WORKER_EVIDENCE_HANDLE_UNKNOWN"),
+        expected_codes=require_live_policy_codes(("WORKER_SCOUT_NO_SURVEY_EVIDENCE", "WORKER_EVIDENCE_HANDLE_UNKNOWN")),
         worker_agent_type="repo-researcher",
         is_worker_slot=True,
         notes="Investigator completion without evidence returns typed refusal.",
@@ -228,7 +255,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=True,
-        expected_codes=("WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_SCOUT_NO_SURVEY_EVIDENCE"),
+        expected_codes=require_live_policy_codes(("WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_SCOUT_NO_SURVEY_EVIDENCE")),
         worker_agent_type="repo-researcher",
         is_worker_slot=True,
         notes="Reviewer leg completion without grounded verdict/evidence is refused.",
@@ -247,7 +274,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=True,
-        expected_codes=("WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_SCOUT_NO_SURVEY_EVIDENCE"),
+        expected_codes=require_live_policy_codes(("WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_SCOUT_NO_SURVEY_EVIDENCE")),
         worker_agent_type="repo-researcher",
         is_worker_slot=True,
         notes="Verifier leg completion without receipt returns owning refusal code.",
@@ -257,7 +284,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=True,
-        expected_codes=("WORKER_EVIDENCE_HANDLE_UNKNOWN",),
+        expected_codes=require_live_policy_codes(("WORKER_EVIDENCE_HANDLE_UNKNOWN",)),
         worker_agent_type="repo-researcher",
         is_worker_slot=True,
         notes="Retry exhaustion preserves supported claims, drops unsupported, and does not mark complete.",
@@ -267,7 +294,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=True,
-        expected_codes=("WORKER_EVIDENCE_HANDLE_UNKNOWN",),
+        expected_codes=require_live_policy_codes(("WORKER_EVIDENCE_HANDLE_UNKNOWN",)),
         worker_agent_type="repo-researcher",
         worker_scope_paths=("long.go",),
         is_worker_slot=True,
@@ -343,6 +370,8 @@ def validate_gb06_execution_map() -> dict[str, int]:
         raise ValueError(f"GB06 execution map mismatch: missing={missing}, extra={extra}")
     for spec in ALL_GB06_SLOTS:
         ex = GB06_EXECUTION_SPECS_BY_SELECTOR[spec.selector]
+        if (ex.mode == "verdict") != (ex.verdict is not None):
+            raise ValueError(f"Verdict plan mismatch for {spec.selector}")
         if ex.family_id != spec.family_id:
             raise ValueError(f"Family mismatch for {spec.selector}: {ex.family_id} != {spec.family_id}")
     return {

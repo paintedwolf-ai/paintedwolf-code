@@ -31,6 +31,7 @@ import {
   treeIndent,
   useRowEngagement,
 } from "./FilesTreeRowItem.tsx";
+import { APPROVAL_GRANT_SCOPE, TASK_SCOPE_MODE } from "../../api/vocab.generated.ts";
 
 export function SwitchDisplayRow(props: { row: DisplayRow }) {
   const ctx = useTree();
@@ -426,7 +427,7 @@ function DirEntryRow(props: {
   const accessDetails = () => {
     const grant = access();
     if (!grant) return "No saved agent access";
-    const scope = grant.scope === "chat" ? "This chat" : grant.scope === "project" ? "Project" : "Device";
+    const scope = grant.scope === APPROVAL_GRANT_SCOPE.CHAT ? "This chat" : grant.scope === APPROVAL_GRANT_SCOPE.PROJECT ? "Project" : "Device";
     const expiry = grant.expires_at ? ` · Expires ${new Date(grant.expires_at).toLocaleString()}` : "";
     return `${scope} · ${grant.tree ? "Folder" : "Exact file"} · ${grant.path}${expiry}`;
   };
@@ -576,7 +577,7 @@ function DirEntryRow(props: {
           </Show>
           <Show when={isRoot() && location()}>
             <span class="den-files-tree__outside-tag" data-tip={accessDetails()}>
-              {location()?.available === false ? "Unavailable" : access()?.mode === "write" ? "Agent write" : access()?.mode === "read" ? "Agent read" : "No saved access"}
+              {location()?.available === false ? "Unavailable" : access()?.mode === TASK_SCOPE_MODE.WRITE ? "Agent write" : access()?.mode === TASK_SCOPE_MODE.READ ? "Agent read" : "No saved access"}
             </span>
           </Show>
           <Show when={isRoot() && !location()}>

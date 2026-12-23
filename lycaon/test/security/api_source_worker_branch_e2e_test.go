@@ -30,6 +30,7 @@ func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 	session := CreateSessionForProjectHTTP(t, h.Server, project.ID, wire.SessionPostureBuild)
 
 	workerID, err := h.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
+		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ProjectID:       project.ID,

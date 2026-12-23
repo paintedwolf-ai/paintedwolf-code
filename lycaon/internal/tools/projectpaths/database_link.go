@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,7 +54,7 @@ func (p *ProgramPaths) CheckDeviceDatabase(ctx context.Context, argv []string) e
 	}
 	operand, device := DeviceDatabaseOperand(p, argv[1:])
 	if !device {
-		return toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
+		return toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
 	}
 	if decoded, uri := databaseURI(operand); uri {
 		operand = decoded

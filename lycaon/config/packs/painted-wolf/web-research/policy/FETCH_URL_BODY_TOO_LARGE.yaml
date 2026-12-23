@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - fetch_url
-requires_facts: [paintedwolf.bytes, paintedwolf.max_bytes, paintedwolf.rejection_code, paintedwolf.resource_limit]
+requires_facts: [paintedwolf.bytes, paintedwolf.max_bytes, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "FETCH_URL_BODY_TOO_LARGE"
 effect: block
 x-paintedwolf-category: recoverable

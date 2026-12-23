@@ -1,0 +1,8 @@
+# WorkflowTeardownStatus: stored in workflow_teardown_operations.status.
+name: WorkflowTeardownStatus
+go_package: lycaon/internal/db
+go_const_prefix: WorkflowTeardownStatus
+description: Whether a workflow teardown operation finished.
+values:
+  - id: pending
+  - id: complete

@@ -419,7 +419,7 @@ func TestALeaseOnOnePathDoesNotCoverAnother(t *testing.T) {
 	created, err := g.ApplyGrant(hitl.ApprovalGrant{
 		ID:            "grant_tree",
 		Scope:         hitl.ApprovalGrantScopeChat,
-		Predicate:     hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryPath), Pattern: covered, Path: &pathgrant.Path{Path: covered, Access: pathgrant.AccessRead, Tree: true}},
+		Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: covered, Path: &pathgrant.Path{Path: covered, Access: pathgrant.AccessRead, Tree: true}},
 		ChatSessionID: "chat-1",
 		ProjectID:     "proj-1",
 		Title:         hitl.TitleAllowForThisChat,

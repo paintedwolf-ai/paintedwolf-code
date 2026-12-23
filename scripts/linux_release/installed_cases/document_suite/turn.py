@@ -5,7 +5,7 @@ import json
 import time
 import uuid
 
-from ..conversation_gui import _wait_session_idle
+from ..profile_observer import wait_session_idle
 from ..profile_observer import fixture_call_ids, invocations
 from ..provider import ProviderFixture
 
@@ -38,7 +38,7 @@ def submit(turn, provider, name, arguments):
     else:
         raise ValueError("installed document fixture produced no matching tool result")
     row = matches[0]
-    idle, status = _wait_session_idle(turn.app, turn.observations["project_id"], turn.session_id, 40)
+    idle, status = wait_session_idle(turn.app, turn.observations["project_id"], turn.session_id, 40)
     try:
         parsed, _ = json.JSONDecoder().raw_decode(row["content"].lstrip())
     except ValueError:

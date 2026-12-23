@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import uuid
 
+from scripts.release_assembly.disposable import disposable_key
 from scripts.release_distribution_contract.document_signing import prepare
 
 ORIGIN = 'https://distribution.example.invalid'
@@ -19,8 +20,7 @@ def signing_identity(root):
     public = {}
     for role in ('artifact', 'feed'):
         key, secret = root / (role + '.pub'), root / (role + '.key')
-        subprocess.run([tool, '-G', '-W', '-p', str(key), '-s', str(secret)], check=True, capture_output=True)
-        public[role] = base64.b64encode(key.read_bytes()).decode()
+        public[role] = disposable_key(tool, key, secret)
     registry = {'schema_version': 1, 'signing_generation': 1, 'embedded_generation': 1, 'generations': [
         {'generation': 1, 'public_key': public['artifact'], 'feed_public_key': public['feed'],
          'successor': None, 'bridge_version': None}]}

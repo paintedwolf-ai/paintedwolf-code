@@ -10,6 +10,8 @@ import (
 	"github.com/johnfercher/maroto/v2/pkg/consts/fontstyle"
 	"github.com/johnfercher/maroto/v2/pkg/props"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -252,20 +254,7 @@ func clip(s string, max int) string {
 // host has never ranked sorts last. Assembly and the renderer share it so a
 // listing floor and a chip tone cannot disagree about what "medium" means.
 func SeverityRank(sev string) int {
-	switch strings.ToLower(strings.TrimSpace(sev)) {
-	case "critical":
-		return 0
-	case "high", "error":
-		return 1
-	case "medium", "warning":
-		return 2
-	case "low":
-		return 3
-	case "info", "informational", "note":
-		return 4
-	default:
-		return 50
-	}
+	return api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(sev))
 }
 
 // singular writes a section's plural label for a column header. English

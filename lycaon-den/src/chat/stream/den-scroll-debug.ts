@@ -146,6 +146,12 @@ function enqueueDebugSink(payload: object): void {
 
 import.meta.hot?.dispose(resetStreamScrollDebugForTests);
 
+type ScrollDebugRecordHook = (record: {
+  channel: "scroll" | "reveal" | "perf";
+  event: string;
+  detail: DebugDetail;
+}) => void;
+
 /** Level 1 captures batches; level 2 also prints interactive console traces. */
 export function denScrollDebugLog(
   channel: "scroll" | "reveal" | "perf",
@@ -153,6 +159,10 @@ export function denScrollDebugLog(
   detail: DebugDetail = {},
 ): void {
   if (!isStreamScrollDebugEnabled()) return;
+
+  const recordHook = (globalThis as { __denScrollDebugHook?: ScrollDebugRecordHook })
+    .__denScrollDebugHook;
+  recordHook?.({ channel, event, detail });
 
   const payload = {
     ts: new Date().toISOString(),

@@ -1,3 +1,4 @@
+import { isSnapshotBuffer, type FileBufferSource } from "../documents/file-buffer-source.ts";
 import { outsideFileId } from "./outside-namespace.ts";
 import { workerWorkspaceUnavailableError } from "./worker-workspace-unavailable.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
@@ -6,7 +7,9 @@ import { documentResidency, documentResourceKey, documentOpeningReservation, doc
 import { clientIdentity, prepareClientIdentity } from "../../platform/connection/client-identity.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeSourceOnlyDocument } from "../../api/vocab-groups.generated.ts";
 import type { EditorDocument, OpenEditorDocumentRequest, ProjectSourceReadResponse, SourceEncoding } from "../../api/types.ts";
+import { API_ERROR_CODE, SOURCE_ENCODING } from "../../api/vocab.generated.ts";
 import { isBackendUnreachableError } from "../../platform/connection/request-connectivity.ts";
 import { releaseUnclaimedEditorDocument, retainedOpening, type RetainedOpening } from "../documents/editor-document.ts";
 import { isWorkerFileBuffer, isLockedImageMime } from "../documents/project-files-buffer-kind.ts";
@@ -15,11 +18,11 @@ import type { FileBuffer } from "../documents/files-buffer-state.ts";
 export function explicitSourceEncoding(
   encoding: SourceEncoding | null | undefined,
 ) {
-  return encoding === "utf-16le" || encoding === "utf-16be" ? encoding : undefined;
+  return encoding === SOURCE_ENCODING.UTF_16LE || encoding === SOURCE_ENCODING.UTF_16BE ? encoding : undefined;
 }
 
 type ByteOrder = NonNullable<ReturnType<typeof explicitSourceEncoding>>;
-type SourceBuffer = Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId">
+type SourceBuffer = FileBufferSource & Pick<FileBuffer, "encoding" | "path" | "rootId">
   & Partial<Pick<FileBuffer, "fileId" | "worktreeId" | "branchId" | "workspaceKey" | "incarnation">>;
 type OpeningBuffer = SourceBuffer & Partial<Pick<FileBuffer, "documentId" | "writable" | "workspaceId">>;
 
@@ -36,7 +39,7 @@ async function readWithEncoding(
     const { source } = opened;
     if (!remembered || !source.binary || source.over_limit || isLockedImageMime(source.mime)) return opened;
   } catch (error) {
-    if (!remembered || !(error instanceof LycaonApiError) || error.code !== "unsupported_encoding") throw error;
+    if (!remembered || !(error instanceof LycaonApiError) || error.code !== API_ERROR_CODE.UNSUPPORTED_ENCODING) throw error;
   }
   return read(remembered);
 }
@@ -44,6 +47,7 @@ async function readWithEncoding(
 export async function readFileBufferSource(
   client: LycaonClient, projectId: string, buffer: SourceBuffer, sessionId?: string,
 ) {
+  if (isSnapshotBuffer(buffer.source)) throw new Error("Snapshot content comes from its recorded comparison.");
   const opened = await readWithEncoding(buffer.encoding, undefined,
     (order) => readSource(client, projectId, buffer, sessionId, order));
   return opened.source;
@@ -52,7 +56,9 @@ export async function readFileBufferSource(
 async function readSource(
   client: LycaonClient, projectId: string, buffer: SourceBuffer, sessionId?: string, encoding?: ByteOrder,
 ): Promise<OpenedFileBufferSource> {
-  const { path, jobId, rootId, workspaceKey, incarnation } = buffer;
+  if (isSnapshotBuffer(buffer.source)) throw new Error("Snapshot content comes from its recorded comparison.");
+  const { path, rootId, workspaceKey, incarnation } = buffer;
+  const jobId = buffer.source === "worker_job" ? buffer.jobId : undefined;
   // A worker buffer without a workspaceKey must never fall back to reading the project.
   if (jobId && !workspaceKey) {
     throw workerWorkspaceUnavailableError();
@@ -113,13 +119,13 @@ function holdsDraft(document: EditorDocument): boolean {
  * A deleted path without a draft has no document, and its source read carries the retained deletion.
  */
 function isSourceOnly(error: unknown): boolean {
-  return error instanceof LycaonApiError && (error.code === "source_binary" || error.code === "source_content_too_large" ||
-    error.code === "source_read_only" || error.code === "editor_document_not_found");
+  return error instanceof LycaonApiError && isApiErrorCodeSourceOnlyDocument(error.code);
 }
 
 /** One round trip opens an editable file's host document, requesting only missing state. */
 export async function openFileBufferSource(client: LycaonClient, projectId: string,
   buffer: OpeningBuffer, sessionId?: string, priority: ResidencyPriority = "foreground", current = () => true, requested?: ByteOrder): Promise<OpenedFileBufferSource> {
+  if (isSnapshotBuffer(buffer.source)) throw new Error("Snapshot content comes from its recorded comparison.");
   const reservation = await documentResidency.acquire(documentResourceKey(projectId, buffer), documentOpeningReservation(), priority, current);
   if (!reservation) throw new DOMException("File opening was superseded.", "AbortError");
   try {
@@ -152,7 +158,7 @@ async function readOpenedFileBuffer(client: LycaonClient, projectId: string,
           : await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
             openSourceDocument(client, projectId, openReq(true), sessionId, ids));
       } catch (inner) {
-        if (buffer.documentId && inner instanceof LycaonApiError && inner.code === "editor_document_not_found") {
+        if (buffer.documentId && inner instanceof LycaonApiError && inner.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
           opened = await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
             openSourceDocument(client, projectId, openReq(false), sessionId, ids));
         } else {

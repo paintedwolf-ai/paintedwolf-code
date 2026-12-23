@@ -139,7 +139,7 @@ func TestAdvanceConvergesAcrossSettledObligation(t *testing.T) {
 				ID:                 "plan",
 				CompleteWhen:       vocabulary.CompleteWhenGatesSatisfied,
 				Gates:              []string{"fanout_planned"},
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetCoordinator,
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 				Next:               "ingest",
 			},
 			{

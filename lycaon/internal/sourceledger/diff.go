@@ -15,27 +15,15 @@ import (
 // ErrHistoryNotFound identifies a missing effect or version.
 var ErrHistoryNotFound = errors.New("source history not found")
 
-type ContentAvailability string
-
-const (
-	ContentAvailable   ContentAvailability = "available"
-	ContentAbsent      ContentAvailability = "absent"
-	ContentDirectory   ContentAvailability = "directory"
-	ContentUnavailable ContentAvailability = "unavailable"
-	ContentNotCaptured ContentAvailability = "not_captured"
-	ContentBinary      ContentAvailability = "binary"
-	ContentUnresolved  ContentAvailability = "unresolved"
-)
-
 // VersionID is empty for working-file and repository-object endpoints.
 type ComparisonSide struct {
 	VersionID    string
 	RootID       string
 	Path         string
-	State        string
+	State        api.SourceVersionState
 	SHA256       string
 	SizeBytes    int64
-	Availability ContentAvailability
+	Availability api.SourceContentAvailability
 	Reason       string
 	Content      string
 }
@@ -198,8 +186,8 @@ func (s *Comparisons) CompareScope(
 	}
 	out.InRange, out.FileID = true, head.FileID
 	out.After.RootID, out.After.Path = head.RootID, head.Path
-	if head.State == "absent" {
-		out.After.State, out.After.Availability = "absent", ContentAbsent
+	if api.SourceVersionState(head.State) == api.SourceVersionStateAbsent {
+		out.After.State, out.After.Availability = api.SourceVersionStateAbsent, api.SourceContentAvailabilityAbsent
 		out.After.Content, out.After.SHA256, out.After.SizeBytes = "", "", 0
 	}
 	out.LocationChanged = out.Before.RootID != out.After.RootID || out.Before.Path != out.After.Path
@@ -265,7 +253,7 @@ func (s *Comparisons) CompareVersionPair(ctx context.Context, projectID, beforeI
 
 func (s *Comparisons) comparisonSide(ctx context.Context, projectID, versionID string) (ComparisonSide, error) {
 	if versionID == "" {
-		return ComparisonSide{State: "absent", Availability: ContentAbsent}, nil
+		return ComparisonSide{State: api.SourceVersionStateAbsent, Availability: api.SourceContentAvailabilityAbsent}, nil
 	}
 	version, err := s.queries.GetSourceVersion(ctx, versionID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -278,21 +266,23 @@ func (s *Comparisons) comparisonSide(ctx context.Context, projectID, versionID s
 		return ComparisonSide{}, ErrHistoryNotFound
 	}
 	out := ComparisonSide{VersionID: version.ID, RootID: version.RootID, Path: version.Path,
-		State: version.State, SHA256: version.ContentSha256, SizeBytes: version.ByteSize,
+		State: api.SourceVersionState(version.State), SHA256: version.ContentSha256, SizeBytes: version.ByteSize,
 		Reason: version.CaptureReason}
-	switch version.State {
-	case "absent":
-		out.Availability = ContentAbsent
+	switch api.SourceVersionState(version.State) {
+	case api.SourceVersionStateContent, api.SourceVersionStateLink:
+		// Read retained bytes below.
+	case api.SourceVersionStateAbsent:
+		out.Availability = api.SourceContentAvailabilityAbsent
 		return out, nil
-	case "directory":
-		out.Availability = ContentDirectory
+	case api.SourceVersionStateDirectory:
+		out.Availability = api.SourceContentAvailabilityDirectory
 		return out, nil
-	case "unresolved":
-		out.Availability = ContentUnresolved
+	case api.SourceVersionStateUnresolved:
+		out.Availability = api.SourceContentAvailabilityUnresolved
 		return out, nil
 	}
-	if version.CaptureState != "stored" {
-		out.Availability = ContentNotCaptured
+	if api.SourceCaptureState(version.CaptureState) != api.SourceCaptureStateStored {
+		out.Availability = api.SourceContentAvailabilityNotCaptured
 		return out, nil
 	}
 	raw, found, err := s.retention.readVerifiedBlob(ctx, version.ContentSha256)
@@ -300,15 +290,15 @@ func (s *Comparisons) comparisonSide(ctx context.Context, projectID, versionID s
 		return ComparisonSide{}, err
 	}
 	if !found {
-		out.Availability, out.Reason = ContentUnavailable, "content_unavailable"
+		out.Availability, out.Reason = api.SourceContentAvailabilityUnavailable, "content_unavailable"
 		return out, nil
 	}
 	text, ok := decodeTextSnapshot(raw)
 	if !ok {
-		out.Availability, out.Reason = ContentBinary, "binary_content"
+		out.Availability, out.Reason = api.SourceContentAvailabilityBinary, "binary_content"
 		return out, nil
 	}
-	out.Availability, out.Content = ContentAvailable, text
+	out.Availability, out.Content = api.SourceContentAvailabilityAvailable, text
 	return out, nil
 }
 

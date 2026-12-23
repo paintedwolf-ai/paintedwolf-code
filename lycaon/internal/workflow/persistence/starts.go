@@ -60,9 +60,7 @@ func (s *Starts) ActivateStart(ctx context.Context, operationID, inputDigest str
 	// Rows wait for every run event below; see appendPlannedRowsTx.
 	var supersededRows []api.Message
 	if active != nil {
-		replaced, err = s.runs.listBySession(ctx, queries, active.SessionID, 64, []string{
-			string(api.WorkflowRunStatusRunning), string(api.WorkflowRunStatusPaused), string(api.WorkflowRunStatusPausedOnChild),
-		})
+		replaced, err = s.runs.listBySession(ctx, queries, active.SessionID, 64, api.WorkflowRunStatusActiveValues())
 		if err != nil {
 			return nil, err
 		}

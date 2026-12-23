@@ -90,6 +90,23 @@ class Contracts(unittest.TestCase):
         facts = self.build()["execution"]["calls"][0]
         self.assertEqual((facts["settlement"], facts["effect_state"], facts["operation_ids"]), ("unsettled", "unknown", ["receipt", "receipt-op0"]))
 
+    def test_effect_certainty_tracks_every_operation_in_a_call(self):
+        self.operations.append(operation("child", parent="receipt", tool="cat"))
+        # A known effect on either operation survives a no-op. Uncertainty dominates both.
+        for left, right, expected in (("none", "none", "none"), ("none", "known", "known"),
+                                      ("known", "unknown", "unknown"), ("none", "unknown", "unknown")):
+            for parent, child in ((left, right), (right, left)):
+                with self.subTest(parent=parent, child=child):
+                    self.operations[0]["effect_state"] = parent
+                    self.operations[1]["effect_state"] = child
+                    self.assertEqual(self.build()["execution"]["calls"][0]["effect_state"], expected)
+        for index in range(len(self.operations)):
+            with self.subTest(invalid_operation=index):
+                self.operations[index]["effect_state"] = "unrecognized"
+                with self.assertRaises(ValueError):
+                    self.build()
+                self.operations[index]["effect_state"] = "none"
+
     def test_an_unrecorded_or_mismatched_call_is_a_fact_not_an_error(self):
         for field, value in (("args_sha256", digest({"path": "different"})), ("tool", "write"), ("message_id", "other")):
             with self.subTest(field=field):

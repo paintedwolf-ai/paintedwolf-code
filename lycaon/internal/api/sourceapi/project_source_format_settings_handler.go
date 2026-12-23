@@ -27,6 +27,11 @@ func (s *Workspace) HandleGetProjectSourceFormatSettings(w http.ResponseWriter, 
 		s.responses.InvalidQuery(w, errors.New("root_id is required"))
 		return
 	}
+	pathQuery := strings.TrimSpace(query.Get("path"))
+	if p.Outside.ID != "" && rootID == p.Outside.ID && pathQuery != "" {
+		httpio.WriteJSON(w, http.StatusOK, toSourceFormatSettingsDTO(pathQuery, rootID, nil))
+		return
+	}
 	path, sources, err := projectsource.ResolveSourceFormatSettings(p, query.Get("path"), rootID)
 	if err != nil {
 		s.writeSourceReadError(w, r, err)

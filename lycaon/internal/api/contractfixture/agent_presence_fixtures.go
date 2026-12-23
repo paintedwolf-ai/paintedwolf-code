@@ -114,6 +114,7 @@ func PresenceTestServer(t *testing.T) (*hostapi.Server, *events.Presence) {
 	srv := hostapi.NewServer(RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: st, Projects: project.NewSQLRegistry(sessionFixture.DB()), Sessions: session.NewHost(st, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)}, Host: hostapi.HostDependencies{
 		Events: hub, Presence: p}}), nil, hostapi.TestAPIToken)
+	StopBackgroundOnCleanup(t, srv)
 	return srv, p
 }
 

@@ -8,6 +8,7 @@ import {
 } from "../history/file-version.ts";
 import { retainedDeletion } from "../history/last-deletion.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
+import { SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 import { sourceContentNotice, type ContentSide } from "../source/source-content-availability.ts";
 
 /** One briefing address: the request fields plus the session that scopes the source read. */
@@ -99,10 +100,10 @@ function versionSelection(
       contextLabel,
     );
   }
-  if (side.availability === "absent") {
+  if (side.availability === SOURCE_CONTENT_AVAILABILITY.ABSENT) {
     return unavailable("This file does not exist in this version.", version.path, contextLabel);
   }
-  if (side.availability !== "available") {
+  if (side.availability !== SOURCE_CONTENT_AVAILABILITY.AVAILABLE) {
     return unavailable(
       "Exact text for this version is unavailable.",
       version.path,

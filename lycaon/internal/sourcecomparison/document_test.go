@@ -43,7 +43,7 @@ func TestDocumentRanges(t *testing.T) {
 	if !page.Complete || len(page.Rows) > 10 || page.Rows[0].Kind != "gap" {
 		t.Fatalf("condensed page = %+v", page)
 	}
-	for _, side := range []string{"before", "after"} {
+	for _, side := range []api.SourceComparisonDisplayMode{api.SourceComparisonDisplayModeBefore, api.SourceComparisonDisplayModeAfter} {
 		var body strings.Builder
 		for at := 0; ; {
 			page := frameForTest(t, d, at, 7, side)
@@ -59,7 +59,7 @@ func TestDocumentRanges(t *testing.T) {
 			at = page.End
 		}
 		want := before
-		if side == "after" {
+		if side == api.SourceComparisonDisplayModeAfter {
 			want = after
 		}
 		if body.String() != want {
@@ -144,14 +144,14 @@ func TestSummaryAndRowsAgreeAcrossTextBoundaries(t *testing.T) {
 			if d.Summary.Rows != len(d.rows) || d.Summary.Added != added || d.Summary.Removed != removed {
 				t.Fatalf("summary differs from prepared rows: %+v", d.Summary)
 			}
-			for _, side := range []string{"before", "after"} {
+			for _, side := range []api.SourceComparisonDisplayMode{api.SourceComparisonDisplayModeBefore, api.SourceComparisonDisplayModeAfter} {
 				page := frameForTest(t, d, 0, 200, side)
 				var text strings.Builder
 				for _, row := range page.Rows {
 					text.WriteString(row.Text)
 				}
 				want := tc.before
-				if side == "after" {
+				if side == api.SourceComparisonDisplayModeAfter {
 					want = tc.after
 				}
 				if !page.Complete || text.String() != normalize(want) {

@@ -56,11 +56,11 @@ func TestPromptRenderReachFailsOnASeededTemplate(t *testing.T) {
 			res := invariants.Evaluate(invariantstest.Fixture(t, files), kicks)
 			invariantstest.Expect(t, res, tc.want, 0)
 			for _, v := range res.Violations {
-				if !strings.Contains(v, "kick "+seededKick+" ") || !slices.ContainsFunc(tc.names, func(n string) bool { return strings.Contains(v, n) }) {
+				if !strings.Contains(v.Message, "kick "+seededKick+" ") || !slices.ContainsFunc(tc.names, func(n string) bool { return strings.Contains(v.Message, n) }) {
 					t.Errorf("violation outside the seeded template and %v: %s", tc.names, v)
 				}
 			}
-			if len(tc.names) > 0 && !slices.ContainsFunc(res.Violations, func(v string) bool { return strings.Contains(v, tc.names[0]) }) {
+			if len(tc.names) > 0 && !slices.ContainsFunc(res.Violations, func(v invariants.Finding) bool { return strings.Contains(v.Message, tc.names[0]) }) {
 				t.Errorf("no violation reports %s", tc.names[0])
 			}
 		})

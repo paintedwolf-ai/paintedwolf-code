@@ -29,6 +29,7 @@ import { Scrollport } from "../primitives/Scrollport.tsx";
 import { bindFindableView } from "../../find/use-findable-view.ts";
 import { requestFirstTimeTip } from "../../first-time-tips/first-time-tips-service.ts";
 import { useResidentLive } from "../../ui/resident-activity.ts";
+import { SEARCH_REPLACE_PREVIEW_STATE } from "../../api/vocab.generated.ts";
 
 type Props = {
   originProjectId: string | null;
@@ -98,7 +99,7 @@ export function GlobalSearchView(props: Props) {
     active: replaceMode(),
   }));
   const previewCurrent = () =>
-    replaceMode() && replacePreview()?.state !== "preparing" && reviewedRequest()?.key === previewRequestKey();
+    replaceMode() && replacePreview()?.state !== SEARCH_REPLACE_PREVIEW_STATE.PREPARING && reviewedRequest()?.key === previewRequestKey();
 
   const { searchFrame, searchPages, pageIndex, currentPage, response, indexing,
     loading, refining, loadingPage, pageLoadFailed, searchFailed, apiLint, setApiLint,
@@ -131,7 +132,7 @@ export function GlobalSearchView(props: Props) {
 
   const applyReplace = async () => {
     const sel = replaceSelection();
-    if (!sel || replacePreview()?.state !== "ready") return;
+    if (!sel || replacePreview()?.state !== SEARCH_REPLACE_PREVIEW_STATE.READY) return;
     await applyReplaceFiles(selectionToApplyFiles(sel));
   };
 
@@ -278,7 +279,7 @@ export function GlobalSearchView(props: Props) {
               applying={replaceApplying()}
               previewCurrent={previewCurrent()}
               applySummary={replaceSummary()}
-              applyAllDisabled={replacePreview()?.state !== "ready"}
+              applyAllDisabled={replacePreview()?.state !== SEARCH_REPLACE_PREVIEW_STATE.READY}
               preparing={previewPreparing()}
               preparationNotice={previewNotice()}
               onCancelPreparation={cancelPreview}

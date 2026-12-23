@@ -26,14 +26,18 @@ func production(r *invariants.Run) []*invariants.GoFile {
 
 // A store maps sql.ErrNoRows to a typed domain error or (nil, nil).
 func doesNotReturnErrNoRows(r *invariants.Run) {
+	errNoRows := invariants.Identity{Pkg: "database/sql", Name: "ErrNoRows"}
 	for _, f := range production(r) {
+		if !f.Imports("database/sql") {
+			continue
+		}
 		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 			ret, ok := n.(*ast.ReturnStmt)
 			if !ok {
 				return true
 			}
 			for _, res := range ret.Results {
-				if pkg, name, ok := f.Qualified(res); ok && pkg == "database/sql" && name == "ErrNoRows" {
+				if isErrNoRows(r, f, res, errNoRows) {
 					r.ReportAt(res.Pos(), "returns sql.ErrNoRows; map it to a typed domain error or (nil, nil)")
 				}
 			}
@@ -45,14 +49,18 @@ func doesNotReturnErrNoRows(r *invariants.Run) {
 // Wrapped errors hide ErrNoRows from ==; match it with errors.Is or
 // db.IsNoRows.
 func errNoRowsMatchedWithErrorsIs(r *invariants.Run) {
+	errNoRows := invariants.Identity{Pkg: "database/sql", Name: "ErrNoRows"}
 	for _, f := range production(r) {
+		if !f.Imports("database/sql") {
+			continue
+		}
 		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 			bin, ok := n.(*ast.BinaryExpr)
 			if !ok || bin.Op != token.EQL && bin.Op != token.NEQ {
 				return true
 			}
 			for _, side := range []ast.Expr{bin.X, bin.Y} {
-				if pkg, name, ok := f.Qualified(side); ok && pkg == "database/sql" && name == "ErrNoRows" {
+				if isErrNoRows(r, f, side, errNoRows) {
 					r.ReportAt(bin.Pos(), "compares with sql.ErrNoRows; use errors.Is(err, sql.ErrNoRows) or db.IsNoRows(err)")
 				}
 			}
@@ -61,18 +69,31 @@ func errNoRowsMatchedWithErrorsIs(r *invariants.Run) {
 	}
 }
 
+func isErrNoRows(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, target invariants.Identity) bool {
+	matched := false
+	r.RefsTo(f, expr, func(ref invariants.Reference) {
+		if ref.Node == ast.Unparen(expr) {
+			matched = true
+		}
+	}, target)
+	return matched
+}
+
 // Request-path SQL passes its context: a literal SQL string goes to
 // ExecContext, QueryContext or QueryRowContext.
 func productionSQLUsesContextAPIs(r *invariants.Run) {
 	for _, f := range production(r) {
-		f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
+		invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || len(call.Args) == 0 || pkg == "syscall" {
+			if !ok || len(call.Args) == 0 {
 				return
 			}
 			switch sel.Sel.Name {
 			case "Exec", "Query", "QueryRow":
 			default:
+				return
+			}
+			if res := r.ResolveCall(f, call); res.IsResolved() && res.Object.Pkg == "syscall" {
 				return
 			}
 			if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
@@ -88,15 +109,20 @@ var sqlInFormat = regexp.MustCompile(`(?i)(select\s|insert\s+into|update\s|delet
 // toggles, or from constant fragments plus db.INPlaceholders with bound
 // parameters.
 func noSQLStringInterpolation(r *invariants.Run) {
+	sprintf := invariants.Identity{Pkg: "fmt", Name: "Sprintf"}
 	for _, f := range production(r) {
-		f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-			if pkg != "fmt" || name != "Sprintf" || len(call.Args) == 0 {
+		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			if ref.Use != invariants.RefCall {
+				return
+			}
+			call := ref.Node.(*ast.CallExpr)
+			if len(call.Args) == 0 {
 				return
 			}
 			if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING && sqlInFormat.MatchString(lit.Value) {
 				r.ReportAt(call.Pos(), "fmt.Sprintf builds SQL; bind values with ? placeholders (db.INPlaceholders for IN lists)")
 			}
-		})
+		}, sprintf)
 	}
 }
 
@@ -115,7 +141,7 @@ var storePackages = []string{
 // A store package passes generated query identifiers, never inline SQL.
 func storeLayerHasNoHandWrittenSQL(r *invariants.Run) {
 	for _, f := range r.GoFiles(invariants.Production, storePackages...) {
-		f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
+		invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 			sel, ok := call.Fun.(*ast.SelectorExpr)
 			if !ok || len(call.Args) == 0 {
 				return

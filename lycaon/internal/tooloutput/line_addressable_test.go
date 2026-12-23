@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
 )
@@ -73,7 +74,7 @@ func TestPartialSpillCannotReplaceFullObservation(t *testing.T) {
 	}
 	for _, spill := range []func(context.Context, string, ScreenedOutput, int) WireSpillOutcome{SpillWholeRaw, SpillWholeToolOutput} {
 		out := spill(t.Context(), dir, Screened(body), 512)
-		if out.SpillPath != "" || out.RejectCode != ToolOutputSpillCapExceededCode {
+		if out.SpillPath != "" || out.RejectCode.String() != policycode.ToolOutputSpillCapExceeded.String() {
 			t.Fatalf("whole retention accepted partial output: %+v", out)
 		}
 	}

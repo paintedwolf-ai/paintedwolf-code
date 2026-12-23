@@ -106,7 +106,7 @@ Project overlays never hold device credentials or grants. `model-policy.yaml` na
 
 Every publication compares against the newest stable release, pinned to its source commit. Activation starts a permanent publication boundary: a failed later step cannot make that version safe to redefine, and drafts, previews and unpublished tags cannot reset the baseline. Published preview database revisions remain upgrade sources.
 
-Retired agent-public names require named successors in [`agent-public-retirements.json`](../schemas/agent-public-retirements.json) and never return. A pack that needs a host fact absent from the baseline must raise its `extension_api` and platform floors. Changed pack or workflow bytes must advance their own release identity.
+Retired agent-public names require named successors in [`agent-public-retirements.json`](../schemas/agent-public-retirements.json) and never return. Retired rejection codes are recorded once, with their successors, in the platform pack's [`retired-policy-codes.yaml`](../lycaon/config/packs/painted-wolf/platform/host/retired-policy-codes.yaml). A pack that needs a host fact absent from the baseline must raise its `extension_api` and platform floors. Changed pack or workflow bytes must advance their own release identity.
 
 These checks read structured contracts, never display copy. The release contract test (`lycaon/test/contract/release`) runs on every pull request against the newest stable tag, and a checkout without release tags fails it rather than skipping. Each identity (product, store revision, archive format, pack, workflow) advances only when its own contract changes.
 
@@ -130,7 +130,11 @@ For a durable artifact, qualify each supported writer against the reader that wi
 
 Structured tool names, `Code:` meanings, rule effects, theme tokens, and other model- or extension-authored ids are contracts because external text or content can name them.
 
-Path addressing is agent-public too. Structured path fields and `cwd` address an attached folder as `@<label>/path`, with `@scratch` and `@output` as host-owned virtual labels no folder may take. Command source addresses folders through `$name` variables and treats `@` as a literal.
+Path addressing is agent-public too. Structured fields and `cwd` use `@<label>/path` (`@scratch`, `@output` host-owned) or host paths; command uses `$name` variables and direct Python uses `os.environ["name"]`, both treating `@` literally.
+
+Python receipts add metadata-only `set_times` (zero bytes) and root-qualified preview directories; the host executes the resolved script target separately while the ledger hashes submitted `script` spelling before screening it for display. Historical receipts remain readable without remapping.
+
+`PYTHON_PATH_OUTSIDE_FOLDERS` is an additive `agent-public` post-invoke advisory with host facts `python_outside_attempts`, `python_outside_paths_display`, `python_folders_display`, and `python_outside_read_route` (`command|read|attach`; OAR derives `python_outside_route_command` and `python_outside_route_read`). See [Agent tool feedback](agent-tool-feedback.md#portable-python-outside-path-advisory).
 
 - do not reuse a retired id for a different meaning;
 - mark it deprecated and name a successor;
@@ -147,7 +151,7 @@ Approvals are one grant store for paths, ports, sockets, direct network and host
 
 Local model activation and trust are device configuration; model payloads are reacquirable, signed content ([providers](providers.md)). Device-only paths, such as worker branch folders on other volumes, never travel in backups.
 
-An unknown format, an incompatible entry or an unknown `approval_posture` stops startup with the file unchanged, and the error names the file and the entry. A posture is never read as the default, which would quietly lower an ask-line someone chose. To recover, make a private copy of the file, correct or remove only the reported entry (for an incompatible secret lease, remove only that grant and approve its next request), and restart. Do not delete the approvals file or the database to recover.
+An unknown format, incompatible entry, or unknown `approval_posture` stops startup unchanged and names the file and entry; postures never default. Recover by fixing or removing only that entry (or incompatible secret lease) in a private copy and restarting, without deleting the approvals file or database.
 
 ## Ephemeral data
 
@@ -157,19 +161,15 @@ Ephemeral does not mean unbounded or invisible. Each cache needs a lifecycle own
 
 ## Backup & restore
 
-A backup is the durable installation minus what must be reacquired or configured separately: credentials, MCP definitions and OAuth state, extension desired state, live process tokens, caches and code-loading control files. Durable user choices such as approvals, limits and preferences are restored. The manifest records the format, product and schema identity, exact replacement scope and file hashes; a manifest is a claim, and the extracted bytes are validated independently.
-
-Restore never replaces blindly. The host stages and validates the whole archive, including SQLite integrity and retained references, upgrades only the staged copy from a recognized released schema, creates a recovery copy, and applies the snapshot at the next startup. A failed apply is recoverable: recovery offers restore, a recovery snapshot or a fresh start, and keeps the pre-image the transaction displaced. Product version is provenance, not a gate; two builds with one identical shape restore each other's backups. Mechanics are in [SQL persistence](sql-persistence.md).
+A backup restores on any build that shares its store shape: product version is provenance, not a gate. What a backup contains and how restore validates and recovers are in [SQL persistence](sql-persistence.md#backup-and-recovery).
 
 ## Internal code
 
-Internal packages that do not leak into a sticky surface can be reshaped directly: rename and update callers without an alias forwarder, delete dead implementations, and let tests and docs follow the intended design. The moment a shape crosses into the main database, OpenAPI, a project overlay, an extension schema, or agent-public vocabulary, use the matching class above.
+Internal packages outside sticky surfaces can be reshaped directly: rename, update callers, delete dead code, and update tests and docs together. Once a shape crosses into `store.db`, OpenAPI, a project overlay, an extension schema, or agent-public vocabulary, follow its class above.
 
 ## Invariants
 
-- Every persistent artifact has an explicit compatibility class.
-- Database baselines and wire synchronization move with their consumers.
-- One artifact has one class even when several operations reference it.
-- Rebuildable cache identity may outlive its evictable bytes; durable history keeps the bytes it names.
-- Version fields keep distinct meanings.
-- Breaking evolution is explicit, attributable, and recoverable.
+- Every persistent artifact has one explicit compatibility class across all operations.
+- Database baselines and co-shipped wire move with their consumers.
+- Rebuildable cache identity may outlive evictable bytes; durable history keeps its referenced bytes.
+- Version fields keep distinct meanings; breaking evolution is explicit, attributable, and recoverable.

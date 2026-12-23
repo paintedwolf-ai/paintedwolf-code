@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -63,10 +64,29 @@ func TestOverlayPromotionSurvivesToolResultRoundTrip(t *testing.T) {
 	}
 }
 
+func TestWorkerInstructReceiptSurvivesToolResultRoundTrip(t *testing.T) {
+	capture := &tools.ToolInvocationOut{Instruction: &api.WorkerInstructReceipt{
+		Outcome:        api.WorkerInstructOutcomeStarted,
+		Round:          2,
+		InstructionSeq: 5,
+	}}
+	result := &api.ToolResult{Content: "instructed", ToolCallID: "instruct-call"}
+	applyToolResultSidecars(context.Background(), nil, nil, "project", "session", "session",
+		"instruct_worker", result.Content, result, toolCapturesFrom(capture))
+	raw, err := json.Marshal(result)
+	testutil.FailErr(t, "marshal instruction result", err)
+	var restored api.ToolResult
+	testutil.FailErr(t, "restore instruction result", json.Unmarshal(raw, &restored))
+	if restored.Instruction == nil || restored.Instruction.Outcome != api.WorkerInstructOutcomeStarted || restored.Instruction.Round != 2 || restored.Instruction.InstructionSeq != 5 {
+		t.Fatalf("instruction receipt missing or altered: %#v", restored.Instruction)
+	}
+}
+
 func TestEvidenceCommitFailureStopsEnrichment(t *testing.T) {
 	failure := errors.New("evidence store unavailable")
 	loop := NewPromptLoop(PromptLoopDeps{
 		Tools: ToolsDeps{
+			PolicyCode: stockPolicyCode,
 			CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string) (string, string, error) {
 				return "", "", failure
 			},
@@ -75,7 +95,7 @@ func TestEvidenceCommitFailureStopsEnrichment(t *testing.T) {
 	message := api.Message{ID: "result", Content: "observed bytes"}
 	enriched := message
 	err := loop.Batch.enrichToolRow(t.Context(), "session", &api.Session{ID: "session"},
-		"read", map[string]any{"path": "data.json"}, &enriched, true, &promptLoopTurnState{})
+		"read", map[string]any{"path": "data.json"}, &enriched, nil, true, "", &promptLoopTurnState{})
 	if !errors.Is(err, failure) {
 		t.Fatalf("evidence failure = %v, want store failure", err)
 	}
@@ -170,14 +190,14 @@ func TestInvocationIsolationOfBindsPreOwnerAndAttemptedEffectOutcomes(t *testing
 		{
 			name: "pre-owner failure",
 			run: toolInvocation{failure: &api.InvocationFailure{
-				Code: isolation.CodeWriteRootDenied, Class: api.FailureClassIsolationRejection,
+				Code: policycode.SandboxWriteRootDenied.String(), Class: api.FailureClassIsolationRejection,
 			}},
-			code: isolation.CodeWriteRootDenied, disposition: isolation.DispositionHumanDecision,
+			code: policycode.SandboxWriteRootDenied.String(), disposition: isolation.DispositionHumanDecision,
 		},
 		{
 			name: "attempted effect",
-			run:  toolInvocation{facts: guidance.ToolResultFacts{}.WithCode(isolation.CodeTryWriteRoot)},
-			code: isolation.CodeTryWriteRoot, disposition: isolation.DispositionRetry,
+			run:  toolInvocation{facts: guidance.ToolResultFacts{}.WithCode(policycode.SandboxTryWriteRoot)},
+			code: policycode.SandboxTryWriteRoot.String(), disposition: isolation.DispositionRetry,
 		},
 	}
 	for _, test := range tests {
@@ -199,7 +219,7 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 	}
 	loop := NewPromptLoopForTest(PromptLoopDeps{})
 	runErr := toolrejection.RenderReject(&toolrejection.ToolReject{
-		Code: isolation.CodeControlPlaneDenied, Data: map[string]any{"path": "/state/approvals.yaml", "tool": "write"},
+		Code: policycode.SandboxControlPlaneDenied, Data: map[string]any{"path": "/state/approvals.yaml", "tool": "write"},
 	}, nil)
 	run := loop.Tools.finalizeToolRun(t.Context(), &api.Session{ID: "session"}, completedToolRun{
 		sessionID: "session", call: api.ToolCall{ID: "call", Name: "write"}, contract: contract,
@@ -209,12 +229,12 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 		runErr: runErr, startedAt: time.Now(),
 	})
 	if run.reject == nil || !run.invoked || run.failure == nil ||
-		run.failure.Code != isolation.CodeControlPlaneDenied ||
+		run.failure.Code != policycode.SandboxControlPlaneDenied.String() ||
 		run.failure.Class != api.FailureClassIsolationRejection || run.failure.Retryable {
 		t.Fatalf("owner-seam refusal = invoked %v failure %+v", run.invoked, run.failure)
 	}
 	got := invocationIsolationOf(run)
-	if got == nil || got.Code != isolation.CodeControlPlaneDenied ||
+	if got == nil || got.Code != policycode.SandboxControlPlaneDenied.String() ||
 		got.Disposition != string(isolation.DispositionControlPlane) {
 		t.Fatalf("isolation outcome = %+v", got)
 	}
@@ -222,7 +242,7 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 
 func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T) {
 	calls := 0
-	loop := NewPromptLoop(PromptLoopDeps{Tools: ToolsDeps{CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string) (string, string, error) {
+	loop := NewPromptLoop(PromptLoopDeps{Tools: ToolsDeps{PolicyCode: stockPolicyCode, CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string) (string, string, error) {
 		calls++
 		return "command#1", "scraped legacy body", nil
 	}}})

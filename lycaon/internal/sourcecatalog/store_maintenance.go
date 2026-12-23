@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
 // Maintenance changes storage bytes without renewing reader activity.
@@ -30,7 +32,7 @@ func checkpointTreeStore(ctx context.Context, file string, vacuumPages int) (err
 
 func restoreTreeUse(file string, lastUsed time.Time) error {
 	var errs []error
-	for _, candidate := range append([]string{file}, treeSidecarPaths(file)...) {
+	for _, candidate := range enginepaths.SQLiteFiles(file) {
 		if err := os.Chtimes(candidate, lastUsed, lastUsed); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		}

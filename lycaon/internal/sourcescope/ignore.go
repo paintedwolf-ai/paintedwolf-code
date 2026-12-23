@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,14 +37,30 @@ var ignoreFiles = struct {
 	files map[ignoreCacheKey][]gitignore.Pattern
 }{files: make(map[ignoreCacheKey][]gitignore.Pattern)}
 
-// Unreadable or non-regular ignore files contribute no patterns.
-func ignorePatterns(abs string, domain []string) []gitignore.Pattern {
-	info, err := os.Lstat(abs)
-	if err != nil || !info.Mode().IsRegular() {
+// maxIgnoreFileBytes caps a single ignore file read.
+var maxIgnoreFileBytes int64 = 1 << 20
+
+// Unreadable, non-regular, symlinked, or oversized ignore files contribute no patterns.
+func ignorePatternsFromRoot(root *os.Root, rel string, domain []string) []gitignore.Pattern {
+	cleanRel := filepath.Clean(filepath.FromSlash(rel))
+	if cleanRel == "." || !filepath.IsLocal(cleanRel) {
 		return nil
 	}
-	data, err := os.ReadFile(abs) // #nosec G304 -- ignore file inside the observed root
+	linfo, err := root.Lstat(cleanRel)
+	if err != nil || linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() || linfo.Size() > maxIgnoreFileBytes {
+		return nil
+	}
+	f, err := root.Open(cleanRel)
 	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	finfo, err := f.Stat()
+	if err != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) || finfo.Size() > maxIgnoreFileBytes {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxIgnoreFileBytes+1))
+	if err != nil || int64(len(data)) > maxIgnoreFileBytes {
 		return nil
 	}
 	key := ignoreCacheKey{digest: sha256.Sum256(data), domain: strings.Join(domain, "/")}
@@ -78,18 +95,23 @@ func parseIgnore(data []byte, domain []string) []gitignore.Pattern {
 }
 
 func directoryPatterns(rootAbs, relDir string) []gitignore.Pattern {
-	dirAbs := rootAbs
+	root, err := os.OpenRoot(rootAbs)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
+	baseRel := ""
 	var domain []string
 	if relDir != "." && relDir != "" {
-		dirAbs = filepath.Join(rootAbs, filepath.FromSlash(relDir))
+		baseRel = filepath.FromSlash(relDir)
 		domain = strings.Split(relDir, "/")
 	}
 	var out []gitignore.Pattern
 	if relDir == "." || relDir == "" {
-		out = append(out, ignorePatterns(filepath.Join(rootAbs, repoLocalExclude), nil)...)
+		out = append(out, ignorePatternsFromRoot(root, repoLocalExclude, nil)...)
 	}
-	out = append(out, ignorePatterns(filepath.Join(dirAbs, gitIgnoreName), domain)...)
-	out = append(out, ignorePatterns(filepath.Join(dirAbs, plainIgnore), domain)...)
+	out = append(out, ignorePatternsFromRoot(root, filepath.Join(baseRel, gitIgnoreName), domain)...)
+	out = append(out, ignorePatternsFromRoot(root, filepath.Join(baseRel, plainIgnore), domain)...)
 	return out
 }
 

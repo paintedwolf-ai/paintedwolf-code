@@ -24,7 +24,7 @@ func (b heldLifetimeBuiltin) Invoke(ctx context.Context, _ commandprogram.Operat
 	close(b.started)
 	select {
 	case <-b.finish:
-		return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 	case <-ctx.Done():
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted}, ctx.Err()
 	}

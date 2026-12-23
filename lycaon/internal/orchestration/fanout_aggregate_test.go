@@ -42,11 +42,14 @@ func TestAggregateVotePicksLongest(t *testing.T) {
 
 func TestAggregateFanOutResultsModes(t *testing.T) {
 	outputs := []string{"a\nb", "b\nc"}
-	if got := aggregateFanOutResults(AggregationUnion, outputs); got != "a\nb\nc" {
-		t.Fatalf("union wrapper = %q", got)
+	if got, err := aggregateFanOutResults(AggregationUnion, outputs); err != nil || got != "a\nb\nc" {
+		t.Fatalf("union wrapper = %q, %v", got, err)
 	}
-	if got := aggregateFanOutResults(AggregationIntersect, outputs); got != "b" {
-		t.Fatalf("intersect wrapper = %q", got)
+	if got, err := aggregateFanOutResults(AggregationIntersect, outputs); err != nil || got != "b" {
+		t.Fatalf("intersect wrapper = %q, %v", got, err)
+	}
+	if _, err := aggregateFanOutResults(AggregationMode("bogus"), outputs); err == nil {
+		t.Fatalf("expected error for unknown aggregation mode")
 	}
 }
 

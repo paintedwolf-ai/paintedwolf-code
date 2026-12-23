@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -41,5 +42,25 @@ func TestDefaultConfinementValidatesGrantedWriteRoots(t *testing.T) {
 		GrantedWriteRoots: []string{"relative/not/absolute"},
 	}); on {
 		t.Fatal("a non-absolute granted write root must refuse confinement")
+	}
+}
+
+func TestDefaultWriteRootsExcludeBlanketDataHome(t *testing.T) {
+	home := fspath.CanonicalPath(t.TempDir())
+	t.Setenv("HOME", home)
+	xdgData := filepath.Join(home, "cfg-data")
+	t.Setenv("XDG_DATA_HOME", xdgData)
+	t.Setenv("LYCAON_SANDBOX_WRITE_ROOTS", "")
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "paintedwolf-test"))
+
+	roots, err := confine.WriteRootsForBoundary(nil, nil, "")
+	testutil.FailErr(t, "WriteRootsForBoundary", err)
+	for _, forbidden := range []string{
+		xdgData,
+		filepath.Join(xdgData, "arbitrary-app"),
+	} {
+		if confine.PathWithinRoots(forbidden, roots) {
+			t.Fatalf("default write roots unexpectedly granted %q (roots=%v)", forbidden, roots)
+		}
 	}
 }

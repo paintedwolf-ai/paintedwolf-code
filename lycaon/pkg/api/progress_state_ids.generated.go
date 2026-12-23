@@ -29,3 +29,18 @@ var allProgressStateValues = []ProgressState{
 func AllProgressStateValues() []ProgressState {
 	return append([]ProgressState(nil), allProgressStateValues...)
 }
+
+// IsTerminal reports whether the value is in the terminal group: The checklist
+// row has reached a final state.
+func (v ProgressState) IsTerminal() bool {
+	switch v {
+	case ProgressStateDone, ProgressStateNa:
+		return true
+	}
+	return false
+}
+
+// ProgressStateTerminalValues returns the terminal group in vocab order.
+func ProgressStateTerminalValues() []ProgressState {
+	return []ProgressState{ProgressStateDone, ProgressStateNa}
+}

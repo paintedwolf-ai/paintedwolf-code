@@ -119,18 +119,18 @@ func runSocketSupervisorProcess(t *testing.T) {
 	testutil.FailErr(t, "retain inherited destination", err)
 	defer unix.Close(inherited)
 	plan.Network.SocketGrants[0].FD = inherited
-	network := linuxsandbox.WithSocketConnectPauseForTest(plan.Network, func() {
+	defer linuxsandbox.SetSocketConnectPauseForTest(func() {
 		if _, err := ready.Write([]byte{1}); err != nil {
 			return
 		}
 		var signal [1]byte
 		_, _ = io.ReadFull(resume, signal[:])
-	})
+	})()
 	var args []string
 	testutil.FailErr(t, "decode supervisor arguments", json.Unmarshal([]byte(os.Getenv("PW_SOCKET_SUPERVISOR_ARGS")), &args))
 	self, err := os.Executable()
 	testutil.FailErr(t, "supervisor executable", err)
-	code, signal, _, err := linuxsandbox.Relaunch(self, args, profile, network, nil, nil, nil)
+	code, signal, _, err := linuxsandbox.Relaunch(self, args, profile, plan.Network, nil, nil, nil)
 	testutil.FailErr(t, "actual Relaunch owner", err)
 	if code != 0 || signal != 0 {
 		t.Fatalf("target exit %d, signal %v", code, signal)

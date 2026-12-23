@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/egressgate"
@@ -17,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -32,7 +32,7 @@ type ProgramProgressFacts interface {
 }
 
 // NativeInvocationResult preserves reached execution separately from mutations.
-// An invoked read can report NoEffect; it still forbids claiming zero execution.
+// An invoked read can report EffectNone; it still forbids claiming zero execution.
 type NativeInvocationResult struct {
 	OwnerInvoked      bool
 	HostStopCode      string
@@ -76,6 +76,17 @@ type NativeEffect struct {
 	ValidateCandidate func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool)
 }
 
+// sessionScopeRefusal refuses an operation outside its declared session scope.
+func sessionScopeRefusal(contract toolcontract.Contract, operation string, workerChild bool) error {
+	if contract.AdmitsSession(workerChild) {
+		return nil
+	}
+	if contract.SessionScope == toolcontract.SessionScopeAddressed {
+		return &toolrejection.ToolReject{Code: policycode.OperationAddressedSessionOnly, Data: map[string]any{"tool": operation}}
+	}
+	return fmt.Errorf("native operation is outside its declared session scope")
+}
+
 // InvokeNative is reached-effect admission, not an interpreter or JSON tool call.
 // The introducing entry validates the complete syntax/progress envelope first.
 // A held review keeps the same child identity; a fresh invocation uses a new one.
@@ -101,7 +112,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 			enrichNativeEffectRejection(ctx, surface, effect, tc, err)
 		}
 		if !ownerStarted && result.Producer.Terminal == "" {
-			certainty := toolcontract.NoEffect
+			certainty := toolcontract.EffectNone
 			if boundaryStarted {
 				certainty = toolcontract.EffectUnknown
 			}
@@ -132,13 +143,14 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		if err != nil {
 			scope = tools.MergeStageFailed
 		}
-		program.MergeChild(child, scope)
+		program.MergeChild(context.WithoutCancel(ctx), child, scope)
+		_ = child.CloseChangedFilesSpool()
 	}()
 	tc.Effects.CheckMutationProgress = func(ctx context.Context, rootID, path string) error {
 		return CheckReachedMutationProgress(ctx, progressFacts, definition, invocation, rootID, path)
 	}
-	if !facts.Contract.AdmitsSession(tc.Identity.ParentSessionID != "") {
-		return result, fmt.Errorf("native operation is outside its declared session scope")
+	if err := sessionScopeRefusal(facts.Contract, facts.Identity, tc.Identity.ParentSessionID != ""); err != nil {
+		return result, err
 	}
 	if err := tc.CheckScopePolicy(ctx, invocation.Scope.RootID, invocation.Scope.Directory, nativePolicyMutation(bound)); err != nil {
 		return result, err
@@ -196,7 +208,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	}
 	// The external operation is bound to the command owner. Retain the
 	// entry's validated recipients only when this launch consumes a reference.
-	if bound.Command() == "external" {
+	if toolcontract.IsExternalLaunchForm(bound.Command()) {
 		if _, hasRaw := arguments.values["secret_use"]; hasRaw {
 			secretUse, err := parseSecretUse(facts.Identity, facts.Contract, arguments.values)
 			if err != nil {
@@ -216,6 +228,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	})
 	boundaryStarted = true
 	ctx = egressgate.WithReviewedRecipients(ctx)
+	tc.Invocation.PathArguments = e.Metadata.registry.ApprovalPathArguments(facts.Identity, nil)
 	canonical, tc, boundaryApproved, err := e.applyPreInvokeBoundary(ctx, facts.Identity, surface.profile, arguments.values, tc)
 	if err != nil {
 		return result, err
@@ -318,7 +331,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 			continue
 		}
 		if err := check(ctx); err != nil {
-			result.Producer = nativeAdmissionFailure(err, toolcontract.NoEffect)
+			result.Producer = nativeAdmissionFailure(err, toolcontract.EffectNone)
 			return result, err
 		}
 	}
@@ -352,8 +365,8 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		return result, errors.Join(err, invalid)
 	}
 	if e.Rejections.takeCapabilityDenial(tc.Identity.SessionID, tc.Identity.ToolCallID, tc.EffectActionID()) {
-		result.HostStopCode = approvaloutcome.CodeApprovalDenied
-		err = errors.Join(err, e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalDenied))
+		result.HostStopCode = policycode.ApprovalDenied.String()
+		err = errors.Join(err, e.Approvals.approvalRefusal(policycode.ApprovalDenied))
 	}
 	if rejected := toolrejection.AsToolReject(err); rejected != nil && (!ownerStarted || result.Producer.Terminal == toolcontract.ProducerRefused) {
 		rejected = toolrejection.CompleteFailureMetadata(rejected, facts.Identity, facts.Contract.Owner)
@@ -383,7 +396,7 @@ func nativeAdmissionFailure(err error, certainty toolcontract.EffectCertainty) t
 	// A direct refusal carries the pre-effect decision of this stage only.
 	// Do not infer certainty from one member of a joined error.
 	if direct := errornode.Direct[*toolrejection.ToolReject](err); direct != nil && direct.BeforeEffect {
-		certainty = toolcontract.NoEffect
+		certainty = toolcontract.EffectNone
 	}
 	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: certainty}
 	if rejected := toolrejection.AsToolReject(err); rejected != nil {
@@ -409,18 +422,15 @@ func stageMatchesOperation(bound toolcontract.BoundOperation, argv []string) boo
 // external launch runs the launched program's own argv, so its stage starts
 // with that program rather than the external selector.
 func stageMatchesCommand(command string, commands []toolcontract.CommandSpecification, argv []string) bool {
-	if command == "external" {
+	if toolcontract.IsExternalLaunchForm(command) {
 		return len(argv) > 0 && argv[0] != ""
-	}
-	if nativeCommandPrefix(command, argv) {
-		return true
 	}
 	for _, spec := range commands {
 		if spec.Name != command {
 			continue
 		}
-		for _, alias := range spec.Aliases {
-			if nativeCommandPrefix(alias, argv) {
+		for _, name := range append([]string{spec.Name}, spec.Aliases...) {
+			if nativeCommandPrefix(spec, name, argv) {
 				return true
 			}
 		}
@@ -429,26 +439,15 @@ func stageMatchesCommand(command string, commands []toolcontract.CommandSpecific
 }
 
 // Command prefixes come from the immutable catalog, never parsed command prose.
-// Multi-word git commands admit global flags (-C, -c, --no-pager) before the subcommand.
-func nativeCommandPrefix(command string, argv []string) bool {
+// A subcommand form admits its declared global options before the subcommand.
+func nativeCommandPrefix(spec toolcontract.CommandSpecification, command string, argv []string) bool {
 	parts := strings.Split(command, " ")
 	if len(argv) < len(parts) || len(parts) == 0 || parts[0] == "" || argv[0] != parts[0] {
 		return false
 	}
 	idx := 1
-	if parts[0] == "git" && len(parts) > 1 {
-		for idx < len(argv) {
-			word := argv[idx]
-			switch {
-			case word == "-C" || word == "-c":
-				idx += 2
-				continue
-			case strings.HasPrefix(word, "-C") || strings.HasPrefix(word, "-c") || word == "--no-pager":
-				idx++
-				continue
-			}
-			break
-		}
+	if len(parts) > 1 {
+		idx += spec.GlobalOptionWords(argv[1:])
 	}
 	if len(argv)-idx < len(parts)-1 {
 		return false

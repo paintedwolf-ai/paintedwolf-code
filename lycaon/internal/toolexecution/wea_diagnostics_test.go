@@ -74,7 +74,7 @@ func TestPostExecutionAuthorityEffectWEALifecycleAndBypassDetection(t *testing.T
 			{
 				ApprovalPlanID: "cp-auth-1",
 				SessionID:      tc.Identity.SessionID,
-				ActionDigest:   hitl.GrantKey(action),
+				ActionDigest:   hitl.GrantKey(action).String(),
 				DecisionSeq:    planSeq,
 				Approved:       true,
 				Settled:        true,
@@ -90,7 +90,7 @@ func TestPostExecutionAuthorityEffectWEALifecycleAndBypassDetection(t *testing.T
 	// 2c. Contradiction: real committed effect on a path that bypassed awaitActionApproval
 	//     (requiresAuthority=true, no approvalPlanID/grantID) IS emitted and caught!
 	ctxBypass := withAuthorityExecutionWitness(context.Background())
-	recordAuthorityRequirement(ctxBypass, "command", hitl.GrantKey(action), "")
+	recordAuthorityRequirement(ctxBypass, "command", hitl.GrantKey(action).String(), "")
 	tcBypass := tc
 	tcBypass.Identity.ToolCallID = "call-bypass-1"
 	if !observePostExecutionAuthorityEffectWEA(ctxBypass, tcBypass) {

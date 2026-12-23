@@ -9,10 +9,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
-
-const limitExceeded = "COMMAND_LIMIT_EXCEEDED"
 
 // Settlement reservation per live execution, from the catalog's
 // settlement_reservation rule: a child is admitted only while every started
@@ -199,17 +198,17 @@ func (e *evaluation) outcome(root *frame) ProgramOutcome {
 // later branch, negation or sequence can admit further work.
 func (f *frame) refuseLimit(loc commandsurface.SyntaxLocation, limit string, observed int64) error {
 	cause := &ProgramLimitError{Limit: limit, Maximum: f.e.limits[limit], Observed: observed}
-	return f.refuse(loc, limitExceeded, "bounded "+limit, cause)
+	return f.refuse(loc, policycode.CommandLimitExceeded, "bounded "+limit, cause)
 }
 
-func (f *frame) refuse(loc commandsurface.SyntaxLocation, code, expected string, cause error) *EvaluationRefusal {
-	_ = f.state.latch.Record(uuid.NewString(), toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: code, EffectCertainty: toolcontract.NoEffect}, true)
+func (f *frame) refuse(loc commandsurface.SyntaxLocation, code policycode.Code, expected string, cause error) *EvaluationRefusal {
+	_ = f.state.latch.Record(uuid.NewString(), toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: code, EffectCertainty: toolcontract.EffectNone}, true)
 	return &EvaluationRefusal{SourceUnitID: f.parent.SourceUnitID, Code: code, Node: loc, Expected: expected, Cause: cause}
 }
 
 // interrupt latches cancellation observed between statements.
 func (f *frame) interrupt(err error) error {
-	_ = f.state.latch.Record(uuid.NewString(), toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, true)
+	_ = f.state.latch.Record(uuid.NewString(), toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, true)
 	return err
 }
 
@@ -222,23 +221,23 @@ func ownerResult(err error) toolcontract.ProducerResult {
 	if errors.As(err, &domain) {
 		return domain.ProducerResult()
 	}
-	var coded interface{ MachineErrorCode() string }
+	var coded interface{ PolicyCode() policycode.Code }
 	var program *ProgramLimitError
 	var memory *toolcontract.ProgramMemoryLimitError
 	var stream *StreamLimitError
 	var predicate *PredicateLimitError
 	switch {
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}
 	case errors.As(err, &program) || errors.As(err, &memory) || errors.As(err, &stream) || errors.As(err, &predicate):
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, StopCode: limitExceeded, EffectCertainty: toolcontract.NoEffect}
-	case errors.As(err, &coded) && coded.MachineErrorCode() != "":
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: coded.MachineErrorCode(), EffectCertainty: toolcontract.NoEffect}
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, StopCode: policycode.CommandLimitExceeded, EffectCertainty: toolcontract.EffectNone}
+	case errors.As(err, &coded) && !coded.PolicyCode().IsZero():
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: coded.PolicyCode(), EffectCertainty: toolcontract.EffectNone}
 	default:
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 	}
 }
 
 func ordinaryResult(status int) toolcontract.ProducerResult {
-	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.NoEffect}
+	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectNone}
 }
