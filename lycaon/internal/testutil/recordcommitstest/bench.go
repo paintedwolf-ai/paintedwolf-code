@@ -185,7 +185,7 @@ func (b *Bench) Mint(context.Context, string, string) (any, error) {
 // Readers serve what the services applied.
 func (b *Bench) Readers() *recordrelations.Readers {
 	return &recordrelations.Readers{
-		SharedFindings: func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
+		SharedFindings: recordrelations.CompleteReader(func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
 			rows, err := b.plain.QueryContext(ctx, `SELECT finding_id, summary, body, ref FROM bench_findings ORDER BY rowid`)
 			if err != nil {
 				return nil, err
@@ -200,13 +200,13 @@ func (b *Bench) Readers() *recordrelations.Readers {
 				out = append(out, r)
 			}
 			return out, rows.Err()
-		},
-		HostResources: func(context.Context, recordrelations.Request) ([]recordrelations.HostResourcesRow, error) {
+		}),
+		HostResources: recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.HostResourcesRow, error) {
 			return nil, nil
-		},
-		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+		}),
+		Messages: recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
 			return []recordrelations.MessagesRow{{MessageId: "m-1", Ord: 1, Role: "user", CreatedAt: "2026-12-22T00:00:00Z", SourceSeq: 1, Body: "a message"}}, nil
-		},
+		}),
 	}
 }
 
