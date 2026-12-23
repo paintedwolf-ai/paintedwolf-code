@@ -4,7 +4,7 @@
 
 | Trigger | Fires when |
 |---------|------------|
-| `next_worker_done` | A named worker, or any worker, delivers or its round ends |
+| `next_worker_done` | A named worker, or any worker, finishes its assignment or stops |
 | `all_workers_idle` | No working or asking rounds |
 | `overlay_promote_pending` | Write overlay awaits promote/reject |
 | `scan_done` | Host security scan terminal |

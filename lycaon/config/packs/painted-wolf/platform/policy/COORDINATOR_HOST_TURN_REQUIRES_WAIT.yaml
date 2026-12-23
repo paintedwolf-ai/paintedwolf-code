@@ -13,7 +13,7 @@ message: 'Host cycle turn ended with prose only and no tool action'
 what: A host cycle turn ([host:loop-wake], or a turn the host opened to report a worker finished) ended with assistant prose and no tool calls
 cause: 'The host cycle still has open checklist work, an active or parked worker round, an asking worker, an unaccounted result, unresolved changes, or a surface that requires a tool action; a prerequisite hold waits on its producer separately'
 why: 'Finishing one wave does not settle the remaining batch. An explicit action keeps progress and wake conditions aligned'
-fix: 'Parked rounds still count. Resolve decisions and pending results. Account for completed results, instruct workers on partial work, dispatch ready work, or wait for active rounds. End with synthesis only when all work is settled and the surface permits it'
+fix: 'Parked rounds still count. Resolve decisions and pending results. Account for completed results, instruct a worker that stopped with work left, dispatch ready work, or wait for active rounds. End with synthesis only when all work is settled and the surface permits it'
 instead: 'Actionable work → account, instruct, or dispatch; active or parked rounds → wait; settled work on a synthesis surface → final answer'
 x-paintedwolf-scenarios:
   - id: default
