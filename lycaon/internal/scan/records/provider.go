@@ -20,19 +20,28 @@ import (
 // closedSeverities is the closed severity vocabulary emitted by scan_status.
 var closedSeverities = []string{"critical", "high", "medium", "low", "info", "unknown"}
 
+// Readable compiles the reader's path filter for one root.
+type Readable = func(context.Context) (func(rel string) bool, error)
+
 // RootScope binds a root database's scan readers to one root's identity and
-// visibility state.
+// to what the reader may see of it.
 type RootScope struct {
 	ProjectID       string
 	RootID          string
 	RootIncarnation string
 	CanonicalPath   string
 	Audience        string
-	// Withheld marks whether any part of the scan for this root is withheld
-	// from the reader (never revealing which part).
-	Withheld bool
-	// Partial marks whether the reader's view is filtered or incomplete.
-	Partial bool
+	// Readable is required: findings, warnings and paths it hides are dropped
+	// before anything is counted, and answers say only that some are withheld.
+	Readable Readable
+}
+
+func (s RootScope) inventory(ctx context.Context) (scanfindings.InventoryScope, error) {
+	readable, err := s.Readable(ctx)
+	if err != nil {
+		return scanfindings.InventoryScope{}, err
+	}
+	return scanfindings.InventoryScope{RootPath: s.CanonicalPath, Readable: readable}, nil
 }
 
 // SessionSummaryScope authorizes session-level scan_status summary reads
@@ -69,21 +78,30 @@ type AccountingRow struct {
 }
 
 // AccountingPreview is the pure read-only result of workflow scan accounting
-// scoped to one root before computing rows.
+// for the part of the inventory one reader sees.
 type AccountingPreview struct {
 	PassID            string
 	InventoryRevision string
 	WorkflowRevision  string
 	ScopeComplete     bool
+	Withheld          bool
 	IsSubtotal        bool
 	Rows              []AccountingRow
 }
 
-// AccountingPreviewer computes the pure read-only set-aside preview for a
-// session's active workflow run scoped to rootCanonicalPath without recording
-// any state.
+// RunInventory names the scans of a session's active workflow run that one
+// reader sees in one root. Its zero value means no settled run.
+type RunInventory struct {
+	ScanIDs  []string
+	Revision string
+}
+
+// AccountingPreviewer reads a session's active workflow run without recording
+// any state. RunInventory's revision is the one PreviewAccounting accepts for
+// the same scope.
 type AccountingPreviewer interface {
-	PreviewAccounting(ctx context.Context, sessionID, rootCanonicalPath string, selector scanfindings.SetAside, expectedRevision string) (AccountingPreview, error)
+	RunInventory(ctx context.Context, sessionID string, scope scanfindings.InventoryScope) (RunInventory, error)
+	PreviewAccounting(ctx context.Context, sessionID string, scope scanfindings.InventoryScope, selector scanfindings.SetAside, expectedRevision string) (AccountingPreview, error)
 }
 
 // Provider wires internal/scan and optional workflow accounting into the
@@ -108,7 +126,7 @@ type Provider struct {
 // BindRoot attaches all 11 per-root scan relation readers scoped to scope,
 // sharing bounded pass-membership work across a single statement context.
 func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, sessionID string) {
-	if readers == nil || p == nil {
+	if readers == nil || p == nil || scope.Readable == nil {
 		return
 	}
 	cache := &statementScopeCache{}
@@ -122,7 +140,7 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 		return p.readScanFindings(ctx, scope, cache, req)
 	}
 	readers.ScanGroups = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanGroupsRow, []recordrelations.Incomplete, error) {
-		return p.readScanGroups(ctx, scope, cache, req)
+		return p.readScanGroups(ctx, scope, cache, sessionID, req)
 	}
 	readers.ScanCoverage = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanCoverageRow, []recordrelations.Incomplete, error) {
 		return p.readScanCoverage(ctx, scope, cache, req)
@@ -169,9 +187,9 @@ func (p *Provider) BindSession(readers *recordrelations.Readers, scope SessionSu
 	}
 	scope.ProjectID = strings.TrimSpace(scope.ProjectID)
 	scope.SessionID = strings.TrimSpace(scope.SessionID)
-	readers.ScanStatus = recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanStatusRow, error) {
+	readers.ScanStatus = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanStatusRow, []recordrelations.Incomplete, error) {
 		return p.readScanStatus(ctx, scope, req)
-	})
+	}
 }
 
 func stringPtr(s string) *string {
@@ -180,6 +198,13 @@ func stringPtr(s string) *string {
 	}
 	v := s
 	return &v
+}
+
+func textOrEmpty(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func int64Ptr(n int) *int64 {
@@ -252,6 +277,7 @@ func reqString(req recordrelations.Request, key string) string {
 	return strings.TrimSpace(s)
 }
 
+// parseSelectorArg reads a group id, a scanner name or a JSON set-aside.
 func parseSelectorArg(raw string) (scanfindings.SetAside, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -263,6 +289,9 @@ func parseSelectorArg(raw string) (scanfindings.SetAside, error) {
 			return scanfindings.SetAside{}, fmt.Errorf("invalid selector JSON: %w", err)
 		}
 		return s, nil
+	}
+	if scanfindings.IsGroupID(raw) {
+		return scanfindings.SetAside{GroupIDs: []string{raw}}, nil
 	}
 	return scanfindings.SetAside{Scanner: raw}, nil
 }
