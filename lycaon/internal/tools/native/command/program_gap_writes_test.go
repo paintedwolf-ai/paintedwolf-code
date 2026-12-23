@@ -28,18 +28,20 @@ func TestInstalledProgramKeepsTheWriteItsNativeFormDeclares(t *testing.T) {
 	testutil.FailErr(t, "load command catalog", err)
 	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 
-	run := func(t *testing.T, program string, rule bool) (started, refused bool) {
-		t.Helper()
-		f := newProgramFixture(t)
-		f.Configure = func(tc *tools.ToolContext) {
-			tc.Effects.EvaluateNativeRules = func(_ context.Context, bound toolcontract.BoundOperation, args map[string]any) error {
-				writes, err := reg.Evaluate("tool_is_write", conditions.EvalContext{ToolName: bound.Definition().ReadOnlyFacts().Identity, ToolArgs: args, NativeOperation: &bound})
-				if err != nil || !writes || !rule {
-					return err
-				}
-				return &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied, Data: map[string]any{}}
+	f := newProgramFixture(t)
+	rule := false
+	f.Configure = func(tc *tools.ToolContext) {
+		tc.Effects.EvaluateNativeRules = func(_ context.Context, bound toolcontract.BoundOperation, args map[string]any) error {
+			writes, err := reg.Evaluate("tool_is_write", conditions.EvalContext{ToolName: bound.Definition().ReadOnlyFacts().Identity, ToolArgs: args, NativeOperation: &bound})
+			if err != nil || !writes || !rule {
+				return err
 			}
+			return &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied, Data: map[string]any{}}
 		}
+	}
+	run := func(t *testing.T, program string, ruled bool) (started, refused bool) {
+		t.Helper()
+		rule = ruled
 		out, err := f.call(t, t.Context(), program)
 		if reject := toolrejection.AsToolReject(err); err != nil && reject == nil {
 			testutil.FailErr(t, program, err)
@@ -71,7 +73,6 @@ func TestInstalledProgramKeepsTheWriteItsNativeFormDeclares(t *testing.T) {
 		}
 		testutil.FailErr(t, "install "+spec.Name, os.WriteFile(filepath.Join(bin, spec.Name), []byte("#!/bin/sh\necho started\n"), 0o755))
 		program := strings.Join(append([]string{spec.Name}, spec.Unsupported.Words...), " ")
-		// A subtest releases its fixture before the next command starts.
 		t.Run(spec.Name, func(t *testing.T) {
 			if started, _ := run(t, program, false); !started {
 				return // The host evaluates this name itself.

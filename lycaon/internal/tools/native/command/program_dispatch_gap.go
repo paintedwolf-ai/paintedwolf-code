@@ -1,7 +1,6 @@
 package command
 
 import (
-	"context"
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -35,9 +34,9 @@ func (d *ProgramDispatcher) GapLaunchable(request commandprogram.OperationReques
 // withGapWrites keeps the write a native form declares on the installed program
 // that runs in its place, so the stage answers to the same rules. A form whose
 // mode no owner can select from its argv counts as every mode it declares.
-func (d *ProgramDispatcher) withGapWrites(ctx context.Context, request commandprogram.OperationRequest, effects *toolcontract.CommandEffects) *toolcontract.CommandEffects {
+func withGapWrites(request commandprogram.OperationRequest, native toolcontract.CommandEffects, effects *toolcontract.CommandEffects) *toolcontract.CommandEffects {
 	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	if request.Gap == nil || !d.commandEffects(ctx, request.Argv.Values(), 0).Allows(mutation) {
+	if request.Gap == nil || !native.Allows(mutation) {
 		return effects
 	}
 	if effects != nil {
