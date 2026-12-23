@@ -192,7 +192,7 @@ func TestLoopScheduleLegFinished(t *testing.T) {
 		informed = env
 	}
 	engine.SetDeps(deps)
-	engine.Nudges.NudgeLegFinished(context.Background(), "s1", time.Now(), "leg-1", 1, "res-1", true)
+	engine.Nudges.NudgeLegFinished(context.Background(), "s1", anchor.LegFinishedFacts{LegID: "leg-1", CompletedAt: time.Now(), Round: 1, ResultHandle: "res-1", Finished: true})
 	if !kicked {
 		t.Fatal("expected leg finished kick while session busy")
 	}

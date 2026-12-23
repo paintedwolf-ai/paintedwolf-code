@@ -35,7 +35,8 @@ func (s Source) ResultFacts(ctx context.Context, jobID string) (disposition stri
 
 // ResultNotice describes a settled round for its coordinator's notice: the
 // worker, its result handle, the report status, live disposition and
-// acknowledgement state, and the changed paths.
+// acknowledgement state, the round that followed or why none did, and the
+// changed paths.
 // A job with no round has no notice. Its attempt is not part of the rendered data.
 func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any, int, error) {
 	round, ok, err := s.Reader.Records.RoundByJob(ctx, jobID)
@@ -67,6 +68,8 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 		"leg_status":   api.WorkerTaskLegStatus(*job),
 		"disposition":  resultNoticeDisposition(changeState, round.CheckpointID, job),
 		"acknowledged": strings.TrimSpace(disp.AccountedAt) != "",
+		"next_round":   round.NextRound,
+		"next_refused": string(round.NextRefused),
 	}
 	if resultID != "" {
 		notice["result_handle"] = resultID

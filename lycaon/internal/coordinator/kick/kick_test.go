@@ -298,10 +298,10 @@ func TestQueueCoordinatorKickRendersAtTake(t *testing.T) {
 		t.Fatalf("TakePendingKickIDUnless = %q want %s", id, "coordinator-scan-finished")
 	}
 	live := CoordinatorKickRenderContext{
-		Reader:          kickTestReader(t),
-		PendingOverlays: 1,
-		PartialWorkers:  2,
-		PromotedPaths:   []string{"x.go"},
+		Reader:                    kickTestReader(t),
+		PendingOverlays:           1,
+		WorkersNeedingCoordinator: 2,
+		PromotedPaths:             []string{"x.go"},
 	}
 	n, _, ok, _ := k.RenderPendingNudge(t.Context(), "s1", live)
 	if !ok || n != "rendered:coordinator-scan-finished" {
@@ -310,13 +310,13 @@ func TestQueueCoordinatorKickRendersAtTake(t *testing.T) {
 	if eng.lastName != "coordinator-scan-finished" {
 		t.Errorf("RenderKick name = %q want coordinator-scan-finished", eng.lastName)
 	}
-	for _, key := range []string{"completed_ago", "worker_digest", "topology_output", "pending_overlays", "partial_workers", "promoted_paths", "scan_id", "scan_status", "scan_categories", "scan_findings_count"} {
+	for _, key := range []string{"completed_ago", "worker_digest", "topology_output", "pending_overlays", "workers_needing_coordinator", "promoted_paths", "scan_id", "scan_status", "scan_categories", "scan_findings_count"} {
 		if _, ok := eng.lastData[key]; !ok {
 			t.Errorf("render data missing %q: %+v", key, eng.lastData)
 		}
 	}
-	if eng.lastData["pending_overlays"] != 1 || eng.lastData["partial_workers"] != 2 {
-		t.Errorf("counts = %v, %v want the live 1 and 2", eng.lastData["pending_overlays"], eng.lastData["partial_workers"])
+	if eng.lastData["pending_overlays"] != 1 || eng.lastData["workers_needing_coordinator"] != 2 {
+		t.Errorf("counts = %v, %v want the live 1 and 2", eng.lastData["pending_overlays"], eng.lastData["workers_needing_coordinator"])
 	}
 }
 

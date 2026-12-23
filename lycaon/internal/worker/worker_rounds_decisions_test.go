@@ -1028,7 +1028,7 @@ func (h *roundsOutcomeBridgeHarness) Terminal(_ context.Context, _ string, jobID
 	h.terminals[jobID]++
 }
 
-func (h *roundsOutcomeBridgeHarness) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+func (h *roundsOutcomeBridgeHarness) NudgeLegFinished(context.Context, string, anchor.LegFinishedFacts) {
 }
 
 func (h *roundsOutcomeBridgeHarness) Arm(_ context.Context, _ string, jobID string) {

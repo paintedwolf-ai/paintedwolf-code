@@ -416,7 +416,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"session_folder_changed":       map[string]any{"label": "a", "variable": "a"},
 		"active_root":                  map[string]any{"label": "a", "variable": "a"},
 		"pending_overlays":             1,
-		"partial_workers":              0,
+		"workers_needing_coordinator":  0,
 		"batch_phase":                  "integrate",
 		"guidance":                     "Store secret via Den settings.",
 		"tools":                        []string{"command", "recall"},
@@ -440,7 +440,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"tokens":                       4200,
 		"spend_under_cent":             true,
 		"latest_message_seq":           4,
-		"worker_result":                map[string]any{"result_handle": "res-1", "changed": []string{"a.go", "b.go"}, "changed_omitted": 1},
+		"worker_result":                map[string]any{"result_handle": "res-1", "changed": []string{"a.go", "b.go"}, "changed_omitted": 1, "leg_status": "complete", "next_round": int64(0), "next_refused": ""},
 		"worker_digest":                "2 files updated",
 		"evidence_digest":              "[read#1] a.go:1",
 		"last_worker_decision_request": map[string]any{"worker": "impl-1", "options": []string{"opt-a", "opt-b"}},
@@ -479,19 +479,19 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"advance_when_gate_met":    "host",
 	}
 	extraC := map[string]any{
-		"after_count":            1,
-		"after":                  []map[string]any{{"label": "b", "variable": "b", "is_active": false}},
-		"after_omitted_count":    0,
-		"session_folder_changed": nil,
-		"active_root":            nil,
-		"pending_overlays":       0,
-		"partial_workers":        2,
-		"in_flight":              "model_call",
+		"after_count":                 1,
+		"after":                       []map[string]any{{"label": "b", "variable": "b", "is_active": false}},
+		"after_omitted_count":         0,
+		"session_folder_changed":      nil,
+		"active_root":                 nil,
+		"pending_overlays":            0,
+		"workers_needing_coordinator": 2,
+		"in_flight":                   "model_call",
 	}
 	extraD := map[string]any{
-		"pending_overlays": 0,
-		"partial_workers":  1,
-		"in_flight":        "idle",
+		"pending_overlays":            0,
+		"workers_needing_coordinator": 1,
+		"in_flight":                   "idle",
 	}
 	// Occurrence data for a recipient that mints no read or web handles.
 	extraE := map[string]any{
@@ -501,6 +501,9 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	}
 	if kick == "coordinator-worker-prerequisite-blocked" {
 		return prerequisiteBlockedKickEnvelopes()
+	}
+	if kick == "coordinator-leg-finished" {
+		return legFinishedKickEnvelopes(out, extraA, extraB, extraC, extraD)
 	}
 	if kick == "coordinator-roots-changed" {
 		protected := maps.Clone(extraA)
@@ -517,6 +520,63 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		out = append(out, protected)
 	}
 	return append(out, extraA, extraB, extraC, extraD, extraE)
+}
+
+// legFinishedKickEnvelopes produces each settled leg's notice, and a phase
+// re-entry's notice with no result, through the producer that queues it. The
+// facts the turn adds at render come from live.
+func legFinishedKickEnvelopes(catalog []map[string]any, live ...map[string]any) []map[string]any {
+	facts := []anchor.LegFinishedFacts{{LegID: "leg-alpha"}}
+	for i, leg := range settledLegs() {
+		f := anchor.LegFinishedFacts{
+			LegID: "leg-alpha", Round: 1, JobID: "job-1",
+			LegStatus: leg.legStatus, NextRound: leg.nextRound, NextRefused: leg.nextRefused,
+			Finished: leg.legStatus == string(api.CompletionLegStatusComplete),
+		}
+		if i%2 == 0 {
+			f.ResultHandle = "res-1"
+		}
+		facts = append(facts, f)
+	}
+	out := slices.Clone(catalog)
+	for i, f := range facts {
+		vars := capturedEnvelope(func(rt *coordinator.Runtime) {
+			rt.CoordinatorLoop().Nudges.NudgeLegFinished(context.Background(), "coord", f)
+		}).Vars
+		if len(vars) == 0 {
+			panic("NudgeLegFinished emitted no envelope for " + f.LegStatus)
+		}
+		data := maps.Clone(live[i%len(live)])
+		delete(data, "leg_id")
+		maps.Copy(data, vars)
+		out = append(out, data)
+	}
+	return out
+}
+
+// capturedEnvelope returns the envelope emit queues for a coordinator.
+func capturedEnvelope(emit func(*coordinator.Runtime)) anchor.Envelope {
+	var captured anchor.Envelope
+	emit(coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps {
+			return loopwake.LoopDeps{
+				GetSession: func(_ context.Context, sessionID string) (*api.Session, error) {
+					return &api.Session{ID: sessionID, Status: api.SessionStatusIdle}, nil
+				},
+				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
+				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+					return workeroutcomes.ParentReading{Known: true}, nil
+				},
+				// The notice queues while a turn is open; admission is not under test.
+				HostTurnBlocked: func(context.Context, string) bool { return true },
+				QueueInform: func(_ context.Context, _ string, _ anchor.ID, env anchor.Envelope) {
+					captured = env
+				},
+			}
+		},
+	}))
+	return captured
 }
 
 // prerequisiteBlockedKickEnvelopes produces every prerequisite-blocked
@@ -536,32 +596,16 @@ func prerequisiteBlockedKickEnvelopes() []map[string]any {
 	var out []map[string]any
 	for _, names := range nameVariants {
 		for _, reason := range reasons {
-			var captured anchor.Envelope
-			rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
-				LoopWakeDeps: func() loopwake.LoopDeps {
-					return loopwake.LoopDeps{
-						GetSession: func(_ context.Context, sessionID string) (*api.Session, error) {
-							return &api.Session{ID: sessionID, Status: api.SessionStatusIdle}, nil
-						},
-						IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-						Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-						ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-							return workeroutcomes.ParentReading{Known: true}, nil
-						},
-						QueueInform: func(_ context.Context, _ string, _ anchor.ID, env anchor.Envelope) {
-							captured = env
-						},
-					}
-				},
+			captured := capturedEnvelope(func(rt *coordinator.Runtime) {
+				w := &coordinatorcontrol.Workers{
+					Runtime: rt,
+					Names: func(_ context.Context, jobID string) (string, bool, error) {
+						name, ok := names[jobID]
+						return name, ok, nil
+					},
+				}
+				w.PrerequisiteBlocked(context.Background(), "coord", "consumer-job", "producer-job", string(reason))
 			})
-			w := &coordinatorcontrol.Workers{
-				Runtime: rt,
-				Names: func(_ context.Context, jobID string) (string, bool, error) {
-					name, ok := names[jobID]
-					return name, ok, nil
-				},
-			}
-			w.PrerequisiteBlocked(context.Background(), "coord", "consumer-job", "producer-job", string(reason))
 			if len(captured.Vars) == 0 {
 				panic("PrerequisiteBlocked emitted no envelope for reason " + string(reason))
 			}

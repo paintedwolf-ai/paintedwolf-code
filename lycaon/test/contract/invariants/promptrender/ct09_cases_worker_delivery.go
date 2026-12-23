@@ -139,34 +139,42 @@ func workerRoundContentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	}}, nil
 }
 
-// workerRoundCases renders inject.RenderWorkerRoundBlock over hoststate.WorkerStates
-// and the Cartesian product of started_by, brief, instructions, workspace/prior
-// state, and results_ahead / unhandled_results bounds.
+// roundOpening is how a round opened and where its workspace started.
+type roundOpening struct {
+	label                       string
+	startedBy                   api.WorkerRoundStartedBy
+	workspace, prior, delivered string
+	priorLegStatus              api.CompletionLegStatus
+}
+
+// roundOpenings are the openings workerrecords.RoundFrame builds. A first
+// round is dispatched. A later one carries on after a part, whose result it
+// names, or starts for an instruction, which also follows a blocked result.
+func roundOpenings() []roundOpening {
+	out := []roundOpening{{label: "dispatch", startedBy: api.WorkerRoundStartedByDispatch}}
+	for _, ws := range []struct{ workspace, prior string }{
+		{"retained", ""}, {"retained", "open"}, {"retained", "shelved"}, {"retained", "landed"},
+		{"refreshed", "landed"}, {"reset", "rejected"},
+	} {
+		state := ws.workspace + "/" + ws.prior
+		out = append(out,
+			roundOpening{label: "continuation/" + state, startedBy: api.WorkerRoundStartedByContinuation, workspace: ws.workspace, prior: ws.prior, delivered: "res-1"},
+			roundOpening{label: "instruction/" + state, startedBy: api.WorkerRoundStartedByInstruction, workspace: ws.workspace, prior: ws.prior},
+			roundOpening{label: "instruction-after-blocked/" + state, startedBy: api.WorkerRoundStartedByInstruction, workspace: ws.workspace, prior: ws.prior, priorLegStatus: api.CompletionLegStatusBlocked},
+		)
+	}
+	return out
+}
+
+// workerRoundCases renders inject.RenderWorkerRoundBlock on every stock worker
+// over how the round opened, its brief and instructions, its bound on results
+// ahead and its running subscriptions.
 func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := stockWorkerAgents(e)
-	startedByValues := []api.WorkerRoundStartedBy{
-		api.WorkerRoundStartedByDispatch,
-		api.WorkerRoundStartedByInstruction,
-		api.WorkerRoundStartedByContinuation,
-	}
-	startedLabels := make([]string, len(startedByValues))
-	for i, s := range startedByValues {
-		startedLabels[i] = string(s)
-	}
-	rounds := []struct {
-		label, workspace, prior string
-	}{
-		{"first", "", ""},
-		{"retained", "retained", ""},
-		{"retained-open", "retained", "open"},
-		{"retained-shelved", "retained", "shelved"},
-		{"retained-landed", "retained", "landed"},
-		{"refreshed", "refreshed", "landed"},
-		{"reset", "reset", "rejected"},
-	}
-	roundLabels := make([]string, len(rounds))
-	for i, r := range rounds {
-		roundLabels[i] = r.label
+	openings := roundOpenings()
+	openingLabels := make([]string, len(openings))
+	for i, o := range openings {
+		openingLabels[i] = o.label
 	}
 	bounds := []struct {
 		label            string
@@ -186,10 +194,9 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	}
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
-		indexKnob("started_by", []string{"started_by"}, startedLabels),
+		indexKnob("opening", []string{"started_by", "round", "workspace", "prior_change", "earlier_results", "delivered_result", "prior_leg_status"}, openingLabels),
 		indexKnob("brief", []string{"has_brief"}, []string{"brief", "none"}),
 		indexKnob("instructions", []string{"instruction_count"}, []string{"two", "none"}),
-		indexKnob("round", []string{"round", "workspace", "prior_change", "earlier_results"}, roundLabels),
 		indexKnob("bounds", []string{"results_ahead", "unhandled_results", "next_result_reaches_limit"}, boundLabels),
 		indexKnob("carried_subscriptions", []string{"carried_subscriptions"}, []string{"none", "one", "two"}),
 	}
@@ -197,17 +204,19 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 		unit: "guidance/worker-round", recipient: unscopedRecipient, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			wr := reps[knobValue[int](knobs, set, "rep")]
-			r := rounds[knobValue[int](knobs, set, "round")]
+			o := openings[knobValue[int](knobs, set, "opening")]
 			b := bounds[knobValue[int](knobs, set, "bounds")]
 			frame := inject.WorkerRoundFrame{
 				Ordinal:          1,
-				StartedBy:        string(startedByValues[knobValue[int](knobs, set, "started_by")]),
-				Workspace:        r.workspace,
-				PriorChange:      r.prior,
+				StartedBy:        string(o.startedBy),
+				Workspace:        o.workspace,
+				PriorChange:      o.prior,
+				DeliveredResult:  o.delivered,
+				PriorLegStatus:   string(o.priorLegStatus),
 				ResultsAhead:     b.resultsAhead,
 				UnhandledResults: b.unhandledResults,
 			}
-			if r.workspace != "" {
+			if o.startedBy != api.WorkerRoundStartedByDispatch {
 				frame.Ordinal, frame.EarlierResults = 2, []string{"res-1"}
 			}
 			if knobValue[int](knobs, set, "brief") == 0 {

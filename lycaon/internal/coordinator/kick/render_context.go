@@ -31,14 +31,14 @@ type CoordinatorKickRenderContext struct {
 	DecisionPending bool
 	// DirectWorkReturns reports whether direct product writes return once workers and results settle.
 	DirectWorkReturns bool
-	// PartialWorkers counts workers that currently need the coordinator.
-	PartialWorkers int
-	// PartialWorkerNames lists the names of workers that need the coordinator.
-	PartialWorkerNames []string
-	PromotedPaths      []string
-	AdvanceWhenGateMet string
-	FailedLeaves       []string
-	GateObligations    []prompts.GateObligation
+	// WorkersNeedingCoordinator counts workers that currently need the coordinator.
+	WorkersNeedingCoordinator int
+	// WorkersNeedingCoordinatorNames lists the names of workers that need the coordinator.
+	WorkersNeedingCoordinatorNames []string
+	PromotedPaths                  []string
+	AdvanceWhenGateMet             string
+	FailedLeaves                   []string
+	GateObligations                []prompts.GateObligation
 	// Progress fields keep guidance behind the checklist latch.
 	ProgressOpenItems    int
 	ProgressClosureArmed bool

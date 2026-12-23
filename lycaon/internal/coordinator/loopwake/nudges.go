@@ -338,26 +338,11 @@ func (l *Nudges) NudgeWorkerPrerequisiteBlocked(ctx context.Context, sessionID, 
 func (l *Nudges) NudgeWorkerMessage(ctx context.Context, sessionID, jobID string) {
 	_ = l.Nudge(ctx, sessionID, anchor.WorkerMessageReceived, "", jobID, anchor.Envelope{})
 }
-func (l *Nudges) NudgeLegFinished(ctx context.Context, parentID string, completedAt time.Time, legID string, round int, resultID string, legFinished bool) {
-	env := anchor.Envelope{}
-	if !completedAt.IsZero() {
-		t := completedAt
-		env.CompletedAt = &t
-	}
-	// The kick names the leg, round, result, and whether the assignment finished
-	// so two results of one leg are distinct notices.
-	vars := map[string]any{"leg_finished": legFinished}
-	if id := strings.TrimSpace(legID); id != "" {
-		vars["leg_id"] = id
-	}
-	if round > 0 {
-		vars["round"] = round
-	}
-	if rid := strings.TrimSpace(resultID); rid != "" {
-		vars["result_id"] = rid
-	}
-	env.Vars = vars
-	_ = l.Nudge(ctx, parentID, anchor.LegFinished, anchor.LegFinished, legID, env)
+
+// NudgeLegFinished queues a leg's notice. Its subject names the leg, round and
+// result, so two results of one leg are distinct notices.
+func (l *Nudges) NudgeLegFinished(ctx context.Context, parentID string, facts anchor.LegFinishedFacts) {
+	_ = l.Nudge(ctx, parentID, anchor.LegFinished, anchor.LegFinished, facts.LegID, facts.Envelope())
 }
 func (l *Nudges) ClearPending(sessionID string, reason api.WakeReason) {
 	if l == nil {

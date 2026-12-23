@@ -23,8 +23,10 @@ type WorkerRoundFrame struct {
 	Workspace   string
 	PriorChange string
 	// EarlierResults are the worker's settled results, oldest first.
-	EarlierResults   []string
-	DeliveredResult  string
+	EarlierResults []string
+	// DeliveredResult is the result a continuation round follows.
+	DeliveredResult string
+	// PriorLegStatus is the last result's leg status when it was blocked.
 	PriorLegStatus   string
 	ResultsAhead     int64
 	UnhandledResults int64
@@ -64,6 +66,8 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 		"results_ahead": resultsAhead, "unhandled_results": unhandled,
 		"next_result_reaches_limit": unhandled >= resultsAhead,
 		"carried_subscriptions":     carried,
+		"delivered_result":          strings.TrimSpace(frame.DeliveredResult),
+		"prior_leg_status":          strings.TrimSpace(frame.PriorLegStatus),
 	})
 	if err != nil {
 		return WorkerMessagesBlock{}, fmt.Errorf("render worker round header: %w", err)

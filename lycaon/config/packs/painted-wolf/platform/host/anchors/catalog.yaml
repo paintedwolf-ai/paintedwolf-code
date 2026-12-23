@@ -46,11 +46,19 @@ anchors:
     envelope:
       vars:
         completed_ago: { type: string }
+        leg_id: { type: string }
+        leg_finished: { type: bool, required: true, description: "Whether the leg's assignment is complete." }
+        round: { type: int }
+        result_id: { type: string, description: "The result's identity: its handle, or its job when it has none." }
+        result_handle: { type: string }
+        leg_status: { type: string, required: true, description: "The leg's outcome; empty when the notice reports no result." }
+        next_round: { type: int, required: true, description: "The round that followed the result; zero when none did." }
+        next_refused: { type: string, required: true, description: "Why a next round called for was not admitted; empty otherwise." }
         worker_digest: { type: string }
         evidence_digest: { type: string }
         batch_phase: { type: string }
         pending_overlays: { type: int }
-        partial_workers: { type: int }
+        workers_needing_coordinator: { type: int }
     dedup:
       key: leg_finished
       omit_inform_when: [board_reinjected]
@@ -632,7 +640,7 @@ anchors:
         progress_missing: { type: bool }
         verify_required: { type: bool }
         pending_overlays: { type: int }
-        partial_workers: { type: int }
+        workers_needing_coordinator: { type: int }
         workers: { type: "object[]" }
         workers_omitted: { type: int }
         has_admitted_result_changes: { type: bool }
@@ -723,6 +731,8 @@ anchors:
         unhandled_results: { type: int, required: true }
         next_result_reaches_limit: { type: bool, required: true }
         carried_subscriptions: { type: "string[]" }
+        delivered_result: { type: string, required: true, description: "The result a continuation round follows; empty otherwise." }
+        prior_leg_status: { type: string, required: true, description: "`blocked` when the worker's last result was; empty otherwise." }
 
   - id: inject.worker_continuation
     title: Worker continuation entry

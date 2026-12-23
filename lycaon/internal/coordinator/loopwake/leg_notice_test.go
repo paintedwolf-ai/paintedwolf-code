@@ -29,8 +29,8 @@ func TestNudgeLegFinishedDistinctNoticesPerRoundAndResult(t *testing.T) {
 	engine.SetDeps(deps)
 
 	now := time.Now().UTC()
-	engine.Nudges.NudgeLegFinished(context.Background(), "s1", now, "leg-1", 1, "res-1", false)
-	engine.Nudges.NudgeLegFinished(context.Background(), "s1", now, "leg-1", 2, "res-2", true)
+	engine.Nudges.NudgeLegFinished(context.Background(), "s1", anchor.LegFinishedFacts{LegID: "leg-1", CompletedAt: now, Round: 1, ResultHandle: "res-1"})
+	engine.Nudges.NudgeLegFinished(context.Background(), "s1", anchor.LegFinishedFacts{LegID: "leg-1", CompletedAt: now, Round: 2, ResultHandle: "res-2", Finished: true})
 
 	if len(envs) != 2 {
 		t.Fatalf("queued leg notices = %d, want 2 (must not collapse two results of one leg)", len(envs))

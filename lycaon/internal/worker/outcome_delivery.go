@@ -156,19 +156,17 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 		b.Closure.Arm(ctx, parentID, jobID)
 	}
 	if (strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "") && b.Loop != nil {
-		resultID := strings.TrimSpace(task.ResultHandle)
-		if resultID == "" {
-			resultID = strings.TrimSpace(jobID)
-		}
-		b.Loop.NudgeLegFinished(
-			ctx,
-			parentID,
-			time.Now().UTC(),
-			task.LegID,
-			task.Round,
-			resultID,
-			standing == workeroutcomes.StandingComplete,
-		)
+		b.Loop.NudgeLegFinished(ctx, parentID, anchor.LegFinishedFacts{
+			LegID:        task.LegID,
+			CompletedAt:  time.Now().UTC(),
+			Finished:     standing == workeroutcomes.StandingComplete,
+			Round:        task.Round,
+			JobID:        jobID,
+			ResultHandle: task.ResultHandle,
+			LegStatus:    legOutcome(task, status),
+			NextRound:    task.NextRound,
+			NextRefused:  task.NextRefused,
+		})
 		return
 	}
 	if !api.WorkerResultStatusReactable(status) {
@@ -182,12 +180,23 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 	b.Workers.AfterTerminal(ctx, parentID, jobID, env)
 }
 
+// legOutcome is the settled leg's outcome, one of api.WorkerLegOutcomes.
+func legOutcome(task workeroutcomes.SummaryInput, status string) string {
+	if status == string(api.WorkerSummaryStatusFailed) {
+		return string(api.WorkerStatusFailed)
+	}
+	if reported := strings.TrimSpace(task.Report.LegStatus); reported != "" {
+		return reported
+	}
+	return api.WorkerLegUnreported
+}
+
 type WorkerTerminalEvents interface {
 	Terminal(context.Context, string, string)
 	AfterTerminal(context.Context, string, string, anchor.Envelope)
 }
 type WorkerLegWakes interface {
-	NudgeLegFinished(ctx context.Context, parentID string, completedAt time.Time, legID string, round int, resultID string, legFinished bool)
+	NudgeLegFinished(ctx context.Context, parentID string, facts anchor.LegFinishedFacts)
 }
 
 type WorkerCycleWakeState interface {

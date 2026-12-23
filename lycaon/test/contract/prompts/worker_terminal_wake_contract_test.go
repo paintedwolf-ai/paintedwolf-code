@@ -5,7 +5,6 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -44,7 +43,7 @@ func (w *wakeCounter) Terminal(context.Context, string, string) { w.terminals.Ad
 func (w *wakeCounter) AfterTerminal(context.Context, string, string, anchor.Envelope) {
 	w.afterTerm.Add(1)
 }
-func (w *wakeCounter) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+func (w *wakeCounter) NudgeLegFinished(context.Context, string, anchor.LegFinishedFacts) {
 	w.legWakes.Add(1)
 }
 func (*wakeCounter) ShouldNudge(context.Context, string, string, string) bool { return true }

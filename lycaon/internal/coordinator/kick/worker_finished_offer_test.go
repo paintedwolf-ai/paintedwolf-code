@@ -103,18 +103,18 @@ func TestWorkerTaskFinishedGatesToolsAndResumeByProviderOffer(t *testing.T) {
 		}
 		rWithWait := readerForPlan(t, []string{"instruct_worker", "wait", "update_progress"}, nil)
 		noResume := renderWorkerFinishedForTest(t, engine, kick.CoordinatorKickRenderContext{
-			Reader:          rWithWait,
-			PartialWorkers:  2,
-			WorkersInFlight: 1,
-			CanResumeWait:   false,
-			CompletedResult: baseResult,
+			Reader:                    rWithWait,
+			WorkersNeedingCoordinator: 2,
+			WorkersInFlight:           1,
+			CanResumeWait:             false,
+			CompletedResult:           baseResult,
 		}, kick.WithSubject("job-1"))
 		withResume := renderWorkerFinishedForTest(t, engine, kick.CoordinatorKickRenderContext{
-			Reader:          rWithWait,
-			PartialWorkers:  2,
-			WorkersInFlight: 1,
-			CanResumeWait:   true,
-			CompletedResult: baseResult,
+			Reader:                    rWithWait,
+			WorkersNeedingCoordinator: 2,
+			WorkersInFlight:           1,
+			CanResumeWait:             true,
+			CompletedResult:           baseResult,
 		}, kick.WithSubject("job-1"))
 		instNoResume, dataNoResume := assertKickSplitParts(t, noResume)
 		instResume, _ := assertKickSplitParts(t, withResume)
@@ -155,9 +155,9 @@ func TestWorkerTaskFinishedGatesToolsAndResumeByProviderOffer(t *testing.T) {
 			Question:     "Proceed?",
 		}, "scout-a")
 		rc := kick.CoordinatorKickRenderContext{
-			PartialWorkers:  1,
-			WorkersInFlight: 1,
-			DecisionPending: true,
+			WorkersNeedingCoordinator: 1,
+			WorkersInFlight:           1,
+			DecisionPending:           true,
 			CompletedResult: map[string]any{
 				"worker":        "scout-a",
 				"leg_status":    "partial",
@@ -219,4 +219,30 @@ func TestWorkerTaskFinishedRestrictedAndSuppressedGroup(t *testing.T) {
 			t.Fatalf("unread worker-finished kick must be its marker alone, got %+v", rendered)
 		}
 	})
+}
+
+// What followed a result selects its own advice, and the data part carries the
+// fact even when a grouped notice drops the advice.
+func TestWorkerTaskFinishedStatesWhatFollowedTheResult(t *testing.T) {
+	t.Parallel()
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configRoot(t)})
+	reader := readerForPlan(t, []string{"instruct_worker", "update_progress"}, nil)
+	follow := []map[string]any{
+		{"leg_status": "complete", "next_round": int64(0), "next_refused": ""},
+		{"leg_status": "blocked", "next_round": int64(0), "next_refused": ""},
+		{"leg_status": "partial", "next_round": int64(7), "next_refused": ""},
+	}
+	for _, refused := range api.AllWorkerRoundNextRefusedValues() {
+		follow = append(follow, map[string]any{"leg_status": "partial", "next_round": int64(0), "next_refused": string(refused)})
+	}
+	advice, facts := map[string]bool{}, map[string]bool{}
+	for _, result := range follow {
+		result["worker"], result["result_handle"], result["disposition"] = "scout-a", "r-a", "none"
+		inst, data := assertKickSplitParts(t, renderWorkerFinishedForTest(t, engine,
+			kick.CoordinatorKickRenderContext{Reader: reader, CompletedResult: result}, kick.WithSubject("job-1")))
+		advice[inst], facts[data] = true, true
+	}
+	if len(advice) != len(follow) || len(facts) != len(follow) {
+		t.Fatalf("%d results render %d distinct instructions and %d distinct data parts", len(follow), len(advice), len(facts))
+	}
 }

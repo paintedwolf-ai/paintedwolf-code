@@ -267,6 +267,12 @@ func sampleStringForVar(name string) string {
 		return "work"
 	case "scope_mode":
 		return "write"
+	case "leg_status", "prior_leg_status":
+		return string(api.CompletionLegStatusBlocked)
+	case "next_refused":
+		return string(api.WorkerRoundNextRefusedResultsWaiting)
+	case "started_by":
+		return string(api.WorkerRoundStartedByInstruction)
 	default:
 		return "sample-" + strings.ReplaceAll(name, "_", "-")
 	}
@@ -332,6 +338,12 @@ func sampleObjectForVar(name string, index int) map[string]any {
 			"result_handle": "res-" + suffix,
 			"disposition":   pair.disposition,
 			"acknowledged":  pair.acknowledged,
+			"next_round":    int64(0),
+			"next_refused":  "",
+		}
+		if obj["leg_status"] == string(api.CompletionLegStatusPartial) {
+			refusals := api.AllWorkerRoundNextRefusedValues()
+			obj["next_refused"] = string(refusals[index%len(refusals)])
 		}
 		// Today's coordinator-worker-task-finished template reads worker_result.changed
 		// as a path list; BR01 replaces it with the bounded changed summary object.

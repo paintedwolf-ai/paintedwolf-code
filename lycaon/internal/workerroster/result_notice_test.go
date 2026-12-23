@@ -31,6 +31,9 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 	if notice["disposition"] != "pending" || notice["acknowledged"] != false {
 		t.Fatalf("pending notice = %#v, want disposition=pending acknowledged=false", notice)
 	}
+	if notice["next_round"] != int64(0) || notice["next_refused"] != "" {
+		t.Fatalf("notice = %#v, want nothing after a round that admitted and refused none", notice)
+	}
 	if disp, ack, ok, err := f.source.ResultFacts(t.Context(), "job-1"); err != nil || !ok || disp != "pending" || ack {
 		t.Fatalf("pending ResultFacts = (%q, %v, %v, %v)", disp, ack, ok, err)
 	}

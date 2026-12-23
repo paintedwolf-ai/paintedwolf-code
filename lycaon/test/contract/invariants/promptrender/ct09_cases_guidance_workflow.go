@@ -354,20 +354,48 @@ func workerRoundNoticeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 	return out, nil
 }
 
-// legStatusKnob picks any status a finished worker reports or ends with.
-func legStatusKnob(fact string) casegen.Knob {
-	k := casegen.Knob{Name: "leg_status", Facts: []string{fact}, Labels: api.WorkerLegOutcomes()}
-	for _, status := range k.Labels {
-		k.Values = append(k.Values, status)
+// settledLeg is one outcome of a round and what followed it.
+type settledLeg struct {
+	legStatus   string
+	nextRound   int
+	nextRefused api.WorkerRoundNextRefused
+}
+
+// settledLegs lists what workerstate.DecideSettlement leaves behind: every
+// outcome with nothing after it, each reported verdict with a round after it
+// (a part carries on, and a waiting instruction starts one after the others),
+// and a part refused for each reason.
+func settledLegs() []settledLeg {
+	var out []settledLeg
+	for _, status := range api.WorkerLegOutcomes() {
+		out = append(out, settledLeg{legStatus: status})
 	}
-	return k
+	for _, status := range api.AllCompletionLegStatusValues() {
+		out = append(out, settledLeg{legStatus: string(status), nextRound: 2})
+	}
+	for _, refused := range api.AllWorkerRoundNextRefusedValues() {
+		out = append(out, settledLeg{legStatus: string(api.CompletionLegStatusPartial), nextRefused: refused})
+	}
+	return out
+}
+
+func (l settledLeg) label() string {
+	return fmt.Sprintf("%s/next=%d/refused=%s", l.legStatus, l.nextRound, l.nextRefused)
+}
+
+// settledLegKnob picks one of legs.
+func settledLegKnob(legs []settledLeg) casegen.Knob {
+	labels := make([]string, len(legs))
+	for i, leg := range legs {
+		labels[i] = leg.label()
+	}
+	return indexKnob("settled_leg", []string{"worker_result.leg_status", "worker_result.next_round", "worker_result.next_refused", "leg_status", "next_round", "next_refused"}, labels)
 }
 
 // workerTaskFinishedCases queue the worker-finished kick with the result
-// notice workerroster.Source.ResultNotice describes: the worker and its leg
-// status, the result handle when the round named one, the changed paths
-// (bounded, with an omitted count) and the instructions the round never
-// received. They render on stock coordinators through RenderPendingNudge and
+// notice workerroster.Source.ResultNotice describes: the worker, its leg
+// status and what followed the round, the result handle when the round named
+// one, and the changed paths (bounded, with an omitted count). They render on stock coordinators through RenderPendingNudge and
 // RenderPendingNudgeParts.
 func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	// A device-owned coordinator profile keeps every stock pack, so its
@@ -376,6 +404,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	reps := catalogRepsBy(e.cReps, func(cr coordRep) string {
 		return toolReachKey(cr.auth, "promote_overlay", "instruct_worker", "preview_overlay", "worker_history", "update_progress", "wait", "answer_decision", "task")
 	})
+	legs := settledLegs()
 	knobs := []casegen.Knob{
 		repKnob([]string{
 			"profile_has_promote_overlay", "profile_has_instruct_worker", "profile_can_request.instruct_worker",
@@ -384,15 +413,15 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			"profile_has_answer_decision", "profile_can_request.answer_decision",
 			"profile_has_task", "profile_can_request.task", casegen.AnyFact,
 		}, len(reps), func(i int) string { return reps[i].state.ID }),
-		legStatusKnob("worker_result.leg_status"),
+		settledLegKnob(legs),
 		indexKnob("handle", []string{"worker_result.result_handle"}, []string{"named", "none"}),
 		indexKnob("disposition", []string{"worker_result.disposition"}, []string{"absent", "none", "pending", "landed"}),
 		{Name: "progress_open", Facts: []string{"progress_closure_armed"}, Values: []any{1, 0}},
 		indexKnob("changed", []string{"worker_result.changed", "worker_result.changed_omitted"}, []string{"bounded", "shown", "none"}),
-		// The roster counts results awaiting landing and partial reports
+		// The roster counts results awaiting landing and workers that need it
 		// independently (guidancedelivery.kickRenderContext). One knob covers
 		// all four combinations so sweepSettings witnesses both together.
-		indexKnob("roster", []string{"pending_overlays", "partial_workers"}, []string{"none", "pending", "partial", "both"}),
+		indexKnob("roster", []string{"pending_overlays", "workers_needing_coordinator"}, []string{"none", "pending", "needing", "both"}),
 		// Coupled wait-resumption states: active siblings and open worker
 		// decisions each pair with an interrupted wait lease independently.
 		indexKnob("wait_resume", []string{"siblings_in_flight", "can_resume_wait", "last_worker_decision_request", "decision_pending"}, []string{"none", "siblings", "siblings-resume", "decision", "decision-resume"}),
@@ -405,7 +434,11 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 		unit: "guidance/coordinator-worker-task-finished", recipient: interactions.RecipientCoordinator, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			cr := reps[knobValue[int](knobs, set, "rep")]
-			notice := map[string]any{"worker": "impl-1", "leg_status": knobValue[string](knobs, set, "leg_status"), "changed": []string(nil), "changed_omitted": 0}
+			leg := legs[knobValue[int](knobs, set, "settled_leg")]
+			notice := map[string]any{
+				"worker": "impl-1", "leg_status": leg.legStatus, "next_round": int64(leg.nextRound), "next_refused": string(leg.nextRefused),
+				"changed": []string(nil), "changed_omitted": 0,
+			}
 			if knobValue[int](knobs, set, "handle") == 0 {
 				notice["result_handle"] = "res-1"
 			}
@@ -423,14 +456,14 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			case 1:
 				notice["changed"] = []string{"a.go"}
 			}
-			var pending, partial int
+			var pending, needing int
 			switch knobValue[int](knobs, set, "roster") {
 			case 1:
 				pending = 1
 			case 2:
-				partial = 1
+				needing = 1
 			case 3:
-				pending, partial = 1, 1
+				pending, needing = 1, 1
 			}
 			var workersInFlight int
 			var canResumeWait, decisionPending bool
@@ -462,7 +495,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			engine.QueueDeferred("sess-finished", "coordinator-worker-task-finished", opts...)
 			engine.TakePendingKickIDUnless("sess-finished", nil)
 			rc := kick.CoordinatorKickRenderContext{
-				Reader: cr.auth.Reader, WorkersInFlight: workersInFlight, PendingOverlays: pending, PartialWorkers: partial,
+				Reader: cr.auth.Reader, WorkersInFlight: workersInFlight, PendingOverlays: pending, WorkersNeedingCoordinator: needing,
 				DecisionPending: decisionPending, CanResumeWait: canResumeWait, SuppressGroupAction: suppress,
 				ProgressClosureArmed: true, ProgressOpenItems: knobValue[int](knobs, set, "progress_open"),
 			}

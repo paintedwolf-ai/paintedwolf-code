@@ -75,11 +75,11 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	if live.PendingOverlays > 0 {
 		data["pending_overlays"] = live.PendingOverlays
 	}
-	if live.PartialWorkers > 0 {
-		data["partial_workers"] = live.PartialWorkers
+	if live.WorkersNeedingCoordinator > 0 {
+		data["workers_needing_coordinator"] = live.WorkersNeedingCoordinator
 	}
-	if len(live.PartialWorkerNames) > 0 {
-		data["partial_worker_names"] = append([]string(nil), live.PartialWorkerNames...)
+	if len(live.WorkersNeedingCoordinatorNames) > 0 {
+		data["workers_needing_coordinator_names"] = append([]string(nil), live.WorkersNeedingCoordinatorNames...)
 	}
 	if len(meta.promotedPaths) > 0 {
 		data["promoted_paths"] = append([]string(nil), meta.promotedPaths...)
@@ -112,6 +112,7 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	if len(live.CompletedResult) > 0 {
 		data["worker_result"] = live.CompletedResult
 	}
+	publishResultFollowUp(data)
 	data["siblings_in_flight"] = live.WorkersInFlight
 	data["results_pending"] = live.PendingOverlays
 	if live.DecisionPending || len(meta.workerDecisionRequest) > 0 {
@@ -130,6 +131,18 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 		data["split_parts"] = live.splitPartsDelim
 	}
 	return data
+}
+
+// publishResultFollowUp gives a worker's result notice the names a leg's
+// notice uses, so both read one account of what followed the result.
+func publishResultFollowUp(data map[string]any) {
+	result, ok := data["worker_result"].(map[string]any)
+	if !ok {
+		return
+	}
+	for _, fact := range []string{"leg_status", "next_round", "next_refused"} {
+		data[fact] = result[fact]
+	}
 }
 
 func (k *KickEngine) resolveHintTarget(ctx context.Context, sessionID, kickID string, target kickRenderTarget) (string, bool, error) {
