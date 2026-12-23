@@ -77,6 +77,8 @@ type Start struct {
 	Kind                                Kind
 	// Mode is empty for a held call.
 	Mode string
+	// Tool is the tool a held call runs, and empty for a process.
+	Tool string
 	// Command is screened by the recorder before it is stored.
 	Command   string
 	StartedAt time.Time
@@ -97,6 +99,8 @@ type End struct {
 	Reason   Reason
 	// Failure is the screened error text behind Reason.
 	Failure string
+	// RejectionCodes are the codes a held call was refused with, in feedback order.
+	RejectionCodes []string
 	// ExitCode is nil without an exit status, as for a held call.
 	ExitCode *int
 	// Signal names the signal that ended the process.
