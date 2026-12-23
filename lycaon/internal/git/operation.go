@@ -34,9 +34,14 @@ type OperationRequest struct {
 	ReinstateIndex   bool
 	// NoCommit stops a started merge before its commit, leaving it active.
 	NoCommit bool
+	// AbortConflicts puts the checkout back when a merge conflicts and fails
+	// with a MergeConflictError.
+	AbortConflicts bool
 	// Entries are a "stage" operation's exact index changes.
 	Entries []IndexEntry
-	Review  func(context.Context, []RestoreFile) error
+	// Review decides on every file effect, which a rehearsal finds before the
+	// repository changes. An operation nobody reviews is not rehearsed.
+	Review func(context.Context, []RestoreFile) error
 	// BeforeWorktree prepares inputs after ref planning, outside the repository lease.
 	BeforeWorktree func(context.Context) error
 }
@@ -82,6 +87,15 @@ type OperationResult struct {
 	Diagnostics   string          `json:"diagnostics,omitempty"`
 }
 
+// Failure is the error of an operation Git could not carry out. Conflicts are
+// a state of the checkout to work on, which Status names.
+func (r OperationResult) Failure() error {
+	if r.Status.Succeeded() || r.Status == OperationConflicts {
+		return nil
+	}
+	return fmt.Errorf("git operation ended %s: %s", r.Status, strings.TrimSpace(r.Diagnostics))
+}
+
 // OperationError is a structured precondition, not a classification of Git stderr.
 type OperationError struct {
 	Reason string
@@ -95,7 +109,9 @@ func operationRefusal(reason string, paths ...string) error {
 	return &OperationError{Reason: reason, Paths: paths}
 }
 
-// Operate releases the lease for review, then revalidates before applying the effect.
+// Operate plans one local change, reviews it when the request asks for that, and
+// applies it under the repository lease with its history. The lease is released
+// for the review; the reviewed state is checked again before the effect.
 func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest) (OperationResult, error) {
 	result := OperationResult{Paths: []string{}}
 	repo, ok := gitrepo.Discover(root)
@@ -104,6 +120,9 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 	}
 	if repo.Root != gitrepo.CanonicalDir(root) {
 		return result, operationRefusal("repository_root_required")
+	}
+	if req.Review == nil {
+		return operateDirectly(ctx, repo, req)
 	}
 	prepared, err := prepareLeasedOperation(ctx, repo, req)
 	if err != nil {
@@ -114,12 +133,50 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 	if result.Status == OperationFailed {
 		return result, nil
 	}
-	if req.Review != nil {
-		if err := req.Review(ctx, prepared.files); err != nil {
+	if err := req.Review(ctx, prepared.files); err != nil {
+		return result, err
+	}
+	return prepared.apply(ctx, repo)
+}
+
+// operateDirectly holds one lease from the caller's check to the effect. The
+// files it can change come from Git's own records instead of a rehearsal.
+func operateDirectly(ctx context.Context, repo gitrepo.Repo, req OperationRequest) (OperationResult, error) {
+	result := OperationResult{Paths: []string{}}
+	if req.BeforeWorktree != nil {
+		if err := req.BeforeWorktree(ctx); err != nil {
 			return result, err
 		}
 	}
-	return prepared.apply(ctx, repo)
+	release, err := gitlease.Repository(ctx, repo.Root)
+	if err != nil {
+		return result, err
+	}
+	defer release()
+	if err := checkLockedVerify(ctx); err != nil {
+		return result, err
+	}
+	plan, err := planOperation(ctx, repo.Root, req)
+	if err != nil {
+		return result, err
+	}
+	p := &preparedOperation{operationPlan: plan, result: result}
+	p.result.Available = true
+	if p.result.Before, p.status, err = readRepositoryStateAndStatus(ctx, repo.Root); err != nil {
+		return p.result, err
+	}
+	if err := p.checkState(repo); err != nil {
+		return p.result, err
+	}
+	if p.usesPrivateIndex() {
+		if err := refuseSparseCheckout(ctx, repo); err != nil {
+			return p.result, err
+		}
+	}
+	if p.result.Paths, err = p.affectedPaths(ctx, repo.Root); err != nil {
+		return p.result, err
+	}
+	return p.execute(ctx, repo)
 }
 
 func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req OperationRequest) (*preparedOperation, error) {
@@ -152,8 +209,8 @@ func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req Operatio
 	return prepareOperation(ctx, repo, plan)
 }
 
-func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (result OperationResult, err error) {
-	result = p.result
+func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (OperationResult, error) {
+	result := p.result
 	release, err := gitlease.Repository(ctx, repo.Root)
 	if err != nil {
 		return result, err
@@ -170,7 +227,17 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	if err := p.validateRefs(ctx, repo.Root); err != nil {
 		return result, err
 	}
-	finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
+	return p.execute(ctx, repo)
+}
+
+// execute runs the planned effect inside its history. The caller holds the lease.
+func (p *preparedOperation) execute(ctx context.Context, repo gitrepo.Repo) (result OperationResult, err error) {
+	result = p.result
+	unsaved, err := p.unsavedPaths()
+	if err != nil {
+		return result, err
+	}
+	finish, err := gitstate.BeginMutation(ctx, gitstate.Mutation{Dir: repo.Root, Paths: result.Paths, Unsaved: unsaved})
 	if err != nil {
 		return result, err
 	}
@@ -192,13 +259,21 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	defer cancel()
 	result.AfterObserved = false
 	result.After, err = readRepositoryState(observation, repo.Root)
-	notifyRepoChange(observation, repo.Root, repochange.HeadMoved)
+	change := repochange.WorktreeChanged
+	if err != nil || result.After.Head != result.Before.Head || result.After.Branch != result.Before.Branch {
+		change = repochange.HeadMoved
+	}
+	notifyRepoChange(observation, repo.Root, change)
 	if err != nil {
 		return result, fmt.Errorf("effect attempted; final Git state unavailable: %w", err)
 	}
 	result.AfterObserved = true
 	result.Status = operationStatus(result.Before, result.After, code, runErr)
-	if result.Status.Succeeded() || result.Status == OperationConflicts {
+	var conflict *MergeConflictError
+	if errors.As(runErr, &conflict) {
+		return result, conflict
+	}
+	if p.rehearsed() && (result.Status.Succeeded() || result.Status == OperationConflicts) {
 		if result.After.Head != p.expectedState.Head || result.After.Branch != p.expectedState.Branch || result.After.MergeHead != p.expectedState.MergeHead || result.After.Stash != p.expectedState.Stash {
 			result.Status = OperationFailed
 			result.Diagnostics += "\nGit state differs from the reviewed result."

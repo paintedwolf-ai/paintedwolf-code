@@ -78,7 +78,7 @@ func (s *Store) recordBatchIdentityTx(ctx context.Context, q *db.Queries, inputs
 			return recorded, err
 		}
 	}
-	personID, err := s.operationPerson(ctx, first)
+	personID, err := actorPerson(ctx, s.people, first.Origin, first.PersonID)
 	if err != nil {
 		return recorded, err
 	}
@@ -209,15 +209,15 @@ func (s *Store) bufferCreateEffect(ctx context.Context, q *db.Queries, in prepar
 	return TrackedFile{FileID: fileID, VersionID: afterVersionID}, true, nil
 }
 
-// operationPerson names the person behind a user operation; other origins have none.
-func (s *Store) operationPerson(ctx context.Context, in RecordInput) (string, error) {
-	if in.Origin != api.SourceChangeOriginUser {
+// actorPerson names the person behind a user's change; other origins have none.
+func actorPerson(ctx context.Context, store people.OwnerSource, origin api.SourceChangeOrigin, personID string) (string, error) {
+	if origin != api.SourceChangeOriginUser {
 		return "", nil
 	}
-	if in.PersonID != "" {
-		return in.PersonID, nil
+	if personID != "" {
+		return personID, nil
 	}
-	person, err := people.Acting(ctx, s.people)
+	person, err := people.Acting(ctx, store)
 	if err != nil {
 		return "", fmt.Errorf("source operation person: %w", err)
 	}

@@ -62,7 +62,11 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 			return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}
 		msg, _ := optionValue(p.Argv, "-m")
-		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "save", Message: msg, IncludeUntracked: includeUntracked, Paths: paths})
+		save := git.OperationRequest{Kind: "stash", Action: "save", Message: msg, IncludeUntracked: includeUntracked}
+		if len(rawPaths) > 0 {
+			save.Paths = paths
+		}
+		res, err := mut.Operate(ctx, tc, save)
 		if err == nil && res.Status == git.OperationCompleted {
 			unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, paths)
 			if !quiet && strings.TrimSpace(res.Diagnostics) == "" {

@@ -7,6 +7,9 @@ import (
 	"fmt"
 )
 
+//go:embed git_transition_actor.sql
+var gitTransitionActorSQL []byte
+
 // Part is one ordered transformation inside a registered step.
 type Part struct {
 	Source        []byte
@@ -29,7 +32,8 @@ func Revision5() Step {
 		RecoveryFormat(), ProgressVerification(), SecretVariables(), PythonReceipts(), FolderVariables(), SessionDeleteReclamations(),
 		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(),
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
-		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes))
+		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
+		sqlPart(gitTransitionActorSQL, recoveryStorageWriteBytes))
 }
 
 func composeStep(step Step, parts ...Part) Step {

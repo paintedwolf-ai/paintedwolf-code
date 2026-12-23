@@ -32,11 +32,15 @@ func (m *Manager) NetworkCommand(ctx context.Context, dir string, args []string,
 			return nil, -1, err
 		}
 		defer release()
+		if err := checkLockedVerify(ctx); err != nil {
+			return nil, -1, err
+		}
 	}
 	opts := networkOpts("", NetworkCommandTimeout)
 	opts.ExtraConfig = []string{"color.ui=false", "fetch.recurseSubmodules=false", "submodule.recurse=false"}
 	diagnostics, code, err := gitexec.RunTo(ctx, dir, args, opts, stdout)
-	if err == nil && args[0] == "fetch" {
+	// A push moves the remote-tracking branch, which the divergence counts read.
+	if err == nil && args[0] != "ls-remote" {
 		notifyRepoChange(ctx, dir, repochange.HeadMoved)
 	}
 	return diagnostics, code, err

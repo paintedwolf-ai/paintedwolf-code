@@ -78,7 +78,7 @@ func TestRefArgsCannotBecomeOptions(t *testing.T) {
 
 	t.Run("checkout branch", func(t *testing.T) {
 		t.Parallel()
-		err := mgr.Checkout(t.Context(), dir, payload)
+		_, err := mgr.Operate(t.Context(), dir, OperationRequest{Kind: "checkout", Branch: payload})
 		if err == nil {
 			t.Fatal("Checkout accepted an option-shaped branch")
 		}
@@ -104,7 +104,7 @@ func TestCheckoutDoesNotRestorePaths(t *testing.T) {
 	tracked := filepath.Join(dir, "tracked.txt")
 	testutil.FailErr(t, "dirty the file", os.WriteFile(tracked, []byte("one\nlocal edit\n"), 0o600))
 
-	err := mgr.Checkout(t.Context(), dir, "tracked.txt")
+	_, err := mgr.Operate(t.Context(), dir, OperationRequest{Kind: "checkout", Branch: "tracked.txt"})
 	if err == nil {
 		t.Fatal("Checkout accepted a path as a branch")
 	}

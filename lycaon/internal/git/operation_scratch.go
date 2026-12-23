@@ -33,10 +33,24 @@ func (p *preparedOperation) prepareConfig(ctx context.Context, repo gitrepo.Repo
 			p.opts.ExtraConfig = append(p.opts.ExtraConfig, key+"="+value)
 		}
 	}
-	if v := strings.ToLower(strings.TrimSpace(values["core.sparsecheckout"])); v == "true" || v == "1" || v == "yes" || v == "on" {
-		return operationRefusal("sparse_checkout_unsupported")
+	if err := refuseSparseCheckout(ctx, repo); err != nil {
+		return err
 	}
 	return p.copyFile(filepath.Join(repo.CommonDir, "info", "attributes"), filepath.Join(scratch, ".git", "info", "attributes"))
+}
+
+// Neither a rehearsal nor a private index carries which files a sparse checkout
+// leaves out.
+func refuseSparseCheckout(ctx context.Context, repo gitrepo.Repo) error {
+	values, err := readRepoConversionConfig(ctx, repo)
+	if err != nil {
+		return err
+	}
+	switch strings.ToLower(strings.TrimSpace(values["core.sparsecheckout"])) {
+	case "true", "1", "yes", "on":
+		return operationRefusal("sparse_checkout_unsupported")
+	}
+	return nil
 }
 
 func readRepoConversionConfig(ctx context.Context, repo gitrepo.Repo) (map[string]string, error) {

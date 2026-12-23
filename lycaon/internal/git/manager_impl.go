@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -355,7 +357,7 @@ func (m *gitBranchManager) Init(ctx context.Context, projectDir string) error {
 }
 
 // InitCommand runs Git initialization under the path lease and returns its CLI result.
-func (m *gitBranchManager) InitCommand(ctx context.Context, projectDir, target string, config, options []string, stdout io.Writer) ([]byte, int, error) {
+func (m *gitBranchManager) InitCommand(ctx context.Context, projectDir, target string, config, options []string, stdout io.Writer) (diagnostics []byte, code int, err error) {
 	dir, err := absProjectDir(projectDir)
 	if err != nil {
 		return nil, -1, err
@@ -381,6 +383,15 @@ func (m *gitBranchManager) InitCommand(ctx context.Context, projectDir, target s
 	if target != "" {
 		args = append(args, target)
 	}
+	finish, err := gitstate.BeginMutation(ctx, gitstate.Mutation{Dir: leaseDir})
+	if err != nil {
+		return nil, -1, err
+	}
+	defer func() {
+		if historyErr := finish(ctx); historyErr != nil {
+			err = errors.Join(err, fmt.Errorf("record Git history: %w", historyErr))
+		}
+	}()
 	return gitexec.RunTo(ctx, dir, args, hermeticOpts(0), stdout)
 }
 
@@ -422,103 +433,12 @@ func (m *gitBranchManager) Clone(ctx context.Context, url, destDir string) error
 	return nil
 }
 
-// Stash saves the working tree (including untracked files) to a new stash entry.
-func (m *gitBranchManager) Stash(ctx context.Context, projectDir string, message string) error {
-	dir, err := repositoryProjectDir(projectDir)
-	if err != nil {
-		return err
-	}
-	release, err := gitlease.Repository(ctx, dir)
-	if err != nil {
-		return err
-	}
-	defer release()
-	if err := checkLockedVerify(ctx); err != nil {
-		return err
-	}
-	args := []string{"stash", "push", "-u"}
-	if msg := strings.TrimSpace(message); msg != "" {
-		args = append(args, "-m", msg)
-	}
-	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("git stash failed: %s", strings.TrimSpace(string(out)))
-	}
-	notifyRepoChange(ctx, dir, repochange.WorktreeChanged)
-	return nil
-}
-
-// DiscardAll resets tracked files and removes untracked files.
-func (m *gitBranchManager) DiscardAll(ctx context.Context, projectDir string) error {
-	dir, err := repositoryProjectDir(projectDir)
-	if err != nil {
-		return err
-	}
-	release, err := gitlease.Repository(ctx, dir)
-	if err != nil {
-		return err
-	}
-	defer release()
-	if err := checkLockedVerify(ctx); err != nil {
-		return err
-	}
-	if head, _ := m.HeadSHA(ctx, dir); head != "" {
-		out, code, err := gitexec.Run(ctx, dir, []string{"reset", "--hard", "HEAD"}, hermeticOpts(0))
-		if err != nil {
-			return err
-		}
-		if code != 0 {
-			return fmt.Errorf("git reset failed: %s", strings.TrimSpace(string(out)))
-		}
-	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"clean", "-fd"}, hermeticOpts(0))
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("git clean failed: %s", strings.TrimSpace(string(out)))
-	}
-	notifyRepoChange(ctx, dir, repochange.WorktreeChanged)
-	return nil
-}
-
-// Push publishes the current branch to its upstream.
-func (m *gitBranchManager) Push(ctx context.Context, projectDir string) error {
-	return m.PushRef(ctx, projectDir, "", "")
-}
-
-// PushRef publishes the checkout branch to its upstream or an explicit remote/ref.
-func (m *gitBranchManager) PushRef(ctx context.Context, projectDir, remote, ref string) error {
-	args, err := remoteSyncArgs("push", nil, remote, ref)
-	if err != nil {
-		return err
-	}
-	return m.runRemote(ctx, projectDir, "push", args)
-}
-
-// Pull fast-forwards the current branch from its upstream.
-func (m *gitBranchManager) Pull(ctx context.Context, projectDir string) error {
-	return m.PullRef(ctx, projectDir, "", "")
-}
-
-// PullRef fast-forwards the checkout branch from its upstream or an explicit remote/ref.
-func (m *gitBranchManager) PullRef(ctx context.Context, projectDir, remote, ref string) error {
-	args, err := remoteSyncArgs("pull", []string{"--ff-only"}, remote, ref)
-	if err != nil {
-		return err
-	}
-	return m.runRemote(ctx, projectDir, "pull", args)
-}
-
-func remoteSyncArgs(verb string, flags []string, remote, ref string) ([]string, error) {
+// RemoteCommand names the arguments of a fetch or push for the checked-out
+// branch: its own upstream, or an explicit remote and ref.
+func RemoteCommand(verb, remote, ref string) ([]string, error) {
 	remote = strings.TrimSpace(remote)
 	ref = strings.TrimSpace(ref)
-	args := make([]string, 0, 2+len(flags)+3)
-	args = append(args, verb)
-	args = append(args, flags...)
+	args := []string{verb}
 	if remote == "" && ref == "" {
 		return args, nil
 	}
@@ -536,59 +456,6 @@ func remoteSyncArgs(verb string, flags []string, remote, ref string) ([]string, 
 		args = append(args, ref)
 	}
 	return args, nil
-}
-
-func (m *gitBranchManager) runRemote(ctx context.Context, projectDir, label string, args []string) error {
-	dir, err := repositoryProjectDir(projectDir)
-	if err != nil {
-		return err
-	}
-	release, err := gitlease.Repository(ctx, dir)
-	if err != nil {
-		return err
-	}
-	defer release()
-	if err := checkLockedVerify(ctx); err != nil {
-		return err
-	}
-	out, code, err := gitexec.Run(ctx, dir, args, networkOpts("", 0))
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("git %s failed: %s", label, strings.TrimSpace(string(out)))
-	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
-	return nil
-}
-
-// Checkout switches the working tree to an existing branch.
-func (m *gitBranchManager) Checkout(ctx context.Context, projectDir string, branch string) error {
-	dir, err := repositoryProjectDir(projectDir)
-	if err != nil {
-		return err
-	}
-	if err := validateGitRef(branch, "branch"); err != nil {
-		return err
-	}
-	release, err := gitlease.Repository(ctx, dir)
-	if err != nil {
-		return err
-	}
-	defer release()
-	if err := checkLockedVerify(ctx); err != nil {
-		return err
-	}
-	// The trailing separator forces a branch checkout rather than a path checkout.
-	out, code, err := gitexec.Run(ctx, dir, []string{"checkout", gitargv.EndOfOptions, branch, "--"}, hermeticOpts(0))
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("git checkout failed: %s", strings.TrimSpace(string(out)))
-	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
-	return nil
 }
 
 // Branch returns the current branch name (in-process .git read; falls back to git).
@@ -648,34 +515,6 @@ func (m *gitBranchManager) AheadBehindCounts(ctx context.Context, projectDir str
 	ahead, _ = strconv.Atoi(fields[0])
 	behind, _ = strconv.Atoi(fields[1])
 	return ahead, behind, ab.Upstream, nil
-}
-
-// CreateBranch creates and checks out a branch.
-func (m *gitBranchManager) CreateBranch(ctx context.Context, projectDir string, branch string) error {
-	dir, err := repositoryProjectDir(projectDir)
-	if err != nil {
-		return err
-	}
-	if err := validateGitRef(branch, "branch"); err != nil {
-		return err
-	}
-	release, err := gitlease.Repository(ctx, dir)
-	if err != nil {
-		return err
-	}
-	defer release()
-	if err := checkLockedVerify(ctx); err != nil {
-		return err
-	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"checkout", "-b", branch, "--"}, hermeticOpts(0))
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("git checkout failed: %s", strings.TrimSpace(string(out)))
-	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
-	return nil
 }
 
 // DiffFromRef reports whether path changed since baseRef.

@@ -52,6 +52,7 @@ func (c observationCause) apply(in RecordInput) RecordInput {
 	if c.actor != nil {
 		in.Cause = CauseGitOperation
 		in.Origin = c.actor.Origin
+		in.PersonID, in.ActorLabel = c.actor.PersonID, c.actor.ActorLabel
 		in.SessionID, in.Turn = c.actor.SessionID, c.actor.Turn
 		in.ToolCallID, in.ToolName = c.actor.ToolCallID, c.actor.ToolName
 		in.JobID = c.actor.JobID

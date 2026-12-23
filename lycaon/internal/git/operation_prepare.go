@@ -38,6 +38,9 @@ func recordOperationVisits(ctx context.Context, count int) {
 
 func (p *preparedOperation) close() { _ = os.RemoveAll(p.scratch) }
 
+// rehearsed reports an operation whose result was reviewed before it ran.
+func (p *preparedOperation) rehearsed() bool { return p.scratch != "" }
+
 func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan) (*preparedOperation, error) {
 	p := &preparedOperation{operationPlan: plan, inputs: map[string]RestoreContent{}, nestedHeads: map[string]string{}}
 	p.result = OperationResult{Available: true, Paths: []string{}}
@@ -50,7 +53,10 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 	if p.result.Before.Branch != "" {
 		p.opts.ExtraConfig = append(p.opts.ExtraConfig, "branch."+p.result.Before.Branch+".mergeOptions=")
 	}
-	if err := p.checkState(ctx, repo); err != nil {
+	if err := p.checkState(repo); err != nil {
+		return nil, err
+	}
+	if err := refuseReplacedHistory(ctx, repo); err != nil {
 		return nil, err
 	}
 	if err := p.captureMetadata(repo); err != nil {
@@ -81,7 +87,8 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 	return p, nil
 }
 
-func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) error {
+// A rehearsal's clone does not carry replacement refs, so its result would differ.
+func refuseReplacedHistory(ctx context.Context, repo gitrepo.Repo) error {
 	replaceEntries, _ := os.ReadDir(filepath.Join(repo.CommonDir, "refs", "replace"))
 	packedBytes, _ := os.ReadFile(filepath.Join(repo.CommonDir, "packed-refs"))
 	if len(replaceEntries) > 0 || bytes.Contains(packedBytes, []byte("refs/replace/")) {
@@ -98,7 +105,11 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	return nil
+}
 
+// checkState refuses an operation the repository's unfinished work does not allow.
+func (p *preparedOperation) checkState(repo gitrepo.Repo) error {
 	state := p.result.Before
 	r := p.request
 	if r.Kind == "merge" {
@@ -431,7 +442,10 @@ func (p *preparedOperation) appendFile(file RestoreFile) error {
 }
 
 func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) error {
-	if err := p.checkState(ctx, repo); err != nil {
+	if err := p.checkState(repo); err != nil {
+		return err
+	}
+	if err := refuseReplacedHistory(ctx, repo); err != nil {
 		return err
 	}
 	for path, expected := range p.inputs {

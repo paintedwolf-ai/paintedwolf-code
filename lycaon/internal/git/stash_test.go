@@ -3,6 +3,7 @@ package git
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,8 +52,8 @@ func TestGitManagerCheckoutSwitchesBranch(t *testing.T) {
 	base, err := mgr.Branch(context.Background(), dir)
 	testutil.FailErr(t, "Branch", err)
 
-	// CreateBranch (checkout -b) makes and switches to a new branch.
-	testutil.FailErr(t, "CreateBranch", mgr.CreateBranch(context.Background(), dir, "feat/x"))
+	// Creating a branch makes and switches to a new branch.
+	change(t, mgr, dir, OperationRequest{Kind: "checkout", Branch: "feat/x", Create: true})
 	cur, err := mgr.Branch(context.Background(), dir)
 	testutil.FailErr(t, "Branch after create", err)
 	if cur != "feat/x" {
@@ -60,7 +61,7 @@ func TestGitManagerCheckoutSwitchesBranch(t *testing.T) {
 	}
 
 	// Checkout switches back to the base branch.
-	testutil.FailErr(t, "Checkout", mgr.Checkout(context.Background(), dir, base))
+	change(t, mgr, dir, OperationRequest{Kind: "checkout", Branch: base})
 	cur, err = mgr.Branch(context.Background(), dir)
 	testutil.FailErr(t, "Branch after checkout", err)
 	if cur != base {
@@ -71,6 +72,23 @@ func TestGitManagerCheckoutSwitchesBranch(t *testing.T) {
 	testutil.FailErr(t, "Branches", err)
 	if len(branches) < 2 {
 		t.Fatalf("expected >=2 branches, got %#v", branches)
+	}
+}
+
+// change runs one operation nobody reviews.
+func change(t *testing.T, mgr *Manager, dir string, req OperationRequest) {
+	t.Helper()
+	result, err := mgr.Operate(t.Context(), dir, req)
+	testutil.FailErr(t, req.Kind, err)
+	testutil.FailErr(t, req.Kind+" outcome", result.Failure())
+}
+
+func exchange(t *testing.T, mgr *Manager, dir string, args ...string) {
+	t.Helper()
+	diagnostics, code, err := mgr.NetworkCommand(t.Context(), dir, args, io.Discard)
+	testutil.FailErr(t, args[0], err)
+	if code != 0 {
+		t.Fatalf("git %v: exit %d: %s", args, code, diagnostics)
 	}
 }
 
@@ -88,7 +106,7 @@ func gitx(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func TestGitManagerDiscardAllRevertsTree(t *testing.T) {
+func TestOperateDiscardsEveryLocalChange(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	initGitRepo(t, dir)
@@ -100,7 +118,7 @@ func TestGitManagerDiscardAllRevertsTree(t *testing.T) {
 	testutil.FailErr(t, "untracked", os.WriteFile(filepath.Join(dir, "new.txt"), []byte("x\n"), 0o644))
 
 	mgr := NewManager()
-	testutil.FailErr(t, "DiscardAll", mgr.DiscardAll(context.Background(), dir))
+	change(t, mgr, dir, OperationRequest{Kind: "reset", Mode: "hard", IncludeUntracked: true})
 
 	status, err := mgr.Status(context.Background(), dir)
 	testutil.FailErr(t, "Status", err)
@@ -145,14 +163,14 @@ func TestGitManagerPushPullAheadBehind(t *testing.T) {
 	}
 
 	// Push clears the ahead count.
-	testutil.FailErr(t, "Push", mgr.Push(ctx, a))
+	exchange(t, mgr, a, "push")
 	st, err = mgr.Status(ctx, a)
 	testutil.FailErr(t, "status after push", err)
 	if st.Ahead != 0 {
 		t.Fatalf("expected ahead 0 after push, got %d", st.Ahead)
 	}
 
-	// A second clone advances the remote; after fetch, A reads one behind, Pull clears it.
+	// A second clone advances the remote; after fetch, A reads one behind, merging it clears that.
 	b := filepath.Join(t.TempDir(), "b")
 	gitx(t, "", "clone", bare, b)
 	gitx(t, b, "config", "user.email", "b@example.com")
@@ -167,7 +185,8 @@ func TestGitManagerPushPullAheadBehind(t *testing.T) {
 	if st.Behind != 1 {
 		t.Fatalf("expected behind 1 after fetch, got %d", st.Behind)
 	}
-	testutil.FailErr(t, "Pull", mgr.Pull(ctx, a))
+	exchange(t, mgr, a, "fetch")
+	change(t, mgr, a, OperationRequest{Kind: "merge", Mode: "ff_only", Ref: "FETCH_HEAD"})
 	st, err = mgr.Status(ctx, a)
 	testutil.FailErr(t, "status after pull", err)
 	if st.Behind != 0 {
@@ -201,7 +220,7 @@ func TestGitManagerStashClearsWorkingTree(t *testing.T) {
 		t.Fatalf("expected dirty tree before stash")
 	}
 
-	testutil.FailErr(t, "Stash", mgr.Stash(context.Background(), dir, "wip"))
+	change(t, mgr, dir, OperationRequest{Kind: "stash", Action: "save", Message: "wip", IncludeUntracked: true})
 
 	clean, err := mgr.Status(context.Background(), dir)
 	testutil.FailErr(t, "Status after", err)

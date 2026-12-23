@@ -4,16 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/gitlease"
-	"github.com/lycaon/lycaon/internal/repochange"
 )
 
 // WorktreeLandRequest identifies both checkouts and their expected branches.
@@ -28,10 +26,12 @@ type WorktreeLandError struct {
 	CurrentBranch string
 }
 
+var errNothingToLand = errors.New("the base already contains the branch")
+
 func (e *WorktreeLandError) Error() string { return "worktree land blocked: " + e.Reason }
 
-// LandWorktree validates and merges under the repository lease.
-// Zero commits means the source is already contained in the base.
+// LandWorktree merges a chat's branch into its base as one operation, whose
+// lease covers the checks. Zero commits means the base already contains it.
 func (m *Manager) LandWorktree(ctx context.Context, req WorktreeLandRequest) (int, error) {
 	dir, err := absProjectDir(req.BaseDir)
 	if err != nil {
@@ -44,31 +44,36 @@ func (m *Manager) LandWorktree(ctx context.Context, req WorktreeLandRequest) (in
 	if err := validateGitRef(req.Branch, "branch"); err != nil {
 		return 0, err
 	}
-	release, err := gitlease.Repository(ctx, dir)
+	source := "refs/heads/" + req.Branch
+	var ahead int
+	var before string
+	verified := WithLockedVerify(ctx, func(ctx context.Context) error {
+		err := validateLandWorktrees(ctx, m, req)
+		if err != nil {
+			return err
+		}
+		if ahead, _, err = m.AheadBehindRefs(ctx, dir, "refs/heads/"+req.BaseBranch, source); err != nil {
+			return err
+		}
+		if ahead == 0 {
+			return errNothingToLand
+		}
+		before, err = m.RepoConfigFingerprint(ctx, dir)
+		return err
+	})
+	merged, err := m.Operate(verified, dir, OperationRequest{
+		Kind: "merge", Mode: "no_ff", Ref: source, AbortConflicts: true,
+		Message: fmt.Sprintf("Merge %s into %s", req.Branch, req.BaseBranch),
+	})
+	if errors.Is(err, errNothingToLand) {
+		return 0, nil
+	}
 	if err != nil {
 		return 0, err
 	}
-	defer release()
-	if err := validateLandWorktrees(ctx, m, req); err != nil {
+	if err := merged.Failure(); err != nil {
 		return 0, err
 	}
-	source, err := ReadHeadSHA(req.WorktreePath)
-	if err != nil {
-		return 0, err
-	}
-	ahead, _, err := m.AheadBehindRefs(ctx, dir, "refs/heads/"+req.BaseBranch, source)
-	if err != nil || ahead == 0 {
-		return 0, err
-	}
-	before, err := m.RepoConfigFingerprint(ctx, dir)
-	if err != nil {
-		return 0, err
-	}
-	message := fmt.Sprintf("Merge %s into %s", req.Branch, req.BaseBranch)
-	if err := mergeCommit(ctx, dir, source, message); err != nil {
-		return 0, err
-	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
 	after, err := m.RepoConfigFingerprint(ctx, dir)
 	if err != nil {
 		return 0, err
@@ -121,20 +126,6 @@ func validateLandWorktrees(ctx context.Context, m *Manager, req WorktreeLandRequ
 		return &WorktreeLandError{Reason: "base_dirty"}
 	}
 	return nil
-}
-
-// The caller holds the repository lease and has validated both checkouts.
-func mergeCommit(ctx context.Context, dir, source, message string) error {
-	identity := commitIdentity(ctx, dir)
-	opts := gitexec.Opts{Profile: gitexec.ProfileHermetic, Identity: &identity}
-	out, code, err := gitexec.Run(ctx, dir, []string{"merge", "--no-ff", "--no-edit", "-m", message, gitargv.EndOfOptions, source}, opts)
-	if err != nil {
-		return err
-	}
-	if code == 0 {
-		return nil
-	}
-	return abortFailedMerge(ctx, dir, out)
 }
 
 func abortFailedMerge(ctx context.Context, dir string, mergeOut []byte) error {

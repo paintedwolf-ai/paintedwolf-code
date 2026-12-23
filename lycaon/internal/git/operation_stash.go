@@ -10,6 +10,34 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 )
 
+// usesPrivateIndex reports a stash of chosen paths or the return of one.
+func (p *operationPlan) usesPrivateIndex() bool {
+	r := p.request
+	return r.Kind == "stash" && (r.Action == "apply" || r.Action == "save" && len(r.Paths) > 0)
+}
+
+// stashEverything saves the whole tree as Git itself does, however many files
+// changed. Git names HEAD in the entry's subject; one width keeps the subject
+// the same in a rehearsal, whose object count differs.
+func (p *operationPlan) stashEverything(ctx context.Context, dir string) error {
+	p.args = []string{"stash", "push"}
+	if p.request.IncludeUntracked {
+		p.args = append(p.args, "--include-untracked")
+	}
+	if message := strings.TrimSpace(p.request.Message); message != "" {
+		p.args = append(p.args, "-m", message)
+		return nil
+	}
+	short, code, err := gitexec.Run(ctx, dir, []string{"rev-parse", "--short", "HEAD"}, hermeticOpts(0))
+	if err != nil {
+		return err
+	}
+	if code == 0 {
+		p.opts.ExtraConfig = append(p.opts.ExtraConfig, fmt.Sprintf("core.abbrev=%d", len(strings.TrimSpace(string(short)))))
+	}
+	return nil
+}
+
 // A private index limits stash capture and restoration to the selected paths.
 func (p *operationPlan) runStash(ctx context.Context, dir string) ([]byte, int, error) {
 	paths, err := p.stashPaths(ctx, dir)

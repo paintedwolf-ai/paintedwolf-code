@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -113,7 +115,7 @@ func (m *gitDiffStatusManager) Blame(ctx context.Context, projectDir string, opt
 }
 
 // Restore applies Git's native restore modes to explicit paths.
-func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) error {
+func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) (err error) {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
 		return err
@@ -134,6 +136,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 	}
+	changed := opts.Paths
 	if opts.Review != nil {
 		prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
 		if err != nil {
@@ -152,6 +155,10 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 		source = prepared.source
+		changed = make([]string, 0, len(prepared.files))
+		for _, file := range prepared.files {
+			changed = append(changed, file.Path)
+		}
 	} else {
 		release, err := gitlease.Repository(ctx, dir)
 		if err != nil {
@@ -171,6 +178,19 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	}
 	args = append(args, "--")
 	args = append(args, opts.Paths...)
+	mutation := gitstate.Mutation{Dir: dir}
+	if worktree {
+		mutation.Paths, mutation.Unsaved = changed, changed
+	}
+	finish, err := gitstate.BeginMutation(ctx, mutation)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if historyErr := finish(ctx); historyErr != nil {
+			err = errors.Join(err, fmt.Errorf("record Git history: %w", historyErr))
+		}
+	}()
 	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
 	if err != nil {
 		return err

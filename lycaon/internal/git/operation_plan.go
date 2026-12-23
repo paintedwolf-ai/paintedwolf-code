@@ -28,7 +28,10 @@ func planOperation(ctx context.Context, dir string, req OperationRequest) (opera
 	identity.Timestamp = time.Now().UTC().Truncate(time.Second)
 	p.opts.Identity = &identity
 	// Disable implicit effects that the structured request did not name.
-	p.opts.ExtraConfig = []string{"submodule.recurse=false", "merge.autoStash=false", "merge.log=false", "merge.branchdesc=false", "commit.cleanup=strip", "rerere.enabled=false", "core.splitIndex=false", "filter.lfs.smudge=", "filter.lfs.process=", "filter.lfs.required=false"}
+	p.opts.ExtraConfig = []string{"submodule.recurse=false", "merge.autoStash=false", "merge.log=false", "merge.branchdesc=false", "commit.cleanup=strip", "rerere.enabled=false", "core.splitIndex=false"}
+	if req.Review != nil {
+		p.opts.ExtraConfig = append(p.opts.ExtraConfig, "filter.lfs.smudge=", "filter.lfs.process=", "filter.lfs.required=false")
+	}
 	var err error
 	switch req.Kind {
 	case "checkout":
@@ -61,6 +64,12 @@ func planOperation(ctx context.Context, dir string, req OperationRequest) (opera
 }
 
 func (p *operationPlan) pin(ctx context.Context, dir, ref string) (string, error) {
+	if ref == fetchHead {
+		var err error
+		if ref, err = fetchedCommit(dir); err != nil {
+			return "", err
+		}
+	}
 	oid, err := resolveCommit(ctx, dir, ref)
 	if err == nil {
 		p.refs[ref] = oid
@@ -92,6 +101,15 @@ func (p *operationPlan) checkout(ctx context.Context, dir string) error {
 		start := r.Ref
 		if start == "" {
 			start = "HEAD"
+			head, err := ResolveOptionalObject(ctx, dir, "HEAD^{commit}")
+			if err != nil {
+				return err
+			}
+			if head == "" {
+				// Before the first commit a new branch only renames the unborn one.
+				p.args = []string{"checkout", "--no-recurse-submodules", "-b", r.Branch, "--"}
+				return nil
+			}
 		}
 		oid, err = p.pin(ctx, dir, start)
 		if err != nil {
@@ -152,7 +170,7 @@ func (p *operationPlan) stash(ctx context.Context, dir string) error {
 	switch r.Action {
 	case "save":
 		if len(r.Paths) == 0 {
-			return operationRefusal("explicit_paths_required")
+			return p.stashEverything(ctx, dir)
 		}
 		if len(r.Paths) > DefaultGitCommitMaxPaths {
 			return operationRefusal("explicit_path_limit")
@@ -197,8 +215,11 @@ func (p *operationPlan) stash(ctx context.Context, dir string) error {
 }
 
 func (p *operationPlan) run(ctx context.Context, dir string) ([]byte, int, error) {
-	if p.request.Kind == "stash" && p.request.Action != "drop" {
+	if p.usesPrivateIndex() {
 		return p.runStash(ctx, dir)
+	}
+	if p.request.Kind == "reset" && p.request.IncludeUntracked {
+		return p.runDiscard(ctx, dir)
 	}
 	if len(p.stage) > 0 {
 		args := append([]string{"--literal-pathspecs", "add", "--"}, p.stage...)
@@ -213,7 +234,11 @@ func (p *operationPlan) run(ctx context.Context, dir string) ([]byte, int, error
 	case "stage":
 		return p.runStage(ctx, dir)
 	}
-	return gitexec.Run(ctx, dir, p.args, p.opts)
+	out, code, err := gitexec.Run(ctx, dir, p.args, p.opts)
+	if err == nil && code != 0 && p.request.AbortConflicts {
+		return out, code, abortFailedMerge(ctx, dir, out)
+	}
+	return out, code, err
 }
 
 func (p *operationPlan) validateRefs(ctx context.Context, dir string) error {

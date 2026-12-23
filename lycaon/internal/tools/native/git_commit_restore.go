@@ -50,6 +50,10 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 			return nil, err
 		}
 	}
+	ctx, err := tools.GitHistoryContext(ctx, tctx)
+	if err != nil {
+		return nil, err
+	}
 	if err := m.Git.Restore(ctx, gitRoot, opts); err != nil {
 		return nil, err
 	}

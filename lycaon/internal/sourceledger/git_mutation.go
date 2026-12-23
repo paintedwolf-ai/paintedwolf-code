@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -12,59 +13,102 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 )
 
-// GitMutationContext binds managed repository effects to their invoking turn.
+// GitMutationContext records a managed repository effect as its actor's.
 // Watchers share the observation lock, so they cannot consume the movement first.
 func (s *Git) GitMutationContext(ctx context.Context, projectID string, roots []RootSpec, actor Contributor) context.Context {
 	if s == nil || s.gitReader == nil {
 		return ctx
 	}
-	return gitstate.WithMutationObserver(ctx, func(ctx context.Context, dir string, paths []string) (func(context.Context) error, error) {
-		for _, root := range roots {
-			if gitrepo.CanonicalDir(dir) == gitrepo.CanonicalDir(root.Path) {
-				return s.beginGitMutation(ctx, projectID, roots, root, paths, actor)
-			}
+	return gitstate.WithMutationObserver(ctx, func(ctx context.Context, mutation gitstate.Mutation) (func(context.Context) error, error) {
+		affected, paths, unsaved := mutationScope(roots, mutation)
+		if len(affected) == 0 {
+			return nil, fmt.Errorf("the Git mutation has no attached source root")
 		}
-		return nil, fmt.Errorf("the Git mutation has no attached source root")
+		return s.beginGitMutation(ctx, projectID, affected, paths, unsaved, actor)
 	})
 }
 
-func (s *Git) beginGitMutation(ctx context.Context, projectID string, roots []RootSpec, root RootSpec, paths []string, actor Contributor) (func(context.Context) error, error) {
-	release, err := s.gitObservations.Acquire(ctx, gitObservationKey(projectID, root))
-	if err != nil {
-		return nil, err
-	}
-	// Existing drift belongs to its previous observer, never this invocation.
-	prior, err := s.observeRootGitState(ctx, projectID, root, gitAttribution{})
-	if err != nil {
-		release()
-		return nil, err
-	}
-	if prior != "" {
-		if err := sourcefeed.EmitGitSignal(ctx, projectID, rootRefsOf(roots)); err != nil {
-			release()
-			return nil, err
+// mutationScope addresses a repository effect by the attached roots that see
+// it: the repository itself, folders inside it, or the folder that contains it.
+func mutationScope(roots []RootSpec, mutation gitstate.Mutation) (affected []RootSpec, paths, unsaved []PathRef) {
+	dir := gitrepo.CanonicalDir(mutation.Dir)
+	for _, root := range roots {
+		attached := gitrepo.CanonicalDir(root.Path)
+		inside, isInside := gitrepo.RelWithin(dir, attached)
+		above, isAbove := gitrepo.RelWithin(attached, dir)
+		if !isInside && !isAbove {
+			continue
 		}
+		affected = append(affected, root)
+		collect := func(from []string) (refs []PathRef) {
+			for _, path := range from {
+				rel, seen := path, true
+				switch {
+				case inside == above: // the repository's own folder
+				case isInside:
+					rel, seen = strings.CutPrefix(path, inside+"/")
+				default:
+					rel = above + "/" + path
+				}
+				if seen {
+					refs = append(refs, PathRef{RootID: root.ID, Path: rel})
+				}
+			}
+			return refs
+		}
+		paths = append(paths, collect(mutation.Paths)...)
+		unsaved = append(unsaved, collect(mutation.Unsaved)...)
 	}
-	refs := make([]PathRef, 0, len(paths))
-	for _, path := range paths {
-		refs = append(refs, PathRef{RootID: root.ID, Path: path})
+	return affected, paths, unsaved
+}
+
+func (s *Git) beginGitMutation(ctx context.Context, projectID string, roots []RootSpec, paths, unsaved []PathRef, actor Contributor) (_ func(context.Context) error, err error) {
+	release, err := s.lockObservations(ctx, projectID, roots)
+	if err != nil {
+		return nil, err
 	}
-	if _, err := s.inventory.observePaths(ctx, projectID, roots, refs, map[string]string{root.ID: prior}, nil); err != nil {
-		release()
+	defer func() {
+		if err != nil {
+			release()
+		}
+	}()
+	// Existing drift belongs to its previous observer, never this invocation.
+	prior, err := s.observeRoots(ctx, projectID, roots, gitAttribution{})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.inventory.followPaths(ctx, projectID, roots, unsaved); err != nil {
+		return nil, err
+	}
+	if _, err := s.inventory.observePaths(ctx, projectID, roots, paths, prior, nil); err != nil {
 		return nil, err
 	}
 	return func(ctx context.Context) error {
 		defer release()
 		observation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		id, gitErr := s.observeRootGitState(observation, projectID, root, gitAttribution{actor: actor})
-		_, pathErr := s.inventory.observePaths(observation, projectID, roots, refs, map[string]string{root.ID: id}, &actor)
-		var signalErr error
-		if id != "" {
-			signalErr = sourcefeed.EmitGitSignal(observation, projectID, rootRefsOf(roots))
-		}
-		return errors.Join(gitErr, pathErr, signalErr)
+		moved, gitErr := s.observeRoots(observation, projectID, roots, gitAttribution{actor: actor})
+		_, pathErr := s.inventory.observePaths(observation, projectID, roots, paths, moved, &actor)
+		return errors.Join(gitErr, pathErr)
 	}, nil
+}
+
+// observeRoots returns the terminal transition id per root whose repository moved.
+func (s *Git) observeRoots(ctx context.Context, projectID string, roots []RootSpec, attribution gitAttribution) (map[string]string, error) {
+	terminal := make(map[string]string)
+	var failures []error
+	for _, root := range roots {
+		id, err := s.observeRootGitState(ctx, projectID, root, attribution)
+		if err != nil {
+			failures = append(failures, err)
+		} else if id != "" {
+			terminal[root.ID] = id
+		}
+	}
+	if len(terminal) > 0 {
+		failures = append(failures, sourcefeed.EmitGitSignal(ctx, projectID, rootRefsOf(roots)))
+	}
+	return terminal, errors.Join(failures...)
 }
 
 func gitObservationKey(projectID string, root RootSpec) string {

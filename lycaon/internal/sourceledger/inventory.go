@@ -487,6 +487,7 @@ type Inventory struct {
 type observationRecorder interface {
 	prepare(context.Context, []RecordInput) (*preparedRecording, error)
 	mutationObservationScope(context.Context, *sql.Tx, string) (MutationObservationScope, error)
+	trackFiles(context.Context, []TrackInput) error
 }
 
 type inventoryCommandsPort interface {
