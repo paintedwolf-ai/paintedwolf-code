@@ -64,6 +64,13 @@ func (e *Evidence) HasFolder(rel string) bool {
 	return e.paths[rel].folder
 }
 
+// Len returns the number of paths recorded.
+func (e *Evidence) Len() int {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return len(e.paths)
+}
+
 // Reset drops all evidence before the whole root is read again.
 func (e *Evidence) Reset() {
 	e.mu.Lock()
