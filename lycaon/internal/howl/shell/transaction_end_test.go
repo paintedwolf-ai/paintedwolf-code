@@ -103,3 +103,41 @@ func writableReader(t *testing.T, h *testHost) *Reader {
 	t.Cleanup(func() { testutil.FailErr(t, "close session", r.Close()) })
 	return r
 }
+
+// A refused copy ends the open work of every connection in the invocation. The
+// refusing one drops its own at once. It leaves another connection alone,
+// which drops its own when it is next used and can never commit it.
+func TestRefusedCopyEndsEveryTransaction(t *testing.T) {
+	for _, next := range []string{"COMMIT", "ROLLBACK", "SELECT n FROM saved", "INSERT INTO saved VALUES(9)"} {
+		t.Run(next, func(t *testing.T) {
+			broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+			if _, _, err := runSQL(t, broker, nil, "seed", "root.db", "CREATE TABLE saved(n)"); err != nil {
+				t.Fatal(err)
+			}
+			cs := NewCopyState()
+			open := func(id string) *Reader {
+				r, err := OpenSession(t.Context(), Invocation{Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: id, CopyState: cs, AdmitWrite: func(context.Context, Write) error { return nil }}, false)
+				testutil.FailErr(t, "open", err)
+				t.Cleanup(func() { testutil.FailErr(t, "close", r.Close()) })
+				testutil.FailErr(t, "begin", runOn(r, "BEGIN"))
+				return r
+			}
+			refusing, other := open("refusing"), open("other")
+			testutil.FailErr(t, "other's work", runOn(other, "CREATE TEMP TABLE held(n)"))
+			cs.RecordRead("messages")
+			if err := runOn(refusing, "INSERT INTO saved VALUES(1)"); Kind(err) != RecordsCopyRefused {
+				t.Fatal(err)
+			}
+			if !refusing.s.store.autocommit() || other.s.store.autocommit() {
+				t.Fatal("the refusal ended the wrong transaction")
+			}
+			err := runOn(other, next)
+			if saves := next != "ROLLBACK" && next[:6] != "SELECT"; saves != (Kind(err) == RecordsCopyRefused) || !saves && err != nil {
+				t.Fatalf("%s: %v", next, err)
+			}
+			if !other.s.store.autocommit() || len(other.s.result.Commits) != 0 {
+				t.Fatal("work stayed open after a refusal")
+			}
+		})
+	}
+}

@@ -123,7 +123,8 @@ func (s *session) rollbackUncommitted(ctx context.Context) error {
 func (s *session) settled(ctx context.Context, run func() error) error {
 	opened := s.store.autocommit()
 	err := run()
-	if err != nil && (opened || s.store.autocommit()) {
+	_, refused := s.copyState.Refused()
+	if err != nil && (opened || refused || s.store.autocommit()) {
 		return s.rollbackAfter(ctx, err)
 	}
 	return err
@@ -144,12 +145,12 @@ func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
 	frozen, ok := freezeHostRequest(req)
 	if !ok {
 		if err := s.copyState.CheckWrite(admit.Fold(req.Table), nil); err != nil {
-			return classify(RecordsCopyRefused, err)
+			return s.rollbackAfter(ctx, classify(RecordsCopyRefused, err))
 		}
 		return fail(Admission, "invalid host request payload")
 	}
 	if err := s.copyState.checkFrozenHostRequest(frozen, s.store.in.IsMintedID, nil); err != nil {
-		return classify(RecordsCopyRefused, err)
+		return s.rollbackAfter(ctx, classify(RecordsCopyRefused, err))
 	}
 	if s.store.autocommit() {
 		if s.store.in.OperationID == "" {

@@ -45,17 +45,12 @@ type CopyState struct {
 	refused        bool
 	refusal        *CopyRefusedError
 	untrusted      bool
-	nextDiscardID  int
-	discards       map[int]func()
 }
 
 // NewCopyState creates one host-invocation copy state shared across all
 // connections and statements of that invocation.
 func NewCopyState() *CopyState {
-	return &CopyState{
-		nonPersistable: map[string]bool{},
-		discards:       map[int]func(){},
-	}
+	return &CopyState{nonPersistable: map[string]bool{}}
 }
 
 // RecordRead records relation in the invocation copy state if it is a
@@ -139,30 +134,12 @@ func (cs *CopyState) Refused() (*CopyRefusedError, bool) {
 	return cp, true
 }
 
-// RegisterDiscard registers a callback invoked whenever a copy refusal
-// discards uncommitted work across the invocation. The returned function
-// unregisters the callback.
-func (cs *CopyState) RegisterDiscard(fn func()) func() {
-	if cs == nil || fn == nil {
-		return func() {}
-	}
-	cs.mu.Lock()
-	cs.nextDiscardID++
-	id := cs.nextDiscardID
-	cs.discards[id] = fn
-	cs.mu.Unlock()
-	return func() {
-		cs.mu.Lock()
-		delete(cs.discards, id)
-		cs.mu.Unlock()
-	}
-}
-
 // CheckWrite enforces the saved-copy rule for a persistent write target before
 // stepping. If the invocation has read (or this statement reads) any
 // non-persistable relation, or if a prior refusal already latched, it latches
-// refusal, discards all uncommitted requests and registered staged changes,
-// and returns a typed *CopyRefusedError.
+// refusal and returns a typed *CopyRefusedError. From then on no connection of
+// the invocation can commit. Each drops its own open work when it is next
+// used, because only its user may touch it.
 func (cs *CopyState) CheckWrite(target string, extraNonPersistable []string) error {
 	if cs == nil {
 		return nil
@@ -184,14 +161,7 @@ func (cs *CopyState) CheckWrite(target string, extraNonPersistable []string) err
 	if cs.refusal == nil {
 		cs.refusal = &CopyRefusedError{Relations: slices.Clone(rels), Target: target}
 	}
-	callbacks := make([]func(), 0, len(cs.discards))
-	for _, fn := range cs.discards {
-		callbacks = append(callbacks, fn)
-	}
 	cs.mu.Unlock()
-	for _, fn := range callbacks {
-		fn()
-	}
 	return err
 }
 
@@ -484,7 +454,7 @@ func (cs *CopyState) checkFrozenHostRequest(frozen HostRequest, isMintedID func(
 // using the authoritative WritableColumnSpecs contract and value/ID
 // validation. Content-free writes whose values validate are permitted after a
 // protected read unless a refusal has already latched; protected, unknown, or
-// invalid writes are refused and discard all uncommitted work.
+// invalid writes are refused.
 func (cs *CopyState) CheckHostRequest(req HostRequest, isMintedID func(table, column, id string) bool, extraNonPersistable []string) error {
 	if cs == nil {
 		return nil

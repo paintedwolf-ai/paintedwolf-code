@@ -43,14 +43,17 @@ type CoverageRecord struct {
 
 // Module is registered on one per-invocation driver beside the graph module.
 type Module struct {
-	objects                map[string]relation
-	readers                map[string]*recordrelations.Readers
-	reach                  map[string]*recordrelations.Reach
-	origins                map[string]Origin
-	boundTables            map[string]map[string]bool
-	statement              context.Context
-	statementNum           int
-	reads                  map[string][]recordrelations.ReadRow
+	objects      map[string]relation
+	readers      map[string]*recordrelations.Readers
+	reach        map[string]*recordrelations.Reach
+	origins      map[string]Origin
+	boundTables  map[string]map[string]bool
+	statement    context.Context
+	statementNum int
+	reads        map[string][]recordrelations.ReadRow
+	// reserve holds memory for the rows kept in reads until the statement ends.
+	reserve                func(ctx context.Context, bytes int64) (release func(), err error)
+	releases               []func()
 	readCols               map[string]map[string]bool
 	untrusted              bool
 	statementReads         []ReadOrigin
@@ -69,7 +72,7 @@ type relation struct {
 
 // Register joins the catalog, the DDL and the reader slots, then registers
 // the module. It fails unless every relation closes over one name.
-func Register(d *sqlite.Driver) (*Module, error) {
+func Register(d *sqlite.Driver, reserve func(ctx context.Context, bytes int64) (release func(), err error)) (*Module, error) {
 	roots, err := schema.Objects()
 	if err != nil {
 		return nil, err
@@ -80,6 +83,7 @@ func Register(d *sqlite.Driver) (*Module, error) {
 	}
 	tables := map[recordrelations.Name]recordrelations.Table{}
 	m := &Module{
+		reserve:     reserve,
 		objects:     map[string]relation{},
 		readers:     map[string]*recordrelations.Readers{},
 		reach:       map[string]*recordrelations.Reach{},
@@ -302,7 +306,40 @@ func (m *Module) Untrusted() bool { return m.untrusted }
 func (m *Module) Failure() error { return m.failure }
 
 // End releases the statement's rows.
-func (m *Module) End() { m.statement, m.reads, m.readCols = nil, nil, nil }
+func (m *Module) End() {
+	m.statement, m.reads, m.readCols = nil, nil, nil
+	for _, release := range m.releases {
+		release()
+	}
+	m.releases = nil
+}
+
+// keep caches the rows of one read for the rest of the statement and charges
+// them, because a join can ask for any number of distinct reads.
+func (m *Module) keep(key string, rows []recordrelations.ReadRow) error {
+	const header, value = 48, 16
+	var size int64
+	for _, row := range rows {
+		size += header + int64(len(row.Values))*value
+		for _, v := range row.Values {
+			switch v := v.(type) {
+			case string:
+				size += int64(len(v))
+			case []byte:
+				size += int64(len(v))
+			}
+		}
+	}
+	if size > 0 {
+		release, err := m.reserve(m.statement, size)
+		if err != nil {
+			return err
+		}
+		m.releases = append(m.releases, release)
+	}
+	m.reads[key] = rows
+	return nil
+}
 
 func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) { return m.Connect(c, args) }
 func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {
@@ -489,7 +526,9 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		if reach := t.m.reach[t.alias]; reach != nil {
 			rows = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
 		}
-		t.m.reads[key] = rows
+		if err := t.m.keep(key, rows); err != nil {
+			return err
+		}
 	}
 	c.rows, c.offset = rows, 0
 	c.untrustedEligible = t.hasUntrustedRead()

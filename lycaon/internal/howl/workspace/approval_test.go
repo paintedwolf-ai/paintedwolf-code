@@ -1,6 +1,8 @@
 package workspace_test
 
 import (
+	"errors"
+	"fmt"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -112,4 +114,78 @@ func TestReviewRequiresAccessToHistoricalPeer(t *testing.T) {
 	if gate.Admit(ctx, w) == nil || gate.Challenged() {
 		t.Fatal("reused or offered approval on revoked dependency")
 	}
+}
+
+// An approval covers one saved change. Whatever stops a run before it saves
+// anything, the approval is still there for the retry.
+func TestApprovalLastsUntilTheChangeIsSaved(t *testing.T) {
+	for name, tc := range map[string]struct {
+		saved bool
+		err   error
+	}{
+		"saved":     {saved: true},
+		"undone":    {},
+		"busy":      {err: workspace.ErrBusy},
+		"denied":    {err: shell.Classify(shell.ReviewDenied, errors.New("a later change needs review"))},
+		"uncertain": {saved: true, err: shell.Classify(shell.Uncertain, errors.New("commit"))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, e, w := reviewed(t)
+			if err := f.WriteGate(e, nil).Admit(t.Context(), w); err == nil {
+				t.Fatal("unreviewed change")
+			}
+			pending, err := f.PendingWrites(t.Context(), e, w.Generation, nil)
+			testutil.FailErr(t, "pending", err)
+			_, err = f.DecideWrite(t.Context(), e, w.Generation, pending[0].ID, pending[0].Digest, true, nil)
+			testutil.FailErr(t, "approve", err)
+			gate := f.WriteGate(e, nil)
+			testutil.FailErr(t, "approved change", gate.Admit(t.Context(), w))
+			var result shell.Result
+			if tc.saved && tc.err == nil {
+				result.Commits = append(result.Commits, shell.Commit{Generation: w.Generation + 1})
+			}
+			gate.Finish(t.Context(), result, tc.err)
+			if err := f.WriteGate(e, nil).Admit(t.Context(), w); (err == nil) == tc.saved {
+				t.Fatalf("retry after %s: %v", name, err)
+			}
+		})
+	}
+}
+
+// A change that a person can still decide never disappears to make room.
+// Changes to an earlier generation can no longer happen, so they do.
+func TestWaitingChangesKeepTheirPlace(t *testing.T) {
+	f, e, w := reviewed(t)
+	var full error
+	asked := 0
+	for full == nil {
+		w.Digest = fmt.Sprint(asked)
+		if err := f.WriteGate(e, nil).Admit(t.Context(), w); shell.Kind(err) == shell.ReviewsFull {
+			full = err
+			break
+		}
+		asked++
+	}
+	pending, err := f.PendingWrites(t.Context(), e, w.Generation, nil)
+	if err != nil || asked == 0 || len(pending) != asked {
+		t.Fatalf("%d of %d changes wait: %v", len(pending), asked, err)
+	}
+	w.Generation++
+	if err := f.WriteGate(e, nil).Admit(t.Context(), w); shell.Kind(err) == shell.ReviewsFull {
+		t.Fatal(err)
+	}
+	if pending, err = f.PendingWrites(t.Context(), e, w.Generation, nil); err != nil || len(pending) != 1 {
+		t.Fatal(pending, err)
+	}
+}
+
+func reviewed(t *testing.T) (*workspace.Frame, workspace.Entry, shell.Write) {
+	t.Helper()
+	r := roots(root("one", "A"))
+	d := workspace.NewDirectory(filepath.Join(t.TempDir(), "private"), nil)
+	t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
+	f, err := d.Capture(t.Context(), r, r.Scope)
+	testutil.FailErr(t, "capture", err)
+	e := f.Entries()[0]
+	return f, e, shell.Write{RootID: e.Key, SQL: "DELETE FROM work", Digest: "digest", Generation: 3, Destructive: true, Objects: []string{"work"}, Effects: map[string]string{"work": "delete (all)"}}
 }

@@ -104,8 +104,9 @@ func (s *session) approve(ctx context.Context, w Write) error {
 	w.Digest = fmt.Sprintf("%x", sha256.Sum256(b))
 	err = s.store.in.AdmitWrite(ctx, w)
 	switch Kind(err) {
-	case Stale, Busy, Unreadable, BudgetExceeded:
-		// The authority itself was not confirmed. No one denied this write.
+	case Stale, Busy, Unreadable, BudgetExceeded, ReviewsFull:
+		// The authority was not confirmed or could not be asked. No one
+		// denied this write.
 		return err
 	}
 	return classify(ReviewDenied, err)
