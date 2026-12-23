@@ -91,8 +91,8 @@ func (s *Checkpoints) RecordSessionStart(ctx context.Context, tx *sql.Tx, projec
 	return err
 }
 
-// EnsureSessionStart gives a chat created before its boundary was part of
-// creation the boundary it lacks. An existing boundary is kept.
+// EnsureSessionStart records the boundary a stored chat lacks, as one from an
+// earlier release can. An existing boundary is kept.
 func (s *Checkpoints) EnsureSessionStart(ctx context.Context, projectID, sessionID string) error {
 	_, err := s.queries.GetSessionStartCheckpoint(ctx, db.GetSessionStartCheckpointParams{ProjectID: projectID, SessionID: sessionID})
 	if err == nil {
@@ -383,6 +383,3 @@ func (s *Checkpoints) TurnCheckpoint(ctx context.Context, projectID, sessionID s
 	return checkpointFromColumns(row.ID, row.ProjectID, row.Kind, row.Label, row.ParentID,
 		row.SessionID, row.Turn, row.CreatedOrdinal, row.CreatedTs), true, nil
 }
-
-// Effects at or below the first-turn ordinal predate the session.
-// found=false means the session has no recorded turn boundary.
