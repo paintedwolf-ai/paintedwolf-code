@@ -57,7 +57,9 @@ func wireImplementConvergenceHooks(t *testing.T, mgr *session.Host, wfMgr *workf
 			return
 		}
 		if id, ok := anchor.ParseID(kickID); ok {
-			mgr.Coordinator.Guidance.Emit(ctx, rc.SessionID, id, mgr.Workers.Results.EnvelopeForTerminal(ctx, rc.SessionID, ""))
+			env, err := mgr.Workers.Results.EnvelopeForTerminal(ctx, rc.SessionID, "")
+			testutil.FailErr(t, "read the worker's envelope", err)
+			mgr.Coordinator.Guidance.Emit(ctx, rc.SessionID, id, env)
 		}
 	}
 	wfMgr.Publication.OnPhaseAutoAdvanced = func(ctx context.Context, sessionID, runID, previousPhase, newPhase string) {

@@ -37,7 +37,7 @@ type CycleState interface {
 	WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error)
 }
 type RoundNotices interface {
-	RoundRunning(string) bool
+	RoundRunning(context.Context, string) (bool, error)
 }
 type WorkflowDomains struct {
 	Policy WorkflowPolicy

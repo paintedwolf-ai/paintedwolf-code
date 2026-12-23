@@ -481,9 +481,9 @@ type generatedWatchBridgeResults struct {
 	tasks map[string]workeroutcomes.SummaryInput
 }
 
-func (g *generatedWatchBridgeResults) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
+func (g *generatedWatchBridgeResults) TaskByID(_ context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok := g.tasks[jobID]
-	return task, ok
+	return task, ok, nil
 }
 
 func (*generatedWatchBridgeResults) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, result api.WorkerResult) (string, error) {
@@ -930,9 +930,9 @@ type stubAppWatchResultProjection struct {
 	tasks map[string]workeroutcomes.SummaryInput
 }
 
-func (s stubAppWatchResultProjection) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
+func (s stubAppWatchResultProjection) TaskByID(_ context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok := s.tasks[jobID]
-	return task, ok
+	return task, ok, nil
 }
 
 func (s stubAppWatchResultProjection) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, r api.WorkerResult) (string, error) {

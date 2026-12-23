@@ -22,6 +22,7 @@ var (
 type invariantMockSessions struct {
 	task               workeroutcomes.SummaryInput
 	taskFound          bool
+	taskErr            error
 	projectResultErr   error
 	projectFailureErr  error
 	terminalProofErr   error
@@ -32,8 +33,8 @@ type invariantMockSessions struct {
 	terminalCallsCount atomic.Int32
 }
 
-func (m *invariantMockSessions) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
-	return m.task, m.taskFound
+func (m *invariantMockSessions) TaskByID(_ context.Context, _ string) (workeroutcomes.SummaryInput, bool, error) {
+	return m.task, m.taskFound, m.taskErr
 }
 
 func (m *invariantMockSessions) ProjectResult(context.Context, workeroutcomes.SummaryInput, api.WorkerResult) (string, error) {
@@ -189,4 +190,28 @@ func TestSessionOutcomeBridge_InvariantOnOutcomeDelivered(t *testing.T) {
 	// 3. Nil Workers should not panic.
 	nilWorkersBridge := &SessionOutcomeBridge{}
 	nilWorkersBridge.OnOutcomeDelivered(ctx, task)
+}
+
+// An outcome whose job cannot be read stays undelivered, however the job ended:
+// the caller acknowledges only what returned no error.
+func TestSessionOutcomeBridgeKeepsAnOutcomeWhoseJobCannotBeRead(t *testing.T) {
+	unread := errors.New("sqlite busy")
+	for name, deliver := range map[string]func(*SessionOutcomeBridge) error{
+		"finished": func(b *SessionOutcomeBridge) error {
+			return b.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: "complete"})
+		},
+		"failed": func(b *SessionOutcomeBridge) error {
+			return b.OnWorkerFailed(t.Context(), "job-1", errors.New("provider unavailable"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mock := &invariantMockSessions{taskErr: unread}
+			if err := deliver(&SessionOutcomeBridge{Results: mock, Closure: mock, Workers: mock}); !errors.Is(err, unread) {
+				t.Fatalf("delivery returned %v", err)
+			}
+			if mock.proofCalled || mock.armCalled {
+				t.Fatal("the outcome was partly delivered")
+			}
+		})
+	}
 }

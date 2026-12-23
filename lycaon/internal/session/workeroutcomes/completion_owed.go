@@ -66,10 +66,12 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 	if m == nil || jobID == "" {
 		return true, facts, nil
 	}
-	if m.tasks != nil {
-		if task, ok := m.tasks.Get(jobID); ok && task != nil && !TaskResultStanding(task).StartsCoordinatorTurn() {
-			return false, facts, nil
-		}
+	task, err := m.readJob(ctx, jobID)
+	if err != nil {
+		return true, ResultFacts{}, err
+	}
+	if task != nil && !TaskResultStanding(task).StartsCoordinatorTurn() {
+		return false, facts, nil
 	}
 	var factsLoaded bool
 	if m.resultFacts != nil {
@@ -95,10 +97,8 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 			facts.Acknowledged = notice.Acknowledged
 		}
 	}
-	if !factsLoaded && m.tasks != nil {
-		if task, ok := m.tasks.Get(jobID); ok && task != nil {
-			facts.Disposition = dispositionFromTask(task)
-		}
+	if !factsLoaded {
+		facts.Disposition = dispositionFromTask(task)
 	}
 	closure := m.closureArmedForJob(ctx, sessionID, jobID)
 	if closure {
@@ -149,12 +149,11 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 	facts := ResultFacts{Disposition: "none"}
 	var attempt int
 	var decision api.WorkerDecisionRequest
-	asks := true
-	if m.tasks != nil {
-		if task, ok := m.tasks.Get(jobID); ok && task != nil {
-			asks = TaskResultStanding(task).StartsCoordinatorTurn()
-		}
+	task, err := m.readJob(ctx, jobID)
+	if err != nil {
+		return CompletionObservation{}, err
 	}
+	asks := task == nil || TaskResultStanding(task).StartsCoordinatorTurn()
 	var notice *anchor.FinishedWorker
 	if m.resultNotices != nil {
 		raw, ordinal, err := m.resultNotices(ctx, jobID)
@@ -181,10 +180,8 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 			facts.Acknowledged = ack
 		}
 	}
-	if notice == nil && m.resultFacts == nil && m.tasks != nil {
-		if task, ok := m.tasks.Get(jobID); ok && task != nil {
-			facts.Disposition = dispositionFromTask(task)
-		}
+	if notice == nil && m.resultFacts == nil {
+		facts.Disposition = dispositionFromTask(task)
 	}
 	closure := m.closureArmedForJob(ctx, sessionID, jobID)
 	if closure {

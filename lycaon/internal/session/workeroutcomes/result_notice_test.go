@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,7 +37,9 @@ func (s *stubDecisions) GetByJob(_ context.Context, jobID string) (api.WorkerDec
 
 type finishedTask struct{ task *api.WorkerTask }
 
-func (f finishedTask) Get(id string) (*api.WorkerTask, bool) { return f.task, id == f.task.ID }
+func (f finishedTask) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	return f.task, id == f.task.ID, nil
+}
 
 // EnvelopeForTerminal carries job identity, completion time, and digest ref,
 // without freezing worker_result at completion time.
@@ -50,7 +53,8 @@ func TestTerminalEnvelopeCarriesIdentityNotFrozenResultNotice(t *testing.T) {
 		called = true
 		return &anchor.FinishedWorker{Worker: "fixer", ResultHandle: "result-1"}, 1, nil
 	})
-	env := results.EnvelopeForTerminal(t.Context(), "coord", "job-1")
+	env, err := results.EnvelopeForTerminal(t.Context(), "coord", "job-1")
+	testutil.FailErr(t, "read the worker's envelope", err)
 	if called {
 		t.Fatal("EnvelopeForTerminal must not freeze worker_result at completion time")
 	}

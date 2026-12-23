@@ -140,6 +140,11 @@ func (f *fakeCycleLedger) Get(id string) (*api.WorkerTask, bool) {
 	return t, ok
 }
 
+func (f *fakeCycleLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := f.Get(id)
+	return task, found, nil
+}
+
 func TestCompletionOwedReturnsFalseForContinuingPart(t *testing.T) {
 	ledger := &fakeCycleLedger{
 		tasks: map[string]*api.WorkerTask{
