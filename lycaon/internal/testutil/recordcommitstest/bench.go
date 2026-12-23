@@ -62,7 +62,7 @@ func New(t testing.TB, sessions ...string) *Bench {
 		testutil.FailErr(t, "create bench table", err)
 	}
 	b.Open()
-	t.Cleanup(func() { _ = b.handle.Close() })
+	t.Cleanup(b.Close)
 	return b
 }
 
@@ -78,6 +78,9 @@ func (b *Bench) Open() {
 	b.Faults.Arm(0, NoFault)
 	b.Store = b.NewStore()
 }
+
+// Close closes the store's database. A bubble that opened it closes it.
+func (b *Bench) Close() { _ = b.handle.Close() }
 
 // NewStore returns another store on the open database, as another host run.
 func (b *Bench) NewStore() *recordcommits.Store {

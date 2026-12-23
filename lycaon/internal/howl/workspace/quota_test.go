@@ -129,6 +129,14 @@ func TestHoldRootLeavesOtherWritersAlone(t *testing.T) {
 	dir := t.TempDir()
 	testutil.FailErr(t, "restrict directory", os.Chmod(dir, 0o700))
 	d := NewDirectory(dir, nil)
+	// A directory that holds roots always holds the ledger that names them.
+	d.mu.Lock()
+	err := d.open(t.Context())
+	d.mu.Unlock()
+	testutil.FailErr(t, "open directory", err)
+	unpin, err := d.pin(t.Context(), true)
+	testutil.FailErr(t, "create ledger", err)
+	defer unpin()
 	path := filepath.Join(dir, "moved.sqlite")
 	testutil.FailErr(t, "write root", os.WriteFile(path, make([]byte, 4096), 0o600))
 	release, err := d.acquire(t.Context(), "live")
@@ -141,9 +149,11 @@ func TestHoldRootLeavesOtherWritersAlone(t *testing.T) {
 		}))
 	}
 	testutil.FailErr(t, "move root away", os.Rename(path, path+".away"))
-	if held, err := d.HoldRoot(t.Context(), "moved"); err == nil {
-		held.Release()
-		t.Fatal("held a root that is not there")
+	if held, err := d.HoldRoot(t.Context(), "moved"); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			held.Release()
+		}
+		t.Fatalf("holding a root that is not there: %v", err)
 	}
 	publish(4096)
 	testutil.FailErr(t, "return root", os.Rename(path+".away", path))

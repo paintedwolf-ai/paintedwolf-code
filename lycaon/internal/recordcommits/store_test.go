@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -89,7 +90,8 @@ func TestHeldCommitEndsAtItsDeadline(t *testing.T) {
 
 // Everything that ends a hold wakes the commit that waits for it, also when the
 // host never learned that its own write took effect. The deadline never comes
-// here, so a missed wake leaves the commit waiting.
+// here, so a missed wake leaves every goroutine of the bubble blocked, which
+// ends the test at once.
 func TestEndOfAHoldWakesTheWaitingCommit(t *testing.T) {
 	finish := func(verdict recordcommits.RootVerdict) func(*recordcommitstest.Bench, *recordcommits.Pending) {
 		return func(_ *recordcommitstest.Bench, p *recordcommits.Pending) {
@@ -113,27 +115,30 @@ func TestEndOfAHoldWakesTheWaitingCommit(t *testing.T) {
 			t.Run(end.name+"/"+fault.String(), func(t *testing.T) {
 				b := recordcommitstest.New(t, "s")
 				b.After = recordcommitstest.Never
-				held := make(chan struct{}, 1)
-				b.Faults.OnRollback = func() {
-					select {
-					case held <- struct{}{}:
-					default:
+				synctest.Test(t, func(t *testing.T) {
+					defer b.Close()
+					held := make(chan struct{}, 1)
+					b.Faults.OnRollback = func() {
+						select {
+						case held <- struct{}{}:
+						default:
+						}
 					}
-				}
-				b.Open()
-				_, pending := prepare(t, b, "s", "held")
-				done := make(chan error, 1)
-				go func() {
-					_, err := b.Store.Begin("s", "waiting", "worker").Commit(context.Background(), "waiting", finding("waiting"))
-					done <- err
-				}()
-				<-held
-				b.Faults.Arm(lastStep(end.name), fault)
-				end.run(b, pending)
-				testutil.FailErr(t, "waiting commit", <-done)
-				if got := b.Effects(recordcommitstest.Findings, ""); !slices.Equal(got, end.want) {
-					t.Fatalf("applied %v, want %v", got, end.want)
-				}
+					b.Open()
+					_, pending := prepare(t, b, "s", "held")
+					done := make(chan error, 1)
+					go func() {
+						_, err := b.Store.Begin("s", "waiting", "worker").Commit(context.Background(), "waiting", finding("waiting"))
+						done <- err
+					}()
+					<-held
+					b.Faults.Arm(lastStep(end.name), fault)
+					end.run(b, pending)
+					testutil.FailErr(t, "waiting commit", <-done)
+					if got := b.Effects(recordcommitstest.Findings, ""); !slices.Equal(got, end.want) {
+						t.Fatalf("applied %v, want %v", got, end.want)
+					}
+				})
 			})
 		}
 	}
