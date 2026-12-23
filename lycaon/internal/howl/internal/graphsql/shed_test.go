@@ -212,7 +212,7 @@ func TestRootsAnswerAloneInOneAccount(t *testing.T) {
 	testutil.FailErr(t, "bind another root", m.Bind("other", "other", &neighbour{account: s, rows: limited}, s))
 	for _, alias := range []string{"other", "main"} {
 		m.Begin(t.Context())
-		snap, err := m.Load(alias, []string{"calls"}, evidence.Scope{})
+		snap, err := m.Load(t.Context(), alias, []string{"calls"}, evidence.Scope{})
 		testutil.FailErr(t, "read "+alias, err)
 		if alias == "main" && len(snap.Tables["calls"]) != len(full.Tables["calls"]) {
 			t.Fatalf("after another root: %d calls, alone %d", len(snap.Tables["calls"]), len(full.Tables["calls"]))
