@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 e643df9d893c30dfeba8d65ad516833e2882ab93c1ec4ec5d7044e4b31f7ec46
+DDL SHA-256 ed3acdbec1c9f47f2214c90b2cf426fcb0f0ea7b5e37e23f1106a6d1e0ea0a02
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -616,13 +616,13 @@ CREATE TABLE decision_details(id TEXT NOT NULL PRIMARY KEY, question TEXT NOT NU
 ## records.workspaces
 
 ```sql
-CREATE TABLE workspaces(workspace_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, state TEXT NOT NULL, restorable INTEGER NOT NULL, origin_id TEXT, created_seq INTEGER NOT NULL);
+CREATE TABLE workspaces(workspace_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, state TEXT NOT NULL, restorable INTEGER NOT NULL, origin_id TEXT, created_at TEXT);
 ```
 
 ## records.workspace_origins
 
 ```sql
-CREATE TABLE workspace_origins(origin_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, result_ref TEXT, manifest_digest TEXT, root_ids TEXT);
+CREATE TABLE workspace_origins(origin_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, result_ref TEXT, root_ids TEXT);
 ```
 
 ## records.included_results
@@ -634,7 +634,7 @@ CREATE TABLE included_results(workspace_id TEXT NOT NULL, result_ref TEXT NOT NU
 ## records.promotion_order
 
 ```sql
-CREATE TABLE promotion_order(overlay_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, position INTEGER, order_kind TEXT, "after" TEXT, blocked_by TEXT, promotable INTEGER NOT NULL);
+CREATE TABLE promotion_order(overlay_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, position INTEGER, order_kind TEXT, "after" TEXT, "before" TEXT, blocked_by TEXT, promotable INTEGER NOT NULL, reason TEXT);
 ```
 
 ## records.overlay_overlaps

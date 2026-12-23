@@ -96,7 +96,7 @@ var compiled = []Relation{
 	{Name: OverlayPaths, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker_id", "path", "renamed_from"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"overlay_id", "worker_id", "root_id", "path", "change_kind", "renamed_from", "complete"}, Arguments: nil},
 	{Name: PathReservations, Database: "records", Kind: "coordination", Owner: "handoff", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path", "leg_label"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"path", "task_id", "leg_label"}, Arguments: nil},
 	{Name: Processes, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"name"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"pid", "ppid", "name", "state", "owned", "job_id", "started_at"}, Arguments: nil},
-	{Name: PromotionOrder, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"overlay_id", "task_id", "position", "order_kind", "after", "blocked_by", "promotable"}, Arguments: nil},
+	{Name: PromotionOrder, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"overlay_id", "task_id", "position", "order_kind", "after", "before", "blocked_by", "promotable", "reason"}, Arguments: nil},
 	{Name: Requirements, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "kind", "parent_id", "subject", "target", "state", "reason", "same_generation"}, Arguments: nil},
 	{Name: ReviewAssignments, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"assignment_id", "run_id", "work_id", "agent", "purpose", "job_status", "revision", "predecessor_job_ids"}, Arguments: nil},
 	{Name: ReviewRuns, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"run_id", "phase", "revision", "work_ids", "questions", "review_prerequisite"}, Arguments: nil},
@@ -127,8 +127,8 @@ var compiled = []Relation{
 	{Name: WorkflowPhases, Database: "records", Kind: "session", Owner: "workflows", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"run_id", "phase_id", "ordinal", "is_current", "terminal", "next_phase", "human_approval", "advances_automatically"}, Arguments: nil},
 	{Name: WorkflowRunDetails, Database: "records", Kind: "session", Owner: "workflows", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"pause_reason", "failure_message"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "workflow_id", "workflow_version", "current_phase", "parent_run_id", "revision", "pause_reason", "attach_policy", "blueprint_path", "start_message_id", "end_message_id", "failure_code", "failure_phase", "failure_stage", "failure_retryable", "failure_message"}, Arguments: nil},
 	{Name: Workflows, Database: "records", Kind: "coordination", Owner: "workflows", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"summary"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "source", "version", "name", "summary", "trigger", "topology", "initial_posture", "requires_agent", "requires_repo", "supports_blueprints", "report_enabled", "phases", "presets", "request", "parameters"}, Arguments: nil},
-	{Name: WorkspaceOrigins, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"origin_id", "task_id", "kind", "result_ref", "manifest_digest", "root_ids"}, Arguments: nil},
-	{Name: Workspaces, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"workspace_id", "task_id", "kind", "state", "restorable", "origin_id", "created_seq"}, Arguments: nil},
+	{Name: WorkspaceOrigins, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"origin_id", "task_id", "kind", "result_ref", "root_ids"}, Arguments: nil},
+	{Name: Workspaces, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"workspace_id", "task_id", "kind", "state", "restorable", "origin_id", "created_at"}, Arguments: nil},
 }
 
 // CalendarRow is one row of calendar.
@@ -573,12 +573,14 @@ type PromotionOrderRow struct {
 	Position   *int64
 	OrderKind  *string
 	After      *string
+	Before     *string
 	BlockedBy  *string
 	Promotable int64
+	Reason     *string
 }
 
 func (r PromotionOrderRow) values() []any {
-	return []any{r.OverlayId, text(r.TaskId), integer(r.Position), text(r.OrderKind), text(r.After), text(r.BlockedBy), r.Promotable}
+	return []any{r.OverlayId, text(r.TaskId), integer(r.Position), text(r.OrderKind), text(r.After), text(r.Before), text(r.BlockedBy), r.Promotable, text(r.Reason)}
 }
 func (r PromotionOrderRow) isUntrusted() bool { return false }
 
@@ -1213,16 +1215,15 @@ func (r WorkflowsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // WorkspaceOriginsRow is one row of workspace_origins.
 type WorkspaceOriginsRow struct {
-	OriginId       string
-	TaskId         *string
-	Kind           string
-	ResultRef      *string
-	ManifestDigest *string
-	RootIds        *string
+	OriginId  string
+	TaskId    *string
+	Kind      string
+	ResultRef *string
+	RootIds   *string
 }
 
 func (r WorkspaceOriginsRow) values() []any {
-	return []any{r.OriginId, text(r.TaskId), r.Kind, text(r.ResultRef), text(r.ManifestDigest), text(r.RootIds)}
+	return []any{r.OriginId, text(r.TaskId), r.Kind, text(r.ResultRef), text(r.RootIds)}
 }
 func (r WorkspaceOriginsRow) isUntrusted() bool { return false }
 
@@ -1234,11 +1235,11 @@ type WorkspacesRow struct {
 	State       string
 	Restorable  int64
 	OriginId    *string
-	CreatedSeq  int64
+	CreatedAt   *string
 }
 
 func (r WorkspacesRow) values() []any {
-	return []any{r.WorkspaceId, text(r.TaskId), r.Kind, r.State, r.Restorable, text(r.OriginId), r.CreatedSeq}
+	return []any{r.WorkspaceId, text(r.TaskId), r.Kind, r.State, r.Restorable, text(r.OriginId), text(r.CreatedAt)}
 }
 func (r WorkspacesRow) isUntrusted() bool { return false }
 
