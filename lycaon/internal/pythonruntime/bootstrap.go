@@ -43,6 +43,7 @@ type BootstrapConfig struct {
 	ScratchMount   string
 	ActivatePath   string
 	HTTPBridgePath string
+	DatabaseNamespace string
 }
 
 // BuildBootstrapArgv returns the isolated CPython argv (`python3 -I -B -c <bootstrap>`)
@@ -60,15 +61,16 @@ func BuildBootstrapArgv(cfg BootstrapConfig) ([]string, error) {
 // TrustedBootstrapSource renders the trusted Python bootstrap preamble for cfg.
 func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	inv := Invocation{
-		Mode:           cfg.Mode,
-		Code:           cfg.Code,
-		Script:         cfg.Script,
-		Module:         cfg.Module,
-		CLI:            cfg.CLI,
-		ConsoleEntry:   cfg.ConsoleEntry,
-		CWD:            cfg.CWD,
-		Args:           cfg.Args,
-		HTTPBridgePath: cfg.HTTPBridgePath,
+		DatabaseNamespace: cfg.DatabaseNamespace,
+		Mode:              cfg.Mode,
+		Code:              cfg.Code,
+		Script:            cfg.Script,
+		Module:            cfg.Module,
+		CLI:               cfg.CLI,
+		ConsoleEntry:      cfg.ConsoleEntry,
+		CWD:               cfg.CWD,
+		Args:              cfg.Args,
+		HTTPBridgePath:    cfg.HTTPBridgePath,
 	}
 	if err := inv.Validate(); err != nil {
 		return "", err
@@ -97,6 +99,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		Args           []string `json:"args"`
 		PackagesMount  string   `json:"packages_mount"`
 		ScratchMount   string   `json:"scratch_mount"`
+		DatabaseNamespace string `json:"database_namespace,omitempty"`
 		ActivatePath   string   `json:"activate_path,omitempty"`
 		HTTPBridgePath string   `json:"http_bridge_path,omitempty"`
 	}{
@@ -111,6 +114,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		Args:           cfg.Args,
 		PackagesMount:  pkgMount,
 		ScratchMount:   scratch,
+		DatabaseNamespace: inv.DatabaseNamespace,
 		ActivatePath:   activatePath,
 		HTTPBridgePath: inv.HTTPBridgePath,
 	}
@@ -385,6 +389,8 @@ def _pw_bootstrap():
     cfg = json.loads(%[1]q)
     for _k in ("%[3]s",):
         os.environ.pop(_k, None)
+    if cfg.get("database_namespace"):
+        os.environ[cfg["database_namespace"]] = "@" + cfg["database_namespace"]
     scratch = cfg["scratch_mount"]
     for _k in ("%[4]s",):
         os.environ[_k] = scratch

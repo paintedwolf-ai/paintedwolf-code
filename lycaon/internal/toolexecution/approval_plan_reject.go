@@ -111,6 +111,7 @@ func (e *Approvals) rejectBlockedDecision(
 		return err
 	}
 	e.recordToolDenied(ctx, eval, decision, approval)
+	reject.BeforeEffect = true
 	return e.Rejections.rejectBeforeInvoke(ctx, eval.ToolName, eval.ProfileID, eval.ToolArgs, reject)
 }
 

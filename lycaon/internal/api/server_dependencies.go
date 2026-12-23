@@ -164,6 +164,7 @@ type WorkflowDependencies struct {
 	Blueprints         *blueprint.Manager
 	Orchestrator       orchestration.Orchestrator
 	Workers            worker.WorkerQueue
+	Tasks              worker.WorkerTasks
 	WorkerCancel       *worker.CancelService
 	Board              *board.SnapshotBuilder
 	RepoSetCache       *git.RepoSetCache
