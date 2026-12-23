@@ -74,11 +74,18 @@ func newWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    f.queue.ReleaseAdmitted,
 	}
-	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{Ops: f.ops, Queue: f.queue, Plan: plantest.New(t, plantest.Deps(f.records))}))
+	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{Ops: f.ops, Queue: f.queue, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt}))
 	return f
 }
 
 // deliver runs one round on jobID to a complete report.
+
+func testComposePrompt(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+	if task != nil && task.Prompt != "" {
+		return task.Prompt, nil
+	}
+	return brief.Goal, nil
+}
 func (f *workerToolsFixture) deliver(t *testing.T, jobID string) { f.deliverWith(t, jobID, "") }
 
 // deliverWith delivers a round whose changes published checkpoint; a
@@ -168,6 +175,36 @@ func TestInstructWorkerStartsTheNextRoundOnce(t *testing.T) {
 	}
 	if n := countJobs(t, f.db); n != 2 {
 		t.Fatalf("jobs = %d, want 2", n)
+	}
+}
+
+func TestInstructWorkerWithNewBriefPassesUpdatedCharter(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	f.deliver(t, "job-1")
+	var gotCharter api.WorkerTaskCharter
+	var gotInstructions string
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register", RegisterWorkerTools(reg, WorkerToolDeps{
+		Ops: f.ops, Queue: f.queue, Plan: plantest.New(t, plantest.Deps(f.records)),
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+			gotCharter = brief
+			gotInstructions = task.Prompt
+			return brief.Goal + "\n\n" + task.Prompt, nil
+		},
+	}))
+	args := map[string]any{
+		"worker":       "surveyor",
+		"brief":        "Audit error handling paths",
+		"instructions": "Start with parser.go",
+	}
+	_, err := reg.Run(t.Context(), InstructWorkerTool, args, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-brief-1"},
+		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	})
+	testutil.FailErr(t, "instruct with brief", err)
+	if gotCharter.Goal != "Audit error handling paths" || gotInstructions != "Start with parser.go" {
+		t.Fatalf("got charter=%+v instructions=%q", gotCharter, gotInstructions)
 	}
 }
 
@@ -416,7 +453,7 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
-		Plan: plantest.New(t, plantest.Deps(f.records)),
+		Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
 	}))
 	args := map[string]any{"agent_type": "repo-researcher", "name": "scout", "scope": map[string]any{"mode": "read"},
 		"brief": map[string]any{"goal": "Map the parser", "done_when": []any{"Entry points listed"}}}
@@ -601,7 +638,7 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	f.ops.Accounted = func(_ string, jobs []string) { accounted = append(accounted, jobs...) }
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(),
-		WorkerRecords: f.records, Reviews: f.ops, Plan: plantest.New(t, plantest.Deps(f.records)),
+		WorkerRecords: f.records, Reviews: f.ops, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
 	}))
 	review := func(call, handle string, extra map[string]any) error {
 		args := map[string]any{"agent_type": "repo-researcher", "name": "checker-" + call, "scope": map[string]any{"mode": "read"},

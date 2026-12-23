@@ -76,7 +76,10 @@ func (e *turnContextAssembler) workerRoundInject(ctx context.Context, sess *api.
 	if err != nil || !ok {
 		return api.Message{}, false, err
 	}
-	block := inject.RenderWorkerRoundBlock(ctx, e.deps.Injects, sess.ID, delivery.Frame)
+	block, err := inject.RenderWorkerRoundBlock(ctx, e.deps.Injects, sess.ID, delivery.Frame)
+	if err != nil {
+		return api.Message{}, false, err
+	}
 	if block.Header == "" {
 		return api.Message{}, false, nil
 	}

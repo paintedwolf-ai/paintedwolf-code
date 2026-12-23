@@ -674,6 +674,18 @@ anchors:
         has_needs_reply: { type: bool, required: true }
         more: { type: bool, required: true }
 
+  - id: inject.worker_charter
+    title: Worker charter inject
+    description: >-
+      A worker's standing brief and optional coordinator supplement, rendered
+      through the pack's shared charter template.
+    trigger_class: assembly_inject
+    surface: agent
+    planes: [inform]
+    envelope:
+      vars:
+        charter: { type: "object[]", required: true }
+
   - id: inject.worker_round
     title: Worker round inject
     description: >-

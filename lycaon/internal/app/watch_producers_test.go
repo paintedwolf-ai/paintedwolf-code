@@ -1137,7 +1137,8 @@ func TestBuildRoundOpeningNamesCarriedSubscriptions(t *testing.T) {
 	if len(frame.Frame.CarriedSubscriptions) != 1 || frame.Frame.CarriedSubscriptions[0] != sub.Handle {
 		t.Fatalf("expected RoundFrame.CarriedSubscriptions [%s], got %+v", sub.Handle, frame.Frame.CarriedSubscriptions)
 	}
-	block := inject.RenderWorkerRoundBlock(t.Context(), built.Workers.InjectRenderer, childID, frame.Frame)
+	block, err := inject.RenderWorkerRoundBlock(t.Context(), built.Workers.InjectRenderer, childID, frame.Frame)
+	testutil.FailErr(t, "render round 2 opening", err)
 	if !strings.Contains(block.Header, sub.Handle) {
 		t.Fatalf("expected round 2 opening to name live subscription %s, got %q", sub.Handle, block.Header)
 	}

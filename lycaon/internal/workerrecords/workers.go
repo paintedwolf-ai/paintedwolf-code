@@ -667,6 +667,11 @@ func normalizeCharter(charter api.WorkerTaskCharter) api.WorkerTaskCharter {
 	charter.DoneWhen = trimStringSlice(charter.DoneWhen)
 	charter.ContextRefs = trimStringSlice(charter.ContextRefs)
 	charter.SharedContext = strings.TrimSpace(charter.SharedContext)
+	if charter.Supplement != nil {
+		supp := normalizeCharter(*charter.Supplement)
+		supp.Supplement = nil
+		charter.Supplement = &supp
+	}
 	return charter
 }
 

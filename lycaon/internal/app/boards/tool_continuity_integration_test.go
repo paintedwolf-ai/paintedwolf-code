@@ -381,6 +381,9 @@ func setupProdBatchFixture(t *testing.T) *prodBatchFixture {
 		Queue:   services.Queue,
 		Workers: worker.DefaultWorkersConfig(),
 		Plan:    plantest.New(t, plantest.Deps(records)),
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+			return brief.Goal, nil
+		},
 	}))
 
 	instDef, ok := reg.Definition(worker.InstructWorkerTool)

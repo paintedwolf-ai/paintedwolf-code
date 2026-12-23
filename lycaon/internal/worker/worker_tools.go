@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workeridentity"
@@ -43,8 +42,8 @@ type WorkerToolDeps struct {
 // RegisterWorkerTools registers instruct_worker, shelve_overlay and
 // worker_history.
 func RegisterWorkerTools(reg *tools.DefaultRegistry, deps WorkerToolDeps) error {
-	if reg == nil || deps.Ops == nil || deps.Queue == nil || deps.Plan == nil {
-		return fmt.Errorf("registry, worker operations, queue and plan required")
+	if reg == nil || deps.Ops == nil || deps.Queue == nil || deps.Plan == nil || deps.ComposePrompt == nil {
+		return fmt.Errorf("registry, worker operations, queue, plan and compose prompt required")
 	}
 	for name, h := range map[string]tools.ToolHandler{
 		InstructWorkerTool: instructWorkerHandler(deps),
@@ -143,11 +142,9 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		if job.AgentType != "" {
 			agent, mode = job.AgentType, job.ScopeMode
 		}
-		prompt := job.Instructions
 		charter := w.Charter
 		if job.Goal != "" {
 			charter = api.WorkerTaskCharter{Goal: job.Goal}
-			prompt = spawn.FormatCharter(charter) + "\n\n" + job.Instructions
 		}
 		// A worker started without a charter works toward its instruction.
 		if charter.Goal == "" {
@@ -186,7 +183,7 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			ParentSessionID:  w.SessionID,
 			ChildSessionID:   w.ChildSessionID,
 			AgentType:        agent,
-			Prompt:           prompt,
+			Prompt:           job.Instructions,
 			Brief:            charter.Goal,
 			Scope:            taskScope,
 			Files:            append([]string(nil), w.Files...),
@@ -210,14 +207,12 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 				return "", "", err
 			}
 		}
-		if deps.ComposePrompt != nil {
-			task.Prompt = job.Instructions
-			composed, err := deps.ComposePrompt(ctx, tctx, agent, charter, &task)
-			if err != nil {
-				return "", "", err
-			}
-			task.Prompt = composed
+		task.Prompt = job.Instructions
+		composed, err := deps.ComposePrompt(ctx, tctx, agent, charter, &task)
+		if err != nil {
+			return "", "", err
 		}
+		task.Prompt = composed
 		id, err := deps.Queue.Enqueue(ctx, task)
 		if err != nil {
 			return "", "", err

@@ -39,5 +39,6 @@ templates:
   scan-guidance-ephemeral: structural_inject
   synthesis-evidence: structural_inject
   view-context: structural_inject
+  worker-charter: structural_inject
   worker-messages: structural_inject
   worker-round: structural_inject

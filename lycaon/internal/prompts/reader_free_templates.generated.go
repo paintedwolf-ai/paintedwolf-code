@@ -41,6 +41,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"utility/worker-result-system":      readerfactspec.ReaderFreeKind("utility"),
 	"utility/worker-result-user":        readerfactspec.ReaderFreeKind("utility"),
 	"view-context":                      readerfactspec.ReaderFreeKind("structural_inject"),
+	"worker-charter":                    readerfactspec.ReaderFreeKind("structural_inject"),
 	"worker-messages":                   readerfactspec.ReaderFreeKind("structural_inject"),
 	"worker-round":                      readerfactspec.ReaderFreeKind("structural_inject"),
 }
