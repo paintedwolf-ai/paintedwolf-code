@@ -11,13 +11,8 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-type Evidence interface {
-	SessionUntrustedContentResult(ctx context.Context, sessionID string) (bool, error)
-}
-
 type Projector struct {
 	Workflows *workflow.RunManager
-	Evidence  Evidence
 	Sessions  *session.Host
 	Watches   *watch.Store
 }
@@ -26,7 +21,6 @@ type Projector struct {
 func New(p Projector) Projector {
 	httpio.RequireDependencies("sessionview",
 		httpio.Required{Name: "Sessions", Present: p.Sessions != nil},
-		httpio.Required{Name: "Evidence", Present: p.Evidence != nil},
 		httpio.Required{Name: "Workflows", Present: p.Workflows != nil},
 	)
 	return p
@@ -39,9 +33,6 @@ func (s *Projector) EnrichSession(ctx context.Context, sess *wire.Session) error
 		return nil
 	}
 	var err error
-	if sess.UntrustedContent, err = s.Evidence.SessionUntrustedContentResult(ctx, sess.ID); err != nil {
-		return err
-	}
 	if sess.PromptPending, err = s.Sessions.Runner.SubmissionState.PromptPending(ctx, sess.ID); err != nil {
 		return err
 	}
