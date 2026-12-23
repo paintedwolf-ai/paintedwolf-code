@@ -681,7 +681,7 @@ CREATE TABLE IF NOT EXISTS source_mutations (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK (kind IN (
         -- codegen:SourceMutationKind:start
-        'write', 'batch_write', 'create', 'rename', 'copy', 'delete', 'restore'
+        'write', 'batch_write', 'create', 'rename', 'copy', 'delete', 'restore', 'mode'
         -- codegen:SourceMutationKind:end
     )),
     input_digest TEXT NOT NULL,
@@ -712,7 +712,7 @@ CREATE TABLE IF NOT EXISTS source_history_entries (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK (kind IN (
         -- codegen:SourceHistoryKind:start
-        'create', 'rename', 'move', 'copy', 'trash', 'delete'
+        'create', 'rename', 'move', 'copy', 'trash', 'delete', 'mode'
         -- codegen:SourceHistoryKind:end
     )),
     state TEXT NOT NULL CHECK (state IN (

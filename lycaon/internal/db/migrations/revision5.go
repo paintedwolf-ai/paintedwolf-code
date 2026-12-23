@@ -33,7 +33,7 @@ func Revision5() Step {
 		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(),
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
 		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
-		sqlPart(gitTransitionActorSQL, recoveryStorageWriteBytes))
+		sqlPart(gitTransitionActorSQL, recoveryStorageWriteBytes), SourceModeChanges())
 }
 
 func composeStep(step Step, parts ...Part) Step {

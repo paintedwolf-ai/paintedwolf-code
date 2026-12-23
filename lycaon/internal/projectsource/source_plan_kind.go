@@ -20,6 +20,7 @@ const (
 	sourcePlanRename     = sourcePlanKind(db.SourceMutationKindRename)
 	sourcePlanDelete     = sourcePlanKind(db.SourceMutationKindDelete)
 	sourcePlanRestore    = sourcePlanKind(db.SourceMutationKindRestore)
+	sourcePlanMode       = sourcePlanKind(db.SourceMutationKindMode)
 )
 
 // sourcePlanTraits declares what a plan kind records.
@@ -43,6 +44,7 @@ var sourcePlanKinds = map[db.SourceMutationKind]sourcePlanTraits{
 	db.SourceMutationKindRename:     {op: api.SourceChangeOpRename, lifecycle: true, history: true},
 	db.SourceMutationKindDelete:     {op: api.SourceChangeOpDelete, lifecycle: true, history: true, recovery: true},
 	db.SourceMutationKindRestore:    {op: api.SourceChangeOpCreate, lifecycle: true, recovery: true},
+	db.SourceMutationKindMode:       {op: api.SourceChangeOpWrite, history: true},
 }
 
 func (k sourcePlanKind) traits() sourcePlanTraits { return sourcePlanKinds[db.SourceMutationKind(k)] }

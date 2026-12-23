@@ -52,6 +52,9 @@ func sourceFailureLeavesInput(plan *sourceMutationPlan) bool {
 		}
 		_, err = os.Lstat(plan.ToAbs)
 		return os.IsNotExist(err)
+	case sourcePlanMode:
+		mode, err := sourceFileMode(plan.AbsPath)
+		return err == nil && mode == plan.Mode.From
 	case sourcePlanDelete:
 		// The deletion may already have removed its input.
 		return false

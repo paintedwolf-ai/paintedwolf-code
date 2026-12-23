@@ -100,6 +100,7 @@ type sourceMutationPlan struct {
 	HistoryEntryID        string               `json:"history_entry_id,omitempty"`
 	BeforeMode            os.FileMode          `json:"-"`
 	HistoryTransition     string               `json:"history_transition,omitempty"`
+	Mode                  *sourceModeChange    `json:"mode,omitempty"`
 	CreateParents         bool                 `json:"create_parents,omitempty"`
 	Writes                []sourceMutationPlan `json:"writes,omitempty"`
 	Response              json.RawMessage      `json:"response"`

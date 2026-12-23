@@ -11,3 +11,4 @@ values:
   - id: copy
   - id: delete
   - id: restore
+  - id: mode

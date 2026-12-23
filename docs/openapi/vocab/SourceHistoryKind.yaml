@@ -10,3 +10,4 @@ values:
   - id: copy
   - id: trash
   - id: delete
+  - id: mode

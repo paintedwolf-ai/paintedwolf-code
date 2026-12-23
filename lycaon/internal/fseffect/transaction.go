@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 var (
@@ -17,6 +19,8 @@ var (
 	// ErrSymlink marks a path component that would require symlink traversal.
 	// Reads follow links only while every hop remains inside the root.
 	ErrSymlink = errors.New("filesystem effect refuses symlink traversal")
+	// ErrHardLinked marks a file whose other names a metadata change would reach.
+	ErrHardLinked = errors.New("filesystem effect refuses a hard-linked file")
 	// ErrPostcondition means committed bytes differ from the staged stream.
 	ErrPostcondition = errors.New("filesystem effect postcondition failed")
 	// ErrUnsupported means the host lacks the descriptor-relative implementation.
@@ -95,6 +99,23 @@ type ModeUpdateRequest struct {
 type ModeUpdateResult struct {
 	Before os.FileMode
 	After  os.FileMode
+}
+
+// RequireSingleName refuses metadata changes to a file with several hard links.
+// Metadata belongs to the inode, which its other names share unseen.
+func RequireSingleName(loc Location) error {
+	info, err := os.Lstat(filepath.Join(loc.Root, loc.Rel))
+	if err != nil {
+		return err
+	}
+	return requireSingleName(info)
+}
+
+func requireSingleName(info os.FileInfo) error {
+	if info.Mode().IsRegular() && fspath.ObserveFile(info).Links > 1 {
+		return ErrHardLinked
+	}
+	return nil
 }
 
 func resolveModeUpdate(

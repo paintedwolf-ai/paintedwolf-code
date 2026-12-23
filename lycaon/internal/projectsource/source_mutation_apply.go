@@ -31,6 +31,8 @@ func applySourceMutation(ctx context.Context, plan *sourceMutationPlan) error {
 		return applySourceRename(plan)
 	case "batch_write":
 		return applySourceBatchWrite(ctx, plan)
+	case sourcePlanMode:
+		return applySourceMode(plan)
 	default:
 		return fmt.Errorf("unknown source mutation kind %q", plan.Kind)
 	}
@@ -95,6 +97,12 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 			return err
 		}
 		return requireSourceFingerprint(ctx, plan.ToAbs, plan.TreeSHA, memory)
+	case sourcePlanMode:
+		mode, err := sourceFileMode(plan.AbsPath)
+		if err != nil || mode != plan.Mode.To {
+			return ErrSourceMutationDiverged
+		}
+		return nil
 	case "delete":
 		if !plan.DeleteStarted {
 			return ErrSourceMutationDiverged

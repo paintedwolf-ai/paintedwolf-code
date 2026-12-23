@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/outsideaccess"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/project"
@@ -420,6 +421,8 @@ func (s *Workspace) WriteProjectSourceError(w http.ResponseWriter, r *http.Reque
 		s.responses.Fail(w, wire.ApiErrorCodeSourceWriteConflict, "file changed on disk since it was loaded")
 	case errors.Is(err, projectsource.ErrSourceWriteTooLarge):
 		s.responses.Fail(w, wire.ApiErrorCodeSourceContentTooLarge, "content exceeds the 4 MiB editor cap")
+	case errors.Is(err, fseffect.ErrHardLinked):
+		s.responses.Fail(w, wire.ApiErrorCodeSourcePermissionChangeFailed, "the file has other names that a permission change would reach")
 	case errors.Is(err, projectsource.ErrSourcePermissionChange):
 		s.responses.Fail(w, wire.ApiErrorCodeSourcePermissionChangeFailed, "host filesystem refused the permission change")
 	default:
