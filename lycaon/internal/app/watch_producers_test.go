@@ -1036,21 +1036,23 @@ func TestBindWorkerOutcomeWatchesFaultInjectionRetiresNothingAndRetries(t *testi
 		t.Fatalf("expected subscription %s still live on job-fault-1 after read fault, got %+v", sub.Handle, liveR1)
 	}
 
-	// Fault 2: TransferJobWatches write error must fail delivery and retire nothing.
-	_, err = database.ExecContext(t.Context(), `CREATE TRIGGER fail_watch_transfer
-		BEFORE UPDATE ON watch_registrations
-		BEGIN SELECT RAISE(ABORT, 'injected transfer write fault'); END`)
-	testutil.FailErr(t, "inject transfer fault", err)
-	err = bridge.OnWorkerComplete(t.Context(), "job-fault-1", api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)})
-	_, dropErr := database.ExecContext(t.Context(), `DROP TRIGGER fail_watch_transfer`)
-	testutil.FailErr(t, "drop transfer fault", dropErr)
-	if err == nil {
-		t.Fatal("expected OnWorkerComplete to fail when TransferJobWatches write fails")
-	}
-	liveR1, err = ws.LiveSubscriptionHandles(t.Context(), r1Owner)
-	testutil.FailErr(t, "live handles after transfer fault", err)
-	if len(liveR1) != 1 || liveR1[0] != sub.Handle {
-		t.Fatalf("expected subscription %s still live on job-fault-1 after transfer fault, got %+v", sub.Handle, liveR1)
+	// Fault 2: a failed write anywhere in the hand-over, its event included, must fail delivery and move nothing.
+	for _, write := range []string{"UPDATE ON watch_registrations", "INSERT ON watch_project_sequences"} {
+		_, err = database.ExecContext(t.Context(), `CREATE TRIGGER fail_watch_transfer
+			BEFORE `+write+`
+			BEGIN SELECT RAISE(ABORT, 'injected transfer write fault'); END`)
+		testutil.FailErr(t, "inject transfer fault on "+write, err)
+		err = bridge.OnWorkerComplete(t.Context(), "job-fault-1", api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)})
+		_, dropErr := database.ExecContext(t.Context(), `DROP TRIGGER fail_watch_transfer`)
+		testutil.FailErr(t, "drop transfer fault on "+write, dropErr)
+		if err == nil {
+			t.Fatalf("OnWorkerComplete succeeded although %s failed", write)
+		}
+		liveR1, err = ws.LiveSubscriptionHandles(t.Context(), r1Owner)
+		testutil.FailErr(t, "live handles after transfer fault", err)
+		if len(liveR1) != 1 || liveR1[0] != sub.Handle {
+			t.Fatalf("after %s failed, job-fault-1 holds %+v, want %s", write, liveR1, sub.Handle)
+		}
 	}
 
 	// Retry completes the transfer to job-fault-2.
@@ -1067,7 +1069,7 @@ func TestBindWorkerOutcomeWatchesFaultInjectionRetiresNothingAndRetries(t *testi
 		BEGIN SELECT RAISE(ABORT, 'injected retire write fault'); END`)
 	testutil.FailErr(t, "inject retire fault", err)
 	err = bridge.OnWorkerComplete(t.Context(), "job-fault-2", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
-	_, dropErr = database.ExecContext(t.Context(), `DROP TRIGGER fail_watch_retire`)
+	_, dropErr := database.ExecContext(t.Context(), `DROP TRIGGER fail_watch_retire`)
 	testutil.FailErr(t, "drop retire fault", dropErr)
 	if err == nil {
 		t.Fatal("expected OnWorkerComplete to fail when RetireOwner write fails")
