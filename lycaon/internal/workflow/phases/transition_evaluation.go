@@ -382,6 +382,11 @@ func transitionWays(manifest workflowdef.Manifest, run *api.WorkflowRun, request
 			if edgeID != "" && edge.ID != edgeID || target != "" && edge.To != target {
 				continue
 			}
+			// An edge this actor can never take, nor ask a person to, is no
+			// route to the target.
+			if edgeID == "" && !edgeReachableBy(*edge, request.Actor) {
+				continue
+			}
 			_, declared := manifest.PhaseByID(edge.To)
 			ways = append(ways, transitionWay{target: edge.To, edge: edge, found: declared})
 		}
@@ -393,6 +398,10 @@ func transitionWays(manifest workflowdef.Manifest, run *api.WorkflowRun, request
 		return []transitionWay{{target: target}}
 	}
 	return ways
+}
+
+func edgeReachableBy(edge workflowdef.PhaseTransitionDef, actor string) bool {
+	return workflowdef.TransitionActorAllowed(edge, actor) || workflowdef.TransitionActorAllowed(edge, workflowdef.TransitionActorHuman)
 }
 
 // checks verifies that the route exists and that the actor may take it.
