@@ -60,6 +60,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if err != nil {
 		return nil, err
 	}
+	r.nameChats(before)
 	if before.IsDraft {
 		return nil, ErrDraftRootImmutable
 	}
@@ -123,6 +124,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err != nil {
 		return nil, err
 	}
+	r.nameChats(before)
 	if before.IsDraft {
 		return nil, ErrDraftRootImmutable
 	}
@@ -280,6 +282,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	if err != nil {
 		return nil, err
 	}
+	r.nameChats(before)
 	if before.IsDraft {
 		return nil, ErrDraftRootImmutable
 	}

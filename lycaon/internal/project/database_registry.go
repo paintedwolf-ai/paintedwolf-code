@@ -119,6 +119,7 @@ func (d *databaseRegistry) observe(ctx context.Context, p *Project) ([]observedR
 // holds the project's folder lock.
 func (d *databaseRegistry) inventory(p *Project, observed []observedRoot) (workspace.Inventory, error) {
 	r := d.registry
+	r.nameChats(p)
 	names := r.databases.session(p.ID, d.scope.Session)
 	if names.blocked {
 		return workspace.Inventory{}, workspace.ErrUnavailable
@@ -152,20 +153,21 @@ func (r *SQLRegistry) assignmentReserved(id string) map[string]struct{} {
 	return r.databases.reserved(id, r.retiredVariables(id))
 }
 
-// RestoreDatabaseSessions reserves every chat's database name before the first
-// change after a restart.
+// RestoreDatabaseSessions reloads the names chats use for their databases.
 func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
-	return r.databases.restoreSessions(ctx, r.db, func(id string) (workspace.Inventory, error) {
-		p, err := r.Get(ctx, id)
-		if err != nil {
-			return workspace.Inventory{}, err
-		}
-		inv := workspace.Inventory{Retired: r.retiredVariables(p.ID)}
-		for _, root := range p.Roots {
-			inv.Roots = append(inv.Roots, workspace.Root{ID: root.ID, Label: root.Label, Variable: root.Variable})
-		}
-		return inv, nil
-	})
+	return r.databases.restoreSessions(ctx, r.db)
+}
+
+// nameChats names the restored chats that have no database name yet. A chat's
+// name may not repeat a folder's, and p is the last reading before any folder
+// changes, so no change can take a name a chat already uses. The caller holds
+// the project's folder lock.
+func (r *SQLRegistry) nameChats(p *Project) {
+	inv := workspace.Inventory{Retired: r.retiredVariables(p.ID)}
+	for _, root := range p.Roots {
+		inv.Roots = append(inv.Roots, workspace.Root{ID: root.ID, Label: root.Label, Variable: root.Variable})
+	}
+	r.databases.nameChats(p.ID, inv.AvailableNamespace())
 }
 
 func (r *SQLRegistry) RestoreDatabaseNamespace(id, session, name string) {

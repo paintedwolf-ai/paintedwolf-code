@@ -309,6 +309,7 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if err != nil {
 		return nil, nil, err
 	}
+	r.nameChats(p)
 	root, err := DraftPromotionRoot(p)
 	if err != nil {
 		return nil, nil, err
