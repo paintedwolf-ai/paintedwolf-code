@@ -39,6 +39,7 @@ const engineInternal = "github.com/lycaon/lycaon/internal/"
 func descriptorOpeningOrder() []invariants.Invariant {
 	var rules []invariants.Invariant
 	for _, door := range []admissionDoor{
+		{"pathnotice", "kernel.add", "descriptors.TryAcquire", "os.OpenFile"},
 		{"scratch", "backingStore.open", "descriptors.TryAcquire", "scratch.OpenAnonymous"},
 		{"sourcecatalog", "newStructuralScanDirectoryCache", "descriptors.TryAcquire", "sourcecatalog.openStructuralScanCacheRootFile"},
 		{"sourcecatalog", "structuralScanDirectoryCache.remember", "descriptors.TryAcquire", "sourcecatalog.duplicateStructuralScanDirectoryFile"},
@@ -64,6 +65,11 @@ func descriptorOpeningOrder() []invariants.Invariant {
 		{"descriptors", "Controller.Dial", "descriptors.TryAcquire", "descriptors.next"},
 	} {
 		switch door.dir {
+		case "pathnotice":
+			// Linux follows every path through one admitted descriptor.
+			if runtime.GOOS != "darwin" {
+				continue
+			}
 		case "hostpower", "gitexec", "confine", "confine/linuxsandbox/sessionipc":
 			if runtime.GOOS != "linux" {
 				continue
