@@ -27,7 +27,7 @@ func (w flaggedWorkspace) Validate(context.Context) error {
 func (w flaggedWorkspace) Read(ctx context.Context, f graph.File) ([]byte, error) {
 	return w.files.Read(ctx, f)
 }
-func (w flaggedWorkspace) Files(context.Context) ([]graph.File, error) {
+func (w flaggedWorkspace) Files(_ context.Context, _ graph.Reads) ([]graph.File, error) {
 	var out []graph.File
 	for _, p := range slices.Sorted(maps.Keys(w.files)) {
 		b := []byte(w.files[p])

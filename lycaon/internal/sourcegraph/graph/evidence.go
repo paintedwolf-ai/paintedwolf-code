@@ -6,7 +6,7 @@ import (
 	"slices"
 )
 
-var semantic = []string{"nodes", "definitions", "refs", "imports", packageRelation, "calls", "unresolved_calls", "call_candidates", "parameters", "arguments", "returns", "edges"}
+var semantic = []string{"nodes", "definitions", "refs", "imports", "calls", "unresolved_calls", "call_candidates", "parameters", "arguments", "returns", "edges"}
 var historical = []string{"comparison", "changes", "base_calls", "definition_pairs", "changed_values"}
 
 type scope struct{ path, relation string }

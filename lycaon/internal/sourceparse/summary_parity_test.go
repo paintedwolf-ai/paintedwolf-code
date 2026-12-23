@@ -78,8 +78,8 @@ type extraFileView struct {
 	extra graph.File
 }
 
-func (v extraFileView) Files(ctx context.Context) ([]graph.File, error) {
-	files, err := v.workspace.Files(ctx)
+func (v extraFileView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
+	files, err := v.workspace.Files(ctx, reads)
 	if err != nil {
 		return nil, err
 	}

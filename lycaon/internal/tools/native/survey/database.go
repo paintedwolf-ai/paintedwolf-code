@@ -34,8 +34,10 @@ type DatabaseView struct {
 	Memory        *toolcontract.ProgramMemory
 	Capture       func(context.Context, string) (sourceview.InventoryCapture, error)
 	// MaxFiles overrides graph.MaxFiles when positive.
-	MaxFiles           int
-	files              map[string]*databaseCapture
+	MaxFiles int
+	files    map[string]*databaseCapture
+	// reads is the filter that the graph lists with.
+	reads              graph.Reads
 	held               *heldText
 	loaded             bool
 	narrow             map[string]error
@@ -178,7 +180,8 @@ func (v *DatabaseView) Validate(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (v *DatabaseView) Files(ctx context.Context) ([]graph.File, error) {
+func (v *DatabaseView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
+	v.reads = reads
 	if v.loaded {
 		return v.inventory(ctx)
 	}
@@ -187,7 +190,8 @@ func (v *DatabaseView) Files(ctx context.Context) ([]graph.File, error) {
 
 // FilesAt receives planner-proven paths, never a glob. Prune siblings before
 // capture and retain the same draft revisions for later statements.
-func (v *DatabaseView) FilesAt(ctx context.Context, names ...string) ([]graph.File, error) {
+func (v *DatabaseView) FilesAt(ctx context.Context, reads graph.Reads, names ...string) ([]graph.File, error) {
+	v.reads = reads
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -222,12 +226,13 @@ func (v *DatabaseView) FilesAt(ctx context.Context, names ...string) ([]graph.Fi
 
 // FilesUnder lists admitted files matching an ASCII case-insensitive path
 // prefix, pruning directories that cannot hold a match, up to the file cap.
-func (v *DatabaseView) FilesUnder(ctx context.Context, prefix string) ([]graph.File, error) {
+func (v *DatabaseView) FilesUnder(ctx context.Context, reads graph.Reads, prefix string) ([]graph.File, error) {
+	v.reads = reads
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if prefix == "" {
-		return v.Files(ctx)
+		return v.Files(ctx, reads)
 	}
 	key := asciiLower(prefix)
 	if cached, ok := v.prefixes[key]; ok {
@@ -389,7 +394,7 @@ func (v *DatabaseView) admitEntry(e sourcecatalog.Entry) (bool, sourcecatalog.Wa
 	if !v.ignored.AdmitFile(e.Path, "") || !fs.FileMode(e.Mode).IsRegular() {
 		return false, sourcecatalog.WalkSkip
 	}
-	return databaseFileName(e.Path), sourcecatalog.WalkContinue
+	return v.reads(e.Path), sourcecatalog.WalkContinue
 }
 
 func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, drafts map[string]tools.EditorDocumentState) scanCollection {

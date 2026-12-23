@@ -19,17 +19,16 @@ type manifestReader struct {
 	// also decide the qualified names of definitions.
 	binding bool
 	// read is nil when the presence of the file is all it says.
-	read func(l sourceLayout, name, digest string, data []byte) bool
+	read func(l sourceLayout, name string, data []byte) bool
 }
 
 // manifests names the files that decide how a language's modules are named, by
-// base name or, below a directory of a fixed name, by both. This is the one list of them: a view lists them beside the source
-// files, and the layout reads them.
+// base name or, below a directory of a fixed name, by both.
 var manifests = map[string]manifestReader{
-	"go.mod": {"go", true, func(l sourceLayout, name, digest string, data []byte) bool {
-		return l.golang.readModule(name, digest, data)
+	"go.mod": {"go", true, func(l sourceLayout, name string, data []byte) bool {
+		return l.golang.readModule(name, data)
 	}},
-	"go.work": {"go", true, func(l sourceLayout, name, _ string, data []byte) bool {
+	"go.work": {"go", true, func(l sourceLayout, name string, data []byte) bool {
 		return l.golang.readWorkspace(name, data)
 	}},
 	goVendored: {"go", true, nil},
@@ -44,8 +43,7 @@ func manifestOf(name string) (manifestReader, bool) {
 	return m, ok
 }
 
-// IsManifest reports whether a view lists name although no grammar reads it.
-func IsManifest(name string) bool {
+func isManifest(name string) bool {
 	_, ok := manifestOf(name)
 	return ok
 }
@@ -102,7 +100,7 @@ func (s *Source) readManifest(ctx context.Context, l sourceLayout, m manifestRea
 	case err != nil:
 		return "", err
 	}
-	if !m.read(l, f.Path, f.Digest, data) {
+	if !m.read(l, f.Path, data) {
 		rollbackSlice(dst, mark)
 		return "parse_error", nil
 	}

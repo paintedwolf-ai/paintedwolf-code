@@ -19,7 +19,7 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 	if !ok {
 		return missingBase(out)
 	}
-	view, err := h.Base(ctx)
+	view, err := h.Base(ctx, ReadsPath)
 	if errors.Is(err, ErrRevoked) {
 		return err
 	}

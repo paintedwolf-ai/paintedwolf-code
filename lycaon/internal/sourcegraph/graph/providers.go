@@ -206,12 +206,6 @@ func capability(lang, rel string) (string, string, string) {
 // enumeration alone, before unbound import forms are counted.
 func enumerated(lang, rel string) (string, string, string) {
 	d := providers[lang]
-	if rel == packageRelation {
-		if p, ok := packageProviders[lang]; ok {
-			return p.construct, relation.SupportPartial, p.scope
-		}
-		return "package_identity", relation.SupportPartial, "no package evidence provider"
-	}
 	if rel == "nodes" {
 		return "syntax", relation.SupportSupported, ""
 	}

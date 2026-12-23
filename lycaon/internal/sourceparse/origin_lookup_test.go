@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -771,8 +772,8 @@ type cappedInventoryView struct {
 	cap int
 }
 
-func (c cappedInventoryView) Files(ctx context.Context) ([]graph.File, error) {
-	files, err := c.workspace.Files(ctx)
+func (c cappedInventoryView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
+	files, err := c.workspace.Files(ctx, reads)
 	if err != nil {
 		return nil, err
 	}
@@ -817,7 +818,7 @@ func (b *targetedBudget) Reserve(_ context.Context, _ string, n int64) (func(), 
 
 // readBudgetBytes is the reservation that reading one file takes.
 func readBudgetBytes(name string, size int64) int64 {
-	if graph.IsManifest(name) {
+	if filekind.LanguageForPath(name) == "" {
 		return 4096 + 48*size
 	}
 	const nodeBatch = 1024

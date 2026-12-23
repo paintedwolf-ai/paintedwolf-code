@@ -115,7 +115,7 @@ type SummaryBindOut struct {
 // SummarizeAndBindForTest exercises Cache.readSummary + summaryView + bindDeferred
 // directly for any language without enabling production non-Python streaming.
 func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Parser) (SummaryBindOut, error) {
-	files, err := view.Files(ctx)
+	files, err := view.Files(ctx, ReadsPath)
 	if err != nil {
 		return SummaryBindOut{}, err
 	}
@@ -129,7 +129,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	if err != nil {
 		return SummaryBindOut{}, err
 	}
-	sorted = slices.DeleteFunc(sorted, func(f File) bool { return f.Lang == "" && IsManifest(f.Path) })
+	sorted = slices.DeleteFunc(sorted, func(f File) bool { return f.Lang == "" })
 	v := &summaryView{
 		root:       root,
 		charge:     s.chargeTo,

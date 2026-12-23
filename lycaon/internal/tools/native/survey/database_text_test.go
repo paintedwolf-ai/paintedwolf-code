@@ -30,7 +30,7 @@ func TestDatabaseReadsOnlyThePinnedTextAgain(t *testing.T) {
 			testutil.FailErr(t, "original", err)
 			defer func() { testutil.FailErr(t, "restore", os.WriteFile(path, original, 0600)) }()
 			v, src, _ := scopedSourceWithin(t, root, tc, toolcontract.ProgramMemoryLimits{Working: 256 << 20, State: 400 << 10})
-			files, err := v.Files(t.Context())
+			files, err := v.Files(t.Context(), graph.ReadsPath)
 			testutil.FailErr(t, "listing", err)
 			testutil.FailErr(t, "change", change(path))
 			for _, f := range files {

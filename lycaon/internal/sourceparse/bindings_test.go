@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/filekind"
 )
 
 // Use source spans on both sides of each binding. An identically named decoy
@@ -38,7 +38,7 @@ func (b bindingCase) check(t *testing.T) {
 		}
 		trees := 0
 		for name := range b.files {
-			if !graph.IsManifest(name) {
+			if filekind.LanguageForPath(name) != "" {
 				trees++
 			}
 		}

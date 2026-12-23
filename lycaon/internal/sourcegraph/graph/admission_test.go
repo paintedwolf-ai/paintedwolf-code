@@ -39,7 +39,7 @@ func TestScratchGrowthIsTransactionalAndPreservesWarmEntries(t *testing.T) {
 	defer c.Close()
 	p := &denseParser{}
 	v := fixture(map[string]string{"small.py": "x"})
-	files, _ := v.Files(t.Context())
+	files, _ := v.Files(t.Context(), ReadsPath)
 	small := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
 	load := func(k key, b *scratchBudget) error {
 		t.Helper()
@@ -58,7 +58,7 @@ func TestScratchGrowthIsTransactionalAndPreservesWarmEntries(t *testing.T) {
 	}
 	baseline := c.Stats()
 	v.data = map[string]string{"dense.py": string(make([]byte, nodeBatch))}
-	files, _ = v.Files(t.Context())
+	files, _ = v.Files(t.Context(), ReadsPath)
 	dense := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
 	initial := parseBytes(dense.file.Size)
 	for _, limit := range []int64{initial - 1, initial, initial + nodeBytes*nodeBatch - 1} {

@@ -41,7 +41,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 		a.layout = *s.named
 	default:
 		var err error
-		if a.layout, err = s.layoutFrom(ctx, s.listed, want.layout(), &s.liveReleases); err != nil {
+		if a.layout, err = s.layoutFrom(ctx, s.listed, want.bindings(), &s.liveReleases); err != nil {
 			return err
 		}
 	}
@@ -51,11 +51,6 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 	}
 	if err := s.cold(ctx, a); err != nil {
 		return err
-	}
-	if request[packageRelation] {
-		if err := a.packageEvidence(ctx); err != nil {
-			return err
-		}
 	}
 	if navigation != nil {
 		if err := navigation.declarations(ctx, s, a); err != nil {

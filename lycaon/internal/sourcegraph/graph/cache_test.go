@@ -23,7 +23,7 @@ func fixture(files map[string]string) *lease {
 	return &lease{id: Identity{RootID: "root", SnapshotID: "one", Label: "Draft", Visibility: "owner"}, data: files}
 }
 func (l *lease) Identity() Identity { return l.id }
-func (l *lease) Files(context.Context) ([]File, error) {
+func (l *lease) Files(_ context.Context, _ Reads) ([]File, error) {
 	var files []File
 	for path, src := range l.data {
 		files = append(files, File{Path: path, Lang: "python", Size: int64(len(src)), Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(src)))})
@@ -72,7 +72,7 @@ func TestScopeCacheReusesBytesAcrossRevisionsOnlyWithinAuthority(t *testing.T) {
 	v := fixture(map[string]string{"a.py": "one"})
 	load := func() {
 		t.Helper()
-		files, _ := v.Files(t.Context())
+		files, _ := v.Files(t.Context(), ReadsPath)
 		k := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
 		got, err := c.get(t.Context(), k, p, v, c.memory.external)
 		if got != nil {
@@ -107,7 +107,7 @@ func TestConcurrentParseHasIndependentCancellation(t *testing.T) {
 		c := NewCacheWithBudget(nil)
 		p := &countedParser{gate: make(chan struct{})}
 		v := fixture(map[string]string{"a.py": "one"})
-		files, _ := v.Files(t.Context())
+		files, _ := v.Files(t.Context(), ReadsPath)
 		k := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -134,7 +134,7 @@ func TestConcurrentParseHasIndependentCancellation(t *testing.T) {
 
 func TestChangedBytesWithoutInventoryAdvanceAbort(t *testing.T) {
 	v := fixture(map[string]string{"a.py": "one"})
-	files, _ := v.Files(t.Context())
+	files, _ := v.Files(t.Context(), ReadsPath)
 	v.data["a.py"] = "two"
 	p := &countedParser{}
 	_, err := NewCacheWithBudget(nil).get(t.Context(), key{file: files[0]}, p, v, nil)
@@ -185,7 +185,7 @@ func TestRevocationBeforeAndAfterParseDoesNotRepopulate(t *testing.T) {
 					b.gate = gate
 				}
 				c := NewCacheWithBudget(b)
-				files, _ := v.Files(t.Context())
+				files, _ := v.Files(t.Context(), ReadsPath)
 				k := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
 				var got *entry
 				var err error
@@ -210,7 +210,7 @@ func TestPinnedUnitChargeOutlivesEviction(t *testing.T) {
 	c := NewCacheWithBudget(b)
 	p := &countedParser{}
 	v := fixture(map[string]string{"a.py": "src"})
-	files, _ := v.Files(t.Context())
+	files, _ := v.Files(t.Context(), ReadsPath)
 	k := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
 	e, err := c.get(t.Context(), k, p, v, c.memory.external)
 	if err != nil {
@@ -420,7 +420,7 @@ func TestCanceledParseOwnerReacquiresOnlyForValidatedSurvivor(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				p := &retiringParser{owner: ctx, failure: tc.failure}
-				files, _ := leader.Files(t.Context())
+				files, _ := leader.Files(t.Context(), ReadsPath)
 				k := key{leader.id.RootID, leader.id.Visibility, p.Version(), files[0]}
 				var first, second error
 				go func() { _, first = c.get(ctx, k, p, leader, nil) }()

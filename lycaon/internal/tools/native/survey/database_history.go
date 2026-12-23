@@ -19,7 +19,8 @@ type historyView struct {
 	walking bool
 }
 
-func (v *DatabaseView) Base(ctx context.Context) (graph.View, error) {
+func (v *DatabaseView) Base(ctx context.Context, reads graph.Reads) (graph.View, error) {
+	v.reads = reads
 	if err := v.Validate(ctx); err != nil {
 		return nil, err
 	}
@@ -178,7 +179,8 @@ func (b *historyView) Validate(ctx context.Context) error {
 	return nil
 }
 
-func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
+// Files lists the commit as Base filtered it.
+func (b *historyView) Files(ctx context.Context, _ graph.Reads) ([]graph.File, error) {
 	if err := b.Validate(ctx); err != nil {
 		return nil, err
 	}
@@ -224,7 +226,7 @@ func (b *historyView) list(ctx context.Context) {
 }
 
 // Path lookup must use the historical inventory, including for new files.
-func (b *historyView) FilesAt(ctx context.Context, paths ...string) ([]graph.File, error) {
-	files, err := b.Files(ctx)
+func (b *historyView) FilesAt(ctx context.Context, reads graph.Reads, paths ...string) ([]graph.File, error) {
+	files, err := b.Files(ctx, reads)
 	return graph.SelectFiles(files, paths), err
 }

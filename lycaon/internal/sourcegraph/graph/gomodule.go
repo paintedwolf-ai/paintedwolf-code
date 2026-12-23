@@ -12,9 +12,8 @@ import (
 // goModule is what one go.mod says about import paths. Its directory is where
 // the file stands.
 type goModule struct {
-	path         string
-	replaced     []goReplacement
-	requirements goRequirements
+	path     string
+	replaced []goReplacement
 }
 
 // goReplacement gives a module path the directory of another module. The
@@ -49,17 +48,13 @@ func newGoModules(unread map[string]string) goModules {
 // on its next run. Import paths do not depend on versions.
 func keepVersion(_, version string) (string, error) { return version, nil }
 
-func (g goModules) readModule(name, digest string, data []byte) bool {
+func (g goModules) readModule(name string, data []byte) bool {
 	f, err := modfile.Parse(name, data, keepVersion)
 	if err != nil || f.Module == nil || module.CheckImportPath(f.Module.Mod.Path) != nil {
 		return false
 	}
 	dir := path.Dir(name)
-	g.modules[dir] = &goModule{
-		path:         f.Module.Mod.Path,
-		replaced:     localReplacements(dir, f.Replace),
-		requirements: requirementsOf(f, digest),
-	}
+	g.modules[dir] = &goModule{f.Module.Mod.Path, localReplacements(dir, f.Replace)}
 	return true
 }
 

@@ -34,9 +34,6 @@ func (d demand) calls() bool {
 }
 func (d demand) bindings() bool { return d.calls() || d["parameters"] || d["returns"] || d["imports"] }
 
-// layout reports whether the relations need to know what imports name.
-func (d demand) layout() bool { return d.bindings() || d[packageRelation] }
-
 func (a *analysis) emit(name string, row ...any) {
 	if !a.request[name] {
 		return
@@ -49,11 +46,6 @@ func (a *analysis) emit(name string, row ...any) {
 func (d demand) estimate(u *unit) int64 {
 	n := int64(len(u.nodes))
 	projected := int64(4096) + n*112 + int64(len(u.decls))*512
-	if d[packageRelation] {
-		if _, ok := packageProviders[u.file.Lang]; ok {
-			projected += n*640 + u.file.Size*4
-		}
-	}
 	if d["nodes"] {
 		projected += n * 320
 		if u.file.Lang == "json" {

@@ -18,11 +18,11 @@ type headerFixture struct {
 }
 
 func (h *headerFixture) Identity() Identity { return h.view.Identity() }
-func (h *headerFixture) Files(ctx context.Context) ([]File, error) {
+func (h *headerFixture) Files(ctx context.Context, reads Reads) ([]File, error) {
 	if h.revoked {
 		return nil, ErrRevoked
 	}
-	return h.view.Files(ctx)
+	return h.view.Files(ctx, reads)
 }
 func (h *headerFixture) Validate(ctx context.Context) error {
 	if h.revoked {
@@ -60,7 +60,7 @@ func TestOverlayOversizedReadAndHeader(t *testing.T) {
 	bigText := "package demo;\n" + strings.Repeat("x", MaxFileBytes)
 	smallText := "package demo;\nclass Small {}\n"
 	base := fixture(map[string]string{"Big.java": bigText, "Small.java": smallText})
-	files, err := base.Files(t.Context())
+	files, err := base.Files(t.Context(), ReadsPath)
 	if err != nil {
 		t.Fatalf("files: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestOverlayOversizedReadAndHeader(t *testing.T) {
 	if !smallOnly.apply(a, []relation.Hunk{{Path: "Small.java", Start: 0, End: len("package demo;"), Original: "package demo;", Replacement: "package edited;"}}) {
 		t.Fatal("overlay.apply rejected valid edit")
 	}
-	editedFiles, err := smallOnly.Files(t.Context())
+	editedFiles, err := smallOnly.Files(t.Context(), ReadsPath)
 	if err != nil || len(editedFiles) != 1 {
 		t.Fatalf("edited files: %v %v", editedFiles, err)
 	}

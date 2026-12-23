@@ -21,7 +21,7 @@ func (m memView) Identity() graph.Identity {
 	return graph.Identity{RootID: "graph-test-root", Label: "sample", SnapshotID: "1", Visibility: "owner"}
 }
 func (m memView) Validate(context.Context) error { return nil }
-func (m memView) Files(context.Context) ([]graph.File, error) {
+func (m memView) Files(_ context.Context, _ graph.Reads) ([]graph.File, error) {
 	paths := slices.Sorted(maps.Keys(m))
 	files := make([]graph.File, 0, len(paths))
 	for _, p := range paths {

@@ -210,7 +210,7 @@ type overlay struct {
 	content map[string]string
 }
 
-func (o overlay) Files(context.Context) ([]File, error) {
+func (o overlay) Files(_ context.Context, _ Reads) ([]File, error) {
 	if o.partial {
 		return o.files, ErrInventoryPartial
 	}

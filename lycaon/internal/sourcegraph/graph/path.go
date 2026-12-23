@@ -14,7 +14,7 @@ import (
 // expansion cannot replace an earlier input or resurrect negative evidence.
 type PathInventory interface {
 	View
-	FilesAt(ctx context.Context, paths ...string) ([]File, error)
+	FilesAt(ctx context.Context, reads Reads, paths ...string) ([]File, error)
 }
 
 // SelectFiles returns the listed files at the given paths.
@@ -32,7 +32,7 @@ func SelectFiles(files []File, paths []string) []File {
 // prefix within the same invocation, up to the view's file cap.
 type PrefixInventory interface {
 	View
-	FilesUnder(ctx context.Context, prefix string) ([]File, error)
+	FilesUnder(ctx context.Context, reads Reads, prefix string) ([]File, error)
 }
 
 var _ relation.PathSource = (*Source)(nil)
@@ -71,7 +71,7 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	var partial bool
 	if narrow {
 		var err error
-		files, err = view.FilesAt(ctx, path)
+		files, err = view.FilesAt(ctx, ReadsPath, path)
 		if err != nil && !errors.Is(err, ErrInventoryPartial) {
 			return relation.Snapshot{}, err
 		}
@@ -106,7 +106,7 @@ func (s *Source) loadSubset(ctx context.Context, key string, tables []string, fi
 	if err := subset.charge(ctx, int64(1024+len(key))); err != nil {
 		return relation.Snapshot{}, err
 	}
-	layout, err := s.layoutFrom(ctx, naming, closure(tables).layout(), &subset.releases)
+	layout, err := s.layoutFrom(ctx, naming, closure(tables).bindings(), &subset.releases)
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
@@ -156,7 +156,7 @@ func (s *Source) LoadPrefix(ctx context.Context, tables []string, prefix string)
 func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tables []string, prefix string) (relation.Snapshot, error) {
 	want := closure(tables)
 	key := "prefix\x00" + asciiLower(prefix)
-	if want.layout() {
+	if want.bindings() {
 		key += "\x00imports"
 	}
 	s.dropLive()
@@ -186,7 +186,7 @@ func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tab
 		return result, nil
 	}
 	s.dropSubset()
-	files, err := view.FilesUnder(ctx, prefix)
+	files, err := view.FilesUnder(ctx, ReadsPath, prefix)
 	if err != nil && !errors.Is(err, ErrInventoryPartial) {
 		return relation.Snapshot{}, err
 	}
@@ -199,7 +199,7 @@ func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tab
 			return relation.Snapshot{}, ErrRevoked
 		}
 	}
-	naming, known, err := s.namingFiles(ctx, files, want.layout())
+	naming, known, err := s.namingFiles(ctx, files, want.bindings())
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
@@ -234,7 +234,7 @@ func (s *Source) namingFiles(ctx context.Context, files []File, bindings bool) (
 	if len(above) == 0 {
 		return files, true, nil
 	}
-	found, err := view.FilesAt(ctx, above...)
+	found, err := view.FilesAt(ctx, ReadsPath, above...)
 	if err != nil && !errors.Is(err, ErrInventoryPartial) {
 		return nil, false, err
 	}

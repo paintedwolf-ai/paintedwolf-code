@@ -395,7 +395,7 @@ func (s *Source) list(ctx context.Context) error {
 	}
 	s.dropSubset()
 	s.dropLive()
-	files, err := s.view.Files(ctx)
+	files, err := s.view.Files(ctx, ReadsPath)
 	if err != nil && !errors.Is(err, ErrInventoryPartial) {
 		return err
 	}
@@ -418,13 +418,14 @@ func (s *Source) list(ctx context.Context) error {
 			s.dropInventory()
 		}
 	}()
-	s.listed = slices.Clone(files)
+	// A path without a language is here only if it is a manifest.
+	s.listed = slices.DeleteFunc(slices.Clone(files), func(f File) bool { return f.Lang == "" && !isManifest(f.Path) })
 	slices.SortFunc(s.listed, func(a, b File) int { return cmp.Compare(a.Path, b.Path) })
 	for i, f := range s.listed {
 		if i > 0 && f.Path == s.listed[i-1].Path {
 			return ErrRevoked
 		}
-		if f.Lang != "" || !IsManifest(f.Path) {
+		if f.Lang != "" {
 			s.inventory = append(s.inventory, f)
 		}
 	}

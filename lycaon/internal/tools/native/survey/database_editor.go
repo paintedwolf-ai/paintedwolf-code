@@ -61,13 +61,7 @@ func (v *DatabaseView) admitsPath(name string) bool {
 	return true
 }
 func (v *DatabaseView) acceptsSource(name string) bool {
-	return v.admitsPath(name) && databaseFileName(name)
-}
-
-// databaseFileName reports a source file with a grammar, or a manifest that
-// decides how such files name each other.
-func databaseFileName(name string) bool {
-	return graph.IsManifest(name) || filekind.LanguageForPath(name) != "" && filekind.GrammarForPath(name) != nil
+	return v.admitsPath(name) && v.reads(name)
 }
 
 func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.EditorDocumentState) (databaseCapture, error) {

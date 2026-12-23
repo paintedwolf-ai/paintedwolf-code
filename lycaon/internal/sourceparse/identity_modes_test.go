@@ -220,8 +220,8 @@ func TestPathAnalysisKeepsDefinitionIdentity(t *testing.T) {
 // pathView lists single paths, but has no listing of its own for a prefix.
 type pathView struct{ workspace }
 
-func (v pathView) FilesAt(ctx context.Context, paths ...string) ([]graph.File, error) {
-	all, err := v.Files(ctx)
+func (v pathView) FilesAt(ctx context.Context, reads graph.Reads, paths ...string) ([]graph.File, error) {
+	all, err := v.Files(ctx, reads)
 	return graph.SelectFiles(all, paths), err
 }
 
