@@ -54,7 +54,7 @@ Confirmed damage offers recovery actions. Capacity, permission and I/O failures 
 
 The databases a chat works in are `durable-db`, each in its own file. A database is recognised by the tables that hold its data: the host's private records and the edit request tables. The relations and views the host also declares there hold no data. They never decide whether a database opens; the next writable open brings them up to date.
 
-- **A layout change after a release ships its upgrade step in the same change.** A writable open runs it in one transaction. A read-only open accepts the earlier layout, and an unknown layout is refused without mutation.
+- **A layout change after a release ships its upgrade step in the same change.** A writable open runs it in one transaction. An unknown layout is refused without mutation.
 - **A new host relation name needs a check for released databases too,** because a user's table may already have that name.
 - **An exported table is an ordinary SQLite file with an encrypted description after the image.** Only the chat that exported it can import it. A change to that format takes a new format name and keeps the reader of the released one.
 

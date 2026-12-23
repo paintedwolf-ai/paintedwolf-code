@@ -222,7 +222,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if err != nil {
 		return err
 	}
-	commit := Commit{AffectedKnown: true, Affected: s.store.tx.affected, inputs: inputs, Ordinal: len(s.result.Commits) + 1, OperationID: s.store.in.OperationID, Generation: current + 1, Partial: s.store.tx.deps.incomplete()}
+	commit := Commit{Affected: s.store.tx.affected, inputs: inputs, Ordinal: len(s.result.Commits) + 1, OperationID: s.store.in.OperationID, Generation: current + 1, Partial: s.store.tx.deps.incomplete()}
 	r, err := s.store.c.ExecContext(ctx, "UPDATE howl_owner SET generation=generation+1 WHERE generation=?", current)
 	if err != nil {
 		return err
@@ -234,10 +234,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if n != 1 {
 		return fail(Stale, "stale generation")
 	}
-	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO howl_commits VALUES(?,?,?,?,?,?)", commit.OperationID, commit.Ordinal, commit.Generation, commit.Partial, s.store.in.Binding, commit.inputs); err != nil {
-		return err
-	}
-	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO main.howl_affected VALUES(?,?)", commit.Generation, commit.Affected); err != nil {
+	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO howl_commits VALUES(?,?,?,?,?,?,?)", commit.OperationID, commit.Ordinal, commit.Generation, commit.Partial, s.store.in.Binding, commit.inputs, commit.Affected); err != nil {
 		return err
 	}
 	if len(reqs) > 0 {
@@ -373,11 +370,7 @@ func (s *workspaceStore) priorCommits(ctx context.Context) ([]Commit, error) {
 	if s.in.OperationID == "" {
 		return nil, nil
 	}
-	count := "NULL"
-	if s.catalog == catalogVersion {
-		count = "(SELECT rows FROM main.howl_affected AS a WHERE a.generation=c.generation)"
-	}
-	rows, err := s.c.QueryContext(ctx, "SELECT ordinal,generation,partial,binding,inputs,"+count+" FROM main.howl_commits AS c WHERE operation=? ORDER BY ordinal", s.in.OperationID)
+	rows, err := s.c.QueryContext(ctx, "SELECT ordinal,generation,partial,binding,inputs,affected FROM main.howl_commits WHERE operation=? ORDER BY ordinal", s.in.OperationID)
 	if err != nil {
 		return nil, err
 	}
@@ -387,13 +380,8 @@ func (s *workspaceStore) priorCommits(ctx context.Context) ([]Commit, error) {
 	for rows.Next() {
 		c := Commit{OperationID: s.in.OperationID}
 		var binding string
-		var affected *int64
-		if err := rows.Scan(&c.Ordinal, &c.Generation, &c.Partial, &binding, &c.inputs, &affected); err != nil {
+		if err := rows.Scan(&c.Ordinal, &c.Generation, &c.Partial, &binding, &c.inputs, &c.Affected); err != nil {
 			return nil, err
-		}
-		if affected != nil {
-			c.Affected = *affected
-			c.AffectedKnown = true
 		}
 		if binding != s.in.Binding {
 			return nil, classify(Stale, ErrOperationConflict)
