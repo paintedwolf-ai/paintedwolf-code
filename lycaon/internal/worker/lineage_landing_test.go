@@ -310,11 +310,9 @@ func (h *lineageHistory) reject(t *testing.T, id string) {
 
 func (h *lineageHistory) shelve(t *testing.T, id string) {
 	h.note("shelve %s", id)
-	round, ok, err := h.records.RoundByJob(t.Context(), id)
-	if err != nil || !ok {
-		h.fail(t, "round of %s: %v", id, err)
-	}
-	_, err = h.records.SetChange(t.Context(), h.coord, workerrecords.Op{ID: "shelve-" + id}, round.ResultID, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "later"})
+	names, _, err := h.records.NamesByJob(t.Context(), id)
+	h.must(t, "names of "+id, err)
+	_, err = h.records.SetChange(t.Context(), h.coord, workerrecords.Op{ID: "shelve-" + id}, names.Handle, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "later"})
 	h.must(t, "shelve", err)
 	h.jobs[id].shelved = true
 }
@@ -333,14 +331,14 @@ func (h *lineageHistory) check(t *testing.T) {
 		case status.IsRefused():
 			change = workerrecords.ChangeRejected
 		}
-		round, _, err := h.records.RoundByJob(t.Context(), id)
-		h.must(t, "round of "+id, err)
-		if change == "" || round.SettledAt == "" {
+		names, _, err := h.records.NamesByJob(t.Context(), id)
+		h.must(t, "names of "+id, err)
+		if change == "" || names.Handle == "" {
 			continue
 		}
 		changes, err := h.records.Dispositions(t.Context(), h.coord, h.workers[h.jobs[id].worker])
 		h.must(t, "dispositions", err)
-		if !slices.ContainsFunc(changes, func(d workerrecords.Disposition) bool { return d.ResultID == round.ResultID && d.ChangeState == change }) {
+		if !slices.ContainsFunc(changes, func(d workerrecords.Disposition) bool { return d.ResultID == names.Handle && d.ChangeState == change }) {
 			h.fail(t, "%s is not recorded as %s: %+v", id, change, changes)
 		}
 	}
