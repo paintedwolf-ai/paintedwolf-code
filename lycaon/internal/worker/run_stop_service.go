@@ -187,7 +187,6 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 			JobID:          jobID,
 			AgentType:      task.AgentType,
 			ChildSessionID: task.ChildSessionID,
-			Reason:         reason,
 			Report:         report,
 			Result:         result,
 		})
