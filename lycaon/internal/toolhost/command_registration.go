@@ -260,13 +260,11 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		req.CWD = filepath.ToSlash(filepath.Join(filepath.FromSlash(layout.DefaultEntry.LogicalDir), req.CWD))
 	}
 	req.Args = cmdReq.Args
-	exportedEnv := layout.FolderEnv()
-	if exportedEnv == nil && len(cmdReq.Env) > 0 {
-		exportedEnv = make(map[string]string, len(cmdReq.Env))
-	}
-	maps.Copy(exportedEnv, cmdReq.Env)
+	// The shell decides what its programs inherit. Folder variables are shell
+	// variables, so they reach the guest only when the source exports them.
+	exportedEnv := maps.Clone(cmdReq.Env)
 	if layout.SessionOutputDir == "" {
-		// The shell still exports the folder this launch withholds.
+		// This launch withholds the folder, so an export of it names nothing.
 		delete(exportedEnv, projectroot.VirtualOutputLabel)
 	}
 	env, err := guestEnvironment(ctx, secrets, cmdReq.ToolCtx, exportedEnv)
