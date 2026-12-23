@@ -38,20 +38,12 @@ const (
 	ReadSourceQuery     ReadSource = "query"
 )
 
-func (r ReadSource) valid() bool {
-	return r == ReadSourcePresented || r == ReadSourceQuery
-}
-
 // BlockReason records why a message could not be shown whole to its recipient.
 type BlockReason string
 
 const (
 	BlockReasonScreened BlockReason = "screened"
 )
-
-func (b BlockReason) valid() bool {
-	return b == BlockReasonScreened
-}
 
 // MessageRead is one recorded read fact for a message by its recipient session.
 type MessageRead struct {
@@ -253,7 +245,7 @@ func (m *Messages) RecordOutcomes(ctx context.Context, actor Actor, outcomes Mes
 		if settled[item] {
 			continue
 		}
-		if err := w.block(ctx, item, BlockReasonScreened); err != nil {
+		if err := w.block(ctx, item); err != nil {
 			return 0, err
 		}
 	}
@@ -264,28 +256,6 @@ func (m *Messages) RecordOutcomes(ctx context.Context, actor Actor, outcomes Mes
 		messageReadWrites.Add(string(source), n)
 	}
 	return total, nil
-}
-
-// RecordReads records read facts for an exact set of message identities.
-func (m *Messages) RecordReads(ctx context.Context, actor Actor, refs []MessageRef, source ReadSource, ref string) (int, error) {
-	switch source {
-	case ReadSourcePresented:
-		return m.RecordOutcomes(ctx, actor, MessageOutcomes{Presented: refs}, ref)
-	case ReadSourceQuery:
-		return m.RecordOutcomes(ctx, actor, MessageOutcomes{Queried: refs}, ref)
-	default:
-		return 0, ErrInvalidRead
-	}
-}
-
-// RecordBlock records that a message could not be shown whole to the actor's
-// session.
-func (m *Messages) RecordBlock(ctx context.Context, actor Actor, workerID string, seq int64, reason BlockReason) error {
-	if !reason.valid() {
-		return ErrInvalidBlock
-	}
-	_, err := m.RecordOutcomes(ctx, actor, MessageOutcomes{Screened: []MessageRef{{WorkerID: workerID, Seq: seq}}}, "")
-	return err
 }
 
 type outcomeWorker struct {
@@ -325,9 +295,6 @@ func (o *outcomeWriter) received(ctx context.Context, item MessageRef) (db.Worke
 }
 
 func (o *outcomeWriter) read(ctx context.Context, item MessageRef, source ReadSource) (int64, error) {
-	if strings.TrimSpace(item.WorkerID) == "" || item.Seq <= 0 {
-		return 0, ErrInvalidRead
-	}
 	w, err := o.received(ctx, item)
 	if err != nil {
 		return 0, err
@@ -337,16 +304,13 @@ func (o *outcomeWriter) read(ctx context.Context, item MessageRef, source ReadSo
 	})
 }
 
-func (o *outcomeWriter) block(ctx context.Context, item MessageRef, reason BlockReason) error {
-	if strings.TrimSpace(item.WorkerID) == "" || item.Seq <= 0 {
-		return ErrInvalidBlock
-	}
+func (o *outcomeWriter) block(ctx context.Context, item MessageRef) error {
 	w, err := o.received(ctx, item)
 	if err != nil {
 		return err
 	}
 	_, err = o.q.InsertWorkerMessageBlock(ctx, db.InsertWorkerMessageBlockParams{
-		WorkerID: w.ID, Seq: item.Seq, ReaderSessionID: o.actor.SessionID, Reason: string(reason), At: o.now,
+		WorkerID: w.ID, Seq: item.Seq, ReaderSessionID: o.actor.SessionID, Reason: string(BlockReasonScreened), At: o.now,
 	})
 	return err
 }

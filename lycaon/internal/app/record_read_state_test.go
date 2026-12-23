@@ -232,11 +232,12 @@ func TestReadStateRelationsAgreeWithTheStoreForEveryReader(t *testing.T) {
 				reader = coord
 			}
 			if action == 3 {
-				testutil.FailErr(t, "block", store.Messages.RecordBlock(ctx, reader, w.id, seq, workerrecords.BlockReasonScreened))
+				_, err := store.Messages.RecordOutcomes(ctx, reader, workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: w.id, Seq: seq}}}, "")
+				testutil.FailErr(t, "block", err)
 				m.blocked = true
 				break
 			}
-			_, err := store.Messages.RecordReads(ctx, reader, []workerrecords.MessageRef{{WorkerID: w.id, Seq: seq}}, workerrecords.ReadSourcePresented, "answer")
+			_, err := store.Messages.RecordOutcomes(ctx, reader, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.id, Seq: seq}}}, "answer")
 			testutil.FailErr(t, "read", err)
 			if m.readAt == "" {
 				testutil.FailErr(t, "stored read", sqlDB.QueryRowContext(ctx, `SELECT read_at FROM worker_message_reads

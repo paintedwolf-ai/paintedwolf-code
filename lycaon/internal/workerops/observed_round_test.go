@@ -77,7 +77,7 @@ func (c *observedChain) settle(t *testing.T, leg api.CompletionLegStatus) {
 	for _, m := range msgs {
 		refs = append(refs, workerrecords.MessageRef{WorkerID: c.worker, Seq: m.Seq})
 	}
-	_, err = c.records.Messages.RecordReads(t.Context(), c.child, refs, workerrecords.ReadSourcePresented, "resp-"+claimed.ID)
+	_, err = c.records.Messages.RecordOutcomes(t.Context(), c.child, workerrecords.MessageOutcomes{Presented: refs}, "resp-"+claimed.ID)
 	testutil.FailErr(t, "read instructions", err)
 	c.complete(t, claimed, leg)
 }

@@ -178,7 +178,7 @@ func seedSettledRounds(t *testing.T, f *fixture, workerID, childID string, settl
 				JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: fmt.Sprintf("round %d goal", i),
 			})
 			testutil.FailErr(t, "start round", err)
-			_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: workerID, Seq: start.InstructionSeq}}, workerrecords.ReadSourcePresented, fmt.Sprintf("resp-%03d", i))
+			_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: workerID, Seq: start.InstructionSeq}}}, fmt.Sprintf("resp-%03d", i))
 			testutil.FailErr(t, "read round opening", err)
 		}
 		f.insertResult(t, resID, jobID)
@@ -235,7 +235,7 @@ func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *t
 	if len(page1.Messages) != 1 || !page1.More {
 		t.Fatalf("page1 len=%d more=%v", len(page1.Messages), page1.More)
 	}
-	_, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page1.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-1")
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), f.coord, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page1.Messages[0].Seq}}}, "resp-1")
 	testutil.FailErr(t, "record page 1", err)
 
 	page2, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, wB.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: 12000})
@@ -243,7 +243,7 @@ func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *t
 	if len(page2.Messages) != 1 || page2.More {
 		t.Fatalf("page2 len=%d more=%v", len(page2.Messages), page2.More)
 	}
-	_, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page2.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-2")
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), f.coord, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page2.Messages[0].Seq}}}, "resp-2")
 	testutil.FailErr(t, "record page 2", err)
 
 	pendingAfter, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)

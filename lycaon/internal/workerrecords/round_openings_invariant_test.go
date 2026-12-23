@@ -160,7 +160,8 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 	}
 	blk, err := f.store.AppendMessage(t.Context(), f.coord, nextOp("blk"), w.WorkerID, workerrecords.MessageSpec{Body: "screened body"})
 	testutil.FailErr(t, "append blocked", err)
-	testutil.FailErr(t, "record block", f.store.Messages.RecordBlock(t.Context(), child, w.WorkerID, blk.Seq, workerrecords.BlockReasonScreened))
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: blk.Seq}}}, "")
+	testutil.FailErr(t, "record block", err)
 	allSent = append(allSent, blk.Seq)
 	blockedSeqs[blk.Seq] = true
 
@@ -202,7 +203,7 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 				}
 				refs = append(refs, workerrecords.MessageRef{WorkerID: w.WorkerID, Seq: inst.Seq})
 			}
-			_, err := f.store.Messages.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, fmt.Sprintf("resp-%d", step))
+			_, err := f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: refs}, fmt.Sprintf("resp-%d", step))
 			testutil.FailErr(t, "record opening reads", err)
 			f.settle(t, currentJob, "")
 			roundActive = false
@@ -257,7 +258,7 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 			}
 			refs = append(refs, workerrecords.MessageRef{WorkerID: w.WorkerID, Seq: inst.Seq})
 		}
-		_, err = f.store.Messages.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, fmt.Sprintf("drain-%d", rounds))
+		_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: refs}, fmt.Sprintf("drain-%d", rounds))
 		testutil.FailErr(t, "drain reads", err)
 		f.settle(t, currentJob, "")
 		roundActive = false

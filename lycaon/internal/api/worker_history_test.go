@@ -239,7 +239,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		JobID: job2, StartedBy: wire.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "Add jitter to the retry timer",
 	})
 	testutil.FailErr(t, "start round 2", err)
-	_, err = env.records.Messages.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: started2.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-r2")
+	_, err = env.records.Messages.RecordOutcomes(ctx, child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: started2.InstructionSeq}}}, "resp-r2")
 	testutil.FailErr(t, "record round 2 opening read", err)
 	notApplied, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "msg-late"}, created.WorkerID, workerrecords.MessageSpec{Body: "Late note arriving as round 2 settled"})
 	testutil.FailErr(t, "append late instruction", err)
@@ -252,7 +252,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		Instruction: "Verify zero-duration floor", Goal: "Fix retry backoff and its zero-duration floor",
 	})
 	testutil.FailErr(t, "start round 3", err)
-	_, err = env.records.Messages.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: started3.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-r3")
+	_, err = env.records.Messages.RecordOutcomes(ctx, child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: started3.InstructionSeq}}}, "resp-r3")
 	testutil.FailErr(t, "record round 3 opening read", err)
 	queued, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "msg-queued"}, created.WorkerID, workerrecords.MessageSpec{Body: "Also check negative duration inputs"})
 	testutil.FailErr(t, "append queued instruction", err)
@@ -595,13 +595,13 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	assertWireMatchesStore("after start round 1")
 
 	// 2. Worker reads seq 1; repeat read must not advance revision.
-	_, err = env.records.Messages.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: r1.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-1")
+	_, err = env.records.Messages.RecordOutcomes(ctx, child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: r1.InstructionSeq}}}, "resp-1")
 	testutil.FailErr(t, "read seq 1", err)
 	rev2 := boardRow().MessageHistoryRevision
 	if rev2 <= rev1 {
 		t.Fatalf("read did not advance revision: %d -> %d", rev1, rev2)
 	}
-	_, err = env.records.Messages.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: r1.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-1b")
+	_, err = env.records.Messages.RecordOutcomes(ctx, child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: r1.InstructionSeq}}}, "resp-1b")
 	testutil.FailErr(t, "repeat read seq 1", err)
 	if revRepeat := boardRow().MessageHistoryRevision; revRepeat != rev2 {
 		t.Fatalf("repeat read changed revision: %d -> %d", rev2, revRepeat)
@@ -617,7 +617,8 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	if rev3 <= rev2 {
 		t.Fatalf("arrival msg 2 did not advance revision: %d -> %d", rev2, rev3)
 	}
-	testutil.FailErr(t, "block msg 2", env.records.Messages.RecordBlock(ctx, child, created.WorkerID, blockedMsg.Seq, workerrecords.BlockReasonScreened))
+	_, err = env.records.Messages.RecordOutcomes(ctx, child, workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: blockedMsg.Seq}}}, "")
+	testutil.FailErr(t, "block msg 2", err)
 	rev4 := boardRow().MessageHistoryRevision
 	if rev4 <= rev3 {
 		t.Fatalf("block did not advance revision: %d -> %d", rev3, rev4)
@@ -657,7 +658,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	assertWireMatchesStore("after worker ask")
 
 	// 6. Coordinator reads wAsk: unread drops to 0, replies_waiting stays 1, revision advances.
-	_, err = env.records.Messages.RecordReads(ctx, coord, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: wAsk.Seq}}, workerrecords.ReadSourceQuery, "q-1")
+	_, err = env.records.Messages.RecordOutcomes(ctx, coord, workerrecords.MessageOutcomes{Queried: []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: wAsk.Seq}}}, "q-1")
 	testutil.FailErr(t, "coord read wAsk", err)
 	rowRead := boardRow()
 	if rowRead.UnreadMessageCount != 0 || rowRead.RepliesWaiting != 1 || rowRead.MessageHistoryRevision <= rowAsk.MessageHistoryRevision {

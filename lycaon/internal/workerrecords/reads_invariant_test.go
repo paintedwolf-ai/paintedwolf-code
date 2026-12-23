@@ -26,23 +26,21 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	m2, err := f.store.AppendMessage(t.Context(), child, op("w-1"), w.WorkerID, workerrecords.MessageSpec{Body: "worker note"})
 	testutil.FailErr(t, "append w-1", err)
 
-	// Store enforcement: missing message, wrong recipient, foreign session, invalid source.
-	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: 999}}, workerrecords.ReadSourcePresented, "resp-bad")
+	// Store enforcement: missing message, wrong recipient, foreign session.
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: 999}}}, "resp-bad")
 	wantErr(t, "missing message", err, workerrecords.ErrMessageNotFound)
-	_, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourcePresented, "resp-wrong-side")
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), f.coord, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}}, "resp-wrong-side")
 	wantErr(t, "coordinator reading worker instruction", err, workerrecords.ErrNotRecipient)
-	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}, workerrecords.ReadSourcePresented, "resp-wrong-side")
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}}, "resp-wrong-side")
 	wantErr(t, "worker reading coordinator message", err, workerrecords.ErrNotRecipient)
-	_, err = f.store.Messages.RecordReads(t.Context(), f.other, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourcePresented, "resp-foreign")
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), f.other, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}}, "resp-foreign")
 	wantErr(t, "foreign session reading", err, workerrecords.ErrWorkerNotFound)
-	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSource("inferred"), "resp-src")
-	wantErr(t, "invalid source", err, workerrecords.ErrInvalidRead)
 
 	// Atomic batch: one invalid ref rolls back the whole batch.
-	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{
 		{WorkerID: w.WorkerID, Seq: m1.Seq},
 		{WorkerID: w.WorkerID, Seq: m2.Seq},
-	}, workerrecords.ReadSourcePresented, "resp-atomic")
+	}}, "resp-atomic")
 	wantErr(t, "mixed batch", err, workerrecords.ErrNotRecipient)
 	reads, err := f.store.Messages.Reads(t.Context(), child, w.WorkerID, child.SessionID)
 	testutil.FailErr(t, "reads after rolled back batch", err)
@@ -53,13 +51,13 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	// First read records host time and ref; repeat after clock advance is a no-op.
 	clock = clock.Add(5 * time.Second)
 	wantReadAt := timelayout.Format(clock)
-	n, err := f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourcePresented, "resp-1")
+	n, err := f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}}, "resp-1")
 	testutil.FailErr(t, "first read", err)
 	if n != 1 {
 		t.Fatalf("first read inserted = %d, want 1", n)
 	}
 	clock = clock.Add(10 * time.Minute)
-	n, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourceQuery, "resp-2")
+	n, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Queried: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}}, "resp-2")
 	testutil.FailErr(t, "repeat read", err)
 	if n != 0 {
 		t.Fatalf("repeat read inserted = %d, want 0", n)
@@ -93,7 +91,8 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	}
 
 	// Block excludes from outstanding across all queries; a later read supersedes the block.
-	testutil.FailErr(t, "record block", f.store.Messages.RecordBlock(t.Context(), f.coord, w.WorkerID, m2.Seq, workerrecords.BlockReasonScreened))
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), f.coord, workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}}, "")
+	testutil.FailErr(t, "record block", err)
 	coordOut, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "coord outstanding after block", err)
 	unreadCount, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), f.coord, w.WorkerID)
@@ -104,7 +103,7 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 		t.Fatalf("blocked message still outstanding: list=%d count=%d pending=%d", len(coordOut.Messages), unreadCount, len(pendingWorkers))
 	}
 	clock = clock.Add(time.Minute)
-	n, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}, workerrecords.ReadSourceQuery, "cmd-1")
+	n, err = f.store.Messages.RecordOutcomes(t.Context(), f.coord, workerrecords.MessageOutcomes{Queried: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}}, "cmd-1")
 	testutil.FailErr(t, "read supersedes block", err)
 	if n != 1 {
 		t.Fatalf("read after block inserted = %d, want 1", n)
@@ -164,7 +163,7 @@ func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 				reader = f.coord
 			}
 			ref := fmt.Sprintf("resp-%d", step)
-			n, err := f.store.Messages.RecordReads(t.Context(), reader, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: seq}}, workerrecords.ReadSourcePresented, ref)
+			n, err := f.store.Messages.RecordOutcomes(t.Context(), reader, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: seq}}}, ref)
 			testutil.FailErr(t, "record read", err)
 			if m.read {
 				if n != 0 {
@@ -185,7 +184,8 @@ func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 			if m.toCoord {
 				reader = f.coord
 			}
-			testutil.FailErr(t, "record block", f.store.Messages.RecordBlock(t.Context(), reader, w.WorkerID, seq, workerrecords.BlockReasonScreened))
+			_, err = f.store.Messages.RecordOutcomes(t.Context(), reader, workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: seq}}}, "")
+			testutil.FailErr(t, "record block", err)
 			m.blocked = true
 		case 4: // verify agreement
 			wantCoordOut := 0
