@@ -255,7 +255,7 @@ func previewOneReplaceFile(ctx context.Context,
 ) replaceFileOutcome {
 	out := replaceFileOutcome{seq: seq}
 	file := job.file
-	text, sha256 := "", ""
+	var text, sha256 string
 	if job.draft != nil {
 		text, sha256 = *job.draft, textfile.SHA256([]byte(*job.draft))
 	} else {

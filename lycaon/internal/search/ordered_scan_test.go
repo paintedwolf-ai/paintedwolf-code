@@ -24,16 +24,16 @@ func TestOrderedScansBoundLookahead(t *testing.T) {
 			var release sync.Once
 			defer release.Do(func() { close(gate.release) })
 			files := orderedScanFixture(t, window*4)
+			jobs := make([]codeScanJob, len(files))
+			for i, file := range files {
+				jobs[i] = codeScanJob{file: file, content: true}
+			}
 			done := make(chan int, 1)
 			go func() {
 				if preview {
-					out := previewReplaceFiles(t.Context(), files, gatedReplaceMatcher{gate: gate}, codePrefilter{}, "new", 1, 1)
+					out := previewReplaceFiles(t.Context(), jobs, gatedReplaceMatcher{gate: gate}, codePrefilter{}, "new", 1, 1)
 					done <- len(out.files)
 					return
-				}
-				jobs := make([]codeScanJob, len(files))
-				for i, file := range files {
-					jobs[i] = codeScanJob{file: file, content: true}
 				}
 				out := scanCodeFiles(t.Context(), jobs, codeScanSpec{matcher: gatedCodeMatcher{gate: gate}, wantLines: true, lineCap: 1})
 				done <- len(out.hits)
