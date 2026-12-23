@@ -111,19 +111,21 @@ it("announces changes from the active database owner and prioritizes lost access
 });
 
 function mountArchive() {
-  const [target, setTarget] = createSignal({ session: sessionId, row: { ...row, plans: [] } });
+  const [session, setSession] = createSignal(sessionId);
+  let listed: SessionDatabase = { ...row, plans: [] };
   const archive = vi.fn(async (_session: string, request: DatabaseArchiveRequest) => ({
     generation: request.mode === "inspect" ? request.generation : request.generation + 1,
     source_generation: 1, digest: "d".repeat(64), tables: ["notes"], sources: ["app.db · files"],
     partial: false, replaced_rows: 1, image: "",
   }));
   const client = stubClient({
-    listSessionDatabases: async () => ({ entries: [{ ...target().row }] }),
+    listSessionDatabases: async () => ({ entries: [{ ...listed }] }),
     reviewSessionDatabaseArchive: archive,
   });
-  render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={target().session} revision="1" review={false} />);
-  const refresh = async (change: Partial<SessionDatabase> = {}, session = sessionId) => {
-    setTarget((prior) => ({ session, row: { ...prior.row, ...change } }));
+  render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={session()} revision="1" review={false} />);
+  const refresh = async (change: Partial<SessionDatabase> = {}, next = sessionId) => {
+    listed = { ...listed, ...change };
+    setSession(next);
     flush();
     await click("Refresh");
     await screen.findByText(row.name);
