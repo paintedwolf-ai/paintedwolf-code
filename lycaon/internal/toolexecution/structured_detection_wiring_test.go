@@ -66,6 +66,7 @@ func TestStructuredRegistryIdentityReachesProductionDetection(t *testing.T) {
 }
 
 func TestNativeTargetFilesReachProductionDetection(t *testing.T) {
+	schemas := approvalCatalog(t)
 	catalog := loadShippedDetectionCatalog(t)
 	semantics, err := detectionpack.LoadActionSemantics("")
 	testutil.FailErr(t, "LoadActionSemantics", err)
@@ -86,7 +87,7 @@ func TestNativeTargetFilesReachProductionDetection(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			action := proposedActionFromPolicy(platform.PolicyContext{
-				ToolName: tc.tool, ToolArgs: tc.args, ProjectDir: t.TempDir(),
+				ToolName: tc.tool, PathArguments: schemas.Tools[tc.tool].PathArguments, ToolArgs: tc.args, ProjectDir: t.TempDir(),
 				SessionID: "session", ActionID: "action",
 			})
 			if len(action.Invocation.Files) == 0 {
@@ -100,7 +101,7 @@ func TestNativeTargetFilesReachProductionDetection(t *testing.T) {
 	}
 
 	read := proposedActionFromPolicy(platform.PolicyContext{
-		ToolName: "read", ToolArgs: map[string]any{"path": "~/.ssh/authorized_keys"},
+		ToolName: "read", PathArguments: schemas.Tools["read"].PathArguments, ToolArgs: map[string]any{"path": "~/.ssh/authorized_keys"},
 		ProjectDir: t.TempDir(), SessionID: "session", ActionID: "read-action",
 	})
 	if hit, ok := source.MatchAction(read, "light"); ok {

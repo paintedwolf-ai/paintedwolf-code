@@ -26,7 +26,7 @@ func TestDTOGenerationPreservesWirePresenceAndRepresentations(t *testing.T) {
         payload: {x-go-type: json.RawMessage}
         entries: {type: array, items: {type: string}}
 `)
-	generated, err := renderGoDTOs(source)
+	generated, err := renderGoDTOs(source, nil)
 	testutil.FailErr(t, "generate DTO", err)
 	file, err := parser.ParseFile(token.NewFileSet(), "types.go", generated, 0)
 	testutil.FailErr(t, "parse generated DTO", err)
@@ -80,7 +80,7 @@ func TestDTOGenerationRejectsAmbiguousSchemas(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			source := "components:\n  schemas:\n    Example:\n      x-go-generate: true\n      " + strings.ReplaceAll(tc.schema, "\n", "\n      ") + "\n"
-			_, err := renderGoDTOs([]byte(source))
+			_, err := renderGoDTOs([]byte(source), nil)
 			if err == nil || !strings.Contains(err.Error(), tc.errorText) {
 				t.Fatalf("got %v, want %q", err, tc.errorText)
 			}
@@ -98,7 +98,7 @@ func TestDTODescriptionsDoNotCreateImports(t *testing.T) {
       description: Describes a time.Time and json.RawMessage without carrying either.
       properties:
         name: {type: string}
-`))
+`), nil)
 	testutil.FailErr(t, "generate described DTO", err)
 	file, err := parser.ParseFile(token.NewFileSet(), "types.go", generated, 0)
 	testutil.FailErr(t, "parse described DTO", err)
@@ -122,7 +122,7 @@ func TestDTOSchemaGoNameRenamesTypeAndReferences(t *testing.T) {
       type: object
       properties:
         failure: {$ref: '#/components/schemas/Error'}
-`))
+`), nil)
 	testutil.FailErr(t, "generate renamed DTO", err)
 	source := string(generated)
 	for _, want := range []string{"type ErrorResponse struct", "Failure ErrorResponse `json:\"failure,omitempty\"`"} {
@@ -157,7 +157,7 @@ func TestDTOGenerationFillsRequiredCollections(t *testing.T) {
       required: [name]
       properties:
         name: {type: string}
-`))
+`), nil)
 	testutil.FailErr(t, "generate DTOs", err)
 	file, err := parser.ParseFile(token.NewFileSet(), "types.go", generated, 0)
 	testutil.FailErr(t, "parse generated DTOs", err)
@@ -224,7 +224,7 @@ func TestDTOGenerationRefusesMalformedDocuments(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := renderGoDTOs([]byte(source)); err == nil {
+			if _, err := renderGoDTOs([]byte(source), nil); err == nil {
 				t.Fatal("generated DTOs from a malformed document")
 			}
 			if _, err := renderGoDTOIndex([]byte(source)); err == nil {

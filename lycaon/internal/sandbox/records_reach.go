@@ -70,7 +70,7 @@ func (b *Boundary) RecordsReach(
 	}
 	var askKinds map[recordrelations.Kind]bool
 	for k, isAsked := range asked {
-		if isAsked && kinds[k] {
+		if isAsked && !deniedKinds[k] {
 			if askKinds == nil {
 				askKinds = map[recordrelations.Kind]bool{}
 			}
@@ -114,6 +114,11 @@ func (b *Boundary) RecordsReach(
 		LoopbackProbe:          loopbackProbe,
 		Topology:               topology,
 	}, true
+}
+
+// ProfileRecordKinds returns the effective record kinds allowed by p.
+func ProfileRecordKinds(p ToolProfile) map[recordrelations.Kind]bool {
+	return profileKinds(p)
 }
 
 func profileKinds(p ToolProfile) map[recordrelations.Kind]bool {

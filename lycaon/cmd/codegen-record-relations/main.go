@@ -195,9 +195,13 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 		id := ident(string(r.Name))
 		fmt.Fprintf(&b, "\n// %sRow is one row of %s.\ntype %sRow struct {\n", id, r.Name, id)
 		var values []string
+		hasUntrustedCol := false
 		for _, c := range tables[r.Name].Columns {
 			if c.Hidden {
 				continue
+			}
+			if c.Name == "untrusted" {
+				hasUntrustedCol = true
 			}
 			goType, wrap := "string", "text"
 			if c.Type == "INTEGER" {
@@ -212,17 +216,29 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 				values = append(values, wrap+"(r."+field+")")
 			}
 		}
+		if len(r.Untrusted) > 0 && !hasUntrustedCol {
+			b.WriteString("\t// RowUntrusted marks whether this row carries untrusted content.\n")
+			b.WriteString("\tRowUntrusted bool\n")
+		}
 		fmt.Fprintf(&b, "}\n\nfunc (r %sRow) values() []any { return []any{%s} }\n", id, strings.Join(values, ", "))
+		switch {
+		case hasUntrustedCol:
+			fmt.Fprintf(&b, "func (r %sRow) isUntrusted() bool { return r.Untrusted != 0 }\n", id)
+		case len(r.Untrusted) > 0:
+			fmt.Fprintf(&b, "func (r %sRow) isUntrusted() bool { return r.RowUntrusted }\n", id)
+		default:
+			fmt.Fprintf(&b, "func (r %sRow) isUntrusted() bool { return false }\n", id)
+		}
 	}
-	b.WriteString("\n// Readers binds one reader per relation. A reader is called once per\n// statement and returns the rows this actor may see.\ntype Readers struct {\n")
+	b.WriteString("\n// Readers binds one reader per relation. A reader is called once per\n// statement and returns the rows this actor may see alongside any typed\n// incompleteness gaps.\ntype Readers struct {\n")
 	for _, r := range relations {
 		id := ident(string(r.Name))
-		fmt.Fprintf(&b, "\t%s func(context.Context, Request) ([]%sRow, error)\n", id, id)
+		fmt.Fprintf(&b, "\t%s func(context.Context, Request) ([]%sRow, []Incomplete, error)\n", id, id)
 	}
 	b.WriteString("}\n\nfunc (r *Readers) reader(name Name) reader {\n\tswitch name {\n")
 	for _, r := range relations {
 		id := ident(string(r.Name))
-		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn adapt(r.%s)\n", id, id)
+		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn adapt(%s, r.%s)\n", id, id, id)
 	}
 	b.WriteString("\t}\n\treturn nil\n}\n")
 	return format.Source(b.Bytes())
@@ -299,14 +315,14 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 			sort.Strings(defKeys)
 			defParts := make([]string, len(defKeys))
 			for j, k := range defKeys {
-				defParts[j] = fmt.Sprintf("%q: %#v", k, op.Defaults[k])
+				defParts[j] = fmt.Sprintf("%q: %T(%#v)", k, op.Defaults[k], op.Defaults[k])
 			}
 			defaults = "map[string]any{" + strings.Join(defParts, ", ") + "}"
 		}
-		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Service: %q, Effect: %q, StableKey: %s, IDColumn: %q, Defaults: %s, ImmutableColumns: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, ReleasedTools: %s}",
+		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Service: %q, Effect: %q, StableKey: %s, IDColumn: %q, Defaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, ReleasedTools: %s}",
 			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Service, op.Effect,
-			strs(op.StableKey), op.IDColumn, defaults, strs(op.ImmutableColumns), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, strs(op.ReleasedTools))
+			strs(op.StableKey), op.IDColumn, defaults, op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, strs(op.ReleasedTools))
 	}
-	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, Operations: []WriteOperation{%s}}",
-		strings.Join(cols, ", "), strings.Join(ops, ", "))
+	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, OwnRows: %t, Operations: []WriteOperation{%s}}",
+		strings.Join(cols, ", "), w.OwnRows, strings.Join(ops, ", "))
 }

@@ -15,7 +15,6 @@ import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-setting
 import {
   ambientAuthCopy,
   kindOffersCredentialChoice,
-  providerCredentialSource,
   templateForProvider,
 } from "../../../settings/providers/provider-credential-modes.ts";
 import { InlineRenameInput } from "../../inline-rename/InlineRenameInput.tsx";
@@ -27,14 +26,17 @@ import { DenRadio } from "../../primitives/DenRadio.tsx";
 import { ProviderSecretTrust } from "./ProviderSecretTrust.tsx";
 import { CloudflareAccountField } from "./CloudflareAccountField.tsx";
 import {
+  ENDPOINT_STYLE_UNKNOWN,
   PROVIDER_LABEL_MAX,
   contextWindowStateCopy,
   endpointLabel,
+  editableEndpointStyle,
   endpointStyle,
   providerFeedStatusHints,
   toolCallStateCopy,
   type ProviderCardDraft,
 } from "./provider-form-model.ts";
+import { PROVIDER_ENDPOINT_STYLE } from "../../../api/vocab.generated.ts";
 
 export type ProviderDetailCardProps = {
   provider: Accessor<ProviderMeta>;
@@ -65,6 +67,7 @@ export type ProviderDetailCardProps = {
 
 export function ProviderDetailCard(props: ProviderDetailCardProps) {
   const provider = () => props.provider();
+  const template = () => templateForProvider(provider(), props.kinds());
 
   // The live accessor updates fields without remounting the card.
   return (
@@ -189,27 +192,31 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         <p class="den-settings-hint" data-testid={`provider-context-window-${provider().id}`} data-context-window="unknown">{contextWindowStateCopy(provider())}</p>
       </Show>
 
-      <Show when={endpointStyle(provider().endpoint_style) !== "derived"}>
-        <Show when={provider().kind === "cloudflare-workers-ai"}>
+      <Show when={endpointStyle(provider().endpoint_style) === ENDPOINT_STYLE_UNKNOWN}>
+        <p class="den-settings-hint">{MODELS_SETTINGS_COPY.providerEndpointUnknownHint}</p>
+      </Show>
+      <Show when={editableEndpointStyle(provider().endpoint_style)} keyed>
+        {(style) => <>
+        <Show when={template()?.requires_account_id}>
           <CloudflareAccountField
             baseUrl={props.card(provider().id).baseUrl}
             testId={`provider-account-id-${provider().id}`}
             onInput={(baseUrl) => props.patchCard(provider().id, { baseUrl })}
           />
         </Show>
-        <DenField label={endpointLabel(endpointStyle(provider().endpoint_style))}>
+        <DenField label={endpointLabel(style)}>
           <DenInput
             type="text"
             autocomplete="off"
             data-testid={`provider-endpoint-${provider().id}`}
-            aria-invalid={!!providerEndpointError(provider().kind, props.card(provider().id).baseUrl)}
+            aria-invalid={!!providerEndpointError(template()?.requires_account_id, props.card(provider().id).baseUrl)}
             aria-describedby={
-              providerEndpointError(provider().kind, props.card(provider().id).baseUrl)
+              providerEndpointError(template()?.requires_account_id, props.card(provider().id).baseUrl)
                 ? `provider-endpoint-error-${provider().id}`
                 : undefined
             }
             placeholder={
-              endpointStyle(provider().endpoint_style) === "region"
+              endpointStyle(provider().endpoint_style) === PROVIDER_ENDPOINT_STYLE.REGION
                 ? "us-east-1"
                 : (provider().base_url ?? "https://…")
             }
@@ -219,7 +226,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             }
           />
         </DenField>
-        <Show when={providerEndpointError(provider().kind, props.card(provider().id).baseUrl)}>
+        <Show when={providerEndpointError(template()?.requires_account_id, props.card(provider().id).baseUrl)}>
           {(error) => <>{props.renderEndpointError(provider().id, error())}</>}
         </Show>
         <div class="den-settings-provider-actions">
@@ -228,7 +235,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             data-testid={`provider-save-endpoint-${provider().id}`}
             disabled={
               props.card(provider().id).savingEndpoint ||
-              !!providerEndpointError(provider().kind, props.card(provider().id).baseUrl) ||
+              !!providerEndpointError(template()?.requires_account_id, props.card(provider().id).baseUrl) ||
               !props.card(provider().id).baseUrl.trim()
             }
             onClick={() => props.onSaveEndpoint(provider())}
@@ -236,13 +243,14 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             {MODELS_SETTINGS_COPY.saveEndpoint}
           </DenButton>
         </div>
+        </>}
       </Show>
-      <Show when={endpointStyle(provider().endpoint_style) === "derived"}>
+      <Show when={endpointStyle(provider().endpoint_style) === PROVIDER_ENDPOINT_STYLE.DERIVED}>
         <p class="den-settings-hint">
           {MODELS_SETTINGS_COPY.providerDerivedEndpointHint}
         </p>
       </Show>
-      <Show when={provider().kind === "azure"}>
+      <Show when={template()?.requires_deployments}>
         <DenField label={MODELS_SETTINGS_COPY.providerDeploymentsLabel}>
           <DenInput
             type="text"
@@ -271,9 +279,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
       </Show>
 
       <Show
-        when={kindOffersCredentialChoice(
-          templateForProvider(provider(), props.kinds()),
-        )}
+        when={kindOffersCredentialChoice(template())}
       >
         <DenField label={MODELS_SETTINGS_COPY.providerCredentialLabel}>
           <div
@@ -312,18 +318,18 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             class="den-settings-hint"
             data-testid={`provider-ambient-hint-${provider().id}`}
             data-ambient-resolved={String(
-              providerCredentialSource(provider()) === "ambient"
+              provider().credential_source === "ambient"
             )}
           >
             {copy().detail}{" "}
-            {providerCredentialSource(provider()) === "ambient"
+            {provider().credential_source === "ambient"
               ? MODELS_SETTINGS_COPY.ambientCredentialsActive
               : MODELS_SETTINGS_COPY.ambientCredentialsMissing}
           </p>
         )}
       </Show>
 
-      <Show when={providerShowsApiKeyControls(provider())}>
+      <Show when={providerShowsApiKeyControls(provider(), template())}>
         <DenField
           label={
             <span class="den-settings-provider-key-label">
@@ -331,16 +337,16 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
               <span
                 class={["den-settings-provider-status", {
                   "den-settings-warn":
-                    providerCredentialSource(provider()) === "none" &&
+                    provider().credential_source === "none" &&
                     provider().requires_api_key,
                 }]}
                 data-configured={String(
-                  providerCredentialSource(provider()) !== "none"
+                  provider().credential_source !== "none"
                 )}
-                data-source={providerCredentialSource(provider())}
+                data-source={provider().credential_source}
                 data-testid={`provider-key-status-${provider().id}`}
               >
-                {providerCredentialSource(provider()) === "stored"
+                {provider().credential_source === "stored"
                   ? MODELS_SETTINGS_COPY.apiKeyStoredStatus
                   : MODELS_SETTINGS_COPY.apiKeyMissingStatus}
               </span>
@@ -420,7 +426,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
       <Show when={provider().configured}>
         <p class="den-settings-hint" data-testid={`provider-test-scope-${provider().id}`}>
           {MODELS_SETTINGS_COPY.testConnectionScopeHint}
-          <Show when={provider().kind === "cloudflare-workers-ai"}>
+          <Show when={template()?.requires_account_id}>
             {" "}{MODELS_SETTINGS_COPY.cloudflareModelAccessHint}
           </Show>
         </p>

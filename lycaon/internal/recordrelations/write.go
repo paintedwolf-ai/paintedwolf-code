@@ -11,10 +11,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// CodeHostOwned is the typed rejection code emitted when a write names any
-// host-owned column.
-const CodeHostOwned = "COMMAND_DATABASE_HOST_OWNED"
-
 // WriteOwnerScope names the run-graph ownership rule for a writable relation.
 // Ownership derives solely from Topology, never from runner or sandbox identity.
 type WriteOwnerScope string
@@ -218,21 +214,22 @@ type WriteDiscriminator struct {
 // WriteOperation is one typed operation variant in a relation's write block.
 // Authorization and dispatch are generated from the same declaration.
 type WriteOperation struct {
-	ID                 string              `yaml:"id"`
-	Owner              []WriteOwnerRule    `yaml:"owner"`
-	Forms              []WriteFormSpec     `yaml:"forms"`
-	Discriminator      *WriteDiscriminator `yaml:"discriminator,omitempty"`
-	Settles            SettlePoint         `yaml:"settles"`
-	Service            string              `yaml:"service"`
-	Effect             EffectClass         `yaml:"effect"`
-	StableKey          []string            `yaml:"stable_key,omitempty"`
-	IDColumn           string              `yaml:"id_column,omitempty"`
-	Defaults           map[string]any      `yaml:"defaults,omitempty"`
-	ImmutableColumns   []string            `yaml:"immutable_columns,omitempty"`
-	PermanentRows      bool                `yaml:"permanent_rows,omitempty"`
-	ImmutableRows      bool                `yaml:"immutable_rows,omitempty"`
-	ReadBackStagedOnly bool                `yaml:"read_back_staged_only,omitempty"`
-	OpensNewRound      bool                `yaml:"opens_new_round,omitempty"`
+	ID            string              `yaml:"id"`
+	Owner         []WriteOwnerRule    `yaml:"owner"`
+	Forms         []WriteFormSpec     `yaml:"forms"`
+	Discriminator *WriteDiscriminator `yaml:"discriminator,omitempty"`
+	Settles       SettlePoint         `yaml:"settles"`
+	Service       string              `yaml:"service"`
+	Effect        EffectClass         `yaml:"effect"`
+	StableKey     []string            `yaml:"stable_key,omitempty"`
+	IDColumn      string              `yaml:"id_column,omitempty"`
+	Defaults      map[string]any      `yaml:"defaults,omitempty"`
+	// PermanentRows and ImmutableRows say why the operation has no delete and
+	// no update form.
+	PermanentRows      bool `yaml:"permanent_rows,omitempty"`
+	ImmutableRows      bool `yaml:"immutable_rows,omitempty"`
+	ReadBackStagedOnly bool `yaml:"read_back_staged_only,omitempty"`
+	OpensNewRound      bool `yaml:"opens_new_round,omitempty"`
 	// ReleasedTools declares the proven shipped/retiring tool names whose
 	// write permission this catalog operation supersedes. Overlay translation
 	// joins released selectors directly to these validated operation IDs.
@@ -243,13 +240,16 @@ type WriteOperation struct {
 // list or tool. Each writable relation declares column ownership and one or
 // more non-overlapping typed operation variants.
 type WriteSpec struct {
-	Columns    map[string]WriteColumnSpec `yaml:"columns"`
-	Operations []WriteOperation           `yaml:"operations"`
+	Columns map[string]WriteColumnSpec `yaml:"columns"`
+	// OwnRows marks a relation whose reader returns only rows of the reading
+	// session, so a change to a row needs no identity in the row itself.
+	OwnRows    bool             `yaml:"own_rows,omitempty"`
+	Operations []WriteOperation `yaml:"operations"`
 }
 
 // IsRowidAlias reports whether col is one of SQLite's built-in rowid aliases.
 func IsRowidAlias(col string) bool {
-	switch strings.ToLower(strings.TrimSpace(col)) {
+	switch asciiFold(col) {
 	case "rowid", "oid", "_rowid_":
 		return true
 	default:
@@ -266,7 +266,7 @@ func (w *WriteSpec) IsHostColumn(col string) bool {
 	if w == nil {
 		return false
 	}
-	spec, ok := w.Columns[strings.ToLower(strings.TrimSpace(col))]
+	spec, ok := w.Columns[asciiFold(col)]
 	return ok && spec.Authority == ColumnHost
 }
 
@@ -283,6 +283,31 @@ func (w *WriteSpec) HostColumns() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// asciiFold folds an identifier as SQLite does, which leaves other letters alone.
+func asciiFold(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
+}
+
+// StableKey returns the columns that identify a row across reads. Every
+// operation on a relation declares the same ones.
+func (w *WriteSpec) StableKey() []string {
+	if w == nil || len(w.Operations) == 0 {
+		return nil
+	}
+	return w.Operations[0].StableKey
+}
+
+// ReadsBackStagedOnly reports whether a read shows only the rows the open
+// transaction staged.
+func (w *WriteSpec) ReadsBackStagedOnly() bool {
+	return w != nil && slices.ContainsFunc(w.Operations, func(op WriteOperation) bool { return op.ReadBackStagedOnly })
 }
 
 // OperationByID returns the typed operation with id, if declared on w.
@@ -459,6 +484,9 @@ func (w *WriteSpec) validate() error {
 			return fmt.Errorf("write operation %q is declared twice", op.ID)
 		}
 		seenID[op.ID] = true
+		if !slices.Equal(op.StableKey, w.Operations[0].StableKey) {
+			return fmt.Errorf("write operations %q and %q declare different stable keys", w.Operations[0].ID, op.ID)
+		}
 	}
 	return validateNonOverlappingOperations(w.Operations)
 }
@@ -490,6 +518,9 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 			return fmt.Errorf("write operation %q declares form %q twice", op.ID, key)
 		}
 		seenForm[key] = true
+		if op.PermanentRows && f.Kind == WriteFormDelete || op.ImmutableRows && f.Kind == WriteFormUpdate {
+			return fmt.Errorf("write operation %q admits %s on rows it declares unchangeable", op.ID, key)
+		}
 	}
 	if op.Discriminator != nil {
 		col := strings.TrimSpace(op.Discriminator.Column)
@@ -531,15 +562,16 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 			return fmt.Errorf("write operation %q stable_key names undeclared column %q", op.ID, col)
 		}
 	}
-	for _, col := range op.ImmutableColumns {
-		spec, ok := cols[col]
-		if !ok || spec.Authority != ColumnAgent {
-			return fmt.Errorf("write operation %q immutable_columns %q must be a declared agent column", op.ID, col)
-		}
-	}
-	for col := range op.Defaults {
+	for col, value := range op.Defaults {
 		if _, ok := cols[col]; !ok {
 			return fmt.Errorf("write operation %q defaults names undeclared column %q", op.ID, col)
+		}
+		switch v := value.(type) {
+		case string, int64:
+		case int:
+			op.Defaults[col] = int64(v)
+		default:
+			return fmt.Errorf("write operation %q default for %q is neither text nor an integer", op.ID, col)
 		}
 	}
 	return nil

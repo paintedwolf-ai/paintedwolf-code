@@ -64,6 +64,52 @@ func (d *Directory) audit(ctx context.Context) error {
 	return nil
 }
 
+// admitWriter checks that key has no writer and that an inventory exists. The
+// caller holds publishMu and then marks the writer.
+func (d *Directory) admitWriter(ctx context.Context, key string) error {
+	u := &d.usage
+	if u.writers == nil {
+		u.writers = map[string]bool{}
+	}
+	if u.writers[key] {
+		return ErrBusy
+	}
+	if u.files != nil {
+		return nil
+	}
+	if len(u.writers) != 0 {
+		return ErrBusy
+	}
+	return d.audit(ctx)
+}
+
+// acquireReader takes the writer lease of a root that will not grow. It takes
+// the file as it is now, so a file that left or came back since the inventory
+// changes only its own entry and no other root's writer is disturbed.
+func (d *Directory) acquireReader(ctx context.Context, key string) (func(), error) {
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
+	if err := d.admitWriter(ctx, key); err != nil {
+		return nil, err
+	}
+	u := &d.usage
+	u.writers[key] = true
+	return sync.OnceFunc(func() {
+		d.publishMu.Lock()
+		defer d.publishMu.Unlock()
+		delete(u.writers, key)
+		if u.files == nil {
+			return
+		}
+		var size int64
+		if info, err := os.Lstat(filepath.Join(d.dir, key+".sqlite")); err == nil && info.Mode().IsRegular() {
+			size = info.Size()
+		}
+		u.total += size - u.files[key]
+		u.files[key] = size
+	}), nil
+}
+
 // Root growth and its rollback journal have a separate transient ceiling.
 // A database created here uses 4 KiB pages. Allow one original page per
 // journal record, an aligned header block per page and record overhead.
@@ -73,18 +119,10 @@ func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := d.admitWriter(ctx, key); err != nil {
+		return nil, err
+	}
 	u := &d.usage
-	if u.writers[key] {
-		return nil, ErrBusy
-	}
-	if u.files == nil {
-		if len(u.writers) != 0 {
-			return nil, ErrBusy
-		}
-		if err := d.audit(ctx); err != nil {
-			return nil, err
-		}
-	}
 	path := filepath.Join(d.dir, key+".sqlite")
 	before := u.files[key]
 	info, err := os.Lstat(path)
@@ -95,9 +133,6 @@ func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
 	charge := int64(shell.RootBytes) + (before/shell.PageBytes+1)*(shell.PageBytes+8)
 	if charge > SessionBytes-u.reserved {
 		return nil, shell.ErrQuota
-	}
-	if u.writers == nil {
-		u.writers = map[string]bool{}
 	}
 	u.writers[key] = true
 	u.reserved += charge

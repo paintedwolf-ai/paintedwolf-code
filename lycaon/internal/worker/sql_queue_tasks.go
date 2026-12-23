@@ -14,6 +14,9 @@ import (
 // durable identity projections admission checks. It never changes a task;
 // settlement and its delivery marks stay with SQLQueue.
 type TaskReads struct {
+	// ParentReads serves the bounded reads scoped to one parent session.
+	ParentReads *ParentReadStore
+
 	store    *SQLStore
 	branches *BranchService
 }

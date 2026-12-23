@@ -8,8 +8,11 @@ import uuid
 
 from ci_policy.resources import race_worker_cap
 from verification_health import owner_identity
+from verification_lifecycle.go_flags import go_flags
+from verification_lifecycle.grants import allocated, minimum, useful_width
 from verification_lifecycle.terminal import UNSETTLED, retained
-from verification_history import estimate, read_history
+from verification_history import estimate, package_durations, read_history
+from verification_plan import stage_key
 
 if os.name != "nt":
     import fcntl
@@ -96,22 +99,21 @@ def bounded_environment(environment, workers):
         if value < 1:
             raise ValueError(f"{name} must be positive")
         env[name] = str(min(value, limit))
-    flags = shlex.split(env.get("GOFLAGS", ""))
-    result = []
-    skip = False
-    for flag in flags:
-        if skip:
-            skip = False
-        elif flag == "-p":
-            skip = True
-        elif not flag.startswith("-p="):
-            result.append(flag)
-    env["GOFLAGS"] = shlex.join([*result, f"-p={env['GO_TEST_P']}"])
+    options = go_flags(env)
+    env["GOFLAGS"] = shlex.join([*options.without_p, f"-p={env['GO_TEST_P']}"])
     env["PW_TEST_WORKERS"] = str(workers)
     return env
 
 
 EXCLUSIVE = {"locks": ["*"], "shared_locks": [], "workers": "all"}
+
+
+def admission_identity(entry):
+    """Only the resource requirements identify interchangeable admissions."""
+    identity = {key: entry[key] for key in ("locks", "shared_locks", "workers")}
+    if "floor" in entry:
+        identity["floor"] = entry["floor"]
+    return identity
 
 
 def profile(stage, catalog):
@@ -124,9 +126,32 @@ def demand(spec, requested):
     workers = spec["workers"]
     if workers == "shared":
         workers = limit if dedicated_host() else max(1, limit // 2)
+    elif workers == "quarter":
+        workers = max(1, limit // 4)
     elif workers == "all":
         workers = limit
+    ceiling = spec.get("ceiling")
+    if ceiling is not None:
+        workers = min(workers, ceiling)
     return min(requested, workers, limit)
+
+
+def bounded_profile(spec, environment, flags):
+    if "floor" in spec and (dedicated_host() or go_flags(environment, flags).fixed_width):
+        return {k: v for k, v in spec.items() if k != "floor"}
+    return spec
+
+
+def stage_profile(queue, stage, catalog, requested, environment, packages=None):
+    flags = [*stage.get("options", []), *stage.get("flags", [])]
+    spec = bounded_profile(profile(stage, catalog), environment, flags)
+    if "floor" not in spec or stage["kind"] != "go" or not packages:
+        return spec
+    workers = demand(spec, requested)
+    env = bounded_environment(go_stage_environment(environment, workers, packages, False), workers)
+    history = package_durations(queue, stage_key(stage))
+    width = useful_width(workers, packages, env, history)
+    return {**spec, "workers": min(workers, max(spec["floor"], width))}
 
 
 def combine(specs):
@@ -230,14 +255,14 @@ def shadow_start(waiter, running, now):
                 return None
             start = max(start, end)
     free = capacity() - sum(entry["workers"] for entry in running)
-    if free >= waiter["workers"]:
+    if free >= minimum(waiter):
         return start
     for entry in sorted(running, key=lambda item: expected_end(item, now) or float("inf")):
         end = expected_end(entry, now)
         if end is None:
             return None
         free += entry["workers"]
-        if free >= waiter["workers"]:
+        if free >= minimum(waiter):
             return max(start, end)
     return None
 
@@ -251,17 +276,53 @@ def precedes(entry, candidate):
     return (order_of(entry), entry["ticket"]) < (candidate["order"], candidate["ticket"])
 
 
-def blocked_reason(candidate, records, now=None):
-    """Admission is FIFO per conflict. Later work passes an earlier waiter it would delay only when its
-    estimated completion falls before that waiter could start anyway."""
+def _conflict_lock(left, right):
+    if "*" in left["locks"] or "*" in right["locks"]:
+        return "*"
+    common = set(left["locks"]).intersection(right["locks"])
+    shared = set(left.get("shared_locks", [])).intersection(right.get("shared_locks", []))
+    diff = sorted(common - shared)
+    return diff[0] if diff else None
+
+
+def lock_source(name, spec):
+    """Classify the origin of a host-wide ('*') lock structurally without prose parsing."""
+    if "*" not in spec.get("locks", ()):
+        return None
+    if name == "thinmint-exclusive":
+        return "explicit_measurement"
+    if isinstance(name, str) and name.startswith("thinmint-"):
+        return "legacy"
+    return "unknown_fallback"
+
+
+def _entry_lock_source(entry):
+    if entry.get("lock_source"):
+        return entry["lock_source"]
+    return lock_source(entry.get("name", ""), entry)
+
+
+def explain_block(candidate, records, now=None):
+    """Structured admission check shared by execution and status. Returns None when admissible."""
     now = time.time() if now is None else now
+    candidate = allocated(candidate, records, capacity())
     running = [entry for entry in records if entry["state"] == "running"]
     used = sum(entry["workers"] for entry in running)
+    free = max(0, capacity() - used)
     for entry in running:
         if resource_conflict(candidate, entry):
-            return f"resource held by {entry['name']} ({entry['ticket']})"
+            return {
+                "reason": f"resource held by {entry['name']} ({entry['ticket']})",
+                "blocking_ticket": entry["ticket"],
+                "relevant_lock": _conflict_lock(candidate, entry),
+                "lock_source": _entry_lock_source(entry),
+            }
     if used + candidate["workers"] > capacity():
-        return "worker capacity"
+        return {
+            "reason": "worker capacity",
+            "required_workers": candidate["workers"],
+            "free_workers": free,
+        }
     estimate = candidate.get("estimate")
     for entry in sorted(records, key=lambda item: (order_of(item), item["ticket"])):
         if entry["state"] != "queued" or not precedes(entry, candidate):
@@ -272,22 +333,51 @@ def blocked_reason(candidate, records, now=None):
             continue
         start = shadow_start(entry, running, now)
         if estimate is None or start is None or now + estimate > start:
-            return f"earlier operation: {entry['name']} ({entry['ticket']})"
+            detail = {
+                "reason": f"earlier operation: {entry['name']} ({entry['ticket']})",
+                "blocking_ticket": entry["ticket"],
+                "earlier_operation": {"ticket": entry["ticket"], "name": entry["name"]},
+                "required_workers": candidate["workers"],
+                "free_workers": free,
+            }
+            lock = _conflict_lock(candidate, entry)
+            if lock is not None:
+                detail["relevant_lock"] = lock
+                source = _entry_lock_source(entry)
+                if source is not None:
+                    detail["lock_source"] = source
+            return detail
     return None
 
 
+def blocked_reason(candidate, records, now=None):
+    """Admission is FIFO per conflict. Later work passes an earlier waiter it would delay only when its
+    estimated completion falls before that waiter could start anyway."""
+    detail = explain_block(candidate, records, now)
+    return detail["reason"] if detail is not None else None
+
+
 class Reservation:
-    def __init__(self, queue, lock_file, batch, name, spec, requested, order=None):
+    def __init__(self, queue, lock_file, batch, name, spec, requested, order=None, *,
+                 flexible=False, metadata=None):
         """`order` is the arrival of the request this work serves; it defaults to now."""
         self.queue = queue
         self.lock_file = lock_file
         created = time.time_ns()
+        profile_demand = demand(spec, requested)
         self.entry = {"ticket": f"{created:020d}-{uuid.uuid4().hex}",
                       "order": created if order is None else order, "batch": batch,
-                      "name": name, "locks": spec["locks"], "workers": demand(spec, requested),
+                      "name": name, "locks": spec["locks"], "workers": profile_demand,
+                      "requested_max": profile_demand,
                       "shared_locks": spec.get("shared_locks", []),
-                      "estimate": estimate(read_history(queue), name),
+                      "estimate": None if name == "thinmint" else estimate(read_history(queue), name),
                       "state": "queued", "pid": os.getpid(), "owner_identity": owner_identity(os.getpid())}
+        if flexible and "floor" in spec:
+            self.entry["floor"] = spec["floor"]
+        if metadata:
+            for key in ("label", "scheduler_revision", "lock_source"):
+                if metadata.get(key) is not None:
+                    self.entry[key] = metadata[key]
         self.path = queue.root / (self.entry["ticket"] + ".resource")
         self.file = None
 
@@ -310,13 +400,26 @@ class Reservation:
             self.write()
         return self
 
+    def release_excess(self, remaining):
+        """Lower only this running stage's worker count. Its locks and lease stay in force."""
+        if not 0 < remaining < self.entry["workers"]:
+            return
+        with self.queue.locked():
+            if self.entry["state"] == "running" and "terminal_settlement" not in self.entry:
+                self.entry["workers"] = remaining
+                self.write()
+                return {"at": time.time(), "workers": remaining}
+
     def try_acquire(self):
         """One admission attempt; the reservation stays queued when blocked."""
         with self.queue.locked():
-            reason = blocked_reason(self.entry, entries(self.queue, self.lock_file))
+            records = entries(self.queue, self.lock_file)
+            candidate = allocated(self.entry, records, capacity())
+            reason = blocked_reason(candidate, records)
             self.entry["blocked_on"] = reason
             if reason is None:
-                self.entry.update(state="running", started_at=time.time())
+                self.entry.update(candidate, state="running", started_at=time.time(), blocked_on=None,
+                                  admitted_workers=candidate["workers"])
             self.write()
             return reason is None
 

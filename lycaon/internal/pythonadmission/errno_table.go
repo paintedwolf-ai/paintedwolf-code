@@ -3,6 +3,7 @@ package pythonadmission
 import (
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -50,7 +51,7 @@ type ErrnoOutcomeEntry struct {
 	Disposition     OutcomeDisposition         `json:"disposition"`
 	Decision        pythonruntime.DecisionKind `json:"decision"`
 	Errno           pythonruntime.Errno        `json:"errno,omitempty"`
-	StopCode        pythonruntime.StopCode     `json:"stop_code,omitempty"`
+	StopCode        policycode.Code            `json:"stop_code,omitzero"`
 	PythonException string                     `json:"python_exception,omitempty"`
 	Summary         string                     `json:"summary"`
 }
@@ -119,56 +120,56 @@ func buildErrnoOutcomeIndex() map[AdmissionCondition]ErrnoOutcomeEntry {
 			Condition:   ConditionReadOnlyWrite,
 			Disposition: DispositionTerminalStop,
 			Decision:    pythonruntime.DecisionStop,
-			StopCode:    pythonruntime.StopEffectNotAllowed,
+			StopCode:    policycode.CommandEffectNotAllowed,
 			Summary:     "Write attempt in read-only mode latches COMMAND_EFFECT_NOT_ALLOWED",
 		},
 		{
 			Condition:   ConditionOutOfScopePath,
 			Disposition: DispositionTerminalStop,
 			Decision:    pythonruntime.DecisionStop,
-			StopCode:    pythonruntime.StopEffectNotAllowed,
+			StopCode:    policycode.CommandEffectNotAllowed,
 			Summary:     "Access outside allowed workspace scope latches COMMAND_EFFECT_NOT_ALLOWED",
 		},
 		{
 			Condition:   ConditionProtectedSink,
 			Disposition: DispositionTerminalStop,
 			Decision:    pythonruntime.DecisionStop,
-			StopCode:    pythonruntime.StopEffectNotAllowed,
+			StopCode:    policycode.CommandEffectNotAllowed,
 			Summary:     "Access to protected sink or immutable runtime write latches COMMAND_EFFECT_NOT_ALLOWED",
 		},
 		{
 			Condition:   ConditionEffectDenied,
 			Disposition: DispositionTerminalStop,
 			Decision:    pythonruntime.DecisionStop,
-			StopCode:    pythonruntime.StopEffectNotAllowed,
+			StopCode:    policycode.CommandEffectNotAllowed,
 			Summary:     "Policy-refused effect latches COMMAND_EFFECT_NOT_ALLOWED",
 		},
 		{
 			Condition:   ConditionCancelled,
 			Disposition: DispositionTerminalStop,
 			Decision:    pythonruntime.DecisionStop,
-			StopCode:    pythonruntime.StopCancelled,
+			StopCode:    policycode.PythonCancelled,
 			Summary:     "Cancelled operation latches PYTHON_CANCELLED",
 		},
 		{
 			Condition:   ConditionRevisionConflict,
 			Disposition: DispositionTerminalStop,
 			Decision:    pythonruntime.DecisionStop,
-			StopCode:    pythonruntime.StopRevisionConflict,
+			StopCode:    policycode.CommandRevisionConflict,
 			Summary:     "Workspace revision conflict latches COMMAND_REVISION_CONFLICT",
 		},
 		{
 			Condition:   ConditionWorkLimitExceeded,
 			Disposition: DispositionTerminalStop,
 			Decision:    pythonruntime.DecisionStop,
-			StopCode:    pythonruntime.StopWorkLimitExceeded,
+			StopCode:    policycode.PythonWorkLimitExceeded,
 			Summary:     "Host work limit exhaustion latches PYTHON_WORK_LIMIT_EXCEEDED",
 		},
 		{
 			Condition:   ConditionUnsupportedSharedView,
 			Disposition: DispositionTerminalStop,
 			Decision:    pythonruntime.DecisionStop,
-			StopCode:    pythonruntime.StopEffectNotAllowed,
+			StopCode:    policycode.CommandEffectNotAllowed,
 			Summary:     "Subprocess requiring unpublished overlay bytes without mediated view latches COMMAND_EFFECT_NOT_ALLOWED",
 		},
 	}
@@ -197,7 +198,7 @@ func DecisionForCondition(cond AdmissionCondition, opID, reason string, now time
 			Kind:   pythonruntime.DecisionStop,
 			Reason: reason,
 			Stop: &pythonruntime.TerminalStop{
-				Code:        pythonruntime.StopEffectNotAllowed,
+				Code:        policycode.CommandEffectNotAllowed,
 				Reason:      reason,
 				OperationID: opID,
 				LatchedAt:   now.UTC(),

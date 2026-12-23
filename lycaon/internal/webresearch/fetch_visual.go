@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -45,7 +46,7 @@ func handleFetchVisual(ctx context.Context, a fetchURLToolArgs, live fetchRespon
 		if err != nil {
 			if errors.Is(err, visualscreen.ErrVisualSecretWithheld) {
 				return "", nil, &toolrejection.ToolReject{
-					Code: "FETCH_URL_SECRET_WITHHELD",
+					Code: policycode.FetchUrlSecretWithheld,
 					Data: map[string]any{"url": live.URL},
 				}
 			}
@@ -90,18 +91,18 @@ func handleFetchVisual(ctx context.Context, a fetchURLToolArgs, live fetchRespon
 func fetchImageReject(err error, data map[string]any) error {
 	var dims *visualscreen.DimensionsError
 	if errors.As(err, &dims) {
-		out := map[string]any{"width": dims.Width, "height": dims.Height, "max_dimension": dims.Max}
+		out := dims.Facts()
 		for k, v := range data {
 			out[k] = v
 		}
-		return &toolrejection.ToolReject{Code: "IMAGE_DIMENSIONS_EXCEEDED", Data: out}
+		return &toolrejection.ToolReject{Code: policycode.ImageDimensionsExceeded, Data: out}
 	}
 	if errors.Is(err, visualscreen.ErrImageUndecodable) {
 		out := map[string]any{"rejection_reason": err.Error()}
 		for k, v := range data {
 			out[k] = v
 		}
-		return &toolrejection.ToolReject{Code: "IMAGE_CORRUPTED", Data: out}
+		return &toolrejection.ToolReject{Code: policycode.ImageCorrupted, Data: out}
 	}
 	return err
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -67,7 +68,7 @@ func newDatabaseRecoveryNarrowingFixture(t *testing.T) (context.Context, *toolre
 	producerTC.Identity.Agent = "writable"
 	producerTC.Host.Databases = frame
 	reject := &toolrejection.ToolReject{
-		Code: projectpaths.DatabaseOperandProtectedCode,
+		Code: policycode.CommandDatabaseOperandProtected,
 		Data: map[string]any{
 			"database_copy":       true,
 			"database_roots":      []string{"@db/stale.db"},
@@ -179,7 +180,7 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 
 	// 6. Narrowing command/sqlite3 away while Python remains available drops database_python and database_discovery.
 	pyReject := &toolrejection.ToolReject{
-		Code: projectpaths.DatabaseOperandProtectedCode,
+		Code: policycode.CommandDatabaseOperandProtected,
 		Data: map[string]any{"database_raw_read": true},
 		DatabaseRecovery: func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
 			return toolrejection.DatabaseRecovery{Discovery: workspace.QuotedOperand("db", "w0.db"), Namespace: workspace.QuotedNamespace("db"), Visible: wantRoots, Python: true}, true
@@ -226,7 +227,7 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 func TestDatabaseRecoveryRevokedDeliveryOffersNoRoute(t *testing.T) {
 	ctx := sandbox.WithSessionID(t.Context(), "s1")
 	pyReject := &toolrejection.ToolReject{
-		Code: projectpaths.DatabaseOperandProtectedCode,
+		Code: policycode.CommandDatabaseOperandProtected,
 		Data: map[string]any{"database_raw_read": true},
 		DatabaseRecovery: func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
 			return toolrejection.DatabaseRecovery{
@@ -250,7 +251,7 @@ func TestDatabaseRecoveryRevokedDeliveryOffersNoRoute(t *testing.T) {
 	bp := &BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil)}
 	var observed []oar.ResolvedSteps
 	oar.ActiveNextStepObservers.Store(t.Name(), oar.NextStepObserver(func(r *oar.Rule, steps oar.ResolvedSteps) {
-		if r.ID == projectpaths.DatabaseOperandProtectedCode {
+		if r.ID == policycode.CommandDatabaseOperandProtected.String() {
 			observed = append(observed, steps)
 		}
 	}))
@@ -259,5 +260,40 @@ func TestDatabaseRecoveryRevokedDeliveryOffersNoRoute(t *testing.T) {
 	refused := bp.RejectFromObservation(revokedCtx, oar.AnchorToolRejected, "command", "writable", map[string]any{"command": `cat "$db/w0.db"`}, pyReject)
 	if refused == nil || len(observed) != 1 || len(observed[0].Calls) != 0 {
 		t.Fatalf("revoked delivery offered managed route: err=%v observed=%+v", refused, observed)
+	}
+}
+
+// Writable SQL authority (Save=false, Writable=true) must project writable
+// database facts independently of ordinary output save permission.
+func TestDatabaseRecoveryWritableSQLIndependentOfSave(t *testing.T) {
+	ctx := sandbox.WithSessionID(t.Context(), "s1")
+	w0 := workspace.QuotedOperand("db", "w0.db")
+	reject := &toolrejection.ToolReject{
+		Code: policycode.CommandDatabaseOperandProtected,
+		Data: map[string]any{"database_raw_read": true},
+		DatabaseRecovery: func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
+			return toolrejection.DatabaseRecovery{
+				Discovery: w0,
+				Namespace: workspace.QuotedNamespace("db"),
+				Visible:   []string{w0},
+				Roots:     []string{w0},
+				Save:      false,
+				Writable:  true,
+			}, true
+		},
+	}
+	gc := oar.NewGuardContext()
+	gc.Session.SessionID, gc.Session.SessionMode, gc.Session.PermissionProfile = "s1", string(api.SessionModeAgent), "writable"
+	gc.Reach = promptstest.StockToolReach(t, "command", "python").WithProgramTable(
+		toolreach.NewProgramTable(
+			map[string]bool{"sqlite3": true},
+			map[string]map[string]bool{"sqlite3": {"query": true, "session": true}},
+		).WithRedirectPublication(true),
+	)
+	ApplyToolRejectObservations(gc, reject)
+	applyDatabaseRecovery(ctx, gc, "writable", reject)
+	roots, _ := gc.ObservationData["database_roots"].([]string)
+	if gc.ObservationData["database_save"] != false || gc.ObservationData["database_writable"] != true || !slices.Equal(roots, []string{w0}) {
+		t.Fatalf("writable SQL without ordinary save: save=%v writable=%v roots=%v", gc.ObservationData["database_save"], gc.ObservationData["database_writable"], roots)
 	}
 }

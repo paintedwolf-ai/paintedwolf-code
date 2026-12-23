@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -69,7 +70,7 @@ func (o *Owners) unsupported(name string, request commandprogram.OperationReques
 	if name != "" {
 		word = name
 	}
-	return &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{
 		"command": "git", "word": word, "expected": "a supported Git form: " + strings.Join(o.Commands(), ", "),
 		"source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte,
 		"source_line": request.Invocation.Span.Line, "source_column": request.Invocation.Span.Column,

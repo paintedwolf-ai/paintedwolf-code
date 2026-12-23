@@ -3,7 +3,7 @@ import { mockScrollerMotion } from "../../../test/scroll-mock.ts";
 import { scrollportFrameGeneration } from "../scrollport-frame.ts";
 import { bindScrollportMotion, unbindScrollportMotion } from "../scrollport-motion.ts";
 import type { DeclaredHeightChange } from "../scrollport-press-anchor.ts";
-import type { ScrollportCommitSource } from "../scrollport-motion-types.ts";
+import { NON_APPLICATION_SOURCES, type ScrollportCommitSource } from "../scrollport-motion-types.ts";
 import { extentHoldPx } from "../scrollport-motion-test-harness.ts";
 
 export type StartPosition = "tail" | "near-tail" | "mid-history";
@@ -118,12 +118,6 @@ type RowModel = {
   };
 };
 
-const NON_APPLICATION_SOURCES: ReadonlySet<ScrollportCommitSource> = new Set([
-  "thumb_drag",
-  "track_click",
-  "range_end_reseat",
-  "pointer_reseat",
-]);
 
 /** Deterministic xorshift32 PRNG so any failing seed replays identically. */
 export function createRng(seed: number): () => number {

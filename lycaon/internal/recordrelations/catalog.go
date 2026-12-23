@@ -35,11 +35,16 @@ const (
 	ReviewKind       Kind = "review"
 )
 
+// ApprovalCategory is the approval rule category whose subjects are record kinds.
+const ApprovalCategory = "records"
+
+var allKinds = []Kind{SessionKind, SandboxKind, RootKind, CoordinationKind, ReviewKind}
+
 // Kinds lists every record kind.
-var Kinds = []Kind{SessionKind, SandboxKind, RootKind, CoordinationKind, ReviewKind}
+func Kinds() []Kind { return slices.Clone(allKinds) }
 
 // ValidKind reports whether k is one of the five closed record kinds.
-func ValidKind(k Kind) bool { return slices.Contains(Kinds, k) }
+func ValidKind(k Kind) bool { return slices.Contains(allKinds, k) }
 
 // ParseKind parses one of the five closed record kinds.
 func ParseKind(s string) (Kind, bool) {
@@ -227,7 +232,7 @@ func (e Entry) validate() error {
 	default:
 		return fmt.Errorf("unknown database %q", e.Database)
 	}
-	if !slices.Contains(Kinds, e.Kind) {
+	if !slices.Contains(allKinds, e.Kind) {
 		return fmt.Errorf("unknown record kind %q", e.Kind)
 	}
 	if !slices.Contains(executionCapabilities, e.ExecutionCapability) {

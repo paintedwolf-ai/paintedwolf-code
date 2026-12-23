@@ -1,9 +1,8 @@
 /** Fixtures seed the shipped contribution frame. */
-import { CONTEXT_NAV_CATALOG } from "../../shared/app-state-types.ts";
-import { FOCUS_REGION_IDS } from "../shortcuts/focus-region.ts";
 import { seedContributionFrameForTest } from "./contribution-store.ts";
 import { setShellFactState, type ShellFactState } from "./shell-facts.ts";
 import { STOCK_FRAME } from "./stock-frame.generated.ts";
+import { CONTEXT_NAV_CATALOG, FOCUS_REGION_IDS } from "../../shared/shell-vocabulary.generated.ts";
 
 /** The stock provider prefix every shipped contribution id carries. */
 export const STOCK_PROVIDER = "painted-wolf/platform";

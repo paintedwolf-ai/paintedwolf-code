@@ -19,7 +19,7 @@ import (
 
 func ComparisonTextForTest(t *testing.T, srv *hostapi.Server, projectID string, view wire.SourceComparisonView) string {
 	t.Helper()
-	if view.State != "ready" {
+	if view.State != wire.SourceViewStateReady {
 		t.Fatalf("comparison failed: %+v", view.Failure)
 	}
 	var text strings.Builder
@@ -63,8 +63,12 @@ func SeedRewrittenReadme(t *testing.T, srv *hostapi.Server) (wire.Project, strin
 		t.Fatal("seedRewrittenReadme needs a server built with testSourceLedger")
 	}
 	dir := t.TempDir()
-	p := CreateProjectForTest(t, srv, dir)
 	testutil.FailErr(t, "write README", os.WriteFile(filepath.Join(dir, "README.md"), []byte(DiffReadmeV3), 0o600))
+	p := CreateProjectForTest(t, srv, dir)
+	DrainBackground(t, srv)
+	resume, err := ledger.Inventory.SuspendInventory(t.Context(), p.ID)
+	testutil.FailErr(t, "suspend source inventory for synthetic history", err)
+	defer resume()
 
 	rootID := p.Roots[0].ID
 	base := time.Date(2026, 8, 9, 14, 22, 0, 0, time.UTC)
@@ -82,6 +86,7 @@ func SeedRewrittenReadme(t *testing.T, srv *hostapi.Server) (wire.Project, strin
 			TS: base.Add(time.Duration(i) * time.Minute)})
 		testutil.FailErr(t, "record README change", err)
 	}
+	resume()
 	walk, err := ledger.Walk.QueryWalk(t.Context(), p.ID,
 		sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: "s1"},
 		10, 0, sourceledger.CommitLens{})

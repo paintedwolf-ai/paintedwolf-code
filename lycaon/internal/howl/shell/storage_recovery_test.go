@@ -68,16 +68,16 @@ const pendingUnit = `BEGIN;
 CREATE TEMP TABLE scratch(n);
 CREATE TABLE added(name TEXT);
 INSERT INTO added VALUES('new');
-INSERT INTO tasks(note,padding) VALUES('pending',zeroblob(4194304)) RETURNING id;
+INSERT INTO todos(note,padding) VALUES('pending',zeroblob(4194304)) RETURNING id;
 COMMIT;`
 
 func seedPublication(t *testing.T) *testHost {
 	t.Helper()
 	h := fixtureHost(t)
 	invoke(t, h, "seed", 0, "", mainPath, `BEGIN;
- CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,note TEXT,padding BLOB);
- CREATE INDEX by_note ON tasks(note);
- INSERT INTO tasks VALUES(1,'kept',NULL);
+ CREATE TABLE todos(id INTEGER PRIMARY KEY AUTOINCREMENT,note TEXT,padding BLOB);
+ CREATE INDEX by_note ON todos(note);
+ INSERT INTO todos VALUES(1,'kept',NULL);
  COMMIT`)
 	return h
 }
@@ -158,7 +158,7 @@ func TestProcessLossAtPublication(t *testing.T) {
 
 func verifyPublication(t *testing.T, h *testHost, rows string, rolledBack bool) {
 	t.Helper()
-	invoke(t, h, "read", 0, rows, mainPath, "SELECT id,note,length(padding) FROM tasks INDEXED BY by_note ORDER BY id")
+	invoke(t, h, "read", 0, rows, mainPath, "SELECT id,note,length(padding) FROM todos INDEXED BY by_note ORDER BY id")
 	invoke(t, h, "temporary", 1, "", "-readonly", mainPath, "SELECT * FROM scratch")
 	if rolledBack {
 		invoke(t, h, "absent", 1, "", "-readonly", mainPath, "SELECT * FROM added")

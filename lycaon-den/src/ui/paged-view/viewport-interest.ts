@@ -1,4 +1,5 @@
-import { LycaonApiError, isApiErrorCode } from "../../api/http.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeSourceInterestBackoff } from "../../api/vocab-groups.generated.ts";
 import type { SourceViewsClient } from "../../api/source-views-client.ts";
 import type { SourceViewportInterest } from "../../api/types.ts";
 
@@ -17,7 +18,7 @@ type InterestLease = {
 function retryDelay(error: unknown, failures: number): number | undefined {
   const backoff = Math.min(30_000, 250 * 2 ** Math.min(failures - 1, 7));
   if (error instanceof LycaonApiError) {
-    if (!isApiErrorCode(error, ["rate_limited", "source_view_capacity"])) return undefined;
+    if (!isApiErrorCodeSourceInterestBackoff(error.code)) return undefined;
     return Math.max(backoff, error.retryAfterMs ?? 0);
   }
   return backoff;

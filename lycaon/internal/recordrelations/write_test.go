@@ -1,7 +1,6 @@
 package recordrelations
 
 import (
-	"errors"
 	"strings"
 	"testing"
 )
@@ -35,7 +34,7 @@ func TestParseWriteForm(t *testing.T) {
 	}
 }
 
-func TestAuthorizeBoundStatementDifferingDiscriminatorsAndAtomicRefusal(t *testing.T) {
+func TestAuthorizeWriteDecidesEachRowByItsValues(t *testing.T) {
 	t.Parallel()
 
 	uqRel := Relation{
@@ -50,16 +49,15 @@ func TestAuthorizeBoundStatementDifferingDiscriminatorsAndAtomicRefusal(t *testi
 			},
 			Operations: []WriteOperation{
 				{
-					ID:               "user_questions.ask",
-					Owner:            []WriteOwnerRule{{Role: OwnerSelfSession}},
-					Forms:            []WriteFormSpec{{Kind: WriteFormInsert}, {Kind: WriteFormUpdate, Columns: []string{"prompt"}}},
-					Discriminator:    &WriteDiscriminator{Column: "kind", Values: []string{"ordinary"}},
-					Defaults:         map[string]any{"kind": "ordinary"},
-					ImmutableColumns: []string{"kind"},
-					Settles:          SettleCommit,
-					Service:          "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
-					Effect:           EffectHostState,
-					IDColumn:         "question_id",
+					ID:            "user_questions.ask",
+					Owner:         []WriteOwnerRule{{Role: OwnerSelfSession}},
+					Forms:         []WriteFormSpec{{Kind: WriteFormInsert}, {Kind: WriteFormUpdate, Columns: []string{"prompt"}}},
+					Discriminator: &WriteDiscriminator{Column: "kind", Values: []string{"ordinary"}},
+					Defaults:      map[string]any{"kind": "ordinary"},
+					Settles:       SettleCommit,
+					Service:       "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
+					Effect:        EffectHostState,
+					IDColumn:      "question_id",
 				},
 				{
 					ID:            "user_questions.ask_secret",
@@ -81,85 +79,53 @@ func TestAuthorizeBoundStatementDifferingDiscriminatorsAndAtomicRefusal(t *testi
 		Topology:   Topology{SessionID: "sess-1"},
 	}
 
-	// Single statement with two bound-parameter rows having differing discriminators
-	// resolves each row to its exact typed operation and effect class.
-	decs, err := reach.AuthorizeBoundStatement(uqRel, []BoundWriteRow{
-		{
+	// Two rows of one statement can be two operations with different effects.
+	insert := func(r Reach, kind string) WriteDecision {
+		return r.AuthorizeWrite(uqRel, WriteAttempt{
 			Form:    WriteFormInsert,
 			Columns: []string{"kind", "prompt"},
-			Values:  map[string]any{"kind": "ordinary", "prompt": "Proceed?"},
+			Values:  map[string]any{"kind": kind, "prompt": "text"},
 			Context: WriteContextForegroundSQLite,
 			Mode:    WriteModeNormal,
-		},
-		{
-			Form:    WriteFormInsert,
-			Columns: []string{"kind", "prompt"},
-			Values:  map[string]any{"kind": "secret", "prompt": "API token?"},
-			Context: WriteContextForegroundSQLite,
-			Mode:    WriteModeNormal,
-		},
-	})
-	if err != nil {
-		t.Fatalf("AuthorizeBoundStatement differing discriminators failed: %v", err)
+		})
 	}
-	if len(decs) != 2 ||
-		decs[0].OperationID != "user_questions.ask" || decs[0].Effect != EffectHostState ||
-		decs[1].OperationID != "user_questions.ask_secret" || decs[1].Effect != EffectCredential {
-		t.Fatalf("decisions = %+v, want [ask/host_state, ask_secret/credential]", decs)
-	}
-
-	// Atomic refusal: if the second bound row has an unsupported/unknown discriminator
-	// or denied operation, the entire statement is refused with zero admitted decisions.
 	narrowed := reach
 	narrowed.DeniedWriteOperations = map[string]bool{"user_questions.ask_secret": true}
-	decs, err = narrowed.AuthorizeBoundStatement(uqRel, []BoundWriteRow{
-		{
-			Form:    WriteFormInsert,
-			Columns: []string{"kind", "prompt"},
-			Values:  map[string]any{"kind": "ordinary", "prompt": "Proceed?"},
-			Context: WriteContextForegroundSQLite,
-			Mode:    WriteModeNormal,
-		},
-		{
-			Form:    WriteFormInsert,
-			Columns: []string{"kind", "prompt"},
-			Values:  map[string]any{"kind": "secret", "prompt": "API token?"},
-			Context: WriteContextForegroundSQLite,
-			Mode:    WriteModeNormal,
-		},
-	})
-	var writeErr *WriteError
-	if decs != nil || !errors.As(err, &writeErr) || writeErr.Reason != ReasonOperationDenied {
-		t.Fatalf("atomic refusal on denied second row = (%+v, %v), want (nil, operation_denied)", decs, err)
-	}
-
-	// Immutable column mutation detected from Before vs Values on bound UPDATE before effects.
-	decImm := reach.AuthorizeBoundRow(uqRel, BoundWriteRow{
-		Form:      WriteFormUpdate,
-		Columns:   []string{"prompt"},
-		Before:    map[string]any{"kind": "ordinary", "prompt": "old"},
-		Values:    map[string]any{"kind": "secret", "prompt": "new"},
-		TargetRow: map[string]any{"session_id": "sess-1"},
-		Context:   WriteContextForegroundSQLite,
-		Mode:      WriteModeNormal,
-	})
-	if decImm.Allowed || decImm.Refusal == nil || decImm.Refusal.Reason != ReasonFormNotAllowed {
-		// Discriminator 'secret' is not admitted on UPDATE; also check immutable change with matching discriminator.
-		if decImm.Allowed {
-			t.Fatalf("immutable/unsupported update unexpectedly allowed: %+v", decImm)
+	for _, tc := range []struct {
+		reach  Reach
+		kind   string
+		id     string
+		effect EffectClass
+		reason WriteRefusalReason
+	}{
+		{reach, "ordinary", "user_questions.ask", EffectHostState, ""},
+		{reach, "secret", "user_questions.ask_secret", EffectCredential, ""},
+		{reach, "other", "", "", ReasonUnknownOperation},
+		{narrowed, "ordinary", "user_questions.ask", EffectHostState, ""},
+		{narrowed, "secret", "", "", ReasonOperationDenied},
+	} {
+		if got := insert(tc.reach, tc.kind); got.OperationID != tc.id || got.Effect != tc.effect || got.Reason != tc.reason || got.Allowed != (tc.reason == "") {
+			t.Errorf("%s = %+v, want %s %s %q", tc.kind, got, tc.id, tc.effect, tc.reason)
 		}
 	}
-	decImmCol := reach.AuthorizeBoundRow(uqRel, BoundWriteRow{
-		Form:      WriteFormUpdate,
-		Columns:   []string{"prompt"},
-		Before:    map[string]any{"kind": "ordinary", "prompt": "old"},
-		Values:    map[string]any{"kind": "ordinary", "prompt": "new"},
-		TargetRow: map[string]any{"session_id": "sess-1"},
-		Context:   WriteContextForegroundSQLite,
-		Mode:      WriteModeNormal,
-	})
-	if !decImmCol.Allowed {
-		t.Fatalf("unchanged immutable column update refused: %+v", decImmCol)
+
+	update := func(cols ...string) WriteDecision {
+		return reach.AuthorizeWrite(uqRel, WriteAttempt{
+			Form:      WriteFormUpdate,
+			Columns:   cols,
+			Before:    map[string]any{"kind": "ordinary", "prompt": "old"},
+			Values:    map[string]any{"kind": "ordinary", "prompt": "new"},
+			TargetRow: map[string]any{"session_id": "sess-1"},
+			Context:   WriteContextForegroundSQLite,
+			Mode:      WriteModeNormal,
+		})
+	}
+	if got := update("prompt"); !got.Allowed {
+		t.Errorf("update of the prompt: %+v", got)
+	}
+	// Writing the kind is refused even when the value stays the same.
+	if got := update("prompt", "kind"); got.Reason != ReasonCheckImmutable {
+		t.Errorf("update of the kind: %+v", got)
 	}
 }
 
@@ -240,33 +206,32 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 	// Absent WriteKinds grants no write authority (no default write assumption).
 	noGrant := worker
 	noGrant.WriteKinds = nil
-	if dec := noGrant.AuthorizeWrite(rel, WriteRequest{
+	if dec := noGrant.AuthorizeWrite(rel, WriteAttempt{
 		Form:    WriteFormInsert,
 		Columns: []string{"text"},
 		Context: WriteContextForegroundSQLite,
 		Mode:    WriteModeNormal,
-	}); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != ReasonWithheldKind {
+	}); dec.Allowed || dec.Reason != ReasonWithheldKind {
 		t.Fatalf("nil WriteKinds = %+v, want withheld_kind", dec)
 	}
 
-	// ReadOnly flag and invalid mode must fail closed before staging.
-	if dec := worker.AuthorizeWrite(rel, WriteRequest{
-		Form:     WriteFormInsert,
-		Columns:  []string{"text"},
-		Context:  WriteContextForegroundSQLite,
-		Mode:     WriteModeNormal,
-		ReadOnly: true,
-	}); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != ReasonReadOnlyMode {
-		t.Fatalf("ReadOnly=true = %+v, want read_only", dec)
+	// A read-only session writes nothing.
+	if dec := worker.AuthorizeWrite(rel, WriteAttempt{
+		Form:    WriteFormInsert,
+		Columns: []string{"text"},
+		Context: WriteContextForegroundSQLite,
+		Mode:    WriteModeReadOnly,
+	}); dec.Allowed || dec.Reason != ReasonReadOnlyMode {
+		t.Fatalf("read-only session = %+v, want read_only", dec)
 	}
 
 	// Rowid aliases are refused as COMMAND_DATABASE_HOST_OWNED.
-	if dec := worker.AuthorizeWrite(rel, WriteRequest{
+	if dec := worker.AuthorizeWrite(rel, WriteAttempt{
 		Form:    WriteFormInsert,
 		Columns: []string{"rowid", "text"},
 		Context: WriteContextForegroundSQLite,
 		Mode:    WriteModeNormal,
-	}); dec.Allowed || dec.Refusal == nil || dec.Refusal.Code != CodeHostOwned {
+	}); dec.Allowed || dec.Reason != ReasonHostOwnedColumn {
 		t.Fatalf("rowid alias insert = %+v, want COMMAND_DATABASE_HOST_OWNED", dec)
 	}
 
@@ -274,7 +239,7 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 	// writes (Decision 276) while barring new-round operations.
 	deniedWorker := worker
 	deniedWorker.DeniedKinds = map[Kind]bool{CoordinationKind: true}
-	if dec := deniedWorker.AuthorizeWrite(rel, WriteRequest{
+	if dec := deniedWorker.AuthorizeWrite(rel, WriteAttempt{
 		Form:    WriteFormInsert,
 		Columns: []string{"text"},
 		Context: WriteContextForegroundSQLite,
@@ -319,13 +284,13 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 			ChildWorkerSessions: map[string]string{"w1": "sess-w1"},
 		},
 	}
-	if dec := deniedCoord.AuthorizeWrite(workersRel, WriteRequest{
+	if dec := deniedCoord.AuthorizeWrite(workersRel, WriteAttempt{
 		Form:      WriteFormInsert,
 		Columns:   []string{"name"},
 		TargetRow: map[string]any{"worker_id": "w1"},
 		Context:   WriteContextForegroundSQLite,
 		Mode:      WriteModeNormal,
-	}); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != ReasonRoleDenied {
+	}); dec.Allowed || dec.Reason != ReasonRoleDenied {
 		t.Fatalf("coordinator workers.start under coordination deny = %+v, want role_denied", dec)
 	}
 
@@ -364,7 +329,7 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 			ChildWorkerSessions: map[string]string{"w1": "sess-w1"},
 		},
 	}
-	decWorkerTarget := coord.AuthorizeWrite(dualRel, WriteRequest{
+	decWorkerTarget := coord.AuthorizeWrite(dualRel, WriteAttempt{
 		Form:      WriteFormInsert,
 		Columns:   []string{"note"},
 		TargetRow: map[string]any{"worker_id": "w1", "session_id": "sess-w1"},
@@ -374,7 +339,7 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 	if !decWorkerTarget.Allowed || decWorkerTarget.OwnerRole != OwnerCoordinatorWorkers {
 		t.Fatalf("worker target = %+v, want OwnerCoordinatorWorkers", decWorkerTarget)
 	}
-	decSessionTarget := coord.AuthorizeWrite(dualRel, WriteRequest{
+	decSessionTarget := coord.AuthorizeWrite(dualRel, WriteAttempt{
 		Form:      WriteFormInsert,
 		Columns:   []string{"note"},
 		TargetRow: map[string]any{"session_id": "sess-coord"},

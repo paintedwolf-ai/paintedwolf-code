@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -23,7 +24,7 @@ type stagedRedirect struct {
 func (o *stagedRedirect) finish(ctx context.Context, publish bool) error {
 	if !publish {
 		err := o.output.Abandon(ctx)
-		o.run.settle(ctx, toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err)
+		o.run.settle(ctx, toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
 		return nil
 	}
 	published, err := o.output.Publish(ctx)
@@ -36,7 +37,7 @@ func (o *stagedRedirect) finish(ctx context.Context, publish bool) error {
 	}
 	certainty := toolcontract.EffectCompleted
 	if published.PublishedRevision == "" {
-		certainty = toolcontract.NoEffect
+		certainty = toolcontract.EffectNone
 	}
 	o.run.settle(ctx, toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty, Evidence: toolcontract.OperationEvidence{OwnerRef: published.PublishedRevision}}, nil)
 	return nil
@@ -156,7 +157,7 @@ func preflight(list []commandsurface.Statement, ports EvaluationPorts) error {
 	var err error
 	refuse := func(loc commandsurface.SyntaxLocation, expected string) {
 		if err == nil {
-			err = &EvaluationRefusal{SourceUnitID: ports.Invocation.SourceUnitID, Code: "COMMAND_SYNTAX_UNSUPPORTED", Node: loc, Expected: expected}
+			err = &EvaluationRefusal{SourceUnitID: ports.Invocation.SourceUnitID, Code: policycode.CommandSyntaxUnsupported, Node: loc, Expected: expected}
 		}
 	}
 	var statements func([]commandsurface.Statement)
@@ -259,7 +260,7 @@ func preflight(list []commandsurface.Statement, ports EvaluationPorts) error {
 				statements(item.Body)
 			}
 		case commandsurface.FunctionDeclaration:
-			if controlBuiltins[c.Name] || c.Name == "source" {
+			if controlBuiltin(c.Name) || c.Name == "source" {
 				refuse(c.SyntaxLocation, "NAME() { ...; } with a non-reserved name")
 			}
 			statement(c.Body)

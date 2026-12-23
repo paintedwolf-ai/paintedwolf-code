@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -33,16 +34,21 @@ func (s *stubDecisions) GetByJob(_ context.Context, jobID string) (api.WorkerDec
 	return req, ok, nil
 }
 
+type finishedTask struct{ task *api.WorkerTask }
+
+func (f finishedTask) Get(id string) (*api.WorkerTask, bool) { return f.task, id == f.task.ID }
+
 // EnvelopeForTerminal carries job identity, completion time, and digest ref,
 // without freezing worker_result at completion time.
 func TestTerminalEnvelopeCarriesIdentityNotFrozenResultNotice(t *testing.T) {
 	digests := workeroutcomes.NewDigests()
 	digests.Put("job-1", "digest-body")
-	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Digests: digests})
+	finished := time.Date(2026, 12, 22, 14, 0, 0, 0, time.UTC)
+	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Digests: digests, Tasks: finishedTask{&api.WorkerTask{ID: "job-1", CompletedAt: &finished}}})
 	called := false
-	results.SetResultNotices(func(_ context.Context, jobID string) (map[string]any, bool, error) {
+	results.SetResultNotices(func(_ context.Context, jobID string) (map[string]any, int, error) {
 		called = true
-		return map[string]any{"worker": "fixer", "result_handle": "result-1"}, true, nil
+		return map[string]any{"worker": "fixer", "result_handle": "result-1"}, 1, nil
 	})
 	env := results.EnvelopeForTerminal(t.Context(), "coord", "job-1")
 	if called {
@@ -51,8 +57,8 @@ func TestTerminalEnvelopeCarriesIdentityNotFrozenResultNotice(t *testing.T) {
 	if env.Subject != "job-1" {
 		t.Fatalf("Subject = %q, want %q", env.Subject, "job-1")
 	}
-	if env.CompletedAt == nil || env.CompletedAt.IsZero() {
-		t.Fatal("CompletedAt must be set")
+	if env.CompletedAt == nil || !env.CompletedAt.Equal(finished) {
+		t.Fatalf("CompletedAt = %v, want the task's %v", env.CompletedAt, finished)
 	}
 	if env.WorkerDigest != "digest-body" {
 		t.Fatalf("WorkerDigest = %q, want %q", env.WorkerDigest, "digest-body")
@@ -89,9 +95,12 @@ func TestObserveCompletionSingleCoherentSnapshot(t *testing.T) {
 			decisions := &stubDecisions{err: tc.decErr}
 			results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Closure: closure, Decisions: decisions})
 			calls := 0
-			results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, bool, error) {
+			results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, int, error) {
 				calls++
-				return notice, tc.ok, tc.noticeErr
+				if !tc.ok {
+					return nil, 0, tc.noticeErr
+				}
+				return notice, 1, tc.noticeErr
 			})
 			obs, err := results.ObserveCompletion(t.Context(), "coord", "job-1")
 			if tc.noticeErr != nil || tc.decErr != nil {
@@ -122,34 +131,39 @@ func TestObserveCompletionSingleCoherentSnapshot(t *testing.T) {
 	}
 }
 
-// CompletionOwed evaluates the exact truth table over disposition x acknowledged x decision_pending
-// and reflects state mutations immediately on subsequent calls.
+// Admission and kick staging must agree across independent obligations.
 func TestCompletionOwedTruthTableAndLiveMutation(t *testing.T) {
 	dispositions := []string{"pending", "landed", "rejected", "shelved", "none"}
 	for _, disp := range dispositions {
 		for _, ack := range []bool{false, true} {
 			for _, dec := range []bool{false, true} {
-				decisions := &stubDecisions{byJob: map[string]api.WorkerDecisionRequest{}}
-				if dec {
-					decisions.byJob["job-1"] = api.WorkerDecisionRequest{Question: "Proceed?"}
-				}
-				results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Decisions: decisions})
-				results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, bool, error) {
-					return map[string]any{
-						"disposition":  disp,
-						"acknowledged": ack,
-					}, true, nil
-				})
-				owed, facts, err := results.CompletionOwed(t.Context(), "coord", "job-1")
-				if err != nil {
-					t.Fatalf("disp=%s ack=%v dec=%v: unexpected error: %v", disp, ack, dec, err)
-				}
-				wantOwed := !(ack && disp != "pending" && !dec)
-				if owed != wantOwed {
-					t.Fatalf("disp=%s ack=%v dec=%v: owed=%v want %v (facts=%+v)", disp, ack, dec, owed, wantOwed, facts)
-				}
-				if facts.Disposition != disp || facts.Acknowledged != ack || facts.DecisionPending != dec {
-					t.Fatalf("facts = %+v, want {Disposition:%s Acknowledged:%v DecisionPending:%v}", facts, disp, ack, dec)
+				for _, presented := range []bool{false, true} {
+					decisions := &stubDecisions{byJob: map[string]api.WorkerDecisionRequest{}}
+					if dec {
+						decisions.byJob["job-1"] = api.WorkerDecisionRequest{Question: "Proceed?"}
+					}
+					results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Decisions: decisions, Presentation: func(context.Context, string, string) (int, bool, error) { return 1, presented, nil }})
+					results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, int, error) {
+						return map[string]any{
+							"disposition":  disp,
+							"acknowledged": ack,
+						}, 1, nil
+					})
+					owed, facts, err := results.CompletionOwed(t.Context(), "coord", "job-1")
+					if err != nil {
+						t.Fatalf("disp=%s ack=%v dec=%v: unexpected error: %v", disp, ack, dec, err)
+					}
+					wantOwed := dec || disp == "pending" || !(ack || presented)
+					observation, err := results.ObserveCompletion(t.Context(), "coord", "job-1")
+					if err != nil || observation.Facts != facts || observation.Owed != wantOwed || observation.Attempt != 1 {
+						t.Fatalf("staging disagrees with admission %+v vs %+v (%v)", observation, facts, err)
+					}
+					if owed != wantOwed {
+						t.Fatalf("disp=%s ack=%v dec=%v: owed=%v want %v (facts=%+v)", disp, ack, dec, owed, wantOwed, facts)
+					}
+					if facts.Presented != presented || facts.Disposition != disp || facts.Acknowledged != ack || facts.DecisionPending != dec {
+						t.Fatalf("facts = %+v, want {Disposition:%s Acknowledged:%v DecisionPending:%v}", facts, disp, ack, dec)
+					}
 				}
 			}
 		}
@@ -159,8 +173,8 @@ func TestCompletionOwedTruthTableAndLiveMutation(t *testing.T) {
 	liveDisp := "pending"
 	liveAck := false
 	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{})
-	results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, bool, error) {
-		return map[string]any{"disposition": liveDisp, "acknowledged": liveAck}, true, nil
+	results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, int, error) {
+		return map[string]any{"disposition": liveDisp, "acknowledged": liveAck}, 1, nil
 	})
 	if owed, _, err := results.CompletionOwed(t.Context(), "coord", "job-1"); err != nil || !owed {
 		t.Fatalf("pending+unack: owed=%v err=%v, want true, nil", owed, err)
@@ -185,9 +199,9 @@ func TestCompletionOwedLightweightFactsAndDecisionReadError(t *testing.T) {
 	}
 	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Decisions: decisions})
 	noticeCalled := false
-	results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, bool, error) {
+	results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, int, error) {
 		noticeCalled = true
-		return nil, false, nil
+		return nil, 0, nil
 	})
 	factsCalls := 0
 	results.SetResultFacts(func(_ context.Context, _ string) (string, bool, bool, error) {

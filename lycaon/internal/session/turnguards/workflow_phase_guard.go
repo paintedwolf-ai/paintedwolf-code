@@ -7,13 +7,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-const (
-	workflowReportPhaseRequiredCode = "WORKFLOW_REPORT_PHASE_REQUIRED_BEFORE_CLOSEOUT"
-	workflowObligationPendingCode   = "WORKFLOW_OBLIGATION_PENDING"
 )
 
 // BeforeReportPhase blocks completion outside the report phase.
@@ -41,7 +37,7 @@ func (m *Service) BeforeReportPhase(
 		gc.Session.Phase = state.Phase
 		gc.Progress.CloseoutHasAnswer = true
 		gc.Workflow.WorkflowReportPhasePending = true
-		gc.PutRejectData(workflowReportPhaseRequiredCode, map[string]any{"phase": state.Phase})
+		gc.PutRejectData(policycode.WorkflowReportPhaseRequiredBeforeCloseout.String(), map[string]any{"phase": state.Phase})
 		return nil
 	})
 }

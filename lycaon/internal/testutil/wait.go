@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -42,6 +43,27 @@ func Receive[T any](t testing.TB, step string, ch <-chan T) T {
 		t.Fatalf("%s: the test ended before a value arrived", step)
 		var zero T
 		return zero
+	}
+}
+
+// ErrNotStarted means the producer settled without entering the expected step.
+var ErrNotStarted = errors.New("work settled before the expected step started")
+
+// WaitForStart observes a handshake whose producer blocks until released by
+// the caller. settled must include any work handed off to another goroutine.
+func WaitForStart(t testing.TB, step string, started <-chan struct{}, settled <-chan error) error {
+	t.Helper()
+	defer trackWait(t, step)()
+	select {
+	case <-started:
+		return nil
+	case err := <-settled:
+		if err == nil {
+			err = ErrNotStarted
+		}
+		return fmt.Errorf("%s: %w", step, err)
+	case <-t.Context().Done():
+		return t.Context().Err()
 	}
 }
 

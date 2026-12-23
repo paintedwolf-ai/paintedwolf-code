@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 func (e *turnContextAssembler) skillGuidanceReader(ctx context.Context, sess *api.Session, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch) (prompts.Reader, bool) {
@@ -27,10 +28,10 @@ func (e *turnContextAssembler) skillGuidanceReader(ctx context.Context, sess *ap
 
 func (e *turnContextAssembler) skillProcedureWithTool(ctx context.Context, sess *api.Session, profileID string, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch) (api.Message, string, bool) {
 	deps := e.deps
-	if deps.SkillPreload == nil || deps.Injects == nil || sess == nil {
+	if deps.Skills == nil || deps.Injects == nil || sess == nil {
 		return api.Message{}, "", false
 	}
-	preload := deps.SkillPreload(sess.ID)
+	preload := deps.Skills.SkillPreload(sess.ID)
 	if preload == nil || strings.TrimSpace(preload.Body) == "" {
 		return api.Message{}, "", false
 	}
@@ -42,7 +43,7 @@ func (e *turnContextAssembler) skillProcedureWithTool(ctx context.Context, sess 
 	if err != nil || block == "" {
 		return api.Message{}, "", false
 	}
-	return api.Message{ID: "host-skill-procedure", Role: api.MessageRoleSystem, Content: block,
+	return api.Message{ID: "host-skill-procedure", RequestAssembly: requestframe.State{Role: requestframe.SkillProcedure}, Role: api.MessageRoleSystem, Content: block,
 		Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}, preload.Tool, true
 }
 
@@ -50,13 +51,13 @@ func (e *turnContextAssembler) skillProcedureWithTool(ctx context.Context, sess 
 // tool call fitted without reading it. A read skill supersedes the pointer.
 func (e *turnContextAssembler) skillPointerInject(ctx context.Context, sess *api.Session, profileID string, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch) (api.Message, bool) {
 	deps := e.deps
-	if deps.SkillPointer == nil || deps.Injects == nil || sess == nil {
+	if deps.Skills == nil || deps.Injects == nil || sess == nil {
 		return api.Message{}, false
 	}
-	if deps.SkillPreload != nil && deps.SkillPreload(sess.ID) != nil {
+	if deps.Skills.SkillPreload(sess.ID) != nil {
 		return api.Message{}, false
 	}
-	pointer := deps.SkillPointer(sess.ID)
+	pointer := deps.Skills.SkillPointer(sess.ID)
 	if pointer == nil {
 		return api.Message{}, false
 	}
@@ -68,7 +69,7 @@ func (e *turnContextAssembler) skillPointerInject(ctx context.Context, sess *api
 	if err != nil || block == "" {
 		return api.Message{}, false
 	}
-	return api.Message{ID: "host-skill-pointer", Role: api.MessageRoleSystem, Content: block,
+	return api.Message{ID: "host-skill-pointer", RequestAssembly: requestframe.State{Role: requestframe.SkillPointer}, Role: api.MessageRoleSystem, Content: block,
 		Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}, true
 }
 
@@ -136,7 +137,7 @@ func firstToolBatchEndInTurn(messages []api.Message, from int, tool string) int 
 }
 
 func isCompactedOrOmittedTurnBoundary(msg api.Message) bool {
-	if msg.CompactionCheckpoint || msg.ID == "host-history-coverage" || msg.ID == "host-context-trim-notice" {
+	if msg.CompactionCheckpoint || msg.RequestAssembly.Role.Properties().HistoryBoundary {
 		return true
 	}
 	return messageview.IsCompactionSummary(msg.ContentParts)

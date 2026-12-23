@@ -3,13 +3,16 @@ package shell
 import (
 	"bytes"
 	"context"
-	"database/sql"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -90,7 +93,7 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 		return err
 	}
 	if intent.Rename == nil && len(intent.Retarget) == 0 {
-		fmt.Fprintln(s.store.in.Stderr, "empty edit selection, no preview queued")
+		fmt.Fprintln(s.store.in.Stderr, "sqlite3: edit_selection=empty preview_queued=false")
 		return nil
 	}
 	// #nosec G202 -- quote escapes table names and any values use placeholders.
@@ -108,51 +111,183 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 	return nil
 }
 
+const hostRequestOutboxPrefix = "hostreq:"
+
+type hostRequestOutboxItem struct {
+	Table   string                            `json:"table"`
+	Columns []string                          `json:"columns"`
+	Payload map[string]recordrelations.Scalar `json:"payload"`
+}
+
+type hostRequestOutboxEnvelope struct {
+	RootID      string                  `json:"root_id"`
+	OperationID string                  `json:"operation_id"`
+	Ordinal     int                     `json:"ordinal"`
+	Requests    []hostRequestOutboxItem `json:"requests"`
+}
+
+func encodeHostRequestOutbox(rootID, opID string, ordinal int, reqs []HostRequest) (string, []byte, error) {
+	items := make([]hostRequestOutboxItem, 0, len(reqs))
+	for _, r := range reqs {
+		frozen, ok := freezeHostRequest(r)
+		if !ok {
+			return "", nil, errors.New("invalid host request for outbox")
+		}
+		encPayload := make(map[string]recordrelations.Scalar, len(frozen.Payload))
+		for k, v := range frozen.Payload {
+			sv, err := recordrelations.EncodeScalar(v)
+			if err != nil {
+				return "", nil, err
+			}
+			encPayload[k] = sv
+		}
+		items = append(items, hostRequestOutboxItem{
+			Table:   frozen.Table,
+			Columns: frozen.Columns,
+			Payload: encPayload,
+		})
+	}
+	env := hostRequestOutboxEnvelope{
+		RootID:      rootID,
+		OperationID: opID,
+		Ordinal:     ordinal,
+		Requests:    items,
+	}
+	payload, err := json.Marshal(env)
+	if err != nil {
+		return "", nil, err
+	}
+	sum := sha256.Sum256(payload)
+	return hostRequestOutboxPrefix + hex.EncodeToString(sum[:]), payload, nil
+}
+
+func decodeHostRequestOutbox(id, raw, wantRoot string) ([]HostRequest, error) {
+	var env hostRequestOutboxEnvelope
+	if err := json.Unmarshal([]byte(raw), &env); err != nil || env.RootID != wantRoot || env.OperationID == "" || env.Ordinal <= 0 || len(env.Requests) == 0 {
+		return nil, errors.New("invalid pending host request")
+	}
+	reqs := make([]HostRequest, 0, len(env.Requests))
+	for i, item := range env.Requests {
+		payload := make(map[string]any, len(item.Payload))
+		for k, sv := range item.Payload {
+			v, err := sv.Value()
+			if err != nil {
+				return nil, err
+			}
+			payload[k] = v
+		}
+		reqs = append(reqs, HostRequest{
+			ID:      fmt.Sprintf("%s#%d", id, i),
+			Table:   item.Table,
+			Columns: item.Columns,
+			Payload: payload,
+		})
+	}
+	expectedID, canonical, err := encodeHostRequestOutbox(env.RootID, env.OperationID, env.Ordinal, reqs)
+	if err != nil || expectedID != id || !bytes.Equal(canonical, []byte(raw)) {
+		return nil, errors.New("invalid pending host request identity")
+	}
+	return reqs, nil
+}
+
+type outboxRow struct{ id, payload string }
+
+func (s *workspaceStore) loadPendingOutboxRows(ctx context.Context) (pending []outboxRow, err error) {
+	rows, err := s.c.QueryContext(ctx, "SELECT id,payload FROM main.howl_outbox ORDER BY rowid")
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		err = errors.Join(err, rows.Close())
+	}()
+	for rows.Next() {
+		var r outboxRow
+		if scanErr := rows.Scan(&r.id, &r.payload); scanErr != nil {
+			return nil, scanErr
+		}
+		pending = append(pending, r)
+	}
+	return pending, rows.Err()
+}
+
 // Drain only after a durable commit or on a writable reopen. A crash between
-// enqueue and deletion is safe because the host deduplicates by PlanID.
+// enqueue/apply and deletion is safe because the host deduplicates by PlanID
+// or HostRequest.ID.
 func (s *workspaceStore) deliverIntents(ctx context.Context) error {
-	if s.policy.ReadOnly || s.in.Previews == nil {
+	if s.policy.ReadOnly {
 		return nil
 	}
-	for {
-		var id, payload string
-		err := s.c.QueryRowContext(ctx, "SELECT id,payload FROM main.howl_outbox ORDER BY rowid LIMIT 1").Scan(&id, &payload)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+	pending, err := s.loadPendingOutboxRows(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range pending {
+		if strings.HasPrefix(r.id, hostRequestOutboxPrefix) {
+			if err := s.deliverHostRequestOutbox(ctx, r.id, r.payload); err != nil {
+				return err
+			}
+			continue
 		}
-		if err != nil {
-			return err
+		if s.in.Previews == nil {
+			continue
 		}
-		var intent relation.Intent
-		if err := json.Unmarshal([]byte(payload), &intent); err != nil || intent.RootID != s.leases["main"].RootID {
-			return errors.New("invalid pending preview")
-		}
-		expected, canonical, err := intent.Outbox()
-		if err != nil {
-			return err
-		}
-		if expected != id || !bytes.Equal(canonical, []byte(payload)) {
-			return errors.New("invalid pending preview identity")
-		}
-		intent.PlanID = id
-		if err := s.leases["main"].Validate(ctx); err != nil {
-			return err
-		}
-		if err := s.in.Previews.Enqueue(ctx, intent); err != nil {
-			return err
-		}
-		if err := s.acquireWriter(ctx); err != nil {
-			return err
-		}
-		err = s.in.Broker.Guard(ctx, []string{intent.RootID}, func() error {
-			_, err := s.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id=?", id)
-			return err
-		})
-		s.releaseWriter()
-		if err != nil {
+		if err := s.deliverPreviewOutbox(ctx, r.id, r.payload); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+func (s *workspaceStore) deliverHostRequestOutbox(ctx context.Context, id, payload string) error {
+	if s.in.ApplyRequests == nil {
+		return fail(Admission, "host request owner unavailable")
+	}
+	rootID := s.leases["main"].RootID
+	reqs, err := decodeHostRequestOutbox(id, payload, rootID)
+	if err != nil {
+		return err
+	}
+	if err := s.leases["main"].Validate(ctx); err != nil {
+		return err
+	}
+	if err := s.in.ApplyRequests(ctx, cloneHostRequests(reqs)); err != nil {
+		return err
+	}
+	return s.deleteOutboxRow(ctx, rootID, id)
+}
+
+func (s *workspaceStore) deliverPreviewOutbox(ctx context.Context, id, payload string) error {
+	var intent relation.Intent
+	if err := json.Unmarshal([]byte(payload), &intent); err != nil || intent.RootID != s.leases["main"].RootID {
+		return errors.New("invalid pending preview")
+	}
+	expected, canonical, err := intent.Outbox()
+	if err != nil {
+		return err
+	}
+	if expected != id || !bytes.Equal(canonical, []byte(payload)) {
+		return errors.New("invalid pending preview identity")
+	}
+	intent.PlanID = id
+	if err := s.leases["main"].Validate(ctx); err != nil {
+		return err
+	}
+	if err := s.in.Previews.Enqueue(ctx, intent); err != nil {
+		return err
+	}
+	return s.deleteOutboxRow(ctx, intent.RootID, id)
+}
+
+func (s *workspaceStore) deleteOutboxRow(ctx context.Context, rootID, id string) error {
+	if err := s.acquireWriter(ctx); err != nil {
+		return err
+	}
+	err := s.in.Broker.Guard(ctx, []string{rootID}, func() error {
+		_, err := s.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id=?", id)
+		return err
+	})
+	s.releaseWriter()
+	return err
 }
 
 func (s *workspaceStore) refreshEdits(ctx context.Context, capabilities, plans bool) error {
@@ -190,16 +325,16 @@ func (s *workspaceStore) refreshEdits(ctx context.Context, capabilities, plans b
 	return nil
 }
 func (s *workspaceStore) fillCatalog(ctx context.Context, name string, rows [][]any) error {
-	o := s.policy.Objects["howl."+name]
+	o := s.policy.Objects[schema.CatalogSchema+"."+name]
 	if err := o.Validate(ctx, rows); err != nil {
 		return err
 	}
 	// #nosec G202 -- quote escapes table names and any values use placeholders.
-	if _, err := s.c.ExecContext(ctx, "DELETE FROM howl."+quote(name)); err != nil {
+	if _, err := s.c.ExecContext(ctx, "DELETE FROM "+schema.CatalogSchema+"."+quote(name)); err != nil {
 		return err
 	}
 	// #nosec G202 -- quote escapes table names and any values use placeholders.
-	text := "INSERT INTO howl." + quote(name) + " VALUES(" + strings.TrimSuffix(strings.Repeat("?,", len(o.Columns)), ",") + ")"
+	text := "INSERT INTO " + schema.CatalogSchema + "." + quote(name) + " VALUES(" + strings.TrimSuffix(strings.Repeat("?,", len(o.Columns)), ",") + ")"
 	for _, row := range rows {
 		if _, err := s.c.ExecContext(ctx, text, row...); err != nil {
 			return err

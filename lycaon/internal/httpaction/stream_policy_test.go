@@ -13,8 +13,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -42,8 +43,8 @@ func TestStreamPreservesPortAndRouteDecisions(t *testing.T) {
 		code    string
 		reviews int
 	}{
-		{"no-grant", nil, isolation.CodeTryLoopbackConnect, 0},
-		{"wrong-port", loopbackCapability(t, other.URL), isolation.CodeTryLoopbackConnect, 0},
+		{"no-grant", nil, policycode.SandboxTryLoopbackConnect.String(), 0},
+		{"wrong-port", loopbackCapability(t, other.URL), policycode.SandboxTryLoopbackConnect.String(), 0},
 		{"route-denied", loopbackCapability(t, server.URL), "HTTP_REQUEST_HOST_DENIED", 1},
 	} {
 		for _, streamed := range []bool{false, true} {
@@ -61,7 +62,7 @@ func TestStreamPreservesPortAndRouteDecisions(t *testing.T) {
 			before := asks
 			_, err := Perform(t.Context(), Deps{Boundary: testBoundary()}, args, sessionContext(t.TempDir(), tc.name+strconv.FormatBool(streamed)), opts)
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != tc.code || hits.Load() != 0 || asks-before != tc.reviews {
+			if reject == nil || reject.Code.String() != tc.code || hits.Load() != 0 || asks-before != tc.reviews {
 				t.Errorf("%s stream=%v refusal=%v hits=%d reviews=%d", tc.name, streamed, err, hits.Load(), asks-before)
 			}
 		}
@@ -92,7 +93,7 @@ func TestStreamRefusesCrossOriginBodyReplay(t *testing.T) {
 			}
 			_, err := Perform(t.Context(), Deps{Boundary: testBoundary()}, args, tc, opts)
 			var redirect *outboundhttp.RedirectError
-			if !errors.As(err, &redirect) || toolrejection.AsToolReject(err).Code != "HTTP_REQUEST_FAILED" {
+			if !errors.As(err, &redirect) || toolrejection.AsToolReject(err).Code != policycode.HttpRequestFailed {
 				t.Fatalf("cross-origin %d stream=%v did not fail at redirect: %v", status, streamed, err)
 			}
 		}

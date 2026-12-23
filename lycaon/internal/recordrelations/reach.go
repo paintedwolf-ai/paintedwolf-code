@@ -83,8 +83,8 @@ type Reach struct {
 
 // AllKinds returns a fresh set containing all five closed record kinds.
 func AllKinds() map[Kind]bool {
-	out := make(map[Kind]bool, len(Kinds))
-	for _, k := range Kinds {
+	out := make(map[Kind]bool, len(allKinds))
+	for _, k := range allKinds {
 		out[k] = true
 	}
 	return out
@@ -254,6 +254,16 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 		}
 		return true, nil
 	}
+	// An explicit denial holds for every relation of the kind, including one a
+	// profile admits by capability without granting the kind.
+	if r.DeniedKinds[rel.Kind] {
+		return false, &NotAvailableError{
+			Relation: rel.Name,
+			Kind:     rel.Kind,
+			Reader:   r.ReaderRole(),
+			Reason:   "withheld_kind",
+		}
+	}
 	// Effectful producer-starting relations require their declared capability.
 	switch rel.ExecutionCapability {
 	case ExecutionNone:
@@ -325,6 +335,15 @@ func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
 // FilterRows enforces the topology rule of rel's record kind before rows reach
 // SQLite. A pushed equality may reduce reader work, never widen permitted rows.
 func (r Reach) FilterRows(rel Name, rows [][]any, scopeVal string) [][]any {
+	return filterPermitted(r, rel, rows, func(row []any) []any { return row }, scopeVal)
+}
+
+// FilterReadRows is FilterRows for rows that carry their own untrusted flag.
+func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) []ReadRow {
+	return filterPermitted(r, rel, rows, func(row ReadRow) []any { return row.Values }, scopeVal)
+}
+
+func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, scopeVal string) []R {
 	if len(rows) == 0 {
 		return rows
 	}
@@ -332,58 +351,57 @@ func (r Reach) FilterRows(rel Name, rows [][]any, scopeVal string) [][]any {
 	if !ok {
 		return rows
 	}
-	colPos := func(col string) int { return slices.Index(meta.Columns, col) }
-	strAt := func(row []any, idx int) string {
-		if idx < 0 || idx >= len(row) || row[idx] == nil {
-			return ""
-		}
-		s, _ := row[idx].(string)
-		return s
+	cols := authorityColumns{
+		session:    slices.Index(meta.Columns, "session_id"),
+		leg:        slices.Index(meta.Columns, "leg_id"),
+		worker:     slices.Index(meta.Columns, "worker_id"),
+		root:       slices.Index(meta.Columns, "root_id"),
+		assignment: slices.Index(meta.Columns, "assignment_id"),
+		sandbox:    slices.Index(meta.Columns, "sandbox_id"),
 	}
-	sessionIdx := colPos("session_id")
-	legIdx := colPos("leg_id")
-	workerIdx := colPos("worker_id")
-	rootIdx := colPos("root_id")
-	assignIdx := colPos("assignment_id")
-	sandboxIdx := colPos("sandbox_id")
-
 	widened := rel == Observations && !r.Topology.IsWorker && (scopeVal == "project" || scopeVal == "all")
-	out := make([][]any, 0, len(rows))
+	out := make([]R, 0, len(rows))
 	for _, row := range rows {
-		if !r.rowPermitted(meta, row, strAt, sessionIdx, legIdx, workerIdx, rootIdx, assignIdx, sandboxIdx, widened) {
-			continue
+		if r.rowPermitted(meta, values(row), cols, widened) {
+			out = append(out, row)
 		}
-		out = append(out, row)
 	}
 	return out
 }
 
-func (r Reach) rowPermitted(
-	meta Relation,
-	row []any,
-	strAt func([]any, int) string,
-	sessionIdx, legIdx, workerIdx, rootIdx, assignIdx, sandboxIdx int,
-	widened bool,
-) bool {
+// authorityColumns holds the position of each identity a row can carry, or -1.
+type authorityColumns struct {
+	session, leg, worker, root, assignment, sandbox int
+}
+
+func textAt(row []any, idx int) string {
+	if idx < 0 || idx >= len(row) {
+		return ""
+	}
+	s, _ := row[idx].(string)
+	return s
+}
+
+func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, widened bool) bool {
 	top := r.Topology
 	// Visible-root filter applies whenever a row carries a root_id and VisibleRoots is configured.
-	if rootIdx >= 0 && top.VisibleRoots != nil {
-		if rid := strAt(row, rootIdx); rid != "" && !top.VisibleRoots[rid] {
+	if cols.root >= 0 && top.VisibleRoots != nil {
+		if rid := textAt(row, cols.root); rid != "" && !top.VisibleRoots[rid] {
 			return false
 		}
 	}
-	sid := strAt(row, sessionIdx)
-	wid := strAt(row, workerIdx)
+	sid := textAt(row, cols.session)
+	wid := textAt(row, cols.worker)
 	switch meta.Kind {
 	case SessionKind:
 		if widened {
 			return true
 		}
-		if !top.ownsSessionAndWorker(sessionIdx >= 0, sid, wid) {
+		if !top.ownsSessionAndWorker(cols.session >= 0, sid, wid) {
 			return false
 		}
 		if top.IsWorker {
-			if lid := strAt(row, legIdx); lid != "" && !top.ownsLeg(lid) {
+			if lid := textAt(row, cols.leg); lid != "" && !top.ownsLeg(lid) {
 				return false
 			}
 		}
@@ -391,23 +409,23 @@ func (r Reach) rowPermitted(
 		if meta.Name == SharedFindings {
 			return true
 		}
-		if top.IsWorker && workerIdx >= 0 && !top.ownsWorker(wid) {
+		if top.IsWorker && cols.worker >= 0 && !top.ownsWorker(wid) {
 			return false
 		}
 		if !top.ownsSessionAndWorker(false, sid, wid) {
 			return false
 		}
 		if top.IsWorker {
-			if lid := strAt(row, legIdx); lid != "" && !top.ownsLeg(lid) {
+			if lid := textAt(row, cols.leg); lid != "" && !top.ownsLeg(lid) {
 				return false
 			}
 		}
 	case ReviewKind:
 		if top.IsWorker {
-			if assignIdx < 0 || top.ReviewAssignments == nil {
+			if cols.assignment < 0 || top.ReviewAssignments == nil {
 				return false
 			}
-			if aid := strAt(row, assignIdx); aid == "" || !top.ReviewAssignments[aid] {
+			if aid := textAt(row, cols.assignment); aid == "" || !top.ReviewAssignments[aid] {
 				return false
 			}
 		}
@@ -415,10 +433,10 @@ func (r Reach) rowPermitted(
 			return false
 		}
 	case SandboxKind:
-		if sandboxIdx >= 0 && !top.ownsSandbox(strAt(row, sandboxIdx)) {
+		if cols.sandbox >= 0 && !top.ownsSandbox(textAt(row, cols.sandbox)) {
 			return false
 		}
-		if !top.ownsSessionAndWorker(sessionIdx >= 0, sid, wid) {
+		if !top.ownsSessionAndWorker(cols.session >= 0, sid, wid) {
 			return false
 		}
 	case RootKind:

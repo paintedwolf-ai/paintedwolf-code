@@ -39,42 +39,40 @@ func TestRootNoticesUseCurrentDatabaseBindings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: len(tc.after), SessionMode: "agent"}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: plan.ImmediateNames()})
 			testutil.FailErr(t, "notice reader", err)
-			for _, arm := range prompts.DatabaseTrials() {
-				for _, stale := range []string{"", "generation", "identity"} {
-					input := prompts.RootsChangedKickData(projectroot.DiffRoots(tc.before, tc.after), tc.after, "")
-					expected := map[string]prompts.DatabaseClaim{}
-					for i, row := range input["after"].([]map[string]any) {
-						ref := tc.after[i]
-						c := prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(ref, profile.ID), RootGeneration: 42, Operand: "\"$db/" + ref.Label + ".db\"", Namespace: "db", Writable: ref.ID != "b", Python: true, Basename: ref.Label + ".db", Discovery: arm}
-						if stale != "" && i == 0 {
-							if stale == "generation" {
-								c.RootGeneration--
-							} else {
-								c.RootID = "old"
-								if tc.name == "replacement" {
-									c.RootID = a.ID
-								}
+			for _, stale := range []string{"", "generation", "identity"} {
+				input := prompts.RootsChangedKickData(projectroot.DiffRoots(tc.before, tc.after), tc.after, "")
+				expected := map[string]prompts.DatabaseClaim{}
+				for i, row := range input["after"].([]map[string]any) {
+					ref := tc.after[i]
+					c := prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(ref, profile.ID), RootGeneration: 42, Operand: "\"$db/" + ref.Label + ".db\"", Writable: ref.ID != "b"}
+					if stale != "" && i == 0 {
+						if stale == "generation" {
+							c.RootGeneration--
+						} else {
+							c.RootID = "old"
+							if tc.name == "replacement" {
+								c.RootID = a.ID
 							}
-						} else if arm != prompts.DatabaseAbsent && arm != prompts.DatabaseUndisclosed {
-							expected[ref.Label] = prompts.DatabaseClaim{Operand: c.Operand, Writable: c.Writable, Index: arm == prompts.DatabaseIndex && len(expected) == 0}
 						}
-						row["database_root_generation"] = int64(42)
-						row["database_candidate"] = c
-						row["database"] = prompts.DatabaseClaim{Operand: "stale"}
+					} else {
+						expected[ref.Label] = prompts.DatabaseClaim{Operand: c.Operand, Writable: c.Writable, Index: len(expected) == 0}
 					}
-					for _, item := range input["changes"].([]map[string]any) {
-						item["database"] = prompts.DatabaseClaim{Operand: "stale"}
-					}
-					out, err := prompts.Vars(reader, input)
-					testutil.FailErr(t, "project change", err)
-					checkNoticeBindings(t, input, out, tc.kinds, expected, arm, stale)
+					row["database_root_generation"] = int64(42)
+					row["database_candidate"] = c
+					row["database"] = prompts.DatabaseClaim{Operand: "stale"}
 				}
+				for _, item := range input["changes"].([]map[string]any) {
+					item["database"] = prompts.DatabaseClaim{Operand: "stale"}
+				}
+				out, err := prompts.Vars(reader, input)
+				testutil.FailErr(t, "project change", err)
+				checkNoticeBindings(t, input, out, tc.kinds, expected, stale)
 			}
 		})
 	}
 }
 
-func checkNoticeBindings(t *testing.T, input, out map[string]any, kinds []string, expected map[string]prompts.DatabaseClaim, arm prompts.DatabaseDiscovery, stale string) {
+func checkNoticeBindings(t *testing.T, input, out map[string]any, kinds []string, expected map[string]prompts.DatabaseClaim, stale string) {
 	t.Helper()
 	for _, key := range []string{"changes", "after"} {
 		rows := out[key].([]map[string]any)
@@ -91,7 +89,7 @@ func checkNoticeBindings(t *testing.T, input, out map[string]any, kinds []string
 			}
 			got, ok := row["database"].(prompts.DatabaseClaim)
 			if ok != visible || got != want || row["database_candidate"] != nil || row["database_root_generation"] != nil || row["id"] != nil {
-				t.Fatalf("arm=%s stale=%s %s row=%v wanted %+v visible=%t", arm, stale, key, row, want, visible)
+				t.Fatalf("stale=%s %s row=%v wanted %+v visible=%t", stale, key, row, want, visible)
 			}
 		}
 	}
@@ -141,7 +139,7 @@ func TestDatabaseFolderProjectionScope(t *testing.T) {
 					}
 					rows[i]["python_folder_candidate"] = prompts.BindFolder(r, owner)
 					rows[i]["python_folder"] = "stale"
-					rows[i]["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(r, owner), RootGeneration: 42, Discovery: prompts.DatabaseIndex, Operand: "\"$db/" + r.Label + ".db\"", Namespace: "db", Basename: r.Label + ".db"}
+					rows[i]["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(r, owner), RootGeneration: 42, Operand: "\"$db/" + r.Label + ".db\""}
 					rows[i]["database_root_generation"] = int64(42)
 				}
 				switch mutation {

@@ -2,6 +2,7 @@ import type { Range } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
 import type { JSX } from "@solidjs/web";
 import type { SourceComparisonDigest, SourceComparisonFrame } from "../../api/types.ts";
+import { isApiErrorCodeSourceViewMoved } from "../../api/vocab-groups.generated.ts";
 import type { SourceReaderAccess } from "../../api/source-reader.ts";
 import type { SourceComparisonSession } from "../../api/source-comparison-session.ts";
 import type { DiffRowSource } from "../../components/source/diff/diff-row-source.ts";
@@ -25,9 +26,6 @@ export type ReaderFactsHandlers = {
   hide: () => void;
 };
 
-/** Codes indicating the underlying baseline shifted and requires a fresh presentation. */
-const MOVED_CODES = new Set(["source_view_not_found", "source_view_revision_changed", "source_view_preparing"]);
-
 /** Outcome of an aborted or failed read. */
 export type ReadOutcome = "superseded" | "moved" | "failed";
 
@@ -36,7 +34,7 @@ export function readOutcome(cause: unknown, closed: boolean, token: number, curr
   if (closed || token !== current) return "superseded";
   if (cause instanceof DOMException && cause.name === "AbortError") return "superseded";
   const code = (cause as { code?: string } | null)?.code;
-  return code !== undefined && MOVED_CODES.has(code) ? "moved" : "failed";
+  return isApiErrorCodeSourceViewMoved(code) ? "moved" : "failed";
 }
 
 /** Maximum sections holding loaded row state. */

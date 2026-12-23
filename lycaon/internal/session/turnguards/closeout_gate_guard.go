@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/workerplan"
@@ -17,10 +19,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const workflowGatesOpenCode = "WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT"
 const closeoutGateDelayMaxPerPrompt = 2
-
-const overlayDispositionRequiredCode = "OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT"
 
 // PendingOverlays keeps execution completion separate from delivery to the primary tree.
 func (m *Service) PendingOverlays(ctx context.Context, sess *api.Session, implState surface.ImplementSessionState, invokeAllowed bool) (*guidance.Refusal, bool) {
@@ -34,7 +33,7 @@ func (m *Service) PendingOverlays(ctx context.Context, sess *api.Session, implSt
 	reject, blocked := m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 		gc.Workers.PendingOverlayPromote = true
 		gc.Rejection.RejectObservation = "closeout_pending_overlays"
-		gc.PutRejectData(overlayDispositionRequiredCode, m.pendingResultData(ctx, pending[0]))
+		gc.PutRejectData(policycode.OverlayDispositionRequiredBeforeCloseout.String(), m.pendingResultData(ctx, pending[0]))
 		return nil
 	})
 	if blocked && !invokeAllowed {
@@ -50,7 +49,7 @@ func (m *Service) OpenGates(ctx context.Context, sess *api.Session, workersIdle,
 	}
 	state, err := m.workflows.Policy.ActiveCloseoutGateState(ctx, sess.ID)
 	if err != nil {
-		return guidance.NewRefusal("", err.Error()).WithCause(errors.Join(guidance.ErrCloseoutStopped, err)), true
+		return guidance.NewRefusal(policycode.Code{}, err.Error()).WithCause(errors.Join(guidance.ErrCloseoutStopped, err)), true
 	}
 	if !state.Gated || len(state.OpenLeaves) == 0 || !workersIdle {
 		return nil, false
@@ -63,7 +62,7 @@ func (m *Service) OpenGates(ctx context.Context, sess *api.Session, workersIdle,
 		gc.Session.Phase = state.Phase
 		gc.Workflow.CloseoutGatesOpen = true
 		gc.Workflow.CloseoutGateOpenLeaves = leaves
-		gc.PutRejectData(workflowGatesOpenCode, map[string]any{"phase": state.Phase, "closeout_gate_open_leaves": leaves})
+		gc.PutRejectData(policycode.WorkflowGatesOpenBeforeCloseout.String(), map[string]any{"phase": state.Phase, "closeout_gate_open_leaves": leaves})
 		return nil
 	})
 	if blocked && !retry {
@@ -100,7 +99,7 @@ func (m *Service) PlanCloseout(ctx context.Context, sess *api.Session, workersId
 	}
 	verdict, err := m.planCloseout.CheckSessionCloseout(ctx, sess.ID, workspacePath)
 	if err != nil {
-		return guidance.NewRefusal("", err.Error()).WithCause(errors.Join(guidance.ErrCloseoutStopped, err)), true
+		return guidance.NewRefusal(policycode.Code{}, err.Error()).WithCause(errors.Join(guidance.ErrCloseoutStopped, err)), true
 	}
 	if verdict.OK {
 		return nil, false
@@ -146,15 +145,34 @@ func (m *Service) PlanCloseout(ctx context.Context, sess *api.Session, workersId
 }
 
 // AssertCompletion also covers host-assembled and forced closeouts.
-func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session) error {
+// It requires a positive known worker reading; unknown reads never bypass
+// idle-only completion gates.
+func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode promptresult.CompletionBarrierMode) error {
 	if m == nil || sess == nil || sess.IsWorkerChild() {
 		return nil
 	}
-	implState := m.state.ForSession(ctx, sess)
+	decision, implState := m.evaluateFinishEligibility(ctx, sess, nil, "", nil)
+	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkerReadUnknown {
+		cause := guidance.ErrCloseoutStopped
+		if decision.Inputs.Unknown != nil {
+			cause = errors.Join(cause, decision.Inputs.Unknown)
+		}
+		return guidance.NewRefusal(policycode.Code{}, cause.Error()).WithCause(cause)
+	}
+	if decision.Status == promptresult.EligibilityStatusBlockedReport {
+		if mode != promptresult.CompletionBarrierBlockedReport {
+			cause := guidance.ErrCloseoutStopped
+			return guidance.NewRefusal(policycode.ProgressOpenBeforeCloseout, cause.Error()).WithCause(cause)
+		}
+	} else if decision.Status == promptresult.EligibilityStatusBlocked && mode == promptresult.CompletionBarrierBlockedReport {
+		cause := guidance.ErrCloseoutStopped
+		remedyCode, _ := policycode.Resolve(decision.RemedyCode)
+		return guidance.NewRefusal(remedyCode, cause.Error()).WithCause(cause)
+	}
 	if reject, blocked := m.PendingOverlays(ctx, sess, implState, false); blocked {
 		return reject
 	}
-	idle := implState.WorkersInFlight == 0
+	idle := decision.WorkersIdleForCloseout()
 	if reject, blocked := m.PlanCloseout(ctx, sess, idle, false); blocked {
 		return reject
 	}

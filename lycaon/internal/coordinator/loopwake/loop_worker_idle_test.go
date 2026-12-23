@@ -2,7 +2,6 @@ package loopwake
 
 import (
 	"context"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,9 +24,7 @@ func TestLoopDefersPhaseAdvancedWhileWorkersInFlight(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
-		return false, nil
-	}
+	deps.ParentWorkerReading = busyParentReading
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
@@ -65,9 +62,12 @@ func TestWorkerOutcomeAcknowledgementDrainsDeferredPhaseWake(t *testing.T) {
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{ID: "s1", Status: api.SessionStatusBusy}, nil
 	}
-	deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, completingJobID string) (bool, error) {
-		return acknowledged.Load() || completingJobID == "job-a", nil
-	}
+	deps.ParentWorkerReading = deliveringParentReading(func() []string {
+		if acknowledged.Load() {
+			return nil
+		}
+		return []string{"job-a"}
+	})
 	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
 	engine.SetDeps(deps)
 
@@ -97,7 +97,7 @@ func TestWorkerAcknowledgementRunsAnUnconsumedTerminalWake(t *testing.T) {
 		return &api.Session{ID: "s1", Status: api.SessionStatusIdle, WorkspacePath: workspace}, nil
 	}
 	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
+	deps.ParentWorkerReading = idleParentReading
 	var prompts atomic.Int32
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
@@ -124,12 +124,7 @@ func TestLoopNudgeAfterWorkerJobTerminalRunsPerJobWake(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, completingJobID string) (bool, error) {
-		if strings.TrimSpace(completingJobID) == excludeJob {
-			return true, nil
-		}
-		return false, nil
-	}
+	deps.ParentWorkerReading = deliveringParentReading(func() []string { return []string{excludeJob} })
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
@@ -166,7 +161,7 @@ func TestWorkerCompletionBreaksSleep(t *testing.T) {
 		return &promptresult.Result{}, nil
 	}
 	engine.SetDeps(deps)
-	engine.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "scouts running", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	engine.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "scouts running", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	if !engine.Waits.IsSleeping("s1") {
 		t.Fatal("expected sleeping after wait")
 	}

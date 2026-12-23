@@ -5,12 +5,11 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/lycaon/lycaon/pkg/testcorpus"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 // mutatingQueryTables maps sqlc queries to the tables they write.
-func mutatingQueryTables(files []testcorpus.File) (map[string][]string, error) {
+func mutatingQueryTables(files []invariants.TreeFile) (map[string][]string, error) {
 	out := map[string][]string{}
 	for _, file := range files {
 		src := file.Text()
@@ -54,7 +53,7 @@ type Trigger struct {
 
 // Triggers lists the live schema's triggers.
 func Triggers(r *invariants.Run) []Trigger {
-	rows, err := r.Schema().Query(`SELECT name, tbl_name, sql FROM sqlite_schema WHERE type = 'trigger' ORDER BY name`)
+	rows, err := invariants.Schema(r.Corpus).Query(`SELECT name, tbl_name, sql FROM sqlite_schema WHERE type = 'trigger' ORDER BY name`)
 	r.Must(err)
 	defer func() { _ = rows.Close() }()
 	var out []Trigger

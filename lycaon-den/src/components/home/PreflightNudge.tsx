@@ -6,6 +6,7 @@ import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { SystemNudge } from "../SystemNudge.tsx";
 import { dismissPreflight, isPreflightDismissed } from "./preflight-dismissals.ts";
 import { noticeAction } from "../../notices/notice-actions.ts";
+import { NOTICE_SCOPE, NOTICE_TIER } from "../../api/vocab.generated.ts";
 
 type Props = {
   /** Codes another card on this screen already states (`docs/den-notices.md`). */
@@ -26,8 +27,8 @@ function firstNonCatastrophicProbe(
   return report?.probes.find(
     (probe) =>
       probe.status !== "ok" &&
-      probe.tier === "non_catastrophic" &&
-      probe.scope !== "project" &&
+      probe.tier === NOTICE_TIER.NON_CATASTROPHIC &&
+      probe.scope !== NOTICE_SCOPE.PROJECT &&
       !stated.includes(probe.code ?? ""),
   );
 }

@@ -14,20 +14,21 @@ import urllib.parse
 from .app_api import EngineAPI
 from .products import require_owned_guest
 from .records import CaseUnavailable, CaseFailed
+from ..installed_evidence import ProcessIdentity
 from ..campaign.environment import graphical_session
 from ..campaign.runtime import SETUID_LAUNCHER, file_identity
 from scripts.harness.supervise import stop_stack
 
+NAMESPACE_NAMES = ('user', 'mnt', 'pid', 'net')
 LIMIT = 8 << 20
 LAUNCH_POLICY = Path("/etc/paintedwolf/launch.json")
 
 
-def process_identity(pid: int) -> dict:
+def process_identity(pid: int) -> ProcessIdentity:
     row = Path(f"/proc/{pid}/stat").read_text().rpartition(") ")[2].split()
     if len(row) < 20:
         raise ValueError("installed process identity is unavailable")
-    return {"pid": pid, "parent_pid": int(row[1]), "start_time_ticks": int(row[19])}
-
+    return ProcessIdentity(pid=pid, parent_pid=int(row[1]), start_time_ticks=int(row[19]))
 
 
 def engine_image(pid: int) -> tuple:

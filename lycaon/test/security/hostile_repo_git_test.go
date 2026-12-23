@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -17,9 +14,13 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -93,7 +94,7 @@ func TestHostileRepoGitJourney(t *testing.T) {
 	}
 	_, err = projectpaths.ResolveWrite(ctx, boundary, tctx, ".git/hooks/pre-commit")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "GIT_INTERNALS_WRITE_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 		t.Fatalf("ResolveWrite(.git/hooks/pre-commit) = %v, want GIT_INTERNALS_WRITE_DENIED", err)
 	}
 }
@@ -211,7 +212,7 @@ func TestHostileRepoDeclaredFilterIsRefused(t *testing.T) {
 	if !errors.As(err, &unsafeCfg) {
 		t.Fatalf("Status on a repo declaring a filter driver = %v, want *gitexec.UnsafeRepoConfigError", err)
 	}
-	if unsafeCfg.Code() != "GIT_REPO_CONFIG_UNSAFE" {
+	if unsafeCfg.Code() != policycode.GitRepoConfigUnsafe {
 		t.Fatalf("Code = %q", unsafeCfg.Code())
 	}
 	if _, err := mgr.Commit(ctx, dir, git.GitCommitOpts{Message: "should not run", Paths: nil}); !errors.As(err, &unsafeCfg) {

@@ -21,7 +21,7 @@ func TestPreparedActions(t *testing.T) {
 	if _, err := c.ExecContext(ctx, schema.Reference()+"; CREATE TABLE queue(id INTEGER PRIMARY KEY,n TEXT); CREATE VIEW v AS SELECT caller FROM calls;"); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	a := Policy{Objects: make(map[string]schema.Object), Schemas: map[string]bool{"main": true, "temp": true, "howl": true}}
+	a := Policy{Objects: make(map[string]schema.Object), Schemas: map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true}}
 	objects, err := schema.Objects()
 	if err != nil {
 		t.Fatalf("objects: %v", err)
@@ -33,7 +33,7 @@ func TestPreparedActions(t *testing.T) {
 		"ATTACH '/tmp/foo' AS another", "DELETE FROM calls", "DROP TABLE calls", "INSERT INTO calls SELECT * FROM calls",
 		"CREATE INDEX q ON calls(path)", "CREATE TEMP TABLE CALLS(i)", "CREATE VIEW howl_secret AS SELECT 1",
 		"CREATE TRIGGER t BEFORE DELETE ON queue BEGIN SELECT 1;END", "CREATE VIRTUAL TABLE t USING fts5",
-		"DELETE FROM howl.investigations", "PRAGMA writable_schema=ON", "PRAGMA foreign_keys=OFF",
+		"DELETE FROM catalog.investigations", "PRAGMA writable_schema=ON", "PRAGMA foreign_keys=OFF",
 		"EXPLAIN SELECT load_extension('u')", "EXPLAIN QUERY PLAN DELETE FROM calls",
 		"SELECT load_extension('u')", "SELECT * FROM sqlite_schema", "CREATE TABLE x AS SELECT * FROM sqlite_master",
 		"ALTER TABLE calls ADD COLUMN hacked", "SELECT 1; DELETE FROM calls",

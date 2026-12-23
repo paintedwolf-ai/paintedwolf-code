@@ -3,6 +3,8 @@ package presence
 import (
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type unlockClock struct{ at time.Time }
@@ -21,7 +23,7 @@ func recordingUnlocks() (*Unlocks, *unlockClock, *[]EndReason) {
 
 func (c *unlockClock) unlock(chat, id string) Unlock {
 	return NewUnlock(chat, Verified{
-		ChallengeID: id, PersonID: "owner", Authenticator: AuthenticatorMacOS, WindowLabel: "main", VerifiedAt: c.at,
+		ChallengeID: id, PersonID: "owner", Authenticator: string(api.PresenceAuthenticatorMacOS), WindowLabel: "main", VerifiedAt: c.at,
 	})
 }
 

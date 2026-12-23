@@ -14,7 +14,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -101,7 +102,7 @@ func TestHTTPRequestRejectsImplicitGETBodyAsInvalidArguments(t *testing.T) {
 		Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("error = %v, want TOOL_ARGS_INVALID", err)
 	}
 	const want = "GET requests cannot carry a body; set an explicit body-capable method"
@@ -130,7 +131,7 @@ func TestHTTPRequestRejectsInvalidHeaderAsInvalidArguments(t *testing.T) {
 		Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("error = %v, want TOOL_ARGS_INVALID", err)
 	}
 }
@@ -149,7 +150,7 @@ func TestHTTPRequestRequiresExactLoopbackPorts(t *testing.T) {
 		Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("error = %v, want TOOL_ARGS_INVALID", err)
 	}
 }
@@ -259,7 +260,7 @@ func TestHTTPRequestDirectIPConsumesPermitAndRejectsReplay(t *testing.T) {
 	}
 	_, err := registry.Run(t.Context(), "http_request", args, tctx)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != isolation.CodeDirectIPAuthorizationChanged {
-		t.Fatalf("second run error = %v, want %s", err, isolation.CodeDirectIPAuthorizationChanged)
+	if !errors.As(err, &reject) || reject.Code != policycode.SandboxDirectIpAuthorizationChanged {
+		t.Fatalf("second run error = %v, want %s", err, policycode.SandboxDirectIpAuthorizationChanged)
 	}
 }

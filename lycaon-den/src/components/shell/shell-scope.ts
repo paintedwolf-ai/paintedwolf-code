@@ -1,8 +1,8 @@
+import { createContext, createMemo } from "solid-js";
 import { type AttentionStore } from "../../store/attention-store.ts";
 import { type NoticeStore } from "../../notices/notice-store.ts";
 import { type SettingsStore } from "../../store/settings-store.ts";
 import { type CostStore } from "../../store/cost-store.ts";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { type Project } from "../../api/types.ts";
 import { type ActiveChat, type deriveStageScope } from "../../shell/stage-scope.ts";
 import { type AppStore } from "../../store/app-state-model.ts";
@@ -13,6 +13,18 @@ import { type createShellStore } from "../../store/shell-store.ts";
 import { type PeerViewSwitcherHandle } from "./PeerViewSwitcher.tsx";
 import { type RecentChatSwitcherHandle } from "./RecentChatSwitcher.tsx";
 import { type Nav } from "./shell-navigation-state.ts";
+import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
+
+/** Only a settled registry can tell us a project has no primary folder. */
+export const PrimaryRootContext = createContext<(projectId: string) => boolean | undefined>(() => undefined);
+
+export function createPrimaryRootLookup(projects: ReturnType<typeof createProjectsStore>) {
+  const roots = createMemo(() => {
+    if (projects.state.registry.state !== "loaded") return;
+    return new Map(projects.state.projects.map(p => [p.id, p.roots.some(root => root.is_primary)]));
+  });
+  return (projectId: string) => roots()?.get(projectId);
+}
 
 /** What the Shell holds and hands to the controllers beside it. Each controller
  * declares the members it reads as a `Pick` of this scope. */

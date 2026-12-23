@@ -4,7 +4,7 @@ Agent prompts are composed from versioned catalog templates over typed host fact
 
 **See also:** [Prompt assembly](prompt-assembly.md) · [Open Agent Rules](open-agent-rules.md) · [Agent tool feedback](agent-tool-feedback.md) · [Coordination](coordination.md) · [Workflows](workflows.md)
 
-**Machine truth:** per-pack `agents/`, `guidance/`, `shared/` and `host/bindings/` units under [`lycaon/config/packs/painted-wolf/`](../lycaon/config/packs/painted-wolf) · [anchor catalog](../lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml) · [`anchor-binding.schema.json`](../schemas/anchor-binding.schema.json) · [`_persona-contract.yaml`](../lycaon/config/packs/painted-wolf/platform/agents/prompts/_persona-contract.yaml) · [`prompt-budgets.yaml`](../lycaon/config/packs/painted-wolf/platform/host/prompt-budgets.yaml) · `lycaon/internal/prompts/`
+**Machine truth:** per-pack `agents/`, `guidance/`, `shared/` and `host/bindings/` units under [`lycaon/config/packs/painted-wolf/`](../lycaon/config/packs/painted-wolf) · [anchor catalog](../lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml) · [`anchor-binding.schema.json`](../schemas/anchor-binding.schema.json) · [`_persona-contract.yaml`](../lycaon/config/packs/painted-wolf/platform/agents/prompts/_persona-contract.yaml) · [`prompt-budgets.yaml`](../lycaon/config/packs/painted-wolf/platform/host/prompt-budgets.yaml) · [`docs/generated/host-facts.md`](generated/host-facts.md) (generated) · `lycaon/internal/prompts/`
 
 ## Why prompts are composed
 

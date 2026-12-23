@@ -89,9 +89,9 @@ func (p *Profile) Resolve(ctx context.Context, target briefing.Target) (briefing
 	}
 	got := resolved.fingerprint()
 	// An effect never changes, so a target naming only its id is complete.
-	if wanted.Kind == "effect" && wanted.ScopeFingerprint == "" {
+	if briefing.TargetKind(wanted.Kind) == briefing.TargetEffect && wanted.ScopeFingerprint == "" {
 		wanted.ScopeFingerprint = got
-		wanted.Scope = wire.SourceStepBriefingScope{Kind: "file", RootIds: []string{resolved.effects[0].RootID}, FileID: resolved.effects[0].FileID}
+		wanted.Scope = wire.SourceStepBriefingScope{Kind: wire.SourceStepBriefingScopeKindFile, RootIds: []string{resolved.effects[0].RootID}, FileID: resolved.effects[0].FileID}
 	}
 	if got != wanted.ScopeFingerprint {
 		return briefing.Request{}, fmt.Errorf("%w: the step changed since it was listed", briefing.ErrTargetUnavailable)
@@ -155,11 +155,11 @@ func (p *Profile) read(ctx context.Context, projectID string, target wire.Source
 	if err != nil {
 		return out, err
 	}
-	if target.Kind == "effect" || target.Kind == "outside" {
+	if kind := briefing.TargetKind(target.Kind); kind == briefing.TargetEffect || kind == briefing.TargetOutside {
 		if len(out.effects) != max(1, len(target.EffectIds)) {
 			return out, fmt.Errorf("%w: unknown effect", briefing.ErrTargetUnavailable)
 		}
-		if target.Kind == "effect" {
+		if briefing.TargetKind(target.Kind) == briefing.TargetEffect {
 			out.session, out.call = out.effects[0].SessionID, out.effects[0].ToolCallID
 		}
 	}

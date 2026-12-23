@@ -3,11 +3,12 @@ package jq
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
@@ -26,8 +27,13 @@ func mustEdit(t *testing.T, path, text, query string) string {
 func wantReject(t *testing.T, err error, code string) *toolrejection.ToolReject {
 	t.Helper()
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != code {
+	if !errors.As(err, &reject) || reject.Code.String() != code {
 		t.Fatalf("err = %v, want %s", err, code)
+	}
+	gc := oar.NewGuardContext()
+	gc.ObservationData = reject.Data
+	if _, err := oar.ProjectActivation(gc); err != nil {
+		t.Fatalf("diagnostic projection for %v: %v", reject.Code, err)
 	}
 	return reject
 }
@@ -143,4 +149,66 @@ func TestEditTOMLRefusesCommentsAndNull(t *testing.T) {
 	}
 	_, err = runEdit(t, "Cargo.toml", "[package]\nname = \"demo\"\n", `.package.name = null`)
 	wantReject(t, err, "JQ_EDIT_ENCODE")
+}
+
+func TestFormatRecoveryRoutesEveryDecoder(t *testing.T) {
+	_, err := DetectFormat("", "unsupported")
+	reject := wantReject(t, err, "JQ_FORMAT_INVALID")
+	choices := strings.Split(reject.Data["allowed"].(string), ", ")
+	if len(choices) != len(documentFormats) {
+		t.Fatalf("allowed formats %v do not cover decoders", choices)
+	}
+	for i, name := range choices {
+		format, err := DetectFormat("", strings.ToUpper(name))
+		if err != nil || format != name {
+			t.Fatalf("cannot select advertised format %q: %q, %v", name, format, err)
+		}
+		if i > 0 && documentFormats[choices[i-1]].priority >= documentFormats[name].priority {
+			t.Fatalf("ambiguous detection order %v", choices)
+		}
+		for _, ext := range documentFormats[name].extensions {
+			if detected, err := DetectFormat("input"+ext, ""); err != nil || detected != name {
+				t.Fatalf("extension %q routes to %q, want %q: %v", ext, detected, name, err)
+			}
+		}
+	}
+}
+
+func TestEditFormatSelectionPreservesSourceSemantics(t *testing.T) {
+	for _, tc := range []struct{ input, format, ext string }{
+		{`{"n":1}`, "json", ".json"},
+		{"n: 1\n", "yaml", ".yaml"},
+		{"[record]\nn = 1\n", "toml", ".toml"},
+	} {
+		for _, req := range []EditRequest{
+			{Path: "input"},
+			{Path: "input" + strings.ToUpper(tc.ext)},
+			{Path: "input.json", Format: strings.ToUpper(tc.format)},
+		} {
+			req.Text = tc.input
+			req.Query = "walk(if type == \"number\" then . + 1 else . end)"
+			got, err := Edit(t.Context(), req)
+			testutil.FailErr(t, "edit "+tc.format, err)
+			if got.Format != tc.format || got.Documents != 1 || got.Text != strings.Replace(tc.input, "1", "2", 1) {
+				t.Fatalf("%+v yielded %+v", req, got)
+			}
+		}
+	}
+}
+
+func TestEditRefusesPartialOutputAndUnsafeFallback(t *testing.T) {
+	deep := strings.Repeat("[", maxDocumentDepth+1) + "0" + strings.Repeat("]", maxDocumentDepth+1)
+	for _, tc := range []struct{ path, text, query, code string }{
+		{"input", deep, ".", "JQ_DOCUMENT_DEPTH"},
+		{"input", "node: &ref 1\ncopy: *ref\n", ".", "JQ_EDIT_LOSSY"},
+		{"input.json", "n: 1\n", ".", "JQ_PARSE"},
+		{"input", "[", ".", "JQ_PARSE"},
+		{"input.json", "1\n2\n", `if . == 2 then error("refused") else . end`, "JQ_QUERY_ERROR"},
+	} {
+		got, err := runEdit(t, tc.path, tc.text, tc.query)
+		wantReject(t, err, tc.code)
+		if got != (EditResult{}) {
+			t.Fatalf("%s returned partial output %+v", tc.code, got)
+		}
+	}
 }

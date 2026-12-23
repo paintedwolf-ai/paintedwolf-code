@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - skills_read
-requires_facts: [paintedwolf.available, paintedwolf.can_skills_read, paintedwolf.name, paintedwolf.rejection_code, paintedwolf.resource, paintedwolf.unknown_target]
+requires_facts: [paintedwolf.available, paintedwolf.can_skills_read, paintedwolf.name, paintedwolf.rejection_code, paintedwolf.resource]
 when: paintedwolf.rejection_code == "SKILL_RESOURCE_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable

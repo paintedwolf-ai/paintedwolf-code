@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -39,7 +40,7 @@ func TestRenderViewDestResolvesAcrossRoots(t *testing.T) {
 
 	err = write(t.Context(), tctx, "@missing/view.png", []byte("png-bytes"))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "UNKNOWN_ROOT_LABEL" {
+	if !errors.As(err, &reject) || reject.Code != policycode.UnknownRootLabel {
 		t.Fatalf("dest with an unknown label = %v, want UNKNOWN_ROOT_LABEL", err)
 	}
 	for _, dir := range []string{primary, filepath.Join(primary, "@missing")} {

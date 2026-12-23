@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -38,7 +39,16 @@ func (s *Runs) ActiveBySession(ctx context.Context, sessionID string) (*api.Work
 }
 
 func (s *Runs) ActiveStateBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, map[string]any, error) {
-	row, err := s.transactions.queries.ActiveWorkflowRunBySession(ctx, sessionID)
+	return activeState(ctx, s.transactions.queries, sessionID)
+}
+
+// ActiveStateInTx reads a session's active run and its vars as tx sees them.
+func ActiveStateInTx(ctx context.Context, tx *sql.Tx, sessionID string) (*api.WorkflowRun, map[string]any, error) {
+	return activeState(ctx, db.New(tx), sessionID)
+}
+
+func activeState(ctx context.Context, queries *db.Queries, sessionID string) (*api.WorkflowRun, map[string]any, error) {
+	row, err := queries.ActiveWorkflowRunBySession(ctx, sessionID)
 	if db.IsNoRows(err) {
 		return nil, map[string]any{}, nil
 	}
@@ -67,7 +77,7 @@ func (s *Runs) GetScaffoldVars(ctx context.Context, workflowRunID string) (map[s
 	return scaffoldVarsFromJSON(raw)
 }
 
-func (s *Runs) ListBySession(ctx context.Context, sessionID string, limit int, statusFilter []string) ([]api.WorkflowRun, error) {
+func (s *Runs) ListBySession(ctx context.Context, sessionID string, limit int, statusFilter []api.WorkflowRunStatus) ([]api.WorkflowRun, error) {
 	return s.listBySession(ctx, s.transactions.queries, sessionID, limit, statusFilter)
 }
 
@@ -103,7 +113,7 @@ func (s *Runs) ListPausedOnChild(ctx context.Context) ([]api.WorkflowRun, error)
 	return runs, nil
 }
 
-func (s *Runs) listBySession(ctx context.Context, queries *db.Queries, sessionID string, limit int, statusFilter []string) ([]api.WorkflowRun, error) {
+func (s *Runs) listBySession(ctx context.Context, queries *db.Queries, sessionID string, limit int, statusFilter []api.WorkflowRunStatus) ([]api.WorkflowRun, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -112,7 +122,7 @@ func (s *Runs) listBySession(ctx context.Context, queries *db.Queries, sessionID
 	}
 	statuses := make([]string, 0, len(statusFilter))
 	for _, st := range statusFilter {
-		statuses = append(statuses, strings.TrimSpace(st))
+		statuses = append(statuses, string(st))
 	}
 	var rows []db.WorkflowRuns
 	var err error

@@ -23,7 +23,17 @@ func TestCatalogEffectModesHaveClosedAdmissionClasses(t *testing.T) {
 func TestCommandEffectAdmissionRequiresEveryClassAndBoundChildren(t *testing.T) {
 	readonly, _ := NewCommandEffects(CommandReadOnly)
 	mutation, _ := NewCommandEffects(CommandMutation)
-	all, _ := NewCommandEffects(CommandReadOnly, CommandMutation, CommandExternalExec, CommandNetworkEgress)
+	all := AllCommandEffects()
+	declared, err := NewCommandEffects(CommandReadOnly, CommandMutation, CommandExternalExec, CommandNetworkEgress)
+	if err != nil || all != declared {
+		t.Fatalf("all command effects = %v, want declared %v: %v", all.Classes(), declared.Classes(), err)
+	}
+	for _, class := range declared.Classes() {
+		bit, err := NewCommandEffects(class)
+		if err != nil || !all.Allows(bit) || (all &^ bit).Allows(all) {
+			t.Fatalf("removing %s did not restrict the full effect set: %v", class, err)
+		}
+	}
 	writeNetwork, err := (EffectRequirement{Mode: "request", Requires: []string{"write", "egress", "review"}}).CommandEffects(nil)
 	if err != nil {
 		t.Fatalf("compile write+egress: %v", err)

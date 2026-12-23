@@ -174,6 +174,7 @@ source "${ROOT}/scripts/artifact-paths.sh"
 
 owned_state_dir=""
 owned_socket_dir=""
+owned_socket_token=""
 owned_prepared=""
 setup_cleanup() {
   if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" ]]; then
@@ -182,7 +183,7 @@ setup_cleanup() {
       rm -rf "${owned_state_dir}"
     fi
     if [[ -n "${owned_socket_dir}" ]]; then
-      rm -rf "${owned_socket_dir}"
+      python3 "${ROOT}/scripts/harness/socket_dir.py" remove "${owned_socket_dir}" "${owned_socket_token}"
     fi
   fi
 }
@@ -193,8 +194,8 @@ owned_state_dir="$(mktemp -d "${PW_ARTIFACT_ROOT}/e2e-state/run.XXXXXX")"
 export LYCAON_E2E_STATE_DIR="${owned_state_dir}"
 # Unix socket addresses are capped at 103 bytes; keep sockets in a short per-run
 # directory that the sidecar container bind-mounts at the identical resolved path.
-owned_socket_dir="$(mktemp -d /tmp/pw-s.XXXXXX)"
-owned_socket_dir="$(cd "${owned_socket_dir}" && pwd -P)"
+socket_info="$(python3 "${ROOT}/scripts/harness/socket_dir.py" create)"
+IFS=$'\t' read -r owned_socket_dir owned_socket_token <<< "${socket_info}"
 export LYCAON_E2E_SOCKET_DIR="${owned_socket_dir}"
 export PLAYWRIGHT_E2E=web
 # Match den:harness:test: browser tests can supply manual model completions.
@@ -229,7 +230,7 @@ cleanup() {
     rm -rf "${owned_state_dir}"
   fi
   if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" && -n "${owned_socket_dir}" ]]; then
-    rm -rf "${owned_socket_dir}"
+    python3 "${ROOT}/scripts/harness/socket_dir.py" remove "${owned_socket_dir}" "${owned_socket_token}"
   fi
   if [[ "${LYCAON_E2E_KEEP_ARTIFACTS:-0}" != "1" ]]; then
     rm -rf "${LYCAON_E2E_OUTPUT_DIR:-${ROOT}/lycaon-den/test-results}"

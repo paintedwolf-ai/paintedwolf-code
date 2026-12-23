@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import fcntl
 import json
 import os
@@ -11,9 +10,11 @@ import shutil
 import tempfile
 from urllib.parse import urlsplit
 
+from .support_matrix import setup_packages
 from .openpgp import selection
 from .repository_objects import encoded, immutable, replace
-from .repository_operations import OPERATIONS, archive_trust, mark_withdrawal, retained, transition
+from .repository_objects import publication_parser
+from .repository_operations import archive_trust, mark_withdrawal, retained, transition
 from .repository_validation import admit
 
 
@@ -57,7 +58,7 @@ def publish(receipt: dict, directory: Path, store: Path, base_url: str, catalog:
     if (url.scheme != "https" or not url.netloc or url.query or url.fragment
             or url.username is not None):
         raise ValueError("repository origin requires an HTTPS URL without credentials or query")
-    if receipt.get("family") not in ("deb", "rpm"):
+    if receipt.get("family") not in setup_packages():
         raise ValueError("repository transaction requires a declared package family")
     admit(receipt, directory, catalog, rehearsal)
     key, public = selection(catalog, rehearsal)
@@ -104,13 +105,7 @@ def publish(receipt: dict, directory: Path, store: Path, base_url: str, catalog:
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    for name in ["directory", "store", "catalog"]:
-        parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--base-url", required=True)
-    parser.add_argument("--expected-generation")
-    parser.add_argument("--rehearsal", action="store_true")
-    parser.add_argument("--operation", choices=sorted(OPERATIONS), default="publish")
+    parser = publication_parser(__doc__)
     args = parser.parse_args()
     try:
         receipt = json.loads((args.directory / "generation.json").read_text())

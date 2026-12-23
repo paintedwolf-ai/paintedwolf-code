@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/harnessfixture"
 	"github.com/lycaon/lycaon/internal/hostresources"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session"
@@ -91,9 +93,23 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		}); err != nil {
 			return nil, err
 		}
+		// An interrupted call's result says what its record commits changed, so
+		// they settle before that result is written.
+		records := recordcommits.New(deps.Storage.Database, db.New(deps.Storage.Database), recordcommits.Options{Roots: mgr.Workspace.RecordRoots()})
+		if err := deps.RegisterRecovery(bootrecovery.Entry{
+			Name: "record-commits", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+			Run: func(c context.Context) error {
+				if err := records.RecoverAll(c); err != nil {
+					slog.WarnContext(c, "record commits left for a later attempt", "error", err)
+				}
+				return nil
+			},
+		}); err != nil {
+			return nil, err
+		}
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
 			Name: "transcript-invocations", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
-			After: []string{"tool-invocations", "session-turns"},
+			After: []string{"tool-invocations", "session-turns", "record-commits"},
 			Run:   mgr.Stops.Recovery.RecoverSettledToolResults,
 		}); err != nil {
 			return nil, err
@@ -147,7 +163,6 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	if err := mgr.Workspace.BindDatabases(ctx, folders, deps.Execution.Host.Boundary); err != nil {
 		return nil, fmt.Errorf("restore session database reservations: %w", err)
 	}
-	mgr.Workspace.BindDatabasePython(func() bool { return deps.Execution.Host.Commands.PortablePython().WorkspaceAvailable() }, mgr.ToolContext.DatabasePythonReady)
 	mgr.SetScratchFolders(folders)
 	if deps.Storage.Sessions != nil {
 		deps.Storage.Sessions.SetDataDir(deps.Storage.Directory)
@@ -205,7 +220,7 @@ func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResou
 			host.Executor.Metadata.SetListingProfile(host.Boundary.WithListingProfile)
 			host.Executor.Metadata.SetToolSchemaSource(func(ctx context.Context, sessionID string) *toolschema.Config {
 				view := mgr.Catalog.ViewForSessionID(ctx, sessionID)
-				if view == nil {
+				if view == nil || view.Unavailable != nil {
 					return nil
 				}
 				return view.ToolSchemas

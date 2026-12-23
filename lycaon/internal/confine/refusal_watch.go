@@ -397,7 +397,7 @@ type refusalIdentity struct {
 
 // record folds one report into the feed; listeners hear each new refusal.
 func (f *refusalFeed) record(k kernelRefusal) {
-	if !k.Truncated && k.Operation == "network-outbound" && isBenignSocketProbe(k.Target) {
+	if !k.Truncated && isBenignRuntimeProbe(k.Operation, k.Target) {
 		return
 	}
 	createsDirectory := k.CreatesDirectory && k.Operation == fileWriteCreateOperation
@@ -460,16 +460,6 @@ func (f *refusalFeed) awaitReports(ctx context.Context) {
 	case <-ctx.Done():
 		f.degrade(WitnessIncomplete)
 	}
-}
-
-// feedFor is the feed of a bound action's tag; nil for an unbound one.
-func (w *refusalWatchT) feedFor(tag string) *refusalFeed {
-	if tag == "" {
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.feeds[tag]
 }
 
 func (f *refusalFeed) snapshot() SandboxRefusals {

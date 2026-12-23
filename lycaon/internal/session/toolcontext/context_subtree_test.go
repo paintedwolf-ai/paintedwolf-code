@@ -23,14 +23,16 @@ func TestBindWorkerSubtreePopulatesAuthoritativeLineage(t *testing.T) {
 		workers: stubWorkerLedger{
 			byParent: map[string][]api.WorkerTask{
 				"sess-root": {
-					{ID: "w-child-a", ParentSessionID: "sess-root", ChildSessionID: "sess-child-a"},
-					{ID: "w-child-b", ParentSessionID: "sess-root", ChildSessionID: "sess-child-b"},
+					{ID: "job-child-a", WorkerRecordID: "w-child-a", ParentSessionID: "sess-root", ChildSessionID: "sess-child-a"},
+					{ID: "job-child-b", WorkerRecordID: "w-child-b", ParentSessionID: "sess-root", ChildSessionID: "sess-child-b"},
+					// A job no worker record holds names no worker.
+					{ID: "job-unrecorded", ParentSessionID: "sess-root"},
 				},
 				"sess-child-a": {
-					{ID: "w-grandchild", ParentSessionID: "sess-child-a", ChildSessionID: "sess-grandchild"},
+					{ID: "job-grandchild", WorkerRecordID: "w-grandchild", ParentSessionID: "sess-child-a", ChildSessionID: "sess-grandchild"},
 				},
 				"sess-unrelated": {
-					{ID: "w-other", ParentSessionID: "sess-unrelated", ChildSessionID: "sess-other"},
+					{ID: "job-other", WorkerRecordID: "w-other", ParentSessionID: "sess-unrelated", ChildSessionID: "sess-other"},
 				},
 			},
 		},

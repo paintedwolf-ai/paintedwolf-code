@@ -14,7 +14,7 @@
       "go_command": "cd lycaon && go test -v -race -count=1 -run '^TestWEATB09_A10_OutboundCardHeldPastModelDeadlineManualClock$' ./internal/llm",
       "owning_service": "internal/llm.Registry+ModelSecretScreen+CallBudget+RegistrySummarizer",
       "fixture_overlay_path": "lycaon/internal/llm/wea_tb09_a10_deadline_test.go",
-      "fixture_overlay_sha256": "f5d5d5d0261c6f0a950cb75c7558d4143174add4cb1ea3e6f5853c4a2e830d79",
+      "fixture_overlay_sha256": "e54a62dc75477e3af88c94b2dc43c5a2461b1ad6e8b1e380183a821b9a596a55",
       "receipt_prefix": "WEA_TB09_A10_INPROC_RECEIPT:",
       "receipt_schema": "wea-tb09-a10-inproc-v1",
       "platforms": [

@@ -3,6 +3,7 @@ paths:
     get:
       tags: [host]
       operationId: getHost
+      x-control-read: bounded
       summary: Identify the host and the caller
       description: >-
         Returns the host identity, the contract version it serves, the

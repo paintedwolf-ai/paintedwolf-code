@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/pkg/api"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
@@ -49,7 +50,7 @@ type ProgramStop struct {
 // The producing program collects them before releasing its lifetime hold.
 type ProgramJobResult struct {
 	ExitCode            int
-	ActivityState       string
+	ActivityState       api.CommandActivityState
 	ProgramStop         ProgramStop
 	ProgramReceipt      *ProgramReceipt
 	Observation         *confine.Observation

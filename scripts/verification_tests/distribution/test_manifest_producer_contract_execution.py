@@ -4,6 +4,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from typing import get_type_hints
+
+from linux_release.payload_inventory import PayloadEntry
 
 from verification_tests.distribution.manifest_fixture import ARCHITECTURES, FIXTURE, ROOT, PRODUCER, generate, relocate
 from verification_tests.distribution.test_nixos_apparmor_execution import APPARMOR
@@ -27,6 +30,59 @@ class ProducerReaderContractTests(unittest.TestCase):
                     generated.parent.mkdir(parents=True, exist_ok=True)
                     generated.write_bytes(actual)
                     self.fail('Regenerated shared corpus: ' + str(generated))
+
+    def test_payload_field_types_and_required_values_follow_the_manifest(self):
+        schema = json.loads((FIXTURE.parent / 'manifest.schema.json').read_bytes())
+        item = schema['properties']['payload']['items']
+        required = set(item['required'])
+        hints = get_type_hints(PayloadEntry)
+        self.assertFalse(item['additionalProperties'])
+        self.assertEqual(set(item['properties']), required)
+        self.assertEqual(set(hints), required)
+        self.assertEqual(PayloadEntry.__required_keys__, required)
+        for key, prop in item['properties'].items():
+            if 'enum' in prop:
+                self.assertTrue(prop['enum'] and all(type(token) is str for token in prop['enum']))
+                expected = str
+            else:
+                types = prop['type']
+                if isinstance(types, str):
+                    types = [types]
+                expected, = ({'integer': int, 'string': str}[kind] for kind in types if kind != 'null')
+                if 'null' in types:
+                    expected = expected | None
+            self.assertEqual(hints[key], expected, key)
+
+        for arch in ARCHITECTURES:
+            document = json.loads((FIXTURE / (arch + '.json')).read_bytes())
+            PRODUCER.validate(document)
+            seen = set()
+            for index, row in enumerate(document['payload']):
+                self.assertEqual(set(row), required)
+                if row['kind'] == 'file' and row['mode'] & 0o111:
+                    continue  # Zero mode is legal only for non-executable files.
+                if row['kind'] in seen:
+                    continue
+                seen.add(row['kind'])
+                variants = [('unknown key', dict(row, extra=True))]
+                if row['kind'] == 'file':
+                    payload = document['payload'].copy()
+                    payload[index] = dict(row, mode=0)
+                    PRODUCER.validate({**document, 'payload': payload})
+                    variants.extend((f'mode {invalid!r}', dict(row, mode=invalid))
+                                    for invalid in (-1, 512, 0.5, '0'))
+                for field, value in row.items():
+                    variants.append(('missing ' + field, {k: v for k, v in row.items() if k != field}))
+                    variants.append(('boolean ' + field, {**row, field: True}))
+                    if value is not None:
+                        variants.append(('null ' + field, {**row, field: None}))
+                for label, bad in variants:
+                    with self.subTest(arch=arch, kind=row['kind'], mutation=label):
+                        payload = document['payload'].copy()
+                        payload[index] = bad
+                        with self.assertRaises(ValueError):
+                            PRODUCER.validate({**document, 'payload': payload})
+            self.assertEqual(seen, set(item['properties']['kind']['enum']))
 
     def test_apparmor_admits_the_producer_seal_and_refuses_changed_identity(self):
         for architecture in ARCHITECTURES:

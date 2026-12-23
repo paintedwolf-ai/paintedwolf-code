@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"sort"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -13,13 +14,16 @@ import (
 type survivingMutation struct {
 	key              CanonicalKey
 	seq              uint64
-	op               string // "create", "write", "delete", "move", "mkdir"
+	op               string // a pythonruntime workspace operation or "set_times"
 	target           pythonruntime.CanonicalTarget
 	source           *pythonruntime.CanonicalTarget
 	data             []byte
 	hasModifiedBytes bool
 	mode             fs.FileMode
 	isDir            bool
+	afterChild       *int64
+	accessTime       *time.Time
+	modifyTime       *time.Time
 	parentOpID       string
 	writeOriginFrame *pythonruntime.DeclaredFrame
 	flushCloseFrame  *pythonruntime.DeclaredFrame
@@ -55,8 +59,10 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		return report, nil
 	}
 
+	directories := trackDirectoryTimes(a.store, a.pins, mutations)
 	settleParentOpID := pythonruntime.ParentOperationID(ctx)
 	for _, m := range mutations {
+		parents := directories.pendingParents(ctx, m)
 		res, baseRev, err := a.publishOne(ctx, m)
 		parentOpID := settleParentOpID
 		if parentOpID == "" {
@@ -69,11 +75,11 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			if res.CommittedRevision.HasIdentity() {
 				committed := res.CommittedRevision
 				partialOp := m.op
-				if partialOp == "move" {
+				if partialOp == pythonruntime.WorkspaceMove {
 					if baseRev.Absent {
-						partialOp = "create"
+						partialOp = pythonruntime.WorkspaceCreate
 					} else {
-						partialOp = "write"
+						partialOp = pythonruntime.WorkspaceWrite
 					}
 				}
 				report.Published = append(report.Published, pythonruntime.PublishedChange{
@@ -113,6 +119,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			return report, err
 		}
 
+		directories.childCommitted(ctx, parents)
 		committed := res.CommittedRevision
 		change := pythonruntime.PublishedChange{
 			Target:            m.target,
@@ -144,12 +151,44 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		a.mu.Lock()
 		delete(a.overlay, m.key)
 		if m.source != nil {
-			delete(a.overlay, CanonicalKeyOf(*m.source))
+			delete(a.overlay, a.canonicalKey(*m.source))
 		}
 		a.mu.Unlock()
 	}
 
 	return report, nil
+}
+
+func (n *overlayNode) timeMutationLocked(key CanonicalKey) (survivingMutation, bool) {
+	if n.kind == nodeTombstone || !n.metadataModified || (!n.atimeExplicit && !n.mtimeExplicit) {
+		return survivingMutation{}, false
+	}
+	m := survivingMutation{
+		key:              key,
+		seq:              n.metadataSeq,
+		op:               "set_times",
+		target:           n.target,
+		isDir:            n.kind == nodeDir,
+		parentOpID:       n.metadataParentOpID,
+		writeOriginFrame: n.writeOriginFrame,
+		flushCloseFrame:  n.flushCloseFrame,
+	}
+	if m.parentOpID == "" {
+		m.parentOpID = n.parentOpID
+	}
+	// Publish file times after content. Directory times follow all children.
+	if !m.isDir && m.seq <= n.mutationSeq {
+		m.seq = n.mutationSeq + 1
+	}
+	if n.atimeExplicit {
+		t := n.accessTime
+		m.accessTime = &t
+	}
+	if n.mtimeExplicit {
+		t := n.modTime
+		m.modifyTime = &t
+	}
+	return m, true
 }
 
 func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
@@ -158,7 +197,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 	subsumedSources := make(map[CanonicalKey]bool)
 	for _, n := range a.overlay {
 		if n.kind != nodeTombstone && n.originTarget != nil {
-			subsumedSources[CanonicalKeyOf(*n.originTarget)] = true
+			subsumedSources[a.canonicalKey(*n.originTarget)] = true
 		}
 	}
 
@@ -175,7 +214,9 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		origin := n.originTarget
 		modified := n.contentModified
 		seq := n.mutationSeq
+		times, setTimes := n.timeMutationLocked(k)
 		parentOpID := n.parentOpID
+		created := n.createdInOverlay
 		wFrame := n.writeOriginFrame
 		fcFrame := n.flushCloseFrame
 		n.mu.Unlock()
@@ -188,7 +229,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 			out = append(out, survivingMutation{
 				key:              k,
 				seq:              seq,
-				op:               "delete",
+				op:               pythonruntime.WorkspaceDelete,
 				target:           target,
 				isDir:            mode&fs.ModeDir != 0,
 				parentOpID:       parentOpID,
@@ -201,7 +242,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 				out = append(out, survivingMutation{
 					key:              k,
 					seq:              seq,
-					op:               "move",
+					op:               pythonruntime.WorkspaceMove,
 					target:           target,
 					source:           &src,
 					mode:             mode,
@@ -210,13 +251,11 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
 				})
-				continue
-			}
-			if n.createdInOverlay {
+			} else if created {
 				out = append(out, survivingMutation{
 					key:              k,
 					seq:              seq,
-					op:               "mkdir",
+					op:               pythonruntime.WorkspaceMkdir,
 					target:           target,
 					mode:             mode,
 					isDir:            true,
@@ -231,7 +270,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 				out = append(out, survivingMutation{
 					key:              k,
 					seq:              seq,
-					op:               "move",
+					op:               pythonruntime.WorkspaceMove,
 					target:           target,
 					source:           &src,
 					data:             data,
@@ -241,31 +280,34 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
 				})
-				continue
+			} else if modified || created {
+				op := pythonruntime.WorkspaceWrite
+				if pin, ok := a.pins.Get(target); ok && pin.BaseRevision.Absent {
+					op = pythonruntime.WorkspaceCreate
+				}
+				out = append(out, survivingMutation{
+					key:              k,
+					seq:              seq,
+					op:               op,
+					target:           target,
+					data:             data,
+					hasModifiedBytes: true,
+					mode:             mode,
+					parentOpID:       parentOpID,
+					writeOriginFrame: wFrame,
+					flushCloseFrame:  fcFrame,
+				})
 			}
-			if !modified && !n.createdInOverlay {
-				continue
-			}
-			op := "write"
-			if pin, ok := a.pins.Get(target); ok && pin.BaseRevision.Absent {
-				op = "create"
-			}
-			out = append(out, survivingMutation{
-				key:              k,
-				seq:              seq,
-				op:               op,
-				target:           target,
-				data:             data,
-				hasModifiedBytes: true,
-				mode:             mode,
-				parentOpID:       parentOpID,
-				writeOriginFrame: wFrame,
-				flushCloseFrame:  fcFrame,
-			})
+		}
+		if setTimes {
+			out = append(out, times)
 		}
 	}
 
 	sort.Slice(out, func(i, j int) bool {
+		if out[i].directoryTimes() != out[j].directoryTimes() {
+			return out[j].directoryTimes()
+		}
 		if out[i].seq != out[j].seq {
 			return out[i].seq < out[j].seq
 		}
@@ -274,34 +316,46 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 	return out
 }
 
-func (a *OverlayAdapter) pinnedBase(target pythonruntime.CanonicalTarget) DocumentRevision {
-	if pin, ok := a.pins.Get(target); ok {
+func (t *RevisionPinTable) pinnedBase(target pythonruntime.CanonicalTarget) DocumentRevision {
+	if pin, ok := t.Get(target); ok {
 		return pin.BaseRevision
 	}
 	return absentDocumentRevision(target)
 }
 
 func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (PublishResult, DocumentRevision, error) {
-	baseRev := a.pinnedBase(m.target)
+	baseRev := a.pins.pinnedBase(m.target)
+	if m.afterChild != nil {
+		baseRev.ModTimeUnixNano = *m.afterChild
+	}
 	switch m.op {
-	case "create", "write":
+	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
 		res, err := a.store.PublishWrite(ctx, PublishWriteRequest{
 			Target:       m.target,
 			BaseRevision: baseRev,
 			Bytes:        m.data,
 			Mode:         m.mode,
-			Create:       m.op == "create",
+			Create:       m.op == pythonruntime.WorkspaceCreate,
 		})
 		return res, baseRev, err
-	case "delete":
+	case pythonruntime.WorkspaceDelete:
 		res, err := a.store.PublishDelete(ctx, PublishDeleteRequest{
 			Target:       m.target,
 			BaseRevision: baseRev,
 			IsDir:        m.isDir,
 		})
 		return res, baseRev, err
-	case "move":
-		srcBase := a.pinnedBase(*m.source)
+	case "set_times":
+		res, err := a.store.PublishSetTimes(ctx, PublishSetTimesRequest{
+			Target:       m.target,
+			BaseRevision: baseRev,
+			Access:       m.accessTime,
+			Modify:       m.modifyTime,
+			IsDir:        m.isDir,
+		})
+		return res, baseRev, err
+	case pythonruntime.WorkspaceMove:
+		srcBase := a.pins.pinnedBase(*m.source)
 		res, err := a.store.PublishMove(ctx, PublishMoveRequest{
 			Source:             *m.source,
 			SourceBaseRevision: srcBase,
@@ -312,7 +366,7 @@ func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (P
 			Mode:               m.mode,
 		})
 		return res, baseRev, err
-	case "mkdir":
+	case pythonruntime.WorkspaceMkdir:
 		res, err := a.store.PublishMkdir(ctx, PublishMkdirRequest{
 			Target:       m.target,
 			BaseRevision: baseRev,

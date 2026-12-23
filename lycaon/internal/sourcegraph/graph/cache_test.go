@@ -349,9 +349,13 @@ func (p *refusedParser) Parse(context.Context, File, []byte) (Syntax, error) {
 	return Syntax{}, ErrSyntax
 }
 
-func TestRepeatedFailedParsesConsumeCumulativeAllowance(t *testing.T) {
+// Failed parses are charged only while they run. However many fail, each
+// file is attempted once per source and reported with its own failure; no
+// file is left out for a project-wide total.
+func TestFailedParsesLeaveLaterFilesToTheBudget(t *testing.T) {
+	const failed = 64
 	files := map[string]string{"a.py": strings.Repeat(" ", MaxFileBytes+1)}
-	for i := range 64 {
+	for i := range failed {
 		files[fmt.Sprintf("bad%d.py", i)] = "!"
 	}
 	budget := &heldBudget{}
@@ -367,8 +371,7 @@ func TestRepeatedFailedParsesConsumeCumulativeAllowance(t *testing.T) {
 		for _, row := range snap.Tables["diagnostics"] {
 			gaps[row[0]]++
 		}
-		cap := maxSummarySyntax / MaxNodes
-		if gaps["oversized"] != 1 || gaps["parse_error"] != cap || gaps["summary_limit"] != 64-cap || p.calls.Load() != int64(cap) {
+		if len(gaps) != 2 || gaps["oversized"] != 1 || gaps["parse_error"] != failed || p.calls.Load() != failed {
 			t.Fatalf("attempts=%d gaps=%v", p.calls.Load(), gaps)
 		}
 	}

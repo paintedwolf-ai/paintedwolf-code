@@ -42,9 +42,9 @@ func (o *Owner) recoverOperation(ctx context.Context, id string) error {
 
 func (o *Owner) replay(ctx context.Context, row record) (wire.ProjectRemovalResult, error) {
 	if row.Settled {
-		if row.Result.ManagedFilesState == "pending" {
+		if row.Result.ManagedFilesState == wire.ManagedFilesStatePending {
 			o.settleManagedFiles(ctx, &row.Result)
-			if row.Result.ManagedFilesState != "pending" {
+			if row.Result.ManagedFilesState != wire.ManagedFilesStatePending {
 				return row.Result, o.Store.save(ctx, row.Result, true)
 			}
 		}
@@ -85,7 +85,7 @@ func (s *Store) unsettled(ctx context.Context, after string) ([]string, error) {
 }
 
 func (o *Owner) settleManagedFiles(ctx context.Context, result *wire.ProjectRemovalResult) {
-	if o.Managed == nil || result.ManagedFilesState != "pending" {
+	if o.Managed == nil || result.ManagedFilesState != wire.ManagedFilesStatePending {
 		return
 	}
 	_, err := project.GetForRemoval(ctx, o.Projects, result.ProjectID)

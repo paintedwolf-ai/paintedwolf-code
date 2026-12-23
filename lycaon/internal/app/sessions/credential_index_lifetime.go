@@ -16,26 +16,31 @@ func (c *credentialFiles) ForgetProject(ctx context.Context, project string) err
 	defer finish()
 	i.mu.Lock()
 	i.forgotten[project] = struct{}{}
-	var keys []string
+	var detached []*credentialRoot
+	var anchors []*pinnedRootAnchor
 	for _, root := range i.roots {
 		if root.projectID == project {
-			keys = append(keys, root.key())
-			i.detach(root)
+			detached = append(detached, root)
+			if a := i.detach(root); a != nil {
+				anchors = append(anchors, a)
+			}
 		}
 	}
 	i.mu.Unlock()
-	releases := make([]func(), 0, len(keys))
+	releaseOwnerAnchors(anchors)
+	releases := make([]func(), 0, len(detached))
 	defer func() {
 		for _, release := range releases {
 			release()
 		}
 	}()
-	for _, key := range keys {
-		release, err := i.access.Acquire(ctx, key)
+	for _, root := range detached {
+		release, err := i.access.Acquire(ctx, root.key())
 		if err != nil {
 			return err
 		}
 		releases = append(releases, release)
+		i.unregisterRoot(root)
 	}
 	return c.harvest.ForgetProject(project)
 }

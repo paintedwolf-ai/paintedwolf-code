@@ -2,6 +2,7 @@ package invariants_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -224,7 +225,18 @@ func independentWriteOracle(
 		}
 	}
 	if matchedOp == nil {
-		return false, recordrelations.ReasonFormNotAllowed, nil
+		immutable := slices.ContainsFunc(rel.Write.Operations, func(op recordrelations.WriteOperation) bool {
+			return op.ImmutableRows || slices.ContainsFunc(op.Forms, func(f recordrelations.WriteFormSpec) bool { return f.Kind == recordrelations.WriteFormUpdate })
+		})
+		permanent := slices.ContainsFunc(rel.Write.Operations, func(op recordrelations.WriteOperation) bool { return op.PermanentRows })
+		switch {
+		case form == recordrelations.WriteFormUpdate && immutable:
+			return false, recordrelations.ReasonCheckImmutable, nil
+		case permanent && (form == recordrelations.WriteFormUpdate || form == recordrelations.WriteFormDelete):
+			return false, recordrelations.ReasonRowsArePermanent, nil
+		default:
+			return false, recordrelations.ReasonFormNotAllowed, nil
+		}
 	}
 
 	if deniedKinds[rel.Kind] {
@@ -394,7 +406,7 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 									}
 									cells++
 									wantOK, wantReason, wantOp := independentWriteOracle(readSet, writeSet, denied, allowedOps, deniedOps, rel, tc, form, cols, wctx, mode)
-									got := reach.AuthorizeWrite(rel, recordrelations.WriteRequest{
+									got := reach.AuthorizeWrite(rel, recordrelations.WriteAttempt{
 										Form:      form,
 										Columns:   cols,
 										TargetRow: tc.targetRow,
@@ -406,12 +418,13 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 											prof.ID, rel.Name, tc.name, form, cols, wctx, mode, denyCoord, got.Allowed, got.Refusal, wantOK, wantReason)
 									}
 									if !wantOK {
-										if got.Refusal == nil || got.Refusal.Reason != wantReason {
+										if got.Refusal == nil || got.Reason != wantReason {
 											t.Fatalf("W1 refusal mismatch: prof=%s rel=%s topo=%s form=%s cols=%v ctx=%s mode=%s: got %v, want reason %s",
 												prof.ID, rel.Name, tc.name, form, cols, wctx, mode, got.Refusal, wantReason)
 										}
-										if wantReason == recordrelations.ReasonHostOwnedColumn && got.Refusal.Code != recordrelations.CodeHostOwned {
-											t.Fatalf("W1 host-owned column refusal code = %q, want %q", got.Refusal.Code, recordrelations.CodeHostOwned)
+										var hostOwned *recordrelations.HostOwnedError
+										if errors.As(got.Refusal, &hostOwned) != (wantReason == recordrelations.ReasonHostOwnedColumn) {
+											t.Fatalf("W1 refusal %v has the wrong type for %s", got.Refusal, wantReason)
 										}
 									} else if wantOp != nil && (got.OperationID != wantOp.ID || got.Settles != wantOp.Settles || got.Service != wantOp.Service || got.Effect != wantOp.Effect) {
 										t.Fatalf("W1 decision metadata mismatch on %s: got (%s, %s, %s, %s), want (%s, %s, %s, %s)",
@@ -430,11 +443,11 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 	}
 }
 
-// TestAuthorityMatrixW1BoundRowPolicyAndAtomicRefusal verifies independent
-// bound-row policy enforcement, differing discriminators in one statement,
-// atomic multi-row refusal, host context and read-only enforcement, and
-// Decision 276 in-flight worker preservation without simulating store effects.
-func TestAuthorityMatrixW1BoundRowPolicyAndAtomicRefusal(t *testing.T) {
+// TestAuthorityMatrixW1RowsAreDecidedOneByOne verifies on the compiled
+// shared_findings declaration that a host column, the call's context and the
+// session's mode each refuse a row, and that a running worker keeps its writes
+// under a coordination deny (Decision 276).
+func TestAuthorityMatrixW1RowsAreDecidedOneByOne(t *testing.T) {
 	t.Parallel()
 
 	rel, ok := recordrelations.Lookup(string(recordrelations.SharedFindings))
@@ -455,67 +468,31 @@ func TestAuthorityMatrixW1BoundRowPolicyAndAtomicRefusal(t *testing.T) {
 		},
 	}
 
-	// 1. Atomic refusal on multi-row bound statement where second row names a host column.
-	decs, err := inFlightWorker.AuthorizeBoundStatement(rel, []recordrelations.BoundWriteRow{
-		{
-			Form:    recordrelations.WriteFormInsert,
-			Columns: []string{"summary", "body", "ref"},
-			Values:  map[string]any{"summary": "row-1", "body": "b1", "ref": "r1"},
-			Context: recordrelations.WriteContextForegroundSQLite,
-			Mode:    recordrelations.WriteModeNormal,
-		},
-		{
-			Form:    recordrelations.WriteFormInsert,
-			Columns: []string{"finding_id", "summary", "body", "ref"},
-			Values:  map[string]any{"finding_id": "forged", "summary": "row-2", "body": "b2", "ref": "r2"},
-			Context: recordrelations.WriteContextForegroundSQLite,
-			Mode:    recordrelations.WriteModeNormal,
-		},
-	})
-	if decs != nil || err == nil {
-		t.Fatalf("expected atomic refusal on multi-row host-column statement, got (%+v, %v)", decs, err)
-	}
-
-	// 2. Host context and read-only authority refuse bound rows before staging.
-	for _, bad := range []recordrelations.BoundWriteRow{
-		{
-			Form:    recordrelations.WriteFormInsert,
-			Columns: []string{"summary", "body", "ref"},
-			Values:  map[string]any{"summary": "bg", "body": "b", "ref": "r"},
-			Context: recordrelations.WriteContextBackgroundJob,
-			Mode:    recordrelations.WriteModeNormal,
-		},
-		{
-			Form:     recordrelations.WriteFormInsert,
-			Columns:  []string{"summary", "body", "ref"},
-			Values:   map[string]any{"summary": "ro", "body": "b", "ref": "r"},
-			Context:  recordrelations.WriteContextForegroundSQLite,
-			Mode:     recordrelations.WriteModeNormal,
-			ReadOnly: true,
-		},
-		{
-			Form:    recordrelations.WriteFormInsert,
-			Columns: []string{"summary", "body", "ref"},
-			Values:  map[string]any{"summary": "ask", "body": "b", "ref": "r"},
-			Context: recordrelations.WriteContextForegroundSQLite,
-			Mode:    recordrelations.WriteModeAsk,
-		},
-	} {
-		if dec := inFlightWorker.AuthorizeBoundRow(rel, bad); dec.Allowed {
-			t.Fatalf("bound row %+v unexpectedly allowed", bad)
-		}
-	}
-
-	// 3. Admitted in-flight worker bound row resolves to the declared operation.
-	admitted, err := inFlightWorker.AuthorizeBoundStatement(rel, []recordrelations.BoundWriteRow{{
+	row := recordrelations.WriteAttempt{
 		Form:    recordrelations.WriteFormInsert,
 		Columns: []string{"summary", "body", "ref"},
-		Values:  map[string]any{"summary": "Verified bound write", "body": "Bound body", "ref": "lycaon/internal/foo.go:10"},
+		Values:  map[string]any{"summary": "s", "body": "b", "ref": "lycaon/internal/foo.go:10"},
 		Context: recordrelations.WriteContextForegroundSQLite,
 		Mode:    recordrelations.WriteModeNormal,
-	}})
-	contractcheck.FailErr(t, "AuthorizeBoundStatement admitted", err)
-	if len(admitted) != 1 || admitted[0].OperationID != "shared_findings.insert" || admitted[0].Effect != recordrelations.EffectHostState {
-		t.Fatalf("admitted = %+v, want shared_findings.insert / host_state", admitted)
+	}
+	if got := inFlightWorker.AuthorizeWrite(rel, row); got.OperationID != "shared_findings.insert" || got.Effect != recordrelations.EffectHostState {
+		t.Fatalf("admitted = %+v, want shared_findings.insert / host_state", got)
+	}
+	for want, change := range map[recordrelations.WriteRefusalReason]func(*recordrelations.WriteAttempt){
+		recordrelations.ReasonHostOwnedColumn:   func(a *recordrelations.WriteAttempt) { a.Columns = append([]string{"finding_id"}, a.Columns...) },
+		recordrelations.ReasonContextNotAllowed: func(a *recordrelations.WriteAttempt) { a.Context = recordrelations.WriteContextBackgroundJob },
+		recordrelations.ReasonReadOnlyMode:      func(a *recordrelations.WriteAttempt) { a.Mode = recordrelations.WriteModeReadOnly },
+		recordrelations.ReasonConflictClause:    func(a *recordrelations.WriteAttempt) { a.HasConflictClause = true },
+	} {
+		bad := row
+		change(&bad)
+		if got := inFlightWorker.AuthorizeWrite(rel, bad); got.Allowed || got.Reason != want {
+			t.Errorf("%s: %+v", want, got)
+		}
+	}
+	ask := row
+	ask.Mode = recordrelations.WriteModeAsk
+	if got := inFlightWorker.AuthorizeWrite(rel, ask); got.Reason != recordrelations.ReasonReadOnlyMode {
+		t.Errorf("ask mode: %+v", got)
 	}
 }

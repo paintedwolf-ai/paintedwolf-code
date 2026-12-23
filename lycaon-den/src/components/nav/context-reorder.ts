@@ -8,7 +8,7 @@ import {
 } from "@dnd-kit/dom";
 import { Sortable, SortableKeyboardPlugin } from "@dnd-kit/dom/sortable";
 import { createSignal, onCleanup, type Accessor } from "solid-js";
-import type { ContextNavItemId } from "../../../shared/app-state-types.ts";
+import type { ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 export function createContextReorder(
   order: Accessor<readonly ContextNavItemId[]>,

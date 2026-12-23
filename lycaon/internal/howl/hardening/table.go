@@ -131,6 +131,75 @@ var approvedModules = []string{
 var approvedFunctionSet = makeSet(approvedFunctions)
 var ddlFunctionSet = makeSet(ddlFunctions)
 
+var pureAggregateFunctions = makeSet([]string{
+	"avg",
+	"count",
+	"group_concat",
+	"json_group_array",
+	"json_group_object",
+	"string_agg",
+	"sum",
+	"total",
+})
+
+var dualScalarOrAggregateFunctions = makeSet([]string{
+	"max",
+	"min",
+})
+
+var pureWindowFunctions = makeSet([]string{
+	"cume_dist",
+	"dense_rank",
+	"first_value",
+	"lag",
+	"last_value",
+	"lead",
+	"nth_value",
+	"ntile",
+	"percent_rank",
+	"rank",
+	"row_number",
+})
+
+// FunctionRole classifies an approved SQLite function call for row-provenance
+// analysis by its admitted signature and window clause.
+type FunctionRole uint8
+
+const (
+	FunctionUnknown FunctionRole = iota
+	FunctionScalar
+	FunctionAggregate
+	FunctionWindow
+)
+
+// ClassifyApprovedFunction classifies a SQLite function call using the single
+// approved-function catalog, the call's argument count (arity), and whether it
+// carries an OVER window clause. SQLite min/max are aggregate at arity 1 and
+// scalar at arity >= 2. Unknown functions return FunctionUnknown.
+func ClassifyApprovedFunction(name string, arity int, hasOver bool) FunctionRole {
+	key := strings.ToLower(strings.TrimSpace(name))
+	if !approvedFunctionSet[key] {
+		return FunctionUnknown
+	}
+	if pureWindowFunctions[key] || hasOver {
+		return FunctionWindow
+	}
+	if pureAggregateFunctions[key] {
+		return FunctionAggregate
+	}
+	if dualScalarOrAggregateFunctions[key] {
+		switch {
+		case arity == 1:
+			return FunctionAggregate
+		case arity >= 2:
+			return FunctionScalar
+		default:
+			return FunctionUnknown
+		}
+	}
+	return FunctionScalar
+}
+
 func makeSet(items []string) map[string]bool {
 	m := make(map[string]bool, len(items))
 	for _, item := range items {

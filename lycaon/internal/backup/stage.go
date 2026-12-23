@@ -123,6 +123,17 @@ func stageManifest(ctx context.Context, opts StageOpts, manifest Manifest, local
 			_ = os.RemoveAll(stagingDir)
 			return StageResult{}, err
 		}
+		if fe.Kind == fileKindSymlink {
+			raw, err := readSymlinkTargetBounded(dest, fe.RelPath)
+			if err != nil {
+				_ = os.RemoveAll(stagingDir)
+				return StageResult{}, err
+			}
+			if err := validateSymlinkTarget(opts.ConfigDir, fe.RelPath, raw); err != nil {
+				_ = os.RemoveAll(stagingDir)
+				return StageResult{}, err
+			}
+		}
 		pendingFiles = append(pendingFiles, PendingFile{
 			RelPath: fe.RelPath,
 			Kind:    fe.Kind,
@@ -244,7 +255,7 @@ func writeRecoveryCopy(ctx context.Context, opts StageOpts, recoveryDir string, 
 	}
 	if _, replacesStore := paths[storeRelPath]; replacesStore && opts.SQLDB == nil {
 		// Raw database copies need their journals to preserve uncheckpointed commits.
-		for _, suffix := range db.StoreSidecarSuffixes() {
+		for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 			paths[storeRelPath+suffix] = struct{}{}
 		}
 	}

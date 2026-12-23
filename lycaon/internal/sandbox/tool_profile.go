@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"gopkg.in/yaml.v3"
 )
 
@@ -27,6 +28,9 @@ type ToolProfile struct {
 	WaitConditions  []string
 	WatchConditions []string
 	CommandEffects  toolcontract.CommandEffects
+	// MergeReconcileWrites lets the profile write the paths an overlay
+	// promotion registered as conflicts for its session, outside WriteGlobs.
+	MergeReconcileWrites bool
 	// Records narrows which of the five closed record kinds this profile reads.
 	// Nil (omitted in YAML) means all five kinds.
 	Records []recordrelations.Kind
@@ -136,6 +140,7 @@ type toolProfileFile struct {
 	WaitConditions            []string                          `yaml:"wait_conditions"`
 	WatchConditions           []string                          `yaml:"watch_conditions"`
 	CommandEffects            []toolcontract.CommandEffectClass `yaml:"command_effects"`
+	MergeReconcileWrites      bool                              `yaml:"merge_reconcile_writes"`
 	Records                   []recordrelations.Kind            `yaml:"records"`
 	RecordWrites              []recordrelations.Kind            `yaml:"record_writes"`
 	RecordWriteOperations     []string                          `yaml:"record_write_operations"`
@@ -215,6 +220,7 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		WaitConditions:            append([]string(nil), raw.WaitConditions...),
 		WatchConditions:           append([]string(nil), raw.WatchConditions...),
 		CommandEffects:            effects,
+		MergeReconcileWrites:      raw.MergeReconcileWrites,
 		Records:                   records,
 		RecordWrites:              recordWrites,
 		RecordWriteOperations:     recordWriteOps,
@@ -267,19 +273,6 @@ func validateRecordsContract(profileID string, records, recordWrites []recordrel
 	return nil
 }
 
-var supportedWaitConditions = map[string]struct{}{
-	"next_worker_done": {}, "all_workers_idle": {}, "overlay_promote_pending": {},
-	"scan_done": {}, "process_done": {}, "watch_match": {},
-	"http_ready": {}, "port_ready": {},
-}
-
-var supportedWatchConditions = map[string]struct{}{
-	"next_worker_done": {}, "all_workers_idle": {}, "overlay_promote_pending": {},
-	"worker_decision_needed": {}, "worker_failed": {},
-	"scan_done": {}, "process_done": {}, "process_output": {},
-	"http_ready": {}, "port_ready": {}, "file_change": {}, "git_ref": {}, "timer": {},
-}
-
 func validateWaitConditions(profileID string, tools map[string]bool, conditions []string) error {
 	if len(conditions) > 0 && !tools["wait"] {
 		return fmt.Errorf("profile %q declares wait_conditions without the wait tool", profileID)
@@ -287,7 +280,7 @@ func validateWaitConditions(profileID string, tools map[string]bool, conditions 
 	seen := make(map[string]struct{}, len(conditions))
 	for _, condition := range conditions {
 		condition = strings.TrimSpace(condition)
-		if _, ok := supportedWaitConditions[condition]; !ok {
+		if k, ok := watchkind.Lookup(condition); !ok || !k.Wait {
 			return fmt.Errorf("profile %q has unknown wait condition %q", profileID, condition)
 		}
 		if _, duplicate := seen[condition]; duplicate {
@@ -305,7 +298,7 @@ func validateWatchConditions(profileID string, tools map[string]bool, conditions
 	seen := make(map[string]struct{}, len(conditions))
 	for _, condition := range conditions {
 		condition = strings.TrimSpace(condition)
-		if _, ok := supportedWatchConditions[condition]; !ok {
+		if k, ok := watchkind.Lookup(condition); !ok || !k.Watch {
 			return fmt.Errorf("profile %q has unknown watch condition %q", profileID, condition)
 		}
 		if _, duplicate := seen[condition]; duplicate {

@@ -20,7 +20,7 @@ import (
 )
 
 func TestComparisonPublishesBeforeScreeningAndRetainsPresentationScreens(t *testing.T) {
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	started, resume := make(chan struct{}, 1), make(chan struct{})
 	var startOnce, resumeOnce sync.Once
@@ -88,7 +88,7 @@ func TestComparisonPublishesBeforeScreeningAndRetainsPresentationScreens(t *test
 }
 
 func TestReleasedComparisonCancelsPendingScreening(t *testing.T) {
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	started, canceled := make(chan struct{}, 1), make(chan struct{}, 1)
 	var startOnce, cancelOnce sync.Once

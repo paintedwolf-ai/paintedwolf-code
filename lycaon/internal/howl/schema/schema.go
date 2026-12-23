@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -22,15 +23,23 @@ const Version = relation.SchemaVersion
 //go:embed schema.sql
 var ddl string
 
+// SQLite keeps comments inside a statement as its queryable text, so the
+// generator's region markers are left out of the reference.
+var reference = regexp.MustCompile(`\n-- codegen:\S+:(?:start|end)\n`).ReplaceAllString(ddl, "")
+
 // Reference is executable with stock SQLite on an empty connection.
-func Reference() string { return ddl }
+func Reference() string { return reference }
 
 func Digest() string { return fmt.Sprintf("%x", sha256.Sum256([]byte(Reference()))) }
 
+// CatalogSchema is the attached schema that holds catalog relations,
+// GraphModule is the virtual table module behind graph relations,
 // RecordModule is the virtual table module behind record relations, and
-// RecordsSchema the schema this reference uses for the records database.
+// RecordsSchema is the schema this reference uses for the records database.
 // Inside the records database its relations live in main.
 const (
+	CatalogSchema = "catalog"
+	GraphModule   = "graph"
 	RecordModule  = "record"
 	RecordsSchema = "records"
 )
@@ -67,7 +76,7 @@ type Object struct {
 func (obj Object) Qualified() string {
 	switch {
 	case obj.Kind == Catalog:
-		return "howl." + obj.Name
+		return CatalogSchema + "." + obj.Name
 	case obj.Records:
 		return RecordsSchema + "." + obj.Name
 	}
@@ -84,13 +93,13 @@ func (obj Object) Position(name string) int {
 func (obj Object) PhysicalSQL() string {
 	switch obj.Kind {
 	case Graph:
-		return "CREATE VIRTUAL TABLE " + obj.Name + " USING howl_graph"
+		return "CREATE VIRTUAL TABLE " + obj.Name + " USING " + GraphModule
 	case Record:
 		return "CREATE VIRTUAL TABLE " + obj.Name + " USING " + RecordModule
 	case Index:
 		return "" // Logical lookups live in the virtual table module.
 	case Catalog:
-		return strings.Replace(obj.SQL, "CREATE TABLE ", "CREATE TABLE howl.", 1)
+		return strings.Replace(obj.SQL, "CREATE TABLE ", "CREATE TABLE "+CatalogSchema+".", 1)
 	default:
 		return obj.SQL
 	}
@@ -134,7 +143,7 @@ func inspect() ([]Object, error) {
 		return nil, fmt.Errorf("compile reference schema: %w", err)
 	}
 	var out []Object
-	for _, namespace := range []string{"main", "howl", RecordsSchema} {
+	for _, namespace := range []string{"main", CatalogSchema, RecordsSchema} {
 		objects, err := readObjects(ctx, c, namespace)
 		if err != nil {
 			return nil, err
@@ -150,8 +159,8 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 	switch namespace {
 	case "main":
 		query = fields + "main" + visible
-	case "howl":
-		query = fields + "howl" + visible
+	case CatalogSchema:
+		query = fields + CatalogSchema + visible
 	case RecordsSchema:
 		query = fields + RecordsSchema + visible
 	default:
@@ -174,7 +183,7 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 			obj.Kind = Index
 		case typ == "view":
 			obj.Kind = View
-		case namespace == "howl":
+		case namespace == CatalogSchema:
 			obj.Kind = Catalog
 		case namespace == RecordsSchema && typ == "table":
 			obj.Kind, obj.Records = Record, true

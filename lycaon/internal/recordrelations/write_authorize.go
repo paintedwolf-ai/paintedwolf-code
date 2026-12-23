@@ -1,7 +1,6 @@
 package recordrelations
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 )
@@ -67,127 +66,99 @@ func ValidWriteMode(m WriteMode) bool {
 	return slices.Contains(allWriteModes, m)
 }
 
-// WriteRefusalReason is the closed typed reason why a write statement was refused.
+// WriteRefusalReason says why a write was refused before its service saw it.
 type WriteRefusalReason string
 
 const (
-	ReasonReadOnlyRelation         WriteRefusalReason = "read_only_relation"
-	ReasonWithheldKind             WriteRefusalReason = "withheld_kind"
-	ReasonRoleDenied               WriteRefusalReason = "role_denied"
-	ReasonOperationDenied          WriteRefusalReason = "operation_denied"
-	ReasonUnknownOperation         WriteRefusalReason = "unknown_operation"
-	ReasonOperationAmbiguous       WriteRefusalReason = "operation_ambiguous"
-	ReasonConflictClauseNotAllowed WriteRefusalReason = "conflict_clause_not_allowed"
-	ReasonContextNotAllowed        WriteRefusalReason = "write_context_not_allowed"
-	ReasonReadOnlyMode             WriteRefusalReason = "read_only"
-	ReasonFormNotAllowed           WriteRefusalReason = "form_not_allowed"
-	ReasonHostOwnedColumn          WriteRefusalReason = "host_owned_column"
-	ReasonNotOwnWorker             WriteRefusalReason = "not_own_worker"
-	ReasonColumnNotAllowed         WriteRefusalReason = "column_not_allowed"
+	ReasonReadOnlyRelation   WriteRefusalReason = "read_only_relation"
+	ReasonWithheldKind       WriteRefusalReason = "withheld_kind"
+	ReasonRoleDenied         WriteRefusalReason = "role_denied"
+	ReasonOperationDenied    WriteRefusalReason = "operation_denied"
+	ReasonUnknownOperation   WriteRefusalReason = "unknown_operation"
+	ReasonOperationAmbiguous WriteRefusalReason = "operation_ambiguous"
+	ReasonConflictClause     WriteRefusalReason = "conflict_clause"
+	ReasonContextNotAllowed  WriteRefusalReason = "write_context_not_allowed"
+	ReasonReadOnlyMode       WriteRefusalReason = "read_only"
+	ReasonFormNotAllowed     WriteRefusalReason = "form_not_allowed"
+	ReasonRowsArePermanent   WriteRefusalReason = "rows_are_permanent"
+	ReasonCheckImmutable     WriteRefusalReason = "check_immutable"
+	ReasonSchemaProtected    WriteRefusalReason = "schema_protected"
+	ReasonHostOwnedColumn    WriteRefusalReason = "host_owned_column"
+	ReasonNotOwnWorker       WriteRefusalReason = "not_own_worker"
+	ReasonColumnNotAllowed   WriteRefusalReason = "column_not_allowed"
 )
 
-// WriteError is a typed refusal from write authorization.
-type WriteError struct {
-	Code        string
-	Reason      WriteRefusalReason
-	Relation    Name
-	OperationID string
-	Column      string
-	Form        WriteFormKind
-	Context     WriteContext
-}
-
-func (e *WriteError) Error() string {
-	if e.Code != "" && e.Column != "" {
-		return fmt.Sprintf("%s: column %s on %s is host-owned", e.Code, e.Column, e.Relation)
-	}
-	if e.Column != "" {
-		return fmt.Sprintf("write to %s.%s refused: %s", e.Relation, e.Column, e.Reason)
-	}
-	if e.OperationID != "" {
-		return fmt.Sprintf("write operation %s on %s refused: %s", e.OperationID, e.Relation, e.Reason)
-	}
-	return fmt.Sprintf("write to %s refused: %s", e.Relation, e.Reason)
-}
-
-// WriteRequest describes one candidate write statement for authorization.
-// Policy state (withheld kinds, denied kinds, operation restrictions, topology)
-// lives on Reach; the request carries only statement and host-envelope facts.
-type WriteRequest struct {
-	Form              WriteFormKind
-	Columns           []string
-	Values            map[string]any
-	Before            map[string]any
+// WriteAttempt is one row a statement wants to write. Policy lives on Reach;
+// the attempt carries only the statement's and the host's facts.
+type WriteAttempt struct {
+	Form WriteFormKind
+	// Columns are the columns the statement names.
+	Columns []string
+	Values  map[string]any
+	// Before is the row an update reads.
+	Before map[string]any
+	// TargetRow holds the row's session, worker and leg where it has them.
 	TargetRow         map[string]any
 	Context           WriteContext
 	Mode              WriteMode
-	ReadOnly          bool
 	HasConflictClause bool
-}
-
-// BoundWriteRow is one typed SQL-bound row supplied by the staging adapter
-// after SQLite parameter binding and expression evaluation, so operation
-// resolution, ownership, and immutable-column checks run on actual bound values
-// before any effect executes.
-type BoundWriteRow struct {
-	Form              WriteFormKind
-	Columns           []string
-	Values            map[string]any
-	Before            map[string]any
-	TargetRow         map[string]any
-	Context           WriteContext
-	Mode              WriteMode
-	ReadOnly          bool
-	HasConflictClause bool
-}
-
-// AuthorizeBoundRow resolves the typed WriteOperation from row's bound values
-// and enforces host context, read-only authority, ownership, and immutable
-// field constraints before any effect executes.
-func (r Reach) AuthorizeBoundRow(rel Relation, row BoundWriteRow) WriteDecision {
-	return r.AuthorizeWrite(rel, WriteRequest{
-		Form:              row.Form,
-		Columns:           row.Columns,
-		Values:            row.Values,
-		Before:            row.Before,
-		TargetRow:         row.TargetRow,
-		Context:           row.Context,
-		Mode:              row.Mode,
-		ReadOnly:          row.ReadOnly,
-		HasConflictClause: row.HasConflictClause,
-	})
-}
-
-// AuthorizeBoundStatement authorizes every typed bound row produced by a single
-// SQL statement (including statements with bound parameters or differing
-// discriminators across rows). If any row is refused, the entire statement is
-// refused atomically with zero admitted decisions.
-func (r Reach) AuthorizeBoundStatement(rel Relation, rows []BoundWriteRow) ([]WriteDecision, error) {
-	if len(rows) == 0 {
-		return nil, nil
-	}
-	decisions := make([]WriteDecision, 0, len(rows))
-	for _, row := range rows {
-		dec := r.AuthorizeBoundRow(rel, row)
-		if !dec.Allowed {
-			return nil, dec.Refusal
-		}
-		decisions = append(decisions, dec)
-	}
-	return decisions, nil
 }
 
 // WriteDecision is the typed outcome of authorizing a write against Reach and
 // the relation's WriteSpec.
 type WriteDecision struct {
-	Allowed     bool
+	Allowed bool
+	// Reason is empty for an admitted write.
+	Reason      WriteRefusalReason
 	OperationID string
 	Operation   WriteOperation
 	OwnerRole   WriteOwnerScope
 	Settles     SettlePoint
 	Service     string
 	Effect      EffectClass
-	Refusal     *WriteError
+	// Refusal is a *HostOwnedError or a *RequestInvalidError.
+	Refusal error
+}
+
+func refuseWrite(rel Name, reason WriteRefusalReason, col string) WriteDecision {
+	if reason == ReasonHostOwnedColumn {
+		return WriteDecision{Reason: reason, Refusal: &HostOwnedError{Table: string(rel), Column: col}}
+	}
+	return WriteDecision{Reason: reason, Refusal: &RequestInvalidError{Table: string(rel), Reason: string(reason)}}
+}
+
+// CheckStatement refuses what no operation on rel admits, whatever its values
+// and whoever asks. A statement is refused by it before it runs.
+func (w *WriteSpec) CheckStatement(rel Name, form WriteFormKind, cols []string, conflict bool) error {
+	if reason, col := w.statementRefusal(form, cols, conflict); reason != "" {
+		return refuseWrite(rel, reason, col).Refusal
+	}
+	return nil
+}
+
+func (w *WriteSpec) statementRefusal(form WriteFormKind, cols []string, conflict bool) (WriteRefusalReason, string) {
+	if conflict {
+		return ReasonConflictClause, ""
+	}
+	if col, isHost := firstRelationHostColumn(w, cols); isHost {
+		return ReasonHostOwnedColumn, col
+	}
+	permanent, immutable, known := false, false, false
+	for _, op := range w.Operations {
+		if writeFormAdmitted(op.Forms, form, cols) {
+			return "", ""
+		}
+		permanent, immutable = permanent || op.PermanentRows, immutable || op.ImmutableRows
+		known = known || slices.ContainsFunc(op.Forms, func(f WriteFormSpec) bool { return f.Kind == form })
+	}
+	switch {
+	case form == WriteFormUpdate && (immutable || known):
+		return ReasonCheckImmutable, ""
+	case (form == WriteFormUpdate || form == WriteFormDelete) && permanent:
+		return ReasonRowsArePermanent, ""
+	default:
+		return ReasonFormNotAllowed, ""
+	}
 }
 
 // ResolveOperation selects the single typed WriteOperation matching form,
@@ -250,94 +221,78 @@ func (w *WriteSpec) ResolveOperation(
 	return matched[0], "", true
 }
 
-// AuthorizeWrite decides whether this actor may execute req on rel using only
-// the actor's pinned Reach, Topology and rel.Write.
-func (r Reach) AuthorizeWrite(rel Relation, req WriteRequest) WriteDecision {
-	refuse := func(reason WriteRefusalReason, code, opID, col string) WriteDecision {
-		return WriteDecision{
-			Allowed: false,
-			Refusal: &WriteError{
-				Code:        code,
-				Reason:      reason,
-				Relation:    rel.Name,
-				OperationID: opID,
-				Column:      col,
-				Form:        req.Form,
-				Context:     req.Context,
-			},
-		}
-	}
-	if !req.Context.AdmitsWrite() {
-		return refuse(ReasonContextNotAllowed, "", "", "")
-	}
-	if req.ReadOnly || !ValidWriteMode(req.Mode) || req.Mode == WriteModeAsk || req.Mode == WriteModeReadOnly {
-		return refuse(ReasonReadOnlyMode, "", "", "")
-	}
-	if rel.Write == nil {
-		return refuse(ReasonReadOnlyRelation, "", "", "")
-	}
-	if req.HasConflictClause {
-		return refuse(ReasonConflictClauseNotAllowed, "", "", "")
-	}
-	if col, isHost := firstRelationHostColumn(rel.Write, req.Columns); isHost {
-		return refuse(ReasonHostOwnedColumn, CodeHostOwned, "", col)
-	}
-	op, resolveReason, ok := rel.Write.ResolveOperation(req.Form, req.Columns, req.Values)
-	if !ok {
-		return refuse(resolveReason, "", "", "")
-	}
-	if r.DeniedKinds[rel.Kind] {
-		// Under Decision 276, a coordination deny rule bars new rounds while
-		// preserving authorized in-flight worker writes for running rounds.
-		if !(rel.Kind == CoordinationKind && r.Topology.IsWorker && !op.OpensNewRound) {
-			return refuse(ReasonRoleDenied, "", op.ID, "")
-		}
+// operationRefusal says why this actor may not use op at all, or nothing.
+func (r Reach) operationRefusal(rel Relation, op WriteOperation) WriteRefusalReason {
+	// A coordination deny rule bars new rounds and lets a running round finish.
+	if r.DeniedKinds[rel.Kind] && (rel.Kind != CoordinationKind || !r.Topology.IsWorker || op.OpensNewRound) {
+		return ReasonRoleDenied
 	}
 	if !r.AllowedWriteKind(rel.Kind) {
-		return refuse(ReasonWithheldKind, "", op.ID, "")
+		return ReasonWithheldKind
 	}
 	if !r.AllowedWriteOperation(rel.Kind, op.ID) {
-		return refuse(ReasonOperationDenied, "", op.ID, "")
+		return ReasonOperationDenied
+	}
+	return ""
+}
+
+// MayWrite reports whether some operation on rel is open to this actor. The
+// rows it may change are decided for each row.
+func (r Reach) MayWrite(rel Relation) bool {
+	return rel.Write != nil && slices.ContainsFunc(rel.Write.Operations, func(op WriteOperation) bool {
+		_, owns := r.matchWriteOwner(op.Owner, nil)
+		return owns && r.operationRefusal(rel, op) == ""
+	})
+}
+
+// AuthorizeWrite decides whether this actor may write one row of rel, and which
+// declared operation the write is.
+func (r Reach) AuthorizeWrite(rel Relation, req WriteAttempt) WriteDecision {
+	refuse := func(reason WriteRefusalReason, col string) WriteDecision {
+		return refuseWrite(rel.Name, reason, col)
+	}
+	if !req.Context.AdmitsWrite() {
+		return refuse(ReasonContextNotAllowed, "")
+	}
+	if req.Mode != WriteModeNormal {
+		return refuse(ReasonReadOnlyMode, "")
+	}
+	if rel.Write == nil {
+		return refuse(ReasonReadOnlyRelation, "")
+	}
+	if reason, col := rel.Write.statementRefusal(req.Form, req.Columns, req.HasConflictClause); reason != "" {
+		return refuse(reason, col)
+	}
+	op, reason, ok := rel.Write.ResolveOperation(req.Form, req.Columns, req.Values)
+	if !ok {
+		return refuse(reason, "")
+	}
+	if reason := r.operationRefusal(rel, op); reason != "" {
+		return refuse(reason, "")
 	}
 	ownerRule, ok := r.matchWriteOwner(op.Owner, req.TargetRow)
 	if !ok {
-		return refuse(ReasonNotOwnWorker, "", op.ID, "")
+		return refuse(ReasonNotOwnWorker, "")
 	}
 	if col, isHost := firstOwnerHostColumn(ownerRule, req.Columns); isHost {
-		return refuse(ReasonHostOwnedColumn, CodeHostOwned, op.ID, col)
+		return refuse(ReasonHostOwnedColumn, col)
 	}
 	for _, col := range req.Columns {
-		if slices.Contains(ownerRule.ForbiddenColumns, col) {
-			return refuse(ReasonColumnNotAllowed, "", op.ID, col)
-		}
-		if req.Form == WriteFormUpdate && (op.ImmutableRows || slices.Contains(op.ImmutableColumns, col)) {
-			return refuse(ReasonColumnNotAllowed, "", op.ID, col)
-		}
-		if _, known := rel.Write.Columns[col]; !known {
-			return refuse(ReasonColumnNotAllowed, "", op.ID, col)
+		_, known := rel.Write.Columns[col]
+		if !known || slices.Contains(ownerRule.ForbiddenColumns, col) {
+			return refuse(ReasonColumnNotAllowed, col)
 		}
 	}
-	if req.Form == WriteFormDelete && op.PermanentRows {
-		return refuse(ReasonFormNotAllowed, "", op.ID, "")
-	}
-	if req.Form == WriteFormUpdate && req.Before != nil {
-		for _, col := range op.ImmutableColumns {
-			beforeVal, hasBefore := req.Before[col]
-			afterVal, hasAfter := req.Values[col]
-			if hasBefore && hasAfter && fmt.Sprint(beforeVal) != fmt.Sprint(afterVal) {
-				return refuse(ReasonColumnNotAllowed, "", op.ID, col)
+	changes := req.Form == WriteFormUpdate || req.Form == WriteFormDelete
+	if !changes {
+		for _, col := range ownerRule.RequiredColumns {
+			if !slices.Contains(req.Columns, col) {
+				return refuse(ReasonColumnNotAllowed, col)
 			}
 		}
 	}
-	if req.Form == WriteFormInsert || req.Form == WriteFormInsertSelect {
-		for _, reqCol := range ownerRule.RequiredColumns {
-			if !slices.Contains(req.Columns, reqCol) {
-				return refuse(ReasonColumnNotAllowed, "", op.ID, reqCol)
-			}
-		}
-	}
-	if !r.Topology.ownsWriteTarget(ownerRule.Role, req.Form, req.TargetRow) {
-		return refuse(ReasonNotOwnWorker, "", op.ID, "")
+	if !(changes && rel.Write.OwnRows) && !r.Topology.ownsWriteTarget(ownerRule.Role, req.Form, req.TargetRow) {
+		return refuse(ReasonNotOwnWorker, "")
 	}
 	return WriteDecision{
 		Allowed:     true,

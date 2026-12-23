@@ -6,6 +6,7 @@ from pathlib import Path
 import stat
 import subprocess
 
+from .records import launch_observation
 from .app import InstalledApp
 from .desktop_ui import interactive_window
 from .records import CaseUnavailable
@@ -108,8 +109,8 @@ def reinstall_with_healthy_credentials(binding: dict) -> tuple[str, dict, dict]:
     return ('unverified' if restarts_ok else 'failed', {
         'service_active': active,
         'service_state': state,
-        'first_launch': {'health_status': h1.get('status'), 'store_revision': rev1, 'engine_pid': pid1},
-        'second_launch': {'health_status': h2.get('status'), 'store_revision': rev2, 'engine_pid': pid2},
+        'first_launch': launch_observation(h1, rev1, pid1),
+        'second_launch': launch_observation(h2, rev2, pid2),
         'store_revision_monotonic': monotonic,
         'sub_assertions': {
             'consecutive_launch_custody_observed': restarts_ok,

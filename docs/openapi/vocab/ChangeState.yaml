@@ -1,0 +1,20 @@
+# ChangeState: what happened to a worker result's changes. Stored in
+# worker_result_dispositions.change_state.
+name: ChangeState
+go_package: lycaon/internal/workerlane
+go_const_prefix: Change
+description: What happened to the last result's changes.
+groups:
+  unsettled: Nothing landed or rejected the changes, so later work may still take them.
+  settled: The changes landed or were rejected, and the disposition can no longer change.
+values:
+  - id: ""
+    go: None
+    groups: [unsettled]
+    comment: "records no decision about the changes yet."
+  - id: landed
+    groups: [settled]
+  - id: rejected
+    groups: [settled]
+  - id: shelved
+    groups: [unsettled]

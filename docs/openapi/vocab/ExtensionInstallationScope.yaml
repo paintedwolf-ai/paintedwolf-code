@@ -1,0 +1,11 @@
+# ExtensionInstallationScope — how an installed extension pack came to be present.
+name: ExtensionInstallationScope
+description: How an installed extension pack came to be present.
+go_const_prefix: ExtensionInstallationScope
+values:
+  - id: stock
+    comment: ships with Painted Wolf Code.
+  - id: device
+    comment: installed on this device by a person.
+  - id: transitive
+    comment: present only as another pack's dependency.

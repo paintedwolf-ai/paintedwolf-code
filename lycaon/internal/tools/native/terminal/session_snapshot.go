@@ -3,12 +3,13 @@ package terminal
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -23,20 +24,21 @@ type terminalSnapshotArgs struct {
 }
 
 type terminalSnapshotState struct {
-	Cols      int  `json:"cols"`
-	Rows      int  `json:"rows"`
-	CursorCol int  `json:"cursor_col"`
-	CursorRow int  `json:"cursor_row"`
-	Busy      bool `json:"busy"`
-	AltScreen bool `json:"alt_screen"`
-	Running   bool `json:"running"`
-	ExitCode  *int `json:"exit_code,omitempty"`
+	Cols      int             `json:"cols"`
+	Rows      int             `json:"rows"`
+	CursorCol int             `json:"cursor_col"`
+	CursorRow int             `json:"cursor_row"`
+	Busy      bool            `json:"busy"`
+	AltScreen bool            `json:"alt_screen"`
+	Running   bool            `json:"running"`
+	Liveness  api.JobLiveness `json:"liveness,omitempty"`
+	ExitCode  *int            `json:"exit_code,omitempty"`
 }
 
 // SnapshotResult is the terminal_snapshot tool payload.
 type SnapshotResult struct {
 	ID       string                 `json:"id"`
-	Observe  terminalObserveMode    `json:"observe"`
+	Observe  TerminalObserveMode    `json:"observe"`
 	Surface  string                 `json:"surface"`
 	State    terminalSnapshotState  `json:"state"`
 	Snapshot terminalSnapshotGrid   `json:"snapshot"`
@@ -104,6 +106,7 @@ func SnapshotHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
+		stateProcess(tctx.Effects.Out, payload.State.Running)
 		out, _ := literaljson.Marshal(payload)
 		return string(out), nil
 	}
@@ -151,6 +154,7 @@ func captureTerminalSnapshot(
 			Busy:      res.Running,
 			AltScreen: res.Screen.AltScreen,
 			Running:   res.Running,
+			Liveness:  res.Liveness,
 			ExitCode:  res.ExitCode,
 		},
 		Caption: caption,
@@ -188,7 +192,7 @@ func parseTerminalSnapshotArgs(args map[string]any) (terminalSnapshotArgs, error
 	id, _ := args["id"].(string)
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return terminalSnapshotArgs{}, toolrejection.RejectInvalidArguments("TERMINAL_ID_REQUIRED", map[string]any{"reason": "missing_id"})
+		return terminalSnapshotArgs{}, toolrejection.RejectInvalidArguments(policycode.TerminalIdRequired, map[string]any{"reason": "missing_id"})
 	}
 	out := terminalSnapshotArgs{ID: id}
 	if v, ok := args["idle_ms"].(float64); ok && v > 0 {

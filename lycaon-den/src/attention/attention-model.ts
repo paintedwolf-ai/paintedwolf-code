@@ -1,4 +1,5 @@
 import type { AttentionClass, AttentionReason, AttentionRow } from "../api/types.ts";
+import { ATTENTION_CLASS } from "../api/vocab.generated.ts";
 
 /** Ordering for every attention-aware surface. Lower sorts first. */
 const ATTENTION_RANK: Record<AttentionClass, number> = {
@@ -38,7 +39,7 @@ export function attentionReasonLabel(row: AttentionRow): string {
 
 /** Only the blocked class is an obligation; the rest is status. */
 export function isBlocking(cls: AttentionClass | undefined): boolean {
-  return cls === "needs_you";
+  return cls === ATTENTION_CLASS.NEEDS_YOU;
 }
 
 /**
@@ -46,7 +47,7 @@ export function isBlocking(cls: AttentionClass | undefined): boolean {
  * or a result nobody has read. Running marks nothing.
  */
 export function marksHiddenPane(cls: AttentionClass | undefined): boolean {
-  return cls === "needs_you" || cls === "finished";
+  return cls === ATTENTION_CLASS.NEEDS_YOU || cls === ATTENTION_CLASS.FINISHED;
 }
 
 export type AttentionIndex = ReadonlyMap<string, AttentionRow>;
@@ -68,7 +69,7 @@ export function withoutReadFinish(
 ): AttentionIndex {
   if (!readableSessionId) return index;
   const row = index.get(readableSessionId);
-  if (row?.class !== "finished") return index;
+  if (row?.class !== ATTENTION_CLASS.FINISHED) return index;
   const next = new Map(index);
   next.delete(readableSessionId);
   return next;

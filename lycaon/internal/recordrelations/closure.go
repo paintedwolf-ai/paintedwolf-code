@@ -86,7 +86,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			}
 		}
 		if e.Write != nil {
-			errs = append(errs, validateWriteClosure(name, e.Write, r.Columns, r.Arguments, t.Columns)...)
+			errs = append(errs, validateWriteClosure(name, e.Write, r.Columns, r.Arguments)...)
 		}
 		out = append(out, r)
 	}
@@ -112,7 +112,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 	return out, errors.Join(errs...)
 }
 
-func validateWriteClosure(name Name, w *WriteSpec, visible, args []string, ddlCols []Column) []error {
+func validateWriteClosure(name Name, w *WriteSpec, visible, args []string) []error {
 	var errs []error
 	if err := w.validate(); err != nil {
 		errs = append(errs, fmt.Errorf("record relation %s: %w", name, err))
@@ -153,7 +153,6 @@ func validateWriteClosure(name Name, w *WriteSpec, visible, args []string, ddlCo
 			}
 		}
 	}
-	_ = ddlCols
 	return errs
 }
 

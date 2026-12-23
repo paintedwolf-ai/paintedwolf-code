@@ -59,7 +59,7 @@ function sessionStates(seed: number, nextTool: () => string): Message[][] {
       append(row({ id: carrier, role: "assistant", visibility: "internal", draft_status: "live" }));
       patch(carrier, { tool_calls: calls });
       if (rand(2) === 0) append(row({ id: `${carrier}.note`, role: "assistant", kind: "agent_note", note_carrier_id: carrier, content: "Looking." }));
-      patch(carrier, { visibility: "transcript", draft_status: "committed" });
+      patch(carrier, { visibility: "transcript", draft_status: "step" });
 
       const finishing = [...calls];
       while (finishing.length > 0) {

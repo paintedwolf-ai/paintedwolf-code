@@ -12,6 +12,18 @@ type StreamLimitError struct {
 	Maximum, Observed int64
 }
 
+// Screening resources that bound the volume of a screened stream.
+const (
+	ScreenInputBytes  = "screen_input_bytes"
+	ScreenOutputBytes = "screen_output_bytes"
+)
+
+// BoundsStreamVolume reports whether the limit bounds the stream's own bytes
+// rather than the detector's work or memory.
+func (e *StreamLimitError) BoundsStreamVolume() bool {
+	return e.Resource == ScreenInputBytes || e.Resource == ScreenOutputBytes
+}
+
 func (e *StreamLimitError) Error() string {
 	return fmt.Sprintf("%s: requested %d, maximum %d", e.Resource, e.Observed, e.Maximum)
 }

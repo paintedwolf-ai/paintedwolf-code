@@ -182,13 +182,17 @@ func TestDelayedNotificationsCannotReorderOrRelabelPlanRows(t *testing.T) {
 	testutil.FailErr(t, "intervening append", f.sessions.AppendMessages(t.Context(), "session", api.Message{ID: "intervening", Role: api.MessageRoleAssistant, Content: "Next", Visibility: api.MessageVisibilityTranscript}))
 	done := progress.ProgressStateDone
 	updatePlan(t, f.plans, progress.UpdateRowSpec{ID: "p1", State: &done})
-	_, err := f.database.ExecContext(t.Context(), `INSERT INTO workflow_runs (id,session_id,project_id,workflow_id,workflow_version,status,current_phase,created_at,updated_at,parent_run_id) SELECT 'child',session_id,project_id,workflow_id,workflow_version,status,current_phase,created_at,updated_at,id FROM workflow_runs WHERE id='run'`)
-	testutil.FailErr(t, "insert child run", err)
-	_, err = progress.AdoptActiveRun(t.Context(), f.plans, "session", "child")
+	f.insertChildRun(t)
+	_, err := progress.AdoptActiveRun(t.Context(), f.plans, "session", "child")
 	testutil.FailErr(t, "adopt child run", err)
 	rows := f.messages(t)
-	if len(rows) != 4 || rows[0].WorkflowRunID != "run" || rows[2].Kind != api.MessageKindProgressComplete || rows[2].WorkflowRunID != "run" || rows[3].WorkflowRunID != "child" {
+	if len(rows) != 3 || rows[0].WorkflowRunID != "run" || rows[2].Kind != api.MessageKindProgressComplete || rows[2].WorkflowRunID != "run" {
 		t.Fatalf("transition history=%+v", rows)
+	}
+	fresh := replacePlan(t, f.plans, progress.RowSpec{Label: "Next"})
+	rows = f.messages(t)
+	if fresh.Rows[0].ID != "p2" || len(rows) != 4 || rows[3].WorkflowRunID != "child" || rows[3].ProgressUpdate == nil || !rows[3].ProgressUpdate.Initial {
+		t.Fatalf("fresh plan=%+v history=%+v", fresh, rows)
 	}
 	for i, row := range rows {
 		if row.Ord != int64(i+1) {
@@ -200,6 +204,20 @@ func TestDelayedNotificationsCannotReorderOrRelabelPlanRows(t *testing.T) {
 	if len(f.messages(t)) != len(rows) {
 		t.Fatal("notification duplicated history")
 	}
+}
+
+func TestExplicitRemovalThenCompletion(t *testing.T) {
+	f := newProgressFixture(t)
+	replacePlan(t, f.plans, progress.RowSpec{Label: "Deliver"}, progress.RowSpec{Label: "Review"})
+	_, err := f.plans.Apply(t.Context(), "session", progress.Mutation{Remove: []string{"p2"}}, progress.ApplyOptions{})
+	testutil.FailErr(t, "remove item", err)
+	done := progress.ProgressStateDone
+	updatePlan(t, f.plans, progress.UpdateRowSpec{ID: "p1", State: &done})
+	rows := f.messages(t)
+	if len(rows) != 3 || rows[2].ProgressComplete == nil || len(rows[2].ProgressComplete.Steps) != 1 {
+		t.Fatalf("unexpected progress history: %+v", rows)
+	}
+	assertRemoval(t, rows[1])
 }
 
 func TestConcurrentPlanWritersUseEachCommittedPredecessor(t *testing.T) {

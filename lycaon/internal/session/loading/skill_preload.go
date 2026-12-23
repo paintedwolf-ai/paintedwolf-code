@@ -57,7 +57,7 @@ func (m *Service) decisionReader(ctx context.Context, sess *api.Session, profile
 		return prompts.Reader{}, err
 	}
 	if profileID == "" {
-		profileID = prompts.CoordinatorProfileID
+		return prompts.Reader{}, fmt.Errorf("skill preload: profile id required")
 	}
 	loaded := nameSet(decision.loadable)
 	if m.Ledger != nil && sess != nil {

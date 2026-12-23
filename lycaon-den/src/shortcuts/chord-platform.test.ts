@@ -1,5 +1,7 @@
+import { CHORD_MODIFIERS } from "../../shared/shell-vocabulary.generated.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  bindingToKeyboardEventInits,
   chordBypassesTextInput,
   bindingIsProducible,
   displayBinding,
@@ -377,5 +379,40 @@ describe("named keys and help chords", () => {
         "macos",
       ),
     ).toBe("Alt+ArrowDown");
+  });
+});
+
+it("round trips every modifier combination in the host's published order", () => {
+  const combinations = CHORD_MODIFIERS.reduce<string[][]>(
+    (sets, modifier) => [...sets, ...sets.map((set) => [...set, modifier])],
+    [[]],
+  );
+  for (const modifiers of combinations) {
+    const canonical = [...modifiers, "K"].join("+");
+    expect(normalizeChord([...modifiers.slice().reverse(), "K"].join("+"))).toBe(canonical);
+    const keycaps = displayChordParts(canonical, "macos");
+    expect(keycaps).toHaveLength(modifiers.length + 1);
+    expect(keycaps.at(-1)).toBe("K");
+    for (const modifier of modifiers) {
+      expect(keycaps).not.toContain(modifier);
+      expect(parseChord(modifier + "+" + canonical)).toBeNull();
+    }
+  }
+});
+
+describe("bindingToKeyboardEventInits", () => {
+  it("converts single chords, sequences, and rejects invalid bindings", () => {
+    expect(bindingToKeyboardEventInits("NotAKey", "macos")).toBeNull();
+    expect(bindingToKeyboardEventInits("Mod+K NotAKey", "macos")).toBeNull();
+    expect(bindingToKeyboardEventInits("Mod+K", "macos")).toEqual([
+      { key: "k", code: "KeyK", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false },
+    ]);
+    expect(bindingToKeyboardEventInits("?", "windows")).toEqual([
+      { key: "?", code: "Slash", metaKey: false, ctrlKey: false, altKey: false, shiftKey: true },
+    ]);
+    expect(bindingToKeyboardEventInits("Mod+Shift+; C", "linux")).toEqual([
+      { key: ";", code: "Semicolon", metaKey: false, ctrlKey: true, altKey: false, shiftKey: true },
+      { key: "c", code: "KeyC", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false },
+    ]);
   });
 });

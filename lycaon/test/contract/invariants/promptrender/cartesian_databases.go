@@ -2,9 +2,7 @@ package promptrender
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -34,7 +32,7 @@ var databaseTopologies = [][]databaseAxis{
 
 // Check each frozen request against its independent program-mode table,
 // including cache hits. Labels alone never stand for executable operands.
-func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save bool, arm prompts.DatabaseDiscovery) error {
+func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save bool) error {
 	if len(rows) != len(roots) {
 		return fmt.Errorf("root count changed")
 	}
@@ -49,31 +47,8 @@ func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save b
 		if shown && (claim.Operand != root.operand || claim.Writable != (save && root.save)) {
 			return fmt.Errorf("root %d has wrong binding or mode", i)
 		}
-		eligible := shown && first
-		wantCompact := prompts.CompactHints{}
-		if eligible {
-			switch arm {
-			case prompts.DatabaseIndex, prompts.DatabaseAbsent, prompts.DatabaseUndisclosed, prompts.DatabaseNames, prompts.DatabasePurpose, prompts.DatabaseWorked:
-				// These arms do not use compact teaching.
-			case prompts.DatabaseCompact:
-				wantCompact = prompts.CompactHints{Callers: true, Schema: true, Coverage: true}
-			case prompts.DatabaseNoPurpose:
-				wantCompact = prompts.CompactHints{Schema: true, Coverage: true}
-			case prompts.DatabaseNoDiscovery:
-				wantCompact = prompts.CompactHints{Callers: true, Coverage: true}
-			case prompts.DatabaseNoCoverage:
-				wantCompact = prompts.CompactHints{Callers: true, Schema: true}
-			case prompts.DatabaseWithScope:
-				wantCompact = prompts.CompactHints{Callers: true, Schema: true, Coverage: true, Ranking: true, Scope: true}
-			case prompts.DatabaseWithExample:
-				wantCompact = prompts.CompactHints{Callers: true, Schema: true, Coverage: true, Ranking: true}
-			case prompts.DatabaseDirect:
-				wantCompact = prompts.CompactHints{Callers: true, Coverage: true, Ranking: true}
-			}
-		}
-		worked := eligible && arm == prompts.DatabaseWorked
-		if (claim.Namespace != "") != worked || claim.Compact != wantCompact || claim.Example != ((worked || wantCompact.Ranking) && len(root.operand) <= 44) {
-			return fmt.Errorf("root %d has wrong database binding for %s", i, arm)
+		if claim.Index != (shown && first) {
+			return fmt.Errorf("root %d has wrong discovery selection", i)
 		}
 		first = first && !shown
 	}
@@ -83,22 +58,16 @@ func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save b
 // Dedup only identical inputs to the final projection within one sweep.
 // Distinct role, policy and template revision combinations still run independently.
 type databaseProjection struct {
-	revision, profile                          string
-	mode                                       api.SessionMode
-	command, query, save, list, python, folder bool
+	revision, profile            string
+	mode                         api.SessionMode
+	command, query, save, folder bool
 }
 
-var databaseArms = prompts.DatabaseTrials()
-
-type pythonRoute struct{ runtime, collision bool }
-
-var pythonRoutes = []pythonRoute{{false, false}, {false, true}, {true, false}, {true, true}}
-
-func databaseCellCount() int { return len(databaseTopologies) * len(databaseArms) * len(pythonRoutes) }
+func databaseCellCount() int { return len(databaseTopologies) }
 func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEngine, label, revision string, mode api.SessionMode, auth hoststate.TurnAuthority, cache *hoststate.RenderCache, sum *CartesianSummary) error {
 	read := auth.Reach.Status("command") == toolreach.Callable && auth.Reach.AcceptsField("command", "command") && auth.Reach.ProgramMode("sqlite3", "query")
 	save := read && mode != api.SessionModeAsk && auth.Reach.ProgramMode("sqlite3", "session")
-	pk := databaseProjection{revision, auth.Reader.ProfileID(), mode, auth.Reader.Held()["command"], read, save, auth.Reader.CanReachProgram("ls"), auth.Reach.Status("python") == toolreach.Callable, auth.PythonRuntime && auth.Reach.Status("python") == toolreach.Callable && auth.Reach.AcceptsField("python", "code")}
+	pk := databaseProjection{revision, auth.Reader.ProfileID(), mode, auth.Reader.Held()["command"], read, save, auth.PythonRuntime && auth.Reach.Status("python") == toolreach.Callable && auth.Reach.AcceptsField("python", "code")}
 	if sum.databaseProjections == nil {
 		sum.databaseProjections = map[databaseProjection]bool{}
 	}
@@ -136,143 +105,82 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 	if (addressing[1] != addressing[2]) != pk.command {
 		return fmt.Errorf("%s: sibling guidance does not track recipient command reach", label)
 	}
-	unresolved, err := engine.Render(ctx, "partials/workspace-unresolved.md", nil)
-	if err != nil {
-		return fmt.Errorf("render unresolved calls pointer: %w", err)
-	}
-	if strings.TrimSpace(unresolved) == "" {
-		return errors.New("unresolved calls pointer rendered empty")
-	}
-	unresolved = strings.TrimSpace(unresolved)
 	for axis, roots := range databaseTopologies {
 		refs := make([]projectroot.RootRef, len(roots))
 		for i, r := range roots {
 			refs[i] = projectroot.RootRef{ID: fmt.Sprintf("%d-%d", axis, i), Label: r.label, Variable: fmt.Sprintf("src_%d", i), Path: "/work/src", IsPrimary: i == 0}
 		}
-		for _, arm := range databaseArms {
-			for _, route := range pythonRoutes {
-				py := route.runtime && !route.collision
-				disclose := read && arm != prompts.DatabaseAbsent && arm != prompts.DatabaseUndisclosed
-				worked := arm == prompts.DatabaseWorked
-				rows, omitted := prompts.WorkspaceRootRows(refs, "")
-				for i, row := range rows {
-					root := roots[i]
-					row["requires_exact_approval"] = root.hidden
-					row["python_folder_candidate"] = prompts.BindFolder(refs[i], auth.Reader.ProfileID())
-					row["database_root_generation"] = int64(axis)
-					row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(refs[i], auth.Reader.ProfileID()), Discovery: arm, Python: py, Basename: root.basename, RootGeneration: int64(axis), Namespace: root.namespace, Operand: root.operand, Writable: root.save}
-				}
-				if auth.Reader.ProfileID() == prompts.CoordinatorProfileID && (arm == prompts.DatabaseNames || arm == prompts.DatabaseIndex) && len(rows) > 0 {
-					if err := databaseChangeNotice(ctx, engine, auth, refs, rows, roots, disclose, arm == prompts.DatabaseIndex); err != nil {
-						return fmt.Errorf("database kick %s topology %d: %w", label, axis, err)
-					}
-				}
-				projected := prompts.DatabaseClaims(auth.Reader, rows)
-				if err := databaseCellError(projected, roots, disclose, save, arm); err != nil {
-					return fmt.Errorf("database projection %s topology %d: %w", label, axis, err)
-				}
-				vars := map[string]any{"root_count": len(rows), "profile_has_command": auth.Reader.Held()["command"]}
-				prompts.SetWorkspaceRootRows(vars, projected, omitted)
-				key := renderCacheKeyForVars("database-workspace", revision, nil, vars)
-				rendered, reused, err := cache.RenderOrReuse(key, func() (string, error) { return engine.Render(ctx, "partials/workspace-roots.md", vars) })
+		rows, omitted := prompts.WorkspaceRootRows(refs, "")
+		for i, row := range rows {
+			root := roots[i]
+			row["requires_exact_approval"] = root.hidden
+			row["python_folder_candidate"] = prompts.BindFolder(refs[i], auth.Reader.ProfileID())
+			row["database_root_generation"] = int64(axis)
+			row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(refs[i], auth.Reader.ProfileID()), RootGeneration: int64(axis), Operand: root.operand, Writable: root.save}
+		}
+		if auth.Reader.ProfileID() == prompts.CoordinatorProfileID && len(rows) > 0 {
+			if err := databaseChangeNotice(ctx, engine, auth, refs, rows, roots, read); err != nil {
+				return fmt.Errorf("database kick %s topology %d: %w", label, axis, err)
+			}
+		}
+		projected := prompts.DatabaseClaims(auth.Reader, rows)
+		if err := databaseCellError(projected, roots, read, save); err != nil {
+			return fmt.Errorf("database projection %s topology %d: %w", label, axis, err)
+		}
+		vars := map[string]any{"root_count": len(rows), "profile_has_command": auth.Reader.Held()["command"]}
+		prompts.SetWorkspaceRootRows(vars, projected, omitted)
+		key := renderCacheKeyForVars("database-workspace", revision, nil, vars)
+		rendered, reused, err := cache.RenderOrReuse(key, func() (string, error) { return engine.Render(ctx, "partials/workspace-roots.md", vars) })
+		if err != nil {
+			return err
+		}
+		if n := min(2, len(rows)); n > 0 {
+			before, after, found := strings.Cut(rendered, addressing[n])
+			if !found || !strings.HasSuffix(before, "\n") || !strings.HasPrefix(after, "\n") {
+				return fmt.Errorf("%s: lost addressing block boundary in topology %d", label, axis)
+			}
+		}
+		first := true
+		folderKey := ""
+		for i, row := range projected {
+			claim, shown := row["database"].(prompts.DatabaseClaim)
+			if pk.folder && folderKey == "" && !roots[i].hidden {
+				folderKey = refs[i].Variable
+			}
+			if claim.Index && !auth.Reach.ProgramInvocation(ctx, "sqlite3", "@"+roots[i].namespace+"/"+roots[i].basename, ".tables") {
+				return fmt.Errorf("%s: discovery denied", label)
+			}
+			if strings.Contains(rendered, roots[i].operand) != shown {
+				return fmt.Errorf("database operand mismatch %s axis %d root %d", label, axis, i)
+			}
+			// Package help is the only taught Python program. It reaches the
+			// first eligible database through the recipient's own reach.
+			if shown && first && pk.folder {
+				lessons.cells++
+				help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename))
 				if err != nil {
 					return err
 				}
-
-				if n := min(2, len(rows)); n > 0 {
-					before, after, found := strings.Cut(rendered, addressing[n])
-					if !found || !strings.HasSuffix(before, "\n") || !strings.HasPrefix(after, "\n") {
-						return fmt.Errorf("%s: lost addressing block boundary in %s topology %d", label, arm, axis)
-					}
+				programs := pythonPrograms(help)
+				if len(programs) != 1 {
+					return fmt.Errorf("database Python %s axis %d root %d taught %d programs", label, axis, i, len(programs))
 				}
-				first := true
-				visibleDatabases := 0
-				folderKey := ""
-				inline, fallback, query := false, false, false
-				for i, row := range projected {
-					claim, shown := row["database"].(prompts.DatabaseClaim)
-					code := claim.PythonOperand
-					if pk.folder && folderKey == "" && !roots[i].hidden {
-						folderKey = refs[i].Variable
-					}
-					if claim.Index != (arm == prompts.DatabaseIndex && shown && first) {
-						return fmt.Errorf("%s: wrong index selection", label)
-					}
-					if claim.Index && !auth.Reach.ProgramInvocation(ctx, "sqlite3", "@"+roots[i].namespace+"/"+roots[i].basename, ".tables") {
-						return fmt.Errorf("%s: discovery denied", label)
-					}
-					if strings.Contains(rendered, roots[i].operand) != shown {
-						return fmt.Errorf("database operand mismatch %s axis %d root %d arm %s", label, axis, i, arm)
-					}
-					if disclose && !roots[i].hidden {
-						visibleDatabases++
-					}
-					want := shown && first && worked && py && pk.python
-					example := want && len(roots[i].operand) <= 24
-					inline = inline || example
-					fallback = fallback || want && !example
-					if want {
-						lessons.cells++
-						help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename))
-						if err != nil {
-							return err
-						}
-						connection, err := engine.Render(ctx, "partials/workspace-python.md", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename))
-						if err != nil {
-							return err
-						}
-						if strings.TrimSpace(connection) == "" || !strings.Contains(help, connection) || strings.Contains(rendered, connection) != example {
-							return fmt.Errorf("database Python help disagrees with database projection %s axis %d root %d", label, axis, i)
-						}
-						// The cell's taught program is the inline block when shown,
-						// otherwise the one program its help delivers.
-						surface, source := PythonStanding, rendered
-						if !example {
-							surface, source = PythonHelp, help
-						}
-						programs := pythonPrograms(source)
-						if len(programs) != 1 {
-							return fmt.Errorf("database Python %s axis %d root %d taught %d programs", label, axis, i, len(programs))
-						}
-						lessons.programs[PythonProgram{Surface: surface, Code: programs[0], Namespace: roots[i].namespace, Basename: roots[i].basename}]++
-					}
-					expected := prompts.PythonDatabase{}
-					if example {
-						expected = prompts.PythonDatabase{Namespace: `"` + roots[i].namespace + `"`, Basename: `"` + roots[i].basename + `"`}
-					}
-					if code != expected || claim.PythonHelp != (want && !example) {
-						return fmt.Errorf("database Python route %s axis %d root %d wrong for %s %+v", label, axis, i, arm, route)
-					}
-					query = query || claim.Example
-					if claim.Purpose != (shown && first && arm == prompts.DatabasePurpose) {
-						return fmt.Errorf("database purpose mismatched %s", label)
-					}
-					first = first && !shown
-				}
-				if err := checkPythonFolder(rendered, folderKey); err != nil {
-					return fmt.Errorf("%s: %w", label, err)
-				}
-				taught := !first && worked
-				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample || arm == prompts.DatabaseWithScope)
-				if err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list && visibleDatabases > 1, query, !first && arm == prompts.DatabaseIndex); err != nil {
-					return fmt.Errorf("database commands %s axis %d arm %s: %w", label, axis, arm, err)
-				}
-				// Every lesson naming calls points once to unresolved_calls.
-				calls := !first && !slices.Contains([]prompts.DatabaseDiscovery{prompts.DatabaseIndex, prompts.DatabaseNames, prompts.DatabaseNoCoverage}, arm)
-				if n := strings.Count(rendered, unresolved); n > 1 || (n == 1) != calls {
-					return fmt.Errorf("database %s axis %d arm %s points to unresolved calls %d times", label, axis, arm, n)
-				}
-				if n := len(pythonPrograms(rendered)); (n == 1) != inline || n > 1 {
-					return fmt.Errorf("database Python %s axis %d arm %s rendered %d programs", label, axis, arm, n)
-				}
-				if strings.Contains(rendered, "sqlite3.connect(") != inline || strings.Contains(rendered, `python(module="portablepython.help", args=["sqlite3"])`) != fallback || (query || strings.Contains(rendered, "`SELECT ")) != ranked {
-					return fmt.Errorf("database disclosure mismatch %s axis %d arm %s %+v", label, axis, arm, route)
-				}
-				sum.DatabaseCells++
-				if reused {
-					sum.DatabaseReuses++
-				}
+				lessons.programs[PythonProgram{Surface: PythonHelp, Code: programs[0], Namespace: roots[i].namespace, Basename: roots[i].basename}]++
 			}
+			first = first && !shown
+		}
+		if err := checkPythonFolder(rendered, folderKey); err != nil {
+			return fmt.Errorf("%s: %w", label, err)
+		}
+		if err := checkDatabasePrograms(rendered, roots, read, !first); err != nil {
+			return fmt.Errorf("database commands %s axis %d: %w", label, axis, err)
+		}
+		if n := len(pythonPrograms(rendered)); n != 0 {
+			return fmt.Errorf("database standing block %s axis %d teaches %d Python programs", label, axis, n)
+		}
+		sum.DatabaseCells++
+		if reused {
+			sum.DatabaseReuses++
 		}
 	}
 	return nil
@@ -280,7 +188,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 
 // Exercise the same typed root event and recipient projection as a delivered
 // attachment. Only the current inventory may publish database bindings.
-func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngine, auth hoststate.TurnAuthority, refs []projectroot.RootRef, rows []map[string]any, roots []databaseAxis, disclose, index bool) error {
+func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngine, auth hoststate.TurnAuthority, refs []projectroot.RootRef, rows []map[string]any, roots []databaseAxis, disclose bool) error {
 	kick := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, refs[0].ID)
 	after := kick["after"].([]map[string]any)
 	folderKey := ""
@@ -311,7 +219,7 @@ func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngin
 			return fmt.Errorf("root %d visibility disagrees with attachment", i)
 		}
 	}
-	return checkDatabasePrograms(rendered, roots, disclose, false, false, index && hasOperand)
+	return checkDatabasePrograms(rendered, roots, disclose, hasOperand)
 }
 
 // PythonProgram is one distinct taught program with the operand facts it
@@ -320,10 +228,7 @@ type PythonProgram struct {
 	Surface, Code, Namespace, Basename string
 }
 
-const (
-	PythonStanding = "standing"
-	PythonHelp     = "help"
-)
+const PythonHelp = "help"
 
 func pythonPrograms(text string) []string {
 	var out []string

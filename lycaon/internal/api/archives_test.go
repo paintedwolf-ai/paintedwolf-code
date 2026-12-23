@@ -33,7 +33,7 @@ func TestArchiveRoute(t *testing.T) {
 		}
 		return result
 	}
-	export := wire.DatabaseArchiveRequest{RootID: root, Action: "export", Mode: "inspect", Generation: 1, Table: "tasks", OperationID: uuid.NewString()}
+	export := wire.DatabaseArchiveRequest{RootID: root, Action: "export", Mode: "inspect", Generation: 1, Table: "todos", OperationID: uuid.NewString()}
 	send(e.childID, export, false)
 	preview := send(e.sessionID, export, true)
 	if preview.Image != "" || len(preview.Sources) == 0 || len(preview.Tables) != 1 {
@@ -45,7 +45,7 @@ func TestArchiveRoute(t *testing.T) {
 	if err != nil || !bytes.HasPrefix(data, []byte("SQLite format 3")) {
 		t.Fatal("missing SQLite file")
 	}
-	run(e.sessionID, "DROP TABLE tasks")
+	run(e.sessionID, "DROP TABLE todos")
 	imp := wire.DatabaseArchiveRequest{RootID: root, Action: "import", Mode: "inspect", Generation: 2, Image: image, OperationID: uuid.NewString()}
 	preview = send(e.sessionID, imp, true)
 	imp.Digest, imp.Mode = preview.Digest, "apply"
@@ -60,17 +60,17 @@ func TestArchiveRoute(t *testing.T) {
 	if send(e.sessionID, imp, true).Generation != 3 {
 		t.Fatal("receipt")
 	}
-	if run(e.sessionID, "SELECT i FROM tasks") != "42\n" {
+	if run(e.sessionID, "SELECT i FROM todos") != "42\n" {
 		t.Fatal("import row")
 	}
-	run(e.sessionID, "DELETE FROM tasks")
+	run(e.sessionID, "DELETE FROM todos")
 	restore := wire.DatabaseArchiveRequest{RootID: root, Action: "restore", Mode: "inspect", Generation: 4, OperationID: uuid.NewString()}
 	preview = send(e.sessionID, restore, true)
-	if run(e.sessionID, "SELECT count(*) FROM tasks") != "0\n" {
+	if run(e.sessionID, "SELECT count(*) FROM todos") != "0\n" {
 		t.Fatal("restore during inspect")
 	}
 	restore.Mode, restore.Digest = "apply", preview.Digest
-	if send(e.sessionID, restore, true).Generation != 5 || run(e.sessionID, "SELECT i FROM tasks") != "42\n" {
+	if send(e.sessionID, restore, true).Generation != 5 || run(e.sessionID, "SELECT i FROM todos") != "42\n" {
 		t.Fatal("restore row")
 	}
 	_, err = e.store.Sessions.SetMode(t.Context(), e.sessionID, wire.SessionModeAsk)

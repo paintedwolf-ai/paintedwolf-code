@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -74,7 +73,7 @@ func TestNothingCitedReplyInAReportPhaseStillEndsInAReport(t *testing.T) {
 			script.mu.Lock()
 			calls := script.next
 			script.mu.Unlock()
-			if !runstate.IsTerminal(current.Status) || calls > tc.maxCalls+1 {
+			if !current.Status.IsTerminal() || calls > tc.maxCalls+1 {
 				rows := make([]string, 0, len(msgs))
 				for _, msg := range msgs {
 					rows = append(rows, string(msg.Role)+"/"+string(msg.Kind)+": "+msg.Content)
@@ -133,7 +132,7 @@ func TestHostAssembledReportLeavesNoFeedbackForTheNextRequest(t *testing.T) {
 	testutil.FailErr(t, "prompt", err)
 	current, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "read run", err)
-	if !runstate.IsTerminal(current.Status) {
+	if !current.Status.IsTerminal() {
 		t.Fatalf("status = %s, want the assembled report to end the run", current.Status)
 	}
 	script.mu.Lock()
