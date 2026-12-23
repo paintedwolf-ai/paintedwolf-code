@@ -302,6 +302,20 @@ func wireRecordsRecovery(t *testing.T, f *programtest.Fixture) *[]oar.ResolvedSt
 	return &observed
 }
 
+// requireRecordsReadOnly checks that a write to host records was refused for
+// that reason, changed nothing and offered no call to repeat it.
+func requireRecordsReadOnly(t *testing.T, what string, out command.ProgramOutcome, observed []oar.ResolvedSteps) {
+	t.Helper()
+	if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != policycode.CommandRecordsReadOnly.String() || out.Refusal.Details["database_kind"] != string(shell.RecordsReadOnly) {
+		t.Fatalf("%s: outcome=%+v refusal=%+v", what, out, out.Refusal)
+	}
+	for _, steps := range observed {
+		if len(steps.Calls) != 0 {
+			t.Fatalf("%s offered %+v", what, steps.Calls)
+		}
+	}
+}
+
 func runRecordsGuest(t *testing.T, ctx context.Context, f *programtest.Fixture, runner *portablePythonRunner, args map[string]any) portablepython.ToolResponse {
 	t.Helper()
 	raw, err := f.Invoke(t, ctx, "python", args, runner.Run)
@@ -341,9 +355,7 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	testutil.FailErr(t, "call records DDL", err)
 	var recOut command.ProgramOutcome
 	testutil.FailErr(t, "decode records DDL", json.Unmarshal([]byte(rawRec), &recOut))
-	if recOut.Status == 0 || recOut.CompletedEffects != 0 || recOut.UncertainEffects != 0 || recOut.Refusal == nil || recOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || recOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
-		t.Fatalf("records live recovery: outcome=%+v refusal=%+v observed=%+v", recOut, recOut.Refusal, *observed)
-	}
+	requireRecordsReadOnly(t, "records live recovery", recOut, *observed)
 	// Live recovery on writable root.db unknown table points at calls and executes cleanly.
 	*observed = nil
 	rawMiss, err := f.Call(t, ctx, `sqlite3 "$db/root.db" 'SELECT * FROM missing'`)
@@ -559,9 +571,7 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	testutil.FailErr(t, "rootless records DDL", err)
 	var ddlOut command.ProgramOutcome
 	testutil.FailErr(t, "decode rootless DDL", json.Unmarshal([]byte(rawDDL), &ddlOut))
-	if ddlOut.Status == 0 || ddlOut.CompletedEffects != 0 || ddlOut.Refusal == nil || ddlOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || ddlOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
-		t.Fatalf("rootless live recovery: outcome=%+v refusal=%+v observed=%+v", ddlOut, ddlOut.Refusal, *observed)
-	}
+	requireRecordsReadOnly(t, "rootless live recovery", ddlOut, *observed)
 
 	// Real Portable Python guest in truly rootless session (no host roots mounted)
 	// with exact typed sqlite3.DatabaseError codes and structured refusal counts.
@@ -667,9 +677,7 @@ func verifyRootlessWithAttachmentResolver(t *testing.T, ctx context.Context, wri
 	testutil.FailErr(t, "rootless+resolver default scratch DDL", err)
 	var scratchDDLOut command.ProgramOutcome
 	testutil.FailErr(t, "decode rootless+resolver scratch DDL", json.Unmarshal([]byte(rawScratchDDL), &scratchDDLOut))
-	if scratchDDLOut.Status == 0 || scratchDDLOut.CompletedEffects != 0 || scratchDDLOut.Refusal == nil || scratchDDLOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || scratchDDLOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
-		t.Fatalf("rootless+resolver scratch live recovery: outcome=%+v refusal=%+v observed=%+v", scratchDDLOut, scratchDDLOut.Refusal, *observed)
-	}
+	requireRecordsReadOnly(t, "rootless+resolver scratch live recovery", scratchDDLOut, *observed)
 
 	// 2. Explicit database cwd ("$db"): execution and live OAR recovery both succeed.
 	rawDBExec, err := f.CallArgs(t, ctx, map[string]any{"command": `sqlite3 ` + workspace.RecordsName + ` 'SELECT 29'`, "cwd": "$db"})
@@ -684,9 +692,7 @@ func verifyRootlessWithAttachmentResolver(t *testing.T, ctx context.Context, wri
 	testutil.FailErr(t, "rootless+resolver explicit $db cwd DDL", err)
 	var dbDDLOut command.ProgramOutcome
 	testutil.FailErr(t, "decode explicit $db cwd DDL", json.Unmarshal([]byte(rawDBDDL), &dbDDLOut))
-	if dbDDLOut.Status == 0 || dbDDLOut.CompletedEffects != 0 || dbDDLOut.Refusal == nil || dbDDLOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || dbDDLOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
-		t.Fatalf("rootless+resolver explicit $db live recovery: outcome=%+v refusal=%+v observed=%+v", dbDDLOut, dbDDLOut.Refusal, *observed)
-	}
+	requireRecordsReadOnly(t, "rootless+resolver explicit $db live recovery", dbDDLOut, *observed)
 
 	// 3. Lookalike host directory ending in /@db is refused before program execution (PROJECT_HAS_NO_ROOTS).
 	lookalike := filepath.Join(t.TempDir(), "@"+noRootFrame.Namespace())
