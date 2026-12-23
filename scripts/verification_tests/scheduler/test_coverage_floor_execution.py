@@ -424,6 +424,9 @@ sys.exit(0)
         self.p1_built.touch()
         self.await_condition(lambda: self.p1_started.exists(), cov)
         self.assertEqual(self.queue.status()["capacity"]["reserved"], 12)
+        p1_tickets = [op["ticket"] for op in self.queue.status().get("operations", [])
+                      if op.get("name") == "coverage:changes" and op.get("state") == "running"]
+        self.assertEqual(len(p1_tickets), 1)
 
         # Settling one of two started packages narrows the tail from 2 to 1.
         self.p1_tail.touch()
@@ -434,6 +437,10 @@ sys.exit(0)
         self.p1_release.touch()
         self.await_condition(lambda: self.p2_started.exists(), cov)
         self.assertEqual(self.queue.status()["capacity"]["reserved"], 12)
+        p2_tickets = [op["ticket"] for op in self.queue.status().get("operations", [])
+                      if op.get("name") == "coverage:changes" and op.get("state") == "running"]
+        self.assertEqual(len(p2_tickets), 1)
+        self.assertNotEqual(p2_tickets[0], p1_tickets[0])
         self.p2_release.touch()
         self.collect(cov)
         self.release.touch()
@@ -476,7 +483,11 @@ sys.exit(0)
         self.assertTrue(task_ev["log"].endswith("stage-003.log") or task_ev["log"].endswith("stage-002.log"))
         self.assertEqual(self.queue.status()["capacity"]["reserved"], 0)
 
-    def test_two_slot_coverage_cancel_between_phases_releases_without_pass(self):
+    def test_two_slot_coverage_cancel_during_phase2_releases_without_pass(self):
+        """Cancel deterministically once two-worker phase 2 is active with its gate closed.
+
+        Between-phase cancellation remains covered in test_stage_continuation_execution.py.
+        """
         self._configure_coverage_fixture(fail_phase2=False)
         self.p1_built.touch()
         self.p1_tail.touch()
@@ -487,6 +498,8 @@ sys.exit(0)
         cov = self.start("coverage:changes")
         self.await_condition(lambda: self.p1_started.exists(), cov)
         self.p1_release.touch()
+        self.await_condition(lambda: self.p2_started.exists(), cov)
+        self.assertEqual(self.queue.status()["capacity"]["reserved"], 12)
         cov.terminate()
         self.collect(cov, 130)
         self.release.touch()
