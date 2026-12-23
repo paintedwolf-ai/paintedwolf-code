@@ -9,20 +9,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (l *turnProjection) appendStorageSafeMessages(
-	ctx context.Context,
-	sessionID string,
-	history []api.Message,
-	stored []api.Message,
-	transient []*api.Message,
-	st *promptLoopTurnState,
-) ([]api.Message, error) {
-	if err := l.persistStorageSafeMessages(ctx, sessionID, stored); err != nil {
-		return history, err
-	}
-	return foldStorageSafeMessages(history, stored, transient, st), nil
-}
-
 func (l *turnProjection) persistStorageSafeMessages(ctx context.Context, sessionID string, stored []api.Message) error {
 	if l == nil || l.Deps.AppendMessages == nil {
 		return fmt.Errorf("append messages not configured")
