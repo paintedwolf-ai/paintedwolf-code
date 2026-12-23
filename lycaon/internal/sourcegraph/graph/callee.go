@@ -128,7 +128,8 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 		return err
 	}
 	v.leftOut.init(s.partial, visible)
-	if err := s.streamPass1(ctx, v, defs); err != nil {
+	pass1 := pass1Stream{s: s, v: v, defs: defs, workers: MaxWorkers}
+	if err := pass1.run(ctx); err != nil {
 		return err
 	}
 	visited := v.visited

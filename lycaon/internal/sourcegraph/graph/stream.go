@@ -139,13 +139,13 @@ func (p *pass1Stream) receive(ctx context.Context) error {
 	return p.consume(ctx, job.file, r)
 }
 
-// streamPass1 reads each file's summary in path order, verifies its digest
+// run reads each file's summary in path order, verifies its digest
 // against the listing, atomically copies its exports into v (and emits
 // definition rows when defs is non-nil), and releases the summary immediately.
 // No summary remains pinned after pass 1.
-func (s *Source) streamPass1(ctx context.Context, v *summaryView, defs *pass1DefCollector) error {
+func (p *pass1Stream) run(ctx context.Context) error {
+	s, v := p.s, p.v
 	ctx, cancel := context.WithCancel(ctx)
-	p := &pass1Stream{s: s, v: v, defs: defs, workers: MaxWorkers}
 	defer func() {
 		cancel()
 		for _, job := range p.pending {
