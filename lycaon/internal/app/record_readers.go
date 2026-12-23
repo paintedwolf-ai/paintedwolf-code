@@ -61,7 +61,7 @@ func (b *serveBuilder) wireRecordReaders() {
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
 }
 
-// bindProcesses attaches the commands and held calls this session started.
+// bindProcesses attaches the commands this session started.
 func (r recordReaders) bindProcesses(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
 	processes := r.sessions.Manager.Processes
 	if processes == nil || processes.Background == nil || r.database == nil {
