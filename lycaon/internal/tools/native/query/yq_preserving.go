@@ -424,28 +424,28 @@ func checkUnsupportedCandidateMetadata(format, displayPath string, base, cand *y
 	}
 	if format == "yaml" {
 		if cand.Anchor != "" || cand.Kind == yqlib.AliasNode {
-			return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+			return safecmd.Reject(policycode.JqEditLossy, map[string]any{
 				"path": displayPath, "format": format, "kind": "anchor",
 			})
 		}
 		if nativejq.IsCustomYAMLTag(cand.Tag) && (base == nil || base.Tag != cand.Tag || base.Value != cand.Value) {
-			return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+			return safecmd.Reject(policycode.JqEditLossy, map[string]any{
 				"path": displayPath, "format": format, "kind": "tag",
 			})
 		}
 		if base != nil {
 			if cand.HeadComment != base.HeadComment || cand.LineComment != base.LineComment || cand.FootComment != base.FootComment {
-				return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+				return safecmd.Reject(policycode.JqEditLossy, map[string]any{
 					"path": displayPath, "format": format, "kind": "comment",
 				})
 			}
 			if cand.Kind == base.Kind && cand.Tag == base.Tag && cand.Style != base.Style {
-				return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+				return safecmd.Reject(policycode.JqEditLossy, map[string]any{
 					"path": displayPath, "format": format, "kind": "style",
 				})
 			}
 		} else if cand.HeadComment != "" || cand.LineComment != "" || cand.FootComment != "" {
-			return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+			return safecmd.Reject(policycode.JqEditLossy, map[string]any{
 				"path": displayPath, "format": format, "kind": "comment",
 			})
 		}
@@ -472,19 +472,19 @@ func checkUnsupportedCandidateMetadata(format, displayPath string, base, cand *y
 			k := cand.Content[i]
 			v := cand.Content[i+1]
 			if _, dup := seen[k.Value]; dup {
-				return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+				return safecmd.Reject(policycode.JqEditLossy, map[string]any{
 					"path": displayPath, "format": format, "kind": "duplicate_key",
 				})
 			}
 			seen[k.Value] = struct{}{}
 			if format == "yaml" {
 				if k.Anchor != "" || k.Kind == yqlib.AliasNode {
-					return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+					return safecmd.Reject(policycode.JqEditLossy, map[string]any{
 						"path": displayPath, "format": format, "kind": "anchor",
 					})
 				}
 				if nativejq.IsCustomYAMLTag(k.Tag) {
-					return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+					return safecmd.Reject(policycode.JqEditLossy, map[string]any{
 						"path": displayPath, "format": format, "kind": "tag",
 					})
 				}
@@ -492,7 +492,7 @@ func checkUnsupportedCandidateMetadata(format, displayPath string, base, cand *y
 			if baseKeys != nil {
 				if idx, ok := baseKeys[k.Value]; ok {
 					if idx < lastBaseIdx {
-						return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+						return safecmd.Reject(policycode.JqEditLossy, map[string]any{
 							"path": displayPath, "format": format, "kind": "key_order",
 						})
 					}
@@ -500,12 +500,12 @@ func checkUnsupportedCandidateMetadata(format, displayPath string, base, cand *y
 					if format == "yaml" {
 						bk := baseKeyNodes[k.Value]
 						if k.HeadComment != bk.HeadComment || k.LineComment != bk.LineComment || k.FootComment != bk.FootComment {
-							return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+							return safecmd.Reject(policycode.JqEditLossy, map[string]any{
 								"path": displayPath, "format": format, "kind": "comment",
 							})
 						}
 						if k.Tag == bk.Tag && k.Style != bk.Style {
-							return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+							return safecmd.Reject(policycode.JqEditLossy, map[string]any{
 								"path": displayPath, "format": format, "kind": "style",
 							})
 						}
@@ -552,7 +552,7 @@ func checkJSONKeyOrderLoss(displayPath string, doc *nativejq.PreservingDocument,
 		if len(expectedOrder) == len(candKeys) {
 			for i := range candKeys {
 				if candKeys[i] != expectedOrder[i] {
-					return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+					return safecmd.Reject(policycode.JqEditLossy, map[string]any{
 						"path": displayPath, "format": "json", "kind": "key_order",
 					})
 				}

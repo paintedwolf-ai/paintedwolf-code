@@ -107,6 +107,15 @@ func copyDynamicSpans(renderedCopy map[string]string, emittedBindings map[string
 	return out
 }
 
+// occurrenceIdentityFacts are facts the occurrence itself establishes: rejection
+// identity, caller, role, profile, posture, anchor and counters. Occurrence data
+// never supplies them, so it never gives them executable provenance either.
+var occurrenceIdentityFacts = map[string]bool{
+	KeyRejectionCode.Name: true, KeyPrincipal.Name: true, KeyPrincipalRoles.Name: true,
+	KeySessionRole.Name: true, KeyToolProfile.Name: true, KeySessionPosture.Name: true,
+	KeyAnchor.Name: true, KeyCredentialDecisions.Name: true,
+}
+
 func resolveRuleEmittedValues(
 	renderedCopy map[string]string,
 	emittedBindings map[string][]oarcore.EmittedBinding,

@@ -219,7 +219,7 @@ func (e *engine) EvaluateReachedEffect(ctx context.Context, sess *api.Session, e
 	evalCtx := facts.forReachedEffect(sess, effect)
 	outcome, err := projectRules.EvaluateProjectOverlay(ctx, evalCtx)
 	if err != nil {
-		if errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(evalCtx.ToolName, evalCtx.ToolArgs) {
+		if errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, evalCtx, evalCtx.ToolName, evalCtx.ToolArgs) {
 			return nil
 		}
 		return err

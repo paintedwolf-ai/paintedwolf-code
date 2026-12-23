@@ -164,7 +164,7 @@ func analyzeSurveySequence(metrics *SurveyMetrics, events []logview.ToolEvent) {
 			if scope := toolPath(event.Args); scope != "" {
 				scopes[scope]++
 			}
-			if i > 0 && strings.TrimSpace(events[i-1].Name) == toolcontract.ToolSummarize {
+			if i > 0 && strings.TrimSpace(events[i-1].Name) == "summarize" {
 				metrics.ConsecutiveSummarizeCalls++
 			}
 			if i+1 < len(events) && isTargetedInspection(events[i+1].Name) {
@@ -174,7 +174,7 @@ func analyzeSurveySequence(metrics *SurveyMetrics, events []logview.ToolEvent) {
 	}
 	for _, event := range events {
 		state := batches[event.Batch]
-		if state == nil || strings.TrimSpace(event.Name) == toolcontract.ToolSummarize {
+		if state == nil || strings.TrimSpace(event.Name) == "summarize" {
 			continue
 		}
 		if isSurveyTool(event.Name) {

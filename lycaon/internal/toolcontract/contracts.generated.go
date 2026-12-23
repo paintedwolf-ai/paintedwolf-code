@@ -265,7 +265,6 @@ const (
 	ClassExecutionReceipt
 	ClassHeldTerminalView
 	ClassInlineSurvey
-	ClassNextActionTarget
 	ClassOverlayPromote
 	ClassPageView
 	ClassPollsWork
@@ -291,11 +290,11 @@ var compiledClasses = map[string]Class{
 	"command":             ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
 	"command_output":      ClassExecutionReceipt | ClassPollsWork,
 	"complete_leg":        ClassEndsWorkerCycle,
-	"find":                ClassNextActionTarget | ClassSurveyTool,
-	"grep":                ClassNextActionTarget | ClassSurveyTool | ClassTargetedInspection,
+	"find":                ClassSurveyTool,
+	"grep":                ClassSurveyTool | ClassTargetedInspection,
 	"held_result":         ClassPollsWork,
 	"instruct_worker":     ClassDelegation | ClassStartsWorkerRound,
-	"list_dir":            ClassNextActionTarget | ClassSurveyTool,
+	"list_dir":            ClassSurveyTool,
 	"measure_page":        ClassStaticPageTarget,
 	"pack_board":          ClassInlineSurvey | ClassWorkerLifecycle,
 	"page_open":           ClassPageView | ClassStaticPageTarget,
@@ -305,7 +304,7 @@ var compiledClasses = map[string]Class{
 	"process_signal":      ClassProcessControl,
 	"promote_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
 	"python":              ClassPythonExecution,
-	"read":                ClassNextActionTarget | ClassSurveyTool | ClassTargetedInspection,
+	"read":                ClassSurveyTool | ClassTargetedInspection,
 	"recall":              ClassSourceExcerptProjection,
 	"reject_overlay":      ClassOverlayPromote | ClassWorkerLifecycle,
 	"render_view":         ClassProducesVisual,
@@ -337,7 +336,6 @@ var compiledClassMembers = map[Class][]string{
 	ClassExecutionReceipt:        {"command", "verify", "terminal_open", "command_output", "terminal_read"},
 	ClassHeldTerminalView:        {"terminal_open", "terminal_snapshot"},
 	ClassInlineSurvey:            {"command", "pack_board"},
-	ClassNextActionTarget:        {"read", "find", "list_dir", "grep"},
 	ClassOverlayPromote:          {"preview_overlay", "promote_overlay", "reject_overlay"},
 	ClassPageView:                {"capture_page", "page_open"},
 	ClassPollsWork:               {"command_output", "terminal_read", "terminal_snapshot", "held_result", "wait"},

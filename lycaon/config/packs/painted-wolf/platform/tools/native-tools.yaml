@@ -438,12 +438,6 @@ tool_classes:
   targeted_inspection:
     - grep
     - read
-  # Tools admissible as follow-up next_action targets in summarize results.
-  next_action_target:
-    - read
-    - find
-    - list_dir
-    - grep
   # Browser page tools that resolve static served-tree paths for approval review.
   static_page_target:
     - page_open
