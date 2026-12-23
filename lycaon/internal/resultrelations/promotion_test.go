@@ -178,7 +178,7 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s is missing from %+v", handle, h.order(t))
 			}
-			want := ""
+			want := "[]"
 			if blockedBy != "" {
 				want = `["` + blockedBy + `"]`
 			}
@@ -270,14 +270,14 @@ func TestAPreviewOrdersWithoutBlocking(t *testing.T) {
 	testutil.FailErr(t, "preview", err)
 	order := h.order(t)
 	first, second := order[h.handle(t, two)], order[h.handle(t, one)]
-	if text(first.Before) != `["`+second.OverlayId+`"]` || first.After != nil {
+	if text(first.Before) != `["`+second.OverlayId+`"]` || text(first.After) != "[]" {
 		t.Fatalf("the previewed result reads %+v", first)
 	}
 	if first.Position == nil || second.Position == nil || *first.Position >= *second.Position {
 		t.Fatalf("the preview gives no order: %+v then %+v", first, second)
 	}
 	for _, row := range order {
-		if row.BlockedBy != nil || row.Reason != nil || row.Promotable != 1 {
+		if text(row.BlockedBy) != "[]" || row.Reason != nil || row.Promotable != 1 {
 			t.Fatalf("nothing holds back %+v", row)
 		}
 	}

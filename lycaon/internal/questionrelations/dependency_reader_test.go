@@ -2,6 +2,7 @@ package questionrelations_test
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -162,10 +163,10 @@ func TestAPrerequisiteIsMetWhenTheQueueStartsTheJob(t *testing.T) {
 	queue := worker.NewSQLServices(store, pairs).Queue
 	for {
 		claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
-		testutil.FailErr(t, "claim", err)
-		if claimed == nil {
+		if errors.Is(err, worker.ErrNoPendingJobs) {
 			break
 		}
+		testutil.FailErr(t, "claim", err)
 		started[claimed.ID] = true
 	}
 	for pair, row := range declared {

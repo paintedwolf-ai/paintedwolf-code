@@ -82,6 +82,7 @@ func newHost(t *testing.T) *host {
 	manager := workspace.NewManager(filepath.Join(data, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	checkpoints, err := manager.CheckpointCoordinator()
 	testutil.FailErr(t, "open checkpoints", err)
+	manager.WithRecovery(checkpoints)
 	h.services = worker.NewSQLServices(h.db, 16)
 	h.records = workerrecords.New(h.db)
 	lanes := &worker.WorkerLanes{

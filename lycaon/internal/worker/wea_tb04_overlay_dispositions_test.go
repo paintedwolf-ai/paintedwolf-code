@@ -760,8 +760,8 @@ func TestWEATB04_W09_MultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing
 		}, nil)
 		f.merge.Sessions = tb04PendingSessionLister{queue: f.svcs.Queue, ids: []string{"tb04-ov-1", "tb04-ov-2"}}
 		f.merge.Names = tb04JobNamesMap{
-			"tb04-ov-1": {WorkerID: "w-ov-1", Worker: "w-ov-1", Handle: "r-ov-1"},
-			"tb04-ov-2": {WorkerID: "w-ov-2", Worker: "w-ov-2", Handle: "r-ov-2"},
+			"tb04-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
+			"tb04-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
 
 		t1, _ := f.svcs.Queue.reads.Get("tb04-ov-1")
