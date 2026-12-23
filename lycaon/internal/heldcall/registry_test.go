@@ -160,7 +160,7 @@ func TestCallSettlingDuringPromotionPublishesRunningBeforeExit(t *testing.T) {
 			}
 		}
 		rec.publish(ctx, projectID, sessionID, event)
-	}, rec.onSettle)
+	}, rec.onSettle, processruns.Discard)
 	outcome, err := registry.Run(t.Context(), spec("find", "a", 5*time.Millisecond), blocked(release))
 	if err != nil {
 		testutil.FailErr(t, "run", err)
