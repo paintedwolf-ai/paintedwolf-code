@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,6 +21,61 @@ func (b *serveBuilder) wireRecordReaders() {
 		return
 	}
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(b.bindCoordinationReaders)
+	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(b.bindSourceReaders)
+}
+
+// bindSourceReaders attaches the source history of one visible root, read on
+// the branch this invocation writes.
+func (b *serveBuilder) bindSourceReaders(_ context.Context, tctx tools.ToolContext, rootID, _ string, readers *recordrelations.Readers) {
+	i := slices.IndexFunc(tctx.Source.Roots, func(r projectroot.RootRef) bool { return !r.Outside && r.ID == rootID })
+	if i < 0 {
+		return
+	}
+	branch, err := tctx.SourceBranch(rootID)
+	if err != nil {
+		return
+	}
+	root := tctx.Source.Roots[i]
+	boundary := b.execution.Host.Boundary
+	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
+		ProjectID:     tctx.Identity.ProjectID,
+		SessionID:     tctx.Identity.SessionID,
+		Root:          root,
+		AllRoots:      tctx.Source.Roots,
+		Branch:        branch,
+		WorkspaceKind: tctx.Source.SourceWorkspaceKind,
+		WorkerTree: tools.SourceTree{
+			BaselinePath: tctx.Source.WorkerBaselinePath,
+			BranchRoot:   tctx.Source.WorkerBranchRoot,
+			Roots:        tctx.Source.Roots,
+		},
+		History: tctx.Source.History,
+		Readable: func(ctx context.Context) (func(string) bool, error) {
+			scope, err := boundary.CompileReadScope(ctx, root.Path, tctx.ProfileID())
+			if err != nil {
+				return nil, err
+			}
+			return func(rel string) bool { return scope.Filter == nil || scope.Filter(rel, false) }, nil
+		},
+		WorkerRecords: b.workerRecordsByJob,
+	})
+}
+
+func (b *serveBuilder) workerRecordsByJob(ctx context.Context, jobIDs []string) (map[string]string, error) {
+	out := make(map[string]string, len(jobIDs))
+	if b.workerRuntime == nil || b.workerRuntime.Tasks == nil {
+		return out, nil
+	}
+	for _, id := range jobIDs {
+		task, found, err := b.workerRuntime.Tasks.ReadTask(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if found && task != nil && task.WorkerRecordID != "" {
+			out[id] = task.WorkerRecordID
+		}
+	}
+	return out, nil
 }
 
 func (b *serveBuilder) bindCoordinationReaders(ctx context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {

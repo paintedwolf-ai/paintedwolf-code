@@ -261,7 +261,7 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 		ID:             "fixture",
 		Tools:          map[string]bool{"command": true, "python": true},
 		CommandEffects: toolcontract.AllCommandEffects(),
-		Records:        slices.Clone(recordrelations.Kinds),
+		Records:        recordrelations.Kinds(),
 	}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
 	defer f.Boundary.SetProfileSource(nil)
@@ -279,6 +279,11 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 		origConfigure(tc)
 		tc.Host.Databases = frame
 		tc.Host.RecordsApprovalGate = gate
+		// The guest calls below enter at the runner, past the executor that binds this.
+		call := *tc
+		tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
+			return f.Runtime.Executor.Approvals.ApproveRecordsKinds(ctx, call, kinds, rels)
+		}
 	}
 
 	// Command route: sandbox denied by RuleApprovalGate.
@@ -344,7 +349,7 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM observations'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
 		t.Fatalf("revoked session kind in command: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
-	profile.Records = slices.Clone(recordrelations.Kinds)
+	profile.Records = recordrelations.Kinds()
 
 	// Guest Python route: RuleApprovalGate sandbox deny and strict one-decision-per-call ask enforcement.
 	image, err := portablepython.DiscoverImageDir()
@@ -357,7 +362,7 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	defer func() { testutil.FailErr(t, "close portable python", py.Close(t.Context())) }()
 	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
 	guestCtx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "command", "python").WithProgramTable(programs))
-	runner := &portablePythonRunner{boundary: f.Boundary, approvalGate: gate}
+	runner := &portablePythonRunner{boundary: f.Boundary}
 	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
 	commands.SetPortablePython(py)
 	commands.setProgramExecutor(f.Runtime.Executor)

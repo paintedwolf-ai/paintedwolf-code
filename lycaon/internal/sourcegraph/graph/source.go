@@ -8,17 +8,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
-
-// SnapshotMetaView is optionally implemented by a View that tracks when the
-// graph snapshot was generated and whether a newer snapshot is building.
-type SnapshotMetaView interface {
-	SnapshotGeneratedAt() time.Time
-	SnapshotRefreshing() bool
-}
 
 // Source pins an invocation's authority and immutable generations. The host
 // closes it before releasing the view. Callers own the shared Cache.
@@ -65,20 +57,22 @@ func NewScopedSource(cache *Cache, view View, parser Parser, transient relation.
 	return s
 }
 
-func (s *Source) generatedAt() any {
-	if mv, ok := s.view.(SnapshotMetaView); ok {
-		if ts := mv.SnapshotGeneratedAt(); !ts.IsZero() {
-			return ts.UTC().Format(time.RFC3339)
+func (s *Source) snapshotRow(ctx context.Context) []any {
+	var meta SnapshotMeta
+	if v, ok := s.view.(SnapshotMetaView); ok {
+		meta = v.SnapshotMeta(ctx)
+	}
+	var generated, refreshing any
+	if meta.GeneratedAt != "" {
+		generated = meta.GeneratedAt
+	}
+	if meta.Refreshing != nil {
+		refreshing = int64(0)
+		if *meta.Refreshing {
+			refreshing = int64(1)
 		}
 	}
-	return nil
-}
-
-func (s *Source) refreshingFlag() int64 {
-	if mv, ok := s.view.(SnapshotMetaView); ok && mv.SnapshotRefreshing() {
-		return 1
-	}
-	return 0
+	return []any{int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label, generated, refreshing}
 }
 
 func (s *Source) acquisition(ctx context.Context) (context.Context, error) {
@@ -213,7 +207,7 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 		return s.project(ctx, tables, "")
 	}
 	rows := make(rows)
-	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label, s.generatedAt(), s.refreshingFlag())
+	rows.add("snapshot", s.snapshotRow(ctx)...)
 	if slices.Contains(tables, "capabilities") {
 		capabilities(rows)
 	}
@@ -300,7 +294,7 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 	}
 	want := closure(tables)
 	rows := make(rows)
-	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label, s.generatedAt(), s.refreshingFlag())
+	rows.add("snapshot", s.snapshotRow(ctx)...)
 	if slices.Contains(tables, "capabilities") {
 		capabilities(rows)
 	}

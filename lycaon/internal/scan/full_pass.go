@@ -188,7 +188,7 @@ func (s *FullPassStore) InsertFullPass(ctx context.Context, draft FullPassDraft)
 	if err != nil {
 		return err
 	}
-	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
+	return s.tx.inTx(ctx, func(qtx *db.Queries, _ *sql.Tx) error {
 		if err := qtx.InsertFullPass(ctx, db.InsertFullPassParams{
 			ID: draft.ID, CanonicalPath: draft.CanonicalPath, ScannersJson: string(scannersJSON),
 			Trigger: string(draft.Trigger), RequestedAt: timelayout.Format(draft.RequestedAt.UTC()),
@@ -197,14 +197,13 @@ func (s *FullPassStore) InsertFullPass(ctx context.Context, draft FullPassDraft)
 		}
 		startOrder := draft.StartOrder
 		if startOrder <= 0 {
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(start_order), 0) + 1 FROM security_full_passes`).Scan(&startOrder); err != nil {
+			if startOrder, err = qtx.NextFullPassStartOrder(ctx); err != nil {
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx,
-			`UPDATE security_full_passes SET required_roots_json = ?, start_order = ? WHERE id = ?`,
-			string(rootsJSON), startOrder, draft.ID)
-		return err
+		return qtx.SetFullPassStart(ctx, db.SetFullPassStartParams{
+			RequiredRootsJson: string(rootsJSON), StartOrder: startOrder, ID: draft.ID,
+		})
 	})
 }
 
@@ -393,26 +392,7 @@ func (s *FullPassStore) SessionIDsForPass(ctx context.Context, passID string) ([
 	if s == nil || s.tx.db == nil || strings.TrimSpace(passID) == "" {
 		return nil, nil
 	}
-	rows, err := s.tx.db.QueryContext(ctx, `
-		SELECT session_id FROM full_pass_session_bindings
-		WHERE pass_id = ?
-		ORDER BY created_at ASC, session_id ASC
-	`, strings.TrimSpace(passID))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var sid string
-		if err := rows.Scan(&sid); err != nil {
-			return nil, err
-		}
-		if sid = strings.TrimSpace(sid); sid != "" {
-			out = append(out, sid)
-		}
-	}
-	return out, rows.Err()
+	return s.tx.queries.ListFullPassSessionsInBindingOrder(ctx, strings.TrimSpace(passID))
 }
 
 func (s *FullPassStore) FullPassOwedForSession(ctx context.Context, sessionID string) (bool, error) {

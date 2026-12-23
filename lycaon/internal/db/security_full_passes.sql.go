@@ -80,9 +80,18 @@ FROM security_full_passes
 WHERE id = ?1
 `
 
-func (q *Queries) GetFullPass(ctx context.Context, id string) (SecurityFullPasses, error) {
+type GetFullPassRow struct {
+	ID            string `json:"id"`
+	CanonicalPath string `json:"canonical_path"`
+	ScannersJson  string `json:"scanners_json"`
+	Trigger       string `json:"trigger"`
+	RequestedAt   string `json:"requested_at"`
+	StartedAt     string `json:"started_at"`
+}
+
+func (q *Queries) GetFullPass(ctx context.Context, id string) (GetFullPassRow, error) {
 	row := q.db.QueryRowContext(ctx, getFullPass, id)
-	var i SecurityFullPasses
+	var i GetFullPassRow
 	err := row.Scan(
 		&i.ID,
 		&i.CanonicalPath,
@@ -92,6 +101,17 @@ func (q *Queries) GetFullPass(ctx context.Context, id string) (SecurityFullPasse
 		&i.StartedAt,
 	)
 	return i, err
+}
+
+const getFullPassRequiredRoots = `-- name: GetFullPassRequiredRoots :one
+SELECT required_roots_json FROM security_full_passes WHERE id = ?1
+`
+
+func (q *Queries) GetFullPassRequiredRoots(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getFullPassRequiredRoots, id)
+	var required_roots_json string
+	err := row.Scan(&required_roots_json)
+	return required_roots_json, err
 }
 
 const insertFullPass = `-- name: InsertFullPass :exec
@@ -209,6 +229,35 @@ func (q *Queries) ListFullPassSessions(ctx context.Context, passID string) ([]st
 	return items, nil
 }
 
+const listFullPassSessionsInBindingOrder = `-- name: ListFullPassSessionsInBindingOrder :many
+SELECT session_id FROM full_pass_session_bindings
+WHERE pass_id = ?1
+ORDER BY created_at, session_id
+`
+
+func (q *Queries) ListFullPassSessionsInBindingOrder(ctx context.Context, passID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listFullPassSessionsInBindingOrder, passID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFullPassWorkflowRuns = `-- name: ListFullPassWorkflowRuns :many
 SELECT workflow_run_id FROM full_pass_workflow_bindings
 WHERE pass_id = ?1
@@ -251,15 +300,24 @@ type ListFullPassesForPathParams struct {
 	MaxPasses     int64  `json:"max_passes"`
 }
 
-func (q *Queries) ListFullPassesForPath(ctx context.Context, arg ListFullPassesForPathParams) ([]SecurityFullPasses, error) {
+type ListFullPassesForPathRow struct {
+	ID            string `json:"id"`
+	CanonicalPath string `json:"canonical_path"`
+	ScannersJson  string `json:"scanners_json"`
+	Trigger       string `json:"trigger"`
+	RequestedAt   string `json:"requested_at"`
+	StartedAt     string `json:"started_at"`
+}
+
+func (q *Queries) ListFullPassesForPath(ctx context.Context, arg ListFullPassesForPathParams) ([]ListFullPassesForPathRow, error) {
 	rows, err := q.db.QueryContext(ctx, listFullPassesForPath, arg.CanonicalPath, arg.MaxPasses)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []SecurityFullPasses
+	var items []ListFullPassesForPathRow
 	for rows.Next() {
-		var i SecurityFullPasses
+		var i ListFullPassesForPathRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.CanonicalPath,
@@ -289,15 +347,24 @@ WHERE binding.workflow_run_id = ?1
 ORDER BY pass.requested_at DESC, pass.rowid DESC
 `
 
-func (q *Queries) ListFullPassesForWorkflowRun(ctx context.Context, workflowRunID string) ([]SecurityFullPasses, error) {
+type ListFullPassesForWorkflowRunRow struct {
+	ID            string `json:"id"`
+	CanonicalPath string `json:"canonical_path"`
+	ScannersJson  string `json:"scanners_json"`
+	Trigger       string `json:"trigger"`
+	RequestedAt   string `json:"requested_at"`
+	StartedAt     string `json:"started_at"`
+}
+
+func (q *Queries) ListFullPassesForWorkflowRun(ctx context.Context, workflowRunID string) ([]ListFullPassesForWorkflowRunRow, error) {
 	rows, err := q.db.QueryContext(ctx, listFullPassesForWorkflowRun, workflowRunID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []SecurityFullPasses
+	var items []ListFullPassesForWorkflowRunRow
 	for rows.Next() {
-		var i SecurityFullPasses
+		var i ListFullPassesForWorkflowRunRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.CanonicalPath,
@@ -305,6 +372,48 @@ func (q *Queries) ListFullPassesForWorkflowRun(ctx context.Context, workflowRunI
 			&i.Trigger,
 			&i.RequestedAt,
 			&i.StartedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPassRootProofs = `-- name: ListPassRootProofs :many
+SELECT pass_id, root_id, incarnation, operation, result_digest, inventory_revision, audience, complete, withheld, proof_digest, recorded_at
+FROM scan_pass_root_proofs
+WHERE pass_id = ?1
+ORDER BY root_id, audience
+`
+
+func (q *Queries) ListPassRootProofs(ctx context.Context, passID string) ([]ScanPassRootProofs, error) {
+	rows, err := q.db.QueryContext(ctx, listPassRootProofs, passID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ScanPassRootProofs
+	for rows.Next() {
+		var i ScanPassRootProofs
+		if err := rows.Scan(
+			&i.PassID,
+			&i.RootID,
+			&i.Incarnation,
+			&i.Operation,
+			&i.ResultDigest,
+			&i.InventoryRevision,
+			&i.Audience,
+			&i.Complete,
+			&i.Withheld,
+			&i.ProofDigest,
+			&i.RecordedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -336,6 +445,93 @@ func (q *Queries) MarkFullPassStarted(ctx context.Context, arg MarkFullPassStart
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const nextFullPassStartOrder = `-- name: NextFullPassStartOrder :one
+SELECT CAST(COALESCE(MAX(start_order), 0) + 1 AS INTEGER) AS next_order FROM security_full_passes
+`
+
+func (q *Queries) NextFullPassStartOrder(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, nextFullPassStartOrder)
+	var next_order int64
+	err := row.Scan(&next_order)
+	return next_order, err
+}
+
+const setFullPassRequiredRoots = `-- name: SetFullPassRequiredRoots :exec
+UPDATE security_full_passes SET required_roots_json = ?1 WHERE id = ?2
+`
+
+type SetFullPassRequiredRootsParams struct {
+	RequiredRootsJson string `json:"required_roots_json"`
+	ID                string `json:"id"`
+}
+
+func (q *Queries) SetFullPassRequiredRoots(ctx context.Context, arg SetFullPassRequiredRootsParams) error {
+	_, err := q.db.ExecContext(ctx, setFullPassRequiredRoots, arg.RequiredRootsJson, arg.ID)
+	return err
+}
+
+const setFullPassStart = `-- name: SetFullPassStart :exec
+UPDATE security_full_passes
+SET required_roots_json = ?1, start_order = ?2
+WHERE id = ?3
+`
+
+type SetFullPassStartParams struct {
+	RequiredRootsJson string `json:"required_roots_json"`
+	StartOrder        int64  `json:"start_order"`
+	ID                string `json:"id"`
+}
+
+func (q *Queries) SetFullPassStart(ctx context.Context, arg SetFullPassStartParams) error {
+	_, err := q.db.ExecContext(ctx, setFullPassStart, arg.RequiredRootsJson, arg.StartOrder, arg.ID)
+	return err
+}
+
+const upsertPassRootProof = `-- name: UpsertPassRootProof :exec
+INSERT INTO scan_pass_root_proofs (pass_id, root_id, incarnation, operation, result_digest, inventory_revision, audience, complete, withheld, proof_digest, recorded_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+ON CONFLICT (pass_id, root_id, audience) DO UPDATE SET
+  incarnation = excluded.incarnation,
+  operation = excluded.operation,
+  result_digest = excluded.result_digest,
+  inventory_revision = excluded.inventory_revision,
+  complete = excluded.complete,
+  withheld = excluded.withheld,
+  proof_digest = excluded.proof_digest,
+  recorded_at = excluded.recorded_at
+`
+
+type UpsertPassRootProofParams struct {
+	PassID            string `json:"pass_id"`
+	RootID            string `json:"root_id"`
+	Incarnation       string `json:"incarnation"`
+	Operation         string `json:"operation"`
+	ResultDigest      string `json:"result_digest"`
+	InventoryRevision string `json:"inventory_revision"`
+	Audience          string `json:"audience"`
+	Complete          int64  `json:"complete"`
+	Withheld          int64  `json:"withheld"`
+	ProofDigest       string `json:"proof_digest"`
+	RecordedAt        string `json:"recorded_at"`
+}
+
+func (q *Queries) UpsertPassRootProof(ctx context.Context, arg UpsertPassRootProofParams) error {
+	_, err := q.db.ExecContext(ctx, upsertPassRootProof,
+		arg.PassID,
+		arg.RootID,
+		arg.Incarnation,
+		arg.Operation,
+		arg.ResultDigest,
+		arg.InventoryRevision,
+		arg.Audience,
+		arg.Complete,
+		arg.Withheld,
+		arg.ProofDigest,
+		arg.RecordedAt,
+	)
+	return err
 }
 
 const widenFullPass = `-- name: WidenFullPass :execrows

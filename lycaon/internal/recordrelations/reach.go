@@ -70,8 +70,8 @@ type Reach struct {
 
 // AllKinds returns a fresh set containing all five closed record kinds.
 func AllKinds() map[Kind]bool {
-	out := make(map[Kind]bool, len(Kinds))
-	for _, k := range Kinds {
+	out := make(map[Kind]bool, len(allKinds))
+	for _, k := range allKinds {
 		out[k] = true
 	}
 	return out

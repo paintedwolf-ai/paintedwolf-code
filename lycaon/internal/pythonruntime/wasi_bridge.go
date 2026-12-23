@@ -2,9 +2,11 @@ package pythonruntime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path"
 	"strings"
 	"sync"
@@ -145,15 +147,16 @@ func cleanGuestRelPath(p string) string {
 
 // WorkspaceSysFSConfig configures a WorkspaceSysFS bridge mounted into wazero.
 type WorkspaceSysFSConfig struct {
-	Context     context.Context
-	ExecutionID string
-	Namespace   Namespace
-	RootID      string
-	Branch      string
-	Adapter     WorkspaceAdapter
-	Observer    OperationObserver
-	Latch       *StopLatch
-	Meter       *WorkMeter
+	Context                context.Context
+	ExecutionID            string
+	Namespace              Namespace
+	RootID                 string
+	Branch                 string
+	Adapter                WorkspaceAdapter
+	Observer               OperationObserver
+	Latch                  *StopLatch
+	Meter                  *WorkMeter
+	MaterializeVersionFile func(ctx context.Context, guestRelPath string) error
 }
 
 // WorkspaceSysFS implements wazero's experimental/sys.FS, routing every guest
@@ -162,17 +165,19 @@ type WorkspaceSysFSConfig struct {
 type WorkspaceSysFS struct {
 	experimentalsys.UnimplementedFS
 
-	ctx            context.Context
-	executionID    string
-	namespace      Namespace
-	rootID         string
-	branch         string
-	adapter        WorkspaceAdapter
-	observer       OperationObserver
-	latch          *StopLatch
-	meter          *WorkMeter
-	opSeq          atomic.Uint64
-	openWriteDescs atomic.Int64
+	ctx                    context.Context
+	executionID            string
+	namespace              Namespace
+	rootID                 string
+	branch                 string
+	adapter                WorkspaceAdapter
+	observer               OperationObserver
+	latch                  *StopLatch
+	meter                  *WorkMeter
+	materializeVersionFile func(ctx context.Context, guestRelPath string) error
+	opSeq                  atomic.Uint64
+	openWriteDescs         atomic.Int64
+	lastVersionErr         atomic.Pointer[error]
 }
 
 // OpenWriteDescriptors returns the count of host-tracked workspace write
@@ -196,16 +201,46 @@ func NewWorkspaceSysFS(cfg WorkspaceSysFSConfig) *WorkspaceSysFS {
 		ns = NamespaceWorkspace
 	}
 	return &WorkspaceSysFS{
-		ctx:         ctx,
-		executionID: cfg.ExecutionID,
-		namespace:   ns,
-		rootID:      cfg.RootID,
-		branch:      cfg.Branch,
-		adapter:     cfg.Adapter,
-		observer:    cfg.Observer,
-		latch:       cfg.Latch,
-		meter:       cfg.Meter,
+		ctx:                    ctx,
+		executionID:            cfg.ExecutionID,
+		namespace:              ns,
+		rootID:                 cfg.RootID,
+		branch:                 cfg.Branch,
+		adapter:                cfg.Adapter,
+		observer:               cfg.Observer,
+		latch:                  cfg.Latch,
+		meter:                  cfg.Meter,
+		materializeVersionFile: cfg.MaterializeVersionFile,
 	}
+}
+
+// LastVersionError returns the last structured version-file materialization
+// error observed by this WorkspaceSysFS, if any.
+func (w *WorkspaceSysFS) LastVersionError() error {
+	if w == nil {
+		return nil
+	}
+	if p := w.lastVersionErr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+func (w *WorkspaceSysFS) maybeMaterializeVersion(rel string) experimentalsys.Errno {
+	if w.materializeVersionFile == nil {
+		return 0
+	}
+	if !strings.HasPrefix(rel, "@output/versions/") {
+		return 0
+	}
+	if err := w.materializeVersionFile(w.ctx, rel); err != nil {
+		w.lastVersionErr.Store(&err)
+		if errors.Is(err, os.ErrNotExist) {
+			return experimentalsys.ENOENT
+		}
+		return experimentalsys.ENOENT
+	}
+	return 0
 }
 
 type parentOpIDContextKey struct{}
@@ -328,6 +363,12 @@ func (w *WorkspaceSysFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 	if sysErr != 0 {
 		return nil, sysErr
 	}
+	if !isWrite {
+		if vErr := w.maybeMaterializeVersion(rel); vErr != 0 {
+			w.recordOutcome(opID, ErrnoENOENT)
+			return nil, vErr
+		}
+	}
 
 	gf, errno := w.adapter.Open(WithParentOperationID(w.ctx, opID), OpenRequest{
 		Path:  rel,
@@ -361,6 +402,10 @@ func (w *WorkspaceSysFS) Stat(p string) (sys.Stat_t, experimentalsys.Errno) {
 	if sysErr != 0 {
 		return sys.Stat_t{}, sysErr
 	}
+	if vErr := w.maybeMaterializeVersion(rel); vErr != 0 {
+		w.recordOutcome(opID, ErrnoENOENT)
+		return sys.Stat_t{}, vErr
+	}
 	st, errno := w.adapter.Stat(w.ctx, rel)
 	w.recordOutcome(opID, errno)
 	if errno != ErrnoSuccess {
@@ -378,6 +423,10 @@ func (w *WorkspaceSysFS) Lstat(p string) (sys.Stat_t, experimentalsys.Errno) {
 	opID, sysErr := w.admit(EffectFilesystemMetadata, "lstat", rel, nil)
 	if sysErr != 0 {
 		return sys.Stat_t{}, sysErr
+	}
+	if vErr := w.maybeMaterializeVersion(rel); vErr != 0 {
+		w.recordOutcome(opID, ErrnoENOENT)
+		return sys.Stat_t{}, vErr
 	}
 	st, errno := w.adapter.Lstat(w.ctx, rel)
 	w.recordOutcome(opID, errno)

@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/isolation"
-	"github.com/lycaon/lycaon/internal/session/execution"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -128,7 +128,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 				t.Fatalf("stale listing reached a different boundary: %+v", out)
 			}
 		} else {
-			requireDatabasePathRefusal(t, script, raw, err, toolrejection.ToolOwnerFailedCode)
+			programtest.RequirePathRefusal(t, script, raw, err, toolrejection.ToolOwnerFailedCode)
 		}
 		if launches.Load() != 0 {
 			t.Fatal("listing launched a process")
@@ -239,7 +239,7 @@ func TestDatabaseListingNamesake(t *testing.T) {
 	}
 	for _, script := range []string{`ls "$db_2/hidden.db"`, `ls "$db_2/../db.db"`, `ls @db_2/./db.db`} {
 		raw, err := f.Call(t, ctx, script)
-		requireDatabasePathRefusal(t, script, raw, err, "COMMAND_OPERAND_INVALID")
+		programtest.RequirePathRefusal(t, script, raw, err, "COMMAND_OPERAND_INVALID")
 		if launches.Load() != 0 {
 			t.Fatal("listing launched a process")
 		}
@@ -249,19 +249,6 @@ func TestDatabaseListingNamesake(t *testing.T) {
 			}
 		}
 	}
-}
-
-// A failed dispatch or a shell syntax error cannot prove confinement.
-// Require a terminal command receipt and record where execution stopped.
-func requireDatabasePathRefusal(t *testing.T, script, raw string, err error, expected string) {
-	t.Helper()
-	testutil.FailErr(t, "settle protected operand", err)
-	var out command.ProgramOutcome
-	testutil.FailErr(t, "decode protected operand", json.Unmarshal([]byte(raw), &out))
-	if out.ProgramID == "" || out.Status == 0 || expected != out.StopCode || out.Stdout != "" || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
-		t.Errorf("protected operand %s wanted %s, received status=%d stop=%s completed=%d uncertain=%d gaps=%d", script, expected, out.Status, out.StopCode, out.CompletedEffects, out.UncertainEffects, out.NativeGaps)
-	}
-	t.Logf("operand %s status=%d stop=%s children=%d", strings.Fields(script)[0], out.Status, out.StopCode, out.ExecutedChildren)
 }
 
 // Verify the policy decision (in the caller) and the
@@ -375,7 +362,7 @@ func TestDatabasePathReview(t *testing.T) {
 					t.Errorf("ask=%v %s reached policy %+v", ask, script, r)
 				}
 			}
-			requireDatabasePathRefusal(t, script, raw, err, probe.code)
+			programtest.RequirePathRefusal(t, script, raw, err, probe.code)
 			if launches.Load() != 0 {
 				t.Fatal("launch on managed operand")
 			}

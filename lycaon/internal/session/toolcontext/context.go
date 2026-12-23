@@ -171,7 +171,7 @@ func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx
 	}
 	queue := []string{strings.TrimSpace(sess.ID)}
 	visited := map[string]bool{queue[0]: true}
-	var childWorkerSessions map[string]string
+	var children map[string]string
 	for len(queue) > 0 {
 		parentID := queue[0]
 		queue = queue[1:]
@@ -183,10 +183,10 @@ func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx
 			wid := cmp.Or(strings.TrimSpace(task.WorkerRecordID), strings.TrimSpace(task.ID))
 			csid := strings.TrimSpace(task.ChildSessionID)
 			if wid != "" {
-				if childWorkerSessions == nil {
-					childWorkerSessions = map[string]string{}
+				if children == nil {
+					children = map[string]string{}
 				}
-				childWorkerSessions[wid] = csid
+				children[wid] = csid
 			}
 			if csid != "" && !visited[csid] {
 				visited[csid] = true
@@ -194,7 +194,7 @@ func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx
 			}
 		}
 	}
-	tctx.Host.ChildWorkerSessions = childWorkerSessions
+	tctx.Host.ChildWorkerSessions = children
 	return nil
 }
 

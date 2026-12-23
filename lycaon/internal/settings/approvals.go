@@ -43,7 +43,7 @@ const (
 	// ApprovalCategoryHost gates outbound hostnames.
 	ApprovalCategoryHost ApprovalCategory = "host"
 	// ApprovalCategoryRecords gates host record kinds (session, sandbox, root, coordination, review).
-	ApprovalCategoryRecords ApprovalCategory = "records"
+	ApprovalCategoryRecords ApprovalCategory = recordrelations.ApprovalCategory
 	// ApprovalCategorySocketPath is a durable exact AF_UNIX local-service lease.
 	ApprovalCategorySocketPath ApprovalCategory = hitl.ApprovalGrantCategorySocketPath
 	// ApprovalCategorySecret grants exact secret identities.

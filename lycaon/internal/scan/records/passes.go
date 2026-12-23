@@ -3,11 +3,11 @@ package records
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func sortPassesDesc(passes []PassRecord) {
@@ -34,7 +34,7 @@ func encodeRequiredRoots(roots []RequiredRoot) string {
 	for _, r := range roots {
 		projected = append(projected, logicalRoot{RootID: r.RootID, Incarnation: r.Incarnation})
 	}
-	raw, err := json.Marshal(projected)
+	raw, err := literaljson.Marshal(projected)
 	if err != nil {
 		return "[]"
 	}
@@ -193,10 +193,10 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 			break
 		}
 	}
-	rows := make([]recordrelations.ScanStatusRow, 0, len(passes)*len(ClosedSeverities))
+	rows := make([]recordrelations.ScanStatusRow, 0, len(passes)*len(closedSeverities))
 	for _, pass := range passes {
 		counts := countsByPass[pass.PassID]
-		for _, sev := range ClosedSeverities {
+		for _, sev := range closedSeverities {
 			rows = append(rows, recordrelations.ScanStatusRow{
 				PassId:            pass.PassID,
 				StartedAt:         pass.StartedAt,

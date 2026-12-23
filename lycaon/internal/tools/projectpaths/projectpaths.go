@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
 
 // Resolved anchors a model path under an attached or approved root.
@@ -33,6 +34,9 @@ type Resolved struct {
 	Compressed bool
 	// ToolOutput identifies retained observations under the host's spill roots.
 	ToolOutput bool
+	// HistoricalVersion identifies a materialized @output/versions/ file.
+	// It is never credited as the current working file.
+	HistoricalVersion *sourcerelations.VersionMeta
 }
 
 // EffectLocation returns descriptor-relative path authority.
@@ -545,7 +549,9 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 	} else {
 		display += "/" + scopeRel
 	}
-	if b != nil {
+	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
+	isVersionRead := toolOutput && op == sandbox.PathOpRead && strings.HasPrefix(scopeRel, "versions/")
+	if b != nil && !isVersionRead {
 		if op == sandbox.PathOpRead {
 			err = b.AssertReadScope(ctx, dir, scopeRel, tctx.ProfileID())
 		} else {
@@ -555,7 +561,31 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 			return Resolved{}, false, err
 		}
 	}
-	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
+	var histMeta *sourcerelations.VersionMeta
+	if isVersionRead {
+		// Version reads enforce the authoritative SD04 reach, effective approval
+		// rules, and source-root AssertReadScope(root.Path, ref.RelPath) inside
+		// MaterializeVersionFile rather than matching project ReadGlobs against
+		// the synthetic @output/versions/ prefix.
+		auth := sourcerelations.ResolveVersionAuthority(ctx, b, tctx)
+		if _, meta, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, dir, scopeRel); mErr != nil {
+			if vnr, ok := sourcerelations.IsVersionNotRetained(mErr); ok {
+				return Resolved{}, true, vnr.ToolReject("read")
+			}
+			if errors.Is(mErr, os.ErrNotExist) {
+				// Reserve @output/versions/ against generic @output/ fallback so a
+				// newly ineligible reader never reads a previously materialized file.
+				return Resolved{}, true, &toolrejection.ToolReject{
+					Code: "READ_PATH_NOT_FOUND",
+					Data: map[string]any{"path": display, "tool": "read"},
+				}
+			}
+			return Resolved{}, true, mErr
+		} else {
+			m := meta
+			histMeta = &m
+		}
+	}
 	if host := strings.TrimSpace(tctx.Host.HostDataDir); toolOutput && host != "" && dir == filepath.Clean(host) && tooloutput.IsAgentWireSpillRel(scopeRel) {
 		// Spill files keep the host-data identity their bare spelling uses.
 		rootID = hostDataRootID
@@ -563,7 +593,7 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		toolOutput = strings.HasPrefix(scopeRel, tooloutput.ToolOutputSpillDir+"/") ||
 			strings.HasPrefix(scopeRel, tooloutput.PromoteSpillDir+"/")
 	}
-	return Resolved{Abs: abs, DisplayPath: display, ScopeRel: scopeRel, Root: projectroot.RootRef{ID: rootID, Label: area, Path: filepath.Clean(dir)}, External: true, Compressed: compressed, ToolOutput: toolOutput}, true, nil
+	return Resolved{Abs: abs, DisplayPath: display, ScopeRel: scopeRel, Root: projectroot.RootRef{ID: rootID, Label: area, Path: filepath.Clean(dir)}, External: true, Compressed: compressed, ToolOutput: toolOutput, HistoricalVersion: histMeta}, true, nil
 }
 
 // sessionRel selects the host directory that owns an operand's exact path.

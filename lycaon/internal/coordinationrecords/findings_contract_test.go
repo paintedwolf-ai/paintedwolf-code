@@ -22,11 +22,7 @@ import (
 
 func openRealFindingsDB(t *testing.T, dbPath, sessionID string) (*db.Store, *findings.SQLStore, *eventoutbox.Outbox, *events.MemoryHub) {
 	t.Helper()
-	sqlDB, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("open db %s: %v", dbPath, err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := testdbfixture.OpenPath(t, dbPath)
 	if sessionID != "" {
 		testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
 	}
@@ -320,11 +316,7 @@ func TestFindingsAtomicRollbackReopenAndLostAck(t *testing.T) {
 	_ = sqlDB.Close()
 
 	// Reopen database after simulated crash/restart with the ONE authoritative eventoutbox.Outbox consumer.
-	sqlDB2, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("reopen db: %v", err)
-	}
-	defer func() { _ = sqlDB2.Close() }()
+	sqlDB2 := testdbfixture.OpenPath(t, dbPath)
 	hub := &ackLossHub{
 		inner:         events.NewMemoryHub(),
 		failFirstFind: true,
