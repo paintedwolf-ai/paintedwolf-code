@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 6e64af8a3bfdc9964efc32c28dd1597ace34b6bc277a0c6be641e2967973e085
+DDL SHA-256 2c95d2e50f286df8e45efca48d835e68d119a9e43f3ca8b9b2276087f60a9e38
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -15,7 +15,7 @@ Record relations are read-only virtual tables over host records, one per entry i
 ## snapshot
 
 ```sql
-CREATE TABLE snapshot(schema_version INTEGER NOT NULL, snapshot_id TEXT NOT NULL PRIMARY KEY, root TEXT NOT NULL);
+CREATE TABLE snapshot(schema_version INTEGER NOT NULL, snapshot_id TEXT NOT NULL PRIMARY KEY, root TEXT NOT NULL, generated_at TEXT, refreshing INTEGER);
 ```
 
 ## capabilities
@@ -295,6 +295,12 @@ CREATE TABLE git_refs(name TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, sha TE
 CREATE TABLE git_status(path TEXT NOT NULL PRIMARY KEY, index_status TEXT NOT NULL, worktree_status TEXT NOT NULL, has_editor_draft INTEGER NOT NULL);
 ```
 
+## git_worktree
+
+```sql
+CREATE TABLE git_worktree(branch TEXT NOT NULL, base_branch TEXT NOT NULL, ahead_of_base INTEGER NOT NULL, behind_base INTEGER NOT NULL);
+```
+
 ## howl.investigations
 
 ```sql
@@ -382,7 +388,7 @@ CREATE TABLE source_diff(hunk INTEGER NOT NULL, old_line INTEGER, new_line INTEG
 ## records.workers
 
 ```sql
-CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, agent_type TEXT, scope_mode TEXT, role TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, brief TEXT, started_at TEXT NOT NULL, ended_at TEXT);
+CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, agent_type TEXT, role TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, workspace_state TEXT, about TEXT, parked_reason TEXT, parked_until TEXT, latest_task_id TEXT, child_session_id TEXT, blueprint_path TEXT, unread_messages INTEGER NOT NULL, attention_rank INTEGER, started_at TEXT NOT NULL, updated_at TEXT NOT NULL, ended_at TEXT);
 ```
 
 ## records.worker_rounds
@@ -391,16 +397,34 @@ CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, ag
 CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER NOT NULL, seq INTEGER NOT NULL, agent_type TEXT, scope_mode TEXT, from_actor TEXT NOT NULL, text TEXT, settled INTEGER NOT NULL, changed INTEGER NOT NULL, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to INTEGER, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 ```
 
+## records.worker_reports
+
+```sql
+CREATE TABLE worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, declared_leg_status TEXT, report_evaluated INTEGER NOT NULL, hint_code TEXT, brief TEXT, suggested_next_task TEXT, objectives_met TEXT, remaining_risk TEXT, findings TEXT, finding_dispositions TEXT, coverage_gaps TEXT, coverage_review TEXT, cited_urls TEXT, cited_results TEXT, evidence_obligations TEXT, verification TEXT, grounding TEXT, policy_feedback TEXT, workspace_dirty INTEGER, mutation_tools TEXT, survey_tools TEXT, receipt_count INTEGER, failure TEXT, error TEXT);
+```
+
+## records.worker_paths
+
+```sql
+CREATE TABLE worker_paths(task_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(task_id,root_id,path,kind));
+```
+
+## records.path_reservations
+
+```sql
+CREATE TABLE path_reservations(path TEXT NOT NULL, task_id TEXT NOT NULL, leg_label TEXT, PRIMARY KEY(path,task_id));
+```
+
 ## records.overlay_paths
 
 ```sql
-CREATE TABLE overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, conflict INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
+CREATE TABLE overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, renamed_from TEXT, added INTEGER, deleted INTEGER, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
 ```
 
 ## records.shared_findings
 
 ```sql
-CREATE TABLE shared_findings(finding_id TEXT NOT NULL PRIMARY KEY, seq INTEGER NOT NULL, worker_id TEXT, agent TEXT, summary TEXT NOT NULL, body TEXT NOT NULL, ref TEXT, created_at TEXT NOT NULL);
+CREATE TABLE shared_findings(finding_id TEXT NOT NULL PRIMARY KEY, seq INTEGER NOT NULL, worker_id TEXT, summary TEXT NOT NULL, body TEXT, ref TEXT NOT NULL, created_at TEXT NOT NULL);
 ```
 
 ## records.review_runs
@@ -515,4 +539,124 @@ CREATE TABLE command_results(rerun_key TEXT NOT NULL PRIMARY KEY, command TEXT N
 
 ```sql
 CREATE TABLE endpoint_readiness(target TEXT NOT NULL, protocol TEXT NOT NULL, method TEXT NOT NULL, probe_generation TEXT NOT NULL, ready INTEGER NOT NULL, status INTEGER, observed_at TEXT, PRIMARY KEY(target,protocol,method,probe_generation));
+```
+
+## records.costs
+
+```sql
+CREATE TABLE costs(part TEXT NOT NULL PRIMARY KEY, estimated_nano_usd INTEGER NOT NULL, prompt_tokens INTEGER NOT NULL, completion_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL, cache_write_tokens INTEGER NOT NULL, cache_savings_nano_usd INTEGER, cache_unpriced_tokens INTEGER, task_count INTEGER, estimate_coverage TEXT, unpriced_tokens INTEGER, unknown_calls INTEGER, unknown_charged_calls INTEGER, host_measured_tokens INTEGER);
+```
+
+## records.cost_pricing
+
+```sql
+CREATE TABLE cost_pricing(source TEXT NOT NULL PRIMARY KEY, priced_at TEXT);
+```
+
+## records.workflows
+
+```sql
+CREATE TABLE workflows(id TEXT NOT NULL, source TEXT NOT NULL, version TEXT, name TEXT, summary TEXT, trigger TEXT, topology TEXT, initial_posture TEXT, requires_agent INTEGER, requires_repo INTEGER, supports_blueprints INTEGER, report_enabled INTEGER, phases TEXT, presets TEXT, request TEXT, parameters TEXT, PRIMARY KEY(source,id));
+```
+
+## records.workflow_run_details
+
+```sql
+CREATE TABLE workflow_run_details(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL, current_phase TEXT, parent_run_id TEXT, revision INTEGER NOT NULL, pause_reason TEXT, attach_policy TEXT, blueprint_path TEXT, start_message_id TEXT, end_message_id TEXT, failure_code TEXT, failure_phase TEXT, failure_stage TEXT, failure_retryable INTEGER, failure_message TEXT);
+```
+
+## records.workflow_phases
+
+```sql
+CREATE TABLE workflow_phases(run_id TEXT NOT NULL, phase_id TEXT NOT NULL, ordinal INTEGER NOT NULL, is_current INTEGER NOT NULL, terminal INTEGER NOT NULL, next_phase TEXT, human_approval INTEGER NOT NULL, advances_automatically INTEGER NOT NULL, PRIMARY KEY(run_id,phase_id));
+```
+
+## records.secrets
+
+```sql
+CREATE TABLE secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, variable TEXT, purpose TEXT, scope TEXT NOT NULL, chat_title TEXT, chat_deleted INTEGER NOT NULL, origin TEXT NOT NULL, custody TEXT, format TEXT, entropy_bits INTEGER, state TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);
+```
+
+## records.tasks
+
+```sql
+CREATE TABLE tasks(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id TEXT, state TEXT NOT NULL, sub_state TEXT, outcome TEXT, result_ref TEXT, accounted INTEGER, started_seq INTEGER NOT NULL, settled_seq INTEGER, current_attempt INTEGER, running_ms INTEGER);
+```
+
+## records.events
+
+```sql
+CREATE TABLE events(seq INTEGER NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NULL, task_id TEXT, requirement_id TEXT, task_outcome TEXT, requirement_state TEXT, reason TEXT, PRIMARY KEY(epoch,seq));
+```
+
+## records.requirements
+
+```sql
+CREATE TABLE requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id TEXT, subject TEXT, target TEXT, state TEXT NOT NULL, reason TEXT, same_generation INTEGER);
+```
+
+## records.worker_details
+
+```sql
+CREATE TABLE worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, worker TEXT NOT NULL, round INTEGER NOT NULL, label TEXT, brief TEXT, parent_worker_id TEXT, review_of TEXT, root_id TEXT, workflow_run_id TEXT, workflow_phase TEXT, workflow_work_id TEXT, spawn_reason TEXT, execution_target TEXT, runner_id TEXT, disposition TEXT, shelve_reason TEXT, turns INTEGER NOT NULL, tool_calls INTEGER NOT NULL, turn_tool_calls INTEGER, turn_tools_done INTEGER, turn_tools TEXT, turn_started_at TEXT, context_usage TEXT, started_at TEXT, completed_at TEXT);
+```
+
+## records.scan_details
+
+```sql
+CREATE TABLE scan_details(id TEXT NOT NULL PRIMARY KEY, root_id TEXT, categories TEXT, finding_count INTEGER, group_count INTEGER);
+```
+
+## records.decision_details
+
+```sql
+CREATE TABLE decision_details(id TEXT NOT NULL PRIMARY KEY, question TEXT NOT NULL, options TEXT, blocker_class TEXT, artifact_ids TEXT, retry_of TEXT);
+```
+
+## records.workspaces
+
+```sql
+CREATE TABLE workspaces(workspace_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, state TEXT NOT NULL, restorable INTEGER NOT NULL, origin_id TEXT, created_seq INTEGER NOT NULL);
+```
+
+## records.workspace_origins
+
+```sql
+CREATE TABLE workspace_origins(origin_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, result_ref TEXT, manifest_digest TEXT, root_ids TEXT);
+```
+
+## records.included_results
+
+```sql
+CREATE TABLE included_results(workspace_id TEXT NOT NULL, result_ref TEXT NOT NULL, task_id TEXT, how TEXT NOT NULL, PRIMARY KEY(workspace_id,result_ref));
+```
+
+## records.promotion_order
+
+```sql
+CREATE TABLE promotion_order(overlay_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, position INTEGER, order_kind TEXT, "after" TEXT, blocked_by TEXT, promotable INTEGER NOT NULL);
+```
+
+## records.overlay_overlaps
+
+```sql
+CREATE TABLE overlay_overlaps(root_id TEXT NOT NULL, path TEXT NOT NULL, overlay_count INTEGER NOT NULL, PRIMARY KEY(root_id,path));
+```
+
+## records.overlay_conflicts
+
+```sql
+CREATE TABLE overlay_conflicts(overlay_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, preview TEXT NOT NULL, preview_id TEXT, PRIMARY KEY(overlay_id,root_id,path));
+```
+
+## records.elapsed
+
+```sql
+CREATE TABLE elapsed(ms INTEGER NOT NULL);
+```
+
+## records.calendar
+
+```sql
+CREATE TABLE calendar(seq INTEGER NOT NULL, epoch TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, weekday TEXT NOT NULL, is_weekday INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL);
 ```

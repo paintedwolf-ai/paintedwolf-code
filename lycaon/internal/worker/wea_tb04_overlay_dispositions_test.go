@@ -717,10 +717,13 @@ func TestWEATB04_W09_MultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing
 			"tb04-plan-1": {Worker: "w-one", Handle: "r-plan-1"},
 			"tb04-plan-2": {Worker: "w-two", Handle: "r-plan-2"},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
+		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Sources{
+			Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) {
+				snap, ok := previews[jobID]
+				return snap, ok
+			},
+			Latest: latest,
+		}).Wire()
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("disjoint overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
 		}
@@ -780,10 +783,13 @@ func TestWEATB04_W09_MultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing
 			"tb04-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
 			"tb04-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
+		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Sources{
+			Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) {
+				snap, ok := previews[jobID]
+				return snap, ok
+			},
+			Latest: latest,
+		}).Wire()
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("overlapping overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
 		}

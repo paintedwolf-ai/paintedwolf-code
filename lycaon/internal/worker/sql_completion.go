@@ -119,7 +119,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		}); err != nil {
 			return JobCompletion{}, err
 		}
-		if err := appendWorkerCompletionEventsTx(ctx, tx, id, resultID, result.Status, overlayPath != "", mergeStatus); err != nil {
+		if err := appendWorkerCompletionEventsTx(ctx, tx, id, resultID, result.Status, overlayPath != "" || mergeStatus == api.WorkerMergeStatusPending, mergeStatus); err != nil {
 			return JobCompletion{}, err
 		}
 	}

@@ -149,6 +149,12 @@ var requirementKinds = map[string]RequirementKindSpec{
 		Roles:          []string{"coordinator"},
 		DeclaredInputs: []string{"worker_jobs", "worker_result_dispositions"},
 	},
+	"dependency": {
+		Kind:           "dependency",
+		PermissionKind: recordrelations.CoordinationKind,
+		Roles:          []string{"coordinator", "worker"},
+		DeclaredInputs: []string{"worker_jobs", "worker_prerequisites", "worker_rounds", "worker_results"},
+	},
 }
 
 // hostPlans lists the catalog-owned host plans.

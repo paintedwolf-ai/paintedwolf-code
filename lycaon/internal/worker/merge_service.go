@@ -129,8 +129,9 @@ type MergeService struct {
 	Accounted func(sessionID string, jobIDs []string)
 	// Lanes keeps a worker's lane through landing and rejection; its next
 	// round refreshes or resets it.
-	Lanes   *WorkerLanes
-	reviews checkpointReviews
+	Lanes    *WorkerLanes
+	reviews  checkpointReviews
+	previews previewRecords
 }
 
 // PreviewForSession assesses one overlay without changing state.
@@ -210,6 +211,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	out.Status = api.WorkerMergeStatusPending
 	s.attachSourceEvidence(ctx, task, &out)
 	s.reviews.replace(jobID, assessment.checkpointPreview)
+	s.previews.record(jobID, assessment)
 	s.recordPromoteOutput(sessionID, jobID, &out)
 	return out, nil
 }

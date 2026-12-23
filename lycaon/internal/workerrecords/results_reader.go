@@ -22,8 +22,8 @@ type WorkerResultRow struct {
 	Round           int64
 	SummaryStatus   string
 	ResultID        string
-	HasOverlay      bool
-	ResultRef       string // worker_results.id when workspace_overlay_id is non-NULL; empty otherwise
+	HasChanges      bool   // the round left changes under its result, however the host stores them
+	ResultRef       string // worker_results.id when HasChanges; empty otherwise
 	Accounted       bool   // worker_result_dispositions.accounted_at IS NOT NULL
 	MergeStatus     string
 	ChangeState     string
@@ -48,11 +48,20 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 	if actorSessionID == "" {
 		return nil, nil
 	}
-	scopeCol := "j.parent_session_id"
+	where := `j.parent_session_id = ?`
 	if isWorker {
-		scopeCol = "j.child_session_id"
+		where = `j.child_session_id = ?`
 	}
-	query := fmt.Sprintf(`
+	args := []any{actorSessionID}
+	if id := strings.TrimSpace(jobID); id != "" {
+		where += ` AND j.id = ?`
+		args = append(args, id)
+	}
+	return queryWorkerResults(ctx, tx, where, args...)
+}
+
+func queryWorkerResults(ctx context.Context, tx *sql.Tx, where string, args ...any) ([]WorkerResultRow, error) {
+	query := `
 		SELECT
 			j.id,
 			COALESCE(w.id, ''),
@@ -69,7 +78,8 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 				END
 			) AS summary_status,
 			COALESCE(r.id, ''),
-			CASE WHEN j.workspace_overlay_id IS NOT NULL AND j.workspace_overlay_id != '' THEN 1 ELSE 0 END AS has_overlay,
+			CASE WHEN COALESCE(j.workspace_overlay_id, '') != '' OR COALESCE(rd.checkpoint_id, '') != ''
+				OR COALESCE(j.merge_status, '') NOT IN ('', 'aborted') THEN 1 ELSE 0 END AS has_changes,
 			CASE WHEN disp.accounted_at IS NOT NULL AND disp.accounted_at != '' THEN 1 ELSE 0 END AS accounted,
 			COALESCE(j.merge_status, ''),
 			COALESCE(disp.change_state, ''),
@@ -85,14 +95,8 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 		LEFT JOIN workers w ON w.id = rd.worker_id
 		LEFT JOIN worker_results r ON r.worker_job_id = j.id
 		LEFT JOIN worker_result_dispositions disp ON disp.result_id = r.id
-		WHERE %s = ?`, scopeCol)
-	args := []any{actorSessionID}
-	if id := strings.TrimSpace(jobID); id != "" {
-		query += ` AND j.id = ?`
-		args = append(args, id)
-	}
-	query += ` ORDER BY j.created_at ASC, j.id ASC`
-
+		WHERE ` + where + `
+		ORDER BY j.created_at ASC, j.id ASC`
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read worker results: %w", err)
@@ -102,7 +106,7 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 	var out []WorkerResultRow
 	for rows.Next() {
 		var row WorkerResultRow
-		var hasOverlay, accounted int
+		var hasChanges, accounted int
 		var checkpointID, accountedAt string
 		if err := rows.Scan(
 			&row.JobID,
@@ -113,7 +117,7 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 			&row.Round,
 			&row.SummaryStatus,
 			&row.ResultID,
-			&hasOverlay,
+			&hasChanges,
 			&accounted,
 			&row.MergeStatus,
 			&row.ChangeState,
@@ -127,8 +131,8 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 		); err != nil {
 			return nil, fmt.Errorf("scan worker result row: %w", err)
 		}
-		row.HasOverlay = hasOverlay != 0
-		if row.HasOverlay && row.ResultID != "" {
+		row.HasChanges = hasChanges != 0
+		if row.HasChanges && row.ResultID != "" {
 			row.ResultRef = row.ResultID
 		}
 		row.Accounted = accounted != 0

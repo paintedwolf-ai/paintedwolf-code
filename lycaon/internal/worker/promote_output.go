@@ -213,6 +213,7 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	}
 	for _, update := range updates {
 		s.reviews.replace(update.JobID, nil)
+		s.previews.drop(update.JobID)
 	}
 	s.clearReconcilePaths(sessionID)
 	if err := s.teardownBranch(ctx, task); err != nil {

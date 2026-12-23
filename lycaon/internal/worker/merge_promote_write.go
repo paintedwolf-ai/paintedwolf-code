@@ -41,6 +41,7 @@ func (s *MergeService) recordPromoteOutput(sessionID, jobID string, out *api.Wor
 	}
 	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
 		s.reviews.replace(jobID, nil)
+		s.previews.drop(jobID)
 	}
 	if s.Reconcile == nil {
 		return

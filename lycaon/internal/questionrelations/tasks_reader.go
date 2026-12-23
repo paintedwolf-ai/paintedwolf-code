@@ -61,6 +61,14 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 	if err != nil {
 		return nil, err
 	}
+	if rc.isWorker() {
+		// A worker follows its own dependency rows to the tasks they name.
+		producers, err := workerrecords.ReadDeclaredProducersTx(ctx, rc.Tx, sessionID, jobIDFilter)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, producers...)
+	}
 	now := rc.nowUTC()
 	out := make([]recordrelations.TasksRow, 0, len(results))
 	for _, r := range results {

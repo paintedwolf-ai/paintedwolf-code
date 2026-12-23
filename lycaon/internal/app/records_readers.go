@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type recordsReadTxDB interface {
@@ -24,7 +28,7 @@ type recordsScaffoldVarsSource interface {
 // computed question, detail, and time relations onto recordrelations.Readers
 // using the pinned reach, a read-only SQLite snapshot transaction, and real
 // host guard facts (WorkerCycleIsIdle and scaffoldvars.HasPendingUserInput).
-func newHostRecordReadersFactory(database recordsReadTxDB, workflows recordsScaffoldVarsSource) func(recordrelations.Reach) *recordrelations.Readers {
+func newHostRecordReadersFactory(database recordsReadTxDB, workflows recordsScaffoldVarsSource, results resultrelations.Sources) func(recordrelations.Reach) *recordrelations.Readers {
 	if database == nil {
 		return nil
 	}
@@ -55,6 +59,22 @@ func newHostRecordReadersFactory(database recordsReadTxDB, workflows recordsScaf
 				Release: func() { _ = tx.Rollback() },
 			}, nil
 		})
+		if results.Tasks != nil {
+			resultrelations.Bind(readers, results, reach)
+		}
 		return readers
+	}
+}
+
+// resultSources names the services that answer for workers' results.
+func (b *serveBuilder) resultSources() resultrelations.Sources {
+	return resultrelations.Sources{
+		Database: b.storage.Database,
+		Tasks:    b.workerRuntime.Tasks,
+		Roots: func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
+			return worker.TaskRootRefs(ctx, task, b.storage.Projects)
+		},
+		Plan:    b.sessions.Manager.Promotion.Plan,
+		Preview: b.worker.merge.PreviewFindings,
 	}
 }
