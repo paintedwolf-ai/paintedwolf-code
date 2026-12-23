@@ -5,7 +5,7 @@ import (
 	"modernc.org/sqlite/vtab"
 )
 
-var indexedColumns = [...]string{"callee_id", "caller_id", "callee", "path", "manifest_path"}
+var indexedColumns = [...]string{"callee_id", "caller_id", "callee", "path"}
 
 type table struct {
 	m   *Module

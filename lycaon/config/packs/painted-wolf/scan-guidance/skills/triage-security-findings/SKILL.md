@@ -15,4 +15,4 @@ metadata:
 6. Once a post-fix scan exists, compare it against the baseline{% if profile_has_scan_compare %} with `scan_compare` for introduced and resolved findings{% endif %}.{% if profile_has_scan_query %} Prefer the host's comparison buckets over manually diffing two `scan_query` result sets.{% endif %} If no later scan has landed yet, say so and stop — asking for one is the coordinator's call, not a finding.
 7. Cite scan evidence and exact source locations. Report failed, running, truncated, or unavailable scans as limitations; none means clean only when a complete scan establishes it.
 
-See [scan triage routing](references/scan-triage-routing.md) for ids, pagination, comparison, and stopping rules.{% if can_run.sqlite3 %} See [dependency reach](references/dependency-reach.md) to find the code that uses the package a dependency finding names.{% endif %}
+See [scan triage routing](references/scan-triage-routing.md) for ids, pagination, comparison, and stopping rules.
