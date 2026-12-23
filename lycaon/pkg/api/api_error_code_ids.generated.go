@@ -1493,6 +1493,53 @@ func ApiErrorCodeAttachmentRefusalValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeUnsupportedAttachment, ApiErrorCodeAttachmentTooLarge, ApiErrorCodeAttachmentUndecodable, ApiErrorCodeAttachmentNotFound, ApiErrorCodeAttachmentUnavailable}
 }
 
+// IsDatabaseCommitUnsettled reports whether the value is in the
+// database_commit_unsettled group: The host may have saved a database change
+// despite the failed response.
+func (v ApiErrorCode) IsDatabaseCommitUnsettled() bool {
+	switch v {
+	case ApiErrorCodeInternalError, ApiErrorCodeDatabaseCommitUnconfirmed:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeDatabaseCommitUnsettledValues returns the database_commit_unsettled group in vocab order.
+func ApiErrorCodeDatabaseCommitUnsettledValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeInternalError, ApiErrorCodeDatabaseCommitUnconfirmed}
+}
+
+// IsDatabaseFailure reports whether the value is in the database_failure
+// group: Why the host could not complete a chat database request.
+func (v ApiErrorCode) IsDatabaseFailure() bool {
+	switch v {
+	case ApiErrorCodeDatabaseAccessChanged, ApiErrorCodeDatabaseBusy, ApiErrorCodeDatabaseLimitReached, ApiErrorCodeDatabaseDamaged, ApiErrorCodeDatabaseCommitUnconfirmed, ApiErrorCodeDatabaseUnreadable:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeDatabaseFailureValues returns the database_failure group in vocab order.
+func ApiErrorCodeDatabaseFailureValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeDatabaseAccessChanged, ApiErrorCodeDatabaseBusy, ApiErrorCodeDatabaseLimitReached, ApiErrorCodeDatabaseDamaged, ApiErrorCodeDatabaseCommitUnconfirmed, ApiErrorCodeDatabaseUnreadable}
+}
+
+// IsDatabaseReceiptRefusal reports whether the value is in the
+// database_receipt_refusal group: The host refused a receipt check for a
+// reason that settles the operation.
+func (v ApiErrorCode) IsDatabaseReceiptRefusal() bool {
+	switch v {
+	case ApiErrorCodeIdempotencyConflict, ApiErrorCodeInvalidRequest:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeDatabaseReceiptRefusalValues returns the database_receipt_refusal group in vocab order.
+func ApiErrorCodeDatabaseReceiptRefusalValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeIdempotencyConflict, ApiErrorCodeInvalidRequest}
+}
+
 // IsDocumentCommandUnsettled reports whether the value is in the
 // document_command_unsettled group: The document command stays queued until
 // replay confirms its outcome.

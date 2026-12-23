@@ -484,6 +484,22 @@
           "attachment_not_found",
           "attachment_unavailable"
         ],
+        "database_commit_unsettled": [
+          "internal_error",
+          "database_commit_unconfirmed"
+        ],
+        "database_failure": [
+          "database_access_changed",
+          "database_busy",
+          "database_limit_reached",
+          "database_damaged",
+          "database_commit_unconfirmed",
+          "database_unreadable"
+        ],
+        "database_receipt_refusal": [
+          "idempotency_conflict",
+          "invalid_request"
+        ],
         "document_command_unsettled": [
           "internal_error",
           "rate_limited",
