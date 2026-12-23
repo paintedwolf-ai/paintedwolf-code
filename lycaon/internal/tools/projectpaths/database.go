@@ -1,6 +1,7 @@
 package projectpaths
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/url"
@@ -126,6 +127,9 @@ func DatabaseAddress(p *ProgramPaths, word string) bool {
 	if _, ok := DatabasePath(p, word); ok {
 		return true
 	}
+	if p.context.Host.DatabaseFault != nil && faultedAddress(word) {
+		return true
+	}
 	decoded, uri := databaseURI(word)
 	if !uri {
 		return false
@@ -141,11 +145,19 @@ func DatabaseAddress(p *ProgramPaths, word string) bool {
 	return false
 }
 
+// faultedAddress recognizes a database address without the namespace, which a
+// chat whose databases could not be read does not have.
+func faultedAddress(word string) bool {
+	name, ok := strings.CutPrefix(word, "@")
+	name, _, _ = strings.Cut(filepath.ToSlash(name), "/")
+	return ok && workspace.NamespaceName(name)
+}
+
 func DatabaseOperand(p *ProgramPaths, operand string) (string, workspace.Entry, error) {
 	path, managed := DatabasePath(p, operand)
 	tc := p.ToolContext()
 	if !managed {
-		return "", workspace.Entry{}, shell.ErrUnmanagedOperand
+		return "", workspace.Entry{}, cmp.Or(tc.Host.DatabaseFault, shell.ErrUnmanagedOperand)
 	}
 	name, err := workspace.ManagedName(tc.Host.Databases.Namespace(), path)
 	if err != nil {

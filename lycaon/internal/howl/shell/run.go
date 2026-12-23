@@ -182,6 +182,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		for o := range p.Writes {
 			s.tempDefined = s.tempDefined || p.DDL && o.DB == "temp"
 		}
+		s.tempFilled = s.tempFilled || s.fillsTemp(p)
 		return s.executePlan(ctx, p)
 	})
 	if err == nil {

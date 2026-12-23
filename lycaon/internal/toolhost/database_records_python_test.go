@@ -194,7 +194,7 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			cmdStop := DatabaseStop(c.reason, c.err, shell.Result{Status: 1})
+			cmdStop := projectpaths.DatabaseStop(c.reason, c.err, shell.Result{Status: 1})
 			if rel, ok := shell.RecoveryTarget(c.reason, c.err); ok {
 				cmdStop.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, f.Boundary, &recEntry, rel)
 			}

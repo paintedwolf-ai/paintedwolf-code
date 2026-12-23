@@ -146,6 +146,9 @@ func NewProgramPaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.T
 	if f := tc.Host.Databases; f != nil && cwd == "$"+f.Namespace() {
 		cwd = DatabaseDir(tc)
 	}
+	if name, ok := strings.CutPrefix(cwd, "$"); tc.Host.DatabaseFault != nil && (faultedAddress(cwd) || ok && faultedAddress("@"+name)) {
+		return nil, databaseFault(tc.Host.DatabaseFault, cwd)
+	}
 	if dir, managed, err := p.DatabaseDirectory(ctx, cwd); managed {
 		if err != nil {
 			return nil, callCwdReject(ctx, policycode.CwdOutOfScope, cwd, err)

@@ -2,9 +2,11 @@ package toolcontext
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -123,7 +125,10 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 			return tools.ToolContext{}, err
 		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
-		tctx.Host.Databases = m.workspace.DatabaseFrame(ctx, sess, tctx.ProfileID())
+		tctx.Host.Databases, err = m.workspace.DatabaseFrame(ctx, sess, tctx.ProfileID())
+		if err != nil && !errors.Is(err, workspace.ErrUnavailable) {
+			tctx.Host.DatabaseFault = err
+		}
 		tctx.Host.BindRecords = m.recordBinding(sess)
 	}
 	m.attachRepoSizeFact(ctx, &tctx)

@@ -46,6 +46,7 @@ type session struct {
 	prefix                       string
 	progress                     progress
 	tempDefined                  bool
+	tempFilled                   bool
 	pending                      []pendingOutput
 	changes, rowID               int64
 	reader                       *Cursor

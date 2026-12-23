@@ -250,3 +250,33 @@ func TestMeterWithClockEnforcesInjectedDeadline(t *testing.T) {
 	}
 	checkUnmetered(t, c)
 }
+
+// A limit explains only a statement it stopped. One that failed or finished by
+// itself keeps its result, however late the limit is noticed.
+func TestMeterKeepsAStatementsOwnResult(t *testing.T) {
+	c := connection(t, sqlite.NewPrivateDriver())
+	testutil.FailErr(t, "apply limits", Limits(c))
+	own := errors.New("the statement's own error")
+	for _, want := range []error{nil, own} {
+		fire := make(chan time.Time, 1)
+		err := MeterWithClock(t.Context(), c, StatementDeadline, func(time.Duration) (<-chan time.Time, func()) {
+			return fire, func() {}
+		}, func(ctx context.Context) error {
+			fire <- time.Time{}
+			<-ctx.Done()
+			return want
+		})
+		if !errors.Is(err, want) || errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("late deadline = %v, want %v", err, want)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		err = Meter(ctx, c, StatementDeadline, func(context.Context) error {
+			cancel()
+			return want
+		})
+		if !errors.Is(err, want) || errors.Is(err, context.Canceled) {
+			t.Errorf("late cancellation = %v, want %v", err, want)
+		}
+	}
+	checkUnmetered(t, c)
+}

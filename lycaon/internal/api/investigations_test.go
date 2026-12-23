@@ -79,7 +79,8 @@ func databaseFixture(t *testing.T) (*workerHistoryTestEnv, string, func(sid, sql
 		testutil.FailErr(t, "profile", err)
 		frozen, _, err := policy.FreezeCommandProfile(sandbox.WithSessionID(ctx, sid), profile)
 		testutil.FailErr(t, "freeze actor profile", err)
-		f := host.Workspace.DatabaseFrame(frozen, sess, profile)
+		f, err := host.Workspace.DatabaseFrame(frozen, sess, profile)
+		testutil.FailErr(t, "database frame", err)
 		if f == nil || len(f.Entries()) != 1 {
 			t.Fatal("missing actor frame", profile)
 		}
@@ -266,7 +267,8 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	profile, err := host.Profiles.PromptToolProfile(ctx, sess)
 	testutil.FailErr(t, "worker profile", err)
 	active := workercontext.WithJob(ctx, id)
-	frame := host.Workspace.DatabaseFrame(active, sess, profile)
+	frame, err := host.Workspace.DatabaseFrame(active, sess, profile)
+	testutil.FailErr(t, "database frame", err)
 	if frame == nil || len(frame.Entries()) != 1 {
 		t.Fatal("missing worker frame")
 	}
@@ -308,7 +310,7 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	}
 	// Settlement retires the active writer. Only the reviewed source remains.
 	denied(ctx)
-	if host.Workspace.DatabaseFrame(ctx, sess, profile) != nil {
+	if f, _ := host.Workspace.DatabaseFrame(ctx, sess, profile); f != nil {
 		t.Fatal("settled job retained command authority")
 	}
 	settled, found, err := e.tasks.ReadTask(ctx, id)
@@ -335,10 +337,11 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	_, err = e.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "runner", ExecutionTarget: wire.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim replacement", err)
 	denied(ctx)
-	if host.Workspace.DatabaseFrame(active, sess, profile) != nil {
+	if f, _ := host.Workspace.DatabaseFrame(active, sess, profile); f != nil {
 		t.Fatal("old job acquired replacement frame")
 	}
-	renewed := host.Workspace.DatabaseFrame(workercontext.WithJob(ctx, next), sess, profile)
+	renewed, err := host.Workspace.DatabaseFrame(workercontext.WithJob(ctx, next), sess, profile)
+	testutil.FailErr(t, "database frame", err)
 	if renewed == nil || len(renewed.Entries()) != 1 || renewed.Entries()[0].Key == keys[0] {
 		t.Fatal("replacement reused old authority")
 	}
@@ -369,7 +372,8 @@ func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {
 		t.Helper()
 		current, err := e.store.Sessions.Get(ctx, sess.ID)
 		testutil.FailErr(t, "refresh child", err)
-		f := host.Workspace.DatabaseFrame(ctx, current, profile)
+		f, err := host.Workspace.DatabaseFrame(ctx, current, profile)
+		testutil.FailErr(t, "database frame", err)
 		if f == nil || len(f.Entries()) != 1 {
 			t.Fatal("missing worker assignment")
 		}
@@ -392,7 +396,7 @@ func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {
 	first := capture(true)
 	_, err = e.store.Sessions.SetMode(ctx, parent.ID, wire.SessionModeAsk)
 	testutil.FailErr(t, "parent ask", err)
-	if host.Workspace.DatabaseFrame(ctx, sess, profile) != nil {
+	if f, _ := host.Workspace.DatabaseFrame(ctx, sess, profile); f != nil {
 		t.Fatal("stale root mode accepted for admission")
 	}
 	deny(first)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -243,12 +244,14 @@ func TestDatabaseRoutesNeverBlameTheRequestForAFailedRead(t *testing.T) {
 				continue
 			}
 			reached = true
-			if got.Code == http.StatusBadRequest || got.Code == http.StatusNotFound {
+			var failure wire.ErrorResponse
+			testutil.FailErr(t, "decode failure", json.Unmarshal(got.Body.Bytes(), &failure))
+			if got.Code != http.StatusServiceUnavailable || failure.Code != wire.ApiErrorCodeDatabaseUnreadable {
 				t.Errorf("%s %s: %d %s", fault.name, request.name, got.Code, got.Body.String())
 			}
 		}
 		if !reached {
-			t.Logf("%s changed no answer", fault.name)
+			t.Errorf("%s changed no answer", fault.name)
 		}
 	}
 }
@@ -306,5 +309,107 @@ func TestInvestigationTransferKeepsALateFailure(t *testing.T) {
 			}
 			cancel()
 		}
+	}
+}
+
+// A restore that this database cannot give is an answer about the request,
+// not a failure of the host.
+func TestDatabaseRestoreRefusalIsNotAHostFailure(t *testing.T) {
+	const kept = "CREATE TABLE parent(id INTEGER PRIMARY KEY); INSERT INTO parent VALUES(1);"
+	for name, script := range map[string]string{
+		"nothing to restore": kept,
+		"orphaned rows":      kept + "CREATE TABLE child(p INTEGER REFERENCES parent(id)); UPDATE parent SET id=2; INSERT INTO child VALUES(2);",
+	} {
+		e, root, exec := databaseFixture(t)
+		_, err := exec(e.sessionID, script, false)
+		testutil.FailErr(t, "seed", err)
+		var databases wire.SessionDatabases
+		operations := databaseOperations(t)
+		listed := sendDatabaseRequest(t, t.Context(), e, operations["listSessionDatabases"], databaseRequest{})
+		testutil.FailErr(t, "decode", json.Unmarshal(listed.Body.Bytes(), &databases))
+		request := wire.DatabaseArchiveRequest{Action: "restore", Mode: "inspect", RootID: root, Generation: databases.Entries[0].Generation, OperationID: uuid.NewString()}
+		got := sendDatabaseRequest(t, t.Context(), e, operations["reviewSessionDatabaseArchive"], databaseRequest{body: request})
+		if got.Code == http.StatusOK {
+			var reviewed wire.DatabaseArchiveResult
+			testutil.FailErr(t, "decode", json.Unmarshal(got.Body.Bytes(), &reviewed))
+			request.Mode, request.Digest = "apply", reviewed.Digest
+			got = sendDatabaseRequest(t, t.Context(), e, operations["reviewSessionDatabaseArchive"], databaseRequest{body: request})
+		}
+		if got.Code < http.StatusBadRequest || got.Code >= http.StatusInternalServerError {
+			t.Errorf("%s: %d %s", name, got.Code, got.Body.String())
+		}
+	}
+}
+
+// cutContext is canceled at the given check of its state.
+type cutContext struct {
+	context.Context
+	cancel context.CancelFunc
+	left   *atomic.Int64
+}
+
+func (c cutContext) Err() error {
+	if c.left.Add(-1) < 0 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+// A request may be interrupted at any point. Once its change is saved, the
+// answer is a success or says that the change may be saved.
+func TestDatabaseAnswerNeverDeniesASavedChange(t *testing.T) {
+	e, root, exec := databaseFixture(t)
+	operations := databaseOperations(t)
+	generation := func() int64 {
+		t.Helper()
+		var databases wire.SessionDatabases
+		got := sendDatabaseRequest(t, t.Context(), e, operations["listSessionDatabases"], databaseRequest{})
+		testutil.FailErr(t, "decode", json.Unmarshal(got.Body.Bytes(), &databases))
+		if len(databases.Entries) != 1 {
+			t.Fatalf("list %s", got.Body.String())
+		}
+		return databases.Entries[0].Generation
+	}
+	// restore approves a restore that is cut at one check, and returns how
+	// many checks were left.
+	restore := func(cut int64) int64 {
+		t.Helper()
+		_, err := exec(e.sessionID, "UPDATE tasks SET i=i+1", false)
+		testutil.FailErr(t, "change", err)
+		before := generation()
+		request := wire.DatabaseArchiveRequest{Action: "restore", Mode: "inspect", RootID: root, Generation: before, OperationID: uuid.NewString()}
+		reviewed := sendDatabaseRequest(t, t.Context(), e, operations["reviewSessionDatabaseArchive"], databaseRequest{body: request})
+		var review wire.DatabaseArchiveResult
+		testutil.FailErr(t, "decode", json.Unmarshal(reviewed.Body.Bytes(), &review))
+		if reviewed.Code != http.StatusOK {
+			t.Fatalf("review %d %s", reviewed.Code, reviewed.Body.String())
+		}
+		request.Mode, request.Digest = "apply", review.Digest
+		parent, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ctx := cutContext{parent, cancel, new(atomic.Int64)}
+		ctx.left.Store(cut)
+		got := sendDatabaseRequest(t, ctx, e, operations["reviewSessionDatabaseArchive"], databaseRequest{body: request})
+		var failure wire.ErrorResponse
+		if got.Code != http.StatusOK && got.Body.Len() > 0 {
+			testutil.FailErr(t, "decode", json.Unmarshal(got.Body.Bytes(), &failure))
+		}
+		if generation() != before && got.Code != http.StatusOK && failure.Code != wire.ApiErrorCodeDatabaseCommitUnconfirmed {
+			t.Errorf("cut at check %d: the restore was saved, and the answer is %d %s", cut, got.Code, got.Body.String())
+		}
+		return ctx.left.Load()
+	}
+	const plenty = 1 << 40
+	checks := plenty - restore(plenty)
+	if checks <= 0 {
+		t.Fatal("the request never checks its context")
+	}
+	for cut := checks; cut >= 0; {
+		restore(cut)
+		if checks-cut < 40 {
+			cut--
+			continue
+		}
+		cut -= max(1, checks/40)
 	}
 }

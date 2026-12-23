@@ -39,17 +39,12 @@ func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.B
 				return preview, nil, err
 			}
 			bases, err := revisions.DatabaseBases(ctx, tc, entry, preview)
+			var refused *workspace.SourceError
+			if errors.As(err, &refused) {
+				return relation.Preview{Reason: string(refused.Reason)}, nil, nil
+			}
 			if err != nil {
-				reason := "destination_unavailable"
-				switch {
-				case errors.Is(err, native.ErrDatabaseDestinationScope):
-					reason = "destination_scope"
-				case errors.Is(err, native.ErrDatabaseDestinationCapture):
-					reason = "destination_revision_unavailable"
-				case errors.Is(err, workspace.ErrStale):
-					reason = "destination_changed"
-				}
-				return relation.Preview{Reason: reason}, nil, nil
+				return relation.Preview{}, nil, err
 			}
 			return preview, bases, lease.Validate(ctx)
 		}
