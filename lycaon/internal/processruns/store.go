@@ -63,7 +63,7 @@ func (s *Store) End(ctx context.Context, run Run, end End) (bool, error) {
 	result, err := s.database.ExecContext(context.WithoutCancel(ctx), `
 		UPDATE process_runs
 		SET phase = 'ended', ended_at = ?, outcome = ?, sub_state = ?, reason = ?, exit_code = ?, signal = ?, refusals = ?
-		WHERE handle = ? AND attempt = ? AND incarnation = ? AND phase IN ('starting', 'running')
+		WHERE handle = ? AND attempt = ? AND incarnation = ? AND phase != 'ended'
 	`, timelayout.Format(end.At), end.Outcome, end.SubState,
 		sql.NullString{String: string(end.Reason), Valid: end.Reason != ""}, exitCode,
 		sql.NullString{String: end.Signal, Valid: end.Signal != ""}, end.Refusals,
@@ -82,7 +82,7 @@ func (s *Store) RecoverLost(ctx context.Context) error {
 	_, err := s.database.ExecContext(ctx, `
 		UPDATE process_runs
 		SET phase = 'ended', ended_at = ?, outcome = ?, sub_state = ?, reason = ?
-		WHERE incarnation != ? AND phase IN ('starting', 'running')
+		WHERE incarnation != ? AND phase != 'ended'
 	`, timelayout.Format(time.Now()), OutcomeLost, SubStateLost, ReasonHostRestarted, s.incarnation)
 	if err != nil {
 		return fmt.Errorf("recover lost process runs: %w", err)

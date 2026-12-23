@@ -6613,14 +6613,29 @@ CREATE TABLE IF NOT EXISTS process_runs (
     attempt INTEGER NOT NULL CHECK (attempt >= 1),
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     incarnation TEXT NOT NULL CHECK (incarnation != ''),
-    kind TEXT NOT NULL CHECK (kind IN ('process', 'held_call')),
-    mode TEXT CHECK (mode IN ('awaited', 'background')),
+    kind TEXT NOT NULL CHECK (kind IN (
+        -- values:internal/processruns.Kind
+        'process', 'held_call'
+    )),
+    mode TEXT CHECK (mode IN (
+        -- values:internal/bgprocess.JobMode
+        'awaited', 'background'
+    )),
     command TEXT NOT NULL,
     started_at TEXT NOT NULL,
-    phase TEXT NOT NULL CHECK (phase IN ('starting', 'running', 'ended')),
+    phase TEXT NOT NULL CHECK (phase IN (
+        -- values:internal/processruns.Phase
+        'starting', 'running', 'ended'
+    )),
     ended_at TEXT,
-    outcome TEXT CHECK (outcome IN ('succeeded', 'failed', 'canceled', 'lost')),
-    sub_state TEXT CHECK (sub_state IN ('exited', 'stopped', 'unavailable', 'lost')),
+    outcome TEXT CHECK (outcome IN (
+        -- values:internal/processruns.Outcome
+        'succeeded', 'failed', 'canceled', 'lost'
+    )),
+    sub_state TEXT CHECK (sub_state IN (
+        -- values:internal/processruns.SubState
+        'exited', 'stopped', 'unavailable', 'lost'
+    )),
     reason TEXT CHECK (reason != ''),
     exit_code INTEGER,
     signal TEXT CHECK (signal != ''),
