@@ -143,12 +143,13 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 	})
 	blocks := databaseBlocks(t, managedHelp())["python"]
 	run(map[string]any{"code": blocks[0]})
-	code := `import os, sqlite3
+	code := `import os, sqlite3, tempfile
 from pathlib import Path
+scratch_path = os.path.join(tempfile.gettempdir(), "root.db")
 with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
     assert db.execute("SELECT path,callee FROM guest_saved").fetchall()==[("source.go","Callee")]
     # The SQL handle is live while local temporary storage is writable.
-    with open("/tmp/root.db","wb") as scratch:
+    with open(scratch_path,"wb") as scratch:
         scratch.write(b"guest temporary bytes")
     for path in ("/@db/root.db", "/@db/root.db-wal", "/@db/missing.db"):
         for mode in ("rb", "wb"):
@@ -157,7 +158,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
                     raise AssertionError("guest opened protected bytes")
             except OSError:
                 pass
-    with open("/tmp/root.db","rb") as scratch:
+    with open(scratch_path,"rb") as scratch:
         assert scratch.read()==b"guest temporary bytes"
     db.execute("ATTACH DATABASE ? AS peer",(os.path.join(os.environ["db"],"peer.db"),))
     assert db.execute("select count(*) from peer.files").fetchone()==(0,)
