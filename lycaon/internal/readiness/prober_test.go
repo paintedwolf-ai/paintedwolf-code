@@ -118,6 +118,7 @@ func TestProbesBelongToTheirSubscriptions(t *testing.T) {
 					leases = append(leases[:i], leases[i+1:]...)
 					dropped.lease.Release()
 					dropped.lease.Release()
+					synctest.Wait()
 					if !dropped.lost {
 						locked(func() { network.leases[dropped.subscription]-- })
 					}
@@ -131,6 +132,7 @@ func TestProbesBelongToTheirSubscriptions(t *testing.T) {
 						continue
 					}
 					prober.Revoke(subscription.Authority)
+					synctest.Wait()
 					for _, lease := range leases {
 						if lease.subscription.Authority == subscription.Authority {
 							lease.lost = true

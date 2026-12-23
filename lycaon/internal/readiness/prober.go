@@ -232,6 +232,10 @@ func (p *Prober) run(ctx context.Context, s *series) {
 			case <-ctx.Done():
 				return
 			}
+			if ctx.Err() != nil {
+				<-p.slots
+				return
+			}
 			result = probe.Check(ctx)
 			<-p.slots
 		}
