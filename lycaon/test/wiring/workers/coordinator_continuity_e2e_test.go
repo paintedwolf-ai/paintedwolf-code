@@ -391,7 +391,8 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 			}
 			mu.Unlock()
 			_ = req
-			status := "partial"
+			// A blocked round waits for the coordinator; a partial one carries on by itself.
+			status := "blocked"
 			if wName == "w1" || task.Round >= 2 {
 				status = "complete"
 			}

@@ -204,6 +204,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.OverlayPromoteNotFound.String():               "promote_not_found",
 	policycode.OverlayPromoteNotPending.String():             "promote_not_pending",
 	policycode.OverlayPromoteNoPaths.String():                "promote_no_paths",
+	policycode.OverlayPromoteParentRejected.String():         "parent_rejected",
 	policycode.OverlayPromoteResolutionsRequired.String():    "promote_resolutions_required",
 	policycode.OverlayPromoteSyntaxUnhealthy.String():        "promote_syntax_unhealthy",
 	policycode.OverlayPromoteSessionMismatch.String():        "promote_session_mismatch",

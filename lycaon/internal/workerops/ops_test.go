@@ -71,7 +71,7 @@ func newFixture(t *testing.T) *fixture {
 			f.released = append(f.released, jobID)
 			return nil
 		},
-		Withdraw: func(_ context.Context, jobID string) error {
+		Cancel: func(_ context.Context, jobID string, _ *api.WorkerResult) error {
 			f.withdrawn = append(f.withdrawn, jobID)
 			return nil
 		},

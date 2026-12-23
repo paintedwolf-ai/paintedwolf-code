@@ -58,10 +58,7 @@ func (c *observedChain) admit(t *testing.T, jobID string) {
 // then delivers the outcome. A partial leg makes settlement admit the next one.
 func (c *observedChain) settle(t *testing.T, leg api.CompletionLegStatus) {
 	t.Helper()
-	claimed, err := c.queue.ClaimNext(t.Context(), worker.ClaimRequest{
-		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal,
-	})
-	testutil.FailErr(t, "claim", err)
+	claimed := c.claim(t)
 	msgs, err := c.records.History(t.Context(), c.coord, c.worker, 0, 20)
 	testutil.FailErr(t, "history", err)
 	refs := make([]workerrecords.MessageRef, 0, len(msgs))
@@ -70,6 +67,20 @@ func (c *observedChain) settle(t *testing.T, leg api.CompletionLegStatus) {
 	}
 	_, err = c.records.RecordReads(t.Context(), c.child, refs, workerrecords.ReadSourcePresented, "resp-"+claimed.ID)
 	testutil.FailErr(t, "read instructions", err)
+	c.complete(t, claimed, leg)
+}
+
+func (c *observedChain) claim(t *testing.T) *api.WorkerTask {
+	t.Helper()
+	claimed, err := c.queue.ClaimNext(t.Context(), worker.ClaimRequest{
+		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "claim", err)
+	return claimed
+}
+
+func (c *observedChain) complete(t *testing.T, claimed *api.WorkerTask, leg api.CompletionLegStatus) {
+	t.Helper()
 	committed, err := c.queue.Complete(t.Context(), claimed, api.WorkerResult{
 		Status:           string(api.WorkerSummaryStatusComplete),
 		Provenance:       api.WorkerResultProvenanceCompleteLeg,
@@ -102,21 +113,42 @@ func (c *observedChain) stored(t *testing.T) []workerrecords.Message {
 	return out
 }
 
+// checkOpensRound checks that the worker's newest round is ordinal, that the
+// instruction started it, and that it opens with that instruction alone.
+func (c *observedChain) checkOpensRound(t *testing.T, ordinal, seq int64) {
+	t.Helper()
+	rounds, err := c.records.Rounds(t.Context(), c.coord, c.worker)
+	testutil.FailErr(t, "rounds", err)
+	last := rounds[len(rounds)-1]
+	if last.Ordinal != ordinal || last.StartedBy != api.WorkerRoundStartedByInstruction || last.SettledAt != "" {
+		t.Fatalf("newest round = %+v, want round %d started by the instruction", last, ordinal)
+	}
+	frame, ok, err := c.records.RoundFrame(t.Context(), c.child)
+	testutil.FailErr(t, "round frame", err)
+	if !ok || frame.Ordinal != ordinal || len(frame.Instructions) != 1 || frame.Instructions[0].Seq != seq {
+		t.Fatalf("opening = %+v, want instruction %d in round %d", frame, seq, ordinal)
+	}
+}
+
 // An instruction reaches a round the host admitted after the observed one, and
-// refuses when any round between them was started by another instruction.
+// refuses when any round between them was started by another instruction. It
+// joins that round while it runs, and opens the next one when the round has
+// finished or finishes before it was shown.
 func TestInstructionFollowsOnlyRoundsSettlementAdmitted(t *testing.T) {
 	const partial, complete = api.CompletionLegStatusPartial, api.CompletionLegStatusComplete
 	for name, tc := range map[string]struct {
 		drive  func(*testing.T, *observedChain)
 		live   int64
 		admits bool
+		starts bool
 	}{
-		"part delivered":            {func(t *testing.T, c *observedChain) { c.settle(t, partial) }, 2, true},
-		"two parts delivered":       {func(t *testing.T, c *observedChain) { c.settle(t, partial); c.settle(t, partial) }, 3, true},
-		"another instruction":       {func(t *testing.T, c *observedChain) { c.settle(t, complete); c.admit(t, "job-2") }, 2, false},
-		"part, then instruction":    {func(t *testing.T, c *observedChain) { c.settle(t, partial); c.settle(t, complete); c.admit(t, "job-3") }, 3, false},
-		"instruction, then a part":  {func(t *testing.T, c *observedChain) { c.settle(t, complete); c.admit(t, "job-2"); c.settle(t, partial) }, 3, false},
-		"round newer than live one": {func(*testing.T, *observedChain) {}, 1, false},
+		"part delivered":            {func(t *testing.T, c *observedChain) { c.settle(t, partial) }, 2, true, false},
+		"two parts delivered":       {func(t *testing.T, c *observedChain) { c.settle(t, partial); c.settle(t, partial) }, 3, true, false},
+		"part, then a finished one": {func(t *testing.T, c *observedChain) { c.settle(t, partial); c.settle(t, complete) }, 2, true, true},
+		"another instruction":       {func(t *testing.T, c *observedChain) { c.settle(t, complete); c.admit(t, "job-2") }, 2, false, false},
+		"part, then instruction":    {func(t *testing.T, c *observedChain) { c.settle(t, partial); c.settle(t, complete); c.admit(t, "job-3") }, 3, false, false},
+		"instruction, then a part":  {func(t *testing.T, c *observedChain) { c.settle(t, complete); c.admit(t, "job-2"); c.settle(t, partial) }, 3, false, false},
+		"round newer than live one": {func(*testing.T, *observedChain) {}, 1, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newObservedChain(t)
@@ -126,14 +158,26 @@ func TestInstructionFollowsOnlyRoundsSettlementAdmitted(t *testing.T) {
 			}
 			tc.drive(t, c)
 			receipt, err := c.instruct(t.Context(), observed, "", func(context.Context, workerops.RoundJob) (string, string, error) {
-				return "", "", errors.New("no new round is expected")
+				if !tc.starts {
+					return "", "", errors.New("no new round is expected")
+				}
+				c.enqueue(t, "next")
+				return "next", "local", nil
 			})
 			stored := c.stored(t)
 			if tc.admits {
 				testutil.FailErr(t, "instruct", err)
-				if receipt.Outcome != api.WorkerInstructOutcomeQueued || receipt.Round != tc.live || len(stored) != 1 || stored[0].RoundOrdinal != tc.live {
-					t.Fatalf("receipt = %+v, stored = %+v, want round %d", receipt, stored, tc.live)
+				outcome, round := api.WorkerInstructOutcomeQueued, tc.live
+				if tc.starts {
+					outcome, round = api.WorkerInstructOutcomeStarted, tc.live+1
 				}
+				if receipt.Outcome != outcome || receipt.Round != round || len(stored) != 1 || stored[0].RoundOrdinal != round {
+					t.Fatalf("receipt = %+v, stored = %+v, want %s in round %d", receipt, stored, outcome, round)
+				}
+				if !tc.starts {
+					c.complete(t, c.claim(t), complete)
+				}
+				c.checkOpensRound(t, tc.live+1, stored[0].Seq)
 				return
 			}
 			var stale *workerops.StaleRoundError

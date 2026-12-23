@@ -2,9 +2,13 @@ package orchestration
 
 import (
 	"context"
+	"errors"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// ErrTopologyBatchAborted reports that a topology batch was aborted before a unit could be dispatched.
+var ErrTopologyBatchAborted = errors.New("topology batch aborted")
 
 // TopologyBatchStatus describes batch-level settlement for a topology run.
 type TopologyBatchStatus string

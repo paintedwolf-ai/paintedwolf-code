@@ -1110,7 +1110,7 @@ func TestBuildRoundOpeningNamesCarriedSubscriptions(t *testing.T) {
 		id     string
 		status string
 	}{
-		{"job-open-1", "complete"},
+		{"job-open-1", "running"},
 		{"job-open-2", "running"},
 	} {
 		_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs
@@ -1143,6 +1143,8 @@ func TestBuildRoundOpeningNamesCarriedSubscriptions(t *testing.T) {
 		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: authority.Roots[0].RootID, Path: "src"}},
 	})
 	testutil.FailErr(t, "register round 1 subscription", err)
+	_, err = sqlDB.ExecContext(t.Context(), "UPDATE worker_jobs SET status='complete' WHERE id='job-open-1'")
+	testutil.FailErr(t, "end round 1", err)
 	_, err = ws.TransferJobWatches(t.Context(), childID, "job-open-1", "job-open-2")
 	testutil.FailErr(t, "transfer watch to round 2", err)
 

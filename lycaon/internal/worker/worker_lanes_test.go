@@ -985,7 +985,10 @@ func TestI4ResultRecordsFilesChangedSincePreviousResult(t *testing.T) {
 	stop := func(jobID string) *api.WorkerTask {
 		t.Helper()
 		result := cancellationResultForJob(t.Context(), f.queue, jobID, ChangeReportDeps{})
-		testutil.FailErr(t, "stop "+jobID, f.queue.finalizeCanceled(t.Context(), jobID, result))
+		if won, err := finalizeCanceled(t.Context(), f.queue, jobID, result); err != nil || !won {
+			t.Fatalf("stop %s: won=%t, err=%v", jobID, won, err)
+		}
+		testutil.FailErr(t, "deliver outcome "+jobID, f.queue.MarkOutcomeDelivered(t.Context(), jobID))
 		stopped, ok := f.queue.Get(jobID)
 		if !ok {
 			t.Fatalf("stopped round %s is gone", jobID)
