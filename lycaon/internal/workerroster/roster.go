@@ -139,25 +139,40 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 	return out, nil
 }
 
-// LatestResults maps the job of each open worker's latest result to the
-// worker's name and that result's handle.
-func (s Source) LatestResults(ctx context.Context, sessionID string) (map[string]overlayplan.LatestResult, error) {
+// Results maps each job with unlanded changes to its result.
+func (s Source) Results(ctx context.Context, sessionID string) (map[string]overlayplan.Result, error) {
+	return Results(ctx, s.Reader, sessionID)
+}
+
+// Results reads a session's results whose changes have not landed, each with
+// what its worker's state says of landing it.
+func Results(ctx context.Context, reader workerops.Reader, sessionID string) (map[string]overlayplan.Result, error) {
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	workers, err := s.Reader.Records.Workers(ctx, actor)
+	unlanded, err := reader.Records.UnlandedResults(ctx, actor)
+	if err != nil || len(unlanded) == 0 {
+		return nil, err
+	}
+	workers, err := reader.Records.Workers(ctx, actor)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]overlayplan.LatestResult{}
-	for _, w := range workers {
-		snap, err := s.Reader.ReadBounded(ctx, actor, w, 0)
-		if err != nil {
-			return nil, err
+	refused := map[string]overlayplan.Reason{}
+	out := make(map[string]overlayplan.Result, len(unlanded))
+	for _, res := range unlanded {
+		if _, known := refused[res.WorkerID]; !known {
+			at := slices.IndexFunc(workers, func(w workerrecords.Worker) bool { return w.ID == res.WorkerID })
+			if at < 0 {
+				return nil, workerrecords.ErrWorkerNotFound
+			}
+			snap, err := reader.ReadBounded(ctx, actor, workers[at], 0)
+			if err != nil {
+				return nil, err
+			}
+			refused[res.WorkerID] = overlayplan.WorkerRefuses(snap.View)
 		}
-		if snap.View.State == workerstate.Closed {
-			continue
-		}
-		if round, ok := snap.LatestResult(); ok {
-			out[round.JobID] = overlayplan.LatestResult{Worker: w.Name, Handle: round.ResultID}
+		out[res.JobID] = overlayplan.Result{
+			WorkerID: res.WorkerID, Worker: res.Worker, Handle: res.ResultID, Round: res.Round,
+			Refused: refused[res.WorkerID], Shelved: res.ChangeState == workerrecords.ChangeShelved,
 		}
 	}
 	return out, nil

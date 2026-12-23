@@ -35,7 +35,7 @@ import (
 
 // TestAdditiveRecordReaderBindersAndRealHostOwners proves:
 //  1. AddRecordReaderBinder composes sibling readers without replacing them;
-//  2. wireRecordReaders binds Workers, Overlays, Reviews, WorkflowPhases, and
+//  2. wireRecordReaders binds Workers, Reviews, WorkflowPhases, and
 //     GitWorktree from real host owners (not nil / stubbed nil, nil);
 //  3. DeniedRecordKinds flows from settings.ApprovalStore through profiles and
 //     readerfacts into both prompts.Reader (CanOrient) and boundary.RecordsReach

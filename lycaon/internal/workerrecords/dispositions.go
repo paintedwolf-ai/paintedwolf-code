@@ -220,6 +220,31 @@ func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID stri
 	})
 }
 
+// UnlandedResult is a worker's result whose changes have not landed.
+type UnlandedResult struct {
+	JobID, WorkerID, Worker, ResultID string
+	Round                             int64
+	// ChangeState is ChangeShelved for changes set aside, or empty.
+	ChangeState string
+}
+
+// UnlandedResults lists the results of the actor's session's workers whose
+// changes have not landed, a closed or failed worker's included.
+func (s *Store) UnlandedResults(ctx context.Context, actor Actor) ([]UnlandedResult, error) {
+	if err := actor.check(); err != nil {
+		return nil, err
+	}
+	rows, err := s.q.ListUnlandedWorkerResults(ctx, actor.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]UnlandedResult, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, UnlandedResult{JobID: r.JobID, WorkerID: r.WorkerID, Worker: r.Worker, ResultID: r.ResultID, Round: r.Ordinal, ChangeState: r.ChangeState})
+	}
+	return out, nil
+}
+
 // Dispositions lists the recorded dispositions of a worker's results.
 func (s *Store) Dispositions(ctx context.Context, actor Actor, workerID string) ([]Disposition, error) {
 	if err := actor.check(); err != nil {

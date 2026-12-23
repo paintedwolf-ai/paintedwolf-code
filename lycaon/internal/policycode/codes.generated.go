@@ -339,6 +339,7 @@ var (
 	OverlayPromoteSessionMismatch               = Code{"OVERLAY_PROMOTE_SESSION_MISMATCH", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSpill                         = Code{"OVERLAY_PROMOTE_SPILL", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSyntaxUnhealthy               = Code{"OVERLAY_PROMOTE_SYNTAX_UNHEALTHY", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteUnreadable                    = Code{"OVERLAY_PROMOTE_UNREADABLE", api.ToolResultUiVisibilityBenign}
 	OverlayRebaseConflict                       = Code{"OVERLAY_REBASE_CONFLICT", api.ToolResultUiVisibilityBenign}
 	OverlayRejectWorkerWorking                  = Code{"OVERLAY_REJECT_WORKER_WORKING", api.ToolResultUiVisibilityBenign}
 	PageCapReached                              = Code{"PAGE_CAP_REACHED", api.ToolResultUiVisibilityBenign}

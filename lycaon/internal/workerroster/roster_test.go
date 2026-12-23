@@ -383,9 +383,4 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 	if len(tmplRows) != workerroster.MaxRows || omitted != 50-workerroster.MaxRows {
 		t.Fatalf("template rows=%d omitted=%d", len(tmplRows), omitted)
 	}
-	latestMap, err := f.source.LatestResults(t.Context(), "coord")
-	testutil.FailErr(t, "latest results", err)
-	if latestMap["job-lh-45"].Worker != "long-history" {
-		t.Fatalf("latest results missing long-history: %+v", latestMap)
-	}
 }

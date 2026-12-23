@@ -44,6 +44,9 @@ type MergeStore interface {
 	// LaterRounds reports the worker's later rounds carrying this job's
 	// changes: those whose changes are pending, and whether one still runs.
 	LaterRounds(ctx context.Context, jobID string) (pending []string, working bool, err error)
+	// UnlandedJobsAt names the session's jobs whose stored results the
+	// checkpoints are and whose changes have not landed.
+	UnlandedJobsAt(ctx context.Context, sessionID string, checkpointIDs []string) ([]string, error)
 	CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error
 	ClearWorkerWorkspace(ctx context.Context, jobID string) error
 }
@@ -61,6 +64,8 @@ type PromotionCommit struct {
 	Records       []sourceledger.RecordInput
 	Changes       []sourcefeed.Change
 	ChildStatuses []MergeStatusUpdate
+	// Bases are the jobs of other results that landed with this one.
+	Bases []string
 }
 
 // PromotedDocumentWriter joins the promotion transaction with staged editor document imports.
@@ -118,8 +123,9 @@ type MergeService struct {
 	Accounted func(sessionID string, jobIDs []string)
 	// Lanes keeps a worker's lane through landing and rejection; its next
 	// round refreshes or resets it.
-	Lanes   *WorkerLanes
-	reviews checkpointReviews
+	Lanes    *WorkerLanes
+	reviews  checkpointReviews
+	previews previewRecords
 }
 
 // PreviewForSession assesses one overlay without changing state.
@@ -204,6 +210,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		s.attachSourceEvidence(ctx, task, &out, entries)
 	}
 	s.reviews.replace(jobID, assessment.checkpointPreview)
+	s.previews.record(jobID, assessment)
 	s.recordPromoteOutput(sessionID, jobID, &out)
 	return out, nil
 }

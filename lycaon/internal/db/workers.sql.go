@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const accountWorkerResult = `-- name: AccountWorkerResult :execrows
@@ -1580,6 +1581,121 @@ func (q *Queries) ListUnaccountedWorkerResultJobs(ctx context.Context, arg ListU
 			return nil, err
 		}
 		items = append(items, job_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnlandedJobsByCheckpoint = `-- name: ListUnlandedJobsByCheckpoint :many
+SELECT j.id
+FROM worker_jobs j
+LEFT JOIN worker_rounds r ON r.job_id = j.id
+WHERE j.parent_session_id = ?1
+  AND j.merge_status IN ('pending', 'rebasing')
+  AND (r.checkpoint_id IN (/*SLICE:checkpoint_ids*/?)
+    OR j.workspace_overlay_id IN (/*SLICE:overlay_ids*/?))
+ORDER BY j.id
+`
+
+type ListUnlandedJobsByCheckpointParams struct {
+	ParentSessionID sql.NullString   `json:"parent_session_id"`
+	CheckpointIds   []string         `json:"checkpoint_ids"`
+	OverlayIds      []sql.NullString `json:"overlay_ids"`
+}
+
+// The jobs of a session whose stored results these checkpoints are, and whose
+// changes have not landed. A sealed result is named by its overlay.
+func (q *Queries) ListUnlandedJobsByCheckpoint(ctx context.Context, arg ListUnlandedJobsByCheckpointParams) ([]string, error) {
+	query := listUnlandedJobsByCheckpoint
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ParentSessionID)
+	if len(arg.CheckpointIds) > 0 {
+		for _, v := range arg.CheckpointIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:checkpoint_ids*/?", strings.Repeat(",?", len(arg.CheckpointIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:checkpoint_ids*/?", "NULL", 1)
+	}
+	if len(arg.OverlayIds) > 0 {
+		for _, v := range arg.OverlayIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:overlay_ids*/?", strings.Repeat(",?", len(arg.OverlayIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:overlay_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnlandedWorkerResults = `-- name: ListUnlandedWorkerResults :many
+SELECT r.job_id, r.worker_id, w.name AS worker, r.ordinal, res.id AS result_id,
+       CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state
+FROM workers w
+JOIN worker_rounds r ON r.worker_id = w.id
+JOIN worker_results res ON res.worker_job_id = r.job_id
+JOIN worker_jobs j ON j.id = r.job_id
+LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+WHERE w.session_id = ? AND r.settled_at IS NOT NULL
+  AND j.merge_status IN ('pending', 'applying', 'rebasing')
+ORDER BY r.worker_id, r.ordinal
+`
+
+type ListUnlandedWorkerResultsRow struct {
+	JobID       string `json:"job_id"`
+	WorkerID    string `json:"worker_id"`
+	Worker      string `json:"worker"`
+	Ordinal     int64  `json:"ordinal"`
+	ResultID    string `json:"result_id"`
+	ChangeState string `json:"change_state"`
+}
+
+// The results of a session's workers whose changes have not landed, with the
+// order of each worker's rounds.
+func (q *Queries) ListUnlandedWorkerResults(ctx context.Context, sessionID string) ([]ListUnlandedWorkerResultsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUnlandedWorkerResults, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnlandedWorkerResultsRow
+	for rows.Next() {
+		var i ListUnlandedWorkerResultsRow
+		if err := rows.Scan(
+			&i.JobID,
+			&i.WorkerID,
+			&i.Worker,
+			&i.Ordinal,
+			&i.ResultID,
+			&i.ChangeState,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

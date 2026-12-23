@@ -800,3 +800,57 @@ relations:
       - { field: native.secretListResult.count, drop: derived }
       - { field: native.secretListResult.values_disclosed, drop: derived }
       - { field: secretcap.Metadata.chat_session_id, drop: unhomed }
+  workspaces:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  workspace_origins:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  included_results:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  promotion_order:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  overlay_overlaps:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [path]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  overlay_conflicts:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [path]
+    persistable: false
+    completeness: delivery_only
+    reader: none

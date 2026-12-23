@@ -723,14 +723,17 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"overlay-plan-2": {PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: p2.BlockedBy, CleanPaths: p2.CleanPaths},
 		}
 		handleToJob := map[string]string{"r-plan-1": "overlay-plan-1", "r-plan-2": "overlay-plan-2"}
-		latest := map[string]overlayplan.LatestResult{
-			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1"},
-			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2"},
+		results := map[string]overlayplan.Result{
+			"overlay-plan-1": {WorkerID: "w-one", Worker: "w-one", Handle: "r-plan-1"},
+			"overlay-plan-2": {WorkerID: "w-two", Worker: "w-two", Handle: "r-plan-2"},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
+		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Sources{
+			Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) {
+				snap, ok := previews[jobID]
+				return snap, ok
+			},
+			Results: results,
+		}).Wire()
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("disjoint overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
 		}
@@ -786,14 +789,17 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"overlay-ov-2": {PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: []string{"overlay-ov-1"}, CleanPaths: p2.CleanPaths},
 		}
 		handleToJob := map[string]string{"r-ov-1": "overlay-ov-1", "r-ov-2": "overlay-ov-2"}
-		latest := map[string]overlayplan.LatestResult{
-			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
-			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
+		results := map[string]overlayplan.Result{
+			"overlay-ov-1": {WorkerID: "w-ov-1", Worker: "w-ov-1", Handle: "r-ov-1"},
+			"overlay-ov-2": {WorkerID: "w-ov-2", Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
+		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Sources{
+			Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) {
+				snap, ok := previews[jobID]
+				return snap, ok
+			},
+			Results: results,
+		}).Wire()
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("overlapping overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
 		}

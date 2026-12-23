@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// wireRecordReaders connects coordination, review, overlay, catalog, cost,
+// wireRecordReaders connects coordination, review, catalog, cost,
 // secret, source, and Git record relations to their live host owners through the
 // common additive binders without replacing sibling readers.
 func (b *serveBuilder) wireRecordReaders() {
@@ -147,9 +147,6 @@ func (b *serveBuilder) bindCoordinationReaders(ctx context.Context, tctx tools.T
 	}
 	if roster := b.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {
 		deps.Workers = roster
-	}
-	if overlays := b.newOverlaySource(tctx, top); overlays != nil {
-		deps.Overlays = overlays
 	}
 	if b.workflows != nil {
 		resolver := b.workflows.Resolver

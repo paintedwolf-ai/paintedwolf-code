@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 
@@ -214,6 +215,7 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	}
 	for _, update := range updates {
 		s.reviews.replace(update.JobID, nil)
+		s.previews.drop(update.JobID)
 	}
 	s.clearReconcilePaths(sessionID)
 	if err := s.teardownBranch(ctx, task); err != nil {
@@ -271,14 +273,19 @@ func (s *MergeService) RebaseChildren(ctx context.Context, sessionID, parentOver
 	return outs, nil
 }
 
-func (s *MergeService) assessChildRebases(ctx context.Context, sessionID, parentOverlayID string) ([]api.OverlayRebaseOutcome, []MergeStatusUpdate, error) {
+func (s *MergeService) assessChildRebases(ctx context.Context, sessionID string, landed ...string) ([]api.OverlayRebaseOutcome, []MergeStatusUpdate, error) {
 	if s == nil || s.Queue == nil {
 		return nil, nil, nil
 	}
-	children, err := s.childOverlaysOf(ctx, sessionID, parentOverlayID)
-	if err != nil {
-		return nil, nil, err
+	var children []api.WorkerTask
+	for _, parent := range landed {
+		of, err := s.childOverlaysOf(ctx, sessionID, parent)
+		if err != nil {
+			return nil, nil, err
+		}
+		children = append(children, of...)
 	}
+	children = slices.DeleteFunc(children, func(child api.WorkerTask) bool { return slices.Contains(landed, child.ID) })
 	var outs []api.OverlayRebaseOutcome
 	var updates []MergeStatusUpdate
 	for _, child := range children {

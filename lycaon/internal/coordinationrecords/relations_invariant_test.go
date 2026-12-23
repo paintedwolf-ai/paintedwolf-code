@@ -11,54 +11,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type stubOverlaySource struct {
-	entries []OverlayPathEntry
-}
-
-func (s *stubOverlaySource) OverlayPaths(_ context.Context, _ string) ([]OverlayPathEntry, error) {
-	return s.entries, nil
-}
-
-// TestOverlapsPerRoot proves overlay_paths resolves each path's own selected
-// root from OverlaySource so identical relative paths in distinct roots never
-// overlap; keying by path alone fails the control.
-func TestOverlapsPerRoot(t *testing.T) {
-	ovSrc := &stubOverlaySource{
-		entries: []OverlayPathEntry{
-			{OverlayID: "ov-a", WorkerID: "w-a", RootID: "root-1", Path: "main.go", ChangeKind: "modified", Complete: true},
-			{OverlayID: "ov-a", WorkerID: "w-a", RootID: "root-1", Path: "shared.go", ChangeKind: "modified", Complete: true},
-			{OverlayID: "ov-b", WorkerID: "w-b", RootID: "root-2", Path: "main.go", ChangeKind: "modified", Complete: true},
-			{OverlayID: "ov-c", WorkerID: "w-c", RootID: "root-1", Path: "shared.go", ChangeKind: "modified", Complete: true},
-		},
-	}
-	readers := &recordrelations.Readers{}
-	Bind(readers, Deps{SessionID: "sess-1", Overlays: ovSrc})
-
-	rows, _, err := readers.OverlayPaths(t.Context(), recordrelations.Request{})
-	if err != nil {
-		t.Fatalf("read overlay_paths: %v", err)
-	}
-	if len(rows) != 4 {
-		t.Fatalf("got %d overlay_paths rows, want 4", len(rows))
-	}
-	overlaps := OverlapsByRoot(rows)
-	if len(overlaps) != 1 || overlaps[0].RootID != "root-1" || overlaps[0].Path != "shared.go" {
-		t.Fatalf("got overlaps %+v, want only (root-1, shared.go)", overlaps)
-	}
-
-	// Failing control: keying by path alone falsely collides on main.go across root-1 and root-2.
-	byPathOnly := map[string]map[string]bool{}
-	for _, r := range rows {
-		if byPathOnly[r.Path] == nil {
-			byPathOnly[r.Path] = map[string]bool{}
-		}
-		byPathOnly[r.Path][r.OverlayId] = true
-	}
-	if len(byPathOnly["main.go"]) < 2 {
-		t.Fatal("control failed: path-only keying did not collide on main.go across roots")
-	}
-}
-
 type stubReviewSource struct {
 	runs        []ReviewRunRecord
 	assignments []ReviewAssignmentRecord

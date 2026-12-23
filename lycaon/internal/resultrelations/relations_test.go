@@ -1,0 +1,496 @@
+package resultrelations_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/resultrelations"
+	"github.com/lycaon/lycaon/internal/session"
+	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testbaseline"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerlane"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
+	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+const coordinator = "coord"
+
+type projects struct{ project *project.Project }
+
+func (p projects) Get(context.Context, string) (*project.Project, error) { return p.project, nil }
+
+// host runs real workers over a project of two plain folders, neither a Git
+// repository, through the claim, completion, preview and promotion paths.
+type host struct {
+	db        *db.Store
+	services  worker.SQLServices
+	records   *workerrecords.Store
+	decisions workerops.Decisions
+	merge     *worker.MergeService
+	source    resultrelations.Sources
+	roots     map[string]string
+	rounds    int
+}
+
+// hired is a worker with the latest job it ran.
+type hired struct {
+	id, session string
+	task        *api.WorkerTask
+}
+
+func newHost(t *testing.T) *host {
+	t.Helper()
+	h := &host{db: testdbfixture.Open(t, "store.db"), roots: map[string]string{}}
+	p := &project.Project{ID: testdbseed.DefaultProjectID}
+	for i, id := range []string{"root-a", "root-b"} {
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		testutil.FailErr(t, "resolve root", err)
+		for name, body := range map[string]string{"main.go": "package main\n", "old/moved.go": "package moved\n", "gone.go": "package gone\n"} {
+			write(t, filepath.Join(dir, name), body)
+		}
+		testdbseed.InsertProjectRootWithID(t, h.db, p.ID, id, dir)
+		p.Roots = append(p.Roots, project.Root{ID: id, ProjectID: p.ID, Path: dir, Label: id, IsPrimary: i == 0, Kind: project.RootKindAttached})
+		h.roots[id] = dir
+	}
+	testdbseed.InsertSession(t, h.db, coordinator, p.ID)
+	store := projects{p}
+	data := testbaseline.DataDir(t, h.db)
+	manager := workspace.NewManager(filepath.Join(data, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	checkpoints, err := manager.CheckpointCoordinator()
+	testutil.FailErr(t, "open checkpoints", err)
+	manager.WithRecovery(checkpoints)
+	h.services = worker.NewSQLServices(h.db, 16)
+	h.records = workerrecords.New(h.db)
+	lanes := &worker.WorkerLanes{
+		Lanes: workerlane.New(manager, h.records), Records: h.records, State: workerlane.NewM14State(h.services.Tasks), Checkpoints: checkpoints,
+	}
+	branches := h.services.Queue.Branches
+	branches.SetProjectStore(store)
+	branches.SetBaselineStore(sourceledger.New(h.db, filepath.Join(data, "source-content"), sourceledger.Timing{}).Baselines)
+	branches.SetWorkerWorkspaceManager(manager)
+	branches.SetWorkerLanes(lanes)
+	h.decisions = sessiondecisions.NewSQL(h.db)
+	promotion := promotionstate.New()
+	h.merge = &worker.MergeService{
+		Queue: h.services.Tasks, Branches: branches, Store: h.services.Promotions, DataDir: data,
+		Workspace: manager, Projects: store, Lanes: lanes, Names: h.records, Sessions: h.services.Tasks, Reconcile: promotion,
+	}
+	roots := func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
+		return worker.TaskRootRefs(ctx, task, store)
+	}
+	roster := workerroster.Source{Reader: workerops.Reader{Records: h.records, Jobs: h.services.Tasks, Decisions: h.decisions}}
+	promotion.SetPlanSources(promotionstate.PlanSources{
+		Results: roster.Results, Roots: roots, Lookup: h.services.Tasks.Get,
+		Stored: func(ctx context.Context, task *api.WorkerTask) ([]overlayplan.Path, bool, error) {
+			return session.StoredPaths(ctx, task, roots(ctx, task))
+		},
+		Accepts: func(task *api.WorkerTask) bool { return session.ResultReadable(context.Background(), task) },
+	})
+	h.source = resultrelations.Sources{
+		Snapshot: func(ctx context.Context) (*sql.Tx, func(), error) {
+			tx, err := h.db.BeginReadTx(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			return tx, func() { _ = tx.Rollback() }, nil
+		},
+		Tasks: func(tx *sql.Tx) resultrelations.Tasks { return h.services.Tasks.In(tx) },
+		Workers: func(tx *sql.Tx) workerops.Reader {
+			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), h.services.Tasks.In(tx), nil, nil)
+		},
+		Roots: roots, Promotion: promotion, Preview: h.merge.PreviewFindings,
+	}
+	return h
+}
+
+func write(t *testing.T, path, body string) {
+	t.Helper()
+	testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(path), 0o755))
+	testutil.FailErr(t, "write "+path, os.WriteFile(path, []byte(body), 0o644))
+}
+
+func (h *host) actor() workerrecords.Actor {
+	return workerrecords.Actor{SessionID: coordinator, Role: workerrecords.RoleCoordinator, PrincipalID: coordinator}
+}
+
+func (h *host) hire(t *testing.T, name string) *hired {
+	t.Helper()
+	w := &hired{session: "session-" + name}
+	now := timelayout.Format(time.Now().UTC())
+	_, err := h.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', ?, 'implementer', ?, ?, ?, ?, NULL)`,
+		w.session, testdbseed.DefaultProjectID, coordinator, now, now, now, coordinator)
+	testutil.FailErr(t, "insert worker session", err)
+	receipt, err := h.records.CreateWorker(t.Context(), h.actor(), workerrecords.Op{ID: "create-" + name},
+		workerrecords.WorkerSpec{Name: name, AgentType: "implementer", ScopeMode: "write", ChildSessionID: w.session})
+	testutil.FailErr(t, "create worker", err)
+	w.id = receipt.WorkerID
+	return w
+}
+
+// start claims the worker's next round, stacked on base when it is given.
+func (h *host) start(t *testing.T, w *hired, base *hired) {
+	t.Helper()
+	h.rounds++
+	job := fmt.Sprintf("job-%02d", h.rounds)
+	scope := &api.TaskScope{Mode: api.TaskScopeModeWrite}
+	if base != nil {
+		scope.BaseOverlayID = base.task.ID
+	}
+	_, err := h.services.Queue.Enqueue(t.Context(), api.WorkerTask{
+		ID: job, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: coordinator, ChildSessionID: w.session,
+		WorkspacePath: h.roots["root-a"], WorkspaceRootID: "root-a", Scope: scope, AgentType: "implementer", Prompt: "change it", Brief: "change it",
+	})
+	testutil.FailErr(t, "enqueue", err)
+	if w.task == nil {
+		_, err = h.records.AdmitRound(t.Context(), h.actor(), workerrecords.Op{ID: "admit-" + job}, w.id, workerrecords.RoundSpec{JobID: job, ExecutionTarget: "local"})
+	} else {
+		_, err = h.records.StartRound(t.Context(), h.actor(), workerrecords.Op{ID: "start-" + job}, w.id, workerrecords.RoundStart{JobID: job, ExecutionTarget: "local", Instruction: "go on"})
+	}
+	testutil.FailErr(t, "admit round", err)
+	claimed, err := h.services.Queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim", err)
+	if claimed == nil || claimed.ID != job {
+		t.Fatalf("claimed %+v, want %s", claimed, job)
+	}
+	w.task, err = h.services.Queue.Branches.ClaimWorkerBranch(t.Context(), job)
+	testutil.FailErr(t, "claim workspace", err)
+	w.task.ClaimToken = claimed.ClaimToken
+}
+
+func (h *host) finish(t *testing.T, w *hired) {
+	t.Helper()
+	won, err := h.services.Queue.Complete(t.Context(), w.task, api.WorkerResult{Status: "complete"})
+	if err != nil || !won {
+		t.Fatalf("complete: won=%v err=%v", won, err)
+	}
+	w.task, _ = h.services.Tasks.Get(w.task.ID)
+}
+
+// edit is where the worker's copy of a project file lives.
+func (h *host) edit(t *testing.T, w *hired, root, rel string) string {
+	t.Helper()
+	refs, err := workspace.BranchRootRefs(w.task.WorkspaceRoot)
+	testutil.FailErr(t, "locate worker roots", err)
+	if at, ok := projectroot.RootRefByID(refs, root); ok {
+		return filepath.Join(at.Path, rel)
+	}
+	t.Fatalf("worker has no root %s", root)
+	return ""
+}
+
+func (h *host) handle(t *testing.T, w *hired) string {
+	t.Helper()
+	names, ok, err := h.records.NamesByJob(t.Context(), w.task.ID)
+	if err != nil || !ok {
+		t.Fatalf("name result: ok=%v err=%v", ok, err)
+	}
+	return names.Handle
+}
+
+func (h *host) readers(sessionID string) recordrelations.Readers {
+	var readers recordrelations.Readers
+	resultrelations.Bind(&readers, h.source, recordrelations.Topology{SessionID: sessionID, IsWorker: sessionID != coordinator})
+	return readers
+}
+
+func rows[Row any](t *testing.T, read func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error)) []Row {
+	t.Helper()
+	out, _, err := read(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "read relation", err)
+	return out
+}
+
+func TestWorkspacesNameWhatTheyWerePreparedFrom(t *testing.T) {
+	h := newHost(t)
+	stage := func(name string, base *hired) *hired {
+		w := h.hire(t, name)
+		h.start(t, w, base)
+		write(t, h.edit(t, w, "root-a", name+".go"), "package "+name+"\n")
+		return w
+	}
+	a := stage("a", nil)
+	copier := stage("copier", nil)
+	write(t, h.edit(t, copier, "root-a", "a.go"), "package a\n")
+	h.finish(t, a)
+	h.finish(t, copier)
+	b := stage("b", a)
+	h.finish(t, b)
+	c := stage("c", b)
+	h.finish(t, c)
+
+	included := func(w *hired) map[string]string {
+		out := map[string]string{}
+		for _, row := range rows(t, h.readers(w.session).IncludedResults) {
+			out[row.ResultRef] = row.How
+		}
+		return out
+	}
+	want := func(when string, w *hired, expected map[string]string) {
+		t.Helper()
+		if got := included(w); !reflect.DeepEqual(got, expected) {
+			t.Fatalf("%s: included = %v, want %v", when, got, expected)
+		}
+	}
+	want("an unstacked worker", a, map[string]string{})
+	want("a worker that wrote the same bytes", copier, map[string]string{})
+	want("one step", b, map[string]string{h.handle(t, a): resultrelations.IncludedDirect})
+	want("two steps", c, map[string]string{h.handle(t, b): resultrelations.IncludedDirect, h.handle(t, a): resultrelations.IncludedTransitive})
+
+	landed, err := h.merge.PromoteOverlay(t.Context(), coordinator, a.task.ID, api.PromoteOverlayInput{})
+	testutil.FailErr(t, "promote", err)
+	if landed.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("promotion left a %s", landed.Status)
+	}
+	want("started before a landing", copier, map[string]string{})
+	d := stage("d", nil)
+	want("started after a landing", d, map[string]string{h.handle(t, a): resultrelations.IncludedPromoted})
+	want("already stacked when its base landed", c, map[string]string{h.handle(t, b): resultrelations.IncludedDirect, h.handle(t, a): resultrelations.IncludedTransitive})
+	before := included(c)
+	h.start(t, c, nil)
+	want("another round", c, before)
+
+	origins := map[string]recordrelations.WorkspaceOriginsRow{}
+	for _, row := range rows(t, h.readers(coordinator).WorkspaceOrigins) {
+		origins[row.OriginId] = row
+	}
+	kinds := map[string]int{}
+	for _, row := range rows(t, h.readers(coordinator).Workspaces) {
+		kinds[row.Kind]++
+		if row.State != resultrelations.StateLive {
+			t.Fatalf("workspace %+v is not live", row)
+		}
+		if row.Kind == resultrelations.KindProject {
+			continue
+		}
+		origin, ok := origins[*row.OriginId]
+		if !ok || origin.RootIds == nil || *origin.RootIds != `["root-a","root-b"]` {
+			t.Fatalf("workspace %+v has origin %+v", row, origin)
+		}
+		if stacked := row.Kind == resultrelations.KindStacked; stacked != (origin.Kind == resultrelations.OriginResult) || stacked != (origin.ResultRef != nil) {
+			t.Fatalf("workspace %+v disagrees with its origin %+v", row, origin)
+		}
+	}
+	if !reflect.DeepEqual(kinds, map[string]int{resultrelations.KindProject: 1, resultrelations.KindWorker: 3, resultrelations.KindStacked: 2}) {
+		t.Fatalf("workspace kinds = %v", kinds)
+	}
+	for _, w := range []*hired{a, b, c, d} {
+		own := rows(t, h.readers(w.session).Workspaces)
+		if len(own) != 1 || *own[0].TaskId != w.task.ID && w != c {
+			t.Fatalf("a worker reads %+v", own)
+		}
+	}
+
+	testutil.FailErr(t, "remove a workspace", os.RemoveAll(d.task.WorkspaceRoot))
+	if row := rows(t, h.readers(d.session).Workspaces)[0]; row.State == resultrelations.StateLive {
+		t.Fatalf("a removed workspace reads %+v", row)
+	}
+	testutil.FailErr(t, "remove a project folder", os.RemoveAll(h.roots["root-b"]))
+	if row := rows(t, h.readers(coordinator).Workspaces)[0]; row.Kind != resultrelations.KindProject || row.State == resultrelations.StateLive {
+		t.Fatalf("a project missing a folder reads %+v", row)
+	}
+}
+
+func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
+	h := newHost(t)
+	one, two, three := h.hire(t, "one"), h.hire(t, "two"), h.hire(t, "three")
+	for _, w := range []*hired{one, two, three} {
+		h.start(t, w, nil)
+	}
+	write(t, h.edit(t, one, "root-a", "main.go"), "package main // one\n")
+	write(t, h.edit(t, one, "root-b", "main.go"), "package main // one\n")
+	write(t, h.edit(t, one, "root-a", "added.go"), "package added\n")
+	testutil.FailErr(t, "delete", os.Remove(h.edit(t, one, "root-a", "gone.go")))
+	write(t, h.edit(t, one, "root-a", "new/moved.go"), "package moved\n")
+	testutil.FailErr(t, "move", os.Remove(h.edit(t, one, "root-a", "old/moved.go")))
+	write(t, h.edit(t, two, "root-a", "main.go"), "package main // two\n")
+	write(t, h.edit(t, three, "root-b", "gone.go"), "package gone // three\n")
+	write(t, h.edit(t, three, "root-a", "new/other.go"), "package other\n")
+
+	h.finish(t, one)
+	if shared := rows(t, h.readers(coordinator).OverlayOverlaps); len(shared) != 0 {
+		t.Fatalf("a running worker's edits overlap: %+v", shared)
+	}
+	h.finish(t, two)
+	h.finish(t, three)
+
+	type change struct{ root, path, kind, from string }
+	paths := map[string][]change{}
+	for _, row := range rows(t, h.readers(coordinator).OverlayPaths) {
+		from := ""
+		if row.RenamedFrom != nil {
+			from = *row.RenamedFrom
+		}
+		if row.Complete != 1 || !row.RowUntrusted {
+			t.Fatalf("stored inventory reads %+v", row)
+		}
+		paths[row.WorkerId] = append(paths[row.WorkerId], change{row.RootId, row.Path, row.ChangeKind, from})
+	}
+	expected := map[string][]change{
+		one.id: {
+			{"root-a", "added.go", "added", ""}, {"root-a", "gone.go", "deleted", ""}, {"root-a", "main.go", "modified", ""},
+			{"root-a", "new/moved.go", "renamed", "old/moved.go"}, {"root-a", "old/moved.go", "deleted", ""}, {"root-b", "main.go", "modified", ""},
+		},
+		two.id:   {{"root-a", "main.go", "modified", ""}},
+		three.id: {{"root-a", "new/other.go", "added", ""}, {"root-b", "gone.go", "modified", ""}},
+	}
+	for id, changes := range paths {
+		slices.SortFunc(changes, func(x, y change) int {
+			if x.root+x.path < y.root+y.path {
+				return -1
+			}
+			return 1
+		})
+		if !reflect.DeepEqual(changes, expected[id]) {
+			t.Fatalf("worker %s changes %+v, want %+v", id, changes, expected[id])
+		}
+	}
+	if len(paths) != len(expected) {
+		t.Fatalf("overlay paths cover %d results", len(paths))
+	}
+
+	for session, count := range map[string]int{coordinator: 1, one.session: 1, two.session: 1, three.session: 0} {
+		shared := rows(t, h.readers(session).OverlayOverlaps)
+		if len(shared) != count || count == 1 && (shared[0].RootId != "root-a" || shared[0].Path != "main.go" || shared[0].OverlayCount != 2) {
+			t.Fatalf("%s reads overlaps %+v", session, shared)
+		}
+	}
+
+	tasks, err := h.services.Tasks.ListBySession(t.Context(), "", coordinator)
+	testutil.FailErr(t, "list tasks", err)
+	plan, unread, err := h.source.Promotion.Plan(t.Context(), coordinator, tasks, h.source.Promotion.PlanSources())
+	testutil.FailErr(t, "plan", errors.Join(unread, err))
+	order := rows(t, h.readers(coordinator).PromotionOrder)
+	if len(order) != 3 || len(plan.Entries) != 3 {
+		t.Fatalf("plan has %d entries and %d rows", len(plan.Entries), len(order))
+	}
+	for i, id := range plan.Wire().PromoteSequence {
+		at := slices.IndexFunc(order, func(row recordrelations.PromotionOrderRow) bool { return row.OverlayId == id })
+		if at < 0 || order[at].Position == nil || *order[at].Position != int64(i+1) || order[at].Promotable != 1 {
+			t.Fatalf("%s is %d in the plan and reads %+v", id, i+1, order)
+		}
+	}
+	mine := rows(t, h.readers(two.session).PromotionOrder)
+	if len(mine) != 1 || mine[0].OverlayId != h.handle(t, two) || mine[0].After != nil || mine[0].BlockedBy != nil {
+		t.Fatalf("a worker reads %+v", mine)
+	}
+
+	conflicts := func(status, preview string) *string {
+		t.Helper()
+		found := rows(t, h.readers(two.session).OverlayConflicts)
+		if len(found) != 1 || found[0].Status != status || found[0].Preview != preview {
+			t.Fatalf("conflicts = %+v, want %s from a %s preview", found, status, preview)
+		}
+		return found[0].PreviewId
+	}
+	if id := conflicts(resultrelations.StatusUnknown, resultrelations.PreviewNeverComputed); id != nil {
+		t.Fatalf("no preview has id %s", *id)
+	}
+	conflicts(resultrelations.StatusUnknown, resultrelations.PreviewNeverComputed)
+	preview := func() {
+		t.Helper()
+		_, err := h.merge.PreviewForSession(t.Context(), coordinator, two.task.ID, "", nil)
+		testutil.FailErr(t, "preview", err)
+	}
+	preview()
+	first := conflicts(resultrelations.StatusClean, resultrelations.PreviewCurrent)
+	write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+	if again := conflicts(resultrelations.StatusUnknown, resultrelations.PreviewStale); first == nil || again == nil || *first != *again {
+		t.Fatalf("reading a stale preview ran another: %v then %v", first, again)
+	}
+	preview()
+	if second := conflicts(resultrelations.StatusConflict, resultrelations.PreviewCurrent); second == nil || *second == *first {
+		t.Fatalf("a new preview kept id %v", second)
+	}
+}
+
+// A result whose stored changes are gone still names what its worker
+// reported, and says the list may be short.
+func TestReportedPathsAreIncomplete(t *testing.T) {
+	h := newHost(t)
+	w := h.hire(t, "one")
+	h.start(t, w, nil)
+	write(t, h.edit(t, w, "root-b", "main.go"), "package main // one\n")
+	h.finish(t, w)
+	reported := *w.task
+	reported.WorkspaceRoot, reported.WorkspaceOverlayPath = "", ""
+	reported.Result = &api.WorkerResult{Status: "complete", ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"@root-b/main.go"}}}
+	h.source.Tasks = func(*sql.Tx) resultrelations.Tasks { return oneTask{h.services.Tasks, &reported} }
+	got := rows(t, h.readers(coordinator).OverlayPaths)
+	if len(got) != 1 || got[0].RootId != "root-b" || got[0].Path != "main.go" || got[0].ChangeKind != string(session.ChangeUnknown) || got[0].Complete != 0 {
+		t.Fatalf("reported paths = %+v", got)
+	}
+}
+
+type oneTask struct {
+	resultrelations.Tasks
+	task *api.WorkerTask
+}
+
+func (o oneTask) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return o.task, true, nil
+}
+
+// A relation answers from its statement's snapshot, not from what committed
+// after it was taken.
+func TestRelationsReadOneSnapshot(t *testing.T) {
+	h := newHost(t)
+	w := h.hire(t, "one")
+	h.start(t, w, nil)
+	write(t, h.edit(t, w, "root-a", "main.go"), "package main // one\n")
+	// hold keeps a snapshot of now and reads the relations from it.
+	hold := func() func() [3]int {
+		t.Helper()
+		tx, err := h.db.BeginReadTx(t.Context())
+		testutil.FailErr(t, "take snapshot", err)
+		t.Cleanup(func() { _ = tx.Rollback() })
+		var results int
+		testutil.FailErr(t, "begin snapshot", tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_results`).Scan(&results))
+		src := h.source
+		src.Snapshot = func(context.Context) (*sql.Tx, func(), error) { return tx, func() {}, nil }
+		var readers recordrelations.Readers
+		resultrelations.Bind(&readers, src, recordrelations.Topology{SessionID: coordinator})
+		return func() [3]int {
+			return [3]int{len(rows(t, readers.OverlayPaths)), len(rows(t, readers.PromotionOrder)), len(rows(t, readers.OverlayConflicts))}
+		}
+	}
+	running := hold()
+	h.finish(t, w)
+	pending := hold()
+	_, err := h.merge.PromoteOverlay(t.Context(), coordinator, w.task.ID, api.PromoteOverlayInput{})
+	testutil.FailErr(t, "promote", err)
+	landed := hold()
+	if got := running(); got != [3]int{} {
+		t.Fatalf("a snapshot taken before the result reads %v", got)
+	}
+	if got := pending(); got != [3]int{1, 1, 1} {
+		t.Fatalf("a snapshot taken before the landing reads %v", got)
+	}
+	if got := landed(); got[1] != 0 || got[2] != 0 {
+		t.Fatalf("a landed result still waits to land: %v", got)
+	}
+}

@@ -43,6 +43,7 @@ func (s *MergeService) recordPromoteOutput(sessionID, jobID string, out *api.Wor
 	}
 	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
 		s.reviews.replace(jobID, nil)
+		s.previews.drop(jobID)
 	}
 	if s.Reconcile == nil {
 		return
@@ -174,6 +175,8 @@ type promoteFinishInput struct {
 	claim         *mergeApplyClaim
 	facts         promotionSourceFacts
 	childStatuses []MergeStatusUpdate
+	// bases are the jobs whose results landed with this one.
+	bases []string
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
@@ -213,7 +216,7 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	commitCtx, cancel := promoteCleanupContext(ctx)
 	err := s.Store.CommitPromotion(commitCtx, in.jobID, in.claim.token, PromotionCommit{
 		Plan: plan, Recorder: s.SourceLedger, Documents: in.facts.documentWriter(),
-		Records: in.facts.records, Changes: in.facts.changes, ChildStatuses: in.childStatuses,
+		Records: in.facts.records, Changes: in.facts.changes, ChildStatuses: in.childStatuses, Bases: in.bases,
 	})
 	cancel()
 	if err != nil {
@@ -227,9 +230,27 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 		slog.WarnContext(postCtx, "lane refresh after promotion deferred", "job_id", in.jobID, "err", refreshErr)
 		in.out.Error = refreshErr.Error()
 	}
+	for _, base := range in.bases {
+		s.finalizeLandedBase(postCtx, base)
+	}
 	in.out.Status = api.WorkerMergeStatusMerged
 	observeCommittedPromotionWEA(in)
 	return nil
+}
+
+// finalizeLandedBase releases what a base's worker held for changes that landed
+// with a result built on them.
+func (s *MergeService) finalizeLandedBase(ctx context.Context, jobID string) {
+	base, ok := s.Queue.Get(jobID)
+	if !ok || base == nil {
+		return
+	}
+	s.reviews.replace(jobID, nil)
+	s.previews.drop(jobID)
+	s.finalizeMergedOverlay(ctx, base, jobID, obligation.Plan{})
+	if _, err := s.Lanes.Refresh(ctx, base, s.taskRootRefs(ctx, base)); err != nil {
+		slog.WarnContext(ctx, "lane refresh after a stacked promotion deferred", "job_id", jobID, "err", err)
+	}
 }
 
 func (s *MergeService) finalizeMergedOverlay(ctx context.Context, task *api.WorkerTask, jobID string, plan obligation.Plan) {
@@ -438,9 +459,11 @@ func applyTaskCheckpoint(ctx context.Context, s *MergeService, tx *promoteTransa
 		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	request.Transaction = tx.txn
-	if _, err := coordinator.PromoteStackedCheckpoint(ctx, request); err != nil {
+	bases, err := coordinator.PromoteStackedCheckpoint(ctx, request)
+	if err != nil {
 		return err
 	}
+	tx.bases = bases
 	tx.afterCommit = func() error { return coordinator.SettleStackedPromotion(manifest.CheckpointID) }
 	return nil
 }
