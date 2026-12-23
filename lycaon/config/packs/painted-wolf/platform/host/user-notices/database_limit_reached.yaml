@@ -1,0 +1,8 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Too large for a chat database
+message: This operation is larger than a chat database can handle.
+suggested_action: Choose fewer rows or a smaller file.
+scenarios:
+  - id: default
+    vars: {}
