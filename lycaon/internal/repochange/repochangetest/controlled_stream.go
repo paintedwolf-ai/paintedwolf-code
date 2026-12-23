@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -21,7 +22,7 @@ type controlledRoot struct {
 }
 
 func controlledWatcher(root string) repochange.PlatformWatcher {
-	key := repochange.PhysicalKey(root)
+	key := fspath.CanonicalPath(root)
 	controlledMu.Lock()
 	held := controlledRoots[key]
 	controlledMu.Unlock()

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -150,7 +151,7 @@ func LossyStream(t testing.TB, root string) {
 
 func replaceStream(t testing.TB, root string, stream controlledRoot) {
 	t.Helper()
-	key := repochange.PhysicalKey(root)
+	key := fspath.CanonicalPath(root)
 	controlledMu.Lock()
 	defer controlledMu.Unlock()
 	stream.holds = controlledRoots[key].holds + 1
