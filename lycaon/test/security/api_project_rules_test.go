@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -28,6 +30,8 @@ func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 		textStep("The project rule blocked the write."),
 	)
 	recording := llmtest.NewRecordingClient(mock)
+	// Nobody is asked, so the project rule alone decides.
+	configtest.Overlay(t, map[config.Rel]string{config.SecurityApprovals: "never_ask: true\nrules: []\n"})
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
 	srv := h.Server
 	projectDir := t.TempDir()

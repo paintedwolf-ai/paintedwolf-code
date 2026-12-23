@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -92,6 +93,7 @@ func TestSavedDownloadsAreReviewedAtTheirFinalPath(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
 	askForCapture := "rules:\n  - category: tool\n    pattern: capture_page\n    effect: ask\n"
+	askForReport := "  - category: path\n    pattern: report.txt\n    effect: ask\n"
 
 	for _, tc := range []struct {
 		name, file, rules string
@@ -104,8 +106,12 @@ func TestSavedDownloadsAreReviewedAtTheirFinalPath(t *testing.T) {
 		{name: "refused agent instructions", file: "AGENTS.md", refuse: true, asks: []string{"AGENTS.md"}},
 		{name: "ordinary file in an approved outside folder", file: "report.txt", outside: true, asks: []string{"."}},
 		{name: "ordinary file when captures ask", file: "report.txt", rules: askForCapture, asks: []string{"."}},
+		{name: "outside folder when captures ask", file: "report.txt", outside: true, rules: askForCapture, asks: []string{"."}},
+		{name: "path rule for the file when captures ask", file: "report.txt", rules: askForCapture + askForReport, asks: []string{".", "report.txt"}},
+		{name: "agent instructions when captures ask", file: "AGENTS.md", rules: askForCapture, asks: []string{".", "AGENTS.md"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			admissiontest.Enable(t)
 			if tc.rules != "" {
 				configtest.Overlay(t, map[config.Rel]string{config.SecurityApprovals: tc.rules})
 			}

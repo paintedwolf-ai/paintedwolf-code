@@ -85,8 +85,11 @@ type CurrentActionReview struct {
 
 // ActionKeyForCurrentReview returns the action identity for current-call review
 // matching; ExecutionBoundaryDigest is verified separately against confine.Request.
+// Files the call prepares later belong to the reviewed call; each reason they
+// raise is still matched on its own.
 func ActionKeyForCurrentReview(action ProposedAction) string {
 	action.Execution.ExecutionBoundaryDigest = ""
+	action.Mutations.FileChanges = nil
 	return GrantKey(action)
 }
 
