@@ -94,7 +94,7 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(original) })
 	raw, err := f.Invoke(t, t.Context(), "python", code, runner.Run)
 	reject := toolrejection.AsToolReject(err)
-	const outage = "SECRET_STORE_UNAVAILABLE"
+	const outage, diagnostic = "SECRET_STORE_UNAVAILABLE", "visible managed secret bindings query failed"
 	if raw != "" || reject == nil || reject.Code.String() != outage || !reject.BeforeEffect || len(reject.Data) != 0 {
 		t.Fatal("direct Python did not publish a before-effect store refusal")
 	}
@@ -103,8 +103,13 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 		CauseType    string `json:"cause_type"`
 		DatabaseCode int    `json:"database_code"`
 	}
-	testutil.FailErr(t, "read operator diagnostic", json.Unmarshal(bytes.TrimSpace(logs.Bytes()), &entry))
-	if entry.Message != "visible managed secret bindings query failed" || entry.CauseType != "*sqlite.Error" || entry.DatabaseCode != 1 || strings.Contains(logs.String(), "fixture_unavailable") || strings.Contains(logs.String(), "guest started") {
+	// Work that an earlier test left running can log here too.
+	for line := range bytes.Lines(logs.Bytes()) {
+		if bytes.Contains(line, []byte(diagnostic)) {
+			testutil.FailErr(t, "read operator diagnostic", json.Unmarshal(line, &entry))
+		}
+	}
+	if entry.Message != diagnostic || entry.CauseType != "*sqlite.Error" || entry.DatabaseCode != 1 || strings.Contains(logs.String(), "fixture_unavailable") || strings.Contains(logs.String(), "guest started") {
 		t.Fatal("missing safe database failure diagnostics")
 	}
 

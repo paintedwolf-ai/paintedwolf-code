@@ -236,8 +236,8 @@ p = Path(os.environ["db"]) / %q
 with sqlite3.connect(p) as db:
     try:
         db.execute("CREATE TABLE IF NOT EXISTS py_probe(cell INTEGER)")
-    except sqlite3.DatabaseError as e:
-        assert type(e) is sqlite3.DatabaseError and e.args == ("read_only",), f"unexpected refusal: {type(e).__name__}: {e!r}"
+    except sqlite3.ReadOnlyError as e:
+        assert e.args == ("read_only",), f"unexpected refusal: {e!r}"
     else:
         raise AssertionError("expected read_only refusal")
 `, target.name)
