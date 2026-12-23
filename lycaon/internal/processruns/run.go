@@ -46,8 +46,8 @@ const (
 	OutcomeLost      Outcome = "lost"
 )
 
-// Reason is the typed cause of an end the program did not reach on its own. A
-// start refused by host policy carries that policy's code.
+// Reason is the typed cause that an exit status does not carry. A start refused
+// by host policy, or a program that policy stopped, carries that policy's code.
 type Reason string
 
 const (
@@ -58,6 +58,10 @@ const (
 	ReasonAppQuit        Reason = "app_quit"
 	ReasonSessionEnded   Reason = "session_ended"
 	ReasonHostRestarted  Reason = "host_restarted"
+	// Runs that ended by themselves with an error beside their exit status.
+	ReasonRedirectCommit Reason = "redirect_commit"
+	ReasonStageLaunch    Reason = "stage_launch"
+	ReasonRunFailed      Reason = "run_failed"
 	// Start failures.
 	ReasonHostStopping  Reason = "host_stopping"
 	ReasonTeardown      Reason = "workspace_teardown"
@@ -91,6 +95,8 @@ type End struct {
 	SubState SubState
 	Outcome  Outcome
 	Reason   Reason
+	// Failure is the screened error text behind Reason.
+	Failure string
 	// ExitCode is nil without an exit status, as for a held call.
 	ExitCode *int
 	// Signal names the signal that ended the process.
