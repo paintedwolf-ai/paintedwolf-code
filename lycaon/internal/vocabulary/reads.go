@@ -1,10 +1,5 @@
 package vocabulary
 
-import (
-	"math/bits"
-	"strings"
-)
-
 // Reads is a set of host sources a condition consults. Every evaluation also
 // has the workflow run with its variables and the run's session; those are not
 // listed.
@@ -44,29 +39,3 @@ const (
 
 // AllReads holds every declared source.
 const AllReads = readsEnd - 1
-
-// readNames follows the declaration order above.
-var readNames = [...]string{
-	"blueprint", "evidence", "source_check", "source_snapshot", "plan_progress",
-	"delivery_report", "scans", "scanner_settings", "obligation", "workers",
-	"child_run", "approvals", "grounding", "repeated_calls",
-}
-
-// Each returns the sources in the set, one per element.
-func (r Reads) Each() []Reads {
-	out := make([]Reads, 0, bits.OnesCount32(uint32(r)))
-	for source := Reads(1); source < readsEnd; source <<= 1 {
-		if r&source != 0 {
-			out = append(out, source)
-		}
-	}
-	return out
-}
-
-func (r Reads) String() string {
-	names := make([]string, 0, len(readNames))
-	for _, source := range r.Each() {
-		names = append(names, readNames[bits.TrailingZeros32(uint32(source))])
-	}
-	return strings.Join(names, ",")
-}

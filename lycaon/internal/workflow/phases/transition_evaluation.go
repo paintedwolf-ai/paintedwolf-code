@@ -75,15 +75,6 @@ var transitionReasons = []reasonState{
 	{ReasonEvaluationFailed, CheckUnknown},
 }
 
-// AllTransitionReasons returns every reason in precedence order.
-func AllTransitionReasons() []TransitionReason {
-	out := make([]TransitionReason, 0, len(transitionReasons))
-	for _, row := range transitionReasons {
-		out = append(out, row.reason)
-	}
-	return out
-}
-
 func reasonRank(reason TransitionReason) int {
 	return slices.IndexFunc(transitionReasons, func(row reasonState) bool { return row.reason == reason })
 }
