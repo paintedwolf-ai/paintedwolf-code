@@ -134,20 +134,15 @@ func (m *Service) ChoiceTransitionArmed(ctx context.Context, run *api.WorkflowRu
 	if when == "" {
 		return true, nil
 	}
-	projectDir := ""
+	var sess *api.Session
 	if m.Sessions != nil {
-		if sess, err := m.Sessions.Get(ctx, run.SessionID); err == nil && sess != nil {
-			projectDir = strings.TrimSpace(sess.WorkspacePath)
+		var err error
+		if sess, err = m.Sessions.Get(ctx, run.SessionID); err != nil {
+			return false, fmt.Errorf("read session for workflow choice: %w", err)
 		}
 	}
-	ec := conditions.EvalContext{
-		Ctx:                        ctx,
-		Vars:                       vars,
-		Phase:                      run.CurrentPhase,
-		PhaseDeclaresHumanApproval: declaresHumanApproval(manifest, run.CurrentPhase),
-		BlueprintPath:              strings.TrimSpace(run.BlueprintPath),
-		ProjectDir:                 projectDir,
-	}
+	ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
+	ec.PhaseDeclaresHumanApproval = declaresHumanApproval(manifest, run.CurrentPhase)
 	ok, err := evaluateReadinessCondition(m.Registry, ec, when)
 	if err != nil {
 		return false, err

@@ -26,7 +26,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const entryLeaf = "var_truthy:entry_ready"
+const (
+	entryLeaf  = "var_truthy:entry_ready"
+	choiceLeaf = "var_truthy:choice_ready"
+)
 
 var errInjectedRead = errors.New("injected read failure")
 
@@ -35,9 +38,11 @@ var errInjectedRead = errors.New("injected read failure")
 type leafTruth struct {
 	unmet  map[string]bool
 	failed map[string]error
+	seen   []conditions.EvalContext
 }
 
 func (l *leafTruth) evaluate(ec conditions.EvalContext) (bool, error) {
+	l.seen = append(l.seen, ec)
 	if err := l.failed[ec.ConditionID]; err != nil {
 		return false, err
 	}
@@ -126,6 +131,7 @@ func newTransitionHarness(t *testing.T, manifest workflowdef.Manifest) *transiti
 	})
 	mgr.Resolver.Runs = h.runs
 	mgr.Phases.Runs = h.runs
+	mgr.Phases.Sessions = h.reads
 	return h
 }
 
@@ -304,6 +310,7 @@ func faultsOf(t *testing.T, route transitionRoute) []transitionFault {
 		add("open question", "input", func(c *transitionCase) {
 			c.vars["user_feedback"] = map[string]any{route.phase.ID: map[string]any{"pending": true}}
 		}, workflowphases.ReasonPendingInput)
+		add("session read", "leaf", func(c *transitionCase) { c.sessionErr = errInjectedRead }, workflowphases.ReasonEvaluationFailed)
 		for _, leaf := range expressionLeaves(t, route.edge.When) {
 			add("edge "+leaf, "leaf", withholdLeaf(leaf), workflowphases.ReasonTargetEntryUnmet)
 		}
@@ -418,7 +425,7 @@ func worstReason(reasons []workflowphases.TransitionReason) (workflowphases.Chec
 }
 
 // shippedTransitionManifests returns the shipped catalog and the choice
-// fixture, with an entry condition on every phase.
+// fixture, with a condition on every phase entry and choice.
 func shippedTransitionManifests(t *testing.T) map[string]workflowdef.Manifest {
 	t.Helper()
 	registry, err := workflowdef.RegistryFromDirs("")
@@ -428,6 +435,10 @@ func shippedTransitionManifests(t *testing.T) map[string]workflowdef.Manifest {
 		manifest.PhaseDefs = slices.Clone(manifest.PhaseDefs)
 		for i := range manifest.PhaseDefs {
 			manifest.PhaseDefs[i].EntryWhen = entryLeaf
+			manifest.PhaseDefs[i].Transitions = slices.Clone(manifest.PhaseDefs[i].Transitions)
+			for j := range manifest.PhaseDefs[i].Transitions {
+				manifest.PhaseDefs[i].Transitions[j].When = choiceLeaf
+			}
 		}
 		out[key] = workflowdef.FinalizeManifest(manifest)
 	}
@@ -488,7 +499,13 @@ func (h *transitionHarness) requireRouteFollowsEvaluation(t *testing.T, route tr
 	t.Run(name, func(t *testing.T) {
 		run := h.start(t, route, faults...)
 		before, beforeVars := h.stored(t, run.ID)
+		h.leaves.seen = nil
 		requireEvaluation(t, h.mgr.Phases.EvaluateTransition(t.Context(), run, route.request()), reasons)
+		for _, ec := range h.leaves.seen {
+			if ec.WorkflowRunID != run.ID || ec.SessionID != run.SessionID || ec.RunStatus != run.Status || ec.ProjectDir == "" {
+				t.Fatalf("%s was evaluated outside the run and its session: %+v", ec.ConditionID, ec)
+			}
+		}
 		after, afterVars := h.stored(t, run.ID)
 		if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(beforeVars, afterVars) {
 			t.Fatalf("evaluating changed the run: %+v -> %+v", before, after)
