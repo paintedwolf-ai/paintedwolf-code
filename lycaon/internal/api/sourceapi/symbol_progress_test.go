@@ -110,6 +110,9 @@ func symbolProgressFixture(t *testing.T, count int) (*SymbolExecutor, *project.P
 
 func TestSymbolExecutorAdvancesThenInvalidatesContent(t *testing.T) {
 	e, p, leg := symbolProgressFixture(t, 60)
+	// The first run queues a background warm, and a finished warm answers in one
+	// complete slice. Pending foreground work parks it, so every run stays bounded.
+	t.Cleanup(sourcecatalog.Process().Trees.Foreground())
 	run := func() search.ExecutorReport {
 		t.Helper()
 		result, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})

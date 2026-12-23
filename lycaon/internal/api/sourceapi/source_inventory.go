@@ -78,7 +78,8 @@ func (s *Watch) scheduleWorkspaceInventory(parent context.Context, p *project.Pr
 	}
 	inventory := s.SourceInventory
 	req := sourceInventoryRequest(p)
-	s.background.Go(ctx, func(ctx context.Context) {
+	// The task group's own context outlives the watch, so the pass keeps ctx.
+	s.background.Go(ctx, func(context.Context) {
 		defer finish()
 		if !s.projectGenerationCurrent(ctx, p) {
 			return
