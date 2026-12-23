@@ -59,7 +59,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		Version: "1.0.0",
 		Phases:  []string{"plan", "review"},
 		PhaseDefs: []workflowdef.PhaseDef{
-			{ID: "plan", Next: "review", AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto},
+			{ID: "plan", Next: "review", AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto},
 			{ID: "review", Terminal: true, HumanApproval: &workflowdef.HumanApprovalConfig{}},
 		},
 	}
