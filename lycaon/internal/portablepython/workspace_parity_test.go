@@ -60,16 +60,19 @@ var workloads = []workload{
 		statements: []string{"DELETE FROM p WHERE id=1"}},
 	{name: "trigger", seed: "CREATE TABLE t(v);CREATE TABLE audit(v);CREATE TRIGGER note AFTER INSERT ON t BEGIN INSERT INTO audit VALUES(new.v); END",
 		statements: []string{"INSERT INTO t VALUES(7)"}},
-	{name: "constraint", seed: "CREATE TABLE t(v UNIQUE);INSERT INTO t VALUES(1)", statements: []string{"INSERT INTO t VALUES(1)"}},
+	{name: "constraint", seed: "CREATE TABLE t(v UNIQUE);INSERT INTO t VALUES(1)", statements: []string{"INSERT INTO t VALUES(1)"},
+		differs: map[string]string{"review": reviewsTheResult}},
 	{name: "failure after a change", seed: "CREATE TABLE t(v UNIQUE)", statements: []string{"INSERT INTO t VALUES(1)", "INSERT INTO t VALUES(1)", "INSERT INTO t VALUES(2)"}},
 	{name: "syntax error", seed: "CREATE TABLE t(v)", statements: []string{"INSERT INTO t VALUES(("}},
 	{name: "missing table", seed: "CREATE TABLE t(v)", statements: []string{"INSERT INTO missing VALUES(1)"}},
 	{name: "host table", seed: "CREATE TABLE t(v)", statements: []string{"INSERT INTO definitions DEFAULT VALUES"}},
 	{name: "host table through a trigger", seed: "CREATE TABLE t(v)",
-		statements: []string{"CREATE TRIGGER bad AFTER INSERT ON t BEGIN DELETE FROM howl_objects; END", "INSERT INTO t VALUES(1)"}},
+		statements: []string{"CREATE TRIGGER bad AFTER INSERT ON t BEGIN DELETE FROM howl_objects; END", "INSERT INTO t VALUES(1)"},
+		differs:    map[string]string{"review": reviewsTheResult}},
 	{name: "read-only", seed: "CREATE TABLE t(v)", statements: []string{"INSERT INTO t VALUES(1)"}, readOnly: true},
 	{name: "temporary only", seed: "CREATE TABLE t(v)", statements: []string{"CREATE TEMP TABLE scratch AS SELECT 1 AS v", "INSERT INTO scratch VALUES(2)"}},
-	{name: "open transaction at exit", seed: "CREATE TABLE t(v)", statements: []string{"BEGIN", "INSERT INTO t VALUES(1)"}},
+	{name: "open transaction at exit", seed: "CREATE TABLE t(v)", statements: []string{"BEGIN", "INSERT INTO t VALUES(1)"},
+		differs: map[string]string{"review": reviewsTheResult}},
 }
 
 // observations is what a route left behind, by name.
