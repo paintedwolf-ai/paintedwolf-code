@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 e0337c125863790bf69d916db18789ee3a67f8b1e9b7ed616882579cbc2fd834
+DDL SHA-256 95fb0dc352a6099babd966294634931352661950328dc11d20367b01050cbf0a
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -642,11 +642,11 @@ CREATE TABLE promotion_order(overlay_id TEXT NOT NULL PRIMARY KEY, task_id TEXT,
 ## records.overlay_overlaps
 
 ```sql
-CREATE TABLE overlay_overlaps(root_id TEXT NOT NULL, path TEXT NOT NULL, overlay_count INTEGER NOT NULL, PRIMARY KEY(root_id,path));
+CREATE TABLE overlay_overlaps(root_id TEXT NOT NULL, path TEXT NOT NULL, overlay_count INTEGER NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(root_id,path));
 ```
 
 ## records.overlay_conflicts
 
 ```sql
-CREATE TABLE overlay_conflicts(overlay_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, preview TEXT NOT NULL, preview_id TEXT, PRIMARY KEY(overlay_id,root_id,path));
+CREATE TABLE overlay_conflicts(overlay_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, preview TEXT NOT NULL, preview_id TEXT, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
 ```
