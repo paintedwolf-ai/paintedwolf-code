@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -150,7 +149,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 			outsideGate = true
 		}
 	}
-	requireListingBlockedAtApproval(t, raw, err, isolation.CodeApprovalUnavailable)
+	requireListingBlockedAtApproval(t, raw, err, policycode.SandboxApprovalUnavailable.String())
 	if !outsideGate || strings.Contains(raw, "not-visible") || launches.Load() != 0 {
 		t.Fatalf("outside review=%+v launches=%d result=%s", reviews, launches.Load(), raw)
 	}

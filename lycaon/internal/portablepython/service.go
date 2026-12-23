@@ -749,28 +749,11 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if tempHostFS != nil {
 		inv.TempHostFS = tempHostFS
 	}
-	var workspace *workspaceDevice
-	if req.Databases != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, inv) {
-		if access, err := req.Databases(execCtx, execID); err == nil {
-			if session := newWorkspaceSession(execCtx, access, stopLatch, observer); session != nil {
-				workspace = &workspaceDevice{session: session}
-				inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = workspace
-				inv.DatabaseNamespace = session.access.Namespace
-				inv.Workspace = workspaceSettlement{inv.Workspace, workspace}
-			}
-		}
-	}
+	workspace := s.attachWorkspace(execCtx, req, &inv, stopLatch, observer)
 	startedAt := s.clock.Now().UTC()
-	res, err := func() (_ *pythonruntime.ExecutionResult, runErr error) {
+	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
-		if workspace != nil {
-			defer func() {
-				if closeErr := workspace.close(); closeErr != nil {
-					runErr = errors.Join(runErr, closeErr)
-				}
-			}()
-		}
-		return s.runtime.Execute(execCtx, inv)
+		return s.runWithWorkspace(execCtx, inv, workspace)
 	}()
 	if err != nil {
 		return nil, err

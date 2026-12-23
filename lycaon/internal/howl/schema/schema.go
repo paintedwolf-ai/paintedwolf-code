@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -22,8 +23,12 @@ const Version = relation.SchemaVersion
 //go:embed schema.sql
 var ddl string
 
+// SQLite keeps comments inside a statement as its queryable text, so the
+// generator's region markers are left out of the reference.
+var reference = regexp.MustCompile(`\n-- codegen:\S+:(?:start|end)\n`).ReplaceAllString(ddl, "")
+
 // Reference is executable with stock SQLite on an empty connection.
-func Reference() string { return ddl }
+func Reference() string { return reference }
 
 func Digest() string { return fmt.Sprintf("%x", sha256.Sum256([]byte(Reference()))) }
 
