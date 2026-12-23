@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/sqlshape"
+	"github.com/lycaon/lycaon/internal/watch"
 )
 
 // ErrAuthorityUnavailable is returned when durable restore or retrieval lacks
