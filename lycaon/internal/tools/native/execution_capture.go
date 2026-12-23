@@ -273,25 +273,43 @@ func (b *captureBuffer) Close() {
 // InventorySources binds a held read session to exactly one root. The survey
 // owner has pinned its draft inventory separately. Rechecking editor state
 // here would mix a later generation into the published disk snapshot.
-func (e ExecutionRevisions) InventorySources(tc tools.ToolContext, rootID string, maxBytes, headerBytes int64) (func(context.Context, string) (sourceview.InventoryCapture, error), func()) {
+func (e ExecutionRevisions) InventorySources(tc tools.ToolContext, rootID string, maxBytes, headerBytes int64) sourceview.InventoryReads {
 	reads := projectpaths.NewReadSession(e.Boundary, tc)
-	return func(ctx context.Context, path string) (sourceview.InventoryCapture, error) {
+	open := func(ctx context.Context, path string) (projectpaths.Resolved, *os.File, error) {
 		if err := ctx.Err(); err != nil {
-			return sourceview.InventoryCapture{}, err
+			return projectpaths.Resolved{}, nil, err
 		}
 		resolved, err := reads.ResolveChecked(ctx, path)
 		if err != nil {
-			return sourceview.InventoryCapture{}, err
+			return projectpaths.Resolved{}, nil, err
 		}
 		if resolved.External || rootID == "" || resolved.Root.ID != rootID || resolved.Abs != path {
-			return sourceview.InventoryCapture{}, fs.ErrPermission
+			return projectpaths.Resolved{}, nil, fs.ErrPermission
 		}
 		file, err := reads.Open(ctx, resolved)
-		if err != nil {
-			return sourceview.InventoryCapture{}, err
-		}
-		return e.captureInventoryFile(ctx, tc, resolved, file, maxBytes, headerBytes)
-	}, reads.Close
+		return resolved, file, err
+	}
+	return sourceview.InventoryReads{
+		Capture: func(ctx context.Context, path string) (sourceview.InventoryCapture, error) {
+			resolved, file, err := open(ctx, path)
+			if err != nil {
+				return sourceview.InventoryCapture{}, err
+			}
+			return e.captureInventoryFile(ctx, tc, resolved, file, maxBytes, headerBytes)
+		},
+		Head: func(ctx context.Context, path string, limit int) (head []byte, err error) {
+			resolved, file, err := open(ctx, path)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := e.admitOpenedStat(ctx, tc, resolved, file); err != nil {
+				return nil, err
+			}
+			defer func() { err = errors.Join(err, file.Close()) }()
+			return io.ReadAll(io.LimitReader(file, int64(limit)))
+		},
+		Close: reads.Close,
+	}
 }
 
 func (e ExecutionRevisions) captureInventoryFile(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maxBytes, headerBytes int64) (sourceview.InventoryCapture, error) {
