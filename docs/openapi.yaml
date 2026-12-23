@@ -2017,6 +2017,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/databases/review:
@@ -2047,6 +2049,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -17070,13 +17074,41 @@ components:
           format: int64
         partial:
           type: boolean
+    InvestigationCoverage:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: The workers whose tables this page could not offer.
+      required:
+        - gaps
+      properties:
+        gaps:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvestigationGap'
+    InvestigationGap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: A worker of this chat whose tables could not be read, reported on the page that reaches it.
+      required:
+        - worker
+        - reason
+      properties:
+        worker:
+          type: string
+        reason:
+          $ref: '#/components/schemas/DatabaseGapReason'
     InvestigationOptions:
       type: object
       x-go-generate: true
       additionalProperties: false
       required:
         - offers
+        - coverage
       properties:
+        coverage:
+          $ref: '#/components/schemas/InvestigationCoverage'
         next_cursor:
           type: string
         offers:
@@ -25563,11 +25595,64 @@ components:
       additionalProperties: false
       required:
         - entries
+        - coverage
       properties:
+        coverage:
+          $ref: '#/components/schemas/DatabaseCoverage'
         entries:
           type: array
           items:
             $ref: '#/components/schemas/SessionDatabase'
+    DatabaseCoverage:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: What the list left out. No gaps means every database the caller may see was read in full.
+      required:
+        - gaps
+      properties:
+        gaps:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatabaseGap'
+    DatabaseGap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: A database this caller may see that the list could not read in full. Databases the caller may not see are never reported.
+      required:
+        - root_id
+        - label
+        - name
+        - scope
+        - reason
+      properties:
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        label:
+          type: string
+        name:
+          type: string
+        scope:
+          $ref: '#/components/schemas/DatabaseGapScope'
+        reason:
+          $ref: '#/components/schemas/DatabaseGapReason'
+    DatabaseGapReason:
+      type: string
+      enum:
+        - recovery
+        - limit
+        - busy
+        - writing
+        - changed
+        - unavailable
+    DatabaseGapScope:
+      type: string
+      enum:
+        - database
+        - plans
     SessionDatabase:
       type: object
       x-go-generate: true
@@ -32245,6 +32330,12 @@ components:
         - watch_not_person_owned
         - watch_keep_unavailable
         - watch_condition_invalid
+        - database_access_changed
+        - database_busy
+        - database_limit_reached
+        - database_damaged
+        - database_commit_unconfirmed
+        - database_unreadable
         - watch_capacity_reached
       x-error-recovery:
         provider_catalog_unavailable: provider_setup
