@@ -58,8 +58,11 @@ func (f *Frame) seal(ctx context.Context, keys []string, image []byte, key *[32]
 				return err
 			}
 			descriptor, err := json.Marshal(transfer)
-			if err != nil || len(descriptor) > 32768 {
-				return ErrUnavailable
+			if err != nil {
+				return err
+			}
+			if len(descriptor) > 32768 {
+				return shell.ErrQuota
 			}
 			// Refuse new seals at capacity instead of silently invalidating an
 			// earlier portable file. A repeated identical export occupies one row.
@@ -78,14 +81,20 @@ func (f *Frame) seal(ctx context.Context, keys []string, image []byte, key *[32]
 		}
 		var secret, descriptor []byte
 		if err := tx.QueryRowContext(ctx, "SELECT secret,descriptor FROM archive_seals WHERE owner=? AND digest=? AND length(descriptor)<=32768", owner, hash[:]).Scan(&secret, &descriptor); err != nil {
-			return ErrUnavailable
+			return err
 		}
-		if len(secret) != len(key) || json.Unmarshal(descriptor, transfer) != nil {
-			return ErrUnavailable
+		if len(secret) != len(key) {
+			return unreadable("invalid archive seal")
+		}
+		if err := json.Unmarshal(descriptor, transfer); err != nil {
+			return err
 		}
 		copy(key[:], secret)
 		return nil
 	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrUnavailable
+	}
 	if err != nil {
 		return err
 	}
@@ -105,7 +114,10 @@ var ErrConflict = errors.New("operation identity conflict")
 func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, req ArchiveRequest) (ArchiveReview, error) {
 	var out ArchiveReview
 	in, err := f.ReviewOperand(e, budget, true)
-	if err != nil || req.OperationID == "" || req.Generation < 0 || req.Mode != "inspect" && req.Mode != "apply" && req.Mode != "check" || req.Mode == "inspect" && req.Digest != "" || req.Mode != "inspect" && len(req.Digest) != 64 {
+	if err != nil {
+		return out, err
+	}
+	if req.OperationID == "" || req.Generation < 0 || req.Mode != "inspect" && req.Mode != "apply" && req.Mode != "check" || req.Mode == "inspect" && req.Digest != "" || req.Mode != "inspect" && len(req.Digest) != 64 {
 		return out, ErrUnavailable
 	}
 	in.OperationID = "archive:" + req.OperationID
@@ -118,18 +130,24 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 		if errors.Is(err, shell.ErrOperationConflict) {
 			return out, ErrConflict
 		}
-		if err != nil || len(commits) != 0 {
-			return out, ErrUnavailable
+		if err != nil {
+			return out, err
+		}
+		if len(commits) != 0 {
+			return out, damaged("invalid transfer receipt")
 		}
 	}
 	if req.Mode == "check" {
-		return out, ErrUnavailable
+		return out, ErrNoReceipt
 	}
 	if (req.Action == "import") != (len(req.Image) > 0) || len(req.Image) > shell.ImageBytes || (req.Action == "export") != (req.Table != "") {
 		return out, ErrUnavailable
 	}
 	meta, err := shell.Inspect(ctx, in)
-	if err != nil || meta.Generation != req.Generation {
+	if err != nil {
+		return out, err
+	}
+	if meta.Generation != req.Generation {
 		return out, ErrStale
 	}
 	out.Generation = meta.Generation

@@ -59,7 +59,7 @@ func TestDirectoryRetirement(t *testing.T) {
 				testutil.FailErr(t, "hold ledger", retireBusy())
 				first()
 				testutil.FailErr(t, "remaining hold", db.PingContext(ctx))
-				if _, err := f.Visible(ctx); !errors.Is(err, ErrUnavailable) {
+				if _, err := f.Visible(ctx); !errors.Is(err, errClosed) {
 					t.Fatalf("reused retiring frame: %v", err)
 				}
 				last()
@@ -67,10 +67,10 @@ func TestDirectoryRetirement(t *testing.T) {
 			if db.PingContext(ctx) == nil {
 				t.Fatal("last release retained the SQL pool")
 			}
-			if _, err := f.Visible(ctx); !errors.Is(err, ErrUnavailable) {
+			if _, err := f.Visible(ctx); !errors.Is(err, errClosed) {
 				t.Fatalf("reused retired frame: %v", err)
 			}
-			if _, err := d.Capture(ctx, r, r.Scope); !errors.Is(err, ErrUnavailable) {
+			if _, err := d.Capture(ctx, r, r.Scope); !errors.Is(err, errClosed) {
 				t.Fatalf("reopened retired directory: %v", err)
 			}
 			testutil.FailErr(t, "repeat retirement", d.Retire())
@@ -113,7 +113,7 @@ func TestDirectoryRetirementFailureIsSticky(t *testing.T) {
 				t.Fatalf("lost release failure (deferred=%v): %v", deferred, err)
 			}
 		}
-		if _, err := d.pin(t.Context(), false); !errors.Is(err, ErrUnavailable) {
+		if _, err := d.pin(t.Context(), false); err == nil || errors.Is(err, ErrUnavailable) {
 			t.Fatal("reopened failed store", err)
 		}
 	}

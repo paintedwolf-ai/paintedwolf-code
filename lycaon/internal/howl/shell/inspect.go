@@ -124,7 +124,10 @@ func (s *workspaceStore) inspect(ctx context.Context, out *Metadata, names *[]st
 		return err
 	}
 	st, err := os.Lstat(s.leases["main"].Path)
-	if err != nil || !st.Mode().IsRegular() {
+	if err != nil {
+		return classify(Unreadable, err)
+	}
+	if !st.Mode().IsRegular() {
 		return fail(Recovery, "invalid metadata owner")
 	}
 	return s.in.Broker.Guard(ctx, deps.roots(s.leases["main"].RootID), func() error {

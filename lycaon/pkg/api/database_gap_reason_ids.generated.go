@@ -7,14 +7,17 @@ package api
 type DatabaseGapReason string
 
 const (
-	// DatabaseGapRecovery Its saved state is damaged or unconfirmed and needs
-	// recovery.
+	// DatabaseGapRecovery Its saved state is damaged or incomplete.
 	DatabaseGapRecovery DatabaseGapReason = "recovery"
 	// DatabaseGapLimit Reading it reached a resource limit.
 	DatabaseGapLimit DatabaseGapReason = "limit"
 	// DatabaseGapBusy Its root is being moved.
 	DatabaseGapBusy DatabaseGapReason = "busy"
-	// DatabaseGapUnavailable It could not be opened or verified.
+	// DatabaseGapWriting Another operation is updating it.
+	DatabaseGapWriting DatabaseGapReason = "writing"
+	// DatabaseGapChanged Its name or this chat's access changed while it was read.
+	DatabaseGapChanged DatabaseGapReason = "changed"
+	// DatabaseGapUnavailable It could not be read.
 	DatabaseGapUnavailable DatabaseGapReason = "unavailable"
 )
 
@@ -22,6 +25,8 @@ var allDatabaseGapReasonValues = []DatabaseGapReason{
 	DatabaseGapRecovery,
 	DatabaseGapLimit,
 	DatabaseGapBusy,
+	DatabaseGapWriting,
+	DatabaseGapChanged,
 	DatabaseGapUnavailable,
 }
 

@@ -41,6 +41,8 @@ type workspaceStore struct {
 type session struct {
 	store                        workspaceStore
 	prefix                       string
+	progress                     progress
+	tempDefined                  bool
 	pending                      []pendingOutput
 	changes, rowID               int64
 	reader                       *Cursor
@@ -77,12 +79,24 @@ func privatePath(path string, readonly, create bool) (string, error) {
 		// Never use an immutable URI for a live database. Do not bypass
 		// SQLite locking by opening and closing a second fd on the image.
 		info, err := os.Lstat(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", classify(Unreadable, err)
+		}
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return "", fail(Missing, "missing read-only workspace")
 		}
 		for _, suffix := range []string{"-journal", "-wal", "-shm"} {
-			if _, err := os.Lstat(path + suffix); !errors.Is(err, os.ErrNotExist) {
-				return "", fail(Recovery, "workspace busy or recovery required")
+			_, err := os.Lstat(path + suffix)
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+			case err != nil:
+				return "", classify(Unreadable, err)
+			case suffix == "-journal":
+				// The lease refused a journal without a writer, so this one
+				// belongs to a write that started since.
+				return "", fail(Busy, "workspace is being written")
+			default:
+				return "", fail(Recovery, "workspace recovery required")
 			}
 		}
 		mode = "ro"
@@ -96,7 +110,7 @@ func openWorkspace(ctx context.Context, in Invocation, operand string, readonly 
 	}
 	main, err := in.Broker.Open(ctx, operand, readonly)
 	if err != nil {
-		return nil, bindingFailure(err)
+		return nil, err
 	}
 	if main == nil || main.Close == nil {
 		return nil, fail(Admission, "unowned database lease")
@@ -157,6 +171,8 @@ func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 		stat, err := os.Lstat(main.Path)
 		if main.New && (errors.Is(err, os.ErrNotExist) || err == nil && stat.Mode().IsRegular() && stat.Size() == 0) {
 			bootstrap = true
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return classify(Unreadable, err)
 		} else if err != nil || !stat.Mode().IsRegular() || stat.Size() == 0 {
 			return fail(Recovery, "missing or damaged workspace, recovery required")
 		}
@@ -168,7 +184,10 @@ func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 	var err error
 	s.db, s.c, err = sqlconn.Open(ctx, s.driver, path)
 	if err != nil {
-		return errors.New("cannot open private SQLite workspace")
+		if Kind(err) == Execution {
+			err = classify(Unreadable, err)
+		}
+		return err
 	}
 	if err := s.initialize(ctx, bootstrap); err != nil {
 		return err
@@ -183,7 +202,7 @@ func validLease(ctx context.Context, l *Lease) error {
 	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || l.Authorize == nil || l.Source == nil {
 		return fail(Admission, "invalid database lease")
 	}
-	return bindingFailure(l.Validate(ctx))
+	return l.Validate(ctx)
 }
 func (s *session) closeConnection(ctx context.Context) error {
 	s.discard(0)
@@ -232,7 +251,10 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	}
 	if !s.policy.ReadOnly {
 		var journal string
-		if err := s.c.QueryRowContext(ctx, "PRAGMA main.journal_mode").Scan(&journal); err != nil || journal != "delete" {
+		if err := s.c.QueryRowContext(ctx, "PRAGMA main.journal_mode").Scan(&journal); err != nil {
+			return err
+		}
+		if journal != "delete" {
 			return fail(Recovery, "unsupported workspace journal")
 		}
 	}
@@ -345,6 +367,11 @@ func (s *workspaceStore) identity(ctx context.Context, alias string) error {
 	var root, digest string
 	var gen int64
 	err := s.c.QueryRowContext(ctx, "SELECT root,digest,generation FROM "+quote(alias)+".howl_owner WHERE id=1").Scan(&root, &digest, &gen)
+	// A database without its owner record is damaged. Any other failure to
+	// read that record keeps its own kind.
+	if err != nil && Kind(err) != Execution {
+		return err
+	}
 	if err != nil || root != s.leases[alias].RootID || digest != schema.Digest() || gen < 0 {
 		return fail(Recovery, "incompatible or unowned database, recovery required")
 	}

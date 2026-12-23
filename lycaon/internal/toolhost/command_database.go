@@ -2,7 +2,6 @@ package toolhost
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -61,10 +60,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		if err != nil {
 			// An operand that names no database in this view says nothing
 			// about any bound database.
-			kind := shell.Stale
-			if errors.Is(err, shell.ErrUnknownName) {
-				kind = shell.UnknownName
-			}
+			kind := shell.Kind(err)
 			stop := DatabaseStop(kind, err, shell.Result{})
 			if kind == shell.UnknownName {
 				stop.DatabaseRecovery = projectpaths.DatabaseRecovery(paths.ToolContext(), boundary, nil, "")
@@ -95,7 +91,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		var proof toolcontract.DatabaseBatch
 		if len(opts.Statements) > 0 {
 			if err := check(ctx); err != nil {
-				return command.NativePrepared{}, DatabaseStop(shell.Stale, err, shell.Result{})
+				return command.NativePrepared{}, DatabaseStop(shell.Kind(err), err, shell.Result{})
 			}
 			proof = toolcontract.BoundDatabaseBatch(request.Invocation.Identity.ExecutionID, request.Argv.Values())
 		}
@@ -105,10 +101,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.NoEffect, StopCode: cause.Code}, cause
 				}
 				if tc.Host.Databases == nil || tc.Host.Databases.Namespace() != frame.Namespace() {
-					return fail(DatabaseStop(shell.Stale, workspace.ErrUnavailable, shell.Result{}))
+					return fail(DatabaseStop(shell.Stale, workspace.ErrStale, shell.Result{}))
 				}
 				if err := check(ctx); err != nil {
-					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
+					return fail(DatabaseStop(shell.Kind(err), err, shell.Result{}))
 				}
 				budget := projectpaths.DatabaseBudget{Memory: memory}
 				parser := sourceparse.New()
@@ -118,7 +114,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				allow := mode == "session" && !tc.Source.ReadOnly && !tc.Source.AskMode
 				broker, err := databaseBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
 				if err != nil {
-					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
+					return fail(DatabaseStop(shell.Kind(err), err, shell.Result{}))
 				}
 				output := &databaseOutput{sink: streams.Output}
 				identity := tc.Identity
@@ -129,7 +125,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution}
 				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
 				if err != nil {
-					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
+					return fail(DatabaseStop(shell.Kind(err), err, shell.Result{}))
 				}
 				defer reviews.Close()
 				in.Previews = reviews
@@ -214,11 +210,11 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	}
 	retained, err := databaseCacheBudget()
 	if err != nil {
-		return nil, err
+		return nil, workspace.Unreadable(err)
 	}
 	cache, err := frame.SyntaxCache(retained)
 	if err != nil {
-		return nil, err
+		return nil, workspace.Unreadable(err)
 	}
 	attach := databaseAnalysis(parent, parser, frame)
 	return frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
@@ -228,12 +224,12 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			}
 			dir, err := tools.CallerRootDir(tc, r)
 			if err != nil {
-				return nil, nil, workspace.ErrUnavailable
+				return nil, nil, workspace.Unreadable(err)
 			}
 			r.Path = dir
 			scope, err := boundary.CompileReadScope(ctx, r.Path, tc.ProfileID())
 			if err != nil {
-				return nil, nil, workspace.ErrUnavailable
+				return nil, nil, workspace.Unreadable(err)
 			}
 			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
 			capture, closeReads := revisions.InventorySources(tc, rootID)

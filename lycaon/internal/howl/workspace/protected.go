@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
 // LinkEntryLimit bounds metadata work across all paths in one captured
@@ -21,7 +23,7 @@ func (f *Frame) checkEntry(ctx context.Context) error {
 	for {
 		prior := f.LinkChecks()
 		if prior >= LinkEntryLimit {
-			return ErrUnavailable
+			return shell.ErrQuota
 		}
 		if f.linkChecks.CompareAndSwap(prior, prior+1) {
 			return nil
@@ -48,17 +50,23 @@ func (f *Frame) ProtectsLink(ctx context.Context, matches func(os.FileInfo) bool
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	if err != nil || !info.IsDir() {
-		return false, ErrUnavailable
+	if err != nil {
+		return false, Unreadable(err)
+	}
+	if !info.IsDir() {
+		return false, unreadable("database folder is not a directory")
 	}
 	root, err := os.OpenRoot(parent)
 	if err != nil {
-		return false, ErrUnavailable
+		return false, Unreadable(err)
 	}
 	defer func() { _ = root.Close() }()
 	held, err := root.Stat(".")
-	if err != nil || !os.SameFile(info, held) {
-		return false, ErrUnavailable
+	if err != nil {
+		return false, Unreadable(err)
+	}
+	if !os.SameFile(info, held) {
+		return false, unreadable("database folder was replaced")
 	}
 	return f.linkedEntry(ctx, root, ".", matches, true)
 }
@@ -66,7 +74,7 @@ func (f *Frame) ProtectsLink(ctx context.Context, matches func(os.FileInfo) bool
 func (f *Frame) linkedEntry(ctx context.Context, root *os.Root, dir string, matches func(os.FileInfo) bool, sessions bool) (bool, error) {
 	entries, err := root.Open(dir)
 	if err != nil {
-		return false, ErrUnavailable
+		return false, Unreadable(err)
 	}
 	defer func() { _ = entries.Close() }()
 	for {
@@ -78,7 +86,7 @@ func (f *Frame) linkedEntry(ctx context.Context, root *os.Root, dir string, matc
 			return false, nil
 		}
 		if err != nil {
-			return false, ErrUnavailable
+			return false, Unreadable(err)
 		}
 		for _, e := range page {
 			if err := f.checkEntry(ctx); err != nil {
@@ -90,7 +98,7 @@ func (f *Frame) linkedEntry(ctx context.Context, root *os.Root, dir string, matc
 				continue
 			}
 			if err != nil {
-				return false, ErrUnavailable
+				return false, Unreadable(err)
 			}
 			if current.Mode().IsRegular() && matches(current) {
 				return true, nil

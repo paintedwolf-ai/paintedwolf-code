@@ -17,11 +17,28 @@ type batch struct {
 	quote                                  byte
 	lineComment, blockComment, hasSQL, bol bool
 	read, lexed                            int
+	// line is the script line being read. The statement in text begins at
+	// byte start, on line first.
+	line, first, start int
 }
 
 func (s *session) script(ctx context.Context, r io.Reader) error {
-	b := batch{src: bufio.NewReaderSize(r, 4096), bol: true}
-	return b.run(ctx, s)
+	b := batch{src: bufio.NewReaderSize(r, 4096), bol: true, line: s.progress.lines + 1}
+	err := b.run(ctx, s)
+	if err != nil && b.hasSQL {
+		// The statement could not even be read, so it is where the script stopped.
+		s.begin(ctx, b.first, b.text.String()[b.start:])
+	}
+	// Each command argument starts a line of its own.
+	s.progress.lines = b.line
+	return err
+}
+
+// sql marks the first token of a statement, after any leading comment.
+func (b *batch) sql() {
+	if !b.hasSQL {
+		b.hasSQL, b.first, b.start = true, b.line, b.text.Len()-1
+	}
 }
 func (b *batch) push(ch byte) error {
 	b.read++
@@ -33,6 +50,9 @@ func (b *batch) push(ch byte) error {
 	}
 	b.text.WriteByte(ch)
 	b.bol = ch == '\n'
+	if b.bol {
+		b.line++
+	}
 	return nil
 }
 func (b *batch) take(ch byte) bool {
@@ -57,6 +77,7 @@ func (b *batch) run(ctx context.Context, s *session) error {
 		}
 		if b.bol && ch == '.' && !b.hasSQL && !b.blockComment && !b.lineComment && b.quote == 0 {
 			b.text.Reset()
+			b.hasSQL, b.first, b.start = true, b.line, 0
 			for {
 				if err := b.push(ch); err != nil {
 					return err
@@ -72,10 +93,13 @@ func (b *batch) run(ctx context.Context, s *session) error {
 					return err
 				}
 			}
-			if err := s.dot(ctx, strings.TrimRight(b.text.String(), "\r\n")); err != nil {
+			line := strings.TrimRight(b.text.String(), "\r\n")
+			b.text.Reset()
+			b.hasSQL = false
+			s.begin(ctx, b.first, line)
+			if err := s.dot(ctx, line); err != nil {
 				return err
 			}
-			b.text.Reset()
 			continue
 		}
 		if err := b.push(ch); err != nil {
@@ -118,13 +142,13 @@ func (b *batch) run(ctx context.Context, s *session) error {
 				return err
 			}
 		case ch == '\'' || ch == '"' || ch == '\x60' || ch == '[':
-			b.hasSQL = true
+			b.sql()
 			b.quote = ch
 			if ch == '[' {
 				b.quote = ']'
 			}
 		case ch != ' ' && ch != '\n' && ch != '\r' && ch != '\t' && ch != '\f':
-			b.hasSQL = true
+			b.sql()
 		}
 	}
 	if b.hasSQL {
@@ -143,6 +167,9 @@ func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 		return fail(Unsupported, "unsupported compound statement")
 	}
 	b.text.Reset()
-	b.hasSQL = false
+	if b.hasSQL {
+		b.hasSQL = false
+		s.begin(ctx, b.first, text[b.start:])
+	}
 	return s.statement(ctx, text, toks)
 }

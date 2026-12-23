@@ -8,4 +8,6 @@ components:
         - recovery
         - limit
         - busy
+        - writing
+        - changed
         - unavailable

@@ -1,0 +1,154 @@
+package toolhost
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// scriptStep is one statement or dot command. carries names the connection
+// state it sets, if any, by the fact that reports the state as lost.
+type scriptStep struct{ text, carries string }
+
+// continueScript does what a stop tells the author: rebuild the connection
+// state it names, then run the script from the statement it quotes. Without a
+// place to continue from, nothing was saved and the script runs again.
+func continueScript(t *testing.T, steps []scriptStep, lines []int, facts map[string]any) []scriptStep {
+	t.Helper()
+	line, _ := facts["database_resume_line"].(float64)
+	if line == 0 {
+		return steps
+	}
+	text, _ := facts["database_resume_text"].(string)
+	skip, _ := facts["database_resume_repeat"].(float64)
+	for i, step := range steps {
+		if lines[i] != int(line) || step.text != text {
+			continue
+		}
+		if skip > 0 {
+			skip--
+			continue
+		}
+		if facts["database_resume_saved"] == true {
+			i++
+		}
+		var out []scriptStep
+		for _, earlier := range steps[:i] {
+			if earlier.carries != "" && facts[earlier.carries] == true {
+				out = append(out, earlier)
+			}
+		}
+		return append(out, steps[i:]...)
+	}
+	t.Fatalf("the stop quotes %q at line %v, which the script does not hold", text, line)
+	return nil
+}
+
+// Following a stop saves exactly what the uninterrupted script would have:
+// no write is skipped and none is repeated, wherever the script failed.
+func TestDatabaseStopContinuesWithoutSkippingOrRepeatingAWrite(t *testing.T) {
+	n := newNamespaceFixture(t)
+	n.setMode(t, api.SessionModeAgent)
+	call := func(steps []scriptStep, inline bool, table string) command.ProgramOutcome {
+		t.Helper()
+		end := ";\n"
+		if inline {
+			end = "; "
+		}
+		var script strings.Builder
+		for _, step := range steps {
+			script.WriteString(strings.ReplaceAll(step.text, "kept", table))
+			if strings.HasPrefix(step.text, ".") {
+				script.WriteString("\n")
+				continue
+			}
+			script.WriteString(end)
+		}
+		raw, err := n.f.Call(t, n.ctx, "sqlite3 \"$db/django.db\" <<'SQL'\n"+script.String()+"\nSQL")
+		testutil.FailErr(t, "call", err)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &out))
+		return out
+	}
+	saved := func(table string) string {
+		t.Helper()
+		out := call([]scriptStep{{text: "SELECT group_concat(i) FROM (SELECT i FROM kept ORDER BY rowid)"}}, false, table)
+		if out.Status != 0 {
+			t.Fatalf("read %s: %+v", table, out)
+		}
+		return strings.TrimSpace(out.Stdout)
+	}
+	const attached, temporary, parameter = "database_lost_attachments", "database_lost_temporary", "database_lost_parameters"
+	if out := call([]scriptStep{{text: "CREATE TABLE seeds(i)"}, {text: "INSERT INTO seeds VALUES(31)"}}, false, "kept"); out.Status != 0 {
+		t.Fatalf("seed %+v", out)
+	}
+	if raw, err := n.f.Call(t, n.ctx, `sqlite3 "$db/peer.db" "CREATE TABLE facts(i); INSERT INTO facts VALUES(41)"`); err != nil || strings.Contains(raw, "COMMAND_DATABASE") {
+		t.Fatalf("seed peer %s %v", raw, err)
+	}
+	insert := func(v int) scriptStep { return scriptStep{text: fmt.Sprintf("INSERT INTO kept VALUES(%d)", v)} }
+	begin, commit := scriptStep{text: "BEGIN"}, scriptStep{text: "COMMIT"}
+	scripts := map[string][]scriptStep{
+		"implicit":     {insert(1), insert(1), insert(2), {text: "SELECT count(*) FROM kept"}, insert(1)},
+		"explicit":     {insert(1), begin, insert(2), insert(1), commit, insert(1), begin, insert(3), commit},
+		"rolled back":  {insert(1), begin, insert(2), {text: "ROLLBACK"}, insert(3)},
+		"savepoint":    {insert(1), {text: "SAVEPOINT s"}, insert(2), {text: "RELEASE s"}, insert(3)},
+		"dot commands": {{text: ".headers off"}, {text: ".parameter set :v 7", carries: parameter}, {text: "INSERT INTO kept VALUES(:v)"}, {text: ".parameter set :v 8", carries: parameter}, begin, {text: "INSERT INTO kept VALUES(:v)"}, commit, insert(9)},
+		"temporary":    {{text: "CREATE TEMP TABLE held(i)", carries: temporary}, {text: "INSERT INTO held VALUES(5)", carries: temporary}, {text: "INSERT INTO kept SELECT i FROM held"}, begin, {text: "INSERT INTO held VALUES(6)", carries: temporary}, {text: "INSERT INTO kept SELECT i FROM held"}, commit, insert(1)},
+		"attached":     {insert(1), {text: "ATTACH '@db/peer.db' AS peer", carries: attached}, {text: "INSERT INTO kept SELECT i FROM peer.facts"}, begin, {text: "INSERT INTO kept SELECT i FROM peer.facts"}, commit, {text: "DETACH peer", carries: attached}, insert(2)},
+	}
+	table := 0
+	prepare := func() string {
+		t.Helper()
+		table++
+		name := fmt.Sprintf("kept%d", table)
+		if out := call([]scriptStep{{text: "CREATE TABLE kept(i)"}}, false, name); out.Status != 0 {
+			t.Fatalf("prepare %+v", out)
+		}
+		return name
+	}
+	for name, steps := range scripts {
+		for _, inline := range []bool{false, true} {
+			if inline && name == "dot commands" {
+				continue
+			}
+			whole := prepare()
+			if out := call(steps, inline, whole); out.Status != 0 {
+				t.Fatalf("%s: uninterrupted %+v", name, out)
+			}
+			want := saved(whole)
+			for at := range len(steps) + 1 {
+				broken := slices.Insert(slices.Clone(steps), at, scriptStep{text: "INSERT INTO missing VALUES(0)"})
+				lines, line := make([]int, len(broken)), 1
+				for i := range broken {
+					lines[i] = line
+					if !inline {
+						line++
+					}
+				}
+				target := prepare()
+				out := call(broken, inline, target)
+				if out.Refusal == nil {
+					t.Fatalf("%s inline=%t at %d: %+v", name, inline, at, out)
+				}
+				for i := range broken {
+					broken[i].text = strings.ReplaceAll(broken[i].text, "kept", target)
+				}
+				rest := slices.DeleteFunc(continueScript(t, broken, lines, out.Refusal.Details), func(s scriptStep) bool { return s.text == "INSERT INTO missing VALUES(0)" })
+				if len(rest) > 0 {
+					if again := call(rest, inline, "kept"); again.Status != 0 {
+						t.Errorf("%s inline=%t at %d: continuation %+v %+v", name, inline, at, again, again.Refusal)
+					}
+				}
+				if got := saved(target); got != want {
+					t.Errorf("%s inline=%t at %d: saved %q, want %q; facts %v", name, inline, at, got, want, out.Refusal.Details)
+				}
+			}
+		}
+	}
+}

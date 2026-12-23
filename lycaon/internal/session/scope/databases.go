@@ -50,16 +50,17 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 	return err
 }
 
-// DatabaseFrame shares the root session's spelling ledger. Workers have separate
-// saved investigations. A changed session or worktree cannot reuse a lease.
+// DatabaseFrame is OpenDatabaseFrame for a caller that only offers databases
+// it can open. It is nil for every other result.
 func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) *workspace.Frame {
 	f, _ := m.OpenDatabaseFrame(ctx, sess, profile)
 	return f
 }
 
-// OpenDatabaseFrame is DatabaseFrame for a caller that reports why a session
-// has none. A nil frame without an error means this caller has no databases.
-// An error means the host could not read an authorized caller's databases.
+// OpenDatabaseFrame shares the root session's spelling ledger. Workers have
+// separate saved investigations. A changed session or worktree cannot reuse a
+// lease. ErrUnavailable means this caller has no databases and ErrStale that
+// its assignment or permission changed. Any other error is a failed read.
 func (m *Service) OpenDatabaseFrame(ctx context.Context, sess *api.Session, profile string) (*workspace.Frame, error) {
 	return m.databaseFrame(ctx, sess, profile, nil)
 }
@@ -72,19 +73,11 @@ func (m *Service) InvestigationFrame(ctx context.Context, sess *api.Session, pro
 
 var errDatabasesClosed = errors.New("session databases are closed or need recovery")
 
-// withoutDatabases keeps an authority answer apart from a failure to read it.
-func withoutDatabases(err error) error {
-	if errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale) {
-		return nil
-	}
-	return err
-}
-
 // Project prompt capabilities through the same actor used to capture the
 // frame. The caller may be a parent session or an earlier queued kick.
 func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, error) {
 	if m == nil || m.databases == nil || sess == nil || sess.ID == "" || sess.ProjectID == "" {
-		return nil, nil
+		return nil, workspace.ErrUnavailable
 	}
 	actor := sess.ID
 	if profile == "" {
@@ -92,14 +85,14 @@ func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile 
 	}
 	assignment, err := m.databaseAssignment(ctx, sess)
 	if err != nil {
-		return nil, withoutDatabases(err)
+		return nil, err
 	}
 	if task != nil {
 		if task.ID == "" || task.ID != assignment.id || int64(task.Attempt) != assignment.attempt || task.Status != assignment.status || assignment.mode == api.SessionModeAsk {
-			return nil, nil
+			return nil, workspace.ErrStale
 		}
 	} else if assignment.status == api.WorkerStatusComplete {
-		return nil, nil
+		return nil, workspace.ErrUnavailable
 	}
 	ctx = assignment.bind(ctx, actor, profile)
 	return m.captureDatabaseFrame(ctx, sess, profile, assignment)
@@ -108,12 +101,12 @@ func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile 
 func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, profile string, assignment databaseAssignment) (*workspace.Frame, error) {
 	r, ok := m.projects.(*project.SQLRegistry)
 	if !ok || r == nil {
-		return nil, nil
+		return nil, workspace.ErrUnavailable
 	}
 	actor, owner := sess.ID, assignment.owner
 	policy, visible, writable := m.databaseViews.boundary.DatabaseAuthority(ctx, actor, profile)
 	if !visible {
-		return nil, nil
+		return nil, workspace.ErrUnavailable
 	}
 	person, agent, parent := sess.OwnerPersonID, sess.AgentType, sess.ParentSessionID
 	name, err := m.databases.SessionName(ctx, owner)
@@ -148,7 +141,6 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	// Registry callbacks serialize access. A captured frame may lose a
 	// physical checkout but never regain it or follow a different directory.
 	roots := make(map[string]os.FileInfo)
-	authorized := false
 	reg := r.DatabaseRegistry(scope, func(ctx context.Context, p *project.Project) (project.DatabaseRootView, error) {
 		current, err := m.store.Get(ctx, actor)
 		if err != nil {
@@ -179,7 +171,6 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 		if !allowed || permit != writable || live != policy || current.OwnerPersonID != person || current.AgentType != agent {
 			return nil, workspace.ErrStale
 		}
-		authorized = true
 		return func(root project.Root) (string, bool, bool) {
 			path := root.Path
 			if bound {
@@ -203,11 +194,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	if d == nil {
 		return nil, errDatabasesClosed
 	}
-	f, err := d.Capture(ctx, reg, scope)
-	if err != nil && !authorized {
-		return nil, withoutDatabases(err)
-	}
-	return f, err
+	return d.Capture(ctx, reg, scope)
 }
 
 type databaseViews struct {
@@ -305,7 +292,7 @@ func (v *databaseViews) clear(ctx context.Context, name string, r *project.SQLRe
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.closed {
-		return nil, workspace.ErrUnavailable
+		return nil, errDatabasesClosed
 	}
 	if d := v.views[name].directory; d != nil {
 		if err := d.Close(); err != nil {

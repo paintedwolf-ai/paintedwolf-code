@@ -5,19 +5,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
-)
-
-var (
-	ErrUnavailable = errors.New("database unavailable or no longer authorized")
-	ErrStale       = errors.New("database binding changed")
-	ErrBusy        = errors.New("root promotion in progress")
 )
 
 // Scope must be supplied by the session owner, never command text. Actor identifies
@@ -91,14 +84,15 @@ func (a *Area) Capture(ctx context.Context) (*Frame, error) {
 			}
 			defer release()
 		}
+		// The inventory already fixed the caller's authority, so the ledger
+		// can only fail to record or read the names.
 		list, err := a.ledger.resolve(ctx, inv)
-
 		if err != nil {
-			return err
+			return Unreadable(err)
 		}
 		if inv.Reserve != nil {
 			if err := inv.Reserve(list.namespace); err != nil {
-				return err
+				return Unreadable(err)
 			}
 		}
 		frame = &Frame{area: a, epoch: inv.Generation, entries: list.entries, namespace: list.namespace}
@@ -111,7 +105,7 @@ func (a *Area) Capture(ctx context.Context) (*Frame, error) {
 		return nil, err
 	}
 	if frame == nil {
-		return nil, ErrUnavailable
+		return nil, unreadable("registry returned no inventory")
 	}
 	return frame, nil
 }
@@ -131,7 +125,7 @@ func (f *Frame) Lookup(name string) (Entry, error) {
 	for _, e := range f.entries {
 		if Name(e.Name).Matches(name) {
 			if e.root.Frozen {
-				return Entry{}, ErrBusy
+				return Entry{}, ErrMoving
 			}
 			return e, nil
 		}
@@ -160,7 +154,8 @@ func (f *Frame) Guard(ctx context.Context, keys []string, publish func() error) 
 }
 
 // Authorize checks only the caller's authority over one entry, never its
-// storage. ErrBusy keeps the entry visible while its root moves.
+// storage. ErrMoving keeps the entry visible while its root moves. After
+// ErrStale only a new capture shows whether the entry is still visible.
 func (f *Frame) Authorize(ctx context.Context, key string) error {
 	return f.area.registry.WithInventory(ctx, func(inv Inventory) error {
 		return f.authorize(ctx, inv, []string{key})
@@ -170,13 +165,13 @@ func (f *Frame) authorize(ctx context.Context, inv Inventory, keys []string) err
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if inv.Scope != f.area.scope || inv.Generation < f.epoch || (inv.Namespace != "" && inv.Namespace != f.namespace) || inv.occupied(f.namespace) {
+	if inv.Scope != f.area.scope {
 		return ErrUnavailable
 	}
 	current := make(map[string]Root, len(inv.Roots))
 	for _, r := range inv.Roots {
 		if _, ok := current[r.ID]; ok {
-			return ErrUnavailable
+			return unreadable("duplicate root in inventory")
 		}
 		current[r.ID] = r
 	}
@@ -191,10 +186,13 @@ func (f *Frame) authorize(ctx context.Context, inv Inventory, keys []string) err
 		}
 		r, ok := current[e.root.ID]
 		if !ok || !r.Visible {
-			return ErrUnavailable
+			return ErrStale
+		}
+		if inv.Generation < f.epoch || inv.Namespace != "" && inv.Namespace != f.namespace || inv.occupied(f.namespace) {
+			return ErrStale
 		}
 		if r.Frozen || e.root.Frozen {
-			return ErrBusy
+			return ErrMoving
 		}
 		if r != e.root {
 			return ErrStale
@@ -245,7 +243,7 @@ func opaque(parts ...string) string {
 // Encode portable ASCII names without depending on platform case or normalization.
 func basename(label, key string) (string, error) {
 	if !utf8.ValidString(label) || label == "" {
-		return "", ErrUnavailable
+		return "", unreadable("invalid root label")
 	}
 	first, _, _ := strings.Cut(label, ".")
 	upper := strings.ToUpper(strings.TrimRight(first, " "))

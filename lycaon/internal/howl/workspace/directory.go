@@ -19,7 +19,7 @@ const ledgerName = "bindings.sqlite"
 
 func privateDB(dir string, mode string) (*sql.DB, error) {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
-		return nil, ErrUnavailable
+		return nil, unreadable("invalid database folder")
 	}
 	path := filepath.Join(dir, ledgerName)
 	uri, err := ledgerURI(path, mode)
@@ -27,8 +27,11 @@ func privateDB(dir string, mode string) (*sql.DB, error) {
 		return nil, err
 	}
 	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() {
-		return nil, ErrUnavailable
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, unreadable("database folder is not a directory")
 	}
 	if err := checkLedger(dir); err != nil {
 		return nil, err
@@ -38,7 +41,7 @@ func privateDB(dir string, mode string) (*sql.DB, error) {
 		return nil, err
 	}
 	if err == nil && !file.Mode().IsRegular() {
-		return nil, ErrUnavailable
+		return nil, unreadable("ledger is not a file")
 	}
 	db, err := sql.Open("sqlite", uri)
 	if err == nil {
@@ -49,7 +52,7 @@ func privateDB(dir string, mode string) (*sql.DB, error) {
 func ledgerURI(path, mode string) (string, error) {
 	uri, err := sqlconn.FileURI(path)
 	if err != nil {
-		return "", ErrUnavailable
+		return "", err
 	}
 	uri.RawQuery = "mode=" + mode + "&cache=private&_pragma=trusted_schema(0)&_pragma=busy_timeout(0)"
 	return uri.String(), nil
@@ -101,7 +104,7 @@ func (d *Directory) Capture(ctx context.Context, r Registry, scope Scope) (*Fram
 	l := d.ledger
 	d.mu.Unlock()
 	if err != nil {
-		return nil, ErrUnavailable
+		return nil, Unreadable(err)
 	}
 	a, err := New(r, l, scope)
 	if err != nil {
@@ -113,14 +116,17 @@ func (d *Directory) Capture(ctx context.Context, r Registry, scope Scope) (*Fram
 
 func (d *Directory) open(ctx context.Context) error {
 	if d.closed || !filepath.IsAbs(d.dir) || filepath.Clean(d.dir) != d.dir {
-		return ErrUnavailable
+		return errClosed
 	}
 	if d.ledger != nil {
 		return nil
 	}
 	info, err := os.Lstat(d.dir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) || info != nil && !info.IsDir() {
-		return ErrUnavailable
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if info != nil && !info.IsDir() {
+		return unreadable("database folder is not a directory")
 	}
 	if info != nil {
 		if err := checkLedger(d.dir); err != nil {
@@ -145,7 +151,7 @@ func (d *Directory) open(ctx context.Context) error {
 	stored, err := os.Lstat(filepath.Join(d.dir, ledgerName))
 	if err == nil {
 		if !stored.Mode().IsRegular() || stored.Size() == 0 {
-			return ErrUnavailable
+			return unreadable("empty ledger")
 		}
 		if err := d.transfer(ctx, db, true); err != nil {
 			return err
@@ -186,7 +192,7 @@ func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result
 			d.closed = true
 			_ = conn.Close()
 			_ = db.Close()
-			result = ErrUnavailable
+			result = Unreadable(err)
 		}
 	}()
 	tx, err := conn.BeginTx(ctx, nil)
@@ -209,56 +215,69 @@ func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result
 	return tx.Commit()
 }
 
-func (d *Directory) validLocked() bool {
+// errClosed reports a folder whose host stopped serving it. The databases it
+// holds still exist, so it is never an answer about the caller.
+var errClosed = unreadable("session databases are closed")
+
+func (d *Directory) validLocked() error {
 	if d.closed {
-		return false
+		return errClosed
 	}
 	for path, expected := range map[string]os.FileInfo{d.dir: d.info, filepath.Join(d.dir, ledgerName): d.stored} {
 		current, err := os.Lstat(path)
 		if expected == nil && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err != nil || expected == nil || !os.SameFile(expected, current) || path != d.dir && !privateFile(path, current) {
-			return false
+		if err != nil {
+			return err
+		}
+		if expected == nil || !os.SameFile(expected, current) || path != d.dir && !privateFile(path, current) {
+			return unreadable("database folder was replaced")
 		}
 	}
-	return true
+	return nil
 }
 func (d *Directory) persisted() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.stored != nil }
 
 func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.validLocked() {
-		return nil, ErrUnavailable
+	if err := d.validLocked(); err != nil {
+		return nil, Unreadable(err)
 	}
 	if write {
 		if d.info == nil {
-			if d.create == nil || d.create() != nil {
+			if d.create == nil {
 				return nil, ErrUnavailable
 			}
+			if err := d.create(); err != nil {
+				return nil, Unreadable(err)
+			}
 			info, err := os.Lstat(d.dir)
-			if err != nil || !info.IsDir() {
-				return nil, ErrUnavailable
+			if err != nil {
+				return nil, Unreadable(err)
+			}
+			if !info.IsDir() {
+				return nil, unreadable("database folder is not a directory")
 			}
 			d.info = info
 		}
 		if d.stored == nil {
 			db, err := privateDB(d.dir, "rwc")
 			if err != nil {
-				return nil, ErrUnavailable
+				return nil, Unreadable(err)
 			}
 			_, err = OpenLedger(ctx, db)
-			if errors.Join(err, db.Close()) != nil {
-				return nil, ErrUnavailable
+			if err := errors.Join(err, db.Close()); err != nil {
+				return nil, Unreadable(err)
 			}
 			d.stored, err = os.Lstat(filepath.Join(d.dir, ledgerName))
 			if err != nil {
-				return nil, ErrUnavailable
+				return nil, Unreadable(err)
 			}
 		}
 		if err := d.transfer(ctx, d.ledger.db, false); err != nil {
-			return nil, ErrUnavailable
+			return nil, Unreadable(err)
 		}
 	}
 	d.holds++
@@ -317,20 +336,28 @@ func (d *Directory) releaseLocked() {
 func checkLedger(dir string) error {
 	path := filepath.Join(dir, ledgerName)
 	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
-		if _, err := os.Lstat(path + suffix); !errors.Is(err, os.ErrNotExist) {
-			return ErrUnavailable
+		if _, err := os.Lstat(path + suffix); err == nil {
+			return unreadable("unfinished ledger write")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
 	info, err := os.Lstat(path)
-	if err == nil && privateFile(path, info) && info.Size() > 0 {
-		return nil
+	if err == nil {
+		if privateFile(path, info) && info.Size() > 0 {
+			return nil
+		}
+		return unreadable("ledger is not a private file")
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return ErrUnavailable
+		return err
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 0 {
-		return ErrUnavailable
+	if err != nil {
+		return err
+	}
+	if len(entries) != 0 {
+		return unreadable("missing ledger")
 	}
 	return nil
 }
@@ -345,7 +372,7 @@ func (f *Frame) SyntaxCache(retained relation.Budget) (*graph.Cache, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
-		return nil, ErrUnavailable
+		return nil, errClosed
 	}
 	if d.syntax == nil {
 		d.syntax = graph.NewCacheWithBudget(retained)

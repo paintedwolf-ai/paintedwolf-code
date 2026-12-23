@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -100,7 +101,10 @@ func (e ExecutionRevisions) databaseEdits(ctx context.Context, tc tools.ToolCont
 		items = append(items, d)
 		var err error
 		d.path, d.original, d.pin, err = e.databaseBase(ctx, tc, entry, h[0])
-		if err != nil || databaseRevision(d.pin) != base {
+		if err != nil {
+			return nil, err
+		}
+		if databaseRevision(d.pin) != base {
 			return nil, workspace.ErrStale
 		}
 		size := int64(len(d.original.Content))
@@ -108,7 +112,7 @@ func (e ExecutionRevisions) databaseEdits(ctx context.Context, tc tools.ToolCont
 			size += int64(len(change.Replacement))
 		}
 		if size > sourceblob.MaxRevisionContentBytes {
-			return nil, workspace.ErrUnavailable
+			return nil, shell.ErrQuota
 		}
 		d.release, err = e.Memory.ReserveProgramState(ctx, 12*size+16384)
 		if err != nil {
@@ -145,6 +149,9 @@ func (d *databaseEdit) preview(ctx context.Context, tc tools.ToolContext) error 
 		d.editor = owner
 		d.edit = tools.EditorDocumentEdit{RetainDraft: doc.Dirty, DocumentID: doc.ID, ExpectedRevision: d.pin.DocumentRevision, ReviewedRevision: d.pin.DocumentRevision, Content: d.proposed, OperationID: uuid.NewString(), SessionID: tc.Identity.SessionID, Turn: tc.Identity.UserTurn, ToolCallID: tc.Identity.ToolCallID, ToolName: "command", Pin: &tools.EditorDocumentPin{Revision: d.pin.DocumentRevision, BaseSHA256: d.pin.DiskSHA256, Absent: doc.Absent}}
 		previews, err := owner.PreviewAgentEdits(ctx, tc.Identity.ProjectID, []tools.EditorDocumentEdit{d.edit})
+		if err != nil && !conflictsWithPin(err) {
+			return workspace.Unreadable(err)
+		}
 		if err != nil || len(previews) != 1 || previews[0].Before.ID != doc.ID || previews[0].Before.Revision != d.pin.DocumentRevision {
 			return workspace.ErrStale
 		}
@@ -168,7 +175,7 @@ func (d *databaseEdit) preview(ctx context.Context, tc tools.ToolContext) error 
 // PublishDatabaseChanges is the person-only publication callback. Each owner
 // receives its own durable operation identity. Applying an editor edit through
 // a second filesystem journal would bypass the document's accepted version.
-func (e ExecutionRevisions) PublishDatabaseChanges(tc tools.ToolContext, entry workspace.Entry, enter func(string, []string) (func(), bool)) workspace.Publish {
+func (e ExecutionRevisions) PublishDatabaseChanges(tc tools.ToolContext, entry workspace.Entry, enter func(string, []string) (func(), error)) workspace.Publish {
 	return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
 		if tc.Source.SourceMutations == nil || in.RootID != entry.Key || prepared == nil || enter == nil {
 			return 0, false, workspace.ErrUnavailable
@@ -228,9 +235,9 @@ func (e ExecutionRevisions) PublishDatabaseChanges(tc tools.ToolContext, entry w
 			}
 			paths[j] = d.pin.Path
 		}
-		unlock, live := enter(dir, paths)
-		if !live {
-			return 0, false, workspace.ErrStale
+		unlock, err := enter(dir, paths)
+		if err != nil {
+			return 0, false, err
 		}
 		defer unlock()
 		journal := tc.Source.SourceMutations

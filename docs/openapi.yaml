@@ -1950,6 +1950,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/databases/review:
@@ -1980,6 +1982,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -25135,6 +25139,8 @@ components:
         - recovery
         - limit
         - busy
+        - writing
+        - changed
         - unavailable
     DatabaseGapScope:
       type: string
@@ -31765,6 +31771,12 @@ components:
         - watch_not_person_owned
         - watch_keep_unavailable
         - watch_condition_invalid
+        - database_access_changed
+        - database_busy
+        - database_limit_reached
+        - database_damaged
+        - database_commit_unconfirmed
+        - database_unreadable
       x-error-recovery:
         provider_catalog_unavailable: provider_setup
         provider_not_found: provider_setup

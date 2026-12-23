@@ -144,10 +144,14 @@ func DatabaseAddress(p *ProgramPaths, word string) bool {
 func DatabaseOperand(p *ProgramPaths, operand string) (string, workspace.Entry, error) {
 	path, managed := DatabasePath(p, operand)
 	tc := p.ToolContext()
-	if !managed || filepath.Dir(path) != DatabaseDir(tc) {
-		return "", workspace.Entry{}, shell.ErrUnknownName
+	if !managed {
+		return "", workspace.Entry{}, shell.ErrUnmanagedOperand
 	}
-	e, err := tc.Host.Databases.Lookup(filepath.Base(path))
+	name, err := workspace.ManagedName(tc.Host.Databases.Namespace(), path)
+	if err != nil {
+		return "", workspace.Entry{}, err
+	}
+	e, err := tc.Host.Databases.Lookup(name)
 	if err != nil {
 		return "", workspace.Entry{}, err
 	}

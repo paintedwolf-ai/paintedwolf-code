@@ -1039,6 +1039,24 @@ const (
 	// ApiErrorCodeWatchConditionInvalid standing watch condition, gate, or field
 	// failed domain validation
 	ApiErrorCodeWatchConditionInvalid ApiErrorCode = "watch_condition_invalid"
+	// ApiErrorCodeDatabaseAccessChanged The chat's database assignment or
+	// permission changed during the request; read it again.
+	ApiErrorCodeDatabaseAccessChanged ApiErrorCode = "database_access_changed"
+	// ApiErrorCodeDatabaseBusy Another operation is using the chat database;
+	// nothing was changed.
+	ApiErrorCodeDatabaseBusy ApiErrorCode = "database_busy"
+	// ApiErrorCodeDatabaseLimitReached The chat database operation reached a
+	// resource limit; nothing was changed.
+	ApiErrorCodeDatabaseLimitReached ApiErrorCode = "database_limit_reached"
+	// ApiErrorCodeDatabaseDamaged The saved chat database contradicts its own
+	// records.
+	ApiErrorCodeDatabaseDamaged ApiErrorCode = "database_damaged"
+	// ApiErrorCodeDatabaseCommitUnconfirmed The commit's outcome is unknown. Check
+	// the same operation_id for its receipt.
+	ApiErrorCodeDatabaseCommitUnconfirmed ApiErrorCode = "database_commit_unconfirmed"
+	// ApiErrorCodeDatabaseUnreadable The host could not read the chat database;
+	// nothing was changed.
+	ApiErrorCodeDatabaseUnreadable ApiErrorCode = "database_unreadable"
 )
 
 var allApiErrorCodeValues = []ApiErrorCode{
@@ -1417,6 +1435,12 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeWatchNotPersonOwned,
 	ApiErrorCodeWatchKeepUnavailable,
 	ApiErrorCodeWatchConditionInvalid,
+	ApiErrorCodeDatabaseAccessChanged,
+	ApiErrorCodeDatabaseBusy,
+	ApiErrorCodeDatabaseLimitReached,
+	ApiErrorCodeDatabaseDamaged,
+	ApiErrorCodeDatabaseCommitUnconfirmed,
+	ApiErrorCodeDatabaseUnreadable,
 }
 
 // AllApiErrorCodeValues returns every ApiErrorCode in vocab order.
@@ -1703,7 +1727,11 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeWatchDailyCapReached,
 		ApiErrorCodeWatchNameTaken,
 		ApiErrorCodeWatchNotPersonOwned,
-		ApiErrorCodeWatchKeepUnavailable:
+		ApiErrorCodeWatchKeepUnavailable,
+		ApiErrorCodeDatabaseAccessChanged,
+		ApiErrorCodeDatabaseBusy,
+		ApiErrorCodeDatabaseDamaged,
+		ApiErrorCodeDatabaseCommitUnconfirmed:
 		return 409
 	case ApiErrorCodeArtifactUnavailable,
 		ApiErrorCodeArtifactDeleted,
@@ -1749,7 +1777,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeModelRefused,
 		ApiErrorCodeWorkflowValidationFailed,
 		ApiErrorCodeWatchSpendUnenforceable,
-		ApiErrorCodeWatchConditionInvalid:
+		ApiErrorCodeWatchConditionInvalid,
+		ApiErrorCodeDatabaseLimitReached:
 		return 422
 	case ApiErrorCodeBriefingBusy,
 		ApiErrorCodeRateLimited,
@@ -1812,7 +1841,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeWorkerWorkspaceUnavailable,
 		ApiErrorCodeSessionModeUnavailable,
 		ApiErrorCodePresenceUnavailable,
-		ApiErrorCodeAuthUnavailable:
+		ApiErrorCodeAuthUnavailable,
+		ApiErrorCodeDatabaseUnreadable:
 		return 503
 	case ApiErrorCodeProviderSilent,
 		ApiErrorCodeWorkerModelTimeout:

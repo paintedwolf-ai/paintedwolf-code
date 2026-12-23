@@ -414,6 +414,7 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		shell.Unsupported: "database_invalid", shell.AttachRefused: "database_attach", shell.UnknownName: "", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
 		shell.Stale: "database_stale", shell.Missing: "database_stale", shell.Recovery: "database_recovery",
 		shell.BudgetExceeded: "database_limit", shell.ReviewDenied: "database_denied", shell.Admission: "database_admission", shell.Execution: "database_execution", shell.Interrupted: "database_interrupted",
+		shell.Unreadable: "database_unreadable", shell.Busy: "database_busy",
 	}
 	classifications := map[string]bool{}
 	for _, flag := range flags {
@@ -422,7 +423,7 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		}
 	}
 	// A charged graph limit reached by a statement stops as a budget limit.
-	limit := &shell.StatementError{Index: 3, Err: fmt.Errorf("graph view: %w", graph.ErrLimit)}
+	limit := &shell.StatementError{Index: 3, At: shell.Position{Line: 3, Text: "SELECT 1"}, Err: fmt.Errorf("graph view: %w", graph.ErrLimit)}
 	if kind := shell.Kind(limit); kind != shell.BudgetExceeded {
 		t.Fatalf("graph limit kind = %q", kind)
 	}
@@ -432,7 +433,7 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 	// A stop that leaves the saved state unverified must reach the person;
 	// every other database stop stays quiet.
 	// An unknown name has a code of its own, so it needs no classification flag.
-	unverified := map[shell.ErrorKind]bool{shell.Uncertain: true, shell.Stale: true, shell.Missing: true, shell.Recovery: true}
+	unverified := map[shell.ErrorKind]bool{shell.Uncertain: true, shell.Stale: true, shell.Missing: true, shell.Recovery: true, shell.Unreadable: true}
 	for kind, want := range flags {
 		stop := DatabaseStop(kind, limit, result)
 		code, visibility := DatabaseStoppedCode, api.ToolResultUiVisibilityBenign
@@ -447,7 +448,7 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		}
 		if stop.Code != code || !stop.NoFallback || stop.Data["database_kind"] != string(kind) ||
 			stop.Data["database_commits"] != int64(2) || stop.Data["database_generation"] != int64(7) ||
-			stop.Data["database_partial"] != true || stop.Data["database_statement"] != int64(3) || stop.Data["database_unresolved_calls"] != int64(14) || stop.Data["database_limited_files"] != int64(3) || stop.Data["database_limited_prefix"] != true {
+			stop.Data["database_partial"] != true || stop.Data["database_line"] != int64(3) || stop.Data["database_text"] != "SELECT 1" || stop.Data["database_unresolved_calls"] != int64(14) || stop.Data["database_limited_files"] != int64(3) || stop.Data["database_limited_prefix"] != true {
 			t.Fatalf("%s: facts %v", kind, stop.Data)
 		}
 		for flag := range classifications {
@@ -457,7 +458,7 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		}
 	}
 	bare := DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})
-	for _, fact := range []string{"database_statement", "database_generation", "database_unresolved_calls", "database_limited_files", "database_limited_prefix"} {
+	for _, fact := range []string{"database_line", "database_text", "database_resume_line", "database_generation", "database_unresolved_calls", "database_limited_files", "database_limited_prefix"} {
 		if _, set := bare.Data[fact]; set {
 			t.Fatalf("stop without statement or commit carried %s: %v", fact, bare.Data)
 		}

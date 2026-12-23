@@ -22,16 +22,6 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// unreadableInvestigation is a database its actor may still see but the host
-// could not read. It is neither a refused selection nor an absent worker.
-type unreadableInvestigation struct {
-	reason wire.DatabaseGapReason
-	cause  error
-}
-
-func (e *unreadableInvestigation) Error() string { return "read investigation: " + e.cause.Error() }
-func (e *unreadableInvestigation) Unwrap() error { return e.cause }
-
 type investigationActor struct {
 	frame *workspace.Frame
 	entry workspace.Entry
@@ -39,6 +29,8 @@ type investigationActor struct {
 	names []string
 }
 
+// investigationActor captures one side of a transfer. The entry is set even
+// when reading it failed.
 func (s *Lifecycle) investigationActor(ctx context.Context, sess *wire.Session, profile, root string, budget relation.Budget, task *wire.WorkerTask) (investigationActor, error) {
 	var a investigationActor
 	if profile == "" || sess.Mode == wire.SessionModeAsk || sess.OwnerPersonID == "" {
@@ -49,55 +41,82 @@ func (s *Lifecycle) investigationActor(ctx context.Context, sess *wire.Session, 
 		return a, err
 	}
 	a.frame = frame
-	if a.frame == nil {
-		return a, workspace.ErrUnavailable
-	}
 	for _, e := range a.frame.Entries() {
 		if e.RootID() != root {
 			continue
 		}
+		a.entry = e
 		// Completed workers supply read-only sources. Check write capability
 		// on potential destinations without opening a writable lease.
 		in, err := a.frame.ReviewOperand(e, budget, task == nil || task.Status != wire.WorkerStatusComplete)
 		if err != nil {
 			return a, err
 		}
-		a.entry = e
 		a.meta, a.names, err = shell.Tables(ctx, in)
-		if err == nil {
-			return a, nil
-		}
-		reason, visible, failed := databaseGap(ctx, a.frame, e, err)
-		if failed != nil {
-			return a, failed
-		}
-		if !visible {
-			return a, workspace.ErrUnavailable
-		}
-		return a, &unreadableInvestigation{reason: reason, cause: err}
+		return a, err
 	}
 	return a, workspace.ErrUnavailable
-}
-
-// investigationWithdrawn reports a selection the caller may not use now: an
-// unknown or revoked root, a settled assignment or a changed generation.
-func investigationWithdrawn(err error) bool {
-	var unreadable *unreadableInvestigation
-	return !errors.As(err, &unreadable) && (errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale))
 }
 
 func workerLabel(task wire.WorkerTask) string {
 	return cmp.Or(task.WorkerName, task.Label, task.AgentType)
 }
 
+// workerGap explains why an assigned worker offers nothing. A worker that no
+// longer holds the assignment has no gap.
+func (s *Lifecycle) workerGap(ctx context.Context, sess *wire.Session, profile string, task *wire.WorkerTask, a investigationActor, cause error) (*wire.InvestigationGap, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	gap := &wire.InvestigationGap{Worker: workerLabel(*task), Reason: gapReason(cause)}
+	if a.entry.Key == "" {
+		if withoutDatabase(cause) {
+			return nil, nil
+		}
+		return gap, nil
+	}
+	_, reason, visible, err := databaseGap(ctx, a.frame, a.entry, cause, func() (*workspace.Frame, error) {
+		return s.Sessions.Workspace.InvestigationFrame(ctx, sess, profile, task)
+	})
+	if err != nil || !visible {
+		return nil, err
+	}
+	gap.Reason = reason
+	return gap, nil
+}
+
 // investigationChoice is one offered table, or the gap an authorized worker's
 // unreadable database leaves.
 type investigationChoice struct {
 	gap            *wire.InvestigationGap
+	cause          error
 	offer          wire.InvestigationOffer
 	received       *shell.Commit
+	matched        bool
 	review         workerresults.InvestigationReview
 	parent, worker shell.Invocation
+}
+
+// investigationReceipt binds an operation to its destination and reads the
+// commit it made there, if any.
+func investigationReceipt(ctx context.Context, dest *shell.Invocation, request wire.InvestigationTransfer) (*shell.Commit, error) {
+	dest.OperationID = "worker-investigation:" + request.OperationID
+	request.Action = "copy"
+	body, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
+	}
+	dest.Binding = fmt.Sprintf("%x", sha256.Sum256(body))
+	receipts, err := shell.Receipt(ctx, *dest)
+	switch {
+	case len(receipts) == 1:
+		return &receipts[0], nil
+	case errors.Is(err, shell.ErrOperationConflict):
+		return nil, workspace.ErrConflict
+	case err == nil && len(receipts) != 0:
+		return nil, shell.Classify(shell.Recovery, errors.New("invalid transfer receipt"))
+	}
+	return nil, err
 }
 
 func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Session, profile, root string, retry *wire.InvestigationTransfer, visit func(investigationChoice) bool) error {
@@ -107,9 +126,9 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 	cards := s.Sessions.Workers.Cards
 	tasks, err := cards.InvestigationTasks(ctx, parent.ProjectID, parent.ID)
 	if err != nil {
-		return err
+		return workspace.Unreadable(err)
 	}
-	if len(tasks) == 0 {
+	if len(tasks) == 0 && retry == nil {
 		return nil
 	}
 	budget, err := databaseBudget()
@@ -120,34 +139,49 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 	if err != nil {
 		return err
 	}
+	if retry != nil && retry.Adopt {
+		// The parent holds this receipt, so a worker that ended or cannot be
+		// read does not hide it.
+		c := investigationChoice{}
+		if c.parent, err = base.frame.ReviewOperand(base.entry, budget, true); err != nil {
+			return err
+		}
+		if c.received, err = investigationReceipt(ctx, &c.parent, *retry); err != nil {
+			return err
+		}
+		if c.received != nil {
+			visit(c)
+			return nil
+		}
+		if retry.Action == "check" {
+			return workspace.ErrNoReceipt
+		}
+	}
 	for _, task := range tasks {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		sess, err := s.SessionStore.Get(ctx, task.ChildSessionID)
 		if err != nil && !errors.Is(err, store.ErrSessionNotFound) {
-			return err
+			return workspace.Unreadable(err)
 		}
 		if err != nil || sess.ProjectID != parent.ProjectID || sess.ParentSessionID != parent.ID || sess.OwnerPersonID != parent.OwnerPersonID {
 			continue
 		}
 		workerProfile, err := s.Sessions.Profiles.PromptToolProfile(ctx, sess)
 		if err != nil {
-			return err
+			return workspace.Unreadable(err)
 		}
 		actor, err := s.investigationActor(ctx, sess, workerProfile, root, budget, &task)
-		var unreadable *unreadableInvestigation
-		if errors.As(err, &unreadable) && ctx.Err() == nil {
-			if !visit(investigationChoice{gap: &wire.InvestigationGap{Worker: workerLabel(task), Reason: unreadable.reason}}) {
+		if err != nil {
+			gap, failed := s.workerGap(ctx, sess, workerProfile, &task, actor, err)
+			if failed != nil {
+				return failed
+			}
+			if gap != nil && !visit(investigationChoice{gap: gap, cause: err}) {
 				return nil
 			}
 			continue
-		}
-		if investigationWithdrawn(err) {
-			continue
-		}
-		if err != nil {
-			return err
 		}
 		adopt := task.Status == wire.WorkerStatusComplete
 		src, dst := base, actor
@@ -160,11 +194,15 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 			return err
 		}
 		c.worker, err = actor.frame.ReviewOperand(actor.entry, budget, !adopt)
-		if investigationWithdrawn(err) {
-			continue
-		}
 		if err != nil {
-			return err
+			gap, failed := s.workerGap(ctx, sess, workerProfile, &task, actor, err)
+			if failed != nil {
+				return failed
+			}
+			if gap != nil && !visit(investigationChoice{gap: gap, cause: err}) {
+				return nil
+			}
+			continue
 		}
 		c.review = workerresults.InvestigationReview{ResultHandle: task.ResultHandle, JobID: task.ID, ChildSessionID: sess.ID, Attempt: task.Attempt, ParentKey: base.entry.Key, ChildKey: actor.entry.Key, ParentGeneration: base.meta.Generation, ChildGeneration: actor.meta.Generation}
 		if !adopt {
@@ -179,29 +217,20 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 			if retry.Adopt {
 				dest = &c.parent
 			}
-			dest.OperationID = "worker-investigation:" + retry.OperationID
-			canonical := *retry
-			canonical.Action = "copy"
-			body, e := json.Marshal(canonical)
-			if e != nil {
-				return e
+			if c.received, err = investigationReceipt(ctx, dest, *retry); err != nil {
+				return err
 			}
-			dest.Binding = fmt.Sprintf("%x", sha256.Sum256(body))
-			receipts, e := shell.Receipt(ctx, *dest)
-			if len(receipts) == 1 {
-				c.received = &receipts[0]
+			if c.received != nil {
 				visit(c)
 				return nil
 			}
-			if errors.Is(e, shell.ErrOperationConflict) {
-				return workspace.ErrConflict
+			if retry.Action == "check" {
+				return workspace.ErrNoReceipt
 			}
-			if e != nil {
-				return e
-			}
-			if len(receipts) != 0 || retry.Adopt != adopt {
+			if retry.Adopt != adopt {
 				return workspace.ErrStale
 			}
+			c.matched = true
 		}
 		for _, table := range src.names {
 			c.review.Table = table
@@ -273,12 +302,10 @@ func (s *Lifecycle) HandleListSessionInvestigations(w http.ResponseWriter, r *ht
 		options.Offers = append(options.Offers, c.offer)
 		return true
 	})
-	if investigationWithdrawn(err) {
-		s.responses.InvalidField(w, "root_id", "investigations unavailable")
-		return
-	}
 	if err != nil {
-		s.responses.InternalError(w, r, err)
+		if !s.databaseFailure(w, r, err) {
+			s.responses.InvalidField(w, "root_id", "investigations unavailable")
+		}
 		return
 	}
 	if resume != "" {
@@ -295,19 +322,15 @@ func (s *Lifecycle) HandleListSessionInvestigations(w http.ResponseWriter, r *ht
 	httpio.WriteJSON(w, http.StatusOK, options)
 }
 
-// refuseTransfer answers a transfer that returned no commit. Only an uncertain
-// commit asks for a receipt check; the others changed nothing.
+// refuseTransfer answers a transfer that returned no commit. Only an
+// unconfirmed commit asks for a receipt check; the others changed nothing.
 func (s *Lifecycle) refuseTransfer(w http.ResponseWriter, r *http.Request, err error) {
-	kind := shell.Kind(err)
 	switch {
-	case kind == shell.Uncertain:
-		s.responses.InvalidField(w, "operation_id", "commit unconfirmed. Retry this same operation to check its receipt")
-	case kind == shell.Stale || investigationWithdrawn(err):
+	case s.databaseFailure(w, r, err):
+	case withoutDatabase(err) || shell.Kind(err) == shell.Stale || errors.Is(err, workspace.ErrNoReceipt):
 		s.responses.InvalidField(w, "digest", "review is no longer current")
-	case kind == shell.Admission || kind == shell.ReviewDenied || kind == shell.UnknownObject:
-		s.responses.InvalidField(w, "destination", "this table cannot be copied there. Choose a new table name")
 	default:
-		s.responses.InternalError(w, r, err)
+		s.responses.InvalidField(w, "destination", "this table cannot be copied there. Choose a new table name")
 	}
 }
 
@@ -327,8 +350,15 @@ func (s *Lifecycle) HandleTransferSessionInvestigation(w http.ResponseWriter, r 
 		return
 	}
 	var choice investigationChoice
+	var unread error
+	matched := false
 	err := s.investigationChoices(sandbox.WithSessionID(r.Context(), session.ID), session, profile, req.RootID, &req, func(c investigationChoice) bool {
-		if c.gap != nil || c.received == nil && c.offer.Digest != req.Digest {
+		if c.gap != nil {
+			unread = errors.Join(unread, c.cause)
+			return true
+		}
+		matched = matched || c.matched
+		if c.received == nil && c.offer.Digest != req.Digest {
 			return true
 		}
 		choice = c
@@ -338,15 +368,23 @@ func (s *Lifecycle) HandleTransferSessionInvestigation(w http.ResponseWriter, r 
 		httpio.WriteJSON(w, http.StatusOK, wire.InvestigationReceipt{Generation: c.Generation, Partial: c.Partial})
 		return
 	}
-	if errors.Is(err, workspace.ErrConflict) {
-		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different investigation transfer")
+	if err == nil && !matched {
+		// The named worker may be one that could not be read, or one that
+		// ended and took its receipt with it.
+		err = unread
+	}
+	switch {
+	case err == nil && !matched && req.Action == "check":
+		s.responses.Fail(w, wire.ApiErrorCodeDatabaseCommitUnconfirmed, "the worker's database is no longer available to check")
+		return
+	case err != nil && refusedDatabase(err) && req.Action == "check" && !errors.Is(err, workspace.ErrNoReceipt):
+		s.accessChanged(w)
+		return
+	case err != nil:
+		s.refuseTransfer(w, r, err)
 		return
 	}
-	if err != nil && !investigationWithdrawn(err) {
-		s.responses.InternalError(w, r, err)
-		return
-	}
-	if err != nil || choice.offer.Digest == "" || req.Action != "copy" {
+	if choice.offer.Digest == "" || req.Action != "copy" {
 		s.responses.InvalidField(w, "digest", "review is no longer current")
 		return
 	}

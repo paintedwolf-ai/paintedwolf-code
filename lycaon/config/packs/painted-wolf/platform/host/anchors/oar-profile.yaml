@@ -617,8 +617,30 @@ host_facts:
    type: bool
  - name: paintedwolf.database_stale
    type: bool
- - name: paintedwolf.database_statement
+ - name: paintedwolf.database_busy
+   type: bool
+ - name: paintedwolf.database_line
    type: int
+ - name: paintedwolf.database_lost_attachments
+   type: bool
+ - name: paintedwolf.database_lost_parameters
+   type: bool
+ - name: paintedwolf.database_lost_rowid
+   type: bool
+ - name: paintedwolf.database_lost_temporary
+   type: bool
+ - name: paintedwolf.database_resume_line
+   type: int
+ - name: paintedwolf.database_resume_repeat
+   type: int
+ - name: paintedwolf.database_resume_saved
+   type: bool
+ - name: paintedwolf.database_resume_text
+   type: string
+ - name: paintedwolf.database_text
+   type: string
+ - name: paintedwolf.database_unreadable
+   type: bool
  - name: paintedwolf.database_uncertain
    type: bool
  - name: paintedwolf.database_unresolved_calls
