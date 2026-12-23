@@ -55,7 +55,6 @@ type worktreeWatcher struct {
 	// rootInfo is the directory identity captured when the root bound; a stat
 	// failure or identity change (e.g. unmounted volume) marks the watcher faulted.
 	rootInfo os.FileInfo
-	opening  watchOpening
 	// A native removal can erase the root registration before a health check.
 	rootWatchRemoved bool
 	// vanished marks a watcher closed in place because its root disappeared;
@@ -75,7 +74,6 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 	if err != nil {
 		return nil, err
 	}
-	opening := openingAt(root)
 	fw, err := openPlatformWatcher(root)
 	if err != nil {
 		return nil, err
@@ -96,7 +94,6 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 		watched:     map[string]int{},
 		watchOwners: map[string]watchConsumers{},
 		rootInfo:    rootInfo,
-		opening:     opening,
 		refs:        refObserver{root: root, physicalRoot: physicalRoot},
 		syncCh:      make(chan chan SettleStatus),
 	}
@@ -582,9 +579,6 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 		return
 	}
 	if ev.Name == w.root && ev.Op == fsnotify.Write {
-		return
-	}
-	if w.opening.covers(ev.Name) {
 		return
 	}
 	if ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
