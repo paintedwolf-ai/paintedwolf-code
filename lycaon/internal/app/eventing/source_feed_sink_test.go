@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"math/rand"
+	"reflect"
 	"testing"
+	"testing/quick"
 
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
@@ -127,6 +130,56 @@ func TestCoalescedSourceEventsKeepEveryFact(t *testing.T) {
 				t.Errorf("sent %+v then %+v: subscriber learned %v, want %v", first, second, got, want)
 			}
 		}
+	}
+}
+
+// Every field of a source event either tells two events apart in the merge key
+// or is declared here as one whose latest value replaces the earlier ones.
+func TestEverySourceEventFieldSurvivesAMerge(t *testing.T) {
+	latestWins := map[string]bool{
+		"Op": true, "Origin": true, "IsDir": true, "SessionID": true, "WorkerID": true,
+		"Turn": true, "ToolCallID": true, "AfterSHA256": true, "ChangedAt": true,
+	}
+	event := func() *api.SourceChangesEvent {
+		return &api.SourceChangesEvent{
+			ProjectID: "project", WorkspaceID: "workspace", WorkspaceKind: api.SourceWorkspaceKindProject,
+			Changes: []api.SourceChange{{RootID: "root", Path: "to.go", FromRootID: "from", FromPath: "from.go"}},
+		}
+	}
+	mergeKey := func(ev *api.SourceChangesEvent) events.PublishKey {
+		return events.PublishKey{Project: ev.ProjectID, Facet: sourceChangesFacet(*ev)}
+	}
+	random := rand.New(rand.NewSource(1))
+	for _, part := range []func(*api.SourceChangesEvent) reflect.Value{
+		func(ev *api.SourceChangesEvent) reflect.Value { return reflect.ValueOf(ev).Elem() },
+		func(ev *api.SourceChangesEvent) reflect.Value { return reflect.ValueOf(&ev.Changes[0]).Elem() },
+	} {
+		fields := part(event()).Type()
+		for i := range fields.NumField() {
+			field := fields.Field(i)
+			if field.Type == reflect.TypeFor[[]api.SourceChange]() {
+				continue // The second part goes through the fields of a change.
+			}
+			if latestWins[field.Name] {
+				delete(latestWins, field.Name)
+				continue
+			}
+			changed := event()
+			value := part(changed).Field(i)
+			for before := value.Interface(); reflect.DeepEqual(value.Interface(), before); {
+				other, ok := quick.Value(field.Type, random)
+				if !ok {
+					t.Fatalf("no other value for %s.%s", fields.Name(), field.Name)
+				}
+				value.Set(other)
+			}
+			if mergeKey(changed) == mergeKey(event()) {
+				t.Errorf("%s.%s is lost when a later event replaces an earlier one", fields.Name(), field.Name)
+			}
+		}
+	}
+	if len(latestWins) != 0 {
+		t.Errorf("a source event has no fields %v", latestWins)
 	}
 }
 
