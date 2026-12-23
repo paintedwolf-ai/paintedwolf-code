@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"io/fs"
 	"os"
 	"path/filepath"
