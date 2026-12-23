@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Invariant I8: For workers with mixed histories (landed, shelved, open,
+// For workers with mixed histories (landed, shelved, open,
 // unaccounted with no changes) across worker states, the operations
 // workerstate.DeriveResult returns for each result are the exact ones
 // admission accepts for that result and HistoryPaged reports. Reject and

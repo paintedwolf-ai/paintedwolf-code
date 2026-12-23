@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Invariant I16: a round's frame lists the exact rows of worker_round_openings
+// A round's frame lists the exact rows of worker_round_openings
 // for that round (including instructions sent in earlier rounds and excluding
 // worker-sent messages between them), persists unchanged across a store restart
 // and cold cache, and records no read at admission for dispatch, instruction,
@@ -108,14 +108,14 @@ func TestRoundFrameMatchesExactRoundOpeningsAcrossRestartAndAllStartedBy(t *test
 	}
 }
 
-// Invariants I6 and I15 (store level): over generated histories of sends,
+// Over generated histories of sends,
 // opening bounds with overflow, blocks, rounds canceled before any request is
 // answered, and rounds that deliver on their first request:
-//   - every non-blocked instruction is either read or outstanding (I6);
-//   - every instruction opens at most one round that answered a request (I6);
-//   - every delivered round shows its whole opening set (I15);
-//   - a backlog of N fittable instructions drains in at most N delivered rounds (I15);
-//   - blocked or oversized instructions never open a round (I15).
+//   - every non-blocked instruction is either read or outstanding;
+//   - every instruction opens at most one round that answered a request;
+//   - every delivered round shows its whole opening set;
+//   - a backlog of N fittable instructions drains in at most N delivered rounds;
+//   - blocked or oversized instructions never open a round.
 func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 	f := newFixture(t)
 	w, child := f.workerWithRound(t, "beta", "child-1", "job-1")
@@ -194,12 +194,12 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 			f.settle(t, currentJob, "")
 			roundActive = false
 		} else {
-			// Answered first request: commit reads for the opening set (I15).
+			// Answered first request: commit reads for the opening set.
 			refs := make([]workerrecords.MessageRef, 0, len(frame.Instructions))
 			for _, inst := range frame.Instructions {
 				answeredOpeningSeen[inst.Seq]++
 				if answeredOpeningSeen[inst.Seq] > 1 {
-					t.Fatalf("I6 violated: seq %d opened more than one answered round", inst.Seq)
+					t.Fatalf("seq %d opened more than one answered round", inst.Seq)
 				}
 				refs = append(refs, workerrecords.MessageRef{WorkerID: w.WorkerID, Seq: inst.Seq})
 			}
@@ -209,7 +209,7 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 			roundActive = false
 		}
 
-		// Verify I6 after every round: every non-blocked instruction is read or outstanding.
+		// Every non-blocked instruction is read or outstanding.
 		reads, err := f.store.MessageReads(t.Context(), child, w.WorkerID, child.SessionID)
 		testutil.FailErr(t, "reads", err)
 		out, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
@@ -229,12 +229,12 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 			}
 			_, isRead := reads[seq]
 			if !isRead && !outSet[seq] {
-				t.Fatalf("I6 violated: seq %d is neither read nor outstanding", seq)
+				t.Fatalf("seq %d is neither read nor outstanding", seq)
 			}
 		}
 	}
 
-	// Drain any remaining backlog; must finish in <= N rounds (I15).
+	// Drain any remaining backlog; must finish in <= N rounds.
 	rem, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
 		Limit: workerrecords.MaxPageMessages, MaxBytes: 1 << 20,
 	})
@@ -242,7 +242,7 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 	maxRounds := len(rem.Messages)
 	for rounds := 0; len(rem.Messages) > 0; rounds++ {
 		if rounds >= maxRounds {
-			t.Fatalf("I15 violated: backlog of %d did not drain in %d rounds (still %d left)", maxRounds, maxRounds, len(rem.Messages))
+			t.Fatalf("backlog of %d did not drain in %d rounds (still %d left)", maxRounds, maxRounds, len(rem.Messages))
 		}
 		admitNext()
 		frame, ok, err := f.store.RoundFrame(t.Context(), child)

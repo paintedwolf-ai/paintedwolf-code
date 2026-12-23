@@ -301,7 +301,7 @@ type OverlayRejectOutcome struct {
 	// Orphaned names the stacked results the rejection orphaned.
 	Orphaned []string `json:"orphaned_overlay_ids,omitempty"`
 	// Worker and WorkerStoppedWithWorkLeft report when the worker whose result
-	// was rejected is stopped with work left (P32).
+	// was rejected is stopped with work left.
 	Worker                    string `json:"worker,omitempty"`
 	WorkerStoppedWithWorkLeft bool   `json:"worker_stopped_with_work_left,omitempty"`
 }

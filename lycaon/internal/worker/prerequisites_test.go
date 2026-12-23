@@ -254,7 +254,7 @@ func TestWorkerMergeStatusBoundaryReadsAndWrites(t *testing.T) {
 	}
 }
 
-// Invariant I28 (reproducing queue-level test): a producer whose earlier
+// A producer whose earlier
 // results landed and whose final complete round changed nothing (aborted)
 // releases its dependents. While an earlier result still has open or shelved
 // changes, the dependent stays held as waiting, and landing that earlier result
@@ -783,7 +783,7 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 	}
 }
 
-// Invariant I11: across generated producer histories, every reader
+// Across generated producer histories, every reader
 // (NextPendingWorkerJob, ClaimWorkerJob, PrerequisitePending,
 // WorkerPrerequisiteStates, and ListBlockedWorkerPrerequisites) agrees with
 // api.WorkerAssignmentReady and api.WorkerAssignmentState.
@@ -795,7 +795,7 @@ func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) 
 	}
 }
 
-// Invariant I28 (stacking): a stacked dependent mounts the exact result its
+// A stacked dependent mounts the exact result its
 // scope.base_overlay_id named, whatever its producer delivered in later rounds.
 func TestStackedDependentStaysPinnedToNamedRoundAfterProducerLaterRounds(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, nil)

@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
-// Invariant I8 + P35: RESULT_CHANGES_NOT_ADMITTED routes must follow the
+// RESULT_CHANGES_NOT_ADMITTED routes must follow the
 // operation asked for and the named result's own change state, not the
 // worker's state alone. Every route the refusal shows must be admitted for
 // that state and capable of unblocking or guiding the coordinator truthfully.

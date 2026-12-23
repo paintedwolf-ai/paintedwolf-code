@@ -17,10 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
-// Fourth-review fault 4c & P32: acknowledge_results accepts a failed round's
-// result handle, records durable accounting, and reports workers stopped with
-// work left when the checker is wired.
-func TestFourthReview_AcknowledgeResultsAcceptsFailedRound(t *testing.T) {
+// acknowledge_results accepts a failed round's result handle, records durable
+// accounting, and reports workers stopped with work left.
+func TestAcknowledgeResultsAcceptsFailedRound(t *testing.T) {
 	f := newAckFixture(t)
 	now := timelayout.Format(time.Now().UTC())
 	_, err := f.sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (

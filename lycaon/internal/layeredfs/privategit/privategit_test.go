@@ -522,7 +522,7 @@ func TestHasDivergenceDetectsRefAndCommitChanges(t *testing.T) {
 	}
 }
 
-// Decision 067 fault 2: matrix over view kind (mounted, materialized), engine
+// Matrix over view kind (mounted, materialized), engine
 // restart or not (checking before opening .git and after), and round actions
 // (nothing, commit, branch, tag, stash, file), with "nothing" as control.
 func TestHasDivergenceMatrixAcrossViewKindsRestartsAndActions(t *testing.T) {
@@ -739,7 +739,7 @@ func TestHasDivergenceAfterCommitLandedAndRefreshed(t *testing.T) {
 	}
 }
 
-// Decision 073: When a stacked child's parent has not landed and the destination
+// When a stacked child's parent has not landed and the destination
 // trunk cannot be read, ExportCheckpointObjects must not fall back to InitialRefs
 // (which includes the unlanded parent commit) and omit the parent's commits.
 func TestExportCheckpointObjectsIncludesParentCommitsWhenTrunkUnreadable(t *testing.T) {

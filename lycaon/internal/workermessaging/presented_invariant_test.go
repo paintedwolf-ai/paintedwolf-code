@@ -23,7 +23,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Invariant I1 (presented source) and I2 over opening instructions, mid-round
+// Over opening instructions, mid-round
 // instructions, failed requests, engine stops, in-flight arrivals, and answered
 // requests: worker_message_reads equals the exact set of messages whose bodies
 // reached the recipient's model in an answered request.
@@ -129,7 +129,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	}
 
 	// 4. Next answered request shows the in-flight message and records it;
-	// the opening instruction's first read (I2) stays untouched.
+	// the opening instruction's first read stays untouched.
 	eng.BeginPromptTurn(workerSess.ID)
 	_, err = eng.BuildCompletionMessages(t.Context(), workerSess, []api.Message{{Role: api.MessageRoleUser, Content: "continue"}}, nil)
 	testutil.FailErr(t, "request 2 assembly", err)

@@ -17,17 +17,17 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
-type p9OpCase struct {
+type resultOpCase struct {
 	state workerstate.State
 	ops   []workerstate.Operation
 }
 
-// p9TurnStateMatrixInputs generates TurnStateInjectInput cells for the full
+// resultOpsTurnStateInputs generates TurnStateInjectInput cells for the full
 // Cartesian product of unique operation sets returned by workerstate.DeriveResult
 // and earlier unresolved result counts (none, one, many).
-func p9TurnStateMatrixInputs(reader prompts.Reader) []inject.TurnStateInjectInput {
+func resultOpsTurnStateInputs(reader prompts.Reader) []inject.TurnStateInjectInput {
 	seen := map[string]bool{}
-	var opCases []p9OpCase
+	var opCases []resultOpCase
 	workerVariants := []struct {
 		facts workerstate.Facts
 		state workerstate.State
@@ -53,7 +53,7 @@ func p9TurnStateMatrixInputs(reader prompts.Reader) []inject.TurnStateInjectInpu
 							continue
 						}
 						seen[key] = true
-						opCases = append(opCases, p9OpCase{state: wv.state, ops: ops})
+						opCases = append(opCases, resultOpCase{state: wv.state, ops: ops})
 					}
 				}
 			}
@@ -64,12 +64,12 @@ func p9TurnStateMatrixInputs(reader prompts.Reader) []inject.TurnStateInjectInpu
 	for _, oc := range opCases {
 		for _, count := range counts {
 			row := workerroster.Row{
-				Name:                   "w-p9",
+				Name:                   "w-ops",
 				Agent:                  "implementer",
 				ScopeMode:              "write",
 				State:                  oc.state,
 				About:                  "Deliver staged edits",
-				Result:                 &workerroster.Result{Handle: "res-p9", Disposition: "open"},
+				Result:                 &workerroster.Result{Handle: "res-ops", Disposition: "open"},
 				ResultOps:              oc.ops,
 				EarlierUnresolvedCount: count,
 			}
@@ -90,10 +90,10 @@ func joinOps(ops []workerstate.Operation) string {
 	return strings.Join(parts, ",")
 }
 
-// runP35ResultChangesNotAdmittedMatrix sweeps RESULT_CHANGES_NOT_ADMITTED across
+// runResultChangesNotAdmittedMatrix sweeps RESULT_CHANGES_NOT_ADMITTED across
 // each refused operation, each ResultChange value, later_round_unsettled, and
-// promotion_in_flight (ledger P35).
-func runP35ResultChangesNotAdmittedMatrix(
+// promotion_in_flight.
+func runResultChangesNotAdmittedMatrix(
 	ctx context.Context,
 	harness *oarproducers.Harness,
 	cells []oarproducers.AuthCell,

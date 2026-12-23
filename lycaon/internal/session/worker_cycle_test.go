@@ -311,7 +311,7 @@ func TestShouldNudgeCoordinatorLoopAfterWorkerTaskWriteWakesWithSiblingPending(t
 	})
 	testutil.FailErr(t, "Enqueue write B", err)
 
-	// I23 / D20: A completed write worker wakes the coordinator regardless of
+	// A completed write worker wakes the coordinator regardless of
 	// sibling activity, while ParentSessionWorkerCycleIdle stays false.
 	if !mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, writeA) {
 		t.Fatal("expected true for write worker wake even while sibling write is pending")

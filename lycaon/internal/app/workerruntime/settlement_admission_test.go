@@ -128,7 +128,7 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	}
 }
 
-// Invariant I19: runs real checkSettlementAdmission from inside CompleteJob
+// Runs real checkSettlementAdmission from inside CompleteJob
 // while the completion holds the SQLite writer transaction, exercising both a
 // spend limit and a planned worker.
 func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
@@ -248,7 +248,7 @@ func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
 	}
 }
 
-// Invariant I39 (D5): a workflow run that no longer resolves is refused with
+// A workflow run that no longer resolves is refused with
 // workflow_stopped rather than returning a retryable error that rolls back
 // settlement forever.
 func TestCheckSettlementAdmissionUnresolvableRunRefusedWorkflowStopped(t *testing.T) {

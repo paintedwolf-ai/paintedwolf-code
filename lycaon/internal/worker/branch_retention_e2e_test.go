@@ -558,7 +558,7 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
 }
 
-// D58: a round that only commits in private Git without modifying working-tree
+// A round that only commits in private Git without modifying working-tree
 // files still counts as changed and seals its checkpoint for the sealed-result rule.
 func TestCommitOnlyRoundCountsAsChangedForSealedResult(t *testing.T) {
 	ctx := t.Context()

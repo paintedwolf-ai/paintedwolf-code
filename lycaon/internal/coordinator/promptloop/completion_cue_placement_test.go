@@ -146,7 +146,7 @@ func TestCompletionCuePlacedInDynamicSectionBeforeBoard(t *testing.T) {
 	}
 }
 
-func TestCompletionCueP1TransitionWithSixAcknowledgementsVsSixAcknowledgementsAlone(t *testing.T) {
+func TestCompletionCueStepTransitionWithSixAcknowledgementsVsSixAcknowledgementsAlone(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("p1 transition plus six acknowledgements yields one eligible event", func(t *testing.T) {

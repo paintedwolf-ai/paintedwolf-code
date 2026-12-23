@@ -159,10 +159,10 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	}
 }
 
-// Invariant I9: landing each result oldest-first (with later rounds started
+// Landing each result oldest-first (with later rounds started
 // before earlier results landed) leaves the project identical to landing the
 // last result alone, including reverts, deletes, re-edits, and renames.
-func TestI9LandingOrderMatchesFinalResultAlone(t *testing.T) {
+func TestLandingOrderMatchesFinalResultAlone(t *testing.T) {
 	t.Run("revert delete reedit rename", func(t *testing.T) {
 		initial := map[string][]byte{
 			"app.go":   []byte("line1\nline2\nline3\nline4\n"),
@@ -246,93 +246,93 @@ func TestI9LandingOrderMatchesFinalResultAlone(t *testing.T) {
 	t.Run("generated multi-round sequences", func(t *testing.T) {
 		for seed := uint64(1); seed <= 8; seed++ {
 			t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
-				runI9GeneratedSequence(t, seed)
+				runGeneratedLandingSequence(t, seed)
 			})
 		}
 	})
 
 	t.Run("later round undoes the earlier one", func(t *testing.T) {
 		initial := map[string][]byte{"f0.txt": []byte("a0\n")}
-		rounds := [][]i9Op{
-			{{kind: i9OpWrite, file: "added.txt", body: "added\n"}},
-			{{kind: i9OpDelete, file: "added.txt"}},
+		rounds := [][]landingOp{
+			{{kind: landingOpWrite, file: "added.txt", body: "added\n"}},
+			{{kind: landingOpDelete, file: "added.txt"}},
 		}
-		seq := executeI9Sequence(t, 101, initial, rounds, []i9BetweenAction{i9BetweenNormal}, true)
-		finalOnly := executeI9Sequence(t, 101, initial, rounds, []i9BetweenAction{i9BetweenNormal}, false)
+		seq := executeLandingSequence(t, 101, initial, rounds, []betweenAction{betweenNormal}, true)
+		finalOnly := executeLandingSequence(t, 101, initial, rounds, []betweenAction{betweenNormal}, false)
 		assertTreeByteIdentical(t, "sequential vs final-only", finalOnly, seq)
 	})
 
 	t.Run("directory and file trade places", func(t *testing.T) {
 		// swap is the worker's own; tracked is a project file the second round restores.
 		initial := map[string][]byte{"f0.txt": []byte("a0\n"), "tracked": []byte("t0\n")}
-		asDir := []i9Op{
-			{kind: i9OpDelete, file: "swap"}, {kind: i9OpMkdirFile, file: "swap/nested.txt", body: "nested\n"},
-			{kind: i9OpDelete, file: "tracked"}, {kind: i9OpMkdirFile, file: "tracked/nested.txt", body: "nested\n"},
+		asDir := []landingOp{
+			{kind: landingOpDelete, file: "swap"}, {kind: landingOpMkdirFile, file: "swap/nested.txt", body: "nested\n"},
+			{kind: landingOpDelete, file: "tracked"}, {kind: landingOpMkdirFile, file: "tracked/nested.txt", body: "nested\n"},
 		}
-		asFile := []i9Op{
-			{kind: i9OpDelete, file: "swap"}, {kind: i9OpWrite, file: "swap", body: "plain\n"},
-			{kind: i9OpDelete, file: "tracked"}, {kind: i9OpWrite, file: "tracked", body: "t0\n"},
+		asFile := []landingOp{
+			{kind: landingOpDelete, file: "swap"}, {kind: landingOpWrite, file: "swap", body: "plain\n"},
+			{kind: landingOpDelete, file: "tracked"}, {kind: landingOpWrite, file: "tracked", body: "t0\n"},
 		}
 		// Each change of kind meets a live, a rebuilt, a twice rebuilt and a reopened workspace.
-		between := []i9BetweenAction{i9BetweenNormal, i9BetweenEvictRebuild, i9BetweenEvictRebuild, i9BetweenRestart, i9BetweenLandAfterNextSeals}
-		rounds := [][]i9Op{asDir, asFile, asDir, asFile, asDir, asFile}
-		seq := executeI9Sequence(t, 100, initial, rounds, between, true)
-		finalOnly := executeI9Sequence(t, 100, initial, rounds, between, false)
+		between := []betweenAction{betweenNormal, betweenEvictRebuild, betweenEvictRebuild, betweenRestart, betweenLandAfterNextSeals}
+		rounds := [][]landingOp{asDir, asFile, asDir, asFile, asDir, asFile}
+		seq := executeLandingSequence(t, 100, initial, rounds, between, true)
+		finalOnly := executeLandingSequence(t, 100, initial, rounds, between, false)
 		assertTreeByteIdentical(t, "sequential vs final-only", finalOnly, seq)
 	})
 }
 
-type i9OpKind int
+type landingOpKind int
 
 const (
-	i9OpWrite i9OpKind = iota
-	i9OpDelete
-	i9OpMkdirFile
-	i9OpRename
-	i9OpSymlink
-	i9OpCommit
+	landingOpWrite landingOpKind = iota
+	landingOpDelete
+	landingOpMkdirFile
+	landingOpRename
+	landingOpSymlink
+	landingOpCommit
 )
 
-type i9Op struct {
-	kind   i9OpKind
+type landingOp struct {
+	kind   landingOpKind
 	file   string
 	target string
 	body   string
 }
 
-type i9BetweenAction int
+type betweenAction int
 
 const (
-	i9BetweenNormal i9BetweenAction = iota
-	i9BetweenNoOpRound
-	i9BetweenRejectContinue
-	i9BetweenEvictRebuild
-	i9BetweenRestart
-	i9BetweenLandAfterNextSeals
+	betweenNormal betweenAction = iota
+	betweenNoOpRound
+	betweenRejectContinue
+	betweenEvictRebuild
+	betweenRestart
+	betweenLandAfterNextSeals
 )
 
-func applyI9Ops(t *testing.T, root string, ops []i9Op, isGitWorktree bool) []string {
+func applyLandingOps(t *testing.T, root string, ops []landingOp, isGitWorktree bool) []string {
 	t.Helper()
 	var commits []string
 	for idx, o := range ops {
 		p := filepath.Join(root, filepath.FromSlash(o.file))
 		switch o.kind {
-		case i9OpDelete:
+		case landingOpDelete:
 			_ = os.RemoveAll(p)
-		case i9OpWrite, i9OpMkdirFile:
+		case landingOpWrite, landingOpMkdirFile:
 			testutil.FailErr(t, "mkdir "+o.file, os.MkdirAll(filepath.Dir(p), 0o755))
 			_ = os.Remove(p)
 			testutil.FailErr(t, "write "+o.file, os.WriteFile(p, []byte(o.body), 0o644))
-		case i9OpRename:
+		case landingOpRename:
 			if _, err := os.Lstat(p); err == nil {
 				dst := filepath.Join(root, filepath.FromSlash(o.target))
 				_ = os.RemoveAll(dst)
 				testutil.FailErr(t, "rename "+o.file, os.Rename(p, dst))
 			}
-		case i9OpSymlink:
+		case landingOpSymlink:
 			_ = os.RemoveAll(p)
 			testutil.FailErr(t, "symlink "+o.file, os.Symlink(o.target, p))
-		case i9OpCommit:
+		case landingOpCommit:
 			if isGitWorktree {
 				gittest.Run(t, root, "add", "-A")
 				gittest.Run(t, root, "commit", "--allow-empty", "-m", fmt.Sprintf("gen-commit-%d", idx))
@@ -361,46 +361,46 @@ func resetDirToSnapshot(t *testing.T, dir string, snap workspaceSnapshot) {
 	}
 }
 
-func generateI9Plan(seed uint64, initial map[string][]byte) ([][]i9Op, []i9BetweenAction) {
+func generateLandingPlan(seed uint64, initial map[string][]byte) ([][]landingOp, []betweenAction) {
 	files := []string{"f0.txt", "f1.txt", "f2.txt", "sub/nested.txt"}
 	rng := rand.New(rand.NewPCG(seed, seed*19+3))
-	rounds := make([][]i9Op, 3)
-	between := make([]i9BetweenAction, 2)
-	firstSlot := []i9BetweenAction{
-		i9BetweenNormal,
-		i9BetweenNoOpRound,
-		i9BetweenRejectContinue,
-		i9BetweenEvictRebuild,
-		i9BetweenRestart,
-		i9BetweenLandAfterNextSeals,
+	rounds := make([][]landingOp, 3)
+	between := make([]betweenAction, 2)
+	firstSlot := []betweenAction{
+		betweenNormal,
+		betweenNoOpRound,
+		betweenRejectContinue,
+		betweenEvictRebuild,
+		betweenRestart,
+		betweenLandAfterNextSeals,
 	}
-	secondSlot := []i9BetweenAction{
-		i9BetweenEvictRebuild,
-		i9BetweenRestart,
-		i9BetweenLandAfterNextSeals,
-		i9BetweenNoOpRound,
-		i9BetweenNormal,
+	secondSlot := []betweenAction{
+		betweenEvictRebuild,
+		betweenRestart,
+		betweenLandAfterNextSeals,
+		betweenNoOpRound,
+		betweenNormal,
 	}
 	for r := range rounds {
 		for range 2 {
 			name := files[rng.IntN(len(files))]
 			switch rng.IntN(7) {
 			case 0:
-				rounds[r] = append(rounds[r], i9Op{kind: i9OpDelete, file: name})
+				rounds[r] = append(rounds[r], landingOp{kind: landingOpDelete, file: name})
 			case 1:
 				if orig, ok := initial[name]; ok {
-					rounds[r] = append(rounds[r], i9Op{kind: i9OpWrite, file: name, body: string(orig)})
+					rounds[r] = append(rounds[r], landingOp{kind: landingOpWrite, file: name, body: string(orig)})
 				} else {
-					rounds[r] = append(rounds[r], i9Op{kind: i9OpMkdirFile, file: name, body: fmt.Sprintf("r%d-s%d\n", r, seed)})
+					rounds[r] = append(rounds[r], landingOp{kind: landingOpMkdirFile, file: name, body: fmt.Sprintf("r%d-s%d\n", r, seed)})
 				}
 			case 2:
-				rounds[r] = append(rounds[r], i9Op{kind: i9OpRename, file: "f1.txt", target: fmt.Sprintf("moved-%d.txt", r)})
+				rounds[r] = append(rounds[r], landingOp{kind: landingOpRename, file: "f1.txt", target: fmt.Sprintf("moved-%d.txt", r)})
 			case 3:
-				rounds[r] = append(rounds[r], i9Op{kind: i9OpSymlink, file: "link.txt", target: "f0.txt"})
+				rounds[r] = append(rounds[r], landingOp{kind: landingOpSymlink, file: "link.txt", target: "f0.txt"})
 			case 4:
-				rounds[r] = append(rounds[r], i9Op{kind: i9OpCommit})
+				rounds[r] = append(rounds[r], landingOp{kind: landingOpCommit})
 			default:
-				rounds[r] = append(rounds[r], i9Op{kind: i9OpWrite, file: name, body: fmt.Sprintf("a%d\nb%d\nc%d\n", r+1, rng.IntN(5), seed)})
+				rounds[r] = append(rounds[r], landingOp{kind: landingOpWrite, file: name, body: fmt.Sprintf("a%d\nb%d\nc%d\n", r+1, rng.IntN(5), seed)})
 			}
 		}
 		if r == 0 {
@@ -412,19 +412,19 @@ func generateI9Plan(seed uint64, initial map[string][]byte) ([][]i9Op, []i9Betwe
 	return rounds, between
 }
 
-func runI9GeneratedSequence(t *testing.T, seed uint64) {
+func runGeneratedLandingSequence(t *testing.T, seed uint64) {
 	t.Helper()
 	initial := map[string][]byte{
 		"f0.txt": []byte("a0\nb0\nc0\n"),
 		"f1.txt": []byte("x0\ny0\nz0\n"),
 	}
-	rounds, between := generateI9Plan(seed, initial)
-	seq := executeI9Sequence(t, seed, initial, rounds, between, true)
-	finalOnly := executeI9Sequence(t, seed, initial, rounds, between, false)
+	rounds, between := generateLandingPlan(seed, initial)
+	seq := executeLandingSequence(t, seed, initial, rounds, between, true)
+	finalOnly := executeLandingSequence(t, seed, initial, rounds, between, false)
 	assertTreeByteIdentical(t, fmt.Sprintf("seed %d", seed), finalOnly, seq)
 }
 
-func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rounds [][]i9Op, between []i9BetweenAction, landEach bool) workspaceSnapshot {
+func executeLandingSequence(t *testing.T, seed uint64, initial map[string][]byte, rounds [][]landingOp, between []betweenAction, landEach bool) workspaceSnapshot {
 	t.Helper()
 	f := newRetainedLaneFixture(t, initial, false)
 	gittest.InitCommit(t, f.source, "initial")
@@ -450,8 +450,8 @@ func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rou
 			}
 			lastPending = nil
 		}
-		applyI9Ops(t, task.WorkspaceRoot, ops, true)
-		applyI9Ops(t, refDir, ops, false)
+		applyLandingOps(t, task.WorkspaceRoot, ops, true)
+		applyLandingOps(t, refDir, ops, false)
 		done := f.completeRound(t, task)
 		if done.MergeStatus == api.WorkerMergeStatusPending {
 			lastPending = done
@@ -477,8 +477,8 @@ func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rou
 			continue
 		}
 		switch between[r] {
-		case i9BetweenNormal:
-		case i9BetweenNoOpRound:
+		case betweenNormal:
+		case betweenNoOpRound:
 			noopTask := f.startRound(t, nextJobID("gen-noop"), false)
 			// Rewriting the index without staging anything is not a change.
 			gittest.Run(t, noopTask.WorkspaceRoot, "update-index", "--index-version", "4")
@@ -492,7 +492,7 @@ func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rou
 				}
 			}
 			assertTreeByteIdentical(t, fmt.Sprintf("seed %d r%d post-noop workspace", seed, r+1), snapshotWorkingFiles(t, refDir), snapshotWorkingFiles(t, noopTask.WorkspaceRoot))
-		case i9BetweenRejectContinue:
+		case betweenRejectContinue:
 			if lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
 				_, err := f.merge.RejectOverlay(t.Context(), "coord", lastPending.ID, "reset in generator")
 				testutil.FailErr(t, "reject in generator", err)
@@ -500,13 +500,13 @@ func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rou
 				deferredLand = nil
 				resetDirToSnapshot(t, refDir, snapshotWorkingFiles(t, f.source))
 			}
-		case i9BetweenEvictRebuild:
+		case betweenEvictRebuild:
 			if lastPending != nil {
 				testutil.FailErr(t, fmt.Sprintf("seed %d r%d evict", seed, r+1), f.manager.EvictWorkerBranch(t.Context(), task.WorkspaceRoot))
 			}
-		case i9BetweenRestart:
+		case betweenRestart:
 			f.restartEngine(t, task.WorkspaceRoot)
-		case i9BetweenLandAfterNextSeals:
+		case betweenLandAfterNextSeals:
 			if landEach && lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
 				deferredLand = lastPending
 			}
@@ -522,11 +522,11 @@ func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rou
 	return snapshotWorkingFiles(t, f.source)
 }
 
-// Invariant I21: with an earlier result landed and the project then edited,
+// With an earlier result landed and the project then edited,
 // edits outside the later result's remaining changes survive, edits to the same
 // lines conflict without overwriting, and canceled/shelved/partial-path cases
 // behave consistently.
-func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
+func TestLandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 	t.Run("non-overlapping project edit survives and same-line edit conflicts", func(t *testing.T) {
 		f := newRetainedLaneFixture(t, map[string][]byte{
 			"doc.txt":  []byte("line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n"),
@@ -582,11 +582,11 @@ func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 			"b.txt": []byte("b-orig\n"),
 		}, false)
 
-		r1 := f.startRound(t, "job-i34-1", true)
+		r1 := f.startRound(t, "job-round-1", true)
 		testutil.FailErr(t, "r1 a.txt", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "a.txt"), []byte("a-r1\n"), 0o644))
 		r1Done := f.completeRound(t, r1)
 
-		r2 := f.startRound(t, "job-i34-2", false)
+		r2 := f.startRound(t, "job-round-2", false)
 		out1, err := f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{})
 		testutil.FailErr(t, "promote r1", err)
 		if out1.Status != api.WorkerMergeStatusMerged {
@@ -648,11 +648,11 @@ func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 		_ = r1Done
 	})
 
-	t.Run("land with dropped file then later round edits that file", testI21DroppedFileEditedLater)
-	t.Run("keep_theirs with checkpoint refuses missing path instead of reading live workspace", testI21KeepTheirsMissingCheckpointPath)
+	t.Run("land with dropped file then later round edits that file", testDroppedFileEditedLater)
+	t.Run("keep_theirs with checkpoint refuses missing path instead of reading live workspace", testKeepTheirsMissingCheckpointPath)
 }
 
-func testI21DroppedFileEditedLater(t *testing.T) {
+func testDroppedFileEditedLater(t *testing.T) {
 	f := newRetainedLaneFixture(t, map[string][]byte{
 		"a.txt": []byte("a-orig\n"),
 		"b.txt": []byte("b-orig\n"),
@@ -695,7 +695,7 @@ func testI21DroppedFileEditedLater(t *testing.T) {
 	assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-r2\n")
 }
 
-func testI21KeepTheirsMissingCheckpointPath(t *testing.T) {
+func testKeepTheirsMissingCheckpointPath(t *testing.T) {
 	f := newRetainedLaneFixture(t, map[string][]byte{
 		"a.txt": []byte("a-orig\n"),
 	}, false)
@@ -713,11 +713,11 @@ func testI21KeepTheirsMissingCheckpointPath(t *testing.T) {
 	}
 }
 
-// Invariant I35: rejecting a result transitively rejects later rounds on the
+// Rejecting a result transitively rejects later rounds on the
 // same lane and orphans every stacked dependent across workers (including
 // in-flight/not-yet-delivered workers stacked on later rounds), while leaving
 // unrelated or refreshed results untouched.
-func TestI35RejectionFollowsActualBaseTransitively(t *testing.T) {
+func TestRejectionFollowsActualBaseTransitively(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	merge := &MergeService{Queue: f.queue, Branches: f.queue.Branches, Store: f.promotions, Sessions: f.queue, DataDir: t.TempDir()}
 
@@ -837,7 +837,7 @@ func TestI35RejectionFollowsActualBaseTransitively(t *testing.T) {
 	}
 }
 
-// Invariant I26: A review of one result leaves every later result of the
+// A review of one result leaves every later result of the
 // worker unreviewed, including one that carries it; a landing that carries
 // earlier results records them and copies no review.
 func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
@@ -979,10 +979,10 @@ func TestWorkerHistoryIncludesPerResultOperations(t *testing.T) {
 	}
 }
 
-// Invariant I37: a round whose only act is a Git commit (with no working-tree
+// A round whose only act is a Git commit (with no working-tree
 // file diff since its parent checkpoint, or an empty commit on round 1) seals
 // a checkpoint, survives workspace eviction, and imports its commit on landing.
-func TestI37CommitOnlyRoundSealsSurvivesEvictionAndLands(t *testing.T) {
+func TestCommitOnlyRoundSealsSurvivesEvictionAndLands(t *testing.T) {
 	t.Run("commit after previous round survives eviction and lands", func(t *testing.T) {
 		f := newRetainedLaneFixture(t, map[string][]byte{
 			"app.go": []byte("package app\n"),
@@ -1057,11 +1057,11 @@ func TestI37CommitOnlyRoundSealsSurvivesEvictionAndLands(t *testing.T) {
 	})
 }
 
-// Invariant I35 (fourth review): a rejection that arrives before a later round
+// A rejection that arrives before a later round
 // seals reaches it via its recorded base even when workspace roots differ, and
 // the stacked landing path refuses any chain containing a rejected ancestor
 // with OVERLAY_PROMOTE_PARENT_REJECTED.
-func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
+func TestRejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
 	t.Run("rejection reaches unsealed later round on different root via recorded base", func(t *testing.T) {
 		f := newRetainedLaneFixture(t, map[string][]byte{
 			"a.txt": []byte("a0\n"),

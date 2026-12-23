@@ -35,7 +35,7 @@ type Accounts interface {
 }
 
 // StoppedWithWorkLeftChecker reports whether the worker that produced resultID
-// is currently stopped with work left (P32).
+// is currently stopped with work left.
 type StoppedWithWorkLeftChecker func(ctx context.Context, actor workerrecords.Actor, resultID string) (string, bool, error)
 
 type Service struct {

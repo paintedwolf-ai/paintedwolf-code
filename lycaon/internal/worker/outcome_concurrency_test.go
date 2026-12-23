@@ -89,7 +89,7 @@ func (r *countingOutcomeRecorder) OnOutcomeDelivered(context.Context, api.Worker
 	r.delivered.Add(1)
 }
 
-// Invariant I32 (D61): concurrent deliveries of the same committed outcome
+// Concurrent deliveries of the same committed outcome
 // (executor publish + recovery tick) both succeed, and only the first projects
 // and releases the runtime.
 func TestDeliverOutcomeConcurrentDuplicateDeliversOnce(t *testing.T) {
@@ -160,7 +160,7 @@ func (r *recordingFailureOutcome) OnWorkerFailed(_ context.Context, _ string, er
 	return nil
 }
 
-// Decision 067 fault 1: deliverOutcome preserves the provider failure reason on
+// deliverOutcome preserves the provider failure reason on
 // ordinary failures while delivering the pack refusal copy on a refused claim.
 func TestDeliverOutcomePreservesProviderErrorAndUsesPackCopyForClaimRefusal(t *testing.T) {
 	ctx := t.Context()

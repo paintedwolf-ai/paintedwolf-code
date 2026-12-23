@@ -229,8 +229,8 @@ func runCoordinatorInjectRenders(
 				}}}.Vars(),
 			},
 		}
-		// P9 axis: every unique operation set returned by workerstate.DeriveResult × earlier unresolved count (0, 1, 3).
-		tsInputs = append(tsInputs, p9TurnStateMatrixInputs(cr.auth.Reader)...)
+		// Every unique operation set returned by workerstate.DeriveResult × earlier unresolved count (0, 1, 3).
+		tsInputs = append(tsInputs, resultOpsTurnStateInputs(cr.auth.Reader)...)
 		for tIdx, tsIn := range tsInputs {
 			if tIdx > 0 && !firstOfReader[idx] {
 				continue

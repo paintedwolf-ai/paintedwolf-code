@@ -517,7 +517,7 @@ func assertAppendOnlySummarySupersedesRoundSummary(t *testing.T, env *workerHist
 	}
 }
 
-func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
+func TestWorkerHistoryWireMatchesStore(t *testing.T) {
 	ctx := t.Context()
 	env := newWorkerHistoryTestEnv(t)
 	coord := workerrecords.Actor{SessionID: env.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: env.sessionID}
@@ -526,7 +526,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 		Reader: workerops.Reader{Records: env.records, Jobs: env.queue},
 	}
 
-	created, err := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "i13-create"}, workerrecords.WorkerSpec{
+	created, err := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "question-create"}, workerrecords.WorkerSpec{
 		Name:           "verify",
 		AgentType:      "implementer",
 		ScopeMode:      "write",
@@ -578,7 +578,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	// 1. Round 1 starts with instruction seq 1.
 	job1 := uuid.NewString()
 	enqueue(job1, wire.WorkerStatusRunning)
-	r1, err := env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "i13-r1"}, created.WorkerID, workerrecords.RoundSpec{
+	r1, err := env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "question-r1"}, created.WorkerID, workerrecords.RoundSpec{
 		JobID: job1, ExecutionTarget: "local", Instruction: "First instruction",
 	})
 	testutil.FailErr(t, "start round 1", err)
@@ -603,7 +603,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	assertWireMatchesStore("after read seq 1")
 
 	// 3. Mid-round instruction seq 2 arrives, then is blocked by screening.
-	blockedMsg, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "i13-msg2"}, created.WorkerID, workerrecords.MessageSpec{
+	blockedMsg, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "question-msg2"}, created.WorkerID, workerrecords.MessageSpec{
 		Body: "Secret-bearing instruction",
 	})
 	testutil.FailErr(t, "append msg 2", err)
@@ -619,14 +619,14 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	assertWireMatchesStore("after block msg 2")
 
 	// 4. Mid-round instruction seq 3 arrives unread, round 1 settles, round 2 opens carrying seq 3.
-	carriedMsg, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "i13-msg3"}, created.WorkerID, workerrecords.MessageSpec{
+	carriedMsg, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "question-msg3"}, created.WorkerID, workerrecords.MessageSpec{
 		Body: "Carry into next round",
 	})
 	testutil.FailErr(t, "append msg 3", err)
 	settle(job1)
 	job2 := uuid.NewString()
 	enqueue(job2, wire.WorkerStatusRunning)
-	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "i13-r2"}, created.WorkerID, workerrecords.RoundSpec{
+	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "question-r2"}, created.WorkerID, workerrecords.RoundSpec{
 		JobID: job2, ExecutionTarget: "local", Instruction: "Round 2 instruction",
 	})
 	testutil.FailErr(t, "start round 2", err)
@@ -640,7 +640,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	assertWireMatchesStore("after carried opening")
 
 	// 5. Worker sends message with needs_reply=true; board reflects unread_message_count=1, replies_waiting=1.
-	wAsk, err := env.records.AppendMessage(ctx, child, workerrecords.Op{ID: "i13-wask"}, created.WorkerID, workerrecords.MessageSpec{
+	wAsk, err := env.records.AppendMessage(ctx, child, workerrecords.Op{ID: "question-wask"}, created.WorkerID, workerrecords.MessageSpec{
 		Body: "Need answer on API shape", NeedsReply: true,
 	})
 	testutil.FailErr(t, "worker needs_reply", err)
@@ -660,7 +660,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	assertWireMatchesStore("after coord read")
 
 	// 7. Coordinator answers wAsk: replies_waiting drops to 0, reply_state becomes answered, revision advances.
-	_, err = env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "i13-answer"}, created.WorkerID, workerrecords.MessageSpec{
+	_, err = env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "question-answer"}, created.WorkerID, workerrecords.MessageSpec{
 		Body: "Use snake_case", ReplyTo: []int64{wAsk.Seq},
 	})
 	testutil.FailErr(t, "coord answer", err)
@@ -671,14 +671,14 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	assertWireMatchesStore("after coord answer")
 
 	// 8. Second worker question left unanswered, then worker closed -> reply_state becomes ended and revision advances.
-	_, err = env.records.AppendMessage(ctx, child, workerrecords.Op{ID: "i13-wask2"}, created.WorkerID, workerrecords.MessageSpec{
+	_, err = env.records.AppendMessage(ctx, child, workerrecords.Op{ID: "question-wask2"}, created.WorkerID, workerrecords.MessageSpec{
 		Body: "Another question", NeedsReply: true,
 	})
 	testutil.FailErr(t, "worker second ask", err)
 	revBeforeClose, err := env.records.MessageHistoryRevision(ctx, coord, created.WorkerID)
 	testutil.FailErr(t, "rev before close", err)
 	settle(job2)
-	_, err = env.records.Close(ctx, coord, workerrecords.Op{ID: "i13-close"}, created.WorkerID, "done")
+	_, err = env.records.Close(ctx, coord, workerrecords.Op{ID: "question-close"}, created.WorkerID, "done")
 	testutil.FailErr(t, "close worker", err)
 	revAfterClose, err := env.records.MessageHistoryRevision(ctx, coord, created.WorkerID)
 	testutil.FailErr(t, "rev after close", err)

@@ -200,7 +200,7 @@ func TestDisposeRuntimeFailureKeepsNextRoundUnclaimableUntilRetrySucceeds(t *tes
 	}
 }
 
-// Invariant I18: when a delivery policy rule rewrites the coordinator's
+// When a delivery policy rule rewrites the coordinator's
 // envelope, the settlement decision and next_round remain unchanged.
 func TestDeliveryRuleEnvelopeRewriteDoesNotChangeSettlementOrNextRound(t *testing.T) {
 	testutil.FailErr(t, "install anchor catalogue", anchorcatalog.InstallBundled())

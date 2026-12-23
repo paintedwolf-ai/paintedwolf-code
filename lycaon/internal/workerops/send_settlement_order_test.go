@@ -51,7 +51,7 @@ func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLQueue, *workerrecord
 	return sqlDB, q, records, svc, coord, child, w.WorkerID
 }
 
-// Invariant I17: across deterministic and concurrent interleavings of a send
+// Across deterministic and concurrent interleavings of a send
 // (Service.Instruct) and a settlement (SQLQueue.Complete) on one worker,
 // an instruction committed first is counted by the settlement, one committed
 // after goes to the round the settlement admitted or starts one, and the
@@ -142,7 +142,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 					t.Fatal("completion did not commit")
 				}
 
-				// Verify the stored message's round equals receipt.Round (I17).
+				// Verify the stored message's round equals receipt.Round.
 				msgs, err := records.History(t.Context(), coord, workerID, 0, 10)
 				testutil.FailErr(t, "history", err)
 				if len(msgs) != 1 {
@@ -150,7 +150,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 				}
 				stored := msgs[0]
 				if receipt.Round != stored.RoundOrdinal || receipt.InstructionSeq != stored.Seq {
-					t.Fatalf("I17 violated: receipt (round=%d seq=%d) != stored (round=%d seq=%d)", receipt.Round, receipt.InstructionSeq, stored.RoundOrdinal, stored.Seq)
+					t.Fatalf("receipt (round=%d seq=%d) != stored (round=%d seq=%d)", receipt.Round, receipt.InstructionSeq, stored.RoundOrdinal, stored.Seq)
 				}
 
 				// A round 2 must exist and be unsettled, and the instruction must
@@ -203,7 +203,7 @@ func (r *settlingOnSecondGetReader) Get(jobID string) (*api.WorkerTask, bool) {
 	return t, ok
 }
 
-// Invariant I17 (exact interleaving): when settlement commits between
+// When settlement commits between
 // Instruct's state read and AppendMessage, Instruct observes ErrNoRunningRound,
 // re-reads settled state, and starts round 2 with the receipt naming round 2.
 func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {

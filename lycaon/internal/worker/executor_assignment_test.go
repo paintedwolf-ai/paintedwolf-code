@@ -168,7 +168,7 @@ func (f *settlementFixture) seedAndClaim(t *testing.T, task api.WorkerTask, revi
 	return claimed
 }
 
-// Invariants I1, I2, I3, I19, I20, I32: atomic settlement of a delivered
+// Atomic settlement of a delivered
 // partial round admits the next round with copied authority, deterministic ID,
 // no gap, no accounting, and runtime-release claim gating.
 func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
@@ -187,7 +187,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"pkg/a.go"}, BaseOverlayID: "base-ov-1"},
 	}, reviewSubj)
 
-	// Enqueue a dependent job waiting on job-1 (I3: must not release on partial).
+	// Enqueue a dependent job waiting on job-1 (must not release on partial).
 	depTask := api.WorkerTask{
 		ID: "job-dep", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
 		AgentType: "repo-researcher", Prompt: "verify", Brief: "verify", ExecutionTarget: api.ExecutionTargetLocal,
@@ -227,14 +227,14 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 		t.Fatalf("round 2 review subject = %q, want %q", rounds[1].ReviewSubject, string(reviewSubj))
 	}
 
-	// I20: settlement never accounts for round 1's result.
+	// Settlement never accounts for round 1's result.
 	disps, err := f.records.Dispositions(t.Context(), f.coord, f.worker.WorkerID)
 	testutil.FailErr(t, "dispositions", err)
 	if len(disps) != 0 {
 		t.Fatalf("settlement unexpectedly wrote dispositions: %+v", disps)
 	}
 
-	// I19: next job copied authority, scope, base_overlay_id, workflow binding.
+	// Next job copied authority, scope, base_overlay_id, workflow binding.
 	nextTask, ok := f.q.Get(wantNextID)
 	if !ok || nextTask == nil {
 		t.Fatalf("next task %s missing", wantNextID)
@@ -251,7 +251,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 		t.Fatalf("next task authority mismatch: %+v", nextTask)
 	}
 
-	// I3 & I32: before MarkOutcomeDelivered(job-1), neither round 2 nor dependent is claimable.
+	// Before MarkOutcomeDelivered(job-1), neither round 2 nor dependent is claimable.
 	_, err = f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	if !errors.Is(err, ErrNoPendingJobs) {
 		t.Fatalf("claim before runtime release = %v, want ErrNoPendingJobs", err)
@@ -264,7 +264,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 		t.Fatalf("round 2 frame = %+v has=%v", frame, hasFrame)
 	}
 
-	// I32: once round 1's outcome is marked delivered (runtime released), round 2 becomes claimable.
+	// Once round 1's outcome is marked delivered (runtime released), round 2 becomes claimable.
 	testutil.FailErr(t, "mark delivered", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
 	claimed2, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim round 2", err)
@@ -273,7 +273,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 	}
 }
 
-// Invariant I18: only an accepted complete_leg report continues; cancellation
+// Only an accepted complete_leg report continues; cancellation
 // and non-report provenances never start a next round. Also verifies RoundFrame
 // carries PriorLegStatus == "blocked" for a round following blocked.
 func TestSettlementProvenanceAndBlockedFrame(t *testing.T) {
@@ -331,7 +331,7 @@ func TestSettlementProvenanceAndBlockedFrame(t *testing.T) {
 	}
 }
 
-// Invariants I2 & I19: typed refusals commit without admitting a next round;
+// Typed refusals commit without admitting a next round;
 // unsealed results record result_unsealed; storage errors roll back the whole
 // settlement; claim-time re-check refuses withdrawn approval; busy slots queue
 // without refusal.
@@ -608,10 +608,10 @@ type settlementInstructionCase struct {
 	wantOutstanding bool
 }
 
-// Invariants I1 (full table at CompleteJob), I5 (stop/cancel wins over
-// outstanding instructions), I7 (settled round with an outstanding instruction
-// either admits a next round holding it or leaves the worker stopped with it
-// still outstanding), and I15 (unshowable instructions start nothing).
+// Over the full settlement table: a stop or cancel wins over outstanding
+// instructions, a settled round with an outstanding instruction either admits a
+// next round holding it or leaves the worker stopped with it still outstanding,
+// and an instruction that cannot be shown starts nothing.
 func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 	cases := []settlementInstructionCase{
 		{
@@ -674,7 +674,7 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 			wantOutstanding: true,
 		},
 		{
-			name:            "cancel requested wins over outstanding instruction (I5)",
+			name:            "cancel requested wins over outstanding instruction",
 			legStatus:       "complete",
 			sendInstruction: true,
 			cancelRequested: true,
@@ -682,14 +682,14 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 			wantOutstanding: true,
 		},
 		{
-			name:            "blocked message is not outstanding and starts nothing (I15)",
+			name:            "blocked message is not outstanding and starts nothing",
 			legStatus:       "complete",
 			sendInstruction: true,
 			blockIt:         true,
 			wantNextRound:   0,
 		},
 		{
-			name:            "max-size instruction fits opening and starts round (I15)",
+			name:            "max-size instruction fits opening and starts round",
 			legStatus:       "complete",
 			sendInstruction: true,
 			instructionBody: strings.Repeat("x", workerrecords.MaxMessageBodyBytes),
@@ -750,7 +750,7 @@ func runSettlementInstructionCase(t *testing.T, tc settlementInstructionCase) {
 	testutil.FailErr(t, "complete job-1", err)
 	if tc.cancelRequested {
 		if comp.Committed {
-			t.Fatal("I5 violated: CompleteJob committed after cancel was requested")
+			t.Fatal("CompleteJob committed after cancel was requested")
 		}
 		testutil.FailErr(t, "finish canceled job-1", f.q.FinishCanceled(t.Context(), "job-1", &api.WorkerResult{
 			Status: string(api.WorkerStatusCanceled),
@@ -782,18 +782,18 @@ func runSettlementInstructionCase(t *testing.T, tc settlementInstructionCase) {
 			t.Fatalf("round 2 opening instructions = %+v, want seq %d", frame.Instructions, sentSeq)
 		}
 	} else if tc.wantOutstanding {
-		// I7: worker stopped with instruction still outstanding.
+		// Worker stopped with instruction still outstanding.
 		out, err := f.records.ListOutstanding(t.Context(), f.child, f.worker.WorkerID, workerrecords.OutstandingOptions{
 			Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes,
 		})
 		testutil.FailErr(t, "outstanding after stop", err)
 		if len(out.Messages) != 1 || out.Messages[0].Seq != sentSeq {
-			t.Fatalf("I7 violated: stopped worker outstanding = %+v, want seq %d", out.Messages, sentSeq)
+			t.Fatalf("stopped worker outstanding = %+v, want seq %d", out.Messages, sentSeq)
 		}
 	}
 }
 
-// Invariant I15 (end-to-end settlement drain): an overflow backlog larger than
+// An overflow backlog larger than
 // MaxFrameInstructionBytes drains automatically across CompleteJob settlements
 // in at most N rounds, and stops cleanly once every instruction has been shown.
 func TestSettlementDrainsOverflowBacklogInBoundedRounds(t *testing.T) {
@@ -825,7 +825,7 @@ func TestSettlementDrainsOverflowBacklogInBoundedRounds(t *testing.T) {
 	for comp.NextJobID != "" {
 		roundsRun++
 		if roundsRun > total {
-			t.Fatalf("I15 violated: backlog of %d did not drain within %d rounds", total, total)
+			t.Fatalf("backlog of %d did not drain within %d rounds", total, total)
 		}
 		jobID := comp.NextJobID
 		tok := f.claimNext(t, jobID)
@@ -882,7 +882,7 @@ func newOpsForFixture(f *settlementFixture) *workerops.Service {
 	}
 }
 
-// Invariant I4: No part is refused for what it holds. A partial delivery from
+// No part is refused for what it holds. A partial delivery from
 // a round that changed no file and made no tool call besides delivery is
 // accepted for both write and read workers, and its result records nothing changed.
 func TestEmptyPartialDeliveryAcceptedAndRecordsNoChanges(t *testing.T) {
@@ -945,7 +945,7 @@ func (o *faultingOutbox) EnqueueTx(_ context.Context, _ *sql.Tx, _ api.EventTopi
 
 func (*faultingOutbox) Notify() {}
 
-// Invariant I2: injecting a failure at every write inside CompleteJob leaves
+// Injecting a failure at every write inside CompleteJob leaves
 // one of the four allowed outcomes (here, cleanly rolled back with no partial
 // next round), and settling again after the fault clears produces exactly one
 // next round.
@@ -1066,7 +1066,7 @@ func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
 	}
 }
 
-// Invariants I5 and I36: A stop is ordered on the worker's row. Whichever of
+// A stop is ordered on the worker's row. Whichever of
 // stop and settlement commits first, no pending or running job remains until a
 // new coordinator instruction; a cancel of a finished earlier job reports it
 // finished and leaves the worker untouched.
@@ -1189,7 +1189,7 @@ func TestStopOrderedOnWorkerRowAndNamedEarlierJob(t *testing.T) {
 	})
 }
 
-// Invariant I5: An instruction sent after a stop clears stop_requested_at;
+// An instruction sent after a stop clears stop_requested_at;
 // one already outstanding before the stop does not.
 func TestNewInstructionClearsStopWhileOutstandingDoesNot(t *testing.T) {
 	f := newSettlementFixture(t, 4)
@@ -1236,7 +1236,7 @@ func TestNewInstructionClearsStopWhileOutstandingDoesNot(t *testing.T) {
 	}
 }
 
-// Invariant I5 (fourth review): A coordinator message sent while a round is
+// A coordinator message sent while a round is
 // stopping must not clear stop_requested_at or stop_requested_seq, and must not
 // allow the closing round to continue. Recording the stop captures the worker's
 // message sequence at stop time; only admitting a round clears both fields.
@@ -1332,7 +1332,7 @@ func TestMessageDuringStopDoesNotCancelStop(t *testing.T) {
 	})
 }
 
-// Invariant I25 (fourth review): Unhandled results count only results the
+// Unhandled results count only results the
 // worker itself delivered (complete_leg provenance), excluding failed,
 // canceled, and host-written results.
 func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
@@ -1432,7 +1432,7 @@ func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
 	}
 }
 
-// Invariant I24: Limits belong to the worker, not the round.
+// Limits belong to the worker, not the round.
 func TestLimitsBelongToWorkerAcrossRounds(t *testing.T) {
 	guard := loopguard.NewMemoryDoomLoopGuard()
 	args := map[string]any{"command": "false"}
@@ -1487,7 +1487,7 @@ func TestLimitsBelongToWorkerAcrossRounds(t *testing.T) {
 	}
 }
 
-// Invariant I25: Attention bounds the chain.
+// Attention bounds the chain.
 func TestResultsAheadBoundsChain(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -1572,7 +1572,7 @@ func TestResultsAheadBoundsChain(t *testing.T) {
 	})
 }
 
-// Invariant I30: SetResultsAhead changes results_ahead in any worker state
+// SetResultsAhead changes results_ahead in any worker state
 // without side effects; the next settlement uses the updated value.
 func TestSetResultsAheadWithoutSideEffects(t *testing.T) {
 	f := newSettlementFixture(t, 4)
@@ -1637,7 +1637,7 @@ func TestSetResultsAheadWithoutSideEffects(t *testing.T) {
 
 func ptrInt64(v int64) *int64 { return &v }
 
-// Invariant I3: across generated interleavings of completion, delivery, claim,
+// Across generated interleavings of completion, delivery, claim,
 // and coordinator reads, no reader ever sees the worker neither working nor
 // stopped, and no dependent job is ever claimed.
 func TestSettlementInterleavingsPreserveWorkingStateAndBlockDependents(t *testing.T) {
@@ -1817,7 +1817,7 @@ func TestClaimNextReturnsRetryAndFailErrors(t *testing.T) {
 	})
 }
 
-// Invariant I39 (D5): a continuation job whose admission check errors at claim
+// A continuation job whose admission check errors at claim
 // backs off using retry_not_before_ms so a healthy job behind it is claimed
 // instead of being starved.
 func TestClaimNextBacksOffOnAdmissionCheckErrorAndRunsHealthyJobBehindIt(t *testing.T) {

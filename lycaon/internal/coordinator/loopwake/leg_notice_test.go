@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// I14: Two results of one workflow leg produce two distinct notices carrying
+// Two results of one workflow leg produce two distinct notices carrying
 // their round, result_id, and leg_finished flag rather than collapsing into one.
 func TestNudgeLegFinishedDistinctNoticesPerRoundAndResult(t *testing.T) {
 	engine := NewLoopEngine()
@@ -46,7 +46,7 @@ func TestNudgeLegFinishedDistinctNoticesPerRoundAndResult(t *testing.T) {
 	}
 }
 
-// I29 (PR 1): A continuing part's pending overlay must not make an activity
+// A continuing part's pending overlay must not make an activity
 // timer or non-worker wake actionable while the worker's next round is in flight.
 func TestHostWakeActionableIgnoresContinuingPartPendingOverlay(t *testing.T) {
 	history := []api.Message{

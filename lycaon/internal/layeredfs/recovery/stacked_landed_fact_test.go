@@ -15,12 +15,12 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// Invariant I34: landed is a recorded fact for the target, not inferred from
+// Landed is a recorded fact for the target, not inferred from
 // current target file contents. When a parent result lands and a person
 // restores, deletes, or recreates any of its files, landing a stacked child
 // that only changes another file leaves all of those person edits intact.
 // A landing record made for a different target does not count.
-func TestI34LandedAncestorIsRecordedFactPerTarget(t *testing.T) {
+func TestLandedAncestorIsRecordedFactPerTarget(t *testing.T) {
 	fx := newRecoveryFixture(t)
 	ctx := t.Context()
 

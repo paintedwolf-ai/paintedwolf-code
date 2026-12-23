@@ -350,10 +350,10 @@ func (m *replyHistoryModel) assertAllReadSurfaces(
 
 }
 
-// TestInvariantI16ReplyRequestsCloseOnce runs deterministic generated
+// TestReplyRequestsCloseOnce runs deterministic generated
 // interleavings of messages in both directions, stops, restarts, and closes,
 // asserting that every reply request matches its model state at every step.
-func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
+func TestReplyRequestsCloseOnce(t *testing.T) {
 	for seed := int64(1); seed <= 8; seed++ {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
 			rng := rand.New(rand.NewSource(seed))

@@ -67,7 +67,7 @@ type OverlayToolResult struct {
 	ReadyResolutionsOmitted int                         `json:"ready_resolutions_omitted,omitempty"`
 
 	// Worker and WorkerStoppedWithWorkLeft report when the worker whose result
-	// was landed is stopped with work left (P32).
+	// was landed is stopped with work left.
 	Worker                    string `json:"worker,omitempty"`
 	WorkerStoppedWithWorkLeft bool   `json:"worker_stopped_with_work_left,omitempty"`
 }

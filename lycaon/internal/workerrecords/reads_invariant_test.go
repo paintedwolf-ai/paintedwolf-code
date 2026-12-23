@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 )
 
-// Invariant I2 and store enforcement: every read must name an existing message
+// Every read must name an existing message
 // addressed to the actor's session, uses host time, cannot be written on behalf
 // of another session, and once written is never changed by a repeat.
 func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testing.T) {
@@ -117,8 +117,8 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	}
 }
 
-// Generated state machine over sends, reads, repeats, and blocks verifies I2
-// and that ListOutstanding, UnreadCoordinatorCount, and
+// Over generated sends, reads, repeats and blocks, reads name only existing
+// messages, and ListOutstanding, UnreadCoordinatorCount, and
 // PendingCoordinatorMessageWorkers always agree with the model.
 func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 	f := newFixture(t)

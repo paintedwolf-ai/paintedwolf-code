@@ -791,11 +791,11 @@ func (f *retainedLaneFixture) restartEngine(t *testing.T, branchRoot string) {
 	f.merge.Lanes = f.lanes
 }
 
-// Invariant I10: preview, review, failed landing, successful landing, and
+// Preview, review, failed landing, successful landing, and
 // recovery from an interrupted landing of an earlier result leave the running
 // round's workspace byte-identical, including uncheckpointed edits, deleted and
 // renamed paths, binary files, multiple roots, and a missing checkpoint mark.
-func TestI10EarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
+func TestEarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
 	t.Run("single-root full lifecycle", func(t *testing.T) {
 		f := newRetainedLaneFixture(t, map[string][]byte{
 			"main.go":    []byte("package main\nfunc a() {}\n"),
@@ -920,11 +920,11 @@ func TestI10EarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
 	})
 }
 
-// Invariant I4: For every round of a worker with unlanded earlier results,
+// For every round of a worker with unlanded earlier results,
 // the files a result records as changed are exactly those that differ from
 // the previous result (read from the entries of the result's own sealed
 // checkpoint, not the workspace compared with the project).
-func TestI4ResultRecordsFilesChangedSincePreviousResult(t *testing.T) {
+func TestResultRecordsFilesChangedSincePreviousResult(t *testing.T) {
 	initial := map[string][]byte{
 		"a.go": []byte("package p\n\nconst A = 1\n"),
 		"b.go": []byte("package p\n\nconst B = 1\n"),
