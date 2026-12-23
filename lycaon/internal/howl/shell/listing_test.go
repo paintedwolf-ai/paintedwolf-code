@@ -26,8 +26,8 @@ func (h peerFault) Guard(ctx context.Context, ids []string, publish func() error
 func TestListingsAgreeOnWhatIsLeftOut(t *testing.T) {
 	listings := map[string]string{
 		"catalog query": "SELECT object_name FROM catalog.investigations WHERE object_type='table' ORDER BY 1",
-		"schema query":  "SELECT name FROM sqlite_schema WHERE type='table' AND sql NOT LIKE 'CREATE VIRTUAL%' AND name IN ('own','seen') ORDER BY 1",
-		"dot command":   ".tables own\n.tables seen",
+		"schema query":  "SELECT name FROM sqlite_schema WHERE type='table' AND sql NOT LIKE 'CREATE VIRTUAL%' AND name IN ('set_own','set_seen') ORDER BY 1",
+		"dot command":   ".tables set_%",
 	}
 	for _, tc := range []struct {
 		cause error
@@ -44,11 +44,11 @@ func TestListingsAgreeOnWhatIsLeftOut(t *testing.T) {
 		{fail(Admission, "refused"), false},
 	} {
 		h := graphHost(t)
-		invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE own(n); ATTACH '"+peerPath+"' AS peer; CREATE TABLE seen AS SELECT count(*) AS n FROM peer.calls; DETACH peer;")
+		invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE set_own(n); ATTACH '"+peerPath+"' AS peer; CREATE TABLE set_seen AS SELECT count(*) AS n FROM peer.calls; DETACH peer;")
 		for name, text := range listings {
 			var out bytes.Buffer
 			_, err := Run(t.Context(), Invocation{Args: []string{"-readonly", mainPath, text}, Broker: peerFault{h, tc.cause}, Budget: h, Stdout: &out})
-			if tc.fails && (Kind(err) != Kind(tc.cause) || out.Len() != 0) || !tc.fails && (err != nil || out.String() != "own\n") {
+			if tc.fails && (Kind(err) != Kind(tc.cause) || out.Len() != 0) || !tc.fails && (err != nil || out.String() != "set_own\n") {
 				t.Errorf("%s with %s: %q %v", name, Kind(tc.cause), out.String(), err)
 			}
 		}

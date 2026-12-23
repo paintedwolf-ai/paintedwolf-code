@@ -142,7 +142,7 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 	text := "SELECT * FROM " + quote(db) + "." + quote(name) + " LIMIT 0"
 	plan, err := s.policy.Compile(s.c, text, []string{"SELECT"})
 	if err != nil {
-		return err
+		return prepareError(nil, err)
 	}
 	if db == "main" && s.tracing != nil {
 		used := map[string]bool{}
@@ -155,7 +155,7 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 	}
 	for o := range plan.Reads {
 		if o.DB == schema.CatalogSchema {
-			return errors.New("catalog view denied")
+			return fail(Admission, "catalog view denied")
 		}
 		for alias := range s.policy.Schemas {
 			if alias == schema.CatalogSchema || o.DB != "" && o.DB != alias {

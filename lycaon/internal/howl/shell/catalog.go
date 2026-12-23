@@ -106,7 +106,7 @@ func (s *workspaceStore) listed(ctx context.Context, db, kind, name string, live
 // out. A failure to find that out is never a shorter listing.
 func omitted(err error) bool {
 	switch Kind(err) {
-	case "", Unreadable, Busy, Recovery, BudgetExceeded, Interrupted:
+	case "", Execution, Unreadable, Busy, Recovery, BudgetExceeded, Interrupted:
 		return false
 	}
 	return true

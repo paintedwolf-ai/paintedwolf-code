@@ -46,12 +46,12 @@ func TestFailedStatementEndsItsOwnTransaction(t *testing.T) {
 			if !r.s.store.autocommit() || r.s.store.writer != nil || r.s.store.tx.dirty {
 				t.Fatal("the failed statement left its transaction open")
 			}
-			invoke(t, h, "other", 0, "", mainPath, "INSERT INTO saved VALUES(3)")
+			invoke(t, h, "other", 0, "", mainPath, "BEGIN; INSERT INTO saved VALUES(3); ROLLBACK;")
 			testutil.FailErr(t, "next write", runOn(r, "INSERT INTO saved VALUES(4)"))
 			if n := len(r.s.result.Commits); n != 1 || r.s.result.Commits[0].Affected != 1 {
 				t.Fatalf("commits %+v", r.s.result.Commits)
 			}
-			invoke(t, h, "check", 0, "1\n3\n4\n", mainPath, "SELECT n FROM saved ORDER BY n")
+			invoke(t, h, "check", 0, "1\n4\n", mainPath, "SELECT n FROM saved ORDER BY n")
 		})
 	}
 }
@@ -99,7 +99,7 @@ func writableReader(t *testing.T, h *testHost) *Reader {
 		}
 		return nil
 	}
-	r, err := OpenSession(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}, OperationID: "session", AdmitWrite: admit}, false)
+	r, err := OpenSession(context.WithoutCancel(t.Context()), Invocation{Broker: h, Budget: h, Args: []string{mainPath}, OperationID: "session", AdmitWrite: admit}, false)
 	testutil.FailErr(t, "open session", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close session", r.Close()) })
 	return r
@@ -117,7 +117,7 @@ func TestRefusedCopyEndsEveryTransaction(t *testing.T) {
 			}
 			cs := NewCopyState()
 			open := func(id string) *Reader {
-				r, err := OpenSession(t.Context(), Invocation{Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: id, CopyState: cs, AdmitWrite: func(context.Context, Write) error { return nil }}, false)
+				r, err := OpenSession(context.WithoutCancel(t.Context()), Invocation{Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: id, CopyState: cs, AdmitWrite: func(context.Context, Write) error { return nil }}, false)
 				testutil.FailErr(t, "open", err)
 				t.Cleanup(func() { testutil.FailErr(t, "close", r.Close()) })
 				testutil.FailErr(t, "begin", runOn(r, "BEGIN"))
@@ -133,7 +133,7 @@ func TestRefusedCopyEndsEveryTransaction(t *testing.T) {
 				t.Fatal("the refusal ended the wrong transaction")
 			}
 			err := runOn(other, next)
-			if saves := next != "ROLLBACK" && next[:6] != "SELECT"; saves != (Kind(err) == RecordsCopyRefused) || !saves && err != nil {
+			if next == "ROLLBACK" && err != nil || next != "ROLLBACK" && Kind(err) != RecordsCopyRefused {
 				t.Fatalf("%s: %v", next, err)
 			}
 			if !other.s.store.autocommit() || len(other.s.result.Commits) != 0 {
