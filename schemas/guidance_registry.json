@@ -1858,11 +1858,23 @@
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has no applicable paths for this operation."
     },
+    "OVERLAY_PROMOTE_PARENT_LANDING": {
+      "branch_instruction": "Do not retry landing this result while the other landing is unfinished",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "The landing of {% if paintedwolf.base_overlay_id %}result `{{ paintedwolf.base_overlay_id }}`{% else %}another result{% endif %} shares changes with {% if paintedwolf.overlay_id %}result `{{ paintedwolf.overlay_id }}`{% else %}this result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} and is not finished."
+    },
     "OVERLAY_PROMOTE_PARENT_REJECTED": {
       "branch_instruction": "Do not retry landing this result",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} builds on {% if paintedwolf.base_overlay_id %}result `{{ paintedwolf.base_overlay_id }}`, whose changes were rejected{% else %}changes that were rejected{% endif %}."
+    },
+    "OVERLAY_PROMOTE_PARENT_UNRECORDED": {
+      "branch_instruction": "Do not retry landing this result",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} builds on earlier changes that no result records."
     },
     "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED": {
       "branch_instruction": "Preview first, then give tier-appropriate resolutions for every conflict path, then promote.",
