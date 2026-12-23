@@ -20,17 +20,6 @@ func (q *Queries) GetFirstMessageOrd(ctx context.Context, sessionID string) (int
 	return ord, err
 }
 
-const getLastMessageOrd = `-- name: GetLastMessageOrd :one
-SELECT ord FROM messages WHERE session_id = ? ORDER BY ord DESC LIMIT 1
-`
-
-func (q *Queries) GetLastMessageOrd(ctx context.Context, sessionID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, getLastMessageOrd, sessionID)
-	var ord int64
-	err := row.Scan(&ord)
-	return ord, err
-}
-
 const getLatestMessageSeq = `-- name: GetLatestMessageSeq :one
 SELECT seq FROM messages WHERE session_id = ? AND seq > 0 ORDER BY seq DESC LIMIT 1
 `

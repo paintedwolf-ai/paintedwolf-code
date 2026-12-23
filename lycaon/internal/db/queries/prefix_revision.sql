@@ -1,9 +1,6 @@
 -- name: GetFirstMessageOrd :one
 SELECT ord FROM messages WHERE session_id = ? ORDER BY ord ASC LIMIT 1;
 
--- name: GetLastMessageOrd :one
-SELECT ord FROM messages WHERE session_id = ? ORDER BY ord DESC LIMIT 1;
-
 -- name: GetMessageRevisionAtOrd :one
 SELECT id, seq, content, COALESCE(tool_calls_json, '') AS tool_calls_json
 FROM messages WHERE session_id = ? AND ord = ? LIMIT 1;
