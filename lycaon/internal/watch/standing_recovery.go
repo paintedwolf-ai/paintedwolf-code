@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 )
 
 // Session events only prompt a read. They cannot identify a run's outcome.
@@ -140,5 +142,4 @@ func (e *StandingEngine) retryDispatchOutcome(ctx context.Context, key string) e
 		return err
 	}
 	return e.applyDispatchOutcome(ctx, id, run.SessionID, WatchRunStatus(status))
-	"github.com/lycaon/lycaon/internal/bootrecovery"
 }

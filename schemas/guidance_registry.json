@@ -2862,7 +2862,7 @@
       "branch_instruction": "Keep the delivered result until output storage is available",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "This call has no session output folder, so {{ paintedwolf.path }} cannot resolve."
+      "summary": "This call has no usable session output folder, so {{ paintedwolf.path }} cannot resolve."
     },
     "SESSION_SCRATCH_UNAVAILABLE": {
       "branch_instruction": "Branch on Code; never re-create scratch files inside an attached folder",

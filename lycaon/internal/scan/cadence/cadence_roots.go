@@ -2,7 +2,6 @@ package cadence
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"strings"
 	"sync"

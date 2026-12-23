@@ -3,7 +3,6 @@ package editordoc
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"time"
 

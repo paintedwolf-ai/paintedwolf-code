@@ -2,7 +2,6 @@ package toolhost
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
