@@ -302,20 +302,43 @@ class Queue:
                     "operations": operations}
 
     def inherited(self):
+        return self.inherited_entry() is not None
+
+    def inherited_entry(self):
         ticket = os.environ.get("PW_TEST_EXECUTION_TICKET", "")
         if not ticket:
-            return False
+            return None
         with self.locked():
             entry = next((entry for entry in self.entries() if entry["ticket"] == ticket), None)
         if not entry or entry["state"] != "running":
-            return False
+            return None
         from verification_batch import inherited_lease
         if inherited_lease(self, entry, lock_file):
-            return True
+            return entry
         parents = process_parents()
-        return any(is_descendant(os.getpid(), pid, parents)
-                   for pid in (entry["pid"], entry.get("child_pid", 0),
-                               *entry.get("operation_pids", {}).values()))
+        if any(is_descendant(os.getpid(), pid, parents)
+               for pid in (entry["pid"], entry.get("child_pid", 0),
+                           *entry.get("operation_pids", {}).values())):
+            return entry
+        return None
+
+    def inherited_admission(self, entry):
+        from verification_resources import entries as reservations
+        with self.locked():
+            ops = [op for op in reservations(self, lock_file)
+                   if op.get("batch") == entry["ticket"] and op.get("state") == "running"]
+        if ops:
+            locks = sorted({lock for op in ops for lock in op.get("locks", ())})
+            shared = [lock for lock in locks
+                      if all(lock in op.get("shared_locks", ()) for op in ops if lock in op.get("locks", ()))]
+            workers = max(op.get("workers", 1) for op in ops)
+            return {"locks": locks, "shared_locks": shared, "workers": workers}
+        admission = entry.get("admission") or {}
+        return {
+            "locks": admission.get("locks", ["*"]),
+            "shared_locks": admission.get("shared_locks", []),
+            "workers": admission.get("workers", entry.get("workers", 1)),
+        }
 
 
 class Lease:
@@ -418,12 +441,47 @@ def bounded_go_arguments(arguments, environment):
     return env, result
 
 
+def _assert_within_parent(name, spec, parent_admission):
+    parent_locks = set(parent_admission.get("locks", ()))
+    if "*" in parent_locks:
+        return
+    parent_shared = set(parent_admission.get("shared_locks", ()))
+    requested_locks = set(spec.get("locks", ()))
+    requested_shared = set(spec.get("shared_locks", ()))
+    if "*" in requested_locks:
+        raise ValueError(
+            f"cannot escalate {name!r} to exclusive host-wide admission under shared parent custody"
+        )
+    missing = sorted(requested_locks - parent_locks)
+    if missing:
+        raise ValueError(
+            f"cannot escalate {name!r} to acquire lock(s) {', '.join(missing)} not held by parent custody"
+        )
+    exclusive_upgrade = sorted((requested_locks - requested_shared) & parent_shared)
+    if exclusive_upgrade:
+        raise ValueError(
+            f"cannot escalate {name!r} to exclusive lock(s) {', '.join(exclusive_upgrade)} held shared by parent custody"
+        )
+
+
 def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinmint_plan=None):
     """Run outside a shared batch, holding `spec` for the whole command; nested requests inherit it.
     `record` keeps the duration of a passing run under `name`."""
-    if queue.inherited():
-        os.execvpe(command[0], command, os.environ)
     from verification_lifecycle.thinmint import admission_ceiling, lock_source, prepare_execution, scheduler_revision
+    parent = queue.inherited_entry()
+    if parent is not None:
+        if thinmint_plan is not None:
+            parent_admission = queue.inherited_admission(parent)
+            _assert_within_parent(name, spec, parent_admission)
+            ceiling = min(int(parent_admission["workers"]), worker_budget(os.environ))
+            grant = admission_ceiling(thinmint_plan, ceiling)
+            child_env, prepared_command = prepare_execution(thinmint_plan, command, os.environ, grant)
+            env = foreground_git_environment(child_env)
+            os.execvpe(prepared_command[0], prepared_command, env)
+        if spec is EXCLUSIVE or "*" in spec.get("locks", ()):
+            parent_admission = queue.inherited_admission(parent)
+            _assert_within_parent(name, spec, parent_admission)
+        os.execvpe(command[0], command, os.environ)
     ceiling = worker_budget(os.environ)
     if thinmint_plan is not None:
         ceiling = admission_ceiling(thinmint_plan, ceiling)
@@ -656,7 +714,7 @@ def main():
     thinmint_plan = None
     if args.action == "run" and args.name == "thinmint":
         from verification_lifecycle.thinmint import validate_command
-        thinmint_plan = validate_command(command, os.environ)
+        thinmint_plan = validate_command(command, os.environ, inherited=queue.inherited())
     return run(queue, args.name, command, spec, label=args.label, thinmint_plan=thinmint_plan)
 
 

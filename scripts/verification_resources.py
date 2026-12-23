@@ -277,17 +277,21 @@ def _conflict_lock(left, right):
     return diff[0] if diff else None
 
 
-def _entry_lock_source(entry):
-    if entry.get("lock_source"):
-        return entry["lock_source"]
-    if "*" not in entry.get("locks", ()):
+def lock_source(name, spec):
+    """Classify the origin of a host-wide ('*') lock structurally without prose parsing."""
+    if "*" not in spec.get("locks", ()):
         return None
-    name = entry.get("name", "")
     if name == "thinmint-exclusive":
         return "explicit_measurement"
     if isinstance(name, str) and name.startswith("thinmint-"):
         return "legacy"
     return "unknown_fallback"
+
+
+def _entry_lock_source(entry):
+    if entry.get("lock_source"):
+        return entry["lock_source"]
+    return lock_source(entry.get("name", ""), entry)
 
 
 def explain_block(candidate, records, now=None):
@@ -352,10 +356,11 @@ class Reservation:
         self.queue = queue
         self.lock_file = lock_file
         created = time.time_ns()
+        profile_demand = demand(spec, requested)
         self.entry = {"ticket": f"{created:020d}-{uuid.uuid4().hex}",
                       "order": created if order is None else order, "batch": batch,
-                      "name": name, "locks": spec["locks"], "workers": demand(spec, requested),
-                      "requested_max": requested,
+                      "name": name, "locks": spec["locks"], "workers": profile_demand,
+                      "requested_max": profile_demand,
                       "shared_locks": spec.get("shared_locks", []),
                       "estimate": None if name == "thinmint" else estimate(read_history(queue), name),
                       "state": "queued", "pid": os.getpid(), "owner_identity": owner_identity(os.getpid())}

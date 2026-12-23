@@ -109,10 +109,48 @@ class ThinmintCatalogAndDemandTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 thinmint.validate_label(invalid)
 
+        self.assertIs(thinmint.lock_source, resources.lock_source)
         self.assertIsNone(thinmint.lock_source("thinmint", {"locks": ["go"], "shared_locks": ["go"]}))
         self.assertEqual(thinmint.lock_source("thinmint-exclusive", {"locks": ["*"]}), "explicit_measurement")
         self.assertEqual(thinmint.lock_source("thinmint-LC01", {"locks": ["*"]}), "legacy")
         self.assertEqual(thinmint.lock_source("unknown-target", {"locks": ["*"]}), "unknown_fallback")
+
+    def test_catalog_derived_shared_and_fixed_matrix_across_capacities(self):
+        real = plan.catalog()
+        shared_specs = [
+            (name, spec) for name, spec in real["resources"].items()
+            if spec["workers"] in ("shared", "quarter")
+        ]
+        fixed_specs = [
+            (name, spec) for name, spec in real["resources"].items()
+            if type(spec["workers"]) is int
+        ]
+        self.assertTrue(shared_specs)
+        self.assertTrue(fixed_specs)
+
+        for cap in (1, 2, 3, 4, 6, 8, 12, 36, 48):
+            with patch.object(resources, "capacity", return_value=cap), \
+                    patch.object(resources, "dedicated_host", return_value=False):
+                for name, spec in shared_specs:
+                    for requested in sorted({1, max(1, cap // 4), max(1, cap // 2), cap}):
+                        demand = resources.demand(spec, requested)
+                        with self.subTest(kind="shared", name=name, cap=cap, requested=requested):
+                            self.assertGreaterEqual(demand, 1)
+                            self.assertLessEqual(demand, requested)
+                            self.assertLessEqual(demand, cap)
+                            if spec["workers"] == "quarter":
+                                self.assertLessEqual(demand, max(1, cap // 4))
+                            if "floor" in spec:
+                                from verification_lifecycle.grants import grant
+                                # Below floor, full demand stays waiting (never shrinks below floor).
+                                eff_min = min(spec["floor"], demand)
+                                if eff_min > 1:
+                                    busy = [{"state": "running", "workers": cap - (eff_min - 1)}]
+                                    self.assertEqual(grant({**spec, "workers": demand}, busy, cap), demand)
+                for name, spec in fixed_specs:
+                    demand = resources.demand(spec, cap)
+                    with self.subTest(kind="fixed", name=name, cap=cap):
+                        self.assertEqual(demand, min(spec["workers"], cap))
 
 
 class ThinmintAdapterTests(unittest.TestCase):
@@ -124,6 +162,10 @@ class ThinmintAdapterTests(unittest.TestCase):
         self.assertEqual(thinmint.validate_command(["go", "test", "./internal/foo"], {})["single_package"], True)
         self.assertEqual(
             thinmint.validate_command(["go", "test", "-tags=integration", "-run", "-race", "./internal/foo"], {})["single_package"],
+            True,
+        )
+        self.assertEqual(
+            thinmint.validate_command(["go", "test", "-buildvcs=false", "-run", "-race", "./internal/foo"], {})["single_package"],
             True,
         )
         self.assertEqual(thinmint.validate_command(["thinmint", "scan", "--workers", "0"], {})["scan_workers"], 0)
@@ -156,6 +198,11 @@ class ThinmintAdapterTests(unittest.TestCase):
             (["go", "test", "-mutexprofile=mtx.out", "./..."], {}),
             (["go", "test", "-trace=trace.out", "./..."], {}),
             (["go", "test", "-coverprofile=cov.out", "./..."], {}),
+            (["go", "test", "-buildvcs", "-race", "./..."], {}),
+            (["go", "test", "-buildvcs=true", "-race", "./..."], {}),
+            (["go", "test", "-cover", "-race", "./..."], {}),
+            (["go", "test", "-v", "-race", "./..."], {}),
+            (["go", "test", "-short", "-parallel=2", "./..."], {}),
             (["go", "test", "./..."], {"GOFLAGS": "-p=4"}),
             (["go", "test", "./..."], {"GOFLAGS": "-tags=integration -parallel 2"}),
             (["go", "test", "./..."], {"GOFLAGS": "-race"}),
@@ -184,18 +231,28 @@ class ThinmintAdapterTests(unittest.TestCase):
         self.assertEqual(env["GO_TEST_P"], "3")
         self.assertEqual(env["GOMAXPROCS"], "1")
         self.assertEqual(env["GO_TEST_PARALLEL"], "1")
-        self.assertEqual(argv, ["go", "test", "./..."])
+        self.assertEqual(argv, ["go", "test", "-parallel=1", "./..."])
         self.assertLessEqual(int(env["GO_TEST_P"]) * int(env["GOMAXPROCS"]), 3)
 
         # Single-package CPU-parallel test gets 1 package slot and up to W procs / parallel, respecting lower limits.
-        plan_single = thinmint.validate_command(["go", "test", "./internal/foo"], {})
-        env, _ = thinmint.prepare_execution(plan_single, ["go", "test", "./internal/foo"], {}, 3)
+        plan_single = thinmint.validate_command(["go", "test", "-run", "TestFoo", "./internal/foo"], {})
+        env, argv_single = thinmint.prepare_execution(plan_single, ["go", "test", "-run", "TestFoo", "./internal/foo"], {}, 3)
         self.assertEqual((env["GO_TEST_P"], env["GOMAXPROCS"], env["GO_TEST_PARALLEL"]), ("1", "3", "3"))
+        self.assertEqual(argv_single, ["go", "test", "-parallel=3", "-run", "TestFoo", "./internal/foo"])
 
-        env_capped, _ = thinmint.prepare_execution(
-            plan_single, ["go", "test", "./internal/foo"], {"GOMAXPROCS": "2", "GO_TEST_PARALLEL": "1"}, 3
+        env_capped, argv_capped = thinmint.prepare_execution(
+            plan_single, ["go", "test", "-run", "TestFoo", "./internal/foo"], {"GOMAXPROCS": "3", "GO_TEST_PARALLEL": "1"}, 3
         )
-        self.assertEqual((env_capped["GO_TEST_P"], env_capped["GOMAXPROCS"], env_capped["GO_TEST_PARALLEL"]), ("1", "2", "1"))
+        self.assertEqual((env_capped["GO_TEST_P"], env_capped["GOMAXPROCS"], env_capped["GO_TEST_PARALLEL"]), ("1", "3", "1"))
+        self.assertEqual(argv_capped, ["go", "test", "-parallel=1", "-run", "TestFoo", "./internal/foo"])
+
+        # Inherited GOFLAGS=-p=N is accepted only when inherited=True; other overrides stay rejected.
+        self.assertEqual(
+            thinmint.validate_command(["go", "test", "./internal/foo"], {"GOFLAGS": "-trimpath -p=3 -tags=custom"}, inherited=True)["single_package"],
+            True,
+        )
+        with self.assertRaises(ValueError):
+            thinmint.validate_command(["go", "test", "./internal/foo"], {"GOFLAGS": "-trimpath -p=3 -parallel=2"}, inherited=True)
 
         # Serial work stays at 1.
         env_serial, _ = thinmint.prepare_execution(plan_single, ["go", "test", "./internal/foo"], {}, 1)
@@ -476,6 +533,149 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             self.assertEqual(wait_status["blocked_on"], "worker capacity")
             self.assertEqual(wait_status["required_workers"], 3)
             self.assertEqual(wait_status["free_workers"], 2)
+
+    def test_status_reports_retained_grant_after_release_excess_and_simultaneous_reservations(self):
+        queue = execution.Queue(self.queue_root, self.root / "history")
+        spec = plan.catalog()["resources"]["thinmint"]
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+                execution.Lease(queue, "thinmint", 3, {"kind": "invocation", "state": "running"}) as lease, \
+                resources.Reservation(queue, execution.lock_file, lease.entry["ticket"], "thinmint",
+                                      spec, 12, order=1) as res_a, \
+                resources.Reservation(queue, execution.lock_file, lease.entry["ticket"], "go:extra",
+                                      {"locks": [], "workers": 2}, 12, order=2) as res_b:
+            self.assertTrue(res_a.try_acquire())
+            self.assertTrue(res_b.try_acquire())
+            # Release excess down from 3 to 1 while admitted_workers remains 3.
+            res_a.release_excess(1)
+            status = batch.status_details(queue)
+            entry = next(r for r in status["runs"] if r["ticket"] == lease.entry["ticket"])
+            self.assertEqual(entry["requested_max"], 3)
+            self.assertEqual(entry["current_grant"], 1)
+            self.assertEqual(len(entry["reservations"]), 2)
+            by_res = {r["ticket"]: r for r in entry["reservations"]}
+            self.assertEqual(by_res[res_a.entry["ticket"]]["current_grant"], 1)
+            self.assertEqual(by_res[res_a.entry["ticket"]]["requested_max"], 3)
+            self.assertEqual(by_res[res_b.entry["ticket"]]["current_grant"], 2)
+
+    def test_leading_hyphen_label_and_nested_inherited_custody_and_peer_isolation(self):
+        rec_lead = self.root / "lead.json"
+        res = self._run_cli(
+            ["run", "--name", "thinmint", "--label=-LC03", "--", "go", "test", "-run", "TestX", "./pkg/a"],
+            env={**self.base_env, "TM_RECORD": str(rec_lead), "GO_TEST_PARALLEL": "1"},
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        lead_data = json.loads(rec_lead.read_text())
+        self.assertIn("-parallel=1", lead_data["argv"])
+        self.assertIn("-run", lead_data["argv"])
+        self.assertIn("TestX", lead_data["argv"])
+
+        # Nested inherited calls inside a shared thinmint parent:
+        # 1) Go child with parent GOFLAGS=-p=3 succeeds and stays bounded.
+        # 2) thinmint scan child rewrites --workers=3.
+        # 3) exclusive escalation (thinmint-exclusive) is rejected.
+        # 4) -race escalation is rejected.
+        nested_go = self.root / "nested_go.json"
+        nested_scan = self.root / "nested_scan.json"
+        nested_script = _write_executable(
+            self.bin_dir / "nested-driver",
+            """\
+            #!/usr/bin/env python3
+            import os, subprocess, sys
+            script = sys.argv[1]
+            go_rec, scan_rec = sys.argv[2], sys.argv[3]
+            r1 = subprocess.run(
+                [sys.executable, script, "run", "--name", "thinmint", "--label", "N1", "--", "go", "test", "./pkg/a"],
+                env={**os.environ, "TM_RECORD": go_rec, "GO_TEST_PARALLEL": "1"},
+                capture_output=True, text=True,
+            )
+            if r1.returncode != 0:
+                print("r1 failed:", r1.stderr, file=sys.stderr)
+                sys.exit(11)
+            r2 = subprocess.run(
+                [sys.executable, script, "run", "--name", "thinmint", "--label", "N2", "--", "thinmint", "scan", "--workers", "6"],
+                env={**os.environ, "TM_RECORD": scan_rec},
+                capture_output=True, text=True,
+            )
+            if r2.returncode != 0:
+                print("r2 failed:", r2.stderr, file=sys.stderr)
+                sys.exit(12)
+            r3 = subprocess.run(
+                [sys.executable, script, "run", "--name", "thinmint-exclusive", "--label", "N3", "--", "go", "test", "./..."],
+                env=dict(os.environ),
+                capture_output=True, text=True,
+            )
+            if r3.returncode == 0:
+                print("r3 should have been rejected", file=sys.stderr)
+                sys.exit(13)
+            r4 = subprocess.run(
+                [sys.executable, script, "run", "--name", "thinmint", "--label", "N4", "--", "go", "test", "-race", "./..."],
+                env=dict(os.environ),
+                capture_output=True, text=True,
+            )
+            if r4.returncode == 0:
+                print("r4 should have been rejected", file=sys.stderr)
+                sys.exit(14)
+            sys.exit(0)
+            """,
+        )
+        # Invoke nested-driver via a thinmint-exclusive parent is allowed, so use an admitted shared parent
+        # created directly via Queue + Lease + Reservation to test shared custody enforcement.
+        queue = execution.Queue(self.queue_root, self.root / "history")
+        spec = plan.catalog()["resources"]["thinmint"]
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+                execution.Lease(queue, "thinmint", 3, {"kind": "invocation", "label": "SAME"}) as parent_lease, \
+                resources.Reservation(queue, execution.lock_file, parent_lease.entry["ticket"], "thinmint",
+                                      spec, 12, order=1, metadata={"label": "SAME"}) as parent_res:
+            self.assertTrue(parent_res.try_acquire())
+            parent_lease.entry.update(
+                state="running",
+                reservation=parent_res.entry["ticket"],
+                admission={"locks": spec["locks"], "shared_locks": spec["shared_locks"], "workers": 3},
+            )
+            parent_lease.write()
+            child_env = {
+                **self.base_env,
+                "PW_TEST_EXECUTION_TICKET": parent_lease.entry["ticket"],
+                "GOFLAGS": "-trimpath -p=3",
+                "PW_TEST_WORKERS": "3",
+            }
+            proc = subprocess.run(
+                [str(nested_script), str(SCRIPT), str(nested_go), str(nested_scan)],
+                env=child_env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        ng = json.loads(nested_go.read_text())
+        self.assertEqual(ng["GO_TEST_P"], "1")
+        self.assertEqual(ng["GO_TEST_PARALLEL"], "1")
+        self.assertIn("-parallel=1", ng["argv"])
+        ns = json.loads(nested_scan.read_text())
+        self.assertEqual(ns["GOMAXPROCS"], "3")
+        self.assertIn("--workers=3", ns["argv"])
+
+        # Same-label peers: failing one releases cleanly without disrupting the surviving peer.
+        ready_a, ready_b, gate_b = self.root / "ra", self.root / "rb", self.root / "gb"
+        pa = self._popen_cli(
+            ["run", "--name", "thinmint", "--label", "DUP", "--", "go", "test", "./..."],
+            env={**self.base_env, "TM_READY": str(ready_a), "TM_EXIT": "7"},
+        )
+        pb = self._popen_cli(
+            ["run", "--name", "thinmint", "--label", "DUP", "--", "go", "test", "./..."],
+            env={**self.base_env, "TM_READY": str(ready_b), "TM_GATE": str(gate_b)},
+        )
+        try:
+            _wait_for(lambda: ready_a.exists() and ready_b.exists(), message="both same-label peers should start")
+            self.assertEqual(pa.wait(timeout=15), 7)
+            status = self._status()
+            self.assertEqual(len(status["runs"]), 1)
+            self.assertEqual(status["runs"][0]["label"], "DUP")
+        finally:
+            gate_b.write_text("go")
+            self.assertEqual(pb.wait(timeout=15), 0)
+        self.assertEqual(self._status()["runs"], [])
 
 
 if __name__ == "__main__":

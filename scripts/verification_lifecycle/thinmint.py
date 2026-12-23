@@ -8,7 +8,7 @@ import shlex
 import subprocess
 
 from verification_lifecycle.go_flags import go_flags
-from verification_resources import bounded_environment
+from verification_resources import bounded_environment, lock_source
 
 THINMINT_PROFILE = "thinmint"
 THINMINT_EXCLUSIVE_PROFILE = "thinmint-exclusive"
@@ -39,7 +39,7 @@ GO_VALUE_FLAGS = frozenset({
     "-mod", "-modfile", "-overlay", "-timeout", "-test.timeout",
     "-list", "-test.list", "-count", "-test.count", "-shuffle", "-test.shuffle",
     "-buildmode", "-compiler", "-installsuffix", "-pkgdir", "-o", "-C",
-    "-covermode", "-coverpkg", "-buildvcs", "-pgo", "-debug-actiongraph",
+    "-covermode", "-coverpkg", "-pgo", "-debug-actiongraph",
     "-debug-trace",
 })
 
@@ -74,17 +74,6 @@ def scheduler_revision():
         return output if output else "unknown"
     except (OSError, subprocess.SubprocessError, ValueError):
         return "unknown"
-
-
-def lock_source(name, spec):
-    """Classify the origin of a host-wide ('*') lock structurally without prose parsing."""
-    if "*" not in spec.get("locks", ()):
-        return None
-    if name == THINMINT_EXCLUSIVE_PROFILE:
-        return "explicit_measurement"
-    if isinstance(name, str) and name.startswith("thinmint-"):
-        return "legacy"
-    return "unknown_fallback"
 
 
 def _normalize_flag(token):
@@ -128,7 +117,22 @@ def _is_single_explicit_package(packages):
     return True
 
 
-def _validate_go(command, environment):
+def _strip_parent_p_flag(tokens):
+    """Drop only the parent scheduler's `-p`/`-p=N` bound from inherited GOFLAGS."""
+    result = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        name, separator, _ = _normalize_flag(token)
+        if name == "-p":
+            index += 1 if separator else 2
+            continue
+        result.append(token)
+        index += 1
+    return result
+
+
+def _validate_go(command, environment, *, inherited=False):
     if len(command) < 2 or command[1] not in GO_SUBCOMMANDS:
         sub = command[1] if len(command) >= 2 else "(missing subcommand)"
         reject(f"go subcommand {sub!r}")
@@ -136,10 +140,11 @@ def _validate_go(command, environment):
     raw_goflags = environment.get("GOFLAGS", "")
     if raw_goflags:
         try:
-            inherited = shlex.split(raw_goflags)
+            inherited_tokens = shlex.split(raw_goflags)
         except ValueError:
             reject("unparseable GOFLAGS")
-        _check_go_tokens(inherited, "GOFLAGS")
+        tokens_to_check = _strip_parent_p_flag(inherited_tokens) if inherited else inherited_tokens
+        _check_go_tokens(tokens_to_check, "GOFLAGS")
         # Re-check with shared flag parser for completeness.
         parsed_flags = go_flags(environment, ())
         if parsed_flags.race:
@@ -188,13 +193,13 @@ def _validate_scan(command):
     }
 
 
-def validate_command(command, environment):
+def validate_command(command, environment, *, inherited=False):
     """Validate that `command` belongs to a supported shared ThinMint family before taking a lease."""
     if not command:
         reject("empty command")
     executable = os.path.basename(command[0])
     if executable == "go":
-        return _validate_go(command, environment)
+        return _validate_go(command, environment, inherited=inherited)
     if executable == "thinmint":
         return _validate_scan(command)
     reject(f"command {executable!r}")
@@ -257,4 +262,7 @@ def prepare_execution(plan, command, environment, grant):
         base["GOMAXPROCS"] = str(min(grant, user_gomaxprocs))
         base["GO_TEST_PARALLEL"] = str(min(grant, user_parallel))
     env = bounded_environment(base, grant)
-    return env, list(command)
+    argv = list(command)
+    if plan["subcommand"] == "test":
+        argv.insert(2, f"-parallel={env['GO_TEST_PARALLEL']}")
+    return env, argv
