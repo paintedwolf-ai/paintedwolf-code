@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testtool"
@@ -30,15 +31,18 @@ import (
 )
 
 type workerHistoryTestEnv struct {
-	srv       *Server
-	sqlDB     *db.Store
-	store     *store.Repositories
-	projects  *project.SQLRegistry
-	queue     *worker.SQLQueue
-	records   *workerrecords.Store
-	projectID string
-	sessionID string
-	childID   string
+	srv      *Server
+	sqlDB    *db.Store
+	store    *store.Repositories
+	projects *project.SQLRegistry
+	queue    *worker.SQLQueue
+	tasks    *worker.TaskReads
+	// investigations applies reviewed investigation transfers.
+	investigations workerresults.InvestigationAssignments
+	records        *workerrecords.Store
+	projectID      string
+	sessionID      string
+	childID        string
 }
 
 func newWorkerHistoryTestEnv(t *testing.T) *workerHistoryTestEnv {
@@ -47,7 +51,8 @@ func newWorkerHistoryTestEnv(t *testing.T) *workerHistoryTestEnv {
 	sqlDB := testdbfixture.Open(t, "worker-history.db")
 	st := store.NewSQL(sqlDB)
 	projReg := project.NewSQLRegistry(sqlDB)
-	queue := worker.NewSQLServices(sqlDB, 1).Queue
+	services := worker.NewSQLServices(sqlDB, 1)
+	queue, tasks := services.Queue, services.Tasks
 	records := recordstest.New(t, sqlDB)
 
 	reg := toolstest.NewRegistry()
@@ -81,20 +86,23 @@ func newWorkerHistoryTestEnv(t *testing.T) *workerHistoryTestEnv {
 		},
 		Workflow: WorkflowDependencies{
 			Workers:      queue,
-			WorkerCancel: &worker.CancelService{Queue: queue},
+			Tasks:        tasks,
+			WorkerCancel: &worker.CancelService{Queue: queue, Tasks: tasks},
 		},
 	})
 
 	return &workerHistoryTestEnv{
-		srv:       srv,
-		sqlDB:     sqlDB,
-		store:     st,
-		projects:  projReg,
-		queue:     queue,
-		records:   records,
-		projectID: proj.ID,
-		sessionID: sess.ID,
-		childID:   child.ID,
+		srv:            srv,
+		sqlDB:          sqlDB,
+		store:          st,
+		projects:       projReg,
+		queue:          queue,
+		tasks:          tasks,
+		investigations: services.Investigations,
+		records:        records,
+		projectID:      proj.ID,
+		sessionID:      sess.ID,
+		childID:        child.ID,
 	}
 }
 
@@ -233,7 +241,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		JobID: job2, StartedBy: wire.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "Add jitter to the retry timer",
 	})
 	testutil.FailErr(t, "start round 2", err)
-	_, err = env.records.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: started2.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-r2")
+	_, err = env.records.Messages.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: started2.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-r2")
 	testutil.FailErr(t, "record round 2 opening read", err)
 	notApplied, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "msg-late"}, created.WorkerID, workerrecords.MessageSpec{Body: "Late note arriving as round 2 settled"})
 	testutil.FailErr(t, "append late instruction", err)
@@ -246,7 +254,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		Instruction: "Verify zero-duration floor", Goal: "Fix retry backoff and its zero-duration floor",
 	})
 	testutil.FailErr(t, "start round 3", err)
-	_, err = env.records.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: started3.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-r3")
+	_, err = env.records.Messages.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: started3.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-r3")
 	testutil.FailErr(t, "record round 3 opening read", err)
 	queued, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "msg-queued"}, created.WorkerID, workerrecords.MessageSpec{Body: "Also check negative duration inputs"})
 	testutil.FailErr(t, "append queued instruction", err)
@@ -307,7 +315,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	}
 
 	// Viewing history from Den leaves coordinator unread state untouched.
-	reads, err := env.records.MessageReads(ctx, coord, created.WorkerID, env.sessionID)
+	reads, err := env.records.Messages.Reads(ctx, coord, created.WorkerID, env.sessionID)
 	testutil.FailErr(t, "coordinator reads", err)
 	if len(reads) != 0 {
 		t.Fatalf("GET /v1/workers/history recorded coordinator reads: %+v", reads)
@@ -523,7 +531,7 @@ func TestWorkerHistoryWireMatchesStore(t *testing.T) {
 	coord := workerrecords.Actor{SessionID: env.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: env.sessionID}
 	child := workerrecords.Actor{SessionID: env.childID, Role: workerrecords.RoleWorker, PrincipalID: env.childID}
 	roster := workerroster.Source{
-		Reader: workerops.Reader{Records: env.records, Jobs: env.queue},
+		Reader: workerops.Reader{Records: env.records, Jobs: env.tasks},
 	}
 
 	created, err := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "question-create"}, workerrecords.WorkerSpec{
@@ -589,13 +597,13 @@ func TestWorkerHistoryWireMatchesStore(t *testing.T) {
 	assertWireMatchesStore("after start round 1")
 
 	// 2. Worker reads seq 1; repeat read must not advance revision.
-	_, err = env.records.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: r1.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-1")
+	_, err = env.records.Messages.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: r1.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-1")
 	testutil.FailErr(t, "read seq 1", err)
 	rev2 := boardRow().MessageHistoryRevision
 	if rev2 <= rev1 {
 		t.Fatalf("read did not advance revision: %d -> %d", rev1, rev2)
 	}
-	_, err = env.records.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: r1.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-1b")
+	_, err = env.records.Messages.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: r1.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-1b")
 	testutil.FailErr(t, "repeat read seq 1", err)
 	if revRepeat := boardRow().MessageHistoryRevision; revRepeat != rev2 {
 		t.Fatalf("repeat read changed revision: %d -> %d", rev2, revRepeat)
@@ -611,7 +619,7 @@ func TestWorkerHistoryWireMatchesStore(t *testing.T) {
 	if rev3 <= rev2 {
 		t.Fatalf("arrival msg 2 did not advance revision: %d -> %d", rev2, rev3)
 	}
-	testutil.FailErr(t, "block msg 2", env.records.RecordBlock(ctx, child, created.WorkerID, blockedMsg.Seq, workerrecords.BlockReasonScreened))
+	testutil.FailErr(t, "block msg 2", env.records.Messages.RecordBlock(ctx, child, created.WorkerID, blockedMsg.Seq, workerrecords.BlockReasonScreened))
 	rev4 := boardRow().MessageHistoryRevision
 	if rev4 <= rev3 {
 		t.Fatalf("block did not advance revision: %d -> %d", rev3, rev4)
@@ -651,7 +659,7 @@ func TestWorkerHistoryWireMatchesStore(t *testing.T) {
 	assertWireMatchesStore("after worker ask")
 
 	// 6. Coordinator reads wAsk: unread drops to 0, replies_waiting stays 1, revision advances.
-	_, err = env.records.RecordReads(ctx, coord, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: wAsk.Seq}}, workerrecords.ReadSourceQuery, "q-1")
+	_, err = env.records.Messages.RecordReads(ctx, coord, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: wAsk.Seq}}, workerrecords.ReadSourceQuery, "q-1")
 	testutil.FailErr(t, "coord read wAsk", err)
 	rowRead := boardRow()
 	if rowRead.UnreadMessageCount != 0 || rowRead.RepliesWaiting != 1 || rowRead.MessageHistoryRevision <= rowAsk.MessageHistoryRevision {
@@ -675,12 +683,12 @@ func TestWorkerHistoryWireMatchesStore(t *testing.T) {
 		Body: "Another question", NeedsReply: true,
 	})
 	testutil.FailErr(t, "worker second ask", err)
-	revBeforeClose, err := env.records.MessageHistoryRevision(ctx, coord, created.WorkerID)
+	revBeforeClose, err := env.records.Messages.HistoryRevision(ctx, coord, created.WorkerID)
 	testutil.FailErr(t, "rev before close", err)
 	settle(job2)
 	_, err = env.records.Close(ctx, coord, workerrecords.Op{ID: "question-close"}, created.WorkerID, "done")
 	testutil.FailErr(t, "close worker", err)
-	revAfterClose, err := env.records.MessageHistoryRevision(ctx, coord, created.WorkerID)
+	revAfterClose, err := env.records.Messages.HistoryRevision(ctx, coord, created.WorkerID)
 	testutil.FailErr(t, "rev after close", err)
 	if revAfterClose <= revBeforeClose {
 		t.Fatalf("closing worker did not advance revision on reply end: %d -> %d", revBeforeClose, revAfterClose)
@@ -699,17 +707,17 @@ func assertWorkerHistoryWireMatchesStore(t *testing.T, env *workerHistoryTestEnv
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%s: history status %d: %s", step, rec.Code, rec.Body.String())
 	}
-	coordReads, err := env.records.MessageReads(ctx, coord, workerID, env.sessionID)
+	coordReads, err := env.records.Messages.Reads(ctx, coord, workerID, env.sessionID)
 	testutil.FailErr(t, step+" coord reads", err)
-	workerReads, err := env.records.MessageReads(ctx, coord, workerID, env.childID)
+	workerReads, err := env.records.Messages.Reads(ctx, coord, workerID, env.childID)
 	testutil.FailErr(t, step+" worker reads", err)
-	coordBlocks, err := env.records.MessageBlocks(ctx, coord, workerID, env.sessionID)
+	coordBlocks, err := env.records.Messages.Blocks(ctx, coord, workerID, env.sessionID)
 	testutil.FailErr(t, step+" coord blocks", err)
-	workerBlocks, err := env.records.MessageBlocks(ctx, coord, workerID, env.childID)
+	workerBlocks, err := env.records.Messages.Blocks(ctx, coord, workerID, env.childID)
 	testutil.FailErr(t, step+" worker blocks", err)
-	openings, err := env.records.LatestRoundOpenings(ctx, coord, workerID)
+	openings, err := env.records.Messages.LatestRoundOpenings(ctx, coord, workerID)
 	testutil.FailErr(t, step+" round openings", err)
-	replyReqs, err := env.records.ReplyRequests(ctx, coord, workerID)
+	replyReqs, err := env.records.Messages.ReplyRequests(ctx, coord, workerID)
 	testutil.FailErr(t, step+" reply requests", err)
 	replyBySeq := make(map[int64]workerrecords.ReplyState, len(replyReqs))
 	for _, r := range replyReqs {

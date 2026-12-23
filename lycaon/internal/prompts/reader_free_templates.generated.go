@@ -15,6 +15,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"curator/user":                         readerfactspec.ReaderFreeKind("utility"),
 	"enrich/linked-checkout-dispatch":      readerfactspec.ReaderFreeKind("structural_guidance"),
 	"enrich/overlay-parent-rejected":       readerfactspec.ReaderFreeKind("structural_guidance"),
+	"enrich/sqlite3-incomplete":            readerfactspec.ReaderFreeKind("structural_guidance"),
 	"enrich/worker-stopped-with-work-left": readerfactspec.ReaderFreeKind("structural_guidance"),
 	"execution-state":                      readerfactspec.ReaderFreeKind("structural_inject"),
 	"reject/_reject":                       readerfactspec.ReaderFreeKind("structural_guidance"),

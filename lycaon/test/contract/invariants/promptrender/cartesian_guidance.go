@@ -403,6 +403,9 @@ func renderStructuralGuidanceVariants(
 	}{
 		{"enrich/linked-checkout-dispatch", nil},
 		{"enrich/overlay-parent-rejected", map[string]any{"overlay_id": "ov-1", "parent_id": "ov-0"}},
+		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0)}},
+		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": true, "unresolved_calls": int64(3)}},
+		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": false, "truncated_output": true, "unresolved_calls": int64(0)}},
 		{"enrich/worker-stopped-with-work-left", map[string]any{"workers": []string{"impl-1"}, "several": false}},
 		{"enrich/worker-stopped-with-work-left", map[string]any{"workers": []string{"impl-1", "impl-2"}, "several": true}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectWarn), "code": "W1", "what": "Warn", "cause": "Cause", "why": "Why", "fix": "Adjust.", "instead": "Stop.", "execution": map[string]any{"not_started": true}}},

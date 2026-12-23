@@ -467,7 +467,7 @@ func (s *Service) ReadHistoryPage(ctx context.Context, actor workerrecords.Actor
 	if err != nil {
 		return HistoryPage{}, err
 	}
-	msgs, nextBefore, err := s.Reader.Records.HistoryBounded(ctx, actor, w.ID, q.BeforeSeq, q.Limit, q.MaxBytes)
+	msgs, nextBefore, err := s.Reader.Records.Messages.HistoryBounded(ctx, actor, w.ID, q.BeforeSeq, q.Limit, q.MaxBytes)
 	if err != nil {
 		return HistoryPage{}, err
 	}

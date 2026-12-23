@@ -2,6 +2,7 @@
 package syntaxhealth
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -69,7 +70,13 @@ type Report struct {
 }
 
 // Analyze classifies one complete source snapshot under the selected host budget.
-func Analyze(ctx context.Context, langName, filename string, src []byte, purpose tsparse.Purpose) (report Report) {
+func Analyze(ctx context.Context, langName, filename string, src []byte, purpose tsparse.Purpose) Report {
+	return AnalyzeWithTree(ctx, langName, filename, src, purpose, nil)
+}
+
+// AnalyzeWithTree classifies one complete source snapshot, reusing reusedTree
+// when its language and effective parse bytes match without releasing it.
+func AnalyzeWithTree(ctx context.Context, langName, filename string, src []byte, purpose tsparse.Purpose, reusedTree *gotreesitter.Tree) (report Report) {
 	if failure := tsparse.CancellationFailure(ctx, langName, len(src)); failure != nil {
 		return Report{Language: failure.Language, Status: StatusIncomplete, Failure: failure}
 	}
@@ -101,19 +108,26 @@ func Analyze(ctx context.Context, langName, filename string, src []byte, purpose
 		// The grammar requires a line terminator; source bytes remain unchanged.
 		parseSrc = append(append([]byte(nil), src...), '\n')
 	}
-	tree, err := tsparse.Parse(ctx, entry.Language(), parseSrc, purpose)
-	if err != nil {
-		report.Status = StatusFailed
-		if errors.As(err, &report.Failure) && report.Failure.Incomplete() {
-			report.Status = StatusIncomplete
+	lang := entry.Language()
+	var tree *gotreesitter.Tree
+	if canReuseTree(reusedTree, lang, parseSrc) {
+		tree = reusedTree
+	} else {
+		parsed, err := tsparse.Parse(ctx, lang, parseSrc, purpose)
+		if err != nil {
+			report.Status = StatusFailed
+			if errors.As(err, &report.Failure) && report.Failure.Incomplete() {
+				report.Status = StatusIncomplete
+			}
+			return report
 		}
-		return report
+		defer parsed.Release()
+		tree = parsed
 	}
-	defer tree.Release()
 	faults := collectLeafFaults(tree.RootNode())
 	if report.Language == "html" && len(faults) > 0 {
-		if repaired := normalizeHTMLTextFaults(src, faults, entry.Language()); repaired != nil {
-			normalized, err := tsparse.Parse(ctx, entry.Language(), repaired, purpose)
+		if repaired := normalizeHTMLTextFaults(src, faults, lang); repaired != nil {
+			normalized, err := tsparse.Parse(ctx, lang, repaired, purpose)
 			if err != nil {
 				report.Status = StatusFailed
 				if errors.As(err, &report.Failure) && report.Failure.Incomplete() {
@@ -126,10 +140,10 @@ func Analyze(ctx context.Context, langName, filename string, src []byte, purpose
 		}
 	}
 	if report.Language == "python" {
-		faults = append(faults, pythonStructuralFaults(tree.RootNode(), entry.Language(), src)...)
+		faults = append(faults, pythonStructuralFaults(tree.RootNode(), lang, src)...)
 	}
 	if report.Language == "css" {
-		faults = append(faults, cssStructuralFaults(tree.RootNode(), entry.Language(), src)...)
+		faults = append(faults, cssStructuralFaults(tree.RootNode(), lang, src)...)
 	}
 	if len(faults) == 0 {
 		report.Status = StatusClean
@@ -137,8 +151,25 @@ func Analyze(ctx context.Context, langName, filename string, src []byte, purpose
 	}
 	report.Status = StatusBroken
 	report.Burden = faultBurden(faults)
-	report.Diagnostics, report.DiagnosticsTruncated = buildDiagnostics(faults, src, entry.Language())
+	report.Diagnostics, report.DiagnosticsTruncated = buildDiagnostics(faults, src, lang)
 	return report
+}
+
+func canReuseTree(reused *gotreesitter.Tree, lang *gotreesitter.Language, parseSrc []byte) bool {
+	if reused == nil || reused.Language() != lang {
+		return false
+	}
+	reusedSrc := reused.Source()
+	if len(reusedSrc) != len(parseSrc) {
+		return false
+	}
+	if len(parseSrc) == 0 {
+		return true
+	}
+	if &reusedSrc[0] == &parseSrc[0] {
+		return true
+	}
+	return bytes.Equal(reusedSrc, parseSrc)
 }
 
 func resolveEntry(ctx context.Context, langName, filename string, src []byte) *grammars.LangEntry {

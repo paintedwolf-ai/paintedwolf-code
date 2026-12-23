@@ -34,6 +34,9 @@ func newObservedChain(t *testing.T) *observedChain {
 	return c
 }
 
+// tasks reads the jobs c's queue holds.
+func (c *observedChain) tasks() worker.WorkerTasks { return c.svc.Reader.Jobs.(worker.WorkerTasks) }
+
 // hold queues the job of a round that is still to be admitted, as every caller
 // of the service does.
 func (c *observedChain) hold(t *testing.T, jobID string) (string, string, error) {
@@ -68,13 +71,13 @@ func (c *observedChain) admit(t *testing.T, jobID string) {
 func (c *observedChain) settle(t *testing.T, leg api.CompletionLegStatus) {
 	t.Helper()
 	claimed := c.claim(t)
-	msgs, err := c.records.History(t.Context(), c.coord, c.worker, 0, 20)
+	msgs, err := c.records.Messages.History(t.Context(), c.coord, c.worker, 0, 20)
 	testutil.FailErr(t, "history", err)
 	refs := make([]workerrecords.MessageRef, 0, len(msgs))
 	for _, m := range msgs {
 		refs = append(refs, workerrecords.MessageRef{WorkerID: c.worker, Seq: m.Seq})
 	}
-	_, err = c.records.RecordReads(t.Context(), c.child, refs, workerrecords.ReadSourcePresented, "resp-"+claimed.ID)
+	_, err = c.records.Messages.RecordReads(t.Context(), c.child, refs, workerrecords.ReadSourcePresented, "resp-"+claimed.ID)
 	testutil.FailErr(t, "read instructions", err)
 	c.complete(t, claimed, leg)
 }
@@ -111,7 +114,7 @@ func (c *observedChain) instruct(ctx context.Context, observed int64, agent stri
 
 func (c *observedChain) stored(t *testing.T) []workerrecords.Message {
 	t.Helper()
-	msgs, err := c.records.History(t.Context(), c.coord, c.worker, 0, 20)
+	msgs, err := c.records.Messages.History(t.Context(), c.coord, c.worker, 0, 20)
 	testutil.FailErr(t, "history", err)
 	var out []workerrecords.Message
 	for _, m := range msgs {
@@ -256,7 +259,7 @@ func TestRefusedRoundEndsItsQueuedJob(t *testing.T) {
 				tc.meantime(t, c)
 				return c.hold(t, "queued")
 			})
-			job, ok := c.queue.Get("queued")
+			job, ok := c.tasks().Get("queued")
 			if !ok {
 				t.Fatal("queued job is gone")
 			}
@@ -273,7 +276,7 @@ func TestRefusedRoundEndsItsQueuedJob(t *testing.T) {
 			if job.Status != api.WorkerStatusCanceled {
 				t.Errorf("job = %s, want it ended", job.Status)
 			}
-			pending, err := c.queue.ListPendingOutcomes(t.Context())
+			pending, err := c.tasks().ListPendingOutcomes(t.Context())
 			testutil.FailErr(t, "pending outcomes", err)
 			if slices.ContainsFunc(pending, func(task api.WorkerTask) bool { return task.ID == "queued" }) {
 				t.Error("the job that never began reports an outcome")

@@ -6,6 +6,7 @@ import "time"
 func (s *Store) SetClock(fn func() time.Time) {
 	if s != nil && fn != nil {
 		s.now = fn
+		s.Messages.now = fn
 	}
 }
 

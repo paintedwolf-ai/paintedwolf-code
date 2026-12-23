@@ -46,6 +46,6 @@ func New(t testing.TB, handle db.Handle) *workerrecords.Store {
 	t.Helper()
 	framing := StockFraming(t)
 	records := workerrecords.New(handle)
-	records.SetMessageFraming(func(context.Context) (workerrecords.MessageFraming, error) { return framing, nil })
+	records.Messages.SetFraming(func(context.Context) (workerrecords.MessageFraming, error) { return framing, nil })
 	return records
 }

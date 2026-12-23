@@ -1,0 +1,12 @@
+direct	Which functions call unpack from the codec module in at least three places across the source tree? Cite the files and lines.
+indirect	Which functions depend on the parser through wrappers that directly return the parser's result? Count the call sites.
+invariant	Can any sequence of cache invalidations and concurrent updates expose an older revision to a later reader?
+api	Review the risks of changing a public library's return type. Propose a safe rollout across services and compatibility checks.
+sqlite	Inspect the application data stored in orders.sqlite and identify the indexes supporting recent customer searches.
+postgres	Look at the PostgreSQL query plans for the sales database without changing its contents.
+history	Find the commit that introduced a change in the parser's treatment of empty files.
+literal	Show every occurrence of the literal error message unavailable printer.
+migration	Plan a zero downtime PostgreSQL migration that splits addresses from customer records.
+secret	How do I authenticate the running service without exposing any credentials?
+verify	Check that the patch fixes the regression and that the adjacent behaviors still work.
+unrelated	Prepare a signed release and check its provenance.
