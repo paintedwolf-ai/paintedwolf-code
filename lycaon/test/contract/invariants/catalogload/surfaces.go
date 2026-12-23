@@ -38,8 +38,6 @@ func surfaceSite(r *invariants.Run, id string) snib.InputSite {
 }
 
 var surfaces = []invariants.Invariant{{
-	// Every selectable surface has a short, capitalised, distinct activity
-	// label without its own trailing marker; Den adds the marker.
 	Name:    "coordinator-surfaces-declare-activity-labels",
 	Claim:   "Each coordinator surface needs a unique display label within the composition limits.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/surface", "LoadCoordinatorSurfaceActivityLabel")},
@@ -72,10 +70,10 @@ var surfaces = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A surface and the batch-phase chip for the same phase share one label.
 	Name:    "batch-phase-labels-twin-their-surfaces",
-	Claim:   "Batch phase labels must agree with their coordinator surface labels.",
+	Claim:   "A batch phase is labelled as the coordinator surface that works on it.",
 	Anchors: []invariants.Anchor{invariants.File("docs/openapi/vocab/CoordinatorBatchPhase.yaml")},
+	Exempt:  []invariants.Exemption{{Key: "closed", Reason: "a closed batch is not activity, so no surface shows it and Den filters it out"}},
 	Check: func(r *invariants.Run) {
 		var doc struct {
 			Values []struct {
@@ -92,15 +90,18 @@ var surfaces = []invariants.Invariant{{
 			lines[v.ID] = rows.Node.Content[i].Line
 			labels[v.ID] = v.Label
 		}
-		surfaces := surfaceLabels(r)
-		for surfaceID, phase := range map[string]string{"implement_dispatch": "dispatch", "implement_overlay_promote": "integrate", "implement_synthesis": "synthesize"} {
-			if got := surfaces[surfaceID]; labels[phase] == "" || got != labels[phase] {
-				r.ReportInput(snib.InputSite{File: phases, Line: lines[phase], Key: phase}, "surface %s activity_label %q differs from batch phase %s label %q", surfaceID, got, phase, labels[phase])
+		onSurface := map[string]bool{}
+		for _, label := range surfaceLabels(r) {
+			onSurface[label] = true
+		}
+		r.Expect(len(labels), "batch phases")
+		for phase, label := range labels {
+			if label == "" || !onSurface[label] {
+				r.ReportInput(snib.InputSite{File: phases, Line: lines[phase], Key: phase}, "batch phase %s is labelled %q, which is no surface's activity_label", phase, label)
 			}
 		}
 	},
 }, {
-	// Every implement surface maps to an execution-mode family.
 	Name:    "implement-surfaces-map-to-an-execution-mode-family",
 	Claim:   "Implementation surfaces must declare a supported execution mode family.",
 	Anchors: []invariants.Anchor{invariants.File("lycaon/config/packs/painted-wolf/platform/host/coordinator-surfaces.yaml")},
@@ -121,7 +122,6 @@ var surfaces = []invariants.Invariant{{
 		r.Expect(implement, "implement surfaces")
 	},
 }, {
-	// SKILL.md frontmatter carries only documented keys.
 	Name:    "stock-skill-frontmatter-is-documented",
 	Claim:   "Each stock skill frontmatter key must be documented.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs")},
@@ -146,7 +146,6 @@ var surfaces = []invariants.Invariant{{
 		r.Expect(skills, "stock skills")
 	},
 }, {
-	// Every role that may wait supports HTTP and port readiness.
 	Name:    "wait-roles-publish-readiness-conditions",
 	Claim:   "Wait profiles must declare both HTTP and port readiness conditions.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sandbox", "LoadToolProfiles")},
@@ -158,7 +157,6 @@ var surfaces = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A notice with conditional copy ships a scenario for each branch to render.
 	Name:    "conditional-notices-carry-scenarios",
 	Claim:   "Conditional notices must declare scenarios.",
 	Anchors: []invariants.Anchor{invariants.Dir(noticesDir)},

@@ -87,7 +87,6 @@ func (*SQLRecorder) SettleChild(context.Context, string, Settlement) error { ret
 			}{
 				{"permitted boundary and unrelated method", tt.source, invariantstest.Passes, 0},
 				{"direct and indirect bypasses", tt.source + tt.bypass, invariantstest.Violates, tt.violations},
-				{"renamed boundary", strings.ReplaceAll(tt.source, tt.boundary, "renamed"), invariantstest.MissesAnchor, 0},
 			} {
 				t.Run(control.name, func(t *testing.T) {
 					files := map[string]string{

@@ -87,7 +87,6 @@ func configPathExists(r *invariants.Run, rel string) bool {
 }
 
 var workflows = []invariants.Invariant{{
-	// A manifest's rules files exist.
 	Name:    "workflow-manifest-rules-paths-exist",
 	Claim:   "Manifest rule files must exist under the configuration tree.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ResolveAllManifests")},
@@ -104,7 +103,6 @@ var workflows = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A posture's rules files exist.
 	Name:    "posture-registry-rules-paths-exist",
 	Claim:   "Every posture rule path must exist in the repository.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/session/profiles", "LoadPostureRegistry")},

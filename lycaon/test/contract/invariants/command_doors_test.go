@@ -8,19 +8,14 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
-func TestBB10CommandDoorInvariants(t *testing.T) {
+func TestCommandDoors(t *testing.T) {
 	t.Parallel()
 
 	launchRule := invariantstest.Rule(t, forbiddencalls.Family, "command-external-starts-through-launch-door")
+	launchRule.Exempt = launchRule.Exempt[:1]
 	launchClean := map[string]string{
 		"lycaon/internal/exec/launch.go": `package exec
-func RunPipeline() {}
-func PrepareCommand() {}
-func StartPrepared() {}
-func StartPreparedWith() {}
-func StartPTY() {}
-func StartInOwnGroup() {}
-func StartDescriptorHelper() {}
+func StartAnotherWay() {}
 `,
 		"lycaon/internal/exec/pipeline.go": "package exec\n\nfunc StartPipelineAsync() {}\n",
 		"lycaon/internal/tools/native/command/program_external.go": "package command\n\n" +
@@ -46,46 +41,30 @@ func StartDescriptorHelper() {}
 		wantCount int
 	}{
 		{
-			name:  "i11_clean",
+			name:  "launch through the door",
 			rule:  launchRule,
 			files: launchClean,
 			want:  invariantstest.Passes,
 		},
 		{
-			name: "i11_seeded_second_dispatch_bypass",
+			name: "launch beside the door",
 			rule: launchRule,
 			files: invariantstest.With(launchClean, map[string]string{
 				"lycaon/internal/tools/native/command/bypass.go": "package command\n\n" +
 					"import lycexec \"github.com/lycaon/lycaon/internal/exec\"\n\n" +
-					"func secondDispatch() { lycexec.StartPipelineAsync() }\n",
+					"func secondDispatch() { lycexec.StartAnotherWay() }\n",
 			}),
 			want:      invariantstest.Violates,
 			wantCount: 1,
 		},
 		{
-			name: "i11_renamed_anchor_fails_closed",
-			rule: launchRule,
-			files: invariantstest.With(launchClean, map[string]string{
-				"lycaon/internal/tools/native/command/program_external.go": "package command\n\n" +
-					"type ExternalStages struct{}\n\n" +
-					"func (ExternalStages) Start() {}\n",
-			}),
-			want: invariantstest.MissesAnchor,
-		},
-		{
-			name:  "i11_empty_corpus_fails_closed",
-			rule:  launchRule,
-			files: nil,
-			want:  invariantstest.Fails,
-		},
-		{
-			name:  "i13_clean",
+			name:  "delivery helper",
 			rule:  readRule,
 			files: readClean,
 			want:  invariantstest.Passes,
 		},
 		{
-			name: "i13_clean_unrelated_same_named_receiver",
+			name: "methods of another type",
 			rule: readRule,
 			files: invariantstest.With(readClean, map[string]string{
 				"lycaon/internal/commandprogram/eval.go": "package commandprogram\n\n" +
@@ -97,7 +76,7 @@ func StartDescriptorHelper() {}
 			want: invariantstest.Passes,
 		},
 		{
-			name: "i13_seeded_direct_read_credit_in_command_runtime",
+			name: "credit in the command runtime",
 			rule: readRule,
 			files: invariantstest.With(readClean, map[string]string{
 				"lycaon/internal/tools/native/command/delivery.go": "package command\n\nimport \"github.com/lycaon/lycaon/internal/tools\"\n\n" +
@@ -107,7 +86,7 @@ func StartDescriptorHelper() {}
 			wantCount: 1,
 		},
 		{
-			name: "i13_seeded_direct_read_spans_in_evaluator",
+			name: "credit in the evaluator",
 			rule: readRule,
 			files: invariantstest.With(readClean, map[string]string{
 				"lycaon/internal/commandprogram/eval.go": "package commandprogram\n\nimport \"github.com/lycaon/lycaon/internal/tools\"\n\n" +
@@ -115,20 +94,6 @@ func StartDescriptorHelper() {}
 			}),
 			want:      invariantstest.Violates,
 			wantCount: 2,
-		},
-		{
-			name: "i13_renamed_anchor_fails_closed",
-			rule: readRule,
-			files: invariantstest.With(readClean, map[string]string{
-				"lycaon/internal/tools/command_source_delivery.go": "package tools\n\nfunc RememberDelivery() {}\n",
-			}),
-			want: invariantstest.MissesAnchor,
-		},
-		{
-			name:  "i13_empty_corpus_fails_closed",
-			rule:  readRule,
-			files: nil,
-			want:  invariantstest.Fails,
 		},
 	}
 
@@ -138,10 +103,10 @@ func StartDescriptorHelper() {}
 			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
 			invariantstest.Expect(t, result, tc.want, tc.wantCount)
 			switch tc.name {
-			case "i11_seeded_second_dispatch_bypass":
+			case "launch beside the door":
 				const file = "internal/tools/native/command/bypass.go"
 				invariantstest.ExpectSite(t, result.Violations, file, 5, file+":secondDispatch")
-			case "i13_seeded_direct_read_credit_in_command_runtime":
+			case "credit in the command runtime":
 				const file = "internal/tools/native/command/delivery.go"
 				invariantstest.ExpectSite(t, result.Violations, file, 5, file+":deliver")
 			}

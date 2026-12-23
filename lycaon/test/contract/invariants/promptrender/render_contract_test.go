@@ -592,7 +592,7 @@ func (r *renderSuite) checkStockSkillsDelivered(t *testing.T) {
 	}
 }
 
-// checkCoordinatingReadOnlyInvariant enforces systemic invariant I14:
+// checkCoordinatingReadOnlyInvariant checks that:
 //  1. In every state where CoordinatorState.CoordinatingReadOnly() holds, no
 //     rendered coordinator prompt, kick, inject or rejection names a
 //     file-mutating or executing call as available.

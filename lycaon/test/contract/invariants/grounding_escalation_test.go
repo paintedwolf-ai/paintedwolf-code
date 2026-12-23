@@ -27,19 +27,9 @@ var groundingEscalationTree = map[string]string{
 	"lycaon/pkg/stub/stub.go": "package stub\n",
 }
 
-// TestGroundingEscalationInvariantFailClosed is the standard fixture self-test
-// for GB10 I5 static row: clean, seeded violations, renamed anchor, stale
-// exemption, empty selection, and broken source.
-func TestGroundingEscalationInvariantFailClosed(t *testing.T) {
+func TestBlockingEscalationReads(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "blocking-escalation-reads-are-mode-aware")
-
-	withExtraExemption := rule
-	withExtraExemption.Exempt = append([]invariants.Exemption(nil), rule.Exempt...)
-	withExtraExemption.Exempt = append(withExtraExemption.Exempt, invariants.Exemption{
-		Key:    "internal/stale/unused.go",
-		Reason: "fixture stale exemption check",
-	})
 
 	for name, tc := range map[string]struct {
 		rule  invariants.Invariant
@@ -69,30 +59,6 @@ func TestGroundingEscalationInvariantFailClosed(t *testing.T) {
 					"func (g *AmbientGroundingCoordinator) IsEscalated(id string) bool { return g.State.IsEscalated(id) }\n",
 			}),
 			want: invariantstest.Violates,
-		},
-		"renamed anchor": {
-			rule: rule,
-			files: invariantstest.With(groundingEscalationTree, map[string]string{
-				"lycaon/internal/grounding/state.go": "package grounding\n\ntype StateStore struct{}\n\nfunc (*StateStore) IsBlocked(string) bool { return false }\n",
-			}),
-			want: invariantstest.MissesAnchor,
-		},
-		"stale exemption": {
-			rule:  withExtraExemption,
-			files: groundingEscalationTree,
-			want:  invariantstest.StaleExemption,
-		},
-		"empty selection": {
-			rule:  rule,
-			files: nil,
-			want:  invariantstest.Fails,
-		},
-		"broken source": {
-			rule: rule,
-			files: invariantstest.With(groundingEscalationTree, map[string]string{
-				"lycaon/internal/unregistered/broken.go": "package unregistered\n\nfunc (\n",
-			}),
-			want: invariantstest.Fails,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

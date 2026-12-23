@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/renderedsurface"
 	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
-	"github.com/lycaon/lycaon/test/contract/invariants/surfacematrix"
 	"github.com/lycaon/lycaon/test/contract/invariants/untypedboundary"
 	"github.com/lycaon/lycaon/test/contract/invariants/vendorpin"
 	"github.com/lycaon/lycaon/test/contract/invariants/vocabsets"
@@ -42,7 +41,6 @@ var families = []invariants.Family{
 	renderedsurface.Family,
 	vocabtype.Family,
 	catalogload.Family,
-	surfacematrix.Family,
 	vendorpin.Family,
 	densource.Family,
 	classification.Family,

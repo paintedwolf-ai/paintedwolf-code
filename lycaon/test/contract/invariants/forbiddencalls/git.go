@@ -10,8 +10,6 @@ import (
 )
 
 var gitDoor = []invariants.Invariant{{
-	// Every git subprocess goes through gitexec: no PATH lookup, no fixed
-	// binary path, no direct exec, and no scoped config writes.
 	Name:    "git-one-door",
 	Claim:   "Every git subprocess goes through gitexec: no PATH lookup, no fixed binary path, no direct exec, and no scoped config writes.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/gitexec")},
@@ -177,8 +175,6 @@ func isNilIdent(expr ast.Expr) bool {
 const gitexecPkg = "github.com/lycaon/lycaon/internal/gitexec"
 
 var gitArgv = []invariants.Invariant{{
-	// A caller value never lands where git parses options: it follows a
-	// flag, a constant prefix, or gitargv.EndOfOptions.
 	Name:    "git-argv-keeps-caller-values-out-of-option-positions",
 	Claim:   "A caller value never lands where git parses options: it follows a flag, a constant prefix, or gitargv.EndOfOptions.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/gitexec", "Run"), invariants.Decl("internal/gitargv", "EndOfOptions")},

@@ -5,6 +5,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -12,8 +13,6 @@ import (
 const anchorPkg = "github.com/lycaon/lycaon/internal/coordinator/anchor"
 
 var coordinator = []invariants.Invariant{{
-	// A match context carries a workflow only through anchor.RunMatch, which
-	// binds the workflow version.
 	Name:    "match-context-workflow-through-run-match",
 	Claim:   "A match context carries a workflow only through anchor.RunMatch, which binds the workflow version.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/coordinator/anchor", "MatchContext.Workflow"), invariants.Func("internal/coordinator/anchor", "RunMatch")},
@@ -56,10 +55,8 @@ func setsField(lit *ast.CompositeLit, field string) bool {
 }
 
 var transcriptPublish = []invariants.Invariant{{
-	// AppendMessages stamps ord and seq onto its variadic slice; publishing
-	// the pre-stamp value would pin the card at the top of the transcript.
 	Name:    "publish-message-append-uses-the-stamped-copy",
-	Claim:   "AppendMessages stamps ord and seq onto its variadic slice, publishing the pre-stamp value would pin the card at the top of the transcript.",
+	Claim:   "AppendMessages stamps ord and seq onto its variadic slice; publishing the pre-stamp value would pin the card at the top of the transcript.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/events", "Publisher.PublishMessageAppend"), invariants.Func("internal/session/store", "sqlTranscript.AppendMessages")},
 	Check: func(r *invariants.Run) {
 		publishAppend := invariants.Identity{
@@ -99,7 +96,6 @@ var transcriptPublish = []invariants.Invariant{{
 }}
 
 var coordinatorWaits = []invariants.Invariant{{
-	// Every armed sleep names who ends it and why it holds.
 	Name:    "enter-sleep-names-its-mover-and-hold",
 	Claim:   "Every armed sleep names who ends it and why it holds, so a waiting coordinator can always be explained.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/loopwake", "Waits.EnterSleep"), invariants.Decl("internal/coordinator/loopwake", "SleepMoverHost"), invariants.Decl("internal/coordinator/loopwake", "SleepHoldNone")},
@@ -132,7 +128,6 @@ var coordinatorWaits = []invariants.Invariant{{
 		r.Expect(calls, "EnterSleep calls")
 	},
 }, {
-	// The sleep deadline moves only where the lease moves with it.
 	Name:    "sleep-deadline-writes-stay-in-the-lease-funnel",
 	Claim:   "The sleep deadline moves only where the lease moves with it.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/coordinator/loopwake")},
@@ -212,17 +207,34 @@ func isSleepState(sel *types.Selection) bool {
 	return false
 }
 
-// runtimeEngineFields hold engines whose methods re-enter Runtime through
-// session-manager callbacks.
-var runtimeEngineFields = []string{"assembler", "kicks", "board", "loop"}
+// runtimeEngines returns the fields of Runtime that hold a type of this
+// repository. Their methods can call back into Runtime.
+func runtimeEngines(r *invariants.Run) map[string]bool {
+	object := r.TypedPackage("internal/coordinator").Types.Scope().Lookup("Runtime")
+	fields, ok := object.Type().Underlying().(*types.Struct)
+	if !ok {
+		r.Fatalf("coordinator.Runtime is not a struct")
+	}
+	out := map[string]bool{}
+	for i := range fields.NumFields() {
+		typ := fields.Field(i).Type()
+		if ptr, ok := typ.(*types.Pointer); ok {
+			typ = ptr.Elem()
+		}
+		if named, ok := typ.(*types.Named); ok && named.Obj().Pkg() != nil && strings.HasPrefix(named.Obj().Pkg().Path(), "github.com/lycaon/lycaon/") {
+			out[fields.Field(i).Name()] = true
+		}
+	}
+	r.Expect(len(out), "engines of coordinator.Runtime")
+	return out
+}
 
 var runtimeLock = []invariants.Invariant{{
-	// Runtime methods snapshot an engine field under depsMu and call it after
-	// Unlock: an engine call re-enters Runtime and would deadlock.
 	Name:    "runtime-methods-release-deps-mu-before-engine-calls",
 	Claim:   "Runtime methods snapshot an engine field under depsMu and call it after Unlock: an engine call re-enters Runtime and would deadlock.",
-	Anchors: runtimeLockAnchors(),
+	Anchors: []invariants.Anchor{invariants.Decl("internal/coordinator", "Runtime.depsMu")},
 	Check: func(r *invariants.Run) {
+		engines := runtimeEngines(r)
 		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/coordinator" }, "internal/coordinator") {
 			f.Funcs(func(fn *ast.FuncDecl) {
 				if fn.Recv == nil {
@@ -231,7 +243,7 @@ var runtimeLock = []invariants.Invariant{{
 				if star, ok := fn.Recv.List[0].Type.(*ast.StarExpr); !ok || invariants.TypeName(star) != "Runtime" {
 					return
 				}
-				for _, pos := range lockedEngineCalls(fn) {
+				for _, pos := range lockedEngineCalls(fn, engines) {
 					r.ReportAt(pos, f.Site(pos), "%s calls an engine while r.depsMu is held; snapshot, Unlock, then call", fn.Name.Name)
 				}
 			})
@@ -239,17 +251,9 @@ var runtimeLock = []invariants.Invariant{{
 	},
 }}
 
-func runtimeLockAnchors() []invariants.Anchor {
-	out := []invariants.Anchor{invariants.Decl("internal/coordinator", "Runtime.depsMu")}
-	for _, field := range runtimeEngineFields {
-		out = append(out, invariants.Decl("internal/coordinator", "Runtime."+field))
-	}
-	return out
-}
-
 // lockedEngineCalls returns r.<engine>.Method(...) calls made between
 // r.depsMu.Lock() and the next Unlock, or anywhere after a deferred Unlock.
-func lockedEngineCalls(fn *ast.FuncDecl) []token.Pos {
+func lockedEngineCalls(fn *ast.FuncDecl, engines map[string]bool) []token.Pos {
 	var out []token.Pos
 	locked, deferUnlock := false, false
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -267,7 +271,7 @@ func lockedEngineCalls(fn *ast.FuncDecl) []token.Pos {
 				locked = locked && deferUnlock
 				return true
 			}
-			if inner, ok := sel.X.(*ast.SelectorExpr); ok && locked && exprString(inner.X) == "r" && contains(runtimeEngineFields, inner.Sel.Name) {
+			if inner, ok := sel.X.(*ast.SelectorExpr); ok && locked && exprString(inner.X) == "r" && engines[inner.Sel.Name] {
 				out = append(out, node.Pos())
 			}
 		case *ast.DeferStmt:

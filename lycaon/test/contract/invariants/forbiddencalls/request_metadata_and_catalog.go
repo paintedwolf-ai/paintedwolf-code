@@ -14,10 +14,6 @@ const (
 )
 
 var requestMetadataAndCatalog = []invariants.Invariant{{
-	// Production process-wide catalog snapshots publish solely through
-	// providerprofile.PublishCatalogSnapshot so model namespaces, thinking rules,
-	// cutoffs, and prompt-cache rules stay coherent across every package
-	// including internal/llm/modelinfo itself.
 	Name:  "catalog-snapshots-publish-through-providerprofile",
 	Claim: "Model catalog snapshots have one publisher, so every package reads the same rules.",
 	Anchors: []invariants.Anchor{
@@ -68,8 +64,6 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Tests that mutate process-wide catalog rules must route through the shared
-	// providerprofiletest helper so the captured prior snapshot is always restored.
 	Name:  "tests-publish-catalog-through-scoped-helper",
 	Claim: "A test that changes the model catalog restores the previous one when it finishes.",
 	Anchors: []invariants.Anchor{

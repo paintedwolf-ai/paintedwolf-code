@@ -16,9 +16,6 @@ const (
 )
 
 var downloadOwnership = []invariants.Invariant{{
-	// Every declared egressclass.HTTPDownload class must construct its client
-	// through httpclient.Download or httpclient.FixedPublicDownload rather than
-	// a bounded, streaming, or feed constructor.
 	Name:  "download-egress-classes-use-httpclient-download",
 	Claim: "Every download destination uses the download client, so size and redirect limits always apply.",
 	Anchors: []invariants.Anchor{

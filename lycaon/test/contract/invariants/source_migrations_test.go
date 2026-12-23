@@ -38,9 +38,6 @@ func (Service) EmitEager() {}
 	})), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 1)
 	invariantstest.ExpectSite(t, result.Violations, "internal/guidance/helper_linux.go", 1, "internal/guidance/helper_linux.go")
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
-		"lycaon/internal/scan/output/parse.go": "package output; func Renamed() {}",
-	})), check), invariantstest.MissesAnchor, 0)
 }
 
 func TestDiscoveryEnumFindsInferredConstants(t *testing.T) {

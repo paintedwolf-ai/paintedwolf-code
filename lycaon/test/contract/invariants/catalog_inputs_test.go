@@ -52,10 +52,7 @@ func TestCatalogInputs(t *testing.T) {
 			"lycaon/internal/scan/catalog/config.go": "package catalog\nfunc LoadScannerConfig() {}\n",
 		}),
 		catalogPair("bundled-binaries-are-attributed", binaries, 3, "binary:chrome-headless-shell", chrome+"}", chrome+", source_path: chrome}", nil),
-		catalogPair("scan-tools-are-catalog-owned", toolSchemas+"scan_pack.yaml", 1, "scan_pack", "description: Scan", tool, map[string]string{
-			toolSchemas + "scan_list.yaml": tool, toolSchemas + "scan_summary.yaml": tool,
-			toolSchemas + "scan_query.yaml": tool, toolSchemas + "scan_compare.yaml": tool,
-		}),
+		catalogPair("tool-schemas-describe-their-tool", toolSchemas+"added.yaml", 1, "added", "description: Scan", tool, nil),
 		catalogPair("scan-tool-catalog-enums-match-the-wire", toolSchemas+"scan_pack.yaml", 1, "unknown", pack+", unknown]}}}}", pack+"]}}}}", map[string]string{
 			"lycaon/pkg/api/scan.go":        "package api\nfunc AllScanCategoryValues() {}\nfunc AllFindingLevelValues() {}\n",
 			toolSchemas + "scan_query.yaml": "schema: {properties: {level: {enum: [" + strings.Join(levels, ", ") + "]}}}",

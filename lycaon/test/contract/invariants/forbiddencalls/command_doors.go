@@ -2,35 +2,31 @@ package forbiddencalls
 
 import (
 	"go/token"
+	"go/types"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 const toolsPkg = "github.com/lycaon/lycaon/internal/tools"
 
-var commandExternalStartPkgs = []string{
-	"github.com/lycaon/lycaon/internal/exec",
-	"os/exec",
-}
+var commandExternalStartPkgs = []string{"github.com/lycaon/lycaon/internal/exec", "os/exec"}
 
-var commandExternalStartTargets = []invariants.Identity{
-	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "StartPipelineAsync"},
-	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "RunPipeline"},
-	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "PrepareCommand"},
-	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "StartPrepared"},
-	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "StartPreparedWith"},
-	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "StartPTY"},
-	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "StartInOwnGroup"},
-	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "StartDescriptorHelper"},
-	{Pkg: "os/exec", Name: "Command"},
-	{Pkg: "os/exec", Name: "CommandContext"},
-}
-
-var commandReadCreditTargets = []invariants.Identity{
-	{Pkg: toolsPkg, Recv: "EditorDocuments", Name: "RememberAgentRead"},
-	{Pkg: toolsPkg, Recv: "EditorDocuments", Name: "RememberAgentReadSpans"},
-	{Pkg: toolsPkg, Recv: "EditorDocuments", Name: "RememberAgentReadBytes"},
+// readCreditMethods are the methods of EditorDocuments that credit a read.
+func readCreditMethods(r *invariants.Run) []invariants.Identity {
+	documents, ok := r.TypedPackage("internal/tools").Types.Scope().Lookup("EditorDocuments").Type().Underlying().(*types.Interface)
+	if !ok {
+		r.Fatalf("tools.EditorDocuments is not an interface")
+	}
+	var out []invariants.Identity
+	for method := range documents.Methods() {
+		if strings.HasPrefix(method.Name(), "RememberAgentRead") {
+			out = append(out, invariants.Identity{Pkg: toolsPkg, Recv: "EditorDocuments", Name: method.Name()})
+		}
+	}
+	r.Expect(len(out), "methods that credit a read")
+	return out
 }
 
 var commandDoors = []invariants.Invariant{{
@@ -71,9 +67,6 @@ var commandDoors = []invariants.Invariant{{
 		requireCommandMethodBoundary(r, commandEvaluatorDir, "OperandRouting", "DeviceOperand", commandEvaluatorDir, "frame.dispatch")
 	},
 }, {
-	// BB10 I11: external process starts in internal/tools/native/command route
-	// exclusively through ExternalStages.Launch so launch-input verification,
-	// confinement, and policy gates cannot be bypassed by a second dispatch path.
 	Name:  "command-external-starts-through-launch-door",
 	Claim: "External command stages launch through ExternalStages.Launch to preserve execution policy.",
 	Anchors: []invariants.Anchor{
@@ -82,6 +75,12 @@ var commandDoors = []invariants.Invariant{{
 	},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/tools/native/command/program_external.go:ExternalStages.Launch", Reason: "verifies launch inputs and confinement before dispatch"},
+		{Key: "internal/tools/native/command/program_external.go:ExternalStages.Installed", Reason: "looks a program up with the launch environment and starts nothing"},
+		{Key: "internal/tools/native/command/program_external.go:programEnvironment", Reason: "reads the environment a launch would have, for shell expansion"},
+		{Key: "internal/tools/native/command/program_external.go:materializeExternalArgv", Reason: "creates the pipes that Launch then passes to the process"},
+		{Key: "internal/tools/native/command/package_boundary.go:agentCommandLaunch", Reason: "builds the launch plan that Launch and terminal capture start under"},
+		{Key: "internal/tools/native/command/command_io.go:CommandIO", Reason: "checks the names in a requested environment"},
+		{Key: "internal/tools/native/command/command_not_found.go:resolvableNeighbours", Reason: "lists programs on PATH with a similar name for the rejection"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools/native/command") {
@@ -96,14 +95,16 @@ var commandDoors = []invariants.Invariant{{
 					}
 				}
 			}
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, commandSite(f, ref.Pos), "uses %s outside ExternalStages.Launch: external process starts must route through ExternalStages.Launch", ref.Object)
-			}, commandExternalStartTargets...)
+			for _, pkg := range commandExternalStartPkgs {
+				r.PackageRefs(f, f.Syntax(), pkg, func(ref invariants.Reference) {
+					if ref.ObjKind == invariants.ObjFunc {
+						r.ReportAt(ref.Pos, commandSite(f, ref.Pos), "uses %s outside ExternalStages.Launch; if it starts no process, exempt this function and say what it does", ref.Object)
+					}
+				})
+			}
 		}
 	},
 }, {
-	// BB10 I13: Portable Command evaluator and runtime packages never credit
-	// editor read bases directly; only the delivery helpers may grant read credit.
 	Name:  "command-read-credit-through-delivery-bridge",
 	Claim: "Only delivery helpers may credit editor reads so undelivered content never changes the read base.",
 	Anchors: []invariants.Anchor{
@@ -111,11 +112,12 @@ var commandDoors = []invariants.Invariant{{
 		invariants.Decl("internal/tools", "EditorDocuments"),
 	},
 	Check: func(r *invariants.Run) {
+		credits := readCreditMethods(r)
 		for _, pkg := range r.TypedPackages("internal/commandprogram", "internal/tools/native/command") {
 			for _, f := range pkg.Files {
 				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 					r.ReportAt(ref.Pos, commandSite(f, ref.Pos), "uses %s directly: Portable Command read credit must route through the tools delivery helpers", ref.Object)
-				}, commandReadCreditTargets...)
+				}, credits...)
 			}
 		}
 	},

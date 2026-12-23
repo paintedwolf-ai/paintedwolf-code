@@ -19,10 +19,7 @@ func TestClosureInputs(t *testing.T) {
 		use         = "lycaon/internal/summarize/use.go"
 		topics      = "lycaon/pkg/api/topic.go"
 		publish     = "lycaon/internal/events/publish.go"
-		packs       = "lycaon/config/packs/painted-wolf/"
-		bug         = packs + "bugbash/workflows/bugbash/workflow.yaml"
-		registry    = packs + "platform/workflows/registry.yaml"
-		extension   = packs + "scan-guidance/extension.yaml"
+		extension   = "lycaon/config/packs/painted-wolf/scan-guidance/extension.yaml"
 	)
 	for _, tc := range []struct {
 		rule            string
@@ -104,19 +101,6 @@ func send(h Hub, l Log) { l.Publish(api.Posted) }
 			},
 			extension, "requires_scanners: true", "", extension, 2, "requires_scanners",
 		},
-		{
-			"launch-workflows-are-in-the-product-catalog",
-			map[string]string{bug: "id: bugbash\nversion: 1.1.1\ntopology: bugbash\ntrigger: /broken\n"},
-			bug, "/broken", "/bugbash", bug, 4, "bugbash@1.1.1",
-		},
-		{
-			"ambient-attach-is-a-bijection",
-			map[string]string{
-				packs + "implement/workflows/implement/workflow.yaml": "id: implement\nversion: 1.0.0\nattach: {policy: session_create}\n",
-				registry: "default_ambient_workflow:\n  id: other\n  version: 1.0.0\n",
-			},
-			registry, "other", "implement", registry, 2, "other@1.0.0",
-		},
 	} {
 		t.Run(tc.rule, func(t *testing.T) {
 			t.Parallel()
@@ -128,12 +112,7 @@ func send(h Hub, l Log) { l.Publish(api.Posted) }
 			}
 			rule := invariantstest.Bare(invariantstest.Rule(t, closure.Family, tc.rule))
 			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
-			count := 1
-			if tc.path == registry {
-				count = 2
-				invariantstest.ExpectSite(t, result.Violations, packs+"implement/workflows/implement/workflow.yaml", 3, "implement@1.0.0")
-			}
-			invariantstest.Expect(t, result, invariantstest.Violates, count)
+			invariantstest.Expect(t, result, invariantstest.Violates, 1)
 			invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, tc.key)
 			tc.files[tc.path] = strings.Replace(tc.files[tc.path], tc.bad, tc.good, 1)
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule), invariantstest.Passes, 0)

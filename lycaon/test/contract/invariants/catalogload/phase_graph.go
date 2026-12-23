@@ -9,8 +9,6 @@ import (
 )
 
 var phaseGraph = []invariants.Invariant{{
-	// Every bundled manifest's phase graph is sound: pointers name declared
-	// phases, every phase is reachable from the first, and one is terminal.
 	Name:    "bundled-manifest-phases-reachable",
 	Claim:   "Each phase in a bundled manifest must be reachable from the initial phase.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ParseManifestYAML")},

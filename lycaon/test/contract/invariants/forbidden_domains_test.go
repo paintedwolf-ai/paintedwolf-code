@@ -89,14 +89,14 @@ func TestDomainAuthorities(t *testing.T) {
 		}, "internal/app/host.go:probe"},
 		{argumentCase{
 			"worker-summary-cards-append-through-cards-project", "internal/session/workerresults/cards.go",
-			"package workerresults\nimport (\"" + module + "internal/session/store\"; \"" + module + "pkg/api\")\ntype Cards struct{ rows store.TranscriptRepository }\nfunc (c Cards) ProjectOccurrence() { c.rows.$() }\nfunc workerCompletionMessage() api.Message { return api.Message{WorkerSummary: \"done\"} }\n",
-			"UpdateMessage", "AppendMessage", 4, map[string]string{
-				"lycaon/pkg/api/message.go":                "package api\ntype Message struct{ WorkerSummary string }\n",
-				"lycaon/internal/db/queries.go":            "package db\ntype Queries struct{}\nfunc (Queries) UpdateMessage() {}\nfunc (Queries) UpdateMessageToolResult() {}\n",
-				"lycaon/internal/session/store/rows.go":    "package store\ntype TranscriptRepository struct{}\nfunc (TranscriptRepository) UpdateMessage() {}\nfunc (TranscriptRepository) AppendMessage() {}\n",
-				"lycaon/internal/session/transcript/tx.go": "package transcript\ntype Transcript struct{}\nfunc (Transcript) UpdateMessage() {}\n",
-			},
-		}, "internal/session/workerresults/cards.go:ProjectOccurrence"},
+			"package workerresults\nimport (\"" + module + "internal/session/store\"; \"" + module + "pkg/api\")\ntype Cards struct{ rows store.TranscriptRepository }\nfunc (c Cards) ProjectOccurrence() { c.rows.$() }\ntype TranscriptWriter interface{ Append() }\nfunc workerCompletionMessage() api.Message { return api.Message{WorkerSummary: \"done\"} }\n",
+			"RewriteMessage", "AppendMessage", 4, transcriptPackages,
+		}, "internal/session/workerresults/cards.go:ProjectOccurrence:RewriteMessage"},
+		{argumentCase{
+			"worker-summary-cards-append-through-cards-project", "internal/session/workerresults/cards.go",
+			"package workerresults\nimport \"" + module + "pkg/api\"\ntype Cards struct{}\nfunc (Cards) ProjectOccurrence() {}\ntype TranscriptWriter interface{ Append(); $() }\nfunc workerCompletionMessage() api.Message { return api.Message{WorkerSummary: \"done\"} }\n",
+			"Amend", "Close", 5, transcriptPackages,
+		}, "internal/session/workerresults/cards.go:<package>:Amend"},
 		{argumentCase{
 			"catalog-tools-state-no-uncoded-outcome", "internal/tools/fetch.go",
 			"package tools\nimport \"" + module + "pkg/api\"\nfunc probe() api.ToolResultOutcome { return api.$ }\n",
@@ -106,9 +106,19 @@ func TestDomainAuthorities(t *testing.T) {
 			},
 		}, "internal/tools/fetch.go:probe"},
 	} {
-		t.Run(tc.rule, func(t *testing.T) {
+		t.Run(tc.rule+" "+tc.bad, func(t *testing.T) {
 			t.Parallel()
 			tc.checkKey(t, forbiddencalls.Family, tc.key)
 		})
 	}
+}
+
+// The transcript implements the writer of the worker results, and two of its
+// methods reach a query that updates a stored message.
+var transcriptPackages = map[string]string{
+	"lycaon/pkg/api/message.go":                  "package api\ntype Message struct{ WorkerSummary string }\n",
+	"lycaon/internal/db/queries/messages.sql":    "-- name: ReplaceMessage :exec\nUPDATE messages SET body = ? WHERE id = ?;\n\n-- name: InsertMessage :exec\nINSERT INTO messages (id) VALUES (?);\n",
+	"lycaon/internal/db/queries.go":              "package db\ntype Queries struct{}\nfunc (Queries) ReplaceMessage() {}\nfunc (Queries) InsertMessage() {}\n",
+	"lycaon/internal/session/store/rows.go":      "package store\nimport \"github.com/lycaon/lycaon/internal/db\"\ntype TranscriptRepository struct{ q db.Queries }\nfunc (r TranscriptRepository) RewriteMessage() { r.replace() }\nfunc (r TranscriptRepository) replace() { r.q.ReplaceMessage() }\nfunc (r TranscriptRepository) AppendMessage() { r.q.InsertMessage() }\n",
+	"lycaon/internal/session/transcript/tape.go": "package transcript\nimport \"github.com/lycaon/lycaon/internal/session/store\"\ntype Transcript struct{ rows store.TranscriptRepository }\nfunc (t Transcript) Append() { t.rows.AppendMessage() }\nfunc (t Transcript) Amend() { t.rows.RewriteMessage() }\nfunc (Transcript) Close() {}\n",
 }

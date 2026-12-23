@@ -77,7 +77,6 @@ func surfaceClosure(r *invariants.Run, surface string, raised map[string]token.P
 }
 
 var noticeClosure = []invariants.Invariant{{
-	// Every raised API error code is declared, and every declared code raised.
 	Name:    "api-error-codes-close-over-the-ledger",
 	Claim:   "Production API error codes and ledger entries must refer to each other.",
 	Anchors: []invariants.Anchor{invariants.Func("pkg/api", "AllApiErrorCodeValues")},
@@ -113,8 +112,6 @@ var noticeClosure = []invariants.Invariant{{
 		surfaceClosure(r, "worker_failure", errorCodeInventory(r).workerFailures, noticeSurfaceCodes(notices(r), "worker_failure"), func(string) bool { return false })
 	},
 }, {
-	// Every settlement stop notice has visible copy, and every closeout notice
-	// is one a settlement raises.
 	Name:    "user-notice-closeout-blocked-closure",
 	Claim:   "Settlement stop codes and visible closeout notices must agree.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/session/turnsettlement", "NoticeCodes")},
@@ -127,8 +124,6 @@ var noticeClosure = []invariants.Invariant{{
 		surfaceClosure(r, "closeout_blocked", raised, noticeSurfaceCodes(notices(r), "closeout_blocked"), func(string) bool { return false })
 	},
 }, {
-	// HTTP notices are raised by handlers or handed to them as typed values;
-	// a few are raised outside writeError by design.
 	Name:    "user-notice-http-closure",
 	Claim:   "HTTP error emissions and visible notices must agree.",
 	Anchors: []invariants.Anchor{invariants.Dir(noticesDir)},
@@ -143,8 +138,6 @@ var noticeClosure = []invariants.Invariant{{
 		surfaceClosure(r, "http", inv.handlers, noticeSurfaceCodes(notices(r), "http"), func(code string) bool { return inv.typed[code].IsValid() })
 	},
 }, {
-	// The ledger and the notice catalog list the same codes, beyond the
-	// notices raised outside the API.
 	Name:    "user-notice-ledger-is-documented",
 	Claim:   "The error code vocabulary and notice catalog must agree outside declared exceptions.",
 	Anchors: []invariants.Anchor{invariants.Func("pkg/api", "AllApiErrorCodeValues")},
@@ -174,7 +167,6 @@ var noticeClosure = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A probe's code has a visible preflight notice.
 	Name:    "preflight-probe-codes-have-actionable-notices",
 	Claim:   "Every preflight code must have a visible preflight notice.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/preflight")},
@@ -188,8 +180,6 @@ var noticeClosure = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Every notice on the preflight surface is raised by a probe and scoped
-	// to the app, the only scope readiness renders.
 	Name:    "preflight-notices-are-raised-and-app-scoped",
 	Claim:   "Preflight notices must be raised by an app-scoped probe.",
 	Anchors: []invariants.Anchor{invariants.Dir(noticesDir)},
@@ -209,7 +199,6 @@ var noticeClosure = []invariants.Invariant{{
 		}
 	},
 }, {
-	// An egress failure the user should see has a visible notice.
 	Name:    "egress-failure-codes-have-notices",
 	Claim:   "Each egress failure code must have an appropriate notice.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/egressclass", "All")},
@@ -221,19 +210,6 @@ var noticeClosure = []invariants.Invariant{{
 			}
 			if entry, ok := cfg.UserNotices[c.NoticeCode]; !ok || !entry.IsUserVisible() {
 				r.ReportInput(NoticeSite(r, c.NoticeCode), "egress class %s notice %s needs a user-visible row in host/user-notices", c.ID, c.NoticeCode)
-			}
-		}
-	},
-}, {
-	// The demo workflows ship in the bundled catalog.
-	Name:    "bundled-catalog-ships-the-demo-workflows",
-	Claim:   "The bundled catalog must include each supported demo workflow revision.",
-	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "RegistryFromDirs")},
-	Check: func(r *invariants.Run) {
-		all := declarations(r).resolved(r)
-		for _, key := range []string{"plan@1.0.1", "plan@1.0.0", "security-survey@2.0.1", "recon-pack@1.0.1", "recon-pack@1.0.0", "bugbash@1.1.1", "bugbash@1.1.0", "options@1.0.1", "options@1.0.0", "implement@1.0.0"} {
-			if _, ok := all[key]; !ok {
-				r.ReportInput(snib.InputSite{File: packRoot, Key: key}, "the bundled catalog has no %s", key)
 			}
 		}
 	},

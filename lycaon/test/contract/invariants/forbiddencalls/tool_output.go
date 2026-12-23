@@ -2,52 +2,11 @@ package forbiddencalls
 
 import (
 	"go/ast"
-	"regexp"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-// contentSniffArg names a variable that holds tool output.
-var contentSniffArg = regexp.MustCompile(`(?i)(content|output|payload|result|body|text|trimmed|line|jsonPart|banners)`)
-
-const compaction = "internal/llm/compaction"
-
-// Select the tool strategies explicitly. Other methods on ChunkCompactor
-// choose between truncating and summarizing non-tool chunks.
-var toolStrategies = []string{
-	"ChunkCompactor.CompactChunk",
-	"ChunkCompactor.strategyFor",
-	"ChunkCompactor.compactSpillPointer",
-	"ChunkCompactor.compactSpillIndex",
-	"ChunkCompactor.compactStructuredTool",
-	"toolOutputIndex",
-}
-
-func toolRoutingAnchors() []invariants.Anchor {
-	anchors := goPaths(toolRoutingFiles)
-	for _, name := range toolStrategies {
-		anchors = append(anchors, invariants.Func(compaction, name))
-	}
-	return anchors
-}
-
-var toolRoutingFiles = []string{
-	"internal/llm/compaction/overlay_promote_chunk.go",
-	"internal/llm/compaction/tool_wire_compact.go",
-}
-
-// visualProducers must each assign Out.Visual; new producers need no entry.
-var visualProducers = []string{
-	"internal/tools/native/page/measure.go",
-	"internal/tools/native/page/session.go",
-	"internal/tools/native/page/render_view.go",
-	"internal/tools/native/terminal/session_snapshot.go",
-	"internal/visual/test_producer.go",
-}
-
 var toolOutput = []invariants.Invariant{{
-	// JSON that can reach model context keeps HTML-unsafe characters literal,
-	// through literaljson.Marshal.
 	Name:    "model-context-json-uses-literaljson",
 	Claim:   "JSON that can reach model context keeps HTML-unsafe characters literal, through literaljson.Marshal.",
 	Anchors: []invariants.Anchor{invariants.Func("pkg/literaljson", "Marshal")},
@@ -67,40 +26,30 @@ var toolOutput = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Tool results echo repository bytes, so compaction routes by tool
-	// identity, never by sentinel strings the output may quote.
 	Name:    "no-content-substring-tool-routing",
-	Claim:   "Tool results echo repository bytes, so compaction routes by tool identity, never by sentinel strings the output may quote.",
-	Anchors: toolRoutingAnchors(),
+	Claim:   "Tool results echo repository bytes, so compaction routes by tool identity, never by a marker the output may quote.",
+	Anchors: []invariants.Anchor{invariants.Package("internal/llm/compaction")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/llm/compaction/chunk_compactor.go:strategyFor:Contains", Reason: "reads the banner of an earlier compaction, after tool results have taken their own route"},
+		{Key: "internal/llm/compaction/tool_compaction_banner.go:withoutPriorCompactionBanner:Index", Reason: "removes a banner before the JSON body and selects no route"},
+	},
 	Check: func(r *invariants.Run) {
-		containsTarget := invariants.Identity{Pkg: "strings", Name: "Contains"}
-		check := func(f *invariants.GoFile, body ast.Node) {
-			r.CallsTo(f, body, invariants.AcceptUse("a matcher value contains no routing marker"), func(call *ast.CallExpr, _ invariants.Identity) {
-				if len(call.Args) != 2 {
-					return
-				}
-				arg, ok := call.Args[0].(*ast.Ident)
-				_, constant := invariants.PolicyCodeID(r, f, r.Argument(call, 1))
-				if !ok || !constant || !contentSniffArg.MatchString(arg.Name) {
-					return
-				}
-				r.ReportAt(call.Pos(), f.Site(call.Pos()), "strings.Contains on %s selects by output content, route by tool identity", arg.Name)
-			}, containsTarget)
+		var searches []invariants.Identity
+		for _, name := range []string{"Contains", "Index", "LastIndex", "HasPrefix", "HasSuffix", "Cut", "CutPrefix", "CutSuffix"} {
+			searches = append(searches, invariants.Identity{Pkg: "strings", Name: name})
 		}
-		for _, name := range toolStrategies {
-			check(r.Declaration(compaction, name).File, r.FuncDecl(compaction, name).Body)
-		}
-		for _, rel := range toolRoutingFiles {
-			f := r.GoFile(rel)
-			check(f, f.Syntax())
+		for _, f := range r.GoFiles(invariants.Production, "internal/llm/compaction") {
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a matcher value contains no routing marker"), func(call *ast.CallExpr, id invariants.Identity) {
+				if _, constant := invariants.PolicyCodeID(r, f, r.Argument(call, 1)); constant {
+					r.ReportAt(call.Pos(), f.Site(call.Pos())+":"+id.Name, "strings.%s looks for a fixed marker in content; route by tool identity", id.Name)
+				}
+			}, searches...)
 		}
 	},
 }, {
-	// Tool visuals attach in one place, promptloop, through AttachToolResult,
-	// whose returned content the tool result carries.
 	Name:    "tool-visuals-attach-only-in-promptloop",
 	Claim:   "Tool visuals attach in one place, promptloop, through AttachToolResult, whose returned content the tool result carries.",
-	Anchors: append(goPaths(visualProducers), invariants.Func("internal/visual", "AttachToolResult")),
+	Anchors: []invariants.Anchor{invariants.Func("internal/visual", "AttachToolResult")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/coordinator/promptloop/tool_result_message.go", Reason: "the one tool-result path that attaches visuals"},
 		{Key: "internal/visual/sidecar.go:AttachToolResult", Reason: "stamps the tool call when attaching the result"},
@@ -109,14 +58,14 @@ var toolOutput = []invariants.Invariant{{
 		{Key: "internal/visual/storage_state.go:metaFromRecord", Reason: "restores the stamp from persisted metadata"},
 	},
 	Check: func(r *invariants.Run) {
-		producers := map[string]bool{}
+		producers := 0
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				switch node := n.(type) {
 				case *ast.AssignStmt:
 					for i, lhs := range node.Lhs {
 						if i < len(node.Rhs) && isOutVisualSelector(lhs) && assignsVisualCapture(node.Rhs[i]) {
-							producers[f.Rel] = true
+							producers++
 						}
 					}
 					for _, rhs := range node.Rhs {
@@ -139,11 +88,7 @@ var toolOutput = []invariants.Invariant{{
 				return true
 			})
 		}
-		for _, rel := range visualProducers {
-			if !producers[rel] {
-				r.ReportAt(r.GoFile(rel).Syntax().Pos(), rel, "no longer produces a VisualCapture")
-			}
-		}
+		r.Expect(producers, "tools that produce a VisualCapture")
 	},
 }}
 

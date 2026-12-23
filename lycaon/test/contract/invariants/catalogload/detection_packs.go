@@ -113,7 +113,6 @@ func eachRule(r *invariants.Run, visit func(p detectionpack.Pack, rule detection
 }
 
 var detectionPacks = []invariants.Invariant{{
-	// Every shipped rule is one the matcher supports.
 	Name:    "detection-pack-rules-are-supported",
 	Claim:   "Shipped detection packs may only declare supported rules.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "LoadEffectiveDetectionPacks")},
@@ -125,7 +124,6 @@ var detectionPacks = []invariants.Invariant{{
 		})
 	},
 }, {
-	// Provider CLI packs stay point-precise: no verbs_* axis shared by rules.
 	Name:    "provider-detection-packs-stay-point-precise",
 	Claim:   "Provider detections must avoid duplicate rules for a selector axis.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/security/host/detection-packs/aws-cli")},
@@ -152,8 +150,7 @@ var detectionPacks = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Authored levels are live: a credential mint is informational, and
-	// anything else escalates above low.
+	// A credential mint is informational; anything else escalates above low.
 	Name:    "detection-pack-levels-are-not-inert",
 	Claim:   "A detection rule level must activate the intended effect.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/detectionpack", "EffectFromTags")},
@@ -170,8 +167,6 @@ var detectionPacks = []invariants.Invariant{{
 		})
 	},
 }, {
-	// A rule with an effect class states exactly one place the effect lands,
-	// so it can raise a card.
 	Name:    "detection-pack-rules-are-gate-shaped",
 	Claim:   "Effect tags must designate exactly one local or external destination.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/detectionpack", "TagEffectExternal"), invariants.Decl("internal/detectionpack", "TagEffectLocal")},
@@ -207,8 +202,6 @@ var detectionPacks = []invariants.Invariant{{
 		})
 	},
 }, {
-	// Image lists name the program that acts, never a launcher or a secrets
-	// wrapper in front of it.
 	Name:    "detection-pack-images-name-no-launchers",
 	Claim:   "Detection images must exclude launcher wrappers.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/detectionpack", "LoadCatalog")},
@@ -223,7 +216,6 @@ var detectionPacks = []invariants.Invariant{{
 		})
 	},
 }, {
-	// An Image list naming one member of an equivalence class names them all.
 	Name:    "detection-pack-equivalence-classes-are-complete",
 	Claim:   "Each detection rule must include all members of an image class it selects.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/detectionpack", "Pack.Equivalents")},
@@ -248,7 +240,6 @@ var detectionPacks = []invariants.Invariant{{
 		})
 	},
 }, {
-	// Every isolation outcome and sandbox reject code has policy copy.
 	Name:    "sandbox-reject-codes-have-policy-copy",
 	Claim:   "Sandbox rejection codes must map to policy copy.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/isolation", "Outcomes")},

@@ -11,8 +11,6 @@ import (
 )
 
 var security = []invariants.Invariant{{
-	// Every protected settings file joined under the overlay directory is a
-	// registered basename, so the floor covers it.
 	Name:    "settings-overlay-basenames-are-registered",
 	Claim:   "Every protected settings file joined under the overlay directory is a registered basename, so the floor covers it.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/settingsoverlay", "SettingsOverlayBasenames")},
@@ -23,8 +21,7 @@ var security = []invariants.Invariant{{
 			{Pkg: "path/filepath", Name: "Join"},
 			{Pkg: "path", Name: "Join"},
 		}
-		dirs := []string{"internal/settings", "internal/mcp", "internal/llm", "internal/standingpatterns"}
-		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && contains(dirs, f.Dir) }, dirs...) {
+		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a join function value specifies no settings file"), func(call *ast.CallExpr, _ invariants.Identity) {
 				if len(call.Args) < 3 {
 					return
@@ -39,7 +36,6 @@ var security = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Capability preflight gates on Contract.Supports, never a tool name.
 	Name:    "capability-preflight-never-gates-on-a-tool-name",
 	Claim:   "Capability preflight gates on Contract.Supports, never a tool name.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/toolcontract")},
@@ -53,30 +49,24 @@ var security = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Equivalence classes document a pack; the matcher, selection and rule
-	// code never read them, so they cannot widen a match.
-	Name:  "detection-pack-matcher-ignores-equivalents",
-	Claim: "Equivalence classes document a pack and stay out of match selection so they cannot widen a match.",
-	Anchors: []invariants.Anchor{
-		invariants.Decl("internal/detectionpack", "Pack.Equivalents"),
-		invariants.GoPath("internal/detectionpack/matcher.go"),
-		invariants.GoPath("internal/detectionpack/selection.go"),
-		invariants.GoPath("internal/detectionpack/rule.go"),
+	Name:    "detection-pack-matcher-ignores-equivalents",
+	Claim:   "Equivalence classes document a pack and stay out of match selection so they cannot widen a match.",
+	Anchors: []invariants.Anchor{invariants.Decl("internal/detectionpack", "Pack.Equivalents")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/detectionpack/catalog.go", Reason: "declares, loads and checks the classes"},
+		{Key: "internal/detectionpack/import.go", Reason: "previews the classes of a pack that is being added"},
 	},
 	Check: func(r *invariants.Run) {
-		for _, rel := range []string{"internal/detectionpack/matcher.go", "internal/detectionpack/selection.go", "internal/detectionpack/rule.go"} {
-			f := r.GoFile(rel)
+		for _, f := range r.GoFiles(invariants.Production, "internal/detectionpack") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if id, ok := n.(*ast.Ident); ok && id.Name == "Equivalents" {
-					r.ReportAt(id.Pos(), f.Site(id.Pos()), "reads Equivalents")
+					r.ReportAt(id.Pos(), f.Rel, "reads Equivalents")
 				}
 				return true
 			})
 		}
 	},
 }, {
-	// Command matching belongs to detection packs and the human rule matcher;
-	// settings code adds no new command or argv pattern matching.
 	Name:    "settings-adds-no-command-matchers",
 	Claim:   "Command matching stays in detection packs and the human rule matcher so settings cannot create a second policy.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/settings", "MatchCommandPattern")},
@@ -127,8 +117,6 @@ func argLooksLikeCommandOrArgv(expr ast.Expr) bool {
 }
 
 var approvalMint = []invariants.Invariant{{
-	// A tool_approval checkpoint is minted on reviewed seams only, so one
-	// gate decides every interruption.
 	Name:    "approvals-have-one-mint-seam",
 	Claim:   "A tool_approval checkpoint is minted on reviewed seams only, so one gate decides every interruption.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/hitl", "CheckpointRequest"), invariants.Decl("pkg/api", "CheckpointKindToolApproval")},
@@ -170,8 +158,6 @@ var approvalMint = []invariants.Invariant{{
 var packageManagerWords = regexp.MustCompile(`(?i)(NPM_CONFIG|\bnpm\b|\bpnpm\b|\byarn\b|\bnpmrc\b|node_modules|\bcargo\b)`)
 
 var runnerNeutrality = []invariants.Invariant{{
-	// The command runner treats every program alike: no package-manager
-	// environment or classifier, in code or in comments that would guide one.
 	Name:    "exec-command-runner-has-no-package-manager-special-cases",
 	Claim:   "The command runner treats every program alike: no package-manager environment or classifier, in code or in comments that would guide one.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/exec"), invariants.Package("internal/hostcmd")},
@@ -188,12 +174,11 @@ var runnerNeutrality = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Sensitive-path classification resolves symlinks first, through
-	// (*sensitivepath.Catalog).ClassifyResolved.
 	Name:    "sensitive-path-classification-has-one-source",
-	Claim:   "Sensitive-path classification checks catalog descendants on a miss or fallback through (*sensitivepath.Catalog).ClassifyResolved.",
+	Claim:   "A path that may be a folder is classified through (*sensitivepath.Catalog).ClassifyResolved, which also finds the protected paths beneath it.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sensitivepath", "Catalog.ClassifyResolved")},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/packageexec/service.go:sensitiveProjectReads", Reason: "the walk passes only regular files, which hold nothing beneath them"},
 		{Key: "internal/sensitivepath/sensitivepath.go:ClassifyResolved", Reason: "classifies the resolved path and checks its descendants"},
 	},
 	Check: func(r *invariants.Run) {
@@ -214,8 +199,8 @@ var runnerNeutrality = []invariants.Invariant{{
 var trustChainHelperFlags = []string{"__confine-exec", "--profile-fd", "--"}
 
 var trustChain = []invariants.Invariant{{
-	// The confined launch pipeline has three inputs. A profile read from the
-	// environment, a staged file or an unknown flag would be a fourth.
+	// A profile read from the environment, a staged file or an unknown flag would
+	// be a fourth.
 	Name:    "trust-chain-has-closed-inputs",
 	Claim:   "The confined launch pipeline has three inputs.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "CommandWithLaunchMark"), invariants.Func("internal/confine", "runHelper")},

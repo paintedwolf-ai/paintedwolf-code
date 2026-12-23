@@ -63,6 +63,18 @@ func TestProductCatalogDemoSKUs(t *testing.T) {
 	}
 }
 
+// The loader skips this comparison when the registry file does not load.
+func TestAmbientWorkflowMatchesTheRegistry(t *testing.T) {
+	t.Parallel()
+	manifests, err := workflowfixture.LoadMergedWorkflowCatalog(t)
+	contractcheck.FailErr(t, "loadMergedWorkflowCatalog failed", err)
+	ref, err := workflowdef.LoadRegistryConfig(extpacks.Bundled(config.PlatformFlows))
+	contractcheck.FailErr(t, "load bundled workflow registry", err)
+	if err := workflowdef.ValidateAmbientAttachBijection(manifests, ref); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestOrchestratorImplRegistered(t *testing.T) {
 	t.Parallel()
 	agents := orchestration.NewMemoryAgentRegistry()

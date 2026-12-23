@@ -12,9 +12,6 @@ var readerFactsMethodTargets = []invariants.Identity{
 }
 
 var readerFacts = []invariants.Invariant{{
-	// Template variables are built by prompts.Vars, which rejects occurrence
-	// data that would shadow a reader fact. Reading the raw facts anywhere
-	// else renders a template without that check.
 	Name:    "prompt-vars-through-vars",
 	Claim:   "Template variables are built by prompts.Vars, which rejects occurrence data that would shadow a reader fact.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/prompts", "Vars"), invariants.Func("internal/prompts", "buildReaderFacts"), invariants.Decl("internal/prompts", "Reader.Facts"), invariants.Decl("internal/prompts", "ReaderPublisher.Project")},

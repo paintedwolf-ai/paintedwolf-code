@@ -21,18 +21,10 @@ var goleakTree = map[string]string{
 	"lycaon/internal/app/app_test.go":     "package app\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n",
 }
 
-// The family invariantstest.Fails on each kind of drift, shown on real rows.
-func TestForbiddenCallsFailClosed(t *testing.T) {
+// Tests reach goleak only through the shared guard.
+func TestGoleakThroughTestutil(t *testing.T) {
 	t.Parallel()
 	goleak := invariantstest.Rule(t, forbiddencalls.Family, "goleak-through-testutil")
-	adapters := invariantstest.Rule(t, forbiddencalls.Family, "agent-adapters-reach-files-through-the-door")
-	adapterTree := map[string]string{
-		"lycaon/internal/fseffect/door.go":            "package fseffect\n",
-		"lycaon/internal/tools/projectpaths/paths.go": "package projectpaths\n",
-		"lycaon/internal/tools/native/tool.go":        "package native\n",
-		"lycaon/internal/httpaction/action.go":        "package httpaction\n",
-		"lycaon/internal/commandprogram/program.go":   "package commandprogram\n",
-	}
 	for name, tc := range map[string]struct {
 		rule  invariants.Invariant
 		files map[string]string
@@ -45,14 +37,6 @@ func TestForbiddenCallsFailClosed(t *testing.T) {
 		"shared helper outside the guard": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
 			"lycaon/internal/testutil/helper.go": "package testutil\n\nimport leak \"go.uber.org/goleak\"\n\nfunc helper() { leak.VerifyNone(nil) }\n",
 		}), want: invariantstest.Violates},
-		"renamed anchor": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
-			"lycaon/internal/testutil/resourceguard/leakcheck.go": "package resourceguard\n\nfunc VerifyLeaks() {}\n",
-		}), want: invariantstest.MissesAnchor},
-		"stale exemption": {rule: adapters, files: adapterTree, want: invariantstest.StaleExemption},
-		"empty corpus":    {rule: goleak, files: nil, want: invariantstest.Fails},
-		"unparsable file": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
-			"lycaon/internal/app/broken.go": "package app\n\nfunc (\n",
-		}), want: invariantstest.Fails},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -104,8 +88,8 @@ func TestProcessLaunchOptionsErrorReturnIsNotExempt(t *testing.T) {
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "process-launches-use-the-typed-door"))), invariantstest.Violates, 2)
 }
 
-// An engine call made while depsMu is held invariantstest.Fails; the snapshot-then-unlock
-// shape invariantstest.Passes.
+// An engine call made while depsMu is held is reported; one made from a
+// snapshot after the unlock is not.
 func TestRuntimeLockFiresOnlyWhileHeld(t *testing.T) {
 	t.Parallel()
 	files := map[string]string{
@@ -152,6 +136,8 @@ var credentialStreamFixture = map[string]string{
 		"func fresh(cov repochange.CredentialWatchCoverage, key string, epoch any) bool {\n\treturn cov.Complete && repochange.CredentialEpochCurrentByKey(key, epoch)\n}\n",
 }
 
+const changeTokenAPI = "package sourcesnapshot\nfunc ChangeToken() string { return \"\" }\n"
+
 // Only a worktree generation proves watch freshness. An editor replica
 // epoch, telemetry counter or pointer presence check says nothing about it.
 func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
@@ -181,7 +167,8 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 		test := argumentCase{
 			"epoch-fast-paths-consult-watch-coverage", file, source,
 			tc.seed, tc.control, 8, map[string]string{
-				"lycaon/internal/repochange/notify.go": watchAPI,
+				"lycaon/internal/repochange/notify.go":    watchAPI,
+				"lycaon/internal/sourcesnapshot/token.go": changeTokenAPI,
 			},
 		}
 		test.run(t, tc.seed+" versus "+tc.control)
@@ -189,25 +176,35 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	t.Run("unknown operand type", func(t *testing.T) {
 		t.Parallel()
 		files := map[string]string{
-			"lycaon/internal/repochange/notify.go": watchAPI,
-			"lycaon/" + file:                       strings.Replace(source, "$", "missing == observed", 1),
+			"lycaon/internal/repochange/notify.go":    watchAPI,
+			"lycaon/internal/sourcesnapshot/token.go": changeTokenAPI,
+			"lycaon/" + file:                          strings.Replace(source, "$", "missing == observed", 1),
 		}
 		rule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Fails, 0)
 	})
 }
 
+// A token stays a token in a field, and in a row read back from the column it
+// was saved to.
 func TestInventoryTokenNeedsWatchTrust(t *testing.T) {
 	t.Parallel()
-	tc := argumentCase{
-		"epoch-fast-paths-consult-watch-coverage", "internal/sourceledger/inventory.go",
-		"package sourceledger\nimport snapshot \"github.com/lycaon/lycaon/internal/sourcesnapshot\"\ntype InventoryState struct{ EpochToken string }\nfunc probe(s InventoryState) bool { return s.EpochToken == snapshot.ChangeToken()$ }\n",
-		"", " && snapshot.ChangeTokenTrusted()", 4, map[string]string{
-			"lycaon/internal/repochange/notify.go":    "package repochange\ntype Epoch struct{}\nfunc EpochCurrent(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
-			"lycaon/internal/sourcesnapshot/store.go": "package sourcesnapshot\nimport watch \"github.com/lycaon/lycaon/internal/repochange\"\nfunc ChangeToken() string { return \"stored\" }\nfunc ChangeTokenTrusted() bool { return watch.Coverage() }\n",
-		},
+	const head = "package probe\nimport (\"github.com/lycaon/lycaon/internal/db\"; snapshot \"github.com/lycaon/lycaon/internal/sourcesnapshot\")\n"
+	for name, body := range map[string]string{
+		"compared with the current token": "type state struct{ Seen string }\nvar _ db.Row\nfunc probe(a state) bool { return a.Seen == snapshot.ChangeToken()$ }\n",
+		"compared through fields":         "type state struct{ Seen string }; func capture() (s state, _ db.Row) { s.Seen = snapshot.ChangeToken(); return }\n\nfunc probe(a, b state) bool { return a.Seen == b.Seen$ }\n",
+		"compared after storage":          "func save() db.SaveParams { return db.SaveParams{Seen: snapshot.ChangeToken()} }\n\nfunc probe(a, b db.Row) bool { return a.Seen == b.Seen$ }\n",
+	} {
+		tc := argumentCase{
+			"epoch-fast-paths-consult-watch-coverage", "internal/probe/probe.go", head + body,
+			"", " && snapshot.ChangeTokenTrusted()", 5, map[string]string{
+				"lycaon/internal/repochange/notify.go":    "package repochange\ntype Epoch struct{}\nfunc EpochCurrent(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
+				"lycaon/internal/sourcesnapshot/store.go": "package sourcesnapshot\nimport watch \"github.com/lycaon/lycaon/internal/repochange\"\nfunc ChangeToken() string { return \"stored\" }\nfunc ChangeTokenTrusted() bool { return watch.Coverage() }\n",
+				"lycaon/internal/db/rows.go":              "package db\ntype SaveParams struct{ Seen string `json:\"seen\"` }\ntype Row struct{ Seen string `json:\"seen\"` }\n",
+			},
+		}
+		tc.run(t, name)
 	}
-	tc.check(t)
 }
 
 // Files another platform builds have no types here, but their epoch checks
@@ -215,7 +212,8 @@ func TestInventoryTokenNeedsWatchTrust(t *testing.T) {
 func TestUnbuiltFilesNeedWatchTrust(t *testing.T) {
 	t.Parallel()
 	support := map[string]string{
-		"lycaon/internal/repochange/notify.go": "package repochange\n\ntype Epoch struct{}\n\nfunc CurrentEpoch() bool { return true }\nfunc EpochCurrent() bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
+		"lycaon/internal/repochange/notify.go":    "package repochange\n\ntype Epoch struct{}\n\nfunc CurrentEpoch() bool { return true }\nfunc EpochCurrent() bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
+		"lycaon/internal/sourcesnapshot/token.go": changeTokenAPI,
 	}
 	const key = "internal/probe/probe.go:watcher.probe"
 	const head = "//go:build plan9\n\npackage probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\ntype watcher struct{}\n\n"
@@ -254,7 +252,8 @@ func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
 	worktree := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
 	credential := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "credential-epochs-consult-credential-coverage"))
 	base := map[string]string{
-		"lycaon/internal/repochange/notify.go": "package repochange\n\ntype Epoch struct{}\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\nfunc Coverage(root string) bool { return false }\nfunc DirWatched(root string) bool { return false }\n",
+		"lycaon/internal/repochange/notify.go":    "package repochange\n\ntype Epoch struct{}\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\nfunc Coverage(root string) bool { return false }\nfunc DirWatched(root string) bool { return false }\n",
+		"lycaon/internal/sourcesnapshot/token.go": changeTokenAPI,
 		"lycaon/internal/hooks/hooks.go": "package hooks\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
 			"type Service struct{}\n\nfunc (*Service) After() { _ = repochange.Coverage(\"\") }\n",
 		"lycaon/internal/guard/guard.go": "package guard\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +

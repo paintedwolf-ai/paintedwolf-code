@@ -73,7 +73,6 @@ var processLaunch = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Every engine launch entry point routes through the protected broker.
 	Name:  "engine-launch-doors-route-through-the-broker",
 	Claim: "Every engine launch entry point routes through the protected broker.",
 	Anchors: []invariants.Anchor{

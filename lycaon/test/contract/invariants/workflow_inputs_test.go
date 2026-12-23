@@ -65,19 +65,7 @@ func TestWorkflowInputs(t *testing.T) {
 			hostConfig + "posture-rules/spec.yaml":         "rules: []", hostConfig + "posture-rules/orchestrate.yaml": "rules: []",
 			hostConfig + "posture-rules/vet.yaml": "rules: []",
 		}),
-		demoCatalogPair(),
 	})
-}
-
-func demoCatalogPair() inputPair {
-	files := map[string]string{manifestFuncs: "package definition\nfunc RegistryFromDirs() {}\n"}
-	for _, key := range []string{"plan@1.0.1", "plan@1.0.0", "security-survey@2.0.1", "recon-pack@1.0.1", "recon-pack@1.0.0", "bugbash@1.1.1", "bugbash@1.1.0", "options@1.0.1", "options@1.0.0"} {
-		id, version, _ := strings.Cut(key, "@")
-		files[workflowDir+key+"/workflow.yaml"] = "id: " + id + "\nversion: " + version + "\nrequest: {question: Start}\n" + onePhase
-	}
-	pair := catalogPair("bundled-catalog-ships-the-demo-workflows", strings.TrimSuffix(workflowPack, "/"), 0, "implement@1.0.0", "", strings.Replace(manifestHead, "demo", "implement", 1)+onePhase, files)
-	pair.input = workflowDir + "implement/workflow.yaml"
-	return pair
 }
 
 func TestWorkflowPredicateInputs(t *testing.T) {

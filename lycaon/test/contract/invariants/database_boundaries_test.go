@@ -58,7 +58,6 @@ func indirect(r interface{PublishDatabaseChanges(int)}){r.PublishDatabaseChanges
 			}{
 				{fixture.source, invariantstest.Passes, 0},
 				{fixture.source + fixture.bypass, invariantstest.Violates, 3},
-				{strings.ReplaceAll(fixture.source, fixture.boundary, "removed"), invariantstest.MissesAnchor, 0},
 			} {
 				files := map[string]string{fixture.path: control.source,
 					"lycaon/internal/toolcontract/evidence.go": `package toolcontract

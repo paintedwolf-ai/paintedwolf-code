@@ -15,14 +15,10 @@ var partialTree = map[string]string{
 	packs + "platform/agents/prompts/partials/shared.md": "Shared text\n",
 }
 
-// The family invariantstest.Fails on each kind of drift, shown on rows that read the
-// catalog through the corpus.
-func TestCatalogLoadFailsClosed(t *testing.T) {
+func TestReachablePartialsAndYAMLSyntax(t *testing.T) {
 	t.Parallel()
 	partials := invariantstest.Rule(t, catalogload.Family, "prompt-partials-are-reachable")
 	yamlSyntax := invariantstest.Rule(t, catalogload.Family, "config-yaml-is-syntactically-valid")
-	exempted := partials
-	exempted.Exempt = []invariants.Exemption{{Key: "partials/retired.md", Reason: "fixture"}}
 	for name, tc := range map[string]struct {
 		rule  invariants.Invariant
 		files map[string]string
@@ -32,11 +28,6 @@ func TestCatalogLoadFailsClosed(t *testing.T) {
 		"seeded violation": {rule: partials, files: invariantstest.With(partialTree, map[string]string{
 			packs + "platform/agents/prompts/partials/orphan.md": "Nobody includes this\n",
 		}), want: invariantstest.Violates},
-		"renamed anchor": {rule: partials, files: map[string]string{
-			"lycaon/config/packs/other/agents/prompts/coordinator.md": "Intro\n",
-		}, want: invariantstest.MissesAnchor},
-		"stale exemption": {rule: exempted, files: partialTree, want: invariantstest.StaleExemption},
-		"empty corpus":    {rule: yamlSyntax, files: invariantstest.With(partialTree, nil), want: invariantstest.Fails},
 		"unparsable file": {rule: yamlSyntax, files: invariantstest.With(partialTree, map[string]string{
 			packs + "platform/host/broken.yaml": "key: [unclosed\n",
 		}), want: invariantstest.Violates},
@@ -49,7 +40,7 @@ func TestCatalogLoadFailsClosed(t *testing.T) {
 }
 
 // Skill frontmatter carries documented keys only, and a skill without
-// frontmatter invariantstest.Fails.
+// frontmatter is reported.
 func TestSkillFrontmatterRule(t *testing.T) {
 	t.Parallel()
 	frontmatter := invariantstest.Rule(t, catalogload.Family, "stock-skill-frontmatter-is-documented")

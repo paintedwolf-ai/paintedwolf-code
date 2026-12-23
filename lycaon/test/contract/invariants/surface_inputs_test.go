@@ -18,7 +18,7 @@ func TestSurfaceInputs(t *testing.T) {
 			"lycaon/internal/coordinator/surface/label.go": "package surface\nfunc LoadCoordinatorSurfaceActivityLabel() {}\n",
 		}),
 		catalogPair("batch-phase-labels-twin-their-surfaces", "docs/openapi/vocab/CoordinatorBatchPhase.yaml", 4, "dispatch", batch+"Starting}", batch+"Dispatching}", map[string]string{
-			surfaces: "implement_dispatch: {activity_label: Dispatching}\nimplement_overlay_promote: {activity_label: Integrating}\nimplement_synthesis: {activity_label: Reporting}",
+			surfaces: "start: {activity_label: Dispatching}\ncombine: {activity_label: Integrating}\nreport: {activity_label: Reporting}",
 		}),
 		catalogPair("implement-surfaces-map-to-an-execution-mode-family", surfaces, 1, "implement_unknown", "implement_unknown: {execution_mode: unknown}", "implement_unknown: {execution_mode: orchestrate}", nil),
 		catalogPair("stock-skill-frontmatter-is-documented", platformPack+"skills/inspect/SKILL.md", 2, "title", "---\ntitle: Inspect\n---", "---\nname: Inspect\n---", nil),

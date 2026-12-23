@@ -13,8 +13,6 @@ import (
 )
 
 var guidanceEmission = []invariants.Invariant{{
-	// Agent feedback is emitted through registered hint codes and templates,
-	// never as inline prose.
 	Name:  "guidance-no-inline-emission",
 	Claim: "Agent feedback is emitted through registered hint codes and templates, never as inline prose.",
 	Anchors: []invariants.Anchor{
@@ -31,7 +29,6 @@ var guidanceEmission = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Tool envelope packages carry hints by registered code.
 	Name:    "tool-envelope-no-inline-hint-consts",
 	Claim:   "Tool envelope packages carry hints by registered code.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/guidance", "EnvelopeHintMessage")},
@@ -66,8 +63,6 @@ const catalogCopyWindow = 40
 var copyPlaceholderRE = regexp.MustCompile(`%[+\-# 0-9.]*[a-zA-Z]|\{\{.*?\}\}|\{%.*?%\}`)
 
 var catalogCopy = []invariants.Invariant{{
-	// Production Go renders catalog copy instead of restating it: nothing
-	// renders both, so two copies drift apart unnoticed.
 	Name:    "production-go-holds-no-catalog-copy",
 	Claim:   "Production Go renders catalog copy instead of restating it: nothing renders both, so two copies drift apart unnoticed.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs")},
@@ -152,7 +147,6 @@ func normalizeCopy(text string) string {
 
 // Host decisions read declared codes and typed fields, never prose.
 var prose = []invariants.Invariant{{
-	// The MCP CallTool error bridge reads the declared code field.
 	Name:    "mcp-error-bridge-reads-codes",
 	Claim:   "The MCP CallTool error bridge reads the declared code field.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/mcp/call_envelope.go")},
@@ -176,7 +170,6 @@ var userTextProbes = []string{"Contains", "HasPrefix", "HasSuffix", "EqualFold",
 var userTextParams = []string{"userPrompt", "userMessage", "message", "text"}
 
 var userText = []invariants.Invariant{{
-	// Errors are classified by sentinel and errors.Is, never by their text.
 	Name:    "no-error-text-parsing-in-coordinator-packages",
 	Claim:   "Errors are classified by sentinel and errors.Is, never by their text.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/session"), invariants.Package("internal/coordinator/loopwake"), invariants.Package("internal/workflow")},
@@ -214,7 +207,6 @@ var userText = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A string probe of the user's text never feeds a behavior sink.
 	Name:    "no-user-text-probe-to-behavior-sink",
 	Claim:   "A string probe of the user's text never feeds a behavior sink.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/session"), invariants.Package("internal/workflow")},

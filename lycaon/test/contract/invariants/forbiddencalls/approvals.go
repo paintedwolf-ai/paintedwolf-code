@@ -11,8 +11,6 @@ import (
 )
 
 var approvals = []invariants.Invariant{{
-	// The approval face is computed only by plan construction, refacing and
-	// the checkpoint wire projection.
 	Name:    "recommended-option-set-in-plan-construction",
 	Claim:   "The approval face is computed only by plan construction, refacing and the checkpoint wire projection.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/hitl", "ApprovalPlan.RecommendedOptionID")},
@@ -45,8 +43,6 @@ var approvals = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A posture reaches host code only through gate.ParsePosture or decoding,
-	// both of which refuse unknown tokens.
 	Name:    "approval-postures-come-from-the-parser",
 	Claim:   "A posture reaches host code only through gate.ParsePosture or decoding, both of which refuse unknown tokens.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/gate", "Posture"), invariants.Func("internal/gate", "ParsePosture")},
@@ -69,8 +65,6 @@ var approvals = []invariants.Invariant{{
 }}
 
 var concurrency = []invariants.Invariant{{
-	// Admission.deps is written by setDeps during a prompt turn while host
-	// wake paths read it, so reads go through loopDeps under depsMu.
 	Name:  "loop-admission-deps-read-through-accessor",
 	Claim: "Admission.deps is written by setDeps during a prompt turn while host wake paths read it, so reads go through loopDeps under depsMu.",
 	Anchors: []invariants.Anchor{
@@ -103,8 +97,6 @@ var concurrency = []invariants.Invariant{{
 }}
 
 var isolation = []invariants.Invariant{{
-	// Isolation codes come from the outcome registry, whose policy code
-	// values are generated from the catalog.
 	Name:    "isolation-codes-have-one-registry",
 	Claim:   "Isolation codes come from the outcome registry's constants.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/isolation/outcomes.go")},
@@ -122,10 +114,8 @@ var isolation = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Approval verdicts stay silent handling or a human ask; the control
-	// plane and human rules are the only hard denies.
 	Name:    "approval-plane-has-no-system-deny",
-	Claim:   "Approval verdicts stay silent handling or a human ask, the control plane and human rules are the only hard denies.",
+	Claim:   "Approval verdicts stay silent handling or a human ask; the control plane and human rules are the only hard denies.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/gate", "Verdict"), invariants.Decl("internal/hitl", "ApprovalResult.Denied")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/settings/rule_gate.go:deniedByRules", Reason: "a human policy rule denies"},
@@ -180,8 +170,6 @@ func trueField(lit *ast.CompositeLit, field string) bool {
 const bootRecoveryPkg = "github.com/lycaon/lycaon/internal/bootrecovery"
 
 var bootRecovery = []invariants.Invariant{{
-	// Startup recovery registers a bootrecovery.Entry: ordering and failure
-	// policy belong to the registry.
 	Name:    "startup-recovery-runs-through-the-registry",
 	Claim:   "Startup recovery registers a bootrecovery.Entry: ordering and failure policy belong to the registry.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/bootrecovery", "Entry")},
@@ -225,10 +213,8 @@ func insideEntry(r *invariants.Run, f *invariants.GoFile, stack []ast.Node) bool
 }
 
 var person = []invariants.Invariant{{
-	// Only admitted authorship falls back to the host's person; a decision
-	// uses people.Deciding and refuses without a caller.
 	Name:    "acting-fallback-only-for-admitted-authorship",
-	Claim:   "Only admitted authorship falls back to the host's person, a decision uses people.Deciding and refuses without a caller.",
+	Claim:   "Only admitted authorship falls back to the host's person; a decision uses people.Deciding and refuses without a caller.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/people", "Acting"), invariants.Func("internal/people", "Deciding")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/session/store:sqlSessions.CreateWithStatus", Reason: "a root chat the host opens belongs to the host's person"},
@@ -251,8 +237,6 @@ var person = []invariants.Invariant{{
 		}
 	},
 }, {
-	// State-changing routes register through registerV1Operation, which
-	// records the person action.
 	Name:  "state-changing-routes-record-the-person-action",
 	Claim: "State-changing routes register through registerV1Operation, which records the person action.",
 	Anchors: []invariants.Anchor{
@@ -287,7 +271,6 @@ var person = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Unauthenticated root operations bypass caller binding, so they read.
 	Name:    "root-operations-are-reads",
 	Claim:   "Unauthenticated root operations bypass caller binding, so they read.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/api", "registerRootOperation"), invariants.Decl("internal/api", "generatedOperation.Method")},

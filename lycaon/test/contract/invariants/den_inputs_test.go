@@ -21,6 +21,9 @@ label: "Projects"
 label: "Providers"
 label: "Notifications"
 label: "Secrets"
+export const GENERAL_SETTINGS_TABS: NavList = [
+  { id: "display", label: "Display" },
+];
 `
 	for _, tc := range []struct {
 		rule, file, key string
@@ -28,13 +31,17 @@ label: "Secrets"
 		input, bad, fix string
 	}{
 		{
-			"den-names-no-closeout-surface", "lycaon-den/src/progress.ts", "implement_synthesis", 2,
-			"// Progress\nexport const hidden = id === 'implement_synthesis'\n",
-			"id === 'implement_synthesis'", "progress.provisional_hidden",
+			"den-names-no-closeout-surface", "lycaon-den/src/progress.ts", "observe_synthesis", 2,
+			"// Progress\nexport const hidden = id === 'observe_synthesis'\n",
+			"observe_synthesis", "observe_plan",
 		},
 		{
 			"settings-pointers-name-real-sections", "docs/settings.md", "General → Colour", 2,
 			"Preferences\nSettings → General → Colour.\n", "Colour", "Display",
+		},
+		{
+			"settings-pointers-name-real-sections", "docs/settings.md", "Approvals → Saved", 1,
+			"Settings → Approvals → Saved.\n", "Saved", "When we ask",
 		},
 		{
 			"settings-pointers-name-real-sections", "lycaon/config/packs/help.yaml", "Settings → Generalized", 1,
@@ -44,7 +51,9 @@ label: "Secrets"
 		t.Run(tc.key, func(t *testing.T) {
 			rule := invariantstest.Rule(t, densource.Family, tc.rule)
 			files := map[string]string{
-				nav:                             model,
+				nav:                                      model,
+				hostConfig + "coordinator-surfaces.yaml": "observe_synthesis: {exit: report}\nobserve_plan: {exit: plan}\n",
+				"lycaon-den/src/settings/security/approvals-settings-copy.ts": "  tabAsk: \"When we ask\",\n",
 				"docs/settings.md":              "Preferences",
 				"lycaon/config/packs/help.yaml": "help: Preferences",
 			}
