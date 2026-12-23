@@ -292,10 +292,10 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		if catalogClean {
 			complete = (req.Admits == nil && req.AdmitsDir == nil) || len(admittedSet) == len(broadSet)
 		}
-		if (complete || req.AdmitsCacheKey != "") && currentProof(ctx, req, cleanIdx) == proof {
+		if complete && currentProof(ctx, req, cleanIdx) == proof {
 			store.recordCoverage(coverageSnapshot{
 				proof: proof, parserVersion: parserVersion, revision: revision, verifiedSeq: dirty.seq,
-				verifiedScope: req.Scope.Mask(), completeRoot: complete, admitsCacheKey: req.AdmitsCacheKey,
+				verifiedScope: req.Scope.Mask(),
 			})
 		}
 	}
