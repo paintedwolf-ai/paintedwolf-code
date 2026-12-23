@@ -575,6 +575,7 @@ func TestCredentialRootIdentityRevalidationAndConcurrentRootAddition(t *testing.
 		}))
 		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
+		repochangetest.Settle(t, rootDir)
 		testutil.FailErr(t, "initial admit", awaitCredentials(t.Context(), files))
 		cur, err := files.Current(t.Context(), "proj-1")
 		testutil.FailErr(t, "current while healthy", err)
