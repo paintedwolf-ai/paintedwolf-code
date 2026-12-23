@@ -283,6 +283,7 @@ func (a Policy) record(p *Plan, v Action) bool {
 					p.ThroughView[Object{alias, x}] = true
 				}
 			}
+			return true
 		}
 		if db == "" && v.Origin != "" && a.Objects[schema.CatalogSchema+"."+x].Kind == schema.Catalog {
 			return false

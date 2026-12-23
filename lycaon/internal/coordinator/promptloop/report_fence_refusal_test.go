@@ -214,7 +214,7 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	if obsMatch.facts == nil || obsMatch.facts.RejectData == nil {
 		t.Fatalf("missing reject data: %+v", obsMatch.facts)
 	}
-	data := obsMatch.facts.RejectData[guidance.InvestHandleNotObservedCode]
+	data := obsMatch.facts.RejectData[policycode.InvestHandleNotObserved.String()]
 	if data["citation_uncredited_reason"] != "aggregated" || data["citation_uncredited_query"] != directQuery {
 		t.Fatalf("associated reject data = %+v, want aggregated + directQuery", data)
 	}
@@ -222,7 +222,7 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	// Unavailable record authority with sqlite3 still offered fails closed (omits query).
 	obsUnbound, err := loop.Closeout.observeCloseoutReport(t.Context(), turn1Sess, nil, "implement_investigate", readMatch, false, unboundReach)
 	testutil.FailErr(t, "observe closeout with unbound authority", err)
-	unboundData := obsUnbound.facts.RejectData[guidance.InvestHandleNotObservedCode]
+	unboundData := obsUnbound.facts.RejectData[policycode.InvestHandleNotObserved.String()]
 	if unboundData["citation_uncredited_reason"] != "aggregated" || unboundData["citation_uncredited_query"] != nil {
 		t.Fatalf("unbound authority reject data = %+v, want reason only without query", unboundData)
 	}
@@ -230,7 +230,7 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	// With sqlite3 still offered but reader narrowed away from messages, omit direct query.
 	obsNarrowed, err := loop.Closeout.observeCloseoutReport(t.Context(), turn1Sess, nil, "implement_investigate", readMatch, false, narrowedReach)
 	testutil.FailErr(t, "observe closeout with narrowed reader", err)
-	narrowedData := obsNarrowed.facts.RejectData[guidance.InvestHandleNotObservedCode]
+	narrowedData := obsNarrowed.facts.RejectData[policycode.InvestHandleNotObserved.String()]
 	if narrowedData["citation_uncredited_reason"] != "aggregated" || narrowedData["citation_uncredited_query"] != nil {
 		t.Fatalf("narrowed reader reject data = %+v, want reason only without query", narrowedData)
 	}
@@ -240,7 +240,7 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		readOther := guidance.CloseoutRead{Draft: guidance.ParseCloseoutDraft("Observed ["+h+"].", guidance.DraftParseOptions(evidence.CitationRoots{}, evidence.InitLedger()))}
 		obsOther, err := loop.Closeout.observeCloseoutReport(t.Context(), turn1Sess, nil, "implement_investigate", readOther, false, authReach)
 		testutil.FailErr(t, "observe closeout with "+h, err)
-		otherData := obsOther.facts.RejectData[guidance.InvestHandleNotObservedCode]
+		otherData := obsOther.facts.RejectData[policycode.InvestHandleNotObserved.String()]
 		if _, hasReason := otherData["citation_uncredited_reason"]; hasReason {
 			t.Fatalf("unrelated %s should omit citation_uncredited_reason: %+v", h, otherData)
 		}
@@ -249,7 +249,7 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	// Later turn omits prior turn's uncredited reason.
 	obsLaterTurn, err := loop.Closeout.observeCloseoutReport(t.Context(), &api.Session{ID: sessID, CurrentTurn: 2}, nil, "implement_investigate", readMatch, false, authReach)
 	testutil.FailErr(t, "observe closeout in later turn", err)
-	laterData := obsLaterTurn.facts.RejectData[guidance.InvestHandleNotObservedCode]
+	laterData := obsLaterTurn.facts.RejectData[policycode.InvestHandleNotObserved.String()]
 	if _, hasReason := laterData["citation_uncredited_reason"]; hasReason {
 		t.Fatalf("later turn should omit prior turn citation_uncredited_reason: %+v", laterData)
 	}
