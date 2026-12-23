@@ -117,8 +117,6 @@ func (r *scriptedReads) deps() conditions.RegistryDeps {
 			return readValue(r, vocabulary.ReadsPlanProgress, []string{"step"})
 		},
 		Evidence:           r,
-		GroundingBlocked:   session(vocabulary.ReadsGrounding),
-		DoomLoopExceeded:   session(vocabulary.ReadsRepeatedCalls),
 		PlanCloseout:       session(vocabulary.ReadsPlanProgress),
 		SourceVerifyPassed: session(vocabulary.ReadsSourceCheck),
 		DeliveryReported: func(context.Context, string, string, string) (bool, error) {
@@ -140,11 +138,6 @@ func (r *scriptedReads) deps() conditions.RegistryDeps {
 		},
 		BlueprintContent: func(context.Context, string, string) (string, error) {
 			return readValue(r, vocabulary.ReadsBlueprint, "plan")
-		},
-		// The app binds only the file reader above.
-		BlueprintGet: func(context.Context, string) (*api.Blueprint, error) {
-			r.seen |= vocabulary.ReadsBlueprint
-			return nil, nil
 		},
 	}
 }
@@ -183,19 +176,12 @@ func TestConditionsDeclareTheirReads(t *testing.T) {
 	testutil.FailErr(t, "build conditions", err)
 	testutil.FailErr(t, "add rule conditions", rules.RegisterRuleConditions(reg))
 
-	variables := []map[string]any{
-		{},
-		{
-			"gates":          map[string]any{"human_approval": true},
-			"worker_cycle":   map[string]any{"evaluating": true, "summary_status": string(api.WorkerSummaryStatusComplete)},
-			"human_approval": map[string]any{"issued": true, "ready": true, "blueprint_path": "plan.md", "blueprint_hash": "hash"},
-		},
-	}
+	variables := namedVariables(t)
 	var covered vocabulary.Reads
 	for declaration, ids := range conditionIDs(reg) {
 		var read vocabulary.Reads
 		for _, id := range ids {
-			for _, vars := range variables {
+			for _, vars := range variables.sets(id, "work") {
 				for more := true; more; more = reads.advance() {
 					reads.begin()
 					held, err := reg.Evaluate(id, conditions.EvalContext{

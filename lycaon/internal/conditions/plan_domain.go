@@ -129,12 +129,6 @@ func planContent(ctx EvalContext, deps RegistryDeps) (string, bool, error) {
 			return c, true, nil
 		}
 	}
-	if deps.BlueprintGet != nil && path != "" {
-		p, err := deps.BlueprintGet(ctx.Ctx, path)
-		if err == nil && p != nil && strings.TrimSpace(p.Content) != "" {
-			return p.Content, true, nil
-		}
-	}
 	return "", false, nil
 }
 
@@ -166,19 +160,10 @@ func planTechnicallyReady(ctx EvalContext, deps RegistryDeps) (bool, error) {
 }
 
 func implementWorkflowReady(ctx EvalContext, deps RegistryDeps) (bool, error) {
-	if !gatePassedInVars(ctx.Vars, "human_approval") {
+	if !gateSatisfiedInVars(ctx.Vars, "human_approval") {
 		return false, nil
 	}
 	return planTechnicallyReady(ctx, deps)
-}
-
-func gatePassedInVars(vars map[string]any, gate string) bool {
-	gates, _ := vars["gates"].(map[string]any)
-	if gates == nil {
-		return false
-	}
-	ok, _ := gates[gate].(bool)
-	return ok
 }
 
 func researchSatisfied(ctx EvalContext, deps RegistryDeps) (bool, error) {
@@ -188,7 +173,7 @@ func researchSatisfied(ctx EvalContext, deps RegistryDeps) (bool, error) {
 	if BoolVar(ctx.Vars, "research_satisfied") {
 		return true, nil
 	}
-	if gatePassedInVars(ctx.Vars, "research_satisfied") {
+	if gateSatisfiedInVars(ctx.Vars, "research_satisfied") {
 		return true, nil
 	}
 	text, ok, err := planContent(ctx, deps)
