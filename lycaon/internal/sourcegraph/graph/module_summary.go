@@ -98,6 +98,8 @@ func (s *fileSites) leave(reason string) {
 // exports and sites.
 type fileSummary struct {
 	context string
+	// work is the most a statement held at once to build this summary.
+	work    int64
 	exports fileExports
 	sites   fileSites
 }
@@ -317,15 +319,25 @@ func (s *Source) readSummaryHit(ctx context.Context, k key, layout sourceLayout)
 	c.stats.ModulePinned++
 	c.stats.ModulePinnedPeak = max(c.stats.ModulePinnedPeak, c.stats.ModulePinned)
 	c.mu.Unlock()
-	if s.transient != nil {
-		release, err := s.transient.Reserve(ctx, k.root, scratchBytes(k.file.Size, e.module.sites.nodes))
-		if err != nil {
-			c.unpin(e)
-			return nil, true, err
-		}
-		release()
+	if err := s.admitSummary(ctx, e); err != nil {
+		c.unpin(e)
+		return nil, true, err
 	}
 	return e, true, nil
+}
+
+// admitSummary asks this statement's account for what building e takes, so
+// which files a statement keeps never depends on when or by whom e was built.
+func (s *Source) admitSummary(ctx context.Context, e *entry) error {
+	if s.transient == nil {
+		return nil
+	}
+	release, err := s.transient.Reserve(ctx, s.id.RootID, e.module.work)
+	if err != nil {
+		return err
+	}
+	release()
+	return nil
 }
 
 func (s *Source) readSummaryPass(ctx context.Context, k key, layout sourceLayout, pass2 bool) (*entry, error) {
@@ -338,13 +350,15 @@ func (s *Source) readSummaryPass(ctx context.Context, k key, layout sourceLayout
 	if err != nil {
 		return nil, err
 	}
-	free, err := c.reserveTransient(ctx, k.root, demand{"calls": true}.estimate(body.data), s.transient)
+	analysis := demand{"calls": true}.estimate(body.data)
+	free, err := c.reserveTransient(ctx, k.root, analysis, s.transient)
 	if err != nil {
 		c.unpin(body)
 		return nil, err
 	}
 	m, err := summarize(ctx, body.data, layout)
 	free()
+	scratch := body.data.scratch
 	c.unpin(body)
 	if err != nil {
 		return nil, err
@@ -352,6 +366,7 @@ func (s *Source) readSummaryPass(ctx context.Context, k key, layout sourceLayout
 	if m.exports.file.Digest != k.file.Digest || m.exports.file.Size != k.file.Size {
 		return nil, errSourceChanged
 	}
+	m.work = max(scratch, analysis)
 	nodes, size := m.sites.nodes, m.exports.file.Size
 	if nodes < 0 || size < 0 {
 		return nil, ErrLimit

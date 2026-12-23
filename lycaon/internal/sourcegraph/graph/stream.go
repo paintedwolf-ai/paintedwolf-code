@@ -95,6 +95,14 @@ func (p *pass1Stream) receive(ctx context.Context) error {
 	p.pending = p.pending[1:]
 	p.scratch -= job.scratch
 	r := <-job.result
+	if r.err == nil && p.workers > 1 {
+		// This file was read before the exports of the files ahead of it were
+		// charged. Admit it as a read made now would be.
+		if err := p.s.admitSummary(ctx, r.e); err != nil {
+			p.s.cache.unpin(r.e)
+			r = acquired{err: err}
+		}
+	}
 	if errors.Is(r.err, ErrLimit) && p.workers > 1 {
 		p.workers = 1
 		files := p.releasePending()
