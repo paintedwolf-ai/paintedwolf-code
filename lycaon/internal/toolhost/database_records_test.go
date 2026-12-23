@@ -413,6 +413,8 @@ with sqlite3.connect(dbdir / "records.db") as rec:
     rec.execute("CREATE TEMP TABLE t(x)")
     rec.execute("INSERT INTO t VALUES (7)")
     assert rec.execute("SELECT x FROM t").fetchone() == (7,)
+    # The INSERT opened a transaction, and ATTACH needs none open.
+    rec.commit()
     rec.execute("ATTACH DATABASE ? AS mainroot", (str(dbdir / "root.db"),))
     assert rec.execute("SELECT count(*) FROM mainroot.saved_calls").fetchone() == (1,)
     rec.execute("DETACH DATABASE mainroot")
