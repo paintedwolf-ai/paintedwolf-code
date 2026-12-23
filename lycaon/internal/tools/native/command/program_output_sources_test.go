@@ -1018,6 +1018,43 @@ func collectBoundedAreaRead(ctx context.Context, in areaReadInput) (guidance.Sou
 	return collectAreaDiskMetadata(ctx, in, lang, declaredCallables), parsed
 }
 
+// Wherever the budget ends in a listing, its counts are the folder's or unknown.
+func TestAreaCountsAreExactOrUnknown(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const files = 3
+	for i := range files {
+		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, fmt.Sprintf("file_%d.txt", i)), []byte("text\n"), 0o600))
+	}
+	for stopAt := 1; stopAt <= files+1; stopAt++ {
+		t.Run(fmt.Sprintf("budget ends in check %d", stopAt), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				nav := &guidance.SourceNavObservation{}
+				checks := 0
+				collectOptionalAreaReadWithAllow(t.Context(), nav, areaReadInput{
+					rootID: "r1", viewRoot: root, viewID: "primary", dirRel: ".", fileRel: "file_0.txt", revision: "rev",
+					firstLine: 1, lastLine: 1, captured: []byte("text\n"), allowDiskMetadata: true,
+				}, "", []string{"Declared"}, func(ctx context.Context, _ string) bool {
+					if checks++; checks == stopAt {
+						<-ctx.Done()
+					}
+					return ctx.Err() == nil
+				})
+				if len(nav.AreaReads) != 1 {
+					t.Fatalf("area reads = %+v, want one", nav.AreaReads)
+				}
+				area := nav.AreaReads[0]
+				if listed := stopAt > files; area.CountsKnown != listed {
+					t.Fatalf("counts known = %t with the listing complete = %t", area.CountsKnown, listed)
+				}
+				if area.CountsKnown && area.DirectFiles != files || !area.CountsKnown && (area.DirectFiles != 0 || len(area.SampleNames) != 0) {
+					t.Fatalf("a folder of %d files is reported as %+v", files, area)
+				}
+			})
+		})
+	}
+}
+
 func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, checkRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan)
