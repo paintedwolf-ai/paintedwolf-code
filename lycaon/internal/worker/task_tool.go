@@ -192,7 +192,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			return "", err
 		}
 		task.ID = enqueuedID
-		workerName, err := startWorkerRound(ctx, deps, tctx, task, &created, subject)
+		started, err := startWorkerRound(ctx, deps, tctx, task, &created, subject)
 		if err != nil {
 			return "", err
 		}
@@ -212,7 +212,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err := deps.Queue.ReleaseAdmitted(ctx, task.ID); err != nil {
 			return "", err
 		}
-		return taskEnqueueOutput(tctx, projScope, task, workerName, reviewedStoppedWorker)
+		return taskEnqueueOutput(tctx, projScope, task, started, reviewedStoppedWorker)
 	})
 }
 
@@ -238,13 +238,13 @@ func taskIncludesLinkedCheckout(tctx tools.ToolContext, scope project.ProjectSco
 	return false
 }
 
-func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask, worker, reviewedStoppedWorker string) (string, error) {
+func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask, worker workerrecords.WorkerReceipt, reviewedStoppedWorker string) (string, error) {
 	jobID, childSessionID, agentType := task.ID, task.ChildSessionID, task.AgentType
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = jobID
 		tctx.Effects.Out.Dispatch = &api.WorkerDispatch{
-			WorkerID: jobID, ChildSessionID: childSessionID, AgentType: agentType,
-			Label: workeridentity.DisplayLabel(worker, agentType, workeridentity.WorkspaceKey(scope.ProjectID, task.WorkerRecordID, jobID)),
+			WorkerID: jobID, WorkerRecordID: worker.WorkerID, ChildSessionID: childSessionID, AgentType: agentType,
+			Label: workeridentity.DisplayLabel(worker.Name, agentType, workeridentity.WorkspaceKey(scope.ProjectID, worker.WorkerID, jobID)),
 		}
 	}
 	taskToolLog.Info("task enqueued",
@@ -256,7 +256,7 @@ func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task 
 	)
 
 	out := map[string]any{
-		"worker":             worker,
+		"worker":             worker.Name,
 		"agent_type":         agentType,
 		"status":             "enqueued",
 		"scope_mode":         task.EffectiveScope().Mode,

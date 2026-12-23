@@ -420,6 +420,10 @@ components:
         worker_id:
           type: string
           format: uuid
+        worker_record_id:
+          type: string
+          format: uuid
+          description: Durable worker record identity. Older stored dispatches may omit it.
         label:
           type: string
           description: Roster display label at dispatch. Older stored dispatches may omit it.

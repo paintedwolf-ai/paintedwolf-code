@@ -1,5 +1,6 @@
 import type {
   WorkerHistoryMessage,
+  WorkerHistoryResponse,
   WorkerHistoryRound,
   WorkerMessageReadState,
   WorkerMessageSenderRole,
@@ -16,6 +17,7 @@ import {
   WORKER_MESSAGE_SENDER_ROLE,
   WORKER_REPLY_STATE,
   WORKER_ROUND_STARTED_BY,
+  WORKER_STATE,
 } from "../../api/vocab.generated.ts";
 
 export const WORKER_HISTORY_PAGE_LIMIT = 20;
@@ -86,6 +88,18 @@ export function mergeWorkerHistoryRounds(
 
 export function workerRoundDisposition(round: WorkerHistoryRound): WorkerDispositionBadge | undefined {
   return workerDispositionPresentation(round);
+}
+
+/** Says how far the worker may go without its coordinator; a closed worker goes nowhere. */
+export function workerResultsAheadLabel(
+  history: Pick<WorkerHistoryResponse, "state" | "results_ahead"> | undefined,
+): string | undefined {
+  const ahead = history?.results_ahead;
+  if (ahead === undefined || history?.state === WORKER_STATE.CLOSED) return undefined;
+  if (ahead === 0) return "Waits for the coordinator after each result";
+  return ahead === 1
+    ? "Can continue on its own while up to 1 result waits for the coordinator"
+    : `Can continue on its own while up to ${ahead} results wait for the coordinator`;
 }
 
 /** Names a round the worker started by itself; the coordinator's own rounds carry no label. */

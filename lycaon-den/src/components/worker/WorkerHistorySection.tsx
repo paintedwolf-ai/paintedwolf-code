@@ -21,6 +21,7 @@ import {
   resolveHistoryFocusElement,
   workerHistorySectionId,
   workerHistorySenderLabel,
+  workerResultsAheadLabel,
   workerMessageReadStateLabel,
   workerReplyStateLabel,
   workerRoundDisposition,
@@ -53,7 +54,7 @@ export function WorkerHistorySection(props: {
 }) {
   const [rounds, setRounds] = createSignal<WorkerHistoryRound[]>([]);
   const [messages, setMessages] = createSignal<WorkerHistoryMessage[]>([]);
-  const [resultsAhead, setResultsAhead] = createSignal<number | undefined>();
+  const [resultsAheadLabel, setResultsAheadLabel] = createSignal<string | undefined>();
   const [before, setBefore] = createSignal<number | undefined>();
   const [beforeRound, setBeforeRound] = createSignal<number | undefined>();
   const [loading, setLoading] = createSignal(false);
@@ -117,7 +118,7 @@ export function WorkerHistorySection(props: {
       setRounds([]);
       props.onRoundsChange?.([]);
       props.onBriefChange?.(undefined);
-      setResultsAhead(undefined);
+      setResultsAheadLabel(undefined);
       setMessages([]);
       setBefore(undefined);
       setBeforeRound(undefined);
@@ -143,7 +144,7 @@ export function WorkerHistorySection(props: {
         appliedRevision = revision;
         appliedRounds = true;
         props.onBriefChange?.(page.brief);
-        setResultsAhead(page.results_ahead);
+        setResultsAheadLabel(workerResultsAheadLabel(page));
         setRounds((prev) => {
           const next = mergeWorkerHistoryRounds(resetRounds ? [] : prev, page.rounds ?? []);
           props.onRoundsChange?.(next);
@@ -261,12 +262,8 @@ export function WorkerHistorySection(props: {
         }}
         onSelect={props.onSelect}
       >
-      <Show when={resultsAhead() !== undefined}>
-        <div class="den-worker-history-meta">
-          <span class="den-worker-fact-badge" data-testid="worker-results-ahead">
-            Results ahead: {resultsAhead()}
-          </span>
-        </div>
+      <Show when={resultsAheadLabel()}>
+        {(label) => <p class="den-worker-history-body" data-testid="worker-results-ahead">{label()}</p>}
       </Show>
       <Show when={hasMoreEarlier()}>
         <button

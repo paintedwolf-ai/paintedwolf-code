@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -79,11 +80,50 @@ func TestStopLeavesNothingOfTheWorkerToRun(t *testing.T) {
 				if !slices.Contains(summary.UnaccountedJobs, open) {
 					t.Fatalf("unaccounted jobs = %v, want %s: the coordinator did not ask for this stop", summary.UnaccountedJobs, open)
 				}
-				if rec := h.env.stopWorker(h.worker.WorkerID); rec.Code != http.StatusConflict {
-					t.Fatalf("stop of a stopped worker = %d, want %d: %s", rec.Code, http.StatusConflict, rec.Body.String())
+				if rec := h.env.stopWorker(h.worker.WorkerID); rec.Code != http.StatusAccepted {
+					t.Fatalf("stop of a stopped worker = %d, want %d: %s", rec.Code, http.StatusAccepted, rec.Body.String())
 				}
 			})
 		}
+	}
+}
+
+// A person stops a worker by its record, so no unfinished row may lack one.
+func TestAJobIsShownOnceItIsAWorkersRound(t *testing.T) {
+	env := newWorkerHistoryTestEnv(t)
+	h := newRoundHistory(t, env, "scout")
+	jobID := uuid.NewString()
+	_, err := env.queue.Enqueue(t.Context(), wire.WorkerTask{
+		ID: jobID, ProjectID: env.projectID, ParentSessionID: env.sessionID, ChildSessionID: h.childID,
+		AgentType: "implementer", ExecutionTarget: wire.ExecutionTargetLocal, Status: wire.WorkerStatusHeld,
+		Prompt: "Deliver in parts", Brief: "Deliver in parts", Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead},
+	})
+	testutil.FailErr(t, "enqueue", err)
+	shown := func() []wire.WorkerTask {
+		page, err := env.queue.ListSessionPage(t.Context(), worker.SessionPageQuery{
+			ProjectID: env.projectID, SessionID: env.sessionID, Limit: 10,
+		})
+		testutil.FailErr(t, "list workers", err)
+		return slices.DeleteFunc(page.Workers, func(row wire.WorkerTask) bool { return row.ID != jobID })
+	}
+	if rows := shown(); len(rows) != 0 {
+		t.Fatalf("shown before its round is recorded: %+v", rows)
+	}
+	_, err = env.records.AdmitRound(t.Context(), h.coord, workerrecords.Op{ID: uuid.NewString()}, h.worker.WorkerID, workerrecords.RoundSpec{
+		JobID: jobID, StartedBy: wire.WorkerRoundStartedByDispatch, ExecutionTarget: string(wire.ExecutionTargetLocal),
+	})
+	testutil.FailErr(t, "admit round", err)
+	testutil.FailErr(t, "release", env.queue.ReleaseAdmitted(t.Context(), jobID))
+	rows := shown()
+	if len(rows) != 1 || rows[0].WorkerRecordID != h.worker.WorkerID {
+		t.Fatalf("shown = %+v, want one row naming worker %s", rows, h.worker.WorkerID)
+	}
+	var announced, unnamed int
+	testutil.FailErr(t, "announced", env.sqlDB.QueryRowContext(t.Context(),
+		"SELECT count(*), coalesce(sum(instr(data_json, ?) = 0), 0) FROM event_outbox WHERE topic = 'worker' AND instr(data_json, ?) > 0",
+		h.worker.WorkerID, jobID).Scan(&announced, &unnamed))
+	if announced == 0 || unnamed != 0 {
+		t.Fatalf("%d events announced the job, %d without its worker", announced, unnamed)
 	}
 }
 
