@@ -66,7 +66,7 @@ func NewExportFailure(dest string, err error) ExportOutcome {
 	return ExportOutcome{
 		Destination: dest,
 		Succeeded:   false,
-		ErrorCode:   ErrorCode(err),
+		ErrorCode:   ErrorCode(err).String(),
 		ErrorDetail: detail,
 	}
 }

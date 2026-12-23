@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
@@ -31,13 +32,13 @@ func TestNoteLinkDeliveredRejectsStubsClippedPointersAndOutputMatches(t *testing
 
 	factsRead := guidance.ToolResultFacts{
 		Outcome:  api.ToolResultOutcomeCompleted,
-		Codes:    []string{sourcenav.PolicyReadContext},
-		Rendered: []string{sourcenav.PolicyReadContext},
+		Codes:    []policycode.Code{policycode.SourceReadContext},
+		Rendered: []policycode.Code{policycode.SourceReadContext},
 	}
 	factsWrite := guidance.ToolResultFacts{
 		Outcome:  api.ToolResultOutcomeCompleted,
-		Codes:    []string{sourcenav.PolicyWriteCalls},
-		Rendered: []string{sourcenav.PolicyWriteCalls},
+		Codes:    []policycode.Code{policycode.SourceWriteCalls},
+		Rendered: []policycode.Code{policycode.SourceWriteCalls},
 	}
 
 	// 1. Replaced overflow/screening stub without original summary must NOT earn dedup credit (even with Pointer == "").
@@ -101,8 +102,8 @@ func TestSettleSourceNavigationRetainsVerifiedLinesWhenNoteSuppressed(t *testing
 	facts := guidance.ToolResultFacts{
 		Outcome:         api.ToolResultOutcomeCompleted,
 		ContentReplaced: false,
-		Codes:           []string{sourcenav.PolicyReadContext},
-		Rendered:        []string{sourcenav.PolicyReadContext},
+		Codes:           []policycode.Code{policycode.SourceReadContext},
+		Rendered:        []policycode.Code{policycode.SourceReadContext},
 	}
 	out := "func Outer() {\n\ta := 1"
 	stubDelivered := out + "\n>>> Tool feedback\nAdvisory omitted.\nCode: SOURCE_READ_CONTEXT"

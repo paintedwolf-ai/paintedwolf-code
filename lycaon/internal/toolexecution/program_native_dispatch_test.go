@@ -513,7 +513,7 @@ func TestNativeOwnerFailuresSettleWithTheirOwnResultOrACode(t *testing.T) {
 		{"untyped", errors.New("owner store unavailable"), failed, policycode.Code{}, policycode.ToolOwnerFailed},
 		{"wrapped untyped", fmt.Errorf("read source: %w", errors.New("store closed")), failed, policycode.Code{}, policycode.ToolOwnerFailed},
 		{"confinement", fmt.Errorf("document core confinement: %w", confine.RequireApplied(false)), failed, policycode.ConfinementUnavailable, policycode.ConfinementUnavailable},
-		{"typed refusal", typed, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: typed.Code, EffectCertainty: toolcontract.NoEffect}, typed.Code, typed.Code},
+		{"typed refusal", typed, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: typed.Code, EffectCertainty: toolcontract.EffectNone}, typed.Code, typed.Code},
 		{"domain failure", domainOwnerFailure{domain}, domain, policycode.Code{}, policycode.Code{}},
 		{"consumer closed", fmt.Errorf("write stdout: %w", commandprogram.ErrConsumerClosed), toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectAttempted}, policycode.Code{}, policycode.Code{}},
 		{"interrupted", context.Canceled, toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, policycode.Code{}, policycode.Code{}},
@@ -696,7 +696,7 @@ func TestInvokeNativeEvaluatesProjectRulesBeforeOwner(t *testing.T) {
 	if tr := toolrejection.AsToolReject(err); tr == nil || tr.Code != projectDenyCode {
 		t.Fatalf("InvokeNative err = %v, want PROJECT_DENY_WRITE", err)
 	}
-	if res.Producer.Terminal != toolcontract.ProducerRefused || res.Producer.StopCode != "PROJECT_DENY_WRITE" || res.Producer.EffectCertainty != toolcontract.NoEffect {
+	if res.Producer.Terminal != toolcontract.ProducerRefused || res.Producer.StopCode != projectDenyCode || res.Producer.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("unexpected producer result: %+v", res.Producer)
 	}
 
@@ -716,7 +716,7 @@ func TestInvokeNativeEvaluatesProjectRulesBeforeOwner(t *testing.T) {
 				Operation: readBound,
 				InvokeOwner: func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					ownerInvoked = true
-					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 				},
 			}, nil
 		},

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -17,6 +19,7 @@ import (
 // exact target path (including legal leading/trailing spaces), and CommandMutation
 // semantics, while workspace reads and @scratch writes remain allowed.
 func TestPythonSessionPolicyEnforcesProjectWriteRules(t *testing.T) {
+	denyWrite := policycodetest.Declare(t, "PROJECT_DENY_WRITE")
 	reg := conditions.NewRegistry()
 	if err := conditions.RegisterCoreConditions(reg, conditions.CoreDeps{}); err != nil {
 		t.Fatalf("register core conditions: %v", err)
@@ -40,7 +43,7 @@ func TestPythonSessionPolicyEnforcesProjectWriteRules(t *testing.T) {
 				}
 				if isWrite {
 					return &toolrejection.ToolReject{
-						Code: "PROJECT_DENY_WRITE",
+						Code: denyWrite,
 						Data: map[string]any{"rule": "deny_write"},
 					}
 				}
@@ -84,14 +87,14 @@ func TestPythonSessionPolicyEnforcesProjectWriteRules(t *testing.T) {
 				t.Fatalf("recorded reached effect = %+v, want initiating=%q exact target=%q mutation", seen, initiatingTool, exactSpacePath)
 			}
 			gotReject := capture.get()
-			if gotReject == nil || gotReject.Code != "PROJECT_DENY_WRITE" {
+			if gotReject == nil || gotReject.Code != denyWrite {
 				t.Fatalf("captured rule rejection = %+v, want PROJECT_DENY_WRITE", gotReject)
 			}
 			merged := mergePythonRuleRejection(&toolrejection.ToolReject{
 				Code: policycode.CommandEffectNotAllowed,
 				Data: map[string]any{"prior_completed_effects": 0},
 			}, gotReject)
-			if merged.Code != "PROJECT_DENY_WRITE" || merged.Data["stopped_operation"] != "workspace publication" || merged.Data["prior_completed_effects"] != 0 {
+			if merged.Code != denyWrite || merged.Data["stopped_operation"] != "workspace publication" || merged.Data["prior_completed_effects"] != 0 {
 				t.Fatalf("merged terminal reject = %+v", merged)
 			}
 		})

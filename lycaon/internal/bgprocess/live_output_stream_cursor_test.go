@@ -26,7 +26,7 @@ func TestLiveOutputCatalogSecretSplitAndCursorLeafCompleteness(t *testing.T) {
 	// - redaction changing byte count with exact raw VisibleEnd coordinate mapping,
 	// - independent leaf completeness (output.txt vs network.jsonl).
 	const overlap = 96
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher bundled", err)
 	matcher.SetScreenWindow(1024, overlap)
 	managedSecret := "pw_synth_encoded_secret_stream_xyz"
@@ -154,19 +154,8 @@ func TestLiveOutputInteriorLiteralRuleAcrossJobAndTerminalGenerations(t *testing
 	t.Parallel()
 
 	const overlap = 96
-	ruleDir := t.TempDir()
-	ruleYAML := strings.Join([]string{
-		"id: synth_interior_literal",
-		"title: Synthetic Interior Literal Token",
-		"severity: high",
-		`regex: '[A-Za-z0-9]{12}_TAILMARK_[A-Za-z0-9]{8}'`,
-		"keywords:",
-		"  - _tailmark_",
-	}, "\n") + "\n"
-	testutil.FailErr(t, "write local rule", os.WriteFile(filepath.Join(ruleDir, "synth_interior_literal.yaml"), []byte(ruleYAML), 0o600))
-
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled(), secretmatch.Dir(ruleDir))
-	testutil.FailErr(t, "BuildMatcher with interior-literal rule", err)
+	matcher, err := secretmatch.BuildMatcher()
+	testutil.FailErr(t, "BuildMatcher bundled", err)
 	matcher.SetScreenWindow(1024, overlap)
 
 	outDir := t.TempDir()
@@ -177,10 +166,10 @@ func TestLiveOutputInteriorLiteralRuleAcrossJobAndTerminalGenerations(t *testing
 	reg := newTestLiveReg(4096, sink, captureprojection.New(matcher, nil))
 	ctx := t.Context()
 
-	// Secret whose required keyword (_TAILMARK_) occurs AFTER 12 sensitive bytes.
+	// A Terraform token: its required keyword occurs AFTER 12 sensitive bytes.
 	secretLead := "AbCdEf123456"
-	secretMid := "_TAILMARK_"
-	secretTail := "9876ZyXw"
+	secretMid := ".atlasv1."
+	secretTail := "qRsT4wY6zA1cD3eF5aH7iJ0kLmN8oPqR" + "2sT5uV7wX9yZ1aB3cD6eF8aB9c0d"
 	fullSecret := secretLead + secretMid + secretTail
 
 	for _, tc := range []struct {
@@ -215,13 +204,13 @@ func TestLiveOutputInteriorLiteralRuleAcrossJobAndTerminalGenerations(t *testing
 				t.Fatalf("gen1 leaked sensitive prefix before required literal: %q", string(gen1))
 			}
 
-			// Gen 2: split THROUGH the required literal ("_TAIL").
+			// Gen 2: split THROUGH the required literal (".atla").
 			// Neither secretLead nor partial literal may leak.
 			proc.buffer.Append("stdout", []byte(secretLead[10:]+secretMid[:5]))
 			testutil.FailErr(t, "gen 2 through literal", reg.Output.publishLiveOutput(ctx, proc, false))
 			gen2, err := os.ReadFile(dataPath)
 			testutil.FailErr(t, "read gen2", err)
-			if strings.Contains(string(gen2), "AbCdEf") || strings.Contains(string(gen2), "_TAIL") {
+			if strings.Contains(string(gen2), "AbCdEf") || strings.Contains(string(gen2), ".atla") {
 				t.Fatalf("gen2 leaked sensitive bytes split through literal: %q", string(gen2))
 			}
 
@@ -268,7 +257,7 @@ func TestLiveOutputOverlappingCandidatesAndDefaultCatalogBehavior(t *testing.T) 
 		innerSecret := "AKIAQYJK5TXV4NZR7SGB"
 		outerSecret := "OUTER_PREFIX_" + innerSecret + "_OUTER_SUFFIX"
 
-		matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+		matcher, err := secretmatch.BuildMatcher()
 		testutil.FailErr(t, "BuildMatcher bundled", err)
 		matcher.SetScreenWindow(1024, 96)
 		matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
@@ -352,7 +341,7 @@ func TestLiveOutputOverlappingCandidatesAndDefaultCatalogBehavior(t *testing.T) 
 	//    output file, status.json, activity/output_idle, consuming reader
 	//    (ReadCommandOutput), and finalization.
 	t.Run("default_bundled_catalog_short_prompt_and_fallbacks", func(t *testing.T) {
-		matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+		matcher, err := secretmatch.BuildMatcher()
 		testutil.FailErr(t, "BuildMatcher default bundled", err)
 
 		outDir := t.TempDir()

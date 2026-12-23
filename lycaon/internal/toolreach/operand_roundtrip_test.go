@@ -50,7 +50,7 @@ func TestQuotedPathsRoundTripThroughARealShell(t *testing.T) {
 }
 
 func TestPythonPathRefusesWordsOutsideASessionFolder(t *testing.T) {
-	if rendered, ok := PythonPath("$output/file"); !ok || rendered != `os.path.join(os.environ["output"], "file")` {
+	if rendered, ok := PythonPath("$output/file"); !ok || rendered.String() != `os.path.join(os.environ["output"], "file")` {
 		t.Errorf("PythonPath($output/file) = %q, %v; want accepted session output path", rendered, ok)
 	}
 	for _, word := range []string{"/abs/file", "relative/file", "@output//etc/passwd", "@unknown/file"} {

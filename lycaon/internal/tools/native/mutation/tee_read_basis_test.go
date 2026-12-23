@@ -196,105 +196,58 @@ func requireRejectCode(t *testing.T, r run, want string) {
 	}
 }
 
-func TestStructuredEditsEnforceConversationalReadBasisAndRebaseWithoutAutosaveOnOverlap(t *testing.T) {
+func TestTeeEnforcesConversationalReadBasisAndRebasesWithoutAutosaveOnOverlap(t *testing.T) {
 	initial := "L1_alpha\nL2_beta\nL3_gamma\nL4_delta\nL5_epsilon\n"
-	h := newHarness(t, map[string]string{
-		"doc.txt": initial,
-		"main.go": "package main\n\nfunc calc() int {\n\treturn 1 + 2\n}\n",
-	})
+	h := newHarness(t, map[string]string{"doc.txt": initial})
 	svc, _ := wireRealEditorDocs(t, h)
 
-	// 1. Without any prior read, edit / replace-lines / code-rewrite / tee MUST refuse
-	// with EDITOR_DOCUMENT_READ_REQUIRED and leave disk untouched.
-	requireRejectCode(t, h.run("", "edit", "--path", "doc.txt", "--old-string", "L2_beta", "--new-string", "L2_NEW"), "EDITOR_DOCUMENT_READ_REQUIRED")
-	requireRejectCode(t, h.run("", "replace-lines", "--path", "doc.txt", "--start", "2", "--end", "2", "--content", "L2_NEW"), "EDITOR_DOCUMENT_READ_REQUIRED")
-	requireRejectCode(t, h.run("", "code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3"), "EDITOR_DOCUMENT_READ_REQUIRED")
 	requireRejectCode(t, h.run("rewritten\n", "tee", "doc.txt"), "EDITOR_DOCUMENT_READ_REQUIRED")
-	if h.read("doc.txt") != initial {
-		t.Fatalf("refused edits mutated doc.txt: %q", h.read("doc.txt"))
-	}
+	requireRejectCode(t, h.run("appended\n", "tee", "-a", "doc.txt"), "EDITOR_DOCUMENT_READ_REQUIRED")
 
-	// 2. Partial span read [1..1] does NOT authorize edit/replace-lines/tee — even
-	// when the partial span covers the target line (full conversational read required).
+	// A partial read is not enough to replace the file.
 	doc, ok, err := svc.OpenText(t.Context(), h.project.ID, sourcebranch.Trunk, h.project.Roots[0].ID, "doc.txt")
 	testutil.FailErr(t, "open doc.txt", err)
 	if !ok {
 		t.Fatal("expected doc.txt")
 	}
 	svc.RememberAgentReadSpans(h.project.ID, h.tc.Identity.SessionID, doc.ID, doc.Revision, []documentcore.LineSpan{{StartLine: 1, EndLine: 1}})
-	requireRejectCode(t, h.run("", "edit", "--path", "doc.txt", "--old-string", "L1_alpha", "--new-string", "L1_NEW"), "EDITOR_DOCUMENT_READ_REQUIRED")
-	requireRejectCode(t, h.run("", "replace-lines", "--path", "doc.txt", "--start", "1", "--end", "1", "--content", "L1_NEW"), "EDITOR_DOCUMENT_READ_REQUIRED")
-	requireRejectCode(t, h.run("", "edit", "--path", "doc.txt", "--old-string", "L5_epsilon", "--new-string", "L5_NEW"), "EDITOR_DOCUMENT_READ_REQUIRED")
-	requireRejectCode(t, h.run("", "replace-lines", "--path", "doc.txt", "--start", "5", "--end", "5", "--content", "L5_NEW"), "EDITOR_DOCUMENT_READ_REQUIRED")
-	// Partial read must not leak unseen-content diagnostics (miss, ambiguity, or line bounds).
-	requireRejectCode(t, h.run("", "edit", "--path", "doc.txt", "--old-string", "NO_SUCH_TEXT", "--new-string", "X"), "EDITOR_DOCUMENT_READ_REQUIRED")
-	requireRejectCode(t, h.run("", "edit", "--path", "doc.txt", "--old-string", "L", "--new-string", "X"), "EDITOR_DOCUMENT_READ_REQUIRED")
-	requireRejectCode(t, h.run("", "replace-lines", "--path", "doc.txt", "--start", "99", "--end", "99", "--content", "X"), "EDITOR_DOCUMENT_READ_REQUIRED")
 	requireRejectCode(t, h.run("rewritten\n", "tee", "doc.txt"), "EDITOR_DOCUMENT_READ_REQUIRED")
 	if got := h.read("doc.txt"); got != initial {
-		t.Fatalf("refused partial-read edits mutated disk: got=%q want=%q", got, initial)
-	}
-	goDoc, goOK, err := svc.OpenText(t.Context(), h.project.ID, sourcebranch.Trunk, h.project.Roots[0].ID, "main.go")
-	testutil.FailErr(t, "open main.go", err)
-	if !goOK {
-		t.Fatal("expected main.go")
-	}
-	svc.RememberAgentReadSpans(h.project.ID, h.tc.Identity.SessionID, goDoc.ID, goDoc.Revision, []documentcore.LineSpan{{StartLine: 1, EndLine: 1}})
-	requireRejectCode(t, h.run("", "code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3"), "EDITOR_DOCUMENT_READ_REQUIRED")
-	svc.RememberAgentRead(h.project.ID, h.tc.Identity.SessionID, goDoc.ID, goDoc.Revision)
-	if cr := h.run("", "code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3"); cr.err != nil || cr.result.Status != 0 {
-		t.Fatalf("full-read code-rewrite failed: err=%v result=%+v", cr.err, cr.result)
-	}
-	if got := h.read("main.go"); !strings.Contains(got, "return 3") {
-		t.Fatalf("full-read code-rewrite disk = %q, want return 3", got)
+		t.Fatalf("refused writes changed the disk: got=%q want=%q", got, initial)
 	}
 
-	// 3. Full read + overlapping person unsaved draft on line 3:
-	// edit MUST refuse with EDITOR_DOCUMENT_CHANGING and MUST NOT autosave person's draft to disk!
+	// A write over the person's unsaved line is refused and does not save their draft.
 	svc.RememberAgentRead(h.project.ID, h.tc.Identity.SessionID, doc.ID, doc.Revision)
 	_, err = svc.ReplaceSnapshot(t.Context(), doc.ID, h.project.ID, editordoc.SnapshotReplacement{
 		DocumentCommand: editordoc.DocumentCommand{ClientID: "window-1", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision},
-		Content:         "L1_alpha\nL2_beta\nL3_PERSON_CONFLICT\nL4_delta\nL5_epsilon\n",
+		Content:         strings.Replace(initial, "L3_gamma", "L3_PERSON", 1),
 		EOL:             "lf",
 	})
-	testutil.FailErr(t, "person overlapping draft", err)
-	requireRejectCode(t, h.run("", "edit", "--path", "doc.txt", "--old-string", "L3_gamma", "--new-string", "L3_AGENT_CONFLICT"), "EDITOR_DOCUMENT_CHANGING")
+	testutil.FailErr(t, "person draft", err)
+	requireRejectCode(t, h.run(strings.Replace(initial, "L3_gamma", "L3_AGENT", 1), "tee", "doc.txt"), "EDITOR_DOCUMENT_CHANGING")
 	if got := h.read("doc.txt"); got != initial {
-		t.Fatalf("overlapping edit mutated disk (premature autosave): got=%q want=%q", got, initial)
+		t.Fatalf("overlapping write saved the person's draft: got=%q want=%q", got, initial)
 	}
-	// Retry without rereading keeps the original read basis (still sees L3_gamma, NOT L3_PERSON_CONFLICT).
-	requireRejectCode(t, h.run("", "edit", "--path", "doc.txt", "--old-string", "L3_PERSON_CONFLICT", "--new-string", "L3_RETRY"), "EDIT_OLD_STRING_NOT_FOUND")
 
-	// 4. Non-overlapping edit on line 5 rebases cleanly against person's line 3 draft,
-	// preserves both edits on disk, and withdraws the read basis because the merged result
-	// contains the person's text!
-	r := h.run("", "edit", "--path", "doc.txt", "--old-string", "L5_epsilon", "--new-string", "L5_AGENT")
-	if r.err != nil || r.result.Status != 0 {
+	// A write elsewhere rebases over the draft and keeps both contributions.
+	if r := h.run(strings.Replace(initial, "L5_epsilon", "L5_AGENT", 1), "tee", "doc.txt"); r.err != nil || r.result.Status != 0 {
 		t.Fatalf("non-overlapping rebase failed: err=%v result=%+v", r.err, r.result)
 	}
-	wantCombined := "L1_alpha\nL2_beta\nL3_PERSON_CONFLICT\nL4_delta\nL5_AGENT\n"
+	wantCombined := "L1_alpha\nL2_beta\nL3_PERSON\nL4_delta\nL5_AGENT\n"
 	if got := h.read("doc.txt"); got != wantCombined {
 		t.Fatalf("rebased disk = %q, want %q", got, wantCombined)
 	}
-	// Verify distinct contributor records exist (person + agent) in source_text_contributions.
-	var origins []string
-	rows, qerr := h.db.QueryContext(t.Context(), `SELECT DISTINCT origin FROM source_text_contributions WHERE document_id = ? ORDER BY origin`, doc.ID)
-	testutil.FailErr(t, "query contributions", qerr)
-	defer rows.Close()
-	for rows.Next() {
-		var o string
-		testutil.FailErr(t, "scan origin", rows.Scan(&o))
-		origins = append(origins, o)
+	var origins int
+	testutil.FailErr(t, "count contribution origins", h.db.QueryRowContext(t.Context(),
+		`SELECT COUNT(DISTINCT origin) FROM source_text_contributions WHERE document_id = ?`, doc.ID).Scan(&origins))
+	if origins < 2 {
+		t.Fatalf("contribution origins = %d, want the person and the agent", origins)
 	}
-	if len(origins) < 2 {
-		t.Fatalf("expected distinct person+agent contributor origins in source_text_contributions, got %v", origins)
-	}
-	// Merged result withdrew the read basis -> follow-up edit AND standalone tee without reread MUST refuse
-	// and MUST NOT autosave any unsaved person draft to disk!
-	requireRejectCode(t, h.run("", "edit", "--path", "doc.txt", "--old-string", "L4_delta", "--new-string", "L4_AGENT"), "EDITOR_DOCUMENT_READ_REQUIRED")
+
+	// The merged text holds lines the chat has not read, so the basis is withdrawn.
 	requireRejectCode(t, h.run("overwrite-without-read\n", "tee", "doc.txt"), "EDITOR_DOCUMENT_READ_REQUIRED")
 	if got := h.read("doc.txt"); got != wantCombined {
-		t.Fatalf("refused standalone tee mutated disk: got=%q want=%q", got, wantCombined)
+		t.Fatalf("refused write changed the disk: got=%q want=%q", got, wantCombined)
 	}
 }
 
@@ -328,7 +281,7 @@ func (a *editorMoveRetryAdapter) ApplyAgentEdit(ctx context.Context, projectID s
 	return a.testEditorAdapter.ApplyAgentEdit(ctx, projectID, edit)
 }
 
-func TestCodeRewriteEditorMoveRetryAlignsPinWithAppliedBasis(t *testing.T) {
+func TestTeeEditorMoveRetryAlignsPinWithAppliedBasis(t *testing.T) {
 	initial := "package main\n\n// header v1\nfunc calc() int {\n\treturn 1 + 2\n}\n"
 	moved := "package main\n\n// header v2 moved\nfunc calc() int {\n\treturn 1 + 2\n}\n"
 	wantAfter := "package main\n\n// header v2 moved\nfunc calc() int {\n\treturn 3\n}\n"
@@ -363,9 +316,9 @@ func TestCodeRewriteEditorMoveRetryAlignsPinWithAppliedBasis(t *testing.T) {
 	}
 	h.tc.Source.EditorDocuments = adapter
 
-	r := h.run("", "code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3")
+	r := h.run(wantAfter, "tee", "main.go")
 	if r.err != nil || r.result.Status != 0 {
-		t.Fatalf("code-rewrite retry failed: err=%v result=%+v", r.err, r.result)
+		t.Fatalf("retry failed: err=%v result=%+v", r.err, r.result)
 	}
 	if adapter.attempts != 2 {
 		t.Fatalf("ApplyAgentEdit attempts = %d, want 2 (1 editor-moved retry)", adapter.attempts)
@@ -421,7 +374,7 @@ func (r *failingPinRecorder) AppendRevisionPin(context.Context, string, toolcont
 	return r.err
 }
 
-func TestCodeRewriteRecorderFailureAbortsBeforeEffect(t *testing.T) {
+func TestTeeRecorderFailureAbortsBeforeEffect(t *testing.T) {
 	initial := "package main\n\nfunc calc() int {\n\treturn 1 + 2\n}\n"
 	h := newHarness(t, map[string]string{
 		"main.go": initial,
@@ -438,7 +391,7 @@ func TestCodeRewriteRecorderFailureAbortsBeforeEffect(t *testing.T) {
 	rec := &failingPinRecorder{err: recorderErr}
 	h.owners.Pins = rec
 
-	r := h.run("", "code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3")
+	r := h.run(strings.Replace(initial, "1 + 2", "3", 1), "tee", "main.go")
 	if !errors.Is(r.err, recorderErr) {
 		t.Fatalf("err = %v, want %v", r.err, recorderErr)
 	}

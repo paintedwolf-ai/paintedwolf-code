@@ -6,6 +6,7 @@ package scratchexport
 import (
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scratch"
 )
 
@@ -46,50 +47,50 @@ var (
 	ErrCleanupFailed = errors.New("scratch export staged temp cleanup failed")
 )
 
-// ErrorCode maps a scratch export error to a stable machine-readable code.
-func ErrorCode(err error) string {
+// ErrorCode maps a scratch export error to its policy code.
+func ErrorCode(err error) policycode.Code {
 	switch {
 	case err == nil:
-		return ""
+		return policycode.Code{}
 	case errors.Is(err, ErrWriteNotAuthorized):
-		return "SCRATCH_EXPORT_WRITE_DENIED"
+		return policycode.ScratchExportWriteDenied
 	case errors.Is(err, ErrScratchUnavailable):
-		return "SCRATCH_EXPORT_UNAVAILABLE"
+		return policycode.ScratchExportUnavailable
 	case errors.Is(err, ErrHostMetaUnavailable):
-		return "SCRATCH_EXPORT_HOST_META_UNAVAILABLE"
+		return policycode.ScratchExportHostMetaUnavailable
 	case errors.Is(err, ErrReservedPath):
-		return "SCRATCH_EXPORT_RESERVED_PATH"
+		return policycode.ScratchExportReservedPath
 	case errors.Is(err, ErrSymlinkComponent):
-		return "SCRATCH_EXPORT_SYMLINK_REFUSED"
+		return policycode.ScratchExportSymlinkRefused
 	case errors.Is(err, ErrParentMissing):
-		return "SCRATCH_EXPORT_PARENT_MISSING"
+		return policycode.ScratchExportParentMissing
 	case errors.Is(err, ErrParentNotDirectory):
-		return "SCRATCH_EXPORT_PARENT_NOT_DIRECTORY"
+		return policycode.ScratchExportParentNotDirectory
 	case errors.Is(err, ErrHardLinkTarget):
-		return "SCRATCH_EXPORT_HARD_LINK_REFUSED"
+		return policycode.ScratchExportHardLinkRefused
 	case errors.Is(err, ErrNonRegularTarget):
-		return "SCRATCH_EXPORT_NON_REGULAR_TARGET"
+		return policycode.ScratchExportNonRegularTarget
 	case errors.Is(err, ErrDestinationExists):
-		return "SCRATCH_EXPORT_DESTINATION_EXISTS"
+		return policycode.ScratchExportDestinationExists
 	case errors.Is(err, ErrQuotaExceeded):
-		return "SCRATCH_EXPORT_QUOTA_EXCEEDED"
+		return policycode.ScratchExportQuotaExceeded
 	case errors.Is(err, ErrRecordTooLarge):
-		return "SCRATCH_EXPORT_RECORD_TOO_LARGE"
+		return policycode.ScratchExportRecordTooLarge
 	case errors.Is(err, ErrInvalidFormat):
-		return "SCRATCH_EXPORT_INVALID_FORMAT"
+		return policycode.ScratchExportInvalidFormat
 	case errors.Is(err, ErrProvenanceMismatch):
-		return "SCRATCH_EXPORT_PROVENANCE_MISMATCH"
+		return policycode.ScratchExportProvenanceMismatch
 	case errors.Is(err, ErrSessionMismatch):
-		return "SCRATCH_EXPORT_SESSION_MISMATCH"
+		return policycode.ScratchExportSessionMismatch
 	case errors.Is(err, ErrOutcomePersistence):
-		return "SCRATCH_EXPORT_OUTCOME_PERSISTENCE_FAILED"
+		return policycode.ScratchExportOutcomePersistenceFailed
 	case errors.Is(err, ErrRecordedExportFailed):
-		return "SCRATCH_EXPORT_RECORDED_FAILURE"
+		return policycode.ScratchExportRecordedFailure
 	case errors.Is(err, ErrCleanupFailed):
-		return "SCRATCH_EXPORT_CLEANUP_FAILED"
+		return policycode.ScratchExportCleanupFailed
 	case errors.Is(err, ErrInvalidDestination):
-		return "SCRATCH_EXPORT_INVALID_DESTINATION"
+		return policycode.ScratchExportInvalidDestination
 	default:
-		return "SCRATCH_EXPORT_FAILED"
+		return policycode.ScratchExportFailed
 	}
 }

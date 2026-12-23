@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -708,7 +709,7 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	// and confirm destination file is absent.
 	deniedRaw, deniedErr := runCopy(true)
 	if rej := toolrejection.AsToolReject(deniedErr); rej != nil {
-		if rej.Code != "COMMAND_EFFECT_NOT_ALLOWED" {
+		if rej.Code != policycode.CommandEffectNotAllowed {
 			t.Fatalf("Ask-mode cp rejection code = %q, want COMMAND_EFFECT_NOT_ALLOWED", rej.Code)
 		}
 	} else {

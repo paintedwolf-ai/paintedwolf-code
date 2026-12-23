@@ -79,9 +79,9 @@ func TestPythonGuestAccessMatchesTurnReachAcrossMountsAndRestrictions(t *testing
 		if !reach.CanReadOutputFile() || !reach.CanReadScratchFile() {
 			t.Fatalf("TurnReach = (output=%t, scratch=%t), want (true, true)", reach.CanReadOutputFile(), reach.CanReadScratchFile())
 		}
-		pyReq, outputReady, _ := buildPortablePythonRequest(ctx, boundary, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
-		if !outputReady {
-			t.Fatal("expected outputReady=true when SessionOutputDir is mounted")
+		pyReq, layout, _ := buildPortablePythonRequest(ctx, boundary, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
+		if layout.SessionOutputDir == "" {
+			t.Fatal("expected an output folder when SessionOutputDir is mounted")
 		}
 		store := pythondocuments.NewHostDocumentStore(pyReq.Roots, nil, nil)
 
@@ -108,9 +108,9 @@ func TestPythonGuestAccessMatchesTurnReachAcrossMountsAndRestrictions(t *testing
 		if reach.CanReadOutputFile() || reach.CanReadScratchFile() {
 			t.Fatalf("TurnReach = (output=%t, scratch=%t), want (false, false)", reach.CanReadOutputFile(), reach.CanReadScratchFile())
 		}
-		pyReq, outputReady, _ := buildPortablePythonRequest(ctx, boundary, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
-		if outputReady {
-			t.Fatal("expected outputReady=false when SessionOutputDir is empty")
+		pyReq, layout, _ := buildPortablePythonRequest(ctx, boundary, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
+		if layout.SessionOutputDir != "" {
+			t.Fatal("expected no output folder when SessionOutputDir is empty")
 		}
 		store := pythondocuments.NewHostDocumentStore(pyReq.Roots, nil, nil)
 
@@ -147,9 +147,9 @@ func TestPythonGuestAccessMatchesTurnReachAcrossMountsAndRestrictions(t *testing
 		calls := 0
 		tc := baseTC(outDir, scratchDir)
 		tc.Host.SessionOutputViews = failingOutputViewRepairer{err: errors.New("view store offline"), calls: &calls}
-		pyReq, outputReady, _ := buildPortablePythonRequest(ctx, boundary, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
-		if outputReady || calls != 1 {
-			t.Fatalf("expected outputReady=false and 1 repair call, got outputReady=%t calls=%d", outputReady, calls)
+		pyReq, layout, _ := buildPortablePythonRequest(ctx, boundary, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
+		if layout.SessionOutputDir != "" || calls != 1 {
+			t.Fatalf("expected no output folder and 1 repair call, got output %q calls=%d", layout.SessionOutputDir, calls)
 		}
 		store := pythondocuments.NewHostDocumentStore(pyReq.Roots, nil, nil)
 

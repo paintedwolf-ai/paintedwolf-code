@@ -1,7 +1,6 @@
 package literal
 
 import (
-	"maps"
 	"os/user"
 	"strconv"
 	"strings"
@@ -82,23 +81,14 @@ func groupName(id uint32) string {
 	return "UNKNOWN"
 }
 
-// quotedName is GNU's -c %N: the name in shell-escape-always quoting, with
-// " -> " and the quoted target for a link.
+// quotedName is GNU's %N: the name, shell-quoted when it needs quoting, with
+// a link's target.
 func quotedName(e statEntry) string {
 	name := hostsyntax.GNUShellEscape(e.name)
 	if typeLetter(e.st.Mode) == 'l' {
 		name += " -> " + hostsyntax.GNUShellEscape(e.target)
 	}
 	return name
-}
-
-// literalName is %N in GNU's default description, which prints the name
-// and a link's target as they are.
-func literalName(e statEntry) string {
-	if typeLetter(e.st.Mode) == 'l' {
-		return e.name + " -> " + e.target
-	}
-	return e.name
 }
 
 // gnuDirectives are GNU stat -c; bsdDirectives are BSD stat -f. The two
@@ -220,11 +210,8 @@ func runStat(inv *invocation) error {
 	}
 	format, directives := gnu, gnuDirectives
 	if !hasGNU && !hasBSD {
-		// The catalog's default is GNU's multi-line description, which names
-		// the operand unquoted.
+		// The catalog's default is GNU's multi-line description.
 		format = inv.spec.DefaultFormat
-		directives = maps.Clone(gnuDirectives)
-		directives["N"] = text(literalName)
 	}
 	if hasBSD {
 		format, directives = bsd, bsdDirectives

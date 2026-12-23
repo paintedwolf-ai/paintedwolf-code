@@ -101,9 +101,9 @@ func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
 			SessionOutputViews: failingOutputViewRepairer{err: errors.New("repair db offline"), calls: &calls},
 		},
 	}
-	pyReq, outputReady, _ := buildPortablePythonRequest(t.Context(), nil, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
-	if outputReady {
-		t.Fatal("expected outputReady=false on EnsureSessionViews failure")
+	pyReq, layout, _ := buildPortablePythonRequest(t.Context(), nil, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
+	if layout.SessionOutputDir != "" {
+		t.Fatal("expected no output folder on EnsureSessionViews failure")
 	}
 	if calls != 1 {
 		t.Fatalf("expected EnsureSessionViews called exactly once, got %d", calls)
@@ -113,10 +113,7 @@ func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
 			t.Fatalf("expected @output root to be withheld on EnsureSessionViews failure, got %+v", pyReq.Roots)
 		}
 	}
-	folderEnv := buildPythonFolderEnv(tc)
-	if !outputReady {
-		delete(folderEnv, projectroot.VirtualOutputLabel)
-	}
+	folderEnv := layout.FolderEnv()
 	if _, exposed := folderEnv[projectroot.VirtualOutputLabel]; exposed {
 		t.Fatalf("expected output env var to be withheld on EnsureSessionViews failure, got %+v", folderEnv)
 	}

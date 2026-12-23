@@ -37,7 +37,7 @@ rules:
     message: native write denied
 `), 0o644))
 
-	overlay := rules.NewProjectRulesOverlay(reg, nil)
+	overlay := rules.NewProjectRulesOverlay(reg, declaringCatalog("sess-1", "PROJECT_DENY_WRITE"))
 	ruleEngine, err := rules.NewPostureRuleEngine(stubPosturesSource{}, map[string]*rules.RulesConfig{"noop": {}}, reg)
 	testutil.FailErr(t, "build posture rule engine", err)
 	ruleEngine.Overlay = overlay
@@ -192,7 +192,7 @@ rules:
 
 	ruleEngine, err := rules.NewPostureRuleEngine(stubPosturesSource{}, map[string]*rules.RulesConfig{"noop": {}}, reg)
 	testutil.FailErr(t, "build posture rule engine", err)
-	ruleEngine.Overlay = rules.NewProjectRulesOverlay(reg, nil)
+	ruleEngine.Overlay = rules.NewProjectRulesOverlay(reg, sessionCatalog{})
 	ruleEngine.ProjectSettingsApply = func(context.Context, string) bool { return true }
 
 	callerCtx := context.WithValue(t.Context(), ctxKey{}, "caller-token")

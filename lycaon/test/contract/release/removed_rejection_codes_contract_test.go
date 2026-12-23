@@ -2,6 +2,7 @@ package contract
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -9,11 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Masterminds/semver/v3"
-
 	"github.com/lycaon/lycaon/internal/authzcontext"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -21,17 +20,11 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-type releasedCodeSignature struct {
-	Category string `json:"category"`
-	Emit     string `json:"emit"`
-	Severity string `json:"severity"`
-}
-
 // Every rejection code a published build declared and the current registry no
 // longer declares stays readable in stored history. The retirement catalog
 // records it, so its meaning is never reused. A tool receipt carrying it
-// round-trips the store with the visibility its released category, severity
-// and emit gave, and the transcript projection still describes the row. An
+// round-trips the store with its recorded visibility, and the transcript
+// projection still describes the row. An
 // authorization ledger row carrying it keeps its hash chain.
 func TestRemovedReleasedRejectionCodesStayReadable(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
@@ -70,11 +63,12 @@ func TestRemovedReleasedRejectionCodesStayReadable(t *testing.T) {
 	messages := []api.Message{{ID: "released-calls", Role: api.MessageRoleAssistant, Origin: api.MessageOriginModel}}
 	events := authzcontext.NewSQLStore(sqlDB)
 	for i, code := range removed {
-		sig := released[code]
-		visibility := guidance.UiVisibilityForCode(&guidance.HintConfig{HintCodes: map[string]guidance.HintEntry{code: {
-			Emit:          sig.Emit,
-			HintEntryRule: guidance.HintEntryRule{Category: sig.Category, Severity: sig.Severity},
-		}}}, code)
+		resolved, ok := policycode.Resolve(code)
+		if !ok {
+			t.Errorf("released code %s no longer resolves", code)
+			continue
+		}
+		visibility := resolved.UIVisibility()
 		want[code] = visibility
 		callID := "released-call-" + strconv.Itoa(i)
 		calls = append(calls, api.ToolCall{ID: callID, Name: "command", Args: map[string]any{"command": "true"}})
@@ -99,7 +93,7 @@ func TestRemovedReleasedRejectionCodesStayReadable(t *testing.T) {
 	stored, err := st.Transcript.GetMessages(ctx, sess.ID)
 	contractcheck.FailErr(t, "read messages", err)
 	read := map[string]bool{}
-	for _, msg := range messageview.TranscriptMessagesWithOrigins(stored, nil) {
+	for _, msg := range messageview.TranscriptMessagesWithContext(stored, nil, nil) {
 		result := msg.ToolResult
 		if result == nil {
 			continue
@@ -145,31 +139,27 @@ func TestRemovedReleasedRejectionCodesStayReadable(t *testing.T) {
 }
 
 // releasedRejectionCodes unions the codes every published build's registry
-// declared, keeping the newest release's signature for each.
-func releasedRejectionCodes(t *testing.T, root string) map[string]releasedCodeSignature {
+// declared.
+func releasedRejectionCodes(t *testing.T, root string) map[string]bool {
 	t.Helper()
-	tags := postV1Tags(t, root)
-	sort.Slice(tags, func(i, j int) bool {
-		return semver.MustParse(strings.TrimPrefix(tags[i], "v")).GreaterThan(semver.MustParse(strings.TrimPrefix(tags[j], "v")))
-	})
-	out := map[string]releasedCodeSignature{}
-	for _, tag := range tags {
-		for code, sig := range registryCodes(t, gitOutput(t, root, "show", tag+":schemas/guidance_registry.json")) {
-			if _, seen := out[code]; !seen {
-				out[code] = sig
-			}
-		}
+	out := map[string]bool{}
+	for _, tag := range postV1Tags(t, root) {
+		maps.Copy(out, registryCodes(t, gitOutput(t, root, "show", tag+":schemas/guidance_registry.json")))
 	}
 	return out
 }
 
-func registryCodes(t *testing.T, raw []byte) map[string]releasedCodeSignature {
+func registryCodes(t *testing.T, raw []byte) map[string]bool {
 	t.Helper()
 	var registry struct {
-		Codes map[string]releasedCodeSignature `json:"hint_codes"`
+		Codes map[string]json.RawMessage `json:"hint_codes"`
 	}
 	contractcheck.FailErr(t, "decode guidance registry", json.Unmarshal(raw, &registry))
-	return registry.Codes
+	out := make(map[string]bool, len(registry.Codes))
+	for code := range registry.Codes {
+		out[code] = true
+	}
+	return out
 }
 
 func mustReadFile(t *testing.T, path string) []byte {

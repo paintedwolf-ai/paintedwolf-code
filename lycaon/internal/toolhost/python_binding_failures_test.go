@@ -340,7 +340,7 @@ func assertIndependentPythonBindings(t *testing.T, f *programtest.Fixture, runne
 	_, err = f.Database.ExecContext(t.Context(), "ALTER TABLE managed_secrets RENAME TO fixture_unavailable")
 	testutil.FailErr(t, "simulate current binding outage", err)
 	raw, err := f.Invoke(t, empty, "python", code, invoke)
-	if reject := toolrejection.AsToolReject(err); raw != "" || reject == nil || reject.Code != "SECRET_STORE_UNAVAILABLE" || !reject.BeforeEffect || attempts != 0 {
+	if reject := toolrejection.AsToolReject(err); raw != "" || reject == nil || reject.Code != policycode.SecretStoreUnavailable || !reject.BeforeEffect || attempts != 0 {
 		t.Fatal("inherited state bypassed a current metadata failure")
 	}
 }

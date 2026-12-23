@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -28,7 +29,7 @@ type ct11ParityCase struct {
 	beforeAbsent    bool
 	before          string
 	after           string
-	wantCode        string // empty means allowed
+	wantCode        policycode.Code // empty means allowed
 	wantTransition  syntaxhealth.Transition
 	wantNewPath     bool
 	wantLanguage    string
@@ -58,7 +59,7 @@ func ct11BaselineParityCases() []ct11ParityCase {
 			beforeAbsent:   false,
 			before:         cleanGoFixture,
 			after:          strings.Replace(cleanGoFixture, "return 1", "return (1", 1),
-			wantCode:       "MUTATION_BROKE_PARSE",
+			wantCode:       policycode.MutationBrokeParse,
 			wantTransition: syntaxhealth.TransitionBrokeClean,
 			wantNewPath:    false,
 			wantLanguage:   "go",
@@ -74,7 +75,7 @@ func ct11BaselineParityCases() []ct11ParityCase {
 			filename:       "new_bad.py",
 			beforeAbsent:   true,
 			after:          "def broken(:\n    pass\n",
-			wantCode:       "MUTATION_BROKE_PARSE",
+			wantCode:       policycode.MutationBrokeParse,
 			wantTransition: syntaxhealth.TransitionNewFileBroken,
 			wantNewPath:    true,
 			wantLanguage:   "python",
@@ -99,7 +100,7 @@ func ct11BaselineParityCases() []ct11ParityCase {
 			beforeAbsent:   false,
 			before:         brokenTwoFaults,
 			after:          brokenSameFault,
-			wantCode:       "MUTATION_REPAIR_NOT_IMPROVED",
+			wantCode:       policycode.MutationRepairNotImproved,
 			wantTransition: syntaxhealth.TransitionRepairRegressed,
 			wantNewPath:    false,
 			wantLanguage:   "go",
@@ -122,7 +123,7 @@ func ct11BaselineParityCases() []ct11ParityCase {
 			filename:       "index.html",
 			beforeAbsent:   true,
 			after:          "<!doctype html><html><body><p class=\"broken></body></html>\n",
-			wantCode:       "MUTATION_BROKE_PARSE",
+			wantCode:       policycode.MutationBrokeParse,
 			wantTransition: syntaxhealth.TransitionNewFileBroken,
 			wantNewPath:    true,
 			wantLanguage:   "html",
@@ -132,7 +133,7 @@ func ct11BaselineParityCases() []ct11ParityCase {
 			filename:       "doc.xml",
 			beforeAbsent:   true,
 			after:          `<?xml version="1.0"?><!DOCTYPE root [<!ENTITY ext SYSTEM "http://127.0.0.1/xxe">]><root>safe</root>`,
-			wantCode:       "MUTATION_BROKE_PARSE",
+			wantCode:       policycode.MutationBrokeParse,
 			wantTransition: syntaxhealth.TransitionNewFileBroken,
 			wantNewPath:    true,
 		},
@@ -142,7 +143,7 @@ func ct11BaselineParityCases() []ct11ParityCase {
 			beforeAbsent:   false,
 			before:         "print('ready')\n",
 			after:          "print(f\"Words: {words}\nCharacters: {chars}\")\n",
-			wantCode:       "MUTATION_BROKE_PARSE",
+			wantCode:       policycode.MutationBrokeParse,
 			wantTransition: syntaxhealth.TransitionBrokeClean,
 			wantNewPath:    false,
 			wantLanguage:   "python",
@@ -153,7 +154,7 @@ func ct11BaselineParityCases() []ct11ParityCase {
 			beforeAbsent:    false,
 			before:          "echo original\n",
 			after:           pathologicalBash,
-			wantCode:        "MUTATION_PARSE_INCOMPLETE",
+			wantCode:        policycode.MutationParseIncomplete,
 			wantTransition:  syntaxhealth.TransitionParseIncomplete,
 			wantNewPath:     false,
 			wantLanguage:    "bash",
@@ -165,7 +166,7 @@ func ct11BaselineParityCases() []ct11ParityCase {
 			beforeAbsent:    false,
 			before:          cleanGoFixture,
 			after:           strings.Replace(cleanGoFixture, "return 1", "return 2", 1),
-			wantCode:        "MUTATION_PARSE_FAILED",
+			wantCode:        policycode.MutationParseFailed,
 			wantTransition:  syntaxhealth.TransitionParseFailed,
 			wantNewPath:     false,
 			wantLanguage:    "go",
@@ -290,7 +291,7 @@ func TestCT11NativeVsPythonSyntaxHealthParity(t *testing.T) {
 			}
 
 			// 3. Verify pinned expectations & native/Python parity.
-			if tc.wantCode == "" {
+			if tc.wantCode.IsZero() {
 				if nativeErr != nil || pyErr != nil {
 					t.Fatalf("expected allow; nativeErr=%v pyErr=%v", nativeErr, pyErr)
 				}
@@ -442,7 +443,7 @@ func TestCT11ModifiedAndUnchangedMoves(t *testing.T) {
 
 		report, err := overlay.Settle(context.Background(), true)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "MUTATION_BROKE_PARSE" {
+		if !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 			t.Fatalf("err = %v, want MUTATION_BROKE_PARSE", err)
 		}
 		if reject.Data["path"] != "dst.go" || reject.Data["mutation_new_path"] != true {
@@ -482,7 +483,7 @@ func TestCT11ModifiedAndUnchangedMoves(t *testing.T) {
 
 		_, err := overlay.Settle(context.Background(), true)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "MUTATION_BROKE_PARSE" {
+		if !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 			t.Fatalf("err = %v, want MUTATION_BROKE_PARSE", err)
 		}
 		if reject.Data["mutation_new_path"] != false || reject.Data["syntax_transition"] != string(syntaxhealth.TransitionBrokeClean) {
@@ -632,7 +633,7 @@ func TestCT11PartialSettlementOrderAndConflictAndUnavailablePrior(t *testing.T) 
 
 		report, err := overlay.Settle(context.Background(), true)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "MUTATION_BROKE_PARSE" {
+		if !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 			t.Fatalf("err = %v, want MUTATION_BROKE_PARSE", err)
 		}
 		if reject.Data["path"] != "second.go" {
@@ -715,7 +716,7 @@ func TestCT11PartialSettlementOrderAndConflictAndUnavailablePrior(t *testing.T) 
 		// Case 2: Direct evaluator with existing prior unavailable must report mutation_new_path=false.
 		err = ValidateSourcePublicationSyntax(context.Background(), "python", "existing.go", false, nil, false, []byte("package p\nfunc Broken( {\n"))
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "MUTATION_BROKE_PARSE" {
+		if !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 			t.Fatalf("err = %v, want MUTATION_BROKE_PARSE", err)
 		}
 		if reject.Data["mutation_new_path"] != false {

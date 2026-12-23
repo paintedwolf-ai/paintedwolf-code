@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"strings"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/datamark"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -358,6 +361,12 @@ func (l *toolInvocations) formatSpillProjection(
 		commandReachable: reach.Status("command") == toolreach.Callable && reach.Program("sed"),
 	}
 	fitted, banner := fitTruncatedToolOutputWithBanner(out.Preview, durableContent, hintCode.String(), hint, compactFacts, maxBytes)
+	if room := l.evidenceBannerRoom(ctx, hintCode.String(), hintVars, banner, out.SpillCapped); room > 0 && room < maxBytes && len(fitted)+room > maxBytes {
+		reserved, reservedBanner := fitTruncatedToolOutputWithBanner(out.Preview, durableContent, hintCode.String(), hint, compactFacts, maxBytes-room)
+		if reserved != "" && reservedBanner == banner {
+			fitted = reserved
+		}
+	}
 	if fitted == "" {
 		data := tooloutput.TooLargeRejectData(out.OriginalBytes, maxBytes, "structured_json_cannot_fit_cap")
 		if out.SpillPath != "" {
@@ -380,6 +389,7 @@ func (l *toolInvocations) formatSpillProjection(
 			retainedSHA256:  out.RetainedSHA256,
 			retainedBytes:   int64(out.SpillBytes),
 			spillCapped:     out.SpillCapped,
+			maxGrowth:       bannerGrowth(maxBytes, len(fitted)),
 			reach:           reach,
 		},
 	}.withCode(hintCode)
@@ -396,7 +406,30 @@ type spillHintBinding struct {
 	retainedSHA256  string
 	retainedBytes   int64
 	spillCapped     bool
-	reach           toolreach.Request
+	// maxGrowth bounds how much longer the banner naming the handle may be.
+	maxGrowth int
+	reach     toolreach.Request
+}
+
+func bannerGrowth(maxBytes, used int) int {
+	if maxBytes <= 0 {
+		return math.MaxInt
+	}
+	return maxBytes - used
+}
+
+// evidenceBannerRoom reports how many bytes the banner may grow once the
+// observation has a handle, so fitting leaves room for the recall call.
+func (l *toolInvocations) evidenceBannerRoom(ctx context.Context, code string, hintVars map[string]any, banner string, spillCapped bool) int {
+	vars := maps.Clone(hintVars)
+	addEvidenceHandleVars(vars, evidence.FormatHandle(evidence.KindAdvisoryDetail, math.MaxInt32))
+	room := 0
+	for _, full := range []bool{false, !spillCapped} {
+		vars["evidence_handle_full"] = full
+		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, code, vars)
+		room = max(room, len(guidance.AppendOutputBanner("", code, hint))-len(banner))
+	}
+	return room
 }
 
 type compactSpillFacts struct {
@@ -649,6 +682,9 @@ func (l *toolInvocations) refreshSpillBannerForEvidenceHandle(
 	}
 	hint := guidance.EnvelopeHintMessage(hintCtx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, spill.hintCode, vars)
 	refreshed := guidance.AppendOutputBanner("", spill.hintCode, hint)
+	if len(refreshed)-len(spill.initialBanner) > spill.maxGrowth {
+		return content
+	}
 	if hasPlainSuffix {
 		return content[:len(content)-len(spill.initialBanner)] + refreshed
 	}

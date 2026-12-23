@@ -192,7 +192,7 @@ func FormatSavedEnvelope(receipt Receipt, metadata map[string]any) (string, erro
 // safe diagnostic message plus an actionable export correction hint.
 func AttachExportFailure(originalResult, dest string, exportErr error) string {
 	safeDest := SafeScratchDestDisplay(dest)
-	code := ErrorCode(exportErr)
+	code := ErrorCode(exportErr).String()
 	action, detail := safeExportFailureGuidance(exportErr)
 	failure := map[string]any{
 		"destination":         safeDest,
@@ -290,7 +290,7 @@ func safeExportFailureGuidance(err error) (action, detail string) {
 func AttachPendingExportFailure(raw, rawDest string, exportErr error) string {
 	action, detail := safeExportFailureGuidance(exportErr)
 	errObj := map[string]any{
-		"code":                ErrorCode(exportErr),
+		"code":                ErrorCode(exportErr).String(),
 		"operation_completed": false,
 		"rerun_operation":     false,
 		"export_action":       action,

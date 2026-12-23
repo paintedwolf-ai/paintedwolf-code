@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 )
 
@@ -80,8 +81,8 @@ func TestSettleSourceNavigationChecksEmittedNoteNotSurroundingOutput(t *testing.
 	deliveredWithPointer := outputWithPointer + "\nNote: callers; see " + pointer
 
 	factsRendered := guidance.ToolResultFacts{}.
-		WithFeedback(sourcenav.PolicyWriteCalls, nil, nil).
-		WithRendered(sourcenav.PolicyWriteCalls)
+		WithFeedback(policycode.SourceWriteCalls, nil, nil).
+		WithRendered(policycode.SourceWriteCalls)
 
 	svc := &Service{}
 

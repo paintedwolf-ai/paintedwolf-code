@@ -10,7 +10,7 @@ func HostileNames() []string {
 		"wolf-🐺", "a\u2028b", "a\u2029b", "a\u00a0b", "a\u200bb", "\ufeffbom", "e\u0301", "\u202eright", "\U0001d11e",
 		"\ue000pua", "a\u0085b", "a\ufffeb", "\xed\xa0\x80surrogate", "\xf4\x90\x80\x80over", "\xe2\x82trunc",
 		"-leading", "--", "-n x", " leading", "trailing ", "~home", "#hash", "a=b", "$HOME", "${x}", "$(id)", "`id`",
-		"'", "it's", "it's$x", `\`, `"q"`, "!bang", "a;b|c&d", "*?[a]", "%h%p%%%r%n%f%C%d%u", "%", "{LeftBrace}",
+		"'", "it's", "it's$x", "a&'b", "a{'b", "a#'b", "#a'b", `\`, `"q"`, "!bang", "a;b|c&d", "*?[a]", "%h%p%%%r%n%f%C%d%u", "%", "{LeftBrace}",
 		"\x01lead", "trail\x01", "\x01\x02", "it's\nq",
 	}
 	for b := 1; b < 256; b++ {

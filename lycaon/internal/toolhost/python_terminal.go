@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
@@ -87,15 +88,11 @@ func mergePythonRuleRejection(base, ruleReject *toolrejection.ToolReject) *toolr
 		return base
 	}
 	merged := *ruleReject
-	data := make(map[string]any, len(base.Data)+len(ruleReject.Data)+2)
+	data := map[string]any{}
 	if base != nil {
-		for k, v := range base.Data {
-			data[k] = v
-		}
+		maps.Copy(data, base.Data)
 	}
-	for k, v := range ruleReject.Data {
-		data[k] = v
-	}
+	maps.Copy(data, ruleReject.Data)
 	data["python_guest"] = true
 	data["stopped_operation"] = "workspace publication"
 	merged.Data = data

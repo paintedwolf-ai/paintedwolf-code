@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -103,7 +104,7 @@ func TestYqParseRejectsQueryMetadataBeforeResolution(t *testing.T) {
 				t.Fatalf("expected rejection for unsupported query metadata %q, got req=%+v err=%v", expr, req, err)
 			}
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != "SECRET_REFERENCE_OUTSIDE_SINK" {
+			if reject == nil || reject.Code != policycode.SecretReferenceOutsideSink {
 				t.Fatalf("expected SECRET_REFERENCE_OUTSIDE_SINK, got %+v", err)
 			}
 		})

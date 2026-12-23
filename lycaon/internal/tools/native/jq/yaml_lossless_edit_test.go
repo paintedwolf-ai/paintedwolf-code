@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -34,7 +35,7 @@ func TestYAMLDuplicateKeysRejectedAtEveryLevel(t *testing.T) {
 				t.Fatalf("expected duplicate_key refusal for %q, got doc=%+v err=%v", tc.yaml, doc, err)
 			}
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != "JQ_EDIT_LOSSY" || reject.Data["kind"] != "duplicate_key" {
+			if reject == nil || reject.Code != policycode.JqEditLossy || reject.Data["kind"] != "duplicate_key" {
 				t.Fatalf("got err=%v (reject=%+v), want JQ_EDIT_LOSSY kind=duplicate_key", err, reject)
 			}
 		})

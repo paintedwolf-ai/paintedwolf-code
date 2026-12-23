@@ -714,7 +714,7 @@ func assertBackgroundVerifySettlement(t *testing.T, occupyWhileRunning bool) {
 	testutil.FailErr(t, "read destination", err)
 	if occupyWhileRunning {
 		if first.SaveAsResult.Saved != nil || first.SaveAsResult.ExportError == nil ||
-			first.SaveAsResult.ExportError.Code != scratchexport.ErrorCode(scratchexport.ErrDestinationExists) || string(saved) != "occupant" {
+			first.SaveAsResult.ExportError.Code != scratchexport.ErrorCode(scratchexport.ErrDestinationExists).String() || string(saved) != "occupant" {
 			t.Fatalf("taken destination: result %+v, destination %q", first.SaveAsResult, saved)
 		}
 		return

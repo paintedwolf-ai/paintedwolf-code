@@ -7,11 +7,17 @@ import (
 	"unicode/utf8"
 )
 
-// GNUShellEscape renders name the way GNU coreutils' shell-escape-always
-// quoting style does in a UTF-8 locale (stat's %N): always quoted, printable
-// text in single quotes, other bytes as $'...' escapes, and double quotes when
-// the only special character is a single quote.
+// GNUShellEscape renders name the way GNU coreutils' shell-escape quoting style
+// does in a UTF-8 locale (stat's %N since 9.12): bare unless it needs quoting,
+// then printable text in single quotes, other bytes as $'...' escapes, and
+// double quotes when the only special character is a single quote.
 func GNUShellEscape(name string) string {
+	if name == "" {
+		return "''"
+	}
+	if !gnuNeedsQuotes(name) && allPrintable(name) {
+		return name
+	}
 	if doubleQuotable(name) {
 		return `"` + name + `"`
 	}
@@ -82,10 +88,11 @@ func gnuNeedsQuotes(name string) bool {
 	return strings.ContainsAny(name, " !\"$&'()*;<=>?[\\^`|\n\r\t")
 }
 
-// doubleQuotable reports whether "'" is name's only character that double
-// quotes would not hold literally.
+// doubleQuotable reports whether GNU puts name in double quotes: "'" is its
+// only special character. A leading "#" or "~" does not count.
 func doubleQuotable(name string) bool {
-	return strings.Contains(name, "'") && !strings.ContainsAny(name, "$`\\\"!") && allPrintable(name)
+	return strings.Contains(name, "'") && !strings.ContainsAny(name, "!\"$&()*;<=>?[\\^`{|}") &&
+		!strings.ContainsAny(name[1:], "#~") && allPrintable(name)
 }
 
 func allPrintable(s string) bool {

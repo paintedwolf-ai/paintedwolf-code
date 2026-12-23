@@ -226,10 +226,10 @@ func TestCompactSpillBannerUsesStructuredReachabilityAndResolvesStoredPayload(t 
 			Closeout: CloseoutDeps{HintConfig: hintCfg, HintNextSteps: nextSteps},
 			Tools:    ToolsDeps{DataDir: dataDir},
 		})
-		got := loop.Tools.truncateToolResultForSession(ctx, "read", toolResultStorageProjection{content: screened}, raw, 512, 0, &api.Session{
+		got := loop.Tools.truncateToolResultForSessionWithMeta(ctx, "read", toolResultStorageProjection{content: screened}, raw, 512, 0, &api.Session{
 			ID:        "s-nocmd",
 			ProjectID: "proj-nocmd",
-		})
+		}, toolOutputFitMeta{})
 		if len(got.content) > 512 {
 			t.Fatalf("len=%d exceeds 512 cap", len(got.content))
 		}
@@ -260,10 +260,10 @@ func TestCompactSpillBannerUsesStructuredReachabilityAndResolvesStoredPayload(t 
 			Closeout: CloseoutDeps{HintConfig: hintCfg, HintNextSteps: nextSteps},
 			Tools:    ToolsDeps{DataDir: dataDir},
 		})
-		got := loop.Tools.truncateToolResultForSession(ctx, "command", toolResultStorageProjection{content: screened}, screened, 512, 1024, &api.Session{
+		got := loop.Tools.truncateToolResultForSessionWithMeta(ctx, "command", toolResultStorageProjection{content: screened}, screened, 512, 1024, &api.Session{
 			ID:        "s-capped",
 			ProjectID: "proj-capped",
-		})
+		}, toolOutputFitMeta{})
 		if len(got.content) > 512 {
 			t.Fatalf("len=%d exceeds 512 cap: %q", len(got.content), got.content)
 		}
@@ -305,7 +305,7 @@ func TestTruncateToolResultForSessionStructuredJSONNeverByteCut(t *testing.T) {
 	// 1. Small positive body budget unable to fit structured JSON must fail closed
 	//    with TOOL_RESULT_TOO_LARGE rather than byte-cutting JSON into invalid syntax.
 	unshrinkable := `{"program_id":"00000000-0000-0000-0000-000000000001","state":"completed","status":0,"stdout":"` + strings.Repeat("x", 600) + `"}`
-	gotRefuse := loop.Tools.truncateToolResultForSession(t.Context(), "command", toolResultStorageProjection{content: unshrinkable}, unshrinkable, 240, 0, sess)
+	gotRefuse := loop.Tools.truncateToolResultForSessionWithMeta(t.Context(), "command", toolResultStorageProjection{content: unshrinkable}, unshrinkable, 240, 0, sess, toolOutputFitMeta{})
 	if gotRefuse.reject == nil || gotRefuse.reject.Code != policycode.ToolResultTooLarge {
 		t.Fatalf("small positive budget unable to fit JSON must reject with %s, got content=%q reject=%+v",
 			policycode.ToolResultTooLarge, gotRefuse.content, gotRefuse.reject)
@@ -313,7 +313,7 @@ func TestTruncateToolResultForSessionStructuredJSONNeverByteCut(t *testing.T) {
 
 	// 2. Compact-banner budget where WireSpillToolOutput's fitted JSON already
 	//    fits under compactBudget must emit valid JSON + compact banner <= cap.
-	gotCompact := loop.Tools.truncateToolResultForSession(t.Context(), "command", toolResultStorageProjection{content: unshrinkable}, unshrinkable, 520, 0, sess)
+	gotCompact := loop.Tools.truncateToolResultForSessionWithMeta(t.Context(), "command", toolResultStorageProjection{content: unshrinkable}, unshrinkable, 520, 0, sess, toolOutputFitMeta{})
 	if gotCompact.reject != nil {
 		t.Fatalf("unexpected reject at 520-byte cap: %+v", gotCompact.reject)
 	}

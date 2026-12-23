@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testsecret"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -66,7 +67,7 @@ func TestReferenceEchoesInErrorScrubsTypedWrappingAndFailsClosed(t *testing.T) {
 	sentinel := errors.New("storage write refused")
 	innerCause := fmt.Errorf("detail=%s pin=%s: %w", secretValue, numericSecret, sentinel)
 	reject := &toolrejection.ToolReject{
-		Code:        "SYNTAX_HEALTH_REFUSED",
+		Code:        policycode.MutationBrokeParse,
 		Observation: "bad token " + secretValue,
 		Data: map[string]any{
 			"snippet":      "api_key: " + secretValue,
@@ -87,7 +88,7 @@ func TestReferenceEchoesInErrorScrubsTypedWrappingAndFailsClosed(t *testing.T) {
 
 	// Safe classification must survive scrubbing for both ToolReject and sentinel errors.
 	gotReject := toolrejection.AsToolReject(scrubbed)
-	if gotReject == nil || gotReject.Code != "SYNTAX_HEALTH_REFUSED" {
+	if gotReject == nil || gotReject.Code != policycode.MutationBrokeParse {
 		t.Fatalf("ToolReject classification lost after scrub: %+v", gotReject)
 	}
 	if !errors.Is(scrubbed, sentinel) {

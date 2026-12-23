@@ -466,6 +466,15 @@ func (c sessionCatalog) PolicyCode(_ context.Context, sessionID, id string) (pol
 	return registered.In(c[sessionID], id)
 }
 
+// declaringCatalog declares code for one session, as an installed pack would.
+func declaringCatalog(session string, codes ...string) sessionCatalog {
+	rows := make([]hintregistry.Entry, 0, len(codes))
+	for _, code := range codes {
+		rows = append(rows, hintregistry.Entry{Code: code, Properties: hintregistry.Properties{UIVisibility: api.ToolResultUiVisibilityBenign}})
+	}
+	return sessionCatalog{session: rows}
+}
+
 // A project rule's code that the session's catalog declares reaches the
 // refusal with its identity; a code nothing declares is the generic rule denial.
 func TestProjectRuleRefusalKeepsTheCodeTheSessionCatalogDeclares(t *testing.T) {

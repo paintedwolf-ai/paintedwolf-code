@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
@@ -83,7 +84,7 @@ func outputDecision(state string) *oar.Decision {
 		result.Rows = append(result.Rows, navcapture.ReachRow{Path: items[i], Name: "Resolve", Line: 12})
 	}
 	detail := sourcenav.FormatReachList(sourcenav.ReachListInput{Result: result})
-	return &oar.Decision{Effect: oarcore.EffectWarn, Category: "informational", Code: toolrejection.GrepStoppedFilesCode,
+	return &oar.Decision{Effect: oarcore.EffectWarn, Category: "informational", Code: policycode.GrepStoppedFiles,
 		Data: map[string]any{"grep_stopped_inputs": items, "grep_stopped_count": len(items), "grep_stopped_inputs_complete": cov.Complete},
 		Copy: map[string]string{"message": "Search stopped", "what": detail, "cause": "Search budget reached."}}
 }
@@ -103,7 +104,7 @@ func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn 
 	handle, _ := details["advisory_evidence_handle"].(string)
 	wantPath := seed.Grant == "ready" && (seed.Command || seed.Python)
 	hasFile := strings.Contains(wire, "@output/")
-	if !strings.HasPrefix(wire, original+"\n") || len(wire)-len(original) > guidance.OptionalPostInvokeCeiling(decision.Code) ||
+	if !strings.HasPrefix(wire, original+"\n") || len(wire)-len(original) > guidance.OptionalPostInvokeCeiling(decision.Code.String()) ||
 		(path != "") != (seed.Grant == "ready") || handle == "" || hasFile != wantPath || hasFile && !strings.Contains(wire, path) ||
 		strings.Contains(wire, "advisory#") {
 		t.Fatalf("seed %+v path=%q handle=%q result=%q", seed, path, handle, wire)
@@ -126,7 +127,7 @@ func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn 
 // warning. It must not restore a withheld pointer or an omitted detail list.
 func checkProviderDelivery(t *testing.T, seed hoststate.OutputSeed, wire string, facts guidance.ToolResultFacts) {
 	t.Helper()
-	result := guidance.ComposeToolResult(wire, facts, nil)
+	result := guidance.ComposeToolResult(wire, facts)
 	result.Tool, result.ToolCallID = "command", "call"
 	msg := api.Message{ID: "output", Role: api.MessageRoleTool, Origin: api.MessageOriginTool,
 		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Content: wire, ToolResult: result}
@@ -139,7 +140,7 @@ func checkProviderDelivery(t *testing.T, seed hoststate.OutputSeed, wire string,
 		t.Fatalf("seed %+v lost the tool result during projection", seed)
 	}
 	provider := messages[len(messages)-1].Content
-	details := facts.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details
+	details := facts.FeedbackFor(policycode.GrepStoppedFiles).Details
 	for _, field := range []string{"advisory_output_path", "advisory_evidence_handle"} {
 		pointer, _ := details[field].(string)
 		if pointer != "" && strings.Contains(wire, pointer) && !strings.Contains(provider, pointer) {

@@ -298,12 +298,8 @@ func MapSaveAsReject(rawDest string, err error) error {
 	if errors.As(err, &rej) {
 		return err
 	}
-	code, ok := policycode.Resolve(scratchexport.ErrorCode(err))
-	if !ok {
-		code = policycode.ToolArgsInvalid
-	}
 	return &toolrejection.ToolReject{
-		Code:         code,
+		Code:         scratchexport.ErrorCode(err),
 		BeforeEffect: true,
 		Retryable:    errors.Is(err, scratchexport.ErrInvalidDestination) || errors.Is(err, scratchexport.ErrParentMissing) || errors.Is(err, scratchexport.ErrDestinationExists),
 		Data: map[string]any{

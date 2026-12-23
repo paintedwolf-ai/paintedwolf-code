@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -95,7 +96,7 @@ func TestPageSnapshotSaveAsRealCaptureVisualCustodyReplayAndLateFailure(t *testi
 	tcBad, _ := makeTC("inv-page-bad", 64<<20)
 	_, err = handler(context.Background(), map[string]any{"id": entry.ID, "save_as": "../escape.json"}, tcBad)
 	rej := toolrejection.AsToolReject(err)
-	if rej == nil || rej.Code != "SCRATCH_EXPORT_INVALID_DESTINATION" {
+	if rej == nil || rej.Code != policycode.ScratchExportInvalidDestination {
 		t.Fatalf("invalid save_as err = %v, want SCRATCH_EXPORT_INVALID_DESTINATION", err)
 	}
 	if captureCalls.Load() != 0 {

@@ -178,7 +178,7 @@ func TestEvaluateCoordinatorCloseoutGrounding_validCitationOnExemptTurnIsTraced(
 	rejected, err := guard.EvaluateCoordinatorCloseoutGrounding(t.Context(), ledger, sess, history,
 		toolcontract.SurfaceImplementInvestigate, markdownDraft("Still foo [read#99]."), evidence.CitationRoots{ProjectDir: root})
 	testutil.FailErr(t, "reject forged citation", err)
-	if rejected.Code != guidance.InvestHandleNotObservedCode || rejected.Grounding == nil || rejected.Grounding.Traced {
+	if rejected.Code != policycode.InvestHandleNotObserved || rejected.Grounding == nil || rejected.Grounding.Traced {
 		t.Fatalf("forged handle verdict = %+v", rejected)
 	}
 	raw, _ := rejected.HintData["repair_observations"].(string)

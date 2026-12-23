@@ -96,7 +96,7 @@ func handleFetchVisual(ctx context.Context, a fetchURLToolArgs, live fetchRespon
 					Destination:  scratchexport.SafeScratchDestDisplay(a.SaveAs),
 					Succeeded:    false,
 					ResponseBody: out,
-					ErrorCode:    scratchexport.ErrorCode(unsupportedErr),
+					ErrorCode:    scratchexport.ErrorCode(unsupportedErr).String(),
 					ErrorDetail:  scratchexport.SafeRejectDetail(unsupportedErr),
 				})
 			}

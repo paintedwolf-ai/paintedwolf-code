@@ -310,7 +310,7 @@ func (p *Publisher) recoverReadyIntent(
 	report.RejectedOrphans = append(report.RejectedOrphans, intent.DestRel)
 	intent.State = intentFailed
 	intent.StagedCleanupDone = true
-	intent.FailureCode = ErrorCode(ErrProvenanceMismatch)
+	intent.FailureCode = ErrorCode(ErrProvenanceMismatch).String()
 	intent.FailureDetail = "orphaned or substituted destination did not match recorded publication intent"
 	if err := writeIntent(hostMetaRoot, intentRel, intent); err != nil {
 		return &intent, err
@@ -363,7 +363,7 @@ func (p *Publisher) failReadyDuringRecovery(
 		intent.PostRename = true
 		intent.State = intentFailed
 		intent.StagedCleanupDone = true
-		intent.FailureCode = ErrorCode(cause)
+		intent.FailureCode = ErrorCode(cause).String()
 		intent.FailureDetail = cause.Error()
 		if err := writeIntent(hostMetaRoot, intentRel, intent); err != nil {
 			return &intent, err
@@ -386,7 +386,7 @@ func (p *Publisher) failReadyDuringRecovery(
 	}
 	intent.State = intentFailed
 	intent.StagedCleanupDone = true
-	intent.FailureCode = ErrorCode(cause)
+	intent.FailureCode = ErrorCode(cause).String()
 	intent.FailureDetail = cause.Error()
 	if err := writeIntent(hostMetaRoot, intentRel, intent); err != nil {
 		return &intent, err

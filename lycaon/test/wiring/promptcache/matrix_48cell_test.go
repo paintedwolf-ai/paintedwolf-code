@@ -240,9 +240,6 @@ func verifyExplicitCellExceededAutoCap(observed []ObservedWireAttempt, autoCap i
 // verifies the local `nativegen` boundary emits zero external provider sends
 // while preserving fail-closed budget rules.
 func TestAllRegisteredProducersAndLocalBoundaries(t *testing.T) {
-	cfg, err := LoadConfigBudgetSnapshot()
-	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
-
 	h := wiring.BuildForTest(t)
 	reg := h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 	if reg == nil {

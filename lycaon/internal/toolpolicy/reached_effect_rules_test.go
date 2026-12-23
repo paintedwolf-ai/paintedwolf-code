@@ -34,7 +34,7 @@ rules:
     message: workspace write denied
 `), 0o644))
 
-	overlay := rules.NewProjectRulesOverlay(reg)
+	overlay := rules.NewProjectRulesOverlay(reg, declaringCatalog("sess-1", "PROJECT_DENY_WRITE"))
 	ruleEngine, err := rules.NewPostureRuleEngine(stubPosturesSource{}, map[string]*rules.RulesConfig{"noop": {}}, reg)
 	testutil.FailErr(t, "build posture rule engine", err)
 	ruleEngine.Overlay = overlay
@@ -72,7 +72,7 @@ rules:
 			Effects:        mutation,
 		})
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != "PROJECT_DENY_WRITE" {
+		if reject == nil || reject.Code.String() != "PROJECT_DENY_WRITE" {
 			t.Fatalf("%s mutation effect = %v, want PROJECT_DENY_WRITE", initiatingTool, err)
 		}
 
@@ -93,7 +93,7 @@ rules:
     code: PROJECT_DENY_CMD
     message: command denied
 `), 0o644))
-	overlay = rules.NewProjectRulesOverlay(reg)
+	overlay = rules.NewProjectRulesOverlay(reg, declaringCatalog("sess-1", "PROJECT_DENY_CMD"))
 	ruleEngine.Overlay = overlay
 
 	if err := effectEval.EvaluateReachedEffect(ctx, sess, toolcontract.ReachedEffect{
@@ -108,7 +108,7 @@ rules:
 		TargetPath:     "src/out.txt",
 		Effects:        mutation,
 	})
-	if reject := toolrejection.AsToolReject(cmdErr); reject == nil || reject.Code != "PROJECT_DENY_CMD" {
+	if reject := toolrejection.AsToolReject(cmdErr); reject == nil || reject.Code.String() != "PROJECT_DENY_CMD" {
 		t.Fatalf("embedded command effect = %v, want PROJECT_DENY_CMD", cmdErr)
 	}
 }

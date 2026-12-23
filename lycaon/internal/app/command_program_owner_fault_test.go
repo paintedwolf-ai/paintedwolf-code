@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -47,11 +48,11 @@ func TestProgramProjectWritesChangeBytesOrRefuseWithACode(t *testing.T) {
 	refusals := []struct {
 		name string
 		err  error
-		code string
+		code policycode.Code
 	}{
-		{"accepted", nil, ""},
-		{"confinement", fmt.Errorf("document core confinement: %w", confine.RequireApplied(false)), toolrejection.ConfinementUnavailableCode},
-		{"untyped", errors.New("document store closed"), toolrejection.ToolOwnerFailedCode},
+		{"accepted", nil, policycode.Code{}},
+		{"confinement", fmt.Errorf("document core confinement: %w", confine.RequireApplied(false)), policycode.ConfinementUnavailable},
+		{"untyped", errors.New("document store closed"), policycode.ToolOwnerFailed},
 	}
 	for _, write := range writes {
 		for _, refusal := range refusals {

@@ -13,6 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -578,6 +580,7 @@ func TestPythonMutationDoorPreimageCreationSemantics(t *testing.T) {
 // identity (without trimming legal filename characters) BEFORE touching disk,
 // leaving all files unchanged on denial, while allowing mutations when permitted.
 func TestPythonMutationDoorEnforcesEffectRulesBeforeDiskWrite(t *testing.T) {
+	denyWrite := policycodetest.Declare(t, "PROJECT_DENY_WRITE")
 	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 	ctx := context.Background()
 
@@ -594,7 +597,7 @@ func TestPythonMutationDoorEnforcesEffectRulesBeforeDiskWrite(t *testing.T) {
 			deniedTC.Effects.EvaluateEffectRules = func(_ context.Context, effect toolcontract.ReachedEffect) error {
 				seen = append(seen, effect)
 				if effect.Effects.Allows(mutation) {
-					return &toolrejection.ToolReject{Code: "PROJECT_DENY_WRITE", Data: map[string]any{"rule": "deny_write"}}
+					return &toolrejection.ToolReject{Code: denyWrite, Data: map[string]any{"rule": "deny_write"}}
 				}
 				return nil
 			}
@@ -608,7 +611,7 @@ func TestPythonMutationDoorEnforcesEffectRulesBeforeDiskWrite(t *testing.T) {
 				BaseRevision: pythondocuments.DocumentRevision{RootID: "workspace", Absent: true},
 				Bytes:        []byte("denied\n"),
 				Create:       true,
-			}); toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != "PROJECT_DENY_WRITE" {
+			}); toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != denyWrite {
 				t.Fatalf("ApplyFile err = %v, want PROJECT_DENY_WRITE", err)
 			}
 			if _, err := os.Stat(filepath.Join(dir, spacedFile)); !os.IsNotExist(err) {
@@ -619,7 +622,7 @@ func TestPythonMutationDoorEnforcesEffectRulesBeforeDiskWrite(t *testing.T) {
 			if _, err := door.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
 				Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "workspace", RelPath: "keep.txt"},
 				BaseRevision: pythondocuments.DocumentRevision{RootID: "workspace", DocumentRevision: "disk:" + existingSHA, DiskSHA256: existingSHA},
-			}); toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != "PROJECT_DENY_WRITE" {
+			}); toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != denyWrite {
 				t.Fatalf("RemovePath err = %v, want PROJECT_DENY_WRITE", err)
 			}
 			got, err := os.ReadFile(existing)
@@ -634,7 +637,7 @@ func TestPythonMutationDoorEnforcesEffectRulesBeforeDiskWrite(t *testing.T) {
 				Target:             pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "workspace", RelPath: "moved.txt"},
 				SourceBaseRevision: pythondocuments.DocumentRevision{RootID: "workspace", DocumentRevision: "disk:" + existingSHA, DiskSHA256: existingSHA},
 				TargetBaseRevision: pythondocuments.DocumentRevision{RootID: "workspace", Absent: true},
-			}); toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != "PROJECT_DENY_WRITE" {
+			}); toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != denyWrite {
 				t.Fatalf("RenamePath err = %v, want PROJECT_DENY_WRITE", err)
 			}
 			if _, err := os.Stat(filepath.Join(dir, "moved.txt")); !os.IsNotExist(err) {
@@ -644,7 +647,7 @@ func TestPythonMutationDoorEnforcesEffectRulesBeforeDiskWrite(t *testing.T) {
 			// 4. MkdirPath denied before creating directory.
 			if _, err := door.MkdirPath(ctx, pythondocuments.PublishMkdirRequest{
 				Target: pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "workspace", RelPath: "sub"},
-			}); toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != "PROJECT_DENY_WRITE" {
+			}); toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != denyWrite {
 				t.Fatalf("MkdirPath err = %v, want PROJECT_DENY_WRITE", err)
 			}
 			if _, err := os.Stat(filepath.Join(dir, "sub")); !os.IsNotExist(err) {

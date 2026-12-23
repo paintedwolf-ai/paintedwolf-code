@@ -750,7 +750,7 @@ func TestParentReportCarriesTheHostCitation(t *testing.T) {
 func TestWorkerExcerptMetadataReachesGroundingWire(t *testing.T) {
 	const id, label = "review_excerpt_refs", "Review source references"
 	hints := &guidance.HintConfig{HintCodes: map[string]guidance.HintEntry{
-		guidance.WorkerExcerptHandleMismatchCode: {Evidence: &guidance.EvidenceMeta{UICheckID: id, UILabel: label}},
+		policycode.WorkerExcerptHandleMismatch.String(): {Evidence: &guidance.EvidenceMeta{UICheckID: id, UILabel: label}},
 	}}
 	input := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType: orchestration.ProfileImplementer, ProjectDir: t.TempDir(), Hints: hints,
@@ -766,7 +766,7 @@ func TestWorkerExcerptMetadataReachesGroundingWire(t *testing.T) {
 	eval, err := workercompletion.EvaluateWorkerSummary(t.Context(), input)
 	testutil.FailErr(t, "evaluate mixed finding evidence", err)
 	wire := workercompletion.CitationGroundingWire(&eval.Grounding)
-	if eval.Status != "complete" || eval.HintCode != "" || wire == nil || !wire.Traced || len(wire.Findings) != 2 {
+	if eval.Status != "complete" || !eval.HintCode.IsZero() || wire == nil || !wire.Traced || len(wire.Findings) != 2 {
 		t.Fatalf("worker status=%s hint=%q grounding=%+v", eval.Status, eval.HintCode, wire)
 	}
 	traced, matched := wire.Findings[0], wire.Findings[1]

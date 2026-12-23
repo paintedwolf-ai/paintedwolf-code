@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/repomap"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
@@ -600,7 +601,7 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 	})
 	advisoryCtx = toolreach.WithRequest(advisoryCtx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
 	delivered, afterFacts := pfSvc.AfterTool(advisoryCtx, sess, "command", map[string]any{"command": "cat pkg/target.go"}, raw1, 1, lastOut.Facts)
-	if !afterFacts.HasCode(sourcenav.PolicyAreaContext) {
+	if !afterFacts.HasCode(policycode.SourceAreaContext) {
 		t.Fatalf("expected SOURCE_AREA_CONTEXT from real command delivery, got codes=%v delivered=%q", afterFacts.Codes, delivered)
 	}
 	pointer := reachPointerPattern.FindString(delivered)
@@ -797,7 +798,7 @@ func assertEndToEndReachReadAndControls(
 		if reject == nil {
 			t.Fatalf("expected typed ToolReject for $output write, got %v", writeErr)
 		}
-		rejectCode = reject.Code
+		rejectCode = reject.Code.String()
 		rejectTarget, _ = reject.Data["path"].(string)
 	} else {
 		var writeOut command.ProgramOutcome
@@ -883,7 +884,7 @@ func TestWorkspaceManifestDeclinesUnpinnedColdGenerations(t *testing.T) {
 				t.Fatal("missing original cold claim")
 			}
 			if mode == "new_epoch" {
-				repochange.Advance(root)
+				repochangetest.Touch(t, root)
 			}
 			if mode == "superseded_build" {
 				rootSpec := []sourcecatalog.Root{{ID: "r", Path: root}}
@@ -1040,7 +1041,7 @@ func TestEditorCommittedWriteDeliveryAndReach(t *testing.T) {
 	ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
 	delivered, facts := pfSvc.AfterTool(ctx, sess, "command", map[string]any{"command": cmd}, raw, 1, out.Facts)
 	ptr := reachPointerPattern.FindString(delivered)
-	if !facts.HasCode(sourcenav.PolicyWriteCalls) || ptr == "" {
+	if !facts.HasCode(policycode.SourceWriteCalls) || ptr == "" {
 		t.Fatalf("missing write note: %q", delivered)
 	}
 	assertEndToEndReachReadAndControls(t, f, proj, root, views, sess, ptr)
@@ -1164,7 +1165,7 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 				if reachPointerPattern.FindString(delivered) != "" || strings.Contains(delivered, "@output/reach/") {
 					t.Fatalf("%s/%s leaked false @output/reach/ pointer in delivered note: %q", mode.name, tc, delivered)
 				}
-				if tc == "parent_canceled" && afterFacts.HasCode(policyID) {
+				if tc == "parent_canceled" && slices.ContainsFunc(afterFacts.Codes, func(code policycode.Code) bool { return code.String() == policyID }) {
 					t.Fatalf("%s/parent_canceled must suppress %s note, got codes=%v delivered=%q", mode.name, policyID, afterFacts.Codes, delivered)
 				}
 				entries, _ := os.ReadDir(filepath.Join(f.OutputDir, "reach"))

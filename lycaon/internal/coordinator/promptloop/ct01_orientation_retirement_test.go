@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/releasecontract"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -132,7 +133,7 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 					WorkspacePath:   t.TempDir(),
 				}
 				// Restricted worker profile with command deferred and no request_tools loader.
-				plan := loop.Context.compileWorkerToolPlan(t.Context(), sess, []tools.ToolMeta{
+				plan, _ := loop.Context.compileWorkerToolPlan(t.Context(), newOfferSelection(), sess, []tools.ToolMeta{
 					{Name: "recall"},
 					{Name: "command", Deferred: true},
 				}, nil)
@@ -182,7 +183,7 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 				if inv.facts.Outcome != api.ToolResultOutcomeRejected {
 					t.Fatalf("outcome = %q, want rejected", inv.facts.Outcome)
 				}
-				if !slices.Contains(inv.facts.Codes, "TOOL_NOT_OFFERED") {
+				if !slices.Contains(inv.facts.Codes, policycode.ToolNotOffered) {
 					t.Fatalf("codes = %v, want literal TOOL_NOT_OFFERED", inv.facts.Codes)
 				}
 				if len(inv.facts.Feedback) == 0 || inv.facts.Feedback[0].Code != "TOOL_NOT_OFFERED" {

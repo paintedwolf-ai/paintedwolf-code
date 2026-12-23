@@ -661,3 +661,43 @@ func TestSessionPreparationRejectsInvalidProjectRules(t *testing.T) {
 		return sess.Status == wire.SessionStatusError
 	})
 }
+func findToolCallMessage(t *testing.T, messages []wire.Message, callID string) wire.Message {
+	t.Helper()
+	for _, message := range messages {
+		if result := message.ToolResult; result != nil && result.ToolCallID == callID {
+			return message
+		}
+	}
+	t.Fatalf("tool call %q has no tool result message", callID)
+	return wire.Message{}
+}
+
+func assertPathAbsent(t *testing.T, label, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("%s unexpectedly exists at %s: %v", label, path, err)
+	}
+}
+
+// effectiveWorkerRoot resolves the worker's current root from the queued job.
+// ApplyEnqueueDefaults binds WorkspacePath to the project root, and EnsureBranch
+// lazily allocates WorkspaceRoot on the first admitted mutation. Failing if the
+// job or binding is missing prevents silently falling back to the parent path.
+func effectiveWorkerRoot(t *testing.T, h *wiring.Harness, jobID, childID string) string {
+	t.Helper()
+	stored, ok := h.Workers.Queue.Get(jobID)
+	if !ok {
+		t.Fatalf("worker job %q missing from queue", jobID)
+	}
+	if stored.ChildSessionID != childID {
+		t.Fatalf("worker job %q child_session_id = %q, want %q", jobID, stored.ChildSessionID, childID)
+	}
+	if stored.WorkspaceRoot != "" {
+		return stored.WorkspaceRoot
+	}
+	if stored.WorkspacePath != "" {
+		return stored.WorkspacePath
+	}
+	t.Fatalf("worker job %q has neither WorkspaceRoot nor WorkspacePath", jobID)
+	return ""
+}

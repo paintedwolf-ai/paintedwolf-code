@@ -44,7 +44,8 @@ func TestGNUShellEscapeMatchesGNUStat(t *testing.T) {
 		names = append(names, name)
 	}
 	cmd := exec.Command(stat, append([]string{"-c", "%N", "--"}, names...)...)
-	cmd.Dir, cmd.Env = dir, []string{"LC_ALL=C.UTF-8", "PATH=/usr/bin:/bin"}
+	// Releases before 9.12 quote every name unless the style is named.
+	cmd.Dir, cmd.Env = dir, []string{"LC_ALL=C.UTF-8", "QUOTING_STYLE=shell-escape", "PATH=/usr/bin:/bin"}
 	stdout, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("GNU stat failed: %v", err)

@@ -594,7 +594,7 @@ func (p *Publisher) failBeforeStaging(ctx context.Context, req PublishRequest, d
 				Origin:            req.Origin,
 				State:             intentFailed,
 				StagedCleanupDone: true,
-				FailureCode:       ErrorCode(cause),
+				FailureCode:       ErrorCode(cause).String(),
 				FailureDetail:     cause.Error(),
 				ResponseBody:      failOutcome.ResponseBody,
 			}
@@ -639,7 +639,7 @@ func (p *Publisher) RecordTerminalDenial(ctx context.Context, hostMetaRoot, sess
 			StagedRel:         stagedRel,
 			State:             intentFailed,
 			StagedCleanupDone: true,
-			FailureCode:       ErrorCode(cause),
+			FailureCode:       ErrorCode(cause).String(),
 			FailureDetail:     SafeRejectDetail(cause),
 			ResponseBody:      responseBody,
 		}
@@ -660,7 +660,7 @@ func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, inte
 	}
 	intent.State = intentFailed
 	intent.StagedCleanupDone = cleaned
-	intent.FailureCode = ErrorCode(cause)
+	intent.FailureCode = ErrorCode(cause).String()
 	intent.FailureDetail = cause.Error()
 	intent.ResponseBody = failOutcome.ResponseBody
 	persistErr := writeIntent(req.HostMetaRoot, intentRel, intent)
@@ -705,7 +705,7 @@ func (p *Publisher) failAfterRename(ctx context.Context, req PublishRequest, int
 	intent.State = intentFailed
 	intent.PostRename = true
 	intent.StagedCleanupDone = true
-	intent.FailureCode = ErrorCode(cause)
+	intent.FailureCode = ErrorCode(cause).String()
 	intent.FailureDetail = cause.Error()
 	intent.ResponseBody = failOutcome.ResponseBody
 

@@ -123,9 +123,9 @@ func TestCommandFormOfFollowsCatalog(t *testing.T) {
 }
 
 func TestDiagnosticFactsFromDataEnforcesExecutableGrammarBoundary(t *testing.T) {
-	executable := ExecutableFacts()
+	executable := executableFacts
 	if len(executable) == 0 {
-		t.Fatal("ExecutableFacts() returned empty")
+		t.Fatal("no executable facts declared")
 	}
 	encode := func(g hostsyntax.Grammar) any {
 		switch g {

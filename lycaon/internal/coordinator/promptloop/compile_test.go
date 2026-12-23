@@ -126,13 +126,13 @@ func TestAllCommandSurfacesPromoteJobControlsWithLiveResources(t *testing.T) {
 		}
 		basePlan, compileErr := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: id}, 1)
 		testutil.FailErr(t, "compile surface "+id, compileErr)
-		emptyPlan := emptyLoop.Context.compileRuntimeToolPlanForSurface(t.Context(), basePlan, id, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
+		emptyPlan := emptyLoop.Context.compileRuntimeToolPlanForSurface(t.Context(), newOfferSelection(), basePlan, id, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
 		for _, name := range []string{"command_output", "command_stop"} {
 			if emptyPlan.Addressable(name) {
 				t.Errorf("surface %s offered %s without live/retained job: %v", id, name, emptyPlan.AddressableNames())
 			}
 		}
-		livePlan := liveLoop.Context.compileRuntimeToolPlanForSurface(t.Context(), basePlan, id, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
+		livePlan := liveLoop.Context.compileRuntimeToolPlanForSurface(t.Context(), newOfferSelection(), basePlan, id, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
 		for _, name := range []string{"command_output", "command_stop"} {
 			if !livePlan.Immediate(name) {
 				t.Errorf("surface %s failed to promote %s with live/retained job: %v", id, name, livePlan.ImmediateNames())

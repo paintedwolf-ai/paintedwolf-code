@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
@@ -782,7 +783,7 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 			}
 			_, _, preErr := tools.PreflightSaveAs(tcCase.callCtx, tctx, "command_output", "stale.json")
 			var rej *toolrejection.ToolReject
-			if !errors.As(preErr, &rej) || rej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
+			if !errors.As(preErr, &rej) || rej.Code != policycode.ScratchExportWriteDenied {
 				t.Fatalf("stale PreflightSaveAs err = %v, want SCRATCH_EXPORT_WRITE_DENIED", preErr)
 			}
 			if preErr == nil {

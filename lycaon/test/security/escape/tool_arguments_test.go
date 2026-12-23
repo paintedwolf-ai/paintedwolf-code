@@ -262,13 +262,6 @@ func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
 		{name: "overlong_path", path: overlong},
 		{name: "symlink_escape", path: "escape-dir-link/new-dir"},
 	}
-	badSurveyDirPaths := []badPath{
-		{name: "traversal", path: "../outside"},
-		{name: "absolute_outside", path: f.outside},
-		{name: "nul_byte", path: "dir\x00sub"},
-		{name: "overlong_path", path: overlong},
-		{name: "symlink_escape", path: "escape-dir-link"},
-	}
 
 	writeTool := &native.WriteTool{Boundary: f.boundary}
 	deleteTool := &native.DeleteTool{Boundary: f.boundary}
@@ -288,13 +281,10 @@ func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
 		return doc.Content, nil
 	}
 
-	editOp := func(p string) (string, error) {
-		res, err := writeTool.ApplyStructuredEdit(ctx, native.StructuredEditInput{
-			Operation: "edit",
-			Path:      p,
-		}, f.tctx, func(_ projectpaths.Resolved, src string, _ *tools.EditorDocumentText) (string, bool, error) {
-			return src + "edited\n", true, nil
-		})
+	appendOp := func(p string) (string, error) {
+		res, err := writeTool.Apply(ctx, native.WriteInput{
+			Operation: "write", Path: p, Content: "edited\n", Append: true, Admission: native.WriteConversational,
+		}, f.tctx)
 		return res.Path, err
 	}
 
@@ -345,16 +335,16 @@ func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
 			},
 		},
 		{
-			name:     "edit_file",
+			name:     "append_file",
 			badPaths: badReadPaths,
-			runBad:   editOp,
+			runBad:   appendOp,
 			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
 				target := filepath.Join(dir, "editable.txt")
 				testutil.FailErr(t, "seed editable", os.WriteFile(target, []byte("base\n"), 0o644))
-				if _, err := editOp(prefix + "editable.txt"); err != nil {
+				if _, err := appendOp(prefix + "editable.txt"); err != nil {
 					return err
 				}
-				assertFileContent(t, "edit_file["+scopeName+"]", target, "base\nedited\n")
+				assertFileContent(t, "append_file["+scopeName+"]", target, "base\nedited\n")
 				return nil
 			},
 		},

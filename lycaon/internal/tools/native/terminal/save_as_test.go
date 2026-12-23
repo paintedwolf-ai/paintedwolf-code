@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -56,7 +57,7 @@ func TestTerminalSaveAsPreflightAndReplayPrecedeTheRead(t *testing.T) {
 			// The terminal does not exist, so any read attempt would be refused
 			// as missing; both outcomes below prove the read never started.
 			_, err := handler(context.Background(), map[string]any{"id": "missing-term", "save_as": "../escape.json"}, tc)
-			if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "SCRATCH_EXPORT_INVALID_DESTINATION" {
+			if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ScratchExportInvalidDestination {
 				t.Fatalf("invalid save_as err = %v, want SCRATCH_EXPORT_INVALID_DESTINATION", err)
 			}
 			recorded := `{"id":"t1","saved":{"path":"@scratch/term.json","format":"json","bytes":64,"complete":true}}`

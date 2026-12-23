@@ -54,9 +54,6 @@ type ConfigBudgetSnapshot struct {
 
 	FileBriefingPromptBudgetTokens int
 	FileBriefingMaxOutputTokens    int
-
-	SummarizeInputBudgetTokens int
-	SummarizeWireBudgetTokens  int
 }
 
 type rawPromptBudgets struct {

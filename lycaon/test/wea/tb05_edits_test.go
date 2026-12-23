@@ -890,7 +890,7 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 			"path": "big.txt", "content": overMut,
 		}, writeCtx); err == nil {
 			t.Fatalf("mutation over MaxMutationBytes (4 MiB) MUST be refused")
-		} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "EDIT_FILE_TOO_LARGE" {
+		} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.EditFileTooLarge {
 			t.Fatalf("unexpected error for over-budget write: %v, want EDIT_FILE_TOO_LARGE", err)
 		} else if got, _ := rej.Data["max_file_bytes"].(int64); got != readcaps.MaxMutationBytes {
 			t.Fatalf("max_file_bytes = %v, want %d", rej.Data["max_file_bytes"], readcaps.MaxMutationBytes)

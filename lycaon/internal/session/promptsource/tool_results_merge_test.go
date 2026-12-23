@@ -7,11 +7,13 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type raisedEntry struct {
-	code    string
+	code    policycode.Code
 	subject *api.FeedbackSubject
 }
 
@@ -23,7 +25,9 @@ type raisedEntry struct {
 func TestMergePostToolFactsOverReplacementsAndCodeOnlyFacts(t *testing.T) {
 	s1 := &api.FeedbackSubject{Kind: "file", ID: "a.go"}
 	s2 := &api.FeedbackSubject{Kind: "file", ID: "b.go"}
-	pool := []raisedEntry{{"CODE_A", s1}, {"CODE_A", s2}, {"CODE_B", nil}}
+	codeA, codeB := policycodetest.Declare(t, "CODE_A"), policycodetest.Declare(t, "CODE_B")
+	codeC, codeD := policycodetest.Declare(t, "CODE_C"), policycodetest.Declare(t, "CODE_D")
+	pool := []raisedEntry{{codeA, s1}, {codeA, s2}, {codeB, nil}}
 	var raisedLists [][]raisedEntry
 	for _, perm := range [][]int{{0}, {2}, {0, 1}, {1, 0}, {0, 2}, {2, 0}, {0, 1, 2}, {2, 1, 0}, {1, 2, 0}} {
 		var list []raisedEntry
@@ -32,7 +36,7 @@ func TestMergePostToolFactsOverReplacementsAndCodeOnlyFacts(t *testing.T) {
 		}
 		raisedLists = append(raisedLists, list)
 	}
-	codeOnlySets := [][]string{nil, {"CODE_C"}, {"CODE_C", "CODE_D"}, {"CODE_D", "CODE_C"}}
+	codeOnlySets := [][]policycode.Code{nil, {codeC}, {codeC, codeD}, {codeD, codeC}}
 	for _, raisedList := range raisedLists {
 		raised := guidance.ToolResultFacts{}
 		for i, e := range raisedList {
@@ -47,7 +51,7 @@ func TestMergePostToolFactsOverReplacementsAndCodeOnlyFacts(t *testing.T) {
 						continue
 					}
 					replaced[i] = true
-					post.Feedback = append(post.Feedback, api.ToolFeedback{Code: e.code, Details: map[string]any{"raw": fmt.Sprintf("screened-%d", i)}, Subject: e.subject})
+					post.Feedback = append(post.Feedback, api.ToolFeedback{Code: e.code.String(), Details: map[string]any{"raw": fmt.Sprintf("screened-%d", i)}, Subject: e.subject})
 					if !slices.Contains(post.Codes, e.code) {
 						post.Codes = append(post.Codes, e.code)
 					}
@@ -71,7 +75,7 @@ func TestMergePostToolFactsOverReplacementsAndCodeOnlyFacts(t *testing.T) {
 					if replaced[i] {
 						want = fmt.Sprintf("screened-%d", i)
 					}
-					if got.Code != e.code || !reflect.DeepEqual(got.Subject, e.subject) || got.Details["raw"] != want {
+					if got.Code != e.code.String() || !reflect.DeepEqual(got.Subject, e.subject) || got.Details["raw"] != want {
 						t.Fatalf("%s: entry %d = %+v, want %s %v with %s", label, i, got, e.code, e.subject, want)
 					}
 				}
@@ -84,7 +88,7 @@ func TestMergePostToolFactsOverReplacementsAndCodeOnlyFacts(t *testing.T) {
 					}
 				}
 				for _, extra := range merged.Feedback[len(raised.Feedback):] {
-					if slices.ContainsFunc(raisedList, func(e raisedEntry) bool { return e.code == extra.Code }) {
+					if slices.ContainsFunc(raisedList, func(e raisedEntry) bool { return e.code.String() == extra.Code }) {
 						t.Fatalf("%s: raised code %s gained a duplicate entry %+v", label, extra.Code, extra)
 					}
 				}
@@ -93,7 +97,7 @@ func TestMergePostToolFactsOverReplacementsAndCodeOnlyFacts(t *testing.T) {
 	}
 }
 
-func countOf(codes []string, code string) int {
+func countOf(codes []policycode.Code, code policycode.Code) int {
 	n := 0
 	for _, c := range codes {
 		if c == code {

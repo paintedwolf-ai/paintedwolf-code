@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -140,7 +141,7 @@ func TestExtractAdvisoryListEditorConfigStructuredAndLegacyOpaque(t *testing.T) 
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, complete := extractAdvisoryList(toolrejection.EditorConfigMismatchCode, tc.data)
+			got, complete := extractAdvisoryList(policycode.EditorConfigMismatch.String(), tc.data)
 			if !slices.Equal(got.items, tc.wantItems) {
 				t.Fatalf("items = %#v, want %#v", got.items, tc.wantItems)
 			}
@@ -168,7 +169,7 @@ func TestExtractAdvisoryListHostileDelimitersAllCodes(t *testing.T) {
 		code string
 		data map[string]any
 	}{
-		{toolrejection.GrepStoppedFilesCode, map[string]any{
+		{policycode.GrepStoppedFiles.String(), map[string]any{
 			"grep_stopped_inputs": hostile, "grep_stopped_count": len(hostile), "grep_stopped_inputs_complete": true,
 		}},
 		{"OPTIONAL_PROTECTED_READ_WITHHELD", map[string]any{
@@ -177,14 +178,14 @@ func TestExtractAdvisoryListHostileDelimitersAllCodes(t *testing.T) {
 		{"SYNTAX_CHECK_OVERRIDDEN", map[string]any{
 			"paths": hostile, "paths_total": len(hostile), "paths_complete": true,
 		}},
-		{toolrejection.SourceAnalysisUnavailableCode, map[string]any{
+		{policycode.SourceAnalysisUnavailable.String(), map[string]any{
 			"parse_paths": hostile, "parse_failure_count": len(hostile),
 		}},
-		{toolrejection.EditorConfigMismatchCode, map[string]any{
+		{policycode.EditorConfigMismatch.String(), map[string]any{
 			"editorconfig_entries": hostile, "editorconfig_entries_total": len(hostile), "editorconfig_entries_complete": true,
 			"editorconfig_lines": strings.Join(hostile, "; "),
 		}},
-		{toolrejection.SecretReferenceNotResolvedCode, map[string]any{
+		{policycode.SecretReferenceNotResolved.String(), map[string]any{
 			"secret_unresolved_places": places, "secret_unresolved_places_total": len(hostile), "secret_unresolved_places_omitted": 0,
 		}},
 	}
