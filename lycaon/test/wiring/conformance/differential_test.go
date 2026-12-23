@@ -20,6 +20,8 @@ var goldenForms = map[string]string{
 
 	// Upstream readtags has no source for the workspace's own declarations.
 	"readtags:--project-tags": "internal/toolhost/readtags_program_test.go",
+	// The recorded upstream runs select a sort method only by its long spelling.
+	"readtags:-s": "internal/tools/native/search/readtags_test.go",
 
 	// The syntax override admits intentionally broken source; no reference
 	// userland implements it, and the mutation lane's golden tests own it.

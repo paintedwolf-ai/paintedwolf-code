@@ -3,7 +3,7 @@ id: FZF_WALKER_LIMIT
 kind: policy
 on: tool.rejected
 selector:
-  tools:
+  x-paintedwolf-tools:
     - {class: command_surface}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "FZF_WALKER_LIMIT"
