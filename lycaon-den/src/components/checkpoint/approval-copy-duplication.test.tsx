@@ -110,8 +110,8 @@ describe("approval card copy is not duplicated across zones", () => {
                 (label) => ({
                   kind: "package",
                   label,
+                  identity_status: "resolved",
                   details: {
-                    identity_status: "resolved",
                     allowed_hosts: hosts,
                     verified_attestation: true,
                   },
@@ -153,7 +153,8 @@ describe("approval card copy is not duplicated across zones", () => {
               targets: Array.from({ length: 8 }, (_, i) => ({
                 kind: "package",
                 label: `pkg-${i}@1.0.0`,
-                details: { identity_status: "resolved", allowed_hosts: hosts },
+                identity_status: "resolved",
+                details: { allowed_hosts: hosts },
               })),
             },
           } as never),
@@ -190,16 +191,16 @@ describe("approval card copy is not duplicated across zones", () => {
                 {
                   kind: "package",
                   label: "pip@26.2.1",
+                  identity_status: "resolved",
                   details: {
-                    identity_status: "resolved",
                     allowed_hosts: ["pypi.org"],
                   },
                 },
                 {
                   kind: "package",
                   label: "left-pad@1.3.0",
+                  identity_status: "resolved",
                   details: {
-                    identity_status: "resolved",
                     allowed_hosts: ["registry.npmjs.org"],
                   },
                 },

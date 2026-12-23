@@ -4,16 +4,24 @@ import (
 	"context"
 	"errors"
 	"slices"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // A lease pins each unit once. Later statements derive only newly requested
 // rows from those units. Older exported slices are never reused as builders.
-func (s *Source) analyze(ctx context.Context, want demand, navigation *callIndex) error {
-	if navigation == nil && s.live != nil && !s.live.answers(want) && s.trimmable() {
+func (s *Source) analyze(ctx context.Context, want demand, prefix string, navigation *callIndex) error {
+	if navigation == nil && s.live != nil && !s.live.answers(want, prefix) {
 		// A differently scoped analysis spends the budget differently, so
 		// reusing it would make one statement's rows depend on earlier ones.
-		s.live = nil
-		s.rollback(s.liveMark)
+		switch {
+		case s.trimmable():
+			s.live = nil
+			s.rollback(s.liveMark)
+		case s.live.prefix != prefix:
+			// Later state holds charges past the mark; keep them until Close.
+			s.live = nil
+		}
 	}
 	missing := demand{}
 	for _, rel := range semantic {
@@ -32,6 +40,7 @@ func (s *Source) analyze(ctx context.Context, want demand, navigation *callIndex
 		}
 	}()
 	a := newAnalysis(make(rows), missing)
+	a.prefix = prefix
 	a.files(s.inventory, s.partial)
 	for rel := range missing {
 		a.rows[rel] = nil
@@ -81,8 +90,12 @@ func (s *Source) analyze(ctx context.Context, want demand, navigation *callIndex
 	return nil
 }
 
-// answers reports whether this analysis was built for exactly want's relations.
-func (a *analysis) answers(want demand) bool {
+// answers reports whether this analysis was built for exactly want's
+// relations over the same files.
+func (a *analysis) answers(want demand, prefix string) bool {
+	if a.prefix != prefix {
+		return false
+	}
 	for _, rel := range semantic {
 		if want[rel] != a.request[rel] {
 			return false
@@ -92,7 +105,18 @@ func (a *analysis) answers(want demand) bool {
 }
 
 func (s *Source) cold(ctx context.Context, a *analysis) error {
-	return s.coldFiles(ctx, a, s.inventory, 0)
+	if a.prefix == "" {
+		return s.coldFiles(ctx, a, s.inventory)
+	}
+	var scoped []File
+	for _, f := range s.inventory {
+		if relation.MatchesPrefix(f.Path, a.prefix) {
+			scoped = append(scoped, f)
+		} else {
+			a.exclude(f)
+		}
+	}
+	return s.coldFiles(ctx, a, scoped)
 }
 
 const authorityChunk = 64
@@ -106,7 +130,7 @@ func (s *Source) checkpoint(ctx context.Context, i int) error {
 
 // Syntax is acquired before any analysis is charged, so parse scratch never
 // competes with the analysis of earlier files. Omissions keep file order.
-func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File, visited int) error {
+func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error {
 	root := fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version)
 	reader := s.declarationReader()
 	type input struct {
@@ -124,10 +148,6 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File, visit
 	for ord, f := range files {
 		if err := s.checkpoint(ctx, ord); err != nil {
 			return err
-		}
-		if visited >= MaxNodes {
-			inputs[ord].reason = "node_limit"
-			continue
 		}
 		if _, ok := providers[f.Lang]; !ok {
 			inputs[ord].reason = "missing_grammar"
@@ -147,12 +167,6 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File, visit
 			continue
 		case err != nil:
 			return err
-		}
-		visited += len(e.data.nodes)
-		if visited > MaxNodes {
-			s.cache.unpin(e)
-			inputs[ord].reason = "node_limit"
-			continue
 		}
 		inputs[ord].entry = e
 	}

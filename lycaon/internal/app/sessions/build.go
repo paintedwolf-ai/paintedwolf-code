@@ -147,7 +147,6 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	if err := mgr.Workspace.BindDatabases(ctx, folders, deps.Execution.Host.Boundary); err != nil {
 		return nil, fmt.Errorf("restore session database reservations: %w", err)
 	}
-	mgr.Workspace.BindDatabasePython(func() bool { return deps.Execution.Host.Commands.PortablePython().WorkspaceAvailable() }, mgr.ToolContext.DatabasePythonReady)
 	mgr.SetScratchFolders(folders)
 	if deps.Storage.Sessions != nil {
 		deps.Storage.Sessions.SetDataDir(deps.Storage.Directory)
@@ -205,7 +204,7 @@ func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResou
 			host.Executor.Metadata.SetListingProfile(host.Boundary.WithListingProfile)
 			host.Executor.Metadata.SetToolSchemaSource(func(ctx context.Context, sessionID string) *toolschema.Config {
 				view := mgr.Catalog.ViewForSessionID(ctx, sessionID)
-				if view == nil {
+				if view == nil || view.Unavailable != nil {
 					return nil
 				}
 				return view.ToolSchemas

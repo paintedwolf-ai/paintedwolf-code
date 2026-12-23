@@ -88,8 +88,8 @@ func TestWorkerArchivePartialLineage(t *testing.T) {
 			t.Fatalf("handoff %s %+v %v", name, r, err)
 		}
 	}
-	hand(p, c, src, dst, "queue", "tasks", "owner", "worker", 1, 0)
-	query(c, "worker", "CREATE TABLE notes AS SELECT flag,'reviewed' AS note FROM tasks", 3, "")
+	hand(p, c, src, dst, "queue", "todos", "owner", "worker", 1, 0)
+	query(c, "worker", "CREATE TABLE notes AS SELECT flag,'reviewed' AS note FROM todos", 3, "")
 	hand(c, p, dst, src, "notes", "adopted", "worker", "owner", 2, 1)
 	moved, _, other := open(parent, 2)
 	transfer := func(e workspace.Entry, req workspace.ArchiveRequest) workspace.ArchiveReview {

@@ -165,7 +165,7 @@ func PrepareProgramFailure(ctx context.Context, frame ProgramFrame, ledger Progr
 	default:
 		return nil, fmt.Errorf("program feedback execution has not settled")
 	}
-	if execution.ID != inv.Identity.ExecutionID || (rejected.Code != execution.StopCode && rejected.Code != execution.HostStopCode) {
+	if execution.ID != inv.Identity.ExecutionID || (rejected.Code.String() != execution.StopCode && rejected.Code.String() != execution.HostStopCode) {
 		return nil, fmt.Errorf("program feedback rejection does not match settled execution")
 	}
 	projection := retained.Projection

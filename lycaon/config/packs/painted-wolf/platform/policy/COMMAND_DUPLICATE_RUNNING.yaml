@@ -3,7 +3,8 @@ id: COMMAND_DUPLICATE_RUNNING
 kind: policy
 on: tool.rejected
 selector:
-  tools: [command, verify]
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.handles_text, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DUPLICATE_RUNNING"
 effect: block

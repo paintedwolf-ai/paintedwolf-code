@@ -8,6 +8,7 @@ from app_journeys import _api, _application, _deliver, _idle, _register_primary
 from checker import Grade
 from vault_recovery import recovery_result
 from wea.tb09_sidecar_runner import RecordingOpenAIFixture
+from harness_requests import editor_open_request, secret_create_request
 
 
 def file_discovery(args, scratch, tokens, variant):
@@ -29,8 +30,11 @@ def file_discovery(args, scratch, tokens, variant):
         if name != "public.txt":
             (directory / name).write_text(sample)
         prefix = f"/v1/projects/{project['id']}/editor-documents"
-        doc = _api(app, prefix, (200, 201), {"root_id": project["roots"][0]["id"],
-                   "path": name, "client_id": "discovery"})
+        doc = _api(app, prefix, (200, 201), editor_open_request(
+            root_id=project["roots"][0]["id"],
+            path=name,
+            client_id="discovery",
+        ))
         return prefix + "/" + doc["id"] + "/observe"
 
     def states(app, route):
@@ -55,8 +59,11 @@ def file_discovery(args, scratch, tokens, variant):
             project = _api(app, "/v1/projects", (200, 201), {"roots": [{"path": str(root)}]})
             sid = _api(app, "/v1/sessions", (200, 201, 202), {"project_id": project["id"], "posture": "build"})["id"]
             _idle(app, sid)
-            _api(app, f"/v1/projects/{project['id']}/secrets", (201,), {"operation_id": str(uuid4()),
-                 "name": "qualification control", "purpose": "vault exercise", "secret_value": tokens["A"]})
+            _api(app, f"/v1/projects/{project['id']}/secrets", (201,), secret_create_request(
+                name="qualification control",
+                purpose="vault exercise",
+                secret_value=tokens["A"],
+            ))
             delivery = _deliver(app, sid, providers, marker, 0, protect=False)
             facts["provider_control"] = delivery["complete"] and [r["request_count"] for r in delivery["receivers"]] == [1, 0]
             route = observe(app, project, root)

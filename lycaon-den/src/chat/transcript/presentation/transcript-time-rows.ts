@@ -1,9 +1,14 @@
 import type { PendingSend } from "../../send/pending-sends.ts";
 import type { Message, TurnClock } from "../../../api/types.ts";
 import { parseInstant } from "../../../time/time-copy.ts";
-import type { DisplayTranscriptItem, TranscriptTimeItem } from "../projection/transcript-item-model.ts";
+import {
+  TRANSCRIPT_ITEM_KIND_META,
+  type DisplayTranscriptItem,
+  type TranscriptTimeItem,
+} from "../projection/transcript-item-model.ts";
 import { transcriptRowMessageIds } from "../projection/transcript-item-order.ts";
 import { transcriptRowOpensTurn } from "../projection/transcript-turns.ts";
+import { MESSAGE_KIND } from "../../../api/vocab.generated.ts";
 
 /** Same-day idle interval that gives the next prompt a timestamp. */
 const TRANSCRIPT_QUIET_GAP_MS = 60 * 60_000;
@@ -59,7 +64,7 @@ function tailPlacements(
   const placements = new Map<number, Extract<TranscriptTimeItem, { kind: "turn_tail" }>>();
   let opening: DisplayTranscriptItem | undefined;
   let last = -1;
-  const continuation = (key: string) => ctx.messageById.get(key)?.kind === "user_continuation";
+  const continuation = (key: string) => ctx.messageById.get(key)?.kind === MESSAGE_KIND.USER_CONTINUATION;
   const place = (newest: boolean) => {
     if (!opening || last < 0) return;
     const clock = ctx.turnClocks[opening.key];
@@ -120,7 +125,7 @@ export function buildTranscriptTimeRows(
   for (const [index, item] of displayed.entries()) {
     const anchor = anchors[index];
     const at = anchor?.at ?? (item.kind === "pending_user" ? item.pending.createdAt : null);
-    const prompt = item.kind === "user" || item.kind === "pending_user";
+    const prompt = TRANSCRIPT_ITEM_KIND_META[item.kind].prompt;
     if (at !== null && Number.isFinite(at)) {
       const rowDay = ctx.dayKey(at);
       const anchorMessageId = anchor?.message.id ?? item.key;
@@ -162,5 +167,5 @@ export function buildTranscriptTimeRows(
 export function isTranscriptTimeItem(
   item: DisplayTranscriptItem,
 ): item is Extract<DisplayTranscriptItem, TranscriptTimeItem> {
-  return item.kind === "time_marker" || item.kind === "unread_marker" || item.kind === "turn_tail";
+  return TRANSCRIPT_ITEM_KIND_META[item.kind].timeItem;
 }

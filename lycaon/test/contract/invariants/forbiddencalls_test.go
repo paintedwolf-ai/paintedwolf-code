@@ -127,44 +127,52 @@ func TestLoopAdmissionDepsReadThroughAccessor(t *testing.T) {
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "loop-admission-deps-read-through-accessor")), invariantstest.Violates, 1)
 }
 
+// credentialStreamFixture declares the credential-stream primitives the rule
+// anchors on and one covered credential reader, so fixture trees carry the
+// non-empty credential population the rule requires.
+var credentialStreamFixture = map[string]string{
+	"lycaon/internal/repochange/credential_epoch.go": "package repochange\n\n" +
+		"type CredentialWatchCoverage struct{ Complete bool }\n\n" +
+		"func CredentialCoverage(root string) CredentialWatchCoverage { return CredentialWatchCoverage{} }\n" +
+		"func CredentialEpochCurrentByKey(key string, epoch any) bool { return false }\n" +
+		"func CurrentCredentialEpochByKey(key string) any { return nil }\n",
+	"lycaon/internal/credreader/credreader.go": "package credreader\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+		"func fresh(cov repochange.CredentialWatchCoverage, key string, epoch any) bool {\n\treturn cov.Complete && repochange.CredentialEpochCurrentByKey(key, epoch)\n}\n",
+}
+
 // Comparing an epoch with nil asks whether one exists; comparing two
-// epochs trusts freshness and needs watch coverage.
+// repochange epochs (directly, stored in structs, or via .Value) trusts
+// freshness and needs watch coverage, while unrelated int64 counters do not.
 func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	t.Parallel()
 	for expression, freshness := range map[string]bool{
-		"epoch != nil":                               false,
-		"nil == state.epoch":                         false,
-		"(epoch) != (nil)":                           false,
-		"epoch == observed":                          true,
-		"state.epoch != captured.epoch":              true,
-		"repochange.EpochCurrent(root, *epoch)":      true,
+		"epochPtr != nil":                      false,
+		"nil == state.epochPtr":                false,
+		"(epochPtr) != (nil)":                  false,
+		"replicaEpoch != otherReplicaEpoch":    false,
+		"snap.state == wantState":              false,
+		"epoch == observed":                    true,
+		"state.epoch != captured.epoch":        true,
+		"epoch.Value == observed.Value":        true,
+		"ev.WorktreeEpoch == rawEpoch":         true,
+		"localA == localB":                     true,
+		"repochange.EpochCurrent(root, epoch)": true,
 	} {
 		t.Run(expression, func(t *testing.T) {
 			t.Parallel()
 			files := map[string]string{
-				"lycaon/go.mod": invariantstest.FixtureModule,
-				"lycaon/internal/repochange/notify.go": `package repochange
-
-type Epoch struct {
-	BootID string
-	Value  uint64
-}
-
-func EpochCurrent(root string, epoch Epoch) bool { return false }
-`,
-				"lycaon/internal/probe/probe.go": `package probe
-
-import "github.com/lycaon/lycaon/internal/repochange"
-
-type holder struct{ epoch *repochange.Epoch }
-
-func probe(root string, epoch, observed *repochange.Epoch, state, captured holder) {
-	if ` + expression + ` {
-	}
-	_ = repochange.Epoch{}
-}
-`,
+				"lycaon/internal/repochange/notify.go": "package repochange\n\ntype Epoch struct{ Value uint64 }\ntype Event struct{ WorktreeEpoch uint64 }\nfunc EpochCurrent(root string, epoch Epoch) bool { return false }\n",
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"type epochState struct {\n\tepoch    repochange.Epoch\n\tepochPtr *repochange.Epoch\n}\n\n" +
+					"type snapshot struct {\n\tstate  int\n\tepochs map[string]repochange.Epoch\n}\n\n" +
+					"func probe(root string, epoch, observed repochange.Epoch, epochPtr *repochange.Epoch, state, captured epochState, ev repochange.Event, rawEpoch uint64, replicaEpoch, otherReplicaEpoch int64, wantState int) {\n" +
+					"\tlocalA, localB := epoch.Value, observed.Value\n" +
+					"\tsnap := snapshot{state: wantState, epochs: make(map[string]repochange.Epoch)}\n" +
+					"\t_, _, _, _, _, _, _, _, _, _, _ = repochange.EpochCurrent, epoch, observed, epochPtr, state, captured, ev, rawEpoch, replicaEpoch, otherReplicaEpoch, localA\n" +
+					"\t_, _, _ = localB, snap, wantState\n" +
+					"\tif " + expression + " {\n\t}\n}\n",
 			}
+			files = invariantstest.With(files, credentialStreamFixture)
 			want := invariantstest.Passes
 			if freshness {
 				want = invariantstest.Violates
@@ -174,79 +182,105 @@ func probe(root string, epoch, observed *repochange.Epoch, state, captured holde
 	}
 }
 
-// Resolved semantics: comparing repochange.Epoch without coverage is caught
-// even when identifiers are renamed away from "epoch", while comparing ordinary
-// SQL/visibility filter strings named "epochFilter" and "visEpoch" passes.
-func TestEpochCoverageUsesResolvedRepochangeTypeInvariantToRenaming(t *testing.T) {
+// An unrelated receiver method in an unimported package must never satisfy
+// watch-coverage consultation for a time.Time comparison, regardless of how
+// many unrelated packages declare that method name. Genuine same-package and
+// imported cross-package coverage delegation still pass.
+func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
 	t.Parallel()
-	repochangeStub := `package repochange
-
-type Epoch struct {
-	BootID string
-	Value  uint64
-}
-type WatchCoverage struct{ Complete bool }
-
-func EpochCurrent(root string, epoch Epoch) bool { return false }
-func Coverage(root string) WatchCoverage         { return WatchCoverage{Complete: true} }
-`
-	cases := []struct {
-		name string
-		src  string
-		want invariantstest.Outcome
+	rule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
+	base := map[string]string{
+		"lycaon/internal/repochange/notify.go": "package repochange\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\nfunc Coverage(root string) bool { return false }\n",
+		"lycaon/internal/hooks/hooks.go": "package hooks\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+			"type Service struct{}\n\nfunc (*Service) After() { _ = repochange.Coverage(\"\") }\n",
+		"lycaon/internal/guard/guard.go": "package guard\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+			"func Check(root string) bool { return repochange.Coverage(root) }\n\n" +
+			"type Checker struct{}\n\nfunc (*Checker) Verify(root string) bool { return repochange.Coverage(root) }\n",
+	}
+	timeProbe := map[string]string{
+		"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"time\"\n\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
+			"func stale(root string, epoch any, deadline, now time.Time) bool {\n\tif deadline.After(now) {\n\t\treturn repochange.EpochCurrent(root, epoch)\n\t}\n\treturn false\n}\n",
+	}
+	for name, tc := range map[string]struct {
+		extra map[string]string
+		want  invariantstest.Outcome
 	}{
-		{
-			name: "renamed_repochange_epoch_without_coverage_violates",
-			src: `package probe
-
-import "github.com/lycaon/lycaon/internal/repochange"
-
-func staleFastPath(before, after repochange.Epoch) bool {
-	return before == after
-}
-`,
+		"credential epoch guarded only by worktree coverage": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"func fresh(k string, e any) bool { return repochange.Coverage(k) && repochange.CredentialEpochCurrentByKey(k, e) }\n",
+			},
 			want: invariantstest.Violates,
 		},
-		{
-			name: "renamed_repochange_epoch_with_coverage_passes",
-			src: `package probe
-
-import "github.com/lycaon/lycaon/internal/repochange"
-
-func checkedFastPath(root string, before, after repochange.Epoch) bool {
-	return repochange.Coverage(root).Complete && before == after
-}
-`,
+		"worktree epoch guarded only by credential coverage": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"func fresh(k string, e any) bool { return repochange.CredentialCoverage(k).Complete && repochange.EpochCurrent(k, e) }\n",
+			},
+			want: invariantstest.Violates,
+		},
+		"time.After with single unrelated After": {
+			extra: timeProbe,
+			want:  invariantstest.Violates,
+		},
+		"time.After with two unrelated Afters": {
+			extra: invariantstest.With(timeProbe, map[string]string{
+				"lycaon/internal/listener/listener.go": "package listener\n\ntype Listener struct{}\n\nfunc (*Listener) After() {}\n",
+			}),
+			want: invariantstest.Violates,
+		},
+		"time.After while importing unrelated After package": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"time\"\n\n\t\"github.com/lycaon/lycaon/internal/hooks\"\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
+					"var _ *hooks.Service\n\n" +
+					"func stale(root string, epoch any, deadline, now time.Time) bool {\n\tif deadline.After(now) {\n\t\treturn repochange.EpochCurrent(root, epoch)\n\t}\n\treturn false\n}\n",
+			},
+			want: invariantstest.Violates,
+		},
+		"same-package unrelated receiver sharing method name": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"type coveredSvc struct{}\n\nfunc (*coveredSvc) After(root string) bool { return repochange.Coverage(root) }\n\n" +
+					"type clockLike struct{}\n\nfunc (*clockLike) After(root string) bool { return root != \"\" }\n\n" +
+					"func stale(c *clockLike, root string, epoch any) bool {\n\tif c.After(root) {\n\t\treturn repochange.EpochCurrent(root, epoch)\n\t}\n\treturn false\n}\n",
+			},
+			want: invariantstest.Violates,
+		},
+		"same-package helper delegation": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"func covered(root string) bool { return repochange.Coverage(root) }\n\n" +
+					"func fresh(root string, epoch any) bool { return covered(root) && repochange.EpochCurrent(root, epoch) }\n",
+			},
 			want: invariantstest.Passes,
 		},
-		{
-			name: "sql_visibility_epoch_string_filter_passes",
-			src: `package probe
-
-func filterEvents(epochFilter, visEpoch string) bool {
-	return epochFilter != "" && epochFilter != visEpoch
-}
-`,
+		"same-package receiver method delegation": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"type svc struct{}\n\nfunc (*svc) covered(root string) bool { return repochange.Coverage(root) }\n\n" +
+					"func (s *svc) fresh(root string, epoch any) bool { return s.covered(root) && repochange.EpochCurrent(root, epoch) }\n",
+			},
 			want: invariantstest.Passes,
 		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+		"imported package function delegation": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/guard\"\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
+					"func fresh(root string, epoch any) bool { return guard.Check(root) && repochange.EpochCurrent(root, epoch) }\n",
+			},
+			want: invariantstest.Passes,
+		},
+		"imported package method delegation": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/guard\"\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
+					"func fresh(g *guard.Checker, root string, epoch any) bool { return g.Verify(root) && repochange.EpochCurrent(root, epoch) }\n",
+			},
+			want: invariantstest.Passes,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			files := map[string]string{
-				"lycaon/go.mod":                        invariantstest.FixtureModule,
-				"lycaon/internal/repochange/notify.go": repochangeStub,
-				"lycaon/internal/probe/probe.go":       tc.src,
-			}
-			invariantstest.Expect(
-				t,
-				invariants.Evaluate(
-					invariantstest.Fixture(t, files),
-					invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage")),
-				),
-				tc.want,
-				1,
-			)
+			files := invariantstest.With(invariantstest.With(base, credentialStreamFixture), tc.extra)
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 1)
 		})
 	}
 }
@@ -385,17 +419,19 @@ func TestPortablePythonPlatformAdapterBoundaryNegativeControl(t *testing.T) {
 	t.Parallel()
 	r := invariantstest.Rule(t, forbiddencalls.Family, "command-environment-platform-code-lives-in-adapters")
 	cleanTree := map[string]string{
-		"lycaon/internal/app/localmodels/startup.go":   "package localmodels\n",
-		"lycaon/internal/browser/keyboard.go":          "package browser\n",
-		"lycaon/internal/logview/view.go":              "package logview\n",
-		"lycaon/internal/projectroot/roots.go":         "package projectroot\n",
-		"lycaon/internal/commandsurface/surface.go":    "package commandsurface\n",
-		"lycaon/internal/commandprogram/program.go":    "package commandprogram\n",
-		"lycaon/internal/portablepython/service.go":    "package portablepython\n",
-		"lycaon/internal/pythonruntime/runtime.go":     "package pythonruntime\n",
-		"lycaon/internal/tools/tool.go":                "package tools\n",
-		"lycaon/internal/toolhost/host.go":             "package toolhost\n",
-		"lycaon/internal/pythonnative/facts_darwin.go": "//go:build darwin\n\npackage pythonnative\n\nimport \"runtime\"\n\nfunc OS() string { return runtime.GOOS }\n",
+		"lycaon/internal/app/localmodels/startup.go":       "package localmodels\n",
+		"lycaon/internal/browser/keyboard.go":              "package browser\n",
+		"lycaon/internal/logview/view.go":                  "package logview\n",
+		"lycaon/internal/projectroot/roots.go":             "package projectroot\n",
+		"lycaon/internal/commandsurface/surface.go":        "package commandsurface\n",
+		"lycaon/internal/commandprogram/program.go":        "package commandprogram\n",
+		"lycaon/internal/extpacks/install.go":              "package extpacks\n",
+		"lycaon/internal/portablepython/service.go":        "package portablepython\n",
+		"lycaon/internal/pythonruntime/runtime.go":         "package pythonruntime\n",
+		"lycaon/internal/scan/drivers/library/scanners.go": "package library\n",
+		"lycaon/internal/tools/tool.go":                    "package tools\n",
+		"lycaon/internal/toolhost/host.go":                 "package toolhost\n",
+		"lycaon/internal/pythonnative/facts_darwin.go":     "//go:build darwin\n\npackage pythonnative\n\nimport \"runtime\"\n\nfunc OS() string { return runtime.GOOS }\n",
 	}
 
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, cleanTree), r), invariantstest.Passes, 0)
@@ -461,6 +497,86 @@ func TestPreOpenDescriptorAdmissionOrdering(t *testing.T) {
 	} {
 		files := map[string]string{"lycaon/internal/exec/pty.go": "package exec\nfunc pipelineLease(){}\nfunc newRunGuard(){}\nfunc StartPTY(){" + tc.body + "}\n"}
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
+	}
+}
+
+func TestProducerConsumersConstantPurpose(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "producer-consumers-name-registered-producers")
+	baseModelcall := "package modelcall\n\n" +
+		"type SessionProducerKind string\n\n" +
+		"const (\n" +
+		"\tProducerMain    SessionProducerKind = \"main\"\n" +
+		"\tProducerRefresh SessionProducerKind = \"refresh\"\n" +
+		")\n\n" +
+		"const DispatchPurposeRefresh = \"refresh\"\n\n" +
+		"type SessionProducerSpec struct {\n\tKind SessionProducerKind\n\tPurpose string\n}\n\n" +
+		"type RequestDebug struct {\n\tProducerKind SessionProducerKind\n\tPurpose string\n}\n\n"
+	baseFiles := map[string]string{
+		"lycaon/internal/llm/summarizer.go": "package llm\n\nimport \"github.com/lycaon/lycaon/internal/llm/modelcall\"\n\n" +
+			"type RegistrySummarizer struct {\n\tProducerKind modelcall.SessionProducerKind\n\tPurpose string\n}\n",
+		"lycaon/internal/llm/modelcall/producer_kind.go": baseModelcall +
+			"var registeredSessionProducers = []SessionProducerSpec{\n" +
+			"\t{Kind: ProducerMain, Purpose: \"\"},\n" +
+			"\t{Kind: ProducerRefresh, Purpose: DispatchPurposeRefresh},\n" +
+			"}\n",
+		"lycaon/internal/caller/use.go": "package caller\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/llm\"\n\t\"github.com/lycaon/lycaon/internal/llm/modelcall\"\n)\n\n" +
+			"var (\n" +
+			"\t_ = modelcall.RequestDebug{ProducerKind: modelcall.ProducerMain, Purpose: \"\"}\n" +
+			"\t_ = modelcall.RequestDebug{ProducerKind: modelcall.ProducerRefresh, Purpose: modelcall.DispatchPurposeRefresh}\n" +
+			"\t_ = llm.RegistrySummarizer{Purpose: modelcall.DispatchPurposeRefresh}\n" +
+			")\n",
+	}
+
+	for name, tc := range map[string]struct {
+		override  map[string]string
+		want      invariantstest.Outcome
+		wantCount int
+	}{
+		"constant and empty purposes pass": {
+			want: invariantstest.Passes,
+		},
+		"missing registry purpose rejected": {
+			override: map[string]string{
+				"lycaon/internal/llm/modelcall/producer_kind.go": baseModelcall +
+					"var registeredSessionProducers = []SessionProducerSpec{\n" +
+					"\t{Kind: ProducerMain},\n" +
+					"\t{Kind: ProducerRefresh, Purpose: DispatchPurposeRefresh},\n" +
+					"}\n",
+			},
+			want:      invariantstest.Violates,
+			wantCount: 2, // missing purpose in registry + unregistered ProducerMain at consumer
+		},
+		"nonconstant registry purpose rejected": {
+			override: map[string]string{
+				"lycaon/internal/llm/modelcall/producer_kind.go": baseModelcall +
+					"var dynamicPurpose = \"refresh\"\n" +
+					"var registeredSessionProducers = []SessionProducerSpec{\n" +
+					"\t{Kind: ProducerMain, Purpose: \"\"},\n" +
+					"\t{Kind: ProducerRefresh, Purpose: dynamicPurpose},\n" +
+					"}\n",
+			},
+			want:      invariantstest.Violates,
+			wantCount: 3, // nonconstant registry purpose + unregistered ProducerRefresh + unregistered summarizer purpose
+		},
+		"mismatched constant purpose at consumer rejected": {
+			override: map[string]string{
+				"lycaon/internal/caller/use.go": "package caller\n\nimport \"github.com/lycaon/lycaon/internal/llm/modelcall\"\n\n" +
+					"const wrongPurpose = \"other\"\n" +
+					"var _ = modelcall.RequestDebug{ProducerKind: modelcall.ProducerRefresh, Purpose: wrongPurpose}\n",
+			},
+			want:      invariantstest.Violates,
+			wantCount: 1,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := baseFiles
+			if tc.override != nil {
+				files = invariantstest.With(baseFiles, tc.override)
+			}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, tc.wantCount)
+		})
 	}
 }
 
@@ -593,12 +709,12 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 		},
 		{
 			name: "Waits.EnterSleep value use",
-			rule: "enter-sleep-names-its-mover",
+			rule: "enter-sleep-names-its-mover-and-hold",
 			files: map[string]string{
-				"lycaon/internal/coordinator/loopwake/waits.go": "package loopwake\n\nconst SleepMoverHost = \"host\"\ntype Waits struct{}\nfunc (Waits) EnterSleep(int, int, int, int, int, int, string) {}\nfunc ok(w Waits) { w.EnterSleep(0, 0, 0, 0, 0, 0, SleepMoverHost) }\nfunc bad(w Waits) { _ = w.EnterSleep }\n",
+				"lycaon/internal/coordinator/loopwake/waits.go": "package loopwake\n\ntype SleepMover string\ntype SleepHoldKind string\nconst SleepMoverHost SleepMover = \"host\"\nconst SleepHoldNone SleepHoldKind = \"none\"\ntype Waits struct{}\nfunc (Waits) EnterSleep(int, int, int, int, int, int, SleepMover, SleepHoldKind) {}\nfunc ok(w Waits) { w.EnterSleep(0, 0, 0, 0, 0, 0, SleepMoverHost, SleepHoldNone) }\nfunc bad(w Waits) { _ = w.EnterSleep }\n",
 			},
 			file: "internal/coordinator/loopwake/waits.go",
-			line: 7,
+			line: 10,
 		},
 		{
 			name: "context.WithValue value use",

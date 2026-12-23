@@ -2,14 +2,12 @@ package coordinationrecords
 
 import (
 	"context"
-	"fmt"
-	"path/filepath"
+	"encoding/json"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -112,7 +110,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			Role:           role,
 			State:          string(bw.State),
 			Reason:         strPtr(string(bw.Reason)),
-			WorkspaceState: strPtr(bw.WorkspaceState),
+			WorkspaceState: strPtr(string(bw.WorkspaceState)),
 			About:          strPtr(about),
 			ParkedReason:   strPtr(bw.ParkedReason),
 			ParkedUntil:    strPtr(bw.ParkedUntilAt),
@@ -163,8 +161,12 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		for _, m := range msgs {
 			r := roundByOrd[m.RoundOrdinal]
 			var replyTo *string
-			if m.ReplyToSeq > 0 {
-				replyTo = strPtr(fmt.Sprintf("[%d]", m.ReplyToSeq))
+			if len(m.ReplyTo) > 0 {
+				targets, err := json.Marshal(m.ReplyTo)
+				if err != nil {
+					return nil, err
+				}
+				replyTo = strPtr(string(targets))
 			}
 			out = append(out, recordrelations.WorkerRoundsRow{
 				WorkerId:     w.ID,
@@ -179,6 +181,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 				OverlayId:    strPtr(r.ResultID),
 				NeedsReply:   boolInt64(m.NeedsReply),
 				ReplyTo:      replyTo,
+				ReplyState:   strPtr(string(m.ReplyState)),
 				ResultHandle: strPtr(r.ResultID),
 				CreatedAt:    m.CreatedAt,
 				RowUntrusted: m.Body != "",
@@ -231,9 +234,9 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 			if cr := task.Result.CompletionReport; cr != nil {
 				row.ReportEvaluated = 1
 				if cr.LegStatus != "" {
-					row.LegStatus = cr.LegStatus
+					row.LegStatus = string(cr.LegStatus)
 				}
-				row.DeclaredLegStatus = strPtr(cr.DeclaredLegStatus)
+				row.DeclaredLegStatus = strPtr(string(cr.DeclaredLegStatus))
 				row.Brief = strPtr(cr.Brief)
 				row.SuggestedNextTask = strPtr(cr.SuggestedNextTask)
 				row.ObjectivesMet = jsonPtr(cr.ObjectivesMet)
@@ -345,50 +348,15 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 // resolveWorkerPathRoot binds one worker path to its actual containing root
 // rather than stamping a blanket task root across multi-root entries.
 func resolveWorkerPathRoot(raw, taskRootID string, roots []projectroot.RootRef) (rootID, rel string) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.Contains(raw, "\x00") {
-		return "", ""
-	}
-	if filepath.IsAbs(raw) {
-		if len(roots) == 0 {
-			return "", ""
-		}
-		root, matchedRel, ok := projectroot.MatchRoot(roots, raw)
-		if !ok || strings.TrimSpace(root.ID) == "" || matchedRel == "" || matchedRel == "." || sandbox.HasParentTraversal(matchedRel) {
-			return "", ""
-		}
-		for _, other := range roots {
-			if other.ID == root.ID {
-				continue
-			}
-			if otherRoot, otherRel, ok := projectroot.MatchRoot([]projectroot.RootRef{other}, raw); ok && otherRoot.ID != root.ID && len(otherRel) == len(matchedRel) {
-				return "", ""
-			}
-		}
-		return root.ID, matchedRel
-	}
-	slash := filepath.ToSlash(raw)
-	if strings.HasPrefix(slash, "@") {
-		root, parsedRel, ok := projectroot.ParseBaselinePath(roots, raw)
-		if !ok || strings.TrimSpace(root.ID) == "" || parsedRel == "" || parsedRel == "." || sandbox.HasParentTraversal(parsedRel) {
-			return "", ""
-		}
-		return root.ID, parsedRel
-	}
-	clean := filepath.ToSlash(filepath.Clean(slash))
-	if clean == "" || clean == "." || filepath.IsAbs(clean) || sandbox.HasParentTraversal(clean) {
-		return "", ""
+	rootID, rel, bare := projectroot.BindRecordedPath(roots, raw)
+	if !bare {
+		return rootID, rel
 	}
 	taskRootID = strings.TrimSpace(taskRootID)
-	if len(roots) > 0 {
-		if taskRootID == "" {
-			return "", ""
-		}
-		if _, ok := projectroot.RootRefByID(roots, taskRootID); !ok {
-			return "", ""
-		}
+	if _, ok := projectroot.RootRefByID(roots, taskRootID); len(roots) > 0 && !ok {
+		return "", ""
 	}
-	return taskRootID, clean
+	return taskRootID, rel
 }
 
 func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Request) ([]recordrelations.PathReservationsRow, error) {

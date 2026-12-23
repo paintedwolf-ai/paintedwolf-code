@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -37,7 +38,7 @@ func TestGateStateWatcherLagInvariant(t *testing.T) {
 
 	srcPath := filepath.Join(sess.WorkspacePath, "source.txt")
 	testutil.FailErr(t, "write initial source", os.WriteFile(srcPath, []byte("initial-verified-content\n"), 0o600))
-	repochange.Advance(sess.WorkspacePath)
+	repochangetest.Publish(t, repochange.Event{ProjectDir: sess.WorkspacePath, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "source.txt", Kind: repochange.WorktreeChangeContent}}})
 
 	// 1. Capture initial exact revision and record a passing verify receipt.
 	revision, root := m.Revision(ctx, sess.WorkspacePath)
@@ -77,7 +78,7 @@ func TestGateStateWatcherLagInvariant(t *testing.T) {
 
 	// 4. Release debounce and flush watcher: gate must now report stale/repair.
 	restore()
-	repochange.Advance(sess.WorkspacePath)
+	repochangetest.Touch(t, sess.WorkspacePath)
 	afterPassed, afterRepair, afterUnverified := m.GateState(ctx, sess, history)
 	if afterPassed || !afterRepair {
 		t.Fatalf("post-flush GateState = (passed=%v, repair=%v, unverified=%v), want (false, true, false)",

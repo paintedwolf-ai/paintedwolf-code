@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/verification"
 )
 
@@ -107,7 +108,7 @@ func TestCitationRepairDirectives(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			read := repair(retainedFor(tc.draft, false, InvestHandleNotObservedCode), tc.raw, false)
+			read := repair(retainedFor(tc.draft, false, policycode.InvestHandleNotObserved.String()), tc.raw, false)
 			if len(read.RepairDefects) > 0 {
 				t.Fatalf("defects = %+v", read.RepairDefects)
 			}
@@ -124,7 +125,7 @@ func TestCitationRepairDirectives(t *testing.T) {
 // AC-CLO-09: nothing in a refused repair touches the retained draft.
 func TestCitationRepairRefusalsAreAtomic(t *testing.T) {
 	const draft = "One [read#9:1], two [read#9:2], and [a link](https://example.test/old)."
-	retained := retainedFor(draft, false, InvestHandleNotObservedCode)
+	retained := retainedFor(draft, false, policycode.InvestHandleNotObserved.String())
 	stale := retained
 	stale.RepairIDs = map[string]int{"c1": 1, "c2": 1, "c3": 1, "c7": 1}
 	for _, tc := range []struct {
@@ -164,12 +165,12 @@ func TestRepairOutsideACycleIsRefused(t *testing.T) {
 // AC-CLO-18: the key follows the offending value and reason, so moving a repair to
 // another ID is the same offender.
 func TestCitationRepairKeyIgnoresChangingIDs(t *testing.T) {
-	first := GroundingOffenderKey(CitationRepairInvalidCode, CitationRepairRefusalData([]RepairDefect{{Target: "c8", Value: "read#5:1", Reason: RepairUnknownTarget}}))
-	second := GroundingOffenderKey(CitationRepairInvalidCode, CitationRepairRefusalData([]RepairDefect{{Target: "c9", Value: "read#5:1", Reason: RepairUnknownTarget}}))
+	first := GroundingOffenderKey(policycode.CitationRepairInvalid.String(), CitationRepairRefusalData([]RepairDefect{{Target: "c8", Value: "read#5:1", Reason: RepairUnknownTarget}}))
+	second := GroundingOffenderKey(policycode.CitationRepairInvalid.String(), CitationRepairRefusalData([]RepairDefect{{Target: "c9", Value: "read#5:1", Reason: RepairUnknownTarget}}))
 	if first != second {
 		t.Fatalf("keys differ: %q %q", first, second)
 	}
-	other := GroundingOffenderKey(CitationRepairInvalidCode, CitationRepairRefusalData([]RepairDefect{{Target: "c9", Value: "read#6:1", Reason: RepairUnknownTarget}}))
+	other := GroundingOffenderKey(policycode.CitationRepairInvalid.String(), CitationRepairRefusalData([]RepairDefect{{Target: "c9", Value: "read#6:1", Reason: RepairUnknownTarget}}))
 	if other == first {
 		t.Fatalf("a new value must be a new offender: %q", other)
 	}
@@ -204,7 +205,7 @@ func TestRetainedRevisionTracksSourceChanges(t *testing.T) {
 func TestDocumentOnlyRepair(t *testing.T) {
 	const body = "The answer [read#1:2]."
 	content := body + "\n\n```json\n{\"headline\":\"Old\",\"rating\":{\"level\":\"low\",\"why\":\"w\"},\"findings\":[{\"id\":\"f1\",\"title\":\"T\",\"disposition\":\"act\"}]}\n```"
-	retained := retainedFor(content, true, ReportDocumentInvalidCode)
+	retained := retainedFor(content, true, policycode.ReportDocumentInvalid.String())
 	read := repair(retained, "```json\n{\"headline\":\"New\",\"rating\":{\"level\":\"high\",\"why\":\"better\"},\"findings\":[{\"id\":\"f1\",\"title\":\"T\",\"disposition\":\"held\"}]}\n```", true)
 	if len(read.RepairDefects) > 0 || len(read.Unread) > 0 {
 		t.Fatalf("read = %+v", read)
@@ -220,7 +221,7 @@ func TestDocumentOnlyRepair(t *testing.T) {
 
 func TestDocumentRepairKeepsThePinnedNarrative(t *testing.T) {
 	const body = "The answer [read#1:2]."
-	retained := retainedFor(body+"\n\n```json\n{\"headline\":\"Old\"}\n```", true, ReportDocumentInvalidCode)
+	retained := retainedFor(body+"\n\n```json\n{\"headline\":\"Old\"}\n```", true, policycode.ReportDocumentInvalid.String())
 	read := repair(retained, "A rewritten answer.\n\n```json\n{\"headline\":\"New\"}\n```", true)
 	if len(read.RepairDefects) > 0 || read.Draft.Synthesis != body || read.Draft.Document.Headline != "New" {
 		t.Fatalf("read = %+v", read)
@@ -231,7 +232,7 @@ func TestDocumentRepairKeepsThePinnedNarrative(t *testing.T) {
 func TestCitationRepairFenceTakesOnlyFindingWhere(t *testing.T) {
 	const body = "The answer."
 	content := body + "\n\n```json\n{\"headline\":\"Kept\",\"findings\":[{\"id\":\"f1\",\"title\":\"Kept\",\"disposition\":\"act\",\"where\":[{\"evidence\":\"read#9\"}]}]}\n```"
-	retained := retainedFor(content, true, SynthHandleNotInLegsCode)
+	retained := retainedFor(content, true, policycode.SynthHandleNotInLegs.String())
 	read := repair(retained, "```json\n{\"headline\":\"Rewritten\",\"findings\":[{\"id\":\"f1\",\"title\":\"Rewritten\",\"disposition\":\"held\",\"where\":[{\"evidence\":\"read#5\"}]}]}\n```", true)
 	doc := read.Draft.Document
 	if doc.Headline != "Kept" || doc.Findings[0].Title != "Kept" || doc.Findings[0].Disposition != "act" {
@@ -251,7 +252,7 @@ func TestCitationRepairFenceTakesOnlyFindingWhere(t *testing.T) {
 
 func TestRepairedDraftRevalidatesDocumentCitations(t *testing.T) {
 	content := "One [read#9:1].\n\n```json\n{\"findings\":[{\"id\":\"f1\",\"title\":\"T\",\"where\":[{\"evidence\":\"read#3\"}]}]}\n```"
-	retained := retainedFor(content, true, SynthHandleNotInLegsCode)
+	retained := retainedFor(content, true, policycode.SynthHandleNotInLegs.String())
 	read := repair(retained, "[cite: c1 => read#5:1]", true)
 	if read.Draft.CitationCount() != 2 {
 		t.Fatalf("occurrences = %+v", read.Draft.Occurrences)
@@ -260,8 +261,8 @@ func TestRepairedDraftRevalidatesDocumentCitations(t *testing.T) {
 
 func TestCitationRepairDirectiveShapeInvariants(t *testing.T) {
 	const draft = "One [read#9:1], two [read#9:2]."
-	retained := retainedFor(draft, false, InvestHandleNotObservedCode)
-	priorKey := GroundingOffenderKey(InvestHandleNotObservedCode, OffenderHintData([]string{"read#9:1"}))
+	retained := retainedFor(draft, false, policycode.InvestHandleNotObserved.String())
+	priorKey := GroundingOffenderKey(policycode.InvestHandleNotObserved.String(), OffenderHintData([]string{"read#9:1"}))
 
 	for _, tc := range []struct {
 		name        string
@@ -361,7 +362,7 @@ func TestCitationRepairDirectiveShapeInvariants(t *testing.T) {
 			if sample, _ := data["offenders_sample"].(string); !strings.Contains(sample, tc.wantValue) || !strings.Contains(sample, string(tc.wantReason)) {
 				t.Fatalf("offenders_sample = %q, want value %q and reason %q", sample, tc.wantValue, tc.wantReason)
 			}
-			repairKey := GroundingOffenderKey(CitationRepairInvalidCode, data)
+			repairKey := GroundingOffenderKey(policycode.CitationRepairInvalid.String(), data)
 			if repairKey == priorKey {
 				t.Fatalf("repair refusal key %q collided with prior refusal key %q", repairKey, priorKey)
 			}

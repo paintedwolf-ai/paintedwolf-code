@@ -13,9 +13,14 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-MODELS = ("gemma4-e4b-paintedwolf", "gemma4-12b-paintedwolf", "gemma4-26b-paintedwolf")
+if str(ROOT / "scripts" / "coordinator-benchmark") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts" / "coordinator-benchmark"))
+import vocab_catalog
+
+MODELS = vocab_catalog.nativegen_tier_ids()
 DEVICES = ("mlx", "vulkan")
 CONTENT_TYPES = {".json": "application/json", ".jinja": "text/plain; charset=utf-8"}
 

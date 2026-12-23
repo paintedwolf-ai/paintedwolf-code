@@ -74,13 +74,35 @@ func TestMemoryStoreDropsOldestEntry(t *testing.T) {
 func TestAttachToolResultStripsBytesOnWire(t *testing.T) {
 	store := NewMemoryStore()
 	tr := &api.ToolResult{ToolCallID: "call_1"}
-	stamped, err := AttachToolResult(t.Context(), store, "root", "root", "call_1", tr, &tools.VisualCapture{
+	capture := &tools.VisualCapture{
 		Mime:      "image/png",
 		Bytes:     TestPNG1x1Bytes(),
 		Source:    api.VisualArtifactSourceRender,
 		Projected: true,
-	}, `{"mime":"image/png"}`)
+	}
+	const body = `{"mime":"image/png"}`
+	var projected string
+	for range 3 {
+		probe := &api.ToolResult{ToolCallID: tr.ToolCallID}
+		var err error
+		projected, err = AttachToolResult(t.Context(), ProjectionStore(store), "root", "root", tr.ToolCallID, probe, capture, body)
+		testutil.FailErr(t, "project capture", err)
+		if probe.Visual == nil || !probe.Visual.StoreRef || len(probe.Visual.Bytes) != 0 {
+			t.Fatalf("projected wire visual = %+v", probe.Visual)
+		}
+	}
+	items, err := store.ListTree(t.Context(), "root")
+	testutil.FailErr(t, "list projections", err)
+	if len(items) != 0 {
+		t.Fatalf("published %d speculative captures", len(items))
+	}
+	stamped, err := AttachToolResult(t.Context(), store, "root", "root", tr.ToolCallID, tr, capture, body)
 	testutil.FailErr(t, "attach tool result", err)
+	items, err = store.ListTree(t.Context(), "root")
+	testutil.FailErr(t, "list published captures", err)
+	if len(items) != 1 || len(stamped) != len(projected) {
+		t.Fatalf("published %d captures, stamped bytes %d projected %d", len(items), len(stamped), len(projected))
+	}
 	if tr.Visual == nil || !tr.Visual.StoreRef || len(tr.Visual.Bytes) != 0 {
 		t.Fatalf("wire visual = %+v", tr.Visual)
 	}

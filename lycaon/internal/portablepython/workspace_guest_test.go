@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonnative"
@@ -73,7 +74,7 @@ func (a *guestAuthority) Load(ctx context.Context, names []string) (relation.Sna
 		a.cancelOnLoad()
 	}
 	return relation.Snapshot{ID: "epoch", Tables: map[string][][]any{
-		"snapshot": {{int64(1), "epoch", "visible"}},
+		"snapshot": {{int64(relation.SchemaVersion), "epoch", "visible", nil, int64(0)}},
 		"calls":    {{"main", "parse", "src.py", int64(7), int64(1), "site", "caller", "target", int64(4), "returned", "python"}},
 		"coverage": {{"src.py", "calls", int64(1), int64(1), int64(0)}},
 		"refs":     {},
@@ -103,7 +104,7 @@ func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepyth
 		RawArgs:  map[string]any{"code": code},
 		ReadOnly: !h.writable, CallID: "workspace", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: roots, MutationDoor: door,
-		Databases: func(ctx context.Context, id string) (portablepython.Databases, error) {
+		Databases: portablepython.DatabaseAccess{Open: func(ctx context.Context, id string) (portablepython.Databases, error) {
 			namespace, basename := h.namespace, h.basename
 			if namespace == "" {
 				namespace = "db"
@@ -117,7 +118,7 @@ func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepyth
 				}
 				return ctx.Err()
 			}, Refusal: func(err error) string { return "TEST_REFUSED: " + string(shell.Kind(err)) }}, nil
-		},
+		}},
 	})
 	testutil.FailErr(t, "svc.ExecuteTool failed", err)
 	if h.held != 0 || h.leases != 0 {
@@ -243,7 +244,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "src.db") as db:
 	defer cancel()
 	h := &guestAuthority{cancelOnLoad: cancel}
 	stop := executeAuthorizedGuest(t, ctx, svc, dir, code, h)
-	if !h.loaded.Load() || stop.Stop == nil || stop.Stop.Code != pythonruntime.StopCancelled || stop.CleanCompletion || stop.Stdout != "" || stop.Workspace.Rows != 0 {
+	if !h.loaded.Load() || stop.Stop == nil || stop.Stop.Code != policycode.PythonCancelled || stop.CleanCompletion || stop.Stdout != "" || stop.Workspace.Rows != 0 {
 		t.Fatalf("cancelled guest clean=%v stop=%+v stdout=%q usage=%+v", stop.CleanCompletion, stop.Stop, stop.Stdout, stop.Workspace)
 	}
 	fresh := executeAuthorizedGuest(t, t.Context(), svc, dir, code, &guestAuthority{})

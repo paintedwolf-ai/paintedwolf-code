@@ -20,7 +20,7 @@ from .crash import kill_engine
 from .desktop_ui import DesktopUI, interactive_window
 from .process import LIMIT, identity as child_identity, probe_path, run as run_installed_binary
 from .profile_observer import project_for_owned_root
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, failure_observations, retain
 
 CASES = frozenset({
     ("recovery", "interrupted-capture-and-restore"),
@@ -428,22 +428,11 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
             observations, streams = _run_thin_launch_environment(binding)
         status = "passed"
     except CaseUnavailable as error:
-        extra = getattr(error, "observations", {}) or {}
-        observations = {
-            **extra,
-            "error_type": type(error).__name__,
-            "reason": str(error),
-            "failure_observations": extra,
-        }
+        observations = failure_observations(error, include_details=True)
         streams = getattr(error, "streams", None)
         status = "unverified"
     except (CaseFailed, OSError, ValueError) as error:
-        extra = getattr(error, "observations", {}) or {}
-        observations = {
-            "error_type": type(error).__name__,
-            "reason": str(error),
-            "failure_observations": extra,
-        }
+        observations = failure_observations(error)
         streams = getattr(error, "streams", None)
         status = "failed"
     return retain(binding, capability, case, root, status, observations, streams)

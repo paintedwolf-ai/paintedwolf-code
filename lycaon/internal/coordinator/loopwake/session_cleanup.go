@@ -43,7 +43,7 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 	l.Admission.ForgetSession(sessionID)
 	l.Observations.ForgetSession(sessionID)
 	l.Deliveries.closeWinner(ctx, sessionID, api.WakeReasonSessionClosed)
-	l.Deliveries.TakeEndedWaits(sessionID)
+	l.Deliveries.TakeEndedWaits(ctx, sessionID)
 	if stopped {
 		l.Outcomes.Stop(sessionID)
 	} else {
@@ -54,7 +54,7 @@ func (l *WaitSubscriptions) InterruptSession(ctx context.Context, sessionID stri
 	l.interruptUnownedLeases(ctx, sessionID, "canceled", "session closed")
 }
 func (l *WaitDeliveries) closeWinner(ctx context.Context, sessionID string, reason api.WakeReason) {
-	if value, ok := l.waitWinners.LoadAndDelete(sessionID); ok {
+	if value, ok := l.waitWinners.LoadAndDelete(strings.TrimSpace(sessionID)); ok {
 		winner := value.(*waitWinner)
 		winner.handoff.Resolve(actionoutcome.WakeResult(reason))
 		l.publishDeliveryActivity(context.WithoutCancel(ctx), winner.activity)
@@ -76,14 +76,11 @@ func (l *Admission) ForgetSession(sessionID string) {
 func (l *Nudges) ForgetSession(sessionID string) {
 	l.ClearPending(sessionID, api.WakeReasonSessionClosed)
 	l.pendingDrain.Delete(sessionID)
-	l.kickDedup.Range(func(key, _ any) bool {
-		if k, ok := key.(loopKickKey); ok && k.sessionID == sessionID {
-			l.kickDedup.Delete(key)
-		}
-		return true
-	})
 }
 func (l *Waits) ForgetSession(ctx context.Context, sessionID string) {
+	if cr := l.cacheRefreshManager(); cr != nil {
+		cr.CancelSession(strings.TrimSpace(sessionID))
+	}
 	for {
 		value, ok := l.sleep.LoadAndDelete(sessionID)
 		if !ok {

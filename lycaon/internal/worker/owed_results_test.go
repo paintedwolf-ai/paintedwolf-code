@@ -84,7 +84,9 @@ func TestJobEndsLeaveTheirSessionOwed(t *testing.T) {
 				case "failed":
 					_, err = queue.Fail(ctx, claimed, fmt.Errorf("model refused"))
 				case "stopped by the coordinator":
-					testutil.FailErr(t, "record the coordinator's stop", queue.RecordCoordinatorStop(ctx, jobID))
+					_, err = database.ExecContext(ctx, `UPDATE workers SET stopped_by_coordinator = 1
+						WHERE id = (SELECT worker_id FROM worker_rounds WHERE job_id = ?)`, jobID)
+					testutil.FailErr(t, "record the coordinator's stop", err)
 					fallthrough
 				case "stopped by a person":
 					err = queue.Cancel(ctx, jobID, nil)

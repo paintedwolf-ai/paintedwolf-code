@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -74,7 +75,7 @@ func (r *expansionRun) resolveParameterValue(part commandsurface.ParameterPart, 
 		index, err := r.arithmeticValue(r.ctx, part.Index)
 		if err != nil {
 			var expErr *ExpansionError
-			if errors.As(err, &expErr) && expErr.Code == codeSecretValueOpaque {
+			if errors.As(err, &expErr) && expErr.Code.String() == policycode.SecretValueOpaque.String() {
 				expErr.OpaqueOperation = "subscript"
 			}
 			return "", err
@@ -268,5 +269,5 @@ func assignScopeValue(ctx context.Context, scope ExpansionScope, name string, in
 		}
 		return vars.Assign(ctx, name, text)
 	}
-	return &ExpansionError{Code: codeSyntaxUnsupported, Span: span, Expected: "a mutable variable scope"}
+	return &ExpansionError{Code: policycode.CommandSyntaxUnsupported, Span: span, Expected: "a mutable variable scope"}
 }

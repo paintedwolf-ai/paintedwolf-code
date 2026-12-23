@@ -62,17 +62,28 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 		return
 	}
 	state := m.state.ForSession(ctx, sess)
+	if state.WorkerReadUnknown {
+		return
+	}
 	seq := m.Sequence(state)
+	cycleIdle := func() (bool, error) {
+		if cycleState, ok := m.state.(interface {
+			WorkerCycleIdle(context.Context, *api.Session, string) (bool, error)
+		}); ok {
+			return cycleState.WorkerCycleIdle(ctx, sess, "")
+		}
+		return workeroutcomes.ParentSessionWorkerCycleIdle(ctx, m.workerQueue, sess.ProjectID, sessionID, "")
+	}
 
 	if len(state.PendingOverlayIDs) > 0 {
-		idle, idleErr := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, m.workerQueue, sess.ProjectID, sessionID, "")
+		idle, idleErr := cycleIdle()
 		if idleErr == nil && idle {
 			m.Apply(ctx, sessionID, batch.EventOverlaysPendingIdle, seq)
 		}
 		return
 	}
 
-	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, m.workerQueue, sess.ProjectID, sessionID, "")
+	idle, err := cycleIdle()
 	if err != nil || !idle {
 		return
 	}
@@ -80,7 +91,11 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 	if msgErr != nil {
 		return
 	}
-	if len(surface.PartialWorkerSummaryJobIDs(msgs)) > 0 {
+	rounds, hasRounds, roundsErr := m.state.WorkerRounds(ctx, sessionID)
+	if roundsErr != nil {
+		return
+	}
+	if len(workeroutcomes.WorkersNeedingCoordinator(rounds)) > 0 {
 		return
 	}
 	if state.WorkersInFlight > 0 {
@@ -88,10 +103,14 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 	}
 	var progressSnapshot progress.Snapshot
 	if m.progress != nil {
-		progressSnapshot, _ = m.progress.Snapshot(ctx, sessiontree.RootID(ctx, m.sessionStore, sess.ID))
+		var snapErr error
+		progressSnapshot, snapErr = m.progress.Snapshot(ctx, sessiontree.RootID(ctx, m.sessionStore, sess.ID))
+		if snapErr != nil {
+			return
+		}
 	}
 	verifyRequired, verifyPassed, _, verifyUnverified := m.verification.WorkflowGateState(ctx, sess, msgs)
-	if !workeroutcomes.BatchReadyForSynthesis(state, msgs, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified) {
+	if !workeroutcomes.BatchReadyForSynthesis(state, rounds, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified) {
 		return
 	}
 
@@ -100,7 +119,8 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 		m.Apply(ctx, sessionID, batch.EventSynthesisReady, seq)
 		return
 	}
-	if surface.TerminalWorkerCompletionSince(msgs, api.UserIntentBoundary(msgs)) {
+	if (hasRounds && workeroutcomes.HasSettledWorkerCompletion(rounds)) ||
+		(!hasRounds && surface.TerminalWorkerCompletionSince(msgs, api.UserIntentBoundary(msgs))) {
 		m.Apply(ctx, sessionID, batch.EventSynthesisReady, seq)
 	}
 }
@@ -126,6 +146,9 @@ func (m *Service) DisarmTerminal(ctx context.Context, sessionID string) {
 		return
 	}
 	state := m.state.ForSession(ctx, sess)
+	if state.WorkerReadUnknown {
+		return
+	}
 	switch state.BatchPhase {
 	case batch.PhaseSynthesize, batch.PhaseClosed:
 		m.loop.DisarmTimerBackstop(ctx, sessionID)

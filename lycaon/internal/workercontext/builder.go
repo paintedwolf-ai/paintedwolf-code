@@ -80,9 +80,6 @@ func (c *CompositeWorkerContext) BuildWorkerPromptContext(ctx context.Context, c
 		actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleWorker, PrincipalID: sess.ID}
 		if w, wErr := c.Records.Self(ctx, actor); wErr == nil {
 			out.LegID = w.WorkflowWorkID
-			if out.LegID == "" {
-				out.LegID = w.Name
-			}
 			out.PhaseID = w.WorkflowPhase
 			out.CompletionCriteria = append([]string(nil), w.Criteria...)
 			out.RequiresIsolation = w.ScopeMode == workerrecords.ScopeWrite

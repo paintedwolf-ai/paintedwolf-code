@@ -14,7 +14,8 @@ import {
   webE2e,
 } from "./helpers.ts";
 import { harnessSocketPath, listenHarnessSocket } from "./fixtures/harness-socket.ts";
-import type { CheckpointListResponse } from "../src/api/types.ts";
+import type { ApprovalSecretSurface, CheckpointListResponse } from "../src/api/types.ts";
+import { APPROVAL_SECRET_SURFACE } from "../src/api/vocab.generated.ts";
 
 type ApprovalPlanSubject = NonNullable<
   NonNullable<CheckpointListResponse["checkpoints"][number]["tool_approval"]>["plan"]
@@ -170,7 +171,7 @@ const approvals: Array<{
     name: "secret screen",
     fields: () => ({
       secret: {
-        surface: "model",
+        surface: APPROVAL_SECRET_SURFACE.MODEL_REQUEST satisfies ApprovalSecretSurface,
         destination: "fixture-model",
         rule_title: "Fixture credential",
         shape: "fixture",

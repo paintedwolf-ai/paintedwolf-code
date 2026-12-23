@@ -9,8 +9,9 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workeridentity"
@@ -42,8 +43,8 @@ type WorkerToolDeps struct {
 // RegisterWorkerTools registers instruct_worker, shelve_overlay and
 // worker_history.
 func RegisterWorkerTools(reg *tools.DefaultRegistry, deps WorkerToolDeps) error {
-	if reg == nil || deps.Ops == nil || deps.Queue == nil || deps.Tasks == nil || deps.Plan == nil {
-		return fmt.Errorf("registry, worker operations, queue and plan required")
+	if reg == nil || deps.Ops == nil || deps.Queue == nil || deps.Tasks == nil || deps.Plan == nil || deps.ComposePrompt == nil {
+		return fmt.Errorf("registry, worker operations, queue, tasks, plan and compose prompt required")
 	}
 	for name, h := range map[string]tools.ToolHandler{
 		InstructWorkerTool: instructWorkerHandler(deps),
@@ -83,20 +84,33 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			Worker:  strings.TrimSpace(stringArg(args["worker"])), Instructions: strings.TrimSpace(stringArg(args["instructions"])),
 			Goal: strings.TrimSpace(stringArg(args["brief"])), AgentType: strings.TrimSpace(stringArg(args["agent_type"])),
 		}
+		if !tctx.Turn.TurnWorkerRoster.Unreadable && tctx.Turn.TurnWorkerRoster.Known {
+			if expected, observed := tctx.Turn.TurnWorkerRoster.Rounds[in.Worker]; observed {
+				in.RoundCheck = workerops.RoundCheckExact
+				in.ExpectedRound = expected
+			} else {
+				in.RoundCheck = workerops.RoundCheckAbsent
+			}
+		}
 		if in.Worker == "" || in.Instructions == "" {
 			return "", fmt.Errorf("worker and instructions are required")
 		}
 		var started api.WorkerTask
 		receipt, err := deps.Ops.Instruct(ctx, coordinatorActor(tctx), op, in, roundEnqueuer(deps, tctx, args, &started))
 		if err != nil {
-			return "", workerToolReject(InstructWorkerTool, in.Worker, in.AgentType, err)
+			var tooLarge *workerrecords.MessageTooLargeError
+			if errors.As(err, &tooLarge) {
+				return "", toolrejection.WorkerMessageTooLarge(InstructWorkerTool, "instructions", tooLarge.Bytes, tooLarge.Cap)
+			}
+			return "", ToolRejectFromError(InstructWorkerTool, in.Worker, in.AgentType, err)
 		}
 		if tctx.Effects.Out != nil {
+			tctx.Effects.Out.Instruction = &api.WorkerInstructReceipt{Outcome: receipt.Outcome, Round: receipt.Round, InstructionSeq: receipt.InstructionSeq}
 			if receipt.JobID != "" {
 				tctx.Effects.Out.OwnerRef = receipt.JobID
 			}
 			// The new round's completion lands on this result, as a task's does.
-			if receipt.Outcome == workerops.OutcomeStarted && receipt.JobID != "" {
+			if receipt.Outcome == api.WorkerInstructOutcomeStarted && receipt.JobID != "" {
 				agentType := started.AgentType
 				if agentType == "" {
 					agentType = receipt.AgentType
@@ -129,11 +143,9 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		if job.AgentType != "" {
 			agent, mode = job.AgentType, job.ScopeMode
 		}
-		prompt := job.Instructions
 		charter := w.Charter
 		if job.Goal != "" {
 			charter = api.WorkerTaskCharter{Goal: job.Goal}
-			prompt = spawn.FormatCharter(charter) + "\n\n" + job.Instructions
 		}
 		// A worker started without a charter works toward its instruction.
 		if charter.Goal == "" {
@@ -147,26 +159,32 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		// The paths a worker was scoped to carry over while its mode holds.
 		taskScope := &api.TaskScope{Mode: api.TaskScopeMode(mode)}
 		if prior, ok := deps.Tasks.GetLatestByChildSessionID(ctx, w.ChildSessionID); ok && prior.EffectiveScope().Mode == taskScope.Mode {
-			taskScope.Paths = append([]string(nil), prior.EffectiveScope().Paths...)
+			priorScope := prior.EffectiveScope()
+			taskScope.Paths = append([]string(nil), priorScope.Paths...)
+			taskScope.BaseOverlayID = priorScope.BaseOverlayID
 		} else if len(w.Files) > 0 && taskScope.Mode == api.TaskScopeMode(w.ScopeMode) {
 			taskScope.Paths = append([]string(nil), w.Files...)
 		}
-		if err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
+		outcome, err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
 			Actor:      coordinatorActor(tctx),
 			Tool:       InstructWorkerTool,
 			ProjectID:  scope.ProjectID,
 			Worker:     w,
 			ScopeMode:  string(taskScope.Mode),
 			WritePaths: taskScope.Paths,
-		}); err != nil {
+		})
+		if err != nil {
 			return "", "", err
+		}
+		if !outcome.Admitted() {
+			return "", "", outcome.ToolError()
 		}
 		task := api.WorkerTask{
 			ID:               uuid.NewString(),
 			ParentSessionID:  w.SessionID,
 			ChildSessionID:   w.ChildSessionID,
 			AgentType:        agent,
-			Prompt:           prompt,
+			Prompt:           job.Instructions,
 			Brief:            charter.Goal,
 			Scope:            taskScope,
 			Files:            append([]string(nil), w.Files...),
@@ -190,14 +208,12 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 				return "", "", err
 			}
 		}
-		if deps.ComposePrompt != nil {
-			task.Prompt = job.Instructions
-			composed, err := deps.ComposePrompt(ctx, tctx, agent, charter, &task)
-			if err != nil {
-				return "", "", err
-			}
-			task.Prompt = composed
+		task.Prompt = job.Instructions
+		composed, err := deps.ComposePrompt(ctx, tctx, agent, charter, &task)
+		if err != nil {
+			return "", "", err
 		}
+		task.Prompt = composed
 		id, err := deps.Queue.Enqueue(ctx, task)
 		if err != nil {
 			return "", "", err
@@ -233,9 +249,14 @@ func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
 		}
 		d, err := deps.Ops.Shelve(ctx, coordinatorActor(tctx), op, handle, reason)
 		if err != nil {
-			return "", workerToolReject(ShelveOverlayTool, "", "", err, handle)
+			return "", ToolRejectFromError(ShelveOverlayTool, "", "", err, handle)
 		}
-		raw, err := json.Marshal(map[string]any{"overlay_id": d.ResultID, "status": d.ChangeState, "reason": d.ShelveReason, "accounted": d.AccountedAt != ""})
+		payload := map[string]any{"overlay_id": d.ResultID, "status": d.ChangeState, "reason": d.ShelveReason, "accounted": d.AccountedAt != ""}
+		if workerName, stopped, _ := deps.Ops.Reader.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), handle); stopped {
+			payload["worker"] = workerName
+			payload["worker_stopped_with_work_left"] = true
+		}
+		raw, err := json.Marshal(payload)
 		return string(raw), err
 	}
 }
@@ -245,28 +266,31 @@ type workerHistoryRound struct {
 	Settled   bool   `json:"settled"`
 	OverlayID string `json:"overlay_id,omitempty"`
 	Changed   *bool  `json:"changed,omitempty"`
+	// Operations is what the result still admits; an empty list admits nothing.
+	Operations []string `json:"operations,omitzero"`
 }
 
 type workerHistoryMessage struct {
-	Seq        int64  `json:"seq"`
-	From       string `json:"from"`
-	Round      int64  `json:"round"`
-	Text       string `json:"text"`
-	NeedsReply bool   `json:"needs_reply,omitempty"`
-	ReplyTo    int64  `json:"reply_to,omitempty"`
+	Seq        int64                    `json:"seq"`
+	From       string                   `json:"from"`
+	Round      int64                    `json:"round"`
+	Text       string                   `json:"text"`
+	NeedsReply bool                     `json:"needs_reply,omitempty"`
+	ReplyState workerrecords.ReplyState `json:"reply_state,omitempty"`
+	ReplyTo    []int64                  `json:"reply_to,omitempty"`
 }
 
 type workerHistoryResult struct {
-	Worker      string                  `json:"worker"`
-	AgentType   string                  `json:"agent_type"`
-	ScopeMode   string                  `json:"scope_mode"`
-	State       workerstate.State       `json:"state"`
-	Reason      workerstate.Reason      `json:"reason,omitempty"`
-	Brief       string                  `json:"brief"`
-	Rounds      []workerHistoryRound    `json:"rounds"`
-	Messages    []workerHistoryMessage  `json:"messages"`
-	Before      int64                   `json:"before,omitempty"`
-	BeforeRound int64                   `json:"before_round,omitempty"`
+	Worker      string                 `json:"worker"`
+	AgentType   string                 `json:"agent_type"`
+	ScopeMode   string                 `json:"scope_mode"`
+	State       workerstate.State      `json:"state"`
+	Reason      workerstate.Reason     `json:"reason,omitempty"`
+	Brief       string                 `json:"brief"`
+	Rounds      []workerHistoryRound   `json:"rounds"`
+	Messages    []workerHistoryMessage `json:"messages"`
+	Before      int64                  `json:"before,omitempty"`
+	BeforeRound int64                  `json:"before_round,omitempty"`
 }
 
 func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
@@ -280,7 +304,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if raw, has := args["before_round"]; has && raw != nil {
 			f, ok := raw.(float64)
 			if !ok || f < 1 || f != float64(int64(f)) {
-				return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": WorkerHistoryTool, "field": "before_round"}}
+				return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": WorkerHistoryTool, "field": "before_round"}}
 			}
 			beforeRound = int64(f)
 		}
@@ -291,7 +315,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 			Limit:       int(limit),
 		})
 		if err != nil {
-			return "", workerToolReject(WorkerHistoryTool, name, "", err)
+			return "", ToolRejectFromError(WorkerHistoryTool, name, "", err)
 		}
 		rounds := make([]workerHistoryRound, 0, len(page.Rounds))
 		for _, r := range page.Rounds {
@@ -300,6 +324,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 				changed := r.CheckpointID != ""
 				row.OverlayID = r.ResultID
 				row.Changed = &changed
+				row.Operations = admittedOps(page.ResultOps[r.ResultID])
 			}
 			rounds = append(rounds, row)
 		}
@@ -309,9 +334,8 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 			if m.NeedsReply {
 				row.NeedsReply = true
 			}
-			if m.ReplyToSeq > 0 {
-				row.ReplyTo = m.ReplyToSeq
-			}
+			row.ReplyState = m.ReplyState
+			row.ReplyTo = m.ReplyTo
 			messages = append(messages, row)
 		}
 		out := workerHistoryResult{
@@ -338,46 +362,62 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 }
 
 // instructRefusalCodes name each state an instruction cannot reach.
-var instructRefusalCodes = map[workerstate.State]string{
-	workerstate.Asking:     "INSTRUCT_WORKER_ASKING",
-	workerstate.Waiting:    "INSTRUCT_WORKER_WAITING",
-	workerstate.Planned:    "INSTRUCT_WORKER_PLANNED",
-	workerstate.Recovering: "INSTRUCT_WORKER_RECOVERING",
-	workerstate.Closed:     "INSTRUCT_WORKER_CLOSED",
+var instructRefusalCodes = map[workerstate.State]policycode.Code{
+	workerstate.Asking:     policycode.InstructWorkerAsking,
+	workerstate.Waiting:    policycode.InstructWorkerWaiting,
+	workerstate.Planned:    policycode.InstructWorkerPlanned,
+	workerstate.Recovering: policycode.InstructWorkerRecovering,
+	workerstate.Closed:     policycode.InstructWorkerClosed,
 }
 
-var agentChangeCodes = map[workerstate.AgentChange]string{
-	workerstate.AgentChangeSealed:      "INSTRUCT_WORKER_AGENT_SEALED",
-	workerstate.AgentChangeBusy:        "INSTRUCT_WORKER_AGENT_BETWEEN_ROUNDS",
-	workerstate.AgentChangeOpenChanges: "INSTRUCT_WORKER_AGENT_CHANGES_OPEN",
+var agentChangeCodes = map[workerstate.AgentChange]policycode.Code{
+	workerstate.AgentChangeSealed:      policycode.InstructWorkerAgentSealed,
+	workerstate.AgentChangeBusy:        policycode.InstructWorkerAgentBetweenRounds,
+	workerstate.AgentChangeOpenChanges: policycode.InstructWorkerAgentChangesOpen,
 }
 
-// workerToolReject maps operation errors to typed rejections. Unmapped errors
+// ToolRejectFromError maps operation errors to typed rejections. Unmapped errors
 // pass through unchanged.
-func workerToolReject(tool, worker, agent string, err error, handle ...string) error {
+func ToolRejectFromError(tool, worker, agent string, err error, handle ...string) error {
 	var refusal *workerops.Refusal
+	var stale *workerops.StaleRoundError
 	switch {
+	case errors.As(err, &stale):
+		return &toolrejection.ToolReject{
+			Code: policycode.InstructWorkerStaleRound, BeforeEffect: true,
+			Data: map[string]any{"tool": tool, "worker": stale.Worker, "reason": string(stale.Reason),
+				"expected_round": stale.ExpectedRound, "actual_round": stale.ActualRound},
+		}
 	case errors.Is(err, workerrecords.ErrWorkerNotFound):
-		return &toolrejection.ToolReject{Code: "WORKER_NAME_UNKNOWN", Data: map[string]any{"tool": tool, "worker": worker}}
+		return &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"tool": tool, "worker": worker}}
 	case errors.Is(err, workerrecords.ErrResultNotFound):
-		return &toolrejection.ToolReject{Code: "RESULT_HANDLE_UNKNOWN", Data: map[string]any{"tool": tool, "overlay_id": firstOf(handle)}}
+		return &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"tool": tool, "overlay_id": firstOf(handle)}}
 	case errors.Is(err, workerops.ErrUnknownAgent):
-		return &toolrejection.ToolReject{Code: "WORKER_TYPE_UNAVAILABLE", Data: map[string]any{"agent_type": agent, "reason": "unknown_agent_type"}}
+		return &toolrejection.ToolReject{Code: policycode.WorkerTypeUnavailable, Data: map[string]any{"agent_type": agent, "reason": "unknown_agent_type"}}
 	case errors.Is(err, workerops.ErrNoChanges):
-		return &toolrejection.ToolReject{Code: "SHELVE_OVERLAY_NO_CHANGES", Data: map[string]any{"overlay_id": firstOf(handle)}}
+		return &toolrejection.ToolReject{Code: policycode.ShelveOverlayNoChanges, Data: map[string]any{"overlay_id": firstOf(handle)}}
 	case errors.As(err, &refusal):
-		data := map[string]any{"tool": tool, "worker": refusal.Worker, "state": string(refusal.View.State), "admitted": admittedOps(refusal.View),
+		ops := refusal.View.Ops
+		if refusal.ResultScoped {
+			ops = refusal.ResultOps
+		}
+		data := map[string]any{"tool": tool, "worker": refusal.Worker, "state": string(refusal.View.State), "admitted": admittedOps(ops),
 			"overlay_id": refusal.ChangedResult, "workflow_work_id": refusal.WorkflowWorkID}
+		if refusal.ResultScoped {
+			data["result_change"] = string(refusal.ResultFacts.Change)
+			data["later_round_unsettled"] = refusal.ResultFacts.LaterRoundUnsettled
+			data["promotion_in_flight"] = refusal.ResultFacts.PromotionInFlight
+		}
 		if refusal.View.Reason != workerstate.ReasonNone {
 			data["reason"] = string(refusal.View.Reason)
 		}
 		switch refusal.Op {
 		case workerstate.OpCancel:
-			return &toolrejection.ToolReject{Code: "WORKER_CANCEL_NOT_RUNNING", Data: data}
+			return &toolrejection.ToolReject{Code: policycode.WorkerCancelNotRunning, Data: data}
 		case workerstate.OpAnswer:
-			return &toolrejection.ToolReject{Code: DecisionNotFoundCode, Data: data}
+			return &toolrejection.ToolReject{Code: policycode.DecisionNotFound, Data: data}
 		case workerstate.OpPreview, workerstate.OpPromote, workerstate.OpReject, workerstate.OpShelve:
-			return &toolrejection.ToolReject{Code: "RESULT_CHANGES_NOT_ADMITTED", Data: data}
+			return &toolrejection.ToolReject{Code: policycode.ResultChangesNotAdmitted, Data: data}
 		default:
 		}
 		if code, ok := agentChangeCodes[refusal.AgentChange]; ok {
@@ -390,9 +430,9 @@ func workerToolReject(tool, worker, agent string, err error, handle ...string) e
 	return err
 }
 
-func admittedOps(v workerstate.View) []string {
-	out := make([]string, 0, len(v.Ops))
-	for _, op := range v.Ops {
+func admittedOps(ops []workerstate.Operation) []string {
+	out := make([]string, 0, len(ops))
+	for _, op := range ops {
 		out = append(out, string(op))
 	}
 	return out

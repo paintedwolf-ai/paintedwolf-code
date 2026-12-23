@@ -1,7 +1,7 @@
 // Package questionledgers owns the durable host ledgers for lifecycle events,
-// worker decision transitions, and task event watermarks. Every ledger write runs inside the caller's
-// committing transaction so a crash cannot separate a service fact from its
-// ledger entry.
+// worker decision transitions, and task event watermarks. Every ledger write
+// runs inside the caller's committing transaction so a crash cannot separate a
+// service fact from its ledger entry.
 package questionledgers
 
 import (

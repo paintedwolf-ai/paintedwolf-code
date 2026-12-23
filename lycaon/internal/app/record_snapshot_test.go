@@ -28,8 +28,8 @@ func TestOneStatementReadsOneSnapshot(t *testing.T) {
 	}
 	readers := questionReaders(store, reach)
 	readTasks, writes := readers.Tasks, 0
-	readers.Tasks = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.TasksRow, error) {
-		rows, err := readTasks(ctx, req)
+	readers.Tasks = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.TasksRow, []recordrelations.Incomplete, error) {
+		rows, gaps, err := readTasks(ctx, req)
 		if writes++; writes == 1 {
 			committed, completeErr := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "complete"})
 			testutil.FailErr(t, "complete between relations", completeErr)
@@ -38,7 +38,7 @@ func TestOneStatementReadsOneSnapshot(t *testing.T) {
 			}
 			setPendingFeedback(t, store, "coord-1", false)
 		}
-		return rows, err
+		return rows, gaps, err
 	}
 	conn, err := shell.OpenReader(t.Context(), shell.Invocation{
 		Args: []string{"records.db"}, Broker: &appRecordsTestBroker{readers: readers, reach: &reach}, Budget: appRecordsTestBudget{},

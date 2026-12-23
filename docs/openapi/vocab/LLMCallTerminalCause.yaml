@@ -1,0 +1,15 @@
+# LLMCallTerminalCause — structured host cause when a logical model call terminates.
+name: LLMCallTerminalCause
+go_file: llm_call_terminal_cause_ids.generated.go
+go_const_prefix: LLMCallTerminalCause
+description: >-
+  Structured host cause when a logical model call reaches a terminal
+  status. Omitted while status is active.
+values:
+  - id: ok
+    go: OK
+  - id: canceled
+  - id: capacity_exhausted
+  - id: response_header_timeout
+  - id: uncertain_delivery
+  - id: provider_error

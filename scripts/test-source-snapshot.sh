@@ -13,7 +13,6 @@ LOCK_SH="${ROOT}/scripts/digest-run-lock.sh"
 source "${LOCK_SH}"
 # shellcheck source=test-run-isolation.sh
 source "${ROOT}/scripts/test-run-isolation.sh"
-TEST_RUN_ROOT="/tmp/paintedwolf-snapshot-caches-${UID}"
 
 usage() {
   echo "usage: $0 run -- command [args...]" >&2
@@ -147,6 +146,7 @@ FIXTURE_REFRESHES=(
   "UPDATE_CORPUS_BASELINE=lycaon/internal/oar/testdata/corpus_baseline.json"
   "UPDATE_RUST_HOST_WIRE_FIXTURES=lycaon-den/src-tauri/tests/host_wire_fixtures.json"
   "UPDATE_HOST_CORPUS=lycaon-den/src/api/testdata/host-corpus.json"
+  "UPDATE_WORKSPACE_SCHEMA=lycaon/internal/howl/schema/README.md"
 )
 
 # Refreshes preserve checkout edits made after capture and omit snapshot deletions.

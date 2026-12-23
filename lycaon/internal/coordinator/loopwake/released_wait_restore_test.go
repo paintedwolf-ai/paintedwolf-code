@@ -16,6 +16,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -201,9 +202,7 @@ func TestReleasedWaitsResumeOnceAfterUpgrade(t *testing.T) {
 			testutil.FailErr(t, "copy released store", os.WriteFile(path, raw, 0o600))
 			seedReleasedWaits(t, path, waits)
 			testutil.FailErr(t, "upgrade released store", db.UpgradeStaged(t.Context(), path))
-			database, err := db.Open(path)
-			testutil.FailErr(t, "open upgraded store", err)
-			t.Cleanup(func() { _ = database.Close() })
+			database := testdbfixture.OpenPath(t, path)
 
 			store := &awaitstore.Store{DB: database}
 			host := &restoredHost{t: t, idle: map[string]bool{}, overlay: map[string]bool{}, delivered: map[string][]string{}}

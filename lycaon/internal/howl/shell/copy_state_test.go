@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -121,31 +122,31 @@ func sd07TestReaders() *recordrelations.Readers {
 	scanRoot := "root-A"
 	scanPath := "main.go"
 	return &recordrelations.Readers{
-		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.MessagesRow{
 				{MessageId: "m1", Ord: 1, Role: "user", Kind: &msgKind, CreatedAt: "2026-01-01T00:00:00Z", Body: "protected transcript body", RowUntrusted: true},
-			}, nil
+			}, nil, nil
 		},
-		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationsRow{
 				{HandleId: "web#1", SessionId: "s1", Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: "2026-01-01T00:00:01Z"},
 				{HandleId: "local#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: "2026-01-01T00:00:02Z"},
-			}, nil
+			}, nil, nil
 		},
-		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, error) {
+		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, []recordrelations.Incomplete, error) {
 			if req.Equal["handle_id"] == "web#1" {
 				return []recordrelations.ObservationLinesRow{
 					{HandleId: "web#1", SessionId: "s1", LineNo: 1, Text: "web body line", RowUntrusted: true},
-				}, nil
+				}, nil, nil
 			}
 			return []recordrelations.ObservationLinesRow{
 				{HandleId: "local#1", SessionId: "s1", LineNo: 1, Text: "local body line", RowUntrusted: false},
-			}, nil
+			}, nil, nil
 		},
-		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
+		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ScanFindingsRow{
 				{Fingerprint: "fp1", ScanId: "scan1", Scanner: "gosec", Kind: "sast", RuleId: "G101", Level: "warning", Severity: "medium", SeverityRank: 2, State: "open", RootId: &scanRoot, Path: &scanPath, Summary: "leaked token ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"},
-			}, nil
+			}, nil, nil
 		},
 	}
 }
@@ -683,13 +684,13 @@ func TestSD07PersistableCopyLineageReadableByAnotherWorker(t *testing.T) {
 
 	// Actor 1 copies persistable scan_findings into a root table.
 	_, _, err := runSQL(t, brokerActor1, nil, "copy-scans", "root.db",
-		"ATTACH 'records.db' AS records; CREATE TABLE saved_scans AS SELECT fingerprint, summary FROM records.scan_findings")
+		"CREATE TABLE saved_scans AS SELECT fingerprint, summary FROM scan_findings")
 	if err != nil {
 		t.Fatalf("persistable copy of scan_findings failed: %v", err)
 	}
 
 	// Actor 2 (different per-actor records key, same root-A) reads the copied
-	// table and its lineage in howl.investigation_sources.
+	// table and its lineage in catalog.investigation_sources.
 	brokerActor2 := &copyFixtureBroker{
 		rootID:  "root-A",
 		recID:   "rec-actor-2",
@@ -703,7 +704,7 @@ func TestSD07PersistableCopyLineageReadableByAnotherWorker(t *testing.T) {
 		t.Fatalf("actor 2 read saved_scans: out=%q err=%v", rowsOut, err)
 	}
 	_, lineageOut, err := runSQL(t, brokerActor2, nil, "read-lineage", "root.db",
-		"SELECT object_name, root_id, relation FROM howl.investigation_sources WHERE object_name='saved_scans' AND relation='scan_findings'")
+		"SELECT object_name, root_id, relation FROM catalog.investigation_sources WHERE object_name='saved_scans' AND relation='scan_findings'")
 	if err != nil || strings.TrimSpace(lineageOut) != "saved_scans|root-A|scan_findings" {
 		t.Fatalf("actor 2 read investigation_sources: out=%q err=%v", lineageOut, err)
 	}
@@ -758,7 +759,7 @@ func catalogAllFakeReaders(t *testing.T, rels []recordrelations.Relation) *recor
 				}
 			}
 			rows := reflect.MakeSlice(field.Type().Out(0), 0, 1)
-			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1))}
+			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1)), reflect.Zero(field.Type().Out(2))}
 		}))
 	}
 	return readers
@@ -869,11 +870,10 @@ func TestD236HostRequestIdentityAndFreezing(t *testing.T) {
 
 	// 1. Duplicate folded keys in payload across every non-protected registry column.
 	for _, spec := range writableColumnRegistry {
-		if spec.Domain == CopyDomainProtected {
-			continue
-		}
 		var validVal any
 		switch spec.Domain {
+		case CopyDomainProtected:
+			continue
 		case CopyDomainClosedEnum:
 			validVal = spec.Allowed[0]
 		case CopyDomainInteger:
@@ -919,6 +919,32 @@ func TestD236HostRequestIdentityAndFreezing(t *testing.T) {
 	tampered := HostRequest{Table: "plan", Columns: []string{"state"}, Payload: map[string]any{"state": "tampered-enum"}}
 	if err := csEnum.CheckHostRequest(tampered, minted, nil); Kind(err) != RecordsCopyRefused {
 		t.Fatalf("mutating LookupWritableColumn.Allowed admitted tampered value: err=%v", err)
+	}
+
+	// 3b. Unsupported reference types (maps, slices, pointers) must be rejected;
+	// owned []byte copies must isolate post-staging caller mutation.
+	sVal := "ptr"
+	for _, badVal := range []any{map[string]any{"k": "v"}, []string{"a"}, &sVal} {
+		if _, ok := freezeHostRequest(HostRequest{
+			Table:   "plan",
+			Columns: []string{"label"},
+			Payload: map[string]any{"label": badVal},
+		}); ok {
+			t.Errorf("freezeHostRequest unexpectedly accepted reference type %T", badVal)
+		}
+	}
+	blob := []byte("original-blob")
+	frozenBlob, ok := freezeHostRequest(HostRequest{
+		Table:   "plan",
+		Columns: []string{"label"},
+		Payload: map[string]any{"label": blob},
+	})
+	if !ok {
+		t.Fatal("freezeHostRequest rejected []byte scalar")
+	}
+	blob[0] = 'X'
+	if string(frozenBlob.Payload["label"].([]byte)) != "original-blob" {
+		t.Fatalf("[]byte payload mutated through caller slice: %q", frozenBlob.Payload["label"])
 	}
 
 	// 4. Post-staging caller mutation of Columns and Payload must not alter the settled request.
@@ -1073,5 +1099,257 @@ func TestD236DurableSettlementBoundary(t *testing.T) {
 	_ = connRetry.Close()
 	if !slices.Equal(applied, []string{"committed-req"}) {
 		t.Fatalf("retry duplicated ApplyRequests: applied=%v", applied)
+	}
+}
+
+// TestD248DurableOutboxRecoveryAndIdempotency proves that host requests persist
+// in main.howl_outbox inside the committing SQLite transaction with a stable
+// deterministic HostRequest.ID:
+//  1. Crash between SQLite commit and ApplyRequests survives reopen and drains
+//     exactly once (and fails closed if reopened without an ApplyRequests owner).
+//  2. Ambiguous acknowledgement (owner applies effect, then returns error before
+//     outbox deletion) redelivers the exact same HostRequest.ID on reopen so an
+//     idempotent owner applies zero duplicates and clears the outbox.
+//  3. Host-only commit retry with the same OperationID never duplicates effects.
+func TestD248DurableOutboxRecoveryAndIdempotency(t *testing.T) {
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+	if _, _, err := runSQL(t, broker, nil, "seed-d248", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	seenIDs := map[string]int{}
+	appliedLabels := []string{}
+	mode := "fail-before-apply"
+	ownerApply := func(_ context.Context, reqs []HostRequest) error {
+		switch mode {
+		case "fail-before-apply":
+			return errors.New("simulated crash before delivery")
+		case "ambiguous-ack":
+			for _, r := range reqs {
+				if r.ID == "" {
+					t.Errorf("missing deterministic HostRequest.ID on %+v", r)
+				}
+				seenIDs[r.ID]++
+				if seenIDs[r.ID] == 1 {
+					appliedLabels = append(appliedLabels, r.Payload["label"].(string))
+				}
+			}
+			return errors.New("simulated crash after apply before ack")
+		default:
+			for _, r := range reqs {
+				if r.ID == "" {
+					t.Errorf("missing deterministic HostRequest.ID on %+v", r)
+				}
+				seenIDs[r.ID]++
+				if seenIDs[r.ID] == 1 {
+					appliedLabels = append(appliedLabels, r.Payload["label"].(string))
+				}
+			}
+			return nil
+		}
+	}
+
+	// 1. Host-only transaction commits into SQLite + main.howl_outbox, then
+	// fails delivery ("fail-before-apply"), simulating a crash before delivery.
+	conn1, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-op-1",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: ownerApply,
+	}, false)
+	if err != nil {
+		t.Fatalf("open conn1: %v", err)
+	}
+	if _, err := conn1.Execute("BEGIN", Parameters{}); err != nil {
+		t.Fatalf("BEGIN: %v", err)
+	}
+	if err := conn1.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "survives-crash"}}); err != nil {
+		t.Fatalf("stage: %v", err)
+	}
+	if _, err := conn1.Execute("COMMIT", Parameters{}); err == nil {
+		t.Fatal("expected delivery error on simulated crash")
+	}
+	_ = conn1.Close()
+	if len(appliedLabels) != 0 {
+		t.Fatalf("owner applied before delivery succeeded: %v", appliedLabels)
+	}
+
+	// Reopening writable without ApplyRequests owner MUST fail closed.
+	if cNoOwner, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-no-owner",
+		AdmitWrite: func(context.Context, Write) error { return nil },
+	}, false); err == nil {
+		_ = cNoOwner.Close()
+		t.Fatal("writable reopen with pending hostreq outbox succeeded without ApplyRequests owner")
+	}
+
+	// 2. Reopen with ambiguous acknowledgement: owner applies once, returns error,
+	// so outbox row remains; next reopen delivers the exact same HostRequest.ID,
+	// causing zero duplicate effects and clearing the outbox.
+	mode = "ambiguous-ack"
+	if cAmbig, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-reopen-1",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: ownerApply,
+	}, false); err == nil {
+		_ = cAmbig.Close()
+		t.Fatal("expected ambiguous-ack reopen to surface delivery error")
+	}
+	if !slices.Equal(appliedLabels, []string{"survives-crash"}) || len(seenIDs) != 1 {
+		t.Fatalf("after ambiguous-ack: labels=%v seenIDs=%v", appliedLabels, seenIDs)
+	}
+
+	mode = "ok"
+	cRecover, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-reopen-2",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: ownerApply,
+	}, false)
+	if err != nil {
+		t.Fatalf("recovery reopen failed: %v", err)
+	}
+	_ = cRecover.Close()
+	if !slices.Equal(appliedLabels, []string{"survives-crash"}) || len(seenIDs) != 1 {
+		t.Fatalf("recovery duplicated or changed HostRequest.ID: labels=%v seenIDs=%v", appliedLabels, seenIDs)
+	}
+	for id, count := range seenIDs {
+		if count != 2 {
+			t.Fatalf("expected exactly 2 deliveries (ambiguous + recovery) for stable ID %s, got %d", id, count)
+		}
+	}
+
+	// 3. Subsequent reopen sees empty outbox (zero extra deliveries).
+	cClean, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-reopen-3",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: ownerApply,
+	}, false)
+	if err != nil {
+		t.Fatalf("clean reopen failed: %v", err)
+	}
+	_ = cClean.Close()
+	for id, count := range seenIDs {
+		if count != 2 {
+			t.Fatalf("outbox not cleared after recovery for %s: count=%d", id, count)
+		}
+	}
+
+	// 4. Retrying the original host-only OperationID ("d248-op-1") fails with
+	// typed *AlreadyCommittedError and does not apply a duplicate request.
+	cRetry, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-op-1",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: ownerApply,
+	}, false)
+	if err != nil {
+		t.Fatalf("open retry: %v", err)
+	}
+	retryErr := cRetry.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "dup-retry"}})
+	var already *AlreadyCommittedError
+	if !errors.As(retryErr, &already) || already.OperationID != "d248-op-1" {
+		t.Fatalf("retried host-only OperationID: err=%v, want *AlreadyCommittedError{OperationID: d248-op-1}", retryErr)
+	}
+	_ = cRetry.Close()
+	if !slices.Equal(appliedLabels, []string{"survives-crash"}) {
+		t.Fatalf("retry duplicated owner effect: %v", appliedLabels)
+	}
+}
+
+// TestD257OutboxScalarRoundTripFidelity verifies exact scalar fidelity across
+// freeze, commit into main.howl_outbox, reopen, and delivery: malformed UTF-8
+// and NaN/Inf are rejected before validation; non-nil empty []byte{} stays
+// distinct from NULL (nil and typed nil []byte); int64, float64, bool, string,
+// and binary blobs round-trip losslessly.
+func TestD257OutboxScalarRoundTripFidelity(t *testing.T) {
+	// 1. Malformed UTF-8 in table, column, key, or text value, and NaN/Inf floats are rejected.
+	invalidUTF8 := string([]byte{0xff, 0xfe, 'a'})
+	for _, bad := range []HostRequest{
+		{Table: invalidUTF8, Columns: []string{"label"}, Payload: map[string]any{"label": "ok"}},
+		{Table: "plan", Columns: []string{invalidUTF8}, Payload: map[string]any{invalidUTF8: "ok"}},
+		{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": invalidUTF8}},
+		{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": math.NaN()}},
+		{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": math.Inf(1)}},
+	} {
+		if _, ok := freezeHostRequest(bad); ok {
+			t.Errorf("freezeHostRequest accepted invalid scalar/UTF-8 request: %+v", bad)
+		}
+	}
+
+	// 2. Commit all admitted scalar kinds into main.howl_outbox, fail initial
+	// delivery, reopen, and assert exact lossless round-trip on delivery.
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+	if _, _, err := runSQL(t, broker, nil, "seed-d257", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	var nilBlob []byte
+	failFirst := true
+	var delivered []HostRequest
+	apply := func(_ context.Context, reqs []HostRequest) error {
+		if failFirst {
+			failFirst = false
+			return errors.New("crash before first delivery")
+		}
+		delivered = append(delivered, reqs...)
+		return nil
+	}
+
+	conn, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d257-op-1",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: apply,
+	}, false)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	wantInt := int64((1 << 53) + 7)
+	wantBytes := []byte{0x00, 0xff, 0x41}
+	req := HostRequest{
+		Table:   "plan",
+		Columns: []string{"null_col", "typed_nil_blob", "empty_blob", "bin_blob", "text_col", "bool_col", "int_col", "float_col"},
+		Payload: map[string]any{
+			"null_col":       nil,
+			"typed_nil_blob": nilBlob,
+			"empty_blob":     []byte{},
+			"bin_blob":       wantBytes,
+			"text_col":       "valid-utf8-\u2713",
+			"bool_col":       true,
+			"int_col":        wantInt,
+			"float_col":      3.25,
+		},
+	}
+	if err := conn.StageHostRequest(req); err == nil {
+		t.Fatal("expected initial delivery error")
+	}
+	_ = conn.Close()
+
+	reopen, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d257-reopen",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: apply,
+	}, false)
+	if err != nil {
+		t.Fatalf("reopen failed: %v", err)
+	}
+	_ = reopen.Close()
+	if len(delivered) != 1 {
+		t.Fatalf("delivered len=%d, want 1", len(delivered))
+	}
+	got := delivered[0].Payload
+	if got["null_col"] != nil {
+		t.Errorf("null_col = %#v, want nil", got["null_col"])
+	}
+	if got["typed_nil_blob"] != nil {
+		t.Errorf("typed_nil_blob = %#v, want nil", got["typed_nil_blob"])
+	}
+	emptyGot, ok := got["empty_blob"].([]byte)
+	if !ok || emptyGot == nil || len(emptyGot) != 0 {
+		t.Errorf("empty_blob = %#v (nil=%v), want non-nil empty []byte{}", got["empty_blob"], emptyGot == nil)
+	}
+	if binGot, ok := got["bin_blob"].([]byte); !ok || !bytes.Equal(binGot, wantBytes) {
+		t.Errorf("bin_blob = %#v, want %#v", got["bin_blob"], wantBytes)
+	}
+	if got["text_col"] != "valid-utf8-\u2713" {
+		t.Errorf("text_col = %#v", got["text_col"])
+	}
+	if got["bool_col"] != true {
+		t.Errorf("bool_col = %#v", got["bool_col"])
+	}
+	if got["int_col"] != wantInt {
+		t.Errorf("int_col = %#v (%T), want int64(%d)", got["int_col"], got["int_col"], wantInt)
+	}
+	if got["float_col"] != 3.25 {
+		t.Errorf("float_col = %#v", got["float_col"])
 	}
 }

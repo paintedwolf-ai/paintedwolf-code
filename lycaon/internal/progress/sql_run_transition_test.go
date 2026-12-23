@@ -5,51 +5,90 @@ import (
 
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/testutil"
+	api "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestRunRefreshUsesTransactionalPredecessor(t *testing.T) {
-	for _, kind := range []string{"bootstrap", "adoption"} {
+	for _, kind := range []string{"bootstrap", "new run", "adoption"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newProgressFixture(t)
-			replacePlan(t, f.plans, progress.RowSpec{Label: "Deliver", State: progress.ProgressStatePending})
-			done := progress.ProgressStateDone
-			before := updatePlan(t, f.plans, progress.UpdateRowSpec{ID: "p1", State: &done})
+			replacePlan(t, f.plans, progress.RowSpec{Label: "Deliver"}, progress.RowSpec{Label: "Review"}, progress.RowSpec{Label: "Extra", State: progress.ProgressStateOptional})
+			done, na := progress.ProgressStateDone, progress.ProgressStateNA
+			before := updatePlan(t, f.plans, progress.UpdateRowSpec{ID: "p1", State: &done}, progress.UpdateRowSpec{ID: "p2", State: &na})
 			target := "run"
 			refresh := progress.EnsureBootstrap
-			if kind == "adoption" {
+			if kind != "bootstrap" {
+				f.insertChildRun(t)
 				target = "child"
+			}
+			if kind == "adoption" {
 				refresh = progress.AdoptActiveRun
-				_, err := f.database.ExecContext(t.Context(), `INSERT INTO workflow_runs (id,session_id,project_id,workflow_id,workflow_version,status,current_phase,created_at,updated_at,parent_run_id) SELECT 'child',session_id,project_id,workflow_id,workflow_version,status,current_phase,created_at,updated_at,id FROM workflow_runs WHERE id='run'`)
-				testutil.FailErr(t, "insert next run", err)
+				changed, err := refresh(t.Context(), f.plans, "session", "run")
+				testutil.FailErr(t, "retain terminal plan", err)
+				if changed || !before.Equal(f.snapshot(t)) {
+					t.Fatal("same-run adoption cleared the plan")
+				}
 			}
-			_, err := f.database.ExecContext(t.Context(), `CREATE TRIGGER reject_reset BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT,'reset refused'); END`)
-			testutil.FailErr(t, "refuse reset publication", err)
+			f.refuseMessages(t)
 			changed, err := refresh(t.Context(), f.plans, "session", target)
-			if err == nil || changed {
-				t.Fatalf("failed refresh: changed=%v error=%v", changed, err)
-			}
-			after, err := f.plans.Snapshot(t.Context(), "session")
-			testutil.FailErr(t, "read failed reset", err)
-			if !before.Equal(after) || len(f.messages(t)) != 2 {
-				t.Fatal("failed refresh partially committed")
-			}
-			_, err = f.database.ExecContext(t.Context(), `DROP TRIGGER reject_reset`)
-			testutil.FailErr(t, "allow reset publication", err)
-			changed, err = refresh(t.Context(), f.plans, "session", target)
 			testutil.FailErr(t, "refresh plan", err)
-			if !changed {
-				t.Fatal("refresh did not commit")
-			}
-			rows := f.messages(t)
-			if len(rows) != 3 || rows[2].WorkflowRunID != target || len(rows[2].ProgressUpdate.Changes) != 1 {
-				t.Fatalf("reset row=%+v", rows)
+			after := f.snapshot(t)
+			if !changed || !after.Missing() || after.RunID != target || after.NextItemSeq() != before.NextItemSeq() || after.DocumentVersion() <= before.DocumentVersion() {
+				t.Fatalf("unexpected refresh: %+v", after)
 			}
 			changed, err = refresh(t.Context(), f.plans, "session", target)
 			testutil.FailErr(t, "repeat refresh", err)
-			if changed || len(f.messages(t)) != 3 {
-				t.Fatal("repeat refresh duplicated transition")
+			if changed || !after.Equal(f.snapshot(t)) || len(f.messages(t)) != 2 {
+				t.Fatal("repeat refresh changed state or history")
 			}
 		})
+	}
+}
+
+func (f progressFixture) snapshot(t *testing.T) progress.Snapshot {
+	t.Helper()
+	snapshot, err := f.plans.Snapshot(t.Context(), "session")
+	testutil.FailErr(t, "read plan", err)
+	return snapshot
+}
+
+func (f progressFixture) insertChildRun(t *testing.T) {
+	t.Helper()
+	_, err := f.database.ExecContext(t.Context(), `INSERT INTO workflow_runs (id,session_id,project_id,workflow_id,workflow_version,status,current_phase,created_at,updated_at,parent_run_id) SELECT 'child',session_id,project_id,workflow_id,workflow_version,status,current_phase,created_at,updated_at,id FROM workflow_runs WHERE id='run'`)
+	testutil.FailErr(t, "insert next run", err)
+}
+
+func (f progressFixture) refuseMessages(t *testing.T) {
+	t.Helper()
+	_, err := f.database.ExecContext(t.Context(), `CREATE TRIGGER reject_reset BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT,'reset refused'); END`)
+	testutil.FailErr(t, "refuse reset publication", err)
+}
+
+func TestPendingRunChangePublishesRemovalAtomically(t *testing.T) {
+	f := newProgressFixture(t)
+	before := replacePlan(t, f.plans, progress.RowSpec{Label: "Deliver"})
+	f.insertChildRun(t)
+	f.refuseMessages(t)
+	changed, err := progress.AdoptActiveRun(t.Context(), f.plans, "session", "child")
+	if err == nil || changed || !before.Equal(f.snapshot(t)) || len(f.messages(t)) != 1 {
+		t.Fatal("failed refresh partially committed")
+	}
+	_, err = f.database.ExecContext(t.Context(), `DROP TRIGGER reject_reset`)
+	testutil.FailErr(t, "allow reset publication", err)
+	changed, err = progress.AdoptActiveRun(t.Context(), f.plans, "session", "child")
+	testutil.FailErr(t, "refresh plan", err)
+	rows := f.messages(t)
+	if !changed || !f.snapshot(t).Missing() || len(rows) != 2 || rows[1].WorkflowRunID != "child" {
+		t.Fatalf("reset history=%+v", rows)
+	}
+	assertRemoval(t, rows[1])
+}
+
+func assertRemoval(t *testing.T, msg api.Message) {
+	t.Helper()
+	update := msg.ProgressUpdate
+	if update == nil || len(update.Changes) != 1 || update.Changes[0].Kind != api.ProgressChangeRemoved {
+		t.Fatalf("expected removal, got %+v", update)
 	}
 }
 

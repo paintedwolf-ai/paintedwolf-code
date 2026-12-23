@@ -46,25 +46,6 @@ func IsBlueprintMessage(msg Message) bool {
 	return msg.Kind == MessageKindBlueprint
 }
 
-// IsUserIntentMessage reports a message the user themselves sent — the rows that
-// open a turn. Host kicks, ambient boundaries, and workflow span bookkeeping are
-// user-role rows that carry no user intent.
-func IsUserIntentMessage(msg Message) bool {
-	return msg.Role == MessageRoleUser &&
-		msg.Kind != MessageKindUserContinuation &&
-		!msg.CompactionCheckpoint &&
-		!IsInternalTranscriptMessage(msg) &&
-		!IsWorkflowBoundaryMessage(msg)
-}
-
-// IsUserInstructionMessage reports visible user-authored direction.
-func IsUserInstructionMessage(msg Message) bool {
-	return msg.Role == MessageRoleUser &&
-		msg.Origin == MessageOriginUser &&
-		!IsInternalTranscriptMessage(msg) &&
-		!IsWorkflowBoundaryMessage(msg)
-}
-
 // UserIntentBoundary returns the history index after the most recent visible user
 // intent message. Internal host rows and workflow span boundaries are skipped.
 // Returns 0 when no visible user intent exists.
@@ -87,18 +68,40 @@ func LastUserIntentMessage(history []Message) (Message, bool) {
 	return Message{}, false
 }
 
+// UserTurnOrdinal counts visible user intent messages in history.
+func UserTurnOrdinal(history []Message) int {
+	n := 0
+	for _, msg := range history {
+		if IsUserIntentMessage(msg) {
+			n++
+		}
+	}
+	return n
+}
+
 // IsRetractedAttemptMessage reports an assistant attempt retracted before becoming
 // canonical: a withdrawn proposal or a rejected coordinator attempt.
 func IsRetractedAttemptMessage(msg Message) bool {
-	return msg.DraftStatus == DraftStatusWithdrawn ||
-		msg.DraftStatus == DraftStatusRejected
+	return msg.DraftStatus.IsDiscarded()
+}
+
+// IsWorkerCompletionRecordMessage reports an append-only host summary record
+// written by workerresults.Cards.Project for UI projection, grounding, and
+// single-copy model delivery without mutating the persisted dispatch row.
+func IsWorkerCompletionRecordMessage(msg Message) bool {
+	return msg.Role == MessageRoleUser &&
+		msg.Origin == MessageOriginHost &&
+		msg.Visibility == MessageVisibilityInternal &&
+		msg.ToolResult == nil &&
+		msg.WorkerSummary != nil
 }
 
 // IsPromptHistoryMessage reports whether a stored row belongs in LLM completion history.
 // Internal host user nudges remain visible to the model; rows whose kind declares
 // model_history excluded and retracted attempts do not.
 func IsPromptHistoryMessage(msg Message) bool {
-	return !msg.Kind.ExcludedFromModelHistory() && !IsRetractedAttemptMessage(msg)
+	return !msg.Kind.ExcludedFromModelHistory() &&
+		!IsRetractedAttemptMessage(msg)
 }
 
 // SpanScrollAnchor returns the message id history should scroll to for a workflow span start.
@@ -123,7 +126,7 @@ func SpanScrollAnchor(appended []Message, boundary Message) string {
 func IsInternalHostUserNudge(msg Message) bool {
 	msg = NormalizeMessageProvenance(msg)
 	return msg.Role == MessageRoleUser && msg.Visibility == MessageVisibilityInternal &&
-		msg.Origin == MessageOriginHost && msg.Authority == ContentAuthoritySystem
+		msg.Origin == MessageOriginHost && msg.Authority.Effective() == ContentAuthoritySystem
 }
 
 // IsAgentNoteMessage reports a user-visible mid-turn assistant note.
@@ -272,7 +275,7 @@ func FilterPromptHistory(messages []Message) []Message {
 
 // FilterProviderPromptHistory projects durable history for provider assembly.
 func FilterProviderPromptHistory(messages []Message) []Message {
-	return DropDerivedMidTurnNotes(FilterPromptHistory(messages))
+	return dedupKickDataCoveredByCompletionRecords(projectHistoricalHostSignals(DropDerivedMidTurnNotes(FilterPromptHistory(messages))))
 }
 
 // rehydrateCanonical always come from the canonical row.
@@ -300,7 +303,7 @@ var rehydrateKeeps = DeclareFields[Message](FieldSet{
 	"Diet":                  "compaction state belongs to the projection",
 	"ContextPinned":         "prompt assembly marks the projection",
 	"PromptCacheBreakpoint": "prompt assembly marks the projection",
-	"ModelProjected":        "prompt assembly marks the projection",
+	"RequestAssembly":       "transient request assembly state",
 	"ModelReasoning":        "restored below only for an unchanged assistant turn",
 })
 

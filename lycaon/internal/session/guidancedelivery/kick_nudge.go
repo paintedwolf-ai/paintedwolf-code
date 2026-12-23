@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -130,14 +129,14 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string, shows ma
 		if kickID == "" {
 			return nil
 		}
-		nudge, lease, ok, err := kicks.RenderPendingNudge(ctx, sessionID, renderCtx)
+		rendered, lease, ok, err := kicks.RenderPendingNudgeParts(ctx, sessionID, renderCtx)
 		if err != nil {
 			return fmt.Errorf("render pending coordinator kick: %w", err)
 		}
 		if !ok {
 			continue
 		}
-		if _, err := m.appendHostKickMessage(ctx, sessionID, kickID, nudge); err != nil {
+		if _, err := m.appendHostKickMessage(ctx, sessionID, kickID, rendered.Text, rendered.Parts...); err != nil {
 			return err
 		}
 		kicks.AckPendingNudge(sessionID, lease)
@@ -145,19 +144,19 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string, shows ma
 	return nil
 }
 
-func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, nudge string) (api.Message, error) {
+func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, nudge string, parts ...api.MessageContentPart) (api.Message, error) {
 	nudge = strings.TrimSpace(nudge)
 	if nudge == "" {
 		return api.Message{}, nil
 	}
-	rows := []api.Message{hostKickMessage(uuid.NewString(), strings.TrimSpace(kickID), nudge, time.Now().UTC())}
+	rows := []api.Message{hostKickMessage(uuid.NewString(), strings.TrimSpace(kickID), nudge, parts, time.Now().UTC())}
 	if err := m.transcript.Append(ctx, sessionID, rows...); err != nil {
 		return api.Message{}, err
 	}
 	return rows[0], nil
 }
 
-func hostKickMessage(id, kickID, text string, at time.Time) api.Message {
+func hostKickMessage(id, kickID, text string, parts []api.MessageContentPart, at time.Time) api.Message {
 	kind := api.MessageKindHostNudge
 	if anchorID, ok := anchor.ParseID(kickID); ok {
 		kickID = anchorID.String()
@@ -166,11 +165,13 @@ func hostKickMessage(id, kickID, text string, at time.Time) api.Message {
 		kind = api.MessageKindCoordinatorGuidance
 	}
 	return api.Message{
-		ID:        id,
-		Role:      api.MessageRoleUser,
-		Content:   text,
-		Origin:    api.MessageOriginHost,
-		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+		ID:           id,
+		Role:         api.MessageRoleUser,
+		Content:      text,
+		ContentParts: parts,
+		Origin:       api.MessageOriginHost,
+		Authority:    api.ContentAuthoritySystem,
+		TrustTier:    api.ContentTrustTierTrusted,
 		Kind:         kind,
 		HostSignalID: kickID,
 		Visibility:   api.MessageVisibilityInternal,
@@ -238,7 +239,13 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 	if err != nil {
 		return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load session transcript: %w", err)
 	}
-	rc.PartialWorkers = len(surface.PartialWorkerSummaryJobIDs(msgs))
+	if m.state != nil {
+		if rounds, _, rErr := m.state.WorkerRounds(ctx, sessionID); rErr == nil {
+			names := workeroutcomes.WorkersNeedingCoordinatorNames(rounds)
+			rc.PartialWorkers = len(names)
+			rc.PartialWorkerNames = names
+		}
+	}
 	if !sess.IsWorkerChild() {
 		paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
 		if len(paths) > 0 {
@@ -275,6 +282,9 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 	}
 	rc.GateObligations = obs
 	rc.ProgressOpenItems, rc.ProgressClosureArmed = m.closureState(ctx, sessionID)
+	if m.canResumeWait != nil {
+		rc.CanResumeWait = m.canResumeWait(sessionID)
+	}
 	return rc, true, nil
 }
 
@@ -333,7 +343,7 @@ func unsatisfiedFrameGateLeaves(frame inject.CoordinatorTurnFrame) []string {
 }
 
 // GateObligations projects unmet gate obligations for the coordinator turn frame.
-func (m *Service) GateObligations(ctx context.Context, sessionID string, frame inject.CoordinatorTurnFrame, reader prompts.Reader) ([]kick.GateObligation, error) {
+func (m *Service) GateObligations(ctx context.Context, sessionID string, frame inject.CoordinatorTurnFrame, reader prompts.Reader) ([]prompts.GateObligation, error) {
 	if m == nil || m.gateFeedback == nil {
 		return nil, nil
 	}
@@ -358,15 +368,9 @@ func (m *Service) GateObligations(ctx context.Context, sessionID string, frame i
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	out := make([]kick.GateObligation, len(rows))
+	out := make([]prompts.GateObligation, len(rows))
 	for i, row := range rows {
-		out[i] = kick.GateObligation{
-			ID:       row.ID,
-			Purpose:  row.Purpose,
-			Satisfy:  append([]string(nil), row.Satisfy...),
-			Missing:  append([]string(nil), row.Missing...),
-			Required: append([]string(nil), row.Required...),
-		}
+		out[i] = prompts.GateObligation(row).Clone()
 	}
 	return out, nil
 }

@@ -151,14 +151,18 @@ def go_changed_files(scope):
 def read_go_profile(profile, module):
     """Blocks by file: (start coordinate, end coordinate, statements, covered)."""
     blocks = {}
-    for row in profile.read_text().splitlines()[1:]:
-        location, statements, count = row.rsplit(" ", 2)
-        name, span = location.rsplit(":", 1)
-        start, end = span.split(",")
-        key = (name, start, end)
-        covered = int(count) > 0
-        previous = blocks.get(key)
-        blocks[key] = (int(statements), covered or (previous is not None and previous[1]))
+    # Each linked binary can repeat the same blocks. Retain only their union.
+    with profile.open() as stream:
+        rows = (row for line in stream for row in line.splitlines())
+        next(rows, None)
+        for row in rows:
+            location, statements, count = row.rsplit(" ", 2)
+            name, span = location.rsplit(":", 1)
+            start, end = span.split(",")
+            key = (name, start, end)
+            covered = int(count) > 0
+            previous = blocks.get(key)
+            blocks[key] = (int(statements), covered or (previous is not None and previous[1]))
     by_file = {}
     for (name, start, end), (statements, covered) in blocks.items():
         path = "lycaon" + name[len(module):] if name.startswith(module) else name
@@ -221,6 +225,9 @@ PORTABLE_PYTHON_COVERAGE_PACKAGES = {
     "internal/pythonnative",
     "internal/pythonruntime",
     "internal/toolhost",
+    "internal/tools/native",
+    "internal/tools/native/literal",
+    "internal/tools/projectpaths",
 }
 PORTABLE_PYTHON_COVERAGE_ROOT = "PW_PORTABLE_PYTHON_COVERAGE_ROOT"
 PORTABLE_PYTHON_MANIFEST = GO_DIR / "config/runtime/portable-python/bundled-manifest.yaml"
@@ -552,8 +559,8 @@ def main(arguments):
     if options.provision and options.language == "den":
         parser.error("--provision applies to go and python")
     if options.provision and options.language == "python":
-        for requirements in python_coverage.requirement_files(ROOT, coverage_policy.python_suites()):
-            python_tools.provision(requirements)
+        for requirements, python in python_coverage.provision_targets(ROOT, coverage_policy.python_suites()):
+            python_tools.provision(requirements, python=python)
         return 0
     title, run = LANGUAGES[options.language]
     scope = change_report.resolve(ROOT)

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -15,14 +16,14 @@ import (
 // the first observed retry outcome: terminal outcomes settle only as
 // rejections, so a terminal refusal observed inside an attempted effect stays
 // structured result feedback and never binds the receipt.
-func SettlementIsolation(failure *api.InvocationFailure, observed []string) *api.InvocationIsolation {
+func SettlementIsolation(failure *api.InvocationFailure, observed []policycode.Code) *api.InvocationIsolation {
 	if failure != nil && failure.Class == api.FailureClassIsolationRejection {
-		if outcome, ok := isolation.LookupRejection(strings.TrimSpace(failure.Code)); ok {
+		if outcome, ok := isolation.Lookup(strings.TrimSpace(failure.Code)); ok {
 			return receiptIsolation(outcome)
 		}
 	}
 	for _, code := range observed {
-		if outcome, ok := isolation.LookupRejection(strings.TrimSpace(code)); ok && outcome.Retryable() {
+		if outcome, ok := isolation.Lookup(code.String()); ok && outcome.Retryable() {
 			return receiptIsolation(outcome)
 		}
 	}
@@ -40,13 +41,13 @@ var (
 )
 
 func receiptIsolation(outcome isolation.Outcome) *api.InvocationIsolation {
-	return &api.InvocationIsolation{Code: outcome.Code, Disposition: string(outcome.Disposition)}
+	return &api.InvocationIsolation{Code: outcome.Code.String(), Disposition: string(outcome.Disposition)}
 }
 
 func validateIsolationSettlement(in Settlement) error {
 	var boundary *isolation.Outcome
 	if in.Isolation != nil {
-		outcome, ok := isolation.LookupRejection(strings.TrimSpace(in.Isolation.Code))
+		outcome, ok := isolation.Lookup(strings.TrimSpace(in.Isolation.Code))
 		if !ok || string(outcome.Disposition) != strings.TrimSpace(in.Isolation.Disposition) {
 			return fmt.Errorf("%w: code=%q disposition=%q", ErrIsolationUnregistered, in.Isolation.Code, in.Isolation.Disposition)
 		}
@@ -55,7 +56,7 @@ func validateIsolationSettlement(in Settlement) error {
 	var rejection isolation.Outcome
 	registered := false
 	if in.Failure != nil {
-		rejection, registered = isolation.LookupRejection(strings.TrimSpace(in.Failure.Code))
+		rejection, registered = isolation.Lookup(strings.TrimSpace(in.Failure.Code))
 		if registered != (in.Failure.Class == api.FailureClassIsolationRejection) {
 			return fmt.Errorf("%w: code=%q class=%q", ErrIsolationClassMismatch, in.Failure.Code, in.Failure.Class)
 		}

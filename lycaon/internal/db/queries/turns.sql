@@ -6,7 +6,11 @@ FROM turns
 JOIN worker_turns ON worker_turns.turn_id = turns.id
 WHERE worker_turns.worker_job_id = ?
   AND turns.origin = ?
-  AND turns.status IN ('recovering', 'failed', 'interrupted')
+  AND turns.status IN (
+      -- codegen:TurnStatus.resumable:start
+      'recovering', 'failed', 'interrupted'
+      -- codegen:TurnStatus.resumable:end
+  )
 ORDER BY turns.created_at DESC, turns.id DESC
 LIMIT 1;
 
@@ -49,7 +53,11 @@ UPDATE turns
 SET status = 'running', revision = revision + 1, active_attempt_id = ?,
     error = '', updated_at = ?, completed_at = NULL, stopped_by = '',
     loss_recovered = CASE WHEN status = 'recovering' THEN loss_recovered ELSE 0 END
-WHERE id = ? AND status IN ('recovering', 'failed', 'interrupted');
+WHERE id = ? AND status IN (
+    -- codegen:TurnStatus.resumable:start
+    'recovering', 'failed', 'interrupted'
+    -- codegen:TurnStatus.resumable:end
+);
 
 -- name: CheckpointTurnAttempt :execrows
 UPDATE turn_attempts SET phase = ?, checkpoint_json = ?, updated_at = ?
@@ -195,11 +203,17 @@ WHERE status = 'running';
 -- on purpose, so that one always continues.
 -- name: RecoverRunningTurns :exec
 UPDATE turns
-SET status = CASE WHEN status = 'interrupted' OR (origin IN ('user', 'worker', 'loop_wake') AND loss_recovered = 0)
-                  THEN 'recovering' ELSE 'interrupted' END,
+SET status = CASE WHEN status = 'interrupted' OR (loss_recovered = 0 AND origin IN (
+    -- codegen:TurnOrigin.resumable:start
+    'user', 'loop_wake', 'worker'
+    -- codegen:TurnOrigin.resumable:end
+)) THEN 'recovering' ELSE 'interrupted' END,
     revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN status = 'interrupted' OR (origin IN ('user', 'worker', 'loop_wake') AND loss_recovered = 0)
-                        THEN NULL ELSE ? END,
+    completed_at = CASE WHEN status = 'interrupted' OR (loss_recovered = 0 AND origin IN (
+        -- codegen:TurnOrigin.resumable:start
+        'user', 'loop_wake', 'worker'
+        -- codegen:TurnOrigin.resumable:end
+    )) THEN NULL ELSE ? END,
     error = 'host stopped during turn execution',
     stopped_by = CASE WHEN status = 'running' THEN 'app_loss' ELSE stopped_by END,
     loss_recovered = CASE WHEN status = 'running' THEN 1 ELSE loss_recovered END

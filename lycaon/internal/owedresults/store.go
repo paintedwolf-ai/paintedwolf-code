@@ -7,6 +7,7 @@ package owedresults
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -54,8 +55,6 @@ type Row struct {
 	// for a job that runs no worker round.
 	WorkerID string
 	Round    int64
-	// WorkerCarriesOn reports a later round of the same worker still at work.
-	WorkerCarriesOn bool
 	// OutcomeHandled reports that the host finished its own steps for the job.
 	OutcomeHandled bool
 }
@@ -76,7 +75,7 @@ func Open(ctx context.Context, conn db.DBTX, sessionID string) ([]Row, error) {
 			Occurrence: Occurrence{Kind: Kind(row.Kind), SourceID: row.SourceID, Attempt: row.Attempt},
 			OpenedAt:   openedAt, StartsTurn: row.StartsTurn != 0,
 			WorkerID: row.WorkerID, Round: row.RoundOrdinal,
-			WorkerCarriesOn: row.WorkerCarriesOn != 0, OutcomeHandled: row.OutcomeHandled != 0,
+			OutcomeHandled: row.OutcomeHandled != 0,
 		})
 	}
 	return rows, nil
@@ -99,6 +98,21 @@ func JobRecorded(ctx context.Context, conn db.DBTX, sessionID, workerJobID strin
 	return recorded != 0, err
 }
 
+// ShownTx reports whether the source's latest finish was shown to the session,
+// and names the message that showed it.
+func ShownTx(ctx context.Context, tx *sql.Tx, sessionID string, kind Kind, sourceID string) (string, bool, error) {
+	ref, err := db.New(tx).LatestOwedResultRef(ctx, db.LatestOwedResultRefParams{
+		SessionID: sessionID, Kind: string(kind), SourceID: sourceID,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read owed %s %s: %w", kind, sourceID, err)
+	}
+	return ref.String, ref.Valid, nil
+}
+
 // OpenTx records that the session is owed the occurrence. An occurrence already
 // recorded stays as it is.
 func OpenTx(ctx context.Context, tx *sql.Tx, sessionID string, occurrence Occurrence, at time.Time) error {
@@ -109,6 +123,13 @@ func OpenTx(ctx context.Context, tx *sql.Tx, sessionID string, occurrence Occurr
 		SessionID: sessionID, Kind: string(occurrence.Kind), SourceID: occurrence.SourceID,
 		Attempt: occurrence.Attempt, OpenedAt: timelayout.Format(at),
 	})
+}
+
+// OpenProcessTx records that the session is owed the end of a command run. It is
+// called in the transaction that records the end; recording the end again
+// changes nothing.
+func OpenProcessTx(ctx context.Context, tx *sql.Tx, sessionID, runID string, at time.Time) error {
+	return OpenTx(ctx, tx, sessionID, Occurrence{Kind: KindProcess, SourceID: runID}, at)
 }
 
 // OpenScanTx records that every session bound to the scan is owed its result.

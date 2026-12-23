@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -84,7 +85,7 @@ func TestNormalizeCaptureMode(t *testing.T) {
 	}
 	rej := &browserengine.RejectError{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "CAPTURE_MODE_INVALID" {
+	if !ok || rej.Code != policycode.CaptureModeInvalid {
 		t.Fatalf("got %#v", err)
 	}
 }

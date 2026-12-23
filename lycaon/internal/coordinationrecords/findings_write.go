@@ -2,6 +2,7 @@ package coordinationrecords
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"sync"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -72,13 +74,13 @@ func parseFindingRequest(ordinal int, req shell.HostRequest) (findings.BatchRowI
 		c := shell.FoldIdentifier(strings.TrimSpace(col))
 		if shell.IsHostOwnedColumn(table, c) {
 			return findings.BatchRowInput{}, &toolrejection.ToolReject{
-				Code: "COMMAND_DATABASE_HOST_OWNED",
-				Data: map[string]any{"table": table, "column": c},
+				Code: policycode.ToolArgsInvalid,
+				Data: map[string]any{"field": c, "reason": "host_sets_this_column"},
 			}
 		}
 		if !shell.IsKnownWritableColumn(table, c) {
 			return findings.BatchRowInput{}, &toolrejection.ToolReject{
-				Code: "TOOL_ARGS_INVALID",
+				Code: policycode.ToolArgsInvalid,
 				Data: map[string]any{"field": c, "reason": "unknown_column"},
 			}
 		}
@@ -87,27 +89,27 @@ func parseFindingRequest(ordinal int, req shell.HostRequest) (findings.BatchRowI
 	rawSummary, hasSummary := payloadValue(req.Payload, "summary")
 	if !hasSummary || rawSummary == nil {
 		return findings.BatchRowInput{}, &toolrejection.ToolReject{
-			Code: "TOOL_ARGS_INVALID",
+			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{"field": "summary", "reason": "summary_required"},
 		}
 	}
 	summary, ok := rawSummary.(string)
 	if !ok {
 		return findings.BatchRowInput{}, &toolrejection.ToolReject{
-			Code: "TOOL_ARGS_INVALID",
+			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{"field": "summary", "reason": "summary_must_be_text"},
 		}
 	}
 	summary = strings.TrimSpace(summary)
 	if summary == "" {
 		return findings.BatchRowInput{}, &toolrejection.ToolReject{
-			Code: "TOOL_ARGS_INVALID",
+			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{"field": "summary", "reason": "summary_required"},
 		}
 	}
 	if n := utf8.RuneCountInString(summary); n > findings.SummaryMaxChars {
 		return findings.BatchRowInput{}, &toolrejection.ToolReject{
-			Code: "TOOL_ARGS_INVALID",
+			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{"field": "summary", "reason": "summary_exceeds_320_characters", "maximum": findings.SummaryMaxChars, "actual": n, "unit": "characters"},
 		}
 	}
@@ -117,7 +119,7 @@ func parseFindingRequest(ordinal int, req shell.HostRequest) (findings.BatchRowI
 		s, ok := rawBody.(string)
 		if !ok {
 			return findings.BatchRowInput{}, &toolrejection.ToolReject{
-				Code: "TOOL_ARGS_INVALID",
+				Code: policycode.ToolArgsInvalid,
 				Data: map[string]any{"field": "body", "reason": "body_must_be_text"},
 			}
 		}
@@ -125,7 +127,7 @@ func parseFindingRequest(ordinal int, req shell.HostRequest) (findings.BatchRowI
 	}
 	if len(body) > findings.BodyMaxBytes {
 		return findings.BatchRowInput{}, &toolrejection.ToolReject{
-			Code: "TOOL_ARGS_INVALID",
+			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{"field": "body", "reason": "body_exceeds_8192_bytes", "maximum": findings.BodyMaxBytes, "actual": len(body), "unit": "bytes"},
 		}
 	}
@@ -136,7 +138,7 @@ func parseFindingRequest(ordinal int, req shell.HostRequest) (findings.BatchRowI
 		s, ok := rawRef.(string)
 		if !ok {
 			return findings.BatchRowInput{}, &toolrejection.ToolReject{
-				Code: "TOOL_ARGS_INVALID",
+				Code: policycode.ToolArgsInvalid,
 				Data: map[string]any{"field": "ref", "reason": "ref_must_be_text"},
 			}
 		}
@@ -144,13 +146,13 @@ func parseFindingRequest(ordinal int, req shell.HostRequest) (findings.BatchRowI
 	}
 	if len(ref) > findingRefMaxBytes {
 		return findings.BatchRowInput{}, &toolrejection.ToolReject{
-			Code: "TOOL_ARGS_INVALID",
+			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{"field": "ref", "reason": "ref_exceeds_512_bytes", "maximum": findingRefMaxBytes, "actual": len(ref), "unit": "bytes"},
 		}
 	}
 	if ref == "" {
 		return findings.BatchRowInput{}, &toolrejection.ToolReject{
-			Code: "FINDING_UNGROUNDED",
+			Code: policycode.FindingUngrounded,
 			Data: map[string]any{"reason": "reference_required"},
 		}
 	}
@@ -201,7 +203,7 @@ func (fs *FindingsSettlement) Validate(ctx context.Context, reqs []shell.HostReq
 		// Observed ref is enforced in EVERY grounding mode, including off.
 		if !fs.cfg.ObservedRef(ctx, row.Ref) {
 			return &toolrejection.ToolReject{
-				Code: "FINDING_UNGROUNDED",
+				Code: policycode.FindingUngrounded,
 				Data: map[string]any{"reason": "reference_unobserved", "ref": row.Ref},
 			}
 		}
@@ -216,9 +218,10 @@ func (fs *FindingsSettlement) Validate(ctx context.Context, reqs []shell.HostReq
 }
 
 // auditOnce guarantees AuditFinding runs at most once per (receipt, commitSeq,
-// ordinal) even when multiple goroutines revalidate the same commit concurrently.
+// ordinal, content) even when multiple goroutines revalidate the same commit concurrently.
 func (fs *FindingsSettlement) auditOnce(ctx context.Context, commitSeq int, row findings.BatchRowInput) error {
-	key := fmt.Sprintf("%s:%d:%d", fs.cfg.ReceiptID, commitSeq, row.Ordinal)
+	content := sha256.Sum256(fmt.Appendf(nil, "%q %q %q", row.Summary, row.Body, row.Ref))
+	key := fmt.Sprintf("%s:%d:%d:%x", fs.cfg.ReceiptID, commitSeq, row.Ordinal, content)
 	fs.mu.Lock()
 	if existing, ok := fs.flights[key]; ok {
 		fs.mu.Unlock()

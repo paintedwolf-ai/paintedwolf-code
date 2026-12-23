@@ -50,13 +50,13 @@ type WorkerQueue interface {
 	ResumeReadyWaits(ctx context.Context) (int, error)
 	Fail(ctx context.Context, claimed *api.WorkerTask, err error) (bool, error)
 	RequestCancellation(ctx context.Context, id string) (bool, error)
-	// RecordCoordinatorStop marks a job the coordinator itself asked to stop.
-	// Its cancellation is no news to the coordinator.
-	RecordCoordinatorStop(ctx context.Context, id string) error
 	RequestClaimCancellation(ctx context.Context, claimed *api.WorkerTask) (bool, error)
 	// StopExecution fences the job and joins runtime without discarding its workspace.
 	StopExecution(ctx context.Context, id string) error
 	Cancel(ctx context.Context, id string, result *api.WorkerResult) error
+	// CancelTransition aborts or settles a canceled worker and reports whether
+	// this call won the cancellation transition.
+	CancelTransition(ctx context.Context, id string, result *api.WorkerResult) (bool, error)
 	FinishCanceled(ctx context.Context, id string, result *api.WorkerResult) error
 	Hold(ctx context.Context, id string) error
 	// ReleaseAdmitted makes a job enqueued held claimable once its worker
@@ -140,13 +140,8 @@ func filterLiveOverlays(tasks []api.WorkerTask) []api.WorkerTask {
 		if strings.TrimSpace(task.WorkspaceRoot) == "" && task.Status == api.WorkerStatusComplete {
 			continue
 		}
-		switch task.MergeStatus {
-		case api.WorkerMergeStatusMerged,
-			api.WorkerMergeStatusOrphaned,
-			api.WorkerMergeStatusRejected,
-			api.WorkerMergeStatusAborted:
+		if task.MergeStatus != "" && !task.MergeStatus.IsInFlight() {
 			continue
-		case api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
 		}
 		out = append(out, task)
 	}
@@ -188,15 +183,22 @@ type RunnableWakeSource interface {
 	RunnableWake() <-chan struct{}
 }
 
-type runnableSignal struct {
+// OutcomeWakeSource exposes process-local notifications of committed worker outcomes.
+type OutcomeWakeSource interface {
+	OutcomeWake() <-chan struct{}
+}
+
+// wakeSignal tells one reader that durable state changed. Raises coalesce, so
+// the reader reads all of that state for each wake.
+type wakeSignal struct {
 	wake chan struct{}
 }
 
-func newRunnableSignal() *runnableSignal {
-	return &runnableSignal{wake: make(chan struct{}, 1)}
+func newWakeSignal() *wakeSignal {
+	return &wakeSignal{wake: make(chan struct{}, 1)}
 }
 
-func (s *runnableSignal) NotifyRunnable() {
+func (s *wakeSignal) raise() {
 	if s == nil {
 		return
 	}
@@ -206,7 +208,7 @@ func (s *runnableSignal) NotifyRunnable() {
 	}
 }
 
-func (s *runnableSignal) RunnableWake() <-chan struct{} {
+func (s *wakeSignal) raised() <-chan struct{} {
 	if s == nil {
 		return nil
 	}

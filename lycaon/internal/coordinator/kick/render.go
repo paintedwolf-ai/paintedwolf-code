@@ -10,7 +10,26 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 )
 
+// Only the current worker attempt may contribute cached proof.
+func (m kickMeta) forObservation(live CoordinatorKickRenderContext) kickMeta {
+	obs := live.ObservedWorker
+	if obs == nil {
+		return m
+	}
+	if obs.Attempt == 0 || obs.Attempt != m.workerAttempt || live.DecisionPending != (len(m.workerDecisionRequest) > 0) {
+		m.workerDigest = ""
+		m.completedAt = nil
+	}
+	m.workerDecisionRequest = nil
+	if live.DecisionPending {
+		worker, _ := live.CompletedResult["worker"].(string)
+		WithWorkerDecisionRequest(obs.Decision, worker)(&m)
+	}
+	return m
+}
+
 func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now time.Time) map[string]any {
+	meta = meta.forObservation(live)
 	data := map[string]any{}
 	if live.WorkflowID != "" {
 		data["workflow_id"] = live.WorkflowID
@@ -59,6 +78,9 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	if live.PartialWorkers > 0 {
 		data["partial_workers"] = live.PartialWorkers
 	}
+	if len(live.PartialWorkerNames) > 0 {
+		data["partial_worker_names"] = append([]string(nil), live.PartialWorkerNames...)
+	}
 	if len(meta.promotedPaths) > 0 {
 		data["promoted_paths"] = append([]string(nil), meta.promotedPaths...)
 	}
@@ -73,17 +95,7 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 		data["failed_leaves"] = append([]string(nil), live.FailedLeaves...)
 	}
 	if len(live.GateObligations) > 0 {
-		rows := make([]map[string]any, len(live.GateObligations))
-		for i, o := range live.GateObligations {
-			rows[i] = map[string]any{
-				"id":       o.ID,
-				"purpose":  o.Purpose,
-				"satisfy":  append([]string(nil), o.Satisfy...),
-				"missing":  append([]string(nil), o.Missing...),
-				"required": append([]string(nil), o.Required...),
-			}
-		}
-		data["gate_obligations"] = rows
+		data["gate_obligations"] = prompts.GateObligationRows(live.GateObligations)
 	}
 	if meta.scanID != "" {
 		data["scan_id"] = meta.scanID
@@ -107,6 +119,15 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	}
 	if live.DirectWorkReturns {
 		data["direct_work_returns"] = true
+	}
+	if live.CanResumeWait {
+		data["can_resume_wait"] = true
+	}
+	if live.SuppressGroupAction {
+		data["suppress_group_action"] = true
+	}
+	if live.splitPartsDelim != "" {
+		data["split_parts"] = live.splitPartsDelim
 	}
 	return data
 }
@@ -144,7 +165,7 @@ func (k *KickEngine) resolveHintTarget(ctx context.Context, sessionID, kickID st
 
 // RenderNow renders a template for the turn opening being written, without
 // queueing it.
-func (k *KickEngine) RenderNow(ctx context.Context, sessionID, templateID string, live CoordinatorKickRenderContext, opts ...KickOption) (string, error) {
+func (k *KickEngine) RenderNow(ctx context.Context, sessionID, templateID string, live CoordinatorKickRenderContext, opts ...KickOption) (RenderedKick, error) {
 	templateID = strings.TrimSpace(templateID)
 	var meta kickMeta
 	for _, opt := range opts {
@@ -152,14 +173,9 @@ func (k *KickEngine) RenderNow(ctx context.Context, sessionID, templateID string
 			opt(&meta)
 		}
 	}
-	text, err := k.renderCoordinatorKick(ctx, sessionID, templateID, meta, live)
-	if err != nil {
-		return "", err
-	}
-	if text = strings.TrimSpace(text); text == "" {
-		return "", fmt.Errorf("kick %q rendered empty", templateID)
-	}
-	return text, nil
+	return renderKickParts(templateID, meta, live, func(live CoordinatorKickRenderContext) (string, error) {
+		return k.renderCoordinatorKick(ctx, sessionID, templateID, meta, live)
+	})
 }
 
 func (k *KickEngine) renderCoordinatorKick(ctx context.Context, sessionID, kickID string, meta kickMeta, live CoordinatorKickRenderContext) (string, error) {

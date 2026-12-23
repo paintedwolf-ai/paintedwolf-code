@@ -3,12 +3,11 @@ package coordinatorcontrol
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
@@ -22,7 +21,6 @@ type Owed struct {
 	Guidance *guidancedelivery.Service
 	Runtime  *coordinator.Runtime
 	Results  *workeroutcomes.Results
-	State    *workeroutcomes.State
 	Digests  *workeroutcomes.Digests
 	// Task reads the settled job.
 	Task func(jobID string) (*api.WorkerTask, bool)
@@ -41,9 +39,7 @@ func (o *Owed) Ask(ctx context.Context, sessionID string) {
 	if o == nil || o.Runtime == nil {
 		return
 	}
-	if err := o.Runtime.CoordinatorLoop().Owed.Ask(ctx, sessionID); err != nil {
-		slog.ErrorContext(ctx, "read owed results", "session_id", sessionID, "error", err)
-	}
+	o.Runtime.CoordinatorLoop().Owed.Ask(ctx, sessionID)
 }
 
 // List says what each open row of the session does now.
@@ -51,7 +47,7 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 	if o == nil {
 		return nil, nil
 	}
-	rows, err := o.Guidance.OwedRows(ctx, sessionID)
+	rows, standings, err := o.Guidance.OwedStandings(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -59,8 +55,10 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 	for _, row := range rows {
 		var result loopwake.OwedResult
 		switch row.Kind {
-		case owedresults.KindWorkerResult, owedresults.KindWorkerQuestion:
-			result, err = o.workerStands(ctx, sessionID, row)
+		case owedresults.KindWorkerQuestion:
+			result = o.questionStands(ctx, sessionID, row)
+		case owedresults.KindWorkerResult:
+			result, err = o.workerStands(ctx, sessionID, row, standings[row.SourceID])
 		case owedresults.KindScan:
 			result, err = o.scanStands(ctx, row)
 		case owedresults.KindProcess:
@@ -74,7 +72,22 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 	return owed, nil
 }
 
-func (o *Owed) workerStands(ctx context.Context, sessionID string, row owedresults.Row) (loopwake.OwedResult, error) {
+// openToAct reports whether the row may end a wait or start a turn. Until the
+// host finished its own steps for a job, their end asks again.
+func openToAct(row owedresults.Row) bool { return row.StartsTurn && row.OutcomeHandled }
+
+func (o *Owed) questionStands(ctx context.Context, sessionID string, row owedresults.Row) loopwake.OwedResult {
+	result := loopwake.OwedResult{Wake: anchor.WorkerTaskFinished, Subject: row.SourceID}
+	if openToAct(row) {
+		result.EndsWait, result.StartsTurn = true, true
+		result.Env = o.Results.EnvelopeForTerminal(ctx, sessionID, row.SourceID)
+	}
+	return result
+}
+
+// workerStands reads what a finished result does from its standing. A job that
+// runs again has none yet; its next finish asks.
+func (o *Owed) workerStands(ctx context.Context, sessionID string, row owedresults.Row, standing workeroutcomes.ResultStanding) (loopwake.OwedResult, error) {
 	task, err := o.task(row.SourceID)
 	if err != nil {
 		return loopwake.OwedResult{}, err
@@ -84,34 +97,24 @@ func (o *Owed) workerStands(ctx context.Context, sessionID string, row owedresul
 	if leg {
 		result.Wake = anchor.LegFinished
 	}
-	// Until the host finished its own steps, their end asks again. A worker at
-	// work on its next round finishes the assignment by itself.
-	if !row.StartsTurn || !row.OutcomeHandled || row.WorkerCarriesOn {
+	if !openToAct(row) || standing == "" || standing.CarriesOn() {
 		return result, nil
 	}
-	result.EndsWait = true
-	if row.Kind == owedresults.KindWorkerQuestion {
-		result.Env = o.Results.EnvelopeForTerminal(ctx, sessionID, row.SourceID)
-		result.StartsTurn = true
+	if !standing.StartsCoordinatorTurn() {
+		result.EndsWait = true
 		return result, nil
 	}
-	if task.Status == api.WorkerStatusCanceled || !api.WorkerResultStatusReactable(resultStatus(task)) {
-		return result, nil
+	// A result the coordinator already acted on does neither.
+	owed, _, err := o.Results.CompletionOwed(ctx, sessionID, row.SourceID)
+	if err != nil || !owed {
+		return result, err
 	}
-	accountable, _, err := o.Results.CompletionOwed(ctx, sessionID, row.SourceID)
-	if err != nil {
-		return loopwake.OwedResult{}, err
-	}
-	if !accountable {
-		result.EndsWait = false
-		return result, nil
-	}
+	result.EndsWait, result.StartsTurn = true, true
 	if leg {
-		result.StartsTurn = o.Runtime.CoordinatorLoop().Cycles.WorkerCycleIsIdle(ctx, sessionID)
-	} else {
-		result.StartsTurn = o.State.ShouldNudge(ctx, sessionID, task.ProjectID, row.SourceID)
+		// The coordinator chains the next leg once its other workers are done.
+		result.StartsTurn, err = o.Runtime.CoordinatorLoop().Cycles.WakeAdmissible(ctx, sessionID)
 	}
-	return result, nil
+	return result, err
 }
 
 func (o *Owed) scanStands(ctx context.Context, row owedresults.Row) (loopwake.OwedResult, error) {
@@ -135,7 +138,7 @@ func (o *Owed) presentWorker(ctx context.Context, sessionID string, row owedresu
 		return guidancedelivery.OwedNotice{}, err
 	}
 	if row.Kind == owedresults.KindWorkerResult && workerLeg(task) {
-		return guidancedelivery.OwedNotice{Anchor: anchor.LegFinished, Envelope: legFinishedEnvelope(task.LegID, task.CompletedAt)}, nil
+		return guidancedelivery.OwedNotice{Anchor: anchor.LegFinished, Envelope: legFinishedEnvelope(task)}, nil
 	}
 	seen, err := o.Results.ObserveCompletion(ctx, sessionID, row.SourceID)
 	if err != nil {
@@ -143,9 +146,12 @@ func (o *Owed) presentWorker(ctx context.Context, sessionID string, row owedresu
 	}
 	notice := guidancedelivery.OwedNotice{
 		Anchor: anchor.WorkerTaskFinished, Envelope: o.Results.EnvelopeForTerminal(ctx, sessionID, row.SourceID),
-		DecisionPending: seen.Facts.DecisionPending,
+		WorkerJob: row.SourceID, DecisionPending: seen.Facts.DecisionPending,
+		Worker:      &kick.WorkerObservation{Attempt: seen.Attempt, Decision: seen.Decision},
+		ActionGroup: workerActionGroup(seen),
 		Shown:           func() { o.Digests.Forget(row.SourceID) },
 	}
+	notice.Envelope.WorkerAttempt = int(row.Attempt)
 	if seen.HasNotice {
 		notice.Result = seen.Notice
 	}
@@ -189,19 +195,33 @@ func workerLeg(task *api.WorkerTask) bool {
 	return strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != ""
 }
 
-func resultStatus(task *api.WorkerTask) string {
-	if task.Status == api.WorkerStatusFailed || task.Result == nil {
-		return string(task.Status)
+// workerActionGroup names what a worker's notice asks for, so one opening asks
+// for each distinct action and repeats none. An open question always asks.
+func workerActionGroup(seen workeroutcomes.CompletionObservation) string {
+	if seen.Facts.DecisionPending {
+		return ""
 	}
-	return task.Result.Status
+	if !seen.Facts.OverlayPending() {
+		return "ordinary"
+	}
+	handle, _ := seen.Notice["result_handle"].(string)
+	return "overlay:" + strings.TrimSpace(handle)
 }
 
-// legFinishedEnvelope names the leg so a recall for omitted detail can address it.
-func legFinishedEnvelope(legID string, completedAt *time.Time) anchor.Envelope {
-	id := strings.TrimSpace(legID)
-	env := anchor.Envelope{Subject: id, CompletedAt: completedAt}
+// legFinishedEnvelope names the leg, its round and result, and whether the
+// assignment is finished. A recall for omitted detail addresses the leg.
+func legFinishedEnvelope(task *api.WorkerTask) anchor.Envelope {
+	id := strings.TrimSpace(task.LegID)
+	vars := map[string]any{"leg_finished": workeroutcomes.TaskResultStanding(task) == workeroutcomes.StandingComplete}
 	if id != "" {
-		env.Vars = map[string]any{"leg_id": id}
+		vars["leg_id"] = id
 	}
-	return env
+	if task.Round > 0 {
+		vars["round"] = task.Round
+	}
+	vars["result_id"] = task.ID
+	if handle := strings.TrimSpace(task.ResultHandle); handle != "" {
+		vars["result_id"] = handle
+	}
+	return anchor.Envelope{Subject: id, CompletedAt: task.CompletedAt, Vars: vars}
 }

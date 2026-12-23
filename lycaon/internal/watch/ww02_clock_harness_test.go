@@ -126,7 +126,7 @@ func TestWW02ManualClockAndDeadlineOrdering(t *testing.T) {
 	due := base.Add(30 * time.Second)
 	// Insert in reverse priority order at the exact same instant.
 	heap.Upsert(KindWaitDeadline, "wait-1", due)
-	heap.Upsert(KindTimerTick, "tick-1", due)
+	heap.Upsert(KindWatchTimer, "tick-1", due)
 	heap.Upsert(KindWatchExpiry, "watch-1", due)
 
 	// Nothing due before advancing virtual clock.
@@ -155,7 +155,7 @@ func TestWW02ManualClockAndDeadlineOrdering(t *testing.T) {
 	if len(popped) != 3 {
 		t.Fatalf("PopDue len = %d, want 3", len(popped))
 	}
-	wantKinds := []DeadlineKind{KindWatchExpiry, KindTimerTick, KindWaitDeadline}
+	wantKinds := []DeadlineKind{KindWatchExpiry, KindWatchTimer, KindWaitDeadline}
 	for i, want := range wantKinds {
 		if popped[i].Key.Kind != want {
 			t.Fatalf("popped[%d].Kind = %v, want %v", i, popped[i].Key.Kind, want)

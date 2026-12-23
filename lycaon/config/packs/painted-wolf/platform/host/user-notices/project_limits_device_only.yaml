@@ -1,0 +1,14 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: project }
+context_schema:
+  optional:
+    - fields
+title: These limits are device settings
+message: >-
+  A project cannot set the limits this change names, so nothing was saved.
+suggested_action: >-
+  Change them in the device settings, or leave them out of the project's
+  settings.
+scenarios:
+  - id: default
+    vars: {}

@@ -49,8 +49,8 @@ type Results struct {
 }
 
 // ResultNotices describes a settled worker round for its coordinator's
-// notice; ok is false for a job that runs no worker round.
-type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, ok bool, err error)
+// notice. The attempt identifies the job claim that produced it.
+type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, attempt int, err error)
 
 type ResultPorts struct {
 	Tasks          TaskReader
@@ -191,14 +191,23 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 	}
 	out := SummaryInput{
 		JobID:           task.ID,
+		Attempt:         task.Attempt,
 		AgentType:       task.AgentType,
 		DelegationID:    task.DelegationID,
 		LegID:           task.LegID,
+		WorkerRecordID:  task.WorkerRecordID,
+		Round:           task.Round,
+		ResultHandle:    task.ResultHandle,
 		ParentSessionID: task.ParentSessionID,
 		ChildSessionID:  task.ChildSessionID,
 		ProjectDir:      task.WorkspacePath,
 		ProjectID:       task.ProjectID,
 		CompletedAt:     task.CompletedAt,
+	}
+	if task.Result != nil {
+		out.NextRound = task.Result.NextRound
+		out.NextRefused = task.Result.NextRefused
+		out.Provenance = task.Result.Provenance
 	}
 	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)
@@ -225,7 +234,7 @@ func (m *Results) ProjectResult(ctx context.Context, task SummaryInput, result a
 	task.Status = result.Status
 	task.HintCode = result.HintCode
 	task.PolicyFeedback = result.PolicyFeedback
-	task.ReportEvaluated = result.Grounding != nil || result.PolicyFeedback != nil
+	task.ReportEvaluated = result.ReportEvaluated
 	grounding := api.CitationGrounding{}
 	if result.Grounding != nil {
 		grounding = *result.Grounding
@@ -241,7 +250,7 @@ func (m *Results) ProjectFailure(ctx context.Context, task SummaryInput, failure
 		risk = strings.TrimSpace(failure.Error())
 	}
 	report := task.Report
-	report.LegStatus = "blocked"
+	report.LegStatus = workercompletion.LegStatusBlocked
 	if report.Brief == "" {
 		report.Brief = "Worker coverage is incomplete."
 	}
@@ -265,7 +274,7 @@ func (m *Results) RoundRunning(jobID string) bool {
 	if !ok || task == nil {
 		return false
 	}
-	return task.Status == api.WorkerStatusPending || task.Status == api.WorkerStatusRunning
+	return task.Status.IsExecuting()
 }
 
 func (m *Results) workerName(ctx context.Context, jobID string) string {

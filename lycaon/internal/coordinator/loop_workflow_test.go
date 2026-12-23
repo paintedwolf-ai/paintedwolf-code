@@ -3,14 +3,20 @@ package coordinator_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func idleParentReading(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+	return workeroutcomes.ParentReading{Known: true}, nil
+}
 
 func TestLoopEvaluateDeniesWhenDisabled(t *testing.T) {
 	engine := loopwake.NewLoopEngine()
@@ -88,7 +94,8 @@ func TestLoopScheduleAndDrain(t *testing.T) {
 		GetSession: func(_ context.Context, id string) (*api.Session, error) {
 			return sess, nil
 		},
-		Limits: func(context.Context, *api.Session) settings.SessionLimits { return limits },
+		ParentWorkerReading: idleParentReading,
+		Limits:              func(context.Context, *api.Session) settings.SessionLimits { return limits },
 		WorkflowSource: loopWorkflowDomains(stubLoopWF{
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "implement"},
 		}),
@@ -118,7 +125,7 @@ func TestLoopShouldLoopWakeHumanApprovalAwaiting(t *testing.T) {
 	deps := loopwake.LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
+		ParentWorkerReading:  idleParentReading,
 		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
 	}
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
@@ -142,7 +149,7 @@ func TestLoopShouldLoopWakeIgnoresApprovePhaseName(t *testing.T) {
 	deps := loopwake.LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
+		ParentWorkerReading:  idleParentReading,
 		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
 	}
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
@@ -170,7 +177,7 @@ func TestLoopQueuesGuidanceWhileBusy(t *testing.T) {
 	deps := loopwake.LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
+		ParentWorkerReading:  idleParentReading,
 		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
 	}
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
@@ -179,11 +186,19 @@ func TestLoopQueuesGuidanceWhileBusy(t *testing.T) {
 	deps.WorkflowSource = loopWorkflowDomains(stubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "implement"},
 	})
-	deps.QueueInform = func(context.Context, string, anchor.ID, anchor.Envelope) { kicked = true }
+	var informed anchor.Envelope
+	deps.QueueInform = func(_ context.Context, _ string, _ anchor.ID, env anchor.Envelope) {
+		kicked = true
+		informed = env
+	}
 	engine.SetDeps(deps)
 	engine.Nudges.Nudge(context.Background(), "s1", anchor.FeedbackPending, anchor.FeedbackPending, "", anchor.Envelope{})
 	if !kicked {
 		t.Fatal("expected queued guidance while session busy")
+	}
+	// The kick names the leg so a recall for omitted detail can address it.
+	if got, _ := informed.Vars["leg_id"].(string); got != "leg-1" {
+		t.Fatalf("leg finished envelope leg_id = %q, want leg-1", got)
 	}
 }
 

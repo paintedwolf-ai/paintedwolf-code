@@ -17,6 +17,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import ledger_path
 from wait_watch.barriers import (  # noqa: E402
     BarrierTimeoutError,
     GitRefWriterFixture,
@@ -26,6 +27,7 @@ from wait_watch.barriers import (  # noqa: E402
 )
 from wait_watch.driver import (  # noqa: E402
     WaitWatchApplication,
+    _confirm_parked_lease,
     _make_wait_watch_app_factory,
     _observe_report_publication,
     replay_bundle,
@@ -53,12 +55,12 @@ class _FakeApp:
 
     def __init__(self, directory: pathlib.Path, **kwargs) -> None:
         self.directory = pathlib.Path(directory)
-        self.directory.mkdir(parents=True, exist_ok=True)
+        ledger_path(self.directory).parent.mkdir(parents=True, exist_ok=True)
         self.url = "http://127.0.0.1:0"
         self.token = "fake-token"
         self.manual = True
         self.process = None
-        self._db_path = self.directory / "store.db"
+        self._db_path = ledger_path(self.directory)
         self._init_db()
         self._pending: dict | None = None
         self._child: subprocess.Popen | None = None
@@ -412,9 +414,71 @@ class TestBarriersAndReplay(unittest.TestCase):
                 self.assertEqual(replayed["seed"], 7)
 
                 # Verify storage observer reads SQLite read-only cleanly.
-                snap = StorageObserver(base / "run2" / "app" / "store.db").snapshot("sess-fake")
+                snap = StorageObserver(ledger_path(base / "run2" / "app")).snapshot("sess-fake")
                 self.assertTrue(snap["available"])
                 self.assertEqual(snap["armed_lease_count"], 0)
+
+    def test_confirm_parked_lease_requires_armed_storage_row_for_target_session(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            db_path = base / "store.db"
+            sse_path = base / "events.jsonl"
+            with sqlite3.connect(db_path) as db:
+                db.execute(
+                    "CREATE TABLE wait_leases (id TEXT PRIMARY KEY, session_id TEXT, tool_call_id TEXT, status TEXT)"
+                )
+            # Misleading SSE frames and arbitrary shapes must NEVER prove a parked lease.
+            sse_path.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"topic": "wait_lease.updated", "session_id": "sess-target", "active": True}),
+                        json.dumps({"event": "wait_lease", "data": {"session_id": "sess-target", "active": True}}),
+                        json.dumps({"type": "wait_lease.updated", "active": True}),
+                        'not-json "wait_lease" "active":true',
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            dump = lambda: {"session_id": "sess-target"}
+
+            # 1. Misleading SSE alone -> rejected.
+            with self.assertRaises(BarrierTimeoutError):
+                _confirm_parked_lease(db_path, sse_path, "sess-target", 0.05, dump)
+
+            # 2. Armed lease for an UNRELATED session -> rejected.
+            with sqlite3.connect(db_path) as db:
+                db.execute(
+                    "INSERT INTO wait_leases(id, session_id, tool_call_id, status) VALUES ('lease-other', 'sess-other', 'call-1', 'armed')"
+                )
+            with self.assertRaises(BarrierTimeoutError):
+                _confirm_parked_lease(db_path, sse_path, "sess-target", 0.05, dump)
+
+            # 3. Inactive / obsolete / expired leases for target session -> rejected.
+            with sqlite3.connect(db_path) as db:
+                for idx, status in enumerate(("resolved", "timed_out", "interrupted", "canceled")):
+                    db.execute(
+                        "INSERT INTO wait_leases(id, session_id, tool_call_id, status) VALUES (?, 'sess-target', ?, ?)",
+                        (f"lease-{status}", f"call-{idx}", status),
+                    )
+            with self.assertRaises(BarrierTimeoutError):
+                _confirm_parked_lease(db_path, sse_path, "sess-target", 0.05, dump)
+
+            # 4. Empty session_id -> rejected even when armed leases exist.
+            with self.assertRaises(BarrierTimeoutError):
+                _confirm_parked_lease(db_path, sse_path, "", 0.05, dump)
+
+            # 5. Valid armed lease for target session -> accepted from authoritative storage.
+            with sqlite3.connect(db_path) as db:
+                db.execute(
+                    "INSERT INTO wait_leases(id, session_id, tool_call_id, status) VALUES ('lease-target', 'sess-target', 'call-live', 'armed')"
+                )
+            confirmed = _confirm_parked_lease(db_path, sse_path, "sess-target", 1.0, dump)
+            self.assertEqual(confirmed["source"], "storage")
+            self.assertEqual(confirmed["lease"]["id"], "lease-target")
+            self.assertEqual(confirmed["lease"]["session_id"], "sess-target")
+            self.assertEqual(confirmed["lease"]["status"], "armed")
+            self.assertTrue(confirmed["sse_diagnostic_present"])
 
 
 if __name__ == "__main__":

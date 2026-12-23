@@ -2,10 +2,12 @@ package toolvocabtest
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/wireschema"
 )
 
 // DescriptionOrigin distinguishes host-authored native tool metadata from
@@ -174,7 +176,7 @@ func walkSchemaDescriptions(tool, path string, node map[string]any, origin Descr
 		}
 	}
 
-	for _, listKey := range []string{"allOf", "anyOf", "oneOf"} {
+	for _, listKey := range slices.Backward(wireschema.Combinators()) {
 		list, ok := node[listKey].([]any)
 		if !ok {
 			continue

@@ -43,8 +43,8 @@ func TestWaitEventMatchesScanDoneRequiresSubscription(t *testing.T) {
 func TestSessionsSleepingOnScanDone(t *testing.T) {
 	loop := NewLoopEngine()
 	deadline := time.Now().UTC().Add(10 * time.Minute)
-	loop.Waits.EnterSleep(context.Background(), "scan-waiter", deadline, "waiting for scan", []WaitTrigger{WaitTriggerTimer, WaitTriggerScanDone}, nil, SleepMoverHost)
-	loop.Waits.EnterSleep(context.Background(), "worker-waiter", deadline, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "scan-waiter", deadline, "waiting for scan", []WaitTrigger{WaitTriggerTimer, WaitTriggerScanDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
+	loop.Waits.EnterSleep(context.Background(), "worker-waiter", deadline, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 
 	got := loop.Waits.SessionsSleepingOn(WaitTriggerScanDone)
 	if len(got) != 1 || got[0] != "scan-waiter" {
@@ -66,8 +66,8 @@ func TestOwedScanBreaksSubscribedSleepOnly(t *testing.T) {
 	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
 	deadline := time.Now().UTC().Add(10 * time.Minute)
-	loop.Waits.EnterSleep(context.Background(), "scan-waiter", deadline, "waiting for scan", []WaitTrigger{WaitTriggerTimer, WaitTriggerScanDone}, nil, SleepMoverHost)
-	loop.Waits.EnterSleep(context.Background(), "worker-waiter", deadline, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "scan-waiter", deadline, "waiting for scan", []WaitTrigger{WaitTriggerTimer, WaitTriggerScanDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
+	loop.Waits.EnterSleep(context.Background(), "worker-waiter", deadline, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 
 	owed.finish(t, loop, "scan-waiter", finishedScan("scan-1"))
 	owed.finish(t, loop, "worker-waiter", finishedScan("scan-1"))

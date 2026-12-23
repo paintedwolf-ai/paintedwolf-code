@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestValidateUserInteractionGatesRejectsMismatchedFeedbackPhase(t *testing.T) {
@@ -81,7 +82,7 @@ func TestValidateUserInteractionGatesRejectsDecisionMismatch(t *testing.T) {
 			OnEnter: workflowdef.PhaseOnEnter{
 				RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
 					Prompt:       "Proceed?",
-					ResponseType: workflowdef.FeedbackResponseSingleChoice,
+					ResponseType: api.FeedbackResponseSingleChoice,
 					Options:      []string{"yes", "no"},
 				},
 			},

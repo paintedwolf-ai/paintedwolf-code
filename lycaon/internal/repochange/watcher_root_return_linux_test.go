@@ -11,7 +11,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -27,11 +26,7 @@ func TestLinuxRepeatedRootReturnRebindsAndRetires(t *testing.T) {
 	testutil.FailErr(t, "mkdir root0", os.Mkdir(root, 0o755))
 	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, "seed.txt"), []byte("seed\n"), 0o644))
 
-	reg := &watcherRegistry{
-		byDir:   map[string]*worktreeWatcher{},
-		maxDirs: 64,
-		budget:  descriptors.NewWatchRegistrations(64),
-	}
+	reg := newLimitedWatcherRegistry(64, 64)
 	t.Cleanup(reg.CloseAll)
 
 	var mu sync.Mutex

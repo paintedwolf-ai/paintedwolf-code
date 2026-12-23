@@ -10,10 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
+	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
@@ -175,7 +175,7 @@ func TestMergeSDKProjectsEveryEngineVocabulary(t *testing.T) {
 			t.Fatalf("field[%d] = %q want %q (inventory order)", i, out.WorkflowManifest[i].Path, f.Path)
 		}
 	}
-	postures := sessionposture.AllSessionPostures()
+	postures := api.AllSessionPostureValues()
 	if len(out.Postures) != len(postures) {
 		t.Fatalf("postures = %d want %d", len(out.Postures), len(postures))
 	}

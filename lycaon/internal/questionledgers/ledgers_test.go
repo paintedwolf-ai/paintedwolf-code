@@ -54,15 +54,6 @@ func seedWorkerJob(t *testing.T, store *db.Store, jobID, parentID, childID strin
 	}
 }
 
-func seedWorkerJobTx(t *testing.T, tx *sql.Tx, jobID, parentID string) {
-	t.Helper()
-	_, err := tx.ExecContext(t.Context(), `
-		INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, prompt, brief, status, created_at)
-		VALUES (?, ?, ?, 'implementer', '', '', 'complete', ?)`,
-		jobID, testdbseed.DefaultProjectID, parentID, time.Now().UTC().Format(time.RFC3339Nano))
-	testutil.FailErr(t, "seed worker job in tx", err)
-}
-
 func seedScanBinding(t *testing.T, store *db.Store, scanID, sessionID string) {
 	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -322,6 +313,14 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 		_ = tx.Rollback()
 		t.Fatalf("post-prune counts: current_epoch=%d (want 3), old_audited=%d (want 1)", curCount, oldAuditedCount)
 	}
+	// An event an open obligation pins survives pruning.
+	pinnedEv, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind: "notice", TaskID: "job-1", Round: 1, SourceRecordID: "pinned-res-1",
+	})
+	if err != nil {
+		_ = tx.Rollback()
+		testutil.FailErr(t, "append pinned event", err)
+	}
 	// A completion still to be presented keeps the events of its task.
 	seedWorkerJobTx(t, tx, "job-unpresented", "coord-1")
 	unpresented, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
@@ -338,9 +337,15 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 			testutil.FailErr(t, "append after-pin", err)
 		}
 	}
-	if _, err := questionledgers.PruneSettledEventsTx(ctx, tx, "coord-1", questionledgers.RetentionOptions{Limit: 1}); err != nil {
+	if _, err := questionledgers.PruneSettledEventsTx(ctx, tx, "coord-1", questionledgers.RetentionOptions{Limit: 1, PinnedGlobalSeqs: map[int64]bool{pinnedEv.GlobalSeq: true}}); err != nil {
 		_ = tx.Rollback()
-		testutil.FailErr(t, "prune with an owed result", err)
+		testutil.FailErr(t, "prune with a pin", err)
+	}
+	var pinnedStill int
+	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, pinnedEv.GlobalSeq).Scan(&pinnedStill)
+	if pinnedStill != 1 {
+		_ = tx.Rollback()
+		t.Fatalf("pinned event global_seq=%d was dropped by pruning", pinnedEv.GlobalSeq)
 	}
 	var unpresentedStill int
 	testutil.FailErr(t, "count unpresented completion", tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, unpresented.GlobalSeq).Scan(&unpresentedStill))

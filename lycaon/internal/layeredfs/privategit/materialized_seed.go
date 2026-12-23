@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -98,8 +99,12 @@ func establishedRepoLocked(mgr *Manager, view *managedView, repoRel string) (rep
 		return repoLookup{}, err
 	}
 	if !hasDurable {
+		var initialRefs map[string]string
+		if existing != nil {
+			initialRefs = maps.Clone(existing.initialRefs)
+		}
 		if err := writeDurableRepoRecord(mgr, view, view.viewID, durableRepoRecord{
-			RepoRel: repoRel, Status: repoStatusEstablished, PrivateGitDir: gitDir, LeaseID: leaseID, InitialHeadOID: headOID,
+			RepoRel: repoRel, Status: repoStatusEstablished, PrivateGitDir: gitDir, LeaseID: leaseID, InitialHeadOID: headOID, InitialRefs: initialRefs,
 		}); err != nil {
 			return repoLookup{}, err
 		}
@@ -108,7 +113,7 @@ func establishedRepoLocked(mgr *Manager, view *managedView, repoRel string) (rep
 	if existing == nil || existing.privateGitDir == "" {
 		view.repos[repoRel] = &initializedRepo{
 			repoRel: repoRel, worktreeDir: view.worktreeDir, privateGitDir: gitDir, leaseID: leaseID,
-			initialHeadOID: headOID, metrics: InitMetrics{State: StateReady}, verified: true,
+			initialHeadOID: headOID, initialRefs: maps.Clone(durable.InitialRefs), metrics: InitMetrics{State: StateReady}, verified: true,
 		}
 	} else {
 		existing.verified = true
@@ -182,6 +187,7 @@ func ensureViewRepoInitialized(
 		PrivateGitDir:  repo.privateGitDir,
 		LeaseID:        repo.leaseID,
 		InitialHeadOID: repo.initialHeadOID,
+		InitialRefs:    repo.initialRefs,
 	}); wErr != nil {
 		_ = mgr.store.ReleaseLease(repo.leaseID)
 		_ = os.RemoveAll(repo.privateGitDir)
@@ -206,6 +212,7 @@ func ensureViewRepoInitialized(
 					PrivateGitDir:  subRepo.privateGitDir,
 					LeaseID:        subRepo.leaseID,
 					InitialHeadOID: subRepo.initialHeadOID,
+					InitialRefs:    subRepo.initialRefs,
 				}); wErr != nil {
 					_ = mgr.store.ReleaseLease(subRepo.leaseID)
 					_ = os.RemoveAll(subRepo.privateGitDir)
@@ -222,7 +229,7 @@ func ensureViewRepoInitialized(
 }
 
 func retainAdoptedMaterializedRepo(ctx context.Context, m *Manager, viewID, repoRel, finalGitDir string) (string, map[string]string, error) {
-	tipOIDs, initialRefs, err := collectCapturedRefAndIndexOIDs(ctx, finalGitDir)
+	tipOIDs, initialRefs, _, err := collectCapturedRefAndIndexOIDs(ctx, finalGitDir)
 	if err != nil {
 		return "", nil, err
 	}
@@ -292,6 +299,7 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 			PrivateGitDir:  finalGitDir,
 			LeaseID:        leaseID,
 			InitialHeadOID: initialHead,
+			InitialRefs:    initialRefs,
 		}); err != nil {
 			_ = m.store.ReleaseLease(leaseID)
 			return err
@@ -318,6 +326,7 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 			PrivateGitDir:  finalGitDir,
 			LeaseID:        leaseID,
 			InitialHeadOID: at.InitialHead,
+			InitialRefs:    at.InitialRefs,
 		}); err != nil {
 			_ = m.store.ReleaseLease(leaseID)
 			return err

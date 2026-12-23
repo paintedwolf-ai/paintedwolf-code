@@ -34,6 +34,17 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	}
 	task, mergeStatus, teardown := prepared.task, prepared.mergeStatus, prepared.teardown
 	overlayPath, checkpointID := prepared.overlayPath, prepared.checkpointID
+	if result.ChangeReport == nil && result.Status != string(api.WorkerSummaryStatusNeedsDecision) {
+		changed, err := q.Branches.resultChangedPaths(ctx, task, checkpointID, overlayPath)
+		if err != nil {
+			q.Branches.discardOverlay(ctx, overlayPath)
+			return false, err
+		}
+		result.ChangeReport = &api.WorkerChangeReport{
+			ChangedPaths:   append([]string(nil), changed...),
+			WorkspaceDirty: len(changed) > 0,
+		}
+	}
 	jobID := claimed.ID
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, result.Status != string(api.WorkerSummaryStatusNeedsDecision), result.Summary, result.ChangeReport)
 	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, teardown, overlayPath, checkpointID, criteriaJSON)
@@ -47,10 +58,26 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, jobID)
-	if !completion.Suspended {
-		q.notifyRoundSettled(ctx, task)
+	if completion.NextJobID != "" {
+		q.changes.byID(ctx, completion.NextJobID)
 	}
+	if !completion.Suspended {
+		notifyRoundSettled(ctx, q, task)
+	}
+	q.outcomes.raise()
 	return true, nil
+}
+
+// resultChangedPaths lists the files a round changed since the worker's previous result.
+func (b *BranchService) resultChangedPaths(ctx context.Context, task *api.WorkerTask, checkpointID, overlayPath string) ([]string, error) {
+	roots := b.rootRefs(ctx, task)
+	if strings.TrimSpace(checkpointID) != "" {
+		return session.CheckpointChangedPaths(task, roots, checkpointID)
+	}
+	if strings.TrimSpace(overlayPath) != "" {
+		return session.OverlayWorkspaceChangedPaths(ctx, task, roots, ""), nil
+	}
+	return nil, nil
 }
 
 // WorkerResultStatusMissingCode settles a result that declares no settlement
@@ -100,7 +127,8 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, claimed.ID)
-	q.notifyRoundSettled(ctx, task)
+	notifyRoundSettled(ctx, q, task)
+	q.outcomes.raise()
 	return true, nil
 }
 
@@ -184,16 +212,24 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 }
 
 // hasLayeredOverlayDivergence answers from a branch's view when it has one: whether the worker changed
-// anything, and whether the view could answer.
-func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask) (bool, bool) {
+// anything since its previous published checkpoint (or lane base), whether a previous checkpoint exists
+// on the lane, and whether the view could answer.
+func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask) (diverges, hasPrevCP, handled bool) {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return false, false
+		return false, false, false
 	}
-	paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot)
-	if !handled {
-		return false, false
+	if changed, prev, ok, err := workspace.HasBranchChangesSinceCheckpoint(ctx, task.WorkspaceRoot); ok {
+		return err != nil || changed, prev, true
 	}
-	return err != nil || len(paths) > 0, true
+	paths, ok, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot)
+	if !ok {
+		return false, false, false
+	}
+	if err != nil || len(paths) > 0 {
+		return true, false, true
+	}
+	gitDiverged, gitErr := workspace.BranchHasPrivateGitDivergence(ctx, task.WorkspaceRoot)
+	return gitErr != nil || gitDiverged, false, true
 }
 
 func (q *SQLQueue) evaluateRoundCriteria(
@@ -230,7 +266,7 @@ func (q *SQLQueue) evaluateRoundCriteria(
 	return eval(ctx, task, projectDir, jobComplete, summary, diverged, report)
 }
 
-func (q *SQLQueue) notifyRoundSettled(ctx context.Context, task *api.WorkerTask) {
+func notifyRoundSettled(ctx context.Context, q *SQLQueue, task *api.WorkerTask) {
 	if task == nil || strings.TrimSpace(task.ParentSessionID) == "" {
 		return
 	}
@@ -245,5 +281,9 @@ func (q *SQLQueue) notifyRoundSettled(ctx context.Context, task *api.WorkerTask)
 // MarkOutcomeDelivered records that a settled round's outcome reached its
 // coordinator.
 func (q *SQLQueue) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
-	return q.store.MarkOutcomeDelivered(ctx, jobID)
+	if err := q.store.MarkOutcomeDelivered(ctx, jobID); err != nil {
+		return err
+	}
+	q.NotifyRunnable()
+	return nil
 }

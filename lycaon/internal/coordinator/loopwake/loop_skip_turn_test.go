@@ -7,7 +7,6 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -29,9 +28,7 @@ func TestOwedResultRunsWhateverTheHistorySays(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, completingJobID string) (bool, error) {
-		return strings.TrimSpace(completingJobID) == "job-2", nil
-	}
+	deps.ParentWorkerReading = deliveringParentReading(func() []string { return []string{"job-2"} })
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil

@@ -25,6 +25,7 @@ export const MESSAGE_KIND_MODEL_HISTORY: Readonly<Record<MessageKind, "included"
   "host_secret_redaction_notice": "included",
   "user_continuation": "included",
   "worker_assignment": "included",
+  "worker_continuation": "included",
   "worker_decision_answer": "included",
   "closeout_blocked": "excluded",
 };
@@ -43,6 +44,21 @@ export type MessageKindPresentation =
   | "workflow_boundary"
   | "workflow_explain"
   | "workflow_feedback";
+
+export const MESSAGE_KIND_PRESENTATION = {
+  ASSISTANT: "assistant",
+  BLUEPRINT_CARD: "blueprint_card",
+  HIDDEN: "hidden",
+  HOST_NOTICE: "host_notice",
+  INDEX_WARMING: "index_warming",
+  PROGRESS_COMPLETE: "progress_complete",
+  PROGRESS_UPDATE: "progress_update",
+  TOOL: "tool",
+  USER: "user",
+  WORKFLOW_BOUNDARY: "workflow_boundary",
+  WORKFLOW_EXPLAIN: "workflow_explain",
+  WORKFLOW_FEEDBACK: "workflow_feedback",
+} as const satisfies Record<string, MessageKindPresentation>;
 
 /** Each kind's declared Den presentation. */
 export const MESSAGE_KIND_DEN_PRESENTATION: Readonly<Record<MessageKind, MessageKindPresentation>> = {
@@ -66,6 +82,7 @@ export const MESSAGE_KIND_DEN_PRESENTATION: Readonly<Record<MessageKind, Message
   "host_secret_redaction_notice": "hidden",
   "user_continuation": "user",
   "worker_assignment": "user",
+  "worker_continuation": "hidden",
   "worker_decision_answer": "workflow_feedback",
   "closeout_blocked": "host_notice",
 };

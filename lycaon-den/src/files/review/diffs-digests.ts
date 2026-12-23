@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceComparisonDigest, SourceComparisonSelector } from "../../api/types.ts";
+import { SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 
 /** A row's comparison and the inventory fact it measures. */
 export type DiffsDigestRequest = { key: string; selector: SourceComparisonSelector; fact: string };
@@ -138,7 +139,7 @@ export function digestStat(digest: SourceComparisonDigest | undefined): { added:
 /** Comparison involves binary content on either endpoint. */
 export function digestIsBinary(digest: SourceComparisonDigest | undefined): boolean {
   if (!digest || digest.failure || !digest.summary) return false;
-  return digest.summary.before?.availability === "binary" || digest.summary.after?.availability === "binary";
+  return digest.summary.before?.availability === SOURCE_CONTENT_AVAILABILITY.BINARY || digest.summary.after?.availability === SOURCE_CONTENT_AVAILABILITY.BINARY;
 }
 
 /** Whether the comparison has zero net line changes. */

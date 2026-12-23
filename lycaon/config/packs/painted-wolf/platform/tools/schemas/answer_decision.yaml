@@ -1,5 +1,6 @@
 tags: [workers]
 description: "Answer a worker's pending question. Choose one of its options, by number or text, or answer in your own words when it offered none or none fits. The worker resumes in the same conversation with your answer."
+path_arguments: []
 schema:
   type: object
   properties:

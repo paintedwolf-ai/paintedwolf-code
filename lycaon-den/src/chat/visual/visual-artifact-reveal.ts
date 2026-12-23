@@ -37,3 +37,12 @@ export function resetVisualArtifactSessionMemoryForTests(): void {
   clearVisualArtifactSessionMemory();
   clearArtifactDeletionMemory();
 }
+
+/** Visuals share reveal transitions even when their readiness signals differ. */
+export function visualRevealClasses(prominent: boolean, ready: boolean, skipIntro: boolean) {
+  return {
+    "den-transcript-visual--prominent": prominent,
+    "den-transcript-visual--ready": ready,
+    "den-transcript-visual--instant": skipIntro,
+  };
+}

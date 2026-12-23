@@ -12,13 +12,13 @@ import (
 func TestReadReviewIsAccountedByRecordRelations(t *testing.T) {
 	recordtest.AccountFields(t,
 		[]reflect.Type{
-			reflect.TypeFor[reviewSummaryResult](),
+			reflect.TypeFor[ReviewSummary](),
 			reflect.TypeFor[reviewAssignmentsResult](),
 			reflect.TypeFor[reviewAssignmentItem](),
 			reflect.TypeFor[reviewSubjectResult](),
 		},
 		recordtest.Rows{
-			reflect.TypeFor[reviewSummaryResult]():     recordrelations.ReviewRuns,
+			reflect.TypeFor[ReviewSummary]():           recordrelations.ReviewRuns,
 			reflect.TypeFor[reviewAssignmentsResult](): recordrelations.ReviewAssignments,
 			reflect.TypeFor[reviewAssignmentItem]():    recordrelations.ReviewAssignments,
 			reflect.TypeFor[reviewSubjectResult]():     recordrelations.ReviewSubjects,

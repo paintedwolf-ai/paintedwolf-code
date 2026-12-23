@@ -16,10 +16,9 @@ import (
 //go:embed question_ledgers.sql
 var questionLedgersSQL []byte
 
-// QuestionLedgers adds the durable event log, decision transition log, and
-// transactional presentation arbitration tables, and backfills any active
-// pre-upgrade worker_decisions rows with a durable decision_id, opened
-// transition, and decision_opened event.
+// QuestionLedgers adds the durable event log and decision transition log, and
+// backfills any active pre-upgrade worker_decisions rows with a durable
+// decision_id, opened transition, and decision_opened event.
 func QuestionLedgers() Part {
 	return Part{
 		Source: questionLedgersSQL,

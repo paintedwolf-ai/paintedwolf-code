@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -22,11 +23,7 @@ import (
 
 func openRealFindingsDB(t *testing.T, dbPath, sessionID string) (*db.Store, *findings.SQLStore, *eventoutbox.Outbox, *events.MemoryHub) {
 	t.Helper()
-	sqlDB, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("open db %s: %v", dbPath, err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := testdbfixture.OpenPath(t, dbPath)
 	if sessionID != "" {
 		testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
 	}
@@ -64,10 +61,10 @@ func TestFindingsContractR121AcrossModes(t *testing.T) {
 				AuditFinding: func(_ context.Context, summary, _ string) error {
 					auditCalls.Add(1)
 					if summary == "escalated breaker" {
-						return &toolrejection.ToolReject{Code: "FINDING_UNGROUNDED", Data: map[string]any{"reason": "grounding_escalated"}}
+						return &toolrejection.ToolReject{Code: policycode.FindingUngrounded, Data: map[string]any{"reason": "grounding_escalated"}}
 					}
 					if summary == "ungrounded claim" && mode == GroundingBlock {
-						return &toolrejection.ToolReject{Code: "FINDING_UNGROUNDED", Data: map[string]any{"reason": "summary_ungrounded"}}
+						return &toolrejection.ToolReject{Code: policycode.FindingUngrounded, Data: map[string]any{"reason": "summary_ungrounded"}}
 					}
 					return nil
 				},
@@ -81,17 +78,17 @@ func TestFindingsContractR121AcrossModes(t *testing.T) {
 				Payload: map[string]any{"summary": "saw unseen", "ref": "src/unseen.go"},
 			}})
 			var rej *toolrejection.ToolReject
-			if !errors.As(err, &rej) || rej.Code != "FINDING_UNGROUNDED" || rej.Data["reason"] != "reference_unobserved" {
+			if !errors.As(err, &rej) || rej.Code != policycode.FindingUngrounded || rej.Data["reason"] != "reference_unobserved" {
 				t.Fatalf("mode %s: unobserved ref got err=%v", mode, err)
 			}
 
-			// 2. ASCII-folded host-owned column refused with COMMAND_DATABASE_HOST_OWNED.
+			// 2. ASCII-folded host-owned column refused by field.
 			err = fs.Validate(t.Context(), []shell.HostRequest{{
 				Table:   "SHARED_FINDINGS",
 				Columns: []string{"FINDING_ID", "summary", "ref"},
 				Payload: map[string]any{"FINDING_ID": "custom", "summary": "x", "ref": "src/auth.go"},
 			}})
-			if !errors.As(err, &rej) || rej.Code != "COMMAND_DATABASE_HOST_OWNED" {
+			if !errors.As(err, &rej) || rej.Code != policycode.ToolArgsInvalid || rej.Data["field"] != "finding_id" {
 				t.Fatalf("mode %s: host-owned column got err=%v", mode, err)
 			}
 
@@ -101,7 +98,7 @@ func TestFindingsContractR121AcrossModes(t *testing.T) {
 				Columns: []string{"summary", "body", "ref"},
 				Payload: map[string]any{"summary": "typed body check", "body": int64(42), "ref": "src/auth.go"},
 			}})
-			if !errors.As(err, &rej) || rej.Code != "TOOL_ARGS_INVALID" {
+			if !errors.As(err, &rej) || rej.Code != policycode.ToolArgsInvalid {
 				t.Fatalf("mode %s: non-string body got err=%v, want TOOL_ARGS_INVALID", mode, err)
 			}
 
@@ -112,8 +109,29 @@ func TestFindingsContractR121AcrossModes(t *testing.T) {
 					Columns: []string{"summary", "ref"},
 					Payload: map[string]any{"summary": "escalated breaker", "ref": "src/auth.go"},
 				}})
-				if !errors.As(err, &rej) || rej.Code != "FINDING_UNGROUNDED" || rej.Data["reason"] != "grounding_escalated" {
+				if !errors.As(err, &rej) || rej.Code != policycode.FindingUngrounded || rej.Data["reason"] != "grounding_escalated" {
 					t.Fatalf("mode %s: escalated breaker must refuse, got %v", mode, err)
+				}
+			}
+
+			// A verdict belongs to the finding it judged. Another finding in the
+			// same place of a commit that has not applied yet gets its own.
+			if mode == GroundingBlock {
+				audits := auditCalls.Load()
+				for _, attempt := range []struct {
+					summary string
+					refused bool
+				}{{"grounded claim", false}, {"ungrounded claim", true}, {"grounded claim", false}} {
+					err := fs.Validate(t.Context(), []shell.HostRequest{{
+						Table: "shared_findings", Columns: []string{"summary", "ref"},
+						Payload: map[string]any{"summary": attempt.summary, "ref": "src/auth.go"},
+					}})
+					if (err != nil) != attempt.refused {
+						t.Fatalf("%q: %v, want refused %t", attempt.summary, err, attempt.refused)
+					}
+				}
+				if got := auditCalls.Load() - audits; got != 2 {
+					t.Fatalf("audits = %d, want one for each distinct finding", got)
 				}
 			}
 
@@ -320,11 +338,7 @@ func TestFindingsAtomicRollbackReopenAndLostAck(t *testing.T) {
 	_ = sqlDB.Close()
 
 	// Reopen database after simulated crash/restart with the ONE authoritative eventoutbox.Outbox consumer.
-	sqlDB2, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("reopen db: %v", err)
-	}
-	defer func() { _ = sqlDB2.Close() }()
+	sqlDB2 := testdbfixture.OpenPath(t, dbPath)
 	hub := &ackLossHub{
 		inner:         events.NewMemoryHub(),
 		failFirstFind: true,

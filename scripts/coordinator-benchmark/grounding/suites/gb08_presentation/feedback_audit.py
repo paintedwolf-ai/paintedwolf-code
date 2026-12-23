@@ -5,11 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 
-from grounding.delivery_log import DeliveryLog, ProductVerdict, SurfaceOutcome
+from grounding.delivery_log import GROUNDED_VERDICTS, DeliveryLog, ProductVerdict, SurfaceOutcome
 from grounding.reference_resolver import Citation, PermittedScope, resolve_citation
-
-
-GROUNDED_VERDICTS: frozenset[str] = frozenset({"matched", "traced", "bound"})
 
 
 @dataclass(frozen=True)

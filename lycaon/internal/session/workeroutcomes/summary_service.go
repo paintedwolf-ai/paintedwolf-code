@@ -4,15 +4,15 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type SummaryLimits interface {
-	Compaction(context.Context, *api.Session) compaction.CompactionConfig
+	WorkerSummaryMaxChars(context.Context, *api.Session) int
 }
 type SummaryDecisions interface {
 	GetByJob(context.Context, string) (api.WorkerDecisionRequest, bool, error)
@@ -23,7 +23,7 @@ type SummaryVerification interface {
 	WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error)
 }
 type SummaryResources interface {
-	DisposeRuntime(context.Context, string) error
+	ResetRuntime(context.Context, string) error
 }
 type SummaryDelivery interface {
 	Evaluate(context.Context, workercompletion.WorkerCompletionEnvelope) (DeliveryResult, error)
@@ -50,10 +50,14 @@ type Summaries struct {
 	overlayStatus   func(context.Context, api.WorkerSummaryStatus, *api.WorkerTask) api.WorkerSummaryStatus
 	overlayPending  func(context.Context, *api.WorkerTask) bool
 	names           workercompletion.WorkerNames
+	scratch         *scratch.Folders
 }
 
 // SetWorkerNames names the worker a summarized job's round belongs to.
 func (m *Summaries) SetWorkerNames(names workercompletion.WorkerNames) { m.names = names }
+
+// SetScratch supplies read-only session-area lookup for worker summaries.
+func (m *Summaries) SetScratch(folders *scratch.Folders) { m.scratch = folders }
 
 type SummaryPorts struct {
 	SessionStore    Sessions

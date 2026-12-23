@@ -55,7 +55,7 @@ func fakeReaders(t *testing.T, rec *recorded) *recordrelations.Readers {
 				}
 			}
 			rows := reflect.MakeSlice(field.Type().Out(0), 0, 1)
-			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1))}
+			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1)), reflect.Zero(field.Type().Out(2))}
 		}))
 	}
 	return readers
@@ -249,9 +249,18 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 		}
 		m.End()
 		// Each argument given a value that is not text is refused with that
-		// argument as the subject, before any reader runs.
+		// argument as the subject, before any reader runs. Optional arguments
+		// (not in Requires) accept NULL.
+		reqCols := map[string]bool{}
+		for _, q := range rel.Requires {
+			reqCols[q.Column] = true
+		}
 		for i, arg := range rel.Arguments {
-			for _, bad := range []string{"NULL", "7", "x'00'"} {
+			badValues := []string{"7", "x'00'"}
+			if reqCols[arg] {
+				badValues = append([]string{"NULL"}, badValues...)
+			}
+			for _, bad := range badValues {
 				malformed := slices.Clone(values)
 				malformed[i] = bad
 				m.Begin(ctx)
@@ -276,15 +285,15 @@ func TestReadCacheKeyIsolatesCollidingAndTypedFilters(t *testing.T) {
 	ctx := t.Context()
 	var seen []recordrelations.Request
 	readers := &recordrelations.Readers{
-		GitCommits: func(_ context.Context, req recordrelations.Request) ([]recordrelations.GitCommitsRow, error) {
+		GitCommits: func(_ context.Context, req recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
 			seen = append(seen, req)
 			if req.Equal["sha"] == "a" && req.Equal["subject"] == "b" {
-				return []recordrelations.GitCommitsRow{{Sha: "a", Subject: "b", ParentCount: 1}}, nil
+				return []recordrelations.GitCommitsRow{{Sha: "a", Subject: "b", ParentCount: 1}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonShallowHistory, Subject: "pair", Count: 1}}, nil
 			}
 			if pc, ok := req.Equal["parent_count"].(int64); ok && pc == 1 {
-				return []recordrelations.GitCommitsRow{{Sha: "int-row", Subject: "typed", ParentCount: 1}}, nil
+				return []recordrelations.GitCommitsRow{{Sha: "int-row", Subject: "typed", ParentCount: 1}}, nil, nil
 			}
-			return nil, nil
+			return nil, nil, nil
 		},
 	}
 

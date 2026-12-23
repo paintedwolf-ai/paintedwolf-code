@@ -3,6 +3,7 @@ package jobstate
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workeridentity"
@@ -56,7 +57,11 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		return nil, err
 	}
 	if ms := db.StringFromNull(r.MergeStatus); ms != "" {
-		task.MergeStatus = api.WorkerMergeStatus(ms)
+		status := api.WorkerMergeStatus(ms)
+		if err := api.ValidateWorkerMergeStatus(status); err != nil {
+			return nil, fmt.Errorf("worker job %s: %w", r.ID, err)
+		}
+		task.MergeStatus = status
 	}
 	if r.ToolLoopsUsed.Valid && r.ToolLoopsUsed.Int64 >= 0 {
 		task.ToolLoopsUsed = int(r.ToolLoopsUsed.Int64)
@@ -98,7 +103,11 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 		return err
 	}
 	for _, row := range rows {
-		upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status), MergeStatus: api.WorkerMergeStatus(db.StringFromNull(row.MergeStatus))}
+		mergeStatus := api.WorkerMergeStatus(db.StringFromNull(row.MergeStatus))
+		if err := api.ValidateWorkerMergeStatus(mergeStatus); err != nil {
+			return fmt.Errorf("worker prerequisite %s: %w", row.ID, err)
+		}
+		upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status), MergeStatus: mergeStatus}
 		if err := db.UnmarshalJSON(row.ScopeJson, &upstream.Scope); err != nil {
 			return err
 		}
@@ -106,7 +115,15 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 			return err
 		}
 		task.AfterWorkers = append(task.AfterWorkers, row.ID)
-		task.Dependencies = append(task.Dependencies, api.WorkerDependency{WorkerID: row.ID, State: api.WorkerOutputState(&upstream)})
+		task.Dependencies = append(task.Dependencies, api.WorkerDependency{
+			WorkerID: row.ID,
+			State: api.WorkerAssignmentState(api.WorkerAssignmentFacts{
+				LatestJob:            &upstream,
+				LatestRoundUnsettled: row.LatestRoundUnsettled != 0,
+				HasUnlandedChanges:   row.HasUnlandedChanges != 0,
+				LatestChangedState:   row.LatestChangedState,
+			}),
+		})
 	}
 	return nil
 }
@@ -119,6 +136,17 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		task.WorkerRecordID = round.WorkerRecordID
 		task.WorkerName = round.WorkerName
 		task.Round = int(round.Ordinal)
+		if (round.NextRound.Valid && round.NextRound.Int64 > 0) || round.NextRefused != "" {
+			if task.Result == nil {
+				task.Result = &api.WorkerResult{}
+			}
+			if round.NextRound.Valid && round.NextRound.Int64 > 0 {
+				task.Result.NextRound = int(round.NextRound.Int64)
+			}
+			if round.NextRefused != "" {
+				task.Result.NextRefused = api.WorkerRoundNextRefused(round.NextRefused)
+			}
+		}
 		if round.SettledAt != "" && round.ResultID != "" {
 			task.ResultHandle = round.ResultID
 			task.ResultDisposition = api.WorkerResultDisposition(workerrecords.ResultDisposition(round.ChangeState, round.CheckpointID, round.AccountedAt))

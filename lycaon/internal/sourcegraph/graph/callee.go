@@ -8,11 +8,6 @@ import (
 
 var _ relation.CalleeSource = (*Source)(nil)
 
-const (
-	maxSummaryBytes  = 24 << 20
-	maxSummarySyntax = 2_000_000
-)
-
 type moduleView struct {
 	writes      pythonMutations
 	byTarget    rows
@@ -199,7 +194,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 		}
 	}
 	if len(s.compact.other) > 0 {
-		if err := s.coldFiles(ctx, a, s.compact.other, s.compact.visited); err != nil {
+		if err := s.coldFiles(ctx, a, s.compact.other); err != nil {
 			return relation.Snapshot{}, err
 		}
 		if err := a.resolve(ctx); err != nil {

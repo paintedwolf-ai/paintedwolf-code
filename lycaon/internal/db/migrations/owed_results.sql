@@ -1,16 +1,20 @@
-ALTER TABLE turns ADD COLUMN stopped_by TEXT NOT NULL DEFAULT '' CHECK (stopped_by IN ('', 'person', 'app_exit', 'app_loss'));
+ALTER TABLE turns ADD COLUMN stopped_by TEXT NOT NULL DEFAULT '' CHECK (stopped_by = '' OR stopped_by IN (
+        -- values:internal/session/store.TurnStop
+        'person', 'app_exit', 'app_loss'
+    ));
 ALTER TABLE turns ADD COLUMN loss_recovered INTEGER NOT NULL DEFAULT 0 CHECK (loss_recovered IN (0, 1));
 -- Only an app that ended without exiting left a turn recovering.
 UPDATE turns SET stopped_by = 'app_loss', loss_recovered = 1 WHERE status = 'recovering';
-
-ALTER TABLE worker_jobs ADD COLUMN canceled_by_coordinator INTEGER NOT NULL DEFAULT 0 CHECK (canceled_by_coordinator IN (0, 1));
 
 -- One finished result a session has not been shown. The row opens with the
 -- fact and closes with the message that shows it; the result itself stays in
 -- its own record.
 CREATE TABLE owed_results (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind IN ('worker_result', 'worker_question', 'scan', 'process')),
+    kind TEXT NOT NULL CHECK (kind IN (
+        -- values:internal/owedresults.Kind
+        'worker_result', 'worker_question', 'scan', 'process'
+    )),
     source_id TEXT NOT NULL CHECK (source_id != ''),
     attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
     opened_at TEXT NOT NULL,
@@ -18,7 +22,10 @@ CREATE TABLE owed_results (
     -- another reason shows it.
     starts_turn INTEGER NOT NULL DEFAULT 1 CHECK (starts_turn IN (0, 1)),
     closed_at TEXT,
-    closed_by TEXT CHECK (closed_by IN ('opening', 'wait', 'read', 'subscription')),
+    closed_by TEXT CHECK (closed_by IN (
+        -- values:internal/owedresults.ClosedBy
+        'opening', 'wait', 'read', 'subscription'
+    )),
     -- The message or response that showed the result.
     closed_ref TEXT CHECK (closed_ref != ''),
     PRIMARY KEY (session_id, kind, source_id, attempt),

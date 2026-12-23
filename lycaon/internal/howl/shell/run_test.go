@@ -52,7 +52,7 @@ func TestPersistentAnalysis(t *testing.T) {
 	invoke(t, h, "read only", 1, "", "-readonly", mainPath, "CREATE TABLE mischief(i)")
 	invoke(t, h, "temp", 0, "y\n", "-readonly", mainPath, "CREATE TEMP TABLE t AS SELECT caller FROM calls; SELECT * FROM t;")
 	invoke(t, h, "lost temp", 1, "", mainPath, "SELECT * FROM t")
-	invoke(t, h, "views", 0, "live\nqueue\n", mainPath, "SELECT object_name FROM howl.investigations WHERE object_type IN ('table','view') ORDER BY 1;")
+	invoke(t, h, "views", 0, "live\nqueue\n", mainPath, "SELECT object_name FROM catalog.investigations WHERE object_type IN ('table','view') ORDER BY 1;")
 }
 func TestPartialAnalysis(t *testing.T) {
 	h := graphHost(t)
@@ -62,7 +62,7 @@ func TestPartialAnalysis(t *testing.T) {
 		t.Fatal("incomplete CTAS lost evidence")
 	}
 	invoke(t, h, "check", 3, "0\n", mainPath, "SELECT * FROM missing")
-	invoke(t, h, "status", 0, "partial\n", mainPath, "SELECT coverage FROM howl.investigations WHERE object_name='missing'")
+	invoke(t, h, "status", 0, "partial\n", mainPath, "SELECT coverage FROM catalog.investigations WHERE object_name='missing'")
 }
 func TestPeerRetention(t *testing.T) {
 	h := graphHost(t)
@@ -71,7 +71,7 @@ func TestPeerRetention(t *testing.T) {
 	for i, q := range []string{"SELECT n FROM seen", "SELECT count(*) FROM seen", "SELECT EXISTS(SELECT 1 FROM seen)", "PRAGMA table_info(seen)", "DELETE FROM seen"} {
 		invoke(t, h, fmt.Sprint(i), 1, "", mainPath, q)
 	}
-	invoke(t, h, "hidden", 0, "0\n", mainPath, "SELECT count(*) FROM howl.investigations WHERE object_name='seen'")
+	invoke(t, h, "hidden", 0, "0\n", mainPath, "SELECT count(*) FROM catalog.investigations WHERE object_name='seen'")
 }
 
 type stopWriter struct {
@@ -163,12 +163,12 @@ func TestTransitiveMetadata(t *testing.T) {
  ATTACH '/db/peer.db' AS p;
  INSERT INTO q SELECT COUNT(*) FROM p.calls;
  DETACH p;`)
-	invoke(t, h, "positive", 0, "1\n4\n", mainPath, "SELECT n FROM b; SELECT count(*) FROM howl.investigations")
+	invoke(t, h, "positive", 0, "1\n4\n", mainPath, "SELECT n FROM b; SELECT count(*) FROM catalog.investigations")
 	h.blocked["rootB"] = true
 	for i, q := range []string{"SELECT COUNT(*) FROM b", "PrAgMa main.table_info(a)", "PRAGMA index_info(by_n)", "CREATE VIEW linked AS SELECT * FROM q", "CREATE TEMP VIEW linked AS SELECT * FROM b"} {
 		invoke(t, h, fmt.Sprint(i), 1, "", mainPath, q)
 	}
-	invoke(t, h, "catalog", 0, "0\n", mainPath, "SELECT count(*) FROM howl.investigations")
+	invoke(t, h, "catalog", 0, "0\n", mainPath, "SELECT count(*) FROM catalog.investigations")
 	invoke(t, h, "hidden", 0, "", mainPath, ".schema b")
 	h.blocked["rootB"] = false
 	invoke(t, h, "visible", 0, "1\n", mainPath, "SELECT * FROM b")

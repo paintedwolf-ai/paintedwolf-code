@@ -27,7 +27,7 @@ func (s *cycleDeliverySessions) Terminal(ctx context.Context, _, _ string) {
 
 func TestWorkerBridgeReleasesParentAfterQueueAcknowledgement(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent-1")
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent-1",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -48,7 +48,7 @@ func TestWorkerBridgeReleasesParentAfterQueueAcknowledgement(t *testing.T) {
 	sessions := &cycleDeliverySessions{proofCountSessions: &proofCountSessions{}, tasks: queue.reads}
 	bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Closure: sessions}
 	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), bridge)
-	testutil.FailErr(t, "deliver committed outcome", poller.deliverOutcome(t.Context(), *task))
+	testutil.FailErr(t, "deliver committed outcome", poller.Outcomes.deliver(t.Context(), *task))
 	testutil.FailErr(t, "read outcomes during parent release", sessions.readError)
 	if !sessions.notified || sessions.pendingAtRelease != 0 {
 		t.Fatalf("parent release: notified=%v pending outcomes=%d", sessions.notified, sessions.pendingAtRelease)

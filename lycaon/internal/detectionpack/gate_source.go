@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -57,17 +58,15 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 	rawCommand := CommandTextForTool(action.Invocation.Tool, action.Invocation.Args)
 	semantics := s.semantics.Resolve(action.Invocation.Tool, action.Resources.ApprovalCategory, action.Resources.ApprovalSubject, action.Invocation.Args)
 	sockets := make([]SocketObservation, 0, len(action.Sockets.SocketGrants))
-	for i, grant := range action.Sockets.SocketGrants {
+	for _, grant := range action.Sockets.SocketGrants {
 		observation := SocketObservation{
 			ApprovedPath:       grant.ApprovedPath,
 			ResolvedPath:       grant.ResolvedPath,
 			EffectiveAuthority: "outside_sandbox_daemon",
 		}
-		if i < len(action.Sockets.SocketScopes) {
-			observation.Scope = action.Sockets.SocketScopes[i]
-		}
-		if i < len(action.Sockets.SocketGrantStates) {
-			observation.GrantState = action.Sockets.SocketGrantStates[i]
+		if scope, ok := action.Sockets.SocketScopes[capabilitygrants.SocketGrantPairKey(grant)]; ok {
+			observation.Scope = string(scope)
+			observation.GrantState = scope.ObservationState()
 		}
 		sockets = append(sockets, observation)
 	}

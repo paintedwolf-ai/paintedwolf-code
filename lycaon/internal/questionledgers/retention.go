@@ -44,7 +44,7 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 	}
 
 	rows, err := tx.QueryContext(ctx, `
-		SELECT e.global_seq, e.kind, COALESCE(e.task_id, ''), COALESCE(e.requirement_id, ''),
+		SELECT e.global_seq, e.kind, COALESCE(e.requirement_id, ''),
 		       e.is_verification, e.audit_referenced,
 		       EXISTS (
 		           SELECT 1 FROM worker_decision_log d
@@ -82,9 +82,9 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 	settledKept := 0
 	for rows.Next() {
 		var globalSeq int64
-		var kind, taskID, reqID string
+		var kind, reqID string
 		var isVerif, auditRef, openDec, unaccounted, owed int
-		if err := rows.Scan(&globalSeq, &kind, &taskID, &reqID, &isVerif, &auditRef, &openDec, &unaccounted, &owed); err != nil {
+		if err := rows.Scan(&globalSeq, &kind, &reqID, &isVerif, &auditRef, &openDec, &unaccounted, &owed); err != nil {
 			_ = rows.Close()
 			return 0, fmt.Errorf("scan retention candidate: %w", err)
 		}

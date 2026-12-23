@@ -121,6 +121,9 @@ func writeResponse(output io.Writer, response Response) error {
 }
 
 func scanner(req Request) (scan.CodeScanner, error) {
+	if strings.TrimSpace(req.ID) == "" {
+		return nil, fmt.Errorf("scan worker request has no scanner id")
+	}
 	switch strings.TrimSpace(req.Impl) {
 	case library.ImplOSVScalibr:
 		if req.AdvisoryDatabase != "" {

@@ -6,15 +6,19 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 )
 
-// closeoutCitationClass is the resolver's decision for one citation.
+// closeoutCitationClass is the resolver's decision for one citation. The zero
+// value is unset, so an outcome no branch classified is never grounded.
 type closeoutCitationClass int
 
 const (
-	closeoutCitationGrounded closeoutCitationClass = iota
+	closeoutCitationUnset closeoutCitationClass = iota
+	closeoutCitationGrounded
 	closeoutCitationSurvey
 	closeoutCitationNotObserved
 	closeoutCitationUnverifiable
 	closeoutCitationEmpty
+	// closeoutCitationClassEnd is one past the last class, not a class.
+	closeoutCitationClassEnd
 )
 
 // closeoutFindingOutcome carries one citation's class and, where resolution ran,

@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/idset"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -142,14 +143,14 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	overlayID = strings.TrimSpace(overlayID)
 	if overlayID == "" {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, OverlayPromoteNotFoundCode, map[string]any{"job_id": overlayID})
+		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
 	}
 	if s == nil || s.Queue == nil {
 		return api.OverlayRejectOutcome{}, fmt.Errorf("merge service not configured")
 	}
 	task, ok := s.Queue.Get(overlayID)
 	if !ok || task == nil {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, OverlayPromoteNotFoundCode, map[string]any{"job_id": overlayID})
+		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
 	}
 	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
 	if err != nil {
@@ -158,13 +159,13 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	defer lock.release()
 	task, ok = s.Queue.Get(overlayID)
 	if !ok || task == nil {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, OverlayPromoteNotFoundCode, map[string]any{"job_id": overlayID})
+		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
 	}
 	if strings.TrimSpace(task.ParentSessionID) != sessionID {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, OverlayPromoteSessionMismatchCode, map[string]any{"job_id": overlayID})
+		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": overlayID})
 	}
-	if task.MergeStatus != api.WorkerMergeStatusPending && task.MergeStatus != api.WorkerMergeStatusRebasing {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{
+	if !task.MergeStatus.IsUnclaimed() {
+		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
 			"job_id": overlayID, "merge_status": string(task.MergeStatus),
 		})
 	}
@@ -175,7 +176,7 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 			return api.OverlayRejectOutcome{}, err
 		}
 		if working {
-			return api.OverlayRejectOutcome{}, s.reject(ctx, OverlayRejectWorkerWorkingCode, map[string]any{"job_id": overlayID})
+			return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayRejectWorkerWorking, map[string]any{"job_id": overlayID})
 		}
 		later = pending
 	}
@@ -183,26 +184,13 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		OverlayID: overlayID,
 		Reason:    strings.TrimSpace(reason),
 	}
-	children, err := s.childOverlaysOf(ctx, sessionID, overlayID)
+	closure, err := s.collectRejectionClosure(ctx, sessionID, overlayID, task, later)
 	if err != nil {
 		return out, err
 	}
-	updates := []MergeStatusUpdate{{JobID: overlayID, Status: api.WorkerMergeStatusRejected}}
-	seen := map[string]bool{overlayID: true}
-	// Later rounds of the worker carried these changes in its lane.
-	for _, id := range later {
-		seen[id] = true
-		updates = append(updates, MergeStatusUpdate{JobID: id, Status: api.WorkerMergeStatusRejected})
-		out.Later = append(out.Later, id)
-	}
-	for _, child := range children {
-		if seen[child.ID] {
-			continue
-		}
-		seen[child.ID] = true
-		updates = append(updates, MergeStatusUpdate{JobID: child.ID, Status: api.WorkerMergeStatusOrphaned})
-		out.Orphaned = append(out.Orphaned, child.ID)
-	}
+	updates := closure.updates
+	out.Later = closure.later
+	out.Orphaned = closure.orphaned
 	if s.Store != nil {
 		commitCtx, cancel := promoteCleanupContext(ctx)
 		err := s.Store.SetMergeStatuses(commitCtx, updates)
@@ -246,7 +234,7 @@ func (s *MergeService) RebaseChildren(ctx context.Context, sessionID, parentOver
 	}
 	parent, ok := s.Queue.Get(parentOverlayID)
 	if !ok || parent == nil {
-		return nil, s.reject(ctx, OverlayPromoteNotFoundCode, map[string]any{"job_id": parentOverlayID})
+		return nil, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": parentOverlayID})
 	}
 	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(parent))
 	if err != nil {
@@ -255,10 +243,10 @@ func (s *MergeService) RebaseChildren(ctx context.Context, sessionID, parentOver
 	defer lock.release()
 	parent, ok = s.Queue.Get(parentOverlayID)
 	if !ok || parent == nil {
-		return nil, s.reject(ctx, OverlayPromoteNotFoundCode, map[string]any{"job_id": parentOverlayID})
+		return nil, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": parentOverlayID})
 	}
 	if strings.TrimSpace(parent.ParentSessionID) != strings.TrimSpace(sessionID) {
-		return nil, s.reject(ctx, OverlayPromoteSessionMismatchCode, map[string]any{"job_id": parentOverlayID})
+		return nil, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": parentOverlayID})
 	}
 	outs, updates, err := s.assessChildRebases(ctx, sessionID, parentOverlayID)
 	if err != nil || len(updates) == 0 || s.Store == nil {
@@ -312,7 +300,10 @@ func (s *MergeService) assessChildRebase(ctx context.Context, sessionID string, 
 		return PromoteAssessment{}, err
 	}
 	defer lease.Release()
-	paths := s.jobPromotePaths(ctx, &child, "")
+	paths, err := s.jobPromotePaths(ctx, &child, "")
+	if err != nil {
+		return PromoteAssessment{}, err
+	}
 	return s.assessMerge(ctx, sessionID, &child, paths, "")
 }
 

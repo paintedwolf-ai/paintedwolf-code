@@ -24,16 +24,12 @@ DELETE FROM owed_results
 WHERE kind = 'worker_question' AND source_id = sqlc.arg(worker_job_id) AND closed_at IS NULL;
 
 -- An open row with what decides how it is shown and whether it starts a turn:
--- the worker and round it settled, whether a later round of that worker is
--- still at work, and whether the host finished its own steps for it.
+-- the worker and round it settled, and whether the host finished its own steps
+-- for it.
 -- name: ListOpenOwedResults :many
 SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at, owed.starts_turn,
        CAST(COALESCE(this_round.worker_id, '') AS TEXT) AS worker_id,
        CAST(COALESCE(this_round.ordinal, 0) AS INTEGER) AS round_ordinal,
-       CAST(EXISTS (
-           SELECT 1 FROM worker_rounds later
-           WHERE later.worker_id = this_round.worker_id AND later.ordinal > this_round.ordinal AND later.settled_at IS NULL
-       ) AS INTEGER) AS worker_carries_on,
        CAST(EXISTS (
            SELECT 1 FROM worker_outcome_deliveries delivery WHERE delivery.worker_job_id = owed.source_id
        ) AS INTEGER) AS outcome_handled
@@ -88,3 +84,9 @@ SELECT CAST(EXISTS (
     SELECT 1 FROM owed_results
     WHERE session_id = sqlc.arg(session_id) AND kind IN ('worker_result', 'worker_question') AND source_id = sqlc.arg(worker_job_id)
 ) AS INTEGER);
+
+-- The message that showed a source's latest finish; null while it is owed.
+-- name: LatestOwedResultRef :one
+SELECT closed_ref FROM owed_results
+WHERE session_id = sqlc.arg(session_id) AND kind = sqlc.arg(kind) AND source_id = sqlc.arg(source_id)
+ORDER BY attempt DESC LIMIT 1;

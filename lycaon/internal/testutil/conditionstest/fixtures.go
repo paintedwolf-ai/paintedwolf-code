@@ -12,8 +12,24 @@ import (
 // AlwaysPassEvidence satisfies evidence_passed:* in unit and security tests.
 type AlwaysPassEvidence struct{}
 
-func (AlwaysPassEvidence) LatestEvidence(_ context.Context, _, _, _ string, _ evidence.GateType, _ inspector.EvidenceScope) (*evidence.Record, error) {
-	return &evidence.Record{GateVerdict: string(evidence.GateVerdictApproved)}, nil
+// The record is the requested gate type's, carrying the artifacts its declared
+// anchor needs; an advisory or undeclared type still cannot satisfy a gate.
+func (AlwaysPassEvidence) LatestEvidence(_ context.Context, _, _, _ string, gate evidence.GateType, _ inspector.EvidenceScope) (*evidence.Record, error) {
+	rec := &evidence.Record{GateType: string(gate), GateVerdict: string(evidence.GateVerdictApproved)}
+	anchor, _ := gate.Anchor()
+	switch anchor {
+	case evidence.GateAnchorCommandRun:
+		rec.Artifacts = map[string]any{"command": "make check", "exit_code": 0}
+	case evidence.GateAnchorSecurityScan:
+		rec.Artifacts = map[string]any{
+			"source_snapshot_id": "snapshot", "sarif_statistics": map[string]any{}, "coverage_status": "complete",
+			"execution_fingerprint": "fingerprint", "fingerprint_scheme": "scheme",
+		}
+	case evidence.GateAnchorCitedEvidence:
+		rec.Artifacts = map[string]any{evidence.CitedEvidenceArtifactKey: []any{map[string]any{"handle": "evidence"}}}
+	case evidence.GateAnchorVerdict, evidence.GateAnchorAdvisory:
+	}
+	return rec, nil
 }
 
 // PlanWithTasks includes a task decomposition.

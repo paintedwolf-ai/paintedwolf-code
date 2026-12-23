@@ -88,10 +88,10 @@ func (b *Bus) EmitMatch(ctx context.Context, sessionID string, id ID, partial En
 // Render renders an inform for the turn opening being written, without queueing
 // it. An inform no binding renders reads as its host marker, so its fact still
 // reaches the turn.
-func (b *Bus) Render(ctx context.Context, sessionID string, id ID, partial Envelope, live kick.CoordinatorKickRenderContext) (string, error) {
+func (b *Bus) Render(ctx context.Context, sessionID string, id ID, partial Envelope, live kick.CoordinatorKickRenderContext) (kick.RenderedKick, error) {
 	binding, opts := b.resolve(ctx, sessionID, id, partial, MatchContext{Surface: anchorcatalog.SurfaceFor(string(id))})
 	if binding == nil {
-		return "[host:" + id.String() + "]", nil
+		return kick.HostMarker(id.String()), nil
 	}
 	return b.kicks.RenderNow(ctx, strings.TrimSpace(sessionID), binding.Render, live, opts...)
 }
@@ -138,7 +138,10 @@ func targetKickOption(binding *Binding, reg *Registry) kick.KickOption {
 	if binding != nil && strings.TrimSpace(binding.HintCode) != "" {
 		return kick.WithHintTarget(binding.HintCode, reg.RenderHint)
 	}
-	return kick.WithTemplateTarget()
+	if binding == nil {
+		return kick.WithTemplateTarget(kick.PartsInstruction)
+	}
+	return kick.WithTemplateTarget(binding.Parts)
 }
 
 // HasLatest reports whether a latest-lifecycle inform is still queued or staged for sessionID.

@@ -1,22 +1,22 @@
 """Validate and encode complete splits before allocating training resources."""
-import argparse
 import importlib.metadata
+from itertools import combinations
 import json
 from pathlib import Path
 
 from checkpoint import exclusive_run
 from admission import derive
-from common import file_digest, inventory, write_new
+from common import TRAINING_SPLITS, file_digest, inventory, training_parser, write_new
 from data import EncodingExclusion, assert_disjoint, encode, load_split
 
 
 def prepare(paths, out, tokenizer, max_length, model_identity, checkpoint_matches=None):
-    if max_length < 2 or set(paths) != {"train", "validation", "holdout"}:
+    if max_length < 2 or set(paths) != set(TRAINING_SPLITS):
         raise ValueError("preparation requires three splits and a valid token limit")
     with exclusive_run(out, False):
         inputs = {name: file_digest(path) for name, path in paths.items()}
         rows = {name: load_split(path, "system_test" if name == "holdout" else name) for name, path in paths.items()}
-        for first, second in (("train", "validation"), ("train", "holdout"), ("validation", "holdout")):
+        for first, second in combinations(TRAINING_SPLITS, 2):
             assert_disjoint(rows[first], rows[second])
         report = {"schema": "pw-training-preparation/1", "inputs": inputs, "model": model_identity,
                   "max_length": max_length, "splits": {}, "excluded": []}
@@ -46,12 +46,14 @@ def prepare(paths, out, tokenizer, max_length, model_identity, checkpoint_matche
         return report
 
 
+def parser():
+    p = training_parser(__doc__)
+    p.add_argument("--max-length", type=int, required=True)
+    return p
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("model", "train", "validation", "holdout", "out"):
-        parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--max-length", type=int, required=True)
-    args = parser.parse_args()
+    args = parser().parse_args()
     from transformers import AutoTokenizer
     source = inventory(args.model)
     tokenizer = AutoTokenizer.from_pretrained(args.model, local_files_only=True, trust_remote_code=False)
@@ -60,7 +62,7 @@ if __name__ == "__main__":
     identity = {"files": source, "template_sha256": template_sha256(tokenizer.chat_template),
                 "rendering_profile": rendering_profile,
                 "transformers": importlib.metadata.version("transformers")}
-    report = prepare({name: getattr(args, name) for name in ("train", "validation", "holdout")},
+    report = prepare({name: getattr(args, name) for name in TRAINING_SPLITS},
                      args.out, tokenizer, args.max_length, identity, lambda: inventory(args.model) == source)
     print(json.dumps(report, indent=2))
     raise SystemExit(0 if report["ready"] else 2)

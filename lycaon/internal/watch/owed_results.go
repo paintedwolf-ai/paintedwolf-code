@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -38,6 +39,67 @@ func closeOwedByDeliveryTx(ctx context.Context, tx *sql.Tx, sessionID, deliveryI
 	}
 	_, err = owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedBySubscription, deliveryID, shown)
 	return err
+}
+
+// shownTx reports whether the owner was already told of the finish m is evidence
+// of, by another watch's delivery or by the message that closed what the session
+// was owed, and names the one that told it.
+func shownTx(ctx context.Context, tx *sql.Tx, owner Owner, m RecordedMatch) (string, bool, error) {
+	if !tellsOfFinish(m.SourceKind) || m.OccurrenceID == "" {
+		return "", false, nil
+	}
+	owner = owner.Normalized()
+	var receipt string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(told.delivery_id, '') FROM watch_registrations wr
+		JOIN watch_matches told ON told.watch_id = wr.watch_id
+		WHERE wr.session_id = ? AND wr.owner_kind = ? AND COALESCE(wr.worker_job_id, '') = ?
+		  AND told.source_occurrence_id = ? AND told.reservation_state = 'delivered' LIMIT 1`,
+		owner.SessionID, string(owner.Kind), owner.WorkerJobID, m.OccurrenceID).Scan(&receipt)
+	if err == nil {
+		return receipt, true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", false, fmt.Errorf("read delivered finish: %w", err)
+	}
+	kind, sourceID := finishedSource(m.SourceKind, m.Outcome, string(m.Evidence))
+	if owner.Kind != OwnerSession || sourceID == "" {
+		return "", false, nil
+	}
+	return owedresults.ShownTx(ctx, tx, owner.SessionID, kind, sourceID)
+}
+
+// retireIfShownTx settles a match recorded for a finish its owner already knows
+// and returns the watch as it stands after.
+func retireIfShownTx(ctx context.Context, tx *sql.Tx, watchID string, m RecordedMatch, now string) (Registration, bool, error) {
+	reg, err := loadRegistrationByIDTx(ctx, tx, watchID)
+	if err != nil {
+		return Registration{}, false, err
+	}
+	receipt, shown, err := shownTx(ctx, tx, reg.Owner, m)
+	if err != nil || !shown {
+		return reg, false, err
+	}
+	return reg, true, retireShownMatchTx(ctx, tx, &reg, m.MatchID, receipt, now)
+}
+
+func retireShownMatchTx(ctx context.Context, tx *sql.Tx, reg *Registration, matchID, receipt, now string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE watch_matches
+		SET reservation_state = 'delivered', delivery_id = NULLIF(?, ''), retained_ref = COALESCE(NULLIF(retained_ref, ''), ?)
+		WHERE match_id = ? AND reservation_state = 'pending'`, receipt, receipt, matchID); err != nil {
+		return err
+	}
+	return releaseTerminalSlotTx(ctx, tx, reg, now)
+}
+
+// tellsOfFinish reports whether a match of this kind is evidence of a finish
+// that several watches can share, unlike what one watch observed for itself.
+func tellsOfFinish(sourceKind string) bool {
+	switch sourceKind {
+	case "worker_decision_needed", "worker_failed", "next_worker_done", "scan_done", ConditionProcessDone:
+		return true
+	default:
+		return false
+	}
 }
 
 type deliveredFinish struct {

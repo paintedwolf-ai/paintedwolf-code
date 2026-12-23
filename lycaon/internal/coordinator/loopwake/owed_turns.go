@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // OwedResult is a finished result the session has not been shown, as it stands
@@ -58,11 +57,21 @@ func (l *OwedTurns) results(ctx context.Context, sessionID string) ([]OwedResult
 // Ask starts a turn when the session is owed a result that starts one, or ends
 // the wait the result satisfies. It is asked after a result commits, when a
 // turn ends, and at boot; whatever refuses the turn ends with one of those.
-func (l *OwedTurns) Ask(ctx context.Context, sessionID string) error {
+// Rows that cannot be read are asked for again by the host's read recovery.
+func (l *OwedTurns) Ask(ctx context.Context, sessionID string) {
 	sessionID = strings.TrimSpace(sessionID)
 	if l == nil || sessionID == "" {
-		return nil
+		return
 	}
+	if err := l.ask(ctx, sessionID); err != nil {
+		slog.WarnContext(ctx, "read owed results", "session_id", sessionID, "error", err)
+		l.Nudges.deferForReadRetry(ctx, sessionID, pendingLoopWake{
+			wake: anchor.LoopWake, asksOwed: true, dedupKey: wakeDedupKey{owner: sessionID, owed: true},
+		}, err)
+	}
+}
+
+func (l *OwedTurns) ask(ctx context.Context, sessionID string) error {
 	owed, err := l.results(ctx, sessionID)
 	if err != nil {
 		return err
@@ -82,24 +91,18 @@ func (l *OwedTurns) Ask(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-func (l *OwedTurns) askAfterTurn(ctx context.Context, sessionID string) {
-	if err := l.Ask(ctx, sessionID); err != nil {
-		slog.WarnContext(ctx, "read owed results after turn", "session_id", sessionID, "error", err)
-	}
-}
-
-// refresh aims a queued wake at what is owed now, or says why it lapses.
-func (l *OwedTurns) refresh(ctx context.Context, sessionID string, pending pendingLoopWake) (pendingLoopWake, api.WakeReason) {
+// refresh aims a queued wake at what is owed now. The wake lapses when nothing
+// open starts a turn.
+func (l *OwedTurns) refresh(ctx context.Context, sessionID string, pending pendingLoopWake) (aimed pendingLoopWake, open bool, err error) {
 	owed, err := l.results(ctx, sessionID)
 	if err != nil {
-		slog.WarnContext(ctx, "read owed results before turn", "session_id", sessionID, "error", err)
-		return pending, api.WakeReasonLookupFailed
+		return pending, false, err
 	}
 	next, ok := startingResult(owed)
 	if !ok {
-		return pending, api.WakeReasonTurnSettled
+		return pending, false, nil
 	}
-	return pending.aimedAt(next), ""
+	return pending.aimedAt(next), true, nil
 }
 
 func startingResult(owed []OwedResult) (OwedResult, bool) {

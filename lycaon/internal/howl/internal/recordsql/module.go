@@ -15,20 +15,49 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
 	"modernc.org/sqlite/vtab"
 )
 
+// Origin identifies the root and snapshot backing one bound schema alias.
+type Origin struct {
+	RootID   string
+	Snapshot string
+}
+
+// ReadOrigin records one non-coverage record relation read in a statement.
+type ReadOrigin struct {
+	Alias    string
+	Relation recordrelations.Name
+}
+
+// CoverageRecord pairs one public coverage row with its internal statement,
+// alias, root, and snapshot provenance.
+type CoverageRecord struct {
+	Statement int
+	Alias     string
+	RootID    string
+	Snapshot  string
+	Entry     recordrelations.CoverageEntry
+}
+
 // Module is registered on one per-invocation driver beside the graph module.
 type Module struct {
-	objects   map[string]relation
-	readers   map[string]*recordrelations.Readers
-	reach     map[string]*recordrelations.Reach
-	statement context.Context
-	release   func()
-	reads     map[string][]recordrelations.ReadRow
-	readCols  map[string]map[string]bool
-	untrusted bool
-	failure   error
+	objects                map[string]relation
+	readers                map[string]*recordrelations.Readers
+	reach                  map[string]*recordrelations.Reach
+	origins                map[string]Origin
+	boundTables            map[string]map[string]bool
+	statement              context.Context
+	statementNum           int
+	reads                  map[string][]recordrelations.ReadRow
+	readCols               map[string]map[string]bool
+	untrusted              bool
+	statementReads         []ReadOrigin
+	statementCoverage      []CoverageRecord
+	statementCoverageReads []CoverageRecord
+	sessionCoverage        []CoverageRecord
+	failure                error
 	// Calls counts reader calls in the current statement.
 	Calls int
 }
@@ -50,7 +79,13 @@ func Register(d *sqlite.Driver) (*Module, error) {
 		return nil, err
 	}
 	tables := map[recordrelations.Name]recordrelations.Table{}
-	m := &Module{objects: map[string]relation{}, readers: map[string]*recordrelations.Readers{}, reach: map[string]*recordrelations.Reach{}}
+	m := &Module{
+		objects:     map[string]relation{},
+		readers:     map[string]*recordrelations.Readers{},
+		reach:       map[string]*recordrelations.Reach{},
+		origins:     map[string]Origin{},
+		boundTables: map[string]map[string]bool{},
+	}
 	for _, o := range append(roots, records...) {
 		if o.Kind != schema.Record {
 			continue
@@ -82,6 +117,9 @@ func (m *Module) Bind(alias string, readers *recordrelations.Readers) error {
 		return errors.New("invalid or duplicate record binding")
 	}
 	m.readers[alias] = readers
+	if _, ok := m.origins[alias]; !ok {
+		m.origins[alias] = Origin{RootID: alias}
+	}
 	return nil
 }
 
@@ -92,18 +130,161 @@ func (m *Module) BindReach(alias string, r *recordrelations.Reach) {
 	}
 }
 
+// Reach returns the pinned Reach for alias, or nil when unbound.
+func (m *Module) Reach(alias string) *recordrelations.Reach {
+	if m == nil {
+		return nil
+	}
+	return m.reach[alias]
+}
+
+// HasAnyAsk reports whether any bound schema alias has active ask approval rules.
+func (m *Module) HasAnyAsk() bool {
+	if m == nil {
+		return false
+	}
+	for _, r := range m.reach {
+		if r != nil && len(r.AskKinds) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// SetOrigin binds the host root and optional versioned snapshot identity for
+// one schema alias. When snapshot is empty, reads synthesize a statement-scoped
+// identity so distinct unversioned Git or service reads do not collide on a
+// database generation alone.
+func (m *Module) SetOrigin(alias, rootID, snapshot string) {
+	if alias == "" {
+		return
+	}
+	if rootID == "" {
+		rootID = alias
+	}
+	m.origins[alias] = Origin{RootID: rootID, Snapshot: snapshot}
+}
+
+// ReadSnapshot returns the actual read identity for alias when versioned, or a
+// statement-scoped read identity for unversioned reads.
+func (m *Module) ReadSnapshot(alias string) string {
+	orig := m.origin(alias)
+	if orig.Snapshot != "" {
+		return orig.Snapshot
+	}
+	return fmt.Sprintf("records:%s:stmt:%d", orig.RootID, m.statementNum)
+}
+
+func (m *Module) origin(alias string) Origin {
+	if o, ok := m.origins[alias]; ok && o.RootID != "" {
+		return o
+	}
+	return Origin{RootID: alias}
+}
+
 // Unbind forgets an alias, for example after DETACH.
 func (m *Module) Unbind(alias string) {
 	delete(m.readers, alias)
 	delete(m.reach, alias)
+	delete(m.origins, alias)
+	delete(m.boundTables, strings.ToLower(alias))
 }
 
-// Begin starts a statement: each reader runs at most once per distinct
-// argument set within it, and the readers share one statement context.
+// HasBoundTable reports whether alias has a bound record virtual table named
+// name, derived directly from structured Connect/Create bindings.
+func (m *Module) HasBoundTable(alias, name string) bool {
+	return m.boundTables[strings.ToLower(alias)][strings.ToLower(name)]
+}
+
+// BoundTableAliases returns the sorted schema aliases that currently host a
+// bound record virtual table named name.
+func (m *Module) BoundTableAliases(name string) []string {
+	target := strings.ToLower(name)
+	var out []string
+	for alias, tables := range m.boundTables {
+		if tables[target] {
+			out = append(out, alias)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Begin starts a statement with an auto-incremented statement ordinal.
 func (m *Module) Begin(ctx context.Context) {
+	m.BeginStatement(ctx, m.statementNum+1)
+}
+
+// BeginStatement starts statement ordinal n: each reader runs at most once per
+// distinct argument set within it, and the readers share one statement scope.
+func (m *Module) BeginStatement(ctx context.Context, statement int) {
 	m.End()
-	ctx, m.release = recordrelations.WithStatement(ctx)
-	m.statement, m.reads, m.readCols, m.untrusted, m.Calls, m.failure = ctx, map[string][]recordrelations.ReadRow{}, nil, false, 0, nil
+	m.statement = recordrelations.WithStatementScope(ctx)
+	m.statementNum = statement
+	m.reads = map[string][]recordrelations.ReadRow{}
+	m.readCols = nil
+	m.untrusted = false
+	m.statementReads = nil
+	m.statementCoverage = nil
+	m.statementCoverageReads = nil
+	m.Calls = 0
+	m.failure = nil
+}
+
+// StatementCoverage returns the typed incompleteness records recorded during
+// the current statement, carrying statement, alias, root, and snapshot identity.
+func (m *Module) StatementCoverage() []CoverageRecord {
+	if len(m.statementCoverage) == 0 {
+		return nil
+	}
+	return append([]CoverageRecord(nil), m.statementCoverage...)
+}
+
+// SessionCoverage returns the coverage records accumulated across statements
+// in this invocation, bound to the statements and roots that produced them.
+func (m *Module) SessionCoverage() []CoverageRecord {
+	if len(m.sessionCoverage) == 0 {
+		return nil
+	}
+	return append([]CoverageRecord(nil), m.sessionCoverage...)
+}
+
+// StatementCoverageReads returns the originating coverage records exposed by
+// coverage queries during the current statement.
+func (m *Module) StatementCoverageReads() []CoverageRecord {
+	if len(m.statementCoverageReads) == 0 {
+		return nil
+	}
+	return append([]CoverageRecord(nil), m.statementCoverageReads...)
+}
+
+// RecordDeliveryTruncation records typed budget coverage for every non-coverage
+// record relation read during the current statement when the renderer cuts
+// delivery.
+func (m *Module) RecordDeliveryTruncation(subject string) []CoverageRecord {
+	if len(m.statementReads) == 0 {
+		return nil
+	}
+	added := make([]CoverageRecord, 0, len(m.statementReads))
+	for _, rd := range m.statementReads {
+		orig := m.origin(rd.Alias)
+		rec := CoverageRecord{
+			Statement: m.statementNum,
+			Alias:     rd.Alias,
+			RootID:    orig.RootID,
+			Snapshot:  m.ReadSnapshot(rd.Alias),
+			Entry: recordrelations.CoverageEntry{
+				Relation: rd.Relation,
+				Reason:   recordrelations.ReasonBudget,
+				Subject:  subject,
+				Count:    1,
+			},
+		}
+		m.statementCoverage = append(m.statementCoverage, rec)
+		m.sessionCoverage = append(m.sessionCoverage, rec)
+		added = append(added, rec)
+	}
+	return added
 }
 
 // SetReadColumns records the authorizer-reported columns read per relation for
@@ -123,10 +304,10 @@ func (m *Module) Failure() error { return m.failure }
 
 // End releases the statement's rows and what its readers shared.
 func (m *Module) End() {
-	if m.release != nil {
-		m.release()
+	if m.statement != nil {
+		recordrelations.StatementScopeFrom(m.statement).End()
 	}
-	m.release, m.statement, m.reads, m.readCols = nil, nil, nil, nil
+	m.statement, m.reads, m.readCols = nil, nil, nil
 }
 
 func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) { return m.Connect(c, args) }
@@ -138,9 +319,17 @@ func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {
 	if !ok {
 		return nil, errors.New("unknown record declaration")
 	}
+	if err := c.Config(lib.SQLITE_VTAB_INNOCUOUS); err != nil {
+		return nil, err
+	}
 	if err := c.Declare(r.object.SQL); err != nil {
 		return nil, err
 	}
+	alias := strings.ToLower(args[1])
+	if m.boundTables[alias] == nil {
+		m.boundTables[alias] = map[string]bool{}
+	}
+	m.boundTables[alias][strings.ToLower(r.object.Name)] = true
 	return &table{m: m, alias: args[1], rel: r}, nil
 }
 
@@ -169,6 +358,9 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 		}
 		pinned[c.Column] = true
 		info.Constraints[i].ArgIndex = arg
+		if t.rel.object.Columns[c.Column].Hidden {
+			info.Constraints[i].Omit = true
+		}
 		arg++
 		used = append(used, strconv.Itoa(c.Column))
 	}
@@ -235,9 +427,18 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			req.Equal[cols[col].Name] = vals[i]
 		}
 	}
-	// Table-valued arguments are text; any other value is a malformed argument.
+	// Table-valued arguments are text; optional (non-required) arguments also
+	// accept NULL (for example scan_comparison(new_scan_id, NULL) to select the
+	// default baseline). Any other value is a malformed argument.
+	requiredArgs := map[string]bool{}
+	for _, q := range t.rel.catalog.Requires {
+		requiredArgs[q.Column] = true
+	}
 	for _, name := range t.rel.catalog.Arguments {
 		if v, ok := req.Equal[name]; ok {
+			if v == nil && !requiredArgs[name] {
+				continue
+			}
 			if _, text := v.(string); !text {
 				return &recordrelations.FilterRequiredError{Relation: t.rel.catalog.Name, Column: name}
 			}
@@ -250,6 +451,9 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	if reach := t.m.reach[t.alias]; reach != nil {
 		if denyErr := reach.CheckWidening(t.rel.catalog.Name, scopeVal); denyErr != nil {
 			return denyErr
+		}
+		if askErr := reach.CheckAsk(ctx, t.rel.catalog.Kind, t.rel.catalog.Name); askErr != nil {
+			return askErr
 		}
 	}
 	if idxNum == 1 {
@@ -264,11 +468,23 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	key := readCacheKey(t.alias, t.rel.object.Name, req.Equal)
 	rows, ok := t.m.reads[key]
 	if !ok {
-		var err error
-		t.m.Calls++
-		rows, err = t.m.readers[t.alias].ReadRows(ctx, t.rel.catalog.Name, req)
-		if err != nil {
-			return err
+		switch t.rel.catalog.Name {
+		case recordrelations.Coverage:
+			raw := t.m.coverageRows()
+			rows = make([]recordrelations.ReadRow, len(raw))
+			for i, r := range raw {
+				rows[i] = recordrelations.ReadRow{Values: r}
+			}
+		default:
+			t.m.recordRead(t.alias, t.rel.catalog.Name)
+			var cov []recordrelations.CoverageEntry
+			var err error
+			t.m.Calls++
+			rows, cov, err = t.m.readers[t.alias].ReadRows(ctx, t.rel.catalog.Name, req)
+			if err != nil {
+				return err
+			}
+			t.m.recordCoverage(t.alias, cov)
 		}
 		visible := len(t.rel.catalog.Columns)
 		for _, row := range rows {
@@ -334,7 +550,49 @@ func (c *cursor) Column(col int) (vtab.Value, error) {
 	return nil, errors.New("invalid record column")
 }
 func (c *cursor) Rowid() (int64, error) { return int64(c.offset + 1), nil }
-func (c *cursor) Close() error          { c.rows, c.args = nil, nil; return nil }
+func (m *Module) recordRead(alias string, rel recordrelations.Name) {
+	rd := ReadOrigin{Alias: alias, Relation: rel}
+	for _, existing := range m.statementReads {
+		if existing == rd {
+			return
+		}
+	}
+	m.statementReads = append(m.statementReads, rd)
+}
+
+func (m *Module) recordCoverage(alias string, entries []recordrelations.CoverageEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	orig := m.origin(alias)
+	snap := m.ReadSnapshot(alias)
+	for _, entry := range entries {
+		rec := CoverageRecord{
+			Statement: m.statementNum,
+			Alias:     alias,
+			RootID:    orig.RootID,
+			Snapshot:  snap,
+			Entry:     entry,
+		}
+		m.statementCoverage = append(m.statementCoverage, rec)
+		m.sessionCoverage = append(m.sessionCoverage, rec)
+	}
+}
+
+func (m *Module) coverageRows() [][]any {
+	var out [][]any
+	for _, rec := range m.sessionCoverage {
+		m.statementCoverageReads = append(m.statementCoverageReads, rec)
+		var subject any
+		if rec.Entry.Subject != "" {
+			subject = rec.Entry.Subject
+		}
+		out = append(out, []any{string(rec.Entry.Relation), string(rec.Entry.Reason), subject, rec.Entry.Count})
+	}
+	return out
+}
+
+func (c *cursor) Close() error { c.rows, c.args = nil, nil; return nil }
 
 // readCacheKey encodes alias, relation name, and the full typed equality map
 // unambiguously so distinct filters (such as sha="a subject:b" vs sha="a" and

@@ -91,13 +91,13 @@ func TestKeyMaterialFloorIsPackDerived(t *testing.T) {
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	previous := confine.SetKeyMaterialPathsSource(nil)
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(previous) })
+	previous := confine.SetKeyMaterialSource(nil)
+	t.Cleanup(func() { confine.SetKeyMaterialSource(previous) })
 	if paths := confine.KeyMaterialWritePaths(); len(paths) != 0 {
 		t.Fatalf("write floor with no pack = %v", paths)
 	}
 
-	confine.SetKeyMaterialPathsSource(func() []string { return catalogued })
+	confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: catalogued} })
 	path, err := filepath.EvalSymlinks(home)
 	contractcheck.FailErr(t, "resolve temporary home", err)
 	want := make([]string, 0, len(catalogued))

@@ -5,6 +5,8 @@ go_const_prefix: ProgressState
 description: >-
   State of one checklist row. Derived by the host from the coordinator's markdown
   markers; the coordinator never writes these strings directly.
+groups:
+  terminal: The checklist row has reached a final state.
 values:
   - id: pending
     comment: >-
@@ -13,6 +15,8 @@ values:
       the first pending row is not necessarily the one being worked.
   - id: done
     comment: fires for `- [x]` — checked off.
+    groups: [terminal]
   - id: na
     comment: >-
       fires for `- [~]` or `- [-]` — dropped from the run without being done.
+    groups: [terminal]

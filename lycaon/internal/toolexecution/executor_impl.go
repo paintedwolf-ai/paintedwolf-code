@@ -7,27 +7,24 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcommand"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsecrets"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// networkEgressTool is the synthetic ProposedAction.Tool for an egress approval.
-const networkEgressTool = "network"
 
 // Invoke runs policy checks then delegates to the tool registry.
 func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[string]any, tc tools.ToolContext) (out string, err error) {
@@ -36,7 +33,12 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	defer socketScope.Close()
 	args = capabilityrequest.CanonicalArguments(args)
 	tc.BeginInvocation()
-	defer func() { tc.Effects.Secrets.Finish(ctx) }()
+	defer func() {
+		tc.Effects.Secrets.Finish(ctx)
+		if tc.Effects.Out != nil {
+			_ = tc.Effects.Out.CloseChangedFilesSpool()
+		}
+	}()
 	// Exits render their own rejects; this is the backstop for one that does not.
 	defer func() {
 		if err != nil && !errors.Is(err, context.Canceled) && toolrejection.AsToolReject(err) == nil {
@@ -49,12 +51,12 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 			}
 		}
 		err = e.Rejections.renderUnrenderedReject(qualifiedName, err)
-		if tc.Effects.Out != nil && strings.HasPrefix(qualifiedName, "mcp_") {
+		if tc.Effects.Out != nil && ingestion.IsMCPToolName(qualifiedName) {
 			tc.Effects.Out.Facts.ProviderErrorCode = oar.MCPMachineErrorCode(err)
 		}
 	}()
 	// Hold one MCP generation through approval and dispatch.
-	releaseDefinition := e.Metadata.registry.LeasePrefix(qualifiedName, "mcp_")
+	releaseDefinition := e.Metadata.registry.LeasePrefix(qualifiedName, ingestion.MCPToolPrefix)
 	defer releaseDefinition()
 	profileID := tc.Identity.Agent
 	if profileID == "" {
@@ -62,8 +64,12 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	}
 	tc.Identity.Agent = profileID
 	contract := tc.Invocation.Contract
-	if contract.Owner == "" {
-		if definition, ok := e.definitionFor(qualifiedName); ok {
+	definition, registered := e.definitionFor(qualifiedName)
+	if registered {
+		if reject := tc.Turn.RejectBinding(definition.Meta); reject != nil {
+			return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
+		}
+		if contract.Owner == "" {
 			contract = definition.Contract
 		}
 	}
@@ -72,8 +78,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	ctx = invocationContext(ctx, tc)
 	if tc.Source.AskMode {
 		tc.Source.ReadOnly = true
-		definition, ok := e.definitionFor(qualifiedName)
-		if !ok || !tools.AllowedInAsk(definition.Meta) {
+		if !registered || !tools.AllowedInAsk(definition.Meta) {
 			reject := tools.AskModeReject(qualifiedName)
 			stampAskModeRejectState(ctx, tc, reject)
 			return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
@@ -124,7 +129,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 
 	if err != nil {
 		if capabilityDenied && toolrejection.AsToolReject(err) == nil {
-			return out, fmt.Errorf("%w\n\n%s", err, e.Approvals.outcomeMessage(approvaloutcome.CodeApprovalDenied, nil))
+			return out, fmt.Errorf("%w\n\n%s", err, e.Approvals.outcomeMessage(policycode.ApprovalDenied.String(), nil))
 		}
 		if host := toolrejection.HostRefusal(err); host != nil {
 			return out, host
@@ -179,7 +184,7 @@ func (e *Executor) validateInvocation(
 		}
 	}
 	filter := platform.ToolFilter{ProfileID: profileID, ToolAccess: tc.Turn.ToolAccess}
-	if reject := tools.ValidateCallArguments(qualifiedName, args, e.Metadata.invocationArgsSchema(ctx, tc.Identity.SessionID, qualifiedName, filter), *tc); reject != nil {
+	if reject := e.Metadata.validateArguments(ctx, qualifiedName, args, filter, tc); reject != nil {
 		return reject
 	}
 	if tc.Source.AskMode {
@@ -196,7 +201,7 @@ func (e *Executor) validateInvocation(
 			return reject
 		}
 		plan, parseErr := commandsurface.ParsePlan(args)
-		if parseErr == nil && hasCommandCaptureFlag(args, "terminal_capture") {
+		if parseErr == nil && tools.CommandArgSet(args, tools.CommandTerminalCapture) {
 			parseErr = validateTerminalCapturePlan(plan)
 		}
 		if reject := toolcommand.ArgvShapeObservation(qualifiedName, parseErr); reject != nil {
@@ -212,7 +217,7 @@ func (e *Executor) validateInvocation(
 		def, ok := e.definitionFor(qualifiedName)
 		if !ok {
 			return &toolrejection.ToolReject{
-				Code:         toolrejection.ToolOwnerFailedCode,
+				Code:         policycode.ToolOwnerFailed,
 				FailureClass: api.FailureClassOwnerError,
 				Data: map[string]any{
 					"tool":   qualifiedName,
@@ -239,28 +244,14 @@ func stampAskModeRejectState(ctx context.Context, tc tools.ToolContext, reject *
 	sessMode, sessOK := hostctx.RoundMode(ctx, tc.Identity.SessionID)
 	if (chatOK && chatMode == api.SessionModeAgent) || (sessOK && sessMode == api.SessionModeAgent) {
 		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-		reject.Data["mode_denied"] = true
+		reject.Data[commandsurface.RejectModeDenied] = true
 	}
-}
-
-func hasCommandCaptureFlag(args map[string]any, key string) bool {
-	value, exists := args[key]
-	return exists && value != nil && value != false && value != ""
 }
 
 func validateCommandCaptureArgs(args map[string]any) *toolrejection.ToolReject {
-	if hasCommandCaptureFlag(args, "terminal_capture") {
-		for _, key := range []string{"snapshot_capture", "progress_update", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
-			if hasCommandCaptureFlag(args, key) {
-				return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "terminal_capture_incompatible", "field": key})
-			}
-		}
-	}
-	if hasCommandCaptureFlag(args, "snapshot_capture") {
-		for _, key := range []string{"terminal_capture", "progress_update", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
-			if hasCommandCaptureFlag(args, key) {
-				return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "snapshot_capture_incompatible", "field": key})
-			}
+	for _, capture := range []string{tools.CommandTerminalCapture, tools.CommandSnapshotCapture} {
+		if field := tools.CommandCaptureConflict(args, capture); field != "" {
+			return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": capture + "_incompatible", "field": field})
 		}
 	}
 	return nil
@@ -291,7 +282,7 @@ func (e *Executor) prepareWorkerBranch(ctx context.Context, tool, profileID stri
 	}
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil {
-		reject = &toolrejection.ToolReject{Code: "WORKER_BRANCH_CLAIM_FAILED", Data: map[string]any{"tool": tool, "reason": err.Error()}}
+		reject = &toolrejection.ToolReject{Code: policycode.WorkerBranchClaimFailed, Data: map[string]any{"tool": tool, "reason": err.Error()}}
 	}
 	reject = toolrejection.CompleteFailureMetadata(reject, tool, tc.Invocation.Contract.Owner)
 	return tc, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
@@ -306,7 +297,7 @@ func (e *Executor) ensureWorkerBranchIfNeeded(ctx context.Context, tool string, 
 	}
 	if tc.Source.WorkerCoord == nil {
 		return tc, &toolrejection.ToolReject{
-			Code: "WORKER_BRANCH_CLAIM_FAILED",
+			Code: policycode.WorkerBranchClaimFailed,
 			Data: map[string]any{"tool": tool, "reason": "worker branch coordinator not configured"},
 		}
 	}
@@ -325,7 +316,7 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 		}
 	}
 	filter := platform.ToolFilter{ProfileID: profileID, ToolAccess: tc.Turn.ToolAccess}
-	if reject := tools.ValidateCallArguments(tool, args, e.Metadata.invocationArgsSchema(ctx, tc.Identity.SessionID, tool, filter), tc); reject != nil {
+	if reject := e.Metadata.validateArguments(ctx, tool, args, filter, &tc); reject != nil {
 		if !toolreach.FromContext(ctx).Known() && turnReachKnown(tc) {
 			ctx = toolreach.WithRequest(ctx, tools.TurnReach(tc))
 		}
@@ -415,9 +406,5 @@ func (e *Executor) admitProgramEntryProfile(ctx context.Context, tool, profileID
 	if err != nil {
 		return err
 	}
-	if decision != nil && decision.Blocked {
-		e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
-	}
-	return nil
+	return e.Approvals.checkProgramEntryPolicyDecision(ctx, policyEval, decision)
 }

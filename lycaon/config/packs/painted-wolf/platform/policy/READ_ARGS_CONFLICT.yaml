@@ -3,7 +3,7 @@ id: READ_ARGS_CONFLICT
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.admitted_read_addressing_forms, paintedwolf.command_loader_call, paintedwolf.conflict, paintedwolf.detail, paintedwolf.operation, paintedwolf.read_addressing_forms_loadable_without_schema, paintedwolf.read_range_call, paintedwolf.read_symbol_call, paintedwolf.read_window_calls, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.admitted_read_addressing_forms, paintedwolf.command_loader_call, paintedwolf.detail, paintedwolf.operation, paintedwolf.read_addressing_forms_loadable_without_schema, paintedwolf.read_range_call, paintedwolf.read_symbol_call, paintedwolf.read_window_calls, paintedwolf.rejection_code]
 when: paintedwolf.operation == "read" && paintedwolf.rejection_code == "READ_ARGS_CONFLICT"
 effect: block
 x-paintedwolf-category: recoverable

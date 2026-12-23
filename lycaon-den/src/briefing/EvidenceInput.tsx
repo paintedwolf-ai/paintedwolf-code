@@ -71,7 +71,7 @@ export function EvidenceInput(props: { item: BriefingRecordItem }) {
                   </p>
                 )}
               </Show>
-              <Show when={evidenceInputIsProse(props.item.key)} fallback={<EvidenceText text={part.text} language={part.language} label={name()} />}>
+              <Show when={evidenceInputIsProse(props.item)} fallback={<EvidenceText text={part.text} language={part.language} label={name()} />}>
                 <p class="den-briefing-evidence__prose">{part.text}</p>
               </Show>
             </div>

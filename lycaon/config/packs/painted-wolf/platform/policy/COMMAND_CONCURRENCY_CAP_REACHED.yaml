@@ -3,9 +3,8 @@ id: COMMAND_CONCURRENCY_CAP_REACHED
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.awaited_capacity_known, paintedwolf.count, paintedwolf.live_command_handles, paintedwolf.max_awaited, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_CONCURRENCY_CAP_REACHED"
 effect: block

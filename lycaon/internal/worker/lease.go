@@ -63,7 +63,7 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, tasks Work
 			continue
 		}
 		if won {
-			if current, ok := tasks.Get(id); ok && (current.Status == api.WorkerStatusFailed || current.Status == api.WorkerStatusCanceled) {
+			if current, ok := tasks.Get(id); ok && current.Status.IsUnsuccessful() {
 				recovered = append(recovered, *current)
 			}
 		}

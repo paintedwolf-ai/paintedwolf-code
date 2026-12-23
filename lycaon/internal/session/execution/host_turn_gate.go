@@ -13,18 +13,28 @@ import (
 // HostTurnBlocked reports a session whose last turn leaves the next step to the
 // person. A host turn the app's own exit interrupted does not.
 func (m *Journal) HostTurnBlocked(ctx context.Context, sessionID string) bool {
-	last, err := m.store.LatestTurnState(ctx, sessionID)
+	blocked, err := m.HostTurnBlockedStatus(ctx, sessionID)
 	if err != nil {
 		slog.WarnContext(ctx, "read turn status for automatic continuation", "session_id", sessionID, "error", err)
 		return true
 	}
+	return blocked
+}
+
+// HostTurnBlockedStatus is HostTurnBlocked with its lookup errors, so recovery
+// can retry instead of treating a transient read failure as stopped.
+func (m *Journal) HostTurnBlockedStatus(ctx context.Context, sessionID string) (bool, error) {
+	last, err := m.store.LatestTurnState(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
 	switch last.Status {
 	case store.TurnStatusFailed:
-		return true
+		return true, nil
 	case store.TurnStatusInterrupted:
-		return last.Origin == store.TurnOriginUser || last.StoppedBy != store.TurnStopAppExit
+		return last.Origin == store.TurnOriginUser || last.StoppedBy != store.TurnStopAppExit, nil
 	default:
-		return false
+		return false, nil
 	}
 }
 

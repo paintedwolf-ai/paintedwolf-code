@@ -8,10 +8,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -52,7 +54,7 @@ func TestBoundProgramModePreservesProfileAndSourceInEffectRefusal(t *testing.T) 
 			writeMode := write.Operation.Facts().Commands[0].Effects[0].Mode
 			err = surface.ValidateBound(write.Operation, invocation, "tee", writeMode, nil)
 			var rejected *toolrejection.ToolReject
-			if !errors.As(err, &rejected) || rejected.Code != "COMMAND_EFFECT_NOT_ALLOWED" || rejected.OwnerRef != write.Contract.Owner || rejected.Data["profile"] != profile || rejected.Data["source_start_byte"] != 4 {
+			if !errors.As(err, &rejected) || rejected.Code != policycode.CommandEffectNotAllowed || rejected.OwnerRef != write.Contract.Owner || rejected.Data["profile"] != profile || rejected.Data["source_start_byte"] != 4 {
 				t.Fatalf("lost operation/profile/source refusal: %+v", err)
 			}
 			if err := surface.ValidateBound(write.Operation, invocation, "tee", "invented-mode", nil); err == nil {
@@ -132,7 +134,7 @@ func TestReadOnlyRemedyNeverIncludesMixedMutationArgv(t *testing.T) {
 		}
 	}
 	invocation, _ := frameFixture(t)
-	rejection := surface.profileReject("COMMAND_EFFECT_NOT_ALLOWED", toolcontract.OperationFacts{Identity: "fixture", Contract: toolcontract.Contract{Owner: "filesystem"}, Commands: commands}, invocation)
+	rejection := surface.profileReject(policycode.CommandEffectNotAllowed, toolcontract.OperationFacts{Identity: "fixture", Contract: toolcontract.Contract{Owner: "filesystem"}, Commands: commands}, invocation)
 	forms, _ := rejection.Data["expected_form"].(string)
 	if strings.Contains(forms, "-i") || strings.Contains(forms, "-x") || strings.Contains(forms, "-c") || !strings.Contains(forms, "stream-script") || !strings.Contains(forms, "listing-or-stream-decode") {
 		t.Fatalf("remedy widened allowed native forms: %q", forms)
@@ -247,16 +249,25 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 	if !gitNoCfg("git", "selected-subcommand") || !gitNoCfg("git status", "query") || gitNoCfg("git config", "query") {
 		t.Fatal("git_without_config must allow generic git/git status while denying git config")
 	}
+
+	// Without a composed records-reach authority on the policy boundary,
+	// ProgramTable fails closed on RecordRelation even while sqlite3 is offered.
+	table, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
+	testutil.FailErr(t, "ProgramTable explore_readonly", err)
+	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(table)
+	if !unbound.ProgramMode("sqlite3", "query") || unbound.RecordRelation("messages", "", nil) {
+		t.Fatal("unbound records authority must fail closed even when sqlite3 query is offered")
+	}
 }
 
 func TestNativeAdmissionRequiresUnambiguousBeforeEffectProof(t *testing.T) {
-	denied := &toolrejection.ToolReject{Code: "TOOL_PROFILE_DENIED", BeforeEffect: true}
+	denied := &toolrejection.ToolReject{Code: policycode.ToolProfileDenied, BeforeEffect: true}
 	unproven := &toolrejection.ToolReject{Code: denied.Code}
 	for _, tc := range []struct {
 		err  error
 		want toolcontract.EffectCertainty
 	}{
-		{denied, toolcontract.NoEffect},
+		{denied, toolcontract.EffectNone},
 		{unproven, toolcontract.EffectUnknown},
 		{context.Canceled, toolcontract.EffectUnknown},
 		{errors.Join(denied, context.DeadlineExceeded), toolcontract.EffectUnknown},
@@ -267,5 +278,72 @@ func TestNativeAdmissionRequiresUnambiguousBeforeEffectProof(t *testing.T) {
 		if got.EffectCertainty != tc.want {
 			t.Errorf("admission %v certainty=%v want=%v", tc.err, got.EffectCertainty, tc.want)
 		}
+	}
+}
+
+type faultProgramEffectPolicy struct {
+	effects     toolcontract.CommandEffects
+	freezeErr   error
+	opErrTarget string
+	opErr       error
+}
+
+func (faultProgramEffectPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
+	return &platform.PolicyDecision{Allowed: true}, nil
+}
+
+func (p faultProgramEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, toolcontract.CommandEffects, error) {
+	return ctx, p.effects, p.freezeErr
+}
+
+func (p faultProgramEffectPolicy) CommandOperationAllowed(_ context.Context, _, identity, _ string) (bool, error) {
+	if p.opErr != nil && (p.opErrTarget == "" || p.opErrTarget == identity) {
+		return false, p.opErr
+	}
+	return true, nil
+}
+
+func TestProgramTableRedirectPublicationAdmission(t *testing.T) {
+	ctx := t.Context()
+	if _, err := (*Metadata)(nil).ProgramTable(ctx, platform.ToolFilter{}); err == nil {
+		t.Fatal("nil metadata must fail")
+	}
+	if _, err := (&Metadata{}).ProgramTable(ctx, platform.ToolFilter{}); err == nil {
+		t.Fatal("missing effect boundary must fail")
+	}
+	boom := errors.New("boom")
+	if _, err := (&Metadata{policy: faultProgramEffectPolicy{freezeErr: boom}}).ProgramTable(ctx, platform.ToolFilter{}); !errors.Is(err, boom) {
+		t.Fatalf("freeze error = %v, want boom", err)
+	}
+	all := toolcontract.AllCommandEffects()
+	if _, err := (&Metadata{policy: faultProgramEffectPolicy{effects: all}}).ProgramTable(ctx, platform.ToolFilter{SurfaceID: "no_such_surface"}); err == nil {
+		t.Fatal("unknown surface must fail")
+	}
+	if _, err := (&Metadata{policy: faultProgramEffectPolicy{effects: all, opErr: boom}}).ProgramTable(ctx, platform.ToolFilter{}); !errors.Is(err, boom) {
+		t.Fatalf("catalog op error = %v, want boom", err)
+	}
+	if _, err := (&Metadata{policy: faultProgramEffectPolicy{effects: all, opErrTarget: "write", opErr: boom}}).ProgramTable(ctx, platform.ToolFilter{}); !errors.Is(err, boom) {
+		t.Fatalf("write op error = %v, want boom", err)
+	}
+
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load stock profiles", err)
+	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
+	executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), nil), tools.NewDefaultRegistry(), "implement")
+
+	impl, err := executor.Metadata.ProgramTable(ctx, platform.ToolFilter{ProfileID: "implement"})
+	testutil.FailErr(t, "implement ProgramTable", err)
+	if !impl.RedirectPublication() {
+		t.Fatal("implement profile must admit RedirectPublication")
+	}
+	ro, err := executor.Metadata.ProgramTable(ctx, platform.ToolFilter{ProfileID: "explore_readonly"})
+	testutil.FailErr(t, "explore_readonly ProgramTable", err)
+	if ro.RedirectPublication() {
+		t.Fatal("explore_readonly profile must deny RedirectPublication")
+	}
+	roSurface, err := executor.Metadata.ProgramTable(ctx, platform.ToolFilter{ProfileID: "coordinator", SurfaceID: "implement_routing"})
+	testutil.FailErr(t, "coordinator implement_routing ProgramTable", err)
+	if roSurface.RedirectPublication() {
+		t.Fatal("implement_routing surface must deny RedirectPublication")
 	}
 }

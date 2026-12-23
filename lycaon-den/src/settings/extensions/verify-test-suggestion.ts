@@ -1,6 +1,7 @@
 import { createEffect, createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { VerifySettingsResponse } from "../../api/types.ts";
+import { VERIFY_SUGGESTION_STATE } from "../../api/vocab.generated.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 
 export type VerifyTestSuggestion = {
@@ -53,7 +54,7 @@ export function createVerifyTestSuggestion(args: {
 
   const detectedCommand = () => doc()?.detected_command?.trim() ?? "";
   const suggesting = () =>
-    doc()?.suggestion_state === "suggest" && detectedCommand() !== "";
+    doc()?.suggestion_state === VERIFY_SUGGESTION_STATE.SUGGEST && detectedCommand() !== "";
 
   const write = async (
     run: (client: LycaonClient, projectId: string) => Promise<VerifySettingsResponse>,

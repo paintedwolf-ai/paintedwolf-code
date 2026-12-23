@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,9 +20,14 @@ import (
 type OwedNotice struct {
 	Anchor   anchor.ID
 	Envelope anchor.Envelope
-	// Result and DecisionPending are the round's live state, for a worker.
+	// WorkerJob, Result, Worker and DecisionPending are the round's live state.
+	WorkerJob       string
 	Result          map[string]any
+	Worker          *kick.WorkerObservation
 	DecisionPending bool
+	// ActionGroup names what the notice asks for. An opening asks once for all
+	// its notices of a group; one without a group always asks.
+	ActionGroup string
 	// Shown runs once the message is stored.
 	Shown func()
 }
@@ -38,7 +44,7 @@ func (m *Service) PresentOwed(kind owedresults.Kind, present OwedPresenter) {
 }
 
 // SetOwedResults sets the database holding the owed rows.
-func (m *Service) SetOwedResults(conn db.DBTX) { m.owed = conn }
+func (m *Service) SetOwedResults(database *sql.DB) { m.owed = database }
 
 // JobOwed reports whether the session was ever owed the job's result.
 func (m *Service) JobOwed(ctx context.Context, sessionID, jobID string) (bool, error) {
@@ -53,7 +59,36 @@ func (m *Service) OwedRows(ctx context.Context, sessionID string) ([]owedresults
 	if m == nil || m.owed == nil {
 		return nil, nil
 	}
-	rows, err := owedresults.Open(ctx, m.owed, sessionID)
+	return m.owedRows(ctx, m.owed, sessionID)
+}
+
+// OwedStandings lists the rows of OwedRows with what each finished worker result
+// among them asks of the session, read from one state of the store.
+func (m *Service) OwedStandings(ctx context.Context, sessionID string) ([]owedresults.Row, map[string]workeroutcomes.ResultStanding, error) {
+	if m == nil || m.owed == nil {
+		return nil, nil, nil
+	}
+	tx, err := m.owed.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := m.owedRows(ctx, tx, sessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var jobs []string
+	for _, row := range rows {
+		if row.Kind == owedresults.KindWorkerResult {
+			jobs = append(jobs, row.SourceID)
+		}
+	}
+	standings, err := workeroutcomes.ResultStandings(ctx, tx, jobs)
+	return rows, standings, err
+}
+
+func (m *Service) owedRows(ctx context.Context, conn db.DBTX, sessionID string) ([]owedresults.Row, error) {
+	rows, err := owedresults.Open(ctx, conn, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -131,6 +166,7 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []owedEntry, live kick.CoordinatorKickRenderContext) error {
 	msgs := make([]api.Message, 0, len(entries))
 	var shown []func()
+	asked := map[string]bool{}
 	for _, entry := range entries {
 		notice, err := m.presenters[entry.row.Kind](ctx, sessionID, entry.row)
 		if err != nil {
@@ -144,12 +180,16 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []ow
 			notice.Envelope.Vars = vars
 		}
 		view := live
-		view.CompletedResult, view.DecisionPending = notice.Result, notice.DecisionPending
-		text, err := m.anchors.Render(ctx, sessionID, notice.Anchor, notice.Envelope, view)
+		view.CompletedResult, view.DecisionPending, view.ObservedWorker = notice.Result, notice.DecisionPending, notice.Worker
+		view.SuppressGroupAction = asked[notice.ActionGroup]
+		asked[notice.ActionGroup] = notice.ActionGroup != ""
+		rendered, err := m.anchors.Render(ctx, sessionID, notice.Anchor, notice.Envelope, view)
 		if err != nil {
 			return fmt.Errorf("render owed %s %s: %w", entry.row.Kind, entry.row.SourceID, err)
 		}
-		msgs = append(msgs, hostKickMessage(uuid.NewString(), notice.Anchor.String(), text, time.Now().UTC()))
+		msg := hostKickMessage(uuid.NewString(), notice.Anchor.String(), rendered.Text, rendered.Parts, time.Now().UTC())
+		msg.WorkerID = notice.WorkerJob
+		msgs = append(msgs, msg)
 		if notice.Shown != nil {
 			shown = append(shown, notice.Shown)
 		}

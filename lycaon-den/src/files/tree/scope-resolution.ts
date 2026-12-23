@@ -6,6 +6,7 @@ import type {
   SourceWalkEffect,
   SourceWalkFile,
 } from "../../api/types.ts";
+import { SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceRangeTarget } from "../../api/http-capabilities/source-history.ts";
 import {
@@ -172,7 +173,7 @@ function indexFiles(files: readonly SourceWalkFile[]): {
     const tip = f.tip;
     // A mark promises a baseline comparison for this file-specific range.
     if (!f.commit && !entry?.id.trim()) continue;
-    if (!f.commit && tip.state === "content" && !tip.sha256?.trim()) continue;
+    if (!f.commit && tip.state === SOURCE_TIP_STATE.CONTENT && !tip.sha256?.trim()) continue;
     const key = fileKey(f.root_id, f.path);
     const entryOp = f.commit?.op ?? entry?.op ?? "write";
     paths.add(key);
@@ -183,7 +184,7 @@ function indexFiles(files: readonly SourceWalkFile[]): {
       entryEffectId: entry?.id ?? "",
       commit: f.commit,
     });
-    if (tip.state === "absent") deleted.add(key);
+    if (tip.state === SOURCE_TIP_STATE.ABSENT) deleted.add(key);
     // A deleted outcome takes precedence over an added entry.
     else if (entryOp === "create") added.add(key);
   }

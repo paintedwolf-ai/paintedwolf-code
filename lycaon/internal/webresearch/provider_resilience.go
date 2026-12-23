@@ -82,13 +82,7 @@ func isHardProviderFailure(out providerOutcome) bool {
 	if out.ok {
 		return false
 	}
-	switch out.reason {
-	case "timeout", "parse_error", string(ErrorUnavailable):
-		// Rejections, limits, pacing and cancellation do not affect health.
-		return true
-	default:
-		return false
-	}
+	return out.reason.hardFailure()
 }
 
 type healthWrappedProvider struct {
@@ -106,7 +100,7 @@ func (p *healthWrappedProvider) Search(ctx context.Context, s Settings, query st
 	if p.health != nil && p.health.isOpen() {
 		return providerOutcome{
 			providerID: p.inner.ID(),
-			reason:     "down",
+			reason:     ReasonDown,
 			detail:     "provider temporarily skipped after repeated failures",
 		}
 	}
@@ -251,7 +245,7 @@ func (p *queryBackoffProvider) Search(ctx context.Context, s Settings, query str
 			return out
 		}
 	}
-	return providerOutcome{providerID: p.ID(), ok: true, reason: "ok", hits: nil}
+	return providerOutcome{providerID: p.ID(), ok: true, reason: ReasonOK, hits: nil}
 }
 
 // backoffQueryVariants returns the query followed by progressively shorter

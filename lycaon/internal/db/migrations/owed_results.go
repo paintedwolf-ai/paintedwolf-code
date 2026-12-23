@@ -11,8 +11,8 @@ import (
 //go:embed owed_results.sql
 var owedResultsSQL []byte
 
-// OwedResults adds the results a session has not been shown, what stopped a
-// turn, and who canceled a worker job.
+// OwedResults adds the results a session has not been shown and what stopped a
+// turn.
 func OwedResults() Part {
 	return Part{
 		Source: owedResultsSQL,
