@@ -188,7 +188,17 @@ func recoveredParentCheckpointIDs(services *layeredServices, branchRoot, jobID s
 	}
 	if services != nil && jobID != "" {
 		if j, err := services.recovery.LoadWorkerJournal(jobID); err == nil && len(j.ParentCheckpointIDs) > 0 {
-			return append([]string(nil), j.ParentCheckpointIDs...)
+			store := services.recovery.CheckpointStore()
+			var external []string
+			for _, id := range j.ParentCheckpointIDs {
+				if store != nil {
+					if m, mErr := store.LoadManifest(id); mErr == nil && m.WorkerID == jobID {
+						continue
+					}
+				}
+				external = append(external, id)
+			}
+			return external
 		}
 	}
 	return nil

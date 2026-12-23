@@ -28,17 +28,16 @@ func (s *SQLStore) InsertTask(ctx context.Context, task api.WorkerTask) error {
 		task.ID = uuid.NewString()
 	}
 	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
-		if err := insertTask(ctx, q, task); err != nil {
-			return err
-		}
-		if err := questionledgers.RecordTaskStartedTx(ctx, tx, "worker", task.ID); err != nil {
+		if err := insertTask(ctx, tx, q, task, false); err != nil {
 			return err
 		}
 		return s.emitJobTx(ctx, tx, task.ID)
 	})
 }
 
-func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) error {
+// insertTask stores a job with its prerequisites and records where the event
+// ledger stood when it started.
+func insertTask(ctx context.Context, tx *sql.Tx, queries *db.Queries, task api.WorkerTask, allowEmptyPrompt bool) error {
 	if task.ID == "" {
 		task.ID = uuid.NewString()
 	}
@@ -51,7 +50,7 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 			return err
 		}
 	}
-	if err := normalizeWorkerInstructions(&task); err != nil {
+	if err := normalizeWorkerInstructions(&task, allowEmptyPrompt); err != nil {
 		return err
 	}
 	if task.CreatedAt.IsZero() {
@@ -132,7 +131,7 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 			return err
 		}
 	}
-	return nil
+	return questionledgers.RecordTaskStartedTx(ctx, tx, "worker", task.ID)
 }
 
 func workerJobCount(n int) sql.NullInt64 {

@@ -39,7 +39,7 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 	if err := deps.Queue.ReleaseAdmitted(ctx, prior.ID); err != nil {
 		return "", true, err
 	}
-	out, err := taskEnqueueOutput(tctx, scope, *prior, name)
+	out, err := taskEnqueueOutput(tctx, scope, *prior, name, "")
 	return out, true, err
 }
 
@@ -202,6 +202,9 @@ func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 		}
 	}
 	if _, err := deps.WorkerRecords.AdmitRound(ctx, actor, taskWorkerOp(tctx, "round"), receipt.WorkerID, spec); err != nil {
+		if workerrecords.AdmissionRefused(err) {
+			err = errors.Join(err, deps.Queue.Cancel(context.WithoutCancel(ctx), task.ID, nil))
+		}
 		return "", err
 	}
 	return receipt.Name, nil

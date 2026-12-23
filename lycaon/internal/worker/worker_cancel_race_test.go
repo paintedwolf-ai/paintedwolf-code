@@ -1155,6 +1155,7 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 			Agents:     prompts.AgentMutationCapable,
 			WakeParked: func(context.Context, string) error { return nil },
 			Release:    services.Queue.ReleaseAdmitted,
+			Cancel:     services.Queue.Cancel,
 		}
 		reg := tools.NewDefaultRegistry()
 		testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{

@@ -23,14 +23,14 @@ func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claime
 			task = loaded
 		}
 	}
-	layeredDiverges, layeredHandled := hasLayeredOverlayDivergence(ctx, task)
+	layeredDiverges, hasPrevCP, layeredHandled := hasLayeredOverlayDivergence(ctx, task)
 	switch {
 	case api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) == api.WorkerSummaryStatusNeedsDecision:
 		return task, "", false
 	case layeredHandled && layeredDiverges:
 		return task, api.WorkerMergeStatusPending, false
 	case layeredHandled:
-		return task, api.WorkerMergeStatusAborted, true
+		return task, api.WorkerMergeStatusAborted, !hasPrevCP
 	case session.OverlayAwaitingPromote(ctx, task):
 		return task, api.WorkerMergeStatusPending, false
 	case b.overlayDivergesFromProject(ctx, task):
@@ -67,6 +67,31 @@ func (b *BranchService) keptCheckpoint(ctx context.Context, task *api.WorkerTask
 		}
 	}
 	return checkpointID
+}
+
+// recordStoppedChanges makes a stopped round's report list the files that round
+// changed. Its workspace also holds the worker's earlier unlanded files.
+func (b *BranchService) recordStoppedChanges(ctx context.Context, task *api.WorkerTask, kept string, result *api.WorkerResult) {
+	if result == nil || result.ChangeReport == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
+		return
+	}
+	var changed []string
+	if kept == "" {
+		hasChanges, _, handled, err := workspace.HasBranchChangesSinceCheckpoint(ctx, task.WorkspaceRoot)
+		if err != nil || !handled || hasChanges {
+			return
+		}
+	} else {
+		var err error
+		if changed, err = session.CheckpointChangedPaths(task, b.rootRefs(ctx, task), kept); err != nil {
+			workerWorkspaceLog.Warn("stopped round's report kept the workspace comparison", "job_id", task.ID, "checkpoint_id", kept, "error", err)
+			return
+		}
+	}
+	before := cancellationChanges(*result.ChangeReport)
+	result.ChangeReport.ChangedPaths = changed
+	result.ChangeReport.WorkspaceDirty = len(changed) > 0
+	result.Summary = strings.Replace(result.Summary, before, cancellationChanges(*result.ChangeReport), 1)
 }
 
 type branchCompletion struct {

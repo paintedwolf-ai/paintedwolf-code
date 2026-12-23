@@ -2,7 +2,6 @@ package inject
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -310,10 +309,10 @@ func BuildWorkerLegInjectData(ctx WorkerLegContext) WorkerLegInjectData {
 
 // WorkerLegInjectToMap converts the DTO for pongo2 render.
 func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
-	partial := []string{}
+	var partial []CutList
 	checklistRows, omitted := boundWorkerRows(data.Checklist)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("checklist", omitted))
+		partial = append(partial, CutList{List: CutListChecklist, Shown: len(checklistRows), Omitted: omitted})
 	}
 	checklist := make([]map[string]any, len(checklistRows))
 	for i, item := range checklistRows {
@@ -324,7 +323,7 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 	}
 	siblingRows, omitted := boundWorkerRows(data.SiblingNotes)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("peer findings", omitted))
+		partial = append(partial, CutList{List: CutListSiblingNotes, Shown: len(siblingRows), Omitted: omitted})
 	}
 	siblingNotes := make([]map[string]any, len(siblingRows))
 	for i, note := range siblingRows {
@@ -337,7 +336,7 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 	}
 	reservedRows, omitted := boundWorkerRows(data.ReservedPaths)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("reserved paths", omitted))
+		partial = append(partial, CutList{List: CutListReservedPaths, Shown: len(reservedRows), Omitted: omitted})
 	}
 	reservedPaths := make([]map[string]any, len(reservedRows))
 	for i, hold := range reservedRows {
@@ -349,23 +348,23 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 	}
 	failedLeaves, omitted := boundWorkerRows(data.FailedLeaves)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("failed leaves", omitted))
+		partial = append(partial, CutList{List: CutListFailedLeaves, Shown: len(failedLeaves), Omitted: omitted})
 	}
 	completionCriteria, omitted := boundWorkerRows(data.CompletionCriteria)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("completion criteria", omitted))
+		partial = append(partial, CutList{List: CutListCompletionCriteria, Shown: len(completionCriteria), Omitted: omitted})
 	}
 	allowedTools, omitted := boundWorkerRows(data.AllowedTools)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("allowed tools", omitted))
+		partial = append(partial, CutList{List: CutListAllowedTools, Shown: len(allowedTools), Omitted: omitted})
 	}
 	scanDigest, omitted := boundWorkerRows(data.ScanDigest)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("scan digest", omitted))
+		partial = append(partial, CutList{List: CutListScanDigest, Shown: len(scanDigest), Omitted: omitted})
 	}
 	layoutTopLevel, omitted := boundWorkerRows(data.LayoutTopLevel)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("layout entries", omitted))
+		partial = append(partial, CutList{List: CutListLayoutTopLevel, Shown: len(layoutTopLevel), Omitted: omitted})
 	}
 	return map[string]any{
 		"review_handle":       data.ReviewHandle,
@@ -388,7 +387,7 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 		"sibling_notes":       siblingNotes,
 		"reserved_paths":      reservedPaths,
 		"layout_top_level":    layoutTopLevel,
-		"partial_collections": partial,
+		"partial_collections": cutListRows(partial),
 	}
 }
 
@@ -397,8 +396,4 @@ func boundWorkerRows[T any](rows []T) ([]T, int) {
 		return rows, 0
 	}
 	return rows[:pongoplain.MaxCollectionItems], len(rows) - pongoplain.MaxCollectionItems
-}
-
-func workerOmission(name string, count int) string {
-	return name + " (" + strconv.Itoa(count) + " omitted)"
 }
