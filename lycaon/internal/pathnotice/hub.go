@@ -29,7 +29,7 @@ type entry struct {
 	sets  map[*Set]struct{}
 }
 
-func (h *hub) arm(s *Set, path string, info fs.FileInfo) error {
+func (h *hub) arm(s *Set, path string, info fs.FileInfo) (added bool, err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	e := h.entries[path]
@@ -44,17 +44,17 @@ func (h *hub) arm(s *Set, path string, info fs.FileInfo) error {
 		e = nil
 	}
 	if e == nil {
-		if len(h.entries) >= s.use.limit() {
-			return ErrLimit
+		if len(h.entries) >= Limit {
+			return false, ErrLimit
 		}
-		var err error
 		if e, err = h.open(path); err != nil {
-			return err
+			return false, err
 		}
 	}
+	_, followed := e.sets[s]
 	e.sets[s] = struct{}{}
 	s.paths[path] = s.round
-	return nil
+	return !followed, nil
 }
 
 func (h *hub) open(path string) (*entry, error) {
