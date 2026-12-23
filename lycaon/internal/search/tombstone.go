@@ -16,7 +16,10 @@ func TombstoneRemovedResults(ctx context.Context, tx *sql.Tx, sessionID string, 
 		), removed AS (
 			SELECT handle, ts FROM listed UNION
 			SELECT er.handle, listed.ts FROM evidence_records er JOIN listed ON json_extract(er.line_ranges,'$.minted_with') = listed.handle
-			WHERE er.session_id = ?1
+			WHERE er.session_id = ?1 UNION
+			SELECT er.handle, m.ts FROM messages m JOIN evidence_records er ON er.session_id = m.session_id
+				AND json_extract(er.line_ranges,'$.held_call') = json_extract(NULLIF(m.tool_result_json,''),'$.process.handle')
+			WHERE m.session_id = ?1 AND m.ord >= ?2 AND m.role = 'tool'
 		) `
 	if _, err := tx.ExecContext(ctx, removed+`DELETE FROM evidence_index
 		WHERE session_id = ?1 AND source = 'tool' AND handle IN (SELECT handle FROM removed)`, sessionID, ord); err != nil {

@@ -27,6 +27,7 @@ type observation struct {
 	sha, rootID, agentType, workerID       string
 	legID, runID, messageID, createdAt     string
 	outcome, code                          string
+	heldCall, mintedWith                   string
 	exitCode                               sql.NullInt64
 
 	untrusted, truncated, verified bool
@@ -41,7 +42,7 @@ func (o observation) resolution() string {
 		return resolutionAvailable
 	case o.removed:
 		return resolutionRemoved
-	case o.hostMade:
+	case o.hostMade, o.heldCall != "":
 		return resolutionAvailable
 	default:
 		return resolutionUnknown
@@ -76,7 +77,8 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 			COALESCE(held.workflow_run_id, r.worker_run_id, ''), COALESCE(held.id,''), COALESCE(held.ts, p.ts, ''),
 			COALESCE(json_extract(held.result,'$.outcome'),''), COALESCE(json_extract(held.result,'$.codes[0]'),''),
 			json_extract(held.result,'$.command_program.status_code'),
-			r.marks_untrusted, r.truncated, COALESCE(p.removed,0), COALESCE(p.verified,0)
+			r.marks_untrusted, r.truncated, COALESCE(p.removed,0), COALESCE(p.verified,0),
+			COALESCE(json_extract(r.line_ranges,'$.held_call'),''), COALESCE(json_extract(r.line_ranges,'$.minted_with'),'')
 		FROM recorded r
 		LEFT JOIN held ON held.session_id = r.session_id AND held.handle = r.delivered_as
 		LEFT JOIN projected p ON p.session_id = r.session_id AND p.handle = r.delivered_as
@@ -94,7 +96,8 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 		var o observation
 		if err := rows.Scan(&o.handle, &o.sessionID, &o.projectID, &o.kind, &o.fidelity, &o.tool, &o.path, &o.url, &o.spans,
 			&o.sha, &o.rootID, &o.agentType, &o.workerID, &o.legID, &o.runID, &o.messageID, &o.createdAt,
-			&o.outcome, &o.code, &o.exitCode, &o.untrusted, &o.truncated, &o.removed, &o.verified); err != nil {
+			&o.outcome, &o.code, &o.exitCode, &o.untrusted, &o.truncated, &o.removed, &o.verified,
+			&o.heldCall, &o.mintedWith); err != nil {
 			return nil, fmt.Errorf("read recorded result: %w", err)
 		}
 		// A secret exposure marks the session; it is not a result.
@@ -104,7 +107,10 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 		o.hostMade = hostKinds[o.kind] || evidence.IsUntrustedLedgerMarker(o.handle)
 		out = append(out, o)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read recorded results: %w", err)
+	}
+	return r.settledOnly(ctx, out)
 }
 
 // bodyWithheld reports a result whose text covers a root this caller cannot see.

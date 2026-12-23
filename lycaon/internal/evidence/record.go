@@ -14,8 +14,11 @@ type Record struct {
 	// MintedWith is the handle on the message that delivered this record, when
 	// one result was recorded under several handles.
 	MintedWith string `json:"-"`
-	Kind       string
-	Shape      string // evidence shape id (file_region, url, …)
+	// HeldCall is the held call that settled with this result, which no message
+	// delivered.
+	HeldCall string `json:"-"`
+	Kind     string
+	Shape    string // evidence shape id (file_region, url, …)
 	// Fidelity describes capture quality, independent of content trust.
 	Fidelity   string
 	SourceTool string // registry tool name that produced this record

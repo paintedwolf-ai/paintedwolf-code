@@ -228,16 +228,26 @@ func loadCommitLedgers(ctx context.Context, q *db.Queries, sessionID string, roo
 
 // CommitEvidenceToolResult persists the observation and updates file bindings.
 func (ev *sqlEvidence) CommitEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) (string, string, error) {
-	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, "")
+	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, resultSource{})
 }
 
 // CommitVisualEvidenceToolResult also stamps the minted handle onto the
 // result's stored artifact in the same transaction.
 func (ev *sqlEvidence) CommitVisualEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
-	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, strings.TrimSpace(artifactID))
+	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, resultSource{artifactID: strings.TrimSpace(artifactID)})
 }
 
-func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
+// CommitHeldToolResult records what a held call settled with.
+func (ev *sqlEvidence) CommitHeldToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, heldCall string) (string, error) {
+	handle, _, err := commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, resultSource{heldCall: heldCall})
+	return handle, err
+}
+
+// resultSource is what a result has beside its content.
+type resultSource struct{ artifactID, heldCall string }
+
+func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, projectDir, toolName string, args map[string]any, content string, source resultSource) (string, string, error) {
+	artifactID := source.artifactID
 	if err := ctx.Err(); err != nil {
 		return "", content, err
 	}
@@ -260,7 +270,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 		return "", content, nil
 	}
 	rec.SourceTool = strings.TrimSpace(toolName)
-	rec.ArtifactID = artifactID
+	rec.ArtifactID, rec.HeldCall = artifactID, source.heldCall
 	if artifactID != "" && s.artifacts == nil {
 		return "", content, fmt.Errorf("bind %s evidence to artifact %s: artifact records not configured", toolName, artifactID)
 	}
@@ -316,7 +326,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 			}
 		}
 		for i := range highlightRecs {
-			highlightRecs[i].MintedWith = handle
+			highlightRecs[i].MintedWith, highlightRecs[i].HeldCall = handle, source.heldCall
 			evidence.StampDisplayKeys(roots, &highlightRecs[i])
 			hPaths := evidence.ContentPathsForRecord(highlightRecs[i])
 			if len(hPaths) == 0 && highlightRecs[i].Path != "" {

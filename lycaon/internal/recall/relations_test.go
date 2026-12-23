@@ -1,6 +1,7 @@
 package recall_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,9 +9,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -319,5 +322,175 @@ func TestPartsKeepCallIdentity(t *testing.T) {
 	delete(before, "c1")
 	if text != "working" || !maps.Equal(before, after) {
 		t.Errorf("after the drop, parts = %q, %v, want %v", text, after, before)
+	}
+}
+
+func heldStart(handle, sessionID string) processruns.Start {
+	return processruns.Start{
+		Handle: handle, SessionID: sessionID, Kind: processruns.KindHeldCall, Tool: "grep",
+		Command: "grep", StartedAt: time.Now(), Running: true,
+	}
+}
+
+func processStore(tr *transcript, boot string) *processruns.Store {
+	return processruns.New(tr.db, boot, func(_ context.Context, start processruns.Start) string { return start.Command })
+}
+
+func (tr *transcript) held(t *testing.T, readers *recordrelations.Readers) (map[string]recordrelations.HeldCallsRow, []recordrelations.Incomplete) {
+	t.Helper()
+	rows, gaps, err := readers.HeldCalls(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "read held calls", err)
+	out := map[string]recordrelations.HeldCallsRow{}
+	for _, row := range rows {
+		out[row.HeldId] = row
+	}
+	return out, gaps
+}
+
+func start(t *testing.T, runs *processruns.Store, handle, sessionID string) processruns.Run {
+	t.Helper()
+	run, err := runs.Start(t.Context(), heldStart(handle, sessionID))
+	testutil.FailErr(t, "start "+handle, err)
+	return run
+}
+
+func end(t *testing.T, runs *processruns.Store, run processruns.Run, end processruns.End) {
+	t.Helper()
+	end.At = time.Now()
+	_, err := runs.End(t.Context(), run, end)
+	testutil.FailErr(t, "end "+run.Handle, err)
+}
+
+// A held call's state, its report and the body of its result come from the
+// records of its start, its end and the result it left.
+func TestHeldCallsNameTheirRecordedResult(t *testing.T) {
+	tr := newTranscript(t)
+	runs := processStore(tr, "boot-1")
+	const body = "notes.txt:1:first\nnotes.txt:2:second"
+
+	start(t, runs, "held-running", coordinatorSession)
+	stopped := start(t, runs, "held-stopped", coordinatorSession)
+	end(t, runs, stopped, processruns.Stopped(processruns.ReasonStoppedByAgent))
+	refused := start(t, runs, "held-refused", coordinatorSession)
+	refusal := processruns.Exited(false)
+	refusal.RejectionCodes = []string{"SURVEY_GLOB_INVALID"}
+	end(t, runs, refused, refusal)
+	done := start(t, runs, "held-done", coordinatorSession)
+	result, err := tr.st.Evidence.CommitHeldToolResult(t.Context(), coordinatorSession, tr.dataDir, "grep", map[string]any{"path": "notes.txt"}, body, "held-done")
+	testutil.FailErr(t, "record held result", err)
+	if row, _ := tr.held(t, tr.readers); row["held-done"].State != "running" || row["held-done"].ResultHandle != nil {
+		t.Errorf("a call whose end is not recorded reads as %+v", row["held-done"])
+	}
+	if len(tr.observations(t, map[string]any{"handle_id": result})) != 0 {
+		t.Error("the result was readable before its call ended")
+	}
+	end(t, runs, done, processruns.Exited(true))
+	start(t, runs, "held-worker", workerSession)
+
+	rows, gaps := tr.held(t, tr.readers)
+	got := map[string]string{}
+	for id, row := range rows {
+		got[id] = fmt.Sprint(row.State, " ", deref(row.Outcome), " ", deref(row.RejectionCodes), " ", row.Stopped, " ", row.SettledAt != nil, " ", deref(row.ResultHandle))
+	}
+	want := map[string]string{
+		"held-running": "running   0 false ",
+		"held-stopped": "stopped canceled  1 true ",
+		"held-refused": `settled failed ["SURVEY_GLOB_INVALID"] 0 true `,
+		"held-done":    "settled succeeded  0 true " + result,
+	}
+	if !maps.Equal(got, want) || len(gaps) != 0 {
+		t.Errorf("held calls = %q, gaps %v, want %q", got, gaps, want)
+	}
+	text, _ := tr.lines(t, result)
+	if len(text) == 0 {
+		t.Error("the named result has no lines")
+	}
+	observed := tr.observations(t, map[string]any{"handle_id": result})[coordinatorSession+"/"+result]
+	if observed.Status != string(api.ToolResultOutcomeCompleted) || observed.CreatedAt != *rows["held-done"].SettledAt {
+		t.Errorf("recorded result = %+v, want the call's end", observed)
+	}
+
+	// The body is authorized on its own: another reader of the session sees the
+	// state and no body.
+	_, err = tr.db.ExecContext(t.Context(), `UPDATE evidence_records SET root_id = 'hidden' WHERE handle = ?`, result)
+	testutil.FailErr(t, "move result to a hidden root", err)
+	narrow := tr.bind(recordrelations.Topology{SessionID: coordinatorSession, VisibleRoots: map[string]bool{"seen": true}})
+	rows, gaps = tr.held(t, narrow)
+	if row := rows["held-done"]; row.State != "settled" || deref(row.Outcome) != "succeeded" || row.ResultHandle != nil || len(gaps) != 1 {
+		t.Errorf("state without the body = %+v, gaps %v", row, gaps)
+	}
+	lines, _, err := narrow.ObservationLines(t.Context(), recordrelations.Request{Equal: map[string]any{"handle_id": result, "session_id": coordinatorSession}})
+	testutil.FailErr(t, "read hidden lines", err)
+	if len(lines) != 0 {
+		t.Error("a hidden root's body was returned")
+	}
+
+	// Control: without its record the finished call reports the missing result.
+	_, err = tr.db.ExecContext(t.Context(), `DELETE FROM evidence_records WHERE handle = ?`, result)
+	testutil.FailErr(t, "drop result", err)
+	if _, gaps = tr.held(t, tr.readers); len(gaps) != 1 || gaps[0].Subject != "held-done" {
+		t.Errorf("control: gaps = %v", gaps)
+	}
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// A read neither waits for a running call nor ends it, and a restart loses the
+// call once.
+func TestHeldCallIsLostOnce(t *testing.T) {
+	tr := newTranscript(t)
+	first := processStore(tr, "boot-1")
+	run := start(t, first, "held-open", coordinatorSession)
+	for range 2 {
+		if rows, _ := tr.held(t, tr.readers); rows["held-open"].State != "running" {
+			t.Fatalf("running call = %+v", rows["held-open"])
+		}
+	}
+	var settled string
+	for boot := 2; boot <= 3; boot++ {
+		testutil.FailErr(t, "restart", processStore(tr, fmt.Sprint("boot-", boot)).RecoverLost(t.Context()))
+		rows, _ := tr.held(t, tr.readers)
+		row := rows["held-open"]
+		if row.State != "lost" || deref(row.Outcome) != "lost" || row.ResultHandle != nil || row.SettledAt == nil {
+			t.Fatalf("after boot %d = %+v", boot, row)
+		}
+		if settled != "" && *row.SettledAt != settled {
+			t.Errorf("boot %d ended the call again", boot)
+		}
+		settled = *row.SettledAt
+	}
+	end(t, first, run, processruns.Exited(true))
+	if rows, _ := tr.held(t, tr.readers); rows["held-open"].State != "lost" {
+		t.Errorf("a late report changed the lost call: %+v", rows["held-open"])
+	}
+}
+
+// Removing the message that holds the call removes the result it left.
+func TestRewindRemovesHeldResult(t *testing.T) {
+	tr := newTranscript(t)
+	runs := processStore(tr, "boot-1")
+	anchor := api.Message{ID: uuid.NewString(), Role: api.MessageRoleUser, Content: "look"}
+	testutil.FailErr(t, "append prompt", tr.st.Transcript.AppendMessages(t.Context(), coordinatorSession, anchor))
+	run := start(t, runs, "held-rewound", coordinatorSession)
+	testutil.FailErr(t, "append call", tr.st.Transcript.AppendMessages(t.Context(), coordinatorSession, api.Message{
+		ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "running",
+		ToolResult: &api.ToolResult{Tool: "grep", ToolCallID: uuid.NewString(), Content: "running", Outcome: api.ToolResultOutcomeCompleted,
+			Process: &api.ToolProcessHandle{Handle: "held-rewound", Running: true}},
+	}))
+	result, err := tr.st.Evidence.CommitHeldToolResult(t.Context(), coordinatorSession, tr.dataDir, "grep", map[string]any{"path": "notes.txt"}, "notes.txt:1:first", "held-rewound")
+	testutil.FailErr(t, "record held result", err)
+	end(t, runs, run, processruns.Exited(true))
+	key := coordinatorSession + "/" + result
+	if row := tr.observations(t, nil)[key]; row.Resolution != "available" {
+		t.Fatalf("before the rewind = %+v", row)
+	}
+	tr.rewind(t, anchor.ID)
+	if row := tr.observations(t, nil)[key]; row.Resolution != "removed" || row.Complete != 0 {
+		t.Errorf("after the rewind = %+v", row)
 	}
 }

@@ -54,6 +54,9 @@ func (l *toolBatch) runHeldToolCall(
 		DisplayTitle: title,
 		ProjectID:    sess.ProjectID, SessionID: sess.ID, ToolCallID: tc.ID, Tool: tc.Name,
 		ArgsDigest: held.argsDigest, Budget: l.heldCallBudget(),
+		Record: func(ctx context.Context, handle string) error {
+			return l.recordHeldResult(ctx, sess, tc, handle, settled)
+		},
 	}, func(runCtx context.Context) heldcall.Settled {
 		settled = held.run(runCtx)
 		return heldSettled(tc.Name, settled)
@@ -65,6 +68,16 @@ func (l *toolBatch) runHeldToolCall(
 		return settled
 	}
 	return heldRunning(tc.Name, outcome, held)
+}
+
+// recordHeldResult stores what a held call settled with as an ordinary recorded
+// result, under the same policy as one a message delivers.
+func (l *toolBatch) recordHeldResult(ctx context.Context, sess *api.Session, tc api.ToolCall, handle string, settled toolInvocation) error {
+	if l.Tools.Deps.CommitHeldToolResult == nil || !toolEvidenceEligible(settled, tc.Name, tc.Args) {
+		return nil
+	}
+	stored := l.Projection.projectToolResultForStorage(ctx, settled.content, tc.Args)
+	return l.Tools.Deps.CommitHeldToolResult(ctx, sess, handle, tc.Name, stored.args, stored.content)
 }
 
 func (l *toolBatch) heldCallBudget() time.Duration {

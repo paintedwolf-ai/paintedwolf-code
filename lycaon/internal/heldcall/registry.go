@@ -66,6 +66,9 @@ type Spec struct {
 	ToolCallID   string
 	Tool         string
 	ArgsDigest   string
+	// Record stores the result of a held call that completed, before its end is
+	// recorded, so a call that reads as settled has its result. May be nil.
+	Record func(ctx context.Context, handle string) error
 	// Budget is how long the caller waits before the call is held.
 	Budget time.Duration
 }
@@ -110,6 +113,7 @@ type StopResult struct {
 
 type call struct {
 	displayTitle string
+	record       func(ctx context.Context, handle string) error
 	handle       string
 	tool         string
 	toolCallID   string
@@ -217,8 +221,8 @@ func (r *Registry) start(ctx context.Context, spec Spec, fn Func) (*call, error)
 	}
 	opCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	c := &call{
-		displayTitle: spec.DisplayTitle,
-		handle:       "held-" + uuid.NewString(), tool: spec.Tool, toolCallID: spec.ToolCallID,
+		displayTitle: spec.DisplayTitle, record: spec.Record,
+		handle: "held-" + uuid.NewString(), tool: spec.Tool, toolCallID: spec.ToolCallID,
 		projectID: spec.ProjectID, digest: spec.ArgsDigest, started: r.now(),
 		cancel: cancel, done: make(chan struct{}),
 	}
@@ -269,6 +273,11 @@ func (r *Registry) settleHeld(ctx context.Context, sessionID string, c *call, re
 		return false
 	}
 	completed := result.Outcome == api.ToolResultOutcomeCompleted
+	if completed && c.record != nil {
+		if err := c.record(context.WithoutCancel(ctx), c.handle); err != nil {
+			slog.ErrorContext(ctx, "record held call result", "session_id", sessionID, "handle", c.handle, "err", err)
+		}
+	}
 	end := processruns.Exited(completed)
 	if stopReason != "" && !completed {
 		end = processruns.Stopped(stopReason)

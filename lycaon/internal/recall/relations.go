@@ -18,6 +18,8 @@ import (
 type RelationCaller struct {
 	ProjectID string
 	Topology  recordrelations.Topology
+	// Stopping reports a held call that was asked to stop and still runs. May be nil.
+	Stopping func(heldID string) bool
 }
 
 type relationReader struct {
@@ -35,6 +37,7 @@ func (s *Service) BindRelations(readers *recordrelations.Readers, caller Relatio
 	readers.MessageParts = r.messageParts
 	readers.Observations = recordrelations.CompleteReader(r.observations)
 	readers.ObservationLines = r.observationLines
+	readers.HeldCalls = r.heldCalls
 }
 
 func (s *Service) beginRead(ctx context.Context) (*sql.Tx, error) {
