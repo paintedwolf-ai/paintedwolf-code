@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
@@ -523,6 +524,8 @@ type TempLayoutConfig struct {
 type ToolResponse struct {
 	Workspace                WorkspaceUsage                           `json:"workspace"`
 	Databases                *DatabaseSettlement                      `json:"databases,omitempty"`
+	Untrusted                bool                                     `json:"untrusted,omitempty"`
+	CopyRefused              *shell.CopyRefusedError                  `json:"-"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	OutsidePaths             *pythonruntime.OutsidePathSummary        `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
@@ -827,14 +830,33 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		AdmissionEvidence:  memAdm,
 		DocumentEvidence:   memDoc,
 	}
-	if workspace != nil {
-		resp.Workspace = workspace.session.usage
-		resp.Databases = workspace.databases
-	} else if fileOnly != nil && fileOnly.decision != nil {
+	applyWorkspaceOutcome(resp, workspace)
+	if workspace == nil && fileOnly != nil && fileOnly.decision != nil {
 		resp.Databases = fileOnly.decision.ToDatabaseSettlement()
 	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
+}
+
+// applyWorkspaceOutcome projects the invocation's workspace session usage,
+// untrusted-output mark, and any latched copy refusal onto ToolResponse.
+func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
+	if resp == nil || workspace == nil {
+		return
+	}
+	resp.Workspace = workspace.session.usage
+	resp.Databases = workspace.databases
+	resp.Untrusted = workspace.session.copyState.Untrusted()
+	if ref, refused := workspace.session.copyState.Refused(); refused {
+		resp.CopyRefused = ref
+		resp.CleanCompletion = false
+		if resp.Stop == nil {
+			resp.Stop = &pythonruntime.TerminalStop{
+				Code:   policycode.CommandRecordsCopyRefused,
+				Reason: ref.Error(),
+			}
+		}
+	}
 }
 
 func (s *Service) newDurableExecutionID() string {
@@ -878,12 +900,13 @@ func buildWorkspaceMounts(overlay *pythondocuments.OverlayAdapter, rootSpecs []p
 	for _, rs := range rootSpecs {
 		if strings.HasPrefix(rs.GuestPath, "/") {
 			mounts = append(mounts, pythonruntime.MountSpec{
-				GuestPath: rs.GuestPath,
-				Namespace: pythonruntime.NamespaceWorkspace,
-				RootID:    rs.ID,
-				Branch:    rs.Branch,
-				Adapter:   overlay.ForRoot(rs.ID, rs.Branch),
-				ReadOnly:  rs.ReadOnly,
+				GuestPath:   rs.GuestPath,
+				Namespace:   pythonruntime.NamespaceWorkspace,
+				RootID:      rs.ID,
+				Branch:      rs.Branch,
+				Adapter:     overlay.ForRoot(rs.ID, rs.Branch),
+				ReadOnly:    rs.ReadOnly,
+				Materialize: rs.Materialize,
 			})
 		}
 	}

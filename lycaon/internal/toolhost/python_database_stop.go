@@ -75,7 +75,7 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement, fileRep
 		data["database_uncertain"] = true
 		stop = policycode.CommandDatabaseStateUnverified
 	case portablepython.DatabasePublished, portablepython.DatabaseOverlayPending:
-		stop = classifyDatabaseKind(data, shell.ErrorKind(reason))
+		stop = classifyDatabaseKind(data, shell.ErrorKind(reason), nil)
 	case portablepython.DatabaseRefused:
 		stop = classifyRefusedSettlement(data, reason, settlementReviewPending(ds))
 	}
@@ -187,5 +187,5 @@ func classifyRefusedSettlement(data map[string]any, reason string, reviewPending
 		}
 		return policycode.CommandDatabaseStopped
 	}
-	return classifyDatabaseKind(data, shell.ErrorKind(reason))
+	return classifyDatabaseKind(data, shell.ErrorKind(reason), nil)
 }

@@ -9,6 +9,7 @@ import json as _json
 import math as _math
 import os as _os
 import re as _re
+import warnings as _warnings
 import weakref as _weakref
 
 from _sqlite3 import (
@@ -26,17 +27,15 @@ class PartialResultError(DatabaseError):
     """The host cannot establish complete coverage, even for an empty result."""
 
 
-class _HostOperationalError(OperationalError):
-    def __init__(self, code):
-        super().__init__(code)
-        self.host_code = code
+class PartialResultWarning(UserWarning):
+    """The rows are valid, but the host could not read every row there is."""
 
 
-class ReadOnlyError(_HostOperationalError):
+class ReadOnlyError(OperationalError):
     """The managed database is read-only for this invocation."""
 
 
-class QuotaExceededError(_HostOperationalError):
+class QuotaExceededError(OperationalError):
     """The managed database exceeded its host budget or quota."""
 
 
@@ -83,24 +82,20 @@ def connect(database, *args, **kwargs):
     return _Connection(name, isolation_level=iso, autocommit=ac)
 
 
+_error_classes = {
+    "read_only": ReadOnlyError,
+    "limit": QuotaExceededError,
+    "integrity": IntegrityError,
+    "unsupported": ProgrammingError,
+}
+
+
 def _raise_host_error(result):
-    err = result.get("error")
-    if err == "partial":
+    kind = result.get("error_class")
+    if kind == "partial":
         raise PartialResultError("Incomplete analysis. Inspect coverage and diagnostics.")
-    if err == "read_only":
-        raise ReadOnlyError(err)
-    if err in ("budget_exceeded", "limit"):
-        raise QuotaExceededError(err)
-    if result.get("error_class") == "integrity":
-        exc = IntegrityError(err)
-        exc.host_code = err
-        raise exc
-    if err == "unsupported":
-        exc = ProgrammingError(err)
-        exc.host_code = err
-        raise exc
-    exc = OperationalError(err)
-    exc.host_code = err
+    exc = _error_classes.get(kind, OperationalError)(result["error"])
+    exc.host_code = result.get("code") or result["error"]
     raise exc
 
 
@@ -341,6 +336,14 @@ class _Cursor(_Resource):
         self.description = None
         self.rowcount = -1
         self.lastrowid = None
+        self.incomplete = False
+
+    def _note(self, reply):
+        if reply.get("incomplete") and not self.incomplete:
+            self.incomplete = True
+            _warnings.warn("Incomplete rows. A missing row does not prove absence. Read coverage for the reason.",
+                           PartialResultWarning, stacklevel=4)
+        return reply
 
     def __del__(self):
         if getattr(self, "_id", None):
@@ -359,13 +362,14 @@ class _Cursor(_Resource):
         self._closed = False
         self.description = None
         self.rowcount = -1
-        result = self.connection._call(
+        self.incomplete = False
+        result = self._note(self.connection._call(
             "execute",
             connection=self.connection._id,
             sql=sql,
             **self.connection._begin_fields(),
             **args,
-        )
+        ))
         self._id = result.get("cursor")
         if self._id:
             self.connection._cursor_ref = _weakref.ref(self)
@@ -434,12 +438,12 @@ class _Cursor(_Resource):
         out = []
         while self._id and len(out) < size:
             try:
-                reply = self.connection._call(
+                reply = self._note(self.connection._call(
                     "fetch",
                     connection=self.connection._id,
                     cursor=self._id,
                     count=min(32, size - len(out)),
-                )
+                ))
             except Exception:
                 self._closed, self._id = True, None
                 if self.connection._live_cursor() is self:

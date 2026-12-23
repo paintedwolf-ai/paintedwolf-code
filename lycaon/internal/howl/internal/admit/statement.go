@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite"
 )
 
@@ -23,12 +24,14 @@ type Action struct {
 	X, Y, Database, Origin string
 }
 type Plan struct {
-	Tokens             []string
-	SQL                string
-	Params             []string
-	Explain            int
-	Reads              map[Object]map[string]bool
-	Writes             map[Object]bool
+	Tokens  []string
+	SQL     string
+	Params  []string
+	Explain int
+	Reads   map[Object]map[string]bool
+	Writes  map[Object]bool
+	// ThroughView holds the objects a view read on the statement's behalf.
+	ThroughView        map[Object]bool
 	Control, Savepoint string
 	DDL                bool
 	Intent             string
@@ -57,6 +60,11 @@ func (p *Plan) Check(code sqlite.AuthorizerActionCode, x, y, db, origin string) 
 type Refusal struct {
 	Code     sqlite.AuthorizerActionCode
 	ReadOnly bool
+	// Records is set for a write to a record relation or into the records
+	// database; Target names the object the statement tried to change.
+	Records      bool
+	Target       string
+	NotAvailable *recordrelations.NotAvailableError
 }
 
 func (r *Refusal) Error() string { return fmt.Sprintf("managed SQLite refused operation %d", r.Code) }
@@ -89,11 +97,16 @@ func WriteActions() []sqlite.AuthorizerActionCode {
 type Policy struct {
 	Objects  map[string]schema.Object
 	ReadOnly bool
-	Schemas  map[string]bool
+	// Records marks main as the records database, which holds no saved work.
+	Records bool
+	Schemas map[string]bool
 	// Sourceless names attached schemas that bear no source relations, so
 	// they never originate a graph read.
 	Sourceless map[string]bool
-	metadata   bool
+	// Reach pins the actor's record-kind, execution-capability and command-scope
+	// authority for this invocation. Nil means unrestricted (legacy callers).
+	Reach    *recordrelations.Reach
+	metadata bool
 }
 
 func Identifier(token string) string {
@@ -110,9 +123,20 @@ func Identifier(token string) string {
 	return schema.Fold(token)
 }
 
+// Object returns the relation declared as name in schema db. The root and
+// records databases may declare the same name; an empty db resolves main first,
+// as SQLite does.
+func (a Policy) Object(db, name string) schema.Object {
+	root, record := a.Objects[name], a.Objects[schema.RecordsSchema+"."+name]
+	if record.Kind != 0 && (root.Kind == 0 || a.Sourceless[db] || db == "" && a.Sourceless["main"]) {
+		return record
+	}
+	return root
+}
+
 func (a Policy) Reserved(name string) bool {
 	name = schema.Fold(name)
-	o := a.Objects[name]
+	o := a.Object("", name)
 	return o.Kind != 0 || strings.HasPrefix(name, "howl_") || strings.HasPrefix(name, "sqlite_") || strings.HasPrefix(name, "pragma_")
 }
 
@@ -131,7 +155,7 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 		return nil, errors.New("invalid statement length")
 	}
 	verb := strings.ToUpper(tokens[0])
-	p := &Plan{SQL: text, Tokens: tokens, Reads: map[Object]map[string]bool{}, Writes: map[Object]bool{}, actions: map[Action]bool{}}
+	p := &Plan{SQL: text, Tokens: tokens, Reads: map[Object]map[string]bool{}, Writes: map[Object]bool{}, ThroughView: map[Object]bool{}, actions: map[Action]bool{}}
 	switch verb {
 	case "CREATE", "ALTER", "DROP":
 		p.DDL = true
@@ -148,12 +172,23 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 			}
 		}
 	}
+	if code, target, ok := a.recordTarget(tokens); ok {
+		return nil, &Refusal{Code: code, Records: true, Target: target}
+	}
 	var denied error
 	err := sqlconn.Access(c, func(raw sqlconn.Control) error {
 		if err := raw.RegisterAuthorizer(func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 			action := Action{code, x, y, db, origin}
+			if denyErr := a.reachRefusal(action); denyErr != nil {
+				denied = &Refusal{Code: code, NotAvailable: denyErr}
+				return sqlite.AuthorizerDeny
+			}
 			if !a.record(p, action) {
-				denied = &Refusal{Code: code, ReadOnly: a.readOnlyViolation(action)}
+				refusal := &Refusal{Code: code, ReadOnly: a.readOnlyViolation(action)}
+				if target, ok := a.recordWrite(action); ok {
+					refusal.Records, refusal.Target = true, target
+				}
+				denied = refusal
 				return sqlite.AuthorizerDeny
 			}
 			p.actions[action] = true
@@ -281,11 +316,20 @@ func (a Policy) record(p *Plan, v Action) bool {
 		return true
 	case sqlite.AuthRead:
 		// SQLite sometimes omits the schema for count(*) or EXISTS.
-		// Every graph-bearing schema is a possible origin in that case.
-		if db == "" && a.Objects[x].Kind == schema.Graph {
+		// Every graph-bearing schema is a possible origin for graph tables,
+		// and every schema except temp and the catalog (including sourceless records
+		// databases) is a possible origin for record relations.
+		if kind := a.Object("", x).Kind; db == "" && (kind == schema.Graph || kind == schema.Record) {
 			for alias := range a.Schemas {
-				if alias != "temp" && alias != schema.CatalogSchema && !a.Sourceless[alias] {
-					p.read(Object{alias, x}, y)
+				if alias == "temp" || alias == schema.CatalogSchema {
+					continue
+				}
+				if a.Object(alias, x).Records != a.Sourceless[alias] {
+					continue
+				}
+				p.read(Object{alias, x}, y)
+				if v.Origin != "" {
+					p.ThroughView[Object{alias, x}] = true
 				}
 			}
 			return true
@@ -310,6 +354,9 @@ func (a Policy) record(p *Plan, v Action) bool {
 			return false
 		}
 		p.read(o, y)
+		if v.Origin != "" {
+			p.ThroughView[o] = true
+		}
 		return true
 	case sqlite.AuthAlterTable:
 		o = Object{x, y}
@@ -382,4 +429,119 @@ func (p *Plan) read(o Object, y string) {
 		p.Reads[o] = map[string]bool{}
 	}
 	p.Reads[o][y] = true
+}
+
+// recordTarget reads the table named by ALTER TABLE or DROP TABLE. SQLite
+// refuses a column change on a virtual table before authorizing it, and a drop
+// from an attached peer first touches that peer's schema table, so the
+// statement grammar decides whether the target is a record relation.
+func (a Policy) recordTarget(tokens []string) (sqlite.AuthorizerActionCode, string, bool) {
+	if len(tokens) < 3 || schema.Fold(tokens[1]) != "table" {
+		return 0, "", false
+	}
+	var code sqlite.AuthorizerActionCode
+	rest := tokens[2:]
+	switch schema.Fold(tokens[0]) {
+	case "alter":
+		code = sqlite.AuthAlterTable
+	case "drop":
+		code = sqlite.AuthDropTable
+		if len(rest) > 2 && schema.Fold(rest[0]) == "if" && schema.Fold(rest[1]) == "exists" {
+			rest = rest[2:]
+		}
+	default:
+		return 0, "", false
+	}
+	var db string
+	if len(rest) > 2 && rest[1] == "." {
+		db, rest = Identifier(rest[0]), rest[2:]
+	}
+	if len(rest) == 0 {
+		return 0, "", false
+	}
+	name := Identifier(rest[0])
+	if a.Object(db, name).Kind != schema.Record {
+		return 0, "", false
+	}
+	return code, name, true
+}
+
+// recordWrite reports a refused change to a record relation, or a persistent
+// change into the records database, and the object it named.
+func (a Policy) recordWrite(v Action) (string, bool) {
+	db, x, y := schema.Fold(v.Database), schema.Fold(v.X), schema.Fold(v.Y)
+	switch v.Code {
+	case sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete, sqlite.AuthDropTable, sqlite.AuthDropVTable:
+	case sqlite.AuthAlterTable:
+		db, x = x, y
+	case sqlite.AuthCreateIndex, sqlite.AuthDropIndex:
+		x = y
+	case sqlite.AuthCreateTable, sqlite.AuthCreateView, sqlite.AuthDropView:
+		if a.Records && db == "main" {
+			return x, true
+		}
+		return "", false
+	default:
+		return "", false
+	}
+	if a.Object(db, x).Kind == schema.Record || a.Records && db == "main" {
+		return x, true
+	}
+	return "", false
+}
+
+// reachRefusal checks per-relation reach and producer-starting execution
+// capabilities on every AuthRead and metadata PRAGMA. Because SQLite fires
+// AuthRead for every underlying table through views, joins, subqueries, TEMP
+// objects and saved views, this check is automatically recursive.
+func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
+	if a.Reach == nil || a.metadata {
+		return nil
+	}
+	db, x, y := schema.Fold(v.Database), schema.Fold(v.X), schema.Fold(v.Y)
+	var target string
+	switch v.Code {
+	case sqlite.AuthRead:
+		target = x
+	case sqlite.AuthPragma:
+		if !a.pragma(x, y, db) {
+			return nil
+		}
+		target = y
+		if db == "" {
+			db = "main"
+		}
+	default:
+		return nil
+	}
+	if db == "temp" || db == schema.CatalogSchema || isSchema(target) || target == "sqlite_sequence" || strings.HasPrefix(target, "howl_") || strings.HasPrefix(target, "sqlite_") || strings.HasPrefix(target, "pragma_") {
+		return nil
+	}
+	if db != "" {
+		if !a.Schemas[db] {
+			return nil
+		}
+		if allowed, err := a.Reach.CanReadObject(target, !a.Sourceless[db]); !allowed {
+			return err
+		}
+		return nil
+	}
+	// Unqualified AuthRead: check every bound schema except temp and the catalog that can hold target.
+	for alias := range a.Schemas {
+		if alias == "temp" || alias == schema.CatalogSchema {
+			continue
+		}
+		isRootDB := !a.Sourceless[alias]
+		obj := a.Object(alias, target)
+		if obj.Kind == schema.Record && obj.Records == isRootDB {
+			continue
+		}
+		if !isRootDB && obj.Kind != schema.Record {
+			continue
+		}
+		if allowed, err := a.Reach.CanReadObject(target, isRootDB); !allowed {
+			return err
+		}
+	}
+	return nil
 }

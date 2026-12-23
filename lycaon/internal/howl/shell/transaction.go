@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 type transaction struct {
@@ -18,6 +19,7 @@ type transaction struct {
 	dropped  map[string]bool
 	marks    []mark
 	outer    bool
+	requests []HostRequest
 }
 type mark struct {
 	affected int64
@@ -27,6 +29,7 @@ type mark struct {
 	dirty    bool
 	deps     proof
 	dropped  map[string]bool
+	requests int
 }
 
 func (s *session) beginWrite(ctx context.Context, p *admit.Plan, deps proof) (bool, error) {
@@ -98,7 +101,96 @@ func (tx *transaction) mark(deps proof) {
 	tx.dirty = true
 }
 
+// rollbackUncommitted drops work not yet committed and frees the writer.
+func (s *session) rollbackUncommitted(ctx context.Context) error {
+	if s == nil || s.store.c == nil {
+		return nil
+	}
+	var err error
+	if !s.store.autocommit() {
+		_, err = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+	}
+	s.discard(0)
+	s.store.releaseWriter()
+	s.store.tx = transaction{}
+	return err
+}
+
+// rollbackAfter rolls back because of cause and keeps a failed rollback with it.
+func (s *session) rollbackAfter(ctx context.Context, cause error) error {
+	if err := s.rollbackUncommitted(ctx); err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
+}
+
+func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
+	if s.store.in.ApplyRequests == nil {
+		return fail(Admission, "host request owner unavailable")
+	}
+	frozen, ok := freezeHostRequest(req)
+	if !ok {
+		if err := s.copyState.CheckWrite(schema.Fold(req.Table), nil); err != nil {
+			return classify(RecordsCopyRefused, err)
+		}
+		return fail(Admission, "invalid host request payload")
+	}
+	if err := s.copyState.checkFrozenHostRequest(frozen, s.store.in.IsMintedID, nil); err != nil {
+		return classify(RecordsCopyRefused, err)
+	}
+	if s.store.autocommit() {
+		if s.store.in.OperationID == "" {
+			return fail(Admission, "persistent host request requires operation identity")
+		}
+		if err := s.store.acquireWriter(ctx); err != nil {
+			return err
+		}
+		if _, err := s.store.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+			s.store.releaseWriter()
+			return err
+		}
+		if err := s.store.pin(ctx); err != nil {
+			return s.rollbackAfter(ctx, err)
+		}
+		s.store.tx.requests = append(s.store.tx.requests, frozen)
+		if err := s.finish(ctx, "COMMIT"); err != nil {
+			return s.rollbackAfter(ctx, err)
+		}
+		return nil
+	}
+	s.store.tx.requests = append(s.store.tx.requests, frozen)
+	return nil
+}
+
 func (s *session) finish(ctx context.Context, sql string) error {
+	if ref, refused := s.copyState.Refused(); refused {
+		return s.rollbackAfter(ctx, classify(RecordsCopyRefused, ref))
+	}
+	reqs := cloneHostRequests(s.store.tx.requests)
+	if len(reqs) > 0 {
+		if s.store.in.ApplyRequests == nil {
+			return fail(Admission, "host request owner unavailable")
+		}
+		if s.store.in.OperationID == "" {
+			return fail(Admission, "persistent host request requires operation identity")
+		}
+		if s.store.in.ValidateRequests != nil {
+			if err := s.store.in.ValidateRequests(ctx, cloneHostRequests(reqs)); err != nil {
+				return err
+			}
+		}
+		if err := s.store.acquireWriter(ctx); err != nil {
+			return err
+		}
+		if !s.store.tx.dirty {
+			if len(s.result.Commits) == 0 {
+				if err := s.checkDelivery(ctx); err != nil {
+					return err
+				}
+			}
+			s.store.tx.mark(proof{})
+		}
+	}
 	if !s.store.tx.dirty {
 		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
 			return err
@@ -132,6 +224,15 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	}
 	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO main.howl_affected VALUES(?,?)", commit.Generation, commit.Affected); err != nil {
 		return err
+	}
+	if len(reqs) > 0 {
+		outboxID, outboxPayload, err := encodeHostRequestOutbox(s.store.leases["main"].RootID, commit.OperationID, commit.Ordinal, reqs)
+		if err != nil {
+			return err
+		}
+		if _, err := s.store.c.ExecContext(ctx, "INSERT INTO main.howl_outbox VALUES(?,?)", outboxID, string(outboxPayload)); err != nil {
+			return err
+		}
 	}
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
 	err = s.store.publish(ctx, ids, func() error {
@@ -194,7 +295,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{affected: tx.affected, writes: tx.writes, name: p.Savepoint, dirty: tx.dirty, deps: saved, dropped: maps.Clone(tx.dropped), output: len(s.pending)})
+		tx.marks = append(tx.marks, mark{affected: tx.affected, writes: tx.writes, name: p.Savepoint, dirty: tx.dirty, deps: saved, dropped: maps.Clone(tx.dropped), output: len(s.pending), requests: len(tx.requests)})
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
@@ -204,6 +305,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		tx.deps = proof{}
 		tx.deps.merge(m.deps)
 		tx.dropped = maps.Clone(m.dropped)
+		tx.requests = tx.requests[:m.requests]
 		tx.marks = tx.marks[:index+1]
 	case "SAVEPOINT RELEASE":
 		tx.marks = tx.marks[:index]

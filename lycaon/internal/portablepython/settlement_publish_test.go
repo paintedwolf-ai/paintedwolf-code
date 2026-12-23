@@ -450,6 +450,7 @@ with open("/workspace/m.txt", "w") as f:
 						Writable:  writableMap,
 						Broker:    b,
 						Budget:    budget,
+						Refusal:   func(err error) string { return string(shell.Kind(err)) },
 						Validate: func(ctx context.Context, _ ...string) error {
 							return frame.Guard(ctx, keys, func() error { return nil })
 						},
@@ -522,6 +523,7 @@ with open("/workspace/m.txt", "w") as f:
 					Writable:  writableMap,
 					Broker:    b,
 					Budget:    budget,
+					Refusal:   func(err error) string { return string(shell.Kind(err)) },
 					Validate: func(ctx context.Context, _ ...string) error {
 						return frame.Guard(ctx, keys, func() error { return nil })
 					},

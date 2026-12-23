@@ -20,7 +20,7 @@ import (
 )
 
 type programCustodyReader interface {
-	ExternalCustodyURLsForPaths(ctx context.Context, sessionID, projectDir string, paths []string) ([]string, error)
+	ExternalCustodyForPaths(ctx context.Context, sessionID, projectDir string, paths []string) (evidence.ExternalContent, error)
 }
 
 type ProgramProvenance interface {
@@ -37,12 +37,13 @@ type programProvenanceState struct {
 	directExternalOutput bool
 	pipedExternalOutput  bool
 	externalURLs         []string
-	custodyFiles         map[string][]string
-	custodyTrees         map[string][]string
+	custodyFiles         map[string]evidence.ExternalContent
+	custodyTrees         map[string]evidence.ExternalContent
 	clearedFiles         map[string]bool
 	activeTrackers       []*opProvenanceTracker
 	custodyErr           error
 	printedPages         []evidence.DeliveredPage
+	pipeEdges            map[any]pipeStageDisposition
 }
 
 type opProvenanceTracker struct {
@@ -51,7 +52,8 @@ type opProvenanceTracker struct {
 	readPaths []string
 	// networkURLs are destinations an external process of the op reached;
 	// what it read from them may be in any stream it wrote.
-	networkURLs []string
+	networkURLs     []string
+	untrustedOutput bool
 }
 
 type opTrackerContextKey struct{}
@@ -69,6 +71,20 @@ func opTrackerFromContext(ctx context.Context) *opProvenanceTracker {
 	}
 	t, _ := ctx.Value(opTrackerContextKey{}).(*opProvenanceTracker)
 	return t
+}
+
+// MarkUntrustedOutput marks the active command operation's output as carrying
+// untrusted content (for example, a record query that fetched an untrusted row
+// with an untrusted column in its read set), carrying the mark through
+// pipelines into the enclosing program's provenance.
+func MarkUntrustedOutput(ctx context.Context) {
+	t := opTrackerFromContext(ctx)
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.untrustedOutput = true
+	t.mu.Unlock()
 }
 
 func (t *opProvenanceTracker) addExchange(ex evidence.ExchangeProvenance) {
@@ -169,13 +185,13 @@ func (r *programRun) observeContentFlow(ctx context.Context, tracker *opProvenan
 	if len(flow.Files) == 0 {
 		return
 	}
-	urls, err := r.lookupCustodyURLs(context.WithoutCancel(ctx), []string{source})
+	content, err := r.lookupCustody(context.WithoutCancel(ctx), []string{source})
 	if err != nil {
 		r.recordCustodyError(err)
 		return
 	}
 	for _, file := range flow.Files {
-		r.addCustodyFile(r.normalizeProvenancePath("", file), urls)
+		r.addCustodyFile(r.normalizeProvenancePath("", file), content)
 	}
 }
 
@@ -193,13 +209,13 @@ func (r *programRun) noteInputRedirectRead(tracker *opProvenanceTracker, normPat
 		return
 	}
 	r.provenance.mu.Unlock()
-	urls, err := r.lookupCustodyURLs(context.Background(), []string{normPath})
+	content, err := r.lookupCustody(context.Background(), []string{normPath})
 	if err != nil {
 		r.recordCustodyError(err)
 		return
 	}
-	if len(urls) > 0 {
-		r.markPipedExternalOutput(urls)
+	if content.Held {
+		r.markPipedExternalOutput(content.URLs)
 	}
 }
 
@@ -212,12 +228,49 @@ func (r *programRun) beginOpTracker() *opProvenanceTracker {
 }
 
 func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvenanceTracker, outClass, errClass outputStreamClass, streams commandprogram.Streams) (commandprogram.Streams, func()) {
+	inPipe := pipeIdentityOf(streams.Input)
+	outPipe := pipeIdentityOf(locatedRoot(streams.Output))
 	var outCounter, errCounter *countingStreamWriter
 	streams.Output, outCounter = countProducerStream(streams.Output)
 	streams.Error, errCounter = countProducerStream(streams.Error)
 	return streams, func() {
+		r.recordPipeStage(inPipe, outPipe, outClass, outCounter)
 		r.finishOpTracker(ctx, tracker, outClass, outCounter.bytes.Load() > 0, errClass, errCounter.bytes.Load() > 0)
 	}
+}
+
+func (r *programRun) recordPipeStage(inPipe, outPipe any, outClass outputStreamClass, outCounter *countingStreamWriter) {
+	if r == nil || inPipe == nil || outCounter == nil {
+		return
+	}
+	edge := pipeStageDisposition{
+		nextPipe:   outPipe,
+		projected:  outCounter.snapshotRecordMappings(),
+		redirected: outClass.redirectPath != "",
+		topLevel:   outClass.topLevel,
+	}
+	r.provenance.mu.Lock()
+	if r.provenance.pipeEdges == nil {
+		r.provenance.pipeEdges = map[any]pipeStageDisposition{}
+	}
+	r.provenance.pipeEdges[inPipe] = edge
+	r.provenance.mu.Unlock()
+}
+
+func (r *programRun) snapshotPipeEdges() map[any]pipeStageDisposition {
+	if r == nil {
+		return nil
+	}
+	r.provenance.mu.Lock()
+	defer r.provenance.mu.Unlock()
+	if len(r.provenance.pipeEdges) == 0 {
+		return nil
+	}
+	out := make(map[any]pipeStageDisposition, len(r.provenance.pipeEdges))
+	for k, v := range r.provenance.pipeEdges {
+		out[k] = v
+	}
+	return out
 }
 
 func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceTracker, outClass outputStreamClass, outWrote bool, errClass outputStreamClass, errWrote bool) {
@@ -237,9 +290,11 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 	exchanges := append([]evidence.ExchangeProvenance(nil), tracker.exchanges...)
 	readPaths := append([]string(nil), tracker.readPaths...)
 	networkURLs := append([]string(nil), tracker.networkURLs...)
+	untrustedOutput := tracker.untrustedOutput
 	tracker.mu.Unlock()
 
-	var opExternalURLs []string
+	opExternal := evidence.ExternalContent{Held: untrustedOutput}
+	r.routeExternalStream(outClass, opExternal)
 	for _, ex := range exchanges {
 		if ex.Page != nil && outClass.topLevel {
 			r.provenance.mu.Lock()
@@ -252,63 +307,64 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 			}
 			continue
 		}
-		opExternalURLs = appendUniqueProvenanceStrings(opExternalURLs, ex.ObservedURLs...)
+		content := evidence.ExternalContentFrom(ex.ObservedURLs...)
+		opExternal.Add(content)
 		for _, f := range ex.WrittenFiles {
-			r.addCustodyFile(r.normalizeProvenancePath("", f), ex.ObservedURLs)
+			r.addCustodyFile(r.normalizeProvenancePath("", f), content)
 		}
 		for _, dir := range ex.WrittenTrees {
-			r.addCustodyTree(r.normalizeProvenancePath("", dir), ex.ObservedURLs)
+			r.addCustodyTree(r.normalizeProvenancePath("", dir), content)
 		}
 		if ex.WroteStdout {
-			r.routeExternalStream(outClass, ex.ObservedURLs)
+			r.routeExternalStream(outClass, content)
 		}
 		if ex.WroteStderr {
-			r.routeExternalStream(errClass, ex.ObservedURLs)
+			r.routeExternalStream(errClass, content)
 		}
 	}
 
 	// Content read from custody files or by an external process from the
 	// network reaches whichever streams the op wrote. The op's reads already
 	// happened, so their custody settles even after a stop canceled the op.
-	var streamURLs []string
+	var streams evidence.ExternalContent
 	if len(readPaths) > 0 {
-		urls, err := r.lookupCustodyURLs(context.WithoutCancel(ctx), readPaths)
+		content, err := r.lookupCustody(context.WithoutCancel(ctx), readPaths)
 		if err != nil {
 			r.recordCustodyError(err)
 			return
 		}
-		streamURLs = urls
+		streams = content
 	}
-	streamURLs = appendUniqueProvenanceStrings(streamURLs, networkURLs...)
-	if len(streamURLs) > 0 {
+	streams.Add(evidence.ExternalContentFrom(networkURLs...))
+	if streams.Held {
 		if outWrote {
-			r.routeExternalStream(outClass, streamURLs)
+			r.routeExternalStream(outClass, streams)
 		}
 		if errWrote {
-			r.routeExternalStream(errClass, streamURLs)
+			r.routeExternalStream(errClass, streams)
 		}
 	}
 
-	if outClass.redirectPath != "" && len(opExternalURLs) == 0 && len(streamURLs) == 0 && outWrote {
-		if pipedURLs := r.pipedExternalURLs(); len(pipedURLs) > 0 {
-			r.addCustodyFile(outClass.redirectPath, pipedURLs)
+	if outClass.redirectPath != "" && !opExternal.Held && !streams.Held && outWrote {
+		if piped := r.pipedExternal(); piped.Held {
+			r.addCustodyFile(outClass.redirectPath, piped)
 		} else if outClass.redirectOperator == ">" || outClass.redirectOperator == "&>" {
 			r.clearCustodyFile(outClass.redirectPath)
 		}
 	}
 }
 
-func (r *programRun) routeExternalStream(cls outputStreamClass, urls []string) {
-	if len(urls) == 0 {
+func (r *programRun) routeExternalStream(cls outputStreamClass, content evidence.ExternalContent) {
+	if !content.Held {
 		return
 	}
 	switch {
 	case cls.topLevel:
-		r.markDirectExternalOutput(urls)
+		r.markDirectExternalOutput(content.URLs)
 	case cls.redirectPath != "":
-		r.addCustodyFile(cls.redirectPath, urls)
+		r.addCustodyFile(cls.redirectPath, content)
 	case cls.piped:
-		r.markPipedExternalOutput(urls)
+		r.markPipedExternalOutput(content.URLs)
 	}
 }
 
@@ -326,52 +382,55 @@ func (r *programRun) markPipedExternalOutput(urls []string) {
 	r.provenance.externalURLs = appendUniqueProvenanceStrings(r.provenance.externalURLs, urls...)
 }
 
-func (r *programRun) pipedExternalURLs() []string {
+func (r *programRun) pipedExternal() evidence.ExternalContent {
 	r.provenance.mu.Lock()
 	defer r.provenance.mu.Unlock()
 	if !r.provenance.pipedExternalOutput {
-		return nil
+		return evidence.ExternalContent{}
 	}
-	return append([]string(nil), r.provenance.externalURLs...)
+	return evidence.ExternalContent{Held: true, URLs: slices.Clone(r.provenance.externalURLs)}
 }
 
-func (r *programRun) addCustodyFile(normPath string, urls []string) {
-	if normPath == "" || len(urls) == 0 {
+func (r *programRun) addCustodyFile(normPath string, content evidence.ExternalContent) {
+	if normPath == "" || !content.Held {
 		return
 	}
 	r.provenance.mu.Lock()
 	defer r.provenance.mu.Unlock()
-	if r.provenance.custodyFiles == nil {
-		r.provenance.custodyFiles = make(map[string][]string)
-	}
-	if r.provenance.clearedFiles != nil {
-		delete(r.provenance.clearedFiles, normPath)
-	}
-	r.provenance.custodyFiles[normPath] = appendUniqueProvenanceStrings(r.provenance.custodyFiles[normPath], urls...)
+	delete(r.provenance.clearedFiles, normPath)
+	r.provenance.custodyFiles = addCustody(r.provenance.custodyFiles, normPath, content)
 }
 
 // addCustodyTree records a directory the program filled from the network.
-func (r *programRun) addCustodyTree(normPath string, urls []string) {
-	if normPath == "" || len(urls) == 0 {
+func (r *programRun) addCustodyTree(normPath string, content evidence.ExternalContent) {
+	if normPath == "" || !content.Held {
 		return
 	}
 	r.provenance.mu.Lock()
 	defer r.provenance.mu.Unlock()
-	if r.provenance.custodyTrees == nil {
-		r.provenance.custodyTrees = make(map[string][]string)
+	r.provenance.custodyTrees = addCustody(r.provenance.custodyTrees, normPath, content)
+}
+
+func addCustody(held map[string]evidence.ExternalContent, normPath string, content evidence.ExternalContent) map[string]evidence.ExternalContent {
+	if held == nil {
+		held = map[string]evidence.ExternalContent{}
 	}
-	r.provenance.custodyTrees[normPath] = appendUniqueProvenanceStrings(r.provenance.custodyTrees[normPath], urls...)
+	entry := held[normPath]
+	entry.URLs = slices.Clone(entry.URLs)
+	entry.Add(content)
+	held[normPath] = entry
+	return held
 }
 
 // treeCustodyLocked is the custody of the nearest tree this program filled
 // that holds normPath. Callers hold r.provenance.mu.
-func (r *programRun) treeCustodyLocked(normPath string) []string {
+func (r *programRun) treeCustodyLocked(normPath string) evidence.ExternalContent {
 	for dir := normPath; dir != "." && dir != "/" && dir != ""; dir = path.Dir(dir) {
-		if urls := r.provenance.custodyTrees[dir]; len(urls) > 0 {
-			return urls
+		if content := r.provenance.custodyTrees[dir]; content.Held {
+			return content
 		}
 	}
-	return nil
+	return evidence.ExternalContent{}
 }
 
 func (r *programRun) clearCustodyFile(normPath string) {
@@ -416,14 +475,12 @@ func (r *ProgramRuntime) programHTTPProvenance(ctx context.Context, run *program
 		observedURLs = appendUniqueProvenanceStrings(observedURLs, run.provenance.externalURLs...)
 	}
 	var custodyPaths []string
-	for path, urls := range run.provenance.custodyFiles {
-		if len(urls) > 0 {
-			custodyPaths = append(custodyPaths, path)
-		}
+	for path := range run.provenance.custodyFiles {
+		custodyPaths = append(custodyPaths, path)
 	}
 	sort.Strings(custodyPaths)
 	for _, path := range custodyPaths {
-		observedURLs = appendUniqueProvenanceStrings(observedURLs, run.provenance.custodyFiles[path]...)
+		observedURLs = appendUniqueProvenanceStrings(observedURLs, run.provenance.custodyFiles[path].URLs...)
 	}
 	var custodyTrees []string
 	for path := range run.provenance.custodyTrees {
@@ -431,7 +488,7 @@ func (r *ProgramRuntime) programHTTPProvenance(ctx context.Context, run *program
 	}
 	sort.Strings(custodyTrees)
 	for _, path := range custodyTrees {
-		observedURLs = appendUniqueProvenanceStrings(observedURLs, run.provenance.custodyTrees[path]...)
+		observedURLs = appendUniqueProvenanceStrings(observedURLs, run.provenance.custodyTrees[path].URLs...)
 	}
 	var clearedCandidates []string
 	for p, cleared := range run.provenance.clearedFiles {
@@ -451,11 +508,11 @@ func (r *ProgramRuntime) programHTTPProvenance(ctx context.Context, run *program
 			sessions = append(sessions, chatID)
 		}
 		for _, sessionID := range sessions {
-			existing, err := store.ExternalCustodyURLsForPaths(commitCtx, sessionID, projDir, []string{path})
+			existing, err := store.ExternalCustodyForPaths(commitCtx, sessionID, projDir, []string{path})
 			if err != nil {
 				return evidence.ProgramHTTPProvenance{}, err
 			}
-			if len(existing) > 0 {
+			if existing.Held {
 				clearedPaths = append(clearedPaths, path)
 				break
 			}

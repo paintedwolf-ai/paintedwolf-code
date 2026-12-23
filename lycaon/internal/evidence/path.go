@@ -24,6 +24,19 @@ type CitationRoots struct {
 	ProjectDir string
 }
 
+// VisibleRootIDs returns the set of currently visible non-outside project root IDs.
+func (r CitationRoots) VisibleRootIDs() map[string]bool {
+	out := make(map[string]bool, len(r.Roots))
+	for _, root := range r.Roots {
+		if !root.Outside {
+			if id := strings.TrimSpace(root.ID); id != "" {
+				out[id] = true
+			}
+		}
+	}
+	return out
+}
+
 // NormalizeLedgerPath is the ByPath key for a path token. Folds \ to /.
 func NormalizeLedgerPath(token string) string {
 	token = strings.TrimSpace(token)

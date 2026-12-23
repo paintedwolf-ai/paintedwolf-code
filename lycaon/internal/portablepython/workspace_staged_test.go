@@ -102,6 +102,7 @@ func newStagedDatabase(t *testing.T, writable bool, seeds ...string) stagedDatab
 		out.databases.Roots[e.Name] = operand
 		out.databases.Writable[e.Name] = writable
 	}
+	out.databases.Refusal = func(err error) string { return string(shell.Kind(err)) }
 	out.databases.Validate = func(ctx context.Context, used ...string) error {
 		consumed := keys
 		if len(used) != 0 {

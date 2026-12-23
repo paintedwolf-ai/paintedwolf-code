@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -140,7 +141,7 @@ SQL
 	} {
 		for _, source := range group.scripts {
 			raw, err := f.Call(t, ctx, source)
-			requireDatabasePathRefusal(t, source, raw, err, group.code)
+			programtest.RequirePathRefusal(t, source, raw, err, group.code)
 			if spawned.Load() != 0 {
 				t.Fatal("protected operand launched a process")
 			}

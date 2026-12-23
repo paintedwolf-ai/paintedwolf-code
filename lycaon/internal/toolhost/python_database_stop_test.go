@@ -582,6 +582,7 @@ db2.close()
 					Writable:  env.writable,
 					Broker:    env.broker,
 					Budget:    env.budget,
+					Refusal:   func(err error) string { return string(shell.Kind(err)) },
 					Validate: func(ctx context.Context, _ ...string) error {
 						return env.frame.Guard(ctx, env.keys, func() error { return nil })
 					},
@@ -644,6 +645,7 @@ for name in (%q, %q):
 					Writable:  env.writable,
 					Broker:    env.broker,
 					Budget:    env.budget,
+					Refusal:   func(err error) string { return string(shell.Kind(err)) },
 					Validate: func(ctx context.Context, _ ...string) error {
 						return env.frame.Guard(ctx, env.keys, func() error { return nil })
 					},
@@ -719,6 +721,7 @@ with open("/workspace/doc.txt", "w") as f:
 					Writable:  env.writable,
 					Broker:    env.broker,
 					Budget:    env.budget,
+					Refusal:   func(err error) string { return string(shell.Kind(err)) },
 					Validate: func(ctx context.Context, _ ...string) error {
 						return env.frame.Guard(ctx, env.keys, func() error { return nil })
 					},
@@ -779,6 +782,7 @@ db.close()
 					Writable:  env.writable,
 					Broker:    env.broker,
 					Budget:    env.budget,
+					Refusal:   func(err error) string { return string(shell.Kind(err)) },
 					Validate: func(ctx context.Context, _ ...string) error {
 						return env.frame.Guard(ctx, env.keys, func() error { return nil })
 					},

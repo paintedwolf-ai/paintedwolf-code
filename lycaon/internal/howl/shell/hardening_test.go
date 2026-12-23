@@ -3,6 +3,7 @@ package shell
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/hardening/hardeningtest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -23,20 +25,39 @@ func verifyAdmissionError(err error) error {
 
 func verifyFileRefusalError(err error) error {
 	switch kind := Kind(err); kind {
-	case Admission, Unsupported, UnknownObject, Missing:
+	case Admission, AttachRefused, Unsupported, UnknownObject, Missing:
 		return nil
 	default:
-		return fmt.Errorf("got error kind %q (%w), want admission/unsupported/unknown_object/missing", kind, err)
+		return fmt.Errorf("got error kind %q (%w), want admission/attach_refused/unsupported/unknown_object/missing", kind, err)
 	}
 }
 
 func verifyMissingOrAdmissionError(err error) error {
 	switch kind := Kind(err); kind {
-	case UnknownObject, Missing, Admission:
+	case UnknownObject, Missing, Admission, RecordsNotAvailable:
 		return nil
 	default:
-		return fmt.Errorf("got error kind %q (%w), want unknown_object/missing/admission", kind, err)
+		return fmt.Errorf("got error kind %q (%w), want unknown_object/missing/admission/records_not_available", kind, err)
 	}
+}
+
+func isAttachStatement(stmt string) bool {
+	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(stmt)), "ATTACH")
+}
+
+func statementTargetsRecordRelation(stmt string) bool {
+	fields := strings.Fields(strings.TrimRight(stmt, ";"))
+	for i := 0; i+1 < len(fields); i++ {
+		if strings.EqualFold(fields[i], "FROM") {
+			name := strings.Trim(fields[i+1], `"`+"'`[];")
+			if _, after, ok := strings.Cut(name, "."); ok {
+				name = strings.Trim(after, `"`+"'`[];")
+			}
+			_, ok := recordrelations.Lookup(name)
+			return ok
+		}
+	}
+	return false
 }
 
 type hardeningBroker struct{ recordsHost }
@@ -45,6 +66,9 @@ func (b hardeningBroker) Open(ctx context.Context, op string, ro bool) (*Lease, 
 	l, err := b.recordsHost.Open(ctx, op, ro)
 	if err != nil {
 		return nil, fail(Missing, err.Error())
+	}
+	if l.Records && l.Reach == nil {
+		l.Reach = &recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
 	}
 	return l, nil
 }
@@ -73,21 +97,33 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
+			var lastStmt string
 			return &hardeningtest.LiveConnection{
 				Route:         hardening.RouteSQLite3,
 				RawConn:       s.store.c,
 				KnownGoodSQL:  "SELECT 19",
 				WantKnownGood: "19\n",
 				Eval: func(evalCtx context.Context, statement string) (string, error) {
+					lastStmt = statement
 					out.Reset()
 					s.statements = 0
 					err := s.script(evalCtx, strings.NewReader(statement))
 					return out.String(), err
 				},
-				VerifyAdmission:   verifyAdmissionError,
-				VerifyFileRefusal: verifyFileRefusalError,
-				VerifyMissing:     verifyMissingOrAdmissionError,
-				Close:             func() error { return s.close(context.WithoutCancel(ctx)) },
+				VerifyAdmission: verifyAdmissionError,
+				VerifyFileRefusal: func(err error) error {
+					if isAttachStatement(lastStmt) && Kind(err) == AttachRefused {
+						return nil
+					}
+					return verifyFileRefusalError(err)
+				},
+				VerifyMissing: func(err error) error {
+					if errors.Is(err, recordrelations.ErrNoReader) && statementTargetsRecordRelation(lastStmt) {
+						return nil
+					}
+					return verifyMissingOrAdmissionError(err)
+				},
+				Close: func() error { return s.close(context.WithoutCancel(ctx)) },
 			}, nil
 		},
 	}))
@@ -108,12 +144,14 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
+			var lastStmt string
 			return &hardeningtest.LiveConnection{
 				Route:         hardening.RouteSavedView,
 				RawConn:       r.s.store.c,
 				KnownGoodSQL:  "SELECT caller FROM saved_calls",
 				WantKnownGood: "x\n",
 				Eval: func(_ context.Context, statement string) (string, error) {
+					lastStmt = statement
 					r.s.statements = 0
 					c, err := r.Execute(statement, Parameters{})
 					if err != nil {
@@ -138,10 +176,15 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 					}
 					return buf.String(), nil
 				},
-				VerifyAdmission:   verifyAdmissionError,
-				VerifyFileRefusal: verifyFileRefusalError,
-				VerifyMissing:     verifyMissingOrAdmissionError,
-				Close:             r.Close,
+				VerifyAdmission: verifyAdmissionError,
+				VerifyFileRefusal: func(err error) error {
+					if isAttachStatement(lastStmt) && Kind(err) == AttachRefused {
+						return nil
+					}
+					return verifyFileRefusalError(err)
+				},
+				VerifyMissing: verifyMissingOrAdmissionError,
+				Close:         r.Close,
 			}, nil
 		},
 	}))
