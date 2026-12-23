@@ -11,6 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -109,6 +111,8 @@ func (f *databaseFixture) Invoke(t testing.TB, ctx context.Context, tool string,
 			Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true}},
 			ActiveRootID: "r1",
 		},
+		// The profile policy has no records gate of its own.
+		Host: tools.InvocationHost{RecordsApprovalGate: settings.NewRuleApprovalGate(nil, settingstest.EmptySources())},
 	}
 	return f.InvokeToolContext(t, ctx, tool, args, tc)
 }

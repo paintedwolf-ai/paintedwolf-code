@@ -441,8 +441,7 @@ type AdmissionOptions struct {
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
-	Databases     func(context.Context, string) (Databases, error)
-	WorkspaceHelp func(context.Context, string, string) (string, error)
+	Databases DatabaseAccess
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
@@ -537,16 +536,16 @@ func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID strin
 		return s.PackageHelp(), ctx.Err()
 	}
 	ordinary := pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
-	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "sqlite3") || req.Databases == nil || req.WorkspaceHelp == nil || !s.WorkspaceAvailable() {
+	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "sqlite3") || req.Databases.Open == nil || req.Databases.Help == nil || !s.WorkspaceAvailable() {
 		return ordinary, ctx.Err()
 	}
 	// A refused or revoked optional frame must not suppress ordinary
 	// sqlite3 help or expose host diagnostics. Preserve caller cancellation.
-	d, err := req.Databases(ctx, execID)
+	d, err := req.Databases.Open(ctx, execID)
 	if err != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
 		return ordinary, ctx.Err()
 	}
-	text, err := req.WorkspaceHelp(ctx, d.Namespace, d.Order[0])
+	text, err := req.Databases.Help(ctx, d.Namespace, d.Order[0])
 	if err != nil {
 		return "", err
 	}

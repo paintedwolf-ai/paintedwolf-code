@@ -22,13 +22,14 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // AccessBoundary decides record reach for a profile and path reads inside a
 // visible root. *sandbox.Boundary implements it.
 type AccessBoundary interface {
-	tools.RecordsProfiles
+	recordaccess.Profiles
 	AssertReadScope(ctx context.Context, projectDir, relPath, profileID string) error
 }
 
@@ -57,7 +58,7 @@ func ResolveVersionAuthority(ctx context.Context, boundary AccessBoundary, tctx 
 	if boundary == nil {
 		return VersionAuthority{}
 	}
-	reach, err := tctx.RecordsReach(ctx, boundary)
+	reach, err := recordaccess.Reach(ctx, tctx, boundary)
 	if err != nil {
 		return VersionAuthority{}
 	}

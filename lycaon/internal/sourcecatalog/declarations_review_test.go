@@ -17,6 +17,7 @@ import (
 
 	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -517,7 +518,7 @@ func TestDeclarationsAttachedRootAutoWarmsAndReadtagsAdmitsEstablishesWarmSnapsh
 
 	ext := &stubDeclExtractor{version: "test-v1"}
 	cat.Trees.SetDeclarationExtractor(ext)
-	releaseAttach := cat.Trees.SetAttachments(func(_ context.Context, r string) (bool, error) {
+	releaseAttach := repochange.SetAttachments(func(_ context.Context, r string) (bool, error) {
 		return r == root.Path, nil
 	})
 	t.Cleanup(releaseAttach)

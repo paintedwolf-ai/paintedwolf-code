@@ -713,7 +713,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: delivery_only
+    completeness: ledger_window
     reader: none
 
   host_resources:

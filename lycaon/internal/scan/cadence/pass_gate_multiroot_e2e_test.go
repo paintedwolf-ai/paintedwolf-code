@@ -79,9 +79,6 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 			}
 			return nil
 		}
-		s.ProofAudience = func(_ context.Context, sessionID, _ string) string {
-			return scanbase.BoundAudience(sessionID, "workflow")
-		}
 		// sess-a can read both proj-1 roots; sess-b is withheld on root-p1-app;
 		// sess-p2 can only read proj-2's root-p2-shared.
 		s.RootVisible = func(_ context.Context, sessionID, rootID string) bool {
@@ -241,8 +238,8 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 				}
 				return nil
 			},
-			ProofAudience: func(_ context.Context, _ string) string {
-				return scanbase.BoundAudience(sessionID, "workflow")
+			Runs: func(_ context.Context, runID string) (*api.WorkflowRun, error) {
+				return &api.WorkflowRun{ID: runID, SessionID: sessionID}, nil
 			},
 		}
 		if withReconcile {
@@ -283,11 +280,12 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	}
 	appReaders := &recordrelations.Readers{}
 	recProv.BindRoot(appReaders, scanrecords.RootScope{
+		Readable:        allPaths,
 		ProjectID:       "proj-1",
 		RootID:          "root-p1-app",
 		RootIncarnation: "p1-v1",
 		CanonicalPath:   cpApp,
-		Audience:        scanbase.BoundAudience("sess-a", "workflow"),
+		Audience:        scanbase.SessionProofAudience("sess-a"),
 	}, "sess-a")
 	sqlTotals, _, err := appReaders.ScanTotalsForPass(ctx, recordrelations.Request{
 		Equal: map[string]any{"pass_id": passP1.ID},
@@ -300,7 +298,7 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	testutil.FailErr(t, "ListPassRootProofs passP1", err)
 	var durableAppDigest string
 	for _, pr := range storedP1Proofs {
-		if pr.RootID == "root-p1-app" && pr.Audience == scanbase.BoundAudience("sess-a", "workflow") {
+		if pr.RootID == "root-p1-app" && pr.Audience == scanbase.SessionProofAudience("sess-a") {
 			durableAppDigest = pr.ProofDigest
 			break
 		}
@@ -480,4 +478,8 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	if !foundUnboundComplete {
 		t.Fatalf("unbound pass %s not found in ListPassesForRoot", unboundPass.ID)
 	}
+}
+
+func allPaths(context.Context) (func(string) bool, error) {
+	return func(string) bool { return true }, nil
 }

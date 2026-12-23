@@ -133,10 +133,10 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
 	}
-	for _, read := range child.UncreditedRecordReads {
+	for _, read := range child.RecordDeliveries.Uncredited {
 		o.addUncreditedRecordRead(read)
 	}
-	for _, pin := range child.EmittedRecordPins {
+	for _, pin := range child.RecordDeliveries.Emitted {
 		o.addEmittedRecordPin(pin)
 	}
 	if child.Listener != nil {
@@ -186,8 +186,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	o.ChangedFiles = ChangedFilesState{}
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
-	taken.UncreditedRecordReads, o.UncreditedRecordReads = o.UncreditedRecordReads, nil
-	taken.EmittedRecordPins, o.EmittedRecordPins = o.EmittedRecordPins, nil
+	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
 	taken.Listener, o.Listener = o.Listener, nil
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
 	if o.planItemCompleted.Swap(false) {
@@ -248,15 +247,15 @@ func (o *ToolInvocationOut) AddUncreditedRecordRead(read UncreditedRecordRead) {
 }
 
 func (o *ToolInvocationOut) addUncreditedRecordRead(read UncreditedRecordRead) {
-	if read.Relation == "" || read.Reason == "" || len(o.UncreditedRecordReads) >= MaxSourceDeliveryTags {
+	if read.Relation == "" || read.Reason == "" || len(o.RecordDeliveries.Uncredited) >= MaxSourceDeliveryTags {
 		return
 	}
-	for _, seen := range o.UncreditedRecordReads {
+	for _, seen := range o.RecordDeliveries.Uncredited {
 		if seen == read {
 			return
 		}
 	}
-	o.UncreditedRecordReads = append(o.UncreditedRecordReads, read)
+	o.RecordDeliveries.Uncredited = append(o.RecordDeliveries.Uncredited, read)
 }
 
 // AddEmittedRecordPin records a record pin emitted before downstream stages.
@@ -265,15 +264,15 @@ func (o *ToolInvocationOut) AddEmittedRecordPin(pin EmittedRecordPin) {
 }
 
 func (o *ToolInvocationOut) addEmittedRecordPin(pin EmittedRecordPin) {
-	if pin.SourceID == "" || pin.Relation == "" || len(o.EmittedRecordPins) >= MaxSourceDeliveryTags {
+	if pin.SourceID == "" || pin.Relation == "" || len(o.RecordDeliveries.Emitted) >= MaxSourceDeliveryTags {
 		return
 	}
-	for _, seen := range o.EmittedRecordPins {
+	for _, seen := range o.RecordDeliveries.Emitted {
 		if seen.SourceID == pin.SourceID {
 			return
 		}
 	}
-	o.EmittedRecordPins = append(o.EmittedRecordPins, pin)
+	o.RecordDeliveries.Emitted = append(o.RecordDeliveries.Emitted, pin)
 }
 
 func (o *ToolInvocationOut) recordSourceLocation(target api.NavigationTarget) {

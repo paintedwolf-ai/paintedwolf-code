@@ -54,8 +54,7 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	// Never restrict git status by destination pathspec before rename detection:
 	// excluding the source path turns a staged rename into an addition and
 	// interprets pathspec metacharacters. Filter post-parse instead.
-	args := []string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}
-	out, code, err := r.runBounded(ctx, repo.Root, args)
+	out, code, err := r.runBounded(ctx, repo.Root, gitstate.StatusArgs())
 	if err != nil {
 		if isFatalError(ctx, err) {
 			return nil, nil, err

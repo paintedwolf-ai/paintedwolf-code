@@ -67,8 +67,7 @@ func TestDatabaseCommandSourceTurn(t *testing.T) {
 			}}
 			from := relation.Origin{SessionID: "session", Agent: "coordinator", Turn: 1, MessageID: "reply", ToolCallID: "call"}
 			test.alter(transcript, &from)
-			service := Service{transcriptStore: transcript}
-			if got := service.DatabaseCommandAnchors(t.Context(), "session", "coordinator", from); (len(got) == 2 && got[0] == "opening" && got[1] == "next") != test.valid {
+			if got := DatabaseCommandAnchors(t.Context(), transcript, "session", "coordinator", from); (len(got) == 2 && got[0] == "opening" && got[1] == "next") != test.valid {
 				t.Fatalf("review attribution %v", got)
 			}
 		})

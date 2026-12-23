@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
-
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -35,7 +35,7 @@ func TestStateGrepStopsSummarizesEverySearch(t *testing.T) {
 func TestStateDatabaseLimitsCarriesTheProgramCount(t *testing.T) {
 	e := &programEvaluation{run: &programRun{}}
 	e.callTC.Effects.Out = &tools.ToolInvocationOut{}
-	limited := &tools.DatabaseLimits{}
+	limited := &workspace.StatementLimits{}
 	e.run.tc.Effects.DatabaseLimits = limited
 	stateDatabaseLimits(e)
 	if e.callTC.Effects.Out.Facts.HasCode(policycode.CommandDatabaseLimitedFiles) {
@@ -52,7 +52,7 @@ func TestStateDatabaseLimitsCarriesTheProgramCount(t *testing.T) {
 
 	mixed := &programEvaluation{run: &programRun{}}
 	mixed.callTC.Effects.Out = &tools.ToolInvocationOut{}
-	mixedLimits := &tools.DatabaseLimits{}
+	mixedLimits := &workspace.StatementLimits{}
 	mixed.run.tc.Effects.DatabaseLimits = mixedLimits
 	mixedLimits.Add(3, false)
 	mixedLimits.Add(2, true)

@@ -104,7 +104,7 @@ func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepyth
 		RawArgs:  map[string]any{"code": code},
 		ReadOnly: !h.writable, CallID: "workspace", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: roots, MutationDoor: door,
-		Databases: func(ctx context.Context, id string) (portablepython.Databases, error) {
+		Databases: portablepython.DatabaseAccess{Open: func(ctx context.Context, id string) (portablepython.Databases, error) {
 			namespace, basename := h.namespace, h.basename
 			if namespace == "" {
 				namespace = "db"
@@ -118,7 +118,7 @@ func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepyth
 				}
 				return ctx.Err()
 			}, Refusal: func(err error) string { return "TEST_REFUSED: " + string(shell.Kind(err)) }}, nil
-		},
+		}},
 	})
 	testutil.FailErr(t, "svc.ExecuteTool failed", err)
 	if h.held != 0 || h.leases != 0 {
