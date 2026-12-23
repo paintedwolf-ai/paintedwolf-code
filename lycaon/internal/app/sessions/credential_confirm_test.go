@@ -7,17 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// Admission must know every credential on disk when it is asked, although the
-// watcher reports complete coverage and delivers no event at all.
+// Admission must know every credential on disk when it is asked, although no
+// event reports any change.
 func TestCredentialAdmissionFindsChangesNoEventReported(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
-	repochangetest.LossyStream(t, root)
-	files.startCredentialIndex()
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 	write := func(rel, value string) {
 		t.Helper()
