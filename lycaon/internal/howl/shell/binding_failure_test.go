@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -79,11 +80,10 @@ func (b *strikingBroker) Open(ctx context.Context, operand string, readonly bool
 
 func admitAll(context.Context, Write) error { return nil }
 
-// What the broker decided is what the caller learns, whichever call decided it
-// and whatever the caller was doing. Nothing on the way gives a changed
-// assignment, a busy database or a failed read another meaning.
-func TestBrokerDecisionsSurviveEveryRoute(t *testing.T) {
-	const peer = "/db/peer.db"
+const peerPath = "/db/peer.db"
+
+// databaseRoutes are the ways an invocation reaches a database.
+func databaseRoutes() map[string]func(context.Context, Invocation) error {
 	run := func(script string) func(context.Context, Invocation) error {
 		return func(ctx context.Context, in Invocation) error {
 			in.Args, in.Stdin = []string{mainPath}, strings.NewReader(script)
@@ -91,12 +91,12 @@ func TestBrokerDecisionsSurviveEveryRoute(t *testing.T) {
 			return err
 		}
 	}
-	routes := map[string]func(context.Context, Invocation) error{
+	return map[string]func(context.Context, Invocation) error{
 		"query":     run("SELECT * FROM calls; SELECT * FROM kept;"),
 		"write":     run("INSERT INTO kept VALUES(2); BEGIN; UPDATE kept SET i=3; COMMIT;"),
 		"schema":    run("CREATE VIEW seen AS SELECT * FROM calls; SELECT * FROM seen; DROP VIEW seen;"),
 		"temporary": run("CREATE TEMP TABLE held AS SELECT * FROM kept; SELECT * FROM held;"),
-		"attach":    run("ATTACH '" + peer + "' AS peer; SELECT * FROM peer.facts; DETACH peer;"),
+		"attach":    run("ATTACH '" + peerPath + "' AS peer; SELECT * FROM peer.facts; DETACH peer;"),
 		"metadata":  run(".tables\n.schema\n.indexes\nPRAGMA table_info(kept);"),
 		"reader": func(ctx context.Context, in Invocation) error {
 			in.Args = []string{mainPath}
@@ -105,7 +105,7 @@ func TestBrokerDecisionsSurviveEveryRoute(t *testing.T) {
 				return err
 			}
 			defer func() { _ = r.Close() }()
-			for _, sql := range []string{"ATTACH DATABASE '" + peer + "' AS peer", "SELECT * FROM peer.facts", "SELECT * FROM calls"} {
+			for _, sql := range []string{"ATTACH DATABASE '" + peerPath + "' AS peer", "SELECT * FROM peer.facts", "SELECT * FROM calls"} {
 				c, err := r.Execute(sql, Parameters{})
 				if err != nil {
 					return err
@@ -136,17 +136,27 @@ func TestBrokerDecisionsSurviveEveryRoute(t *testing.T) {
 			return err
 		},
 	}
-	for name, route := range routes {
+}
+
+// routeHost holds one saved row in the main database and one in its peer.
+func routeHost(t *testing.T) *testHost {
+	t.Helper()
+	h := graphHost(t)
+	for path, sql := range map[string]string{mainPath: "CREATE TABLE kept(i); INSERT INTO kept VALUES(1)", peerPath: "CREATE TABLE facts(i); INSERT INTO facts VALUES(1)"} {
+		_, err := Run(t.Context(), Invocation{Args: []string{path, sql}, Broker: h, Budget: h, OperationID: path, AdmitWrite: admitAll})
+		testutil.FailErr(t, "seed", err)
+	}
+	return h
+}
+
+// What the broker decided is what the caller learns, whichever call decided it
+// and whatever the caller was doing. Nothing on the way gives a changed
+// assignment, a busy database or a failed read another meaning.
+func TestBrokerDecisionsSurviveEveryRoute(t *testing.T) {
+	for name, route := range databaseRoutes() {
 		for _, kind := range []ErrorKind{Stale, UnknownObject, Interrupted, BudgetExceeded, "busy", "unreadable"} {
 			for at := 1; ; at++ {
-				h := graphHost(t)
-				seed := func(path, sql string) {
-					t.Helper()
-					_, err := Run(t.Context(), Invocation{Args: []string{path, sql}, Broker: h, Budget: h, OperationID: path, AdmitWrite: admitAll})
-					testutil.FailErr(t, "seed", err)
-				}
-				seed(mainPath, "CREATE TABLE kept(i); INSERT INTO kept VALUES(1)")
-				seed(peer, "CREATE TABLE facts(i); INSERT INTO facts VALUES(1)")
+				h := routeHost(t)
 				cause := classify(kind, errors.New("decided by the broker"))
 				if kind == Interrupted {
 					cause = fmt.Errorf("read binding: %w", context.Canceled)
@@ -169,6 +179,47 @@ func TestBrokerDecisionsSurviveEveryRoute(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// countdownContext is cancelled when it is consulted for the nth time, which
+// reaches every storage call of a route.
+type countdownContext struct {
+	context.Context
+	left   *atomic.Int64
+	cancel context.CancelFunc
+}
+
+func (c countdownContext) Done() <-chan struct{} {
+	if c.left.Add(-1) == 0 {
+		c.cancel()
+	}
+	return c.Context.Done()
+}
+
+// A cancelled read is a cancellation wherever it was reached, never damage, a
+// changed database or an unknown name.
+func TestCancellationKeepsItsMeaningOnEveryRoute(t *testing.T) {
+	for name, route := range databaseRoutes() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for at := int64(1); ; at++ {
+				h := routeHost(t)
+				inner, cancel := context.WithCancel(t.Context())
+				ctx := countdownContext{inner, new(atomic.Int64), cancel}
+				ctx.left.Store(at)
+				err := route(ctx, Invocation{Broker: h, Budget: h, OperationID: "route", AdmitWrite: admitAll})
+				reached := inner.Err() != nil
+				cancel()
+				if !reached {
+					testutil.FailErr(t, "uncancelled", err)
+					return
+				}
+				if err != nil && Kind(err) != Interrupted {
+					t.Errorf("cancelled at check %d: %s (%v)", at, Kind(err), errors.Unwrap(err))
+				}
+			}
+		})
 	}
 }
 

@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,8 +62,10 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 			return e
 		}
 		var name string
-		if e := source.store.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", h.Table).Scan(&name); e != nil {
+		if e := source.store.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", h.Table).Scan(&name); errors.Is(e, sql.ErrNoRows) {
 			return fail(UnknownObject, "unknown input")
+		} else if e != nil {
+			return e
 		}
 		target := h.As
 		if target == "" {

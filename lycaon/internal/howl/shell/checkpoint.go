@@ -201,7 +201,9 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	if err != nil {
 		return err
 	}
-	if n, err := r.RowsAffected(); err != nil || n != m.Rows {
+	if n, err := r.RowsAffected(); err != nil {
+		return err
+	} else if n != m.Rows {
 		return fail(Recovery, "incomplete restored table")
 	}
 	if m.Sequence.Valid {
