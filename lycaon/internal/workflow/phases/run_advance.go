@@ -221,7 +221,6 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 	return run, nil
 }
 
-
 // invokePhaseAutoAdvancedIfConfigured reports a configured same-phase re-entry.
 func (m *Service) invokePhaseAutoAdvancedIfConfigured(ctx context.Context, manifest workflowdef.Manifest, run *api.WorkflowRun, previousPhase string) {
 	if m == nil || m.Publication.OnPhaseAutoAdvanced == nil || run == nil {
