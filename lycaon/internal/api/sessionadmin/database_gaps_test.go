@@ -95,10 +95,12 @@ func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
 	f := capture()
 	check(f, []string{"healthy"}, map[string]wire.DatabaseGap{"damaged": database(wire.DatabaseGapRecovery), "moving": database(wire.DatabaseGapBusy)})
 
-	reg.inv.Roots[damaged].Visible = false
-	reg.inv.Roots[moving].Authority, reg.inv.Roots[moving].Frozen = "two", false
+	reg.inv.Roots[damaged].Visible, reg.inv.Roots[moving].Visible = false, false
 	check(f, []string{"healthy"}, nil)
-	reg.inv.Roots[damaged].Visible = true
+
+	reg.inv.Roots[damaged].Visible, reg.inv.Roots[moving].Visible, reg.inv.Roots[moving].Frozen = true, true, false
+	f = capture()
+	reg.inv.Roots[moving].Authority = "two"
 
 	ledger, err := sql.Open("sqlite", filepath.Join(dir, "bindings.sqlite"))
 	testutil.FailErr(t, "open review ledger", err)
