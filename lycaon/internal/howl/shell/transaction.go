@@ -16,14 +16,15 @@ type transaction struct {
 	marks    []mark
 	outer    bool
 	requests []HostRequest
-	// saved and created tell how the tables this transaction wrote were
-	// committed. Both are replaced, never changed, so a mark can keep them.
+	// saved is how tables were committed before this transaction added to
+	// them. covered are the tables it made or already copied for an undo.
+	// Both are replaced, never changed, so a mark can keep them.
 	saved   map[string]*committed
-	created map[string]bool
+	covered map[string]bool
 }
 type mark struct {
 	saved    map[string]*committed
-	created  map[string]bool
+	covered  map[string]bool
 	affected int64
 	output   int
 	name     string
@@ -320,13 +321,13 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{saved: tx.saved, created: tx.created, affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending), requests: len(tx.requests)})
+		tx.marks = append(tx.marks, mark{saved: tx.saved, covered: tx.covered, affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending), requests: len(tx.requests)})
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
 		s.discard(m.output)
 		tx.dirty = m.dirty
-		tx.saved, tx.created = m.saved, m.created
+		tx.saved, tx.covered = m.saved, m.covered
 		tx.deps = proof{}
 		tx.deps.merge(m.deps)
 		tx.requests = tx.requests[:m.requests]
