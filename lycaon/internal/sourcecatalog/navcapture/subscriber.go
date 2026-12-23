@@ -2,6 +2,7 @@ package navcapture
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -136,6 +137,22 @@ func (p *ReachPreparation) applyOutcome(o snapshotFileOutcome) {
 		}
 	}
 
+	if gaps := embeddedCodeGaps(o.file.RootID, o.rel, o.capture.Gaps); len(gaps) != 0 {
+		var gapBytes int64
+		for _, gap := range gaps {
+			gapBytes += int64(96 + len(gap.RootID) + len(gap.Path) + len(gap.Language))
+		}
+		if p.build != nil && p.build.index != nil && !p.build.index.reserveActiveBytes(gapBytes) {
+			p.quotaExceeded = true
+			p.skippedFiles++
+			p.skipReason = firstNonEmpty(p.skipReason, "quota_cap")
+			return
+		}
+		p.retainedBytes += gapBytes
+		p.gaps = append(p.gaps, gaps...)
+		p.skipReason = firstNonEmpty(p.skipReason, embeddedGapReason)
+	}
+
 	p.analyzedFiles++
 	if len(addedRows) > 0 {
 		p.rows = append(p.rows, addedRows...)
@@ -168,6 +185,7 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 	if len(p.rows) > 0 {
 		rowsCopy = append([]ReachRow(nil), p.rows...)
 	}
+	gapsCopy := slices.Clone(p.gaps)
 	distinctFiles := len(p.seenFiles)
 	distinctSites := len(p.rows)
 	analyzedFiles := p.analyzedFiles
@@ -217,6 +235,7 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 	}
 
 	res.Rows = rowsCopy
+	res.Gaps = gapsCopy
 	res.DistinctFiles = distinctFiles
 	res.DistinctSites = distinctSites
 	res.Coverage.AnalyzedFiles = analyzedFiles
@@ -291,6 +310,7 @@ func (p *ReachPreparation) Unsubscribe() {
 	releaseSub := p.retainedBytes
 	p.retainedBytes = 0
 	p.rows = nil
+	p.gaps = nil
 	p.seenRows = nil
 	p.seenFiles = nil
 	p.visibleDecls = nil

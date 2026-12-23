@@ -82,7 +82,7 @@ Rule selection and grammar detection may disagree: the Perl rules also scan
 
 | Language | Why |
 |----------|-----|
-| TSX (`.tsx`) | Its `tsx` grammar is not in the list, so only highlighting applies; plain `.ts` is supported. |
+| TSX (`.tsx`) | Its `tsx` grammar is not in the list. It gets highlighting, outlines, structural search, and call reach with JavaScript and TypeScript, but no mutation syntax verdict, SQL source relations or security rules; plain `.ts` has them all. |
 | Visual Basic | No security policy or editor grammar is selected. |
 
 ## Security rule scope

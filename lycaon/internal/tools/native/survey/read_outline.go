@@ -59,6 +59,7 @@ type ReadResponse struct {
 	Errors            []fileoutline.SyntaxDiagnostic `json:"errors,omitempty"`
 	ParseFailure      *tsparse.Failure               `json:"parse_failure,omitempty"`
 	Diagnostics       *repomap.Diagnostics           `json:"diagnostics,omitempty"`
+	EmbeddedGaps      []repomap.EmbeddedGap          `json:"embedded_gaps,omitempty"`
 	SurveyRecommended bool                           `json:"survey_recommended,omitempty"`
 }
 
@@ -131,6 +132,7 @@ func OutlineResponse(path string, outline fileoutline.Result) ReadResponse {
 		resp.Parses = outline.Parses
 		resp.Errors = outline.Errors
 		resp.Diagnostics = outline.Diagnostics
+		resp.EmbeddedGaps = outline.EmbeddedGaps
 		resp.ParseFailure = outline.ParseFailure
 	} else {
 		applyLogOutlineFields(&resp, outline)

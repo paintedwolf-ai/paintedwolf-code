@@ -43,7 +43,7 @@ func (p *Parser) ParseNavigation(ctx context.Context, file graph.File, src []byt
 		ctx = p.Scope(ctx)
 		children := childSyntax{entries: map[childRange]graph.Syntax{}}
 		region := func(start, end int, language string, tree *ts.Tree, facts repomap.TreeFacts) error {
-			if start < 0 || start >= end || end > len(src) || !bytes.Equal(tree.Source(), src[start:end]) || tree.RootNode() == nil || tree.RootNode().HasErrorOrMissing() {
+			if start < 0 || start >= end || end > len(src) || !bytes.Equal(tree.Source(), src[start:end]) {
 				return graph.ErrSyntax
 			}
 			if file.Lang != "vue" || language == "css" {

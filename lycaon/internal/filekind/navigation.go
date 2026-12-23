@@ -67,6 +67,16 @@ func LanguageFamily(lang string) string {
 	}
 }
 
+// embeddedFamilies are the language families a host's embedded code belongs to.
+var embeddedFamilies = map[string]string{"html": "js_ts", "vue": "js_ts"}
+
+// ReachesFamily reports whether a file in lang can hold code of family, as
+// its own language or embedded in it.
+func ReachesFamily(lang, family string) bool {
+	norm := strings.ToLower(strings.TrimSpace(lang))
+	return family != "" && (LanguageFamily(norm) == family || embeddedFamilies[norm] == family)
+}
+
 // IsCallableLanguage reports whether lang's grammar expresses callable
 // declarations and call sites for reach analysis.
 func IsCallableLanguage(lang string) bool {

@@ -113,6 +113,7 @@ type ReachPreparation struct {
 	excludePath        string
 	excludeSubtree     string
 	rows               []ReachRow
+	gaps               []ReachGap
 	rowsDirty          bool
 	seenRows           map[rowDedupKey]struct{}
 	seenFiles          map[string]struct{}
@@ -299,6 +300,7 @@ func (p *ReachPreparation) finishCatchup(fenced, canceled bool) {
 		release = p.retainedBytes
 		p.retainedBytes = 0
 		p.rows = nil
+		p.gaps = nil
 		p.seenRows = nil
 		p.seenFiles = nil
 		p.visibleDecls = nil
@@ -326,6 +328,7 @@ func (p *ReachPreparation) invalidateCatchup() {
 	release := p.retainedBytes
 	p.retainedBytes = 0
 	p.rows = nil
+	p.gaps = nil
 	p.seenRows = nil
 	p.seenFiles = nil
 	p.visibleDecls = nil
@@ -377,7 +380,7 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 				lang = strings.ToLower(entry.Name)
 			}
 		}
-		if filekind.LanguageFamily(lang) != build.family {
+		if !filekind.ReachesFamily(lang, build.family) {
 			excludedFam++
 			continue
 		}

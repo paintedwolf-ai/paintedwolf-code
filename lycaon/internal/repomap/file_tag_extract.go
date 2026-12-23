@@ -16,6 +16,7 @@ type FileTagOutcome struct {
 	Calls       []CallReference
 	Units       []StructuralUnit
 	Callables   []CallableFact
+	Gaps        []EmbeddedGap
 	Language    string
 	Failure     *tsparse.Failure
 	Skip        SkipStats
@@ -195,6 +196,7 @@ func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
 		Calls:       f.Calls,
 		Units:       f.Units,
 		Callables:   f.Callables,
+		Gaps:        f.Gaps,
 		Language:    language,
 	}
 	if len(out.Tags) == 0 {

@@ -22,7 +22,7 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, ch
 	}
 	leaves := map[int]region{}
 	scoped := make([]bool, len(outer.Nodes))
-	scripts := map[int]repomap.ScriptAttributes{}
+	scripts := map[int]repomap.EmbedAttributes{}
 
 	raw := func(i int) string { n := outer.Nodes[i]; return string(src[n.Start:n.End]) }
 	for i, n := range outer.Nodes {
@@ -55,7 +55,7 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, ch
 			if !attrs.Setup() || !repomap.HasEmbeddedSource(src[n.Start:n.End]) {
 				continue
 			}
-			language := attrs.Language()
+			language := attrs.ScriptLanguage()
 			if language == "" {
 				return graph.Syntax{}, graph.ErrSyntax
 			}

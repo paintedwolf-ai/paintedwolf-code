@@ -16,15 +16,11 @@ func HasEmbeddedSource(src []byte) bool { return len(bytes.TrimSpace(src)) != 0 
 
 func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language, elem *gotreesitter.Node, src []byte, elemKind string, remaining *int, region RegionVisitor) embeddedAnalysis {
 	var rawNode *gotreesitter.Node
-	embLangName := "javascript"
-	if elemKind == "style_element" {
-		embLangName = "css"
-	}
+	var attrs EmbedAttributes
 	for i := 0; i < int(elem.NamedChildCount()); i++ {
 		child := elem.NamedChild(i)
 		ct := child.Type(hostLang)
-		if ct == "start_tag" && elemKind == "script_element" {
-			var attrs ScriptAttributes
+		if ct == "start_tag" {
 			for k := 0; k < int(child.NamedChildCount()); k++ {
 				attr := child.NamedChild(k)
 				switch attr.Type(hostLang) {
@@ -32,7 +28,6 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 					attrs.Add(attr.Text(src))
 				}
 			}
-			embLangName = attrs.Language()
 		}
 		if ct == "raw_text" {
 			rawNode = child
@@ -50,24 +45,43 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 	if !HasEmbeddedSource(embSrc) {
 		return embeddedAnalysis{}
 	}
-	if embLangName == "" {
-		return unavailableRegion(hostLang.Name, len(embSrc))
+	element, embLangName := EmbedStyle, attrs.StyleLanguage()
+	if elemKind == "script_element" {
+		element = EmbedScript
+		if attrs.Data() {
+			return embeddedAnalysis{}
+		}
+		embLangName = attrs.ScriptLanguage()
 	}
+	gap := EmbeddedGap{
+		Element:   element,
+		Language:  attrs.Declared(),
+		Reason:    EmbedUnsupported,
+		FirstLine: int(rawNode.StartPoint().Row) + 1,
+		LastLine:  int(rawNode.EndPoint().Row) + 1,
+	}
+	if embLangName == "" {
+		return embeddedAnalysis{gaps: []EmbeddedGap{gap}}
+	}
+	gap.Language = embLangName
 	entry := grammars.DetectLanguageByName(embLangName)
 	if *remaining == 0 {
 		return embeddedAnalysis{failure: &tsparse.Failure{Reason: string(gotreesitter.ParseStopIterationLimit), Language: hostLang.Name, SourceBytes: len(src), Detail: "embedded analysis limit", ResourceLimit: maxEmbeddedElements, ResourceUnit: "embedded regions"}}
 	}
 	*remaining--
 	if entry == nil || entry.Language() == nil {
-		return unavailableRegion(embLangName, len(embSrc))
+		return embeddedAnalysis{gaps: []EmbeddedGap{gap}}
 	}
 	baseRow := int(rawNode.StartPoint().Row)
 	baseCol := int(rawNode.StartPoint().Column)
 
 	var child TreeFacts
+	malformed := false
 	err := borrowRegion(ctx, *entry, embSrc, func(tree *gotreesitter.Tree, f TreeFacts) error {
 		child = f
-		if region != nil && f.HasTagger {
+		root := tree.RootNode()
+		malformed = root == nil || root.HasErrorOrMissing()
+		if region != nil && f.HasTagger && !malformed {
 			return region(baseStartByte, baseEndByte, entry.Name, tree, f.clone())
 		}
 		return nil
@@ -76,10 +90,14 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 		return embeddedAnalysis{failure: parseFailure(err, entry.Name, len(embSrc))}
 	}
 	if !child.HasTagger {
-		return unavailableRegion(embLangName, len(embSrc))
+		return embeddedAnalysis{gaps: []EmbeddedGap{gap}}
 	}
 
 	var out embeddedAnalysis
+	if malformed {
+		gap.Reason = EmbedMalformed
+		out.gaps = append(out.gaps, gap)
+	}
 	for _, u := range child.Units {
 		mapped := u
 		mapped.FirstLine += baseRow
@@ -118,10 +136,6 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 		out.callables = append(out.callables, mapped)
 	}
 	return out
-}
-
-func unavailableRegion(lang string, size int) embeddedAnalysis {
-	return embeddedAnalysis{failure: &tsparse.Failure{Reason: "tagger_configuration", Language: lang, SourceBytes: size, Detail: "embedded language analysis unavailable"}}
 }
 
 // A sealed cohort holds its host slot and a stable source copy. Embedded

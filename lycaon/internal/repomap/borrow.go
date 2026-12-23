@@ -94,8 +94,9 @@ func AttachAnalysisScope(child, owner context.Context, version string) (context.
 	return context.WithValue(child, analysisKey{}, g), nil
 }
 
-// RegionVisitor borrows a child tree and detached local facts. Start and
-// end are the half-open host byte range. Release belongs to the host.
+// RegionVisitor borrows a well-formed child tree and detached local facts.
+// Start and end are the half-open host byte range. Release belongs to the
+// host. A region without such a tree is a gap in the host's facts instead.
 type RegionVisitor func(start, end int, language string, tree *gotreesitter.Tree, facts TreeFacts) error
 
 // BorrowNavigation visits each mapped child before visiting the host.
@@ -328,5 +329,6 @@ func (f TreeFacts) clone() TreeFacts {
 	f.Calls = slices.Clone(f.Calls)
 	f.Units = slices.Clone(f.Units)
 	f.Callables = slices.Clone(f.Callables)
+	f.Gaps = slices.Clone(f.Gaps)
 	return f
 }

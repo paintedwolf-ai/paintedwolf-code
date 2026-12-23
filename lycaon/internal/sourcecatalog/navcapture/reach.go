@@ -9,7 +9,10 @@ import (
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/litprefilter"
+	"github.com/lycaon/lycaon/internal/repomap"
 )
+
+const embeddedGapReason = "embedded_gap"
 
 // ReachRole names the syntactic role searched across a snapshot.
 type ReachRole string
@@ -101,6 +104,26 @@ type ReachAmbiguity struct {
 	MatchCriterion      string
 }
 
+// ReachGap is embedded code that an analyzed file holds and reach could not
+// read in full.
+type ReachGap struct {
+	RootID string
+	Path   string
+	repomap.EmbeddedGap
+}
+
+// embeddedCodeGaps selects the gaps that can hide a definition or call. A
+// style region holds neither.
+func embeddedCodeGaps(rootID, rel string, gaps []repomap.EmbeddedGap) []ReachGap {
+	var out []ReachGap
+	for _, gap := range gaps {
+		if gap.Element == repomap.EmbedScript {
+			out = append(out, ReachGap{rootID, rel, gap})
+		}
+	}
+	return out
+}
+
 // ReachResult is one immutable atomic generation of snapshot-bound reach facts.
 type ReachResult struct {
 	Generation    uint64
@@ -112,6 +135,7 @@ type ReachResult struct {
 	DistinctFiles int
 	DistinctSites int
 	Rows          []ReachRow
+	Gaps          []ReachGap
 }
 
 // LookupReach evaluates a bounded reach query against req.Manifest, reusing
@@ -163,7 +187,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		}
 
 		lang := resolvePinnedFileLanguage(rel, file.Language)
-		if filekind.LanguageFamily(lang) != family {
+		if !filekind.ReachesFamily(lang, family) {
 			res.Coverage.ExcludedFamilyFiles++
 			continue
 		}
@@ -234,6 +258,10 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 
 		parsedCount++
 		res.Coverage.AnalyzedFiles++
+		if gaps := embeddedCodeGaps(file.RootID, rel, captured.Gaps); len(gaps) != 0 {
+			res.Gaps = append(res.Gaps, gaps...)
+			partialReason = firstNonEmpty(partialReason, embeddedGapReason)
+		}
 		acc.foldCapture(file.RootID, rel, contentID, firstNonEmpty(captured.Language, lang), captured)
 	}
 
@@ -388,6 +416,7 @@ func (idx *CaptureIndex) fetchReachFileCapture(
 
 func invalidatedReachResult(res ReachResult) ReachResult {
 	res.Rows = nil
+	res.Gaps = nil
 	res.DistinctFiles = 0
 	res.DistinctSites = 0
 	res.Ambiguity = ReachAmbiguity{
@@ -501,7 +530,7 @@ func countRemainingEligible(files []PinnedFile, family, excludeRootID, excludePa
 				lang = strings.ToLower(entry.Name)
 			}
 		}
-		if filekind.LanguageFamily(lang) == family {
+		if filekind.ReachesFamily(lang, family) {
 			n++
 		}
 	}

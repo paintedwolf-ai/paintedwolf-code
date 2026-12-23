@@ -60,6 +60,7 @@ type embeddedAnalysis struct {
 	units     []StructuralUnit
 	calls     []CallReference
 	callables []CallableFact
+	gaps      []EmbeddedGap
 }
 
 // extractStructuralUnits walks the parsed CST to emit syntax-verified
@@ -119,6 +120,7 @@ func extractStructuralUnits(
 			embedded.units = append(embedded.units, emb.units...)
 			embedded.calls = append(embedded.calls, emb.calls...)
 			embedded.callables = append(embedded.callables, emb.callables...)
+			embedded.gaps = append(embedded.gaps, emb.gaps...)
 		}
 
 		nextPrefix := keyPrefix

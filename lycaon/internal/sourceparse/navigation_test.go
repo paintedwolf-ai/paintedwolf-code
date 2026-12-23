@@ -65,6 +65,34 @@ func TestNavigationSharesHostAndEmbeddedSyntax(t *testing.T) {
 	}
 }
 
+// A region the graph does not read is a gap in the facts, never a reason to
+// refuse the syntax that a standalone parse accepts.
+func TestNavigationKeepsSyntaxBesideAnEmbeddedGap(t *testing.T) {
+	for _, tc := range []struct{ lang, source string }{
+		{"vue", `<script setup>function f(){g()}</script><script>function (</script>`},
+		{"vue", `<script setup>function f(){g()}</script><style lang="scss">$a: 1;</style>`},
+		{"html", `<script>function f(){g()}</script><script>function (</script>`},
+		{"html", `<script>function f(){g()}</script><script lang="coffee">f = 1</script>`},
+	} {
+		t.Run(tc.lang+tc.source, func(t *testing.T) {
+			c := graph.NewCacheWithBudget(nil)
+			defer c.Close()
+			src := []byte(tc.source)
+			f := navigationFile(tc.lang, "page."+tc.lang, src)
+			ctx, done, err := c.BeginProjection(t.Context(), "root", f.Size, nil)
+			testutil.FailErr(t, "c.BeginProjection failed", err)
+			defer done()
+			syn, facts, err := New().ParseNavigation(ctx, f, src)
+			testutil.FailErr(t, "p.ParseNavigation failed", err)
+			want, err := New().Parse(t.Context(), f, src)
+			testutil.FailErr(t, "standalone parse", err)
+			if !reflect.DeepEqual(syn, want) || len(facts.Gaps) != 1 || len(facts.Calls) == 0 {
+				t.Fatalf("gaps=%+v calls=%+v syntax matches standalone=%v", facts.Gaps, facts.Calls, reflect.DeepEqual(syn, want))
+			}
+		})
+	}
+}
+
 func TestNavigationRejectsUnadmittedAndIncompleteInput(t *testing.T) {
 	c := graph.NewCacheWithBudget(nil)
 	defer c.Close()
@@ -73,7 +101,6 @@ func TestNavigationRejectsUnadmittedAndIncompleteInput(t *testing.T) {
 		"def broken(:\n",
 		`<script setup lang="unknown">fn()</script>`,
 		`<script setup>function (</script>`,
-		`<script setup> </script><script>function (</script>`,
 		`<script>function f(){g()}</script><script setup>function (</script>`,
 	} {
 		src := []byte(source)
@@ -142,6 +169,11 @@ func TestOverlappingNavigationChecksChildHealth(t *testing.T) {
 					if healthy {
 						if navErr != nil || projectionErr != nil || len(facts.Calls) == 0 || len(syn.Nodes) == 0 {
 							t.Fatalf("shared result nav=%v projection=%v calls=%v nodes=%d", navErr, projectionErr, facts.Calls, len(syn.Nodes))
+						}
+					} else if lang == "html" {
+						// The graph reads no script in HTML, so only the facts miss one.
+						if projectionErr != nil || len(syn.Nodes) == 0 || len(facts.Gaps) != 1 {
+							t.Fatalf("html beside an invalid script: %v, nodes=%d gaps=%+v", projectionErr, len(syn.Nodes), facts.Gaps)
 						}
 					} else if projectionErr == nil || len(syn.Nodes) > 0 || facts.HasTagger {
 						t.Fatal("invalid script admitted by overlapping navigation")
