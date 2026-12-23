@@ -172,7 +172,6 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 		cfg.ValidateKeystrokeArg,
 		cfg.ValidateDisplayOnlyArgs,
 		cfg.ValidateProgramResultVersion,
-		cfg.ValidateRootlessCallArgs,
 		cfg.ValidateMultiRoot,
 	} {
 		if err := check(known); err != nil {
@@ -377,7 +376,6 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	}
 	b.WriteString("}\n\n")
 	writeToolArgTable(&b, "compiledGrantIdentityNeutralArgs", cfg.GrantIdentityNeutralArgRows())
-	writeToolArgTable(&b, "compiledRootlessCallArgs", cfg.RootlessCallArgRows())
 	b.WriteString("var compiledResourceImplied = map[string][]string{\n")
 	for _, fact := range cfg.ResourceImpliedFacts() {
 		b.WriteString("\t")

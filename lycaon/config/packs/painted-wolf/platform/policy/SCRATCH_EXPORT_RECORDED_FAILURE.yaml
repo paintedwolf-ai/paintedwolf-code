@@ -1,0 +1,29 @@
+spec_version: "1.0"
+id: SCRATCH_EXPORT_RECORDED_FAILURE
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - fetch_url
+    - web_search
+    - terminal_snapshot
+    - page_snapshot
+    - verify
+    - command_output
+    - terminal_read
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SCRATCH_EXPORT_RECORDED_FAILURE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:scratch_export
+message: This invocation occurrence already recorded a terminal scratch export failure.
+what: Replaying the same invocation occurrence returned its previously recorded export failure.
+cause: The occurrence already settled with a terminal export error and cannot be replayed into a write under the same identity.
+why: Write-once occurrence settlement prevents duplicate producer execution or contradictory outcomes on replay.
+fix: Use the preserved operation result from the original outcome. Do not re-run a consuming or side-effecting operation; only start a separate call if a new operation is independently justified.
+instead: Use the preserved operation result without re-running the occurrence
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      profile: coordinator
+      tool: fetch_url

@@ -372,7 +372,7 @@ func TestSummaryFailurePublishesRecoverableReferences(t *testing.T) {
 	}
 	recoverable := false
 	for _, row := range out {
-		recoverable = recoverable || strings.Contains(row.Content, `"through_ord":2`)
+		recoverable = recoverable || strings.Contains(row.Content, `history.through_ord=2`)
 	}
 	if !recoverable || msgs[0].Content != strings.Repeat("old observation ", 200) {
 		t.Fatalf("fallback lost recovery coordinates or changed original content: %+v", out)

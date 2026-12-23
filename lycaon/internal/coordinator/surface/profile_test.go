@@ -45,9 +45,20 @@ func TestSelectSurfaceInvestigateDefersOperationalTools(t *testing.T) {
 	if !found["scan_pack"] {
 		t.Fatalf("deferred missing scan_pack: %v", got)
 	}
-	for _, name := range []string{"capture_page", "page_open", "terminal_send", "terminal_read", "terminal_snapshot", "terminal_close"} {
+	for _, name := range []string{"capture_page", "page_open"} {
 		if !found[name] {
 			t.Fatalf("deferred investigate tools missing %q: %v", name, got)
+		}
+	}
+	for _, name := range []string{"terminal_send", "terminal_read", "terminal_snapshot", "terminal_close"} {
+		if plan.Addressable(name) {
+			t.Fatalf("empty-baseline investigate plan unexpectedly offers %q without live terminal: %v", name, plan.AddressableNames())
+		}
+	}
+	withTerminals := plan.Promote(toolcontract.Implied(toolcontract.ResourcePresence{Terminals: true})...)
+	for _, name := range []string{"terminal_send", "terminal_read", "terminal_snapshot", "terminal_close"} {
+		if !withTerminals.Immediate(name) {
+			t.Fatalf("terminal-promoted investigate plan missing %q: %v", name, withTerminals.ImmediateNames())
 		}
 	}
 	sticky := plan.ImmediateNames()

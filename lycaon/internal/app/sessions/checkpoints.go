@@ -283,6 +283,9 @@ func registerSessionGrantLifecycle(r *Runtime, deps CheckpointDependencies) erro
 	if err := r.Manager.Resources.RegisterDisposal("approvals", 50, func(_ context.Context, sessionID string) error {
 		deps.Execution.Host.Authority.ForgetSessionAuthorization(sessionID)
 		r.SandboxReadPath.ForgetSession(sessionID)
+		if svc := r.Manager.ToolContext.ScratchExport(); svc != nil {
+			svc.ForgetSession(sessionID)
+		}
 		return nil
 	}); err != nil {
 		return err

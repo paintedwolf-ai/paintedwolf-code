@@ -163,6 +163,7 @@ type CoordinatorState struct {
 	ApprovalPosture       gate.Posture
 	TempState             TempState
 	MCPState              MCPState
+	Resources             toolcontract.ResourcePresence
 
 	Roots             []RootSpec
 	ActiveRootID      string
@@ -219,6 +220,7 @@ type coordinatorSeed struct {
 	mcp        MCPState
 	pythonHost PythonHostClass
 	loaded     []string
+	resources  toolcontract.ResourcePresence
 	binding    *PhaseBinding
 }
 
@@ -461,7 +463,7 @@ func caseCoordinatorSeeds(ovIdx int, in []CustomizationSeed) []coordinatorSeed {
 		out[i] = coordinatorSeed{
 			overlayIdx: ovIdx, mode: c.Mode, posture: c.Posture, wf: c.Workflow, surfaceID: c.SurfaceID,
 			roots: c.Roots, loading: c.Loading, loaded: c.Loaded, web: true, vision: c.Vision,
-			approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone, binding: c.Binding,
+			approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone, resources: c.Resources, binding: c.Binding,
 		}
 	}
 	return out
@@ -613,6 +615,11 @@ func resolveCoordinatorSeed(
 	if seed.binding != nil {
 		id += "/bind=" + seed.binding.WorkflowID + ":" + seed.binding.PhaseID
 	}
+	if seed.resources != (toolcontract.ResourcePresence{}) {
+		id += fmt.Sprintf("/res=j%t,t%t,h%t,w%t,p%t",
+			seed.resources.CommandJobs, seed.resources.Terminals, seed.resources.HeldCalls,
+			seed.resources.Watches, seed.resources.Pages)
+	}
 	pyHost, pyClass := PythonHostForClass(seed.pythonHost, len(roots))
 	if seed.pythonHost != "" {
 		id += "/py=" + string(pyClass)
@@ -638,7 +645,7 @@ func resolveCoordinatorSeed(
 		WorkflowState:   seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
 		Loading: seed.loading, WebSearch: seed.web, Vision: seed.vision,
 		CommandExternalHidden: seed.extHidden, ApprovalPosture: seed.approval,
-		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, ActiveRootID: activeRootID, RootCount: len(roots), ProjectChat: len(roots) > 0,
+		TempState: seed.temp, MCPState: seed.mcp, Resources: seed.resources, Roots: roots, ActiveRootID: activeRootID, RootCount: len(roots), ProjectChat: len(roots) > 0,
 		HasGit: hasGit, HasAnyGitRoot: anyGit, SessionScratchDir: scratch,
 		SpawnAllowlist: allowlist,
 		RunContext:     runCtx, PhaseBinding: seed.binding, ImplementState: implState, History: history,

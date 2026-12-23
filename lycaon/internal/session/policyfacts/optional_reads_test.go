@@ -21,24 +21,24 @@ func TestOptionalProtectedReadsAppearOncePerPathAndChat(t *testing.T) {
 	want := []string{"/fixture/preferences", "/fixture/defaults"}
 	otherRefusal := facts
 	otherRefusal.Confine.Destination = "fixture.invalid"
-	if paths := m.optionalReads.observe("first", otherRefusal); len(paths) != 0 {
+	if paths, _ := m.optionalReads.observe("first", otherRefusal); len(paths) != 0 {
 		t.Fatalf("mixed refusals produced an optional notice: %v", paths)
 	}
-	if paths := m.optionalReads.observe("first", facts); !slices.Equal(paths, want) {
-		t.Fatalf("first notice = %v, want %v", paths, want)
+	if paths, complete := m.optionalReads.observe("first", facts); !slices.Equal(paths, want) || !complete {
+		t.Fatalf("first notice = %v (complete=%v), want %v", paths, complete, want)
 	}
-	if paths := m.optionalReads.observe("first", facts); len(paths) != 0 {
+	if paths, _ := m.optionalReads.observe("first", facts); len(paths) != 0 {
 		t.Fatalf("second notice repeated %v", paths)
 	}
-	if paths := m.optionalReads.observe("other", facts); !slices.Equal(paths, want) {
-		t.Fatalf("other chat's notice = %v, want %v", paths, want)
+	if paths, complete := m.optionalReads.observe("other", facts); !slices.Equal(paths, want) || !complete {
+		t.Fatalf("other chat's notice = %v (complete=%v), want %v", paths, complete, want)
 	}
 	m.optionalReads.release("first", want[:1])
-	if paths := m.optionalReads.observe("first", facts); !slices.Equal(paths, want[:1]) {
+	if paths, _ := m.optionalReads.observe("first", facts); !slices.Equal(paths, want[:1]) {
 		t.Fatalf("notice dropped before delivery did not retry: %v", paths)
 	}
 	m.ForgetSession("first")
-	if paths := m.optionalReads.observe("first", facts); !slices.Equal(paths, want) {
+	if paths, _ := m.optionalReads.observe("first", facts); !slices.Equal(paths, want) {
 		t.Fatalf("released chat's notice = %v, want %v", paths, want)
 	}
 }

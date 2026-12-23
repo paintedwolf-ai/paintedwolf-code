@@ -18,12 +18,12 @@ instead: Branch on Code; revise the edit or ask — do not resubmit the same byt
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      tool: edit
+      tool: write
       path: src/api/client.ts
       profile: implement
   - id: with_guidance
     vars:
-      tool: edit
+      tool: write
       path: src/api/client.ts
       profile: implement
       user_guidance: Keep the timeout at 5 seconds and add the abort signal only.

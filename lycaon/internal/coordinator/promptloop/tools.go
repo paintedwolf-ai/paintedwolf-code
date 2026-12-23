@@ -79,6 +79,7 @@ type toolResultProjection struct {
 	facts        guidance.ToolResultFacts
 	// limit records how session output limits cut what the model receives.
 	limit agentpresence.OutputLimit
+	spill *spillHintBinding
 }
 
 func (p toolResultProjection) withCode(code policycode.Code) toolResultProjection {
@@ -92,6 +93,7 @@ type toolInvocation struct {
 	content string
 	// outputBanner is the host notice the output fit appended to content.
 	outputBanner string
+	spill        *spillHintBinding
 	facts        guidance.ToolResultFacts
 	reject       *guidance.Refusal
 	invoked      bool
@@ -267,6 +269,16 @@ func (l *toolInvocations) executeToolCall(
 	toolCtx.Effects.ArgsTruncated = tc.ArgsTruncated
 	toolCtx.Effects.ArgsMalformed = tc.ArgsMalformed
 	toolCtx.Identity.ToolCallID = tc.ID
+	if nativeRules, ok := l.Context.Deps.Policy.(toolpolicy.NativeOperationRuleEvaluator); ok {
+		toolCtx.Effects.EvaluateNativeRules = func(evalCtx context.Context, bound toolcontract.BoundOperation, args map[string]any) error {
+			return nativeRules.EvaluateNativeOperation(evalCtx, sess, bound, args)
+		}
+	}
+	if effectRules, ok := l.Context.Deps.Policy.(toolpolicy.ReachedEffectRuleEvaluator); ok {
+		toolCtx.Effects.EvaluateEffectRules = func(evalCtx context.Context, effect toolcontract.ReachedEffect) error {
+			return effectRules.EvaluateReachedEffect(evalCtx, sess, effect)
+		}
+	}
 	if turnDenial := turnDenialCode(sess, &toolCtx, tc.Name); !turnDenial.IsZero() {
 		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, turnDenial, nil))
 	}
@@ -332,6 +344,11 @@ func (l *toolInvocations) executeToolCall(
 		MessageID: assistantMessageID, ToolCallID: tc.ID, ToolName: tc.Name,
 		ArgsDigest: argsDigest, ContractDigest: def.Contract.Digest(), Contract: def.Contract,
 	}
+	var scratchPol toolpolicy.Engine
+	if l.Context != nil {
+		scratchPol = l.Context.Deps.Policy
+	}
+	wrapTurnScratchWriteAuthorizer(scratchPol, sess, &toolCtx)
 	activity := l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindRunningTool, tc.Name, tc.ID)
 	defer activity.finish()
 	toolCtx.Effects.ReportProgress = activity.report
@@ -377,7 +394,28 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		// Every returned result, including failures, crosses policy before logging or delivery.
 		if ownerInvoked || run.runErr == nil {
 			if l.Deps.EnrichToolOutput != nil {
-				content, facts := l.Deps.EnrichToolOutput(ctx, sess, run.call.Name, run.call.Args,
+				occKey := run.call.ID
+				if run.receipt != nil && strings.TrimSpace(run.receipt.ID) != "" {
+					occKey = run.receipt.ID
+				}
+				projectID := ""
+				if sess != nil {
+					projectID = sess.ProjectID
+				}
+				turnID := guidance.TurnIDFromContext(ctx)
+				enrichCtx := guidance.WithAdvisoryDeliveryMeta(ctx, guidance.AdvisoryDeliveryMeta{
+					SessionID:        run.sessionID,
+					TurnID:           turnID,
+					CallerID:         run.sessionID,
+					ProjectID:        projectID,
+					ToolName:         run.call.Name,
+					ToolCallID:       run.call.ID,
+					OccurrenceKey:    occKey,
+					Revision:         result.sourceRevision,
+					SessionOutputDir: run.toolCtx.Host.SessionOutputDir,
+					Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+				})
+				content, facts := l.Deps.EnrichToolOutput(enrichCtx, sess, run.call.Name, run.call.Args,
 					result.content, result.facts, captures.completion, run.doomPreCount+1)
 				result.content, result.facts = content, facts
 			}
@@ -428,10 +466,13 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 	if l.Deps.AfterToolRun != nil {
 		toolContent = l.Deps.AfterToolRun(ctx, sess, run.call.Name, run.call.Args, toolContent, true, run.toolCtx.Effects.Out)
 	}
+	// Lifecycle hooks contribute facts to Effects.Out.Facts; the deferred exit
+	// hook merges them once into result.facts before enrichment.
 	// Record search outcomes before enrichment changes structured output.
 	l.Nudges.recordSearchOutcome(ctx, run.sessionID, run.call.Name, run.call.Args, run.output)
 	return toolInvocation{
 		content:  toolContent,
+		facts:    guidance.ToolResultFacts{},
 		invoked:  ownerInvoked,
 		receipt:  run.receipt,
 		contract: run.contract,

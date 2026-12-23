@@ -27,6 +27,57 @@ type Engine interface {
 	EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error
 }
 
+// OperationVisibility reports whether a tool passes host visibility checks
+// without emitting a synthetic tool.rejected occurrence.
+type OperationVisibility interface {
+	IsOperationVisible(ctx context.Context, sess *api.Session, toolName string) bool
+}
+
+// IsOperationVisible evaluates side-effect-free operation visibility on eng.
+// Fails closed if eng is nil or does not implement OperationVisibility.
+func IsOperationVisible(ctx context.Context, eng Engine, sess *api.Session, toolName string) bool {
+	vis, ok := eng.(OperationVisibility)
+	if !ok || vis == nil {
+		return false
+	}
+	return vis.IsOperationVisible(ctx, sess, toolName)
+}
+
+// ScratchWriteAuthority evaluates whether a profile and optional coordinator
+// surface admit scratch writes under both profile/surface policy and session
+// rules.
+type ScratchWriteAuthority interface {
+	IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) bool
+}
+
+// IsScratchWriteAllowed resolves whether sess and profileID (with any
+// coordinator surface carried on ctx) are authorized to write session scratch
+// exports. Fails closed (returns false) when eng is nil or does not implement
+// ScratchWriteAuthority.
+func IsScratchWriteAllowed(ctx context.Context, eng Engine, sess *api.Session, profileID string) bool {
+	auth, ok := eng.(ScratchWriteAuthority)
+	if !ok || auth == nil {
+		return false
+	}
+	return auth.IsScratchWriteAllowed(ctx, sess, profileID)
+}
+
+// NativeOperationRuleEvaluator evaluates project rules for a reached native effect operation.
+type NativeOperationRuleEvaluator interface {
+	EvaluateNativeOperation(ctx context.Context, sess *api.Session, bound toolcontract.BoundOperation, args map[string]any) error
+}
+
+// ReachedEffectRuleEvaluator evaluates project rules for a reached host effect
+// (such as a direct or embedded Portable Python workspace write) using its
+// initiating tool, target path, and declared effect classes.
+type ReachedEffectRuleEvaluator interface {
+	EvaluateReachedEffect(ctx context.Context, sess *api.Session, effect toolcontract.ReachedEffect) error
+}
+
+type projectRuleEvaluator interface {
+	EvaluateProjectOverlay(ctx context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error)
+}
+
 // RuleEvaluator evaluates scaffold rules before tool execution.
 type RuleEvaluator interface {
 	Evaluate(ctx context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error)
@@ -125,6 +176,94 @@ func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName
 		return e.rejectRuleOutcome(ctx, sess, toolName, args, evalCtx, *outcome)
 	}
 	return nil
+}
+
+func (e *engine) EvaluateNativeOperation(ctx context.Context, sess *api.Session, bound toolcontract.BoundOperation, args map[string]any) error {
+	if e == nil || sess == nil || e.deps.Rules == nil {
+		return nil
+	}
+	projectRules, ok := e.deps.Rules.(projectRuleEvaluator)
+	if !ok {
+		return nil
+	}
+	facts, err := capturePolicyFacts(ctx, e.deps, sess)
+	if err != nil {
+		return err
+	}
+	evalCtx := facts.forNativeOperation(sess, bound, args)
+	outcome, err := projectRules.EvaluateProjectOverlay(ctx, evalCtx)
+	if err != nil {
+		if errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, evalCtx, evalCtx.ToolName, args) {
+			return nil
+		}
+		return err
+	}
+	if outcome != nil && !outcome.Allowed {
+		return e.rejectRuleOutcome(ctx, sess, evalCtx.ToolName, args, evalCtx, *outcome)
+	}
+	return nil
+}
+
+func (e *engine) EvaluateReachedEffect(ctx context.Context, sess *api.Session, effect toolcontract.ReachedEffect) error {
+	if e == nil || sess == nil || e.deps.Rules == nil {
+		return nil
+	}
+	projectRules, ok := e.deps.Rules.(projectRuleEvaluator)
+	if !ok {
+		return nil
+	}
+	facts, err := capturePolicyFacts(ctx, e.deps, sess)
+	if err != nil {
+		return err
+	}
+	evalCtx := facts.forReachedEffect(sess, effect)
+	outcome, err := projectRules.EvaluateProjectOverlay(ctx, evalCtx)
+	if err != nil {
+		if errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(evalCtx.ToolName, evalCtx.ToolArgs) {
+			return nil
+		}
+		return err
+	}
+	if outcome != nil && !outcome.Allowed {
+		return e.rejectRuleOutcome(ctx, sess, evalCtx.ToolName, evalCtx.ToolArgs, evalCtx, *outcome)
+	}
+	return nil
+}
+
+func (e *engine) IsOperationVisible(ctx context.Context, sess *api.Session, toolName string) bool {
+	if e == nil || sess == nil {
+		return false
+	}
+	_, outcome, err := e.checkInvocation(ctx, sess, toolName, nil, func() (policyFacts, error) {
+		return capturePolicyFacts(ctx, e.deps, sess)
+	})
+	return err == nil && (outcome == nil || outcome.Allowed)
+}
+
+// IsScratchWriteAllowed checks both profile/surface scratch write authority
+// (command mutation effect AND no explicit write denial) and session-level
+// operation visibility. Fails closed on missing lister or unresolved policy.
+func (e *engine) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) bool {
+	if e == nil || sess == nil || sess.Mode != api.SessionModeAgent || e.deps.ToolLister == nil || strings.TrimSpace(profileID) == "" {
+		return false
+	}
+	if strings.TrimSpace(sess.ID) != "" {
+		ctx = sandbox.WithSessionID(ctx, sess.ID)
+	}
+	source, ok := e.deps.ToolLister.(interface {
+		ProfileScratchWriteAllowed(context.Context, platform.ToolFilter) bool
+	})
+	if !ok {
+		return false
+	}
+	filter := platform.ToolFilter{
+		ProfileID: profileID,
+		SurfaceID: coordinatorSurfaceFromContext(ctx),
+	}
+	if !source.ProfileScratchWriteAllowed(ctx, filter) {
+		return false
+	}
+	return e.IsOperationVisible(ctx, sess, "write")
 }
 
 // Listing asks the same host requirements without inventing a tool.rejected occurrence.

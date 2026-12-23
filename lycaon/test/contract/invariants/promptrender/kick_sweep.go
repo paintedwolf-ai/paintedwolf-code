@@ -10,11 +10,16 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
+	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -211,6 +216,15 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 		data["reason_text"] = promptloop.TurnCloseoutCause{Reason: promptloop.TurnCloseoutIterationCap}.Text()
 	}
 	if kick == "coordinator-citation-grounding" {
+		// This occurrence simulates a fresh command read. It does not
+		// constrain rejected tokens or records from earlier turns.
+		if data["fixture_command_read"] == true {
+			if !reader.Mints()["read"] || cr.auth.Reach.Status("command") != toolreach.Callable ||
+				!cr.auth.Reach.ProgramInvocation(ctx, "cat", "a.go") {
+				return nil
+			}
+			delete(data, "fixture_command_read")
+		}
 		// The closeout retry sets it from the request's reach.
 		data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable
 	}
@@ -364,6 +378,24 @@ func closeoutCauseEnvelopes(kick string) []map[string]any {
 func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	out := append(kickEnvelopeVariants(reg, kick), map[string]any{})
 	out = append(out, closeoutCauseEnvelopes(kick)...)
+	if kick == "coordinator-citation-grounding" {
+		// The empty envelope above has no repair data. A retained draft
+		// carries JSON choices even when the ledger offers no replacement.
+		roots := evidence.CitationRoots{}
+		repair := func(missing string, rows ...evidence.Record) map[string]any {
+			ev := guidance.CloseoutEvidence{Ledger: evidence.AssembleLedger(rows)}
+			draft := guidance.ParseCloseoutDraft("Observed ["+missing+"].", guidance.DraftParseOptions(roots, ev.Ledger))
+			resolved := guidance.ResolveDraftCitations(roots, toolcontract.SurfaceImplementInvestigate, draft, ev, nil)
+			return guidance.CloseoutRepairHintData(roots, draft, resolved, ev, []string{missing})
+		}
+		fresh := repair("read#99", evidence.Record{
+			Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", SourceTool: "command",
+		})
+		fresh["fixture_command_read"] = true
+		out = append(out, repair("src/unseen.go:7"), fresh)
+		// An invalid report field can be the only rejected occurrence.
+		out = append(out, map[string]any{"document_citation_targets": []string{"Risks: a.go:9"}})
+	}
 	if kick == "session-agent-enabled" {
 		out = append(out,
 			map[string]any{"has_running_jobs": true, "has_active_workers": true},
@@ -381,6 +413,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"cancel_reason":                "user canceled leg",
 		"progress_closure_armed":       true,
 		"leg_id":                       "leg-alpha",
+		"leg_recall_call":              recallargs.LegTermCall("leg-alpha"),
 		"advance_when_gate_met":        "coordinator",
 		"completed_ago":                "1m ago",
 		"workers":                      []map[string]any{{"worker": "w1", "state": "working"}, {"worker": "", "state": "queued"}},
@@ -391,6 +424,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"offenders_omitted":            2,
 		"resume_work_allowed":          true,
 		"held_call_handle":             "held-1",
+		"held_result_call":             processcontrol.HeldResultCall("held-1"),
 		"command_completion":           "cmd-1 exited 0",
 		"command_refusal":              "SANDBOX_TRY_WRITE_ROOT on /opt",
 		"run_report":                   true,
@@ -435,7 +469,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"tokens":                       4200,
 		"spend_under_cent":             true,
 		"latest_message_seq":           4,
-		"worker_result":                map[string]any{"result_handle": "res-1", "changed": []string{"a.go", "b.go"}, "changed_omitted": 1, "not_applied": []string{"c.go", "d.go"}},
+		"worker_result":                map[string]any{"result_handle": "res-1", "acknowledge_call": workerroster.AcknowledgeCall("res-1"), "changed": []string{"a.go", "b.go"}, "changed_omitted": 1, "not_applied": []string{"c.go", "d.go"}},
 		"worker_digest":                "2 files updated",
 		"evidence_digest":              "[read#1] a.go:1",
 		"last_worker_decision_request": map[string]any{"worker": "impl-1", "options": []string{"opt-a", "opt-b"}},
@@ -450,7 +484,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"observed_paths_omitted":    1,
 		"observed_urls_sample":      []string{"https://example.com"},
 		"observed_urls_omitted":     1,
-		"repair_observations":       true,
 		"drafted_synthesis":         "Draft body.",
 		"gate_obligations": []map[string]any{
 			{"id": "plan_stub_valid", "purpose": "Plan sections", "required": []string{"Goal"}, "missing": []string{"Goal missing"}, "satisfy": []string{"Add Goal"}},

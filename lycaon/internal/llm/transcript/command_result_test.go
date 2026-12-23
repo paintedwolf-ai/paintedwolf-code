@@ -251,3 +251,131 @@ func TestCommandResultProjectionPreservesChangedFilesMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandProvenanceRetainsHistoricalFormToolsAndRejectsSwappedIdentities(t *testing.T) {
+	status := 0
+	for _, tool := range []string{"summarize", "survey_repo", "code_rewrite", "verify"} {
+		result := &api.ToolResult{
+			Tool:       tool,
+			ToolCallID: "call-" + tool,
+			Outcome:    api.ToolResultOutcomeCompleted,
+			Invocation: &api.InvocationReceipt{
+				ID:         "inv-" + tool,
+				Tool:       tool,
+				ToolCallID: "call-" + tool,
+				Invoked:    true,
+			},
+			CommandProgram: &api.CommandProgramReceipt{
+				ID:              "prog-" + tool,
+				ParentReceiptID: "inv-" + tool,
+				State:           "completed",
+				StatusCode:      &status,
+			},
+		}
+		prov := CommandProvenance(result)
+		if prov == nil {
+			t.Fatalf("CommandProvenance(%q) = nil, want bound provenance", tool)
+		}
+		restored := &api.ToolResult{Tool: tool, ToolCallID: "call-" + tool}
+		prov.Restore(restored)
+		if restored.Invocation == nil || restored.CommandProgram == nil || restored.Invocation.Tool != tool || restored.CommandProgram.ID != "prog-"+tool {
+			t.Fatalf("Restore(%q) = %+v, want invocation and program restored", tool, restored)
+		}
+		swappedRestore := &api.ToolResult{Tool: "command", ToolCallID: "call-" + tool}
+		prov.Restore(swappedRestore)
+		if swappedRestore.Invocation != nil || swappedRestore.CommandProgram != nil {
+			t.Fatalf("Restore(%q onto command) attached swapped receipts: %+v", tool, swappedRestore)
+		}
+	}
+
+	for _, pair := range [][2]string{
+		{"summarize", "command"},
+		{"summarize", "survey_repo"},
+		{"survey_repo", "command"},
+		{"command", "summarize"},
+	} {
+		result := &api.ToolResult{
+			Tool:       pair[0],
+			ToolCallID: "call-swap",
+			Outcome:    api.ToolResultOutcomeCompleted,
+			Invocation: &api.InvocationReceipt{
+				ID:         "inv-swap",
+				Tool:       pair[1],
+				ToolCallID: "call-swap",
+				Invoked:    true,
+			},
+			CommandProgram: &api.CommandProgramReceipt{
+				ID:              "prog-swap",
+				ParentReceiptID: "inv-swap",
+				State:           "completed",
+				StatusCode:      &status,
+			},
+		}
+		if prov := CommandProvenance(result); prov != nil {
+			t.Fatalf("CommandProvenance(result=%q, inv=%q) = %+v, want nil for swapped identity", pair[0], pair[1], prov)
+		}
+	}
+
+	// Retired tools that merely have "command" as a successor (not prior
+	// tool-and-command-form programs) must NOT be trusted for CommandProvenance.
+	for _, nonCommandBacked := range []string{"read", "edit", "replace_lines", "jq_edit", "find"} {
+		result := &api.ToolResult{
+			Tool:       nonCommandBacked,
+			ToolCallID: "call-" + nonCommandBacked,
+			Outcome:    api.ToolResultOutcomeCompleted,
+			Invocation: &api.InvocationReceipt{
+				ID:         "inv-" + nonCommandBacked,
+				Tool:       nonCommandBacked,
+				ToolCallID: "call-" + nonCommandBacked,
+				Invoked:    true,
+			},
+			CommandProgram: &api.CommandProgramReceipt{
+				ID:              "prog-" + nonCommandBacked,
+				ParentReceiptID: "inv-" + nonCommandBacked,
+				State:           "completed",
+				StatusCode:      &status,
+			},
+		}
+		if prov := CommandProvenance(result); prov != nil {
+			t.Fatalf("CommandProvenance(%q) = %+v, want nil for non-command-backed retired tool", nonCommandBacked, prov)
+		}
+	}
+
+	// Behavioral witness: verify retains CommandProvenance (ProgramResultTool),
+	// while stream-fence projection remains scoped strictly to "command", and
+	// swapped/missing tool, invocation, call, or program identities fail closed.
+	verifyMsg := commandResultMessage(t)
+	verifyMsg.ToolResult.Tool = "verify"
+	verifyMsg.ToolResult.Invocation.Tool = "verify"
+	verifyMsg.ToolResult.CommandProgram.State = "completed"
+	verifyMsg.ToolResult.CommandProgram.StatusCode = &status
+	if CommandProvenance(verifyMsg.ToolResult) == nil {
+		t.Fatal("verify must retain bound CommandProvenance per ProgramResultTool")
+	}
+	inParts := []api.MessageContentPart{{Origin: api.MessageOriginTool, Authority: api.ContentAuthorityNone, Content: verifyMsg.Content}}
+	outParts := projectCommandResult(verifyMsg, inParts)
+	if len(outParts) != 1 || outParts[0].Source != "" {
+		t.Fatalf("verify should not split into command stream fences, got %+v", outParts)
+	}
+	for _, neg := range []struct {
+		name   string
+		mutate func(r *api.ToolResult)
+	}{
+		{"swapped invocation tool", func(r *api.ToolResult) { r.Invocation.Tool = "command" }},
+		{"missing invocation id", func(r *api.ToolResult) { r.Invocation.ID = "" }},
+		{"missing program id", func(r *api.ToolResult) { r.CommandProgram.ID = "" }},
+		{"mismatched parent receipt id", func(r *api.ToolResult) { r.CommandProgram.ParentReceiptID = "other-inv" }},
+		{"mismatched tool call id", func(r *api.ToolResult) { r.Invocation.ToolCallID = "other-call" }},
+		{"uninvoked completed", func(r *api.ToolResult) { r.Invocation.Invoked = false }},
+	} {
+		clone := *verifyMsg.ToolResult
+		inv := *verifyMsg.ToolResult.Invocation
+		prog := *verifyMsg.ToolResult.CommandProgram
+		clone.Invocation = &inv
+		clone.CommandProgram = &prog
+		neg.mutate(&clone)
+		if prov := CommandProvenance(&clone); prov != nil {
+			t.Fatalf("verify negative control %q: CommandProvenance = %+v, want nil", neg.name, prov)
+		}
+	}
+}

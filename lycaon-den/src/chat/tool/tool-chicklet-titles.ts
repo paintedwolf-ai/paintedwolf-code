@@ -179,8 +179,17 @@ export function resolveChickletTitle(
   const { keys, declared } = chickletKeysForTool(tool);
   const primary = firstStringArg(args, keys);
   if (primary) return truncateTitle(primary);
+  // Historical retired aliases map onto a successor whose declared title keys
+  // may differ from the recorded call's argument schema (for example edit ->
+  // command). Fall back to catalog subject keys so historical subjects remain
+  // visible without promoting file bodies or synthesizing commands.
+  const presented = presentedToolName(tool);
+  if (declared && presented !== tool.trim().toLowerCase()) {
+    const historical = firstStringArg(args, FALLBACK_CHICKLET_TITLE_KEYS);
+    if (historical) return truncateTitle(historical);
+  }
   // Declared tools use only their named title arguments.
-  if (declared) return catalogOwn(TOOL_TITLE_FALLBACKS, presentedToolName(tool));
+  if (declared) return catalogOwn(TOOL_TITLE_FALLBACKS, presented);
   const loose = titleArgument(args.description);
   return loose ? truncateTitle(loose) : undefined;
 }

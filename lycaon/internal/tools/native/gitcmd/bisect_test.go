@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/hostsyntax/hostsyntaxtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -272,5 +273,37 @@ func TestBisectOnlySkippedCommitsLeftMatchesGit(t *testing.T) {
 	log, _ := h.bisectFile("BISECT_LOG")
 	if !strings.Contains(log, "# possible first 'bad' commit:") {
 		t.Fatalf("BISECT_LOG %q missing quoted possible-first comment", log)
+	}
+}
+
+// Git reads its bisect records a line at a time and cannot read back a word
+// holding a newline. The native start refuses such words, in pathspecs and
+// terms alike, before it writes any state, where Git itself fails.
+func TestBisectStartRefusesWordsItsRecordsCannotHold(t *testing.T) {
+	t.Parallel()
+	h := newBisectHarness(t)
+	reference := newBisectHarness(t)
+	var starts [][]string
+	for _, name := range hostsyntaxtest.HostileNames() {
+		if strings.Contains(name, "\n") {
+			starts = append(starts,
+				[]string{"bisect", "start", "HEAD", "HEAD~11", "--", "n", name},
+				[]string{"bisect", "start", "--term-new=" + name, "HEAD", "HEAD~11"})
+		}
+	}
+	if len(starts) == 0 {
+		t.Fatal("the hostile corpus holds no word with a newline")
+	}
+	for _, args := range starts {
+		h.exec(append([]string{"git"}, args...)...).refused(t, strings.Join(args, " "), "COMMAND_OPERAND_INVALID")
+		for _, name := range []string{"BISECT_START", "BISECT_TERMS", "BISECT_NAMES", "BISECT_LOG"} {
+			if _, written := h.bisectFile(name); written {
+				t.Fatalf("%q: refused start wrote %s", args, name)
+			}
+		}
+		if _, _, status := reference.direct(reference.root, args...); status == 0 {
+			t.Fatalf("%q: git accepted a start its records cannot hold", args)
+		}
+		reference.direct(reference.root, "bisect", "reset")
 	}
 }

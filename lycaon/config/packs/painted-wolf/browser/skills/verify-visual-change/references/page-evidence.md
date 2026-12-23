@@ -87,4 +87,4 @@ N action steps produce N+1 settled frames (navigate idle + after each action). D
 
 - Write producer `artifact_id` values as `[artifact:<uuid>]`, in a mid-run update or in your final answer.
 - Never embed `![…](artifact-uuid)` or `<img src="artifact-uuid">` in your text.{% if profile_has_command_stop %}
-- Stop a `url` server with `command_stop(handle=…)` when the turn is done. `project_dir` leaves nothing to stop.{% endif %}
+- Stop a `url` server with `command_stop(handle=<handle>)` when the turn is done. `project_dir` leaves nothing to stop.{% endif %}

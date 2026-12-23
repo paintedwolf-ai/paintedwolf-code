@@ -7,13 +7,16 @@ import (
 	"os"
 	"sort"
 	"strconv"
+
+	"github.com/lycaon/lycaon/internal/releasecontract"
 )
 
 // toolRetirement is one tools entry of the retirement catalog: a successor
-// name list or a content contract.
+// name list or a content contract, plus any preserved prior command-form disposition.
 type toolRetirement struct {
-	Successors      []string
-	ContentContract string
+	Successors       []string
+	ContentContract  string
+	PriorDisposition string
 }
 
 func (r *toolRetirement) UnmarshalJSON(raw []byte) error {
@@ -40,7 +43,8 @@ func loadToolRetirements(path string) (map[string]toolRetirement, error) {
 		return nil, fmt.Errorf("read retirements: %w", err)
 	}
 	var doc struct {
-		Vocabularies struct {
+		PriorToolDispositions map[string]string `json:"prior_tool_dispositions"`
+		Vocabularies          struct {
 			Tools map[string]toolRetirement `json:"tools"`
 		} `json:"vocabularies"`
 	}
@@ -51,6 +55,17 @@ func loadToolRetirements(path string) (map[string]toolRetirement, error) {
 		if len(retirement.Successors) == 0 && retirement.ContentContract == "" {
 			return nil, fmt.Errorf("retired tool %s records no successor", name)
 		}
+	}
+	if err := releasecontract.ValidatePriorToolDispositions(doc.PriorToolDispositions, func(name string) bool {
+		_, ok := doc.Vocabularies.Tools[name]
+		return ok
+	}); err != nil {
+		return nil, err
+	}
+	for name, disp := range doc.PriorToolDispositions {
+		entry := doc.Vocabularies.Tools[name]
+		entry.PriorDisposition = disp
+		doc.Vocabularies.Tools[name] = entry
 	}
 	return doc.Vocabularies.Tools, nil
 }
@@ -80,6 +95,10 @@ func renderRetirements(b *bytes.Buffer, retirements map[string]toolRetirement) {
 				b.WriteString(strconv.Quote(successor))
 			}
 			b.WriteString("}")
+		}
+		if retirement.PriorDisposition != "" {
+			b.WriteString(", PriorDisposition: ")
+			b.WriteString(strconv.Quote(retirement.PriorDisposition))
 		}
 		b.WriteString("},\n")
 	}

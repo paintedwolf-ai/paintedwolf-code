@@ -50,6 +50,7 @@ type serveBuilder struct {
 	execution     execution.Runtime
 	identity      deviceidentity.Credentials
 	interactions  interactions.Runtime
+	liveOutput    *appLiveOutputSink
 	providers     providers.Runtime
 	catalog       configuration.Catalog
 	settings      configuration.Runtime

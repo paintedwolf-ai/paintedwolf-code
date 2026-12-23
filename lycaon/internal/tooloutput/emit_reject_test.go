@@ -43,23 +43,6 @@ func TestClassifyEmitRejectRejectsUnboundedCommand(t *testing.T) {
 	}
 }
 
-func TestClassifyEmitRejectBareRepoScope(t *testing.T) {
-	raw, err := json.Marshal(map[string]any{
-		"pack": map[string]any{"substance": strings.Repeat("x", 2000)},
-	})
-	testutil.FailErr(t, "marshal", err)
-	code, data := ClassifyEmitReject("summarize", map[string]any{"path": "."}, string(raw), 1024)
-	if code != policycode.ToolResultTooLarge {
-		t.Fatalf("code=%q", code)
-	}
-	if data["reason"] != EmitReasonBareRepoScope {
-		t.Fatalf("reason=%v", data["reason"])
-	}
-	if data["path"] != "." {
-		t.Fatalf("path=%v", data["path"])
-	}
-}
-
 func TestClassifyEmitRejectUnpaginatedGrep(t *testing.T) {
 	raw, err := json.Marshal(map[string]any{
 		"matches": []any{map[string]any{"path": "a.go", "line": 1, "content": strings.Repeat("y", 2000)}},
@@ -100,7 +83,7 @@ func TestClassifyEmitRejectAllowsTruncatedReceipt(t *testing.T) {
 func TestEnrichSpillCapRejectStructuredReason(t *testing.T) {
 	raw, err := json.Marshal(map[string]any{"pack": map[string]any{"x": strings.Repeat("a", 2000)}})
 	testutil.FailErr(t, "marshal", err)
-	data := EnrichSpillCapReject("summarize", map[string]any{"path": "."}, string(raw), 1024)
+	data := EnrichSpillCapReject("grep", map[string]any{"path": "."}, string(raw), 1024)
 	if data["reason"] != EmitReasonStructuredSpillCap {
 		t.Fatalf("reason=%v", data["reason"])
 	}

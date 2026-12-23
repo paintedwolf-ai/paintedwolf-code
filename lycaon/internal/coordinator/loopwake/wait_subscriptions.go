@@ -24,6 +24,7 @@ type WaitSubscriptionsDeps struct {
 	ObserveProcess            func(sessionID, handle string)
 	ProcessRunning            func(sessionID string, handles []string) bool
 	ProcessState              func(sessionID, handle string) (known, running bool)
+	OutputActivity            func(sessionID, handle string) (known, running, hasOutput bool, lastActivity time.Time)
 	ProcessSubject            func(sessionID, handle string) string
 	ScanCycleOpen             func(ctx context.Context, sessionID string) bool
 	WorkerName                func(ctx context.Context, jobID string) string

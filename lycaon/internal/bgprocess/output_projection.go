@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,13 +26,23 @@ type safeProjection struct {
 	Screened bool
 	// Empty is true when the buffer holds nothing to project.
 	Empty bool
-	Limit *captureprojection.LimitError
+	// UncertainSuffixBytes is the trailing byte count that cannot yet be
+	// certified safe on a live stream.
+	UncertainSuffixBytes int
+	// Mappings preserves the exact raw-input to rendered-output span mapping
+	// produced by screening so visible coverage maps accurately into raw cursors.
+	Mappings []secretmatch.StreamSpan
+	Limit    *captureprojection.LimitError
 }
 
 // projectWindow screens retained bytes together and drops masked tails.
 //
 // Callers hold proc.publishMu.
 func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64) safeProjection {
+	return r.projectWindowOpts(ctx, proc, cursor, false)
+}
+
+func (r *Output) projectWindowOpts(ctx context.Context, proc *Process, cursor int64, trackUncertain bool) safeProjection {
 	chunks, next, truncated := proc.buffer.ReadSince(0)
 	if len(chunks) == 0 {
 		return safeProjection{Next: next, Truncated: truncated, Screened: true, Empty: true}
@@ -63,7 +74,7 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 		raw = raw[drop:]
 		out.Head = head + int64(drop)
 	}
-	text, mappings, release, err := r.screenWindow(ctx, proc, projector, raw)
+	text, mappings, uncertainSuffix, release, err := r.screenWindow(ctx, proc, projector, raw, trackUncertain)
 	defer release()
 	if err != nil {
 		out.Limit = captureprojection.ScreeningLimit(err)
@@ -81,6 +92,8 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	proc.withheld = recordWithheld(proc.withheld, head, out.Head, spans)
 	out.Text = text
 	out.Chunks = projectedChunks(chunks, out.Head, cursor, raw, text, mappings)
+	out.UncertainSuffixBytes = uncertainSuffix
+	out.Mappings = mappings
 	out.Screened = true
 	return out
 }
@@ -134,12 +147,11 @@ func (r *Output) publishStream(ctx context.Context, proc *Process, stream string
 	}
 	if !silent {
 		r.notifyWatchOutput(ctx, proc.SessionID, proc.Handle)
+		r.scheduleLiveOutput(ctx, proc, false)
 	}
-	if r.publish == nil {
-		return
-	}
-	if silent {
-		// Screen before eviction to retain masked ranges that cross writes.
+	if r.publish == nil || silent {
+		// Screen before eviction to retain masked ranges that cross writes
+		// even when no SSE stream subscriber is attached.
 		if proc.buffer.Overflowing() {
 			proc.publishMu.Lock()
 			r.projectWindow(ctx, proc, 0)

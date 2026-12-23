@@ -93,12 +93,12 @@ func TestCompleteFailureMetadataBindsIsolationDisposition(t *testing.T) {
 
 func TestFormatDecisionReject(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject(policycode.GrepRegexInvalid, map[string]any{"pattern": "[", "detail": "missing ]"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
+	err := toolrejection.FormatDecisionReject(policycode.GrepRegexUnsupported, map[string]any{"pattern": "(?R)", "detail": "unsupported recursion"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
 	if err == nil {
 		t.Fatal("expected formatted error")
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, "GREP_REGEX_INVALID") || !strings.Contains(msg, "Code:") {
+	if !strings.Contains(msg, "GREP_REGEX_UNSUPPORTED") || !strings.Contains(msg, "Code:") {
 		t.Fatalf("msg = %q", msg)
 	}
 }
@@ -125,13 +125,13 @@ func TestFormatDecisionRejectDelete(t *testing.T) {
 	}
 }
 
-func TestFormatDecisionRejectSummarizeNoInput(t *testing.T) {
+func TestFormatDecisionRejectSurveyPathEscape(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject(policycode.SummarizeNoInput, nil, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
+	err := toolrejection.FormatDecisionReject(policycode.SurveyPathEscape, map[string]any{"path": "../outside", "tool": "find"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
 	if err == nil {
 		t.Fatal("expected formatted error")
 	}
-	if !strings.Contains(err.Error(), "SUMMARIZE_NO_INPUT") {
+	if !strings.Contains(err.Error(), "SURVEY_PATH_ESCAPE") {
 		t.Fatalf("msg = %q", err.Error())
 	}
 }

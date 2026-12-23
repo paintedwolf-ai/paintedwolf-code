@@ -86,6 +86,14 @@ type Matcher struct {
 	placeholders placeholderCatalog
 	// ocr holds the OCR confusion catalog and lazily compiled OCR detector.
 	ocr *ocrState
+	// detectorPrefixLiterals is the sorted folded prefix literal set derived
+	// directly from compiled rules when every active rule is strictly
+	// prefix-gated and catalog decoding is disabled (MaxDecodeDepth == 0).
+	// hasNonPrefixRules is true when any active rule can match sensitive bytes
+	// before its required literal (keywordless, contains-only, unparseable, or
+	// MaxDecodeDepth > 0).
+	detectorPrefixLiterals []string
+	hasNonPrefixRules      bool
 }
 
 // CatalogVersion is empty when no vendor catalog is loaded.

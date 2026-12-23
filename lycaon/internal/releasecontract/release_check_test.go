@@ -70,8 +70,8 @@ func TestReleasedWorkflowRequiresPreservedBytesAndAdvancingVersions(t *testing.T
 	}
 }
 
-func TestCheckAllDiscoversStableWorkflowBaselines(t *testing.T) {
-	repo := t.TempDir()
+func stableCheckTree(t *testing.T) treeRelease {
+	t.Helper()
 	files := committedRelease(t)
 	files["VERSION"] = []byte("1.0.1\n")
 	files["lycaon/internal/db/migrations/registry.go"] = []byte("package migrations\n")
@@ -79,13 +79,21 @@ func TestCheckAllDiscoversStableWorkflowBaselines(t *testing.T) {
 	facts, err := os.ReadFile(filepath.Join(configlayout.FindModuleRoot(), "config/packs/painted-wolf/platform/host/anchors/oar-profile.yaml"))
 	testutil.FailErr(t, "read valid host fact vocabulary", err)
 	files[capabilityPath] = facts
+	vocab, err := os.ReadFile(filepath.Join(configlayout.FindModuleRoot(), "config/packs/painted-wolf/platform/host/policy-vocabulary.yaml"))
+	testutil.FailErr(t, "read valid policy vocabulary", err)
+	files[packsRoot+"/painted-wolf/platform/host/policy-vocabulary.yaml"] = vocab
 	files["schemas/guidance_registry.json"] = []byte(`{"hint_codes":{}}`)
 	files["schemas/agent-public-retirements.json"] = []byte(`{"format_version":2,"vocabularies":{"host_facts":{},"tools":{},"workflow_terms":{},"anchors":{},"themes":{},"theme_keys":{},"virtual_roots":{}}}`)
 	for rel, raw := range publicVocabularyFixture() {
 		files[rel] = raw
 	}
 	files[securityPack+"/extension.yaml"] = []byte("manifest_version: 1\nid: painted-wolf/security-survey\nname: Security survey\nversion: 1.0.0\ncompatibility:\n  extension_api: '^1.1.0'\n")
-	writeReleaseTree(t, repo, files)
+	return files
+}
+
+func TestCheckAllDiscoversStableWorkflowBaselines(t *testing.T) {
+	repo := t.TempDir()
+	writeReleaseTree(t, repo, stableCheckTree(t))
 	gittest.InitCommit(t, repo, "released workflow")
 	var report bytes.Buffer
 	if err := CheckCompatibility(t.Context(), repo, "", &report); err == nil || !strings.Contains(err.Error(), "no stable") {

@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcopy/oarcopytest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -87,6 +87,7 @@ var rejectTemplates = []invariants.Invariant{{
 				continue
 			}
 			checked++
+			executable := oarcopytest.ExecutableFacts()
 			for _, s := range sites {
 				if r.Exempt(code + ":" + s.rel) {
 					continue
@@ -94,6 +95,11 @@ var rejectTemplates = []invariants.Invariant{{
 				data := map[string]any{}
 				for key := range s.keys {
 					data[key] = "observed"
+					if _, ok := executable[key]; ok {
+						// Only the site's encoder builds an executable value;
+						// an empty one still publishes the supplied fact.
+						data[key] = nil
+					}
 				}
 				facts := oarcopy.FactsFromData(toolrejection.CompleteFailureMetadata(&toolrejection.ToolReject{Data: data}, "invoked_tool", "native").Data)
 				for v := range required {

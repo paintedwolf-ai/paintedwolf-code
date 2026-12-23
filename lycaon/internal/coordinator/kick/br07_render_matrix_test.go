@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -117,11 +118,11 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 				CompletedResult: map[string]any{
 					"worker":        "builder",
 					"leg_status":    "complete",
-					"result_handle": "result-1",
-					"disposition":   row.disposition,
-					"acknowledged":  row.acknowledged,
-					"changed":       row.changed,
-					"not_applied":   []string(nil),
+					"result_handle": "result-1", "acknowledge_call": workerroster.AcknowledgeCall("result-1"),
+					"disposition":  row.disposition,
+					"acknowledged": row.acknowledged,
+					"changed":      row.changed,
+					"not_applied":  []string(nil),
 				},
 			})
 			testutil.FailErr(t, "RenderPendingNudgeParts", err)
@@ -216,11 +217,11 @@ func TestBR07KickExplicitNoneAndLegacyDispositionRender(t *testing.T) {
 		out := render(t, map[string]any{
 			"worker":        "builder",
 			"leg_status":    "complete",
-			"result_handle": "result-1",
-			"disposition":   "none",
-			"acknowledged":  false,
-			"changed":       []string{"src/app.go"},
-			"not_applied":   []string(nil),
+			"result_handle": "result-1", "acknowledge_call": workerroster.AcknowledgeCall("result-1"),
+			"disposition":  "none",
+			"acknowledged": false,
+			"changed":      []string{"src/app.go"},
+			"not_applied":  []string(nil),
 		})
 		if strings.Contains(out, "promote_overlay") {
 			t.Fatalf("explicit disposition=none must not instruct landing:\n%s", out)
@@ -235,10 +236,10 @@ func TestBR07KickExplicitNoneAndLegacyDispositionRender(t *testing.T) {
 		out := render(t, map[string]any{
 			"worker":        "builder",
 			"leg_status":    "complete",
-			"result_handle": "result-1",
-			"acknowledged":  false,
-			"changed":       []string{"src/app.go"},
-			"not_applied":   []string(nil),
+			"result_handle": "result-1", "acknowledge_call": workerroster.AcknowledgeCall("result-1"),
+			"acknowledged": false,
+			"changed":      []string{"src/app.go"},
+			"not_applied":  []string(nil),
 		})
 		if !strings.Contains(out, "`promote_overlay`") {
 			t.Fatalf("legacy omitted disposition with changed sample must keep landing fallback:\n%s", out)

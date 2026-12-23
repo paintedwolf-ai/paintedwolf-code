@@ -107,7 +107,8 @@ func (m *Context) Build() promptloop.ContextDeps {
 		RootSessionID: func(ctx context.Context, sessionID string) string {
 			return sessiontree.RootID(ctx, m.Sessions, sessionID)
 		},
-		Policy: m.Guards.Policy(),
+		Policy:       m.Guards.Policy(),
+		ProgramReach: m.Guards.ProgramTable,
 		ProjectRootCount: func(ctx context.Context, sess *api.Session) int {
 			_, count, _, _ := m.Workspace.PromptRootRows(ctx, sess)
 			return count

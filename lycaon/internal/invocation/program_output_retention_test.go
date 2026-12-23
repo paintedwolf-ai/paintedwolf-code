@@ -72,6 +72,19 @@ func TestProgramOutputLifetimeReconstructsActualClaimsAndKeepsReachableBodies(t 
 	reader, err = recovered.Open(t.Context(), f.session, f.program, output.Reference)
 	testutil.FailErr(t, "open exact recovered output", err)
 	testutil.FailErr(t, "close recovered reader", reader.Reader.Close())
+	listed, err := f.recorder.SessionProgramOutputFiles(t.Context(), f.session, "")
+	testutil.FailErr(t, "list session program output files", err)
+	if len(listed) != 1 || listed[0].ProgramID != f.program || listed[0].Stream != "stdout" {
+		t.Fatalf("unexpected session program output files: %+v", listed)
+	}
+	foundFile, found, err := f.recorder.LookupProgramOutputFile(t.Context(), f.session, f.program, output.ExecutionID, "stdout")
+	testutil.FailErr(t, "lookup published program output file", err)
+	if !found || foundFile.Reference != output.Reference || foundFile.Blob.ID == "" {
+		t.Fatalf("lookup mismatch: found=%v file=%+v", found, foundFile)
+	}
+	if _, miss, err := f.recorder.LookupProgramOutputFile(t.Context(), "foreign-session", f.program, output.ExecutionID, "stdout"); err != nil || miss {
+		t.Fatalf("foreign session lookup must miss cleanly: miss=%v err=%v", miss, err)
+	}
 	_, err = f.database.ExecContext(t.Context(), `DELETE FROM invocation_programs WHERE id=?`, f.program)
 	testutil.FailErr(t, "release actual durable fixture references", err)
 	testutil.FailErr(t, "collect recovered physical body before quota", recovered.Close(t.Context()))

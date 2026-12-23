@@ -302,6 +302,19 @@ func settlePythonWorkspace(ctx context.Context, workspace WorkspaceAdapter, res 
 			}
 			if report.PartialFailure != nil {
 				res.CleanCompletion = false
+				var reject interface {
+					error
+					RejectionCode() string
+				}
+				if errors.As(report.PartialFailure, &reject) {
+					if code, ok := policycode.Resolve(reject.RejectionCode()); ok {
+						latch.Trigger(TerminalStop{
+							Code:   code,
+							Reason: reject.Error(),
+						})
+						res.Stop = latch.Stop()
+					}
+				}
 				res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("workspace settlement partial failure: %v", report.PartialFailure))
 			}
 		}

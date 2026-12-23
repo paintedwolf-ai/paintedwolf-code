@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/jsonfence"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -238,11 +239,20 @@ func (s CompactedSource) withoutDescription() CompactedSource {
 	return s
 }
 
-func (s CompactedSource) templateVars() map[string]any {
+// TemplateVars names the source and the recall calls that recover it from
+// history covered through throughOrd.
+func (s CompactedSource) TemplateVars(throughOrd int64) map[string]any {
+	handles := make([]map[string]any, len(s.Handles))
+	for i, h := range s.Handles {
+		handles[i] = map[string]any{"id": h, "recall_call": recallargs.HandleCall(h)}
+	}
 	vars := map[string]any{
-		"handles":    append([]string(nil), s.Handles...),
+		"handles":    handles,
 		"tool":       s.Tool,
 		"message_id": s.MessageID,
+	}
+	if s.MessageID != "" && throughOrd > 0 {
+		vars["record_call"] = recallargs.HistoryCall(recallargs.HistoryRequest{ThroughOrd: throughOrd, MessageID: s.MessageID, Format: "record"})
 	}
 	if s.Conclusion != "" {
 		vars["conclusion"] = strconv.Quote(s.Conclusion)
@@ -284,7 +294,7 @@ func renderContinuation(ctx context.Context, summary compactionSummary, sources 
 func continuationOccurrence(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, omitted int) (toolreach.Request, map[string]any) {
 	rows := make([]map[string]any, 0, len(sources))
 	for _, s := range sources {
-		rows = append(rows, s.templateVars())
+		rows = append(rows, s.TemplateVars(summary.ThroughOrd))
 	}
 	reach := toolreach.FromContext(ctx)
 	reacquire := summary.Reacquire
@@ -296,6 +306,7 @@ func continuationOccurrence(ctx context.Context, summary compactionSummary, sour
 		"level":               summary.Level,
 		"summary_through_ord": summary.SummaryThroughOrd,
 		"through_ord":         summary.ThroughOrd,
+		"history_index_call":  recallargs.HistoryIndexCall(summary.ThroughOrd),
 		"reference_only":      summary.ReferenceOnly,
 		"facts":               summaryItemTexts(summary.Facts),
 		"completed":           summaryItemTexts(summary.Completed),

@@ -1,0 +1,29 @@
+spec_version: "1.0"
+id: SCRATCH_EXPORT_DESTINATION_EXISTS
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - fetch_url
+    - web_search
+    - terminal_snapshot
+    - page_snapshot
+    - verify
+    - command_output
+    - terminal_read
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SCRATCH_EXPORT_DESTINATION_EXISTS"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:scratch_export
+message: The requested scratch export destination already exists.
+what: Scratch export refuses to overwrite an existing file at the requested destination.
+cause: A file already exists at the normalized relative path inside @scratch.
+why: save_as uses atomic create-only publication so earlier scratch artifacts are never silently clobbered.
+fix: If the request was rejected before execution, choose a new relative destination name under @scratch or read the existing file. If an operation already completed with a late export_error, use the preserved inline result rather than re-running it.
+instead: Use the preserved result if already run, or pick a new @scratch path before execution
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      profile: coordinator
+      tool: fetch_url

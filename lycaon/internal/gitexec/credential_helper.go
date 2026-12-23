@@ -3,9 +3,11 @@ package gitexec
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitcredential"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
 
 // hostHelper names the host's own credential-helper verb.
@@ -43,7 +45,7 @@ func (e execution) resolveCredentialHelperFor(helper string, vaultServesUnconfig
 		return "", selected, fmt.Errorf("resolve built-in credential helper: %w", err)
 	}
 	// Shell snippets require the executable path as one quoted token.
-	return "!" + shellQuote(executable) + " " + string(selected), selected, nil
+	return "!" + hostsyntax.ShellCommand(filepath.ToSlash(executable), string(selected)).String(), selected, nil
 }
 
 // credentialService is the per-invocation vault service as gitexec uses it:

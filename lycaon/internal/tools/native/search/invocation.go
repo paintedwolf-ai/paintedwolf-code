@@ -163,8 +163,8 @@ func ordinary(err error) (string, bool) {
 // patternRejection carries a search pattern or budget stop as its public code.
 func patternRejection(err error) error {
 	var pattern *textsearch.PatternError
-	if errors.As(err, &pattern) {
-		return errors.Join(err, &toolrejection.ToolReject{Code: pattern.Code, Data: map[string]any{
+	if errors.As(err, &pattern) && pattern.Kind == textsearch.PatternErrorUnsupported {
+		return errors.Join(err, &toolrejection.ToolReject{Code: policycode.GrepRegexUnsupported, Data: map[string]any{
 			"pattern": pattern.Pattern, "offset": pattern.Offset, "detail": pattern.Detail,
 		}})
 	}
@@ -254,7 +254,7 @@ func (inv *invocation) readAll(r io.Reader) ([]byte, error) {
 // settle projects the run onto the producer contract.
 func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 	var pattern *textsearch.PatternError
-	if errors.As(err, &pattern) && pattern.Code.String() == policycode.GrepRegexInvalid.String() {
+	if errors.As(err, &pattern) && pattern.Kind == textsearch.PatternErrorInvalid {
 		if inv.spec.Name == "find" {
 			inv.fail(false, "failed to compile regular expression '%s': %s", pattern.Pattern, capitalizeFirst(pattern.Detail))
 		} else {

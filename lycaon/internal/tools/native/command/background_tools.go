@@ -16,10 +16,13 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
+
+const commandOutputToolName = "command_output"
 
 // CommandOutputTool returns buffered stdout/stderr for a background process handle.
 type CommandOutputTool struct {
@@ -40,6 +43,20 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	if err != nil {
 		return "", err
 	}
+	saveAs, hasSaveAs, err := tools.SaveAsArg(args)
+	if err != nil {
+		return "", err
+	}
+	if hasSaveAs {
+		effect, replayed, preErr := tools.PreflightSaveAs(ctx, tctx, commandOutputToolName, saveAs)
+		if preErr != nil {
+			return "", preErr
+		}
+		if replayed != nil {
+			return tools.FormatReplayedSaveAs(replayed)
+		}
+		saveAs = effect.RelPath
+	}
 	snapshot, err := t.Registry.Output.ReadCommandOutput(ctx, tctx.Identity.SessionID, handle, cursor)
 	if err != nil {
 		if errors.Is(err, bgprocess.ErrProcessNotFound) {
@@ -58,13 +75,78 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	payload := observeBackgroundOutput(tctx, out, snapshot.Confinement, snapshot.TerminationReason, snapshot.SettledProcesses)
 	payload.ExecFailure = snapshot.Failure
 	payload.ProgramStopCode = snapshot.ProgramStopCode
-	t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
+	if strings.TrimSpace(snapshot.SaveAsResponse) != "" && json.Valid([]byte(snapshot.SaveAsResponse)) {
+		payload.SaveAsResult = json.RawMessage(snapshot.SaveAsResponse)
+	}
 	encoded, err := literaljson.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("command_output encode: %w", err)
 	}
+	if hasSaveAs {
+		origin := scratchexport.OriginInput{Custody: scratchexport.CustodyMixed, ExternalUntrusted: true, SourceTool: commandOutputToolName}
+		meta := commandOutputSaveAsMetadata(handle, cursor, payload)
+		facts := tools.SingleJSONExportFacts{
+			ProducerTruncated: payload.Truncated,
+		}
+		if payload.Running || payload.Truncated {
+			facts.Continuation = map[string]any{"cursor": payload.NextCursor, "running": payload.Running}
+		}
+		resp, pubErr := tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(encoded), origin, meta, facts)
+		if pubErr != nil {
+			return "", pubErr
+		}
+		// Refusals are preserved inline in both the saved envelope metadata and
+		// any fallback payload, so acknowledge them only after delivery succeeds.
+		t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
+		snapshot.ExitObservation.Observe()
+		return resp, nil
+	}
+	t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
 	snapshot.ExitObservation.Observe()
 	return string(encoded), nil
+}
+
+func commandOutputSaveAsMetadata(handle string, cursor int64, payload commandOutputResult) map[string]any {
+	meta := map[string]any{
+		"handle":      handle,
+		"cursor":      strconv.FormatInt(cursor, 10),
+		"next_cursor": payload.NextCursor,
+		"running":     payload.Running,
+	}
+	if payload.AwaitingApproval {
+		meta["awaiting_approval"] = true
+	}
+	if payload.Truncated {
+		meta["truncated"] = true
+	}
+	if payload.ExitCode != nil {
+		meta["exit_code"] = *payload.ExitCode
+	}
+	if payload.TerminationReason != "" {
+		meta["termination_reason"] = payload.TerminationReason
+	}
+	if payload.ExecFailure != nil {
+		meta["exec_failure"] = payload.ExecFailure
+	}
+	if payload.ProgramStopCode != "" {
+		meta["program_stop_code"] = payload.ProgramStopCode
+	}
+	if len(payload.SaveAsResult) > 0 {
+		meta["save_as_result"] = payload.SaveAsResult
+	}
+	if payload.SettledProcesses > 0 {
+		meta["settled_processes"] = payload.SettledProcesses
+	}
+	if len(payload.Network) > 0 {
+		meta["network"] = payload.Network
+	}
+	if payload.BoundaryRefusal != "" {
+		meta["boundary_refusal"] = payload.BoundaryRefusal
+	}
+	if len(payload.SandboxRefusals) > 0 {
+		meta["sandbox_refusals"] = payload.SandboxRefusals
+	}
+	return meta
 }
 
 func parseCommandOutputCursor(raw any) (int64, error) {
@@ -169,6 +251,7 @@ type commandOutputResult struct {
 	// ExecFailure is the run error the exit status does not carry.
 	ExecFailure      *hostcmd.ExecFailure `json:"exec_failure,omitempty"`
 	ProgramStopCode  string               `json:"program_stop_code,omitempty"`
+	SaveAsResult     json.RawMessage      `json:"save_as_result,omitempty"`
 	SettledProcesses int                  `json:"settled_processes,omitempty"`
 	Network          []confine.EgressHost `json:"network,omitempty"`
 	confine.Report

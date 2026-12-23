@@ -410,7 +410,7 @@ func ReplacesWholeFileCustody(rec Record) bool {
 	case "delete":
 		return true
 	case "write":
-		return !toolcontract.IsClass(rec.SourceTool, toolcontract.ClassPartialFileChange) && len(rec.LineRanges) == 0
+		return !toolcontract.HistoricalPartialFileChange(rec.SourceTool) && len(rec.LineRanges) == 0
 	case "http_response", "web":
 		return rec.Custody.External
 	default:

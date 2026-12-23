@@ -801,7 +801,7 @@ func (f *changedFilesFixture) retain(t *testing.T) changedFiles {
 	t.Helper()
 	files, err := f.rt.retainChangedFiles(t.Context(), f.run, f.outputs, f.scope)
 	testutil.FailErr(t, "retainChangedFiles", err)
-	testutil.FailErr(t, "materializeProgramOutputs", f.rt.materializeProgramOutputs(t.Context(), f.outputs, f.session, f.run.root.Identity.ProgramID, f.folders.Output))
+	testutil.FailErr(t, "materializeProgramOutputs", f.rt.outputRecovery.materialize(t.Context(), f.rt, f.outputs, f.session, f.run.root.Identity.ProgramID, f.folders.Output))
 	return files
 }
 

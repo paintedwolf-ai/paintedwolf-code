@@ -3,7 +3,6 @@ package textsearch
 import (
 	"context"
 	"errors"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -102,7 +101,7 @@ func TestCompileHonorsCancellation(t *testing.T) {
 }
 
 func TestErrorsNameTheirCodes(t *testing.T) {
-	if got := (&PatternError{Code: policycode.GrepRegexInvalid, Pattern: "(", Offset: 1, Detail: "x"}).Error(); !strings.Contains(got, policycode.GrepRegexInvalid.String()) {
+	if got := (&PatternError{Kind: PatternErrorInvalid, Pattern: "(", Offset: 1, Detail: "x"}).Error(); !strings.Contains(got, string(PatternErrorInvalid)) {
 		t.Fatal(got)
 	}
 	if got := (&BudgetError{Resource: "regex_work_steps", Maximum: 1, Observed: 2}).Error(); !strings.Contains(got, policycode.GrepMatchBudget.String()) || !strings.Contains(got, "regex_work_steps") {
@@ -117,11 +116,5 @@ func TestErrorsNameTheirCodes(t *testing.T) {
 	}
 	if err := m.Groups(ctx, []byte("a"), func([]int) error { return nil }); !errors.Is(err, context.Canceled) || m.CaptureGroups() != 0 {
 		t.Fatalf("empty groups: %v", err)
-	}
-	if _, _, err := (RegexpSelector{Re: regexp.MustCompile("a")}).Select(ctx, []byte("a")); !errors.Is(err, context.Canceled) {
-		t.Fatalf("regexp selector: %v", err)
-	}
-	if span, ok, err := (RegexpSelector{Re: regexp.MustCompile("b")}).Select(t.Context(), []byte("ab")); err != nil || !ok || span != (Span{1, 2}) {
-		t.Fatalf("regexp selector span: %v %v %v", span, ok, err)
 	}
 }

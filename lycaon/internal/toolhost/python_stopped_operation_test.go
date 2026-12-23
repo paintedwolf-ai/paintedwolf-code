@@ -236,7 +236,7 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 	}
 
 	toolstest.OfferNative(t, &baseTC.Turn, floor...)
-	req, _ := buildPortablePythonRequest(ctx, rt.Boundary, pythonhttp.HTTPAuthority{}, rt.Executor.Secrets, baseTC, "python", false)
+	req, _, _ := buildPortablePythonRequest(ctx, rt.Boundary, pythonhttp.HTTPAuthority{}, rt.Executor.Secrets, baseTC, "python", false)
 	if !req.ReadOnly {
 		t.Fatalf("%s buildPortablePythonRequest ReadOnly = false, want true", sc.id)
 	}

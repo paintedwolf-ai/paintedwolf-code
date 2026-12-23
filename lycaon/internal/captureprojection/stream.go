@@ -27,6 +27,7 @@ type StreamMetadata struct {
 	Redacted, Complete                     bool
 	CatalogVersion, ClassificationRevision string
 	ManagedGeneration                      uint64
+	UncertainSuffixBytes                   int
 }
 
 // ScreenStream emits only screened bytes. The source must honor its own context
@@ -63,6 +64,7 @@ func (p *Projector) ScreenStream(ctx context.Context, scope Scope, label string,
 	metadata.ClassificationRevision = result.ClassificationRevision
 	metadata.RawSHA256 = hex.EncodeToString(raw.Sum(nil))
 	metadata.EmittedSHA256 = hex.EncodeToString(emitted.Sum(nil))
+	metadata.UncertainSuffixBytes = result.UncertainSuffixBytes
 	metadata.Complete = err == nil
 	return metadata, err
 }

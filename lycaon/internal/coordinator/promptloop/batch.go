@@ -125,6 +125,7 @@ type toolCallOutcome struct {
 	outputBanner       string
 	taskCommitted      bool
 	handleEligible     bool
+	spill              *spillHintBinding
 	deliveries         []tools.SourceDeliveryTag
 	taskMessageID      string
 	committed          bool
@@ -386,6 +387,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 					toolMsg:        out.toolMsg,
 					outputBanner:   out.outputBanner,
 					handleEligible: out.handleEligible,
+					spill:          out.spill,
 					deliveries:     out.deliveries,
 				}, &lastToolTS, st,
 			)
@@ -530,6 +532,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 				outputBanner:      out.outputBanner,
 				taskCommitted:     out.taskCommitted,
 				handleEligible:    out.handleEligible,
+				spill:             out.spill,
 				deliveries:        out.deliveries,
 				taskMessageID:     out.toolMsg.ID,
 				endTurn:           out.endTurn,
@@ -612,6 +615,7 @@ type singleToolOutcome struct {
 	completion     *api.ToolCompletion
 	taskCommitted  bool
 	handleEligible bool
+	spill          *spillHintBinding
 	// deliveries states what each source read covered, for the row's tags.
 	deliveries    []tools.SourceDeliveryTag
 	breakToolLoop bool
@@ -656,7 +660,7 @@ func (l *toolBatch) executeOneToolCall(
 	}
 	// Policy and transcript use the same result provenance.
 	toolOrigin := api.MessageOriginTool
-	if ingestion.IsRetrievalTool(tc.Name) {
+	if ingestion.IsRetrievalTool(tc.Name) || strings.TrimSpace(run.captures.retrievedFrom) != "" {
 		toolOrigin = api.MessageOriginRetrieval
 	}
 	if refused, ok := l.fitToolOutputToProjectedWire(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, toolCtx, &run); ok {
@@ -698,6 +702,7 @@ func (l *toolBatch) executeOneToolCall(
 		completion:        run.captures.completion,
 		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
+		spill:             run.spill,
 		deliveries:        run.captures.sourceDeliveries,
 		planItemCompleted: run.captures.planItemCompleted,
 	}

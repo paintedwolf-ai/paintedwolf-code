@@ -22,7 +22,19 @@ var (
 type composedSetLoader struct {
 	inner       pongo2.TemplateLoader
 	set         *pongo2.TemplateSet
+	profile     Profile
 	activeLoads atomic.Int32
+	sources     sync.Map // path -> string
+	rootOnce    sync.Once
+	rootPath    string
+	obsOnce     sync.Once
+	obsSet      *pongo2.TemplateSet
+	obsErr      error
+	obsTpls     sync.Map // path -> *pongo2.Template
+}
+
+func (l *composedSetLoader) firstPath() string {
+	return l.rootPath
 }
 
 func (l *composedSetLoader) Abs(base, name string) string {
@@ -39,7 +51,21 @@ func (l *composedSetLoader) Get(path string) (io.Reader, error) {
 		}
 		return nil, errSetProbe
 	}
-	return l.inner.Get(path)
+	l.rootOnce.Do(func() { l.rootPath = path })
+	if cached, ok := l.sources.Load(path); ok {
+		return strings.NewReader(cached.(string)), nil
+	}
+	r, err := l.inner.Get(path)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	src := string(raw)
+	l.sources.Store(path, src)
+	return strings.NewReader(src), nil
 }
 
 func (l *composedSetLoader) loadIncluded(baseFilename, rawTarget string) (string, *pongo2.Template, error) {

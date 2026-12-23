@@ -84,6 +84,15 @@ func sourceDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) int64 { return gc.Source.ReproducedSourceStartLine }),
 		bindScalar(KeyReproducedSourceEndLine, srcDeriv, allAnchorsApp, CaptureLazy, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Source.ReproducedSourceEndLine }),
+		bindScalar(KeySourceNavPolicy, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string {
+				if strings.TrimSpace(gc.Source.SourceNavSummary) == "" {
+					return ""
+				}
+				return gc.Source.SourceNavPolicy
+			}),
+		bindScalar(KeySourceNavSummary, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return gc.Source.SourceNavSummary }),
 	}
 }
 
@@ -167,8 +176,6 @@ func rejectionAndResponseDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) (bool, bool) { return true, gc.Rejection.ModeDenied }),
 		bindScalar(KeyPathEscape, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Rejection.PathEscape }),
-		bindScalar(KeyBeyondEof, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Rejection.BeyondEOF }),
 		bindScalar(KeyNotRunning, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Rejection.NotRunning }),
 		bindScalar(KeyUnsupported, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -389,8 +396,6 @@ func recoveryToolsDomainRegistrations() []BindingRegistration {
 		recoveryReg(KeyOfferedTools),
 		recoveryReg(KeyCommandOperationReachable),
 		recoveryReg(KeyCommandExternalReachable),
-		recoveryReg(KeyAdmittedProcessCapabilityFields),
-		recoveryReg(KeyCommandLoadableWithoutSchema),
 		recoveryReg(KeyAdmittedCommandForms),
 		recoveryReg(KeyAskUserSecretAllowed),
 		recoveryReg(KeyAskUserLoadableWithoutSchema),
@@ -412,31 +417,19 @@ func recoveryToolsDomainRegistrations() []BindingRegistration {
 		recoveryReg(KeySecretExternalCommandAdmitted),
 		recoveryReg(KeySecretVariableAdmitted),
 		recoveryReg(KeySecretFormsLoadableWithoutSchema),
-		recoveryReg(KeyAdmittedSourceReadForms),
-		recoveryReg(KeySourceReadFormsLoadableWithoutSchema),
 		recoveryReg(KeyAdmittedRangeReadForms),
 		recoveryReg(KeyRangeReadFormsLoadableWithoutSchema),
-		recoveryReg(KeyAdmittedTextSearchForms),
-		recoveryReg(KeyTextSearchFormsLoadableWithoutSchema),
 		recoveryReg(KeyAdmittedFileReadForms),
 		recoveryReg(KeyFileReadFormsLoadableWithoutSchema),
 		recoveryReg(KeyAdmittedRawReadForms),
 		recoveryReg(KeyRawReadFormsLoadableWithoutSchema),
 		recoveryReg(KeyAdmittedLargeReadForms),
 		recoveryReg(KeyLargeReadFormsLoadableWithoutSchema),
-		recoveryReg(KeyAdmittedReadAddressingForms),
-		recoveryReg(KeyReadSymbolCall),
-		recoveryReg(KeyReadRangeCall),
-		recoveryReg(KeyReadWindowCalls),
-		recoveryReg(KeyReadAddressingFormsLoadableWithoutSchema),
 		recoveryReg(KeyCommandJqEditReachable),
 		recoveryReg(KeyCommandGitConfigReachable),
 		recoveryReg(KeyCommandWcReachable),
 		recoveryReg(KeyCommandTeeReachable),
 		recoveryReg(KeyCommandSedReachable),
-		recoveryReg(KeyCommandFindReachable),
-		recoveryReg(KeyCommandGrepReachable),
-		recoveryReg(KeyCommandRepoMapReachable),
 	}
 	for _, fact := range CanCallFacts() {
 		out = append(out, recoveryReg(generatedCanCallFactKeys[fact]))

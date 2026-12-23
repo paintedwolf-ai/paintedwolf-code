@@ -27,6 +27,9 @@ templates:
   enrich/overlay-parent-rejected: structural_guidance
   reject/_reject: structural_guidance
   reject/spec-posture-block: structural_guidance
+  source-nav/area: structural_guidance
+  source-nav/read: structural_guidance
+  source-nav/write: structural_guidance
   survey/grep-empty-structural: structural_guidance
   survey/grep-empty-text: structural_guidance
   survey/grep-scope-dense: structural_guidance

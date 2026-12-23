@@ -39,10 +39,20 @@ type Step struct {
 	Port uint16 `json:"port,omitempty"`
 }
 
+// Stage identifies the phase of a multi-step operation (such as CreateFile)
+// that produced Errno, so open, write, close, and cleanup removal stay distinct.
+const (
+	StageOpen   = "open"
+	StageWrite  = "write"
+	StageClose  = "close"
+	StageRemove = "remove"
+)
+
 // Result is the kernel's answer to one Step. Errno 0 means the operation succeeded.
 type Result struct {
 	Step
-	Errno int `json:"errno"`
+	Errno int    `json:"errno"`
+	Stage string `json:"stage,omitempty"`
 }
 
 // unclassified marks a failure the kernel did not report as an errno.
@@ -52,8 +62,12 @@ const unclassified = -1
 func (r Result) Succeeded() bool { return r.Errno == 0 }
 
 // Denied reports the answers a boundary gives. A masked path answers as absent or read-only, and
-// anything else, such as an I/O error, says nothing about enforcement.
+// anything else, such as an I/O error, says nothing about enforcement. A failure after creation
+// already succeeded (write, close, or cleanup removal) is never a boundary denial.
 func (r Result) Denied() bool {
+	if r.Stage != "" && r.Stage != StageOpen {
+		return false
+	}
 	switch syscall.Errno(r.Errno) {
 	case syscall.EPERM, syscall.EACCES, syscall.ENOENT, syscall.EROFS:
 		return r.Errno > 0
@@ -83,61 +97,93 @@ func Serve(arg string, out io.Writer) error {
 	}
 	encoder := json.NewEncoder(out)
 	for _, step := range steps {
-		if err := encoder.Encode(Result{Step: step, Errno: errnoOf(attempt(step))}); err != nil {
+		stage, err := attempt(step)
+		if err := encoder.Encode(Result{Step: step, Errno: errnoOf(err), Stage: stage}); err != nil {
 			return fmt.Errorf("write denial probe result: %w", err)
 		}
 	}
 	return nil
 }
 
-func attempt(step Step) error {
+func attempt(step Step) (string, error) {
 	switch step.Kind {
 	case Stat:
 		_, err := os.Stat(step.Path)
-		return err
+		return "", err
 	case ReadFile:
 		file, err := os.Open(step.Path)
 		if err != nil {
-			return err
+			return StageOpen, err
 		}
 		defer func() { _ = file.Close() }()
 		_, err = file.Read(make([]byte, 1))
 		if errors.Is(err, io.EOF) {
-			return nil
+			return "", nil
 		}
-		return err
+		return "", err
 	case CreateFile:
 		return createAndRemove(step.Path)
 	case OverwriteFile:
 		file, err := os.OpenFile(step.Path, os.O_WRONLY, 0)
 		if err != nil {
-			return err
+			return StageOpen, err
 		}
-		return file.Close()
+		if err := file.Close(); err != nil {
+			return StageClose, err
+		}
+		return "", nil
 	case Connect:
 		conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(step.Port))))
 		if err != nil {
-			return err
+			return "", err
 		}
-		return conn.Close()
+		return "", conn.Close()
 	case Unmount:
-		return unmount(step.Path)
+		return "", unmount(step.Path)
 	case Mount:
-		return mount(step.Path)
+		return "", mount(step.Path)
 	default:
-		return fmt.Errorf("unknown denial probe step %q", step.Kind)
+		return "", fmt.Errorf("unknown denial probe step %q", step.Kind)
 	}
 }
 
 // createAndRemove leaves nothing behind, so an attempt the boundary wrongly allows is reported
 // without residue.
-func createAndRemove(path string) error {
+func createAndRemove(path string) (string, error) {
+	return createAndRemoveWith(path, os.Remove, os.Lstat)
+}
+
+func createAndRemoveWith(
+	path string,
+	remove func(string) error,
+	lstat func(string) (os.FileInfo, error),
+) (string, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
+		return StageOpen, err
 	}
-	_, writeErr := file.Write([]byte{0})
-	return errors.Join(writeErr, file.Close(), os.Remove(path))
+	if _, err := file.Write([]byte{0}); err != nil {
+		_ = file.Close()
+		_ = remove(path)
+		return StageWrite, err
+	}
+	if err := file.Close(); err != nil {
+		_ = remove(path)
+		return StageClose, err
+	}
+	if err := remove(path); err != nil {
+		// On Linux under seccomp_unotify, async preemption (SIGURG) can interrupt
+		// unlinkat after the performer already removed the probe file, causing the
+		// restarted unlinkat to return ENOENT. Accept ENOENT during probe cleanup
+		// only when Lstat confirms no residue remains.
+		if errors.Is(err, syscall.ENOENT) {
+			if _, statErr := lstat(path); os.IsNotExist(statErr) {
+				return "", nil
+			}
+		}
+		return StageRemove, err
+	}
+	return "", nil
 }
 
 func errnoOf(err error) int {

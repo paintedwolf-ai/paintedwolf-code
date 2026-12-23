@@ -63,7 +63,7 @@ func TestCallTextPreservesExactTypesAndRoundTripsWaitAgainstProjectedSchema(t *t
 	}
 
 	completeWait := toolreach.Call{Tool: "wait", Args: origWaitArgs}
-	rendered := completeWait.Text()
+	rendered := completeWait.Text().String()
 	wantText := "`wait(" +
 		"capability_request.loopback_connect.ports=[8080], " +
 		"conditions=[{\"handles\": [\"cmd-docker-1\", \"cmd-docker-2\"], \"kind\": \"process_done\"}, {\"kind\": \"http_ready\", \"method\": \"GET\", \"port\": 8080, \"status_max\": 299, \"status_min\": 200, \"url\": \"http://127.0.0.1:8080/health\"}], " +
@@ -140,7 +140,7 @@ func TestCallTextDeterministicEmptyContainersNumericVariantsAndPartialCalls(t *t
 			"verification":       true,
 		},
 	}
-	gotText := completeEmptyContainers.Text()
+	gotText := completeEmptyContainers.Text().String()
 	wantText := "`command(capability_request.process_control={}, command=\"ls \\\"a b\\\"\", env={\"A_VAR\": \"first\", \"Z_VAR\": \"last\"}, tags=[], timeout_ms=1000000, verification=true)`"
 	if gotText != wantText {
 		t.Fatalf("Call.Text() =\n%s\nwant:\n%s", gotText, wantText)
@@ -179,7 +179,7 @@ func TestCallTextDeterministicEmptyContainersNumericVariantsAndPartialCalls(t *t
 			"h_nil":     nil,
 		},
 	}
-	partialText := typedVariants.Text()
+	partialText := typedVariants.Text().String()
 	wantPartial := "`command(a_int=42, b_uint=99, c_num=12345, d_float=1.5, e_strs=[\"x\", \"y\"], f_ints=[1, 2], g_str_map.a=\"1\", g_str_map.b=\"2\", h_nil=null, …)`"
 	if partialText != wantPartial {
 		t.Fatalf("partial Call.Text() =\n%s\nwant:\n%s", partialText, wantPartial)
@@ -189,7 +189,7 @@ func TestCallTextDeterministicEmptyContainersNumericVariantsAndPartialCalls(t *t
 		t.Fatalf("expected partial call to preserve ellipsis marker, got %+v", parsedPartial)
 	}
 
-	barePartial := (toolreach.Call{Tool: "command", Partial: true}).Text()
+	barePartial := (toolreach.Call{Tool: "command", Partial: true}).Text().String()
 	if barePartial != "`command(…)`" || !strings.Contains(barePartial, "…") {
 		t.Fatalf("bare partial = %q, want `command(…)`", barePartial)
 	}
@@ -224,7 +224,7 @@ func TestCallTextPreservesTypedSlicesMapsStructsAndExactInt64(t *testing.T) {
 			"until_complete": true,
 		},
 	}
-	waitRendered := typedWait.Text()
+	waitRendered := typedWait.Text().String()
 	wantWait := "`wait(capability_request.loopback_connect.ports=[8080], conditions=[{\"handles\": [\"cmd-1\"], \"kind\": \"process_done\"}, {\"kind\": \"http_ready\", \"port\": 8080, \"url\": \"http://127.0.0.1:8080/ready\"}], timeout_ms=60000, until_complete=true)`"
 	if waitRendered != wantWait {
 		t.Fatalf("typed wait Call.Text() =\n%s\nwant:\n%s", waitRendered, wantWait)
@@ -278,7 +278,7 @@ func TestCallTextPreservesTypedSlicesMapsStructsAndExactInt64(t *testing.T) {
 			"toggles": map[string]bool{"strict": true, "verbose": false},
 		},
 	}
-	gotBoolText := boolAndIntCall.Text()
+	gotBoolText := boolAndIntCall.Text().String()
 	wantBoolText := "`command(command=\"ls\", counts={\"A\": 1, \"B\": 2}, flags=[true, false], offset=9007199254740993, toggles.strict=true, toggles.verbose=false)`"
 	if gotBoolText != wantBoolText {
 		t.Fatalf("bool/int Call.Text() =\n%s\nwant:\n%s", gotBoolText, wantBoolText)
@@ -328,7 +328,7 @@ func testExtraJSONAuthorityBranches(t *testing.T, cmdCat *toolvocab.Catalog) {
 			"h_raw":       json.RawMessage(`{"k":"v"}`),
 		},
 	}
-	gotExtra := extraPartial.Text()
+	gotExtra := extraPartial.Text().String()
 	wantExtra := "`command(a_ptr=-7, b_nil_ptr=null, c_nil_slice=null, d_nil_map=null, e_f32=2.5, f_custom={\"A\": true, \"Z\": false}, g_struct.limit=9007199254740993, g_struct.mode=\"fast\", h_raw.k=\"v\", …)`"
 	if gotExtra != wantExtra {
 		t.Fatalf("extra partial Call.Text() =\n%s\nwant:\n%s", gotExtra, wantExtra)
@@ -343,7 +343,7 @@ func testExtraJSONAuthorityBranches(t *testing.T, cmdCat *toolvocab.Catalog) {
 		Partial: true,
 		Args:    map[string]any{"command": "ls", "nan": math.NaN()},
 	}
-	if got := fallbackPartial.Text(); got != "`command(command=\"ls\", nan=\"NaN\", …)`" {
+	if got := fallbackPartial.Text().String(); got != "`command(command=\"ls\", nan=\"NaN\", …)`" {
 		t.Fatalf("fallback Call.Text() = %q", got)
 	}
 }
@@ -376,7 +376,7 @@ func TestCallTextByteSliceMatchesStandardJSONRepresentation(t *testing.T) {
 	testutil.FailErr(t, "unmarshal origArgs", json.Unmarshal(rawJSON, &origJSONArgs))
 
 	call := toolreach.Call{Tool: "command", Args: origArgs}
-	rendered := call.Text()
+	rendered := call.Text().String()
 	wantRendered := "`command(command=\"printf\", payload=\"b2s=\")`"
 	if rendered != wantRendered || strings.Contains(rendered, "[111, 107]") {
 		t.Fatalf("Call.Text() = %s, want %s", rendered, wantRendered)

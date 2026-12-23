@@ -7,6 +7,7 @@ import (
 
 	"mvdan.cc/sh/v3/pattern"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
@@ -65,11 +66,11 @@ func diffHeader(inv *invocation) string {
 		if len(word) < 2 || word[0] != '-' {
 			continue
 		}
-		words = append(words, shellQuote(word))
+		words = append(words, hostsyntax.GNUShellQuote(word))
 		separate := strings.HasPrefix(word, "--") && slices.Contains([]string{"--exclude", "--exclude-from", "--unified"}, word) ||
 			!strings.HasPrefix(word, "--") && strings.IndexByte("UxX", word[len(word)-1]) >= 0
 		if separate && i+1 < len(argv) {
-			words = append(words, shellQuote(argv[i+1]))
+			words = append(words, hostsyntax.GNUShellQuote(argv[i+1]))
 			i++
 		}
 	}

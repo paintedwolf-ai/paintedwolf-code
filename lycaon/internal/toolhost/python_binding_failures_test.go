@@ -9,12 +9,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
@@ -152,7 +154,7 @@ func TestPythonUnresolvedRequiredProfileStopsWorkspaceMetadata(t *testing.T) {
 	if roUnresolved || roEffects.Allows(pyEffectMutation) {
 		t.Fatalf("readonly_profile = (%v, %v), want (no mutation, unresolved=false)", roEffects, roUnresolved)
 	}
-	roPolicy := buildPythonSessionPolicy(roTC, false, roUnresolved)
+	roPolicy := buildPythonSessionPolicy(roTC, "python", false, roUnresolved, nil)
 	if dec := roPolicy(ctx, pythonruntime.ReachedOperation{
 		Family:    pythonruntime.EffectFilesystemMetadata,
 		Operation: "stat",
@@ -170,7 +172,7 @@ func TestPythonUnresolvedRequiredProfileStopsWorkspaceMetadata(t *testing.T) {
 	if !unkUnresolved || unkEffects.Allows(pyEffectMutation) {
 		t.Fatalf("unresolved profile = (%v, %v), want (no mutation, unresolved=true)", unkEffects, unkUnresolved)
 	}
-	unkPolicy := buildPythonSessionPolicy(unkTC, false, unkUnresolved)
+	unkPolicy := buildPythonSessionPolicy(unkTC, "python", false, unkUnresolved, nil)
 	for _, tcCase := range []struct {
 		name   string
 		family pythonruntime.EffectFamily
@@ -296,5 +298,49 @@ func TestPythonApprovalAndExecutionAgreeOnWorkingDirectory(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A completed command can wake the coordinator with its values still attached.
+// Independently invoked Python must use current visibility on each new call.
+func assertIndependentPythonBindings(t *testing.T, f *programtest.Fixture, runner *portablePythonRunner, counter *bindingReadCounter, values *bindingValueCounter, reference string) {
+	t.Helper()
+	testutil.FailErr(t, "register Python", f.Runtime.Registry.Register("python", runner.Run))
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"python": true}}}
+	})
+	old, cancel := context.WithCancel(sandbox.WithSessionID(t.Context(), f.Session))
+	attempts := 0
+	inherited := toolexecution.WithSecretBindingLoader(old, func() (map[string]string, error) {
+		attempts++
+		return nil, old.Err()
+	})
+	wake := context.WithoutCancel(inherited)
+	cancel()
+	empty := toolexecution.WithSecretBindings(wake, nil)
+	// Inside an existing operation even a nil snapshot is authoritative.
+	env, err := guestEnvironment(empty, f.Runtime.Executor.Secrets, tools.ToolContext{}, nil)
+	if err != nil || len(env) != 0 || attempts != 0 {
+		t.Fatal("loaded empty snapshot was ignored")
+	}
+	invoke := func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		return f.Runtime.Executor.Invoke(ctx, "python", args, tc)
+	}
+	code := map[string]any{"code": "import os; print(os.getenv('SERVICE_TOKEN') == " + strconv.Quote(reference) + ")"}
+	for _, ctx := range []context.Context{wake, empty, toolexecution.WithSecretBindings(wake, map[string]string{"SERVICE_TOKEN": "old"})} {
+		before, valueBefore := counter.reads.Load(), values.reads.Load()
+		raw, err := f.Invoke(t, ctx, "python", code, invoke)
+		testutil.FailErr(t, "run direct Python after wake", err)
+		var out portablepython.ToolResponse
+		testutil.FailErr(t, "decode direct Python after wake", json.Unmarshal([]byte(raw), &out))
+		if !out.CleanCompletion || out.Stdout != "True\n" || counter.reads.Load()-before != 1 || values.reads.Load() != valueBefore || attempts != 0 {
+			t.Fatal("new invocation did not obtain exactly one fresh metadata snapshot")
+		}
+	}
+	_, err = f.Database.ExecContext(t.Context(), "ALTER TABLE managed_secrets RENAME TO fixture_unavailable")
+	testutil.FailErr(t, "simulate current binding outage", err)
+	raw, err := f.Invoke(t, empty, "python", code, invoke)
+	if reject := toolrejection.AsToolReject(err); raw != "" || reject == nil || reject.Code != "SECRET_STORE_UNAVAILABLE" || !reject.BeforeEffect || attempts != 0 {
+		t.Fatal("inherited state bypassed a current metadata failure")
 	}
 }

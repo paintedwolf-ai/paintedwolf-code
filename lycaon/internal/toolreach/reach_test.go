@@ -69,7 +69,7 @@ func TestCallTextShowsNestedArgumentsAndPartialCalls(t *testing.T) {
 		"background":         true,
 	}}
 	want := "`command(background=true, capability_request.read_path=\"/supplied\", …)`"
-	if got := call.Text(); got != want {
+	if got := call.Text().String(); got != want {
 		t.Fatalf("text = %s", got)
 	}
 }
@@ -210,5 +210,95 @@ func TestProgramInvocationReflectsReadOnlyPythonAdmission(t *testing.T) {
 		if readOnly.ProgramInvocation(ctx, command, "-c", "print(42)") {
 			t.Errorf("bare interpreter %s was admitted as a portable command", command)
 		}
+	}
+}
+
+func TestReaderCapabilityDerivesFromCatalogAndSeparatesOutputFromScratch(t *testing.T) {
+	// Absent and deferred readers reach neither output nor scratch files.
+	if (Request{}).CanReadOutputFile() || (Request{}).CanReadScratchFile() {
+		t.Fatal("unknown request must not read output or scratch files")
+	}
+	deferred := Freeze([]string{LoaderTool}, toolsurface.Compile([]string{LoaderTool}, []string{ProgramTool, "python"})).
+		WithPrograms(func(name string) bool { return name == "cat" })
+	if deferred.CommandReadsFiles() || deferred.CanReadOutputFile() || deferred.CanReadScratchFile() {
+		t.Fatal("deferred command/python must not satisfy immediate reader capability")
+	}
+
+	// Callable command with only hash/type-only, metadata-only, directory-walk,
+	// non-reader, or mutating modes fails closed (cannot recover saved file content).
+	for _, tc := range []struct {
+		name string
+		req  Request
+	}{
+		{"hash-only-sha256sum", Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "sha256sum" })},
+		{"type-only-file", Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "file" })},
+		{"pure-non-reader", Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "echo" || name == "pwd" })},
+		{"metadata-only", Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "ls" || name == "stat" || name == "wc" })},
+		{"directory-walk", Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "find" || name == "tree" })},
+		{"yq-mutate-only", Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
+			map[string]bool{"yq": true},
+			map[string]map[string]bool{"yq": {"-i": true}},
+		))},
+		{"sed-mutate-only", Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
+			map[string]bool{"sed": true},
+			map[string]map[string]bool{"sed": {"-i": true}},
+		))},
+	} {
+		if tc.req.CommandReadsFiles() || tc.req.CanReadOutputFile() || tc.req.CanReadScratchFile() {
+			t.Fatalf("%s: must not satisfy file-content reader capability", tc.name)
+		}
+	}
+
+	// Catalog modes declaring DeliversFileContent=true (e.g. cat, nl, jq, yq query, rg, sed stream-script) and python satisfy both output and scratch.
+	for _, tc := range []struct {
+		name string
+		req  Request
+	}{
+		{"cat", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "cat" })},
+		{"nl", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "nl" })},
+		{"jq", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "jq" })},
+		{"rg", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "rg" })},
+		{"yq-query", Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
+			map[string]bool{"yq": true},
+			map[string]map[string]bool{"yq": {"query": true}},
+		))},
+		{"sed-stream", Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
+			map[string]bool{"sed": true},
+			map[string]map[string]bool{"sed": {"stream-script": true}},
+		))},
+		{"python", Offered([]string{"python"})},
+	} {
+		if !tc.req.CanReadOutputFile() || !tc.req.CanReadScratchFile() {
+			t.Fatalf("%s: expected both CanReadOutputFile and CanReadScratchFile to be true", tc.name)
+		}
+	}
+
+	// Legacy callable "read" (if explicitly offered in a custom surface) can read output files,
+	// but does not read @scratch files (which require command or python).
+	legacyRead := Offered([]string{"read"})
+	if !legacyRead.CanReadOutputFile() || legacyRead.CanReadScratchFile() {
+		t.Fatalf("legacy read: CanReadOutputFile=%t CanReadScratchFile=%t, want true/false",
+			legacyRead.CanReadOutputFile(), legacyRead.CanReadScratchFile())
+	}
+
+	// Callable python or command with unavailable/restricted session roots MUST NOT
+	// claim read access; restrictions survive value copy and context round-trip.
+	restrictedBoth := Offered([]string{"python", ProgramTool}).
+		WithPrograms(func(n string) bool { return n == "cat" }).
+		WithSessionAreas(false, false)
+	if restrictedBoth.CanReadOutputFile() || restrictedBoth.CanReadScratchFile() {
+		t.Fatalf("restricted areas: CanReadOutputFile=%t CanReadScratchFile=%t, want false/false",
+			restrictedBoth.CanReadOutputFile(), restrictedBoth.CanReadScratchFile())
+	}
+	outputOnly := Offered([]string{"python"}).WithSessionAreas(true, false)
+	restored := FromContext(WithRequest(t.Context(), outputOnly))
+	if !restored.CanReadOutputFile() || restored.CanReadScratchFile() {
+		t.Fatalf("restored output-only areas: CanReadOutputFile=%t CanReadScratchFile=%t, want true/false",
+			restored.CanReadOutputFile(), restored.CanReadScratchFile())
+	}
+	scratchOnly := Offered([]string{"python"}).WithSessionAreas(false, true)
+	if scratchOnly.CanReadOutputFile() || !scratchOnly.CanReadScratchFile() {
+		t.Fatalf("scratch-only areas: CanReadOutputFile=%t CanReadScratchFile=%t, want false/true",
+			scratchOnly.CanReadOutputFile(), scratchOnly.CanReadScratchFile())
 	}
 }

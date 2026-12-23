@@ -91,7 +91,7 @@ func TestContinuationExplicitQuotaKeepsCanonicalRecovery(t *testing.T) {
 		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: strings.Repeat("Recorded fact. ", 40)}}}}
 	text, err := RenderContinuation(recallTestCtx(t), record, true, 96)
 	testutil.FailErr(t, "render bounded continuation", err)
-	if record.Level != "references" || !strings.Contains(text, `"through_ord":700`) {
+	if record.Level != "references" || !strings.Contains(text, `history.through_ord=700`) {
 		t.Fatalf("quota lost recovery coordinates: %s", text)
 	}
 	if len(record.Summary.Facts) != 1 {
@@ -104,7 +104,7 @@ func TestContinuationExplicitQuotaKeepsCanonicalRecovery(t *testing.T) {
 	}
 	text, err = RenderContinuation(recallTestCtx(t), record, true, 192)
 	testutil.FailErr(t, "render useful recovery addresses", err)
-	for _, want := range []string{"original-call", `recall(query="handle:read#1")`, `format="record"`} {
+	for _, want := range []string{"original-call", `recall(query="handle:read#1")`, `history.format="record"`} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("references lost %s: %s", want, text)
 		}
@@ -145,7 +145,7 @@ func TestSessionCompactionRecordCarriesRemovedHandles(t *testing.T) {
 	if record == "" {
 		t.Fatalf("no compaction summary row in %d messages", len(out))
 	}
-	if !strings.Contains(record, "`read#7` (read)") || !strings.Contains(record, `recall(history=`) {
+	if !strings.Contains(record, "`read#7` (read)") || !strings.Contains(record, `recall(history.`) {
 		t.Fatalf("record must name the removed row's handle and the way back to it:\n%s", record)
 	}
 }
@@ -222,7 +222,7 @@ func TestContinuationWithoutSummarizerKeepsInstructionsAndRecovery(t *testing.T)
 			t.Fatalf("lost retained row %s", id)
 		}
 	}
-	if !strings.Contains(out[1].Content, `recall(history={"after_ord":0,"through_ord":13})`) {
+	if !strings.Contains(out[1].Content, `recall(history.after_ord=0, history.through_ord=13)`) {
 		t.Fatal("fallback does not explain canonical recovery")
 	}
 }
@@ -344,7 +344,7 @@ func TestContinuationRepresentationScalesWithReceiver(t *testing.T) {
 		if record.Level != tc.level {
 			t.Fatalf("window %d selected %s, want %s", tc.window, record.Level, tc.level)
 		}
-		if !strings.Contains(text, `"through_ord":500`) {
+		if !strings.Contains(text, `history.through_ord=500`) {
 			t.Fatal("representation omitted its recovery coordinates")
 		}
 	}
@@ -402,7 +402,7 @@ func TestContinuationSourcesProvideExecutableRecovery(t *testing.T) {
 	for _, quota := range []int{0, 192} {
 		text, err := RenderContinuation(recallTestCtx(t), record, true, quota)
 		testutil.FailErr(t, "render direct recovery", err)
-		for _, want := range []string{`recall(query="handle:read#1")`, `recall(history={"through_ord":42,"message_id":"first-call","format":"record"})`} {
+		for _, want := range []string{`recall(query="handle:read#1")`, `recall(history.after_ord=0, history.format="record", history.message_id="first-call", history.through_ord=42)`} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("recovery address missing %q: %s", want, text)
 			}

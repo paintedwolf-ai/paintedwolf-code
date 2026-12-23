@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -215,9 +216,10 @@ func TestRenderContinuationProjectedRecallArgumentWitnesses(t *testing.T) {
 		"summary_through_ord": int64(10),
 		"through_ord":         int64(12),
 		"facts":               []string{"build passed"},
+		"history_index_call":  recallargs.HistoryIndexCall(12),
 		"compacted_sources": []map[string]any{
-			{"handles": []string{"read#3"}, "tool": "read"},
-			{"message_id": "msg-7", "tool": "command"},
+			{"handles": []map[string]any{{"id": "read#3", "recall_call": recallargs.HandleCall("read#3")}}, "tool": "read"},
+			{"message_id": "msg-7", "tool": "command", "record_call": recallargs.HistoryCall(recallargs.HistoryRequest{ThroughOrd: 12, MessageID: "msg-7", Format: "record"})},
 		},
 	}
 
@@ -240,10 +242,10 @@ func TestRenderContinuationProjectedRecallArgumentWitnesses(t *testing.T) {
 			out, err := RenderGuidanceWithReach(t.Context(), req, CompactionContinuationRecordRef, occurrence)
 			testutil.FailErr(t, "RenderGuidanceWithReach continuation-record", err)
 
-			if strings.Contains(out, `recall(history={"after_ord":0,"through_ord":12})`) != tc.wantHistoryIdx {
+			if strings.Contains(out, `recall(history.after_ord=0, history.through_ord=12)`) != tc.wantHistoryIdx {
 				t.Fatalf("history index presence = %v, want %v:\n%s", !tc.wantHistoryIdx, tc.wantHistoryIdx, out)
 			}
-			if strings.Contains(out, `"format":"record"`) != tc.wantHistoryRec {
+			if strings.Contains(out, `history.format="record"`) != tc.wantHistoryRec {
 				t.Fatalf("history record presence = %v, want %v:\n%s", !tc.wantHistoryRec, tc.wantHistoryRec, out)
 			}
 			if strings.Contains(out, `recall(query="handle:read#3")`) != tc.wantQuery {

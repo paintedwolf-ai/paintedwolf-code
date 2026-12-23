@@ -8,14 +8,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -84,16 +87,27 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 	}
 	if journal != nil {
 		err := journal.Finish(ctx, effectErr)
-		committed := recordCommittedOutsideMutation(context.WithoutCancel(ctx), tctx, mutation, journal.ID())
-		if !committed && effectErr == nil {
-			recordAgentMutationPaths(context.WithoutCancel(ctx), tctx, mutation)
+		if err != nil || effectErr != nil {
+			recordSourceNavMutationFailure(tctx, mutation)
+			return err
 		}
-		return err
+		committed := recordCommittedOutsideMutation(context.WithoutCancel(ctx), tctx, mutation, journal.ID())
+		if !committed {
+			recordAgentMutationPaths(context.WithoutCancel(ctx), tctx, mutation)
+		} else {
+			recordSourceNavCommittedWrite(tctx, mutation)
+		}
+		return nil
 	}
 	if effectErr != nil {
+		recordSourceNavMutationFailure(tctx, mutation)
 		return effectErr
 	}
-	return commitAgentMutation(context.WithoutCancel(ctx), tctx, mutation)
+	if err := commitAgentMutation(context.WithoutCancel(ctx), tctx, mutation); err != nil {
+		recordSourceNavMutationFailure(tctx, mutation)
+		return err
+	}
+	return nil
 }
 
 type agentMutation struct {
@@ -336,6 +350,121 @@ func recordAgentMutationPaths(ctx context.Context, tctx tools.ToolContext, m age
 		tctx.RecordWriteSourcePath(m.FromAbsPath, kind)
 		tctx.RecordChangedFile(ctx, m.FromAbsPath)
 	}
+	recordSourceNavCommittedWrite(tctx, m)
+}
+
+func sourceNavViewID(tctx tools.ToolContext, rootID string) string {
+	viewID := strings.TrimSpace(string(tctx.Source.ProjectRootBranches[rootID]))
+	if viewID == "" {
+		viewID = strings.TrimSpace(string(tctx.Source.ProjectSourceBranch))
+	}
+	if viewID == "" {
+		viewID = "primary"
+	}
+	return viewID
+}
+
+func sourceNavInvocationID(tctx tools.ToolContext) string {
+	invocationID := strings.TrimSpace(tctx.Invocation.ID)
+	if invocationID == "" {
+		invocationID = strings.TrimSpace(tctx.Identity.ToolCallID)
+	}
+	return invocationID
+}
+
+// recordSourceNavMutationFailure breaks write-chain continuity for any path
+// touched by a failed or rolled-back mutation without discarding unrelated
+// proven committed writes on other paths.
+func recordSourceNavMutationFailure(tctx tools.ToolContext, m agentMutation) {
+	if tctx.Effects.Out == nil || tctx.Host.SourceNavDisabled {
+		return
+	}
+	if m.IsDir {
+		tctx.Effects.Out.DiscardSourceWrites()
+		return
+	}
+	invocationID := sourceNavInvocationID(tctx)
+	for _, absPath := range []string{m.FromAbsPath, m.AbsPath} {
+		if absPath == "" {
+			continue
+		}
+		root, rel, inside := tctx.SourceLocation(absPath)
+		if !inside || rel == "" {
+			continue
+		}
+		tctx.Effects.Out.RecordSourceWrite(invocationID, guidance.SourceNavCommittedWrite{
+			RootID: root.ID,
+			ViewID: sourceNavViewID(tctx, root.ID),
+			Path:   rel,
+		})
+	}
+}
+
+func recordSourceNavCommittedWrite(tctx tools.ToolContext, m agentMutation) {
+	if tctx.Effects.Out == nil || tctx.Host.SourceNavDisabled || m.IsLink {
+		return
+	}
+	if m.IsDir {
+		if m.Op == api.SourceChangeOpRename || m.Op == api.SourceChangeOpDelete {
+			tctx.Effects.Out.DiscardSourceWrites()
+		}
+		return
+	}
+	if m.Op != api.SourceChangeOpCreate && m.Op != api.SourceChangeOpWrite &&
+		m.Op != api.SourceChangeOpDelete && m.Op != api.SourceChangeOpRename {
+		return
+	}
+	if len(m.Before) > sourcenav.MaxRevisionBytes || len(m.After) > sourcenav.MaxRevisionBytes {
+		tctx.Effects.Out.DiscardSourceWrites()
+		return
+	}
+	invocationID := sourceNavInvocationID(tctx)
+	if m.Op == api.SourceChangeOpRename {
+		if m.FromAbsPath != "" {
+			if fromRoot, fromRel, fromInside := tctx.SourceLocation(m.FromAbsPath); fromInside && fromRel != "" {
+				tctx.Effects.Out.RecordSourceWrite(invocationID, guidance.SourceNavCommittedWrite{
+					RootID:         fromRoot.ID,
+					ViewID:         sourceNavViewID(tctx, fromRoot.ID),
+					Path:           fromRel,
+					BeforeRevision: m.AfterSHA256,
+					AfterAbsent:    true,
+					BeforeBytes:    m.After,
+				})
+			}
+		}
+		if toRoot, toRel, toInside := tctx.SourceLocation(m.AbsPath); toInside && toRel != "" {
+			w := guidance.SourceNavCommittedWrite{
+				RootID:        toRoot.ID,
+				ViewID:        sourceNavViewID(tctx, toRoot.ID),
+				Path:          toRel,
+				AfterRevision: m.AfterSHA256,
+				AfterBytes:    m.After,
+			}
+			if m.BeforeSHA256 != "" {
+				w.BeforeRevision = m.BeforeSHA256
+				w.BeforeBytes = m.Before
+			} else {
+				w.BeforeAbsent = true
+			}
+			tctx.Effects.Out.RecordSourceWrite(invocationID, w)
+		}
+		return
+	}
+	root, rel, inside := tctx.SourceLocation(m.AbsPath)
+	if !inside || rel == "" {
+		return
+	}
+	tctx.Effects.Out.RecordSourceWrite(invocationID, guidance.SourceNavCommittedWrite{
+		RootID:         root.ID,
+		ViewID:         sourceNavViewID(tctx, root.ID),
+		Path:           rel,
+		BeforeRevision: m.BeforeSHA256,
+		AfterRevision:  m.AfterSHA256,
+		BeforeAbsent:   m.Op == api.SourceChangeOpCreate,
+		AfterAbsent:    m.Op == api.SourceChangeOpDelete,
+		BeforeBytes:    m.Before,
+		AfterBytes:     m.After,
+	})
 }
 
 func recordCommittedOutsideMutation(ctx context.Context, tc tools.ToolContext, mutation agentMutation, operationID string) bool {

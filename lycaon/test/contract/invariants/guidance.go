@@ -7,12 +7,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/archlint/hintsites"
 	"github.com/lycaon/lycaon/internal/guidance"
 )
 
 // GuidanceEmission is the inventory of agent-feedback emission sites in
 // production Go. Sites are "file:line", module-relative.
 type GuidanceEmission struct {
+	Banners *hintsites.Inventory
 	// HintCodeRefs maps a registered hint code to string literals naming it
 	// in internal/.
 	HintCodeRefs map[string][]string
@@ -37,16 +39,21 @@ func GuidanceEmissionOf(r *Run) *GuidanceEmission {
 		Name: "QueuePendingText",
 	}
 	return RunPart(r, "guidance emission", func(r *Run) (*GuidanceEmission, error) {
-		out := &GuidanceEmission{HintCodeRefs: map[string][]string{}}
+		out := &GuidanceEmission{HintCodeRefs: map[string][]string{}, Banners: hintsites.New()}
+		for _, unit := range r.Corpus.Tree("lycaon/config/packs", ".md") {
+			out.Banners.Template(unit.Rel, []byte(unit.Text()))
+		}
 		for _, f := range g.Files() {
 			if f.IsTest {
 				continue
 			}
 			site := func(pos token.Pos) string { return fmt.Sprintf("%s:%d", f.Rel, g.Line(pos)) }
-			r.RefsTo(f, f.Syntax(), func(ref Reference) {
+			file := f.Syntax()
+			out.Banners.File(f.Rel, file)
+			r.RefsTo(f, file, func(ref Reference) {
 				out.QueuePendingTextSites = append(out.QueuePendingTextSites, site(ref.Pos))
 			}, queuePendingText)
-			StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
+			StringLits(file, func(lit *ast.BasicLit, value string) {
 				if Under(f, "internal/session", "internal/delegation", "internal/coordinator") &&
 					strings.Contains(value, "Code:") && (strings.Contains(value, "—") || strings.Contains(value, " - ")) {
 					out.InlineCodeNudgeLiterals = append(out.InlineCodeNudgeLiterals, site(lit.Pos()))

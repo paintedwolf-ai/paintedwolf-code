@@ -24,6 +24,9 @@ type DefinitionSpan struct {
 	StartCol  int
 	EndRow    int
 	EndCol    int
+	NameLine  int // 1-based start line of @name
+	FirstLine int // 1-based inclusive start line
+	LastLine  int // 1-based inclusive end line
 }
 
 // DefinitionSpans returns parser definition spans.

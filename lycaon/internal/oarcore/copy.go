@@ -24,6 +24,22 @@ type CopyBinding struct {
 	Interpolate bool
 }
 
+// ByteSpan is a byte range [Start, End) within a rendered string.
+type ByteSpan struct {
+	Start int
+	End   int
+}
+
+// EmittedBinding records one interpolated binding and its exact byte span
+// [Start, End) within the rendered copy string. For slice values, Elements
+// records the exact byte span of each formatted element.
+type EmittedBinding struct {
+	Name     string
+	Start    int
+	End      int
+	Elements []ByteSpan
+}
+
 type copyNodeKind int
 
 const (
@@ -352,59 +368,85 @@ func copyIsZero(v value) bool {
 	}
 }
 
-func copyInterpolate(v value) string {
+func writeCopyInterpolated(b *strings.Builder, v value, track bool) []ByteSpan {
 	switch x := v.(type) {
 	case string:
-		return x
+		b.WriteString(x)
 	case bool:
 		if x {
-			return "true"
+			b.WriteString("true")
+		} else {
+			b.WriteString("false")
 		}
-		return "false"
 	case int64:
-		return strconv.FormatInt(x, 10)
+		b.WriteString(strconv.FormatInt(x, 10))
 	case int:
-		return strconv.Itoa(x)
+		b.WriteString(strconv.Itoa(x))
 	case float64:
-		return CanonicalDouble(x)
+		b.WriteString(CanonicalDouble(x))
 	case []string:
-		return strings.Join(x, ", ")
+		return writeCopyStringSlice(b, x, track)
 	case []any:
 		values, err := coerce(x, TypeListString, "copy")
 		if err != nil {
-			return ""
+			return nil
 		}
-		return strings.Join(values.([]string), ", ")
-	default:
-		return ""
+		return writeCopyStringSlice(b, values.([]string), track)
 	}
+	return nil
 }
 
-func renderCopyNodes(nodes []copyNode, lookup func(string) value) string {
-	var b strings.Builder
+func writeCopyStringSlice(b *strings.Builder, items []string, track bool) []ByteSpan {
+	var spans []ByteSpan
+	if track && len(items) > 0 {
+		spans = make([]ByteSpan, 0, len(items))
+	}
+	for i, item := range items {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		start := b.Len()
+		b.WriteString(item)
+		end := b.Len()
+		if track {
+			spans = append(spans, ByteSpan{Start: start, End: end})
+		}
+	}
+	return spans
+}
+
+func renderCopyNodes(nodes []copyNode, lookup func(string) value, b *strings.Builder, onBind func(EmittedBinding)) {
 	for _, n := range nodes {
 		switch n.kind {
 		case copyText:
 			b.WriteString(n.value)
 		case copyBind:
-			b.WriteString(copyInterpolate(lookup(n.name)))
+			start := b.Len()
+			elems := writeCopyInterpolated(b, lookup(n.name), onBind != nil)
+			end := b.Len()
+			if onBind != nil && end > start {
+				onBind(EmittedBinding{Name: n.name, Start: start, End: end, Elements: elems})
+			}
 		case copyIf:
 			take := !copyIsZero(lookup(n.name))
 			if n.negate {
 				take = copyIsZero(lookup(n.name))
 			}
 			if take {
-				b.WriteString(renderCopyNodes(n.then, lookup))
+				renderCopyNodes(n.then, lookup, b, onBind)
 			} else {
-				b.WriteString(renderCopyNodes(n.elseN, lookup))
+				renderCopyNodes(n.elseN, lookup, b, onBind)
 			}
 		}
 	}
-	return b.String()
 }
 
 // renderCopy substitutes bindings in a copy member that has already passed load.
 func renderCopy(source string, lookup func(string) value) string {
+	return renderCopyTracked(source, lookup, nil)
+}
+
+func renderCopyTracked(source string, lookup func(string) value, onBind func(EmittedBinding)) string {
 	if !strings.Contains(source, "{{") && !strings.Contains(source, "{%") {
 		return source
 	}
@@ -412,16 +454,29 @@ func renderCopy(source string, lookup func(string) value) string {
 	if err != nil {
 		return source
 	}
-	return renderCopyNodes(nodes, lookup)
+	var b strings.Builder
+	renderCopyNodes(nodes, lookup, &b, onBind)
+	return b.String()
 }
 
 // RenderCopy validates observations using the same capability as the document.
 func (r *Rule) RenderCopy(facts map[string]any) (map[string]string, error) {
+	out, _, err := r.renderCopyFields(facts, false)
+	return out, err
+}
+
+// RenderCopyWithBindings renders every copy field and returns the bindings and
+// exact byte spans actually interpolated in taken branches for each field.
+func (r *Rule) RenderCopyWithBindings(facts map[string]any) (map[string]string, map[string][]EmittedBinding, error) {
+	return r.renderCopyFields(facts, true)
+}
+
+func (r *Rule) renderCopyFields(facts map[string]any, trackBindings bool) (map[string]string, map[string][]EmittedBinding, error) {
 	values := make(map[string]value)
 	for _, source := range r.Copy {
 		bindings, err := ParseCopy(source)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, binding := range bindings {
 			decl := r.environment.Facts[binding.Name]
@@ -429,15 +484,26 @@ func (r *Rule) RenderCopy(facts map[string]any) (map[string]string, error) {
 			if raw, present := facts[binding.Name]; present {
 				v, err = coerce(raw, decl.Type, binding.Name)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 			values[binding.Name] = v
 		}
 	}
 	out := make(map[string]string, len(r.Copy))
-	for key, source := range r.Copy {
-		out[key] = renderCopy(source, func(name string) value { return values[name] })
+	var emitted map[string][]EmittedBinding
+	if trackBindings {
+		emitted = make(map[string][]EmittedBinding, len(r.Copy))
 	}
-	return out, nil
+	for key, source := range r.Copy {
+		var onBind func(EmittedBinding)
+		if trackBindings {
+			k := key
+			onBind = func(b EmittedBinding) {
+				emitted[k] = append(emitted[k], b)
+			}
+		}
+		out[key] = renderCopyTracked(source, func(name string) value { return values[name] }, onBind)
+	}
+	return out, emitted, nil
 }

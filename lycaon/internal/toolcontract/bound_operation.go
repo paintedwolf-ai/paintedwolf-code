@@ -135,6 +135,16 @@ const PublicationEffectMode = "publication"
 
 func (b BoundOperation) Publication() PublicationKind { return b.publication }
 
+// ReachedEffect is a narrow typed project-rule input for a reached host effect
+// (such as a direct or embedded Portable Python workspace write) that preserves
+// the actual initiating tool, target path, and mutation semantics without
+// inventing a second command contract or implying accepted publication.
+type ReachedEffect struct {
+	InitiatingTool string
+	TargetPath     string
+	Effects        CommandEffects
+}
+
 // OutputRedirectOperator reports whether operator publishes to a file. A
 // redirect binding records the operator as its command.
 func OutputRedirectOperator(operator string) bool {

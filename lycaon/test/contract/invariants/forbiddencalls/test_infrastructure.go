@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
-	"path"
 	"slices"
 	"strings"
 
@@ -520,12 +519,10 @@ func directDatabaseScenarios(files ...string) []invariants.Exemption {
 	return out
 }
 
-// isEnvelopeOnlyTool selects the envelope-only analysis tools, find, grep
-// and jq, which take path resolution, confinement and caps from safecmd.
+// isEnvelopeOnlyTool selects the envelope-only analysis tool jq,
+// which takes path resolution, confinement and caps from safecmd.
 func isEnvelopeOnlyTool(f *invariants.GoFile) bool {
-	base := path.Base(f.Rel)
-	return !f.IsTest && (invariants.Under(f, "internal/tools/native/jq") ||
-		f.Dir == "internal/tools/native/survey" && (strings.HasPrefix(base, "find") || strings.HasPrefix(base, "grep")))
+	return !f.IsTest && invariants.Under(f, "internal/tools/native/jq")
 }
 
 // capNameParts mark a host cap constant safecmd declares.
@@ -534,9 +531,6 @@ var capNameParts = []string{"Max", "Timeout", "Bytes", "Depth", "Scan", "Zoom", 
 var surveyTools = []invariants.Invariant{{
 	Name: "envelope-only-tools-use-safecmd",
 	Anchors: append(goPaths([]string{
-		"internal/tools/native/survey/find.go",
-		"internal/tools/native/survey/find_walk.go",
-		"internal/tools/native/survey/grep.go",
 		"internal/tools/native/jq/decode.go",
 	}), invariants.Package("internal/tools/safecmd")),
 	Check: func(r *invariants.Run) {
@@ -545,7 +539,7 @@ var surveyTools = []invariants.Invariant{{
 			{Pkg: "github.com/lycaon/lycaon/internal/confine", Name: "DefaultConfinement"},
 			{Pkg: "github.com/lycaon/lycaon/internal/tools/native/toolkit", Name: "PathEscapeReject"},
 		}
-		for _, f := range r.GoFiles(isEnvelopeOnlyTool, "internal/tools/native/survey", "internal/tools/native/jq") {
+		for _, f := range r.GoFiles(isEnvelopeOnlyTool, "internal/tools/native/jq") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, "%s; take it from safecmd", ref.Object)
 			}, bannedTargets...)

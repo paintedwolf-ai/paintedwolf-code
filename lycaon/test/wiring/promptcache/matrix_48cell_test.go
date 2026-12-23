@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
-	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
@@ -236,18 +235,10 @@ func verifyExplicitCellExceededAutoCap(observed []ObservedWireAttempt, autoCap i
 	return fmt.Errorf("no observed send exceeded automatic cap %d (max measured input tokens = %d)", autoCap, maxMeasured)
 }
 
-type staticSummarizeGather struct {
-	res summarize.GatherResult
-}
-
-func (g staticSummarizeGather) Gather(_ context.Context, _ summarize.Request) (summarize.GatherResult, error) {
-	return g.res, nil
-}
-
 // TestAllRegisteredProducersAndLocalBoundaries exercises every registered
 // SessionProducerKind through real ScreenOutbound + real adapter capture, and
-// verifies the local `summarize` and `nativegen` boundaries emit zero external
-// provider sends while preserving recall pointers and fail-closed budget rules.
+// verifies the local `nativegen` boundary emits zero external provider sends
+// while preserving fail-closed budget rules.
 func TestAllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
@@ -317,51 +308,6 @@ func TestAllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 			if !seen[kind] {
 				t.Errorf("registered SessionProducerKind %q was not observed at the wire capture boundary", kind)
 			}
-		}
-	})
-
-	t.Run("local summarize boundary preserves recall pointers with zero provider sends", func(t *testing.T) {
-		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 13, 5, 0, 0, time.UTC))
-		sim := promptcachesim.NewSimulator(clk)
-		counter := promptcachesim.NewFixtureCounter("fixture-local-summarize", func(s string) int { return max(1, len(s)/4) })
-		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, "fixture-local-none", "")
-
-		caps := summarize.DefaultCaps()
-		if caps.Pack.InputBudgetTokens != cfg.SummarizeInputBudgetTokens || caps.Pack.WireBudgetTokens != cfg.SummarizeWireBudgetTokens {
-			t.Fatalf("summarize DefaultCaps input/wire = %d/%d, want %d/%d",
-				caps.Pack.InputBudgetTokens, caps.Pack.WireBudgetTokens,
-				cfg.SummarizeInputBudgetTokens, cfg.SummarizeWireBudgetTokens)
-		}
-
-		cands := make([]summarize.Candidate, 4)
-		for i := range cands {
-			rel := fmt.Sprintf("pkg/mod%d.go", i+1)
-			cands[i] = summarize.Candidate{
-				RelPath:     rel,
-				Kind:        summarize.KindFile,
-				ContentHash: summarize.HashString(rel),
-				Body:        fmt.Sprintf("package reviewpkg\n\nfunc Anchor%d() string { return %q }\n", i+1, rel),
-			}
-		}
-		eng := summarize.NewEngine(staticSummarizeGather{
-			res: summarize.GatherResult{
-				Mode:       summarize.ModeRepo,
-				Candidates: cands,
-				Stats:      summarize.GatherStats{Mode: summarize.ModeRepo, Candidates: len(cands), PathIsFile: true},
-			},
-		}, caps)
-
-		res, runErr := eng.Run(context.Background(), summarize.Request{Task: "review anchor symbols", MaxAnchors: 12})
-		testutil.FailErr(t, "local summarize.Engine.Run", runErr)
-		if len(res.Pack.Identity) == 0 {
-			t.Fatal("expected local summarize pack identity with recallable file pointers")
-		}
-
-		loop.mu.Lock()
-		sends := len(loop.attempts)
-		loop.mu.Unlock()
-		if sends != 0 {
-			t.Fatalf("local summarize emitted %d provider HTTP sends, want 0", sends)
 		}
 	})
 

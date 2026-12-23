@@ -20,11 +20,15 @@ func (node *trackedCompareBlockNode) Execute(ctx *pongo2.ExecutionContext, write
 		return stateErr
 	}
 	state.step()
-	r1, err := node.var1.Evaluate(ctx)
+	evalCtx := ctx
+	if state.provActive {
+		evalCtx = plainExecutionContext(state, ctx)
+	}
+	r1, err := node.var1.Evaluate(evalCtx)
 	if err != nil {
 		return err
 	}
-	r2, err := node.var2.Evaluate(ctx)
+	r2, err := node.var2.Evaluate(evalCtx)
 	if err != nil {
 		return err
 	}
@@ -101,13 +105,21 @@ func (node *trackedFirstofNode) Execute(ctx *pongo2.ExecutionContext, writer pon
 			return err
 		}
 		if val.IsTrue() {
+			pv, isProv := val.Interface().(provValue)
+			outVal := val
 			if ctx.Autoescape && !arg.FilterApplied("safe") {
-				val, err = pongo2.ApplyFilter("escape", val, nil)
+				outVal, err = pongo2.ApplyFilter("escape", val, nil)
 				if err != nil {
 					return err
 				}
 			}
-			if _, wErr := writer.WriteString(val.String()); wErr != nil {
+			written := outVal.String()
+			base := 0
+			if state.obsBuf != nil {
+				base = state.obsBuf.Len()
+			}
+			recordDynamicEmission(state, base, written, pv, isProv)
+			if _, wErr := writer.WriteString(written); wErr != nil {
 				return ctx.OrigError(wErr, node.position)
 			}
 			return nil

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -39,6 +40,8 @@ type Owners struct {
 	// Regex is the shared POSIX BRE/ERE engine sed compiles with. Without
 	// it sed refuses rather than run on another engine.
 	Regex PosixRegexEngine
+	// Write is the shared host write door used by the managed-secret sed sink.
+	Write *native.WriteTool
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification
@@ -170,6 +173,7 @@ type Prepared struct {
 	Review         commandprogram.ArgvReview
 	Mode           string
 	DeferredSource bool
+	ManagedWrite   *managedwrite.Request
 	owners         *Owners
 	request        commandprogram.OperationRequest
 	spec           toolcontract.CommandSpecification
@@ -219,6 +223,16 @@ func (o *Owners) Prepare(ctx context.Context, request commandprogram.OperationRe
 	}
 	prepared := Prepared{Argv: bound, Review: bound.Review(spec.Name), owners: o, request: request, spec: spec, run: utilities[command]}
 	if command == "sed" {
+		if complete, malformed := managedwrite.InspectArgvSecrets(request.Argv); complete || malformed {
+			mwReq, err := managedwrite.ParseSedRequest(bound, request.Argv)
+			if err != nil {
+				return Prepared{}, err
+			}
+			prepared.Mode = "-i"
+			prepared.ManagedWrite = mwReq
+			prepared.Review.PathTargets = []commandprogram.PathTarget{{Path: mwReq.Target, Write: true}}
+			return prepared, nil
+		}
 		sedPlan, mode, err := o.prepareSed(ctx, spec, request, bound)
 		if err != nil {
 			return Prepared{}, tools.CommandResourceRejection(err)
@@ -386,7 +400,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, ports Ports, streams commandp
 	}
 	err = tools.CommandResourceRejection(err)
 	result := nativeutility.Settle(err, inv.status, false)
-	if effect, ok := p.spec.Effect(p.Mode); ok && effect.Mutates() && result.Terminal == toolcontract.ProducerCompleted && inv.status == 0 {
+	if effect, ok := p.spec.Effect(p.Mode); ok && effect.Mutates() && result.Terminal == toolcontract.ProducerCompleted && inv.status == 0 && p.ManagedWrite == nil {
 		result.EffectCertainty = toolcontract.EffectCompleted
 	}
 	if inv.uncertain {

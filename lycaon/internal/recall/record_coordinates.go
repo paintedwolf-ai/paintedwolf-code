@@ -5,11 +5,12 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/search"
 )
 
 type recordReference struct {
-	request    *HistoryRequest
+	request    *recallargs.HistoryRequest
 	observedAt string
 }
 
@@ -53,5 +54,5 @@ func (s *Service) recordCoordinates(ctx context.Context, hit search.Hit) (*recor
 	if ord <= 0 {
 		return nil, nil
 	}
-	return &recordReference{request: &HistoryRequest{ThroughOrd: ord, MessageID: id, SourceSeq: seq, Format: "record"}, observedAt: observedAt}, nil
+	return &recordReference{request: &recallargs.HistoryRequest{ThroughOrd: ord, MessageID: id, SourceSeq: seq, Format: "record"}, observedAt: observedAt}, nil
 }

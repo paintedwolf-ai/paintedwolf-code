@@ -80,7 +80,14 @@ func (r *Renderer) renderOne(ctx context.Context, stage Stage, d Decision) (Rend
 		default:
 			return rd, fmt.Errorf("unknown effect %q", d.Effect)
 		}
-		text, err := guidance.RenderPolicyCopy(ctx, d.Code.String(), string(d.Effect), d.Copy, d.Data)
+		renderCtx := ctx
+		if len(d.EmittedCopyValues) > 0 {
+			renderCtx = guidance.WithEmittedCopyFields(renderCtx, d.EmittedCopyValues)
+		}
+		if len(d.EmittedCopyDynamicSpans) > 0 {
+			renderCtx = guidance.WithEmittedCopyDynamicSpans(renderCtx, d.EmittedCopyDynamicSpans)
+		}
+		text, err := guidance.RenderPolicyCopy(renderCtx, d.Code.String(), string(d.Effect), d.Copy, d.Data)
 		rd.Text = text
 		return rd, err
 	}

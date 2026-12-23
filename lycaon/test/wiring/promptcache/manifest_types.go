@@ -114,10 +114,6 @@ func LoadConfigBudgetSnapshot() (ConfigBudgetSnapshot, error) {
 	if err != nil {
 		return ConfigBudgetSnapshot{}, fmt.Errorf("read file-briefing.yaml: %w", err)
 	}
-	sumBytes, err := config.Read(config.Rel("packs/painted-wolf/platform/host/summarize.yaml"))
-	if err != nil {
-		return ConfigBudgetSnapshot{}, fmt.Errorf("read summarize.yaml: %w", err)
-	}
 	var pb rawPromptBudgets
 	if err = yaml.Unmarshal(pbBytes, &pb); err != nil {
 		return ConfigBudgetSnapshot{}, fmt.Errorf("decode prompt-budgets.yaml: %w", err)
@@ -129,10 +125,6 @@ func LoadConfigBudgetSnapshot() (ConfigBudgetSnapshot, error) {
 	var fb rawFileBriefingConfig
 	if err = yaml.Unmarshal(fbBytes, &fb); err != nil {
 		return ConfigBudgetSnapshot{}, fmt.Errorf("decode file-briefing.yaml: %w", err)
-	}
-	var sum rawSummarizeConfig
-	if err = yaml.Unmarshal(sumBytes, &sum); err != nil {
-		return ConfigBudgetSnapshot{}, fmt.Errorf("decode summarize.yaml: %w", err)
 	}
 	requiredSizeKeys := []string{
 		"coordinator_tripartite",
@@ -167,8 +159,6 @@ func LoadConfigBudgetSnapshot() (ConfigBudgetSnapshot, error) {
 		{"compaction.chunk_max_per_pass", comp.ChunkMaxPerPass},
 		{"file-briefing.material.prompt_budget_tokens", fb.Material.PromptBudgetTokens},
 		{"file-briefing.generation.max_output_tokens", fb.Generation.MaxOutputTokens},
-		{"summarize.pack.input_budget_tokens", sum.Pack.InputBudgetTokens},
-		{"summarize.pack.wire_budget_tokens", sum.Pack.WireBudgetTokens},
 	}
 	for _, req := range requiredPos {
 		if req.val <= 0 {
@@ -207,8 +197,6 @@ func LoadConfigBudgetSnapshot() (ConfigBudgetSnapshot, error) {
 		ChunkMaxPerPass:                 comp.ChunkMaxPerPass,
 		FileBriefingPromptBudgetTokens:  fb.Material.PromptBudgetTokens,
 		FileBriefingMaxOutputTokens:     fb.Generation.MaxOutputTokens,
-		SummarizeInputBudgetTokens:      sum.Pack.InputBudgetTokens,
-		SummarizeWireBudgetTokens:       sum.Pack.WireBudgetTokens,
 	}, nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -28,7 +29,7 @@ func TestHistoryRecordPreservesArgumentsAndPartsWithoutPrivateReplay(t *testing.
 	if len(matched.Hits) != 1 || matched.Hits[0].Record == nil || matched.Hits[0].Record.MessageID != "call" || matched.Hits[0].Record.Format != "record" {
 		t.Fatal("own-session search omitted canonical record recovery")
 	}
-	index, err := f.svc.Answer(t.Context(), recall.Request{Caller: coordinator(), History: &recall.HistoryRequest{ThroughOrd: 1, BodyRunes: 32}})
+	index, err := f.svc.Answer(t.Context(), recall.Request{Caller: coordinator(), History: &recallargs.HistoryRequest{ThroughOrd: 1, BodyRunes: 32}})
 	testutil.FailErr(t, "discover original call", err)
 	if index.History.Format != "index" || len(index.History.Entries) != 1 || index.History.Entries[0].Record == nil {
 		t.Fatal("index did not distinguish previews and provide a record request")
@@ -71,7 +72,7 @@ func TestHistoryPagesCanonicalRowsWithoutAnIndex(t *testing.T) {
 			VALUES (?,?,?,'assistant',?,'model','none','trusted',?,?,'2026-10-14T00:00:00Z')`, row.id, row.id, row.session, row.content, row.ord, row.ord)
 		testutil.FailErr(t, "seed canonical history", err)
 	}
-	req := recall.Request{Caller: coordinator(), Limit: 1, History: &recall.HistoryRequest{ThroughOrd: 3, SourceSeq: 3}}
+	req := recall.Request{Caller: coordinator(), Limit: 1, History: &recallargs.HistoryRequest{ThroughOrd: 3, SourceSeq: 3}}
 	first, err := f.svc.Answer(t.Context(), req)
 	testutil.FailErr(t, "read index", err)
 	if first.History.NextAfterOrd != 1 || first.History.Entries[0].MessageID != "old" {
@@ -130,14 +131,14 @@ func TestHistoryPagesCanonicalRowsWithoutAnIndex(t *testing.T) {
 
 func TestHistoryValidatesCoordinatesAndCanonicalScope(t *testing.T) {
 	f := newFixture(t)
-	for _, history := range []recall.HistoryRequest{{}, {ThroughOrd: 2, AfterOrd: 2}, {ThroughOrd: 2, AfterOrd: -1}, {ThroughOrd: 2, Offset: -1}, {ThroughOrd: 2, SourceSeq: -1}} {
+	for _, history := range []recallargs.HistoryRequest{{}, {ThroughOrd: 2, AfterOrd: 2}, {ThroughOrd: 2, AfterOrd: -1}, {ThroughOrd: 2, Offset: -1}, {ThroughOrd: 2, SourceSeq: -1}} {
 		_, err := f.svc.Answer(t.Context(), recall.Request{Caller: coordinator(), History: &history})
 		var invalid *recall.ErrHistoryCoordinates
 		if !errors.As(err, &invalid) {
 			t.Fatalf("invalid coordinates returned %v", err)
 		}
 	}
-	req := recall.Request{Caller: coordinator(), History: &recall.HistoryRequest{ThroughOrd: 2}}
+	req := recall.Request{Caller: coordinator(), History: &recallargs.HistoryRequest{ThroughOrd: 2}}
 	empty, err := f.svc.Answer(t.Context(), req)
 	testutil.FailErr(t, "empty canonical session", err)
 	if empty.Resolution != recall.ResolutionScopeEmpty {
@@ -168,7 +169,7 @@ func TestHistorySearchFindsOriginalInstructionsWithinCallerScope(t *testing.T) {
 		VALUES (?,?,?,'user',?,'user','user','trusted',1,1,'2026-10-14T00:00:00Z')`, row.id, row.id, row.session, row.content)
 		testutil.FailErr(t, "seed original instruction", err)
 	}
-	req := recall.Request{Caller: coordinator(), History: &recall.HistoryRequest{ThroughOrd: 1, Search: "golden otter"}}
+	req := recall.Request{Caller: coordinator(), History: &recallargs.HistoryRequest{ThroughOrd: 1, Search: "golden otter"}}
 	result, err := f.svc.Answer(t.Context(), req)
 	testutil.FailErr(t, "search recorded instructions", err)
 	if len(result.History.Entries) != 1 || result.History.Entries[0].MessageID != "instruction" {
@@ -197,18 +198,18 @@ func TestHistoryRecoversRecordedToolBodiesAndHandles(t *testing.T) {
 	_, err = f.db.ExecContext(t.Context(), `INSERT INTO messages (entry_id,id,session_id,role,content,tool_result_json,evidence_handles_json,origin,authority,trust_tier,ord,seq,ts)
 	VALUES ('tool','tool',?,'tool','',?,?,'tool','none','untrusted',1,1,'2026-10-14T00:00:00Z')`, coordinatorSession, string(toolResultJSON), `["read#3"]`)
 	testutil.FailErr(t, "seed tool body", err)
-	searched, err := f.svc.Answer(t.Context(), recall.Request{Caller: coordinator(), History: &recall.HistoryRequest{ThroughOrd: 1, Search: "observations.txt"}})
+	searched, err := f.svc.Answer(t.Context(), recall.Request{Caller: coordinator(), History: &recallargs.HistoryRequest{ThroughOrd: 1, Search: "observations.txt"}})
 	testutil.FailErr(t, "search tool envelope", err)
 	if len(searched.History.Entries) != 1 || searched.History.Entries[0].MessageID != "tool" {
 		t.Fatalf("expected tool envelope search to find tool row, got %+v", searched.History.Entries)
 	}
-	firstText, err := f.svc.Answer(t.Context(), recall.Request{Caller: coordinator(), History: &recall.HistoryRequest{ThroughOrd: 1, MessageID: "tool", BodyRunes: 14}})
+	firstText, err := f.svc.Answer(t.Context(), recall.Request{Caller: coordinator(), History: &recallargs.HistoryRequest{ThroughOrd: 1, MessageID: "tool", BodyRunes: 14}})
 	testutil.FailErr(t, "recover tool body prefix", err)
 	entry := firstText.History.Entries[0]
 	if entry.Content != "recorded bytes" || entry.Handles[0] != "read#3" || firstText.History.NextOffset == nil {
 		t.Fatal("recorded tool recovery lost its body or handle")
 	}
-	firstRecord, err := f.svc.Answer(t.Context(), recall.Request{Caller: coordinator(), History: &recall.HistoryRequest{Format: "record", ThroughOrd: 1, MessageID: "tool", BodyRunes: 512}})
+	firstRecord, err := f.svc.Answer(t.Context(), recall.Request{Caller: coordinator(), History: &recallargs.HistoryRequest{Format: "record", ThroughOrd: 1, MessageID: "tool", BodyRunes: 512}})
 	testutil.FailErr(t, "recover tool record first page", err)
 	if !strings.Contains(firstRecord.History.Entries[0].Content, `"path":"observations.txt"`) || !strings.Contains(firstRecord.History.Entries[0].Content, `"offset":650`) {
 		t.Fatalf("expected first record page to surface tool_args before body paging, got %s", firstRecord.History.Entries[0].Content)
@@ -229,7 +230,7 @@ func TestHistoryDoesNotExposeInternalOrUncommittedRows(t *testing.T) {
 		testutil.FailErr(t, "seed hidden rows", err)
 	}
 	for _, id := range []string{"", "internal", "draft"} {
-		result, err := f.svc.Answer(t.Context(), recall.Request{Caller: coordinator(), History: &recall.HistoryRequest{ThroughOrd: 2, MessageID: id}})
+		result, err := f.svc.Answer(t.Context(), recall.Request{Caller: coordinator(), History: &recallargs.HistoryRequest{ThroughOrd: 2, MessageID: id}})
 		testutil.FailErr(t, "recover visible transcript only", err)
 		if len(result.History.Entries) != 0 || result.Resolution != recall.ResolutionScopeEmpty {
 			t.Fatal("history exposed a row outside the transcript")
@@ -290,7 +291,7 @@ func TestHistoryKnownMessageNeedsNoOrdinalReconstruction(t *testing.T) {
   VALUES (?,?,?,'assistant',?,'model','none','untrusted',1,1,'2026-10-14T00:00:00Z')`, row.id, row.id, row.session, row.content)
 		testutil.FailErr(t, "seed known message", err)
 	}
-	original := recall.HistoryRequest{MessageID: "own-body", BodyRunes: 700}
+	original := recallargs.HistoryRequest{MessageID: "own-body", BodyRunes: 700}
 	req := recall.Request{Caller: coordinator(), History: &original}
 	var recovered strings.Builder
 	for {
@@ -308,7 +309,7 @@ func TestHistoryKnownMessageNeedsNoOrdinalReconstruction(t *testing.T) {
 	if recovered.String() != body || original.ThroughOrd != 0 || original.Offset != 0 {
 		t.Fatal("paging changed canonical text or the original request")
 	}
-	result, err := f.svc.Answer(t.Context(), recall.Request{Caller: coordinator(), History: &recall.HistoryRequest{MessageID: "peer-body"}})
+	result, err := f.svc.Answer(t.Context(), recall.Request{Caller: coordinator(), History: &recallargs.HistoryRequest{MessageID: "peer-body"}})
 	testutil.FailErr(t, "probe peer record without widening", err)
 	if len(result.History.Entries) != 0 {
 		t.Fatal("known message ID widened session access")

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -156,20 +157,52 @@ func filesFromArgs(tool string, args map[string]any, declared []string, native *
 	if args == nil {
 		return nil
 	}
-	if targets := nativePathTargetsFromArgs(tool, args, native); targets != nil {
-		files := make([]string, 0, len(targets))
-		for _, target := range targets {
-			files = append(files, target.Path)
+	appendSaveAs := func(files []string) []string {
+		if dest, ok := saveAsApprovalTarget(tool, args); ok {
+			for _, f := range files {
+				if f == dest {
+					return files
+				}
+			}
+			files = append(files, dest)
 		}
 		return files
 	}
+	if tool == toolcontract.ToolCapturePage || args["path_targets"] != nil {
+		if targets := nativePathTargetsFromArgs(tool, args, native); targets != nil {
+			files := make([]string, 0, len(targets))
+			for _, target := range targets {
+				files = append(files, target.Path)
+			}
+			return appendSaveAs(files)
+		}
+	}
 	if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
-		return commandStreamFiles(args)
+		return appendSaveAs(commandStreamFiles(args))
 	}
 	if toolcontract.IsClass(tool, toolcontract.ClassStaticPageTarget) {
-		return staticPageFiles(args)
+		return appendSaveAs(staticPageFiles(args))
 	}
-	return toolschema.PathArgumentValues(declared, args)
+	return appendSaveAs(toolschema.PathArgumentValues(declared, args))
+}
+
+// saveAsApprovalTarget extracts and normalizes an optional save_as destination
+// for pre-invoke approval, grant matching, and audit recording using the shared
+// scratchexport destination contract. Invalid destinations never gain an
+// accepted target identity.
+func saveAsApprovalTarget(tool string, args map[string]any) (string, bool) {
+	if args == nil {
+		return "", false
+	}
+	raw, ok := args[scratchexport.SaveAsArgName].(string)
+	if !ok || raw == "" {
+		return "", false
+	}
+	effect, err := scratchexport.BuildDestinationEffect(tool, raw)
+	if err != nil || effect.NormalizedPath == "" {
+		return "", false
+	}
+	return effect.NormalizedPath, true
 }
 
 // nativePathTargetsFromArgs consumes the owner-bound projection. It never
@@ -195,6 +228,9 @@ func nativePathTargetsFromArgs(tool string, args map[string]any, native *toolcon
 		if path != "" {
 			targets = append(targets, hitl.NativePathTarget{Path: path, Write: true})
 		}
+	}
+	if dest, ok := saveAsApprovalTarget(tool, args); ok {
+		targets = append(targets, hitl.NativePathTarget{Path: dest, Write: true})
 	}
 	return targets
 }
@@ -237,6 +273,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			NativeInputs:        eval.NativeInputs,
 			Tool:                eval.ToolName,
 			EntryTool:           eval.EntryTool,
+			CatalogOperation:    hitl.CatalogOperationFor(eval.NativeOperation),
 			BoundStages:         toolcontract.CloneExecutionStages(eval.BoundStages),
 			Args:                eval.ToolArgs,
 			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation), policyWritePaths(confReq)...),

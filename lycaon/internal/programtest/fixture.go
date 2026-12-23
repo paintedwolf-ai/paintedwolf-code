@@ -189,7 +189,7 @@ func New(t testing.TB, options Options) *Fixture {
 	}
 	f := &Fixture{Recorder: recorder, Database: database, Session: session, Dir: dir, ScratchDir: scratchDir, OutputDir: t.TempDir(), Background: background, Boundary: boundary, progress: owner}
 	runtime := &command.ProgramRuntime{
-		Executor: executor, Registry: registry, Recorder: recorder, Blobs: blobstore.Store{Root: t.TempDir()},
+		Executor: executor, Registry: registry, Recorder: recorder, VerifyOrigin: invocation.NewReceiptOriginReader(database), Blobs: blobstore.Store{Root: t.TempDir()},
 		Projector: captureprojection.New(&secretmatch.Matcher{}, nil), Boundary: boundary,
 		Progress: progressFacts{owner}, Supervisor: &command.ProgramSupervisor{Interrupter: recorder, Background: background}, Evaluate: commandprogram.Evaluate,
 		Sessions: sessions{}, Ports: ports,

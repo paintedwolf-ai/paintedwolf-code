@@ -18,14 +18,14 @@ instead: Keep completed results and account for the missing analysis explicitly
 x-paintedwolf-scenarios:
   - id: partial_search
     vars:
-      tool: summarize
+      tool: command
       path: Sources/Game/Level.swift
       parse_failure_count: 1
       parse_paths: [Sources/Game/Level.swift]
       parse_failure: swift parsing stopped at timeout after 5000 ms
   - id: outline
     vars:
-      tool: summarize
+      tool: command
       path: Sources/Game/Level.swift
       parse_failure_count: 1
       parse_paths: [Sources/Game/Level.swift]

@@ -24,19 +24,10 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		code policycode.Code
 	}{
 		{"read", policycode.ReadFileTooLarge},
-		{"summarize", policycode.ReadFileTooLarge},
 		{"diff", policycode.ReadFileTooLarge},
-		{"jq_edit", policycode.ReadFileTooLarge},
-		{"edit", policycode.EditFileTooLarge},
-		{"replace_lines", policycode.EditFileTooLarge},
-		{"code_rewrite", policycode.EditFileTooLarge},
-		{"jq_edit", policycode.EditFileTooLarge},
 		{"write", policycode.EditFileTooLarge},
 		{"restore_version", policycode.EditFileTooLarge},
 		{"jq", policycode.ReadBinaryDenied},
-		{"edit", policycode.ReadBinaryDenied},
-		{"replace_lines", policycode.ReadBinaryDenied},
-		{"code_rewrite", policycode.ReadBinaryDenied},
 		{"read", policycode.SandboxApprovalUnavailable},
 		{"secret_generate", policycode.SandboxApprovalUnavailable},
 		{"measure_page", policycode.PageNotFound},
@@ -62,7 +53,7 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"promote_overlay", policycode.OverlayPromoteNotFound},
 		{"read", policycode.ProjectHasNoRoots},
 		{"workflow_transition", policycode.WorkflowTransitionInactive},
-		{"read", policycode.ReadArgsConflict},
+		{"command", policycode.ProcessNotOwned},
 		{"capture_page", policycode.CaptureActionsBounds},
 		{"page_act", policycode.CaptureActionsBounds},
 		{"page_act", policycode.CaptureTargetInvalid},
@@ -79,6 +70,8 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"page_open", policycode.BrowserEngineUnavailable},
 		{"render_view", policycode.RenderAssetDenied},
 		{"render_view", policycode.RenderMarkupForbidden},
+		{"fetch_url", policycode.FetchUrlTypeUnsupported},
+		{"command_output", policycode.CommandOutputNoLiveJob},
 		{"wait", policycode.WaitProbeSecretUnsupported},
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {

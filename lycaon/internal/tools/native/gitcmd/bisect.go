@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -130,6 +131,20 @@ func (b *bisect) start() (int, error) {
 	if b.p.Argv.EndOfOptions {
 		words = append(append(words, "--"), names...)
 	}
+	// Git reads its bisect records a line at a time; refuse what they cannot
+	// hold before any state is written.
+	startRecord, err := hostsyntax.GitRecordWords(words...)
+	if err == nil && strings.ContainsAny(terms[0]+terms[1], "\n") {
+		err = hostsyntax.ErrRecordNewline
+	}
+	if err != nil {
+		return 0, &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": "git bisect start", "reason": "Git records bisect words one per line, so a word cannot contain a newline."}}
+	}
+	pathspec := ""
+	if len(names) > 0 {
+		record, _ := hostsyntax.GitRecordWords(append([]string{"--"}, names...)...)
+		pathspec = " " + record
+	}
 	oids := make([]string, len(revs))
 	for i, rev := range revs {
 		oid, err := git.ResolveBisectCommit(b.ctx, b.root, rev)
@@ -173,10 +188,6 @@ func (b *bisect) start() (int, error) {
 		}
 	}
 	b.state = git.BisectState{Active: true, Start: start, New: terms[0], Old: terms[1]}
-	pathspec := ""
-	if len(names) > 0 {
-		pathspec = " " + git.QuoteBisectWords(append([]string{"--"}, names...))
-	}
 	b.state.Names = pathspec
 	files := map[string]string{"BISECT_START": start + "\n", "BISECT_TERMS": terms[0] + "\n" + terms[1] + "\n", "BISECT_NAMES": pathspec + "\n", "BISECT_LOG": ""}
 	refs := map[string]string{}
@@ -197,7 +208,7 @@ func (b *bisect) start() (int, error) {
 	}
 	log.WriteString("git bisect start")
 	if len(words) > 0 {
-		log.WriteString(" " + git.QuoteBisectWords(words))
+		log.WriteString(" " + startRecord)
 	}
 	log.WriteString("\n")
 	if err := git.WriteBisect(b.ctx, b.root, files, log.String(), refs); err != nil {
@@ -464,7 +475,7 @@ func (b *bisect) run(argv commandprogram.Fields) (toolcontract.ProducerResult, e
 		if err != nil {
 			return b.settle(0, err)
 		}
-		fmt.Fprintf(b.out, "running %s\n", git.QuoteBisectWords(words))
+		fmt.Fprintf(b.out, "running %s\n", hostsyntax.GitQuotedWords(words...))
 		result, err := b.p.nested.RunNested(b.ctx, b.p.request, argv, environment, commandprogram.Streams{Input: commandprogram.NullInput(), Output: b.out, Error: b.stderr})
 		if err == nil {
 			err = b.ctx.Err()
@@ -479,7 +490,7 @@ func (b *bisect) run(argv commandprogram.Fields) (toolcontract.ProducerResult, e
 		case result.Status == 125:
 			term = "skip"
 		case result.Status < 0 || result.Status >= 128:
-			writeLine(b.stderr, fmt.Sprintf("error: bisect run failed: exit code %d from %s is < 0 or >= 128", result.Status, git.QuoteBisectWords(words)))
+			writeLine(b.stderr, fmt.Sprintf("error: bisect run failed: exit code %d from %s is < 0 or >= 128", result.Status, hostsyntax.GitQuotedWords(words...)))
 			return b.settle(1, nil)
 		}
 		if err := b.record(term, head); err != nil {

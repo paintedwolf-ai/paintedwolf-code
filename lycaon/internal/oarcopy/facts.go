@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/oarcore"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -95,6 +96,21 @@ var nextActionFlags = map[string]string{
 	"inspect_target":      "paintedwolf.purpose_inspect_target",
 }
 
+// factValue admits an occurrence value for publication: executable facts
+// carry encoder-built text of their grammar, and encoder-built text is
+// published only in an executable fact.
+func factValue(key string, value any) (any, bool) {
+	bare := strings.TrimPrefix(strings.TrimSpace(key), HostFactNamespace+".")
+	if grammar, ok := executableFacts[bare]; ok {
+		return executableText(grammar, value)
+	}
+	switch value.(type) {
+	case hostsyntax.Value, []hostsyntax.Shell:
+		return nil, false
+	}
+	return value, true
+}
+
 var toolPropertyFactNames = buildToolPropertyFactNames()
 
 func buildToolPropertyFactNames() map[string]bool {
@@ -119,31 +135,25 @@ func PublishToolProperties(out map[string]any, classes toolcontract.InvocationCl
 
 // DiagnosticFactsFromData rewrites occurrence keys onto declared fact names and
 // derives diagnostic flags without classifying tool properties from metadata.
+// Executable facts must carry encoder-built values of their declared grammar.
 func DiagnosticFactsFromData(data map[string]any) map[string]any {
 	out := map[string]any{}
 	keys := sortedKeys(data)
-	for _, key := range keys {
-		if key == CapabilitySnapshotKey {
-			continue
-		}
-		published := publishKey(key)
-		if toolPropertyFactNames[published] {
-			continue
-		}
-		if _, isAlias := publishedFactNames[strings.TrimSpace(key)]; isAlias {
-			out[published] = data[key]
-		}
-	}
-	for _, key := range keys {
-		if key == CapabilitySnapshotKey {
-			continue
-		}
-		published := publishKey(key)
-		if toolPropertyFactNames[published] {
-			continue
-		}
-		if _, isAlias := publishedFactNames[strings.TrimSpace(key)]; !isAlias {
-			out[published] = data[key]
+	for _, alias := range []bool{true, false} {
+		for _, key := range keys {
+			if key == CapabilitySnapshotKey {
+				continue
+			}
+			published := publishKey(key)
+			if toolPropertyFactNames[published] {
+				continue
+			}
+			if _, isAlias := publishedFactNames[strings.TrimSpace(key)]; isAlias != alias {
+				continue
+			}
+			if value, ok := factValue(key, data[key]); ok {
+				out[published] = value
+			}
 		}
 	}
 	publishParserFacts(out)

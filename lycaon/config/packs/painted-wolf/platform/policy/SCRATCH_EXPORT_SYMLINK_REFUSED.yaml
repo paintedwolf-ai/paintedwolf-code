@@ -1,0 +1,29 @@
+spec_version: "1.0"
+id: SCRATCH_EXPORT_SYMLINK_REFUSED
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - fetch_url
+    - web_search
+    - terminal_snapshot
+    - page_snapshot
+    - verify
+    - command_output
+    - terminal_read
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SCRATCH_EXPORT_SYMLINK_REFUSED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:scratch_export
+message: Scratch export refused a symbolic link in the destination path.
+what: A symbolic link was encountered along or at the requested @scratch destination.
+cause: The destination path or one of its parent directories inside @scratch is a symlink.
+why: Symlinks could redirect scratch writes outside @scratch or bypass custody boundaries.
+fix: If rejected before execution, choose a regular relative destination inside @scratch with no symlinks in its path. If the operation already completed, use the preserved inline result without re-running it.
+instead: Use the preserved result if already run, or pick a non-symlink @scratch path
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      profile: coordinator
+      tool: fetch_url

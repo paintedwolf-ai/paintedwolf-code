@@ -54,7 +54,7 @@ func recordCanAffectExternalCustody(kind, sourceTool, path string) bool {
 	case "delete", "http_response", "web":
 		return true
 	case "write":
-		return !toolcontract.IsClass(sourceTool, toolcontract.ClassPartialFileChange)
+		return !toolcontract.HistoricalPartialFileChange(sourceTool)
 	default:
 		return false
 	}
@@ -294,9 +294,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 	var highlightRecs []evidence.Record
 	var handle string
 	tool := strings.ToLower(strings.TrimSpace(toolName))
-	if tool == toolcontract.ToolSummarize {
-		handle, patched, highlightRecs = evidenceSummarizeCommit(roots, content, rec, ordinal)
-	} else if tool == toolcontract.ToolCapturePage && len(evidence.CaptureFrameHighlightRecords(content)) > 0 {
+	if tool == toolcontract.ToolCapturePage && len(evidence.CaptureFrameHighlightRecords(content)) > 0 {
 		handle, patched, highlightRecs = evidenceCaptureFilmstripCommit(content, rec, ordinal)
 	} else {
 		handle = evidence.FormatHandle(rec.Kind, ordinal)

@@ -2,8 +2,6 @@ package archlint
 
 import (
 	"fmt"
-	"path/filepath"
-	"strings"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/checker"
@@ -14,16 +12,11 @@ import (
 // patterns. A finding's key is its analyzer, package and message, which name
 // symbols and never lines.
 func Vet(dir string, patterns []string, analyzers []*analysis.Analyzer) ([]Finding, error) {
-	// go list reports symlink-resolved file names, so positions are made
-	// relative to the resolved directory it is run in.
-	root, err := filepath.Abs(dir)
+	root, err := OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
-	if root, err = filepath.EvalSymlinks(root); err != nil {
-		return nil, err
-	}
-	initial, err := packages.Load(&packages.Config{Dir: root, Mode: packages.LoadAllSyntax}, patterns...)
+	initial, err := packages.Load(&packages.Config{Dir: root.Path(), Mode: packages.LoadAllSyntax}, patterns...)
 	if err != nil {
 		return nil, err
 	}
@@ -43,14 +36,11 @@ func Vet(dir string, patterns []string, analyzers []*analysis.Analyzer) ([]Findi
 			return nil, fmt.Errorf("%s: %w", act, act.Err)
 		}
 		for _, d := range act.Diagnostics {
-			pos := act.Package.Fset.Position(d.Pos)
-			if rel, err := filepath.Rel(root, pos.Filename); err == nil && !strings.HasPrefix(rel, "..") {
-				pos.Filename = rel
-			}
+
 			out = append(out, Finding{
 				Kind:    act.Analyzer.Name,
 				Key:     act.Package.PkgPath + ": " + d.Message,
-				Pos:     pos.String(),
+				Pos:     root.Pos(act.Package.Fset.Position(d.Pos)),
 				Message: d.Message,
 			})
 		}

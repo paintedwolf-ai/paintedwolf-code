@@ -130,6 +130,40 @@ func ConjunctValues(source, fact string) []string {
 	return out
 }
 
+// RequiresFactString reports whether the condition structurally requires a
+// particular literal. A disjunction must require it on every branch. Unknown
+// forms, including negations and computed values, establish no requirement.
+func RequiresFactString(source, fact, value string) (bool, error) {
+	if strings.TrimSpace(source) == "" {
+		return false, nil
+	}
+	root, err := parseCondition(source)
+	if err != nil {
+		return false, err
+	}
+	matches := func(key, literal *node) bool {
+		return key.kind == nodeIdent && key.strValue == fact && literal.kind == nodeString && literal.strValue == value
+	}
+	var requires func(*node) bool
+	requires = func(n *node) bool {
+		if n.kind != nodeBinary {
+			return false
+		}
+		switch n.op {
+		case "&&":
+			return requires(n.left) || requires(n.right)
+		case "||":
+			return requires(n.left) && requires(n.right)
+		case "==":
+			return matches(n.left, n.right) || matches(n.right, n.left)
+		case "in":
+			return n.right.kind == nodeList && len(n.right.items) == 1 && matches(n.left, n.right.items[0])
+		}
+		return false
+	}
+	return requires(root), nil
+}
+
 // EvaluateCondition uses the document's checked tree and capability types.
 func (r *Rule) EvaluateCondition(facts map[string]any, functions map[string]func(any) (any, error)) (bool, error) {
 	ctx, err := r.evalContext(facts, functions)

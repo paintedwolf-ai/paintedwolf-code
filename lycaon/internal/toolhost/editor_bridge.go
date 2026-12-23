@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -18,20 +19,26 @@ import (
 // service onto pythondocuments.EditorBridge so Portable Python guests read
 // unsaved editor drafts and publish revision-checked edits through the editor.
 type editorDocumentsBridge struct {
-	tc        tools.ToolContext
-	docs      tools.EditorDocuments
-	projectID string
-	sessionID string
-	turn      int
-	callID    string
+	tc          tools.ToolContext
+	docs        tools.EditorDocuments
+	projectID   string
+	sessionID   string
+	turn        int
+	callID      string
+	operation   string
+	beforeApply func() // optional test hook between syntax validation and ApplyAgentEdit
 }
 
 var _ pythondocuments.EditorBridge = (*editorDocumentsBridge)(nil)
 
-func newEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge {
+func newEditorDocumentsBridgeForOperation(tc tools.ToolContext, operation string) pythondocuments.EditorBridge {
 	docs, ok := tools.ProjectDocuments(tc)
 	if !ok || docs == nil {
 		return nil
+	}
+	op := strings.TrimSpace(operation)
+	if op == "" {
+		op = "python"
 	}
 	return &editorDocumentsBridge{
 		tc:        tc,
@@ -40,7 +47,15 @@ func newEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge
 		sessionID: tc.Identity.SessionID,
 		turn:      tc.Identity.UserTurn,
 		callID:    tc.Identity.ToolCallID,
+		operation: op,
 	}
+}
+
+func (b *editorDocumentsBridge) operationName() string {
+	if b != nil && strings.TrimSpace(b.operation) != "" {
+		return strings.TrimSpace(b.operation)
+	}
+	return "python"
 }
 
 func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
@@ -83,23 +98,44 @@ func (b *editorDocumentsBridge) PublishDraft(
 	}
 
 	expectedRev := doc.Revision
+	hasNumericBase := false
 	if raw := strings.TrimSpace(baseRev.DocumentRevision); raw != "" {
 		if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
 			expectedRev = parsed
+			hasNumericBase = true
 		}
+	}
+
+	if !editorBaseMatchesLiveDoc(baseRev, doc, expectedRev, hasNumericBase) {
+		return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
+			Conflict: editorRevisionConflict(rootID, branch, relPath, baseRev, doc),
+		}
+	}
+
+	if rootID != projectroot.VirtualScratchLabel {
+		// An unsaved draft with prior text is existing prior content even when
+		// the path is still absent on disk.
+		beforeAbsent := (baseRev.Absent || doc.Absent) && !doc.Dirty && doc.Text == ""
+		if err := native.ValidateSourcePublicationSyntax(ctx, b.operationName(), relPath, beforeAbsent, []byte(doc.Text), true, data); err != nil {
+			return pythondocuments.DocumentRevision{}, true, err
+		}
+	}
+	if b.beforeApply != nil {
+		b.beforeApply()
 	}
 
 	edit := tools.EditorDocumentEdit{
 		DocumentID:       doc.ID,
-		ExpectedRevision: expectedRev,
+		ExpectedRevision: doc.Revision,
+		ReviewedRevision: doc.Revision,
 		Content:          string(data),
 		OperationID:      uuid.NewString(),
 		SessionID:        b.sessionID,
 		Turn:             b.turn,
 		ToolCallID:       b.callID,
-		ToolName:         "python",
+		ToolName:         b.operationName(),
 		Pin: &tools.EditorDocumentPin{
-			Revision:   expectedRev,
+			Revision:   doc.Revision,
 			BaseSHA256: baseRev.DiskSHA256,
 			Absent:     baseRev.Absent,
 		},
@@ -109,21 +145,12 @@ func (b *editorDocumentsBridge) PublishDraft(
 		var fileChanged *tools.EditorFileChanged
 		if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
 			return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
-				Conflict: pythonruntime.RevisionConflict{
-					Target: pythonruntime.CanonicalTarget{
-						Namespace:  pythonruntime.NamespaceWorkspace,
-						RootID:     rootID,
-						Branch:     branch,
-						DocumentID: doc.ID,
-						RelPath:    relPath,
-					},
-					ExpectedRevision: baseRev.Identity(),
-					ActualRevision:   strconv.FormatInt(doc.Revision, 10),
-				},
+				Conflict: editorRevisionConflict(rootID, branch, relPath, baseRev, doc),
 			}
 		}
 		return pythondocuments.DocumentRevision{}, true, err
 	}
+	native.RecordEditorSourceWrite(b.tc, rootID, relPath, sourcebranch.ID(branch), doc, res)
 	if res.PublicationError != nil {
 		return pythondocuments.DocumentRevision{}, true, res.PublicationError
 	}
@@ -145,4 +172,53 @@ func (b *editorDocumentsBridge) PublishDraft(
 		DiskSHA256:       pythondocuments.SHA256Hex(data),
 		UnsavedDraft:     !res.Saved,
 	}, true, nil
+}
+
+func editorBaseMatchesLiveDoc(baseRev pythondocuments.DocumentRevision, doc tools.EditorDocumentText, expectedRev int64, hasNumericBase bool) bool {
+	if baseRev.DocumentID != "" && baseRev.DocumentID != doc.ID {
+		return false
+	}
+	if hasNumericBase {
+		if expectedRev != doc.Revision {
+			return false
+		}
+		if doc.Dirty != baseRev.UnsavedDraft {
+			return false
+		}
+		if !baseRev.UnsavedDraft && baseRev.DiskSHA256 != "" && doc.BaseSHA256 != "" && doc.BaseSHA256 != baseRev.DiskSHA256 {
+			return false
+		}
+		return true
+	}
+	if baseRev.Absent {
+		return doc.Absent && !doc.Dirty && doc.Text == ""
+	}
+	if doc.Absent || doc.Dirty {
+		return false
+	}
+	if baseRev.DiskSHA256 != "" {
+		if doc.BaseSHA256 != "" {
+			return doc.BaseSHA256 == baseRev.DiskSHA256
+		}
+		return pythondocuments.SHA256Hex([]byte(doc.Text)) == baseRev.DiskSHA256
+	}
+	return true
+}
+
+func editorRevisionConflict(rootID, branch, relPath string, baseRev pythondocuments.DocumentRevision, doc tools.EditorDocumentText) pythonruntime.RevisionConflict {
+	actualRev := strconv.FormatInt(doc.Revision, 10)
+	if doc.ID != "" {
+		actualRev = "doc=" + doc.ID + "|rev=" + actualRev
+	}
+	return pythonruntime.RevisionConflict{
+		Target: pythonruntime.CanonicalTarget{
+			Namespace:  pythonruntime.NamespaceWorkspace,
+			RootID:     rootID,
+			Branch:     branch,
+			DocumentID: doc.ID,
+			RelPath:    relPath,
+		},
+		ExpectedRevision: baseRev.Identity(),
+		ActualRevision:   actualRev,
+	}
 }

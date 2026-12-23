@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"iter"
 	"maps"
-	"regexp"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/litprefilter"
@@ -75,16 +74,24 @@ func CatalogLimits() (Limits, error) {
 	return l, nil
 }
 
+// PatternErrorKind classifies a pattern compilation refusal independently of live policy codes.
+type PatternErrorKind string
+
+const (
+	PatternErrorInvalid     PatternErrorKind = "invalid_pattern"
+	PatternErrorUnsupported PatternErrorKind = "unsupported_pattern"
+)
+
 // PatternError refuses a pattern before any record is searched.
 type PatternError struct {
-	Code    policycode.Code
+	Kind    PatternErrorKind
 	Pattern string
 	Offset  int
 	Detail  string
 }
 
 func (e *PatternError) Error() string {
-	return fmt.Sprintf("%s: pattern %q at byte %d: %s", e.Code, e.Pattern, e.Offset, e.Detail)
+	return fmt.Sprintf("%s: pattern %q at byte %d: %s", e.Kind, e.Pattern, e.Offset, e.Detail)
 }
 
 // BudgetError reports a record search that exceeded a regex ceiling.
@@ -259,19 +266,4 @@ func checkPatternBytes(patterns []string, limits Limits) error {
 		return &BudgetError{Resource: "regex_pattern_bytes", Maximum: limits.PatternBytes, Observed: total}
 	}
 	return nil
-}
-
-// RegexpSelector adapts an already compiled Go regexp (the structured grep
-// tool's RE2 contract) to the shared line scan.
-type RegexpSelector struct{ Re *regexp.Regexp }
-
-func (s RegexpSelector) Select(ctx context.Context, record []byte) (Span, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return Span{}, false, err
-	}
-	loc := s.Re.FindIndex(record)
-	if loc == nil {
-		return Span{}, false, nil
-	}
-	return Span{loc[0], loc[1]}, true, nil
 }

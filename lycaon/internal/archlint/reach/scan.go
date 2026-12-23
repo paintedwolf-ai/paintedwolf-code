@@ -5,8 +5,6 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -19,16 +17,9 @@ import (
 // tableRead matches a table named where SQL reads it. DELETE FROM is a write.
 var tableRead = regexp.MustCompile(`(?i)(\bdelete\s+)?\b(?:from|join)\s+["` + "`" + `]?([a-z_][a-z0-9_]*)`)
 
-func relPos(dir string, pos token.Position) string {
-	if rel, err := filepath.Rel(dir, pos.Filename); err == nil && !strings.HasPrefix(rel, "..") {
-		pos.Filename = rel
-	}
-	return pos.String()
-}
-
 // scanFunction records what one reachable function reads and which context
 // keys it sets or reads.
-func scanFunction(fset *token.FileSet, fn *ssa.Function, cfg Config, p *pass) {
+func scanFunction(fset *token.FileSet, fn *ssa.Function, cfg Config, root archlint.Root, p *pass) {
 	for _, b := range fn.Blocks {
 		for _, instr := range b.Instrs {
 			for _, op := range instr.Operands(nil) {
@@ -55,7 +46,7 @@ func scanFunction(fset *token.FileSet, fn *ssa.Function, cfg Config, p *pass) {
 				if id, ok := keyID(common.Args[0], cfg); ok {
 					if _, seen := p.keysRead[id]; !seen {
 						p.keysRead[id] = archlint.Finding{
-							Kind: KindUnsetCtxKey, Key: id, Pos: relPos(cfg.Dir, fset.Position(call.Pos())),
+							Kind: KindUnsetCtxKey, Key: id, Pos: root.Pos(fset.Position(call.Pos())),
 							Message: "context key " + id + " is read but no shipped program sets it",
 						}
 					}

@@ -155,7 +155,7 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 	}
 	delivery.Commit(ctx)
 	applied.Document.ReadWhole = true
-	if toolcontract.IsClass(tool, toolcontract.ClassPartialFileChange) {
+	if tool != toolcontract.ToolWrite {
 		applied.Document.ReadWhole = st.Editor.ReadWhole
 		applied.Document.ReadSpans = st.Editor.ReadSpans
 	}
@@ -164,6 +164,7 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 	documents.AdvanceAgentRead(tctx.Identity.ProjectID, tctx.Identity.SessionID, tctx.Source.EditorReadBases, readEdit, applied.Document)
 	tctx.RecordModelAuthoredCredentials(ctx, resolved.Abs, []byte(newContent))
 	recordLandedDocument(tctx, applied.Document)
+	recordReviewedSourceWrite(tctx, resolved, preview, applied)
 	reportLandedEditorConfig(ctx, tctx, resolved, st, newContent)
 	return landing{change: mutationContext(preview.Before.Text, applied.Document.Text), editor: true, saved: applied.Saved, recreated: st.Editor.Absent && applied.Saved,
 		heldVersionID: applied.HeldVersionID, publicationError: applied.PublicationError,

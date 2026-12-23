@@ -10,11 +10,19 @@ import (
 // The entry count is read from the result object, whatever text follows it.
 func TestResultEntriesCountTheResultObject(t *testing.T) {
 	for n := range 4 {
-		grep := grepResponse{Distribution: []grepDirCount{{Dir: "a", Count: 99}}}
-		find := findResponse{TotalResults: 99}
+		matches := make([]map[string]any, 0, n)
+		results := make([]map[string]any, 0, n)
 		for i := range n {
-			grep.Matches = append(grep.Matches, grepMatch{Path: "a.go", Line: i + 1, Content: "1: x"})
-			find.Results = append(find.Results, findResult{Path: "a.go"})
+			matches = append(matches, map[string]any{"path": "a.go", "line": i + 1, "content": "1: x"})
+			results = append(results, map[string]any{"path": "a.go"})
+		}
+		grep := map[string]any{
+			"distribution": []map[string]any{{"dir": "a", "count": 99}},
+			"matches":      matches,
+		}
+		find := map[string]any{
+			"total_results": 99,
+			"results":       results,
 		}
 		for _, suffix := range []string{"", "\n\nCode: X\n3: not a match"} {
 			for name, tc := range map[string]struct {

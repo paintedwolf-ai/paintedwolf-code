@@ -3,6 +3,7 @@ package bgprocess
 import (
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -13,20 +14,24 @@ const DefaultTailBytes = 8192
 
 // OutputChunk is one stdout/stderr slice with a monotonic cursor.
 type OutputChunk struct {
-	Cursor     int64  `json:"cursor"`
-	Stream     string `json:"stream"`
-	Text       string `json:"text"`
-	HostOrigin bool   `json:"-"`
+	Cursor     int64      `json:"cursor"`
+	Stream     string     `json:"stream"`
+	Text       string     `json:"text"`
+	HostOrigin bool       `json:"-"`
+	vtEntry    VTSnapshot `json:"-"`
 }
 
 // RingBuffer stores recent process output with a byte cap.
 type RingBuffer struct {
-	mu         sync.Mutex
-	chunks     []OutputChunk
-	nextCursor int64
-	totalBytes int
-	maxBytes   int
-	truncated  bool
+	mu           sync.Mutex
+	chunks       []OutputChunk
+	nextCursor   int64
+	totalBytes   int
+	maxBytes     int
+	truncated    bool
+	hasOutput    bool
+	lastActivity time.Time
+	vtTracker    VTStripper
 }
 
 func NewRingBuffer(maxBytes int) *RingBuffer {
@@ -51,6 +56,8 @@ func (b *RingBuffer) AppendWithOrigin(stream string, p []byte, hostOrigin bool) 
 	defer b.mu.Unlock()
 	// Eviction waits for this write so screening sees boundary-spanning values.
 	b.evictLocked()
+	entryVT := b.vtTracker.Snapshot()
+	b.vtTracker.Write(p)
 	start := b.nextCursor
 	b.nextCursor += int64(len(text))
 	b.chunks = append(b.chunks, OutputChunk{
@@ -58,9 +65,53 @@ func (b *RingBuffer) AppendWithOrigin(stream string, p []byte, hostOrigin bool) 
 		Stream:     stream,
 		Text:       text,
 		HostOrigin: hostOrigin,
+		vtEntry:    entryVT,
 	})
 	b.totalBytes += len(text)
+	if !hostOrigin {
+		b.hasOutput = true
+		b.lastActivity = time.Now()
+	}
 	return start
+}
+
+// Activity reports whether producer bytes were ever appended and the monotonic
+// timestamp of the latest producer write (including evicted or suppressed bytes).
+func (b *RingBuffer) Activity() (hasOutput bool, lastActivity time.Time) {
+	if b == nil {
+		return false, time.Time{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.hasOutput, b.lastActivity
+}
+
+// VTStateAt returns the exact VT parser state at cursor, even after earlier
+// chunks (such as an OSC or DCS opener) have been evicted from the ring buffer.
+func (b *RingBuffer) VTStateAt(cursor int64) VTSnapshot {
+	if b == nil {
+		return VTSnapshot{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.chunks) == 0 {
+		return b.vtTracker.Snapshot()
+	}
+	for _, chunk := range b.chunks {
+		chunkEnd := chunk.Cursor + int64(len(chunk.Text))
+		if cursor < chunk.Cursor {
+			return chunk.vtEntry
+		}
+		if cursor < chunkEnd {
+			if cursor == chunk.Cursor {
+				return chunk.vtEntry
+			}
+			st := NewVTStripperFrom(chunk.vtEntry)
+			st.Write([]byte(chunk.Text[:cursor-chunk.Cursor]))
+			return st.Snapshot()
+		}
+	}
+	return b.vtTracker.Snapshot()
 }
 
 // Head returns the cursor of the oldest retained byte.

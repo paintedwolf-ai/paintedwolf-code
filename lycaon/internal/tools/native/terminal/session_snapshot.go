@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
@@ -97,17 +98,72 @@ func SnapshotHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
+		saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
+		if saveErr != nil {
+			return "", saveErr
+		}
+		if hasSaveAs {
+			effect, replayed, preErr := tools.PreflightSaveAs(ctx, tctx, SnapshotToolName, saveAs)
+			if preErr != nil {
+				return "", preErr
+			}
+			if replayed != nil {
+				return tools.FormatReplayedSaveAs(replayed)
+			}
+			saveAs = effect.RelPath
+		}
 		if err := bg.Terminal.LookupPTY(tctx.Identity.SessionID, in.ID); err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
 		subject, _ := bg.CommandLine(tctx.Identity.SessionID, in.ID)
 		tctx.SetDisplaySubject(subject)
+		// Single capture preserves visual receipt on tctx.Effects.Out.Visual
+		// and terminal execution receipt whether returned inline or via save_as.
 		payload, err := captureTerminalSnapshot(ctx, bg, tctx, SnapshotToolName, in.ID, in.IdleMS, in.TimeoutMS, in.Caption, false)
 		if err != nil {
 			return "", err
 		}
 		stateProcess(tctx.Effects.Out, payload.State.Running)
 		out, _ := literaljson.Marshal(payload)
+		if hasSaveAs {
+			origin := scratchexport.OriginInput{
+				Custody:           scratchexport.CustodyMixed,
+				ExternalUntrusted: true,
+				SourceTool:        SnapshotToolName,
+				ExactMappingValid: false,
+			}
+			meta := map[string]any{
+				"id":        in.ID,
+				"observe":   payload.Observe,
+				"surface":   payload.Surface,
+				"running":   payload.State.Running,
+				"truncated": payload.Coverage.Truncated,
+			}
+			if payload.State.ExitCode != nil {
+				meta["exit_code"] = *payload.State.ExitCode
+			}
+			if payload.Mime != "" {
+				meta["mime"] = payload.Mime
+			}
+			if payload.Width > 0 {
+				meta["width"] = payload.Width
+			}
+			if payload.Height > 0 {
+				meta["height"] = payload.Height
+			}
+			if payload.Report != nil {
+				if payload.BoundaryRefusal != "" {
+					meta["boundary_refusal"] = payload.BoundaryRefusal
+				}
+				if len(payload.SandboxRefusals) > 0 {
+					meta["sandbox_refusals"] = payload.SandboxRefusals
+				}
+			}
+			facts := tools.SingleJSONExportFacts{
+				ProducerTruncated: payload.Coverage.Truncated,
+			}
+			return tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(out), origin, meta, facts)
+		}
 		return string(out), nil
 	}
 }

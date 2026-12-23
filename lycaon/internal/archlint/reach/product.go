@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/archlint"
+
 	"golang.org/x/tools/go/callgraph/rta"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
@@ -53,7 +55,7 @@ func productMains(lc *packages.Config, pkgs []*ssa.Package, patterns []string) (
 	return roots, nil
 }
 
-func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
+func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config, root archlint.Root) productFlow {
 	flow := productFlow{
 		flows: map[string]bool{}, prefixes: map[string]bool{}, fieldWrites: map[string]bool{},
 		observations: map[string]bool{}, providers: map[string]bool{}, keyFields: map[string]map[string]bool{},
@@ -64,7 +66,7 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 		declarations = cfg.Emitters.Plumbing
 	}
 	for _, rel := range declarations {
-		plumbing[filepath.Join(cfg.Dir, filepath.FromSlash(rel))] = true
+		plumbing[filepath.ToSlash(filepath.Clean(rel))] = true
 	}
 	installed := installedBindingArrays(prog, res)
 	keys := make(map[*ssa.Global]string)
@@ -79,7 +81,12 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 				if !pos.IsValid() {
 					pos = fn.Pos()
 				}
-				declaring := pos.IsValid() && plumbing[prog.Fset.Position(pos).Filename]
+				var declaring bool
+				if pos.IsValid() && len(plumbing) > 0 {
+					if rel, ok := root.Rel(prog.Fset.Position(pos).Filename); ok {
+						declaring = plumbing[filepath.ToSlash(rel)]
+					}
+				}
 				if declaring {
 					recordProvider(providers, instr)
 				}

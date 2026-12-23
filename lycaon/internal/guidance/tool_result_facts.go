@@ -3,6 +3,7 @@ package guidance
 import (
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/indexwatch"
@@ -39,6 +40,33 @@ type ToolResultFacts struct {
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
+	// SourceNav carries typed source read/write/area observations by invocation identity.
+	SourceNav SourceNavObservation
+	// ReplacedFeedback records trusted host delivery identities whose raw raised
+	// feedback entry was superseded by screened/bounded post-tool advisory delivery.
+	ReplacedFeedback []FeedbackReplacement `json:"-"`
+}
+
+// FeedbackReplacement identifies one raised feedback occurrence (code + original
+// subject) replaced by post-tool advisory delivery.
+type FeedbackReplacement struct {
+	Code    string
+	Subject *api.FeedbackSubject
+}
+
+// WithReplacedFeedback records that a post-tool delivery superseded the raw
+// raised feedback entry matching (code, subject).
+func (f ToolResultFacts) WithReplacedFeedback(code string, subject *api.FeedbackSubject) ToolResultFacts {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return f
+	}
+	next := f
+	next.ReplacedFeedback = append(slices.Clone(f.ReplacedFeedback), FeedbackReplacement{
+		Code:    code,
+		Subject: cloneFeedbackSubject(subject),
+	})
+	return next
 }
 
 // PythonReferencePlaces identifies one portable execution so repeated facts
@@ -174,15 +202,24 @@ func (f ToolResultFacts) WithRendered(code policycode.Code) ToolResultFacts {
 
 // WithFeedback raises one code with its details and subject.
 func (f ToolResultFacts) WithFeedback(code policycode.Code, details map[string]any, subject *api.FeedbackSubject) ToolResultFacts {
+	return f.withFeedback(code, api.ToolFeedback{Code: code.String(), Details: details, Subject: subject})
+}
 
+// WithInlineAdvisory retains the screened facts of one optional warning whose
+// model delivery was decided by the host's post-invocation budget.
+func (f ToolResultFacts) WithInlineAdvisory(code policycode.Code, details map[string]any, subject *api.FeedbackSubject) ToolResultFacts {
+	return f.withFeedback(code, api.ToolFeedback{Code: code.String(), Details: details, Subject: subject, AdvisoryInlineOnly: true})
+}
+
+func (f ToolResultFacts) withFeedback(code policycode.Code, item api.ToolFeedback) ToolResultFacts {
 	if code.IsZero() {
 		return f
 	}
-	if len(details) == 0 {
-		details = nil
+	if len(item.Details) == 0 {
+		item.Details = nil
 	}
-	for _, item := range f.Feedback {
-		if item.Code == code.String() && reflect.DeepEqual(item.Subject, subject) && reflect.DeepEqual(item.Details, details) {
+	for _, prior := range f.Feedback {
+		if prior.Code == item.Code && prior.AdvisoryInlineOnly == item.AdvisoryInlineOnly && reflect.DeepEqual(prior.Subject, item.Subject) && reflect.DeepEqual(prior.Details, item.Details) {
 			return f
 		}
 	}
@@ -190,10 +227,14 @@ func (f ToolResultFacts) WithFeedback(code policycode.Code, details map[string]a
 	if !f.HasCode(code) {
 		next.Codes = append(append(make([]policycode.Code, 0, len(f.Codes)+1), f.Codes...), code)
 	}
-	next.Feedback = append(append(make([]api.ToolFeedback, 0, len(f.Feedback)+1), f.Feedback...), api.ToolFeedback{
-		Code: code.String(), Details: cloneDetails(details), Subject: cloneFeedbackSubject(subject),
-	})
+	next.Feedback = append(append(make([]api.ToolFeedback, 0, len(f.Feedback)+1), f.Feedback...), cloneFeedback(item))
 	return next
+}
+
+func cloneFeedback(item api.ToolFeedback) api.ToolFeedback {
+	item.Details = cloneDetails(item.Details)
+	item.Subject = cloneFeedbackSubject(item.Subject)
+	return item
 }
 
 // WithOutcome retains the most decisive outcome.
@@ -219,11 +260,14 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	}
 	for _, feedback := range feedbackForFacts(other) {
 		if code, ok := other.CodeOf(feedback.Code); ok {
-			next = next.WithFeedback(code, feedback.Details, feedback.Subject)
+			next = next.withFeedback(code, feedback)
 		}
 	}
 	for _, code := range other.Rendered {
 		next = next.WithRendered(code)
+	}
+	for _, rep := range other.ReplacedFeedback {
+		next = next.WithReplacedFeedback(rep.Code, rep.Subject)
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
 	next = next.WithPythonOutsidePaths(other.PythonOutsidePaths)
@@ -232,6 +276,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	if other.IndexWatch.Active() {
 		next.IndexWatch = other.IndexWatch
 	}
+	next.SourceNav = f.SourceNav.Merge(other.SourceNav)
 	return next
 }
 

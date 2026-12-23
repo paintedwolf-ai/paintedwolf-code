@@ -88,7 +88,7 @@ func TestOutputSpillRefusalReturnsObservationWithoutClaimingASpill(t *testing.T)
 		},
 	})
 	content := `{"truncated":true,"value":"` + strings.Repeat("x", 2048) + `"}`
-	got := loop.Tools.truncateToolResultForSession(t.Context(), "command", toolResultStorageProjection{content: content}, content, 128, 1024, &api.Session{ID: "session", ProjectID: "project"})
+	got := loop.Tools.truncateToolResultForSessionWithMeta(t.Context(), "command", toolResultStorageProjection{content: content}, content, 128, 1024, &api.Session{ID: "session", ProjectID: "project"}, toolOutputFitMeta{})
 	if got.reject == nil || got.reject.Code != policycode.ToolOutputSpillCapExceeded {
 		t.Fatalf("spill observation = %+v", got)
 	}

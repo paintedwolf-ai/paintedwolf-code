@@ -11,9 +11,9 @@ func TestRerankLedgerSumsAnsweredCallsOnly(t *testing.T) {
 		t.Fatal("an empty ledger must carry no receipt")
 	}
 	engine := Engine{Name: "Bialy", Model: "mmbert-base", Head: "code-rank"}
-	ledger.Record(Outcome{Site: SiteSummarizeDefinitions, Engine: engine, Candidates: 40, Scored: 24, Elapsed: 90 * time.Millisecond})
-	ledger.Record(Outcome{Site: SiteSummarizeStructure, Candidates: 12, Abstained: true, Reason: AbstainNothingToRank, Elapsed: time.Millisecond})
-	ledger.Record(Outcome{Site: SiteSummarizeStructure, Engine: engine, Candidates: 30, Scored: 24, Elapsed: 60 * time.Millisecond})
+	ledger.Record(Outcome{Site: SiteProjectSearch, Engine: engine, Candidates: 40, Scored: 24, Elapsed: 90 * time.Millisecond})
+	ledger.Record(Outcome{Site: SiteWebPages, Candidates: 12, Abstained: true, Reason: AbstainNothingToRank, Elapsed: time.Millisecond})
+	ledger.Record(Outcome{Site: SiteWebPages, Engine: engine, Candidates: 30, Scored: 24, Elapsed: 60 * time.Millisecond})
 	got := ledger.Receipt()
 	if got == nil {
 		t.Fatal("answered calls must produce a receipt")
@@ -21,7 +21,7 @@ func TestRerankLedgerSumsAnsweredCallsOnly(t *testing.T) {
 	if got.Engine != "Bialy" || got.Candidates != 70 || got.Scored != 48 || got.ElapsedMs != 150 {
 		t.Fatalf("receipt = %+v", got)
 	}
-	if len(got.Sites) != 2 || got.Sites[0] != "summarize_definitions" || got.Sites[1] != "summarize_structure" {
+	if len(got.Sites) != 2 || got.Sites[0] != "project_search" || got.Sites[1] != "web_pages" {
 		t.Fatalf("sites = %v, want each answered site once, sorted", got.Sites)
 	}
 

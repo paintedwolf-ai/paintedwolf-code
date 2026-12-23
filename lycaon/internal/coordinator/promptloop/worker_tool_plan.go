@@ -15,8 +15,10 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolscope"
@@ -194,6 +196,9 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 			selection.offer(meta, out.Metas[i], "", nil, unprojected)
 		}
 		out.DeferredSchemas = deferredToolSchemas(plan, "", all, nil, false, nil)
+		workerReadOnly := sess == nil || sess.Mode != api.SessionModeAgent || (st != nil && st.roundReadOnly)
+		writeAllowed := !workerReadOnly && l.hasTurnScratchWriteAuthority(listCtx, sess, profileID)
+		applySaveAsProjection(&out, sess, frame, l.turnProgramTable(ctx, sess, profileID, ""), workerReadOnly, writeAllowed)
 		return out, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
@@ -231,7 +236,21 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 		Unreadable: workerAff.Roster.Unreadable,
 		Rounds:     maps.Clone(workerAff.Roster.Rounds),
 	}
+	coordReadOnly := ask || sess == nil || sess.Mode != api.SessionModeAgent || (st != nil && st.roundReadOnly)
+	writeAllowed := !coordReadOnly && l.hasTurnScratchWriteAuthority(listCtx, sess, profileID)
+	applySaveAsProjection(&out, sess, frame, l.turnProgramTable(ctx, sess, profileID, surfaceID), coordReadOnly, writeAllowed)
 	return out, nil
+}
+
+func (l *promptContext) turnProgramTable(ctx context.Context, sess *api.Session, profileID, surfaceID string) *toolreach.ProgramTable {
+	if l == nil || l.Deps.ProgramReach == nil {
+		return nil
+	}
+	reachCtx := ctx
+	if sess != nil && strings.TrimSpace(sess.ID) != "" {
+		reachCtx = sandbox.WithSessionID(ctx, sess.ID)
+	}
+	return l.Deps.ProgramReach(reachCtx, profileID, surfaceID)
 }
 
 // deferredToolSchemas projects the provider schemas of the plan's deferred

@@ -2,57 +2,52 @@ package toolcontract
 
 import "testing"
 
-func TestHyphenatedCommandFormsInAdmitsDeclaredAliases(t *testing.T) {
-	corpus := "Run `repo-map` or its `survey-repo` spelling; `not-a-form` is undeclared."
+func TestHyphenatedCommandFormsInExcludesRetiredForms(t *testing.T) {
+	corpus := "Retired `edit`, `replace-lines`, `jq-edit`, `code-rewrite`, `repo-map`, and `survey-repo` are undeclared."
 	got := HyphenatedCommandFormsIn(corpus)
-	want := []string{"repo-map", "survey-repo"}
-	if len(got) != len(want) {
-		t.Fatalf("HyphenatedCommandFormsIn(%q) = %v, want %v", corpus, got, want)
+	if len(got) != 0 {
+		t.Fatalf("HyphenatedCommandFormsIn(%q) = %v, want empty", corpus, got)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("HyphenatedCommandFormsIn(%q) = %v, want %v", corpus, got, want)
+}
+
+func TestCommandLanguageReachableExcludesRetiredFormsEvenWithLegacyGrants(t *testing.T) {
+	held := map[string]bool{
+		"command":            true,
+		ReachCommandMutation: true,
+		"code_rewrite":       true,
+		"edit":               true,
+		"replace_lines":      true,
+		"jq_edit":            true,
+	}
+	for _, active := range []string{"patch", "tee", "rm", "mkdir"} {
+		if !CommandLanguageReachable(active, held) {
+			t.Fatalf("active mutating form %q should be reachable with command mutation held", active)
+		}
+	}
+	for _, retired := range []string{"edit", "replace-lines", "jq-edit", "code-rewrite", "summarize", "repo-map", "survey-repo", "outline"} {
+		if CommandLanguageReachable(retired, held) {
+			t.Fatalf("retired form %q must not be reachable in command language even with legacy grants", retired)
 		}
 	}
 }
 
-func TestCommandLanguageReachableResolvesAliasGate(t *testing.T) {
-	held := map[string]bool{"command": true, "survey_repo": true}
-	if !CommandLanguageReachable("survey-repo", held) {
-		t.Fatal("survey-repo should be reachable with command and survey_repo held")
-	}
-	if CommandLanguageReachable("survey-repo", map[string]bool{"command": true}) {
-		t.Fatal("survey-repo must require the survey_repo tool")
-	}
-	if CommandLanguageReachable("survey-repo", map[string]bool{"survey_repo": true}) {
-		t.Fatal("survey-repo must require command")
-	}
-	if CommandLanguageReachable("repo-map", held) != CommandLanguageReachable("survey-repo", held) {
-		t.Fatal("alias and canonical form must agree")
-	}
-}
-
-func TestCommandFormToolOfResolvesAlias(t *testing.T) {
-	if got := CommandFormToolOf("survey-repo"); got != "survey_repo" {
-		t.Fatalf("CommandFormToolOf(survey-repo) = %q, want survey_repo", got)
-	}
-	if got := CommandFormToolOf("repo-map"); got != "survey_repo" {
-		t.Fatalf("CommandFormToolOf(repo-map) = %q, want survey_repo", got)
-	}
-	if got := CommandFormToolOf("not-a-form"); got != "" {
-		t.Fatalf("CommandFormToolOf(not-a-form) = %q, want empty", got)
+func TestCommandFormToolOfIgnoresRetiredForms(t *testing.T) {
+	for _, name := range []string{"edit", "replace-lines", "jq-edit", "code-rewrite", "survey-repo", "repo-map", "summarize", "outline", "not-a-form"} {
+		if got := CommandFormToolOf(name); got != "" {
+			t.Fatalf("CommandFormToolOf(%q) = %q, want empty", name, got)
+		}
 	}
 }
 
 func TestCommandLanguageReachableMixedModeAndMutatingForms(t *testing.T) {
 	readOnly := map[string]bool{"command": true}
 	mutating := map[string]bool{"command": true, ReachCommandMutation: true}
-	for _, form := range []string{"find", "sed", "yq"} {
+	for _, form := range []string{"find", "sed", "yq", "patch"} {
 		if !CommandLanguageReachable(form, readOnly) {
 			t.Fatalf("%s has a read-only mode and must be reachable on read-only command surfaces", form)
 		}
 	}
-	for _, form := range []string{"edit", "replace-lines", "jq-edit", "rm", "mkdir"} {
+	for _, form := range []string{"rm", "mkdir", "cp", "mv", "tee"} {
 		if CommandLanguageReachable(form, readOnly) {
 			t.Fatalf("%s requires mutation and must not be reachable on read-only command surfaces", form)
 		}

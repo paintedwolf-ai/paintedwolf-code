@@ -12,7 +12,7 @@ import (
 // maxEncodedExpansion bytes per source byte plus base64Padding: escaping a
 // byte as \u00XX inside a further JSON string takes seven.
 const (
-	maxEncodedForms     = 16
+	maxEncodedForms     = 19
 	maxEncodedExpansion = 7
 	base64Padding       = 4
 )
@@ -36,7 +36,7 @@ func EncodedForms(value string) []string {
 		forms = append(forms, form)
 	}
 	nested := []func(string) string{jsonEscaped(true), jsonEscaped(false)}
-	for _, serialize := range []func(string) string{url.QueryEscape, url.PathEscape, jsonEscaped(true), jsonEscaped(false)} {
+	for _, serialize := range []func(string) string{url.QueryEscape, url.PathEscape, jsonEscaped(true), jsonEscaped(false), yamlSingleQuoted} {
 		encoded := serialize(value)
 		add(encoded)
 		for _, again := range nested {
@@ -48,6 +48,15 @@ func EncodedForms(value string) []string {
 		add(encoding.EncodeToString(raw))
 	}
 	return forms
+}
+
+// yamlSingleQuoted spells value as the body of a YAML single-quoted scalar
+// (where single quotes are escaped by doubling).
+func yamlSingleQuoted(value string) string {
+	if !strings.Contains(value, "'") {
+		return value
+	}
+	return strings.ReplaceAll(value, "'", "''")
 }
 
 // jsonEscaped spells value as the body of a JSON string literal.

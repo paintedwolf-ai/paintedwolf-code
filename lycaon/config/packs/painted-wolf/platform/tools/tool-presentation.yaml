@@ -67,6 +67,7 @@
 # matches identify live activity but do not title stored tool cards.
 wait_conditions:
   - {kind: process_done, label: Waiting for a command to finish}
+  - {kind: output_idle, label: Waiting for command output to settle}
   - {kind: watch_match, label: Waiting for a watch, activity_only: true}
   - {kind: http_ready, label: Waiting for a service}
   - {kind: port_ready, label: Waiting for a port}
@@ -116,7 +117,6 @@ retired_tools:
   workflow_user_feedback:
     label: "Workflow feedback"
     activity: {headline: "coordinating", salience: incidental, role: coordination}
-
 tools:
   instruct_worker:
     label: "Instruct worker"
@@ -210,13 +210,6 @@ tools:
     title_keys: [paths, owner]
     activity: {headline: "managing files", salience: defining, role: mutation}
     noun: path
-  code_rewrite:
-    label: "Rewrite code"
-    running_label: "Rewriting code…"
-    title_keys: [pattern, paths, path]
-    program_activity: form
-    activity: {headline: "editing files", salience: defining, role: mutation}
-    noun: pattern
   copy:
     label: "Copy"
     title_keys: [copies]
@@ -234,14 +227,6 @@ tools:
     title_keys: [path_a, path_b]
     title_format: pair
     activity: {headline: "comparing changes", salience: supporting, role: investigation}
-    noun: path
-  edit:
-    label: "Edit file"
-    running_label: "Editing…"
-    kind: write
-    title_keys: [path]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
     noun: path
   extract_archive:
     label: "Extract archive"
@@ -360,14 +345,6 @@ tools:
     path_entry: file
     activity: {headline: "searching codebase", salience: supporting, role: investigation}
     noun: query
-  jq_edit:
-    label: "Edit JSON"
-    running_label: "Updating document…"
-    kind: write
-    title_keys: [path, dest]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
-    noun: path
   list_dir:
     label: "List folder"
     running_label: "Listing files…"
@@ -487,13 +464,6 @@ tools:
     running_label: "Rendering view…"
     activity: {headline: "creating visuals", salience: defining, role: inspection}
     title_fallback: "Visual artifact"
-  replace_lines:
-    label: "Replace lines"
-    running_label: "Editing lines…"
-    title_keys: [path]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
-    noun: path
   restore_version:
     label: "Restore version"
     running_label: "Restoring file…"
@@ -549,22 +519,6 @@ tools:
     title_keys: []
     activity: {headline: "recording review", salience: primary, role: coordination}
     noun: phase
-  summarize:
-    label: "Summarize"
-    title_keys: [task, path]
-    running_label: "Summarizing…"
-    visibility: long_running
-    program_activity: form
-    activity: {headline: "summarizing source", salience: primary, role: investigation}
-    noun: path
-  survey_repo:
-    label: "Map codebase"
-    title_keys: [bundle, path]
-    running_label: "Surveying…"
-    visibility: long_running
-    program_activity: form
-    activity: {headline: "mapping codebase", salience: primary, role: investigation}
-    noun: path
   skills_read:
     label: "Load skill"
     kind: skill

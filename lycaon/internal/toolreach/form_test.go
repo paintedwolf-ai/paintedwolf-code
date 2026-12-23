@@ -1,8 +1,13 @@
 package toolreach
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestFormArgvMapsEveryShippedArgument(t *testing.T) {
@@ -36,7 +41,33 @@ func TestFormCommandQuotesTheFormAndRefusesOtherTools(t *testing.T) {
 	if !ok || got != "repo-map --path 'my dir'" {
 		t.Fatalf("form command = %q, %v", got, ok)
 	}
-	if _, ok := FormCommand("command", map[string]any{"command": "ls"}); ok {
-		t.Fatal("a tool without a form produced one")
+	for _, nonHistorical := range []string{"command", "verify", "read", "write", "grep", "unknown_tool"} {
+		if _, ok := FormCommand(nonHistorical, map[string]any{"command": "ls", "path": "a"}); ok {
+			t.Fatalf("non-historical tool %q unexpectedly produced a form command", nonHistorical)
+		}
+	}
+	for name := range historicalFormArgv {
+		if !toolcontract.HistoricalCommandFormTool(name) {
+			t.Errorf("historicalFormArgv entry %q is not an authoritative HistoricalCommandFormTool", name)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "schemas", "agent-public-retirements.json"))
+	if err != nil {
+		t.Fatalf("read retirement catalog: %v", err)
+	}
+	var catalog struct {
+		Vocabularies struct {
+			Tools map[string]json.RawMessage `json:"tools"`
+		} `json:"vocabularies"`
+	}
+	if err := json.Unmarshal(raw, &catalog); err != nil {
+		t.Fatalf("parse retirement catalog: %v", err)
+	}
+	for name := range catalog.Vocabularies.Tools {
+		if toolcontract.HistoricalCommandFormTool(name) {
+			if _, ok := historicalFormArgv[name]; !ok {
+				t.Errorf("authoritative HistoricalCommandFormTool %q is missing a replay formatter", name)
+			}
+		}
 	}
 }

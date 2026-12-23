@@ -100,7 +100,7 @@ func (g claimGrammar) block(block ClaimBlock, pb parsedClaimBlock) []SubjectViol
 	report := func(claim string, off int, reason string) {
 		out = append(out, SubjectViolation{Label: block.Label, Subject: block.Subject, Claim: claim, Line: lineAt(off), Reason: reason})
 	}
-	for _, name := range toolvocab.UnreachableNames(g.cat, b.Text, g.reachable) {
+	for _, name := range toolvocab.UnreachableNames(g.cat, b.Text, g.blockReachable(pb)) {
 		report(name, strings.Index(b.Text, strings.TrimSuffix(name, "#")), fmt.Sprintf("names unreachable tool, operation, or handle %q", name))
 	}
 	for _, ex := range pb.examples {
@@ -245,6 +245,29 @@ func (g claimGrammar) checkCommandSpan(bs BacktickSpan, calls []toolvocab.Call, 
 			report(raw, bs.Start, reason)
 		}
 	}
+}
+
+// blockReachable returns the reach map for UnreachableNames in pb. It widens
+// deferred command-effect marks from Reader.Reachable only when an explicit,
+// authorized request_tools(need="command") precedes every command span in pb,
+// preserving effect restrictions and denied operations.
+func (g claimGrammar) blockReachable(pb parsedClaimBlock) map[string]bool {
+	if g.held[toolreach.ProgramTool] || !g.requestable[toolreach.ProgramTool] || g.postReach.Status(toolreach.ProgramTool) == toolreach.Absent {
+		return g.reachable
+	}
+	firstCmdOff := -1
+	for _, bs := range pb.spans {
+		if len(toolvocab.CommandSegmentsInSpan(bs.Span)) == 0 {
+			continue
+		}
+		if firstCmdOff < 0 || bs.Start < firstCmdOff {
+			firstCmdOff = bs.Start
+		}
+	}
+	if firstCmdOff < 0 || !toolvocab.LoadedBefore(g.cat, pb.calls, toolreach.ProgramTool, firstCmdOff) {
+		return g.reachable
+	}
+	return g.auth.Reader.Reachable()
 }
 
 func (g claimGrammar) offeredSchema(tool string) (map[string]any, bool) {

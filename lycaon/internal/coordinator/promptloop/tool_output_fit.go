@@ -23,6 +23,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type toolOutputFitMeta struct {
+	toolCallID       string
+	occurrenceKey    string
+	sessionOutputDir string
+}
+
 // toolWireDataHeaderBytes is the exact byte length of the "Data from tool:\n"
 // prefix added by transcript.Project for model-facing MessageRoleTool payloads.
 const toolWireDataHeaderBytes = len("Data from tool:\n")
@@ -91,6 +97,7 @@ type toolOutputFraming struct {
 	// maxBytesOverride, when > 0, overrides the session MaxToolResultBytes limit
 	// directly during iterative refitting against measured projected wire bytes.
 	maxBytesOverride int
+	meta             toolOutputFitMeta
 }
 
 // fitToolOutput is the one gate every tool result passes on its way to the
@@ -98,6 +105,7 @@ type toolOutputFraming struct {
 // receipt is refused, and every other result is fitted to the session wire,
 // whole, truncated with a receipt, or refused.
 func (l *toolBatch) fitToolOutput(ctx context.Context, sess *api.Session, tool string, args map[string]any, content string, succeeded bool, framing toolOutputFraming) toolResultProjection {
+	meta := framing.meta
 	maxBytes, maxSpillBytes := l.toolResultLimits(ctx, sess)
 	if framing.maxBytesOverride > 0 {
 		maxBytes = framing.maxBytesOverride
@@ -147,7 +155,7 @@ func (l *toolBatch) fitToolOutput(ctx context.Context, sess *api.Session, tool s
 	}
 	// Compact only after stamping evidence handles.
 	storage := l.Projection.projectToolResultForStorage(ctx, content, args)
-	return l.Tools.truncateToolResultForSession(ctx, tool, storage, content, maxBytes, maxSpillBytes, sess)
+	return l.Tools.truncateToolResultForSessionWithMeta(ctx, tool, storage, content, maxBytes, maxSpillBytes, sess, meta)
 }
 
 // Measure the projected message including receipt and evidence framing.
@@ -172,6 +180,11 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	framing := toolOutputFraming{
 		frameSource:     frameSource,
 		wireHeaderBytes: toolWireProjectionOverhead(sess, tc, toolOrigin, *run, toolCtx),
+		meta: toolOutputFitMeta{
+			toolCallID:       tc.ID,
+			occurrenceKey:    toolCtx.Invocation.ID,
+			sessionOutputDir: toolCtx.Host.SessionOutputDir,
+		},
 	}
 	rev, digest := invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
 	if src := run.captures.sourceRun; src != nil {
@@ -233,7 +246,7 @@ func (l *toolBatch) fitMeasuredToolOutput(
 		if projected.reject != nil {
 			return projected
 		}
-		run.content, run.outputBanner = projected.content, projected.outputBanner
+		run.content, run.outputBanner, run.spill = projected.content, projected.outputBanner, projected.spill
 		run.facts = rawFacts.Merge(projected.facts)
 		run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, projected.limit)
 		if run.facts.Resolution() == api.ToolResultOutcomeRejected || effectiveMaxBytes <= 0 {

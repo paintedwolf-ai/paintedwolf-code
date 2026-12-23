@@ -1,0 +1,19 @@
+{
+  "admitted_archive_forms": "shell",
+  "admitted_file_read_forms": "shell",
+  "admitted_mutation_forms": "shell",
+  "admitted_range_read_forms": "shell",
+  "admitted_raw_read_forms": "shell",
+  "admitted_secret_config_forms": "shell",
+  "archive_tar_extract_call": "shell",
+  "archive_tar_list_call": "shell",
+  "archive_unzip_stream_call": "shell",
+  "command_loader_call": "tool_call",
+  "evidence_recall_call": "tool_call",
+  "overlay_preview_call": "tool_call",
+  "python_output_path": "python",
+  "secret_jq_edit_call": "shell",
+  "shell_output_path": "shell",
+  "uncompressed_reader_call": "tool_call",
+  "watch_inspect_call": "tool_call"
+}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -42,6 +43,8 @@ type EvalContext struct {
 	RunStatus                  api.WorkflowRunStatus
 	ToolName                   string
 	ToolArgs                   map[string]any
+	NativeOperation            *toolcontract.BoundOperation
+	ReachedEffect              *toolcontract.ReachedEffect
 	AllowedAgents              []string
 	Vars                       map[string]any
 	ConditionID                string

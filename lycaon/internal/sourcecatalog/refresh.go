@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -132,6 +133,21 @@ func (c *Catalog) currentRoot(ctx context.Context, projectID string, root Root) 
 	if out.State == "" {
 		out.State = StateWarming
 		out.Roots = []Root{root}
+		done := claim.done
+		out.awaitFirst = func(wait context.Context) (Snapshot, bool) {
+			select {
+			case <-wait.Done():
+				return Snapshot{}, false
+			case <-done:
+			}
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			rec := c.records[key]
+			if rec == nil || rec.done != done || rec.stale || rec.snapshot.State != StateReady {
+				return Snapshot{}, false
+			}
+			return rec.snapshot, true
+		}
 	}
 	return out
 }
@@ -590,6 +606,9 @@ func catalogEntry(rootID, rel string, info os.FileInfo, rootPath string) Entry {
 	e := Entry{RootID: rootID, Path: rel, Parent: normalizeDir(path.Dir(rel)), Name: path.Base(rel),
 		Depth: pathDepth(rel), IsDir: info.IsDir(), IsSymlink: info.Mode()&os.ModeSymlink != 0,
 		Size: info.Size(), Mode: uint32(info.Mode()), Modified: info.ModTime().UTC()}
+	if !e.IsDir && !e.IsSymlink {
+		e.Version = fspath.ObserveFile(info)
+	}
 	abs := filepath.Join(rootPath, filepath.FromSlash(rel))
 	if e.IsDir {
 		e.IsVCSRoot = gitrepo.IsRoot(abs)
@@ -609,4 +628,13 @@ func snapshotFromEntries(root Root, entries map[string]Entry) Snapshot {
 	}
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Path < ordered[j].Path })
 	return NewSnapshot([]Root{root}, ordered)
+}
+
+// AwaitFirst joins exactly the cold build seen by Current. It never starts
+// a scan and refuses any subsequent generation, including a reconciliation.
+func (s Snapshot) AwaitFirst(ctx context.Context) (Snapshot, bool) {
+	if s.awaitFirst == nil {
+		return Snapshot{}, false
+	}
+	return s.awaitFirst(ctx)
 }

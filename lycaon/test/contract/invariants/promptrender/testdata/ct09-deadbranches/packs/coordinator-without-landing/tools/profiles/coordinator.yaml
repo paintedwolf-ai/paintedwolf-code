@@ -2,7 +2,6 @@ id: coordinator
 description: Coordinator that restores files, reaches the network read-only and previews worker results; it never lands, instructs, dispatches, runs checks or opens terminals
 command_effects: [read_only, network_egress]
 tools:
-  code_rewrite: true
   survey_repo: sticky
   summarize: sticky
   inspect_source: sticky

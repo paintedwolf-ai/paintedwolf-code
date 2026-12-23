@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -90,6 +91,14 @@ func (l *PromptLoop) Run(ctx context.Context, in PromptRunInput) (*PromptRunResu
 	if err != nil {
 		return nil, err
 	}
+	if setup.sessionID != "" && setup.state != nil && setup.state.turnID != "" {
+		if l.Tools.Deps.BeginTurn != nil {
+			l.Tools.Deps.BeginTurn(setup.sessionID, setup.state.turnID)
+		}
+		if l.Tools.Deps.EndTurn != nil {
+			defer l.Tools.Deps.EndTurn(setup.sessionID, setup.state.turnID)
+		}
+	}
 	result, err := l.runPreparedPromptLoop(ctx, in, setup)
 	if repair, repairErr := l.prepareCloseoutRepair(ctx, setup, err); repairErr != nil {
 		return nil, repairErr
@@ -109,6 +118,9 @@ func (l *PromptLoop) runPreparedPromptLoop(ctx context.Context, in PromptRunInpu
 	sess, id := setup.sess, setup.sessionID
 	profileID, userPrompt := setup.profileID, setup.userPrompt
 	st := setup.state
+	if st.turnID != "" {
+		ctx = guidance.WithTurnID(ctx, st.turnID)
+	}
 	maxIter, completed := setup.maxIter, setup.completed
 	var closeoutNudgeSent bool
 	var loopExit loopExitKind
@@ -128,6 +140,9 @@ loop:
 			return nil, err
 		}
 		setup.sess = sess
+		if st != nil {
+			st.roundReadOnly = authority.ReadOnly
+		}
 		in.ToolCtx = authority.toolContext(baseToolCtx)
 		sentBeforeCall, err := l.Inbox.takeTurnInput(ctx, id, st, &userPrompt)
 		if err != nil {

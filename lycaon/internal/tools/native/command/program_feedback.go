@@ -19,15 +19,15 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// feedback renders the first native owner rejection through the program
-// feedback boundary, with the program's completed and uncertain effects.
-func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatcher *ProgramDispatcher, stderr io.Writer, evalErr error) (refusal *ProgramRefusal, release func(), err error) {
+// feedback renders the native owner rejection that stopped the program through
+// the program feedback boundary, with its completed and uncertain effects.
+func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatcher *ProgramDispatcher, stderr io.Writer, stop *commandprogram.HostStop, evalErr error) (refusal *ProgramRefusal, release func(), err error) {
 	defer func() {
 		if release == nil {
 			release = func() {}
 		}
 	}()
-	rejection := dispatcher.firstRejection()
+	rejection := dispatcher.programRejection(stop, evalErr)
 
 	if rejection == nil {
 		var rejection *toolrejection.ToolReject
@@ -303,14 +303,6 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catal
 				sinkOptions[sp] = true
 			}
 		}
-	}
-	switch cmd {
-	case "edit":
-		sinkOptions["--new-string"] = true
-	case "replace-lines", "write":
-		sinkOptions["--content"] = true
-	case "jq-edit":
-		sinkOptions["--arg"] = true
 	}
 	for key := range sinkOptions {
 		for _, opt := range bound.Options(key) {

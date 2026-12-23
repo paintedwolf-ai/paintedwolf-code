@@ -96,7 +96,7 @@ x-paintedwolf-scenarios:
   - id: original_failure_with_candidate_diagnostics
     vars:
       path: src/main.swift
-      tool: edit
+      tool: write
       parse_reason: timeout
       parse_timed_out: true
       parse_canceled: false

@@ -126,7 +126,8 @@
           "requires": [
             "read"
           ],
-          "mode": "stream-script"
+          "mode": "stream-script",
+          "delivers_file_content": true
         },
         {
           "requires": [

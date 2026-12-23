@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
@@ -34,7 +35,7 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 		out := make([]string, 0, len(invocations))
 		for _, words := range invocations {
 			if len(words) > 0 && request.ProgramInvocation(ctx, words...) {
-				out = append(out, toolreach.QuoteProgram(words))
+				out = append(out, hostsyntax.ShellCommand(words...).String())
 			}
 		}
 		return out
@@ -43,7 +44,7 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 		if !cmdFieldAdmitted || len(words) == 0 || !request.ProgramInvocation(ctx, words...) {
 			return ""
 		}
-		return toolreach.QuoteProgram(words)
+		return hostsyntax.ShellCommand(words...).String()
 	}
 	loaderOnly := func(invocations ...[]string) bool {
 		if !cmdLoaderOnly {
@@ -61,31 +62,16 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 		if !cmdLoadable {
 			return ""
 		}
-		return toolreach.Load(toolreach.ProgramTool).Text()
+		return toolreach.Load(toolreach.ProgramTool).Text().String()
 	})
 	oar.RegisterRecoveryProvider(gc, oar.KeyUncompressedReaderCall, func(*oar.GuardContext) string {
 		if request.Status("read") == toolreach.Callable && request.AcceptsField("read", "path") {
-			return (toolreach.Call{Tool: "read", Partial: true}).Text()
+			return (toolreach.Call{Tool: "read", Partial: true}).Text().String()
 		}
 		return ""
 	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedProcessCapabilityFields, func(*oar.GuardContext) []string {
-		if !request.Known() || !cmdFieldAdmitted || !request.ProgramMode("external", "dispatch") {
-			return []string{}
-		}
-		out := make([]string, 0, 2)
-		for _, field := range []string{"capability_request.process_control", "capability_request.host_execution"} {
-			if request.AcceptsField(toolreach.ProgramTool, field) {
-				out = append(out, field)
-			}
-		}
-		return out
-	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyCommandLoadableWithoutSchema, func(*oar.GuardContext) bool {
-		return request.Known() && cmdLoaderOnly && request.ProgramMode("external", "dispatch")
-	})
 
-	registerReadFormRecoveryFacts(gc, admittedIDs, admittedCalls, admittedCall, loaderOnly)
+	registerReadFormRecoveryFacts(gc, admittedIDs, admittedCalls, loaderOnly)
 	registerWriteAndArchiveFormRecoveryFacts(gc, admittedIDs, admittedCalls, admittedCall, loaderOnly, cmdFieldAdmitted, cmdLoaderOnly, request)
 	registerSingleProgramReachFacts(ctx, gc, cmdCallable, cmdFieldAdmitted, request)
 }
@@ -115,16 +101,16 @@ func registerWriteAndArchiveFormRecoveryFacts(
 	oar.RegisterRecoveryProvider(gc, oar.KeyArchiveTarExtractCall, func(*oar.GuardContext) string { return admittedCall(tarExtract...) })
 	oar.RegisterRecoveryProvider(gc, oar.KeyArchiveFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(unzipStream, tarList, tarExtract) })
 
-	editMut := []string{"edit", "--path", "FILE", "--old-string", "OLD", "--new-string", "NEW"}
-	replaceMut := []string{"replace-lines", "--path", "FILE", "--start", "1", "--end", "1", "--content", "NEW"}
-	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedMutationForms, func(*oar.GuardContext) []string { return admittedCalls(editMut, replaceMut) })
-	oar.RegisterRecoveryProvider(gc, oar.KeyMutationFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(editMut, replaceMut) })
+	patchMut := []string{"patch", "-p1", "-i", "PATCH"}
+	sedMut := []string{"sed", "-i", "s/OLD/NEW/", "FILE"}
+	teeMut := []string{"tee", "FILE"}
+	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedMutationForms, func(*oar.GuardContext) []string { return admittedCalls(patchMut, sedMut, teeMut) })
+	oar.RegisterRecoveryProvider(gc, oar.KeyMutationFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(patchMut, sedMut, teeMut) })
 
-	editSecret := []string{"edit", "--path", "FILE", "--old-string", "OLD", "--new-string", "KEY=<reference>"}
-	replaceSecret := []string{"replace-lines", "--path", "FILE", "--start", "1", "--end", "1", "--content", "KEY=<reference>"}
-	jqSecret := []string{"jq-edit", "--path", "FILE", "--query", ".key = $value", "--arg", "value", "<reference>"}
-	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedSecretConfigForms, func(*oar.GuardContext) []string { return admittedCalls(editSecret, replaceSecret) })
-	oar.RegisterRecoveryProvider(gc, oar.KeySecretJqEditCall, func(*oar.GuardContext) string { return admittedCall(jqSecret...) })
+	sedSecret := []string{"sed", "-i", "s/OLD/KEY=<reference>/", "FILE"}
+	yqSecret := []string{"yq", "-i", ".key = \"<reference>\"", "FILE"}
+	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedSecretConfigForms, func(*oar.GuardContext) []string { return admittedCalls(sedSecret) })
+	oar.RegisterRecoveryProvider(gc, oar.KeySecretJqEditCall, func(*oar.GuardContext) string { return admittedCall(yqSecret...) })
 	oar.RegisterRecoveryProvider(gc, oar.KeySecretExternalCommandAdmitted, func(*oar.GuardContext) bool {
 		return cmdFieldAdmitted && request.ProgramMode("external", "dispatch")
 	})
@@ -132,7 +118,7 @@ func registerWriteAndArchiveFormRecoveryFacts(
 		return cmdFieldAdmitted || request.Status("verify") == toolreach.Callable
 	})
 	oar.RegisterRecoveryProvider(gc, oar.KeySecretFormsLoadableWithoutSchema, func(*oar.GuardContext) bool {
-		return loaderOnly(editSecret, replaceSecret, jqSecret) || (cmdLoaderOnly && request.ProgramMode("external", "dispatch"))
+		return loaderOnly(sedSecret, yqSecret) || (cmdLoaderOnly && request.ProgramMode("external", "dispatch"))
 	})
 }
 
@@ -140,7 +126,6 @@ func registerReadFormRecoveryFacts(
 	gc *oar.GuardContext,
 	admittedIDs func(...[]string) []string,
 	admittedCalls func(...[]string) []string,
-	admittedCall func(...string) string,
 	loaderOnly func(...[]string) bool,
 ) {
 	sedLines := []string{"sed", "-n", "1,10p", "FILE"}
@@ -148,19 +133,10 @@ func registerReadFormRecoveryFacts(
 	catFile := []string{"cat", "FILE"}
 	headFile := []string{"head", "FILE"}
 	tailFile := []string{"tail", "FILE"}
-	grepLines := []string{"grep", "-n", "PATTERN", "FILE"}
-	rgLines := []string{"rg", "-n", "PATTERN", "FILE"}
 	grepPlain := []string{"grep", "PATTERN", "FILE"}
-	rgSymbol := []string{"rg", "-n", "SYMBOL", "FILE"}
-
-	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedSourceReadForms, func(*oar.GuardContext) []string { return admittedCalls(sedLines, catLines) })
-	oar.RegisterRecoveryProvider(gc, oar.KeySourceReadFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(sedLines, catLines) })
 
 	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedRangeReadForms, func(*oar.GuardContext) []string { return admittedCalls(sedLines, catLines) })
 	oar.RegisterRecoveryProvider(gc, oar.KeyRangeReadFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(sedLines, catLines) })
-
-	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedTextSearchForms, func(*oar.GuardContext) []string { return admittedCalls(grepLines, rgLines) })
-	oar.RegisterRecoveryProvider(gc, oar.KeyTextSearchFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(grepLines, rgLines) })
 
 	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedFileReadForms, func(*oar.GuardContext) []string { return admittedCalls(catFile, headFile, sedLines) })
 	oar.RegisterRecoveryProvider(gc, oar.KeyFileReadFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(catFile, headFile, sedLines) })
@@ -170,12 +146,6 @@ func registerReadFormRecoveryFacts(
 
 	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedLargeReadForms, func(*oar.GuardContext) []string { return admittedIDs(headFile, tailFile, sedLines, grepPlain) })
 	oar.RegisterRecoveryProvider(gc, oar.KeyLargeReadFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(headFile, tailFile, sedLines, grepPlain) })
-
-	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedReadAddressingForms, func(*oar.GuardContext) []string { return admittedCalls(rgSymbol, sedLines, headFile, tailFile) })
-	oar.RegisterRecoveryProvider(gc, oar.KeyReadSymbolCall, func(*oar.GuardContext) string { return admittedCall(rgSymbol...) })
-	oar.RegisterRecoveryProvider(gc, oar.KeyReadRangeCall, func(*oar.GuardContext) string { return admittedCall(sedLines...) })
-	oar.RegisterRecoveryProvider(gc, oar.KeyReadWindowCalls, func(*oar.GuardContext) []string { return admittedCalls(headFile, tailFile) })
-	oar.RegisterRecoveryProvider(gc, oar.KeyReadAddressingFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(rgSymbol, sedLines, headFile, tailFile) })
 }
 
 func registerSingleProgramReachFacts(
@@ -187,7 +157,7 @@ func registerSingleProgramReachFacts(
 ) {
 	callableAdmitted := cmdCallable && cmdFieldAdmitted
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandJqEditReachable, func(*oar.GuardContext) bool {
-		return cmdFieldAdmitted && request.ProgramInvocation(ctx, "jq-edit", "--path", "FILE", "--query", ".")
+		return cmdFieldAdmitted && request.ProgramInvocation(ctx, "yq", "-i", ".", "FILE")
 	})
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandGitConfigReachable, func(*oar.GuardContext) bool {
 		return callableAdmitted &&
@@ -201,11 +171,4 @@ func registerSingleProgramReachFacts(
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandSedReachable, func(*oar.GuardContext) bool {
 		return callableAdmitted && request.ProgramInvocation(ctx, "sed", "-n", "1,10p", "FILE")
 	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyCommandFindReachable, func(*oar.GuardContext) bool {
-		return callableAdmitted && request.ProgramInvocation(ctx, "find", ".", "-type", "f")
-	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyCommandGrepReachable, func(*oar.GuardContext) bool {
-		return callableAdmitted && request.ProgramInvocation(ctx, "grep", "-n", "PATTERN", "FILE")
-	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyCommandRepoMapReachable, func(*oar.GuardContext) bool { return callableAdmitted && request.ProgramInvocation(ctx, "repo-map") })
 }

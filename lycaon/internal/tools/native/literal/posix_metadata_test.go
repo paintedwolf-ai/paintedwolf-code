@@ -86,7 +86,7 @@ func TestStatDefaultIsGNUsDescription(t *testing.T) {
 	h.exec("", "stat", "link", "empty").expect(t, "stat link empty", want, "", 0)
 	seed(t, h.root, map[string]string{"two words": "x"})
 	testutil.FailErr(t, "time", os.Chtimes(filepath.Join(h.root, "two words"), fixtureTime, fixtureTime))
-	h.exec("", "stat", "two words").expect(t, "quoted name", describe("two words", "'two words'", "regular file"), "", 0)
+	h.exec("", "stat", "two words").expect(t, "name with a space", describe("two words", "two words", "regular file"), "", 0)
 	inputBound, err := paths.Bind(t.Context(), "input", false)
 	testutil.FailErr(t, "bind input", err)
 	inputStat, err := inputBound.Stat(false)

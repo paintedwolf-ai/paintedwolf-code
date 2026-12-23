@@ -58,8 +58,6 @@ var conditionConstraints = []interactions.AtomConstraint{
 	{Atom: "profile_command_network_egress", Implies: "profile_has_command", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
 	{Atom: "has_git", Implies: "has_any_git_root", Recipient: interactions.RecipientCoordinator, Source: srcGitFacts},
 	{Atom: "has_git", Implies: "has_any_git_root", Recipient: interactions.RecipientWorker, Source: srcGitFacts},
-	{Atom: "paintedwolf.command_loadable_without_schema", Implies: admittedProcessFieldsEmpty, Recipient: interactions.RecipientCoordinator, Source: srcLoaderOnly},
-	{Atom: "paintedwolf.command_loadable_without_schema", Implies: admittedProcessFieldsEmpty, Recipient: interactions.RecipientWorker, Source: srcLoaderOnly},
 	{Atom: mcpServerCodeAtom, Implies: mcpToolAtom, Recipient: interactions.RecipientCoordinator, Source: srcMCPCode},
 	{Atom: mcpServerCodeAtom, Implies: mcpToolAtom, Recipient: interactions.RecipientWorker, Source: srcMCPCode},
 	{Atom: mcpServerCodeAtom, Implies: mcpToolAtom, Recipient: unscopedRecipient, Source: srcMCPCode},
@@ -94,11 +92,6 @@ const (
 	srcMCPCode        = "oar/mcp_catalog.go and toolfeedback/block_plane.go:ApplyToolRejectObservations publish an MCP machine code only for an mcp_ tool"
 )
 
-const (
-	admittedProcessFieldsEmpty = "size(paintedwolf.admitted_process_capability_fields) == 0"
-	srcLoaderOnly              = "internal/tools/recovery_form_facts.go:registerCommandFormRecoveryFacts admits capability fields only when command accepts its command field, which a loader-only command without a schema does not"
-)
-
 const srcCommandEffects = "internal/prompts/reader_facts.go calls commandEffectFlags with offeredSet[command], which is required for every command effect"
 
 const srcGitFacts = "internal/session/readerfacts/resolver.go:gitFacts starts hasAnyGit at hasGit, so the any-root fact includes the primary root"
@@ -117,12 +110,11 @@ const (
 	srcOccurrenceRole = "occurrenceRecipient partitions occurrences by session_role; toolfeedback/block_plane.go:fillOccurrenceIdentity, " +
 		"session/policyfacts/service.go:FillSessionFacts (coordinator only), session/workercompletion/worker_summary.go and " +
 		"session/workeroutcomes/delivery_policy.go set the worker role exactly with worker_leg"
-	srcConfine               = "internal/session/policyfacts/oar_observe.go:ObserveConfine publishes execution facts only for an applied confinement"
-	srcMCPRejected           = "toolfeedback/block_plane.go:ApplyToolRejectObservations and oar/mcp_catalog.go:ObserveMCPStructuralPre set mcp_call_ok false on every rejection; only ObserveMCPStructuralPost (tool.post_invoke) publishes a successful call"
-	srcWorkerDeferredSchemas = "coordinator/promptloop/worker_tool_plan.go:deferredToolSchemas gives every deferred worker tool its provider schema, and turn_request.go:stampTurnToolSchemas stamps them on the request, so a worker never loads command without its schema"
-	srcDoomBlockPlane        = "the doom-loop counts come only from policyfacts (loopguard.ObserveDoomLoopRepeat in FormatDoomLoopReject, ObserveDeferredUnactivated); the block plane publishes none, and a policyfacts worker leg is unscoped"
-	srcDeferredSurface       = "session/policyfacts/oar_observe.go:DeferredUnactivatedCount is 0 without a turn surface, which only a coordinator turn records (coordinator/runtime.go:PromptTurnSurfaceID)"
-	srcDoomUnscoped          = "a rule reading only doom-loop counts fires on an unscoped occurrence only through policyfacts.FormatDoomLoopReject for a worker leg; the block plane without a session publishes no counts"
+	srcConfine         = "internal/session/policyfacts/oar_observe.go:ObserveConfine publishes execution facts only for an applied confinement"
+	srcMCPRejected     = "toolfeedback/block_plane.go:ApplyToolRejectObservations and oar/mcp_catalog.go:ObserveMCPStructuralPre set mcp_call_ok false on every rejection; only ObserveMCPStructuralPost (tool.post_invoke) publishes a successful call"
+	srcDoomBlockPlane  = "the doom-loop counts come only from policyfacts (loopguard.ObserveDoomLoopRepeat in FormatDoomLoopReject, ObserveDeferredUnactivated); the block plane publishes none, and a policyfacts worker leg is unscoped"
+	srcDeferredSurface = "session/policyfacts/oar_observe.go:DeferredUnactivatedCount is 0 without a turn surface, which only a coordinator turn records (coordinator/runtime.go:PromptTurnSurfaceID)"
+	srcDoomUnscoped    = "a rule reading only doom-loop counts fires on an unscoped occurrence only through policyfacts.FormatDoomLoopReject for a worker leg; the block plane without a session publishes no counts"
 	// Only the block plane evaluates occurrences without a session.
 	srcUnscopedWorkerLeg = "session/policyfacts/service.go:FillSessionFacts names every non-worker session coordinator, so a policyfacts occurrence without a role is a worker leg"
 )
@@ -418,7 +410,6 @@ func (g *oarCaseGenerator) derived(site interactions.ConditionSite, recipient st
 	}
 	anchor := g.producer.Anchor(site.ID)
 	if recipient == interactions.RecipientWorker {
-		c.Fixed = append(c.Fixed, casegen.FixedFacts(site.Atoms, logic, map[string]any{"paintedwolf.command_loadable_without_schema": false}, srcWorkerDeferredSchemas)...)
 		if anchor == oar.AnchorToolRejected {
 			c.Fixed = append(c.Fixed, casegen.FixedFacts(site.Atoms, logic, doomZeros, srcDoomBlockPlane)...)
 		}

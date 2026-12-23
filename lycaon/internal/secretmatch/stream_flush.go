@@ -67,13 +67,27 @@ func (s *streamScreen) flush(ctx context.Context, dst io.Writer, raw string, mas
 	if len(replacements) > 0 {
 		s.result.Redacted = true
 	}
-	if s.observe != nil {
+	if s.observe != nil || s.policy.TrackUncertainSuffix {
 		for _, r := range replacements {
 			in := MatchByteSpans(prefix, []Match{{Start: r.SourceStart, End: r.SourceEnd}})
 			out := MatchByteSpans(safe, []Match{{Start: r.Start, End: r.Start + r.Length}})
 			if len(in) == 1 && len(out) == 1 {
-				if err := s.observe(ctx, StreamSpan{InputStart: s.emit - s.inputOrigin + int64(in[0].Start), InputEnd: s.emit - s.inputOrigin + int64(in[0].End), OutputStart: outputStart + int64(out[0].Start), OutputEnd: outputStart + int64(out[0].End)}); err != nil {
-					return err
+				span := StreamSpan{
+					InputStart:  s.emit - s.inputOrigin + int64(in[0].Start),
+					InputEnd:    s.emit - s.inputOrigin + int64(in[0].End),
+					OutputStart: outputStart + int64(out[0].Start),
+					OutputEnd:   outputStart + int64(out[0].End),
+				}
+				if s.observe != nil {
+					if err := s.observe(ctx, span); err != nil {
+						return err
+					}
+				}
+				if s.policy.TrackUncertainSuffix {
+					if err := s.memory.take(64); err != nil {
+						return err
+					}
+					s.recentSpans = append(s.recentSpans, span)
 				}
 			}
 		}

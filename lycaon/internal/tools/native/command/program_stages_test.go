@@ -242,3 +242,11 @@ func TestFloorRefusalOnAHeldStageSignals(t *testing.T) {
 	}
 	awaitSignal(t, signal)
 }
+
+// HoldStageForRefusal attaches the same stage lease used by the tracker tests
+// to a composed evaluator. The caller decides when the kernel reports denial.
+func HoldStageForRefusal(ctx context.Context) func() {
+	lease := &stageLease{}
+	attachProgramStage(ctx, confinedStage(lease))
+	return func() { lease.refuse("/dev/bpf0") }
+}

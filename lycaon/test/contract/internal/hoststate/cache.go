@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -176,6 +177,14 @@ func hasAnyMethods(t reflect.Type) bool {
 	return false
 }
 
+func hostValue(v reflect.Value) (hostsyntax.Value, bool) {
+	if !v.CanInterface() {
+		return nil, false
+	}
+	encoded, ok := v.Interface().(hostsyntax.Value)
+	return encoded, ok
+}
+
 func hashAdmittedValue(h hash.Hash, v reflect.Value, seen map[ptrVisit]bool) error {
 	if !v.IsValid() {
 		_, _ = h.Write([]byte{'N'})
@@ -190,6 +199,13 @@ func hashAdmittedValue(h hash.Hash, v reflect.Value, seen map[ptrVisit]bool) err
 	}
 
 	typ := v.Type()
+	if encoded, ok := hostValue(v); ok {
+		// Templates read a host-encoded value only as its text.
+		_, _ = h.Write([]byte{'H'})
+		writeHashString(h, string(encoded.Grammar()))
+		writeHashString(h, encoded.String())
+		return nil
+	}
 	if hasAnyMethods(typ) {
 		return fmt.Errorf("%w: type %s defines methods", ErrUncacheableRenderInput, typ)
 	}

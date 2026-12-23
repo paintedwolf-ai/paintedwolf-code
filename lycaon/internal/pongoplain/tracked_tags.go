@@ -2,6 +2,7 @@ package pongoplain
 
 import (
 	"fmt"
+	"reflect"
 
 	"github.com/flosch/pongo2/v6"
 )
@@ -25,6 +26,12 @@ func installTrackedControlTags() {
 		if err := pongo2.ReplaceTag(entry.name, entry.parser); err != nil {
 			panic(fmt.Sprintf("pongoplain: install tracked %s tag: %v", entry.name, err))
 		}
+	}
+	if err := pongo2.RegisterTag(emitTagName, parseTrackedEmitTag); err != nil {
+		panic(fmt.Sprintf("pongoplain: register %s tag: %v", emitTagName, err))
+	}
+	if err := pongo2.ReplaceFilter("join", filterJoinPreservingProv); err != nil {
+		panic(fmt.Sprintf("pongoplain: install tracked join filter: %v", err))
 	}
 }
 
@@ -52,9 +59,13 @@ func (node *trackedIfNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.T
 	if rec != nil && isAtomReplay(ctx) {
 		rec = nil
 	}
+	evalCtx := ctx
+	if state.provActive {
+		evalCtx = plainExecutionContext(state, ctx)
+	}
 	for i, condition := range node.conditions {
 		state.step()
-		result, err := condition.Evaluate(ctx)
+		result, err := condition.Evaluate(evalCtx)
 		if err != nil {
 			return err
 		}
@@ -190,6 +201,10 @@ func (node *trackedForNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.
 		return err
 	}
 
+	sorted := node.sorted
+	if !sorted && obj.Interface() != nil && reflect.TypeOf(obj.Interface()).Kind() == reflect.Map {
+		sorted = true
+	}
 	entered := false
 	obj.IterateOrder(func(idx, count int, key, value *pongo2.Value) bool {
 		state.step()
@@ -221,7 +236,7 @@ func (node *trackedForNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.
 				forError = execErr
 			}
 		}
-	}, node.reversed, node.sorted)
+	}, node.reversed, sorted)
 
 	if rec != nil {
 		rec.record(node.forSite.filename, node.forSite.line, node.forSite.col, BranchFor, entered)

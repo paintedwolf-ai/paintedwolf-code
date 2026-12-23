@@ -1,0 +1,29 @@
+spec_version: "1.0"
+id: SCRATCH_EXPORT_PROVENANCE_MISMATCH
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - fetch_url
+    - web_search
+    - terminal_snapshot
+    - page_snapshot
+    - verify
+    - command_output
+    - terminal_read
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SCRATCH_EXPORT_PROVENANCE_MISMATCH"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:scratch_export
+message: Scratch export custody metadata did not match the published file.
+what: The host detected a provenance or identity mismatch while verifying the scratch artifact.
+cause: The staged or published file version changed unexpectedly or lacked required custody metadata.
+why: Strict provenance binding prevents silent substitution and preserves external-content trust boundaries.
+fix: Use any preserved inline result without trusting the mismatched file as verified source evidence, and do not re-run a consuming or side-effecting operation.
+instead: Use the preserved inline result and do not trust the mismatched file
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      profile: coordinator
+      tool: fetch_url
