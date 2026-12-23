@@ -89,7 +89,7 @@ func TestConfirmFindsEveryChangeOnDisk(t *testing.T) {
 			testutil.FailErr(t, "change the tree", tc.change(root))
 			got, err := evidence.Confirm(t.Context(), root)
 			testutil.FailErr(t, "confirm", err)
-			if !slices.Equal(got, tc.want) && (name != "renamed folder" || !slices.Contains(got, "a")) {
+			if !slices.Equal(got, tc.want) {
 				t.Fatalf("changed = %v, want %v", got, tc.want)
 			}
 		})
