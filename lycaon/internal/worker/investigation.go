@@ -78,8 +78,7 @@ func (s *SQLStore) guardInvestigation(ctx context.Context, task api.WorkerTask, 
 			return workspace.ErrStale
 		}
 	} else {
-		var current string
-		err := tx.QueryRowContext(ctx, investigationResult, task.ID, task.Attempt).Scan(&current)
+		current, err := look.GetSettledAttemptResultID(ctx, db.GetSettledAttemptResultIDParams{WorkerJobID: task.ID, Attempt: int64(task.Attempt)})
 		if err != nil || result != current || row.Status != string(api.WorkerStatusComplete) {
 			return workspace.ErrStale
 		}
@@ -89,12 +88,6 @@ func (s *SQLStore) guardInvestigation(ctx context.Context, task api.WorkerTask, 
 	}
 	return publish()
 }
-
-// The assignment and successful attempt own settlement. Round cards are
-// optional projections and may not have been created when delivery is lost.
-const investigationResult = `SELECT r.id FROM worker_results r JOIN worker_attempts a
- ON a.id=r.worker_attempt_id AND a.worker_job_id=r.worker_job_id
- WHERE r.worker_job_id=? AND r.status='complete' AND a.attempt=? AND a.status='succeeded'`
 
 func (q *investigationAssignments) InvestigationTasks(ctx context.Context, project, parent string) ([]api.WorkerTask, error) {
 	if q == nil || q.store == nil {
@@ -110,8 +103,8 @@ func (q *investigationAssignments) InvestigationTasks(ctx context.Context, proje
 			continue
 		}
 		if t.Status == api.WorkerStatusComplete {
-			var id string
-			if err := q.store.db.QueryRowContext(ctx, investigationResult, t.ID, t.Attempt).Scan(&id); err != nil || id == "" || t.ResultHandle != "" && t.ResultHandle != id {
+			id, err := q.store.queries.GetSettledAttemptResultID(ctx, db.GetSettledAttemptResultIDParams{WorkerJobID: t.ID, Attempt: int64(t.Attempt)})
+			if err != nil || id == "" || t.ResultHandle != "" && t.ResultHandle != id {
 				continue
 			}
 			t.ResultHandle = id
