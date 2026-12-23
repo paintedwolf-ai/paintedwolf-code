@@ -26,12 +26,12 @@ SELECT
           AND (
               (r.checkpoint_id != '' AND res.id IS NOT NULL AND COALESCE(d.change_state, '') IN (
                   -- codegen:ChangeState.unsettled:start
-                  ''
+                  '', 'shelved'
                   -- codegen:ChangeState.unsettled:end
               ))
               OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') IN (
                   -- codegen:WorkerMergeStatus.in_flight:start
-                  ''
+                  'pending', 'applying', 'rebasing'
                   -- codegen:WorkerMergeStatus.in_flight:end
               ))
           )
@@ -44,7 +44,7 @@ SELECT
                     WHEN COALESCE(d.change_state, '') = 'shelved' THEN 'shelved'
                     WHEN COALESCE(d.change_state, '') = 'rejected' OR COALESCE(rj.merge_status, '') IN (
                         -- codegen:WorkerMergeStatus.refused:start
-                        ''
+                        'orphaned', 'rejected'
                         -- codegen:WorkerMergeStatus.refused:end
                     ) THEN 'rejected'
                     ELSE 'open'
@@ -52,7 +52,7 @@ SELECT
             WHEN COALESCE(rj.merge_status, '') = 'merged' THEN 'landed'
             WHEN COALESCE(rj.merge_status, '') IN (
                 -- codegen:WorkerMergeStatus.refused:start
-                ''
+                'orphaned', 'rejected'
                 -- codegen:WorkerMergeStatus.refused:end
             ) THEN 'rejected'
             ELSE 'open'

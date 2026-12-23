@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -320,9 +319,7 @@ func LatestSettledWorkerRounds(rounds []WorkerRoundFact) []SettledWorkerRound {
 }
 
 func isWatchSettledRound(r WorkerRoundFact) bool {
-	switch r.JobStatus {
-	case api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
-	default:
+	if !r.JobStatus.IsTerminal() {
 		return false
 	}
 	if strings.TrimSpace(r.WorkerRecordID) != "" {
@@ -338,34 +335,17 @@ func roundOutcomeFacts(r WorkerRoundFact) (
 	nextRefused api.WorkerRoundNextRefused,
 	summary string,
 ) {
-	nextRound = r.NextRound
-	nextRefused = r.NextRefused
-	if r.Result != nil {
-		if nextRound == 0 && r.Result.NextRound > 0 {
-			nextRound = r.Result.NextRound
-		}
-		if nextRefused == "" && r.Result.NextRefused != "" {
-			nextRefused = r.Result.NextRefused
-		}
-		summary = strings.TrimSpace(r.Result.Summary)
-		status = api.WorkerSummaryStatus(strings.TrimSpace(r.Result.Status))
-		if r.Result.CompletionReport != nil {
-			legStatus = string(r.Result.CompletionReport.LegStatus)
-		}
-		if status == "" && legStatus != "" {
-			status = api.WorkerSummaryStatus(workercloseout.StateFromLegStatus(legStatus))
-		}
-	}
+	facts := factsFromResult(r.JobStatus, r.Result).withRound(r.NextRound, r.NextRefused)
+	status = facts.status
 	switch r.JobStatus {
 	case api.WorkerStatusFailed:
 		status = api.WorkerSummaryStatusFailed
 	case api.WorkerStatusCanceled:
 		status = api.WorkerSummaryStatusCanceled
-	case api.WorkerStatusComplete:
-		if status == "" {
-			status = api.WorkerSummaryStatusComplete
-		}
-	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
+	case api.WorkerStatusComplete, api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
 	}
-	return status, legStatus, nextRound, nextRefused, summary
+	if r.Result != nil {
+		summary = strings.TrimSpace(r.Result.Summary)
+	}
+	return status, facts.legStatus, facts.nextRound, facts.nextRefused, summary
 }

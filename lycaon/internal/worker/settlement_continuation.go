@@ -191,9 +191,9 @@ func (s *SQLStore) settleWorkerRoundTx(
 		}); err != nil {
 			return settlementOutcome{}, err
 		}
-		// Only the coordinator's own stop records a stop request, so it already
-		// knows how this round ended. A refused instruction is news to it.
-		if facts.JobCanceled && facts.StopRequested && decision.Refused == "" {
+		// The coordinator knows how a round it stopped itself ended. A refused
+		// instruction is news to it.
+		if facts.JobCanceled && w.StoppedByCoordinator != 0 && decision.Refused == "" {
 			if _, err := q.AccountWorkerResultsByJob(ctx, db.AccountWorkerResultsByJobParams{
 				OperationID: "settlement:" + jobID + ":stopped", AccountedAt: db.NullString(completedAt), JobID: jobID,
 			}); err != nil {
@@ -230,14 +230,10 @@ func (s *SQLStore) settleWorkerRoundTx(
 	if strings.TrimSpace(roundRow.ReviewSubjectJson) != "" {
 		reviewSubject = json.RawMessage(roundRow.ReviewSubjectJson)
 	}
-	target := string(nextTask.ExecutionTarget)
-	if target == "" {
-		target = roundRow.ExecutionTarget
-	}
 	receipt, err := s.records.AdmitRoundTx(ctx, tx, hostActor, "settlement:"+jobID, w.ID, workerrecords.RoundSpec{
 		JobID:           nextJobID,
 		StartedBy:       decision.StartedBy,
-		ExecutionTarget: target,
+		ExecutionTarget: string(nextTask.ExecutionTarget),
 		ReviewSubject:   reviewSubject,
 	})
 	if err != nil {
@@ -259,10 +255,6 @@ func buildContinuationTask(settled *api.WorkerTask, nextJobID string) api.Worker
 		cp.Paths = append([]string(nil), settled.Scope.Paths...)
 		scopeCopy = &cp
 	}
-	target := settled.ExecutionTarget
-	if target == "" {
-		target = api.ExecutionTargetLocal
-	}
 	next := api.WorkerTask{
 		ID:              nextJobID,
 		ProjectID:       settled.ProjectID,
@@ -275,7 +267,7 @@ func buildContinuationTask(settled *api.WorkerTask, nextJobID string) api.Worker
 		WorkflowRunID:   settled.WorkflowRunID,
 		WorkflowPhase:   settled.WorkflowPhase,
 		WorkflowWorkID:  settled.WorkflowWorkID,
-		ExecutionTarget: target,
+		ExecutionTarget: settled.ExecutionTarget,
 		RunnerID:        settled.RunnerID,
 		AgentType:       settled.AgentType,
 		Status:          api.WorkerStatusPending,

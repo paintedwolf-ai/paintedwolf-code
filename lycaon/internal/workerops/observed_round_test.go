@@ -22,13 +22,14 @@ type observedChain struct {
 	records *workerrecords.Store
 	svc     *workerops.Service
 	coord   workerrecords.Actor
+	child   workerrecords.Actor
 	worker  string
 }
 
 func newObservedChain(t *testing.T) *observedChain {
 	t.Helper()
-	_, q, records, svc, coord, _, workerID := newOrderedFixture(t)
-	c := &observedChain{queue: q, records: records, svc: svc, coord: coord, worker: workerID}
+	_, q, records, svc, coord, child, workerID := newOrderedFixture(t)
+	c := &observedChain{queue: q, records: records, svc: svc, coord: coord, child: child, worker: workerID}
 	c.admit(t, "job-1")
 	return c
 }
@@ -53,14 +54,22 @@ func (c *observedChain) admit(t *testing.T, jobID string) {
 	testutil.FailErr(t, "admit "+jobID, err)
 }
 
-// settle completes the running round; a partial leg makes settlement admit the
-// next one.
+// settle has the worker read its instructions and complete its running round,
+// then delivers the outcome. A partial leg makes settlement admit the next one.
 func (c *observedChain) settle(t *testing.T, leg api.CompletionLegStatus) {
 	t.Helper()
 	claimed, err := c.queue.ClaimNext(t.Context(), worker.ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(t, "claim", err)
+	msgs, err := c.records.History(t.Context(), c.coord, c.worker, 0, 20)
+	testutil.FailErr(t, "history", err)
+	refs := make([]workerrecords.MessageRef, 0, len(msgs))
+	for _, m := range msgs {
+		refs = append(refs, workerrecords.MessageRef{WorkerID: c.worker, Seq: m.Seq})
+	}
+	_, err = c.records.RecordReads(t.Context(), c.child, refs, workerrecords.ReadSourcePresented, "resp-"+claimed.ID)
+	testutil.FailErr(t, "read instructions", err)
 	committed, err := c.queue.Complete(t.Context(), claimed, api.WorkerResult{
 		Status:           string(api.WorkerSummaryStatusComplete),
 		Provenance:       api.WorkerResultProvenanceCompleteLeg,
@@ -70,6 +79,7 @@ func (c *observedChain) settle(t *testing.T, leg api.CompletionLegStatus) {
 	if !committed {
 		t.Fatal("completion did not commit")
 	}
+	testutil.FailErr(t, "deliver outcome", c.queue.MarkOutcomeDelivered(t.Context(), claimed.ID))
 }
 
 func (c *observedChain) instruct(ctx context.Context, observed int64, agent string, enqueue workerops.Enqueuer) (workerops.Receipt, error) {

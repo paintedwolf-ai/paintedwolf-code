@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -83,7 +84,7 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 
 	for _, wc := range workerCases {
 		view := workerstate.Derive(wc.facts)
-		for _, change := range workerstate.AllResultChanges() {
+		for _, change := range workerstate.AllResultChangeValues() {
 			for _, inFlight := range []bool{false, true} {
 				if inFlight && change != workerstate.ResultChangeOpen && change != workerstate.ResultChangeShelved {
 					continue
@@ -110,7 +111,7 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 						ResultFacts:   rf,
 					}
 					var reject *toolrejection.ToolReject
-					if !errors.As(worker.ToolRejectFromError(ot.tool, "parser-fix", "", ref, "result-1"), &reject) || reject.Code != "RESULT_CHANGES_NOT_ADMITTED" {
+					if !errors.As(worker.ToolRejectFromError(ot.tool, "parser-fix", "", ref, "result-1"), &reject) || reject.Code != policycode.ResultChangesNotAdmitted {
 						t.Fatalf("state=%s change=%s inFlight=%v op=%s: producer did not emit RESULT_CHANGES_NOT_ADMITTED: %v", view.State, change, inFlight, ot.op, reject)
 					}
 					obs := harness.ObserveRejectedTool(ctx, coordCell, ot.tool, map[string]any{"overlay_id": "result-1"}, reject)

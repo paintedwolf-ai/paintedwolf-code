@@ -48,12 +48,15 @@ func (m *Service) PromptWorker(ctx context.Context, id, jobID, assignment string
 	return resp, err
 }
 
+// PromptWorkerContinuation runs a continuation round's turn. The host opens it
+// with text; without any, the turn continues the child's history.
 func (m *Service) PromptWorkerContinuation(ctx context.Context, id, jobID, text string) (*promptresult.Result, error) {
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
 	jobID = strings.TrimSpace(jobID)
-	in := promptinput.Input{Text: text, WorkerJobID: jobID}
+	in := promptinput.Input{TurnKind: turnkind.User, Text: text, WorkerJobID: jobID}
 	if strings.TrimSpace(text) != "" {
+		in.TurnKind = turnkind.HostSignal
 		in.HostSignal = &promptinput.HostSignal{
 			Kind: api.MessageKindWorkerContinuation,
 			ID:   "worker_continuation:" + jobID,

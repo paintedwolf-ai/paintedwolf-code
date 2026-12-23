@@ -5610,6 +5610,8 @@ CREATE TABLE workers (
     results_ahead INTEGER NOT NULL DEFAULT 8 CHECK (results_ahead >= 0),
     stop_requested_at TEXT,
     stop_requested_seq INTEGER CHECK (stop_requested_seq IS NULL OR stop_requested_seq >= 0),
+    -- Whether the coordinator asked for the recorded stop itself.
+    stopped_by_coordinator INTEGER NOT NULL DEFAULT 0 CHECK (stopped_by_coordinator IN (0, 1)),
     UNIQUE (session_id, name),
     CHECK ((closed_at IS NULL) = (closed_reason = '')),
     CHECK ((leg_id IS NULL) OR (delegation_id IS NOT NULL)),
@@ -5671,11 +5673,18 @@ CREATE TABLE worker_rounds (
     -- The worker's standing brief when the round was admitted, after any change the admission made.
     brief TEXT NOT NULL DEFAULT '',
     -- What caused this round to start: dispatch, instruction, or continuation.
-    started_by TEXT NOT NULL DEFAULT 'dispatch' CHECK (started_by IN ('dispatch', 'instruction', 'continuation')),
+    started_by TEXT NOT NULL DEFAULT 'dispatch' CHECK (started_by IN (
+        -- values:pkg/api.WorkerRoundStartedBy
+        'dispatch', 'instruction', 'continuation'
+    )),
     -- The round ordinal admitted in this round's settlement; NULL when none was admitted.
     next_round INTEGER,
     -- Why a next round called for at settlement was not admitted; '' when none was refused.
-    next_refused TEXT NOT NULL DEFAULT '' CHECK (next_refused IN ('', 'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap')),
+    next_refused TEXT NOT NULL DEFAULT '' CHECK (next_refused IN ('',
+        -- codegen:WorkerRoundNextRefused:start
+        'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap'
+        -- codegen:WorkerRoundNextRefused:end
+    )),
     PRIMARY KEY (worker_id, ordinal),
     CHECK (settled_at IS NOT NULL OR checkpoint_id = ''),
     CHECK ((instruction_first_seq IS NULL) = (instruction_last_seq IS NULL)),
@@ -5745,7 +5754,10 @@ BEGIN SELECT RAISE(ABORT, 'worker message replies are immutable'); END;
 CREATE TABLE worker_reply_requests (
     worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     seq INTEGER NOT NULL CHECK (seq > 0),
-    state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'answered', 'ended')),
+    state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN (
+        -- values:pkg/api.WorkerReplyState
+        'waiting', 'answered', 'ended'
+    )),
     closed_by TEXT NOT NULL DEFAULT '',
     closed_at TEXT,
     answer_seq INTEGER,
@@ -5773,7 +5785,10 @@ CREATE TABLE worker_message_reads (
     seq INTEGER NOT NULL CHECK (seq > 0),
     reader_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     read_at TEXT NOT NULL CHECK (read_at != ''),
-    source TEXT NOT NULL CHECK (source IN ('presented', 'query')),
+    source TEXT NOT NULL CHECK (source IN (
+        -- values:internal/workerrecords.ReadSource
+        'presented', 'query'
+    )),
     ref TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (worker_id, seq, reader_session_id),
     FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE
@@ -5801,7 +5816,10 @@ CREATE TABLE worker_message_blocks (
     worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     seq INTEGER NOT NULL CHECK (seq > 0),
     reader_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    reason TEXT NOT NULL CHECK (reason IN ('screened')),
+    reason TEXT NOT NULL CHECK (reason IN (
+        -- values:internal/workerrecords.BlockReason
+        'screened'
+    )),
     at TEXT NOT NULL CHECK (at != ''),
     PRIMARY KEY (worker_id, seq, reader_session_id),
     FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE
@@ -5925,7 +5943,11 @@ SELECT
           AND r.settled_at IS NOT NULL
           AND (
               r.checkpoint_id != ''
-              OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('', 'aborted'))
+              OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('',
+                  -- codegen:WorkerMergeStatus=aborted:start
+                  'aborted'
+                  -- codegen:WorkerMergeStatus=aborted:end
+              ))
           )
         ORDER BY r.ordinal DESC
         LIMIT 1
@@ -6065,12 +6087,13 @@ BEGIN
     WHERE id = NEW.session_id;
 END;
 
-CREATE TRIGGER worker_parent_gen_workers_update AFTER UPDATE OF closed_at, child_session_id, results_ahead, stop_requested_at, stop_requested_seq ON workers
+CREATE TRIGGER worker_parent_gen_workers_update AFTER UPDATE OF closed_at, child_session_id, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator ON workers
 WHEN OLD.closed_at IS NOT NEW.closed_at
   OR OLD.child_session_id IS NOT NEW.child_session_id
   OR OLD.results_ahead IS NOT NEW.results_ahead
   OR OLD.stop_requested_at IS NOT NEW.stop_requested_at
   OR OLD.stop_requested_seq IS NOT NEW.stop_requested_seq
+  OR OLD.stopped_by_coordinator IS NOT NEW.stopped_by_coordinator
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = NEW.session_id;

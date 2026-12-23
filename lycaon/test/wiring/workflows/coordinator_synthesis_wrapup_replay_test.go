@@ -126,9 +126,9 @@ func wrapupReplayRounds(history []api.Message, pendingOverlays []string) []worke
 			settled = false
 		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusOpen:
 		}
-		var legStatus string
+		var legStatus api.CompletionLegStatus
 		if env, ok := workercompletion.ParseMessageEnvelope(msg); ok {
-			legStatus = env.Report.LegStatus
+			legStatus = api.CompletionLegStatus(env.Report.LegStatus)
 		}
 		fact := workeroutcomes.WorkerRoundFact{
 			WorkerRecordID: ws.WorkerRecordID,

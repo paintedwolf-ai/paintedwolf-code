@@ -56,7 +56,8 @@ func (w *wakeCounter) bridge() *worker.SessionOutcomeBridge {
 
 // Every outcome-projection method wakes the parent coordinator once for an
 // outcome the parent must react to, and never for one it initiated or that is
-// still in flight. A delegated leg wakes through the leg channel.
+// still in flight. A delegated leg wakes through the leg channel, and a stopped
+// worker wakes neither.
 func TestOutcomeProjectionNudgesOnEveryMethod(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -76,8 +77,12 @@ func TestOutcomeProjectionNudgesOnEveryMethod(t *testing.T) {
 		}
 		leg := &wakeCounter{legID: "leg-1"}
 		testutil.FailErr(t, "leg OnWorkerComplete "+string(status), leg.bridge().OnWorkerComplete(ctx, "job-1", api.WorkerResult{Status: string(status)}))
-		if leg.legWakes.Load() != 1 || leg.afterTerm.Load() != 0 {
-			t.Errorf("leg OnWorkerComplete(%s) leg wakes %d, coordinator wakes %d; want 1 and 0", status, leg.legWakes.Load(), leg.afterTerm.Load())
+		wantLeg := int32(1)
+		if status == api.WorkerSummaryStatusCanceled {
+			wantLeg = 0
+		}
+		if leg.legWakes.Load() != wantLeg || leg.afterTerm.Load() != 0 {
+			t.Errorf("leg OnWorkerComplete(%s) leg wakes %d, coordinator wakes %d; want %d and 0", status, leg.legWakes.Load(), leg.afterTerm.Load(), wantLeg)
 		}
 	}
 	failed := &wakeCounter{}

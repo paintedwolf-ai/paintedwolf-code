@@ -41,7 +41,7 @@ func (s *MergeService) recordPromoteOutput(sessionID, jobID string, out *api.Wor
 	if s == nil || out == nil {
 		return
 	}
-	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
+	if out.Status.IsAvailable() {
 		s.reviews.replace(jobID, nil)
 	}
 	if s.Reconcile == nil {
@@ -51,7 +51,7 @@ func (s *MergeService) recordPromoteOutput(sessionID, jobID string, out *api.Wor
 		s.Reconcile.RecordPromotePathStatus(sessionID, jobID, rows)
 	}
 	s.Reconcile.RecordOverlayPreviewSummary(sessionID, jobID, out)
-	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
+	if out.Status.IsAvailable() {
 		s.Reconcile.ClearPromotePathStatus(sessionID, jobID)
 	}
 }
@@ -431,25 +431,26 @@ func (s *MergeService) checkRejectedAncestor(ctx context.Context, task *api.Work
 		if ancJobID, rejected, err := s.Store.RejectedCheckpointAncestor(ctx, task.ParentSessionID, ancestor.CheckpointID); err != nil {
 			return err
 		} else if rejected {
-			return s.reject(ctx, policycode.OverlayParentRejected, map[string]any{
-				"job_id":          task.ID,
-				"overlay_id":      task.ID,
-				"base_overlay_id": ancJobID,
-			})
+			return s.rejectForParent(ctx, task.ID, ancJobID)
 		}
 	}
 	if s.Queue != nil && strings.TrimSpace(ancestor.TaskID) != "" {
 		if ancTask, ok := s.Queue.Get(ancestor.TaskID); ok && ancTask != nil {
-			if ancTask.MergeStatus == api.WorkerMergeStatusRejected || ancTask.MergeStatus == api.WorkerMergeStatusOrphaned {
-				return s.reject(ctx, policycode.OverlayParentRejected, map[string]any{
-					"job_id":          task.ID,
-					"overlay_id":      task.ID,
-					"base_overlay_id": ancTask.ID,
-				})
+			if ancTask.MergeStatus.IsRefused() {
+				return s.rejectForParent(ctx, task.ID, ancTask.ID)
 			}
 		}
 	}
 	return nil
+}
+
+// rejectForParent names both results by handle, the form other calls accept.
+func (s *MergeService) rejectForParent(ctx context.Context, jobID, parentJobID string) error {
+	data := map[string]any{"job_id": jobID}
+	if parent := overlayHandles(ctx, s.Names, []string{parentJobID}); len(parent) > 0 {
+		data["base_overlay_id"] = parent[0]
+	}
+	return s.reject(ctx, policycode.OverlayParentRejected, data)
 }
 
 func (s *MergeService) stackedPromotionPlan(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter) (*recovery.StackedPromotionPlan, *recovery.Coordinator, error) {

@@ -9,6 +9,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -210,21 +211,7 @@ func followingRoundJobID(ctx context.Context, b *serveBuilder, jobID string) (st
 	if b == nil || b.storage.Database == nil {
 		return "", nil
 	}
-	var next string
-	err := b.storage.Database.QueryRowContext(ctx, `WITH RECURSIVE following(worker_id, next_round) AS (
-			SELECT worker_id, next_round FROM worker_rounds WHERE job_id = ?
-			UNION ALL
-			SELECT r.worker_id, r.next_round
-			FROM following f
-			JOIN worker_rounds r ON r.worker_id = f.worker_id AND r.ordinal = f.next_round
-			JOIN worker_jobs j ON j.id = r.job_id
-			WHERE j.status IN ('complete', 'failed', 'canceled')
-		)
-		SELECT r.job_id
-		FROM following f
-		JOIN worker_rounds r ON r.worker_id = f.worker_id AND r.ordinal = f.next_round
-		JOIN worker_jobs j ON j.id = r.job_id
-		WHERE j.status NOT IN ('complete', 'failed', 'canceled')`, strings.TrimSpace(jobID)).Scan(&next)
+	next, err := db.New(b.storage.Database).GetFollowingUnfinishedRoundJob(ctx, strings.TrimSpace(jobID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

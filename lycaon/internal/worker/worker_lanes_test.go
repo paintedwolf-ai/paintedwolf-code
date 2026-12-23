@@ -765,6 +765,8 @@ func (f *retainedLaneFixture) completeRound(t *testing.T, task *api.WorkerTask) 
 	if err != nil || !won {
 		t.Fatalf("complete %s: won=%v err=%v", task.ID, won, err)
 	}
+	// The worker's next round starts once the coordinator has this outcome.
+	testutil.FailErr(t, "deliver outcome "+task.ID, f.queue.MarkOutcomeDelivered(t.Context(), task.ID))
 	done, ok := f.queue.Get(task.ID)
 	if !ok || done == nil {
 		t.Fatalf("completed task %s missing", task.ID)

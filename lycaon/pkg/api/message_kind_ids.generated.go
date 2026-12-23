@@ -200,6 +200,7 @@ var messageKindHostTurnOrigin = map[MessageKind]string{
 	MessageKindHostNudge:           "grounding_retry",
 	MessageKindStandingWatchPrompt: "loop_wake",
 	MessageKindHostLoopWake:        "loop_wake",
+	MessageKindWorkerContinuation:  "worker",
 }
 
 // HostTurnOrigin returns the TurnOrigin of a host turn opened with kind k,

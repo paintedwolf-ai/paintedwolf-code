@@ -486,7 +486,7 @@ func resultChangeState(hasCheckpoint bool, state string) workerstate.ResultChang
 	if !hasCheckpoint {
 		return workerstate.ResultChangeNone
 	}
-	for _, change := range workerstate.AllResultChanges() {
+	for _, change := range workerstate.AllResultChangeValues() {
 		if string(change) == state {
 			return change
 		}

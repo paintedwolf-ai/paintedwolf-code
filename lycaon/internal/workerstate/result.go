@@ -1,27 +1,5 @@
 package workerstate
 
-// ResultChange is the disposition of a result's file changes.
-type ResultChange string
-
-const (
-	ResultChangeNone     ResultChange = "none"
-	ResultChangeOpen     ResultChange = "open"
-	ResultChangeLanded   ResultChange = "landed"
-	ResultChangeRejected ResultChange = "rejected"
-	ResultChangeShelved  ResultChange = "shelved"
-)
-
-// AllResultChanges returns every ResultChange value in canonical order.
-func AllResultChanges() []ResultChange {
-	return []ResultChange{
-		ResultChangeNone,
-		ResultChangeOpen,
-		ResultChangeLanded,
-		ResultChangeRejected,
-		ResultChangeShelved,
-	}
-}
-
 // ResultFacts are the host facts one result's admitted operations derive from.
 type ResultFacts struct {
 	// Settled is true when the result's round has settled.

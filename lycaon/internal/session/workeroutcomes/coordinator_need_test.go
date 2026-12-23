@@ -141,8 +141,7 @@ func (f *fakeCycleLedger) Get(id string) (*api.WorkerTask, bool) {
 }
 
 // I23 & I29: Write-worker wake decision filters out the worker's own next round
-// without changing ParentSessionWorkerCycleIdle; continuing parts do not wake
-// or trigger pending-overlay reminders.
+// without changing ParentSessionWorkerCycleIdle; continuing parts do not wake.
 func TestShouldNudgeFiltersOwnNextRoundAndSkipsContinuingParts(t *testing.T) {
 	ctx := context.Background()
 	writeScope := &api.TaskScope{Mode: api.TaskScopeModeWrite}
@@ -222,12 +221,9 @@ func TestShouldNudgeFiltersOwnNextRoundAndSkipsContinuingParts(t *testing.T) {
 
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{Workers: ledger})
 
-	// Continuing write part must not wake and must not make overlay promote due.
+	// Continuing write part must not wake.
 	if state.ShouldNudge(ctx, "parent-1", "p1", "write-part") {
 		t.Fatal("continuing write part with next_round must not wake coordinator")
-	}
-	if state.HasWakeablePendingOverlay(ctx, &api.Session{ID: "parent-1", ProjectID: "p1"}) {
-		t.Fatal("continuing write part's pending overlay must not trigger overlay-promote wake")
 	}
 	// Continuing read part must not wake.
 	if state.ShouldNudge(ctx, "parent-1", "p1", "read-part") {
