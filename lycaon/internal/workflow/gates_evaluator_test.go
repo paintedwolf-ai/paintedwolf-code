@@ -87,11 +87,10 @@ func TestRegistryGateEvaluatorCompoundCompleteWhen(t *testing.T) {
 	}
 }
 
-func TestCollectFailedLeavesUnknownIgnored(t *testing.T) {
-	reg := conditions.NewRegistry()
-	ec := conditions.EvalContext{}
-	failed, err := collectFailedLeaves(reg, ec, []string{"missing_leaf"})
-	testutil.FailErr(t, "collectFailedLeaves failed", err)
+func TestUnregisteredGateIsUnmet(t *testing.T) {
+	leaves := evaluateLeaves(conditions.NewRegistry(), conditions.EvalContext{}, []string{"missing_leaf"})
+	failed, err := failedLeaves(leaves)
+	testutil.FailErr(t, "evaluate an unregistered gate", err)
 	if len(failed) != 1 || failed[0] != "missing_leaf" {
 		t.Fatalf("failed = %v", failed)
 	}
