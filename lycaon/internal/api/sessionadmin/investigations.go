@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -89,16 +90,22 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 			return err
 		}
 		sess, err := s.SessionStore.Get(ctx, task.ChildSessionID)
-		if err != nil || sess == nil || sess.ProjectID != parent.ProjectID || sess.ParentSessionID != parent.ID || sess.OwnerPersonID != parent.OwnerPersonID {
+		if err != nil && !errors.Is(err, store.ErrSessionNotFound) {
+			return err
+		}
+		if sess == nil || sess.ProjectID != parent.ProjectID || sess.ParentSessionID != parent.ID || sess.OwnerPersonID != parent.OwnerPersonID {
 			continue
 		}
 		workerProfile, err := s.Sessions.Profiles.PromptToolProfile(ctx, sess)
 		if err != nil {
-			continue
+			return err
 		}
 		actor, err := s.investigationActor(ctx, sess, workerProfile, root, budget, &task)
-		if err != nil {
+		if databaseGone(err) {
 			continue
+		}
+		if err != nil {
+			return err
 		}
 		adopt := task.Status == wire.WorkerStatusComplete
 		src, dst := base, actor
@@ -111,8 +118,11 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 			return err
 		}
 		c.worker, err = actor.frame.ReviewOperand(actor.entry, budget, !adopt)
-		if err != nil {
+		if databaseGone(err) {
 			continue
+		}
+		if err != nil {
+			return err
 		}
 		c.review = workerresults.InvestigationReview{ResultHandle: task.ResultHandle, JobID: task.ID, ChildSessionID: sess.ID, Attempt: task.Attempt, ParentKey: base.entry.Key, ChildKey: actor.entry.Key, ParentGeneration: base.meta.Generation, ChildGeneration: actor.meta.Generation}
 		if !adopt {
@@ -144,7 +154,10 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 			if errors.Is(e, shell.ErrOperationConflict) {
 				return workspace.ErrConflict
 			}
-			if e != nil || len(receipts) != 0 || retry.Adopt != adopt {
+			if e != nil {
+				return e
+			}
+			if len(receipts) != 0 || retry.Adopt != adopt {
 				return workspace.ErrStale
 			}
 		}
@@ -218,8 +231,12 @@ func (s *Lifecycle) HandleListSessionInvestigations(w http.ResponseWriter, r *ht
 		options.Offers = append(options.Offers, c.offer)
 		return true
 	})
-	if err != nil {
+	if databaseGone(err) {
 		s.responses.InvalidField(w, "root_id", "investigations unavailable")
+		return
+	}
+	if err != nil {
+		s.responses.InternalError(w, r, err)
 		return
 	}
 	if resume != "" {
@@ -265,6 +282,10 @@ func (s *Lifecycle) HandleTransferSessionInvestigation(w http.ResponseWriter, r 
 	}
 	if errors.Is(err, workspace.ErrConflict) {
 		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different investigation transfer")
+		return
+	}
+	if err != nil && !databaseRefused(err) {
+		s.responses.InternalError(w, r, err)
 		return
 	}
 	if err != nil || choice.offer.Digest == "" || req.Action != "copy" {

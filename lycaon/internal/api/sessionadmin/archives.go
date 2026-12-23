@@ -33,6 +33,13 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		return
 	}
 	deny := func() { s.responses.InvalidField(w, "digest", "database transfer unavailable or changed") }
+	fail := func(err error) {
+		if databaseRefused(err) {
+			deny()
+			return
+		}
+		s.responses.InternalError(w, r, err)
+	}
 	if sess.Mode == wire.SessionModeAsk {
 		deny()
 		return
@@ -45,14 +52,14 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 	}
 	wireBudget, err := archiveWire()
 	if err != nil {
-		deny()
+		fail(err)
 		return
 	}
 	// JSON decoder growth, decoded strings and base64 bytes. Retain the
 	// request charge until the last use of its operation and review identity.
 	release, err := wireBudget.Reserve(ctx, sess.ID, 5*n+8192)
 	if err != nil {
-		deny()
+		fail(err)
 		return
 	}
 	defer release()
@@ -72,11 +79,15 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 	}
 	budget, err := archiveSQLite()
 	if err != nil {
-		deny()
+		fail(err)
 		return
 	}
 	f, err := s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile)
-	if err != nil || f == nil {
+	if err != nil {
+		fail(err)
+		return
+	}
+	if f == nil {
 		deny()
 		return
 	}
@@ -105,7 +116,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 	}
 	deliver, err := wireBudget.Reserve(ctx, sess.ID, responseBytes)
 	if err != nil {
-		deny()
+		fail(err)
 		return
 	}
 	defer deliver()
@@ -118,7 +129,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 			s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different database transfer")
 			return
 		}
-		deny()
+		fail(err)
 		return
 	}
 	defer result.Close()
@@ -142,7 +153,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		keys = []string{entry.Key}
 	}
 	if err := f.Guard(ctx, keys, ctx.Err); err != nil {
-		deny()
+		fail(err)
 		return
 	}
 	httpio.WriteJSON(&archiveDelivery{ResponseWriter: w, ctx: ctx, f: f, keys: keys}, http.StatusOK, out)
