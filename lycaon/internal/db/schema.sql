@@ -54,7 +54,9 @@ CREATE TABLE IF NOT EXISTS projects (
     -- Density-pass progress marker. 'cold' means every content_blob_objects
     -- row for this project has already been recompressed; reads are identical
     -- either way. Reopening the project (last_opened_at advancing) resets it.
-    storage_tier TEXT NOT NULL DEFAULT 'hot' CHECK (storage_tier IN ('hot', 'cold'))
+    storage_tier TEXT NOT NULL DEFAULT 'hot' CHECK (storage_tier IN ('hot', 'cold')),
+    promotion_residual_code TEXT NOT NULL DEFAULT '',
+    promotion_residual_path TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 -- Retained configuration bytes are loaded only for Trust, never the project list.
@@ -115,7 +117,10 @@ CREATE TABLE IF NOT EXISTS project_promotions (
     manifest_sha256 TEXT NOT NULL DEFAULT '',
     last_error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    draft_identity TEXT NOT NULL DEFAULT '',
+    draft_moved INTEGER NOT NULL DEFAULT 0,
+    recovery_code TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 -- Revision-pinned file briefing cache rows.

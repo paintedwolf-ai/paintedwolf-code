@@ -81,7 +81,7 @@ func TestPromotionEngineRecoversInterruptedInstall(t *testing.T) {
 	testutil.FailErr(t, "copy stage", workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath))
 	digest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
 	testutil.FailErr(t, "hash stage", err)
-	_, err = reg.AdvancePromotion(ctx, p.ID, PromotionQueued, PromotionStaged, digest, digest, "")
+	_, err = reg.AdvancePromotion(ctx, p.ID, PromotionQueued, PromotionStaged, digest, digest, PromotionRecoveryNone, "")
 	testutil.FailErr(t, "mark staged", err)
 	testutil.FailErr(t, "reserve destination", os.Rename(destination, promotion.ReservationPath))
 	testutil.FailErr(t, "install stage", os.Rename(promotion.StagePath, destination))

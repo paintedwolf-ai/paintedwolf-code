@@ -1284,6 +1284,9 @@ type ProjectPromotions struct {
 	LastError       string `json:"last_error"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
+	DraftIdentity   string `json:"draft_identity"`
+	DraftMoved      int64  `json:"draft_moved"`
+	RecoveryCode    string `json:"recovery_code"`
 }
 
 type ProjectRemovals struct {
@@ -1329,6 +1332,8 @@ type Projects struct {
 	TrustEnabled          string         `json:"trust_enabled"`
 	TrustReadBaseline     string         `json:"trust_read_baseline"`
 	StorageTier           string         `json:"storage_tier"`
+	PromotionResidualCode string         `json:"promotion_residual_code"`
+	PromotionResidualPath string         `json:"promotion_residual_path"`
 }
 
 type PromptAttachmentAdmissions struct {
