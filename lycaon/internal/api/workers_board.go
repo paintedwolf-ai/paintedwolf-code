@@ -81,8 +81,8 @@ func (s *Workers) handleWorkerStop(w http.ResponseWriter, r *http.Request) {
 	stop, err := s.workerOps.Stop(r.Context(), person, workerrecords.Op{ID: uuid.NewString()}, row.Name, "", s.stopRoundAtOnce)
 	var refusal *workerops.Refusal
 	if errors.As(err, &refusal) || errors.Is(err, workerrecords.ErrWorkerClosed) {
-		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotCancelable, "the worker can no longer be canceled")
-		return
+		// Nothing of the worker is running, which is what the person asked for.
+		stop, err = workerops.Stop{Worker: row.Name}, nil
 	}
 	if err != nil {
 		s.responses.InternalError(w, r, err)

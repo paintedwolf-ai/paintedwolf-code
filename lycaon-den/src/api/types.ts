@@ -3556,7 +3556,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a worker
-         * @description Stops the worker's open round at once, whichever round that is by then, and starts no further round until the coordinator instructs the worker. A worker that never started is withdrawn.
+         * @description Stops the worker's open round at once, whichever round that is by then, and starts no further round until the coordinator instructs the worker. A worker that never started is withdrawn. Stopping a worker with nothing left to run succeeds and changes nothing.
          */
         post: operations["stopWorker"];
         delete?: never;
@@ -13310,6 +13310,11 @@ export interface components {
         WorkerDispatch: {
             /** Format: uuid */
             worker_id: string;
+            /**
+             * Format: uuid
+             * @description Durable worker record identity. Older stored dispatches may omit it.
+             */
+            worker_record_id?: string;
             /** @description Roster display label at dispatch. Older stored dispatches may omit it. */
             label?: string;
             /** Format: uuid */
@@ -29466,7 +29471,6 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Error"];
         };

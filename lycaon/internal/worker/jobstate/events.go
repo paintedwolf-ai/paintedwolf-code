@@ -70,7 +70,16 @@ func (reader Reader) EnqueueRunJobEventsTx(ctx context.Context, tx *sql.Tx, outb
 	return nil
 }
 
+// AwaitingRound reports a job held until its round is recorded. It is no worker's
+// work yet, so nothing shows it.
+func AwaitingRound(task api.WorkerTask) bool {
+	return task.Status == api.WorkerStatusHeld && task.WorkerRecordID == ""
+}
+
 func enqueueTask(ctx context.Context, tx *sql.Tx, outbox JobEventOutbox, task api.WorkerTask) error {
+	if AwaitingRound(task) {
+		return nil
+	}
 	return outbox.EnqueueTx(ctx, tx, api.EventTopicWorker, EventKey(task), JobEvent(task))
 }
 

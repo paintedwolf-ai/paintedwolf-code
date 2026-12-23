@@ -3,7 +3,7 @@ import * as vocab from "./vocab-groups.generated.ts";
 import { CODE_SCAN_STATUS } from "./vocab.generated.ts";
 import { isTerminalProgressStep } from "../chat/progress/progress-model.ts";
 import { isWorkerTaskActive } from "../chat/session/session-activity.ts";
-import { canCancelWorker } from "../chat/worker/workers-model.ts";
+import { stoppableWorkerId } from "../chat/worker/workers-model.ts";
 import { SCANNER_SLOTS, slotCandidates } from "../settings/extensions/scanners-catalog-model.ts";
 import type { ScanCategory, SearchHitKind, WorkerTask, WorkflowRun } from "./types.ts";
 import { TRANSCRIPT_ITEM_KIND_META, isTranscriptItemKind, type TranscriptItemKind } from "../chat/transcript/projection/transcript-item-model.ts";
@@ -39,9 +39,9 @@ describe("generated vocabulary groupings", () => {
     }
     for (const status of Object.keys(vocab.WORKER_STATUS_GROUPS) as (keyof typeof vocab.WORKER_STATUS_GROUPS)[]) {
       expect(isWorkerTaskActive(status)).toBe(vocab.isWorkerStatusExecuting(status));
-      expect(canCancelWorker({ status } as WorkerTask)).toBe(!vocab.isWorkerStatusTerminal(status));
+      expect(stoppableWorkerId({ status, worker_record_id: "rec-1" } as WorkerTask) !== undefined).toBe(!vocab.isWorkerStatusTerminal(status));
     }
-    expect(canCancelWorker({ status: "__unknown_status__" } as unknown as WorkerTask)).toBe(false);
+    expect(stoppableWorkerId({ status: "__unknown_status__", worker_record_id: "rec-1" } as unknown as WorkerTask)).toBeUndefined();
     for (const state of Object.keys(vocab.FINDING_LEDGER_STATE_GROUPS) as (keyof typeof vocab.FINDING_LEDGER_STATE_GROUPS)[]) {
       expect(ledgerStateIsAbsent(state)).toBe(vocab.isFindingLedgerStateAbsent(state));
     }

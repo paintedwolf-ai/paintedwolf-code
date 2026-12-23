@@ -135,7 +135,7 @@ func (h *roundHistory) assertWire(t *testing.T) wire.WorkerHistoryResponse {
 	}
 	stored, err := h.env.records.Worker(t.Context(), h.coord, h.worker.WorkerID)
 	testutil.FailErr(t, "stored worker", err)
-	snap, err := workerops.Reader{Records: h.env.records, Jobs: h.env.queue}.Read(t.Context(), h.coord, stored)
+	snap, err := workerops.Reader{Records: h.env.records, Jobs: h.env.tasks}.Read(t.Context(), h.coord, stored)
 	testutil.FailErr(t, "stored state", err)
 	if page.State != wire.WorkerState(snap.View.State) || page.ResultsAhead == nil || int64(*page.ResultsAhead) != stored.ResultsAhead {
 		t.Fatalf("wire state=%q results_ahead=%v, want %q and %d", page.State, page.ResultsAhead, snap.View.State, stored.ResultsAhead)

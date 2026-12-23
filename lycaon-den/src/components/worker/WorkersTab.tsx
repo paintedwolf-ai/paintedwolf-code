@@ -3,10 +3,10 @@ import type { Accessor } from "solid-js";
 import type { BoardView, WorkerTask } from "../../api/types.ts";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
 import {
-  canCancelWorker,
   findSessionWorker,
   workerJobRef,
   sessionWorkerRows,
+  stoppableWorkerId,
   workerDependencyLabel,
   workerRowAgentHeading,
   workerRowTitleDisambiguated,
@@ -29,10 +29,10 @@ type Props = {
   board?: BoardView;
   selectedId: string | null;
   onSelect: (id: string) => void;
-  onCancel: (id: string) => void;
+  onStop: (workerRecordId: string) => void;
   pendingCheckpoints?: readonly PendingCheckpoint[];
-  /** Worker with an in-flight cancel request. */
-  busyWorkerId?: Accessor<string | null>;
+  /** Record of the worker with an in-flight stop request. */
+  stoppingWorkerId?: Accessor<string | null>;
 };
 
 const ACK_MS = 280;
@@ -41,7 +41,7 @@ export function WorkersTab(props: Props) {
   const rows = () => sessionWorkerRows(props.workers);
   const pendingApprovals = () =>
     pendingWorkerApprovalByJob(props.workers, props.pendingCheckpoints ?? []);
-  const busyWorkerId = () => props.busyWorkerId?.() ?? null;
+  const stoppingWorkerId = () => props.stoppingWorkerId?.() ?? null;
   const resolvedSelectedId = () =>
     findSessionWorker(props.workers, workerJobRef(props.selectedId))?.id ?? props.selectedId;
   const [ackId, setAckId] = createSignal<string | null>(null);
@@ -169,19 +169,19 @@ export function WorkersTab(props: Props) {
                     <WorkerTurnsChip worker={live} />
                     <WorkerToolCallsChip worker={live} />
                   </button>
-                  <Show when={canCancelWorker(live())}>
-                    <button
+                  <Show when={stoppableWorkerId(live())}>
+                    {(recordId) => <button
                       type="button"
-                      class={["den-workers-tab-cancel", {
-                        "den-workers-tab-cancel--busy": busyWorkerId() === live().id,
+                      class={["den-workers-tab-stop", {
+                        "den-workers-tab-stop--busy": stoppingWorkerId() === recordId(),
                       }]}
-                      disabled={busyWorkerId() === live().id}
-                      aria-label={`Cancel ${live().label} worker`}
-                      data-testid={`workers-tab-cancel-${live().id}`}
-                      onClick={() => props.onCancel(live().id)}
+                      disabled={stoppingWorkerId() === recordId()}
+                      aria-label={`Stop ${live().label} worker`}
+                      data-testid={`workers-tab-stop-${live().id}`}
+                      onClick={() => props.onStop(recordId())}
                     >
-                      {busyWorkerId() === live().id ? "Cancelling…" : "Cancel"}
-                    </button>
+                      {stoppingWorkerId() === recordId() ? "Stopping…" : "Stop"}
+                    </button>}
                   </Show>
                 </li>
               );

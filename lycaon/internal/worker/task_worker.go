@@ -29,7 +29,7 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 		return "", true, err
 	}
 	scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
-	name, err := startWorkerRound(ctx, deps, tctx, *prior, nil, nil)
+	started, err := startWorkerRound(ctx, deps, tctx, *prior, nil, nil)
 	if err != nil {
 		return "", true, err
 	}
@@ -39,7 +39,7 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 	if err := deps.Queue.ReleaseAdmitted(ctx, prior.ID); err != nil {
 		return "", true, err
 	}
-	out, err := taskEnqueueOutput(ctx, tctx, scope, *prior, name, "")
+	out, err := taskEnqueueOutput(ctx, tctx, scope, *prior, started, "")
 	return out, true, err
 }
 
@@ -166,19 +166,19 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 // startWorkerRound admits the task's job as its worker's first round, bound
 // to subject for a reviewer, and returns the worker's name. A replayed task
 // call finds the worker and round its first call created.
-func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, created *workerrecords.WorkerReceipt, subject *workerrecords.ReviewSubject) (string, error) {
+func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, created *workerrecords.WorkerReceipt, subject *workerrecords.ReviewSubject) (workerrecords.WorkerReceipt, error) {
 	actor := coordinatorActor(tctx)
 	if round, admitted, err := deps.WorkerRecords.RoundByJob(ctx, task.ID); err != nil {
-		return "", err
+		return workerrecords.WorkerReceipt{}, err
 	} else if admitted {
 		if created != nil && created.Name != "" {
-			return created.Name, nil
+			return *created, nil
 		}
 		w, wErr := deps.WorkerRecords.Worker(ctx, actor, round.WorkerID)
 		if wErr != nil {
-			return "", wErr
+			return workerrecords.WorkerReceipt{}, wErr
 		}
-		return w.Name, nil
+		return workerrecords.WorkerReceipt{WorkerID: w.ID, Name: w.Name}, nil
 	}
 	var receipt workerrecords.WorkerReceipt
 	if created != nil && created.WorkerID != "" {
@@ -187,7 +187,7 @@ func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 		var err error
 		receipt, err = resolveReplayedWorkerReceipt(ctx, deps, actor, tctx, task)
 		if err != nil {
-			return "", err
+			return workerrecords.WorkerReceipt{}, err
 		}
 	}
 	target := string(task.ExecutionTarget)
@@ -198,16 +198,16 @@ func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 	if subject != nil {
 		var err error
 		if spec.ReviewSubject, err = json.Marshal(subject); err != nil {
-			return "", err
+			return workerrecords.WorkerReceipt{}, err
 		}
 	}
 	if _, err := deps.WorkerRecords.AdmitRound(ctx, actor, taskWorkerOp(tctx, "round"), receipt.WorkerID, spec); err != nil {
 		if workerrecords.AdmissionRefused(err) {
 			err = errors.Join(err, deps.Queue.Cancel(context.WithoutCancel(ctx), task.ID, nil))
 		}
-		return "", err
+		return workerrecords.WorkerReceipt{}, err
 	}
-	return receipt.Name, nil
+	return receipt, nil
 }
 
 func resolveReplayedWorkerReceipt(ctx context.Context, deps TaskToolDeps, actor workerrecords.Actor, tctx tools.ToolContext, task api.WorkerTask) (workerrecords.WorkerReceipt, error) {

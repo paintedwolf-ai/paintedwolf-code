@@ -60,9 +60,9 @@ export type ChatTabRailBindings = {
   sessionId: string;
   workflows: ChatTabWorkflowsBinding;
   git: ChatTabGitBinding;
-  onCancelWorker: (workerId: string) => void;
-  /** Worker awaiting cancellation acknowledgement. */
-  cancellingWorkerId: Accessor<string | null>;
+  onStopWorker: (workerRecordId: string) => void;
+  /** Record of the worker whose stop is awaiting acknowledgement. */
+  stoppingWorkerId: Accessor<string | null>;
 };
 
 const bindings = createClaimable<ChatTabRailBindings>();

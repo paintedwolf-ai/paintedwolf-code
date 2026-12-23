@@ -13351,6 +13351,8 @@ type WorkerDiffStat struct {
 // WorkerDispatch
 type WorkerDispatch struct {
 	WorkerID string `json:"worker_id"`
+	// Durable worker record identity. Older stored dispatches may omit it.
+	WorkerRecordID string `json:"worker_record_id,omitempty"`
 	// Roster display label at dispatch. Older stored dispatches may omit it.
 	Label          string `json:"label,omitempty"`
 	ChildSessionID string `json:"child_session_id,omitempty"`
