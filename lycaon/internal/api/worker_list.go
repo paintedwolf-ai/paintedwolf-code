@@ -221,23 +221,23 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	for _, d := range disps {
 		dispMap[d.ResultID] = d
 	}
-	coordReads, err := records.MessageReads(ctx, actor, page.Worker.ID, actor.SessionID)
+	coordReads, err := records.Messages.Reads(ctx, actor, page.Worker.ID, actor.SessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
-	workerReads, err := records.MessageReads(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
+	workerReads, err := records.Messages.Reads(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
-	coordBlocks, err := records.MessageBlocks(ctx, actor, page.Worker.ID, actor.SessionID)
+	coordBlocks, err := records.Messages.Blocks(ctx, actor, page.Worker.ID, actor.SessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
-	workerBlocks, err := records.MessageBlocks(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
+	workerBlocks, err := records.Messages.Blocks(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
-	roundOpenings, err := records.LatestRoundOpenings(ctx, actor, page.Worker.ID)
+	roundOpenings, err := records.Messages.LatestRoundOpenings(ctx, actor, page.Worker.ID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}

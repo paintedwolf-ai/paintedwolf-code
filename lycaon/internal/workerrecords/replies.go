@@ -175,15 +175,15 @@ func attachReplyMetadata(ctx context.Context, q *db.Queries, workerID string, ms
 }
 
 // ReplyRequests lists all reply request rows for a worker in sequence order.
-func (s *Store) ReplyRequests(ctx context.Context, actor Actor, workerID string) ([]ReplyRequest, error) {
+func (m *Messages) ReplyRequests(ctx context.Context, actor Actor, workerID string) ([]ReplyRequest, error) {
 	if err := actor.check(); err != nil {
 		return nil, err
 	}
-	w, _, err := loadWorker(ctx, s.q, actor, workerID)
+	w, _, err := loadWorker(ctx, m.q, actor, workerID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q.ListWorkerReplyRequests(ctx, w.ID)
+	rows, err := m.q.ListWorkerReplyRequests(ctx, w.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -196,14 +196,14 @@ func (s *Store) ReplyRequests(ctx context.Context, actor Actor, workerID string)
 
 // RepliesWaitingCount counts open worker-to-coordinator reply requests waiting
 // for an answer on workerID.
-func (s *Store) RepliesWaitingCount(ctx context.Context, actor Actor, workerID string) (int, error) {
+func (m *Messages) RepliesWaitingCount(ctx context.Context, actor Actor, workerID string) (int, error) {
 	if err := actor.check(); err != nil {
 		return 0, err
 	}
-	w, err := coordinatorWorkerAnyState(ctx, s.q, actor, workerID)
+	w, err := coordinatorWorkerAnyState(ctx, m.q, actor, workerID)
 	if err != nil {
 		return 0, err
 	}
-	n, err := s.q.CountWaitingCoordinatorReplyRequests(ctx, w.ID)
+	n, err := m.q.CountWaitingCoordinatorReplyRequests(ctx, w.ID)
 	return int(n), err
 }

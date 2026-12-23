@@ -143,7 +143,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 				}
 
 				// Verify the stored message's round equals receipt.Round (I17).
-				msgs, err := records.History(t.Context(), coord, workerID, 0, 10)
+				msgs, err := records.Messages.History(t.Context(), coord, workerID, 0, 10)
 				testutil.FailErr(t, "history", err)
 				if len(msgs) != 1 {
 					t.Fatalf("messages = %+v, want 1", msgs)
@@ -254,7 +254,7 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" {
 		t.Fatalf("receipt = %+v, want started round 2 job-2", receipt)
 	}
-	msgs, err := records.History(t.Context(), coord, workerID, 0, 10)
+	msgs, err := records.Messages.History(t.Context(), coord, workerID, 0, 10)
 	testutil.FailErr(t, "history", err)
 	if len(msgs) != 1 || msgs[0].RoundOrdinal != 2 || msgs[0].Seq != receipt.InstructionSeq {
 		t.Fatalf("stored messages = %+v, want round 2 seq %d", msgs, receipt.InstructionSeq)

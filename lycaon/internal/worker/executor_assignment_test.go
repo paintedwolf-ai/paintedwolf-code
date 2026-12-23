@@ -729,7 +729,7 @@ func runSettlementInstructionCase(t *testing.T, tc settlementInstructionCase) {
 		testutil.FailErr(t, "append instruction", err)
 		sentSeq = m.Seq
 		if tc.blockIt {
-			testutil.FailErr(t, "block instruction", f.records.RecordBlock(t.Context(), f.child, f.worker.WorkerID, sentSeq, workerrecords.BlockReasonScreened))
+			testutil.FailErr(t, "block instruction", f.records.Messages.RecordBlock(t.Context(), f.child, f.worker.WorkerID, sentSeq, workerrecords.BlockReasonScreened))
 		}
 	}
 	if tc.cancelRequested {
@@ -782,7 +782,7 @@ func runSettlementInstructionCase(t *testing.T, tc settlementInstructionCase) {
 		}
 	} else if tc.wantOutstanding {
 		// I7: worker stopped with instruction still outstanding.
-		out, err := f.records.ListOutstanding(t.Context(), f.child, f.worker.WorkerID, workerrecords.OutstandingOptions{
+		out, err := f.records.Messages.ListOutstanding(t.Context(), f.child, f.worker.WorkerID, workerrecords.OutstandingOptions{
 			Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes,
 		})
 		testutil.FailErr(t, "outstanding after stop", err)
@@ -841,7 +841,7 @@ func TestSettlementDrainsOverflowBacklogInBoundedRounds(t *testing.T) {
 			seen[inst.Seq] = true
 			refs = append(refs, workerrecords.MessageRef{WorkerID: f.worker.WorkerID, Seq: inst.Seq})
 		}
-		_, err = f.records.RecordReads(t.Context(), f.child, refs, workerrecords.ReadSourcePresented, "resp-"+jobID)
+		_, err = f.records.Messages.RecordReads(t.Context(), f.child, refs, workerrecords.ReadSourcePresented, "resp-"+jobID)
 		testutil.FailErr(t, "record reads "+jobID, err)
 
 		comp, err = f.q.store.CompleteJob(t.Context(), jobID, deliveredResult("complete"), tok, "", false, "", "", "")
@@ -1410,7 +1410,7 @@ func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
 	for _, inst := range frame.Instructions {
 		refs = append(refs, workerrecords.MessageRef{WorkerID: f.worker.WorkerID, Seq: inst.Seq})
 	}
-	_, err = f.records.RecordReads(t.Context(), f.child, refs, workerrecords.ReadSourcePresented, "resp-round-4")
+	_, err = f.records.Messages.RecordReads(t.Context(), f.child, refs, workerrecords.ReadSourcePresented, "resp-round-4")
 	testutil.FailErr(t, "record round 4 opening reads", err)
 	claimed4, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim round 4", err)
@@ -1591,7 +1591,7 @@ func TestSetResultsAheadWithoutSideEffects(t *testing.T) {
 	if !ok || stillRunning.Status != api.WorkerStatusRunning {
 		t.Fatalf("running round must not be interrupted, status = %+v", stillRunning)
 	}
-	msgs, _, err := f.records.HistoryBounded(t.Context(), f.coord, f.worker.WorkerID, 0, 16, 4096)
+	msgs, _, err := f.records.Messages.HistoryBounded(t.Context(), f.coord, f.worker.WorkerID, 0, 16, 4096)
 	testutil.FailErr(t, "history", err)
 	if len(msgs) != 0 {
 		t.Fatalf("SetResultsAhead must send no message, got %d", len(msgs))
