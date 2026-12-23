@@ -155,17 +155,17 @@ func (c *Catalog) currentRoot(ctx context.Context, projectID string, root Root) 
 	if out.State == "" {
 		out.State = StateWarming
 		out.Roots = []Root{root}
-		done := claim.done
+		attempt := claim.attempt
 		out.awaitFirst = func(wait context.Context) (Snapshot, bool) {
 			select {
 			case <-wait.Done():
 				return Snapshot{}, false
-			case <-done:
+			case <-attempt.done:
 			}
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			rec := c.records[key]
-			if rec == nil || rec.done != done || rec.stale || rec.snapshot.State != StateReady {
+			if rec == nil || rec.attempt != attempt || rec.stale || rec.snapshot.State != StateReady {
 				return Snapshot{}, false
 			}
 			return rec.snapshot, true
