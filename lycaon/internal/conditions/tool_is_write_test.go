@@ -21,8 +21,8 @@ func TestToolIsWriteEnumeratedCatalogOperations(t *testing.T) {
 	testutil.FailErr(t, "load native manifest", err)
 
 	// Enumerate every declared native tool/operation from the manifest.
-	// tool_is_write must hold for every operation with execution_capabilities: file_change
-	// or mutates_content, and must be false for all other declared operations.
+	// tool_is_write must hold for every operation that declares file_change among its
+	// execution_capabilities, a file change of its own or mutates_content, and must be false for all other declared operations.
 	fileChangeChecked := 0
 	nonMutatingChecked := 0
 	for name := range cfg.Owner {
@@ -30,7 +30,7 @@ func TestToolIsWriteEnumeratedCatalogOperations(t *testing.T) {
 		if !ok {
 			continue
 		}
-		want := contract.Supports(toolcontract.CapabilityFileChange) || toolcontract.MutatesContent(name)
+		want := contract.Supports(toolcontract.CapabilityFileChange) || contract.ChangesFiles || toolcontract.MutatesContent(name)
 		got, err := reg.Evaluate("tool_is_write", conditions.EvalContext{ToolName: name})
 		testutil.FailErr(t, "evaluate tool_is_write for "+name, err)
 		if got != want {

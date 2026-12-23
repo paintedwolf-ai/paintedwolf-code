@@ -64,7 +64,7 @@ func TestCaptureDownloadDirAdmitsProjectFolderAndRecordsSavedFiles(t *testing.T)
 	}
 	recorder.paths = nil
 	var reviewed []tools.FileChange
-	refusal := &toolrejection.ToolReject{Code: "REFUSED"}
+	refusal := &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied}
 	tctx.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
 		reviewed = append(reviewed, changes...)
 		if filepath.Base(changes[0].Path) == "refused.txt" {

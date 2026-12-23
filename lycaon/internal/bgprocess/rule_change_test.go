@@ -40,7 +40,7 @@ func TestJobStopsWhenItsStageOutrunsTheRules(t *testing.T) {
 			testutil.FailErr(t, "wait for the job", err)
 			output, err := r.Output.ReadRawOutput("session", handle, 0)
 			testutil.FailErr(t, "read the job", err)
-			if !stopped || output.TerminationReason != string(TerminationRuleChanged) {
+			if !stopped || output.TerminationReason != TerminationRuleChanged {
 				t.Fatalf("stopped = %t, reason = %q", stopped, output.TerminationReason)
 			}
 		})
