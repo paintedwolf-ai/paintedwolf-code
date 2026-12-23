@@ -190,7 +190,7 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 			RawArgs: map[string]any{"code": code},
 			CallID:  "records-demo", Actor: "coordinator", View: "primary", Surface: "agent",
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
-			Databases: func(context.Context, string) (Databases, error) {
+			Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
 				return Databases{
 					Namespace:   "db",
 					Order:       []string{"records.db", "root.db"},
@@ -201,7 +201,7 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 					Refusal:     testGuestRefusalToken,
 					RefusalCode: testGuestRefusalCode,
 				}, nil
-			},
+			}},
 		})
 		testutil.FailErr(t, "execute records guest", err)
 		return resp
@@ -485,7 +485,7 @@ except sqlite3.DatabaseError as e:
 				return nil
 			},
 		}},
-		Databases: func(context.Context, string) (Databases, error) {
+		Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
 			return Databases{
 				Namespace: "db",
 				Order:     []string{"records.db", "root.db"},
@@ -501,7 +501,7 @@ except sqlite3.DatabaseError as e:
 				Refusal:     testGuestRefusalToken,
 				RefusalCode: testGuestRefusalCode,
 			}, nil
-		},
+		}},
 	})
 	testutil.FailErr(t, "execute revocation guest", err)
 	if resp.ExitCode != 0 || resp.CleanCompletion {

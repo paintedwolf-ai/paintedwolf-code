@@ -48,6 +48,10 @@ func (t brokenTree) TreeChanges(context.Context, tools.SourceTree) ([]workspaceb
 
 func TestSourceFilesReportsWhatItCouldNotRead(t *testing.T) {
 	store, _, outputDir, tctx := newLedgerFixture(t)
+	_, err := store.Checkpoints.CreateStructuralCheckpoint(t.Context(), sourceledger.StructuralCheckpointInput{
+		ProjectID: "p1", Kind: sourceledger.CheckpointTurn, Label: "Turn start", SessionID: "s1", Turn: 1,
+	})
+	testutil.FailErr(t, "start the turn", err)
 	testutil.FailErr(t, "create", store.Record(t.Context(), sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "a.go", EntryKind: sourceledger.EntryKindFile},
 		ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent, SessionID: "s1", Turn: 1,

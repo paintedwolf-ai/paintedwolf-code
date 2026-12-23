@@ -24,9 +24,7 @@ type SQLRegistry struct {
 	outbox               projectEventOutbox
 	rootsChangedObserver RootsChangedObserver
 	rootVarMu            sync.Mutex
-	databaseHistory      map[string]databaseHistory
-	databaseNamespaces   map[string]map[string]string
-	databaseEpochs       map[string]uint64
+	databases            databaseNames
 	rootHistory          *projectroot.History
 	retiredVars          map[string]map[string]struct{}
 }

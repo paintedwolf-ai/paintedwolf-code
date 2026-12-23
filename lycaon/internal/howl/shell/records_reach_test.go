@@ -314,10 +314,10 @@ func TestRecordsReachCommandScopeAndEffectfulSources(t *testing.T) {
 		"app.db":     newRootLease("root-app", staticSource{}, readers, webReach),
 	}}
 
-	// Allowed: scan_totals on records.db and endpoint_readiness via loopback_probe.
+	// Allowed: scan_totals on its root and endpoint_readiness via loopback_probe.
 	var out bytes.Buffer
 	res, err := shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db", "SELECT finding_count FROM scan_totals('scan-1');"},
+		Args:   []string{"app.db", "SELECT finding_count FROM scan_totals('scan-1');"},
 		Stdout: &out,
 		Broker: broker,
 		Budget: unlimitedBudget{},

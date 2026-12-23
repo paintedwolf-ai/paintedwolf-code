@@ -593,7 +593,7 @@ print("rootless-ok")
 	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": rootlessCode}); out.Stdout != "rootless-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 3 {
 		t.Fatalf("rootless python guest: %+v", out)
 	}
-	// Structured guidance consistency: buildPortablePythonRequest omits WorkspaceHelp
+	// Structured guidance consistency: buildPortablePythonRequest omits database help
 	// when no workspace root is matched, authorizes only records.db, and
 	// portablepython.help sqlite3 emits only the ordinary manifest help.
 	rootlessHelpTC := tools.ToolContext{
@@ -601,10 +601,10 @@ print("rootless-ok")
 		Host:     tools.InvocationHost{Databases: noRootFrame, SessionScratchDir: t.TempDir()},
 	}
 	req, _ := buildPortablePythonRequest(ctx, f.Boundary, pythonhttp.HTTPAuthority{}, nil, rootlessHelpTC, "python", true)
-	if req.WorkspaceHelp != nil || req.Databases == nil {
-		t.Fatalf("rootless python request: WorkspaceHelp=%v Databases=%v, want nil help and non-nil Databases", req.WorkspaceHelp != nil, req.Databases != nil)
+	if req.Databases.Help != nil || req.Databases.Open == nil {
+		t.Fatalf("rootless python request: WorkspaceHelp=%v Databases=%v, want nil help and non-nil Databases", req.Databases.Help != nil, req.Databases.Open != nil)
 	}
-	rootlessDBs, err := req.Databases(ctx, "rootless-boundary-check")
+	rootlessDBs, err := req.Databases.Open(ctx, "rootless-boundary-check")
 	testutil.FailErr(t, "rootless host boundary", err)
 	if !slices.Equal(rootlessDBs.Order, []string{workspace.RecordsName}) {
 		t.Fatalf("rootless host boundary order: %+v", rootlessDBs.Order)
