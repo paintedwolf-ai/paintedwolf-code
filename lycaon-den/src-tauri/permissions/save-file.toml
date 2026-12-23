@@ -1,7 +1,7 @@
 [[permission]]
 identifier = "allow-save-bytes"
 description = "Write an export to the destination a save-panel grant names."
-commands.allow = ["save_bytes"]
+commands.allow = ["save_bytes", "discard_save_grant"]
 
 [[permission]]
 identifier = "allow-read-picked-file"

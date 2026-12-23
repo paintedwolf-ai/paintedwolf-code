@@ -49,7 +49,7 @@ func TestContextDietRoutingToTaskDispatch(t *testing.T) {
 	if _, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Map this codebase"); err != nil {
 		testutil.FailErr(t, "Prompt", err)
 	}
-	queued, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID)
+	queued, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID)
 	testutil.FailErr(t, "list session workers", err)
 	if len(queued) != 1 || queued[0].AgentType != "implementer" {
 		t.Fatalf("routing turn dispatched %+v, want one implementer worker; tool results %v", queued, dietToolResults(t, h, ctx, sess.ID))

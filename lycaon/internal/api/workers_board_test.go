@@ -61,7 +61,7 @@ func TestWorkersBoardAndCancelHandlers(t *testing.T) {
 	coord, err := sessStore.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
 	testutil.FailErr(t, "create session", err)
 
-	queue := workertest.NewQueue(t, 2, proj.ID, coord.ID)
+	queue, tasks := workertest.NewQueue(t, 2, proj.ID, coord.ID)
 	_, err = queue.Enqueue(ctx, wire.WorkerTask{
 		ID:              "job-pending",
 		ParentSessionID: coord.ID,
@@ -92,8 +92,9 @@ func TestWorkersBoardAndCancelHandlers(t *testing.T) {
 		},
 		Workflow: WorkflowDependencies{
 			Workers:      queue,
-			WorkerCancel: &worker.CancelService{Queue: queue},
-			Board:        &board.SnapshotBuilder{Workers: queue, Repo: repotest.NewProvider(t)},
+			Tasks:        tasks,
+			WorkerCancel: &worker.CancelService{Queue: queue, Tasks: tasks},
+			Board:        &board.SnapshotBuilder{Tasks: tasks, Repo: repotest.NewProvider(t)},
 		},
 	})
 

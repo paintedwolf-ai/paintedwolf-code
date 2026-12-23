@@ -25,6 +25,10 @@ type WorkCounters struct {
 	MetadataReads             int64 `json:"metadata_reads"`
 	PublishedBatches          int64 `json:"published_batches"`
 	RowsRead                  int64 `json:"rows_read"`
+	QueryRowsExamined         int64 `json:"query_rows_examined"`
+	QueryRowsProbed           int64 `json:"query_rows_probed"`
+	QueryRowsReturned         int64 `json:"query_rows_returned"`
+	FrontierVisits            int64 `json:"frontier_visits"`
 }
 
 type atomicWorkCounters struct {
@@ -33,6 +37,10 @@ type atomicWorkCounters struct {
 	metadataReads             atomic.Int64
 	publishedBatches          atomic.Int64
 	rowsRead                  atomic.Int64
+	queryRowsExamined         atomic.Int64
+	queryRowsProbed           atomic.Int64
+	queryRowsReturned         atomic.Int64
+	frontierVisits            atomic.Int64
 }
 
 func (c *atomicWorkCounters) snapshot() WorkCounters {
@@ -45,6 +53,10 @@ func (c *atomicWorkCounters) snapshot() WorkCounters {
 		MetadataReads:             c.metadataReads.Load(),
 		PublishedBatches:          c.publishedBatches.Load(),
 		RowsRead:                  c.rowsRead.Load(),
+		QueryRowsExamined:         c.queryRowsExamined.Load(),
+		QueryRowsProbed:           c.queryRowsProbed.Load(),
+		QueryRowsReturned:         c.queryRowsReturned.Load(),
+		FrontierVisits:            c.frontierVisits.Load(),
 	}
 }
 

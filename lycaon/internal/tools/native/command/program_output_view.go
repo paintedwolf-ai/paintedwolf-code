@@ -99,18 +99,18 @@ func (r *trackedInputReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (d *ProgramDispatcher) wrapOutputPublication(pub commandprogram.OutputPublication, paths *projectpaths.ProgramPaths) commandprogram.OutputPublication {
-	if pub == nil || d == nil || d.run == nil {
+func (p *programPublication) wrapOutput(pub commandprogram.OutputPublication, paths *projectpaths.ProgramPaths) commandprogram.OutputPublication {
+	if pub == nil || p == nil || p.run == nil {
 		return pub
 	}
-	return &trackedOutputPublication{inner: pub, paths: paths, run: d.run}
+	return &trackedOutputPublication{inner: pub, paths: paths, run: p.run}
 }
 
-func (d *ProgramDispatcher) wrapInputRedirection(in commandprogram.InputRedirection, paths *projectpaths.ProgramPaths) commandprogram.InputRedirection {
-	if in == nil || d == nil || d.run == nil {
+func (p *programPublication) wrapInput(in commandprogram.InputRedirection, paths *projectpaths.ProgramPaths) commandprogram.InputRedirection {
+	if in == nil || p == nil || p.run == nil {
 		return in
 	}
-	return &trackedInputRedirection{inner: in, paths: paths, run: d.run}
+	return &trackedInputRedirection{inner: in, paths: paths, run: p.run}
 }
 
 func classifyOutputStream(w io.Writer) outputStreamClass {

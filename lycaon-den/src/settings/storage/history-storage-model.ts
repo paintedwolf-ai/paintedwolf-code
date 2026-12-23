@@ -55,7 +55,7 @@ const STORAGE_LANES = {
   web_index: "Web search index", source_observations: "Source observations", source_catalog: "Source catalog",
   fetch_cache: "Downloaded page cache", osv_cache: "Vulnerability cache", modelfeed: "Model catalog cache",
   pricing_cache: "Pricing cache", browser_cache: "Browser cache", extension_cache: "Extension cache", scan_scratch: "Temporary scan files",
-  "session-checkpoints": "Chat checkpoint storage", session_scratch: "Session scratch files",
+  "session-checkpoints": "Chat checkpoint storage", session_scratch: "Session scratch, command output and SQL investigations",
 } as const satisfies Record<HistoryStorageLaneId, string>;
 
 export function historyLaneLabel(id: HistoryStorageLaneId): string {
