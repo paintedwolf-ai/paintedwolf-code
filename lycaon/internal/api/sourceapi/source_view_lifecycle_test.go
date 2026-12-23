@@ -14,7 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -38,6 +40,16 @@ func sourceViewFixtureProject(t *testing.T, server *Handler) *project.Project {
 	testutil.FailErr(t, "create project", err)
 	physical, err := server.Workspace.ProjectRegistry.Get(t.Context(), created.ID)
 	testutil.FailErr(t, "resolve workspace", err)
+	// Retire inventory before TempDir removes its root.
+	t.Cleanup(func() {
+		ctx := context.Background()
+		testutil.FailErr(t, "stop project watch", server.Watch.StopProjectWatch(ctx, physical.ID))
+		server.Watch.background.Wait(ctx)
+		for _, r := range physical.Roots {
+			testutil.FailErr(t, "release inventory", sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, r.Path))
+			repochange.CloseRoot(r.Path)
+		}
+	})
 	return physical
 }
 
