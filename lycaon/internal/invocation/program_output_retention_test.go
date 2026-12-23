@@ -3,6 +3,7 @@ package invocation_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"testing"
 
@@ -87,6 +88,20 @@ func TestProgramOutputLifetimeReconstructsActualClaimsAndKeepsReachableBodies(t 
 	if stored.ID == "" {
 		t.Fatalf("published file has no stored copy: %+v", foundFile)
 	}
+	// A record that cannot be read is an error, not a file without a stored copy.
+	rewrite := func(encoded string) {
+		_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_program_outputs SET blob_json=? WHERE id=?`, encoded, foundFile.ID)
+		testutil.FailErr(t, "rewrite the record of the stored copy", err)
+	}
+	intact, err := json.Marshal(stored)
+	testutil.FailErr(t, "encode the record of the stored copy", err)
+	rewrite(`{"Size":"unknown"}`)
+	damaged, _, err := f.recorder.LookupProgramOutputFile(t.Context(), f.session, f.program, output.ExecutionID, "stdout")
+	testutil.FailErr(t, "look up the file with the damaged record", err)
+	if _, err := damaged.Blob(); err == nil {
+		t.Fatal("a damaged record read as a file without a stored copy")
+	}
+	rewrite(string(intact))
 	if _, miss, err := f.recorder.LookupProgramOutputFile(t.Context(), "foreign-session", f.program, output.ExecutionID, "stdout"); err != nil || miss {
 		t.Fatalf("foreign session lookup must miss cleanly: miss=%v err=%v", miss, err)
 	}
