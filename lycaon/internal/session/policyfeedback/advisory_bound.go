@@ -282,7 +282,7 @@ func (m *Service) retainAdvisoryOverflow(
 				ToolCallID:     meta.ToolCallID,
 				BlobRelPath:    relPath,
 				BlobSHA256:     sha,
-				Representation: "text",
+				Representation: outputviews.RepresentationText,
 				Complete:       complete,
 				RetainedBytes:  int64(len(retained)),
 				OriginalBytes:  int64(len(screened)),
@@ -352,7 +352,7 @@ func buildAdvisoryDetailDocument(decision *oar.Decision, fullRender string, meta
 	b.WriteString("\n")
 	b.WriteString(strings.TrimSpace(fullRender))
 
-	list, complete := extractAdvisoryList(decision.Code.String(), decision.Data)
+	list, complete := extractAdvisoryList(decision.Code, decision.Data)
 	if len(list.items) > 0 {
 		b.WriteString("\n\nItems:\n")
 		for _, item := range list.items {
@@ -397,31 +397,31 @@ type advisoryListInfo struct {
 // policy catalog because each producer uses a distinct fact shape (string
 // slices, semicolon-delimited strings, or place maps with separate total and
 // omitted keys) that requires_facts does not describe.
-func extractAdvisoryList(code string, data map[string]any) (advisoryListInfo, bool) {
+func extractAdvisoryList(code policycode.Code, data map[string]any) (advisoryListInfo, bool) {
 	if data == nil {
 		return advisoryListInfo{}, true
 	}
 	switch code {
-	case policycode.GrepStoppedFiles.String():
+	case policycode.GrepStoppedFiles:
 		items := stringSliceFromAny(data["grep_stopped_inputs"])
 		total := intFromAny(data["grep_stopped_count"], len(items))
 		complete := boolFromAny(data["grep_stopped_inputs_complete"]) && len(items) >= total
 		return advisoryListInfo{items: items, total: total}, complete
-	case "OPTIONAL_PROTECTED_READ_WITHHELD":
+	case policycode.OptionalProtectedReadWithheld:
 		items := stringSliceFromAny(data["paths"])
 		complete := boolFromAny(data["optional_read_paths_complete"])
 		return advisoryListInfo{items: items, total: len(items)}, complete
-	case "SYNTAX_CHECK_OVERRIDDEN":
+	case policycode.SyntaxCheckOverridden:
 		items := stringSliceFromAny(data["paths"])
 		total := intFromAny(data["paths_total"], len(items))
 		complete := boolFromAny(data["paths_complete"]) && len(items) >= total
 		return advisoryListInfo{items: items, total: total}, complete
-	case policycode.SourceAnalysisUnavailable.String():
+	case policycode.SourceAnalysisUnavailable:
 		items := stringSliceFromAny(data["parse_paths"])
 		total := intFromAny(data["parse_failure_count"], len(items))
 		complete := len(items) >= total
 		return advisoryListInfo{items: items, total: total}, complete
-	case policycode.EditorconfigMismatch.String():
+	case policycode.EditorconfigMismatch:
 		if _, hasStructured := data["editorconfig_entries"]; hasStructured {
 			items := stringSliceFromAny(data["editorconfig_entries"])
 			total := intFromAny(data["editorconfig_entries_total"], len(items))
@@ -434,7 +434,7 @@ func extractAdvisoryList(code string, data map[string]any) (advisoryListInfo, bo
 			return advisoryListInfo{}, false
 		}
 		return advisoryListInfo{}, true
-	case policycode.SecretReferenceNotResolved.String():
+	case policycode.SecretReferenceNotResolved:
 		items := pythonPlaceLabels(data["secret_unresolved_places"])
 		total := intFromAny(data["secret_unresolved_places_total"], len(items))
 		omitted := intFromAny(data["secret_unresolved_places_omitted"], 0)
@@ -505,7 +505,7 @@ func renderBoundedAdvisory(
 		{"instead", "why", "fix"},
 		{"instead", "why", "fix", "cause"},
 	}
-	list, complete := extractAdvisoryList(decision.Code.String(), decision.Data)
+	list, complete := extractAdvisoryList(decision.Code, decision.Data)
 	shortWhat := conciseSummaryWhat(decision)
 
 	tryWithPointer := func(ptr string) (string, bool) {

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -91,7 +92,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 	replayInvID, curMaxSpill, curOut = "", 64<<20, &tools.ToolInvocationOut{}
 	_, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "../escape.json"}, tool.Run)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "SCRATCH_EXPORT_INVALID_DESTINATION" {
+	if reject == nil || reject.Code != policycode.ScratchExportInvalidDestination {
 		t.Fatalf("traversal err = %v, want SCRATCH_EXPORT_INVALID_DESTINATION", err)
 	}
 	if n := countExecutions(); n != 0 {

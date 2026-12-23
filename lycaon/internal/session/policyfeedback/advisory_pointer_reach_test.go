@@ -140,7 +140,7 @@ func TestExtractAdvisoryListEditorConfigStructuredAndLegacyOpaque(t *testing.T) 
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, complete := extractAdvisoryList(policycode.EditorconfigMismatch.String(), tc.data)
+			got, complete := extractAdvisoryList(policycode.EditorconfigMismatch, tc.data)
 			if !slices.Equal(got.items, tc.wantItems) {
 				t.Fatalf("items = %#v, want %#v", got.items, tc.wantItems)
 			}
@@ -165,31 +165,31 @@ func TestExtractAdvisoryListHostileDelimitersAllCodes(t *testing.T) {
 		places[i] = map[string]any{"kind": "file", "path": name, "count": 2}
 	}
 	cases := []struct {
-		code string
+		code policycode.Code
 		data map[string]any
 	}{
-		{policycode.GrepStoppedFiles.String(), map[string]any{
+		{policycode.GrepStoppedFiles, map[string]any{
 			"grep_stopped_inputs": hostile, "grep_stopped_count": len(hostile), "grep_stopped_inputs_complete": true,
 		}},
-		{"OPTIONAL_PROTECTED_READ_WITHHELD", map[string]any{
+		{policycode.OptionalProtectedReadWithheld, map[string]any{
 			"paths": hostile, "optional_read_paths_complete": true,
 		}},
-		{"SYNTAX_CHECK_OVERRIDDEN", map[string]any{
+		{policycode.SyntaxCheckOverridden, map[string]any{
 			"paths": hostile, "paths_total": len(hostile), "paths_complete": true,
 		}},
-		{policycode.SourceAnalysisUnavailable.String(), map[string]any{
+		{policycode.SourceAnalysisUnavailable, map[string]any{
 			"parse_paths": hostile, "parse_failure_count": len(hostile),
 		}},
-		{policycode.EditorconfigMismatch.String(), map[string]any{
+		{policycode.EditorconfigMismatch, map[string]any{
 			"editorconfig_entries": hostile, "editorconfig_entries_total": len(hostile), "editorconfig_entries_complete": true,
 			"editorconfig_lines": strings.Join(hostile, "; "),
 		}},
-		{policycode.SecretReferenceNotResolved.String(), map[string]any{
+		{policycode.SecretReferenceNotResolved, map[string]any{
 			"secret_unresolved_places": places, "secret_unresolved_places_total": len(hostile), "secret_unresolved_places_omitted": 0,
 		}},
 	}
 	for _, tc := range cases {
-		t.Run(tc.code, func(t *testing.T) {
+		t.Run(tc.code.String(), func(t *testing.T) {
 			got, complete := extractAdvisoryList(tc.code, tc.data)
 			if !complete || len(got.items) != len(hostile) || got.total != len(hostile) {
 				t.Fatalf("items=%d total=%d complete=%v, want %d/%d/true", len(got.items), got.total, complete, len(hostile), len(hostile))

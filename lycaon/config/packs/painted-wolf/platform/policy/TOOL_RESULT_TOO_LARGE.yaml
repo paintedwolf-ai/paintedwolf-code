@@ -3,7 +3,7 @@ id: TOOL_RESULT_TOO_LARGE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.bytes, paintedwolf.cap, paintedwolf.execution_outcome, paintedwolf.missing_args, paintedwolf.opaque_overflow, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.unpaginated_survey]
+requires_facts: [paintedwolf.bytes, paintedwolf.cap, paintedwolf.execution_outcome, paintedwolf.missing_args, paintedwolf.opaque_overflow, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.unpaginated_survey]
 when: paintedwolf.rejection_code == "TOOL_RESULT_TOO_LARGE"
 effect: block
 x-paintedwolf-category: recoverable

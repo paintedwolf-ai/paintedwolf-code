@@ -48,7 +48,7 @@ func (m *Manager) AdvanceReach(ctx context.Context, previous View, req PublishRe
 	parsed, ok := scratch.ParseReachOutputRel(previous.RelPath)
 	if !ok || parsed.HostID != previous.HostID || previous.Origin != "reach" ||
 		req.SessionID != previous.SessionID || req.ProjectID != previous.ProjectID || req.OccurrenceKey != previous.OccurrenceKey ||
-		req.Origin != "reach" || req.OutputDir == "" || req.Representation != "text" || !req.Complete ||
+		req.Origin != "reach" || req.OutputDir == "" || req.Representation != RepresentationText || !req.Complete ||
 		req.RetainedBytes < 0 || req.OriginalBytes < 0 {
 		return View{}, ErrOccurrenceConflict
 	}

@@ -41,6 +41,15 @@ type CommandRepairer interface {
 	EnsureCommandOutputViews(ctx context.Context, sessionID, outputDir string) error
 }
 
+// Representation is how a view's retained bytes are encoded.
+type Representation string
+
+// Supported view encodings.
+const (
+	RepresentationJSON Representation = "json"
+	RepresentationText Representation = "text"
+)
+
 // PublishRequest describes one screened retained result to bind and materialize.
 type PublishRequest struct {
 	SessionID      string
@@ -50,7 +59,7 @@ type PublishRequest struct {
 	ToolCallID     string
 	BlobRelPath    string
 	BlobSHA256     string
-	Representation string
+	Representation Representation
 	Complete       bool
 	RetainedBytes  int64
 	OriginalBytes  int64
@@ -68,7 +77,7 @@ type View struct {
 	OutputPath     string
 	BlobRelPath    string
 	BlobSHA256     string
-	Representation string
+	Representation Representation
 	Complete       bool
 	RetainedBytes  int64
 	OriginalBytes  int64
@@ -162,7 +171,7 @@ func (m *Manager) Publish(ctx context.Context, req PublishRequest) (published Vi
 		return View{}, err
 	}
 	if !req.Complete {
-		req.Representation = "text"
+		req.Representation = RepresentationText
 	}
 
 	unlockOcc := m.lockView(req.SessionID, "occ:"+req.OccurrenceKey)
@@ -458,14 +467,14 @@ func scanViews(rows *sql.Rows) ([]View, error) {
 	return out, rows.Err()
 }
 
-func extensionForRepresentation(rep string, complete bool) (string, error) {
+func extensionForRepresentation(rep Representation, complete bool) (string, error) {
 	if !complete {
 		return "txt", nil
 	}
 	switch rep {
-	case "json":
+	case RepresentationJSON:
 		return "json", nil
-	case "text", "":
+	case RepresentationText, "":
 		return "txt", nil
 	default:
 		return "", fmt.Errorf("%w: unsupported representation %q", ErrOutputViewUnavailable, rep)

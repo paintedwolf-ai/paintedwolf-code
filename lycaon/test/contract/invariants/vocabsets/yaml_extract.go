@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"gopkg.in/yaml.v3"
@@ -104,9 +105,15 @@ func yamlBinding(node *yaml.Node, key string) string {
 
 var stepWords = regexp.MustCompile(`^/steps/[0-9]+(/or/[0-9]+)*/(program|probe)$`)
 
+// A scenario writes a call fact as its argument vector, or as a list of them.
+var scenarioCall = regexp.MustCompile(`^/x-paintedwolf-scenarios/[0-9]+/vars/([a-z_]+)(?:/[0-9]+)?$`)
+
 // NextStep.Program and Probe are rendered word by word and dispatched in
 // order. A key with the same spelling in another schema is not evidence.
 func yamlOrder(rel, location string) string {
+	if m := scenarioCall.FindStringSubmatch(location); m != nil && oarcopy.IsExecutable(m[1]) {
+		return "ordered words of an example call"
+	}
 	match, _ := path.Match("lycaon/config/packs/*/*/host/next-steps/*.yaml", rel)
 	if match && stepWords.MatchString(location) {
 		return "native step words"

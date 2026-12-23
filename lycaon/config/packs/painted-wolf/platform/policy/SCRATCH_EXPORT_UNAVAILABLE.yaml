@@ -3,14 +3,8 @@ id: SCRATCH_EXPORT_UNAVAILABLE
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - fetch_url
-    - web_search
-    - terminal_snapshot
-    - page_snapshot
-    - verify
-    - command_output
-    - terminal_read
+  x-paintedwolf-tools:
+    - {argument: save_as}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_UNAVAILABLE"
 effect: block

@@ -1913,7 +1913,10 @@ CREATE TABLE IF NOT EXISTS session_output_views (
     rel_path TEXT NOT NULL,
     blob_rel_path TEXT NOT NULL,
     blob_sha256 TEXT NOT NULL CHECK (length(blob_sha256) = 64),
-    representation TEXT NOT NULL CHECK (representation IN ('text','json')),
+    representation TEXT NOT NULL CHECK (representation IN (
+        -- values:internal/outputviews.Representation
+        'json', 'text'
+    )),
     complete INTEGER NOT NULL CHECK (complete IN (0,1)),
     retained_bytes INTEGER NOT NULL CHECK (retained_bytes >= 0),
     original_bytes INTEGER NOT NULL CHECK (original_bytes >= 0),

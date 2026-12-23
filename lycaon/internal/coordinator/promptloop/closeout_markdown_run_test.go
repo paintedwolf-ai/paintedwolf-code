@@ -657,8 +657,8 @@ func TestMarkdownRunRejectsUnissuedTargetsAtomically(t *testing.T) {
 	}
 	r.deps.Closeout.EvidenceLedger = markdownRunLedger{ledger: evidence.AssembleLedger(records)}
 	r.deps.Closeout.EvaluateCloseoutBlock = func(_ context.Context, _ *api.Session, gc *oar.GuardContext) (*oar.Decision, error) {
-		for _, code := range []string{guidance.CitationRepairInvalidCode, guidance.SynthCitationUnverifiableCode} {
-			if data, ok := gc.RejectData[code]; ok {
+		for _, code := range []policycode.Code{policycode.CitationRepairInvalid, policycode.SynthCitationUnverifiable} {
+			if data, ok := gc.RejectData[code.String()]; ok {
 				return &oar.Decision{Code: code, Effect: oarcore.EffectBlock, Data: data}, nil
 			}
 		}

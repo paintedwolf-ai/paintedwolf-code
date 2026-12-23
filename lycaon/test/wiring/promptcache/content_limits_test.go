@@ -1,6 +1,7 @@
 package promptcache
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -687,7 +688,8 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	var recoveredCmd struct {
 		Stdout string `json:"stdout"`
 	}
-	testutil.FailErr(t, "unmarshal recovered 1536-byte command spill JSON", json.Unmarshal(recovered, &recoveredCmd))
+	// Policy notes may follow the command envelope.
+	testutil.FailErr(t, "unmarshal recovered 1536-byte command spill JSON", json.NewDecoder(bytes.NewReader(recovered)).Decode(&recoveredCmd))
 	if recoveredCmd.Stdout != expectedContent {
 		t.Fatalf("1536-byte recalled spill stdout mismatch: got %d bytes, want exact %d bytes of utf8.txt", len(recoveredCmd.Stdout), len(expectedContent))
 	}

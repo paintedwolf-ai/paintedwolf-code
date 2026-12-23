@@ -297,7 +297,7 @@ func (l *toolInvocations) publishOutputViewForSpill(
 		ToolCallID:     meta.toolCallID,
 		BlobRelPath:    out.SpillPath,
 		BlobSHA256:     out.RetainedSHA256,
-		Representation: out.Representation,
+		Representation: outputviews.Representation(out.Representation),
 		Complete:       out.Complete,
 		RetainedBytes:  int64(out.SpillBytes),
 		OriginalBytes:  int64(out.OriginalBytes),
@@ -615,7 +615,7 @@ func spillHintVars(
 		if python, ok := toolreach.PythonPath(view.OutputPath); ok {
 			vars["python_output_path"] = python
 		}
-		vars["output_representation"] = view.Representation
+		vars["output_representation"] = string(view.Representation)
 		vars["output_complete"] = view.Complete
 		vars["retained_bytes"] = view.RetainedBytes
 		vars["original_bytes"] = view.OriginalBytes

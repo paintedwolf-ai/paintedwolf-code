@@ -19,10 +19,10 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -79,7 +79,7 @@ func TestPostInvokeWarnDeliveryOverEveryRegisteredPolicy(t *testing.T) {
 				}
 				for _, withReader := range []bool{false, true} {
 					label := fmt.Sprintf("%s-%x-%d-%t", r.ID, mask, reps, withReader)
-					res := &oar.PipelineResult{Enforced: true, Decision: &oar.Decision{Effect: oarcore.EffectWarn, Code: r.ID, Category: r.Category, Emit: r.Emit, Copy: copyMap}}
+					res := &oar.PipelineResult{Enforced: true, Decision: &oar.Decision{Effect: oarcore.EffectWarn, Code: r.Code, Category: r.Category, Emit: r.Emit, Copy: copyMap}}
 					baseCtx := reachCtx(t.Context(), []string{"wait"}, false, nil)
 					if withReader {
 						baseCtx = reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema)
@@ -106,10 +106,10 @@ func TestPostInvokeWarnDeliveryOverEveryRegisteredPolicy(t *testing.T) {
 						continue
 					}
 					delta := strings.TrimPrefix(got, stdout)
-					if len(delta) > ceiling || !utf8.ValidString(delta) || !strings.HasSuffix(delta, "\nCode: "+r.ID) {
+					if len(delta) > ceiling || !utf8.ValidString(delta) || !strings.HasSuffix(delta, "\nCode: "+r.Code.String()) {
 						t.Fatalf("%s: bounded delivery %d bytes over ceiling %d or framing lost:\n%s", label, len(delta), ceiling, delta)
 					}
-					path, _ := facts.FeedbackFor(r.ID).Details["advisory_output_path"].(string)
+					path, _ := facts.FeedbackFor(r.Code).Details["advisory_output_path"].(string)
 					if withReader && path != "" && !strings.Contains(delta, path) {
 						t.Fatalf("%s: reachable detail %q not named:\n%s", label, path, delta)
 					}
@@ -132,21 +132,21 @@ func TestAdvisoryListsNeverSplitNamesOrInventTotals(t *testing.T) {
 	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
 	// knownTotal reports whether the data carries a total apart from the list.
 	type listShape struct {
-		code       string
+		code       policycode.Code
 		data       func(items []string, total int, complete bool) map[string]any
 		knownTotal bool
 	}
 	shapes := []listShape{
-		{toolrejection.GrepStoppedFilesCode, func(items []string, total int, complete bool) map[string]any {
+		{policycode.GrepStoppedFiles, func(items []string, total int, complete bool) map[string]any {
 			return map[string]any{"grep_stopped_inputs": items, "grep_stopped_count": total, "grep_stopped_inputs_complete": complete}
 		}, true},
-		{"SYNTAX_CHECK_OVERRIDDEN", func(items []string, total int, complete bool) map[string]any {
+		{policycode.SyntaxCheckOverridden, func(items []string, total int, complete bool) map[string]any {
 			return map[string]any{"paths": items, "paths_total": total, "paths_complete": complete}
 		}, true},
-		{"OPTIONAL_PROTECTED_READ_WITHHELD", func(items []string, _ int, complete bool) map[string]any {
+		{policycode.OptionalProtectedReadWithheld, func(items []string, _ int, complete bool) map[string]any {
 			return map[string]any{"paths": items, "optional_read_paths_complete": complete}
 		}, false},
-		{toolrejection.EditorConfigMismatchCode, func(items []string, total int, complete bool) map[string]any {
+		{policycode.EditorconfigMismatch, func(items []string, total int, complete bool) map[string]any {
 			return map[string]any{
 				"editorconfig_entries":          items,
 				"editorconfig_entries_total":    total,
@@ -154,13 +154,13 @@ func TestAdvisoryListsNeverSplitNamesOrInventTotals(t *testing.T) {
 				"editorconfig_lines":            strings.Join(items, "; "),
 			}
 		}, true},
-		{toolrejection.SourceAnalysisUnavailableCode, func(items []string, total int, _ bool) map[string]any {
+		{policycode.SourceAnalysisUnavailable, func(items []string, total int, _ bool) map[string]any {
 			return map[string]any{
 				"parse_paths":         items,
 				"parse_failure_count": total,
 			}
 		}, true},
-		{toolrejection.SecretReferenceNotResolvedCode, func(items []string, total int, complete bool) map[string]any {
+		{policycode.SecretReferenceNotResolved, func(items []string, total int, complete bool) map[string]any {
 			places := make([]map[string]any, len(items))
 			for i, item := range items {
 				places[i] = map[string]any{"kind": "file", "path": item, "count": 2}
@@ -199,9 +199,9 @@ func TestAdvisoryListsNeverSplitNamesOrInventTotals(t *testing.T) {
 	if switchCases != len(shapes) {
 		t.Fatalf("extractAdvisoryList has %d code cases, test shapes cover %d; add new list-bearing codes to this invariant", switchCases, len(shapes))
 	}
-	registeredCodes := map[string]bool{}
+	registeredCodes := map[policycode.Code]bool{}
 	for _, r := range stockPostInvokeWarnRules(t) {
-		registeredCodes[r.ID] = true
+		registeredCodes[r.Code] = true
 	}
 	for _, shape := range shapes {
 		if !registeredCodes[shape.code] {
@@ -294,7 +294,7 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 		_, err := writeTool.Run(t.Context(), map[string]any{"path": rel, "content": content}, tctx)
 		testutil.FailErr(t, "write "+rel, err)
 	}
-	details := tctx.Effects.Out.Facts.FeedbackFor(toolrejection.EditorConfigMismatchCode).Details
+	details := tctx.Effects.Out.Facts.FeedbackFor(policycode.EditorconfigMismatch).Details
 	wantEntries, _ := details["editorconfig_entries"].([]string)
 	if len(wantEntries) != 40 {
 		t.Fatalf("producer emitted %d entries, want 40 (2 violations × 20 files)", len(wantEntries))
@@ -319,7 +319,7 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 			Enforced: true,
 			Decision: &oar.Decision{
 				Effect:   oarcore.EffectWarn,
-				Code:     toolrejection.EditorConfigMismatchCode,
+				Code:     policycode.EditorconfigMismatch,
 				Category: "informational",
 				Data:     details,
 				Copy: map[string]string{
@@ -348,7 +348,7 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 		if !strings.Contains(delta, wantFirstInline) {
 			t.Fatalf("%s: inline delivery lost or split whole hostile entry %q:\n%s", label, wantFirstInline, delta)
 		}
-		fb := facts.FeedbackFor(toolrejection.EditorConfigMismatchCode)
+		fb := facts.FeedbackFor(policycode.EditorconfigMismatch)
 		if complete, _ := fb.Details["advisory_detail_complete"].(bool); !complete {
 			t.Fatalf("%s: expected complete retention, got details=%+v", label, fb.Details)
 		}
@@ -388,7 +388,7 @@ func TestEditorConfigLegacyOpaqueLinesDelivery(t *testing.T) {
 		Enforced: true,
 		Decision: &oar.Decision{
 			Effect:   oarcore.EffectWarn,
-			Code:     toolrejection.EditorConfigMismatchCode,
+			Code:     policycode.EditorconfigMismatch,
 			Category: "informational",
 			Data:     map[string]any{"editorconfig_lines": legacyLines},
 			Copy: map[string]string{
@@ -407,7 +407,7 @@ func TestEditorConfigLegacyOpaqueLinesDelivery(t *testing.T) {
 	if len(legacyDelta) > guidance.MaxOptionalPostInvokeWarnBytes {
 		t.Fatalf("legacy delta %d bytes over ceiling", len(legacyDelta))
 	}
-	legacyFB := legacyFacts.FeedbackFor(toolrejection.EditorConfigMismatchCode)
+	legacyFB := legacyFacts.FeedbackFor(policycode.EditorconfigMismatch)
 	if complete, _ := legacyFB.Details["advisory_detail_complete"].(bool); complete {
 		t.Fatalf("opaque legacy editorconfig_lines must not claim complete retention: %+v", legacyFB.Details)
 	}

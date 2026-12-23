@@ -3,7 +3,7 @@ id: TOOL_OUTPUT_SPILL_CAP_EXCEEDED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.bytes, paintedwolf.cap, paintedwolf.execution_outcome, paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.bytes, paintedwolf.cap, paintedwolf.execution_outcome, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "TOOL_OUTPUT_SPILL_CAP_EXCEEDED"
 effect: block
 x-paintedwolf-category: recoverable

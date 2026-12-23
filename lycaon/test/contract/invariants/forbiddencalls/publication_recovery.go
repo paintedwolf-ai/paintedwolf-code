@@ -58,13 +58,13 @@ var publicationRecovery = []invariants.Invariant{{
 	Name: "command-outputs-publish-through-materialization",
 	Anchors: []invariants.Anchor{
 		invariants.Func(scratchDir, "PublishCommandOutput"),
-		invariants.Func(nativeCommandDir, "ProgramRuntime.materializeProgramOutputs"),
+		invariants.Func(nativeCommandDir, "commandOutputRecovery.publish"),
 	},
 	Check: checkCommandOutputPublisher,
 }}
 
 func checkCommandOutputPublisher(r *invariants.Run) {
-	const door = "ProgramRuntime.materializeProgramOutputs"
+	const door = "commandOutputRecovery.publish"
 	refs := 0
 	for _, f := range r.GoFiles(invariants.Production, ".") {
 		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {

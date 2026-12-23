@@ -395,7 +395,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 		return "", err
 	}
 	result := string(content)
-	if projection.ParentTool == "verify" && projection.Program.State == "completed" {
+	if projection.ParentTool == "verify" && projection.Program.State == api.CommandProgramStateCompleted {
 		result = pendingVerifyCoordinator(r).SettleByProgramID(ctx, sessionID, programID, projection.Program.ParentReceiptID, result)
 	}
 	return result, nil

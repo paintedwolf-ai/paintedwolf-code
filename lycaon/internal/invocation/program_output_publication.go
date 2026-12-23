@@ -38,12 +38,7 @@ func (r *SQLRecorder) ProgramOutputPublicationFiles(ctx context.Context, session
 
 // SessionProgramOutputFiles lists all published command stream views for session.
 func (r *SQLRecorder) SessionProgramOutputFiles(ctx context.Context, session, after string) ([]ProgramOutputPublicationFile, error) {
-	rows, err := r.database.QueryContext(ctx, `
-		SELECT o.id, o.program_id, COALESCE(o.execution_id,''), o.stream, o.reference, o.blob_json
-		FROM invocation_program_outputs o
-		JOIN invocation_programs p ON p.id=o.program_id
-		JOIN invocation_receipts i ON i.id=p.parent_receipt_id
-		WHERE i.session_id=? AND o.id>? AND o.stream IN ('stdout','stderr')`+publishedProgramOutput+`
+	rows, err := r.database.QueryContext(ctx, sessionOutputFilesSQL+publishedProgramOutput+`
 		ORDER BY o.id LIMIT ?`, session, after, outputPublicationPageSize)
 	if err != nil {
 		return nil, err
@@ -96,3 +91,6 @@ func populateBlobMeta(file *ProgramOutputPublicationFile, blobJSON string) {
 
 //go:embed output_publication_files.sql
 var outputPublicationFilesSQL string
+
+//go:embed session_output_files.sql
+var sessionOutputFilesSQL string

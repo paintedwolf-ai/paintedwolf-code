@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -47,8 +48,8 @@ func TestContinuationRecordNamesRecallByHandle(t *testing.T) {
 		{Tool: "command", MessageID: "t2"},
 	}
 	wantRows := []map[string]any{
-		{"handles": []string{"read#4"}, "tool": "read", "message_id": "t1"},
-		{"handles": []string(nil), "tool": "command", "message_id": "t2"},
+		{"handles": []map[string]any{{"id": "read#4", "recall_call": recallargs.HandleCall("read#4")}}, "tool": "read", "message_id": "t1"},
+		{"handles": []map[string]any{}, "tool": "command", "message_id": "t2"},
 	}
 
 	for _, tc := range []struct {

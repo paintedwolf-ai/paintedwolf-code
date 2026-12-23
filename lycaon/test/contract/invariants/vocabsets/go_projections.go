@@ -1,6 +1,7 @@
 package vocabsets
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/types"
 	"maps"
@@ -68,14 +69,16 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 			shapes[strings.TrimSpace(entry.FamilyParams["shape"])] = true
 		}
 	}
-	language, err := toolcontract.ReadOnlyLanguageV1()
-	if err != nil {
-		r.Fatalf("load command form catalog: %v", err)
+	var retirements struct {
+		Prior map[string]string `json:"prior_tool_dispositions"`
+	}
+	if err := json.Unmarshal(r.Bytes("schemas/agent-public-retirements.json"), &retirements); err != nil {
+		r.Fatalf("load tool retirements: %v", err)
 	}
 	forms := map[string]bool{}
-	for _, item := range language.Tools {
-		if item.Disposition == toolcontract.DispositionToolAndCommandForm {
-			forms[item.Tool] = true
+	for name := range retirements.Prior {
+		if toolcontract.HistoricalCommandFormTool(name) {
+			forms[name] = true
 		}
 	}
 	for _, projection := range []struct{ file, binding, domain, group string }{
@@ -132,7 +135,7 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 		keys                  map[string]bool
 	}{
 		{"llm/provider_factory.go", "=driverConstructors", "", []string{"internal/catalogruntime.Factory"}, providerKinds.Values},
-		{"toolreach/form.go", "=formArgv", "", []string{"function"}, forms},
+		{"toolreach/form.go", "=historicalFormArgv", "", []string{"function"}, forms},
 		{"webresearch/registry.go", "=customBuilders", "", []string{"function"}, custom},
 		{"webresearch/package_registry.go", "=packageRegistryShapes", "", []string{"function"}, shapes},
 		{"capabilityrequest/capability_request.go", "=socketResolveRejectCodes", "ApiErrorCode", []string{"internal/policycode.Code", "string"}, errors.Groups["socket_resolution"]},

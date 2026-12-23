@@ -91,9 +91,9 @@ func (m *Manager) RetainLiveEnded(ctx context.Context, req bgprocess.LiveEndedRe
 		if err != nil {
 			return err
 		}
-		rep := f.Representation
-		if rep != "json" {
-			rep = "text"
+		rep := Representation(f.Representation)
+		if rep != RepresentationJSON {
+			rep = RepresentationText
 		}
 		shaHex := f.SHA256
 		if len(shaHex) != 64 {

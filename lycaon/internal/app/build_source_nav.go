@@ -101,7 +101,7 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 	}
 	binding := outputviews.PublishRequest{
 		SessionID: req.SessionID, ProjectID: req.ProjectID, OccurrenceKey: reachAuthority(req.RootID, req.RootPath) + uuid.NewString(),
-		ToolName: req.Policy, Representation: "text", Complete: true, Origin: "reach", OutputDir: req.SessionOutputDir,
+		ToolName: req.Policy, Representation: outputviews.RepresentationText, Complete: true, Origin: "reach", OutputDir: req.SessionOutputDir,
 	}
 	if !p.stageBlob(ctx, &binding, req.Body) {
 		return sourcenav.PublishedReach{}

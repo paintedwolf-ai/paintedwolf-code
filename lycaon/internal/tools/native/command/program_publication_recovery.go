@@ -114,18 +114,23 @@ func (c *commandOutputRecovery) materialize(ctx context.Context, r *ProgramRunti
 			return err
 		}
 		for _, file := range files {
-			body, err := outputs.Open(ctx, session, program, file.Reference)
-			if err != nil {
-				return err
-			}
 			output := scratch.CommandOutput{ProgramID: program, ExecutionID: file.ExecutionID, Stream: file.Stream}
-			publishErr := scratch.PublishCommandOutput(outputDir, output, body.Reader)
-			if err := errors.Join(publishErr, body.Reader.Close()); err != nil {
+			if err := c.publish(ctx, outputs, session, outputDir, output, file.Reference); err != nil {
 				return err
 			}
 			after = file.ID
 		}
 	}
+}
+
+// publish writes one $output file from its retained, screened program output.
+func (*commandOutputRecovery) publish(ctx context.Context, outputs *invocation.ProgramOutputRetention, session, outputDir string, output scratch.CommandOutput, reference string) error {
+	body, err := outputs.Open(ctx, session, output.ProgramID, reference)
+	if err != nil {
+		return err
+	}
+	publishErr := scratch.PublishCommandOutput(outputDir, output, body.Reader)
+	return errors.Join(publishErr, body.Reader.Close())
 }
 
 func (c *commandOutputRecovery) repairView(ctx context.Context, r *ProgramRuntime, sessionID, outputDir, relPath string) error {
@@ -191,15 +196,10 @@ func (c *commandOutputRecovery) verifyAndRepairFile(ctx context.Context, r *Prog
 	if err != nil {
 		return err
 	}
-	body, err := outputs.Open(ctx, sessionID, file.ProgramID, file.Reference)
-	if err != nil {
+	if err := c.publish(ctx, outputs, sessionID, outputDir, output, file.Reference); err != nil {
 		return err
 	}
 	c.repairs.Add(1)
-	publishErr := scratch.PublishCommandOutput(outputDir, output, body.Reader)
-	if err := errors.Join(publishErr, body.Reader.Close()); err != nil {
-		return err
-	}
 	// Do not enroll the repaired file unverified; clear any stale entry so the
 	// next clean launch verifies its canonical digest before caching.
 	c.statCache().Delete(sessionID, rel)

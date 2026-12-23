@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -28,7 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -58,7 +58,7 @@ func TestEnrichToolDeliversOnePolicyOrderedWinnerOverRaisedOrders(t *testing.T) 
 			inputs[i] = fmt.Sprintf("pkg/sub_%02d/file_long_name_for_overflow_%02d.go:%d", i, i, i+1)
 		}
 		return func(f guidance.ToolResultFacts) guidance.ToolResultFacts {
-			return f.WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+			return f.WithFeedback(policycode.GrepStoppedFiles, map[string]any{
 				"grep_input_path": inputs[0], "grep_stop_line": 1, "grep_stop_resource": "regex_work_steps",
 				"grep_lines_emitted_before_stop": 5, "grep_stopped_count": n, "grep_stopped_inputs": inputs,
 				"grep_searched_files": 100, "grep_matched_files": 12,
@@ -66,7 +66,7 @@ func TestEnrichToolDeliversOnePolicyOrderedWinnerOverRaisedOrders(t *testing.T) 
 		}
 	}
 	editorconfig := func(f guidance.ToolResultFacts) guidance.ToolResultFacts {
-		return f.WithFeedback(toolrejection.EditorConfigMismatchCode, map[string]any{
+		return f.WithFeedback(policycode.EditorconfigMismatch, map[string]any{
 			"path": "app.go", "editorconfig_rules": []string{"trim_trailing_whitespace"}, "editorconfig_lines": "app.go:1 trim_trailing_whitespace",
 		}, nil)
 	}
@@ -79,7 +79,7 @@ func TestEnrichToolDeliversOnePolicyOrderedWinnerOverRaisedOrders(t *testing.T) 
 		{"grep_overflows", "editorconfig"}, {"editorconfig", "grep_overflows"},
 	}
 	recallSvc := recall.NewService(h.sqlDB, h.dataDir)
-	winners := map[string]string{}
+	winners := map[string]policycode.Code{}
 	retained := false
 	const stdout = "matched line 1\n"
 	for n, order := range orders {
@@ -92,7 +92,7 @@ func TestEnrichToolDeliversOnePolicyOrderedWinnerOverRaisedOrders(t *testing.T) 
 		if !strings.HasPrefix(delivered, stdout+"\n") || len(delivered)-len(stdout) > guidance.MaxOptionalPostInvokeWarnBytes {
 			t.Fatalf("%s: delivered %d bytes past stdout:\n%s", label, len(delivered)-len(stdout), delivered)
 		}
-		var rendered []string
+		var rendered []policycode.Code
 		for _, code := range raised.Codes {
 			if !facts.HasCode(code) {
 				t.Fatalf("%s: raised %s missing from facts %v", label, code, facts.Codes)
@@ -168,7 +168,7 @@ func newEnrichAdvisoryHarness(t *testing.T) *enrichAdvisoryHarness {
 	dirs, err := scratch.New(dataDir).Ensure(sess.ID)
 	testutil.FailErr(t, "ensure session dirs", err)
 
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build secret matcher", err)
 	views := outputviews.New(sqlDB, dataDir, outputviews.DefaultMaxSessionOutputBytes)
 	fbSvc := policyfeedback.New()
@@ -236,7 +236,7 @@ func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t
 	// replaces only the matching non-nil subject entry in place and screens its Subject.
 	smallSubject := &api.FeedbackSubject{Kind: "file", ID: "/tmp/" + syntheticSecret + ".go"}
 	smallRaised := guidance.ToolResultFacts{}.
-		WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+		WithFeedback(policycode.GrepStoppedFiles, map[string]any{
 			"grep_input_path":                smallSubject.ID,
 			"grep_stop_line":                 1,
 			"grep_stop_resource":             "regex_work_steps",
@@ -246,7 +246,7 @@ func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t
 			"grep_searched_files":            2,
 			"grep_matched_files":             1,
 		}, smallSubject).
-		WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+		WithFeedback(policycode.GrepStoppedFiles, map[string]any{
 			"note": "nil-subject sibling must stay untouched",
 		}, nil)
 	smallOut, smallFacts := toolResults.EnrichTool(mkCtx("small"), sess, "command", map[string]any{"command": "grep x ."}, "ok\n", smallRaised, nil, 1)
@@ -271,7 +271,7 @@ func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t
 	primarySubj := &api.FeedbackSubject{Kind: "file", ID: "primary.go"}
 	siblingSubj := &api.FeedbackSubject{Kind: "file", ID: "sibling.go"}
 	multiRaised := guidance.ToolResultFacts{}.
-		WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+		WithFeedback(policycode.GrepStoppedFiles, map[string]any{
 			"grep_input_path":                longInputs[0],
 			"grep_stop_line":                 1,
 			"grep_stop_resource":             "regex_work_steps",
@@ -281,7 +281,7 @@ func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t
 			"grep_searched_files":            50,
 			"grep_matched_files":             5,
 		}, primarySubj).
-		WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+		WithFeedback(policycode.GrepStoppedFiles, map[string]any{
 			"note": "unaffected sibling occurrence",
 		}, siblingSubj)
 	overflowOut, overflowFacts := toolResults.EnrichTool(mkCtx("overflow"), sess, "command", map[string]any{"command": "grep x ."}, "ok\n", multiRaised, nil, 1)
@@ -336,7 +336,7 @@ func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t
 		},
 	})
 	inverseRaised := guidance.ToolResultFacts{}.
-		WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+		WithFeedback(policycode.GrepStoppedFiles, map[string]any{
 			"subject":                        map[string]any{"kind": "file", "id": "sibling.go"},
 			"grep_input_path":                "/tmp/" + syntheticSecret + ".go",
 			"grep_stop_line":                 1,
@@ -347,7 +347,7 @@ func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t
 			"grep_searched_files":            2,
 			"grep_matched_files":             1,
 		}, nil).
-		WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+		WithFeedback(policycode.GrepStoppedFiles, map[string]any{
 			"note": "sibling with matching Details.subject must stay untouched",
 		}, siblingSubj)
 	invOut, invFacts := toolResults.EnrichTool(mkCtx("inverse"), sess, "command", map[string]any{"command": "grep x ."}, "ok\n", inverseRaised, nil, 1)
