@@ -439,21 +439,6 @@ func TestSummaryDemandOrdersAndPass2RebuildRefusal(t *testing.T) {
 		if !sawDefChanged || !sawCallChanged {
 			t.Fatalf("callee->combined digest change must record source_changed on both definitions and calls: def=%t call=%t diags=%v", sawDefChanged, sawCallChanged, bothSnap.Tables["diagnostics"])
 		}
-		// In a view that keeps to what it listed, the same order loses no call.
-		pinnedCache := graph.NewCacheWithBudget(&capped{limit: 32 << 10})
-		defer pinnedCache.Close()
-		pinned := graph.NewSourceWithBudget(pinnedCache, view, New(), nil)
-		defer pinned.Close()
-		_, err = pinned.LoadCallee(t.Context(), []string{"calls"}, "a_lib.helper")
-		testutil.FailErr(t, "pinned callee", err)
-		both, err := pinned.Load(t.Context(), []string{"calls", "definitions"})
-		testutil.FailErr(t, "pinned combined", err)
-		if !slices.ContainsFunc(both.Tables["calls"], func(row []any) bool { return row[2] == "z_use.py" && row[1] == "a_lib.helper" }) {
-			t.Fatal("z_use.py call to a_lib.helper lost in callee->combined")
-		}
-		if !reflect.DeepEqual(both.Tables, refBoth.Tables) {
-			t.Fatalf("callee->combined answers otherwise than combined alone: %v, want %v", both.Tables, refBoth.Tables)
-		}
 		// A call into the changed file resolves or its file says it is incomplete.
 		var sawUserCall bool
 		for _, row := range bothSnap.Tables["calls"] {
@@ -525,6 +510,35 @@ func TestSummaryDemandOrdersAndPass2RebuildRefusal(t *testing.T) {
 			t.Fatalf("unexpected pass-2 rebuild refusal state: sawLibCall=%t sawUserCall=%t callDiag=%t defDiag=%t", sawLibCall, sawUserCall, sawCallLimitDiag, sawDefLimitDiag)
 		}
 	})
+}
+
+// In a view that keeps to what it listed, asking for one callee first loses no
+// call from the answer that follows, even when every summary is built again.
+func TestSummaryCalleeFirstLosesNoPinnedCall(t *testing.T) {
+	view := snapshotView{workspace: padWorkspaceTo(workspace{
+		"a_lib.py": "def helper():\n    return 1\n",
+		"z_use.py": "from a_lib import helper\n\ndef run():\n    return helper()\n",
+	}, 34), rootID: "pinned", snapID: "1"}
+	both := func(first ...string) map[string][][]any {
+		cache := graph.NewCacheWithBudget(&capped{limit: 32 << 10})
+		defer cache.Close()
+		src := graph.NewSourceWithBudget(cache, view, New(), nil)
+		defer src.Close()
+		for _, callee := range first {
+			_, err := src.LoadCallee(t.Context(), []string{"calls"}, callee)
+			testutil.FailErr(t, "callee first", err)
+		}
+		snap, err := src.Load(t.Context(), []string{"calls", "definitions"})
+		testutil.FailErr(t, "calls and definitions", err)
+		return snap.Tables
+	}
+	alone, after := both(), both("a_lib.helper")
+	if !slices.ContainsFunc(after["calls"], func(row []any) bool { return row[2] == "z_use.py" && row[1] == "a_lib.helper" }) {
+		t.Fatal("z_use.py call to a_lib.helper lost after a callee query")
+	}
+	if !reflect.DeepEqual(after, alone) {
+		t.Fatalf("after a callee query: %v, alone: %v", after, alone)
+	}
 }
 
 type reserveCounterBudget struct {
