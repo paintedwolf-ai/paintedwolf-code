@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -995,6 +996,46 @@ func TestScopeCoverageProofSurfacesWatcherGapInvalidationWarmingAndDetach(t *tes
 		t.Fatalf("warming iterator returned %d candidates", len(cands))
 	}
 	testutil.FailErr(t, "close warm it", itWarm.Close())
+}
+
+// A tree with more folders than the watch may register leaves the root watched
+// and the rest unseen, so nothing under it may be answered from the index.
+func TestPathCandidatesStopAtAnIncompleteWatch(t *testing.T) {
+	c, root, startWatch := newTestCatalogWithWatch(t, "watch-limit-root")
+	writeIndexFile(t, root.Path, "a.go", "package a\n")
+	startWatch()
+	reader := waitIndex(t, c, root)
+	defer func() { testutil.FailErr(t, "close reader", reader.Close()) }()
+	query := PathCandidateQuery{Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}}
+	open, err := reader.OpenPathCandidates(t.Context(), query)
+	testutil.FailErr(t, "open under a complete watch", err)
+	defer func() { testutil.FailErr(t, "close iterator", open.Close()) }()
+	if !open.Proof().Clean() {
+		t.Fatalf("proof under a complete watch = %+v, want clean", open.Proof())
+	}
+
+	folders := make([]repochange.WatchDirectory, descriptors.MaxWatchDirectories+1)
+	for i := range folders {
+		folders[i].Path = filepath.Join(root.Path, fmt.Sprintf("folder-%d", i))
+	}
+	repochange.SeedExistingWatch(t.Context(), root.Path, folders)
+	if !repochange.DirWatched(root.Path, ".") || repochange.Coverage(root.Path).Complete {
+		t.Fatalf("coverage = %+v, want a watched root with incomplete coverage", repochange.Coverage(root.Path))
+	}
+
+	page, err := open.NextPage(t.Context())
+	if !errors.Is(err, ErrCoverageInvalidated) || len(page) != 0 {
+		t.Fatalf("page after the watch fell short = %v, %v; want ErrCoverageInvalidated", page, err)
+	}
+	late, err := reader.OpenPathCandidates(t.Context(), query)
+	testutil.FailErr(t, "open under an incomplete watch", err)
+	defer func() { testutil.FailErr(t, "close late iterator", late.Close()) }()
+	for name, it := range map[string]*PathCandidateIterator{"open": open, "late": late} {
+		frontier := it.Frontier()
+		if it.Proof().Clean() || len(frontier) != 1 || frontier[0].Reason != FrontierWatcherGap {
+			t.Fatalf("%s iterator: proof=%+v frontier=%+v, want one watcher gap", name, it.Proof(), frontier)
+		}
+	}
 }
 
 func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
