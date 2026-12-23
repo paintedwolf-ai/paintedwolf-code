@@ -355,7 +355,7 @@ func TestRecoverPromoteTransactionOnRegisteredLinkedWorktree(t *testing.T) {
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
 	testutil.FailErr(t, "beginPromoteTransactionWith", err)
-	testutil.FailErr(t, "applyTaskCheckpoint", applyTaskCheckpoint(ctx, f.service, tx, f.task, "", nil))
+	testutil.FailErr(t, "applyTaskCheckpoint", applyTaskCheckpoint(ctx, f.service, f.results(t), tx, f.task, "", nil))
 
 	// Confirm the uncommitted apply landed files and imported refs before recovery.
 	gotApp, err := os.ReadFile(filepath.Join(f.worktreeDir, "app.txt"))
@@ -404,7 +404,7 @@ func TestRecoverPromoteTransactionRefusesChangedGitMetadataAcrossRestart(t *test
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
 	testutil.FailErr(t, "beginPromoteTransactionWith", err)
-	testutil.FailErr(t, "applyTaskCheckpoint", applyTaskCheckpoint(ctx, f.service, tx, f.task, "", nil))
+	testutil.FailErr(t, "applyTaskCheckpoint", applyTaskCheckpoint(ctx, f.service, f.results(t), tx, f.task, "", nil))
 
 	// Before restart/recovery, swap worktreeDir/.git to a DIFFERENT structurally valid
 	// linked worktree admin dir pointing back to worktreeDir/.git.

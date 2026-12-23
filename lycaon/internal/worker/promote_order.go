@@ -185,7 +185,7 @@ func simulateCleanAfter(
 func enrichAssessmentPromoteOrders(
 	ctx context.Context,
 	svc *MergeService,
-	sessionID string,
+	chat ChatResults,
 	task *api.WorkerTask,
 	assessment *PromoteAssessment,
 ) {
@@ -200,7 +200,7 @@ func enrichAssessmentPromoteOrders(
 	assessment.PathOrders = nil
 
 	addOrder := func(rel string, verdict promotePathVerdict, siblings []string) {
-		order := computePathPromoteOrder(ctx, svc, sessionID, task, rel, baseline, verdict, siblings)
+		order := computePathPromoteOrder(ctx, svc, chat.SessionID, task, rel, baseline, verdict, siblings)
 		if order.Order == api.WorkerPromoteOrderIndependent && order.PromoteOrderNote == "" && len(siblings) == 0 {
 			return
 		}
@@ -211,7 +211,7 @@ func enrichAssessmentPromoteOrders(
 	for _, rel := range assessment.CleanPaths {
 		var siblings []string
 		if svc != nil {
-			siblings = svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
+			siblings = svc.overlapJobsForPath(ctx, chat, rel, task.ID)
 		}
 		if len(siblings) == 0 {
 			continue
@@ -223,7 +223,7 @@ func enrichAssessmentPromoteOrders(
 		verdict := promotePathVerdict{isConflict: true, conflict: c}
 		siblings := c.OverlapJobIDs
 		if svc != nil && len(siblings) == 0 {
-			siblings = svc.overlapJobsForPath(ctx, sessionID, c.Path, task.ID)
+			siblings = svc.overlapJobsForPath(ctx, chat, c.Path, task.ID)
 		}
 		addOrder(c.Path, verdict, siblings)
 	}
