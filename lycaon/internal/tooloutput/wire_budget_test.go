@@ -72,12 +72,13 @@ func TestWireSpillAcceptsAlreadyFittingStructuredResidue(t *testing.T) {
 		body, err := json.Marshal(map[string]any{"available": true, "sequence": sequence})
 		testutil.FailErr(t, "marshal body", err)
 		content := "{" + strings.Repeat(" ", 2000) + string(body[1:])
-		out := WireSpillToolOutput(t.Context(), dir, Screened(content), 1000, 0)
-		if !out.RejectCode.IsZero() || out.SpillPath == "" || !out.Truncated || len(out.Preview) > 1000 {
+		out := SpillToolOutput(t.Context(), dir, Screened(content), 0)
+		residue := InjectWireSpillPath(content, out.SpillPath)
+		if !out.RejectCode.IsZero() || out.SpillPath == "" || len(residue) > 1000 {
 			t.Fatalf("fitting residue not delivered: %+v", out)
 		}
 		for _, item := range []struct{ body, path string }{
-			{out.Preview, out.SpillPath},
+			{residue, out.SpillPath},
 			{readSpill(t, dir, out.SpillPath), ""},
 		} {
 			var decoded struct {

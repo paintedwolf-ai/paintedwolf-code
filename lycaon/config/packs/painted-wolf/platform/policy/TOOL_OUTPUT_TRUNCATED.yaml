@@ -2,7 +2,7 @@ id: TOOL_OUTPUT_TRUNCATED
 emit: banner
 category: informational
 severity: info
-message: Tool output was shortened for the inline budget.
+message: 'Tool output was shortened for the inline budget.{% if paintedwolf.output_path %} The retained output is at {{ paintedwolf.output_path }}.{% else %}{% if paintedwolf.spill_path %} The retained output is at {{ paintedwolf.spill_path }}.{% endif %}{% endif %}'
 what: 'Tool output was shortened for the inline budget.{% if paintedwolf.output_path %} Complete retained {{ paintedwolf.output_representation }} output is at {{ paintedwolf.output_path }} ({{ paintedwolf.retained_bytes }} bytes).{% else %}{% if paintedwolf.output_unavailable_reason %} Output view could not be materialized ({{ paintedwolf.output_unavailable_reason }}).{% if paintedwolf.spill_path %} Legacy retained spill is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% endif %}{% else %}{% if paintedwolf.spill_path %} Retained output is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes). Native utilities read that host path directly; an installed program cannot open it.{% else %} No retained output file is available for the omitted output.{% endif %}{% endif %}{% endif %}'
 cause: The tool result exceeded the inline byte budget.
 why: This notice describes output delivery; it does not undo the operation or change whether it completed.

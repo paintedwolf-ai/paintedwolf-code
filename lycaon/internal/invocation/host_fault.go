@@ -1,8 +1,6 @@
 package invocation
 
 import (
-	"context"
-	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -27,15 +25,11 @@ func (e *SettlementRefusedError) Error() string {
 
 func (e *SettlementRefusedError) Unwrap() error { return e.Violation }
 
-// refuseSettlement closes the receipt as a host fault. The owner's invoked
+// hostFaultSettlement closes a receipt as a host fault. The owner's invoked
 // fact stands; the stated outcome is what the host could not record.
-func (r *SQLRecorder) refuseSettlement(ctx context.Context, id string, invoked bool, violation error) error {
-	receipt, err := r.writeSettlement(ctx, id, Settlement{
+func hostFaultSettlement(invoked bool) Settlement {
+	return Settlement{
 		Status: api.InvocationStatusError, Invoked: invoked, EvidenceKind: EvidenceKindHostFault,
 		Failure: &api.InvocationFailure{Code: policycode.InvocationSettlementRefused.String(), Class: api.FailureClassHostFault},
-	})
-	if err != nil {
-		violation = errors.Join(violation, fmt.Errorf("record host fault: %w", err))
 	}
-	return &SettlementRefusedError{ReceiptID: id, Receipt: receipt, Violation: violation}
 }

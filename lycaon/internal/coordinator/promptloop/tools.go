@@ -70,33 +70,19 @@ type toolCaptures struct {
 	sourceReads []agentpresence.Read
 }
 
-// toolResultProjection keeps result facts separate from display text.
-type toolResultProjection struct {
-	reject  *toolrejection.ToolReject
-	content string
-	// outputBanner is the host notice that ends content, if the fit appended one.
-	outputBanner string
-	facts        guidance.ToolResultFacts
-	// limit records how session output limits cut what the model receives.
-	limit agentpresence.OutputLimit
-	spill *spillHintBinding
-}
-
-func (p toolResultProjection) withCode(code policycode.Code) toolResultProjection {
-	p.facts = p.facts.WithCode(code)
-	return p
+// pinsVisibility reports whether a captured fact, not the result's codes,
+// decided how the result is shown.
+func (c toolCaptures) pinsVisibility() bool {
+	return c.programRefusal != nil || c.programProgressPublished || c.visual != nil || c.dispatch != nil || c.process != nil
 }
 
 // toolInvocation holds one settled call and its side outputs.
 // invoked records whether the action started.
 type toolInvocation struct {
 	content string
-	// outputBanner is the host notice the output fit appended to content.
-	outputBanner string
-	spill        *spillHintBinding
-	facts        guidance.ToolResultFacts
-	reject       *guidance.Refusal
-	invoked      bool
+	facts   guidance.ToolResultFacts
+	reject  *guidance.Refusal
+	invoked bool
 	// hostAnswered marks a result produced before the subsystem owner ran.
 	hostAnswered     bool
 	receipt          *api.InvocationReceipt
@@ -110,7 +96,6 @@ type toolInvocation struct {
 // [OAR-OPS-6] Parallel captures cannot deliver content withheld by policy.
 func (t *toolInvocation) replaceContent(content string) {
 	t.content = content
-	t.outputBanner = ""
 	t.facts.ContentReplaced = true
 	t.captures = toolCaptures{}
 	for i := range t.facts.Feedback {
@@ -129,7 +114,6 @@ func (t toolInvocation) refusedBy(reject *guidance.Refusal) toolInvocation {
 		return t
 	}
 	t.content = reject.Body
-	t.outputBanner = ""
 	// The final refusal selects the card; earlier observations remain attached.
 	t.facts = reject.Facts.Merge(t.facts)
 	t.reject = reject
@@ -505,8 +489,9 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 	}
 }
 
-func (l *toolInvocations) settleInvocation(
-	ctx context.Context,
+// planSettlement works out the receipt the call settles with. The commit of
+// the result records it, so the row shows what the ledger holds.
+func (l *toolInvocations) planSettlement(
 	run toolInvocation,
 	status api.InvocationStatus,
 	evidenceKind, evidenceRef, ownerRef string,
@@ -514,18 +499,15 @@ func (l *toolInvocations) settleInvocation(
 	if run.receipt == nil || l.Deps.Invocations == nil {
 		return run, nil
 	}
-	receipt, err := l.Deps.Invocations.Settle(context.WithoutCancel(ctx), run.receipt.ID, invocation.Settlement{
+	receipt, err := invocation.Settled(*run.receipt, invocation.Settlement{
 		Status: status, Invoked: run.invoked, EvidenceKind: evidenceKind,
 		EvidenceRef: evidenceRef, OwnerRef: ownerRef, Failure: run.failure,
 		Isolation:      invocationIsolationOf(run),
 		SourceRevision: run.sourceRevision, SourceRootDigest: run.sourceRootDigest,
 		SourceVerdict: sourceVerdictOf(run.captures.sourceRun),
 	})
-	if err != nil {
-		return run, err
-	}
-	run.receipt = receipt
-	return run, nil
+	run.receipt = &receipt
+	return run, err
 }
 
 func invocationIsolationOf(run toolInvocation) *api.InvocationIsolation {

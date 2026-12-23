@@ -43,9 +43,9 @@ func (p callPresence) Released(targets []agentpresence.Target) {
 }
 
 // recordReturnedText reports the text a successful call returned to the model.
-func (l *toolInvocations) recordReturnedText(ctx context.Context, sessionID string, tc api.ToolCall, run toolInvocation) {
+func (l *toolInvocations) recordReturnedText(ctx context.Context, sessionID string, tc api.ToolCall, run toolInvocation, limit agentpresence.OutputLimit) {
 	if l.Deps.AgentPresence == nil || !run.succeeded() || len(run.captures.sourceReads) == 0 {
 		return
 	}
-	l.Deps.AgentPresence.ReadsReturned(ctx, agentpresence.Call{SessionID: sessionID, ToolCallID: tc.ID, Tool: tc.Name}, run.captures.sourceReads)
+	l.Deps.AgentPresence.ReadsReturned(ctx, agentpresence.Call{SessionID: sessionID, ToolCallID: tc.ID, Tool: tc.Name}, agentpresence.WithinLimit(run.captures.sourceReads, limit))
 }

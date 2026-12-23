@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -20,6 +21,8 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -117,26 +120,32 @@ func concurrentRunLimit(reg tools.ToolRegistry, run []api.ToolCall) int {
 	return limit
 }
 
+// toolCallOutcome is one finished call and its result on the way into the transcript.
 type toolCallOutcome struct {
+	index    int
+	toolName string
+	toolArgs map[string]any
+	// toolMsg is the composed result before evidence and fitting.
+	toolMsg api.Message
+	run     toolInvocation
+	// toolCtx is the context the call ran in, nil for a call that never ran.
+	toolCtx *tools.ToolContext
+	// observed marks a result the owner produced, whose text and source the
+	// session records.
+	observed           bool
 	advanced           bool
-	index              int
-	toolName           string
-	toolArgs           map[string]any
-	toolMsg            api.Message
-	outputBanner       string
-	taskCommitted      bool
 	handleEligible     bool
-	spill              *spillHintBinding
-	deliveries         []tools.SourceDeliveryTag
-	taskMessageID      string
+	taskCommitted      bool
+	planItemCompleted  bool
+	breakToolLoop      bool
+	completion         *api.ToolCompletion
 	committed          bool
 	persistedStored    []api.Message
 	persistedTransient []*api.Message
 	// err is a failure that produced no durable result.
 	err error
 	// endTurn is a host fault that ends the turn once toolMsg is durable.
-	endTurn           error
-	planItemCompleted bool
+	endTurn error
 }
 
 // batchGroupableCalls reports whether two adjacent calls may run together under
@@ -382,24 +391,14 @@ func (l *toolBatch) executeToolCallsInTurn(
 			}
 			l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, baseImpl, baseImplLoaded, &tctx)
 			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, result.history, run[0], tctx, taskAllowlist, assistantMessageID, frame.RunContext, st != nil && st.proseFinish)
+			var err error
+			result.history, err = l.persistClassifiedToolOutcome(ctx, sessionID, sess, result.history, &out, &lastToolTS, st)
+			if err != nil {
+				return result, err
+			}
 			result.progress.observe(out.advanced, out.toolMsg.ToolResult)
 			if out.planItemCompleted {
 				result.planItemCompleted = true
-			}
-			var err error
-			result.history, err = l.persistClassifiedToolOutcome(
-				ctx, sessionID, sess, result.history, toolCallOutcome{
-					toolName:       out.toolName,
-					toolArgs:       run[0].Args,
-					toolMsg:        out.toolMsg,
-					outputBanner:   out.outputBanner,
-					handleEligible: out.handleEligible,
-					spill:          out.spill,
-					deliveries:     out.deliveries,
-				}, &lastToolTS, st,
-			)
-			if err != nil {
-				return result, err
 			}
 			result.turnTools = l.settleToolRow(ctx, sess, sessionID, out.toolName, result.turnTools, st)
 			if out.taskCommitted {
@@ -530,21 +529,8 @@ func (l *toolBatch) runConcurrentToolBatch(
 			tctx.Turn.DirectWorkReturns = baseToolCtx.Turn.DirectWorkReturns
 			tctx.Effects.Out = &tools.ToolInvocationOut{}
 			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, history, call, tctx, taskAllowlist, assistantMessageID, runCtx, proseTurn)
-			outcomes[i] = toolCallOutcome{
-				index:             i,
-				advanced:          out.advanced,
-				toolName:          out.toolName,
-				toolArgs:          call.Args,
-				toolMsg:           out.toolMsg,
-				outputBanner:      out.outputBanner,
-				taskCommitted:     out.taskCommitted,
-				handleEligible:    out.handleEligible,
-				spill:             out.spill,
-				deliveries:        out.deliveries,
-				taskMessageID:     out.toolMsg.ID,
-				endTurn:           out.endTurn,
-				planItemCompleted: out.planItemCompleted,
-			}
+			out.index = i
+			outcomes[i] = out
 			l.appendParallelResult(ctx, commit, &outcomes[i])
 		}(idx, tc)
 	}
@@ -614,23 +600,6 @@ func (l *toolBatch) announceToolAskAfterCommit(ctx context.Context, sessionID, t
 	l.Projection.Deps.AnnouncePendingToolAsk(ctx, sessionID)
 }
 
-type singleToolOutcome struct {
-	advanced       bool
-	toolName       string
-	toolMsg        api.Message
-	outputBanner   string
-	completion     *api.ToolCompletion
-	taskCommitted  bool
-	handleEligible bool
-	spill          *spillHintBinding
-	// deliveries states what each source read covered, for the row's tags.
-	deliveries    []tools.SourceDeliveryTag
-	breakToolLoop bool
-	// endTurn is a host fault that ends the turn once toolMsg is durable.
-	endTurn           error
-	planItemCompleted bool
-}
-
 func (l *toolBatch) executeOneToolCall(
 	ctx context.Context,
 	sess *api.Session,
@@ -643,7 +612,27 @@ func (l *toolBatch) executeOneToolCall(
 	assistantMessageID string,
 	runCtx api.CoordinatorRunContext,
 	proseTurn bool,
-) singleToolOutcome {
+) toolCallOutcome {
+	out := l.runOneToolCall(ctx, sess, sessionID, userPrompt, history, tc, toolCtx, taskAllowlist, assistantMessageID, runCtx, proseTurn)
+	out.toolArgs, out.toolCtx = tc.Args, &toolCtx
+	return out
+}
+
+// runOneToolCall runs a call and composes its result. Nothing about the result
+// is recorded yet: the commit records evidence, receipt and row.
+func (l *toolBatch) runOneToolCall(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	userPrompt string,
+	history []api.Message,
+	tc api.ToolCall,
+	toolCtx tools.ToolContext,
+	taskAllowlist []string,
+	assistantMessageID string,
+	runCtx api.CoordinatorRunContext,
+	proseTurn bool,
+) toolCallOutcome {
 	ctx, _ = withToolOccurrenceContext(ctx, sess, toolCtx)
 	if proseTurn && !workerProseAllowsTool(sess, tc.Name) {
 		return l.refuseToolCall(tc, assistantMessageID, l.Tools.rejectToolOccurrence(ctx, sess, tc, toolCtx, policycode.ToolInvokeProseTurn, nil))
@@ -655,12 +644,11 @@ func (l *toolBatch) executeOneToolCall(
 
 	run := l.Tools.executeToolCall(ctx, sess, sessionID, userPrompt, history, tc, toolCtx, taskAllowlist, doomPreCount, assistantMessageID, runCtx)
 	if !run.invoked && run.reject != nil {
-		settled, err := l.settlePreInvokeReject(ctx, run)
+		settled, err := l.settlePreInvokeReject(run)
 		if err != nil {
-			return l.settlementHostFault(tc, assistantMessageID, run, err)
+			return l.settlementHostFault(tc, assistantMessageID, settled, err)
 		}
-		out := l.refusePreInvokeReject(ctx, sess, sessionID, tc, assistantMessageID, settled.reject)
-		return attachRejectReceipt(out, settled.receipt)
+		return l.refusePreInvokeReject(ctx, sess, sessionID, tc, assistantMessageID, settled.reject).withReceipt(settled)
 	}
 	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
@@ -670,56 +658,62 @@ func (l *toolBatch) executeOneToolCall(
 	if ingestion.IsRetrievalTool(tc.Name) || strings.TrimSpace(run.captures.retrievedFrom) != "" {
 		toolOrigin = api.MessageOriginRetrieval
 	}
-	if refused, ok := l.fitToolOutputToProjectedWire(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, toolCtx, &run); ok {
-		return refused
+	if reject := l.admitToolOutput(ctx, sess, tc, &run); reject != nil {
+		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, run, reject.Code, reject.Data))
 	}
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentToolResult, oar.ContentObservation{Segments: []oar.ContentSegment{
 		oarContentSegment(run.content, api.MessageRoleTool, toolOrigin, api.ContentAuthorityNone, api.ContentTrustTierUntrusted, tc.Name),
 	}}, tc.Name, tc.Args); blocked {
 		run.failure = rejectionFailure(reject.Code().String(), "content_policy_rejection", invocationFailureOwner(run.contract, run.captures), reject.Facts.FeedbackFor(reject.Code()).Details)
-		settled, settleErr := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "content_policy", reject.Code().String(), run.captures.ownerRef)
+		settled, settleErr := l.Tools.planSettlement(run, api.InvocationStatusRejected, "content_policy", reject.Code().String(), run.captures.ownerRef)
 		if settleErr != nil {
-			return l.settlementHostFault(tc, assistantMessageID, run, settleErr)
+			return l.settlementHostFault(tc, assistantMessageID, settled, settleErr)
 		}
-		return attachRejectReceipt(l.refuseToolCall(tc, assistantMessageID, reject), settled.receipt)
+		return l.refuseToolCall(tc, assistantMessageID, reject).withReceipt(settled)
 	}
 
 	if program := run.captures.commandProgram; program != nil && program.State == api.CommandProgramStateRejected {
 		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected).WithCode(l.Tools.storedCode(ctx, sessionID, program.StopCode))
 	}
-	toolMsg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &run)
-	settled, settleErr := l.settleToolResult(ctx, tc, toolCtx, toolMsg, run)
+	toolMsg := l.Tools.composeToolResultMessage(ctx, sessionID, tc, assistantMessageID, toolOrigin, &run)
+	run, settleErr := l.settleToolResult(ctx, tc, toolCtx, toolMsg, run)
 	if settleErr != nil {
 		return l.settlementHostFault(tc, assistantMessageID, run, settleErr)
 	}
-	run = settled
-	l.Tools.recordReturnedText(ctx, sessionID, tc, run)
-	l.Tools.recordSourceRunEvidence(ctx, sessionID, sess, tc.Name, run)
-	if run.succeeded() && l.Context.Deps.ToolObserved != nil {
-		l.Context.Deps.ToolObserved(ctx, sess, toolCtx, tc.Name)
-	}
-	if toolMsg.ToolResult != nil {
-		toolMsg.ToolResult.Invocation = run.receipt
-	}
-	return singleToolOutcome{
-		advanced:          toolWorkflowAdvanced(tc.Name, run.facts),
+	return toolCallOutcome{
 		toolName:          tc.Name,
 		toolMsg:           toolMsg,
-		outputBanner:      run.outputBanner,
+		observed:          true,
+		advanced:          toolWorkflowAdvanced(tc.Name, run.facts),
 		completion:        run.captures.completion,
 		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
-		spill:             run.spill,
-		deliveries:        run.captures.sourceDeliveries,
 		planItemCompleted: run.captures.planItemCompleted,
-	}
+	}.withReceipt(run)
 }
 
-// toolCallNames names each call of a batch, in order.
-func toolCallNames(calls []api.ToolCall) []string {
-	out := make([]string, len(calls))
-	for i := range calls {
-		out[i] = calls[i].Name
+// admitToolOutput refuses a successful result the host could not retain whole,
+// and gives a diff the page the model reads.
+func (l *toolBatch) admitToolOutput(ctx context.Context, sess *api.Session, tc api.ToolCall, run *toolInvocation) *toolrejection.ToolReject {
+	_, maxSpillBytes := l.toolResultLimits(ctx, sess)
+	if run.succeeded() {
+		if code, data := tooloutput.ClassifyEmitReject(tc.Name, tc.Args, run.content, maxSpillBytes); !code.IsZero() {
+			spillWireLog.Info("tool emit rejected", "code", code, "tool", tc.Name, "bytes", data["bytes"], "cap", data["cap"])
+			return &toolrejection.ToolReject{Code: code, Data: data}
+		}
 	}
-	return out
+	if tc.Name != toolcontract.ToolGitDiff {
+		return nil
+	}
+	stored, _ := l.Projection.storageSafeMessage(ctx, api.Message{Content: run.content, ToolResult: &api.ToolResult{Content: run.content, ToolArgs: tc.Args}})
+	screened := messageText(stored)
+	page, reject := projectGitDiff(ctx, l.Tools.hostDataDir(sess), tooloutput.Screened(screened), maxSpillBytes)
+	if reject != nil {
+		return reject
+	}
+	if page != screened {
+		run.content = page
+		run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, agentpresence.OutputLimit{Spilled: true})
+	}
+	return nil
 }

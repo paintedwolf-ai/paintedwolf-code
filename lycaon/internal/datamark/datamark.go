@@ -54,56 +54,49 @@ func Framed(text string) bool {
 	return strings.HasPrefix(strings.TrimSpace(text), "⟪"+token+":")
 }
 
-// ReplaceTrailingSuffix replaces oldSuffix strictly at the end of a framed body
-// (immediately preceding the host closing delimiter) without searching inside
-// untrusted payload bytes.
-func ReplaceTrailingSuffix(text, oldSuffix, newSuffix string) (string, bool) {
-	if !Framed(text) || !strings.HasSuffix(text, "⟫") {
-		return text, false
-	}
-	idx := strings.LastIndex(text, "\n⟪/"+token+":")
-	if idx < 0 {
-		return text, false
-	}
-	inner := text[:idx]
-	if !strings.HasSuffix(inner, oldSuffix) {
-		return text, false
-	}
-	return inner[:len(inner)-len(oldSuffix)] + newSuffix + text[idx:], true
+// Marked is a marker taken apart, so its body can be shortened without
+// severing the closing delimiter.
+type Marked struct {
+	opening, closing string
+	// Body is the marked text, with the newline that ends it.
+	Body string
 }
 
-// Unwrap strips a well-formed datamark envelope only when its matching closing
-// delimiter is present, preserving any original trailing '\n'.
-func Unwrap(text string) (string, bool) {
+// Split takes a marker apart. It reports false unless the closing delimiter
+// that matches the opening one is present.
+func Split(text string) (Marked, bool) {
 	trimmed := strings.TrimSpace(text)
 	openPrefix := "⟪" + token + ":"
 	if !strings.HasPrefix(trimmed, openPrefix) {
-		return text, false
+		return Marked{}, false
 	}
 	closeOpen := strings.Index(trimmed, "⟫\n")
 	if closeOpen < 0 {
-		return text, false
+		return Marked{}, false
 	}
 	nonce := trimmed[len(openPrefix):closeOpen]
 	if nonce == "" {
-		return text, false
+		return Marked{}, false
 	}
 	marker := UntrustedTeaching + "\n\n"
 	bodyStart := strings.Index(trimmed, marker)
 	if bodyStart < closeOpen {
-		return text, false
+		return Marked{}, false
 	}
-	closingTag := "⟪/" + token + ":" + nonce + "⟫"
-	if !strings.HasSuffix(trimmed, "\n"+closingTag) {
-		return text, false
+	bodyStart += len(marker)
+	closing := "⟪/" + token + ":" + nonce + "⟫"
+	if !strings.HasSuffix(trimmed, "\n"+closing) || bodyStart > len(trimmed)-len(closing) {
+		return Marked{}, false
 	}
-	bodyEnd := len(trimmed) - len(closingTag)
-	if bodyStart+len(marker) > bodyEnd {
-		return text, false
+	return Marked{opening: trimmed[:bodyStart], closing: closing, Body: trimmed[bodyStart : len(trimmed)-len(closing)]}, true
+}
+
+// With renders the same marker around another body.
+func (m Marked) With(body string) string {
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
 	}
-	// Strip only the closing delimiter tag so an original trailing newline is preserved.
-	body := trimmed[bodyStart+len(marker) : bodyEnd]
-	return body, true
+	return m.opening + body + m.closing
 }
 
 // sanitizeSource drops the delimiter runes and newlines from a label, which

@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"database/sql"
 
 	"time"
 
@@ -194,6 +195,8 @@ type ProjectionDeps struct {
 	Events                      *events.Publisher
 	RedactMessageForStorage     func(ctx context.Context, msg api.Message) (api.Message, bool)
 	AppendMessages              func(ctx context.Context, sessionID string, msgs ...api.Message) error
+	// AppendSettledResult stores a tool result in the transaction that runs settle.
+	AppendSettledResult         func(ctx context.Context, sessionID string, msg api.Message, settle func(*sql.Tx) error) (api.Message, error)
 	Streams                     MessageStreams
 	OnToolReject                func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
 	AnnouncePendingToolAsk      func(ctx context.Context, sessionID string)

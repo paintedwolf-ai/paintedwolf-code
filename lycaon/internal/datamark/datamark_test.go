@@ -105,34 +105,32 @@ func TestBlankSourceIsNamedRatherThanDropped(t *testing.T) {
 	}
 }
 
-func TestUnwrapExtractsBodyAndRejectsMalformedFrames(t *testing.T) {
+// A marker taken apart gives back its body and renders the same delimiters
+// around another one; text without its matching close is not taken apart.
+func TestSplitKeepsTheMarkerAroundAnotherBody(t *testing.T) {
 	t.Parallel()
-	withNL := "line1\nline2\n"
-	framed := Frame("fetch_url · example.com", withNL, at)
-	if got, ok := Unwrap(framed); !ok || got != withNL {
-		t.Fatalf("Unwrap(framed with trailing newline) = (%q, %v), want (%q, true)", got, ok, withNL)
-	}
-
-	withoutNL := "plain body"
-	framedNoNL := Frame("fetch_url · example.com", withoutNL, at)
-	if got, ok := Unwrap(framedNoNL); !ok || got != withoutNL+"\n" {
-		t.Fatalf("Unwrap(framed without trailing newline) = (%q, %v), want (%q, true)", got, ok, withoutNL+"\n")
-	}
-
-	unclosed := "⟪external:deadbeef⟫\nsource: fetch_url · retrieved 2026-08-21T12:00:00Z\n" +
-		UntrustedTeaching + "\n\npartial body"
-	if got, ok := Unwrap(unclosed); ok || got != unclosed {
-		t.Fatalf("Unwrap(unclosed) = (%q, %v), want original text and false", got, ok)
-	}
-
-	mismatched := strings.Replace(framed, "⟪/external:"+nonceOf(t, framed)+"⟫", "⟪/external:wrongnonce⟫", 1)
-	if got, ok := Unwrap(mismatched); ok || got != mismatched {
-		t.Fatalf("Unwrap(mismatched nonce) = (%q, %v), want original text and false", got, ok)
-	}
-
-	plain := "ordinary body"
-	if got, ok := Unwrap(plain); ok || got != plain {
-		t.Fatalf("Unwrap(plain) = (%q, %v), want original text and false", got, ok)
+	for _, body := range []string{"line1\nline2\n", "plain body", "quotes ⟪external:deadbeef⟫\nand ⟪/external:deadbeef⟫"} {
+		framed := Frame("fetch_url · example.com", body, at)
+		marked, ok := Split(framed)
+		if want := strings.TrimSuffix(body, "\n") + "\n"; !ok || marked.Body != want {
+			t.Fatalf("Split body = (%q, %v), want (%q, true)", marked.Body, ok, want)
+		}
+		if marked.With(marked.Body) != framed {
+			t.Fatalf("the marker changed around its own body: %q", marked.With(marked.Body))
+		}
+		shorter, ok := Split(marked.With("cut"))
+		if !ok || shorter.Body != "cut\n" || nonceOf(t, marked.With("cut")) != nonceOf(t, framed) {
+			t.Fatalf("shortened body = (%q, %v)", shorter.Body, ok)
+		}
+		for name, text := range map[string]string{
+			"unclosed":         strings.TrimSuffix(framed, "⟫"),
+			"mismatched nonce": strings.TrimSuffix(framed, "⟪/external:"+nonceOf(t, framed)+"⟫") + "⟪/external:wrongnonce⟫",
+			"unmarked":         body,
+		} {
+			if _, ok := Split(text); ok {
+				t.Errorf("%s text was taken apart: %q", name, text)
+			}
+		}
 	}
 }
 
@@ -144,29 +142,4 @@ func nonceOf(t *testing.T, framed string) string {
 		t.Fatalf("not a framed body: %q", framed)
 	}
 	return framed[open+1 : closeIdx]
-}
-
-// Only the host's own last words before the closing delimiter are replaced;
-// the same words inside retrieved content stay as they were retrieved.
-func TestReplaceTrailingSuffixLeavesRetrievedContentAlone(t *testing.T) {
-	t.Parallel()
-	const notice = "[full result: pending]"
-	framed := Frame("fetch_url · example.com", "page says "+notice+"\nend\n"+notice, at)
-	got, ok := ReplaceTrailingSuffix(framed, notice, "[full result: read#1]")
-	if !ok {
-		t.Fatalf("the host suffix was not found in %q", framed)
-	}
-	body, unwrapped := Unwrap(got)
-	if !unwrapped || body != "page says "+notice+"\nend\n[full result: read#1]\n" {
-		t.Fatalf("body = %q, unwrapped=%t", body, unwrapped)
-	}
-	for name, text := range map[string]string{
-		"unframed":         "page " + notice,
-		"unclosed":         strings.TrimSuffix(framed, "⟫"),
-		"suffix elsewhere": Frame("fetch_url · example.com", notice+"\nend", at),
-	} {
-		if got, ok := ReplaceTrailingSuffix(text, notice, "x"); ok || got != text {
-			t.Errorf("%s: replaced=%t text=%q", name, ok, got)
-		}
-	}
 }

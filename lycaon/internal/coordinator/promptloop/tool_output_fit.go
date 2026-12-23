@@ -2,36 +2,24 @@ package promptloop
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/visual"
+	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type toolOutputFitMeta struct {
-	toolCallID       string
-	occurrenceKey    string
-	sessionOutputDir string
-}
-
-// toolWireDataHeaderBytes is the exact byte length of the "Data from tool:\n"
-// prefix added by transcript.Project for model-facing MessageRoleTool payloads.
-const toolWireDataHeaderBytes = len("Data from tool:\n")
 
 // toolWireProjectionBytes measures the exact byte length of msg after
 // transcript.Project (data header, command/source projection, and structured
@@ -45,390 +33,333 @@ func toolWireProjectionBytes(msg api.Message) int {
 	return len(msg.Content)
 }
 
-// toolWireProjectionOverhead measures the initial model-facing byte overhead
-// added by transcript.Project (and commit-time evidence handle tagging when
-// eligible) for a MessageRoleTool payload so the first pass of fitToolOutput
-// reserves close to the final wire budget.
-func toolWireProjectionOverhead(sess *api.Session, tc api.ToolCall, origin api.MessageOrigin, run toolInvocation, toolCtx tools.ToolContext) int {
-	const content = "x"
-	probe := api.Message{
-		ID:              uuid.Nil.String(),
-		Role:            api.MessageRoleTool,
-		Origin:          origin,
-		Authority:       api.ContentAuthorityNone,
-		TrustTier:       api.ContentTrustTierUntrusted,
-		Content:         content,
-		EvidenceHandles: deliveryHandles(run.captures.sourceDeliveries),
-		ToolResult: &api.ToolResult{
-			Tool:       tc.Name,
-			ToolCallID: tc.ID,
-			Content:    content,
-			Invocation: receiptForMeasure(tc, run, toolCtx),
-		},
-	}
-	tagForMeasure(sess, tc, run, &probe)
-	return max(toolWireDataHeaderBytes, toolWireProjectionBytes(probe)-len(content))
+// maxProjectionShrink bounds how much shorter projection makes a result: an
+// escaped control character is six bytes in JSON and one in the text shown.
+// A text longer than this multiple of the limit is too long without projecting it.
+const maxProjectionShrink = 6
+
+func projectsWithin(msg api.Message, maxBytes int) bool {
+	return len(msg.Content) <= maxProjectionShrink*maxBytes && toolWireProjectionBytes(msg) <= maxBytes
 }
 
-// tagForMeasure writes the evidence tags the commit will write: one for each
-// source the program delivered with what it covered, and one for the handle the
-// commit mints, for which the longest expected handle stands in.
-func tagForMeasure(sess *api.Session, tc api.ToolCall, run toolInvocation, msg *api.Message) {
-	const unminted = "command#9999"
-	if run.captures.commandProgram != nil {
-		msg.EvidenceHandles = append(slices.Clone(msg.EvidenceHandles), unminted)
-		tagProgramRow(msg)
-		stateCoverage(msg, deliveryCoverage(run.captures.sourceDeliveries))
+// toolRow is one tool result as it is stored and as the model reads it.
+type toolRow struct {
+	stored api.Message
+	// raw holds the unredacted text the next secret decision reads, nil when
+	// redaction changed nothing.
+	raw *api.Message
+	// tags leads the text with the row's evidence handles.
+	tags string
+	// content is the stored text after its tags.
+	content string
+	// pinned keeps the row's visibility when a notice code is added.
+	pinned bool
+	// handle returns observed, the text the evidence was recorded from.
+	handle, observed string
+}
+
+func messageText(msg api.Message) string {
+	if msg.ToolResult != nil && strings.TrimSpace(msg.ToolResult.Content) != "" {
+		return msg.ToolResult.Content
+	}
+	return msg.Content
+}
+
+func withMessageText(msg api.Message, content string) api.Message {
+	msg.Content = content
+	if msg.ToolResult != nil {
+		result := *msg.ToolResult
+		result.Content = content
+		msg.ToolResult = &result
+	}
+	return msg
+}
+
+func (r *toolRow) tagged(content string) string {
+	if r.tags == "" {
+		return content
+	}
+	return strings.TrimSpace(r.tags + strings.TrimSpace(content))
+}
+
+func (r *toolRow) write(content string) {
+	r.content = content
+	r.stored = withMessageText(r.stored, r.tagged(content))
+}
+
+// shown is the message the model reads next: the raw copy while a secret
+// decision needs it, the stored row otherwise.
+func (r *toolRow) shown() api.Message { return transientMessageFromStored(r.stored, r.raw) }
+
+func (r *toolRow) within(maxBytes int) bool {
+	return projectsWithin(r.stored, maxBytes) && (r.raw == nil || projectsWithin(r.shown(), maxBytes))
+}
+
+// showStored gives the model the stored text; raw arguments stay for the
+// secret decision.
+func (r *toolRow) showStored() {
+	if r.raw == nil {
 		return
 	}
-	if sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args) {
-		msg.Content = guidance.PrependHandleTag(msg.Content, unminted)
-		msg.ToolResult.Content = msg.Content
-		msg.EvidenceHandles = append(slices.Clone(msg.EvidenceHandles), unminted)
-		stateCoverage(msg, deliveryCoverage(run.captures.sourceDeliveries))
-	}
+	raw := withMessageText(*r.raw, r.stored.Content)
+	raw.HostSecretRedaction = r.stored.HostSecretRedaction
+	r.raw = &raw
 }
 
-// receiptForMeasure holds the facts the settled receipt will show the model, so
-// the fit measures the message that is later stored.
-func receiptForMeasure(tc api.ToolCall, run toolInvocation, toolCtx tools.ToolContext) *api.InvocationReceipt {
-	revision, digest := invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
-	if src := run.captures.sourceRun; src != nil {
-		revision, digest = src.SourceRevision, src.SourceRootDigest
+// withResultCode states code on the result the way composing it with that code would.
+func withResultCode(msg api.Message, code policycode.Code, pinned bool) api.Message {
+	if msg.ToolResult == nil || code.IsZero() || slices.Contains(msg.ToolResult.Codes, code.String()) {
+		return msg
 	}
-	status := api.InvocationStatusCompleted
-	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
-		status = api.InvocationStatusRejected
+	result := *msg.ToolResult
+	if len(result.Codes) == 0 && !pinned {
+		result.UiVisibility = code.UIVisibility()
 	}
-	return &api.InvocationReceipt{
-		ID: uuid.Nil.String(), Tool: tc.Name, ToolCallID: tc.ID,
-		Status: status, Invoked: true, Failure: run.failure,
-		SourceRevision: revision, SourceRootDigest: digest,
-		SourceVerdict: sourceVerdictOf(run.captures.sourceRun),
+	result.Codes = append(slices.Clone(result.Codes), code.String())
+	if !slices.ContainsFunc(result.Feedback, func(item api.ToolFeedback) bool { return item.Code == code.String() }) {
+		result.Feedback = append(slices.Clone(result.Feedback), api.ToolFeedback{Code: code.String()})
 	}
+	msg.ToolResult = &result
+	return msg
 }
 
-type toolOutputFraming struct {
-	frameSource     string
-	wireHeaderBytes int
-	// maxBytesOverride, when > 0, overrides the session MaxToolResultBytes limit
-	// directly during iterative refitting against measured projected wire bytes.
-	maxBytesOverride int
-	meta             toolOutputFitMeta
+// rowFit is the outcome of fitting one row.
+type rowFit struct {
+	limit  agentpresence.OutputLimit
+	reject *toolrejection.ToolReject
 }
 
-// fitToolOutput is the one gate every tool result passes on its way to the
-// model: a successful result past the spill cap that carries no truncation
-// receipt is refused, and every other result is fitted to the session wire,
-// whole, truncated with a receipt, or refused.
-func (l *toolBatch) fitToolOutput(ctx context.Context, sess *api.Session, tool string, args map[string]any, content string, succeeded bool, framing toolOutputFraming) toolResultProjection {
-	meta := framing.meta
-	maxBytes, maxSpillBytes := l.toolResultLimits(ctx, sess)
-	if framing.maxBytesOverride > 0 {
-		maxBytes = framing.maxBytesOverride
+// shortenToolRow cuts a row that is over maxBytes until the real row fits: a
+// survey keeps the beginning of its page, JSON stays valid, text is cut, and
+// the whole output is retained and named in a notice. The row is unchanged
+// when it returns a refusal.
+func (l *toolBatch) shortenToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *toolRow, maxBytes, maxSpillBytes int) rowFit {
+	body, around := row.content, func(text string) string { return text }
+	if marked, ok := datamark.Split(row.content); ok {
+		body, around = marked.Body, marked.With
 	}
-	if maxBytes > 0 {
-		overhead := max(0, framing.wireHeaderBytes)
-		if framing.frameSource != "" && strings.TrimSpace(content) != "" {
-			alreadyFramed := datamark.Framed(content)
-			if alreadyFramed && len(content)+overhead > maxBytes {
-				// Truncating an already-framed payload would sever its closing delimiter;
-				// unwrap only when the matching closing delimiter is present so we never
-				// drop a prefix from an unclosed payload or strip an original trailing '\n'.
-				if unwrapped, ok := datamark.Unwrap(content); ok {
-					content = unwrapped
-					alreadyFramed = false
+	shorten := rowShortener{row: row, around: around, maxBytes: maxBytes}
+	if limit, ok := l.Tools.clampSurveyRow(ctx, body, shorten); ok {
+		return rowFit{limit: limit}
+	}
+	hostDataDir := l.Tools.hostDataDir(sess)
+	overlay := tooloutput.IsOverlayPromoteTool(out.toolName)
+	retain := tooloutput.SpillToolOutput
+	if overlay && hostDataDir != "" {
+		retain = tooloutput.SpillWholeToolOutput
+	}
+	spill := retain(ctx, hostDataDir, tooloutput.Screened(body), maxSpillBytes)
+	if !spill.RejectCode.IsZero() {
+		data := spill.RejectData
+		if spill.RejectCode == policycode.ToolOutputSpillCapExceeded {
+			data = tooloutput.EnrichSpillCapReject(out.toolName, toolArgsForEnrich(row.stored, out.toolArgs), body, maxSpillBytes)
+		}
+		spillWireLog.Info("tool spill rejected at commit", "code", spill.RejectCode, "tool", out.toolName, "original_bytes", spill.OriginalBytes, "reason", data["reason"])
+		return rowFit{reject: &toolrejection.ToolReject{Code: spill.RejectCode, Data: data}}
+	}
+	spillWireLog.Info("tool spill written", "tool", out.toolName, "original_bytes", spill.OriginalBytes, "spill_bytes", spill.SpillBytes, "spill_path", spill.SpillPath, "capped", spill.SpillCapped)
+
+	view, unavailable := l.Tools.publishOutputViewForSpill(ctx, sess, out, overlay, spill)
+	vars := spillHintVars(spill, view, unavailable)
+	code := policycode.ToolOutputTruncated
+	if overlay {
+		addOverlayVars(vars, toolOutputField(body, "result_handle"))
+		code = policycode.OverlayPromoteSpill
+	} else if spill.SpillCapped {
+		code = policycode.ToolOutputSpillCapped
+		vars["cap"] = tooloutput.EffectiveMaxSpillFileBytes(maxSpillBytes)
+	}
+	if row.handle != "" {
+		addEvidenceHandleVars(vars, row.handle)
+		vars["evidence_handle_full"] = !spill.SpillCapped && l.Tools.handleHoldsAll(ctx, sessionID, row)
+	}
+	notices := l.Tools.outputNotices(ctx, code, vars)
+	fitted := false
+	if tooloutput.IsStructuredToolJSON(body) {
+		fitted = shorten.json(structuredBodies(body, spill, view, overlay), code, notices)
+	} else {
+		fitted = shorten.text(body, code, notices)
+	}
+	if !fitted {
+		data := tooloutput.TooLargeRejectData(spill.OriginalBytes, maxBytes, "projected_wire_exceeds_cap")
+		if spill.SpillPath != "" {
+			data["spill_path"] = spill.SpillPath
+		}
+		return rowFit{reject: &toolrejection.ToolReject{Code: policycode.ToolResultTooLarge, Data: data}}
+	}
+	return rowFit{limit: agentpresence.OutputLimit{Spilled: true}}
+}
+
+// hostDataDir is the session's project data folder, created on first use.
+func (l *toolInvocations) hostDataDir(sess *api.Session) string {
+	if sess == nil {
+		return ""
+	}
+	dir := project.HostDataDir(l.Deps.DataDir, sess.ProjectID)
+	if dir != "" {
+		_, _ = project.EnsureHostDataDir(l.Deps.DataDir, sess.ProjectID)
+	}
+	return dir
+}
+
+// handleHoldsAll reports whether recalling the row's handle returns the whole output.
+func (l *toolInvocations) handleHoldsAll(ctx context.Context, sessionID string, row *toolRow) bool {
+	if sessionID == "" || l.Deps.ResolveEvidenceHandleFull == nil {
+		return false
+	}
+	sum := sha256.Sum256([]byte(row.observed))
+	return l.Deps.ResolveEvidenceHandleFull(ctx, sessionID, row.handle, hex.EncodeToString(sum[:]), int64(len(row.observed)))
+}
+
+// clampSurveyRow keeps the beginning of a survey page or read that fits with
+// the notice about it.
+func (l *toolInvocations) clampSurveyRow(ctx context.Context, body string, shorten rowShortener) (agentpresence.OutputLimit, bool) {
+	code := policycode.ToolSurveyByteClamped
+	for i := range l.outputNotices(ctx, code, nil) {
+		notice := func(clamp surveyreceipt.SessionClamp) outputNotice { return l.outputNotices(ctx, code, clamp.Vars)[i] }
+		clamp, ok := surveyreceipt.ClampSessionToolOutput(body, func(clamp surveyreceipt.SessionClamp) bool {
+			return len(clamp.Output) <= maxProjectionShrink*shorten.maxBytes && shorten.fits(clamp.Output, code, notice(clamp))
+		})
+		if ok {
+			shorten.write(clamp.Output, code, notice(clamp))
+			return agentpresence.OutputLimit{KeptEntries: clamp.KeptEntries, KeptThroughLine: clamp.KeptThroughLine}, true
+		}
+	}
+	return agentpresence.OutputLimit{}, false
+}
+
+// rowShortener tries shorter texts in one row. Every text is judged by the
+// row's own projection, so nothing about its size is estimated.
+type rowShortener struct {
+	row      *toolRow
+	around   func(text string) string
+	maxBytes int
+}
+
+func (s rowShortener) candidate(text string, code policycode.Code, notice outputNotice) (string, api.Message) {
+	content := notice.text
+	if strings.TrimSpace(text) != "" {
+		content = text + "\n\n" + notice.text
+	}
+	content = s.around(content)
+	return content, withMessageText(withResultCode(s.row.stored, code, s.row.pinned), s.row.tagged(content))
+}
+
+func (s rowShortener) fits(text string, code policycode.Code, notice outputNotice) bool {
+	_, msg := s.candidate(text, code, notice)
+	return projectsWithin(msg, s.maxBytes)
+}
+
+func (s rowShortener) write(text string, code policycode.Code, notice outputNotice) {
+	content, msg := s.candidate(text, code, notice)
+	s.row.content, s.row.stored = content, msg
+	s.row.showStored()
+}
+
+// json writes the longest valid view of the first body that fits, under the
+// fullest notice that leaves room for one. Each body is read once.
+func (s rowShortener) json(bodies []structuredBody, code policycode.Code, notices []outputNotice) bool {
+	for _, body := range bodies {
+		best, chosen := len(notices), ""
+		offer := func(text string) bool {
+			for i := range best {
+				if notices[i].locatorInBody && !body.declaresLocator(text) {
+					continue
+				}
+				if s.fits(text, code, notices[i]) {
+					best, chosen = i, text
+					break
 				}
 			}
-			if !alreadyFramed {
-				// Reserve worst-case provenance framing overhead (including the '\n'
-				// inserted when body lacks a trailing newline) so the final model-visible
-				// wire tool_result strictly fits within maxBytes.
-				overhead += len(datamark.Frame(framing.frameSource, "x", time.Now().UTC())) - 1
-			}
+			return best == 0
 		}
-		if overhead > 0 {
-			if maxBytes <= overhead {
-				return toolResultProjection{
-					reject: &toolrejection.ToolReject{
-						Code: policycode.ToolResultTooLarge,
-						Data: map[string]any{
-							"bytes":          len(content),
-							"cap":            maxBytes,
-							"frame_overhead": overhead,
-							"reason":         "provenance_frame_exceeds_cap",
-						},
-					},
-				}
-			}
-			maxBytes -= overhead
+		if text := body.render(); !offer(text) {
+			tooloutput.ShortenWireJSON(text, offer)
+		}
+		if best < len(notices) {
+			s.write(chosen, code, notices[best])
+			return true
 		}
 	}
-	if succeeded {
-		if code, data := tooloutput.ClassifyEmitReject(tool, args, content, maxSpillBytes); !code.IsZero() {
-			spillWireLog.Info("tool emit rejected", "code", code, "tool", tool, "bytes", data["bytes"], "cap", data["cap"])
-			return toolResultProjection{reject: &toolrejection.ToolReject{Code: code, Data: data}}
-		}
-	}
-	// Compact only after stamping evidence handles.
-	storage := l.Projection.projectToolResultForStorage(ctx, content, args)
-	return l.Tools.truncateToolResultForSessionWithMeta(ctx, tool, storage, content, maxBytes, maxSpillBytes, sess, meta)
+	return false
 }
 
-// Measure the projected message including receipt and evidence framing.
-func (l *toolBatch) fitToolOutputToProjectedWire(
-	ctx context.Context,
-	sess *api.Session,
-	sessionID string,
-	tc api.ToolCall,
-	assistantMessageID string,
-	toolOrigin api.MessageOrigin,
-	toolCtx tools.ToolContext,
-	run *toolInvocation,
-) (singleToolOutcome, bool) {
-	frameSource := ""
-	if toolOrigin.IsExternallyAuthored() {
-		frameSource = retrievalSourceLabel(tc.Name, run.captures.retrievedFrom)
-	}
-	effectiveMaxBytes, _ := l.toolResultLimits(ctx, sess)
-	if tooloutput.IsOverlayPromoteTool(tc.Name) {
-		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
-	}
-	framing := toolOutputFraming{
-		frameSource:     frameSource,
-		wireHeaderBytes: toolWireProjectionOverhead(sess, tc, toolOrigin, *run, toolCtx),
-		meta: toolOutputFitMeta{
-			toolCallID:       tc.ID,
-			occurrenceKey:    toolCtx.Invocation.ID,
-			sessionOutputDir: toolCtx.Host.SessionOutputDir,
-		},
-	}
-	probe := *l.Tools
-	probe.Deps.VisualStore = visual.ProjectionStore(probe.Deps.VisualStore)
-	probe.Deps.DesignateProjectCover = nil
-	measureProjected := func(candidate toolInvocation) int {
-		probeMsg := probe.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &candidate)
-		if probeMsg.ToolResult != nil {
-			probeMsg.ToolResult.Invocation = receiptForMeasure(tc, candidate, toolCtx)
-			tagForMeasure(sess, tc, candidate, &probeMsg)
+// text cuts opaque output to the room the fullest fitting notice leaves. The
+// projection shows opaque text as it is, so one measurement gives that room.
+func (s rowShortener) text(body string, code policycode.Code, notices []outputNotice) bool {
+	for _, notice := range notices {
+		if notice.locatorInBody {
+			continue
 		}
-		return toolWireProjectionBytes(probeMsg)
+		const probe = "x"
+		_, msg := s.candidate(probe, code, notice)
+		if room := s.maxBytes - toolWireProjectionBytes(msg) + len(probe); room > 0 {
+			if cut := cutText(body, room); s.fits(cut, code, notice) {
+				s.write(cut, code, notice)
+				return true
+			}
+		}
+		if s.fits("", code, notice) {
+			s.write("", code, notice)
+			return true
+		}
 	}
-	projected := l.fitMeasuredToolOutput(ctx, sess, tc, run, framing, effectiveMaxBytes, measureProjected)
-	if projected.reject != nil {
-		*run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, *run, projected.reject.Code, projected.reject.Data)
-	} else if run.facts.Resolution() != api.ToolResultOutcomeRejected {
-		return singleToolOutcome{}, false
-	}
-	return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, *run), true
+	return false
 }
 
-func (l *toolBatch) fitMeasuredToolOutput(
-	ctx context.Context,
-	sess *api.Session,
-	tc api.ToolCall,
-	run *toolInvocation,
-	framing toolOutputFraming,
-	effectiveMaxBytes int,
-	measureProjected func(toolInvocation) int,
-) toolResultProjection {
-	rawContent, rawFacts := run.content, run.facts
-	const maxRefits = 3
-	for pass := 0; ; pass++ {
-		projected := l.fitToolOutput(ctx, sess, tc.Name, tc.Args, rawContent, run.succeeded(), framing)
-		if projected.reject != nil {
-			return projected
-		}
-		run.content, run.outputBanner, run.spill = projected.content, projected.outputBanner, projected.spill
-		run.facts = rawFacts.Merge(projected.facts)
-		run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, projected.limit)
-		if run.facts.Resolution() == api.ToolResultOutcomeRejected || effectiveMaxBytes <= 0 {
-			return projected
-		}
-		actualWireBytes := measureProjected(*run)
-		if actualWireBytes <= effectiveMaxBytes {
-			return projected
-		}
-		if pass == maxRefits {
-			projected.reject = &toolrejection.ToolReject{
-				Code: policycode.ToolResultTooLarge,
-				Data: tooloutput.TooLargeRejectData(actualWireBytes, effectiveMaxBytes, "projected_wire_exceeds_cap"),
-			}
-			return projected
-		}
-		excess := actualWireBytes - effectiveMaxBytes
-		// The fitter already reserves the provenance frame.
-		datamarkReserve := 0
-		if framing.frameSource != "" && strings.TrimSpace(run.content) != "" && !datamark.Framed(run.content) {
-			datamarkReserve = len(datamark.Frame(framing.frameSource, "x", time.Now().UTC())) - 1
-		}
-		measuredOverhead := actualWireBytes - len(run.content) - datamarkReserve
-		framing.wireHeaderBytes = max(framing.wireHeaderBytes+excess, measuredOverhead)
+// cutText keeps the beginning of text within maxBytes, marked as cut.
+func cutText(text string, maxBytes int) string {
+	const suffix = runeclamp.TruncatedSuffix
+	if len(text) <= maxBytes {
+		return text
 	}
+	text = strings.TrimSuffix(text, suffix)
+	if maxBytes <= len(suffix) {
+		return runeclamp.CutBytes(text, maxBytes)
+	}
+	return runeclamp.CutBytes(text, maxBytes-len(suffix)) + suffix
 }
 
-// enforceCommittedToolWireCap verifies a committed tool result still fits
-// within the session's effective wire cap after post-fit handle enrichment.
-// It never byte-cuts structured JSON, never drops all structured JSON while
-// reporting completed, and never exits silently over-cap: if valid fitting
-// cannot fit, it emits a bounded TOOL_RESULT_TOO_LARGE refusal (or propagates
-// an explicit delivery error when even the minimal refusal exceeds the cap).
-func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.Session, toolName string, stored *api.Message, outputBanner string) error {
-	if l == nil || stored == nil {
+// cutRefusal fits the host's own refusal text. It gives up feedback details and
+// the tags before the code, which is the last thing the model needs to see.
+func cutRefusal(row *toolRow, code policycode.Code, maxBytes int) error {
+	shorten := rowShortener{row: row, around: func(text string) string { return text }, maxBytes: maxBytes}
+	notices := truncationIndicators(code)
+	if shorten.text(row.content, code, notices) {
 		return nil
 	}
-	effectiveMaxBytes, _ := l.toolResultLimits(ctx, sess)
-	if tooloutput.IsOverlayPromoteTool(toolName) {
-		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
+	row.tags = ""
+	if row.stored.ToolResult != nil {
+		result := *row.stored.ToolResult
+		result.Feedback = slices.Clone(result.Feedback)
+		for i := range result.Feedback {
+			result.Feedback[i] = api.ToolFeedback{Code: result.Feedback[i].Code}
+		}
+		row.stored.ToolResult = &result
 	}
-	if effectiveMaxBytes <= 0 {
+	if shorten.text(row.content, code, notices) {
 		return nil
 	}
-	for pass := 0; pass < 3; pass++ {
-		actual := toolWireProjectionBytes(*stored)
-		if actual <= effectiveMaxBytes {
-			return nil
-		}
-		excess := actual - effectiveMaxBytes
-		content := stored.Content
-		if stored.ToolResult != nil && strings.TrimSpace(stored.ToolResult.Content) != "" {
-			content = stored.ToolResult.Content
-		}
-		// Preserve leading host evidence handle tags intact.
-		var prefix strings.Builder
-		rest := content
-		for {
-			tag, after := hostmarker.SplitEvidenceHandleTag(rest)
-			if tag == "" {
-				break
-			}
-			prefix.WriteString(rest[:len(rest)-len(after)])
-			rest = after
-		}
-		// Keep the host notice the fit appended; only the tool's own bytes are trimmed.
-		body, banner := rest, ""
-		if outputBanner != "" && strings.HasSuffix(rest, outputBanner) {
-			body = strings.TrimSuffix(strings.TrimSuffix(rest, outputBanner), "\n\n")
-			banner = rest[len(body):]
-		}
-		targetBody := len(body) - excess
-		if targetBody <= 0 {
-			break
-		}
-		var trimmedBody string
-		if tooloutput.IsStructuredToolJSON(body) {
-			// Never byte-cut or drop all structured JSON while reporting completed.
-			fitted, ok := tooloutput.FitWireJSON(body, targetBody)
-			if !ok || strings.TrimSpace(fitted) == "" {
-				break
-			}
-			trimmedBody = fitted
-		} else {
-			const suffix = runeclamp.TruncatedSuffix
-			base := strings.TrimSuffix(body, suffix)
-			if targetBody <= len(suffix) {
-				trimmedBody = runeclamp.CutBytes(base, targetBody)
-			} else {
-				trimmedBody = runeclamp.CutBytes(base, targetBody-len(suffix)) + suffix
-			}
-		}
-		next := prefix.String() + trimmedBody + banner
-		if trimmedBody == "" && strings.HasPrefix(banner, "\n\n") {
-			next = prefix.String() + strings.TrimPrefix(banner, "\n\n")
-		}
-		if next == content {
-			break
-		}
-		stored.Content = next
-		if stored.ToolResult != nil {
-			stored.ToolResult.Content = next
-		}
-	}
-	if toolWireProjectionBytes(*stored) <= effectiveMaxBytes {
-		return nil
-	}
-	// Fail closed: emit a bounded TOOL_RESULT_TOO_LARGE delivery refusal and
-	// verify its final projected wire bytes fit; otherwise propagate an error.
-	refusal := fitCompactTruncationIndicator(policycode.ToolResultTooLarge.String(), effectiveMaxBytes)
-	stored.Content = refusal
-	if stored.ToolResult != nil {
-		stored.ToolResult.Outcome = api.ToolResultOutcomeRejected
-		stored.ToolResult.Content = refusal
-		if !slices.Contains(stored.ToolResult.Codes, policycode.ToolResultTooLarge.String()) {
-			stored.ToolResult.Codes = append(stored.ToolResult.Codes, policycode.ToolResultTooLarge.String())
-		}
-	}
-	if got := toolWireProjectionBytes(*stored); got > effectiveMaxBytes {
-		overhead := got - len(refusal)
-		if effectiveMaxBytes > overhead {
-			bounded := fitCompactTruncationIndicator(policycode.ToolResultTooLarge.String(), effectiveMaxBytes-overhead)
-			stored.Content = bounded
-			if stored.ToolResult != nil {
-				stored.ToolResult.Content = bounded
-			}
-		}
-	}
-	if finalBytes := toolWireProjectionBytes(*stored); finalBytes > effectiveMaxBytes {
-		return fmt.Errorf("%s: projected wire size %d exceeds effective cap %d", policycode.ToolResultTooLarge, finalBytes, effectiveMaxBytes)
-	}
-	return nil
+	return oversizedRowError(row.stored, maxBytes)
 }
 
-// enforceTransientToolWireCap ensures a secret-storage transient overlay never
-// resurrects raw bytes for a delivery-rejected row and strictly fits the
-// effective wire cap after handle enrichment, preserving durable redaction.
-func (l *toolBatch) enforceTransientToolWireCap(
-	ctx context.Context,
-	sess *api.Session,
-	toolName string,
-	stored *api.Message,
-	transient **api.Message,
-	outputBanner string,
-) error {
-	if stored == nil || transient == nil || *transient == nil {
-		return nil
-	}
-	if stored.ToolResult != nil && stored.ToolResult.Outcome == api.ToolResultOutcomeRejected {
-		*transient = nil
-		return nil
-	}
-	candidate := transientMessageFromStored(*stored, *transient)
-	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, &candidate, outputBanner); err != nil {
-		*transient = nil
-		return err
-	}
-	if candidate.ToolResult != nil && candidate.ToolResult.Outcome == api.ToolResultOutcomeRejected {
-		// Transient raw bytes could not fit within the wire cap; propagate the
-		// bounded refusal (which carries no raw secret) to stored and drop transient.
-		stored.Content = candidate.Content
-		if stored.ToolResult != nil {
-			stored.ToolResult.Outcome = candidate.ToolResult.Outcome
-			stored.ToolResult.Content = candidate.ToolResult.Content
-			stored.ToolResult.Codes = append([]string(nil), candidate.ToolResult.Codes...)
+// oversizedRowError reports a row the model cannot be given. Every session
+// limit leaves room for a refusal, so it means the host broke that rule.
+func oversizedRowError(msg api.Message, maxBytes int) error {
+	return fmt.Errorf("%s: projected wire size %d exceeds effective cap %d", policycode.ToolResultTooLarge, toolWireProjectionBytes(msg), maxBytes)
+}
+
+// evidenceTags renders the leading tags of handles with what each covered.
+func evidenceTags(handles []string, coverage map[string]string) string {
+	const text = "x"
+	return strings.TrimSuffix(withTagCoverage(prependEvidenceHandles(text, handles), coverage), text)
+}
+
+func prependEvidenceHandles(content string, handles []string) string {
+	for i := len(handles) - 1; i >= 0; i-- {
+		if handle := strings.TrimSpace(handles[i]); handle != "" {
+			content = guidance.PrependHandleTag(content, handle)
 		}
-		*transient = nil
-		return nil
 	}
-	// Strip the prepended evidence handle prefix before updating *transient so
-	// transientMessageFromStored re-prepends stored.EvidenceHandles cleanly once.
-	stripHandles := func(s string) string {
-		rest := s
-		for {
-			tag, after := hostmarker.SplitEvidenceHandleTag(rest)
-			if tag == "" {
-				break
-			}
-			rest = after
-		}
-		return rest
-	}
-	updated := **transient
-	updated.Content = stripHandles(candidate.Content)
-	if updated.ToolResult != nil && candidate.ToolResult != nil {
-		clone := *updated.ToolResult
-		clone.Content = stripHandles(candidate.ToolResult.Content)
-		updated.ToolResult = &clone
-	}
-	*transient = &updated
-	return nil
+	return content
 }

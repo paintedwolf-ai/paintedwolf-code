@@ -4,18 +4,12 @@ import (
 	"context"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type secretStorageOverlay struct {
 	stored    api.Message
 	transient api.Message
-}
-
-type toolResultStorageProjection struct {
-	content string
-	args    map[string]any
 }
 
 // storageChanges reports whether the durable transcript policy would change msg.
@@ -36,26 +30,9 @@ func (l *turnProjection) storageSafeMessage(ctx context.Context, msg api.Message
 	return stored, &transient
 }
 
-// projectToolResultForStorage applies the durable transcript policy before a
-// tool payload can cross an earlier persistence seam such as an overflow spill.
-func (l *turnProjection) projectToolResultForStorage(ctx context.Context, content string, args map[string]any) toolResultStorageProjection {
-	stored, _ := l.storageSafeMessage(ctx, api.Message{
-		Content: content,
-		ToolResult: &api.ToolResult{
-			Content:  content,
-			ToolArgs: args,
-		},
-	})
-	projection := toolResultStorageProjection{content: stored.Content, args: args}
-	if stored.ToolResult != nil {
-		projection.content = stored.ToolResult.Content
-		projection.args = stored.ToolResult.ToolArgs
-	}
-	return projection
-}
-
 // transientMessageFromStored preserves durable host metadata while restoring
-// only the raw text needed by the next provider-bound secret decision.
+// only the raw text needed by the next provider-bound secret decision. raw
+// carries the row's evidence tags already.
 // A delivery-rejected stored row (such as TOOL_RESULT_TOO_LARGE) is never
 // resurrected with raw bytes.
 func transientMessageFromStored(stored api.Message, raw *api.Message) api.Message {
@@ -68,25 +45,16 @@ func transientMessageFromStored(stored api.Message, raw *api.Message) api.Messag
 	out := stored
 	// Restored raw bytes are not redacted, so the stored spans do not apply.
 	out.HostSecretRedaction = raw.HostSecretRedaction
-	out.Content = prependEvidenceHandles(raw.Content, stored.EvidenceHandles)
+	out.Content = raw.Content
 	out.ContentParts = append([]api.MessageContentPart(nil), raw.ContentParts...)
 	out.ToolCalls = append([]api.ToolCall(nil), raw.ToolCalls...)
 	if stored.ToolResult != nil && raw.ToolResult != nil {
 		clone := *stored.ToolResult
-		clone.Content = prependEvidenceHandles(raw.ToolResult.Content, stored.EvidenceHandles)
+		clone.Content = raw.ToolResult.Content
 		clone.ToolArgs = raw.ToolResult.ToolArgs
 		out.ToolResult = &clone
 	}
 	return out
-}
-
-func prependEvidenceHandles(content string, handles []string) string {
-	for i := len(handles) - 1; i >= 0; i-- {
-		if handle := strings.TrimSpace(handles[i]); handle != "" {
-			content = guidance.PrependHandleTag(content, handle)
-		}
-	}
-	return content
 }
 
 func (st *promptLoopTurnState) rememberSecretStorageOverlay(stored, transient api.Message) {

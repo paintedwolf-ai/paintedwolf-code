@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -9,18 +10,60 @@ import (
 )
 
 func (m *Service) Append(ctx context.Context, sessionID string, msgs ...api.Message) error {
-	return m.appendMessages(ctx, sessionID, nil, msgs)
+	return m.appendMessages(ctx, sessionID, msgs, func(stamped []api.Message) error {
+		if m.workflows != nil {
+			return m.workflows.Transcript.StampAndAppendMessages(ctx, sessionID, stamped...)
+		}
+		return m.transcriptStore.AppendMessages(ctx, sessionID, stamped...)
+	})
 }
 
-func (m *Service) AppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
+// AppendSettledResult stores one tool result and settles its call in the same
+// transaction: either both are durable or neither is.
+func (m *Service) AppendSettledResult(ctx context.Context, sessionID string, msg api.Message, settle func(*sql.Tx) error) (api.Message, error) {
+	if settle == nil {
+		return api.Message{}, fmt.Errorf("result settlement required")
+	}
 	rows := []api.Message{msg}
-	if err := m.appendMessages(ctx, sessionID, &notice, rows); err != nil {
+	err := m.appendMessages(ctx, sessionID, rows, func(stamped []api.Message) error {
+		if m.workflows != nil {
+			return m.workflows.Transcript.StampAndAppendSettledResult(ctx, sessionID, stamped, settle)
+		}
+		return m.transcriptStore.AppendMessagesWith(ctx, sessionID, func(tx *sql.Tx) ([]api.Message, error) {
+			return stamped, settle(tx)
+		})
+	})
+	if err != nil {
 		return api.Message{}, err
 	}
 	return rows[0], nil
 }
 
-func (m *Service) appendMessages(ctx context.Context, sessionID string, notice *api.WorkerResultRef, msgs []api.Message) error {
+func (m *Service) AppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
+	rows := []api.Message{msg}
+	err := m.appendMessages(ctx, sessionID, rows, func(stamped []api.Message) error {
+		var saved api.Message
+		var err error
+		if m.workflows != nil {
+			saved, err = m.workflows.Transcript.StampAndAppendWorkerNotice(ctx, sessionID, stamped[0], notice)
+		} else {
+			saved, err = m.transcriptStore.AppendWorkerNotice(ctx, sessionID, stamped[0], notice)
+		}
+		if err != nil {
+			return err
+		}
+		stamped[0] = saved
+		return nil
+	})
+	if err != nil {
+		return api.Message{}, err
+	}
+	return rows[0], nil
+}
+
+// appendMessages prepares msgs, stores them with write, and tells observers
+// once they are durable.
+func (m *Service) appendMessages(ctx context.Context, sessionID string, msgs []api.Message, write func(stamped []api.Message) error) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) {
 		return fmt.Errorf("session store not configured")
 	}
@@ -31,26 +74,8 @@ func (m *Service) appendMessages(ctx context.Context, sessionID string, notice *
 	if err != nil {
 		return err
 	}
-	if notice != nil {
-		var saved api.Message
-		if m.workflows != nil {
-			saved, err = m.workflows.Transcript.StampAndAppendWorkerNotice(ctx, sessionID, stamped[0], *notice)
-		} else {
-			saved, err = m.transcriptStore.AppendWorkerNotice(ctx, sessionID, stamped[0], *notice)
-		}
-		if err != nil {
-			return err
-		}
-		stamped[0] = saved
-	} else {
-		if m.workflows != nil {
-			err = m.workflows.Transcript.StampAndAppendMessages(ctx, sessionID, stamped...)
-		} else {
-			err = m.transcriptStore.AppendMessages(ctx, sessionID, stamped...)
-		}
-		if err != nil {
-			return err
-		}
+	if err := write(stamped); err != nil {
+		return err
 	}
 	copy(msgs, stamped)
 	m.PublishAppends(ctx, sessionID, stamped...)

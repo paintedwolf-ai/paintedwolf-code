@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
@@ -92,6 +93,7 @@ type WorkflowFeedback interface {
 
 type WorkflowTranscript interface {
 	StampAndAppendMessages(ctx context.Context, sessionID string, msgs ...api.Message) error
+	StampAndAppendSettledResult(ctx context.Context, sessionID string, result []api.Message, settle func(*sql.Tx) error) error
 	StampAndAppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error)
 }
 
