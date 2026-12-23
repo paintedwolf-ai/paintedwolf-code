@@ -291,7 +291,7 @@ func installDatabaseCandidate(t *testing.T, owner, recovery string) *extpacks.Ef
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "candidate")
 	script := filepath.Join(testutil.CheckoutRoot(t), "scripts", "coordinator-benchmark", "workspace_candidates.py")
-	cmd := exec.CommandContext(t.Context(), "python3", "-I", "-B", script, "--root", root, "--skill", owner, "--recovery", recovery)
+	cmd := exec.CommandContext(t.Context(), "python3", "-E", "-s", "-B", script, "--root", root, "--skill", owner, "--recovery", recovery)
 	raw, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("stage installed trial config: %v (%s)", err, raw)

@@ -308,6 +308,18 @@ func (r *Reviews) prepare(ctx context.Context, in relation.Intent, waiting []rel
 	})
 }
 
+// failedRead reports a read that gave no answer about the source.
+func failedRead(err error) bool {
+	if err != nil && !shell.Decided(err) {
+		return true
+	}
+	switch shell.Kind(err) {
+	case shell.Unreadable, shell.Busy, shell.Interrupted, shell.BudgetExceeded:
+		return true
+	}
+	return false
+}
+
 // save records a decision or its outcome.
 func (r *Reviews) save(ctx context.Context, item Review, from string) error {
 	return r.access(ctx, true, func(tx *sql.Tx) error { return r.update(ctx, tx, item, from) })

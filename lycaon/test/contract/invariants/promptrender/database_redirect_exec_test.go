@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -240,11 +241,7 @@ func (h *redirectExecHarness) invokeRaw(t *testing.T, exec DatabaseRedirectExecu
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = h.fixture.ScratchDir, h.fixture.OutputDir
 	tc.Host.Databases = frame
 	tc.Turn.TurnSurfaceID = exec.SurfaceID
-	tc.Turn.TurnOfferedToolNames = offered
-	tc.Turn.TurnOfferedToolBindings = map[string]string{}
-	for _, name := range offered {
-		tc.Turn.TurnOfferedToolBindings[name] = ""
-	}
+	toolstest.OfferNative(t, &tc.Turn, offered...)
 	tc.Turn.TurnToolPlan = spec.Auth.Plan
 
 	return rt.Executor.Invoke(callCtx, exec.Tool, args, tc)

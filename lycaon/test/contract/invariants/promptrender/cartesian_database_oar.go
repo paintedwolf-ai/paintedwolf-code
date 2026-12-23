@@ -79,7 +79,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					}
 					stop := &shell.StatementError{Index: index, At: shell.Position{Text: "SELECT 1", Line: index, Repeat: index}, Err: cause}
 					if committed {
-						stop.Resume = &shell.Resume{Position: shell.Position{Text: "BEGIN", Line: 2}, Saved: variant.saved, Lost: shell.ConnectionState{Attachments: true, TempTables: true, Parameters: true, TempRows: variant.lostRows, Functions: []shell.FunctionResult{{Name: "changes", Value: 1}, {Name: "last_insert_rowid", Value: 7}}}}
+						stop.Resume = &shell.Resume{Position: shell.Position{Text: "BEGIN", Line: 2}, Saved: variant.saved, Lost: shell.ConnectionState{Attachments: true, TempTables: true, Parameters: true, TempRows: variant.lostRows, Functions: []shell.FunctionResult{{Name: "changes", Value: 1}, {Name: "last_insert_rowid", Value: 58}}}}
 					}
 					rejection := projectpaths.DatabaseStop(variant.kind, stop, result)
 					rejection.Data["database_discovery"] = "@db/hidden-label.db"
