@@ -557,20 +557,7 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 			if got := len(sink.snapshot()); got != beforeRelease {
 				t.Fatalf("stale in-flight EnsureSourceWatch emitted event: got %d total, want %d", got, beforeRelease)
 			}
-			server.Watch.sourceWatchMu.Lock()
-			state := server.Watch.watchCoverage[proj.ID]
-			hasRootA := state != nil && state.roots != nil && func() bool {
-				_, ok := state.roots[filepath.Clean(rootA)]
-				return ok
-			}()
-			server.Watch.sourceWatchMu.Unlock()
-			if tc.partialDetach {
-				if hasRootA {
-					t.Fatal("stale in-flight ensureWorkspaceWatch reinserted detached rootA into watchCoverage")
-				}
-			} else if state != nil {
-				t.Fatal("stale in-flight EnsureSourceWatch recreated cleared watchCoverage entry")
-			}
+			requireDetachedCoverage(t, server.Watch, proj.ID, rootA, rootB)
 
 			restore()
 			needsSeed.Store(false)
@@ -590,6 +577,28 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 				t.Fatalf("unexpected reattach/resume resync event: %+v", last)
 			}
 		})
+	}
+}
+
+func requireDetachedCoverage(t *testing.T, w *Watch, projectID, detached, retained string) {
+	t.Helper()
+	w.sourceWatchMu.Lock()
+	defer w.sourceWatchMu.Unlock()
+	state := w.watchCoverage[projectID]
+	if retained == "" {
+		if state != nil {
+			t.Fatal("in-flight seed recreated cleared project coverage")
+		}
+		return
+	}
+	if state == nil {
+		t.Fatal("partial detach cleared project coverage")
+	}
+	if _, ok := state.roots[filepath.Clean(detached)]; ok {
+		t.Fatal("in-flight seed restored detached root coverage")
+	}
+	if _, ok := state.roots[filepath.Clean(retained)]; !ok {
+		t.Fatal("partial detach lost retained root coverage")
 	}
 }
 
