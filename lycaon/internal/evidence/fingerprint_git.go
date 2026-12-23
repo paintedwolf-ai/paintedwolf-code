@@ -97,28 +97,6 @@ func gitPathsFromOutput(body string) []string {
 	return out
 }
 
-// scanCommandPaths indexes path tokens after an optional prefix transformation.
-func scanCommandPaths(roots CitationRoots, rec *Record, text string, transform func(string) string) {
-	if rec == nil || strings.TrimSpace(text) == "" {
-		return
-	}
-	seen := map[string]struct{}{}
-	for _, field := range strings.Fields(text) {
-		field = strings.Trim(field, `"'`)
-		if transform != nil {
-			field = transform(field)
-		}
-		if !looksLikeShellPathToken(field) {
-			continue
-		}
-		if _, ok := seen[field]; ok {
-			continue
-		}
-		seen[field] = struct{}{}
-		addRecordPath(roots, rec, field, FidelityScraped)
-	}
-}
-
 // stripGitPathPrefix drops git's a/ and b/ diff path prefixes and discards /dev/null.
 func stripGitPathPrefix(token string) string {
 	token = strings.Trim(token, `"'`)

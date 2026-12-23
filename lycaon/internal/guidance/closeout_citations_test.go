@@ -59,16 +59,16 @@ func TestEvaluateCloseoutCitationsTracesSecondaryRoot(t *testing.T) {
 	}
 }
 
-func TestEvaluateCloseoutCitations_commandReadPathTracesParaphrase(t *testing.T) {
+func TestEvaluateCloseoutCitations_observedPathRejectsParaphrase(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	body := `{"stages":[{"command":"file docs/coordination.md","exit_code":0}],"exit_code":0,"tail":"docs/coordination.md: Unicode text\n# Coordinator execution modes\n\n**SSOT** for orchestrate.\n","ok":true}`
+	body := "docs/coordination.md:1: # Coordinator execution modes\n"
 	msgs := []api.Message{
 		{
 			Role: api.MessageRoleAssistant,
 			ToolCalls: []api.ToolCall{
-				{Name: "command", ID: "c1", Args: map[string]any{"command": "file docs/coordination.md"}},
+				{Name: "mcp_files_read", ID: "c1", Args: map[string]any{}},
 			},
 		},
 		{
@@ -88,7 +88,7 @@ func TestEvaluateCloseoutCitations_commandReadPathTracesParaphrase(t *testing.T)
 	}
 	eval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{ProjectDir: root}, "implement_investigate", report, guidance.CloseoutEvidence{Ledger: ev})
 	if eval.Code != policycode.InvestCitationUnverifiable.String() {
-		t.Fatalf("command-read path with paraphrased excerpt should fail closed: code=%q offenders=%v", eval.Code, eval.Offenders)
+		t.Fatalf("an observed path with a paraphrased excerpt should fail closed: code=%q offenders=%v", eval.Code, eval.Offenders)
 	}
 	res := evidence.Resolve(evidence.CitationRoots{ProjectDir: root}, evidence.Triple{
 		Path:    "docs/coordination.md",

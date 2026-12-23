@@ -42,5 +42,8 @@ gates:
     {shape: predicate, scope: chat, quiet: none}
   incomplete_facts: {shape: exact_action, scope: project, quiet: exact_action}
 facts:
+  content.review:
+    # A review rule asks about each change, so an answer is for one change.
+    {shape: none, quiet: none}
   secret.issuer_unverified: {shape: none, quiet: none}
   boundary.execution: {shape: predicate, scope: chat, quiet: reason}

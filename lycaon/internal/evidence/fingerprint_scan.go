@@ -35,7 +35,23 @@ func populateMCPEvidenceRecord(roots CitationRoots, rec *Record, content string)
 	for _, url := range urlsInToolBody(body) {
 		rec.touchURL(url)
 	}
-	scanCommandPaths(roots, rec, body, nil)
+	scanOutputPaths(roots, rec, body)
+}
+
+// scanOutputPaths indexes the path-shaped tokens of a tool's printed text.
+func scanOutputPaths(roots CitationRoots, rec *Record, text string) {
+	seen := map[string]struct{}{}
+	for _, field := range strings.Fields(text) {
+		field = strings.Trim(field, `"'`)
+		if !looksLikeShellPathToken(field) {
+			continue
+		}
+		if _, ok := seen[field]; ok {
+			continue
+		}
+		seen[field] = struct{}{}
+		addRecordPath(roots, rec, field, FidelityScraped)
+	}
 }
 
 func populateSearchRecord(rec *Record, content string) {
