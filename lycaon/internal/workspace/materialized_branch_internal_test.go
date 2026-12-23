@@ -328,6 +328,19 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	if !handled {
 		t.Fatal("the rebuilt view does not publish")
 	}
+
+	// A rebuilt branch is as evictable as the first one.
+	testutil.FailErr(t, "evict rebuilt", mgr.EvictWorkerBranch(t.Context(), root))
+	rebuilt, err = mgr.RebuildRecoveredBranch(t.Context(), root, "job-evict")
+	testutil.FailErr(t, "rebuild again", err)
+	if !rebuilt {
+		t.Fatal("no second rebuild")
+	}
+	raw, err = os.ReadFile(filepath.Join(root, "kept", "untouched.go"))
+	testutil.FailErr(t, "read rebuilt again", err)
+	if string(raw) != "package changed\n" {
+		t.Fatalf("rebuilt again = %q", raw)
+	}
 	testutil.FailErr(t, "destroy", mgr.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-evict", Root: root}))
 }
 
