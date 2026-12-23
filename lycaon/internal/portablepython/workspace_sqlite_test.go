@@ -133,7 +133,7 @@ func TestWorkspaceSQLiteHelpRevocation(t *testing.T) {
 					return nil
 				}}, nil
 			}
-			request.WorkspaceHelp = func(context.Context, string, string) (string, error) {
+			request.WorkspaceHelp = func(context.Context, string, string, bool) (string, error) {
 				rendered = true
 				if boundary == "cancel" {
 					cancel()

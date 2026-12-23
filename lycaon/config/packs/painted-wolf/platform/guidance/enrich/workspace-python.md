@@ -1,7 +1,15 @@
-The current source view and saved tables are read-only in Python. TEMP tables last for one connection. Incomplete evidence raises sqlite3.PartialResultError.
+Source tables are read-only. Incomplete evidence raises sqlite3.PartialResultError. {% if workspace_writable %}Changes to saved tables take effect together when the program exits cleanly after `commit()`. Changes left in an open transaction are discarded.{% else %}This database is read-only here. TEMP tables last for one connection.{% endif %}
 
 ```python
 {% include "partials/workspace-python.md" %}
     for path,line in db.execute("SELECT path,line FROM calls WHERE callee = ? ORDER BY path,line", ("parse",)):
         print(path,line)
 ```
+{% if workspace_writable %}
+```python
+{% include "partials/workspace-python.md" %}
+    db.execute("CREATE TABLE IF NOT EXISTS session_notes(item TEXT)")
+    db.execute("INSERT INTO session_notes(item) VALUES (?)", ("note",))
+    db.commit()
+```
+{% endif %}

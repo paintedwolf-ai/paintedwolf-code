@@ -9,6 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -100,6 +102,174 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
 				}
 			}
+		}
+	}
+	return runPythonDatabaseSettlementOAR(ctx, s, h, cells, sum)
+}
+
+func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
+	cases := []struct {
+		name       string
+		settlement *portablepython.DatabaseSettlement
+		fileReport *pythonruntime.SettlementReport
+		wantCode   string
+	}{
+		{
+			name: "conflict-prepublication",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  "stale_generation",
+				Objects: []string{"session_notes"},
+			},
+			wantCode: toolhost.DatabaseStoppedCode,
+		},
+		{
+			name: "conflict-after-prior-commit",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  "stale_generation",
+				Objects: []string{"session_notes"},
+				RootOutcomes: []portablepython.DatabaseRootOutcome{
+					{Root: "root1.db", Outcome: portablepython.DatabasePublished, Generation: 2},
+					{Root: "root2.db", Outcome: portablepython.DatabaseRefused, Reason: "stale_generation"},
+				},
+			},
+			wantCode: toolhost.DatabaseStoppedCode,
+		},
+		{
+			name: "partial-settlement-db-and-restore",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome:          portablepython.DatabasePartialSettlement,
+				OverlayPending:   true,
+				RestoreAvailable: true,
+				CommittedSteps:   []string{"root:main"},
+				RootOutcomes: []portablepython.DatabaseRootOutcome{
+					{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2},
+				},
+			},
+			wantCode: toolhost.DatabaseStoppedCode,
+		},
+		{
+			name: "partial-settlement-files-only",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome:        portablepython.DatabasePartialSettlement,
+				CommittedSteps: []string{"file:out.txt"},
+			},
+			fileReport: &pythonruntime.SettlementReport{
+				Published: []pythonruntime.PublishedChange{{Target: pythonruntime.CanonicalTarget{RelPath: "out.txt"}}},
+			},
+			wantCode: toolhost.DatabaseStoppedCode,
+		},
+		{
+			name: "discarded",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome:             portablepython.DatabaseDiscarded,
+				DiscardedStatements: 2,
+			},
+			wantCode: toolhost.DatabaseStoppedCode,
+		},
+		{
+			name: "review-pending",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  string(shell.ReviewDenied),
+				RootOutcomes: []portablepython.DatabaseRootOutcome{
+					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), Review: &shell.StagedReviewRecord{Decision: shell.ReviewDecisionPending}},
+				},
+			},
+			wantCode: toolhost.DatabaseStoppedCode,
+		},
+		{
+			name: "review-denied",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  string(shell.ReviewDenied),
+				RootOutcomes: []portablepython.DatabaseRootOutcome{
+					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), Review: &shell.StagedReviewRecord{Decision: shell.ReviewDecisionDenied}},
+				},
+			},
+			wantCode: toolhost.DatabaseStoppedCode,
+		},
+		{
+			name: "resource-limit",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  string(shell.BudgetExceeded),
+			},
+			wantCode: toolhost.DatabaseStoppedCode,
+		},
+		{
+			name: "recovery",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  string(shell.Recovery),
+			},
+			wantCode: toolhost.DatabaseStateUnverifiedCode,
+		},
+		{
+			name: "interrupted",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseInterrupted,
+				RootOutcomes: []portablepython.DatabaseRootOutcome{
+					{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2},
+				},
+			},
+			wantCode: toolhost.DatabaseStateUnverifiedCode,
+		},
+		{
+			name: "shape-nullable-key",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Code:    shell.CodeShapeUnsupported,
+				Reason:  string(shell.ShapeNullableKey),
+				Objects: []string{"session_notes"},
+			},
+			wantCode: shell.CodeShapeUnsupported,
+		},
+		{
+			name: "shape-without-rowid",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Code:    shell.CodeShapeUnsupported,
+				Reason:  string(shell.ShapeWithoutRowIDSchemaChange),
+				Objects: []string{"kv"},
+			},
+			wantCode: shell.CodeShapeUnsupported,
+		},
+		{
+			name: "shape-cross-table-trigger",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Code:    shell.CodeShapeUnsupported,
+				Reason:  string(shell.ShapeCrossTableTrigger),
+				Objects: []string{"events"},
+			},
+			wantCode: shell.CodeShapeUnsupported,
+		},
+		{
+			name: "shape-generic",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Code:    shell.CodeShapeUnsupported,
+			},
+			wantCode: shell.CodeShapeUnsupported,
+		},
+	}
+	for _, cell := range cells {
+		for _, tc := range cases {
+			rejection := toolhost.PythonDatabaseSettlementStop(tc.settlement, tc.fileReport)
+			if rejection == nil || rejection.Code != tc.wantCode {
+				return fmt.Errorf("python settlement %s: got %+v, want %s", tc.name, rejection, tc.wantCode)
+			}
+			obs := h.ObserveRejectedTool(ctx, cell, "python", map[string]any{"code": "db.commit()"}, rejection)
+			label := fmt.Sprintf("python-database-settlement/%s/%s", tc.name, cell.Label)
+			if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != tc.wantCode || obs.Historical == "" {
+				return fmt.Errorf("%s: unexpected refusal delivery %+v", label, obs)
+			}
+			if tc.settlement.Outcome == portablepython.DatabasePartialSettlement && len(obs.NextCalls) != 0 {
+				return fmt.Errorf("%s: partial settlement must not offer replay calls %+v", label, obs.NextCalls)
+			}
+			sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
 		}
 	}
 	return nil

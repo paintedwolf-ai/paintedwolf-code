@@ -157,15 +157,23 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 			// first eligible database through the recipient's own reach.
 			if shown && first && pk.folder {
 				lessons.cells++
-				help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename))
+				writable := save && roots[i].save
+				help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename, writable))
 				if err != nil {
 					return err
 				}
-				programs := pythonPrograms(help)
-				if len(programs) != 1 {
-					return fmt.Errorf("database Python %s axis %d root %d taught %d programs", label, axis, i, len(programs))
+				// A read is always taught first. Only a database this recipient
+				// may save adds the one write program.
+				programs, want := pythonPrograms(help), 1
+				if writable {
+					want = 2
 				}
-				lessons.programs[PythonProgram{Surface: PythonHelp, Code: programs[0], Namespace: roots[i].namespace, Basename: roots[i].basename}]++
+				if len(programs) != want {
+					return fmt.Errorf("database Python %s axis %d root %d taught %d programs, want %d", label, axis, i, len(programs), want)
+				}
+				for n, code := range programs {
+					lessons.programs[PythonProgram{Surface: PythonHelp, Code: code, Namespace: roots[i].namespace, Basename: roots[i].basename, Writable: n > 0}]++
+				}
 			}
 			first = first && !shown
 		}
@@ -226,6 +234,7 @@ func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngin
 // must reach. Cells that teach identical programs share one execution.
 type PythonProgram struct {
 	Surface, Code, Namespace, Basename string
+	Writable                           bool
 }
 
 const PythonHelp = "help"

@@ -474,7 +474,7 @@ type SettlementOptions struct {
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
 	Databases     func(context.Context, string) (Databases, error)
-	WorkspaceHelp func(context.Context, string, string) (string, error)
+	WorkspaceHelp func(context.Context, string, string, bool) (string, error)
 	Settlement    SettlementOptions
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
@@ -566,7 +566,7 @@ func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID strin
 	if err != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
 		return ordinary, ctx.Err()
 	}
-	text, err := req.WorkspaceHelp(ctx, d.Namespace, d.Order[0])
+	text, err := req.WorkspaceHelp(ctx, d.Namespace, d.Order[0], d.Writable[d.Order[0]])
 	if err != nil {
 		return "", err
 	}
