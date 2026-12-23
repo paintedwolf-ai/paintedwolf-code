@@ -130,9 +130,9 @@ func (c *Catalog) currentRoot(ctx context.Context, projectID string, root Root) 
 	return out
 }
 
-// buildStopped reports errors that say nothing about the tree itself.
+// buildStopped reports a canceled build, which says nothing about the tree.
 func buildStopped(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	return errors.Is(err, context.Canceled)
 }
 
 func (c *Catalog) buildRoot(
