@@ -112,6 +112,11 @@ const RunClosed WorkflowRunStatus = "closed"
 			},
 		}, untypedboundary.Family, "internal/guidance/facts.go:probe"},
 		{argumentCase{
+			"sql-arguments-are-driver-values", "internal/db/lease.go",
+			"package db\nimport \"database/sql\"\ntype state string\ntype lease struct { State state }\nfunc bind(tx *sql.Tx, args ...any) { tx.Exec(\"SELECT ?\", args...) }\nfunc probe(tx *sql.Tx, l lease) { bind(tx, l$) }\n",
+			"", ".State", 6, nil,
+		}, untypedboundary.Family, "internal/db/lease.go:probe"},
+		{argumentCase{
 			"host-content-sources-are-declared", "internal/session/notice.go",
 			"package session\nimport \"" + module + "pkg/api\"\nfunc probe() api.MessageContentPart { return api.MessageContentPart{Origin: api.MessageOriginHost, Source: $} }\n",
 			`"notice"`, "api.ContentSourceNotice", 3, renderedTypes,
