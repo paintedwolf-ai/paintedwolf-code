@@ -168,6 +168,9 @@ func detectionIdentityEqual(a, b DetectionMatch) bool {
 type NativePathTarget struct {
 	Path  string
 	Write bool
+	// Edits marks a prepared change that replaces the content of a file that
+	// exists. Unset before the change is prepared.
+	Edits bool
 }
 
 // ActionScope binds an action to its project and session context.

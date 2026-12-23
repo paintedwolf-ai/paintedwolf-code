@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 )
 
 // MarkdownNoteContract is the content contract for user-facing text a model
@@ -16,6 +19,37 @@ type Retirement struct {
 	Successors       []string
 	ContentContract  string
 	PriorDisposition string
+	// PriorEffect is what the tool did to files in the releases that had it.
+	PriorEffect string
+}
+
+// RetiredNames returns the retired tool names with no live tool or command
+// operation, sorted.
+func RetiredNames() []string {
+	return slices.Clone(retiredNames())
+}
+
+var retiredNames = sync.OnceValue(func() []string {
+	var out []string
+	for name := range compiledRetirements {
+		if retiredWithoutRow(name) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+})
+
+// RetiredEditor reports a retired tool that changed the content of existing
+// files.
+func RetiredEditor(name string) bool {
+	retirement, ok := Retired(name)
+	return ok && retirement.PriorEffect == nativemanifest.RetiredEditsFiles
+}
+
+func retiredWithoutRow(name string) bool {
+	_, live := Lookup(name)
+	return !live && !IsCommandOperation(name)
 }
 
 // Retired reports the recorded successor of a retired tool name.
@@ -40,7 +74,7 @@ func (e *RetiredToolError) Error() string {
 // as a tool or command operation is not a retired use.
 func RetiredUse(site, name string) error {
 	name = strings.TrimSpace(name)
-	if _, live := Lookup(name); live || IsCommandOperation(name) {
+	if !retiredWithoutRow(name) {
 		return nil
 	}
 	retirement, ok := Retired(name)

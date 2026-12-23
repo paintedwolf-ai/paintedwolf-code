@@ -35,18 +35,19 @@ type ContentApplyService struct {
 	PhaseSrc SessionContentReviewSource
 }
 
-// RequiresReview reports whether tool/path needs content_apply under merged policy.
-func (s *ContentApplyService) RequiresReview(ctx context.Context, sessionID, projectDir, tool, path string) bool {
+// RequiresReview reports whether tool/path needs content_apply under merged
+// policy. edits says the file exists and its content changes.
+func (s *ContentApplyService) RequiresReview(ctx context.Context, sessionID, projectDir, tool, path string, edits bool) bool {
 	if s == nil || s.Mgr == nil || s.Review == nil {
 		return false
 	}
 	cfg := s.Review.Get(llm.SettingsScopeProject, projectDir)
-	if toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, path) {
+	if toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, path, edits) {
 		return true
 	}
 	if s.PhaseSrc != nil {
 		if phase, err := s.PhaseSrc.PhaseContentReview(ctx, sessionID); err == nil && phase != nil {
-			if phaseRequiresReview(phase, tool, path) {
+			if phaseRequiresReview(phase, tool, path, edits) {
 				return true
 			}
 		}
@@ -61,14 +62,14 @@ func stringOrEmpty(s *string) string {
 	return *s
 }
 
-func phaseRequiresReview(phase *PhaseContentReview, tool, path string) bool {
+func phaseRequiresReview(phase *PhaseContentReview, tool, path string, edits bool) bool {
 	if phase == nil {
 		return false
 	}
 	if len(phase.Tools) > 0 {
 		match := false
 		for _, t := range phase.Tools {
-			if t == tool {
+			if t == tool || edits && toolcontract.RetiredEditor(t) {
 				match = true
 				break
 			}
@@ -104,7 +105,7 @@ func reviewGlobMatch(pattern, path string) bool {
 // GateApply blocks until the user resolves content_apply, then returns the one
 // host-composed byte sequence the native tool may write.
 func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, before *string, after string, tctx tools.ToolContext) (string, error) {
-	if !s.RequiresReview(ctx, tctx.Identity.SessionID, tctx.ActiveRootPath(), tool, path) {
+	if !s.RequiresReview(ctx, tctx.Identity.SessionID, tctx.ActiveRootPath(), tool, path, before != nil && *before != after) {
 		return after, nil
 	}
 	// The invocation's content decisions key on the resolved destination.

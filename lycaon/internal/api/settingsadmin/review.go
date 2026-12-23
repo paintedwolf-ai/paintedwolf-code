@@ -52,14 +52,16 @@ func (s *Handler) HandleUpdateReview(w http.ResponseWriter, r *http.Request) {
 	switch scope {
 	case llm.SettingsScopeProject:
 		if err := s.Service.Review.PutProject(projectDir, cfg); err != nil {
-			if !ProjectSettingsWriteError(s.responses, w, err) {
+			if !retiredRuleError(s.responses, w, "review_paths", err) && !ProjectSettingsWriteError(s.responses, w, err) {
 				s.responses.InternalError(w, r, err)
 			}
 			return
 		}
 	default:
 		if err := s.Service.Review.PutGlobal(cfg); err != nil {
-			s.responses.InternalError(w, r, err)
+			if !retiredRuleError(s.responses, w, "review_paths", err) {
+				s.responses.InternalError(w, r, err)
+			}
 			return
 		}
 	}

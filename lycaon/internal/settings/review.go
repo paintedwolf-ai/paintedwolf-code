@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 	"gopkg.in/yaml.v3"
 )
@@ -181,6 +182,9 @@ func (s *ReviewStore) MergedFrom(scope llm.SettingsScope, projectDir string) []s
 // PutGlobal persists global user review overlay.
 func (s *ReviewStore) PutGlobal(cfg ReviewConfig) error {
 	cfg = normalizeReviewConfig(cfg)
+	if err := refuseNewRetiredRules(reviewRuleTools(cfg.ReviewPaths), reviewRuleTools(s.Get(llm.SettingsScopeGlobal, "").ReviewPaths)); err != nil {
+		return err
+	}
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		return err
@@ -201,6 +205,9 @@ func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
 		return ErrProjectSettingsNeedRepair
 	}
 	cfg = normalizeReviewConfig(cfg)
+	if err := refuseNewRetiredRules(reviewRuleTools(cfg.ReviewPaths), reviewRuleTools(s.Get(llm.SettingsScopeProject, projectDir).ReviewPaths)); err != nil {
+		return err
+	}
 	path := projectReviewPath(projectDir)
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
@@ -217,10 +224,12 @@ func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
 
 // MatchesReviewPath reports whether tool/path requires human edit review.
 // A rule paused by DisabledUntil is inert until that instant passes.
-func (cfg ReviewConfig) MatchesReviewPath(tool, path string) bool {
+// edits says the change is to a file that exists, which is what a rule naming a
+// retired editing tool covers.
+func (cfg ReviewConfig) MatchesReviewPath(tool, path string, edits bool) bool {
 	now := time.Now()
 	for _, r := range cfg.ReviewPaths {
-		if r.Tool != "" && r.Tool != tool {
+		if r.Tool != "" && r.Tool != tool && !(edits && toolcontract.RetiredEditor(r.Tool)) {
 			continue
 		}
 		if r.DisabledUntil != nil && r.DisabledUntil.After(now) {

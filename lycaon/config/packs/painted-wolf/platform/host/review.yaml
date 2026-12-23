@@ -11,8 +11,6 @@
 #     - tool: write
 #       path: "src/auth/tokens.go"
 #
-# Migrating retired tool names (edit, replace_lines, code_rewrite, jq_edit):
-# Rules naming a retired tool do not match live writes. Keep the existing path
-# and set `tool: write` to review command file publications, or omit `tool` to
-# review all applicable mutations on that path.
+# A rule already written for a retired editing tool (edit, replace_lines, code_rewrite, jq_edit)
+# reviews every change to an existing file on its path. New rules use `tool: write`.
 review_paths: []

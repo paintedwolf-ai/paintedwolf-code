@@ -25,6 +25,13 @@ type FileChange struct {
 	FromPath     string
 }
 
+// EditsExisting reports a change to the content of a file that exists, as
+// opposed to creating, deleting, renaming or changing its mode.
+func (c FileChange) EditsExisting() bool {
+	return c.Preview.Target != FileChangeTargetIndex && c.Preview.Operation == string(api.SourceChangeOpWrite) &&
+		c.Preview.BeforeSHA256 != "" && c.Preview.BeforeSHA256 != c.Preview.AfterSHA256
+}
+
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.
 type FileChangeReviewer func(context.Context, []FileChange) error
 

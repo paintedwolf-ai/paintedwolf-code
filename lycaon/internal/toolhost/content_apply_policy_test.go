@@ -27,11 +27,11 @@ func TestStockImplementContentReviewHoldsWriteDoorAndRestoreVersion(t *testing.T
 	// query yq -i, mutation patch/tee/redirects) publish operation identity "write",
 	// and RestoreVersionTool publishes "restore_version".
 	for _, op := range []string{"write", "restore_version"} {
-		if !phaseRequiresReview(phase, op, "src/app.go") {
+		if !phaseRequiresReview(phase, op, "src/app.go", false) {
 			t.Fatalf("implement@1.0.0 content_review must hold %q", op)
 		}
 	}
-	if phaseRequiresReview(phase, "read", "src/app.go") {
+	if phaseRequiresReview(phase, "read", "src/app.go", false) {
 		t.Fatal("implement@1.0.0 content_review must not hold read")
 	}
 }

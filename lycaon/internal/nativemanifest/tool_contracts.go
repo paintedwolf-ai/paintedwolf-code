@@ -263,6 +263,14 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 	return c.validateExecutionReceipts()
 }
 
+// Values of prior_tool_effects in schemas/agent-public-retirements.json: what a
+// retired tool did to files. A tool that did something else states it as a
+// class under retired_tool_classes.
+const (
+	RetiredEditsFiles = "edits_files"
+	RetiredNoEffect   = "none"
+)
+
 // ValidateRetiredToolClasses requires each retired_tool_classes entry to name
 // a retired tool with no live row, and declared classes.
 func (c Config) ValidateRetiredToolClasses(retired, known func(string) bool) error {
