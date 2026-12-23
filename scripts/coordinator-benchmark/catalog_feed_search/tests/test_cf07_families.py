@@ -323,10 +323,7 @@ class TestCF07G01Controls(unittest.TestCase):
                     writes.append({"path": "moving/during_probe.txt"})
                     return _make_call(stdout="\n".join(sorted(files)), fresh=False, declared_gaps=("stale_inventory",))
                 if command == "rg --files":
-                    if project_id == "moving_repo":
-                        files = cf07_g01._walk_rg_files(root, None)
-                        return _make_call(stdout="\n".join(sorted(files)))
-                    return _make_call(outcome="rejected", rejection_code="SURVEY_INVENTORY_WARMING")
+                    return _make_call(stdout="\n".join(sorted(cf07_g01._walk_rg_files(root, None))))
                 if command.startswith("find "):
                     return _make_call(stdout="\n".join(sorted(cf07_g01._walk_visible_files(root, None))))
                 if command.startswith("rg "):

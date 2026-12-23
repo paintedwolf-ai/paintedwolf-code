@@ -462,28 +462,17 @@ class TestIS01OracleCases(unittest.TestCase):
         )
         self.assertEqual(no_ref["verdict"], "DEFECT", no_ref)
 
-        # Negative control 5: non-completed failure without SURVEY_INVENTORY_WARMING is DEFECT.
-        failed_call = evaluate_g01_observation(
-            "rg_files",
-            mk_call("", outcome="failed", code="EXEC_ERROR"),
-            cold_no_complete_gen=True,
-            tree_mutated_during_call=False,
-            ref_files_before=ref,
-            ref_files_after=ref,
-        )
-        self.assertEqual(failed_call["verdict"], "DEFECT", failed_call)
-
-        # Catalog-only refusal preservation: cold find & summarize still require SURVEY_INVENTORY_WARMING.
-        for cat_route in ("find", "summarize"):
-            preserved = evaluate_g01_observation(
-                cat_route,
-                mk_call(exact_stdout),
+        # Negative control 5: every cold route walks the live tree, so none may fail.
+        for route in ("find", "rg_files", "grep", "wc", "summarize"):
+            failed_call = evaluate_g01_observation(
+                route,
+                mk_call("", outcome="failed", code="EXEC_ERROR"),
                 cold_no_complete_gen=True,
                 tree_mutated_during_call=False,
                 ref_files_before=ref,
                 ref_files_after=ref,
             )
-            self.assertEqual(preserved["verdict"], "DEFECT", (cat_route, preserved))
+            self.assertEqual(failed_call["verdict"], "DEFECT", (route, failed_call))
 
 
 if __name__ == "__main__":
