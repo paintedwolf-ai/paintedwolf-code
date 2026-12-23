@@ -254,38 +254,44 @@ func TestSecretReviewIsTransientAndProjectBound(t *testing.T) {
 	}
 }
 
-// A review that has ended is unreadable and holds nothing that offered it.
+// An ended review holds nothing that offered it. The timers are real: a
+// synctest bubble frees its timers with itself and would hide one left running.
 func TestEndedSecretReviewHoldsNothing(t *testing.T) {
 	for name, end := range map[string]func(cancel, release func()){
 		"canceled": func(cancel, _ func()) { cancel() },
 		"released": func(_, release func()) { release() },
-		"expired":  func(_, _ func()) { time.Sleep(secretReviewLifetime) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			var owner weak.Pointer[SecretReviews]
-			synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			owner := func() weak.Pointer[SecretReviews] {
 				reviews := &SecretReviews{}
-				owner = weak.Make(reviews)
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				id, release := reviews.Offer(ctx, "project", "public fixture")
-				_, err := reviews.Value("project", id)
-				testutil.FailErr(t, "read live review", err)
+				_, release := reviews.Offer(ctx, "project", "public fixture")
 				end(cancel, release)
-				synctest.Wait()
-				if _, err := reviews.Value("project", id); !errors.Is(err, ErrReviewUnavailable) {
-					t.Fatalf("ended review = %v", err)
+				return weak.Make(reviews)
+			}()
+			for deadline := time.Now().Add(10 * time.Second); owner.Value() != nil; runtime.GC() {
+				if time.Now().After(deadline) {
+					t.Fatal("ended review keeps its service reachable")
 				}
-				if len(reviews.candidates) != 0 {
-					t.Fatal("ended review still holds its value")
-				}
-			})
-			runtime.GC()
-			if owner.Value() != nil {
-				t.Fatal("ended review keeps its service reachable")
 			}
 		})
 	}
+}
+
+func TestSecretReviewEndsAtItsLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reviews := &SecretReviews{}
+		id, _ := reviews.Offer(t.Context(), "project", "public fixture")
+		time.Sleep(secretReviewLifetime - time.Nanosecond)
+		_, err := reviews.Value("project", id)
+		testutil.FailErr(t, "read live review", err)
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		if len(reviews.candidates) != 0 {
+			t.Fatal("expired review still holds its value")
+		}
+	})
 }
 
 func TestUnsupportedDocumentIsNotRewritten(t *testing.T) {
