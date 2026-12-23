@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -48,7 +49,7 @@ func TestShownFoldersMatchTheDiskWithoutFileEvents(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			view, root := viewFixture(t)
-			repochangetest.LossyStream(t, root.Path)
+			repochangetest.ControlStream(t, root.Path, repochange.SettleUnproven)
 			testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(root.Path, "sub"), 0o700))
 			testutil.FailErr(t, "create file", write("sub/old")(root.Path))
 			for _, dir := range []string{".", "sub"} {

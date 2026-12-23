@@ -43,7 +43,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// buildEightDirFixture creates the canonical 8-directory fixture matching evidence.md.
+// buildEightDirFixture creates three nested checkouts, each with a credential file.
 func buildEightDirFixture(t *testing.T, root string) {
 	t.Helper()
 	for _, name := range []string{"a", "b", "c"} {

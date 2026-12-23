@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -36,7 +37,7 @@ func TestOpenFileMatchesTheDiskWithoutFileEvents(t *testing.T) {
 		d.Source.ProjectViews = viewstate.New(nil)
 	})
 	root := t.TempDir()
-	repochangetest.LossyStream(t, root)
+	repochangetest.ControlStream(t, root, repochange.SettleUnproven)
 	p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, root)
 	testutil.FailErr(t, "create project", err)
 	testdbseed.InsertProjectRootWithID(t, database, p.ID, p.Roots[0].ID, root)
