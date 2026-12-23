@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -44,6 +45,7 @@ type runLedger struct {
 	early     []string
 	completed []bool
 	refuse    error
+	refuseEnd error
 	onEnd     func(processruns.Start)
 	// notices names what announced an ended job.
 	notices []string
@@ -77,7 +79,7 @@ func (l *runLedger) End(_ context.Context, _ processruns.Run, end processruns.En
 		l.onEnd(l.starts[len(l.starts)-1])
 	}
 	l.ends = append(l.ends, end)
-	return true, nil
+	return l.refuseEnd == nil, l.refuseEnd
 }
 
 func (l *runLedger) complete(context.Context, bgprocess.Completion) {
@@ -154,7 +156,8 @@ func startRun(t *testing.T, registry *bgprocess.Registry, launch, script string,
 }
 
 // Every launch is recorded before its handle can be found, and every way it can
-// end is recorded once, before its completion is published.
+// end is recorded once, before its completion is published. An end the database
+// refuses stays known to the host.
 func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 	stop := func(reason bgprocess.TerminationReason) func(*testing.T, *bgprocess.Registry, string) {
 		return func(t *testing.T, registry *bgprocess.Registry, handle string) {
@@ -192,36 +195,45 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 			if ending.script == overrunScript && launch != string(bgprocess.JobModeBackground) {
 				continue
 			}
-			t.Run(launch+"/"+ending.name, func(t *testing.T) {
-				ledger, registry := newRunLedger(t)
-				handle, err := startRun(t, registry, launch, ending.script, nil)
-				testutil.FailErr(t, "start job", err)
-				ending.end(t, registry, handle)
-
-				ledger.mu.Lock()
-				defer ledger.mu.Unlock()
-				if len(ledger.starts) != 1 || ledger.starts[0].Handle != handle || len(ledger.early) != 0 {
-					t.Fatalf("starts = %+v, visible before their record = %v", ledger.starts, ledger.early)
-				}
-				if ledger.starts[0].Running == (len(ledger.running) == 1) {
-					t.Fatalf("running recorded %d times for start %+v", len(ledger.running), ledger.starts[0])
-				}
-				if len(ledger.ends) != 1 {
-					t.Fatalf("terminal records = %+v, want one", ledger.ends)
-				}
-				got := ledger.ends[0]
-				if wantSignal := launch != "program" && got.ExitCode != nil && *got.ExitCode > 128; wantSignal != (got.Signal != "") {
-					t.Fatalf("terminal record = %+v, want a signal exactly for a process one ended", got)
-				}
-				if got.SubState != ending.want.SubState || got.Outcome != ending.want.Outcome || got.Reason != ending.want.Reason || got.At.IsZero() {
-					t.Fatalf("terminal record = %+v, want %+v", got, ending.want)
-				}
-				for _, recorded := range ledger.completed {
-					if !recorded {
-						t.Fatal("completion was published before the terminal record")
+			for _, written := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/%s/written=%t", launch, ending.name, written), func(t *testing.T) {
+					ledger, registry := newRunLedger(t)
+					if !written {
+						ledger.refuseEnd = errors.New("database is full")
 					}
-				}
-			})
+					handle, err := startRun(t, registry, launch, ending.script, nil)
+					testutil.FailErr(t, "start job", err)
+					ending.end(t, registry, handle)
+
+					held := registry.LiveRuns(runSession)[handle].End
+					ledger.mu.Lock()
+					defer ledger.mu.Unlock()
+					if len(ledger.starts) != 1 || ledger.starts[0].Handle != handle || len(ledger.early) != 0 {
+						t.Fatalf("starts = %+v, visible before their record = %v", ledger.starts, ledger.early)
+					}
+					if ledger.starts[0].Running == (len(ledger.running) == 1) {
+						t.Fatalf("running recorded %d times for start %+v", len(ledger.running), ledger.starts[0])
+					}
+					if len(ledger.ends) != 1 {
+						t.Fatalf("terminal records = %+v, want one", ledger.ends)
+					}
+					got := ledger.ends[0]
+					if wantSignal := launch != "program" && got.ExitCode != nil && *got.ExitCode > 128; wantSignal != (got.Signal != "") {
+						t.Fatalf("terminal record = %+v, want a signal exactly for a process one ended", got)
+					}
+					if got.SubState != ending.want.SubState || got.Outcome != ending.want.Outcome || got.Reason != ending.want.Reason || got.At.IsZero() {
+						t.Fatalf("terminal record = %+v, want %+v", got, ending.want)
+					}
+					if !written && (held == nil || !reflect.DeepEqual(*held, got)) || written && held != nil {
+						t.Fatalf("the host holds the end %+v of a run recorded %t", held, written)
+					}
+					for _, recorded := range ledger.completed {
+						if !recorded {
+							t.Fatal("completion was published before the terminal record")
+						}
+					}
+				})
+			}
 		}
 	}
 }

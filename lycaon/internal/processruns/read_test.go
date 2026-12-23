@@ -26,7 +26,8 @@ func inTransaction[T any](t *testing.T, database db.Handle, read func(*sql.Tx) (
 }
 
 // Every ending and state of host knowledge gives one row per handle whose
-// facts come from the record once the run ends and from the host until then.
+// facts come from the record once the run ends and from the host until then. A
+// run whose end could not be written never reads as running.
 func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	database := testdbfixture.Open(t, "process-run-readers.db")
 	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
@@ -45,33 +46,44 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	for _, end := range ends {
 		for _, tracked := range []bool{false, true} {
 			for _, wrote := range []bool{false, true} {
-				number++
-				handle, mode := fmt.Sprintf("run-%02d", number), []string{"awaited", "background"}[number%2]
-				started := at.Add(time.Duration(number) * time.Second)
-				run, err := store.Start(t.Context(), processruns.Start{
-					Handle: handle, SessionID: "session", Mode: mode, Command: "make " + handle, StartedAt: started, Running: true,
-				})
-				testutil.FailErr(t, "record start", err)
-				task := processruns.Task{ID: handle, State: processruns.TaskRunning, CurrentAttempt: 1}
-				detail := processruns.Details{ID: handle, Incarnation: "boot-1", Mode: mode, Command: "make " + handle, StartedAt: started}
-				if tracked {
-					known := processruns.Live{Refusals: 5}
-					if wrote {
-						known.LastWrite, detail.Quiet = new(2*time.Second), new(7*time.Second)
+				for _, written := range []bool{true, false} {
+					if end == nil && !written {
+						continue
 					}
-					live[handle] = known
-					detail.Refusals = new(5)
+					number++
+					handle, mode := fmt.Sprintf("run-%02d", number), []string{"awaited", "background"}[number%2]
+					started := at.Add(time.Duration(number) * time.Second)
+					run, err := store.Start(t.Context(), processruns.Start{
+						Handle: handle, SessionID: "session", Mode: mode, Command: "make " + handle, StartedAt: started, Running: true,
+					})
+					testutil.FailErr(t, "record start", err)
+					task := processruns.Task{ID: handle, State: processruns.TaskRunning, CurrentAttempt: 1}
+					detail := processruns.Details{ID: handle, Incarnation: "boot-1", Mode: mode, Command: "make " + handle, StartedAt: started}
+					if tracked {
+						known := processruns.Live{Refusals: 5}
+						if wrote {
+							known.LastWrite, detail.Quiet = new(2*time.Second), new(7*time.Second)
+						}
+						live[handle] = known
+						detail.Refusals = new(5)
+					}
+					if end != nil {
+						final := *end
+						final.At, final.Refusals = started.Add(time.Minute), 2
+						if written {
+							_, err := store.End(t.Context(), run, final)
+							testutil.FailErr(t, "record end", err)
+						} else {
+							known := live[handle]
+							known.End = &final
+							live[handle] = known
+						}
+						task.State, task.SubState, task.Outcome, task.Reason = processruns.TaskDone, final.SubState, final.Outcome, final.Reason
+						detail.EndedAt, detail.Refusals = new(final.At), new(2)
+						detail.ExitCode, detail.Signal, detail.Reason, detail.Failure = final.ExitCode, final.Signal, final.Reason, final.Failure
+					}
+					wantTasks, wantDetails = append(wantTasks, task), append(wantDetails, detail)
 				}
-				if end != nil {
-					final := *end
-					final.At, final.Refusals = started.Add(time.Minute), 2
-					_, err := store.End(t.Context(), run, final)
-					testutil.FailErr(t, "record end", err)
-					task.State, task.SubState, task.Outcome, task.Reason = processruns.TaskDone, final.SubState, final.Outcome, final.Reason
-					detail.EndedAt, detail.Refusals = new(final.At), new(2)
-					detail.ExitCode, detail.Signal, detail.Reason, detail.Failure = final.ExitCode, final.Signal, final.Reason, final.Failure
-				}
-				wantTasks, wantDetails = append(wantTasks, task), append(wantDetails, detail)
 			}
 		}
 	}
@@ -81,7 +93,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	check := func(label string) {
 		t.Helper()
 		tasks := inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Task, error) {
-			return processruns.Tasks(t.Context(), tx, "session")
+			return processruns.Tasks(t.Context(), tx, "session", live)
 		})
 		if !reflect.DeepEqual(tasks, wantTasks) {
 			t.Fatalf("%s: tasks = %+v\nwant %+v", label, tasks, wantTasks)
