@@ -16,7 +16,7 @@ import (
 )
 
 func TestPromotionRemovalConflictSurvivesReconcileSweepAndRetriesSafely(t *testing.T) {
-	f, reg := newPromotionCrashFixture(t, nil)
+	f, reg := newPromotionCrashFixture(t)
 	engine := NewPromotionEngine(reg, nil)
 	advanceToCommitted(t, reg, engine, f.projectID)
 
@@ -65,7 +65,7 @@ func TestPromotionRemovalConflictSurvivesReconcileSweepAndRetriesSafely(t *testi
 }
 
 func TestClearPromotionResidualOnlyOnVerifiedResolution(t *testing.T) {
-	f, reg := newPromotionCrashFixture(t, nil)
+	f, reg := newPromotionCrashFixture(t)
 	outbox := eventoutbox.New(f.store, events.NewMemoryHub())
 	reg.SetEventOutbox(outbox)
 	engine := NewPromotionEngine(reg, nil)
@@ -142,7 +142,7 @@ func (r *failAdvanceRegistry) AdvancePromotion(context.Context, string, Promotio
 }
 
 func TestPromotionEngineIsolatesInvalidPathsAndPropagatesStoreFailure(t *testing.T) {
-	f, reg := newPromotionCrashFixture(t, nil)
+	f, reg := newPromotionCrashFixture(t)
 	_, err := f.store.ExecContext(t.Context(), `UPDATE project_promotions SET stage_path = ? WHERE project_id = ?`, "/tmp/wrong-stage", f.projectID)
 	testutil.FailErr(t, "corrupt stage path", err)
 
@@ -222,7 +222,7 @@ func TestPromotionEnginePropagatesCommitAndDeleteStoreFailuresWhenBookkeepingSuc
 		{name: "DeletePromotionMixedSentinel", deleteErr: errors.Join(ErrPromotionNotFound, sql.ErrConnDone), wantPhase: PromotionCommitted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, reg := newPromotionCrashFixture(t, nil)
+			f, reg := newPromotionCrashFixture(t)
 			wrapped := &failCommitOrDeleteRegistry{
 				Registry:  reg,
 				commitErr: tc.commitErr,

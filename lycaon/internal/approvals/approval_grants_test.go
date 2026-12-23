@@ -78,7 +78,7 @@ func TestApprovalGrantsPreservesGrantedSpellingAndResolvedScope(t *testing.T) {
 		{
 			ID:           "grant-alias",
 			Scope:        hitl.ApprovalGrantScopeDevice,
-			Predicate:    hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryPath), Pattern: canonical, Path: &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: true}},
+			Predicate:    hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: canonical, Path: &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: true}},
 			ApprovedPath: approved,
 			Title:        "Allow on this device for 30 days",
 			GrantedAt:    now,
