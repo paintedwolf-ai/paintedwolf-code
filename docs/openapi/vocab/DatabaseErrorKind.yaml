@@ -1,0 +1,66 @@
+# DatabaseErrorKind: why the chat database engine stopped or refused.
+name: DatabaseErrorKind
+go_package: lycaon/internal/howl/shell
+go_type: ErrorKind
+go_const_prefix: ""
+description: Why the engine stopped or refused, independent of SQLite's diagnostic text.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/policy/COMMAND_DATABASE_STOPPED.yaml
+  - lycaon/config/packs/painted-wolf/platform/policy/COMMAND_DATABASE_STATE_UNVERIFIED.yaml
+groups:
+  stopped: A command stopped by it says so with COMMAND_DATABASE_STOPPED, and the saved state is known.
+  state_unverified: A command stopped by it says so with COMMAND_DATABASE_STATE_UNVERIFIED, which the person sees.
+values:
+  - id: read_only
+    groups: [stopped]
+  - id: unsupported
+    comment: is an option, statement or value the engine does not take.
+    groups: [stopped]
+  - id: syntax
+    groups: [stopped]
+  - id: unknown_object
+    comment: is SQL that does not compile. SQLite reports a missing name and most invalid SQL alike.
+    groups: [stopped]
+  - id: unknown_name
+    comment: is an operand that names no database in the caller's view.
+  - id: attach_refused
+    groups: [stopped]
+  - id: missing
+    groups: [state_unverified]
+  - id: recovery
+    comment: is saved data that contradicts its own records.
+    groups: [state_unverified]
+  - id: stale
+    groups: [state_unverified]
+  - id: review_required
+    comment: is a change that waits for a person's decision.
+    groups: [stopped]
+  - id: review_denied
+    comment: is a change this invocation may not make, with nothing for a person to decide.
+    groups: [stopped]
+  - id: admission
+    groups: [stopped]
+  - id: execution
+    groups: [stopped]
+  - id: uncertain
+    comment: is a commit that may or may not have been saved.
+    groups: [state_unverified]
+  - id: unreadable
+    groups: [state_unverified]
+  - id: busy
+    groups: [stopped]
+  - id: interrupted
+    groups: [stopped]
+  - id: budget_exceeded
+    groups: [stopped]
+  - id: already_published
+    comment: is an operation that already has a receipt. Every command delivery is a new operation, so only a copy between chats meets it.
+  - id: records_read_only
+    comment: is a write to a record relation or into the records database.
+  - id: records_filter_required
+    comment: is a record read without a value its relation requires.
+  - id: records_not_available
+    comment: is a read of a withheld relation or a refused scope widening.
+  - id: records_copy_refused
+  - id: records_coded
+    comment: is a refusal that a record reader raises with a code of its own.

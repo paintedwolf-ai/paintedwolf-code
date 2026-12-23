@@ -31,7 +31,8 @@ func (r *Reviews) List(ctx context.Context) ([]Review, error) {
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
-			var id, state string
+			var id string
+			var state ReviewState
 			var b []byte
 			if err := rows.Scan(&id, &state, &b); err != nil {
 				return err
@@ -60,11 +61,7 @@ func (r *Reviews) Catalog(ctx context.Context, key string) (map[string][][]any, 
 	}
 	result := map[string][][]any{"edit_plans": nil, "edit_hunks": nil}
 	for _, p := range items {
-		op := "rename"
-		if p.Intent.Rename == nil {
-			op = "retarget"
-		}
-		result["edit_plans"] = append(result["edit_plans"], []any{p.Intent.PlanID, p.Intent.SnapshotID, op, p.State, int64(len(p.Bases)), p.Digest, p.Reason})
+		result["edit_plans"] = append(result["edit_plans"], []any{p.Intent.PlanID, p.Intent.SnapshotID, string(p.Operation()), string(p.State), int64(len(p.Bases)), p.Digest, string(p.Reason)})
 		for i, h := range p.Preview.Hunks {
 			result["edit_hunks"] = append(result["edit_hunks"], []any{p.Intent.PlanID, int64(i + 1), h.Path, int64(h.Start), int64(h.End), h.EvidenceID, fmt.Sprintf("%q -> %q", h.Original, h.Replacement)})
 		}
@@ -120,36 +117,36 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 		return Review{}, err
 	}
 	if !apply {
-		if item.State == "canceled" {
+		if item.State == ReviewCanceled {
 			return item, nil
 		}
-		if item.State != "ready" {
+		if !item.State.Offers(ActionCancel) {
 			return Review{}, ErrStale
 		}
-		item.State = "canceled"
-		return item, r.save(ctx, item, "ready")
+		item.State = ReviewCanceled
+		return item, r.save(ctx, item, ReviewReady)
 	}
 	switch item.State {
-	case "applied", "partial", "failed":
+	case ReviewApplied, ReviewPartial, ReviewFailed:
 		return item, nil
-	case "ready":
-		if publish == nil {
-			return Review{}, ErrUnavailable
-		}
-	default:
+	}
+	if !item.State.Offers(ActionApply) {
 		return Review{}, ErrStale
+	}
+	if publish == nil {
+		return Review{}, ErrUnavailable
 	}
 	fresh, err := r.proposal(ctx, item.Intent)
 	if failedRead(err) {
 		// The source was not seen, so nothing shows that it changed.
 		return Review{}, err
 	}
-	if err != nil || fresh.Digest != digest || fresh.State != "ready" {
-		item.State, item.Reason = "failed", "source_changed"
-		return item, errors.Join(ErrStale, r.save(ctx, item, "ready"))
+	if err != nil || fresh.Digest != digest || fresh.State != ReviewReady {
+		item.State, item.Reason = ReviewFailed, relation.ReasonSourceChanged
+		return item, errors.Join(ErrStale, r.save(ctx, item, ReviewReady))
 	}
-	item.State = "applying"
-	if err := r.save(ctx, item, "ready"); err != nil {
+	item.State = ReviewApplying
+	if err := r.save(ctx, item, ReviewReady); err != nil {
 		return Review{}, err
 	}
 	committed, uncertain, pubErr := publish(ctx, fresh.Intent, fresh.Preview, fresh.Bases, func(ids []string) error {
@@ -164,19 +161,19 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 			seen[id] = true
 		}
 		item.JournalIDs = append([]string(nil), ids...)
-		return r.save(ctx, item, "applying")
+		return r.save(ctx, item, ReviewApplying)
 	})
 	switch {
 	case !uncertain && pubErr == nil && committed == len(item.Bases) && len(item.JournalIDs) == committed:
-		item.State = "applied"
+		item.State = ReviewApplied
 	case committed > 0 || uncertain:
-		item.State, item.Reason = "partial", "inspect_source_ledger"
+		item.State, item.Reason = ReviewPartial, relation.ReasonInspectSourceLedger
 	default:
-		item.State, item.Reason = "failed", "no_publication"
+		item.State, item.Reason = ReviewFailed, relation.ReasonNoPublication
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return item, errors.Join(pubErr, r.save(cleanup, item, "applying"))
+	return item, errors.Join(pubErr, r.save(cleanup, item, ReviewApplying))
 }
 
 // Inspect requires both the stored immutable digest and a newly derived,
@@ -189,14 +186,14 @@ func (r *Reviews) Inspect(ctx context.Context, id, digest string) (Review, error
 	if err != nil {
 		return Review{}, err
 	}
-	if item.State != "ready" {
+	if !item.State.Offers(ActionInspect) {
 		return Review{}, ErrStale
 	}
 	current, err := r.proposal(ctx, item.Intent)
 	if failedRead(err) {
 		return Review{}, err
 	}
-	if err != nil || current.State != "ready" || current.Digest != digest {
+	if err != nil || current.State != ReviewReady || current.Digest != digest {
 		return Review{}, ErrStale
 	}
 	return current, nil

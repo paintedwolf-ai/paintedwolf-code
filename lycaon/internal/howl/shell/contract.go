@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -154,7 +155,7 @@ type Commit struct {
 // Write is the actual prepared operation. Admission is synchronous and
 // noninteractive. No lock may be held while awaiting user approval.
 type Write struct {
-	Effects map[string]string
+	Effects map[string]schema.WriteEffect
 	// Prefix binds preceding SQL, dot commands, parameter directives, attachments
 	// and consumed evidence. Peers uses -1 for a detached historical dependency.
 	Prefix              string

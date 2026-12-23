@@ -13,9 +13,9 @@ import (
 // DatabaseStop attributes only this invocation. No replay or target is
 // offered from historical state. The enclosing program owns other effects.
 // A stop that leaves the saved state unverified raises its own code, so it
-// stays visible to the person.
+// stays visible to the person. The code's policy explains the reason.
 func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolrejection.ToolReject {
-	data := map[string]any{"command": "sqlite3", "database_kind": string(reason), "database_commits": int64(len(result.Commits)), "database_partial": result.Partial()}
+	data := map[string]any{"command": "sqlite3", "database_commits": int64(len(result.Commits)), "database_partial": result.Partial()}
 	var statement *shell.StatementError
 	if errors.As(err, &statement) {
 		stoppedAt(data, statement, reason)
@@ -32,42 +32,16 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	if len(result.Commits) > 0 {
 		data["database_generation"] = result.Commits[len(result.Commits)-1].Generation
 	}
-	code := policycode.CommandDatabaseStopped
+	if reason.IsStopped() || reason.IsStateUnverified() {
+		data["database_reason"] = string(reason)
+	}
+	code := policycode.CommandDatabaseStateUnverified
+	if reason.IsStopped() {
+		code = policycode.CommandDatabaseStopped
+	}
 	switch reason {
-	case shell.ReadOnly:
-		data["database_readonly"] = true
-	case shell.Syntax, shell.UnknownObject, shell.Unsupported:
-		data["database_invalid"] = true
 	case shell.UnknownName:
 		code = policycode.CommandDatabaseNameUnknown
-	case shell.AttachRefused:
-		data["database_attach"] = true
-	case shell.Uncertain:
-		data["database_uncertain"] = true
-		code = policycode.CommandDatabaseStateUnverified
-	case shell.AlreadyPublished:
-		data["database_replay"] = true
-	case shell.Unreadable:
-		data["database_unreadable"] = true
-		code = policycode.CommandDatabaseStateUnverified
-	case shell.Busy:
-		data["database_busy"] = true
-	case shell.Stale, shell.Missing:
-		data["database_stale"] = true
-		code = policycode.CommandDatabaseStateUnverified
-	case shell.Recovery:
-		data["database_recovery"] = true
-		code = policycode.CommandDatabaseStateUnverified
-	case shell.BudgetExceeded:
-		data["database_limit"] = true
-	case shell.ReviewDenied:
-		data["database_denied"] = true
-	case shell.Admission:
-		data["database_admission"] = true
-	case shell.Execution:
-		data["database_execution"] = true
-	case shell.Interrupted:
-		data["database_interrupted"] = true
 	case shell.RecordsReadOnly:
 		target, _ := shell.RecordsWrite(err)
 		data["records_write_target"] = target
@@ -119,13 +93,14 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 }
 
 // stoppedAt quotes the script back to its author. A place to continue from is
-// exact, so an uncertain commit and a replayed operation have none.
+// exact, so an uncertain commit has none. A review authorizes the whole
+// command again, not the rest of it.
 func stoppedAt(data map[string]any, statement *shell.StatementError, reason shell.ErrorKind) {
 	if at := statement.At; at.Line > 0 {
 		data["database_line"], data["database_text"] = int64(at.Line), at.Text
 	}
 	resume := statement.Resume
-	if resume == nil || reason == shell.Uncertain || reason == shell.AlreadyPublished {
+	if resume == nil || reason == shell.Uncertain || reason == shell.ReviewRequired {
 		return
 	}
 	data["database_resume_line"], data["database_resume_text"] = int64(resume.Line), resume.Text

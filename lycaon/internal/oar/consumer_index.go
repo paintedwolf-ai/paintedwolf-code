@@ -125,6 +125,12 @@ func indexCompiledRule(r *Rule, id string, record func(name string, consumer Fac
 		copySet[name] = true
 		record(name, FactConsumer{Kind: ConsumerRuleCopy, ID: id})
 	}
+	for _, name := range r.Reasons.References() {
+		if !copySet[name] {
+			copySet[name] = true
+			record(name, FactConsumer{Kind: ConsumerRuleCopy, ID: id})
+		}
+	}
 
 	condRefs := make(map[string]bool)
 	for _, expr := range append([]string{r.When}, r.Flow...) {

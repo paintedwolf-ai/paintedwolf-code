@@ -194,7 +194,7 @@ func databaseStops() ([]databaseStopCase, error) {
 		{kind: shell.RecordsCoded, coded: policycode.ScanNotFound, command: listScansQuery},
 		{kind: shell.RecordsCoded, coded: policycode.ScanNotFound, command: listScansQuery, revoked: true},
 	}
-	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownName, shell.AttachRefused, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded, shell.Busy, shell.Unreadable, shell.RecordsReadOnly, shell.RecordsCopyRefused} {
+	for _, kind := range slices.Concat(shell.ErrorKindStoppedValues(), shell.ErrorKindStateUnverifiedValues(), []shell.ErrorKind{shell.UnknownName, shell.RecordsReadOnly, shell.RecordsCopyRefused}) {
 		cases = append(cases, databaseStopCase{kind: kind})
 	}
 	capped := make([]string, toolrejection.DatabaseVisibleCap)

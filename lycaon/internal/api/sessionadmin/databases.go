@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
@@ -31,18 +32,14 @@ func databaseBudget() (projectpaths.DatabaseBudget, error) {
 	return projectpaths.DatabaseBudget{Memory: memory}, err
 }
 
-func databasePlan(item workspace.Review) wire.DatabasePlan {
-	op := "rename"
-	if item.Intent.Rename == nil {
-		op = "retarget"
-	}
-	return wire.DatabasePlan{ProposalID: item.Intent.PlanID, Digest: item.Digest, Operation: op, State: item.State, Reason: item.Reason, Files: len(item.Bases)}
+func (v databaseReviewer) sourcePlan(ctx context.Context, item workspace.Review) wire.DatabasePlan {
+	return wire.DatabasePlan{ProposalID: item.Intent.PlanID, Digest: item.Digest, Operation: string(item.Operation()), State: string(item.State), Reason: string(item.Reason), Files: len(item.Bases), AllowedActions: v.actions(ctx, item.State, item.Intent.Origin)}
 }
 
-func writePlan(c workspace.WriteChallenge, state string) wire.DatabasePlan {
-	plan := wire.DatabasePlan{ProposalID: c.ID, Digest: c.Digest, Operation: "SQL", State: state, Generation: c.Generation, ParameterCount: c.Parameters}
+func (v databaseReviewer) writePlan(ctx context.Context, c workspace.WriteChallenge, state workspace.ReviewState) wire.DatabasePlan {
+	plan := wire.DatabasePlan{ProposalID: c.ID, Digest: c.Digest, Operation: string(workspace.OperationSQL), State: string(state), Generation: c.Generation, ParameterCount: c.Parameters, AllowedActions: v.actions(ctx, state, relation.Origin{})}
 	for _, impact := range c.Impacts {
-		plan.Impacts = append(plan.Impacts, wire.DatabaseImpact{Table: impact.Table, Effect: impact.Effect, ExistingRows: impact.Rows})
+		plan.Impacts = append(plan.Impacts, wire.DatabaseImpact{Table: impact.Table, Effect: string(impact.Effect), ExistingRows: impact.Rows})
 	}
 	return plan
 }
@@ -67,14 +64,16 @@ func listDatabase(ctx context.Context, f *workspace.Frame, e workspace.Entry, bu
 
 // listDatabasePlans returns every plan it could read. With an error the
 // returned plans remain valid, and others are missing.
-func listDatabasePlans(ctx context.Context, f *workspace.Frame, e workspace.Entry, row wire.SessionDatabase, budget projectpaths.DatabaseBudget) ([]wire.DatabasePlan, error) {
+func listDatabasePlans(ctx context.Context, f *workspace.Frame, e workspace.Entry, row wire.SessionDatabase, budget projectpaths.DatabaseBudget, reviewer databaseReviewer) ([]wire.DatabasePlan, error) {
 	var plans []wire.DatabasePlan
 	var unread error
-	if !row.ReadOnly {
+	if row.ReadOnly {
+		reviewer.decides = false
+	} else {
 		pending, err := f.PendingWrites(ctx, e, row.Generation, budget)
 		unread = err
 		for _, challenge := range pending {
-			plans = append(plans, writePlan(challenge, "approval"))
+			plans = append(plans, reviewer.writePlan(ctx, challenge, workspace.ReviewAwaitingApproval))
 		}
 	}
 	reviews, err := f.Reviews(e.Key, budget, nil)
@@ -87,7 +86,7 @@ func listDatabasePlans(ctx context.Context, f *workspace.Frame, e workspace.Entr
 		return plans, errors.Join(unread, err)
 	}
 	for _, item := range items {
-		plans = append(plans, databasePlan(item))
+		plans = append(plans, reviewer.sourcePlan(ctx, item))
 	}
 	return plans, unread
 }
@@ -123,7 +122,7 @@ func databaseGap(ctx context.Context, f *workspace.Frame, e workspace.Entry, cau
 	return e, "", false, nil
 }
 
-func listDatabases(ctx context.Context, f *workspace.Frame, open openDatabases, budget projectpaths.DatabaseBudget) (wire.SessionDatabases, error) {
+func listDatabases(ctx context.Context, f *workspace.Frame, open openDatabases, budget projectpaths.DatabaseBudget, reviewer databaseReviewer) (wire.SessionDatabases, error) {
 	type read struct {
 		row            wire.SessionDatabase
 		failed, noPlan error
@@ -132,7 +131,7 @@ func listDatabases(ctx context.Context, f *workspace.Frame, open openDatabases, 
 	reads := make([]read, len(entries))
 	for i, e := range entries {
 		if reads[i].row, reads[i].failed = listDatabase(ctx, f, e, budget); reads[i].failed == nil {
-			reads[i].row.Plans, reads[i].noPlan = listDatabasePlans(ctx, f, e, reads[i].row, budget)
+			reads[i].row.Plans, reads[i].noPlan = listDatabasePlans(ctx, f, e, reads[i].row, budget, reviewer)
 		}
 	}
 	// Authority may change during the reads, so each entry is admitted after
@@ -185,7 +184,7 @@ func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Re
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	out, err := listDatabases(ctx, f, open, budget)
+	out, err := listDatabases(ctx, f, open, budget, s.databaseReviewer(sess, profile))
 	if err != nil {
 		s.failDatabaseList(w, r, err)
 		return
@@ -209,7 +208,7 @@ func (s *Lifecycle) HandleReviewSessionDatabase(w http.ResponseWriter, r *http.R
 		s.responses.DecodeError(w, r, err)
 		return
 	}
-	if len(req.ProposalID) != 64 || len(req.Digest) != 64 || (req.Action != "inspect" && req.Action != "apply" && req.Action != "cancel" && req.Action != "reconcile" && req.Action != "authorize" && req.Action != "decline") {
+	if len(req.ProposalID) != 64 || len(req.Digest) != 64 || !slices.Contains(workspace.AllReviewActionValues(), workspace.ReviewAction(req.Action)) {
 		s.responses.InvalidField(w, "action", "requires a current proposal")
 		return
 	}
@@ -226,7 +225,7 @@ func (s *Lifecycle) HandleReviewSessionDatabase(w http.ResponseWriter, r *http.R
 	httpio.WriteJSON(w, http.StatusOK, out)
 }
 
-func decideDatabaseWrite(ctx context.Context, f *workspace.Frame, entry workspace.Entry, budget projectpaths.DatabaseBudget, req wire.DatabaseReviewRequest) (wire.DatabaseReviewResult, error) {
+func (v databaseReviewer) decideWrite(ctx context.Context, f *workspace.Frame, entry workspace.Entry, budget projectpaths.DatabaseBudget, req wire.DatabaseReviewRequest) (wire.DatabaseReviewResult, error) {
 	var out wire.DatabaseReviewResult
 	in, err := f.ReviewOperand(entry, budget, false)
 	if err != nil {
@@ -236,22 +235,23 @@ func decideDatabaseWrite(ctx context.Context, f *workspace.Frame, entry workspac
 	if err != nil {
 		return out, err
 	}
-	allow := req.Action == "authorize"
+	allow := workspace.ReviewAction(req.Action) == workspace.ActionAuthorize
 	challenge, err := f.DecideWrite(ctx, entry, meta.Generation, req.ProposalID, req.Digest, allow, budget)
 	if err != nil {
 		return out, err
 	}
-	state := "Declined"
+	state := workspace.ReviewDeclined
 	if allow {
-		state = "Authorized one matching retry"
+		state = workspace.ReviewAuthorized
 	}
-	out.Plan = writePlan(challenge, state)
+	out.Plan = v.writePlan(ctx, challenge, state)
 	return out, nil
 }
 
 func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Session, profile string, req wire.DatabaseReviewRequest) (wire.DatabaseReviewResult, error) {
 	var out wire.DatabaseReviewResult
-	if sess.Mode == wire.SessionModeAsk || sess.ParentSessionID != "" {
+	reviewer, action := s.databaseReviewer(sess, profile), workspace.ReviewAction(req.Action)
+	if !reviewer.decides {
 		return out, workspace.ErrUnavailable
 	}
 	tc, err := s.Sessions.ToolContext.Build(ctx, sess, profile, inject.Machine{ProfileID: profile})
@@ -287,10 +287,10 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 	if _, err := f.ReviewOperand(entry, budget, true); err != nil {
 		return out, err
 	}
-	if req.Action == "authorize" || req.Action == "decline" {
-		return decideDatabaseWrite(ctx, f, entry, budget, req)
+	if workspace.ReviewAwaitingApproval.Offers(action) {
+		return reviewer.decideWrite(ctx, f, entry, budget, req)
 	}
-	if profile == toolcontract.CoordinatorProfileID && (req.Action == "inspect" || req.Action == "apply") {
+	if profile == toolcontract.CoordinatorProfileID && (action == workspace.ActionInspect || action == workspace.ActionApply) {
 		runner := s.Sessions.Runner
 		if runner == nil || runner.Preparation == nil || runner.Preparation.History == nil || runner.Preparation.Workers == nil {
 			return out, workspace.ErrUnavailable
@@ -325,10 +325,8 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		return out, workspace.ErrUnavailable
 	}
 	origin := stored.Intent.Origin
-	if req.Action == "inspect" || req.Action == "apply" && stored.State == "ready" {
-		if len(history.DatabaseCommandAnchors(ctx, s.TranscriptStore, sess.ID, tc.Identity.Agent, origin)) == 0 {
-			return out, workspace.ErrUnavailable
-		}
+	if stored.State.Offers(action) && !slices.Contains(reviewer.actions(ctx, stored.State, origin), req.Action) {
+		return out, workspace.ErrUnavailable
 	}
 	tc.Identity.UserTurn = origin.Turn
 	tc.Identity.MessageID = origin.MessageID
@@ -340,14 +338,14 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		return out, err
 	}
 	defer reviews.Close()
-	switch req.Action {
-	case "reconcile":
+	switch action {
+	case workspace.ActionReconcile:
 		item, err := reviews.Reconcile(ctx, req.ProposalID, req.Digest, native.ObserveReviewedPublication(tc, entry))
 		if err != nil {
 			return out, err
 		}
-		out.Plan = databasePlan(item)
-	case "inspect":
+		out.Plan = reviewer.sourcePlan(ctx, item)
+	case workspace.ActionInspect:
 		item, err := reviews.Inspect(ctx, req.ProposalID, req.Digest)
 		if err != nil {
 			return out, err
@@ -360,7 +358,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		if err := tc.ReviewFileChanges(ctx, changes...); err != nil {
 			return out, err
 		}
-		out.Plan = databasePlan(item)
+		out.Plan = reviewer.sourcePlan(ctx, item)
 		for _, c := range changes {
 			out.Changes = append(out.Changes, c.Preview)
 		}
@@ -368,11 +366,11 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		enter := func(dir string, paths []string) (func(), error) {
 			return s.enterDatabaseReview(ctx, sess, profile, tc, origin, f, entry, dir, paths)
 		}
-		item, err := reviews.Decide(ctx, req.ProposalID, req.Digest, req.Action == "apply", revisions.PublishDatabaseChanges(tc, entry, enter))
-		if err != nil && item.State != "partial" && item.State != "failed" {
+		item, err := reviews.Decide(ctx, req.ProposalID, req.Digest, action == workspace.ActionApply, revisions.PublishDatabaseChanges(tc, entry, enter))
+		if err != nil && item.State != workspace.ReviewPartial && item.State != workspace.ReviewFailed {
 			return out, err
 		}
-		out.Plan = databasePlan(item)
+		out.Plan = reviewer.sourcePlan(ctx, item)
 	}
 	return out, f.Guard(ctx, []string{entry.Key}, func() error { return nil })
 }

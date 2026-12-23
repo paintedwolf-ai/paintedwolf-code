@@ -1,0 +1,16 @@
+# DatabaseReviewAction: what a person can answer a proposal with.
+name: DatabaseReviewAction
+go_package: lycaon/internal/howl/workspace
+openapi: true
+go_type: ReviewAction
+go_const_prefix: Action
+description: What a person can do with a proposal.
+values:
+  - id: inspect
+    comment: reads the exact source changes and changes nothing.
+  - id: apply
+  - id: cancel
+  - id: reconcile
+    comment: asks the source journal what a publication saved.
+  - id: authorize
+  - id: decline

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -82,7 +83,7 @@ func TestDatabaseAttachRefusalFollowsTheAddress(t *testing.T) {
 			tokens := map[string]string{}
 			for route, script := range routes {
 				out := n.refused(t, fmt.Sprintf(script, address.operand))
-				if out.CompletedEffects != 0 || (out.Refusal.Details["database_attach"] == true) != address.unmanaged || (out.Refusal.Code == policycode.CommandDatabaseNameUnknown.String()) == address.unmanaged {
+				if out.CompletedEffects != 0 || (out.Refusal.Details["database_reason"] == string(shell.AttachRefused)) != address.unmanaged || (out.Refusal.Code == policycode.CommandDatabaseNameUnknown.String()) == address.unmanaged {
 					t.Errorf("%s %s %s: %+v %v", mode, route, address.operand, out.Refusal, out.Refusal.Details)
 				}
 				tokens[route] = refusalToken(out.Refusal)
