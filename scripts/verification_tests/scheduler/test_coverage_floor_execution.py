@@ -278,24 +278,61 @@ class CoverageFloorAdmissionTests(unittest.TestCase):
             self.assertNotIn("floor", resources.stage_profile(None, stage, catalog, 12, {}))
 
     def test_capacity_sweep_never_exceeds_demand_or_capacity(self):
-        cov = plan.catalog()["resources"]["coverage:changes"]
+        """Derive every shared and fixed recipe from the real catalog and sweep capacities,
+        caller budgets, free slots, and lock conflicts.
+
+        Catalog floor propagation into queued requests and Reservations is reused from
+        test_shared_grants_execution.py (`test_catalog_limits_propagate_from_queued_request_to_the_admitted_stage`),
+        which loops over every catalog resource declaring `floor`.
+        """
+        catalog = plan.catalog()["resources"]
+        self.assertTrue(any("floor" in spec for spec in catalog.values()))
+        self.assertTrue(any("floor" not in spec and spec["workers"] == "shared" for spec in catalog.values()))
+        self.assertTrue(any(type(spec["workers"]) is int for spec in catalog.values()))
         for cap in (1, 2, 3, 4, 6, 8, 12, 36, 48):
+            budgets = sorted({1, min(2, cap), max(1, cap // 2), cap})
+            free_samples = sorted({0, 1, min(2, cap), max(1, cap // 2), cap})
             with patch.object(resources, "capacity", return_value=cap), \
                     patch.object(resources, "dedicated_host", return_value=False):
-                nominal = resources.demand(cov, cap)
-                for free in range(cap + 1):
-                    candidate = {**cov, "workers": nominal, "estimate": 100.0}
-                    running = [{"state": "running", "workers": cap - free}] if cap - free else []
-                    chosen = allocated(candidate, running, cap)
-                    with self.subTest(capacity=cap, free=free):
-                        self.assertLessEqual(chosen["workers"], nominal)
-                        self.assertLessEqual(chosen["workers"], cap)
-                        if free >= min(2, nominal):
-                            self.assertEqual(chosen["workers"], min(free, nominal))
-                            if chosen["workers"] < nominal:
-                                self.assertIsNone(chosen["estimate"])
-                        else:
-                            self.assertEqual(chosen["workers"], nominal)
+                for name, spec in catalog.items():
+                    for requested in budgets:
+                        nominal = resources.demand(spec, requested)
+                        self.assertGreaterEqual(nominal, 1)
+                        self.assertLessEqual(nominal, requested)
+                        self.assertLessEqual(nominal, cap)
+                        candidate = {**spec, "ticket": "cand", "name": name, "state": "queued",
+                                     "workers": nominal, "estimate": 100.0, "order": 2}
+                        for free in free_samples:
+                            held = cap - free
+                            compatible = ([{"ticket": "run", "name": "peer", "state": "running",
+                                            "locks": ["__unrelated__"], "shared_locks": [],
+                                            "workers": held, "order": 1}] if held else [])
+                            chosen = allocated(candidate, compatible, cap)
+                            reason = resources.blocked_reason(candidate, compatible, 100.0)
+                            with self.subTest(recipe=name, capacity=cap, requested=requested, free=free):
+                                self.assertLessEqual(chosen["workers"], nominal)
+                                self.assertLessEqual(chosen["workers"], cap)
+                                if "floor" in spec:
+                                    eff_floor = minimum(candidate)
+                                    if free >= eff_floor:
+                                        self.assertEqual(chosen["workers"], min(free, nominal))
+                                        self.assertIsNone(reason)
+                                        if chosen["workers"] < nominal:
+                                            self.assertIsNone(chosen["estimate"])
+                                    else:
+                                        self.assertEqual(chosen["workers"], nominal)
+                                        self.assertEqual(reason, "worker capacity")
+                                else:
+                                    self.assertEqual(chosen["workers"], nominal)
+                                    expected = ("resource held by peer (run)" if held and "*" in spec["locks"]
+                                                else (None if free >= nominal else "worker capacity"))
+                                    self.assertEqual(reason, expected)
+                            if held:
+                                conflicting = [{"ticket": "run", "name": "holder", "state": "running",
+                                                "locks": ["*"], "shared_locks": [],
+                                                "workers": held, "order": 1}]
+                                conflict_reason = resources.blocked_reason(candidate, conflicting, 100.0)
+                                self.assertEqual(conflict_reason, "resource held by holder (run)")
 
 
 class CoverageFloorBatchTests(BatchFixture):
