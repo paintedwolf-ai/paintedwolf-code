@@ -263,7 +263,8 @@ func (m *Service) EvaluateTransition(ctx context.Context, run *api.WorkflowRun, 
 	basis.Revision, basis.Status, basis.Phase = run.Revision, run.Status, run.CurrentPhase
 	basis.Target, basis.EdgeID = request.Target, request.EdgeID
 
-	hostChecks := m.runChecks(ctx, run, request)
+	var child childRunRead
+	child.run, child.err = m.Runs.LatestChildByParentRunID(ctx, run.ID)
 	manifest, err := m.Resolver.ForRun(ctx, run)
 	manifestSubject := workflowdef.ManifestKey(run.WorkflowID, run.WorkflowVersion)
 	if err != nil {
@@ -272,29 +273,27 @@ func (m *Service) EvaluateTransition(ctx context.Context, run *api.WorkflowRun, 
 		if errors.As(err, &unavailable) {
 			reason = ReasonManifestUnavailable
 		}
-		hostChecks = append(hostChecks, unmetCheck(CheckManifest, ScopeHost, run.CurrentPhase, manifestSubject, reason, err))
-	} else {
-		hostChecks = append(hostChecks, metCheck(CheckManifest, ScopeHost, run.CurrentPhase, manifestSubject))
-	}
-	vars, varsErr := m.Runs.GetScaffoldVars(ctx, run.ID)
-	scaffold := scaffoldCheck(run, varsErr)
-	if err != nil {
-		evaluation.Checks = append(hostChecks, scaffold)
+		_, varsErr := m.Runs.GetScaffoldVars(ctx, run.ID)
+		evaluation.Checks = append(runChecks(run, child, request, request.EdgeID != ""),
+			unmetCheck(CheckManifest, ScopeHost, run.CurrentPhase, manifestSubject, reason, err), scaffoldCheck(run, varsErr))
 		evaluation.settle()
 		return evaluation
 	}
+	vars, varsErr := m.Runs.GetScaffoldVars(ctx, run.ID)
 	evaluation.manifest = manifest
 	evaluation.vars = vars
 	if varsErr == nil {
 		basis.VariablesDigest, varsErr = variablesDigest(vars)
-		scaffold = scaffoldCheck(run, varsErr)
 	}
+	scaffold := scaffoldCheck(run, varsErr)
 
 	// A target reached in more than one way is as reachable as its best way.
 	best := evaluation
 	for i, way := range transitionWays(manifest, run, request) {
 		candidate := evaluation
-		m.evaluateWay(ctx, &candidate, run, request, way, hostChecks, scaffold)
+		candidate.Checks = append(runChecks(run, child, request, way.edge != nil || request.EdgeID != ""),
+			metCheck(CheckManifest, ScopeHost, run.CurrentPhase, manifestSubject))
+		m.evaluateWay(ctx, &candidate, run, request, way, scaffold)
 		if i == 0 || slices.Index(checkStatePrecedence, candidate.State) > slices.Index(checkStatePrecedence, best.State) {
 			best = candidate
 		}
@@ -302,18 +301,18 @@ func (m *Service) EvaluateTransition(ctx context.Context, run *api.WorkflowRun, 
 	return best
 }
 
+// evaluateWay adds one route's checks to evaluation and settles it.
 func (m *Service) evaluateWay(
 	ctx context.Context,
 	evaluation *TransitionEvaluation,
 	run *api.WorkflowRun,
 	request TransitionRequest,
 	way transitionWay,
-	hostChecks []TransitionCheck,
 	scaffold TransitionCheck,
 ) {
 	evaluation.Basis.Target, evaluation.Basis.EdgeID = way.target, way.edgeID()
 	evaluation.completes = way.completes
-	checks := append([]TransitionCheck(nil), hostChecks...)
+	checks := evaluation.Checks
 	checks = append(checks, way.checks(run, request)...)
 	if way.found {
 		ask, mode := m.askPhaseCheck(ctx, run, evaluation.manifest, way, request.AskRound)
