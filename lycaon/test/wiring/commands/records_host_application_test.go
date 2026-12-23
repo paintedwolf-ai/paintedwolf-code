@@ -58,12 +58,15 @@ func TestApplicationHostRecordsShowTheSessionsOwnListener(t *testing.T) {
 		"capability_request": map[string]any{"local_listen": map[string]any{"ports": []any{port}}},
 	}}
 	recordsTurn(t, r.run, start)
-	jobs := r.run.h.Sessions.Manager.Processes.Background
-	active := jobs.ActiveJobs(r.run.session)
+	processes := r.run.h.Sessions.Manager.Processes
+	active := processes.Background.ActiveJobs(r.run.session)
 	if len(active) != 1 {
 		t.Fatalf("background jobs = %+v", active)
 	}
-	t.Cleanup(func() { jobs.Kill(r.run.session, active[0].Handle) })
+	t.Cleanup(func() {
+		_, err := processes.StopBackgroundProcess(r.run.session, active[0].Handle)
+		testutil.FailErr(t, "stop background job", err)
+	})
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	testutil.WaitFor(t, "background job listens", func() bool {
 		conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", address)
