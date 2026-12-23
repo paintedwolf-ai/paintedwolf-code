@@ -112,7 +112,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			Role:           role,
 			State:          string(bw.State),
 			Reason:         strPtr(string(bw.Reason)),
-			WorkspaceState: strPtr(bw.WorkspaceState),
+			WorkspaceState: strPtr(string(bw.WorkspaceState)),
 			About:          strPtr(about),
 			ParkedReason:   strPtr(bw.ParkedReason),
 			ParkedUntil:    strPtr(bw.ParkedUntilAt),
@@ -231,9 +231,9 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 			if cr := task.Result.CompletionReport; cr != nil {
 				row.ReportEvaluated = 1
 				if cr.LegStatus != "" {
-					row.LegStatus = cr.LegStatus
+					row.LegStatus = string(cr.LegStatus)
 				}
-				row.DeclaredLegStatus = strPtr(cr.DeclaredLegStatus)
+				row.DeclaredLegStatus = strPtr(string(cr.DeclaredLegStatus))
 				row.Brief = strPtr(cr.Brief)
 				row.SuggestedNextTask = strPtr(cr.SuggestedNextTask)
 				row.ObjectivesMet = jsonPtr(cr.ObjectivesMet)
