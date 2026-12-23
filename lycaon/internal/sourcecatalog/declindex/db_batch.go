@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	// SQLite max host parameters is typically 32766; 256 rows * 8 cols = 2048 params.
+	// SQLite max host parameters is typically 32766; 256 rows * 9 cols = 2304 params.
 	declFileInsertBatchSize = 256
 	declRowInsertBatchSize  = 256
 )
@@ -25,14 +25,14 @@ func insertFilesFast(ctx context.Context, tx *sql.Tx, parserVersion string, upda
 		chunk := updates[start:end]
 
 		b.Reset()
-		b.WriteString("INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg, verified_seq, write_gen, content_hash, scanned_at) VALUES ")
+		b.WriteString("INSERT INTO decl_files(path, revision_key, content_sha256, settled, parser_version, state, error_msg, verified_seq, write_gen) VALUES ")
 		args = args[:0]
 		for i, u := range chunk {
 			if i > 0 {
 				b.WriteByte(',')
 			}
 			b.WriteString("(?,?,?,?,?,?,?,?,?)")
-			args = append(args, u.path, u.revisionKey, parserVersion, string(u.state), u.errorMsg, u.verifiedSeq, u.writeGen, u.contentHash, u.scannedAt)
+			args = append(args, u.path, u.revisionKey, u.contentSHA256, u.settled, parserVersion, string(u.state), u.errorMsg, u.verifiedSeq, u.writeGen)
 			published = append(published, u.path)
 		}
 		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {

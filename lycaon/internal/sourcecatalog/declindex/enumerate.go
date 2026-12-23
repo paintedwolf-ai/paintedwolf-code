@@ -14,11 +14,11 @@ import (
 )
 
 var (
-	declRowsExamined  = workcount.For("catalog_declaration_rows_examined")
-	declTreeWalks     = workcount.For("catalog_declaration_tree_walks")
-	declFilesScanned  = workcount.For("catalog_declaration_files_scanned")
-	declFilesVerified = workcount.For("catalog_declaration_files_verified")
-	declFilesReused   = workcount.For("catalog_declaration_files_reused")
+	declRowsExamined = workcount.For("catalog_declaration_rows_examined")
+	declTreeWalks    = workcount.For("catalog_declaration_tree_walks")
+	declFilesScanned = workcount.For("catalog_declaration_files_scanned")
+	declFilesReused  = workcount.For("catalog_declaration_files_reused")
+	declFileOpens    = workcount.For("catalog_declaration_file_opens")
 )
 
 // Warm starts or coalesces a lazy background declaration scan for the given
@@ -173,7 +173,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 
 	proof := currentProof(ctx, req, cleanIdx)
 	if seq, ok := store.matchesCoverage(proof, meta, req); ok {
-		res, err := finalizeResult(ctx, db, store, req, extractor, parserVersion, meta.revision, meta.totalFiles, subtree, drafts, draftPaths, nil, nil, false, nil, 0, 0, 0, true, m.pathAllowed)
+		res, err := finalizeResult(ctx, db, store, req, extractor, parserVersion, meta.revision, meta.totalFiles, subtree, drafts, draftPaths, nil, nil, false, nil, 0, 0, true, m.pathAllowed)
 		if err != nil {
 			return res, err
 		}
@@ -210,6 +210,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	}
 	defer func() { _ = osRoot.Close() }()
 	opener := newRootFileOpener(osRoot)
+	opener.rootID = store.rootID
 	defer func() { _ = opener.Close() }()
 
 	broadScope := Scope{HumanAudience: true, IncludeHidden: true}
@@ -254,7 +255,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		}
 	}
 
-	revision, filesScanned, filesVerified, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, err := m.reconcileStore(
+	revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, err := m.reconcileStore(
 		ctx, db, store, osRoot, opener, req, extractor, parserVersion, meta.revision,
 		dirty, catalogClean, restrictedCaller, subtree,
 		broadFiles, broadSet, admittedSet, draftPaths,
@@ -263,7 +264,6 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	if err != nil {
 		return DeclarationResult{
 			FilesScanned:      filesScanned,
-			FilesVerified:     filesVerified,
 			FilesReused:       reused,
 			TreeWalks:         treeWalks,
 			ParserVersion:     parserVersion,
@@ -293,7 +293,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	res, err := finalizeResult(
 		ctx, db, store, req, extractor, parserVersion, revision, len(broadFiles),
 		subtree, drafts, draftPaths, admittedSet, allDiscErrors,
-		discoveryIncomplete, incompleteReasons, filesScanned, filesVerified, reused, false, m.pathAllowed,
+		discoveryIncomplete, incompleteReasons, filesScanned, reused, false, m.pathAllowed,
 	)
 	res.TreeWalks = treeWalks
 	return res, err
@@ -319,10 +319,10 @@ func (m *Manager) reconcileStore(
 	draftPaths map[string]struct{},
 	discoveryIncomplete bool,
 	incompleteReasons []string,
-) (uint64, int, int, int, []DeclarationFileError, bool, []string, error) {
+) (uint64, int, int, []DeclarationFileError, bool, []string, error) {
 	existing, maxGen, err := loadFiles(ctx, db)
 	if err != nil {
-		return revision, 0, 0, 0, nil, discoveryIncomplete, incompleteReasons, err
+		return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, err
 	}
 	store.syncGenFloor(maxGen)
 	scanGen := store.nextGeneration()
@@ -330,13 +330,13 @@ func (m *Manager) reconcileStore(
 	tombstones := computeTombstones(osRoot, existing, broadSet, subtree, restrictedCaller, catalogClean, req, m.pathAllowed)
 	if len(tombstones) > 0 && !req.WarmOnly {
 		if store.IsRetired() || m.isRootFenced(req.ProjectID, store.rootPath) {
-			return revision, 0, 0, 0, nil, discoveryIncomplete, incompleteReasons, pagedview.ErrExpired
+			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, pagedview.ErrExpired
 		}
 		store.writeMu.Lock()
 		rev, published, tErr := applyUpdates(ctx, db, parserVersion, scanGen, nil, tombstones, false)
 		store.writeMu.Unlock()
 		if tErr != nil {
-			return revision, 0, 0, 0, nil, discoveryIncomplete, incompleteReasons, tErr
+			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, tErr
 		}
 		revision = rev
 		store.markPathsCleaned(published, dirty.seq)
@@ -349,19 +349,18 @@ func (m *Manager) reconcileStore(
 	if maxBytes <= 0 {
 		maxBytes = maxDeclarationFileBytes
 	}
-	trust := newClockTrust(osRoot, store.rootPath, m.sharesKernelClock, m.observeClock)
-	stale, reused, filesVerified, settled := partitionStaleFiles(
-		broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion, osRoot, opener, trust, m.stampOf, maxBytes,
-	)
-	if len(settled) > 0 && !req.WarmOnly && !store.IsRetired() && !m.isRootFenced(req.ProjectID, store.rootPath) {
+	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, floorOf: m.changeFloor, maxBytes: maxBytes}
+	stale, reused, settled, err := partitionStaleFiles(ctx, stored, broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion, boundedWorkers(req.BackgroundWarm))
+	if err != nil {
+		return revision, 0, reused, nil, true, incompleteReasons, err
+	}
+	if len(settled) > 0 && !store.IsRetired() && !m.isRootFenced(req.ProjectID, store.rootPath) {
 		store.writeMu.Lock()
-		if !store.IsRetired() && !m.isRootFenced(req.ProjectID, store.rootPath) {
-			if settleErr := settleScannedAt(ctx, db, settled); settleErr != nil {
-				store.writeMu.Unlock()
-				return revision, 0, filesVerified, reused, nil, discoveryIncomplete, incompleteReasons, settleErr
-			}
-		}
+		err := settleFiles(ctx, db, settled)
 		store.writeMu.Unlock()
+		if err != nil {
+			return revision, 0, reused, nil, true, incompleteReasons, err
+		}
 	}
 
 	filesScanned := 0
@@ -380,12 +379,11 @@ func (m *Manager) reconcileStore(
 				batchSize = defaultDeclForegroundBatchSize
 			}
 		}
-		scanned, scanVerified, rev, pubErrs, pubReasons, scanErr := scanBatches(
-			ctx, m, store, osRoot, opener, db, parserVersion, scanGen, dirty.seq, len(existing) == 0, existing,
-			req.Boundary, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes, req.BackgroundWarm, trust,
+		scanned, rev, pubErrs, pubReasons, scanErr := scanBatches(
+			ctx, m, store, osRoot, opener, db, parserVersion, scanGen, dirty.seq, len(existing) == 0,
+			req.Boundary, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes, req.BackgroundWarm,
 		)
 		filesScanned = scanned
-		filesVerified += scanVerified
 		if rev > 0 {
 			revision = rev
 		}
@@ -397,30 +395,29 @@ func (m *Manager) reconcileStore(
 			}
 		}
 		if scanErr != nil {
-			return revision, filesScanned, filesVerified, reused, prePublishErrors, true, incompleteReasons, scanErr
+			return revision, filesScanned, reused, prePublishErrors, true, incompleteReasons, scanErr
 		}
 	}
 
-	return revision, filesScanned, filesVerified, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, nil
+	return revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, nil
 }
 
+// partitionStaleFiles splits the admitted files into those to scan again and a
+// count of those whose stored rows still hold. It also returns the provisional
+// rows that can now settle.
 func partitionStaleFiles(
+	ctx context.Context,
+	stored persistedRows,
 	broadFiles []DiscoveredFile,
 	admittedSet map[string]struct{},
 	draftPaths map[string]struct{},
 	existing map[string]fileRecord,
 	dirty dirtySnapshot,
 	parserVersion string,
-	osRoot *os.Root,
-	opener *rootFileOpener,
-	trust clockTrust,
-	stampOf func(os.FileInfo) FileStamp,
-	maxBytes int64,
-) ([]DiscoveredFile, int, int, []settledScan) {
-	var stale []DiscoveredFile
-	var settled []settledScan
-	reused := 0
-	verified := 0
+	workers int,
+) ([]DiscoveredFile, int, []fileRecord, error) {
+	files := make([]DiscoveredFile, 0, len(broadFiles))
+	recs := make([]fileRecord, 0, len(broadFiles))
 	for _, f := range broadFiles {
 		if _, inCallerScope := admittedSet[f.Path]; !inCallerScope {
 			continue
@@ -428,29 +425,31 @@ func partitionStaleFiles(
 		if _, shadowed := draftPaths[f.Path]; shadowed {
 			continue
 		}
-		rec, ok := existing[f.Path]
-		reqSeq := dirty.requiredSeq(f.Path)
-		if ok {
-			out := canReuseFileRecord(rec, f, reqSeq, parserVersion, osRoot, opener, trust, stampOf, maxBytes)
-			if out.verified {
-				verified++
-			}
-			if out.reused {
-				reused++
-				if out.settledAt > rec.scannedAt {
-					settled = append(settled, settledScan{
-						path:        f.Path,
-						writeGen:    rec.writeGen,
-						revisionKey: rec.revisionKey,
-						scannedAt:   out.settledAt,
-					})
-				}
-				continue
-			}
+		rec := existing[f.Path]
+		if f.RevisionKey == "" || rec.parserVersion != parserVersion || rec.verifiedSeq < dirty.requiredSeq(f.Path) {
+			rec = fileRecord{}
 		}
-		stale = append(stale, f)
+		files = append(files, f)
+		recs = append(recs, rec)
 	}
-	return stale, reused, verified, settled
+	verdicts, err := stored.checkAll(ctx, files, recs, workers)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	var stale []DiscoveredFile
+	var settled []fileRecord
+	reused := 0
+	for i, v := range verdicts {
+		if !v.reuse {
+			stale = append(stale, files[i])
+			continue
+		}
+		reused++
+		if v.settles {
+			settled = append(settled, recs[i])
+		}
+	}
+	return stale, reused, settled, nil
 }
 
 func computeTombstones(
@@ -502,14 +501,12 @@ func finalizeResult(
 	discoveryIncomplete bool,
 	incompleteReasons []string,
 	filesScanned int,
-	filesVerified int,
 	filesReused int,
 	fastWarmPath bool,
 	pathAllowed func(string, Scope) bool,
 ) (DeclarationResult, error) {
 	result := DeclarationResult{
 		FilesScanned:      filesScanned,
-		FilesVerified:     filesVerified,
 		FilesReused:       filesReused,
 		ParserVersion:     parserVersion,
 		Revision:          revision,
@@ -584,9 +581,6 @@ func finalizeResult(
 
 	if result.FilesScanned > 0 {
 		declFilesScanned.Add(store.rootID, int64(result.FilesScanned))
-	}
-	if result.FilesVerified > 0 {
-		declFilesVerified.Add(store.rootID, int64(result.FilesVerified))
 	}
 	if result.FilesReused > 0 {
 		declFilesReused.Add(store.rootID, int64(result.FilesReused))

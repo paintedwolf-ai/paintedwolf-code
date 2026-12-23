@@ -38,7 +38,10 @@ type DeclarationExtraction struct {
 	// Partial indicates a parse error occurred even if partial declarations
 	// were produced; partial parses must NOT certify completeness.
 	Partial bool
-	Err     error
+	// SyntaxError reports that the bytes themselves do not parse, so unchanged
+	// bytes fail again. Other failures, such as a parse timeout, are retried.
+	SyntaxError bool
+	Err         error
 }
 
 // DeclarationExtractor extracts verified source declarations from file bytes.
@@ -88,7 +91,6 @@ type DeclarationResult struct {
 	IncompleteReasons []string
 	Limited           bool
 	FilesScanned      int
-	FilesVerified     int
 	FilesReused       int
 	FilesErrored      int
 	TreeWalks         int
@@ -120,6 +122,8 @@ func (s Scope) Mask() int {
 type FileStamp struct {
 	Modified int64
 	Changed  int64
+	Device   uint64
+	Inode    uint64
 }
 
 // BoundaryFunc identifies a lazy indexing boundary for a root-relative path.
@@ -153,14 +157,16 @@ type Host struct {
 	DirPath         func() (string, error)
 	IsRootFenced    func(projectID, rootPath string) bool
 	AdmitBackground func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error)
+	StampOf         func(os.FileInfo) FileStamp
+	PathAllowed     func(rel string, scope Scope) bool
+	MaxOpenStores   int
 	// YieldBackground runs before each background warm batch with the context
 	// AdmitBackground returned and waits while foreground work takes priority.
-	YieldBackground   func(ctx context.Context) error
-	StampOf           func(os.FileInfo) FileStamp
-	SharesKernelClock func(path string) bool
-	ObserveClock      func() (time.Time, bool)
-	PathAllowed       func(rel string, scope Scope) bool
-	MaxOpenStores     int
+	YieldBackground func(ctx context.Context) error
+	// ChangeFloor returns a time that ctime must reach on any later change to
+	// the open file, or false when the platform cannot promise one. Nil uses
+	// the platform's own answer.
+	ChangeFloor func(*os.File) (int64, bool)
 }
 
 // Query selects declarations from a root's declaration inventory.
@@ -202,26 +208,29 @@ type metaRecord struct {
 type fileRecord struct {
 	path          string
 	revisionKey   string
+	contentSHA256 string
+	// settled means the bytes were read while any later change had to move
+	// ctime, so a matching revisionKey is enough. On macOS that excludes changes
+	// another program holds unflushed in a memory map.
+	settled       bool
 	parserVersion string
 	state         DeclarationState
 	errorMsg      string
 	verifiedSeq   uint64
 	writeGen      uint64
-	contentHash   string
-	scannedAt     int64
 }
 
 // fileUpdate describes one scanned file ready for pre-publish recheck and commit.
 type fileUpdate struct {
-	path        string
-	revisionKey string
-	state       DeclarationState
-	errorMsg    string
-	verifiedSeq uint64
-	writeGen    uint64
-	contentHash string
-	scannedAt   int64
-	rows        []DeclarationRow
+	path          string
+	revisionKey   string
+	contentSHA256 string
+	settled       bool
+	state         DeclarationState
+	errorMsg      string
+	verifiedSeq   uint64
+	writeGen      uint64
+	rows          []DeclarationRow
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo
 	readBytes  int64
@@ -231,8 +240,11 @@ type fileUpdate struct {
 type DiscoveredFile struct {
 	Path        string
 	RevisionKey string
+	// ContentSHA256 optionally carries a proven content digest for the file
+	// when discovery already verified bytes (empty for stat/catalog discovery).
+	ContentSHA256 string
 	// CatalogMetaOnly is true when discovered from an index (size:mtime prefix)
-	// rather than live os.Lstat (size:mtime:ctime:mode).
+	// rather than live os.Lstat (size:mtime:ctime:mode:dev:ino).
 	CatalogMetaOnly bool
 	Size            int64
 }
@@ -282,9 +294,9 @@ func sortRows(rows []DeclarationRow) {
 	slices.SortFunc(rows, CompareDeclarationOrder)
 }
 
-// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode[:dev:ino]).
+// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode:dev:ino).
 func FormatRevisionKey(info os.FileInfo, stamp FileStamp) string {
-	return fmt.Sprintf("%d:%d:%d:%x%s", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()), fileIdentityKey(info))
+	return fmt.Sprintf("%d:%d:%d:%x:%x:%x", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()), stamp.Device, stamp.Inode)
 }
 
 // CatalogMetaPrefix formats the (size:mtime:) prefix used by index-discovered files.

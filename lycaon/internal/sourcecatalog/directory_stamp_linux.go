@@ -6,6 +6,7 @@ import (
 	"os"
 	"syscall"
 
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"golang.org/x/sys/unix"
 )
 
@@ -45,4 +46,14 @@ func directoryStampOf(info os.FileInfo) DirectoryStamp {
 // stamp stays unmoved only when both already sit in that instant's step.
 func entryChangeFloor(s DirectoryStamp) int64 {
 	return min(s.Modified, s.Changed)
+}
+
+func fileStampOf(info os.FileInfo) declindex.FileStamp {
+	stamp := declindex.FileStamp{Modified: info.ModTime().UnixNano()}
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		stamp.Changed = stat.Ctim.Sec*1e9 + stat.Ctim.Nsec
+		stamp.Device = uint64(stat.Dev)
+		stamp.Inode = stat.Ino
+	}
+	return stamp
 }

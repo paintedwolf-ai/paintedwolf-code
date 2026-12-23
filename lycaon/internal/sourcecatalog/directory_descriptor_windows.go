@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"golang.org/x/sys/windows"
 )
 
@@ -204,3 +205,8 @@ func entryChangeFloor(s DirectoryStamp) int64 {
 
 // Windows reports no filesystem clock fact, so no stamp is trusted.
 func filesystemSharesKernelClock(string) bool { return false }
+
+func fileStampOf(info os.FileInfo) declindex.FileStamp {
+	stamp := directoryStampOf(info)
+	return declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed}
+}
