@@ -26,15 +26,16 @@ const (
 	EmbedMalformed   EmbedGapReason = "malformed_embedded_source"
 )
 
-// EmbedElement is the kind of element that holds embedded source.
+// EmbedElement is what holds embedded source.
 type EmbedElement string
 
 const (
-	EmbedScript EmbedElement = "script"
-	EmbedStyle  EmbedElement = "style"
+	EmbedScript  EmbedElement = "script"
+	EmbedStyle   EmbedElement = "style"
+	EmbedHandler EmbedElement = "event_handler"
 )
 
-// EmbeddedGap is a script or style region whose facts are absent or partial.
+// EmbeddedGap is an embedded region whose facts are absent or partial.
 // The facts of its host and siblings are complete without it.
 type EmbeddedGap struct {
 	Element   EmbedElement   `json:"element"`
@@ -46,7 +47,7 @@ type EmbeddedGap struct {
 
 // HidesCode reports whether the region can hold a definition or call that the
 // facts lack. A style region holds neither.
-func (g EmbeddedGap) HidesCode() bool { return g.Element == EmbedScript }
+func (g EmbeddedGap) HidesCode() bool { return g.Element != EmbedStyle }
 
 // TreeFacts owns its output. A grammar with no registered query has
 // HasTagger=false, distinct from a successful query with zero matches.

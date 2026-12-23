@@ -2,7 +2,7 @@
 
 DDL SHA-256 3d0b4d4de238e37acc3e023073ea5828e2f85626f431d4cf299412ab935205fd
 
-Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
+Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
 Graph relations are read-only virtual tables. Their logical indexes describe planner lookups. SQLite reports virtual declarations in sqlite_master and omits physical graph indexes. Use .schema for the logical declarations.
 
@@ -81,30 +81,29 @@ CREATE TABLE unresolved_calls(site_id TEXT NOT NULL PRIMARY KEY, caller_id TEXT,
 
 Every call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites in the statement's path and caller scope.
 
-| reason | meaning |
-|---|---|
-| `dynamic_receiver` | A member call whose receiver is a run-time value: a variable, the current instance, an element, a call result or a name bound to a parameter or local value. It is never looked up by member name. |
-| `dynamic_dispatch` | The callee is a computed expression, not a name or member path. |
-| `shadowed_binding` | The callee name is rebound in its scope before the call. |
-| `unresolved_target` | No declaration or import binds the callee or receiver name in scope. |
-| `lexical_binding` | A local declaration binds the name, but no candidate accepts the call's arguments. |
-| `conflicting_binding` | The name is both imported and declared in the same scope. |
-| `wildcard_import` | A wildcard import in scope could supply the name. |
-| `import_binding` | The name is imported, but the indexed origin has no unique exported callable of that name. |
-| `ambiguous_import` | The imported module is missing, has several origins or belongs to an incomplete index. |
-| `ambiguous_module` | The import specifier resolves to no module or to several. |
-| `origin_left_out` | The module, package or directory set is uncertain because the inventory is partial or one or more files were left out. |
-| `outside_scope` | The module, package or directory set could include files outside the path prefix, and no whole-inventory export index was available. |
-| `conflicting_export` | A reexported name is also declared directly by a module on the chain. |
-| `reexport_limit` | The reexport chain is longer than the candidate limit. |
-| `unproven_submodule` | The member of an imported package names a submodule that is not proven imported, or that has no unique exported function of that name. |
-| `incomplete_package` | A package-level name was read while the package or module index was incomplete. |
-| `static_member` | A member of a declared class or module that is not exactly one function. |
-| `template_scope` | A template event handler, resolved against the component instance rather than the module. |
-| `unknown_callable` | The only candidate is not a function. |
-| `ambiguous_target` | Several candidates remain, all listed in call_candidates. |
-| `candidate_overflow` | More candidates exist than call_candidates retains. |
-| `candidate_budget` | The file's candidate budget was exhausted before every candidate was retained. |
+- `dynamic_receiver` means a member call whose receiver is a run-time value: a variable, the current instance, an element, a call result or a name bound to a parameter or local value. It is never looked up by member name.
+- `dynamic_dispatch` means the callee is a computed expression, not a name or member path.
+- `shadowed_binding` means the callee name is rebound in its scope before the call.
+- `unresolved_target` means no declaration or import binds the callee or receiver name in scope.
+- `lexical_binding` means a local declaration binds the name, but no candidate accepts the call's arguments.
+- `conflicting_binding` means the name is both imported and declared in the same scope.
+- `wildcard_import` means a wildcard import in scope could supply the name.
+- `import_binding` means the name is imported, but the indexed origin has no unique exported callable of that name.
+- `ambiguous_import` means the imported module is missing, has several origins or belongs to an incomplete index.
+- `ambiguous_module` means the import specifier resolves to no module or to several.
+- `origin_left_out` means the module, package or directory set is uncertain because the inventory is partial or files were left out.
+- `outside_scope` means the module, package or directory set could include files outside the path prefix, and no whole-inventory export index was available.
+- `conflicting_export` means a module on the reexport chain also declares the name directly.
+- `reexport_limit` means the reexport chain is longer than the candidate limit.
+- `unproven_submodule` means the member of an imported package names a submodule that is not proven imported, or that has no unique exported function of that name.
+- `incomplete_package` means a package-level name was read while the package or module index was incomplete.
+- `static_member` means a member of a declared class or module that is not exactly one function.
+- `template_scope` means a template event handler, resolved against the component instance rather than the module.
+- `constructor_call` means the call constructs an object of the named type. A function with the name of the type is not its constructor.
+- `unknown_callable` means the only candidate is not a function.
+- `ambiguous_target` means several candidates remain, all listed in call_candidates.
+- `candidate_overflow` means more candidates exist than call_candidates retains.
+- `candidate_budget` means the file's candidate budget was exhausted before every candidate was retained.
 
 ## call_candidates
 

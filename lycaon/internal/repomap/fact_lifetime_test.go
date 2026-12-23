@@ -46,7 +46,7 @@ func TestConcurrentOwnerAccounting(t *testing.T) {
 func TestEmbeddedWorkAndCancellation(t *testing.T) {
 	cache := &taggerCache{}
 	entry := *grammars.DetectLanguageByName("html")
-	src := []byte(strings.Repeat("<script>run()</script>\n", maxEmbeddedElements+1))
+	src := []byte(strings.Repeat("<script>run()</script>\n", MaxEmbeddedRegions+1))
 	calls := 0
 	ctx := tsparse.WithParseObserver(t.Context(), func(*gotreesitter.Language, []byte) { calls++ })
 	d := cache.tag(ctx, entry, src)
@@ -54,7 +54,7 @@ func TestEmbeddedWorkAndCancellation(t *testing.T) {
 		t.Fatalf("declarations ran %d parses: %+v", calls, d.failure)
 	}
 	p := cache.tagWithOptions(ctx, entry, src, NavigationFacts, true)
-	if p.failure == nil || !p.failure.Incomplete() || p.tree != nil || !reflect.DeepEqual(p.facts, TreeFacts{}) || calls != 2+maxEmbeddedElements {
+	if p.failure == nil || !p.failure.Incomplete() || p.tree != nil || !reflect.DeepEqual(p.facts, TreeFacts{}) || calls != 2+MaxEmbeddedRegions {
 		t.Fatalf("unbounded or silent embedded gap: %d parses, %+v", calls, p.failure)
 	}
 	cancelCtx, cancel := context.WithCancel(ctx)
@@ -65,7 +65,7 @@ func TestEmbeddedWorkAndCancellation(t *testing.T) {
 		}
 	})
 	p = cache.tagWithOptions(cancelCtx, entry, src, NavigationFacts, true)
-	if p.failure == nil || !errors.Is(p.failure, context.Canceled) || p.tree != nil || !reflect.DeepEqual(p.facts, TreeFacts{}) || calls != 4+maxEmbeddedElements {
+	if p.failure == nil || !errors.Is(p.failure, context.Canceled) || p.tree != nil || !reflect.DeepEqual(p.facts, TreeFacts{}) || calls != 4+MaxEmbeddedRegions {
 		t.Fatalf("canceled navigation leaked facts or kept parsing: %d parses, %+v", calls, p.failure)
 	}
 	if cache.released.Load() != 3 || cache.transferred.Load() != 0 {

@@ -141,7 +141,7 @@ func TestCanceledBorrowerLeavesPeerAndAuthorityIsolated(t *testing.T) {
 func TestFailedNavigationStillYieldsDefinitions(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, release, calls := blockedScope(t)
-		src := []byte("<h1>Title</h1>" + strings.Repeat("<script>run()</script>\n", maxEmbeddedElements+1))
+		src := []byte("<h1>Title</h1>" + strings.Repeat("<script>run()</script>\n", MaxEmbeddedRegions+1))
 		var out FileTagOutcome
 		var decl []DefinitionSpan
 		var err, navErr error
@@ -152,10 +152,10 @@ func TestFailedNavigationStillYieldsDefinitions(t *testing.T) {
 		close(release)
 		synctest.Wait()
 		testutil.FailErr(t, "read definitions despite exhausted navigation", err)
-		if calls.Load() != 1+maxEmbeddedElements || !incompleteFailure(navErr) || len(out.Units) > 0 || len(decl) == 0 {
+		if calls.Load() != 1+MaxEmbeddedRegions || !incompleteFailure(navErr) || len(out.Units) > 0 || len(decl) == 0 {
 			t.Fatalf("hidden gap, extra parse or lost declarations (%d): %v %+v %+v", calls.Load(), navErr, out, decl)
 		}
-		requireDrained(t, ctx, maxEmbeddedElements+1)
+		requireDrained(t, ctx, MaxEmbeddedRegions+1)
 	})
 }
 
@@ -220,7 +220,7 @@ func TestParseFailureIsOwnedPerReader(t *testing.T) {
 
 func TestEmbeddedFailureIsNotAnEmptyCapture(t *testing.T) {
 	entry := *grammars.DetectLanguageByName("html")
-	src := []byte(strings.Repeat("<script></script>", maxEmbeddedElements+1) + "<script>emit()</script>")
+	src := []byte(strings.Repeat("<script></script>", MaxEmbeddedRegions+1) + "<script>emit()</script>")
 	var regions atomic.Int32
 	ctx := WithAnalysisScope(tsparse.WithParseObserver(t.Context(), func(lang *gotreesitter.Language, _ []byte) {
 		if lang != entry.Language() {
@@ -239,7 +239,7 @@ func TestEmbeddedFailureIsNotAnEmptyCapture(t *testing.T) {
 func TestBorrowPanicAndSizeLimitRelease(t *testing.T) {
 	ctx := WithAnalysisScope(t.Context(), "v1")
 	entry := *grammars.DetectLanguageByName("go")
-	for i, body := range [][]byte{make([]byte, maxAnalysisBytes+1), []byte("package p")} {
+	for i, body := range [][]byte{make([]byte, tsparse.MaxSourceBytes+1), []byte("package p")} {
 		err := BorrowFacts(ctx, entry, body, DefinitionFacts, func(*gotreesitter.Tree, TreeFacts) error { panic("projection failed") })
 		var failure *tsparse.Failure
 		if !errors.As(err, &failure) || i == 0 && !failure.Incomplete() || i == 1 && failure.Reason != "panic" {

@@ -72,6 +72,15 @@ func (a *analysis) omit(f File, reason string) {
 	}
 }
 
+// unread records the embedded regions of a file that have no facts.
+func (a *analysis) unread(f File, gaps []SyntaxGap) {
+	for _, g := range gaps {
+		for _, rel := range semantic {
+			a.gap(f, rel, g.Reason, "parse", int64(g.Line), int64(g.Column), nil)
+		}
+	}
+}
+
 func (a *analysis) gap(f File, rel, reason, stage string, line, col, id any) {
 	if !a.request[rel] {
 		return

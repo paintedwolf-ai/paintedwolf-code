@@ -57,18 +57,20 @@ func (p *Parser) ParseNavigation(ctx context.Context, file graph.File, src []byt
 			children.entries[childRange{start, end, language}] = child
 			return nil
 		}
+		var listed []repomap.EmbeddedRegion
 		visit := func(tree *ts.Tree, facts repomap.TreeFacts) error {
 			if !facts.HasTagger || tree.RootNode() == nil || tree.RootNode().HasErrorOrMissing() {
 				return graph.ErrSyntax
 			}
 			result = facts
+			listed = repomap.EmbeddedRegions(file.Lang, tree)
 			return projectTree(ctx, &syn, file.Lang, tree, facts, children.cost)
 		}
 		if err := repomap.BorrowNavigation(ctx, *entry, src, region, visit); err != nil {
 			return err
 		}
 		if file.Lang == "vue" {
-			syn, err = p.regions(ctx, src, syn, &children)
+			syn, err = p.regions(ctx, src, syn, listed, &children)
 			if err != nil {
 				return err
 			}

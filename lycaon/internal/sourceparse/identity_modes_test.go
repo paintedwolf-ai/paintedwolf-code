@@ -71,6 +71,8 @@ func identityFixtures() map[string]identityFixture {
 		"lisp binding forms": {workspace{"a.lisp": "(defun f (x) x)\n(defun g (f) (let ((f 1) (y (f 2))) y))\n" +
 			"(defun h () (flet ((f (x) x)) (f 1)))\n(defun k () (multiple-value-bind (f y) (f 1) y))\n"}, "a.lisp", nil},
 	}
+	out["vue script imports"] = identityFixture{workspace{"b.js": "export function f(){ return 1 }\n",
+		"m.vue": "<script>import { f } from './b.js'\nfunction g(){ return f() }</script><script setup>function (</script>"}, "m.vue", nil}
 	for _, form := range grammar.ImportForms {
 		out[form.Lang+" "+form.Form+" import"] = identityFixture{workspace{form.Provider: form.ProviderText, form.Caller: form.CallerText}, form.Caller, nil}
 	}

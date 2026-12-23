@@ -81,10 +81,6 @@ func TestEmbeddedElementsDeriveEligibilityAndResolveUpstreamGrammars(t *testing.
 			if spec.ElementKind == "" || spec.DefaultLang == "" {
 				t.Fatalf("%s: incomplete embedded spec %+v", lang, spec)
 			}
-			got, ok := EmbeddedElement(lang, spec.ElementKind)
-			if !ok || got != spec {
-				t.Fatalf("EmbeddedElement(%q, %q) = (%+v, %v), want (%+v, true)", lang, spec.ElementKind, got, ok, spec)
-			}
 			entry := grammars.DetectLanguageByName(spec.DefaultLang)
 			if entry == nil || entry.Language() == nil {
 				t.Fatalf("%s: embedded grammar %q missing from upstream registry", lang, spec.DefaultLang)
@@ -100,8 +96,5 @@ func TestEmbeddedElementsDeriveEligibilityAndResolveUpstreamGrammars(t *testing.
 	}
 	if seenEmbedded == 0 {
 		t.Fatal("expected at least one embedded element contract on SupportedLanguages")
-	}
-	if _, ok := EmbeddedElement("go", "script_element"); ok {
-		t.Fatal("go must not declare embedded script_element")
 	}
 }

@@ -3,6 +3,8 @@ package graph
 import (
 	"path"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Python's from-import reads an attribute first. Only a package with an
@@ -81,13 +83,13 @@ func childFunction(n Node, kind string) bool {
 	return n.Parent == 0 && n.Kind == "function_definition" && kind == "function"
 }
 
-func (d *document) lookupChild(imp imported, i int, suffix string, deferred *deferredRef) ([]decl, string) {
+func (d *document) lookupChild(imp imported, i int, suffix string, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	child, valid := d.fromChild(imp, i, suffix)
 	if !valid {
-		return nil, "dynamic_receiver"
+		return nil, relation.ReasonDynamicReceiver
 	}
 	*deferred = child
-	return nil, "import_binding"
+	return nil, relation.ReasonImportBinding
 }
 
 func (d *document) fromChild(imp imported, i int, suffix string) (deferredRef, bool) {

@@ -97,6 +97,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	if u.malformed {
 		a.omit(u.file, "parse_recovery")
 	}
+	a.unread(u.file, u.gaps)
 	prefix := filePrefix(root, u.file)
 	tags := make(map[[2]int]Declaration)
 	for _, tag := range d.unit.decls {
@@ -145,7 +146,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			d.edge(v.Parent, i, relation.EdgeContains, "proven")
 		}
 	}
-	if len(u.text) > 0 && !u.malformed {
+	if len(u.text) > 0 && !u.malformed && len(u.gaps) == 0 {
 		d.directProof, d.directImports = d.directScope()
 		a.recordScope(d.unit.file, d.unit.nodes[0], d.ids[0], d.directProof, d.directImports)
 	}

@@ -5,15 +5,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 )
 
 const maxStructuralUnits = 4096
-
-// A single host document must not start an unbounded number of parsers.
-const maxEmbeddedElements = 64
 
 // genericFileRoots are top-level parser roots that wrap an entire file rather
 // than a specific syntactic construct.
@@ -93,10 +89,8 @@ func extractStructuralUnits(
 	}
 
 	var units []StructuralUnit
-	var embedded embeddedAnalysis
 	emittedDefSpans := make(map[byteSpan]struct{}, len(defs))
 	walkTruncated := false
-	remaining := maxEmbeddedElements
 	root := tree.RootNode()
 
 	var walk func(node *gotreesitter.Node, keyPrefix string)
@@ -104,7 +98,7 @@ func extractStructuralUnits(
 		if node == nil || !node.IsNamed() || node.HasError() && node.IsError() || node.IsMissing() {
 			return
 		}
-		if ctx.Err() != nil || embedded.failure != nil {
+		if ctx.Err() != nil {
 			return
 		}
 		kind := node.Type(lang)
@@ -113,20 +107,6 @@ func extractStructuralUnits(
 		startPt := node.StartPoint()
 		endPt := node.EndPoint()
 		firstLine, lastLine := InclusiveLineSpan(startByte, endByte, int(startPt.Row), int(endPt.Row), int(endPt.Column))
-
-		// Handle embedded blocks declared by the shared filekind grammar contract.
-		if _, ok := filekind.EmbeddedElement(langName, kind); ok {
-			emb := analyzeEmbeddedElement(ctx, lang, node, src, kind, &remaining, region)
-			if emb.failure != nil {
-				embedded.failure = emb.failure
-				return
-			}
-			embedded.units = append(embedded.units, emb.units...)
-			embedded.calls = append(embedded.calls, emb.calls...)
-			embedded.callables = append(embedded.callables, emb.callables...)
-			embedded.truncated = embedded.truncated || emb.truncated
-			embedded.gaps = append(embedded.gaps, emb.gaps...)
-		}
 
 		nextPrefix := keyPrefix
 		span := byteSpan{start: startByte, end: endByte}
@@ -174,7 +154,6 @@ func extractStructuralUnits(
 				unit.Named = true
 				emittedDefSpans[span] = struct{}{}
 			}
-			// A unit left out must not end the walk: a later element can embed code.
 			if len(units) < maxStructuralUnits {
 				units = append(units, unit)
 			} else {
@@ -188,6 +167,7 @@ func extractStructuralUnits(
 	}
 
 	walk(root, "")
+	embedded := analyzeEmbedded(ctx, langName, tree, src, region)
 	if embedded.failure != nil {
 		return nil, false, embedded
 	}

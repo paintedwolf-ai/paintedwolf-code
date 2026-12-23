@@ -323,7 +323,7 @@ func (l *leftOutIndex) emitDiagnostic(a *analysis, lang, set string) {
 	if err == nil {
 		detailVal = string(detail)
 	}
-	a.rows.add("diagnostics", "origin_left_out", "resolution", "calls", nullable(lang), nil, nil, nil, nullable(set), detailVal)
+	a.rows.add("diagnostics", string(relation.ReasonOriginLeftOut), "resolution", "calls", nullable(lang), nil, nil, nil, nullable(set), detailVal)
 }
 
 func (l *leftOutIndex) mergeOutside(other *leftOutIndex, prefix string) {

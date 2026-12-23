@@ -104,17 +104,6 @@ func EmbeddedElements(lang string) []EmbeddedElementSpec {
 	return slices.Clone(supportFor(parentGrammar(lang)).EmbeddedElements)
 }
 
-// EmbeddedElement returns the sub-language contract for elementKind inside
-// host grammar lang.
-func EmbeddedElement(lang, elementKind string) (EmbeddedElementSpec, bool) {
-	for _, spec := range supportFor(parentGrammar(lang)).EmbeddedElements {
-		if spec.ElementKind == elementKind {
-			return spec, true
-		}
-	}
-	return EmbeddedElementSpec{}, false
-}
-
 // LanguageForPath resolves a path to a supported grammar name, or "" when the
 // file maps to no supported language.
 func LanguageForPath(path string) string {

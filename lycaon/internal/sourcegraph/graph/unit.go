@@ -15,6 +15,7 @@ type unit struct {
 	first, next []int
 	decls       []Declaration
 	malformed   bool
+	gaps        []SyntaxGap
 	// scratch is the parse reservation that admitted this unit.
 	scratch int64
 }
@@ -34,7 +35,7 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 		}
 		end = c.End
 	}
-	u := &unit{comments: syn.Comments, file: f, text: string(src), nodes: syn.Nodes, first: make([]int, n), next: make([]int, n), decls: syn.Declarations, malformed: syn.Malformed}
+	u := &unit{comments: syn.Comments, file: f, text: string(src), nodes: syn.Nodes, first: make([]int, n), next: make([]int, n), decls: syn.Declarations, malformed: syn.Malformed, gaps: syn.Gaps}
 	for i := n - 1; i >= 0; i-- {
 		v := u.nodes[i]
 		if v.Start < 0 || v.End > len(src) || v.Start > v.End || v.Kind == "" || v.Line < 1 || v.Column < 1 {
@@ -63,7 +64,7 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 // RetainedBytes charges detached syntax only. Source data, navigation facts
 // and any host index are separate reservations.
 func (s Syntax) RetainedBytes() int64 {
-	n := int64(512 + cap(s.Comments)*32 + cap(s.Nodes)*80 + cap(s.Declarations)*48)
+	n := int64(512 + cap(s.Comments)*32 + cap(s.Nodes)*80 + cap(s.Declarations)*48 + cap(s.Gaps)*32)
 	for _, d := range s.Declarations {
 		n += int64(len(d.Kind) + len(d.Name))
 	}

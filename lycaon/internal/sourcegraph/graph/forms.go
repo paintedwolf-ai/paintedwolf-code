@@ -1,244 +1,10 @@
 package graph
 
-import "strings"
+import (
+	"strings"
 
-// Forms with executable syntax also occur as data (quotation), binding
-// heads or special forms. They must never become a call by spelling alone.
-// Quotation depth tracks quasiquote/syntax-quote nesting (+1) and
-// unquote/unquote-splicing (-1) from outermost ancestor to innermost; an
-// ordinary quote at depth 0 makes everything beneath it inert data.
-func (u *unit) quoted(i int) bool {
-	var chain [32]int
-	ancestors := chain[:0]
-	for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
-		ancestors = append(ancestors, p)
-	}
-	depth := 0
-	for k := len(ancestors) - 1; k >= 0; k-- {
-		p := ancestors[k]
-		switch u.nodes[p].Kind {
-		case "quote", "quote_lit", "quoting_lit", "quoted_expression", "quoted_symbol":
-			if depth == 0 {
-				return true
-			}
-		case "syn_quoting_lit", "syntax_quote_lit", "quasiquote", "quasisyntax":
-			depth++
-		case "unquote", "unquote_splicing", "unquoting_lit", "unquote_splicing_lit", "unsyntax", "unsyntax_splicing":
-			if depth > 0 {
-				depth--
-			}
-		case "list", "list_lit", "call":
-			head := u.first[p]
-			if head <= 0 {
-				continue
-			}
-			switch u.name(head) {
-			case "quote", "substitute", "expression":
-				if depth == 0 {
-					return true
-				}
-			case "quasiquote", "quasisyntax":
-				depth++
-			case "unquote", "unquote-splicing", "unsyntax", "unsyntax-splicing":
-				if depth > 0 {
-					depth--
-				}
-			}
-		}
-	}
-	return depth > 0
-}
-
-func (u *unit) recursiveBinding(i int) bool {
-	n := u.nodes[i]
-	if n.Parent <= 0 || !has("list list_lit", n.Kind) {
-		return false
-	}
-	form := u.nodes[n.Parent].Parent
-	if form <= 0 || u.first[form] == 0 || u.next[u.first[form]] != n.Parent {
-		return false
-	}
-	return has("labels letrec", u.formHead(form)) && u.first[i] != 0 && has("sym_lit symbol", u.nodes[u.first[i]].Kind)
-}
-
-// computedHead reports a list whose head is a list the language evaluates
-// to the procedure it calls: any evaluated list in Clojure and Scheme, and a
-// lambda expression in Common Lisp.
-func (u *unit) computedHead(i int) bool {
-	head := u.first[i]
-	if !providers[u.file.Lang].call(u.nodes[head].Kind) || u.first[head] == 0 {
-		return false
-	}
-	if u.file.Lang == "commonlisp" {
-		// The grammar parses a lambda expression as a list holding a defun
-		// whose header keyword is lambda.
-		form := u.first[head]
-		header := u.first[form]
-		return u.nodes[form].Kind == "defun" && header != 0 && u.nodes[header].Kind == "defun_header" && u.first[header] != 0 && u.raw(u.first[header]) == "lambda"
-	}
-	return true
-}
-
-// formHead is the operator a list form names, spelled as the language
-// compares it.
-func (u *unit) formHead(list int) string {
-	if u.first[list] == 0 {
-		return ""
-	}
-	head := u.raw(u.first[list])
-	if u.file.Lang == "commonlisp" {
-		return strings.ToLower(head)
-	}
-	return head
-}
-
-type operandSpan struct {
-	first, last     int
-	elements        bool
-	headSyntax      bool
-	entryHeadSyntax bool
-	entryFormals    bool
-	allDescendant   bool
-}
-
-// syntaxOperands gives, for each standard form whose bindings, formals or
-// clauses are lists but not calls, the operand ranges holding them and how
-// deeply nested binding lists stay syntax while initializers and updates
-// remain executable. A last operand of 0 extends to every later operand.
-var syntaxOperands = map[string]map[string][]operandSpan{
-	"scheme":     schemeOperands,
-	"commonlisp": commonLispOperands,
-}
-
-var commonLispOperands = map[string][]operandSpan{
-	"let":                 {{first: 1, last: 1, elements: true}},
-	"let*":                {{first: 1, last: 1, elements: true}},
-	"symbol-macrolet":     {{first: 1, last: 1, elements: true}},
-	"flet":                {{first: 1, last: 1, elements: true, entryFormals: true}},
-	"labels":              {{first: 1, last: 1, elements: true, entryFormals: true}},
-	"macrolet":            {{first: 1, last: 1, elements: true, entryFormals: true}},
-	"do":                  {{first: 1, last: 1, elements: true}, {first: 2, last: 2}},
-	"do*":                 {{first: 1, last: 1, elements: true}, {first: 2, last: 2}},
-	"dolist":              {{first: 1, last: 1}},
-	"dotimes":             {{first: 1, last: 1}},
-	"multiple-value-bind": {{first: 1, last: 1}},
-	"destructuring-bind":  {{first: 1, last: 1, allDescendant: true}},
-	"eval-when":           {{first: 1, last: 1}},
-	"cond":                {{first: 1, last: 0}},
-	"case":                {{first: 2, last: 0, headSyntax: true}},
-	"ccase":               {{first: 2, last: 0, headSyntax: true}},
-	"ecase":               {{first: 2, last: 0, headSyntax: true}},
-	"typecase":            {{first: 2, last: 0, headSyntax: true}},
-	"ctypecase":           {{first: 2, last: 0, headSyntax: true}},
-	"etypecase":           {{first: 2, last: 0, headSyntax: true}},
-	"declare":             {{first: 1, last: 0, allDescendant: true}},
-	"defpackage":          {{first: 1, last: 0, allDescendant: true}},
-}
-
-var schemeOperands = map[string][]operandSpan{
-	"define":             {{first: 1, last: 1, allDescendant: true}},
-	"define-values":      {{first: 1, last: 1, allDescendant: true}},
-	"define-record-type": {{first: 2, last: 2}, {first: 4, last: 0}},
-	"define-library":     {{first: 1, last: 1, allDescendant: true}},
-	"lambda":             {{first: 1, last: 1}},
-	"case-lambda":        {{first: 1, last: 0, headSyntax: true}},
-	"let":                {{first: 1, last: 1, elements: true}},
-	"let*":               {{first: 1, last: 1, elements: true}},
-	"letrec":             {{first: 1, last: 1, elements: true}},
-	"letrec*":            {{first: 1, last: 1, elements: true}},
-	"let-values":         {{first: 1, last: 1, elements: true, entryHeadSyntax: true}},
-	"let*-values":        {{first: 1, last: 1, elements: true, entryHeadSyntax: true}},
-	"let-syntax":         {{first: 1, last: 1, elements: true}},
-	"letrec-syntax":      {{first: 1, last: 1, elements: true}},
-	"parameterize":       {{first: 1, last: 1, elements: true}},
-	"guard":              {{first: 1, last: 1, elements: true}},
-	"do":                 {{first: 1, last: 1, elements: true}, {first: 2, last: 2}},
-	"cond":               {{first: 1, last: 0}},
-	"case":               {{first: 2, last: 0, headSyntax: true}},
-	"syntax-rules":       {{first: 1, last: 0, allDescendant: true}},
-	"import":             {{first: 1, last: 0, allDescendant: true}},
-	"export":             {{first: 1, last: 0, allDescendant: true}},
-	"cond-expand":        {{first: 1, last: 0, headSyntax: true}},
-}
-
-// formSyntax reports a list that an enclosing standard form reads as
-// syntax rather than evaluating.
-func (u *unit) formSyntax(i int) bool {
-	if _, ok := u.syntaxOperand(i); ok {
-		return true
-	}
-	if p := u.nodes[i].Parent; p > 0 {
-		if span, ok := u.syntaxOperand(p); ok && span.elements {
-			return true
-		}
-		// A lambda list and its optional or keyword parameters are syntax.
-		// Their default values are evaluated.
-		if u.lambdaList(i) || u.lambdaList(p) {
-			return true
-		}
-	}
-	for cur, a := i, u.nodes[i].Parent; a > 0; cur, a = a, u.nodes[a].Parent {
-		if span, ok := u.syntaxOperand(a); ok {
-			if span.allDescendant || span.headSyntax && u.first[a] == cur {
-				return true
-			}
-		}
-		if gp := u.nodes[a].Parent; gp > 0 {
-			if span, ok := u.syntaxOperand(gp); ok && span.entryHeadSyntax && u.first[a] == cur {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// syntaxOperand reports whether i is an operand its enclosing standard form
-// reads as syntax, along with that operand's nesting rule. A named let's
-// bindings follow its name.
-func (u *unit) syntaxOperand(i int) (operandSpan, bool) {
-	p := u.nodes[i].Parent
-	if p <= 0 || u.first[p] == 0 || u.first[p] == i {
-		return operandSpan{}, false
-	}
-	head := u.first[p]
-	spans, ok := syntaxOperands[u.file.Lang][u.formHead(p)]
-	if !ok {
-		return operandSpan{}, false
-	}
-	k := 0
-	for c := u.next[head]; c != 0; c = u.next[c] {
-		k++
-		if c == i {
-			break
-		}
-	}
-	if operand := u.next[head]; u.file.Lang == "scheme" && u.raw(head) == "let" && u.nodes[operand].Kind == "symbol" {
-		k--
-	}
-	for _, span := range spans {
-		if k >= span.first && (span.last == 0 || k <= span.last) {
-			return span, true
-		}
-	}
-	return operandSpan{}, false
-}
-
-// lambdaList reports the parameter list of a Common Lisp definition or of a
-// local function binding.
-func (u *unit) lambdaList(i int) bool {
-	p := u.nodes[i].Parent
-	if u.file.Lang != "commonlisp" || p <= 0 {
-		return false
-	}
-	if u.nodes[p].Kind == "defun_header" {
-		return true
-	}
-	if u.first[p] == 0 || u.next[u.first[p]] != i {
-		return false
-	}
-	span, ok := u.syntaxOperand(u.nodes[p].Parent)
-	return ok && span.entryFormals
-}
+	"github.com/lycaon/lycaon/internal/callform"
+)
 
 // lispLocalFunction reports a site inside the scope of a local function or
 // macro binding that hides every outer function of that name. A flet or
@@ -265,47 +31,6 @@ func (u *unit) formSite(i int) bool {
 	n := u.nodes[i]
 	first := u.first[i]
 	switch u.file.Lang {
-	case "bash":
-		// The pinned grammar sometimes nests literal (( n )) arithmetic
-		// inside two subshells with a spurious command node. Parentheses
-		// separated by whitespace instead invoke an actual subshell.
-		if n.Parent > 0 && u.nodes[n.Parent].Kind == "subshell" {
-			outer := u.nodes[n.Parent].Parent
-			if outer > 0 && u.nodes[outer].Kind == "subshell" {
-				raw := u.raw(outer)
-				if strings.HasPrefix(raw, "((") && strings.HasSuffix(raw, "))") && len(raw) >= 4 && strings.TrimSpace(raw[2:len(raw)-2]) == u.raw(i) && strings.Trim(u.raw(i), "0123456789") == "" {
-					return false
-				}
-			}
-		}
-	case "julia":
-		if n.Parent >= 0 && u.nodes[n.Parent].Kind == "assignment" && u.first[n.Parent] == i {
-			return false
-		}
-	case "clojure", "commonlisp", "scheme":
-		if first == 0 || u.quoted(i) || u.recursiveBinding(i) || u.formSyntax(i) {
-			return false
-		}
-		if !has("symbol sym_lit", u.nodes[first].Kind) {
-			return u.computedHead(i)
-		}
-		if specialForm(u.file.Lang, u.formHead(i)) {
-			return false
-		}
-	case "r":
-		if u.quoted(i) || first > 0 && specialForm(u.file.Lang, u.raw(first)) {
-			return false
-		}
-	case "elixir":
-		if first == 0 || u.quoted(i) || specialForm(u.file.Lang, u.raw(first)) {
-			return false
-		}
-		if p := n.Parent; p > 0 && u.nodes[p].Kind == "arguments" && u.first[p] == i {
-			parent := u.nodes[p].Parent
-			if parent > 0 && has("def defp", u.raw(u.first[parent])) {
-				return false
-			}
-		}
 	case "dart":
 		if n.Kind == "selector" {
 			return first > 0 && u.nodes[first].Kind == "argument_part"
@@ -330,8 +55,22 @@ func (u *unit) formSite(i int) bool {
 			return false
 		}
 	}
-	return true
+	return callform.IsCall(u.file.Lang, u, i)
 }
+
+// These methods make a unit a callform.Tree.
+
+func (u *unit) Kind(i int) string { return u.nodes[i].Kind }
+func (u *unit) Parent(i int) int  { return u.nodes[i].Parent }
+func (u *unit) First(i int) int   { return u.first[i] }
+func (u *unit) Next(i int) int    { return u.next[i] }
+func (u *unit) Text(i int) string { return u.raw(i) }
+
+func (u *unit) quoted(i int) bool { return callform.Quoted(u, i) }
+
+func (u *unit) recursiveBinding(i int) bool { return callform.RecursiveBinding(u.file.Lang, u, i) }
+
+func (u *unit) formHead(i int) string { return callform.Head(u.file.Lang, u, i) }
 
 func (d *document) formDefinition(i int, tag Declaration) (Declaration, bool) {
 	n := d.unit.nodes[i]

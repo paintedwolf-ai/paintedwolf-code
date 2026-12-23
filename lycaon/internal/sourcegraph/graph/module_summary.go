@@ -4,7 +4,10 @@ import (
 	"container/list"
 	"context"
 	"path"
+	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Keep only the original ordinals and syntax spans needed to rebind IDs
@@ -58,6 +61,7 @@ type fileExports struct {
 	module      string
 	modules     []string
 	recovered   bool
+	gaps        []SyntaxGap
 	hasText     bool
 	directProof bool
 	root        Node
@@ -80,11 +84,11 @@ type fileSites struct {
 // unresolvedSites counts the sites this file alone shows to be unresolvable,
 // by the reason full analysis gives each.
 type unresolvedSites struct {
-	reason string
+	reason relation.UnresolvedCallReason
 	count  int
 }
 
-func (s *fileSites) leave(reason string) {
+func (s *fileSites) leave(reason relation.UnresolvedCallReason) {
 	for i := range s.unresolved {
 		if s.unresolved[i].reason == reason {
 			s.unresolved[i].count++
@@ -106,7 +110,7 @@ type fileSummary struct {
 
 func (m *fileSummary) bytes() int64 {
 	n := int64(768 + len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
-	n += int64(cap(m.exports.modules)*16 + cap(m.exports.modified)*16 + cap(m.exports.packages)*24 + cap(m.exports.goFunctions)*56 + cap(m.exports.decls)*208 + cap(m.exports.reexports)*72 + cap(m.sites.calls)*288 + cap(m.sites.unresolved)*24)
+	n += int64(cap(m.exports.modules)*16 + cap(m.exports.modified)*16 + cap(m.exports.packages)*24 + cap(m.exports.goFunctions)*56 + cap(m.exports.decls)*208 + cap(m.exports.reexports)*72 + cap(m.sites.calls)*288 + cap(m.sites.unresolved)*24 + cap(m.exports.gaps)*32)
 	for _, mod := range m.exports.modules {
 		n += int64(len(mod))
 	}
@@ -179,6 +183,7 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 			module:      strings.Clone(d.module),
 			modules:     clonedNames,
 			recovered:   d.unit.malformed,
+			gaps:        slices.Clone(d.unit.gaps),
 			hasText:     len(d.unit.text) > 0,
 			directProof: d.directProof,
 			root:        rootNode,

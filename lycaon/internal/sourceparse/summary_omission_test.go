@@ -186,7 +186,7 @@ func TestAllLanguageSummaryOmissionsAndPartialInventory(t *testing.T) {
 			}
 
 			// 2. Competing claims preserve the designated ambiguous reason on
-			//    both stores (never collapsing to unbounded_dispatch or origin_left_out).
+			//    both stores (never collapsing to origin_left_out).
 			if len(fx.competing) > 0 {
 				comp := maps.Clone(fx.files)
 				maps.Copy(comp, fx.competing)

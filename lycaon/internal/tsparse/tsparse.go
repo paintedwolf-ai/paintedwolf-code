@@ -13,6 +13,10 @@ import (
 
 type parseObserverKey struct{}
 
+// MaxSourceBytes is the largest file that is parsed for analysis. Every reader
+// of declarations, calls or structure treats a larger one as too large.
+const MaxSourceBytes = 4 << 20
+
 // ParseObserver observes each tree-sitter parse invocation on a context.
 type ParseObserver func(lang *gotreesitter.Language, src []byte)
 
