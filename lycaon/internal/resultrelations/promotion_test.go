@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -232,7 +233,8 @@ func TestLandingAChildSettlesItsBases(t *testing.T) {
 	}
 }
 
-// What a preview puts after a result is never what holds that result back.
+// What a preview puts after a result is never what holds that result back, and
+// counts only while the project is as the preview read it.
 func TestAPreviewOrdersWithoutBlocking(t *testing.T) {
 	h := newHost(t)
 	one, two := h.hire(t, "one"), h.hire(t, "two")
@@ -255,6 +257,12 @@ func TestAPreviewOrdersWithoutBlocking(t *testing.T) {
 		if text(row.BlockedBy) != "[]" || row.Reason != nil || row.Promotable != 1 {
 			t.Fatalf("nothing holds back %+v", row)
 		}
+	}
+	// Once the project moved on, what the preview found orders nothing.
+	write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+	stale := h.order(t)[h.handle(t, two)]
+	if first.OrderKind == nil || stale.OrderKind != nil || text(stale.Before) != "[]" || stale.Preview != string(overlayplan.PreviewStale) {
+		t.Fatalf("the result reads %+v from a current preview and %+v from a stale one", first, stale)
 	}
 }
 
