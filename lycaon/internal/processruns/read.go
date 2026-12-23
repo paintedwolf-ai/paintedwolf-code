@@ -45,6 +45,7 @@ type Details struct {
 	// Refusals is nil for a running job whose host no longer tracks it.
 	Refusals  *int
 	Reason    Reason
+	Failure   string
 	StartedAt time.Time
 	EndedAt   *time.Time
 	// Quiet is nil before the program first writes and when no host knows.
@@ -88,7 +89,7 @@ func Tasks(ctx context.Context, tx *sql.Tx, sessionID string) ([]Task, error) {
 func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Live, now time.Duration) ([]Details, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT handle, incarnation, COALESCE(mode, ''), command, exit_code, COALESCE(signal, ''), refusals,
-			COALESCE(reason, ''), started_at, ended_at, kind, COALESCE(sub_state, '')`+
+			COALESCE(reason, ''), COALESCE(failure, ''), started_at, ended_at, kind, COALESCE(sub_state, '')`+
 		currentAttempts, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("read process details: %w", err)
@@ -106,7 +107,7 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 			subState  SubState
 		)
 		if err := rows.Scan(&d.ID, &d.Incarnation, &d.Mode, &d.Command, &exitCode, &d.Signal, &recorded,
-			&d.Reason, &startedAt, &endedAt, &kind, &subState); err != nil {
+			&d.Reason, &d.Failure, &startedAt, &endedAt, &kind, &subState); err != nil {
 			return nil, fmt.Errorf("read process detail: %w", err)
 		}
 		if exitCode.Valid {
