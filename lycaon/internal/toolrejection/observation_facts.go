@@ -342,6 +342,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.WorkerCancelSessionMismatch.String():          "cancel_session_mismatch",
 	policycode.WorkerCancelTerminal.String():                 "cancel_terminal",
 	policycode.WorkerCompletionReportMissing.String():        "missing",
+	policycode.WorkerMessageTooLarge.String():                "resource_limit",
 	policycode.WorkerSummaryTooLong.String():                 "summary_too_long",
 	policycode.WorkerWriteWithoutBranch.String():             "write_without_branch",
 	policycode.ReadOnlyWriteDenied.String():                  "read_only_write_denied",
