@@ -1,3 +1,6 @@
+// Package questionrelations computes, when they are read, the question relations
+// (tasks, events, requirements), their detail relations and the time relations
+// (elapsed, calendar). Their vocabularies belong to questionledgers.
 package questionrelations
 
 import (

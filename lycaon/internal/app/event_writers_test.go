@@ -308,11 +308,11 @@ func TestEveryOutcomeAndRequirementStateIsReachedOrReserved(t *testing.T) {
 			reached[*ev.RequirementState] = true
 		}
 	}
-	values := []string{string(questionledgers.ReqVoid)}
-	for _, outcome := range questionledgers.TaskOutcomePrecedence() {
+	var values []string
+	for _, outcome := range questionledgers.TaskOutcomes() {
 		values = append(values, string(outcome))
 	}
-	for _, state := range questionledgers.RequirementStatePrecedence() {
+	for _, state := range questionledgers.RequirementStates() {
 		values = append(values, string(state))
 	}
 	for _, value := range values {
