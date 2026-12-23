@@ -100,6 +100,7 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 		TestFileOperationHold:   o.fileOperationHold,
 		TestProgramClock:        o.programClock,
 		TestPresenceClock:       o.presenceClock,
+		TestRepoClock:           o.repoClock,
 		TestStoreCommitObserver: o.storeCommitObserver,
 		TestGitStartSSH:         o.gitStartSSH,
 	}

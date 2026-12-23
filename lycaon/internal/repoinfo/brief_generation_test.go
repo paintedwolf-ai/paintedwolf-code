@@ -23,7 +23,7 @@ func TestBriefRevokesEmptyClaimWhenIndexGenerationAdvances(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
 	provider := repoinfo.NewProvider(catalog.Trees, func(context.Context, string) (repoinfo.CatalogRoot, bool, error) {
 		return repoinfo.CatalogRoot{ProjectID: "p", RootID: "r"}, true, nil
-	}, "")
+	}, "", nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close provider", provider.Close()) })
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -73,7 +73,7 @@ func TestBoardBriefRestartDoesNotAdmitCatalogOnRequest(t *testing.T) {
 	for run := range 2 {
 		catalog := sourcecatalog.New()
 		index := &measuredBoardCatalog{TreeStores: catalog.Trees}
-		provider := repoinfo.NewProvider(index, resolve, cache)
+		provider := repoinfo.NewProvider(index, resolve, cache, nil)
 		initial, err := provider.Brief(ctx, root)
 		testutil.FailErr(t, "initial board", err)
 		if repoinfo.Current(initial) {

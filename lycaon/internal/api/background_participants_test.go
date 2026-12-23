@@ -276,6 +276,7 @@ func TestWaitForBackgroundRepeatsWhenRepoProviderAdmitsAfterWait(t *testing.T) {
 			return repoinfo.CatalogRoot{ProjectID: "p1", RootID: "r1"}, true, nil
 		},
 		t.TempDir(),
+		nil,
 	)
 	t.Cleanup(func() { _ = provider.Close() })
 

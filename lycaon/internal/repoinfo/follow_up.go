@@ -2,9 +2,8 @@ package repoinfo
 
 import "time"
 
-// providerClock paces measurements; tests advance it instead of waiting.
-// A nil clock reads the wall clock.
-type providerClock interface {
+// Clock paces measurements.
+type Clock interface {
 	Now() time.Time
 	AfterFunc(time.Duration, func()) (stop func() bool)
 }

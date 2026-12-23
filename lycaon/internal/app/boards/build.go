@@ -60,6 +60,7 @@ type Dependencies struct {
 	GitRepoSets              *git.RepoSetCache
 	WorkersCfg               worker.WorkersConfig
 	TestSecretMatcher        *secretmatch.Matcher
+	TestRepoClock            repoinfo.Clock
 	DecodeCompleteLeg        workertools.CompleteLegDecoder
 	EnsureSecretCapabilities func() error
 }
@@ -74,7 +75,7 @@ func New(deps Dependencies) *Runtime {
 // WireBoardAndResearch wires the repository provider, board snapshot builder, and web research subsystems.
 func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	var err error
-	r.RepoProvider = repoinfo.NewProvider(sourcecatalog.Process().Trees, r.repoCatalogRoot, filepath.Join(enginepaths.RepoOrientationRootUnder(r.deps.Storage.Directory), "v1"))
+	r.RepoProvider = repoinfo.NewProvider(sourcecatalog.Process().Trees, r.repoCatalogRoot, filepath.Join(enginepaths.RepoOrientationRootUnder(r.deps.Storage.Directory), "v1"), r.deps.TestRepoClock)
 	provider := r.RepoProvider
 	r.deps.Resources.Track("repo-provider", 70, func(context.Context) error { return provider.Close() })
 	// Catalog work ensures watched roots until it drains.

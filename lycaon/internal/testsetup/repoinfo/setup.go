@@ -24,7 +24,7 @@ func NewProvider(t testing.TB) repoinfo.Provider {
 	provider := repoinfo.NewProvider(catalog.Trees, func(_ context.Context, path string) (repoinfo.CatalogRoot, bool, error) {
 		root, err := filepath.Abs(path)
 		return repoinfo.CatalogRoot{ProjectID: root, RootID: root}, err == nil, err
-	}, "")
+	}, "", nil)
 	t.Cleanup(func() {
 		testutil.FailErr(t, "close repository provider", provider.Close())
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

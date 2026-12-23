@@ -24,6 +24,7 @@ func (b *serveBuilder) wireBoardAndResearch() error {
 		GitRepoSets:              b.git.repoSets,
 		WorkersCfg:               b.worker.cfg,
 		TestSecretMatcher:        b.startup.cfg.TestSecretMatcher,
+		TestRepoClock:            b.startup.cfg.TestRepoClock,
 		DecodeCompleteLeg:        decodeCompleteLeg(b),
 		EnsureSecretCapabilities: b.wireSecretCapabilities,
 	})

@@ -109,15 +109,16 @@ type repositoryIndex interface {
 	RootFileCount(context.Context, string, sourcecatalog.Root, sourcecatalog.FileScope, time.Duration) (sourcecatalog.RootFiles, error)
 }
 
-// NewProvider uses the supplied catalog and root identities.
-func NewProvider(catalog repositoryIndex, resolve CatalogRootResolver, cacheDir string) Provider {
+// NewProvider uses the supplied catalog and root identities. A nil clock paces
+// measurements on the wall clock.
+func NewProvider(catalog repositoryIndex, resolve CatalogRootResolver, cacheDir string, clock Clock) Provider {
 	if catalog == nil || resolve == nil {
 		panic("repo provider requires a catalog and root resolver")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &fileProvider{
 		cache: make(map[string]*Brief), catalog: catalog, resolveCatalogRoot: resolve,
-		memo: newLanguageMemo(), ctx: ctx, cancel: cancel, cacheDir: cacheDir,
+		memo: newLanguageMemo(), ctx: ctx, cancel: cancel, cacheDir: cacheDir, clock: clock,
 	}
 }
 
@@ -129,7 +130,7 @@ type fileProvider struct {
 	following map[string]struct{}
 	// deferred holds revalidations waiting for measurement pacing.
 	deferred map[string]*deferredFollowUp
-	clock    providerClock
+	clock    Clock
 	epoch    uint64
 	closed   bool
 	cacheDir string

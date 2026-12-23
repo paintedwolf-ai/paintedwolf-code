@@ -36,7 +36,7 @@ func TestBoundedBriefSettlesWithoutEstablishingAnEmptyRepository(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
 	provider := repoinfo.NewProvider(catalog.Trees, func(context.Context, string) (repoinfo.CatalogRoot, bool, error) {
 		return repoinfo.CatalogRoot{ProjectID: "p", RootID: "r"}, true, nil
-	}, "")
+	}, "", nil)
 	defer func() { _ = provider.Close() }()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -65,7 +65,7 @@ func TestCatalogProviderProjectsSharedGeneration(t *testing.T) {
 	testutil.FailErr(t, "warm catalog", err)
 	provider := repoinfo.NewProvider(catalog.Trees, func(context.Context, string) (repoinfo.CatalogRoot, bool, error) {
 		return repoinfo.CatalogRoot{ProjectID: "p1", RootID: "r1"}, true, nil
-	}, "")
+	}, "", nil)
 	defer func() { _ = provider.Close() }()
 	brief := repotest.AwaitBrief(t, provider, root)
 	if brief.FileCount != 1 || len(brief.Languages) != 1 || brief.Languages[0] != "Go" {
@@ -80,7 +80,7 @@ func TestBriefRevokesEmptyClaimWhenItsIndexRefreshFails(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
 	provider := repoinfo.NewProvider(catalog.Trees, func(context.Context, string) (repoinfo.CatalogRoot, bool, error) {
 		return repoinfo.CatalogRoot{ProjectID: "p", RootID: "r"}, true, nil
-	}, "")
+	}, "", nil)
 	defer func() { _ = provider.Close() }()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -112,7 +112,7 @@ func TestSharedProviderMeasuresEachRootIndependently(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
 	provider := repoinfo.NewProvider(catalog.Trees, func(_ context.Context, path string) (repoinfo.CatalogRoot, bool, error) {
 		return repoinfo.CatalogRoot{ProjectID: "project", RootID: "root"}, path == primary, nil
-	}, "")
+	}, "", nil)
 	t.Cleanup(func() { _ = provider.Close() })
 	branchBrief := repotest.AwaitBrief(t, provider, branch)
 	mainBrief := repotest.AwaitBrief(t, provider, primary)
@@ -146,7 +146,7 @@ func TestProviderResolvesCatalogIdentityAtomically(t *testing.T) {
 			return repoinfo.CatalogRoot{ProjectID: "project-uuid", RootID: "root-uuid"}, true, nil
 		}
 		return repoinfo.CatalogRoot{}, false, nil
-	}, "")
+	}, "", nil)
 	t.Cleanup(func() { _ = provider.Close() })
 	repotest.AwaitBrief(t, provider, dir)
 	mu.Lock()

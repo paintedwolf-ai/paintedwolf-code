@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/mcp"
+	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/webresearch"
@@ -38,6 +39,7 @@ type options struct {
 	fileOperationHold       func(context.Context, fileops.Request)
 	programClock            commandprogram.Clock
 	presenceClock           commandprogram.Clock
+	repoClock               repoinfo.Clock
 	storeCommitObserver     db.CommitObserver
 	globalApprovalPosture   gate.Posture
 	configRoot              *string
@@ -120,6 +122,11 @@ func WithProgramClock(clock commandprogram.Clock) Option {
 // WithPresenceClock overrides the clock editor presence expires on.
 func WithPresenceClock(clock commandprogram.Clock) Option {
 	return func(o *options) { o.presenceClock = clock }
+}
+
+// WithRepoClock overrides the clock that paces repository measurements.
+func WithRepoClock(clock repoinfo.Clock) Option {
+	return func(o *options) { o.repoClock = clock }
 }
 
 // WithStoreCommitObserver hands each store write transaction to observe as it
