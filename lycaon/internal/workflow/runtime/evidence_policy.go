@@ -7,9 +7,6 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
-// workflowdef.PhaseEvidenceRequirements lists the evidence types a phase declares through
-// evidence_passed:<type> gates or complete_when leaves, in declaration order.
-
 // ActivePhaseRequiresEvidence reports declared evidence gates.
 func (m *SessionPolicy) ActivePhaseRequiresEvidence(ctx context.Context, sessionID, evidenceType string) (bool, error) {
 	if strings.TrimSpace(evidenceType) == "" {
