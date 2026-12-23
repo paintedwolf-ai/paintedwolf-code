@@ -102,7 +102,20 @@ FROM listening_ports l JOIN processes p ON p.pid = l.pid AND p.incarnation = l.i
 		if i == 2 {
 			wantPorts, wantControl = []string{own, other}, []string{"granted|once"}
 		}
-		got := recordsRows(completedProbeStdout(t, out, tool))
+		var stdout string
+		if tool == "command" {
+			result, ok := probeOutcome(t, out)
+			if !ok || result.Refusal != nil {
+				t.Fatalf("read %d did not run: %+v", i, result)
+			}
+			if result.Status != 0 {
+				t.Errorf("read %d status %d: stdout %q, stderr %q", i, result.Status, result.Stdout, result.Stderr)
+			}
+			stdout = result.Stdout
+		} else {
+			stdout = completedProbeStdout(t, out, tool)
+		}
+		got := recordsRows(stdout)
 		if !slices.Equal(got["port"], wantPorts) || !slices.Equal(got["control"], wantControl) {
 			t.Errorf("read %d: ports %q, control %q; want %q, %q", i, got["port"], got["control"], wantPorts, wantControl)
 		}
