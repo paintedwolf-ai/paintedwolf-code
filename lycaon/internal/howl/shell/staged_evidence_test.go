@@ -136,14 +136,16 @@ func TestPublishedEvidenceMatchesShell(t *testing.T) {
 }
 
 // Revoking a contributing root between staging and publication must refuse
-// before anything is saved.
+// before a person is asked to approve it and before anything is saved.
 func TestPublicationRequiresContributingRoots(t *testing.T) {
 	own, peer := evidencePair(t)
 	st := stagePeer(t, own, peer, "INSERT INTO own(v) SELECT v FROM peer.facts")
 	before := own.generation(t)
 	own.registry.setVisible("root-B", false)
-	if _, _, err := publishStaged(t.Context(), own.publishRequest(st, "revoked", admitAll)); err == nil {
-		t.Fatal("published rows from a revoked root")
+	asked := false
+	admit := func(context.Context, shell.Write) error { asked = true; return nil }
+	if _, _, err := publishStaged(t.Context(), own.publishRequest(st, "revoked", admit)); err == nil || asked {
+		t.Fatalf("published rows from a revoked root: asked=%t err=%v", asked, err)
 	}
 	if got := own.generation(t); got != before {
 		t.Fatalf("generation %d after refusal, want %d", got, before)
