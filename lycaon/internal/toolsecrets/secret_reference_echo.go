@@ -53,14 +53,23 @@ func scrubErrorTree(secrets *secretcap.Resolution, err error) (replaced bool, sc
 		return scrubErrorLeaf(secrets, err)
 	}
 	innerReplaced, scrubbedInner := scrubErrorTree(secrets, inner)
-	if text := secrets.ReferenceEchoes(err.Error()); innerReplaced || text != err.Error() {
+	if text, echoed := echoedText(secrets, err); innerReplaced || echoed {
 		return true, echoRewrittenError{text: text, err: scrubbedInner}
 	}
 	return false, err
 }
 
+// echoedText returns err's text with every resolved value replaced by its
+// reference, and whether it held one.
+func echoedText(secrets *secretcap.Resolution, err error) (text string, echoed bool) {
+	if text = secrets.ReferenceEchoes(err.Error()); text != err.Error() {
+		return text, true
+	}
+	return text, false
+}
+
 func scrubErrorLeaf(secrets *secretcap.Resolution, err error) (replaced bool, scrubbed error) {
-	if text := secrets.ReferenceEchoes(err.Error()); text != err.Error() {
+	if text, echoed := echoedText(secrets, err); echoed {
 		return true, scrubbedLeafError{text: text, sentinel: err}
 	}
 	return false, err

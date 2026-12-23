@@ -429,12 +429,6 @@ func extractAdvisoryList(code policycode.Code, data map[string]any) (advisoryLis
 			return advisoryListInfo{}, false
 		}
 		return advisoryListInfo{}, true
-	case policycode.SecretReferenceNotResolved:
-		items := pythonPlaceLabels(data["secret_unresolved_places"])
-		total := intFromAny(data["secret_unresolved_places_total"], len(items))
-		omitted := intFromAny(data["secret_unresolved_places_omitted"], 0)
-		complete := omitted == 0 && len(items) >= total
-		return advisoryListInfo{items: items, total: total}, complete
 	default:
 		return advisoryListInfo{}, true
 	}
@@ -631,25 +625,6 @@ func stringSliceFromAny(raw any) []string {
 	default:
 		return nil
 	}
-}
-
-func pythonPlaceLabels(raw any) []string {
-	rows, ok := raw.([]map[string]any)
-	if !ok {
-		return nil
-	}
-	out := make([]string, 0, len(rows))
-	for _, row := range rows {
-		kind, _ := row["kind"].(string)
-		count := intFromAny(row["count"], 0)
-		if kind == "file" {
-			path, _ := row["path"].(string)
-			out = append(out, fmt.Sprintf("%s (%d)", path, count))
-		} else if kind != "" {
-			out = append(out, fmt.Sprintf("%s (%d)", kind, count))
-		}
-	}
-	return out
 }
 
 func intFromAny(raw any, fallback int) int {

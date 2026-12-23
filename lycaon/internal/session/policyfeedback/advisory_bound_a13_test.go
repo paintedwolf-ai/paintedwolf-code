@@ -147,14 +147,6 @@ func a13EligibleOverflowDecisions(t *testing.T) []*oar.Decision {
 		policycode.OptionalProtectedReadWithheld: {
 			"paths": longItems,
 		},
-		policycode.SecretReferenceNotResolved: {
-			"secret_unresolved_places": []map[string]any{
-				{"kind": "file", "path": longItems[0], "count": 2},
-				{"kind": "file", "path": longItems[1], "count": 1},
-			},
-			"secret_unresolved_places_total":   12,
-			"secret_unresolved_places_omitted": 10,
-		},
 		policycode.SyntaxCheckOverridden: {
 			"paths": longItems,
 		},

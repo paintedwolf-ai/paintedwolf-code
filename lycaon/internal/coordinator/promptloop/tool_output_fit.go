@@ -50,14 +50,6 @@ func toolWireProjectionBytes(msg api.Message) int {
 // eligible) for a MessageRoleTool payload so the first pass of fitToolOutput
 // reserves close to the final wire budget.
 func toolWireProjectionOverhead(sess *api.Session, tc api.ToolCall, origin api.MessageOrigin, run toolInvocation, toolCtx tools.ToolContext) int {
-	rev, digest := invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
-	if src := run.captures.sourceRun; src != nil {
-		rev, digest = src.SourceRevision, src.SourceRootDigest
-	}
-	status := api.InvocationStatusCompleted
-	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
-		status = api.InvocationStatusRejected
-	}
 	content := "x"
 	var handles []string
 	if run.captures.commandProgram != nil || (sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args)) {
@@ -77,18 +69,29 @@ func toolWireProjectionOverhead(sess *api.Session, tc api.ToolCall, origin api.M
 			Tool:       tc.Name,
 			ToolCallID: tc.ID,
 			Content:    content,
-			Invocation: &api.InvocationReceipt{
-				ID:               uuid.Nil.String(),
-				Tool:             tc.Name,
-				ToolCallID:       tc.ID,
-				Status:           status,
-				Invoked:          true,
-				SourceRevision:   rev,
-				SourceRootDigest: digest,
-			},
+			Invocation: receiptForMeasure(tc, run, toolCtx),
 		},
 	}
 	return max(toolWireDataHeaderBytes, toolWireProjectionBytes(probe)-len("x"))
+}
+
+// receiptForMeasure holds the facts the settled receipt will show the model, so
+// the fit measures the message that is later stored.
+func receiptForMeasure(tc api.ToolCall, run toolInvocation, toolCtx tools.ToolContext) *api.InvocationReceipt {
+	revision, digest := invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
+	if src := run.captures.sourceRun; src != nil {
+		revision, digest = src.SourceRevision, src.SourceRootDigest
+	}
+	status := api.InvocationStatusCompleted
+	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
+		status = api.InvocationStatusRejected
+	}
+	return &api.InvocationReceipt{
+		ID: uuid.Nil.String(), Tool: tc.Name, ToolCallID: tc.ID,
+		Status: status, Invoked: true, Failure: run.failure,
+		SourceRevision: revision, SourceRootDigest: digest,
+		SourceVerdict: sourceVerdictOf(run.captures.sourceRun),
+	}
 }
 
 type toolOutputFraming struct {
@@ -186,29 +189,13 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 			sessionOutputDir: toolCtx.Host.SessionOutputDir,
 		},
 	}
-	rev, digest := invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
-	if src := run.captures.sourceRun; src != nil {
-		rev, digest = src.SourceRevision, src.SourceRootDigest
-	}
 	probe := *l.Tools
 	probe.Deps.VisualStore = visual.ProjectionStore(probe.Deps.VisualStore)
 	probe.Deps.DesignateProjectCover = nil
 	measureProjected := func(candidate toolInvocation) int {
 		probeMsg := probe.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &candidate)
 		if probeMsg.ToolResult != nil {
-			status := api.InvocationStatusCompleted
-			if candidate.facts.Resolution() == api.ToolResultOutcomeRejected {
-				status = api.InvocationStatusRejected
-			}
-			probeMsg.ToolResult.Invocation = &api.InvocationReceipt{
-				ID:               uuid.Nil.String(),
-				Tool:             tc.Name,
-				ToolCallID:       tc.ID,
-				Status:           status,
-				Invoked:          true,
-				SourceRevision:   rev,
-				SourceRootDigest: digest,
-			}
+			probeMsg.ToolResult.Invocation = receiptForMeasure(tc, candidate, toolCtx)
 			// Account for the evidence handle tag prepended during commit enrichment
 			// so the initial fit reserves exact handle + projection overhead cleanly.
 			if candidate.captures.commandProgram != nil || (sess != nil && toolEvidenceEligible(candidate, tc.Name, tc.Args)) {

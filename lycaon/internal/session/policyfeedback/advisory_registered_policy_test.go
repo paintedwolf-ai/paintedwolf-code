@@ -154,21 +154,6 @@ func TestAdvisoryListsNeverSplitNamesOrInventTotals(t *testing.T) {
 				"editorconfig_lines":            strings.Join(items, "; "),
 			}
 		}, true},
-		{policycode.SecretReferenceNotResolved, func(items []string, total int, complete bool) map[string]any {
-			places := make([]map[string]any, len(items))
-			for i, item := range items {
-				places[i] = map[string]any{"kind": "file", "path": item, "count": 2}
-			}
-			omitted := 0
-			if !complete {
-				omitted = max(total-len(items), 1)
-			}
-			return map[string]any{
-				"secret_unresolved_places":         places,
-				"secret_unresolved_places_total":   total,
-				"secret_unresolved_places_omitted": omitted,
-			}
-		}, true},
 	}
 
 	// Verify closure: every case handled by extractAdvisoryList in advisory_bound.go

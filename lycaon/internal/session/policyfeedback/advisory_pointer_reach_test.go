@@ -160,10 +160,6 @@ func TestExtractAdvisoryListHostileDelimitersAllCodes(t *testing.T) {
 		" leading; space, tab\tname.py",
 		"日本語/x; y, z.ts",
 	}
-	places := make([]map[string]any, len(hostile))
-	for i, name := range hostile {
-		places[i] = map[string]any{"kind": "file", "path": name, "count": 2}
-	}
 	cases := []struct {
 		code policycode.Code
 		data map[string]any
@@ -180,9 +176,6 @@ func TestExtractAdvisoryListHostileDelimitersAllCodes(t *testing.T) {
 		{policycode.EditorconfigMismatch, map[string]any{
 			"editorconfig_entries": hostile, "editorconfig_entries_total": len(hostile), "editorconfig_entries_complete": true,
 			"editorconfig_lines": strings.Join(hostile, "; "),
-		}},
-		{policycode.SecretReferenceNotResolved, map[string]any{
-			"secret_unresolved_places": places, "secret_unresolved_places_total": len(hostile), "secret_unresolved_places_omitted": 0,
 		}},
 	}
 	for _, tc := range cases {
