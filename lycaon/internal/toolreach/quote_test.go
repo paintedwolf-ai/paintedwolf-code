@@ -125,3 +125,24 @@ func TestQuoteProgramPathsPreservesSymlinksTrailingSlashSiblingsNestedAndMissing
 		t.Fatalf("QuoteProgramPaths(printf) =\n  %s\nwant:\n  %s", literalPrintf, wantPrintf)
 	}
 }
+
+func TestProgramCallShowsOnlyHostQuotedOperandsUnescaped(t *testing.T) {
+	quoted := `"$db/my \$notes.db"`
+	call, ok := ProgramCallWithOperands([]string{"sqlite3", quoted, "select '$x'"}, []int{1})
+	want := QuoteProgram([]string{"sqlite3"}) + " " + quoted + " " + QuoteProgram([]string{"select '$x'"})
+	if got := call.Args[ProgramTool]; !ok || got != want {
+		t.Fatalf("call = %v, %t; want %q", got, ok, want)
+	}
+	for _, operand := range []string{
+		`$db/notes.db`, `"/abs/notes.db"`, `"$db/$(id)"`, "\"$db/`id`\"", `"$db/a" "b"`, `"$db/a"; id`,
+	} {
+		if call, ok := ProgramCallWithOperands([]string{"sqlite3", operand}, []int{1}); ok {
+			t.Errorf("operand %s was accepted as %v", operand, call.Args)
+		}
+	}
+	for _, position := range []int{-1, 0, 2} {
+		if _, ok := ProgramCallWithOperands([]string{quoted, quoted}, []int{position}); ok {
+			t.Errorf("position %d was accepted", position)
+		}
+	}
+}
