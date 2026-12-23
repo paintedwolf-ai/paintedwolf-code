@@ -16,7 +16,10 @@ const affectedSchema = "CREATE TABLE howl_affected(generation INTEGER PRIMARY KE
 func (s *workspaceStore) catalogVersion(ctx context.Context, alias string) (int, error) {
 	var version int
 	err := s.c.QueryRowContext(ctx, "PRAGMA "+quote(alias)+".user_version").Scan(&version)
-	if err != nil || version < 0 || version > catalogVersion {
+	if err != nil {
+		return 0, err
+	}
+	if version < 0 || version > catalogVersion {
 		return 0, fail(Recovery, "unsupported workspace catalog version")
 	}
 	return version, nil
@@ -51,7 +54,10 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 		return err
 	}
 	current, err := s.catalogVersion(ctx, "main")
-	if err != nil || current != v {
+	if err != nil {
+		return err
+	}
+	if current != v {
 		return fail(Stale, "changed catalog")
 	}
 	if err := s.installCurrent(ctx, "main"); err != nil {
