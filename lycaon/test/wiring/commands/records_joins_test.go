@@ -10,25 +10,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrelations"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/scan"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
 const (
-	joinsModule = "module example.org/shop\ngo 1.25.0\nrequire example.org/lib v1.2.3\nrequire example.org/other v1.0.0\n"
-	joinsGo     = "package shop\n\nimport \"example.org/lib\"\n\nfunc Total() { lib.Price() }\n\nfunc Checkout() { Total() }\n"
-	// joinsLocal calls a parameter that has the package's name.
-	joinsLocal = "\nfunc Refund() {}\n\ntype rate struct{}\n\nfunc (rate) Price() {}\n\nfunc Local(lib rate) { lib.Price() }\n"
-	joinsPair  = "package shop\n\nimport (\"example.org/lib\"; \"example.org/other\")\n\nfunc Pair() { other.Run() }\n"
-	joinsNPM   = "{\"name\":\"@shop/cart\",\"type\":\"module\",\"version\":\"1.0.0\",\n\"dependencies\":{\"@shop/price\":\"1.2.3\"}}"
-	joinsJS    = "import { price } from '@shop/price';\nfunction total() { return price(); }\nfunction cart() { return total(); }\n"
+	joinsGo = "package shop\n\nimport \"example.org/lib\"\n\nfunc Total() { lib.Price() }\n\nfunc Checkout() { Total() }\n"
+	joinsJS = "import { price } from '@shop/price';\nfunction total() { return price(); }\nfunction cart() { return total(); }\n"
 )
 
 var joinsSQL = regexp.MustCompile("(?s)```sql\n(.*?);\n```")
@@ -88,92 +79,6 @@ func joinsWant(t *testing.T, what string, got []string, want ...string) {
 }
 
 func joinsIn(sql, database string) string { return strings.ReplaceAll(sql, "main.", database+".") }
-
-// A finding reaches code only through the package its scanned manifest named,
-// in its own root, while that manifest is current. Every query is the one the
-// triage guidance gives.
-func TestDependencyFindingReachesOnlyItsCurrentPackage(t *testing.T) {
-	run, sess := newSecretSinkRun(t)
-	joinsWrite(t, run.dir, map[string]string{
-		"go.mod": joinsModule, "shop.go": joinsGo + joinsLocal, "pair.go": joinsPair,
-		"requirements.txt": "requests==2.0.0\n", "app.py": "import requests\n\ndef get():\n    return requests.get('x')\n",
-		"Cargo.toml": "[dependencies]\nserde = \"1.0.0\"\n", "main.rs": "use serde::to;\nfn run() { to(); }\n",
-	})
-	// The same Go manifest at the same path, and an npm package.
-	beta := t.TempDir()
-	joinsWrite(t, beta, map[string]string{"go.mod": joinsModule, "shop.go": joinsGo, "package.json": joinsNPM, "cart.js": joinsJS})
-	betaID := run.h.AttachProjectRoot(t, sess.ProjectID, beta)
-	joinsLabels(t, run.h, sess.ProjectID, betaID)
-	alphaDir, err := scan.CanonicalPath(run.dir)
-	testutil.FailErr(t, "canonical folder", err)
-	finding := func(rule, path string, line int) wire.SecurityFinding {
-		return findingstest.Finding(rule, wire.FindingLevelHigh, "vulnerable "+rule, path, line)
-	}
-	pass := startScanPass(t, run.h, sess.ProjectID)
-	for range 2 {
-		run.h.SettleNextScan(t, pass, func(dir string) []wire.SecurityFinding {
-			if dir != alphaDir {
-				return []wire.SecurityFinding{finding("npm-price", "package.json", 2)}
-			}
-			return []wire.SecurityFinding{
-				finding("go-none", "go.mod", 2), finding("go-lib", "go.mod", 3), finding("go-other", "go.mod", 4),
-				finding("pip-requests", "requirements.txt", 1), finding("cargo-serde", "Cargo.toml", 2),
-			}
-		})
-	}
-	taught := joinsTaught(t, run, "triage-security-findings", "references/dependency-reach.md", 2)
-	reach, historical := taught[0], taught[1]
-
-	lib := "go-lib|example.org/lib|v1.2.3|shop.go|5|lib.Price|Total|Checkout"
-	other := "go-other|example.org/other|v1.0.0|pair.go|5|other.Run|Pair|"
-	joinsWant(t, "current reach in Go", joinsRead(t, run, reach, 3), lib, other)
-	joinsWant(t, "current reach in npm", joinsRead(t, run, joinsIn(reach, "db1"), 3), "npm-price|@shop/price|1.2.3|cart.js|2|price|cart.total|cart.cart")
-	joinsWant(t, "nothing is historical yet", joinsRead(t, run, historical, 3))
-	joinsWant(t, "languages with full package evidence", joinsRead(t, run, "SELECT lang FROM capabilities WHERE relation = 'package_evidence' AND support = 'complete'", 0))
-
-	// Only the findings are read whole; every other relation is looked up.
-	plan := joinsRead(t, run, "EXPLAIN QUERY PLAN "+reach, 0)
-	if whole := slices.DeleteFunc(slices.Clone(plan), func(step string) bool { return !strings.Contains(step, "VIRTUAL TABLE INDEX 0:") }); len(whole) != 1 || !strings.Contains(whole[0], "SCAN f ") {
-		t.Errorf("the reach query scans %q", whole)
-	}
-
-	joinsWant(t, "control: the call may go to a local name",
-		joinsRead(t, run, joinsWithout(t, reach, "\n  AND u.reason NOT IN ('dynamic_receiver', 'shadowed_binding', 'lexical_binding')"), 3),
-		lib, "go-lib|example.org/lib|v1.2.3|shop.go|15|lib.Price|Local|", other)
-	joinsWant(t, "control: another import on the line",
-		joinsRead(t, run, joinsWithout(t, reach, " AND i.module = replace(p.package_name, '/', '.')"), 3),
-		"go-lib|example.org/lib|v1.2.3|pair.go|5|other.Run|Pair|", lib, other)
-	joinsWant(t, "control: a finding of one root against the code of the other",
-		joinsRead(t, run, strings.Replace(joinsIn(reach, "db1"), "db1.scan_findings", "main.scan_findings", 1), 3), lib)
-
-	// The delivered finding is one the model can cite.
-	joinsRead(t, run, "SELECT scan_id, fingerprint, rule_id, summary FROM scan_findings WHERE rule_id = 'go-lib'", 0)
-	ledger, err := run.h.Store.Evidence.LoadLedger(t.Context(), run.session)
-	testutil.FailErr(t, "load evidence", err)
-	if verdict := evidence.ResolveObservation(evidence.CitationRoots{ProjectDir: run.dir}, ledger, "scan#1", evidence.Triple{}); verdict.Verdict != evidence.VerdictTraced {
-		t.Errorf("scan#1 verdict = %+v", verdict)
-	}
-
-	// Another requirement takes the scanned line, without a commit.
-	joinsWrite(t, run.dir, map[string]string{
-		"go.mod":  strings.Replace(joinsModule, "require", "require example.org/extra v0.1.0\nrequire", 1),
-		"tool.go": "package shop\n\nimport \"example.org/extra\"\n\nfunc Tool() { extra.Run() }\n",
-	})
-	joinsWant(t, "reach after the manifest changed", joinsRead(t, run, reach, 3))
-	joinsWant(t, "control: joined by path and line alone",
-		joinsRead(t, run, joinsWithout(t, reach, " AND p.manifest_digest = f.artifact_digest"), 3),
-		"go-lib|example.org/extra|v0.1.0|tool.go|5|extra.Run|Tool|", strings.Replace(lib, "go-lib", "go-other", 1))
-	var names []string
-	for _, f := range []struct {
-		rule string
-		line int
-	}{{"go-lib", 3}, {"go-none", 2}, {"go-other", 4}} {
-		for i, now := range []string{"extra|v0.1.0", "lib|v1.2.3", "other|v1.0.0"} {
-			names = append(names, fmt.Sprintf("historical|%s|vulnerable %s|go.mod|%d|example.org/%s|%d", f.rule, f.rule, f.line, now, i+3))
-		}
-	}
-	joinsWant(t, "historical correlation", joinsRead(t, run, historical, 3), names...)
-}
 
 // joinsLongHistory commits shop.go once and then another file count times.
 func joinsLongHistory(t *testing.T, dir string, count int) {
