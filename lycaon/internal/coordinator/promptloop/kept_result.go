@@ -56,19 +56,24 @@ func (l *toolBatch) publishKeptText(ctx context.Context, sess *api.Session, tc a
 	if blob.SpillPath == "" {
 		return outputviews.View{}, fmt.Errorf("retain %d bytes: %s", len(text), blob.RejectCode)
 	}
-	return l.Tools.publishView(ctx, sess, outputviews.PublishRequest{
-		OccurrenceKey:  keptOccurrence(tc.Name, blob.RetainedSHA256, sources),
-		ToolName:       tc.Name,
-		ToolCallID:     tc.ID,
+	req := spilledView(blob, tc.Name, tc.ID, dir)
+	req.OccurrenceKey, req.Origin = keptOccurrence(tc.Name, blob.RetainedSHA256, sources), "tool_result"
+	return l.Tools.publishView(ctx, sess, req, sources)
+}
+
+// spilledView describes the session file for text already in the blob store.
+func spilledView(blob tooloutput.WireSpillOutcome, tool, callID, dir string) outputviews.PublishRequest {
+	return outputviews.PublishRequest{
+		ToolName:       tool,
+		ToolCallID:     callID,
 		BlobRelPath:    blob.SpillPath,
 		BlobSHA256:     blob.RetainedSHA256,
 		Representation: outputviews.Representation(blob.Representation),
 		Complete:       blob.Complete,
 		RetainedBytes:  int64(blob.SpillBytes),
 		OriginalBytes:  int64(blob.OriginalBytes),
-		Origin:         "tool_result",
 		OutputDir:      dir,
-	}, sources)
+	}
 }
 
 // keptOccurrence makes the same text from the same sources one file, however

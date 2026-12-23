@@ -291,19 +291,9 @@ func (l *toolInvocations) publishOutputViewForSpill(
 	if overlayPromote {
 		origin = "overlay_promote"
 	}
-	published, viewErr := l.publishView(ctx, sess, outputviews.PublishRequest{
-		OccurrenceKey:  meta.occurrenceKey,
-		ToolName:       tool,
-		ToolCallID:     meta.toolCallID,
-		BlobRelPath:    out.SpillPath,
-		BlobSHA256:     out.RetainedSHA256,
-		Representation: outputviews.Representation(out.Representation),
-		Complete:       out.Complete,
-		RetainedBytes:  int64(out.SpillBytes),
-		OriginalBytes:  int64(out.OriginalBytes),
-		Origin:         origin,
-		OutputDir:      meta.sessionOutputDir,
-	}, meta.sources)
+	req := spilledView(out, tool, meta.toolCallID, meta.sessionOutputDir)
+	req.OccurrenceKey, req.Origin = meta.occurrenceKey, origin
+	published, viewErr := l.publishView(ctx, sess, req, meta.sources)
 	if viewErr != nil {
 		reason := "unavailable"
 		if errors.Is(viewErr, outputviews.ErrQuotaExceeded) {
