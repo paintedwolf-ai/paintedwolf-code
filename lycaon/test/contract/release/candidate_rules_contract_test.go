@@ -108,7 +108,11 @@ func TestReleasedFactsLoadInCandidateRules(t *testing.T) {
 			}
 			when, err := json.Marshal(fmt.Sprintf(condition, fact.Name))
 			contractcheck.FailErr(t, "encode condition", err)
-			doc := fmt.Sprintf("oar: '1.0'\nid: R\nkind: policy\nanchor: tool.pre_invoke\nwhen: %s\neffect: block\ncopy: {what: w, fix: f}\n", when)
+			what := "w"
+			if fact.Type == "string" || fact.Type == "int" {
+				what = "{{ " + fact.Name + " }}"
+			}
+			doc := fmt.Sprintf("oar: '1.0'\nid: R\nkind: policy\nanchor: tool.pre_invoke\nwhen: %s\neffect: block\ncopy: {what: %q, fix: f}\n", when, what)
 			upgraded, _, err := oardraft.Upgrade([]byte(doc))
 			var refusal *oardraft.Unconvertible
 			if errors.As(err, &refusal) && refusal.RemovedFact == fact.Name {

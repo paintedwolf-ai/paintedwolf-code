@@ -50,7 +50,7 @@ func TestUpgradeRewritesACandidateRuleInTheOAR10Shape(t *testing.T) {
 	}
 	want := map[string]any{
 		"spec_version": "1.0", "id": "WEAK_CREDENTIAL_LITERAL", "kind": "policy", "on": "credential.assignment",
-		"selector": map[string]any{}, "requires_facts": []any{"paintedwolf.credential_fingerprint"},
+		"selector": map[string]any{}, "requires_facts": []any{"paintedwolf.credential_fingerprint", "paintedwolf.credential_decisions"},
 		"when": "paintedwolf.credential_decisions == 0", "x-paintedwolf-counter-scope": "paintedwolf.credential_fingerprint",
 		"on_fire": []any{"increment_counter"}, "on_error": "fail_open", "effect": "warn",
 		"what": "A literal looks like a weak credential.", "fix": "Use a managed reference.",

@@ -15,26 +15,26 @@ func TestLoadEffectiveToolSchemasOwnOne(t *testing.T) {
 	dir := t.TempDir()
 	stockDesc := "stock read description"
 	writeSchemaPack(t, dir, "platform", "painted-wolf/platform", map[string]string{
-		"tools/schemas/read.yaml":  "description: " + stockDesc + "\nschema:\n  type: object\n",
+		"tools/schemas/wait.yaml":  "description: " + stockDesc + "\nschema:\n  type: object\n",
 		"tools/schemas/write.yaml": "description: stock write\nschema:\n  type: object\n",
 	})
 	selectedDesc := "selected read description only"
 	writeSchemaPack(t, dir, "acme", "acme/schemas", map[string]string{
-		"tools/schemas/read.yaml": "description: " + selectedDesc + "\nschema:\n  type: object\n",
+		"tools/schemas/wait.yaml": "description: " + selectedDesc + "\nschema:\n  type: object\n",
 	})
 	platform := inventorySchemaPack(t, dir, "platform", "painted-wolf/platform")
 	acme := inventorySchemaPack(t, dir, "acme", "acme/schemas")
 	desired := extpacks.EmptyDesired()
 	desired.Packs = []extpacks.DesiredPack{{ID: "acme/schemas"}}
-	desired.Own = map[string]string{"tools/schemas/read": "acme/schemas"}
+	desired.Own = map[string]string{"tools/schemas/wait": "acme/schemas"}
 	eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
 		Packs:   []extpacks.PackContent{platform, acme},
 		Desired: desired,
 	})
 	cfg, _, err := extpacks.LoadEffectiveToolSchemas(eff)
 	testutil.FailErr(t, "LoadEffectiveToolSchemas", err)
-	if cfg.Tools["read"].Description != selectedDesc {
-		t.Fatalf("read desc=%q want selected", cfg.Tools["read"].Description)
+	if cfg.Tools["wait"].Description != selectedDesc {
+		t.Fatalf("wait desc=%q want selected", cfg.Tools["wait"].Description)
 	}
 	if cfg.Tools["write"].Description != "stock write" {
 		t.Fatalf("write desc changed: %q", cfg.Tools["write"].Description)
@@ -45,38 +45,38 @@ func TestLoadEffectiveToolSchemasOwnOne(t *testing.T) {
 func TestLoadEffectiveToolSchemasDisableOneDegradesGracefully(t *testing.T) {
 	dir := t.TempDir()
 	writeSchemaPack(t, dir, "platform", "painted-wolf/platform", map[string]string{
-		"tools/schemas/read.yaml":  "description: read\nschema:\n  type: object\n",
+		"tools/schemas/wait.yaml":  "description: read\nschema:\n  type: object\n",
 		"tools/schemas/write.yaml": "description: write\nschema:\n  type: object\n",
 	})
 	platform := inventorySchemaPack(t, dir, "platform", "painted-wolf/platform")
 	desired := extpacks.EmptyDesired()
-	desired.Disabled = []string{"tools/schemas/read"}
+	desired.Disabled = []string{"tools/schemas/wait"}
 	eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
 		Packs:   []extpacks.PackContent{platform},
 		Desired: desired,
 	})
-	if eff.HasLoaded("tools/schemas/read") {
+	if eff.HasLoaded("tools/schemas/wait") {
 		t.Fatal("disabled unit must not load")
 	}
 	cfg, diags, err := extpacks.LoadEffectiveToolSchemas(eff)
 	testutil.FailErr(t, "LoadEffectiveToolSchemas", err)
-	if _, ok := cfg.Tools["read"]; ok {
+	if _, ok := cfg.Tools["wait"]; ok {
 		t.Fatal("disabled tool must not carry a custom schema")
 	}
 	if _, ok := cfg.Tools["write"]; !ok {
 		t.Fatal("write must still load")
 	}
-	assertToolSchemaMissingDiag(t, diags, "tools/schemas/read")
+	assertToolSchemaMissingDiag(t, diags, "tools/schemas/wait")
 }
 
 // Conflicting schemas remain installable so a provider can be selected.
 func TestLoadEffectiveToolSchemasConflictDegradesGracefully(t *testing.T) {
 	dir := t.TempDir()
 	writeSchemaPack(t, dir, "platform", "painted-wolf/platform", map[string]string{
-		"tools/schemas/read.yaml": "description: stock read\nschema:\n  type: object\n",
+		"tools/schemas/wait.yaml": "description: stock read\nschema:\n  type: object\n",
 	})
 	writeSchemaPack(t, dir, "acme", "acme/schemas", map[string]string{
-		"tools/schemas/read.yaml": "description: acme read\nschema:\n  type: object\n",
+		"tools/schemas/wait.yaml": "description: acme read\nschema:\n  type: object\n",
 	})
 	eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
 		Packs: []extpacks.PackContent{
@@ -87,15 +87,15 @@ func TestLoadEffectiveToolSchemasConflictDegradesGracefully(t *testing.T) {
 	})
 	cfg, diags, err := extpacks.LoadEffectiveToolSchemas(eff)
 	testutil.FailErr(t, "LoadEffectiveToolSchemas", err)
-	if _, ok := cfg.Tools["read"]; ok {
+	if _, ok := cfg.Tools["wait"]; ok {
 		t.Fatal("conflicted tool must not carry a schema until `own:` selects one")
 	}
-	assertToolSchemaMissingDiag(t, diags, "tools/schemas/read")
+	assertToolSchemaMissingDiag(t, diags, "tools/schemas/wait")
 
 	// An `own:` selection installs the chosen schema.
 	selected := extpacks.EmptyDesired()
 	selected.Packs = []extpacks.DesiredPack{{ID: "acme/schemas"}}
-	selected.Own = map[string]string{"tools/schemas/read": "acme/schemas"}
+	selected.Own = map[string]string{"tools/schemas/wait": "acme/schemas"}
 	effOwned := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
 		Packs: []extpacks.PackContent{
 			inventorySchemaPack(t, dir, "platform", "painted-wolf/platform"),
@@ -105,8 +105,8 @@ func TestLoadEffectiveToolSchemasConflictDegradesGracefully(t *testing.T) {
 	})
 	cfgOwned, _, err := extpacks.LoadEffectiveToolSchemas(effOwned)
 	testutil.FailErr(t, "LoadEffectiveToolSchemas", err)
-	if cfgOwned.Tools["read"].Description != "acme read" {
-		t.Fatalf("read desc=%q want selected pack's schema", cfgOwned.Tools["read"].Description)
+	if cfgOwned.Tools["wait"].Description != "acme read" {
+		t.Fatalf("wait desc=%q want selected pack's schema", cfgOwned.Tools["wait"].Description)
 	}
 }
 
@@ -114,7 +114,7 @@ func TestLoadEffectiveToolSchemasConflictDegradesGracefully(t *testing.T) {
 func TestLoadEffectiveToolSchemasInvalidContentFailsClosed(t *testing.T) {
 	dir := t.TempDir()
 	writeSchemaPack(t, dir, "acme", "acme/schemas", map[string]string{
-		"tools/schemas/read.yaml": "not: [valid, schema\n",
+		"tools/schemas/wait.yaml": "not: [valid, schema\n",
 	})
 	eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
 		Packs:   []extpacks.PackContent{inventorySchemaPack(t, dir, "acme", "acme/schemas")},
@@ -126,7 +126,7 @@ func TestLoadEffectiveToolSchemasInvalidContentFailsClosed(t *testing.T) {
 	}
 	found := false
 	for _, d := range diags {
-		if d.Code == extpacks.DiagToolSchemaInvalid && d.UnitID == "tools/schemas/read" {
+		if d.Code == extpacks.DiagToolSchemaInvalid && d.UnitID == "tools/schemas/wait" {
 			found = true
 		}
 	}
@@ -142,7 +142,7 @@ func TestLoadEffectiveToolSchemasIgnoresContributionlessDisable(t *testing.T) {
 		"tools/schemas/write.yaml": "description: write\nschema:\n  type: object\n",
 	})
 	desired := extpacks.EmptyDesired()
-	desired.Disabled = []string{"tools/schemas/read"}
+	desired.Disabled = []string{"tools/schemas/wait"}
 	eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
 		Packs:   []extpacks.PackContent{inventorySchemaPack(t, dir, "platform", "painted-wolf/platform")},
 		Desired: desired,

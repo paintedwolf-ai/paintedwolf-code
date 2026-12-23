@@ -57,8 +57,9 @@ VALUES (?,?,?,?,'pending',?,'notes.txt','{}','[]',?,'',?)`, id, session, project
 	}
 	testutil.FailErr(t, "close released store", released.Close())
 
+	testutil.FailErr(t, "upgrade released store", db.UpgradeStaged(ctx, path))
 	store, err := db.Open(path)
-	testutil.FailErr(t, "upgrade released store", err)
+	testutil.FailErr(t, "open upgraded store", err)
 	t.Cleanup(func() { _ = store.Close() })
 	calls := invocation.NewSQLRecorder(store)
 	_, err = calls.InterruptRunning(ctx)

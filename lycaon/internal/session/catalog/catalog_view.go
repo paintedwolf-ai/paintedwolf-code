@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -142,6 +143,11 @@ func (m *Service) ViewForSession(ctx context.Context, sess *api.Session) *catalo
 		return m.DeviceView(ctx)
 	}
 	eff, err := m.effectiveCatalogForSession(ctx, sess)
+	if errors.Is(err, settingsoverlay.ErrFormatInvalid) {
+		// The tool policy admits only the repair of the format file until it
+		// is valid, and the turn that makes the repair needs a catalog.
+		return m.DeviceView(ctx)
+	}
 	if err != nil || eff == nil {
 		m.logViewFailOnce(sess.ProjectID, err)
 		return unavailableProjectView(err)

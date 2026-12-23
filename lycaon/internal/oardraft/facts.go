@@ -2,6 +2,8 @@ package oardraft
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -13,6 +15,7 @@ import (
 
 type factNames struct {
 	host     string
+	core     map[string]bool
 	portable map[string]bool
 	declared map[string]bool
 }
@@ -34,12 +37,12 @@ var published = sync.OnceValues(func() (factNames, error) {
 	if err := yaml.Unmarshal(raw, &declaration); err != nil {
 		return factNames{}, err
 	}
-	names := factNames{host: declaration.Host + ".", portable: map[string]bool{}, declared: map[string]bool{}}
+	names := factNames{host: declaration.Host + ".", core: map[string]bool{}, portable: map[string]bool{}, declared: map[string]bool{}}
 	for name := range oarcore.CoreFacts() {
-		names.portable[name] = true
+		names.core[name], names.portable[name] = true, true
 	}
 	for name := range oarcore.CoreFunctions() {
-		names.portable[name] = true
+		names.core[name], names.portable[name] = true, true
 	}
 	standard := oarcore.StandardProfiles()
 	for _, profile := range declaration.Profiles {
@@ -59,7 +62,7 @@ var published = sync.OnceValues(func() (factNames, error) {
 // current is the name a candidate's fact has now. The candidate named many
 // facts without a host prefix that OAR 1.0 publishes as host facts.
 func (n factNames) current(name string) string {
-	if !n.portable[name] && n.declared[n.host+name] {
+	if !oarcore.IsReservedName(name) && !n.portable[name] && n.declared[n.host+name] {
 		return n.host + name
 	}
 	return name
@@ -72,55 +75,66 @@ func (n factNames) removed(name string) bool {
 	return strings.HasPrefix(name, n.host) || !strings.Contains(name, ".")
 }
 
-// upgradeFacts gives each fact a rule reads the name it has now.
+// upgradeFacts gives each fact a rule reads the name it has now, and lists the
+// ones OAR 1.0 requires a rule to list. The candidate let a rule read them
+// unlisted.
 func upgradeFacts(doc *yaml.Node) error {
 	names, err := published()
 	if err != nil {
 		return err
 	}
-	keep := func(field, name string) (string, error) {
-		now := names.current(name)
-		if names.removed(now) {
-			return "", &Unconvertible{Field: field, RemovedFact: name, Reason: fmt.Sprintf("reads %s, which the host no longer publishes", name)}
-		}
-		return now, nil
-	}
-	if when := value(doc, "when"); when != nil && when.Kind == yaml.ScalarNode {
-		var refused error
-		renamed, err := oarcore.RenameConditionReferences(when.Value, func(name string) string {
-			now, err := keep("when", name)
-			if err != nil {
-				refused = err
+	read := map[string]bool{}
+	var refused error
+	keep := func(field string) func(string) string {
+		return func(name string) string {
+			now := names.current(name)
+			if names.removed(now) && refused == nil {
+				refused = &Unconvertible{Field: field, RemovedFact: name, Reason: fmt.Sprintf("reads %s, which the host no longer publishes", name)}
+			}
+			if !names.core[now] && !oarcore.IsReservedName(now) {
+				read[now] = true
 			}
 			return now
-		})
-		if refused != nil {
-			return refused
 		}
-		// A condition that does not lex is reported by the rule loader.
-		if err == nil {
+	}
+	// The rule loader reports a condition that does not lex.
+	if when := value(doc, "when"); when != nil && when.Kind == yaml.ScalarNode {
+		if renamed, err := oarcore.RenameConditionReferences(when.Value, keep("when")); err == nil {
 			when.Value = renamed
 		}
 	}
-	if facts := value(doc, "requires_facts"); facts != nil {
-		for _, fact := range facts.Content {
-			if fact.Value, err = keep("requires.facts", fact.Value); err != nil {
-				return err
-			}
+	for _, field := range slices.Sorted(maps.Keys(copyFields)) {
+		renameCopy(value(doc, field), keep(field))
+	}
+	renameCopy(value(doc, "message"), keep("message"))
+	listed := value(doc, "requires_facts")
+	if listed != nil {
+		for _, fact := range listed.Content {
+			fact.Value = keep("requires.facts")(fact.Value)
+			delete(read, fact.Value)
 		}
+	}
+	if refused != nil {
+		return refused
 	}
 	if scope := value(doc, "x-paintedwolf-counter-scope"); scope != nil {
 		scope.Value = names.current(scope.Value)
 	}
-	for field := range copyFields {
-		renameCopy(value(doc, field), names)
+	if len(read) == 0 {
+		return nil
 	}
-	renameCopy(value(doc, "message"), names)
+	if listed == nil {
+		listed = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle}
+		insertAfter(doc, "selector", "requires_facts", listed)
+	}
+	for _, name := range slices.Sorted(maps.Keys(read)) {
+		listed.Content = append(listed.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name})
+	}
 	return nil
 }
 
-func renameCopy(text *yaml.Node, names factNames) {
+func renameCopy(text *yaml.Node, rename func(string) string) {
 	if text != nil && text.Kind == yaml.ScalarNode {
-		text.Value = oarcore.RenameCopyReferences(text.Value, names.current)
+		text.Value = oarcore.RenameCopyReferences(text.Value, rename)
 	}
 }
