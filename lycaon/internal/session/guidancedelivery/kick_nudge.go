@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/store"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -183,15 +182,9 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		if !ok {
 			continue
 		}
-		stagedSubject, claim := kicks.PendingNudgeClaim(sessionID, lease)
-		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, nudge, claim)
+		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, nudge)
 		if err != nil {
 			return err
-		}
-		if m.onKickAdmittedErr != nil && msg.ID != "" {
-			if err := m.onKickAdmittedErr(ctx, sessionID, kickID, stagedSubject, msg.ID, claim); err != nil {
-				return err
-			}
 		}
 		subject := kicks.AckPendingNudge(sessionID, lease)
 		if m.onKickAdmitted != nil && msg.ID != "" {
@@ -201,7 +194,7 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, nudge string, claim kick.PresentationClaim) (api.Message, error) {
+func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, nudge string) (api.Message, error) {
 	nudge = strings.TrimSpace(nudge)
 	if nudge == "" {
 		return api.Message{}, nil
@@ -214,12 +207,8 @@ func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, 
 	} else if kickID != "" {
 		kind = api.MessageKindCoordinatorGuidance
 	}
-	msgID := uuid.NewString()
-	if detID := questionledgers.DeterministicPresentationMessageID(sessionID, claim.OccurrenceKey); detID != "" {
-		msgID = detID
-	}
 	kickMsg := api.Message{
-		ID:        msgID,
+		ID:        uuid.NewString(),
 		Role:      api.MessageRoleUser,
 		Content:   nudge,
 		Origin:    api.MessageOriginHost,
@@ -258,7 +247,7 @@ func (m *Service) TakePhase(ctx context.Context, sessionID string) ([]api.Messag
 	if !ok {
 		return nil, nil
 	}
-	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, text, kick.PresentationClaim{})
+	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, text)
 	if err != nil {
 		return nil, err
 	}

@@ -19,8 +19,7 @@ type PhaseEntryPrompt struct {
 type Envelope struct {
 	PhaseEntryPrompt *PhaseEntryPrompt
 	// Subject names the job, leg, scan, or process the fact is about.
-	Subject           string
-	PresentationClaim *kick.PresentationClaim
+	Subject                 string
 	CompletedAt             *time.Time
 	WorkerDigest            string
 	EvidenceDigest          string
@@ -52,9 +51,6 @@ func (e Envelope) KickOptions() []kick.KickOption {
 	var opts []kick.KickOption
 	if s := strings.TrimSpace(e.Subject); s != "" {
 		opts = append(opts, kick.WithSubject(s))
-	}
-	if e.PresentationClaim != nil && strings.TrimSpace(e.PresentationClaim.ArbitrationID) != "" {
-		opts = append(opts, kick.WithPresentationClaim(*e.PresentationClaim))
 	}
 	if e.CompletedAt != nil && !e.CompletedAt.IsZero() {
 		opts = append(opts, kick.WithLegCompletedAt(*e.CompletedAt))

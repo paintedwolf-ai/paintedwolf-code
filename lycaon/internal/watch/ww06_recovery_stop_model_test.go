@@ -45,25 +45,12 @@ func ww06RestartStore(t *testing.T, database db.Handle, clock Clock) *Store {
 
 func ww06QueryPresentationClaim(t *testing.T, database db.Handle, sessionID, scope, occID string) (claimKind, state, receiptID string, found bool) {
 	t.Helper()
-	occKey := "task:" + strings.TrimSpace(occID)
-	if strings.HasPrefix(scope, "job:") {
-		occKey = "task:" + scope + ":" + strings.TrimSpace(occID)
-	}
-	var rawState string
 	err := database.QueryRowContext(t.Context(),
-		`SELECT claimant_id, state, COALESCE(receipt_id, '') FROM presentation_arbitrations
-		 WHERE destination_session_id = ? AND occurrence_key = ?`,
-		sessionID, occKey).Scan(&claimKind, &rawState, &receiptID)
+		`SELECT claim_kind, state, COALESCE(receipt_id, '') FROM watch_presentation_claims
+		 WHERE session_id = ? AND destination_scope = ? AND producer_occurrence_id = ?`,
+		sessionID, scope, occID).Scan(&claimKind, &state, &receiptID)
 	if err != nil {
 		return "", "", "", false
-	}
-	switch rawState {
-	case "presented":
-		state = "admitted"
-	case "reserved":
-		state = "queued"
-	default:
-		state = rawState
 	}
 	return claimKind, state, receiptID, true
 }

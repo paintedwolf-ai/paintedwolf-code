@@ -7,26 +7,19 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/kick"
-	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SessionOutcomeBridge wakes the session loop after a worker completes or fails.
 type SessionOutcomeBridge struct {
-	Workers WorkerTerminalEvents
-	Loop    WorkerLegWakes
-	Results WorkerResultProjection
-	State   WorkerCycleWakeState
-	Closure ProgressClosureArm
-	Inner   OutcomeProjection
-	// Presentations claims each wake once per parent, across restarts.
-	Presentations         *questionledgers.TaskPresenter
-	TaskLookup            func(ctx context.Context, jobID string) (*api.WorkerTask, error)
-	Redeliver             func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error
+	Workers               WorkerTerminalEvents
+	Loop                  WorkerLegWakes
+	Results               WorkerResultProjection
+	State                 WorkerCycleWakeState
+	Closure               ProgressClosureArm
+	Inner                 OutcomeProjection
 	OnJobRetired          func(ctx context.Context, childSessionID, jobID string)
 	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) bool
 }
@@ -70,9 +63,7 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 		watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, result.Summary)
 	}
 	if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
-		if err := b.scheduleParentWake(ctx, task, jobID, status); err != nil {
-			errs = append(errs, err)
-		}
+		b.scheduleParentWake(ctx, task, jobID, status)
 	}
 	return errors.Join(errs...)
 }
@@ -122,9 +113,7 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 			watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed), summary)
 		}
 		if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
-			if wakeErr := b.scheduleParentWake(ctx, task, jobID, string(api.WorkerSummaryStatusFailed)); wakeErr != nil {
-				errs = append(errs, wakeErr)
-			}
+			b.scheduleParentWake(ctx, task, jobID, string(api.WorkerSummaryStatusFailed))
 		}
 	}
 	return errors.Join(errs...)
@@ -137,122 +126,30 @@ func (b *SessionOutcomeBridge) OnOutcomeDelivered(ctx context.Context, task api.
 	}
 }
 
-func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task workeroutcomes.SummaryInput, jobID, status string) error {
+func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task workeroutcomes.SummaryInput, jobID, status string) {
 	parentID := strings.TrimSpace(task.ParentSessionID)
 	if parentID == "" || b.Workers == nil {
-		return nil
+		return
 	}
 	if api.WorkerSummaryLegSucceeded(api.WorkerSummaryStatus(status)) {
 		b.Closure.Arm(ctx, parentID, jobID)
 	}
-	isLeg := strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != ""
-	if isLeg && b.Loop != nil {
-		return b.presentFirst(ctx, questionledgers.TaskPresentationWorkerLeg, jobID, parentID, func(claim *kick.PresentationClaim) {
-			_ = b.Loop.NudgeLegFinished(ctx, parentID, task.LegID, legFinishedEnvelope(task.LegID, task.CompletedAt, claim))
-		})
+	if (strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "") && b.Loop != nil {
+		b.Loop.NudgeLegFinished(ctx, parentID, time.Now().UTC(), task.LegID)
+		return
 	}
 	if !api.WorkerResultStatusReactable(status) {
-		return nil
+		return
 	}
 	if !b.State.ShouldNudge(ctx, parentID, task.ProjectID, jobID) {
-		return nil
+		return
 	}
-	return b.presentFirst(ctx, questionledgers.TaskPresentationWorkerTerminal, jobID, parentID, func(claim *kick.PresentationClaim) {
-		b.Workers.AfterTerminal(ctx, parentID, jobID, b.terminalEnvelope(ctx, parentID, jobID, claim))
-	})
-}
-
-// presentFirst wakes the parent when this delivery wins the task's claim.
-func (b *SessionOutcomeBridge) presentFirst(ctx context.Context, kind questionledgers.TaskPresentationKind, jobID, parentID string, wake func(*kick.PresentationClaim)) error {
-	if b.Presentations == nil {
-		wake(nil)
-		return nil
-	}
-	reserved, done, err := b.Presentations.Claim(ctx, kind, jobID, parentID)
-	if err != nil {
-		return fmt.Errorf("worker presentation for %s: %w", jobID, err)
-	}
-	if reserved == nil {
-		return nil
-	}
-	defer done()
-	wake(kick.PresentationClaimFromReserved(*reserved))
-	return nil
-}
-
-func (b *SessionOutcomeBridge) terminalEnvelope(ctx context.Context, parentID, jobID string, claim *kick.PresentationClaim) anchor.Envelope {
-	env := b.Results.EnvelopeForTerminal(ctx, parentID, jobID)
-	env.PresentationClaim = claim
-	return env
-}
-
-// legFinishedEnvelope names the leg so a recall for omitted detail can address it.
-func legFinishedEnvelope(legID string, completedAt *time.Time, claim *kick.PresentationClaim) anchor.Envelope {
-	id := strings.TrimSpace(legID)
-	env := anchor.Envelope{Subject: id, CompletedAt: completedAt, PresentationClaim: claim}
-	if id != "" {
-		env.Vars = map[string]any{"leg_id": id}
-	}
-	return env
-}
-
-// RedeliverPresentation recovers an abandoned unadmitted worker_terminal or
-// worker_leg reservation through the same outcome owner, occurrence codec,
-// completion fact, and envelope builders as first delivery. If authoritative
-// task, parent destination, or leg facts are unavailable or do not match the
-// reservation, it returns an error before mutating arbitration or committing
-// any message so the claim remains recoverable.
-func (b *SessionOutcomeBridge) RedeliverPresentation(ctx context.Context, p questionledgers.PendingPresentation) (bool, error) {
-	if b == nil {
-		return false, nil
-	}
-	kind, jobID, _, ok := questionledgers.ParseTaskOccurrenceKey(p.OccurrenceKey)
-	if !ok || (kind != questionledgers.TaskPresentationWorkerTerminal && kind != questionledgers.TaskPresentationWorkerLeg) {
-		return false, nil
-	}
-	isLeg := kind == questionledgers.TaskPresentationWorkerLeg
-	if b.TaskLookup == nil {
-		return true, fmt.Errorf("worker recovery for %s: task lookup unavailable", jobID)
-	}
-	task, err := b.TaskLookup(ctx, jobID)
-	if err != nil {
-		return true, fmt.Errorf("worker recovery lookup for %s: %w", jobID, err)
-	}
-	if task == nil {
-		return true, fmt.Errorf("worker recovery lookup for %s: task not found", jobID)
-	}
-	if strings.TrimSpace(task.ID) != jobID {
-		return true, fmt.Errorf("worker recovery task mismatch: got %q, want %q", task.ID, jobID)
-	}
-	if strings.TrimSpace(task.ParentSessionID) != strings.TrimSpace(p.DestinationSessionID) {
-		return true, fmt.Errorf("worker recovery parent mismatch for %s: got %q, want %q", jobID, task.ParentSessionID, p.DestinationSessionID)
-	}
-	if isLeg && strings.TrimSpace(task.LegID) == "" {
-		return true, fmt.Errorf("worker leg recovery for %s: leg_id unavailable", jobID)
-	}
-	if task.CompletedAt == nil {
-		return true, fmt.Errorf("worker recovery for %s: the task has not finished", jobID)
-	}
-	if b.Results == nil || b.Redeliver == nil {
-		return true, fmt.Errorf("worker recovery for %s: result or delivery owner unavailable", jobID)
-	}
-	reserved, done, err := b.Presentations.Reclaim(ctx, p)
-	if err != nil {
-		return true, fmt.Errorf("worker recovery arbitration for %s: %w", jobID, err)
-	}
-	if reserved == nil {
-		return true, nil
-	}
-	defer done()
-	claim := kick.PresentationClaimFromReserved(*reserved)
-	inform, env := anchor.LegFinished, legFinishedEnvelope(task.LegID, task.CompletedAt, claim)
-	if !isLeg {
-		inform, env = anchor.WorkerTaskFinished, b.terminalEnvelope(ctx, p.DestinationSessionID, jobID, claim)
-	}
-	if err := b.Redeliver(ctx, p.DestinationSessionID, inform, env); err != nil {
-		return true, fmt.Errorf("deliver recovered worker %s: %w", jobID, err)
-	}
-	return true, nil
+	b.Workers.AfterTerminal(
+		ctx,
+		parentID,
+		jobID,
+		b.Results.EnvelopeForTerminal(ctx, parentID, jobID),
+	)
 }
 
 type WorkerTerminalEvents interface {
@@ -260,7 +157,7 @@ type WorkerTerminalEvents interface {
 	AfterTerminal(context.Context, string, string, anchor.Envelope)
 }
 type WorkerLegWakes interface {
-	NudgeLegFinished(ctx context.Context, parentID, legID string, env anchor.Envelope) *actionoutcome.Ticket
+	NudgeLegFinished(context.Context, string, time.Time, string)
 }
 
 type WorkerCycleWakeState interface {

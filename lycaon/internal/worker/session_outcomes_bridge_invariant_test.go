@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -78,9 +77,7 @@ func (m *invariantMockSessions) AfterTerminal(context.Context, string, string, a
 	m.nudgeCalled = true
 }
 
-func (m *invariantMockSessions) NudgeLegFinished(context.Context, string, string, anchor.Envelope) *actionoutcome.Ticket {
-	return nil
-}
+func (m *invariantMockSessions) NudgeLegFinished(context.Context, string, interface{}, string) {}
 
 func TestSessionOutcomeBridge_InvariantProjectResultError(t *testing.T) {
 	ctx := context.Background()

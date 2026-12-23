@@ -1326,40 +1326,6 @@ type PersonActions struct {
 	RecordedAt     string `json:"recorded_at"`
 }
 
-type PresentationAdmissions struct {
-	OccurrenceKey        string `json:"occurrence_key"`
-	DestinationSessionID string `json:"destination_session_id"`
-	ClaimantKind         string `json:"claimant_kind"`
-	ClaimantID           string `json:"claimant_id"`
-	ReceiptID            string `json:"receipt_id"`
-	AdmittedAt           string `json:"admitted_at"`
-}
-
-type PresentationArbitrations struct {
-	ArbitrationID        string `json:"arbitration_id"`
-	OccurrenceKey        string `json:"occurrence_key"`
-	DestinationSessionID string `json:"destination_session_id"`
-	State                string `json:"state"`
-	ClaimantKind         string `json:"claimant_kind"`
-	ClaimantID           string `json:"claimant_id"`
-	ClaimGeneration      int64  `json:"claim_generation"`
-	ReceiptID            string `json:"receipt_id"`
-	SuppressedBy         string `json:"suppressed_by"`
-	CreatedAt            string `json:"created_at"`
-	UpdatedAt            string `json:"updated_at"`
-}
-
-type PresentationReferenceMatches struct {
-	MatchID              string `json:"match_id"`
-	OccurrenceKey        string `json:"occurrence_key"`
-	DestinationSessionID string `json:"destination_session_id"`
-	WatchID              string `json:"watch_id"`
-	PresentationID       string `json:"presentation_id"`
-	ProjectedRowsJson    string `json:"projected_rows_json"`
-	CausalAncestryJson   string `json:"causal_ancestry_json"`
-	CreatedAt            string `json:"created_at"`
-}
-
 type ProjectPromotions struct {
 	ProjectID       string `json:"project_id"`
 	RootID          string `json:"root_id"`

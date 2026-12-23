@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/observability/watchdiag"
-	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -126,8 +125,8 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	}
 
 	if m.waits != nil && m.nudges != nil && m.waits.SessionSleepingOnProcess(completion.SessionID, completion.Handle) {
-		if m.claimDirectProcessWait(ctx, completion.SessionID, occID, handle, fact) &&
-			m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, env) {
+		m.claimDirectProcessWait(ctx, completion.SessionID, occID, handle, fact)
+		if m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, env) {
 			return
 		}
 	}
@@ -152,11 +151,9 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	if sess == nil || !sess.IsWorkerChild() {
 		if m.watches != nil {
 			dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(completion.SessionID), occID, watch.ClaimFallbackKick, false, "")
-			if err != nil || !dec.Granted {
+			if err == nil && !dec.Granted {
 				return
 			}
-		} else if !m.arbitrateProcessPresentation(ctx, completion.SessionID, occID, questionledgers.ClaimantAmbientPending, string(watch.ClaimFallbackKick), "", false) {
-			return
 		}
 		m.Guidance.Emit(ctx, completion.SessionID, anchor.ProcessFinished, env)
 	}
@@ -196,49 +193,15 @@ func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, 
 	})
 }
 
-func (m *Service) claimDirectProcessWait(ctx context.Context, sessionID, occID, handle string, fact watch.ProcessCompletionFact) bool {
+func (m *Service) claimDirectProcessWait(ctx context.Context, sessionID, occID, handle string, fact watch.ProcessCompletionFact) {
 	if m.watches == nil {
-		return m.arbitrateProcessPresentation(ctx, sessionID, occID, questionledgers.ClaimantHostPlan, string(watch.ClaimDirectWait), "direct_wait:"+handle, true)
+		return
 	}
-	dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(sessionID), occID, watch.ClaimDirectWait, true, "direct_wait:"+handle)
-	if err != nil || !dec.Granted {
-		return false
-	}
+	dec, _ := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(sessionID), occID, watch.ClaimDirectWait, true, "direct_wait:"+handle)
 	if dec.TransferredKick {
 		m.dropQueuedProcessKick(sessionID, handle)
 	}
 	_, _ = m.watches.RecordProcessCompletion(ctx, sessionID, fact)
-	return true
-}
-
-func (m *Service) arbitrateProcessPresentation(ctx context.Context, sessionID, occID string, kind questionledgers.ClaimantKind, claimantID, receiptID string, markPresented bool) bool {
-	if m.database == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(occID) == "" {
-		return true
-	}
-	tx, err := m.database.BeginTx(ctx, nil)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = tx.Rollback() }()
-	res, err := questionledgers.ArbitratePresentation(
-		ctx,
-		tx,
-		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: strings.TrimSpace(occID)},
-		sessionID,
-		questionledgers.Claimant{Kind: kind, ID: claimantID, ReceiptID: receiptID},
-	)
-	if err != nil || !res.Granted {
-		return false
-	}
-	if markPresented {
-		if err := questionledgers.MarkPresentedTx(ctx, tx, res.ArbitrationID, res.Owner(), receiptID); err != nil {
-			return false
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return false
-	}
-	return true
 }
 
 func (m *Service) dropQueuedProcessKick(sessionID, handle string) {

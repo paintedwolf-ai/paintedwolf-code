@@ -533,7 +533,7 @@ func TestElapsedAndCalendarTimeRelations(t *testing.T) {
 }
 
 func TestCatalogExcludesInternalReadersAndTracksAccounting(t *testing.T) {
-	for _, internal := range []string{"event_log", "worker_decision_log", "worker_results", "worker_result_dispositions", "presentation_arbitrations"} {
+	for _, internal := range []string{"event_log", "worker_decision_log", "worker_results", "worker_result_dispositions"} {
 		if _, ok := recordrelations.Lookup(internal); ok {
 			t.Fatalf("internal reader %q must not appear in agent-public recordrelations catalog", internal)
 		}

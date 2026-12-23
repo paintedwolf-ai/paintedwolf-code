@@ -74,10 +74,9 @@ type Service struct {
 	gateFeedback    *feedback.GateFeedbackCatalog
 	rejectFmt       *guidance.StaticRejectFormatter
 	renderer        *oar.Renderer
-	kicks              *kick.KickEngine
-	anchors            *anchor.Bus
-	onKickAdmitted     func(ctx context.Context, sessionID, kickID, subject, receiptID string)
-	onKickAdmittedErr  func(ctx context.Context, sessionID, kickID, subject, receiptID string, claim kick.PresentationClaim) error
+	kicks           *kick.KickEngine
+	anchors         *anchor.Bus
+	onKickAdmitted  func(ctx context.Context, sessionID, kickID, subject, receiptID string)
 }
 
 func New(sessionStore Sessions, transcriptStore TranscriptStore, transcript Transcript, state CycleState, rounds RoundNotices, closure Closure) *Service {
@@ -90,11 +89,6 @@ func (m *Service) Bind(kicks *kick.KickEngine, anchors *anchor.Bus) {
 func (m *Service) SetKickAdmittedObserver(fn func(ctx context.Context, sessionID, kickID, subject, receiptID string)) {
 	if m != nil {
 		m.onKickAdmitted = fn
-	}
-}
-func (m *Service) SetKickAdmittedWithClaimObserver(fn func(ctx context.Context, sessionID, kickID, subject, receiptID string, claim kick.PresentationClaim) error) {
-	if m != nil {
-		m.onKickAdmittedErr = fn
 	}
 }
 func (m *Service) SetWorkers(workers workeroutcomes.CycleLedger)     { m.workers = workers }

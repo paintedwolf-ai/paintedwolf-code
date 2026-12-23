@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -40,31 +39,8 @@ type DeliveryObservation interface {
 
 type KickOption func(*kickMeta)
 
-// PresentationClaim carries the original fenced presentation arbitration owner
-// through kick staging and durable transcript admission.
-type PresentationClaim struct {
-	ArbitrationID   string
-	OccurrenceKey   string
-	ClaimantKind    string
-	ClaimantID      string
-	ClaimGeneration int64
-}
-
-// PresentationClaimFromReserved converts a fenced presentation reservation into
-// the kick-carried claim passed through admission and acknowledgment.
-func PresentationClaimFromReserved(r questionledgers.ReservedClaim) *PresentationClaim {
-	return &PresentationClaim{
-		ArbitrationID:   r.ArbitrationID,
-		OccurrenceKey:   r.OccurrenceKey,
-		ClaimantKind:    string(r.ClaimantKind),
-		ClaimantID:      r.ClaimantID,
-		ClaimGeneration: r.ClaimGeneration,
-	}
-}
-
 type kickMeta struct {
 	subject               string
-	presentationClaim     PresentationClaim
 	completedAt           *time.Time
 	workerDigest          string
 	evidenceDigest        string
@@ -116,14 +92,6 @@ func WithTemplateTarget() KickOption {
 func WithSubject(subject string) KickOption {
 	return func(m *kickMeta) {
 		m.subject = strings.TrimSpace(subject)
-	}
-}
-
-// WithPresentationClaim attaches the original fenced presentation arbitration
-// ownership to a queued kick so admission settles only the matching claim.
-func WithPresentationClaim(claim PresentationClaim) KickOption {
-	return func(m *kickMeta) {
-		m.presentationClaim = claim
 	}
 }
 
@@ -375,7 +343,6 @@ func WithVars(data map[string]any) KickOption {
 func cloneKickMeta(m kickMeta) kickMeta {
 	out := kickMeta{
 		subject:           m.subject,
-		presentationClaim: m.presentationClaim,
 		workerDigest:      m.workerDigest,
 		evidenceDigest:    m.evidenceDigest,
 		commandCompletion: m.commandCompletion,

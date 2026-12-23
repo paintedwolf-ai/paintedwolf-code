@@ -3,6 +3,7 @@ package coordinator_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -179,11 +180,19 @@ func TestLoopScheduleLegFinished(t *testing.T) {
 	deps.WorkflowSource = loopWorkflowDomains(stubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "implement"},
 	})
-	deps.QueueInform = func(context.Context, string, anchor.ID, anchor.Envelope) { kicked = true }
+	var informed anchor.Envelope
+	deps.QueueInform = func(_ context.Context, _ string, _ anchor.ID, env anchor.Envelope) {
+		kicked = true
+		informed = env
+	}
 	engine.SetDeps(deps)
-	engine.Nudges.NudgeLegFinished(context.Background(), "s1", "leg-1", anchor.Envelope{})
+	engine.Nudges.NudgeLegFinished(context.Background(), "s1", time.Now(), "leg-1")
 	if !kicked {
 		t.Fatal("expected leg finished kick while session busy")
+	}
+	// The kick names the leg so a recall for omitted detail can address it.
+	if got, _ := informed.Vars["leg_id"].(string); got != "leg-1" {
+		t.Fatalf("leg finished envelope leg_id = %q, want leg-1", got)
 	}
 }
 

@@ -247,10 +247,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	l.schedulePendingDrain(ctx, sessionID, false)
 }
 func (l *Nudges) NudgeScanFinished(ctx context.Context, sessionID, scanID string, env anchor.Envelope) {
-	_ = l.NudgeScanFinishedTicket(ctx, sessionID, scanID, env)
-}
-func (l *Nudges) NudgeScanFinishedTicket(ctx context.Context, sessionID, scanID string, env anchor.Envelope) *actionoutcome.Ticket {
-	return l.Nudge(ctx, sessionID, anchor.ScanFinished, anchor.ScanFinished, scanID, env)
+	_ = l.Nudge(ctx, sessionID, anchor.ScanFinished, anchor.ScanFinished, scanID, env)
 }
 func (l *Nudges) NudgeProcessFinished(ctx context.Context, sessionID, handle string, env anchor.Envelope) {
 	_ = l.Nudge(ctx, sessionID, anchor.ProcessFinished, anchor.ProcessFinished, handle, env)
@@ -271,10 +268,17 @@ func (l *Nudges) NudgeWorkerPrerequisiteBlocked(ctx context.Context, sessionID, 
 func (l *Nudges) NudgeWorkerMessage(ctx context.Context, sessionID, jobID string) {
 	_ = l.Nudge(ctx, sessionID, anchor.WorkerMessageReceived, "", jobID, anchor.Envelope{})
 }
-
-// NudgeLegFinished wakes a coordinator with a finished leg.
-func (l *Nudges) NudgeLegFinished(ctx context.Context, parentID, legID string, env anchor.Envelope) *actionoutcome.Ticket {
-	return l.Nudge(ctx, parentID, anchor.LegFinished, anchor.LegFinished, legID, env)
+func (l *Nudges) NudgeLegFinished(ctx context.Context, parentID string, completedAt time.Time, legID string) {
+	env := anchor.Envelope{}
+	if !completedAt.IsZero() {
+		t := completedAt
+		env.CompletedAt = &t
+	}
+	// The kick names the leg so a recall for omitted detail can address it.
+	if id := strings.TrimSpace(legID); id != "" {
+		env.Vars = map[string]any{"leg_id": id}
+	}
+	_ = l.Nudge(ctx, parentID, anchor.LegFinished, anchor.LegFinished, legID, env)
 }
 func (l *Nudges) ClearPending(sessionID string, reason api.WakeReason) {
 	if l == nil {
