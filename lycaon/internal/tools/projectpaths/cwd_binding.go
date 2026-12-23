@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -21,7 +22,7 @@ func (p *ProgramPaths) directoryBinding(ctx context.Context, bound BoundPath) (B
 		return BoundPath{}, nil, err
 	}
 	if !info.IsDir() {
-		return BoundPath{}, nil, &PathError{Code: "COMMAND_OPERAND_INVALID", Operand: bound.Resolved.DisplayPath, Cause: errNotDirectory}
+		return BoundPath{}, nil, &PathError{Code: policycode.CommandOperandInvalid, Operand: bound.Resolved.DisplayPath, Cause: errNotDirectory}
 	}
 	authority, err := authorityAddress(bound.Resolved.Root.Path, file.Name())
 	if err != nil {
@@ -63,17 +64,17 @@ func (p *ProgramPaths) OpenCwd(ctx context.Context) (*os.File, error) {
 // callCwdReject reports the command call's cwd field refusal under its own
 // repair code, keeping the binding refusal's code; cancellation stays a
 // cancellation.
-func callCwdReject(ctx context.Context, code, cwd string, cause error) error {
+func callCwdReject(ctx context.Context, code policycode.Code, cwd string, cause error) error {
 	if ctx.Err() != nil {
 		return cause
 	}
 	data := map[string]any{"cwd": cwd}
 	var binding *toolrejection.ToolReject
 	if errors.As(cause, &binding) {
-		if binding.Code == "PROJECT_HAS_NO_ROOTS" {
+		if binding.Code == policycode.ProjectHasNoRoots {
 			return binding
 		}
-		data["binding_code"] = binding.Code
+		data["binding_code"] = binding.Code.String()
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data}
 }

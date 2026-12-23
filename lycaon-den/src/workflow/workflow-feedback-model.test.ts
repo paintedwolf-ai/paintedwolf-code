@@ -149,8 +149,11 @@ describe("askUserDockMeta", () => {
     expect(askUserDockMeta(pending, entry)).toEqual(entry);
   });
 
-  it("falls back to text meta from the latch prompt", () => {
-    expect(askUserDockMeta({ phase_id: "ask-1", prompt: "Scope?" })).toEqual({
+  it("fails closed when the latch omits response_type", () => {
+    expect(askUserDockMeta({ phase_id: "ask-1", prompt: "Scope?" })).toBeUndefined();
+    expect(
+      askUserDockMeta({ phase_id: "ask-1", prompt: "Scope?", response_type: "text" }),
+    ).toEqual({
       phase_id: "ask-1",
       prompt: "Scope?",
       response_type: "text",

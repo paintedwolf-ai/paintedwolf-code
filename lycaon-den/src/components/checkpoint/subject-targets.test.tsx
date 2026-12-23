@@ -5,6 +5,7 @@ import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixture
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 vi.mock("../../platform/navigation/open-files-surface.ts", () => ({openFilesSurface: vi.fn()}));
 import { ApprovalCard } from "./ApprovalCard.tsx";
+import { allPackageIdentityStatuses } from "../../api/enum-registries.ts";
 
 function destinationSetCheckpoint(hostCount: number): PendingCheckpoint {
   const hosts = Array.from({ length: hostCount }, (_, i) => `host-${i}.example`);
@@ -22,6 +23,25 @@ function destinationSetCheckpoint(hostCount: number): PendingCheckpoint {
         targets: hosts.map((host) => ({ kind: "destination", label: host })),
       },
       presentation: { action: "Use network", tool: "network" },
+    }),
+  };
+}
+
+function packageCheckpoint(identityStatus: string | undefined): PendingCheckpoint {
+  return {
+    checkpointId: "checkpoint-package-identity",
+    sessionId: "session-package",
+    kind: "tool_approval",
+    status: "pending",
+    issuedAt: "2026-08-27T00:00:00Z",
+    tool_approval: toolApprovalFixture({
+      tool: "command",
+      command: "npx create-vite@latest demo",
+      subject: {
+        kind: "package_set",
+        title: "Run downloaded package code",
+        targets: [{ kind: "package", label: "create-vite@6.1.0", identity_status: identityStatus as never }],
+      },
     }),
   };
 }
@@ -60,8 +80,8 @@ describe("set subjects stay answerable", () => {
           targets: [{
             kind: "package",
             label: "create-vite@6.1.0",
+            identity_status: "resolved",
             details: {
-              identity_status: "resolved",
               age_days: 7,
               verified_attestation: true,
               ambient_credentials_removed: true,
@@ -84,6 +104,20 @@ describe("set subjects stay answerable", () => {
       : "Protected reads require approval");
     for (const path of readPaths) expect(target.textContent).toContain(`Approved read access to ${path}`);
     expect(target.textContent).toContain("Network only to registry.npmjs.org");
+  });
+
+  it("states each declared identity status apart and an undeclared one as unknown", () => {
+    const line = (status: string | undefined) => {
+      const view = renderCard(packageCheckpoint(status));
+      const text = view.getByTestId("approval-target-0").textContent ?? "";
+      view.unmount();
+      return text;
+    };
+    const declared = allPackageIdentityStatuses().map(line);
+    const unknown = line(undefined);
+    expect(new Set(declared).size).toBe(declared.length);
+    expect(declared).not.toContain(unknown);
+    expect(line("future_status")).toBe(unknown);
   });
 
   it("opens the complete long set in Files while keeping decision controls local", () => {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -22,7 +23,7 @@ func TestYqStreamLimitsAndCancellation(t *testing.T) {
 		}
 		if source == "abcd" {
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != "JQ_INPUT_TOO_LARGE" {
+			if reject == nil || reject.Code != policycode.JqInputTooLarge {
 				t.Fatalf("over-limit stream error=%v", err)
 			}
 		}

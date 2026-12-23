@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -42,7 +43,7 @@ func TestBindArm_WrongPathDoesNotBind(t *testing.T) {
 		},
 	}
 	eval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{}, "implement_synthesis", report, guidance.CloseoutEvidence{Ledger: ev})
-	if eval.Code != guidance.SynthHandleNotInLegsCode {
+	if eval.Code != policycode.SynthHandleNotInLegs.String() {
 		t.Fatalf("eval.Code = %q, want reject for a wrong-path citation", eval.Code)
 	}
 }

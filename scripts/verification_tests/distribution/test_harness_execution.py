@@ -1,5 +1,6 @@
 """Preserved harness fixtures survive repeated process lifetimes."""
 
+from contextlib import ExitStack
 import json
 import os
 import shlex
@@ -104,6 +105,8 @@ class HarnessRuntimeTest(unittest.TestCase):
                         LYCAON_E2E_TOKEN="fixture", FIXTURE_BINARY=str(self.binary),
                         FIXTURE_BROWSER_RECORD=str(browser_record))
         self.states = []
+        self.ports = ExitStack()
+        self.addCleanup(self.ports.close)
         self.addCleanup(self.stop_states)
 
     def write_binary(self, value):
@@ -117,13 +120,14 @@ class HarnessRuntimeTest(unittest.TestCase):
     def new_state(self):
         state = self.root / f"state café {len(self.states)}"
         state.mkdir()
-        with socket.socket() as port:
-            port.bind(("127.0.0.1", 0))
-            addr = f"127.0.0.1:{port.getsockname()[1]}"
+        # The marker-only fixture never listens. Reserve its address across restarts.
+        port = self.ports.enter_context(socket.socket())
+        port.bind(("127.0.0.1", 0))
+        addr = f"127.0.0.1:{port.getsockname()[1]}"
         env = dict(self.env, LYCAON_E2E_STATE_DIR=str(state), LYCAON_E2E_ADDR=addr,
                    LYCAON_E2E_API_URL=f"http://{addr}")
         self.states.append(env)
-        return state, env
+        return state, env, port
 
     def run_script(self, name, env, *args):
         return subprocess.run(["bash", str(self.scripts / name), *args], env=env,
@@ -134,7 +138,7 @@ class HarnessRuntimeTest(unittest.TestCase):
             self.run_script("e2e-sidecar-stop.sh", env)
 
     def start(self):
-        state, env = self.new_state()
+        state, env, _ = self.new_state()
         result = self.run_script("e2e-sidecar-bg.sh", env)
         self.assertEqual(result.returncode, 0, result.stderr)
         return state, env
@@ -171,8 +175,25 @@ class HarnessRuntimeTest(unittest.TestCase):
         self.assertEqual((first / "started-runtime").read_text(), "original")
         self.assertEqual((second / "started-runtime").read_text(), "second")
 
+    def test_foreign_listener_blocks_initial_launch_and_prepared_reuse(self):
+        state, env, port = self.new_state()
+        port.listen()
+        result = self.run_script("e2e-sidecar-bg.sh", env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((state / "builds").exists())
+        self.assertFalse((state / "sidecar.pid").exists())
+        self.assertEqual(self.run_script("e2e-sidecar-build.sh", env).returncode, 0)
+        result = self.run_script("e2e-sidecar-bg.sh", env, "--reuse-built")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((state / "started-runtime").exists())
+        self.assertFalse((state / "sidecar.pid").exists())
+        with socket.create_connection(port.getsockname()) as client:
+            peer, address = port.accept()
+            with peer:
+                self.assertEqual(address, client.getsockname())
+
     def test_reuse_without_prepared_runtime_refuses_to_build(self):
-        state, env = self.new_state()
+        state, env, _ = self.new_state()
         result = self.run_script("e2e-sidecar-bg.sh", env, "--reuse-built")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((state / "builds").exists())

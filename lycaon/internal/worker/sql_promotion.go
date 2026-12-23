@@ -16,6 +16,9 @@ import (
 
 // SetMergeStatus records coordinator merge state for a worker branch.
 func (s *SQLStore) SetMergeStatus(ctx context.Context, jobID string, status api.WorkerMergeStatus) error {
+	if err := api.ValidateWorkerMergeStatus(status); err != nil {
+		return err
+	}
 	jobID = strings.TrimSpace(jobID)
 	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
 		n, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
@@ -36,6 +39,9 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
 		seen := make(map[string]struct{}, len(updates))
 		for _, update := range updates {
+			if err := api.ValidateWorkerMergeStatus(update.Status); err != nil {
+				return err
+			}
 			jobID := strings.TrimSpace(update.JobID)
 			if jobID == "" {
 				return fmt.Errorf("merge status job id required")
@@ -96,6 +102,53 @@ func (s *SQLStore) LaterRounds(ctx context.Context, jobID string) ([]string, boo
 		return nil, false, err
 	}
 	return pending, running > 0, nil
+}
+
+// RejectedCheckpointAncestor reports whether checkpointID belongs to a rejected
+// or orphaned result in sessionID, returning its job ID when so.
+func (s *SQLStore) RejectedCheckpointAncestor(ctx context.Context, sessionID, checkpointID string) (string, bool, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	checkpointID = strings.TrimSpace(checkpointID)
+	if sessionID == "" || checkpointID == "" || s == nil || s.queries == nil {
+		return "", false, nil
+	}
+	workers, err := s.queries.ListSessionWorkers(ctx, sessionID)
+	if err != nil {
+		return "", false, err
+	}
+	for _, w := range workers {
+		rounds, err := s.queries.ListWorkerRounds(ctx, w.ID)
+		if err != nil {
+			return "", false, err
+		}
+		for _, r := range rounds {
+			if strings.TrimSpace(r.CheckpointID) != checkpointID {
+				continue
+			}
+			job, err := s.queries.GetWorkerJob(ctx, r.JobID)
+			if err != nil {
+				if db.IsNoRows(err) {
+					continue
+				}
+				return "", false, err
+			}
+			status := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(job.MergeStatus)))
+			if status == api.WorkerMergeStatusRejected || status == api.WorkerMergeStatusOrphaned {
+				return r.JobID, true, nil
+			}
+			disps, err := s.queries.ListWorkerResultDispositions(ctx, w.ID)
+			if err != nil {
+				return "", false, err
+			}
+			resultID := strings.TrimSpace(r.ResultID)
+			for _, d := range disps {
+				if strings.TrimSpace(d.ResultID) == resultID && strings.TrimSpace(d.ChangeState) == "rejected" {
+					return r.JobID, true, nil
+				}
+			}
+		}
+	}
+	return "", false, nil
 }
 
 // CommitPromotion finalizes one landed promotion under its lease.
@@ -233,6 +286,9 @@ func (s *SQLStore) CommitPromotion(ctx context.Context, jobID, claimToken string
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	if commit.CarriedJobs != nil && len(ancestors) > 0 {
+		*commit.CarriedJobs = append([]string(nil), ancestors...)
+	}
 	s.notify()
 	delivery.DeliverCommitted()
 	return nil
@@ -264,7 +320,7 @@ func validatePromotionCommit(jobID string, commit PromotionCommit) error {
 			return fmt.Errorf("duplicate promotion child overlay %s", childID)
 		}
 		childIDs[childID] = struct{}{}
-		if update.Status != api.WorkerMergeStatusPending && update.Status != api.WorkerMergeStatusRebasing {
+		if !update.Status.IsUnclaimed() {
 			return fmt.Errorf("invalid promotion child status %q", update.Status)
 		}
 	}
@@ -276,9 +332,9 @@ func mergeStatusTerminal(status api.WorkerMergeStatus) bool {
 	case api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected,
 		api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusAborted:
 		return true
-	default:
-		return false
+	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing:
 	}
+	return false
 }
 
 // disposeWorkerRound records on a worker round's result what a merge status
@@ -298,8 +354,10 @@ func disposeWorkerRound(ctx context.Context, q *db.Queries, jobID string, status
 		params.ChangeState, params.AccountedAt = "rejected", now
 	case api.WorkerMergeStatusOrphaned:
 		params.ChangeState = "rejected"
-	default:
+	case api.WorkerMergeStatusAborted, api.WorkerMergeStatusApplying, api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing, "":
 		return nil
+	default:
+		return fmt.Errorf("unknown worker merge status %q", status)
 	}
 	_, err := q.DisposeWorkerResultsByJob(ctx, params)
 	return err

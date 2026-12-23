@@ -5,7 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import sys
 import tarfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from release_distribution_contract.platforms import supported_platforms
 
 LIMITS = Path(__file__).resolve().parents[2] / "packaging/update-limits.json"
 
@@ -28,6 +32,8 @@ def check(artifact: Path, version: str, platform: str, limits_path: Path = LIMIT
     limits = json.loads(limits_path.read_text())
     if limits["format_version"] != 1:
         raise ValueError("unsupported updater limits")
+    if platform not in supported_platforms():
+        raise ValueError("unknown release platform")
     if artifact.stat().st_size > limits["max_download_bytes"]:
         raise ValueError("updater artifact exceeds the client download limit")
     if not artifact.name.endswith(".tar.gz"):
@@ -64,7 +70,7 @@ def check(artifact: Path, version: str, platform: str, limits_path: Path = LIMIT
             size += member.size
             if size > limits["max_expanded_bytes"] or len(seen) > limits["max_archive_entries"]:
                 raise ValueError("updater artifact exceeds the client expansion limit")
-    if platform.startswith("darwin-") and product_versions != [version]:
+    if supported_platforms()[platform]["goos"] == "darwin" and product_versions != [version]:
         raise ValueError("updater bundle product version does not match the release")
 
 

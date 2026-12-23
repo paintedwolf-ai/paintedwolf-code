@@ -23,6 +23,13 @@ const (
 	ClaimUnresolvedSettlement ClaimKind = "unresolved_settlement"
 )
 
+// ReleasedWithWorkerResult reports whether releasing a worker's result drops
+// its claims of this kind. Promotion and unresolved-settlement claims outlive
+// that release, as does any kind not named here.
+func (k ClaimKind) ReleasedWithWorkerResult() bool {
+	return k == ClaimActiveView || k == ClaimCheckpoint || k == ClaimStackedChild
+}
+
 // RetentionClaim pins checkpoint manifests, parent chains, blobs, and private Git objects.
 type RetentionClaim struct {
 	FormatVersion int       `json:"format_version"`
@@ -209,13 +216,17 @@ func evictDisposableWorkingMaterial(ctx context.Context, c *Coordinator, workerI
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
 	}
-	if hasUnsealedMutationsBeyondCheckpoint(backingDir, manifest) {
+	if hasUnsealedMutationsBeyondCheckpoint(c, backingDir, manifest) {
 		return nil, fmt.Errorf("%w: backing dir has unsealed mutations beyond %s", ErrEvictUnsealedWorkRefused, manifest.CheckpointID)
 	}
 
 	var reclaimed int64
 	var removed []string
-	for _, sub := range []string{"working", "bases"} {
+	storage := []string{"working", "bases"}
+	if backingDir == "" {
+		storage = nil
+	}
+	for _, sub := range storage {
 		target := filepath.Join(backingDir, sub)
 		reclaimed += dirSizeBytes(target)
 		if err := clearDirEntries(target); err != nil {

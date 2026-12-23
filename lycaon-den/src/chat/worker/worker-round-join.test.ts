@@ -17,10 +17,10 @@ const rounds: WorkerHistoryRound[] = [
   { ordinal: 3, worker_id: "job-3", brief: "Replaced charter", instruction_first_seq: 5, instruction_last_seq: 5, created_at: AT },
 ];
 const messages: WorkerHistoryMessage[] = [
-  { seq: 1, sender_role: "worker", body: "A note", delivered: true, created_at: AT },
-  { seq: 2, sender_role: "coordinator", round_ordinal: 2, body: "Second round", delivered: true, created_at: AT },
-  { seq: 3, sender_role: "coordinator", round_ordinal: 2, body: "and its follow-up", delivered: true, created_at: AT },
-  { seq: 4, sender_role: "worker", body: "Another note", delivered: true, created_at: AT },
+  { seq: 1, sender_role: "worker", body: "A note", read: true, read_state: "read", read_at: AT, created_at: AT },
+  { seq: 2, sender_role: "coordinator", round_ordinal: 2, body: "Second round", read: true, read_state: "read", read_at: AT, created_at: AT },
+  { seq: 3, sender_role: "coordinator", round_ordinal: 2, body: "and its follow-up", read: true, read_state: "read", read_at: AT, created_at: AT },
+  { seq: 4, sender_role: "worker", body: "Another note", read: true, read_state: "read", read_at: AT, created_at: AT },
 ];
 const jobIds = ["job-1", "job-2", "job-3"];
 
@@ -63,25 +63,5 @@ describe("workerRoundJoin", () => {
     expect(join.assignmentText("job-bare")).toBeUndefined();
     expect(join.assignmentText("job-unloaded")).toBeUndefined();
     expect(join.assignmentText(undefined)).toBeUndefined();
-  });
-
-  it("derives round start and next-round labels from started_by, next_round, and next_refused", () => {
-    const join = workerRoundJoin({
-      rounds: [
-        { ordinal: 1, worker_id: "job-1", started_by: "dispatch", next_round: 2, brief: charter, created_at: AT },
-        { ordinal: 2, worker_id: "job-2", started_by: "continuation", next_refused: "results_waiting", brief: charter, created_at: AT },
-        { ordinal: 3, worker_id: "job-3", started_by: "instruction", brief: charter, created_at: AT },
-      ],
-      messages,
-    });
-    expect(join.roundStartedBy("job-1")).toBe("dispatch");
-    expect(join.roundStartedBy("job-2")).toBe("continuation");
-    expect(join.roundStartedBy("job-3")).toBe("instruction");
-    expect(join.roundStartedBy("missing")).toBeUndefined();
-
-    expect(join.roundNextLabel("job-1")).toBe("Continued in round 2");
-    expect(join.roundNextLabel("job-2")).toBe("Stopped: results waiting");
-    expect(join.roundNextLabel("job-3")).toBeUndefined();
-    expect(join.roundNextLabel("missing")).toBeUndefined();
   });
 });

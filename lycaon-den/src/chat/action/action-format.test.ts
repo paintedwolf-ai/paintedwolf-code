@@ -5,7 +5,6 @@ import { formatActionRow, formatFact } from "./action-format.ts";
 describe("action-format worker facts and outcomes", () => {
   it.each([
     ["started", "Started"],
-    ["applied", "Applied"],
     ["queued", "Queued"],
     ["complete", "Finished"],
     ["partial", "Partly finished"],

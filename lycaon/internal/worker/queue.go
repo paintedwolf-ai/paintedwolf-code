@@ -59,6 +59,9 @@ type WorkerQueue interface {
 	// ReleaseAdmitted makes a job enqueued held claimable once its worker
 	// round is recorded.
 	ReleaseAdmitted(ctx context.Context, id string) error
+	// WithdrawUnadmitted ends a job whose worker round was refused, without an
+	// outcome of its own.
+	WithdrawUnadmitted(ctx context.Context, id string) error
 	List(ctx context.Context, projectID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error)
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
@@ -128,13 +131,8 @@ func filterLiveOverlays(tasks []api.WorkerTask) []api.WorkerTask {
 		if strings.TrimSpace(task.WorkspaceRoot) == "" && task.Status == api.WorkerStatusComplete {
 			continue
 		}
-		switch task.MergeStatus {
-		case api.WorkerMergeStatusMerged,
-			api.WorkerMergeStatusOrphaned,
-			api.WorkerMergeStatusRejected,
-			api.WorkerMergeStatusAborted:
+		if task.MergeStatus != "" && !task.MergeStatus.IsInFlight() {
 			continue
-		case api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
 		}
 		out = append(out, task)
 	}

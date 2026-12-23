@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"time"
 
@@ -47,6 +48,19 @@ func (s *Store) HandoffDerivedCommand(
 		WaitCondition: receipt.WaitCondition,
 		OutputCursor:  max(0, outputCursor),
 	}, nil
+}
+
+// DerivedCommandHandoffBound is the widest handoff HandoffDerivedCommand can
+// return for commandHandle, so a result can reserve its room before the watch
+// is registered.
+func DerivedCommandHandoffBound(commandHandle string, outputCursor int64) DerivedCommandHandoff {
+	handle := watchHandle(math.MaxInt)
+	return DerivedCommandHandoff{
+		Handle:        strings.TrimSpace(commandHandle),
+		WatchHandle:   handle,
+		WaitCondition: watchMatchCondition(handle),
+		OutputCursor:  max(0, outputCursor),
+	}
 }
 
 // ReconcileShellJoin reconciles a shell wait join against presentation claims and any derived watch

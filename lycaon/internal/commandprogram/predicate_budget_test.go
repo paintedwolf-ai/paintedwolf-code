@@ -76,7 +76,7 @@ func TestPredicateWorkingMemoryRefusalCannotBecomeFalse(t *testing.T) {
 	var limit *toolcontract.ProgramMemoryLimitError
 	exhausted := predicateMemory(t, 1)
 	_, err := (PredicateRuntime{Memory: exhausted}).TestBuiltin(t.Context(), fixtureInvocation(), "test", []string{"x"})
-	if !errors.As(err, &limit) || limit.Account != "working" {
+	if !errors.As(err, &limit) || limit.LimitID != "evaluation_memory_bytes" {
 		t.Fatalf("argv allocation refusal lost %v", err)
 	}
 	_, err = (NativePredicatePatterns{Memory: exhausted}).MatchPredicate(t.Context(), "ere", "a", PredicateValue{{Value: "a"}})

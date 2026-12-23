@@ -209,15 +209,7 @@ func BuildAssessmentSummary(assessmentID string, scans []api.CodeScan) *api.Boar
 }
 
 func aggregateAssessmentStatus(statuses map[api.CodeScanStatus]bool) api.CodeScanStatus {
-	for _, status := range []api.CodeScanStatus{
-		api.CodeScanStatusRunning,
-		api.CodeScanStatusPending,
-		api.CodeScanStatusFailed,
-		api.CodeScanStatusTimedOut,
-		api.CodeScanStatusCanceled,
-		api.CodeScanStatusSuperseded,
-		api.CodeScanStatusComplete,
-	} {
+	for _, status := range api.CodeScanStatusByAssessmentPriority() {
 		if statuses[status] {
 			return status
 		}
@@ -245,6 +237,7 @@ func coverageRank(status api.ScanCoverageStatus) int {
 		return 2
 	case api.ScanCoverageComplete:
 		return 3
+	default:
+		return -1
 	}
-	return 3
 }

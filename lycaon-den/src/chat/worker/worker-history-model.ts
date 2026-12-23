@@ -1,8 +1,9 @@
 import type {
   WorkerHistoryMessage,
   WorkerHistoryRound,
-  WorkerInstructionStatus,
+  WorkerMessageReadState,
   WorkerMessageSenderRole,
+  WorkerReplyState,
   WorkerRoundNextRefused,
   WorkerRoundStartedBy,
 } from "../../api/types.ts";
@@ -10,6 +11,12 @@ import {
   workerDispositionPresentation,
   type WorkerDispositionBadge,
 } from "./worker-state-presentation.ts";
+import {
+  WORKER_MESSAGE_READ_STATE,
+  WORKER_MESSAGE_SENDER_ROLE,
+  WORKER_REPLY_STATE,
+  WORKER_ROUND_STARTED_BY,
+} from "../../api/vocab.generated.ts";
 
 export const WORKER_HISTORY_PAGE_LIMIT = 20;
 
@@ -24,58 +31,37 @@ export function workerHistorySectionId(workerId: string): string {
 
 export function workerHistorySenderLabel(role: WorkerMessageSenderRole): string {
   switch (role) {
-    case "coordinator":
+    case WORKER_MESSAGE_SENDER_ROLE.COORDINATOR:
       return "Coordinator";
-    case "worker":
+    case WORKER_MESSAGE_SENDER_ROLE.WORKER:
       return "Worker";
-    case "person":
+    case WORKER_MESSAGE_SENDER_ROLE.PERSON:
       return "You";
-    case "host":
+    case WORKER_MESSAGE_SENDER_ROLE.HOST:
       return "Host";
   }
 }
 
-export function workerInstructionStatusLabel(status: WorkerInstructionStatus): string | undefined {
-  switch (status) {
-    case "applied":
-      return "Applied";
-    case "queued":
-      return "Queued";
-    default:
-      return undefined;
+export function workerMessageReadStateLabel(state: WorkerMessageReadState): string {
+  switch (state) {
+    case WORKER_MESSAGE_READ_STATE.READ:
+      return "Read";
+    case WORKER_MESSAGE_READ_STATE.UNREAD:
+      return "Unread";
+    case WORKER_MESSAGE_READ_STATE.BLOCKED:
+      return "Could not be shown";
   }
 }
 
-export function workerRoundStartedByLabel(
-  startedBy: WorkerRoundStartedBy | undefined,
-): string | undefined {
-  return startedBy === "continuation" ? "Continuation" : undefined;
-}
-
-const NEXT_REFUSED_LABELS: Readonly<Record<WorkerRoundNextRefused, string>> = {
-  spend_limit: "Stopped: spend limit reached",
-  workflow_stopped: "Stopped: workflow stopped",
-  approval_withdrawn: "Stopped: approval withdrawn",
-  results_waiting: "Stopped: results waiting",
-  result_unsealed: "Stopped: result unsealed",
-  write_overlap: "Stopped: write overlap",
-  coordination_denied: "Stopped: coordination denied",
-};
-
-export function workerRoundNextRefusedLabel(reason: WorkerRoundNextRefused): string {
-  return NEXT_REFUSED_LABELS[reason] ?? "Stopped";
-}
-
-export function workerRoundNextLabel(
-  round: Pick<WorkerHistoryRound, "next_round" | "next_refused">,
-): string | undefined {
-  if (round.next_round != null && round.next_round >= 2) {
-    return `Continued in round ${round.next_round}`;
+export function workerReplyStateLabel(state: WorkerReplyState): string {
+  switch (state) {
+    case WORKER_REPLY_STATE.WAITING:
+      return "Waiting for a reply";
+    case WORKER_REPLY_STATE.ANSWERED:
+      return "Answered";
+    case WORKER_REPLY_STATE.ENDED:
+      return "Closed without a reply";
   }
-  if (round.next_refused) {
-    return workerRoundNextRefusedLabel(round.next_refused);
-  }
-  return undefined;
 }
 
 export function mergeWorkerHistoryMessages(
@@ -100,6 +86,29 @@ export function mergeWorkerHistoryRounds(
 
 export function workerRoundDisposition(round: WorkerHistoryRound): WorkerDispositionBadge | undefined {
   return workerDispositionPresentation(round);
+}
+
+/** Names a round the worker started by itself; the coordinator's own rounds carry no label. */
+export function workerRoundStartedByLabel(startedBy: WorkerRoundStartedBy | undefined): string | undefined {
+  return startedBy === WORKER_ROUND_STARTED_BY.CONTINUATION ? "Continuation" : undefined;
+}
+
+const NEXT_REFUSED_LABELS: Readonly<Record<WorkerRoundNextRefused, string>> = {
+  spend_limit: "Stopped: spend limit reached",
+  workflow_stopped: "Stopped: workflow stopped",
+  approval_withdrawn: "Stopped: approval withdrawn",
+  results_waiting: "Stopped: results waiting",
+  result_unsealed: "Stopped: changes could not be saved as a result",
+  write_overlap: "Stopped: another worker is writing the same files",
+};
+
+/** What followed a settled round, as recorded when it settled. A refusal this build does not know is still a stop. */
+export function workerRoundNextLabel(
+  round: Pick<WorkerHistoryRound, "next_round" | "next_refused">,
+): string | undefined {
+  if (round.next_round) return `Continued in round ${round.next_round}`;
+  if (round.next_refused) return NEXT_REFUSED_LABELS[round.next_refused] ?? "Stopped";
+  return undefined;
 }
 
 export function resolveHistoryFocusElement(

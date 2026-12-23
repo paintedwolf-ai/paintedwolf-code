@@ -112,7 +112,7 @@ func TestEmittedKickRendersConsistentlyAcrossSessions(t *testing.T) {
 			id:   anchor.GateBlocked,
 			live: kick.CoordinatorKickRenderContext{
 				FailedLeaves: []string{"gate.evidence"},
-				GateObligations: []kick.GateObligation{{
+				GateObligations: []prompts.GateObligation{{
 					ID: "gate.evidence", Purpose: "prove", Satisfy: []string{"x"}, Missing: []string{"x"},
 				}},
 			},
@@ -224,13 +224,10 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		// The worker message page counts the messages it carries.
 		"message_count": true,
 		// The worker round frame names its round, what it carries and, on a
-		// later round, its starting point, bounds, and earlier results.
+		// later round, its starting point, bounds, earlier results and running subscriptions.
 		"round": true, "started_by": true, "has_brief": true, "instruction_count": true,
 		"workspace": true, "prior_change": true, "earlier_results": true,
-		"results_ahead": true, "unhandled_results": true, "next_result_reaches_limit": true,
-		// The worker continuation entry carries the standing brief, delivered
-		// result handle, and opening instructions.
-		"brief": true, "delivered_result": true, "inst": true,
+		"results_ahead": true, "unhandled_results": true, "next_result_reaches_limit": true, "carried_subscriptions": true, "handle": true,
 	}
 	entries, err := config.List(config.PlatformGuidance)
 	testutil.FailErr(t, "readdir kicks", err)

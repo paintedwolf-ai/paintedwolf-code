@@ -23,12 +23,13 @@ const requestTimeout = 30 * time.Second
 // once and re-checks the caller's liveness on every request.
 type Client struct {
 	path string
+	dial func(path string) (net.Conn, error)
 	mu   sync.Mutex
 	conn net.Conn
 }
 
 // NewClient returns a client for the socket at path.
-func NewClient(path string) *Client { return &Client{path: path} }
+func NewClient(path string) *Client { return &Client{path: path, dial: dial} }
 
 // Do sends one request and returns the service's response. Transport
 // failures are errors; refusals and other non-ok statuses are responses.
@@ -46,7 +47,7 @@ func (c *Client) Do(req Request) (Response, error) {
 func (c *Client) exchange(req Request) (Response, error) {
 	fresh := false
 	if c.conn == nil {
-		conn, err := dial(c.path)
+		conn, err := c.dial(c.path)
 		if err != nil {
 			return Response{}, err
 		}
@@ -54,9 +55,18 @@ func (c *Client) exchange(req Request) (Response, error) {
 	}
 	_ = c.conn.SetDeadline(time.Now().Add(requestTimeout))
 	var resp Response
-	err := WriteFrame(c.conn, req)
-	if err == nil {
-		err = ReadFrame(c.conn, &resp)
+	writeErr := WriteFrame(c.conn, req)
+	// A refused caller is answered and closed before its request is read, so
+	// the write can fail after the refusal was delivered. The delivered
+	// response stays authoritative over the write failure.
+	err := ReadFrame(c.conn, &resp)
+	if writeErr != nil {
+		if err == nil {
+			_ = c.conn.Close()
+			c.conn = nil
+			return resp, nil
+		}
+		err = writeErr
 	}
 	if err != nil {
 		_ = c.conn.Close()

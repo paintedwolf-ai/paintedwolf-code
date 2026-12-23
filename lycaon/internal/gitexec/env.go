@@ -13,6 +13,21 @@ import (
 	"github.com/lycaon/lycaon/internal/gitengine"
 )
 
+// queryEnv isolates Git configuration and suppresses interactive prompts.
+func queryEnv() []string {
+	return []string{
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_SYSTEM=/dev/null",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_PAGER=cat",
+	}
+}
+
+func noAskpassEnv() []string {
+	return append(queryEnv(), "GIT_ASKPASS=", "SSH_ASKPASS=")
+}
+
 // buildEnv returns final environment overrides.
 func (e execution) buildEnv(ctx context.Context, bin string, opts Opts, includeSigningAgent bool) ([]string, error) {
 	hooksDir, err := e.emptyHooksDir()
@@ -23,19 +38,12 @@ func (e execution) buildEnv(ctx context.Context, bin string, opts Opts, includeS
 	if err != nil {
 		return nil, err
 	}
-	extras := []string{
-		"GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_CONFIG_SYSTEM=/dev/null",
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_TERMINAL_PROMPT=0",
-		"GIT_ASKPASS=",
-		"SSH_ASKPASS=",
-		"GIT_PAGER=cat",
+	extras := append(noAskpassEnv(),
 		"GIT_FLUSH=1",
 		"GIT_OPTIONAL_LOCKS=0",
 		// Reuse the empty hooks directory as an empty template source.
-		"GIT_TEMPLATE_DIR=" + hooksDir,
-	}
+		"GIT_TEMPLATE_DIR="+hooksDir,
+	)
 	if opts.IndexFile != "" {
 		if !filepath.IsAbs(opts.IndexFile) || strings.ContainsRune(opts.IndexFile, 0) {
 			return nil, fmt.Errorf("scratch index must be an absolute path")

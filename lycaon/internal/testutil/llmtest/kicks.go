@@ -4,13 +4,15 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // KickDrivenMock selects responses from the latest host kick.
 type KickDrivenMock struct {
-	cfg KickDrivenConfig
+	handlers map[anchor.ID]KickHandler
+	fallback KickHandler
 }
 
 // KickDrivenConfig maps detected kicks to handlers; unhandled kicks use Fallback.
@@ -36,13 +38,29 @@ type Snapshot struct {
 	LastWorkerSummary string
 	// Durable identity lets fixtures consume each worker outcome once across wake types.
 	LastWorkerJobID string
-	// KickID identifies the latest rendered fixture kick.
-	KickID string
+	// KickID identifies the latest host kick from structured message metadata.
+	KickID anchor.ID
 }
 
 // NewKickDrivenMock builds a kick-driven mock client.
 func NewKickDrivenMock(cfg KickDrivenConfig) *KickDrivenMock {
-	return &KickDrivenMock{cfg: cfg}
+	handlers := make(map[anchor.ID]KickHandler, 6)
+	for _, entry := range []struct {
+		id      anchor.ID
+		handler KickHandler
+	}{
+		{anchor.PhaseAdvanced, cfg.OnPhaseAdvanced},
+		{anchor.LegFinished, cfg.OnLegFinished},
+		{anchor.WorkerTaskFinished, cfg.OnWorkerTaskFinished},
+		{anchor.GateBlocked, cfg.OnGateBlocked},
+		{anchor.FeedbackPending, cfg.OnFeedbackPending},
+		{anchor.ComposeDone, cfg.OnComposeDone},
+	} {
+		if entry.handler != nil {
+			handlers[entry.id] = entry.handler
+		}
+	}
+	return &KickDrivenMock{handlers: handlers, fallback: cfg.Fallback}
 }
 
 // Complete dispatches to the configured handler for the detected kick.
@@ -78,37 +96,14 @@ func (m *KickDrivenMock) Stream(ctx context.Context, req modelcall.CompletionReq
 	return ch, nil
 }
 
-func (m *KickDrivenMock) selectHandler(kickID string) KickHandler {
-	switch kickID {
-	case "phase-advanced":
-		if m.cfg.OnPhaseAdvanced != nil {
-			return m.cfg.OnPhaseAdvanced
-		}
-	case "leg-finished":
-		if m.cfg.OnLegFinished != nil {
-			return m.cfg.OnLegFinished
-		}
-	case "worker-task-finished":
-		if m.cfg.OnWorkerTaskFinished != nil {
-			return m.cfg.OnWorkerTaskFinished
-		}
-	case "gate-blocked":
-		if m.cfg.OnGateBlocked != nil {
-			return m.cfg.OnGateBlocked
-		}
-	case "feedback-pending":
-		if m.cfg.OnFeedbackPending != nil {
-			return m.cfg.OnFeedbackPending
-		}
-	case "compose-done":
-		if m.cfg.OnComposeDone != nil {
-			return m.cfg.OnComposeDone
-		}
+func (m *KickDrivenMock) selectHandler(kickID anchor.ID) KickHandler {
+	if handler, ok := m.handlers[kickID]; ok && handler != nil {
+		return handler
 	}
-	return m.cfg.Fallback
+	return m.fallback
 }
 
-// The snapshot retains the latest summary, user message, and rendered kick.
+// The snapshot retains the latest summary, user message, and structured host kick.
 func buildSnapshot(messages []api.Message) Snapshot {
 	snap := Snapshot{}
 	for i := len(messages) - 1; i >= 0; i-- {
@@ -120,35 +115,12 @@ func buildSnapshot(messages []api.Message) Snapshot {
 		if snap.LastUserMessage == "" && msg.Role == api.MessageRoleUser {
 			snap.LastUserMessage = msg.Content
 		}
-		if snap.KickID == "" {
-			snap.KickID = detectKickID(msg.Content)
+		if snap.KickID == "" && msg.Kind == api.MessageKindHostKick && msg.HostSignalID != "" {
+			snap.KickID = anchor.ID(strings.TrimSpace(msg.HostSignalID))
 		}
 		if snap.KickID != "" && snap.LastWorkerJobID != "" && snap.LastUserMessage != "" {
 			break
 		}
 	}
 	return snap
-}
-
-// Fixture kicks use their rendered template prefixes.
-func detectKickID(body string) string {
-	t := strings.TrimSpace(body)
-	switch {
-	case strings.HasPrefix(t, "Phase advanced"):
-		return "phase-advanced"
-	case strings.HasPrefix(t, "Leg finished"):
-		return "leg-finished"
-	case strings.HasPrefix(t, "Worker task finished"):
-		return "worker-task-finished"
-	case strings.HasPrefix(t, "Gate blocked"):
-		return "gate-blocked"
-	case strings.HasPrefix(t, "User feedback is pending"):
-		return "feedback-pending"
-	case strings.HasPrefix(t, "Compose succeeded"):
-		return "compose-done"
-	case strings.HasPrefix(t, "Security scan finished"):
-		return "scan-finished"
-	default:
-		return ""
-	}
 }

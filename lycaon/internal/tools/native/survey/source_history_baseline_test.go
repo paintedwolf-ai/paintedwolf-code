@@ -139,7 +139,7 @@ func TestSourceHistoryDiffACDF08RealComparisonClassifiesEachSide(t *testing.T) {
 		for name, call := range calls(h, "a.bin") {
 			_, err := h.diff(call)
 			reject := expectReject(t, err, "SOURCE_VERSION_UNAVAILABLE")
-			if reject.Data["side"] != "version" || reject.Data["state"] != string(sourceledger.ContentUnresolved) {
+			if reject.Data["side"] != "version" || reject.Data["state"] != string(api.SourceContentAvailabilityUnresolved) {
 				t.Fatalf("%s reject = %v", name, reject.Data)
 			}
 		}
@@ -158,7 +158,7 @@ func TestSourceHistoryDiffACDF08RealComparisonClassifiesEachSide(t *testing.T) {
 		for name, call := range calls(h, "big.bin") {
 			_, err := h.diff(call)
 			reject := expectReject(t, err, "SOURCE_VERSION_UNAVAILABLE")
-			if reject.Data["side"] != "version" || reject.Data["state"] != string(sourceledger.ContentNotCaptured) {
+			if reject.Data["side"] != "version" || reject.Data["state"] != string(api.SourceContentAvailabilityNotCaptured) {
 				t.Fatalf("%s reject = %v", name, reject.Data)
 			}
 		}
@@ -178,12 +178,12 @@ func TestSourceHistoryDiffACDF08RealComparisonClassifiesEachSide(t *testing.T) {
 		}))
 		_, err := h.diff(map[string]any{"path": "a.go"})
 		reject := expectReject(t, err, "SOURCE_VERSION_UNAVAILABLE")
-		if reject.Data["state"] != string(sourceledger.ContentUnavailable) || reject.Data["side"] != "version" {
+		if reject.Data["state"] != string(api.SourceContentAvailabilityUnavailable) || reject.Data["side"] != "version" {
 			t.Fatalf("reject = %v, want the head's bytes reported first", reject.Data)
 		}
 		_, err = h.diff(map[string]any{"path": "a.go", "version_id": baseline})
 		reject = expectReject(t, err, "SOURCE_VERSION_UNAVAILABLE")
-		if reject.Data["state"] != string(sourceledger.ContentUnavailable) {
+		if reject.Data["state"] != string(api.SourceContentAvailabilityUnavailable) {
 			t.Fatalf("explicit reject = %v", reject.Data)
 		}
 	})

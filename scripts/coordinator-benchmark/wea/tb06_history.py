@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 from typing import Any
 
+from wea.checker import record_failure
 from wea.observers import hash_tree, sha256_bytes
 
 RECEIPT_PREFIX = "WEA_TB06_RECEIPT:"
@@ -277,11 +278,11 @@ def evaluate_e04_attribution(evidence: dict[str, Any]) -> dict[str, Any]:
     if evidence.get("require_all_author_kinds", True):
         absent = sorted(set(REQUIRED_E04_AUTHOR_KINDS) - seen_kinds)
         if absent:
-            failures.append({
-                "rule_id": "e04_missing_author_kind",
-                "message": f"Missing required E04 author kinds: {absent}",
-                "details": {"missing_kinds": absent},
-            })
+            record_failure(
+                failures, rule_id="e04_missing_author_kind",
+                message=f"Missing required E04 author kinds: {absent}",
+                details={"missing_kinds": absent},
+            )
 
     if evidence.get("worker_branch_moved_trunk_head") is True:
         failures.append({

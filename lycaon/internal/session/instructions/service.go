@@ -43,7 +43,7 @@ type Service struct {
 	transcript       *transcript.Service
 	captures         *checkpointcontrol.Capture
 	deliverKicks     func(context.Context, string) error
-	waitEnds         func(string) []string
+	waitEnds         func(context.Context, string) []string
 	progress         progress.Store
 	workflows        *WorkflowDomains
 	review           ReviewCheckpointer

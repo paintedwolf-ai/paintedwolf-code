@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const maxProgramFeedbackReferenceBytes = 512
@@ -31,7 +33,7 @@ func programOutcomeFacts(p invocation.ProgramProjection) (map[string]any, error)
 	detail, detailOmitted := programFeedbackReference(p.DetailReference)
 	progress, progressOmitted := programFeedbackReference(p.Program.ProgressRef)
 	facts := map[string]any{
-		"command_execution":                          "observed",
+		"command_execution":                          string(toolcontract.CommandExecutionObserved),
 		"program_id":                                 p.Program.ID,
 		"program_completed_effects":                  p.CompletedEffects,
 		"program_uncertain_effects":                  p.UncertainEffects,
@@ -46,16 +48,16 @@ func programOutcomeFacts(p invocation.ProgramProjection) (map[string]any, error)
 		"program_unknown_details_retained_omitted":   p.OmittedUnknown + omittedUnknown,
 		"program_effect_details_omitted":             p.OmittedEffects+omittedEffects > 0 || p.OmittedUnknown+omittedUnknown > 0 || detailOmitted,
 		"program_detail_ref":                         detail,
-		"program_progress_state":                     p.Program.ProgressState,
+		"program_progress_state":                     string(p.Program.ProgressState),
 		"program_progress_ref":                       progress,
 		"program_progress_ref_omitted":               progressOmitted,
 		"program_replay_available":                   false,
 	}
-	if p.Program.State != "running" && p.ExecutedChildren == 0 && p.CompletedEffects == 0 && p.UncertainEffects == 0 {
-		facts["command_execution"] = "not_started"
+	if p.Program.State != api.CommandProgramStateRunning && p.ExecutedChildren == 0 && p.CompletedEffects == 0 && p.UncertainEffects == 0 {
+		facts["command_execution"] = string(toolcontract.CommandExecutionNotStarted)
 	}
-	if p.Program.State == "running" {
-		facts["command_execution"] = "active"
+	if p.Program.State == api.CommandProgramStateRunning {
+		facts["command_execution"] = string(toolcontract.CommandExecutionActive)
 	}
 	if p.Stopped != nil {
 		stopped, omitted, err := programEffectDetails(p.Program.ID, []invocation.ExecutionProjection{*p.Stopped})
@@ -67,7 +69,7 @@ func programOutcomeFacts(p invocation.ProgramProjection) (map[string]any, error)
 	}
 	if p.Progress != nil {
 		progress := p.Progress
-		if progress.ProgramID != p.Program.ID || progress.ExecutionID == "" || progress.ExecutionID != p.Program.ProgressRef || progress.State != p.Program.ProgressState {
+		if progress.ProgramID != p.Program.ID || progress.ExecutionID == "" || progress.ExecutionID != p.Program.ProgressRef || string(progress.State) != string(p.Program.ProgressState) {
 			return nil, fmt.Errorf("progress observation contradicts program projection")
 		}
 		execution, identityOmitted := programFeedbackReference(progress.ExecutionID)
@@ -79,7 +81,7 @@ func programOutcomeFacts(p invocation.ProgramProjection) (map[string]any, error)
 	}
 	// The recorder proves eligibility from actual reached/start markers and exact
 	// source retention. Defense in depth refuses contradictory compact inputs.
-	if p.FreshInvocationReference != "" && (p.CompletedEffects != 0 || p.UncertainEffects != 0 || p.ExecutedChildren != 0 || p.OmittedEffects != 0 || p.OmittedUnknown != 0 || p.FreshInvocationLimitation != "" || p.Program.State != "rejected") {
+	if p.FreshInvocationReference != "" && (p.CompletedEffects != 0 || p.UncertainEffects != 0 || p.ExecutedChildren != 0 || p.OmittedEffects != 0 || p.OmittedUnknown != 0 || p.FreshInvocationLimitation != "" || p.Program.State != api.CommandProgramStateRejected) {
 		return nil, fmt.Errorf("replay reference contradicts program execution facts")
 	}
 	if p.FreshInvocationReference != "" {

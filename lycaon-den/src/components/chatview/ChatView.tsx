@@ -152,13 +152,9 @@ export function ChatView(props: ChatViewProps) {
     if (!client || workerCancellation) return;
     workerCancellation = workerId;
     bumpCancellationRevision(revision => revision + 1);
-    const task = props.appStore.state.workers.find(w => w.id === workerId);
-    const workerRecordId = task?.worker_record_id?.trim();
-    const request =
-      workerRecordId && typeof client.stopWorker === "function"
-        ? client.stopWorker(workerRecordId)
-        : client.cancelWorker(workerId);
-    void request
+    // The row's job can settle and start its next round before the stop arrives, so the stop names the worker.
+    const recordId = props.appStore.state.workers.find(row => row.id === workerId)?.worker_record_id?.trim();
+    void (recordId ? client.stopWorker(recordId) : client.cancelWorker(workerId))
       .catch(err => chatNotices().reportError(err))
       .finally(() => {
         workerCancellation = null;

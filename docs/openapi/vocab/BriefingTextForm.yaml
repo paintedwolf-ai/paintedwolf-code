@@ -1,0 +1,21 @@
+# BriefingTextForm — how a briefing input's stored text reads.
+name: BriefingTextForm
+go_const_prefix: BriefingTextForm
+description: >-
+  How a briefing input's stored text reads. The host declares it for every
+  input it records.
+values:
+  - id: prose
+    comment: is sentences a person wrote or the host composed.
+  - id: literal
+    comment: is shown exactly as stored.
+  - id: recent_results
+    comment: is a JSON array of recent tool results, each with its tool and outcome.
+  - id: action
+    comment: is a tool line followed by the call's JSON arguments.
+  - id: receipts
+    comment: is one JSON command receipt per line.
+  - id: call_result
+    comment: is a status line followed by the call's result as one JSON value.
+  - id: diffs
+    comment: is unified diffs.

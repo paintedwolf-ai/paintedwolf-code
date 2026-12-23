@@ -1,6 +1,7 @@
 emit: banner
 category: informational
 severity: info
+families: [host_block, spec_posture]
 message: 'Spec posture progress — {{ paintedwolf.progress }}. Next: {{ paintedwolf.next_action }}'
 what: 'Spec posture progress — {{ paintedwolf.progress }}. Next: {{ paintedwolf.next_action }}'
 cause: 'Spec posture progress — {{ paintedwolf.progress }}. Next: {{ paintedwolf.next_action }}'

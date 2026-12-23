@@ -1,26 +1,19 @@
 import type { CommandActivity, CommandProgramReceipt } from "../../api/types.ts";
 import { activitySpanEntryKey, type ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
-import { addReceiptScope, commandActivityStatus, FORM_PROGRAM_TOOLS, programActivityFacts, receiptScope, resolveCommandActivityProgram } from "./command-activity-facts.ts";
+import { addReceiptScope, commandActivityStatus, FORM_PROGRAM_TOOLS, isOutputReadTool, programActivityFacts, receiptScope, resolveCommandActivityProgram } from "./command-activity-facts.ts";
 import { createCommandActivityMemory, type ActivityCallMemory, type CommandActivityMemory } from "./command-activity-memory.ts";
+import { COMMAND_ACTIVITY_PHASE } from "../../api/vocab.generated.ts";
 
-/** Groups rank within their host phase. */
-const ACTIVITY_PHASE_RANK: Readonly<Record<string, number>> = { inspect: 10, execute: 20, mutate: 30 };
-const ACTIVITY_GROUP_TIER: Readonly<Record<string, number>> = {
- "Processing output": 0, "Inspecting environment": 0, "Inspecting processes": 0, "Checking file metadata": 0,
- "Searching codebase": 1, "Reading files": 1, "Comparing files": 1, "Inspecting Git": 1, "Exploring project files": 1, "Inspecting version history": 1,
- "Mapping codebase": 2, "Summarizing source": 2,
- "Running commands": 0, "Controlling processes": 0, "Accessing the network": 0, "Syncing Git remote": 0,
- "Running programs": 1, "Following a running program": 1, "Running tests": 1,
- "Managing files": 0, "Archiving files": 0, "Managing Git branches": 0,
- "Editing files": 1, "Recording Git changes": 1, "Changing files": 1, "Recording changes": 1,
-};
+/** Groups rank within their host phase by the tier the host declares. */
+const ACTIVITY_PHASE_RANK = { inspect: 10, execute: 20, mutate: 30 } as const satisfies Record<NonNullable<CommandActivity["phase"]>, number>;
 
-/** Unknown groups use their phase's default tier, and unknown phases rank zero. */
+/** An absent or unknown phase ranks zero. */
 export function commandActivityRank(fact: CommandActivity): number {
- const base = ACTIVITY_PHASE_RANK[fact.phase ?? ""] ?? 0;
- if (base === 0) return 0;
- return base + (ACTIVITY_GROUP_TIER[fact.group] ?? (fact.phase === "inspect" ? 1 : 0));
+ if (!fact.phase || !Object.hasOwn(ACTIVITY_PHASE_RANK, fact.phase)) return 0;
+ const tier = fact.headline_tier;
+ // Older stored facts may lack a tier. Invalid input must never outrank another phase.
+ return ACTIVITY_PHASE_RANK[fact.phase] + (Number.isInteger(tier) && tier >= 0 && tier <= 2 ? tier : 0);
 }
 
 function activityFacts(entries: readonly ActivitySpanEntry[]): CommandActivity[] {
@@ -83,7 +76,7 @@ export function createCommandActivityProjection(memory = createCommandActivityMe
       const programTool = FORM_PROGRAM_TOOLS.has(part.tool);
       if (!programTool) lastRow = undefined;
 
-      if (part.tool === "command_output") {
+      if (isOutputReadTool(part.tool)) {
         const output = projectOutputRead(part, state, memory.hasRow(part.id), rows, jobs);
         if (output !== undefined) {
           if (output) render({ ...entry, part: output }, part.id, output);
@@ -108,7 +101,7 @@ export function createCommandActivityProjection(memory = createCommandActivityMe
       for (const [index, fact] of facts.entries()) {
         const identity = activityIdentity(program.id, fact.id);
         const membership = state.activities.get(identity);
-        const canLead = programTool && fact.phase === "inspect" && !fact.job_handle;
+        const canLead = programTool && fact.phase === COMMAND_ACTIVITY_PHASE.INSPECT && !fact.job_handle;
         if (!canLead) lastRow = undefined;
         const preceding = index === 0 && lastRow?.commandActivity?.fact.group === fact.group ? lastRow : undefined;
         const target = membership?.folded ? rows.get(membership.rowKey)
@@ -239,7 +232,7 @@ function projectOutputRead(
 
   state.output = { handle, rowKey: part.id };
   const fact: CommandActivity = {
-    id: part.id, group: "Following a running program", label: "Read process output",
+    id: part.id, group: "Following a running program", headline_tier: 1, label: "Read process output",
     subject: handle, job_handle: handle, phase: "execute",
     state: part.status === "error" ? "failed" : part.status,
     outcome: { running: "Reading", error: "Read failed", completed: "Completed" }[part.status],

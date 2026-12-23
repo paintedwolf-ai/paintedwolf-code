@@ -17,6 +17,7 @@ var structRules = []invariants.Invariant{
 	{Name: "openapi-objects-have-go-types", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Exempt: objectsWithoutGoTypes, Check: objectsHaveGoTypes},
 	{Name: "exported-wire-fields-have-json-tags", Anchors: []invariants.Anchor{apiPkg}, Check: exportedFieldsHaveJSONTags},
 	{Name: "json-tags-are-snake-case", Anchors: []invariants.Anchor{apiPkg}, Check: jsonTagsAreSnakeCase},
+	{Name: "message-request-assembly-off-wire", Anchors: []invariants.Anchor{openAPI, invariants.Decl("pkg/api", "Message")}, Check: messageRequestAssemblyOffWire},
 }
 
 // objectsWithoutGoTypes are object schemas no pkg/api struct carries.
@@ -180,4 +181,32 @@ func jsonTagsAreSnakeCase(r *invariants.Run) {
 			r.ReportAt(field.Pos(), "%s.%s has json key %q, which is not snake_case", typeName, field.Names[0].Name, key)
 		}
 	})
+}
+
+func messageRequestAssemblyOffWire(r *invariants.Run) {
+	found := false
+	structFields(r, func(_ *invariants.GoFile, typeName string, field *ast.Field, json string) {
+		if typeName != "Message" {
+			return
+		}
+		for _, name := range field.Names {
+			if name.Name == "RequestAssembly" {
+				found = true
+				if json != "-" {
+					r.ReportAt(name.Pos(), `Message.RequestAssembly has json tag %q; transient frame state must use json:"-"`, json)
+				}
+			}
+		}
+	})
+	if !found {
+		r.Report("pkg/api Message struct is missing RequestAssembly field")
+	}
+	props, err := spec(r).SchemaProperties("Message")
+	must(r, "read OpenAPI Message properties", err)
+	r.Expect(len(props), "OpenAPI Message properties")
+	for _, prop := range props {
+		if prop == "request_assembly" {
+			r.Report("OpenAPI Message schema exposes request_assembly; transient frame state must stay off the wire")
+		}
+	}
 }

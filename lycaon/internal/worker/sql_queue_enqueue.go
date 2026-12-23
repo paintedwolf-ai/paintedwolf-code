@@ -143,18 +143,18 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 		if q.store.settlementCheck != nil && q.store.records != nil {
 			admitted, recErr := q.store.records.AdmittedBySettlement(ctx, task.ID)
 			if recErr != nil {
-				if _, retryErr := q.Retry(ctx, task, recErr); retryErr != nil {
+				if _, retryErr := q.Retry(ctx, task, &claimAdmissionError{err: recErr}); retryErr != nil {
 					return nil, errors.Join(recErr, fmt.Errorf("retry continuation claim after record error: %w", retryErr))
 				}
-				return nil, recErr
+				continue
 			}
 			if admitted {
 				refusal, checkErr := recheckContinuationAdmission(ctx, q.store, task)
 				if checkErr != nil {
-					if _, retryErr := q.Retry(ctx, task, checkErr); retryErr != nil {
+					if _, retryErr := q.Retry(ctx, task, &claimAdmissionError{err: checkErr}); retryErr != nil {
 						return nil, errors.Join(checkErr, fmt.Errorf("retry refused continuation claim: %w", retryErr))
 					}
-					return nil, checkErr
+					continue
 				}
 				if refusal != "" {
 					if _, failErr := q.Fail(ctx, task, &ClaimRefusalError{Refusal: refusal}); failErr != nil {
@@ -221,7 +221,7 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
 	var interruptErr error
-	if task.ChildSessionID != "" || task.Status == api.WorkerStatusRunning || task.Status == api.WorkerStatusWaiting {
+	if task.ChildSessionID != "" || task.Status.IsStartedUnsettled() {
 		q.mu.Lock()
 		onCancel := q.onRunningCancel
 		q.mu.Unlock()
@@ -329,7 +329,7 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 			if err != nil {
 				return err
 			}
-			if job.Status != "running" || db.StringFromNull(job.ClaimToken) != claimed.ClaimToken || job.CancelRequestedAt.Valid {
+			if api.WorkerStatus(job.Status) != api.WorkerStatusRunning || db.StringFromNull(job.ClaimToken) != claimed.ClaimToken || job.CancelRequestedAt.Valid {
 				return nil
 			}
 			n, err := queries.RequestWorkerCancellation(ctx, db.RequestWorkerCancellationParams{
@@ -368,6 +368,15 @@ func (q *SQLQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
 	return nil
 }
 
+// WithdrawUnadmitted ends a job whose worker round was refused. The refusal is
+// what its caller reports, so the job delivers no outcome of its own.
+func (q *SQLQueue) WithdrawUnadmitted(ctx context.Context, jobID string) error {
+	if err := q.store.MarkOutcomeDelivered(ctx, jobID); err != nil {
+		return err
+	}
+	return q.Cancel(ctx, jobID, nil)
+}
+
 // Hold moves a pending job to held without terminating it.
 func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
 	task, ok := q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
@@ -397,9 +406,11 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 		return nil
 	}
 	kept := q.Branches.keptCheckpoint(ctx, task)
+	q.Branches.recordStoppedChanges(ctx, task, kept, result)
 	var won bool
+	var next settlementOutcome
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
-		won, err = q.store.CancelJob(ctx, jobID, result, kept)
+		won, next, err = q.store.cancelJob(ctx, jobID, result, kept)
 		return err
 	}); err != nil {
 		return err
@@ -411,5 +422,8 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, jobID)
+	if next.nextJobID != "" {
+		q.changes.byID(ctx, next.nextJobID)
+	}
 	return nil
 }

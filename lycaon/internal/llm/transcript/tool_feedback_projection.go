@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -33,7 +34,7 @@ func toolFeedbackParts(msg api.Message) []api.MessageContentPart {
 		if err != nil || len(raw) > budget {
 			compact := api.ToolFeedback{Code: feedback.Code}
 			limit := maxHostDiagnosticBytes
-			if msg.ToolResult.Tool == "submit_verdict" {
+			if msg.ToolResult.Tool == toolcontract.ToolSubmitVerdict {
 				limit = maxVerdictDiagnosticBytes
 			}
 			compact.Details = boundedHostDiagnostics(feedback.Details, limit)
@@ -69,7 +70,7 @@ func toolFeedbackParts(msg api.Message) []api.MessageContentPart {
 	return []api.MessageContentPart{{
 		Content: string(body), Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
-		Source: "tool_feedback",
+		Source: api.ContentSourceToolFeedback,
 	}}
 }
 

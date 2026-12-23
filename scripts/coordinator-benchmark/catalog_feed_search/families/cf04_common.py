@@ -190,6 +190,10 @@ class HTTPResponse:
     headers: dict[str, str]
 
 
+def primary_root(path: Path, label: str) -> dict[str, object]:
+    return {"path": str(path.resolve()), "label": label, "is_primary": True}
+
+
 class CF04SidecarClient:
     """CF04-specific sidecar client wrapping CF02 SidecarDriver + extra D1 root/workspace/source routes."""
 
@@ -407,6 +411,34 @@ def write_sha256sums(directory: Path) -> Path:
     out = root / "SHA256SUMS.txt"
     out.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
     return out
+
+
+def sidecar_report(*, family, base_seed, generated_planned, edges_planned,
+                   generated_results, edge_results, defect_counts):
+    generated_passed = sum(row["verdict"] == "PASS" for row in generated_results)
+    edges_passed = sum(row["verdict"] == "PASS" for row in edge_results)
+    return {
+        "family": family,
+        "lane": "sidecar",
+        "base_seed": base_seed,
+        "generated_planned": generated_planned,
+        "generated_executed": len(generated_results),
+        "generated_passed": generated_passed,
+        "generated_failed": len(generated_results) - generated_passed,
+        "edges_planned": edges_planned,
+        "edges_executed": len(edge_results),
+        "edges_passed": edges_passed,
+        "edges_failed": len(edge_results) - edges_passed,
+        "defect_counts": defect_counts,
+        "generated_results": generated_results,
+        "edge_results": edge_results,
+    }
+
+
+def sidecar_summary(report):
+    return {key: report[key] for key in (
+        "family", "generated_passed", "generated_failed", "edges_passed", "edges_failed", "defect_counts",
+    )}
 
 
 def finalize_family_evidence(

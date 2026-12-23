@@ -133,7 +133,6 @@ func TestValidateStatusRequiresDeclaration(t *testing.T) {
 		{"status without http_status", EnumDef{Name: "FindingKind", Values: []EnumValue{{ID: "a", Status: 404}}}, "only valid for an enum that declares http_status"},
 		{"http_status without status", EnumDef{Name: "ApiErrorCode", HTTPStatus: true, Values: []EnumValue{{ID: "a"}}}, "needs an error status"},
 		{"success status", EnumDef{Name: "ApiErrorCode", HTTPStatus: true, Values: []EnumValue{{ID: "a", Status: 200}}}, "needs an error status"},
-		{"sql_check without column", EnumDef{Name: "MessageRole", SQLCheck: &SQLCheck{Path: "schema.sql"}, Values: []EnumValue{{ID: "a"}}}, "sql_check needs path and column"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -180,6 +179,47 @@ func TestValidateMessageKindPropertiesRequireDeclaration(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A declared host_turn_origin names a current TurnOrigin on a MessageKind that
+// still has writers.
+func TestValidateHostTurnOrigins(t *testing.T) {
+	origins := EnumDef{Name: "TurnOrigin", Values: []EnumValue{
+		{ID: "loop_wake"},
+		{ID: "old_wake", Retired: true},
+		{ID: "next_wake", Deprecated: true, Successor: "loop_wake"},
+	}}
+	kinds := func(value EnumValue) EnumDef {
+		value.ID = "host_wake"
+		return EnumDef{Name: "MessageKind", Values: []EnumValue{{ID: "user"}, value}}
+	}
+	cases := []struct {
+		name  string
+		kinds EnumDef
+		valid bool
+	}{
+		{"current origin", kinds(EnumValue{HostTurnOrigin: "loop_wake"}), true},
+		{"no declaration", kinds(EnumValue{}), true},
+		{"unknown origin", kinds(EnumValue{HostTurnOrigin: "missing_wake"}), false},
+		{"retired origin", kinds(EnumValue{HostTurnOrigin: "old_wake"}), false},
+		{"deprecated origin", kinds(EnumValue{HostTurnOrigin: "next_wake"}), false},
+		{"retired kind", kinds(EnumValue{HostTurnOrigin: "loop_wake", Retired: true}), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateHostTurnOrigins([]EnumDef{tc.kinds, origins}); (err == nil) != tc.valid {
+				t.Fatalf("validateHostTurnOrigins() = %v, valid = %t", err, tc.valid)
+			}
+		})
+	}
+	t.Run("other vocabulary", func(t *testing.T) {
+		for _, origin := range []string{"", "loop_wake"} {
+			other := EnumDef{Name: "FindingKind", Values: []EnumValue{{ID: "a", HostTurnOrigin: origin}}}
+			if err := other.validate(other.Name + ".yaml"); (err == nil) != (origin == "") {
+				t.Fatalf("validate(host_turn_origin %q) = %v", origin, err)
+			}
+		}
+	})
 }
 
 func TestRenderTSStateMachineProjectsForApplyingClients(t *testing.T) {
@@ -254,8 +294,8 @@ func TestDottedEventTopicRendering(t *testing.T) {
 	e := EnumDef{
 		Name: "EventTopic",
 		Values: []EnumValue{
-			{ID: "watch.updated", Go: "WatchUpdated", Payload: "watches.yaml#/components/schemas/WatchEvent"},
-			{ID: "watch_run.updated", Go: "WatchRunUpdated", Payload: "watches.yaml#/components/schemas/WatchRunEvent"},
+			{ID: "watch.updated", Go: "WatchUpdated", Payload: "watches.yaml#/components/schemas/WatchEvent", DenDispatch: "subscriber"},
+			{ID: "watch_run.updated", Go: "WatchRunUpdated", Payload: "watches.yaml#/components/schemas/WatchRunEvent", DenDispatch: "subscriber"},
 		},
 	}
 	ts, err := renderEventPayloadsTS(e)
@@ -263,30 +303,43 @@ func TestDottedEventTopicRendering(t *testing.T) {
 	if !strings.Contains(string(ts), `"watch.updated": WatchEvent;`) {
 		t.Fatalf("expected quoted TS property key, got:\n%s", ts)
 	}
+	topicsTS, err := renderEventTopicsTS(e)
+	testutil.FailErr(t, "renderEventTopicsTS", err)
+	if !strings.Contains(string(topicsTS), `"watch.updated": "subscriber",`) {
+		t.Fatalf("expected EVENT_TOPIC_DEN_DISPATCH entry, got:\n%s", topicsTS)
+	}
 	openapi := string(renderEventEnvelopeOpenAPI(e))
 	if !strings.Contains(openapi, "EventEnvelopeWatchUpdated:") || !strings.Contains(openapi, "EventEnvelopeWatchRunUpdated:") {
 		t.Fatalf("expected PascalCase envelope component names, got:\n%s", openapi)
 	}
 }
 
-func TestRenderSQLCheckRewritesEachDeclaredColumn(t *testing.T) {
-	source := []byte("role TEXT CHECK (\n        -- codegen:A:start\n        role IN ('old')\n        -- codegen:A:end\n    ),\n" +
-		"origin TEXT CHECK (\n        -- codegen:B:start\n        origin IN ('old')\n        -- codegen:B:end\n    ),\n")
-	a := EnumDef{Name: "A", SQLCheck: &SQLCheck{Path: "schema.sql", Column: "role"}, Values: []EnumValue{{ID: "user"}, {ID: "it's"}}}
-	b := EnumDef{Name: "B", SQLCheck: &SQLCheck{Path: "schema.sql", Column: "origin"}, Values: []EnumValue{{ID: "host"}}}
-	out, err := renderSQLCheck(a, source)
-	testutil.FailErr(t, "render A", err)
-	out, err = renderSQLCheck(b, out)
-	testutil.FailErr(t, "render B", err)
-	for _, want := range []string{"role IN ('user', 'it''s')", "origin IN ('host')"} {
-		if !strings.Contains(string(out), want) {
-			t.Fatalf("rendered schema lacks %q:\n%s", want, out)
+func TestRenderToolSchemaEnumRewritesOnlyMarkedSequences(t *testing.T) {
+	e := EnumDef{Name: "Answer", Values: []EnumValue{{ID: "b"}, {ID: "a"}, {ID: "c"}}}
+	source := "x:\n  enum: [a]  # codegen:Answer\n  other: [a, b]\n  y: {enum: [z]}  # codegen:Answer\n"
+	got, err := renderToolSchemaEnum(e, []byte(source))
+	testutil.FailErr(t, "render marked schema", err)
+	want := "x:\n  enum: [b, a, c]  # codegen:Answer\n  other: [a, b]\n  y: {enum: [b, a, c]}  # codegen:Answer\n"
+	if string(got) != want {
+		t.Fatalf("rendered\n%s\nwant\n%s", got, want)
+	}
+	again, err := renderToolSchemaEnum(e, got)
+	testutil.FailErr(t, "render twice", err)
+	if string(again) != string(got) {
+		t.Fatal("rendering is not stable")
+	}
+	for _, refused := range []string{"enum: [a]\n", "enum: a  # codegen:Answer\n", "enum: [a]  # codegen:Answers\n"} {
+		if _, err := renderToolSchemaEnum(e, []byte(refused)); err == nil {
+			t.Errorf("rendered %q without a marked flow sequence", refused)
 		}
 	}
-	if strings.Contains(string(out), "'old'") {
-		t.Fatalf("rendered schema kept a stale list:\n%s", out)
-	}
-	if _, err := renderSQLCheck(EnumDef{Name: "C", SQLCheck: &SQLCheck{Column: "c"}}, source); err == nil {
-		t.Fatal("an enum without markers rendered")
+}
+
+func TestValidateRefusesToolSchemaPathsOutsideTheRepository(t *testing.T) {
+	for _, path := range []string{"", "/abs/schema.yaml", "../schema.yaml"} {
+		def := EnumDef{Name: "Answer", ToolSchemas: []string{path}, Values: []EnumValue{{ID: "a"}}}
+		if err := def.validate("Answer.yaml"); err == nil {
+			t.Errorf("tool_schemas %q accepted", path)
+		}
 	}
 }

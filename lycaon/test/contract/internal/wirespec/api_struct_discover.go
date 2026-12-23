@@ -304,10 +304,12 @@ var StructGoInternal = map[string]string{
 	"SpawnChildRequest":         "session store CreateChild argument; tools spawn child sessions, not an endpoint",
 	"TranscriptPageQuery":       "query-string carrier; parameters are declared in docs/openapi/components/parameters.yaml",
 	"ModelReasoning":            "Message carries it as json:\"-\"",
+	"WorkerResultRef":           "host settlement binding passed to AppendWorkerNotice",
 	"DetectionPackRejectedRule": "pack loader diagnostic; DetectionPack carries the counts",
 
 	"PromoteOverlayInput":     "promote_overlay tool arguments, not an HTTP body",
 	"WorkerPromoteResolution": "promote_overlay tool argument member",
+	"WorkerAssignmentFacts":   "internal assignment-readiness evaluation input; never serialized on the wire",
 	"WorkerTaskCharter":       "task tool argument member",
 	"WorkerCancelResult":      "cancel tool response; Den renders worker events instead",
 	"OverlayRejectOutcome":    "reject_overlay tool response; Den renders worker events instead",

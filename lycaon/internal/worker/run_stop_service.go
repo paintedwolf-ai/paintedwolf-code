@@ -89,7 +89,7 @@ func (s *RunStopService) SettleWorkerCancellationsByRunID(ctx context.Context, r
 }
 
 // HoldPendingWorkersByRunID moves pending jobs to held for a workflow run.
-func (s *RunStopService) HoldPendingWorkersByRunID(ctx context.Context, runID string) error {
+func (s *RunStopService) HoldPendingWorkersByRunID(ctx context.Context, runID, occurrenceID string) error {
 	if s == nil || s.Queue == nil {
 		return nil
 	}
@@ -103,7 +103,7 @@ func (s *RunStopService) HoldPendingWorkersByRunID(ctx context.Context, runID st
 	}
 	var errs []error
 	for _, task := range tasks {
-		if err := s.holdTask(ctx, task); err != nil {
+		if err := s.holdTask(ctx, task, occurrenceID); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -149,7 +149,7 @@ func (s *RunStopService) withdrawPlannedRunWorkers(ctx context.Context, runID st
 			continue
 		}
 		op := workerrecords.Op{ID: "run_stop:" + runID + ":withdraw:" + w.ID}
-		if _, cErr := s.Records.Close(ctx, actor, op, w.ID, "withdrawn"); cErr != nil {
+		if _, cErr := s.Records.Close(ctx, actor, op, w.ID, workerrecords.CloseWithdrawn); cErr != nil {
 			errs = append(errs, cErr)
 		}
 	}
@@ -177,10 +177,10 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return nil
 	}
 	result := hostCancellationResult(settleCtx, task, reason, s.reports())
-	report := *result.ChangeReport
 	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return err
 	}
+	report := *result.ChangeReport
 	sessionID := strings.TrimSpace(task.ParentSessionID)
 	if s.Cancellations != nil && sessionID != "" {
 		return s.Cancellations.Append(settleCtx, sessionID, workeroutcomes.CancellationInput{
@@ -206,7 +206,7 @@ func (s *RunStopService) releaseContext(ctx context.Context) (context.Context, c
 	return context.WithTimeout(ctx, timeout)
 }
 
-func (s *RunStopService) holdTask(ctx context.Context, task api.WorkerTask) error {
+func (s *RunStopService) holdTask(ctx context.Context, task api.WorkerTask, occurrenceID string) error {
 	if task.Status != api.WorkerStatusPending && task.Status != api.WorkerStatusHeld {
 		return nil
 	}
@@ -224,6 +224,7 @@ func (s *RunStopService) holdTask(ctx context.Context, task api.WorkerTask) erro
 		JobID:          task.ID,
 		AgentType:      task.AgentType,
 		ChildSessionID: task.ChildSessionID,
+		OccurrenceID:   occurrenceID,
 		Report:         report,
 	})
 }
@@ -238,7 +239,7 @@ func (s *RunStopService) reports() ChangeReportDeps {
 var _ interface {
 	CancelWorkersByRunID(ctx context.Context, runID, reason string) error
 	SettleWorkerCancellationsByRunID(ctx context.Context, runID, reason string) error
-	HoldPendingWorkersByRunID(ctx context.Context, runID string) error
+	HoldPendingWorkersByRunID(ctx context.Context, runID, occurrenceID string) error
 	WithdrawPlannedWorkersByRunID(ctx context.Context, runID string) error
 } = (*RunStopService)(nil)
 

@@ -1,4 +1,5 @@
 description: "Read workflow review summary, sealed assignments, or a reviewer's assigned subject page."
+path_arguments: []
 schema:
   type: object
   required: [view]

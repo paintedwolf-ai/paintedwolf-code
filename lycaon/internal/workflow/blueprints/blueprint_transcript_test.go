@@ -65,7 +65,7 @@ func TestTriggerPhaseEnterSyncsBlueprintApprovalTranscriptForAnyPhaseName(t *tes
 	mgr, _, _, projectDir := testManagerWithRegistry(t)
 	ctx := t.Context()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.0",
+		WorkflowID: "options", WorkflowVersion: "1.0.1",
 	})
 	testutil.FailErr(t, "StartHuman options", err)
 

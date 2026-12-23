@@ -20,7 +20,7 @@ They are a map, not a book: start with [Architecture](architecture.md), then the
 
 | When you change | Read |
 |---|---|
-| The turn, session or workflow runtime | [Architecture](architecture.md), [Session](session.md), [Workflows](workflows.md), [Coordination](coordination.md), [Worker result contract](worker-result-contract.md), [Grounding](grounding.md), [Decision engine](decision-engine.md) |
+| The turn, session or workflow runtime | [Architecture](architecture.md), [Platform ownership](architecture.md#platform-ownership), [Session](session.md), [Workflows](workflows.md), [Coordination](coordination.md), [Worker result contract](worker-result-contract.md), [Grounding](grounding.md), [Decision engine](decision-engine.md) |
 | Projects, files and search | [Projects](projects.md), [Project overlay](project-overlay.md), [Files stage](files-stage.md), [Files live layer](files-live.md), [Source navigation](source-navigation.md), [Search](search.md), [Git](git.md) |
 | What the model sees and does | [Prompt assembly](prompt-assembly.md), [Tools](tools.md), [Agent contract](agent-contract.md), [Agent tool feedback](agent-tool-feedback.md), [Open Agent Rules](open-agent-rules.md), [Prompt attachments](prompt-attachments.md), [summarize](summarize.md), [Asking the user](coordinator-ask-user.md), [Agent policy standard](agents-md-standard.md) |
 | Models and spend | [Providers](providers.md), [Cost](cost.md), [MCP](mcp.md) |

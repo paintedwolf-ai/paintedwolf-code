@@ -11,6 +11,7 @@ import { createCostStore } from "../../store/cost-store.ts";
 import { downloadExport } from "../../platform/files/save-file.ts";
 vi.mock("../../platform/files/save-file.ts", () => ({ downloadExport: vi.fn(async () => undefined) }));
 import { NANO_PER_USD } from "../../cost/nano-usd.ts";
+import { PROJECT_SETTINGS_REJECTED_COPY } from "../../settings/project-settings-rejected-copy.ts";
 import { ProjectCostView } from "./ProjectCostView.tsx";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 
@@ -308,6 +309,35 @@ describe("ProjectCostView", () => {
     const sequence = screen.getByTestId("project-cost-guardrail-sequence");
     expect(sequence.getAttribute("aria-label")).toContain("$4.00");
     expect(sequence.getAttribute("aria-label")).toContain("$5.00");
+  });
+
+  it.each([
+    ["project_fields_forbidden", PROJECT_SETTINGS_REJECTED_COPY.limitsDeviceOnly],
+    ["project_unreadable", PROJECT_SETTINGS_REJECTED_COPY.limits],
+  ] as const)("says what applies when limits.yaml was not fully applied (%s) and holds the save", async (code, consequence) => {
+    const client = mockClient();
+    client.getLimitsSettings.mockImplementation(async (projectId) => projectId
+      ? { ...limits(), rejected: [{ code, detail: ".paintedwolf/limits.yaml: max_iterations" }] }
+      : globalLimits());
+    render(() => <ProjectCostView projectId="project-1" projectName="Demo project"
+      appStore={createAppStore()} client={client as never} onOpenSession={vi.fn()} />);
+    const notice = await screen.findByTestId("project-cost-rejected");
+    expect(notice.textContent).toContain(consequence);
+    expect(notice.textContent).toContain("max_iterations");
+    fireEvent.input(screen.getByTestId("project-cost-ceiling-usd"), { target: { value: "3" } });
+    expect((screen.getByTestId("project-cost-save-guardrails") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("turning the limit off saves only the switch and explains the locked fields", async () => {
+    const client = mockClient();
+    render(() => <ProjectCostView projectId="project-1" projectName="Demo project"
+      appStore={createAppStore()} client={client as never} onOpenSession={vi.fn()} />);
+    fireEvent.input(await screen.findByTestId("project-cost-warning-percent"), { target: { value: "70" } });
+    fireEvent.click(screen.getByTestId("project-cost-guardrail-enabled"));
+    expect(await screen.findByTestId("project-cost-guardrail-off-note")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("project-cost-save-guardrails"));
+    await waitFor(() => expect(client.updateLimitsSettings).toHaveBeenCalledOnce());
+    expect(client.updateLimitsSettings).toHaveBeenCalledWith({ spend_ceiling_enabled: false }, "project-1");
   });
 
   it("keeps existing data visible when tracking is off and offers the settings path", async () => {

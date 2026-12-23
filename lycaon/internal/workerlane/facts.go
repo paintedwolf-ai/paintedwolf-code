@@ -103,12 +103,6 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	switch f.LastChange {
 	case ChangeNone, ChangeShelved:
 	case ChangeLanded:
-		// Refresh after a landing only when the worker has no later round
-		// unsettled or holding an open change.
-		if hasOpenLaterRound(rounds[last+1:], changes) {
-			f.LastChange = ChangeNone
-			break
-		}
 		f.RefreshDone = hasLane && prep.SourceResultID == lastRound.ResultID
 	case ChangeRejected:
 		if hasLane && prep.SourceResultID == lastRound.ResultID {
@@ -116,22 +110,14 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 			f.LastChange = ChangeNone
 			break
 		}
-		f.PriorCheckpoint = checkpointBefore(rounds[:last], changes, f.BaseCheckpoint)
+		f.PriorCheckpoint, err = checkpointBefore(rounds[:last], changes, f.BaseCheckpoint)
+		if err != nil {
+			return Facts{}, err
+		}
+	default:
+		return Facts{}, fmt.Errorf("unknown change disposition %q", f.LastChange)
 	}
 	return f, nil
-}
-
-func hasOpenLaterRound(later []workerrecords.Round, changes map[string]string) bool {
-	for _, r := range later {
-		if r.SettledAt == "" || r.CheckpointID == "" {
-			continue
-		}
-		cs := ChangeState(changes[r.ResultID])
-		if cs != ChangeLanded && cs != ChangeRejected {
-			return true
-		}
-	}
-	return false
 }
 
 // checkpointBefore is what the lane held before its latest result: the
@@ -139,7 +125,7 @@ func hasOpenLaterRound(later []workerrecords.Round, changes map[string]string) b
 // stacked worker started on. It is empty when current source already holds
 // everything earlier, which a landing guarantees: a landed result carries the
 // unlanded results before it.
-func checkpointBefore(earlier []workerrecords.Round, changes map[string]string, base string) string {
+func checkpointBefore(earlier []workerrecords.Round, changes map[string]string, base string) (string, error) {
 	for i := len(earlier) - 1; i >= 0; i-- {
 		r := earlier[i]
 		if r.CheckpointID == "" {
@@ -147,13 +133,15 @@ func checkpointBefore(earlier []workerrecords.Round, changes map[string]string, 
 		}
 		switch ChangeState(changes[r.ResultID]) {
 		case ChangeLanded:
-			return ""
+			return "", nil
 		case ChangeRejected:
+		case ChangeNone, ChangeShelved:
+			return r.CheckpointID, nil
 		default:
-			return r.CheckpointID
+			return "", fmt.Errorf("unknown change disposition %q", changes[r.ResultID])
 		}
 	}
-	return base
+	return base, nil
 }
 
 func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, workerID string) (map[string]string, error) {

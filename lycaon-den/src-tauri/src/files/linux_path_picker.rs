@@ -14,7 +14,9 @@ type Selection = Option<PathBuf>;
 pub(super) fn pick(window: &tauri::WebviewWindow, options: PickOptions) -> Result<Selection, PathPickError> {
     match linux_portal_picker::pick(window, &options) {
         PortalOutcome::Selected(path) => return Ok(path),
-        PortalOutcome::Error(message) => return Err(message.into()),
+        PortalOutcome::Error(message) | PortalOutcome::Disconnected(message) => {
+            return Err(message.into())
+        }
         PortalOutcome::Denied => return Err(PathPickError::Portal { code: PortalNotice::FileChooserDenied }),
         PortalOutcome::Unavailable => {
             if crate::protected_launch::broker().is_some() {

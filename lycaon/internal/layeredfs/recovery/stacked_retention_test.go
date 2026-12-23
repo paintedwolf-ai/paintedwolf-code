@@ -311,6 +311,37 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	}
 }
 
+// A stacked child's tree takes its parent's content when the parent turned a
+// directory into a link and a link into a directory.
+func TestParentChainOverlayReplacesDirectoriesAndLeaves(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	tree := t.TempDir()
+	testutil.FailErr(t, "make directory", os.MkdirAll(filepath.Join(tree, "was-dir"), 0o755))
+	writeFile(t, filepath.Join(tree, "was-dir", "nested.txt"), "nested\n")
+	testutil.FailErr(t, "make link", os.Symlink("target", filepath.Join(tree, "was-link")))
+	view := &adapter.PreparedView{
+		Roots: []adapter.PreparedRoot{{RootID: "primary", WorkspacePath: tree}},
+		Facts: adapter.AdapterFacts{PreparationKind: adapter.PreparationMaterialized},
+	}
+	entry := func(rel string, kind layeredfs.EntryKind, replaced bool) checkpoint.ManifestEntry {
+		return checkpoint.ManifestEntry{
+			Path: layeredfs.QualifiedPath{RootID: "primary", Rel: rel}, Kind: kind, Deleted: kind == layeredfs.EntryAbsent,
+			DirectoryReplaced: replaced, Final: layeredfs.ChangeFinalAttr{LinkTarget: "elsewhere", Mode: 0o755},
+		}
+	}
+	testutil.FailErr(t, "overlay parent chain", fx.coord.OverlayParentChainOnMaterializedView(view, []checkpoint.Manifest{{Entries: []checkpoint.ManifestEntry{
+		entry("was-dir", layeredfs.EntrySymlink, true),
+		entry("was-dir/nested.txt", layeredfs.EntryAbsent, false),
+		entry("was-link", layeredfs.EntryDirectory, true),
+		entry("was-link/inner", layeredfs.EntrySymlink, false),
+	}}}))
+	for _, rel := range []string{"was-dir", "was-link/inner"} {
+		if got, err := os.Readlink(filepath.Join(tree, filepath.FromSlash(rel))); err != nil || got != "elsewhere" {
+			t.Fatalf("%s = %q, %v", rel, got, err)
+		}
+	}
+}
+
 func copyDirForTest(t *testing.T, src, dst string) {
 	t.Helper()
 	if err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {

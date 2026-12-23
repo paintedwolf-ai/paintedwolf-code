@@ -97,9 +97,9 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 
 			listCtx := toolpolicy.WithCoordinatorSurface(t.Context(), surfaceID)
 			all := policyEngine.ListForPrompt(listCtx, sess, prompts.CoordinatorProfileID)
-			compiled := loop.Context.compileRuntimeToolPlanForSurface(listCtx, basePlan, surfaceID, api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, basePlan.Immediate("request_tools"), sess)
+			compiled := loop.Context.compileRuntimeToolPlanForSurface(listCtx, newOfferSelection(), basePlan, surfaceID, api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, basePlan.Immediate("request_tools"), sess)
 			compiled = filterToolPlanForRootCount(compiled, rootCount)
-			offered := trimCoordinatorToolMetasForPlan(compiled, all, nil, nil)
+			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), compiled, surfaceID, all, nil, nil, nil)
 
 			hasTool := func(name string) bool {
 				return slices.ContainsFunc(offered, func(m tools.ToolMeta) bool { return m.Name == name })
@@ -150,8 +150,8 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 	basePlan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 0)
 	testutil.FailErr(t, "CompileToolPlan rootless", err)
 	all := policyEngine.ListForPrompt(toolpolicy.WithCoordinatorSurface(t.Context(), "implement_investigate"), sess, prompts.CoordinatorProfileID)
-	compiled := filterToolPlanForRootCount(loop.Context.compileRuntimeToolPlanForSurface(t.Context(), basePlan, "implement_investigate", api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, true, sess), 0)
-	offered := trimCoordinatorToolMetasForPlan(compiled, all, nil, nil)
+	compiled := filterToolPlanForRootCount(loop.Context.compileRuntimeToolPlanForSurface(t.Context(), newOfferSelection(), basePlan, "implement_investigate", api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, true, sess), 0)
+	offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), compiled, "implement_investigate", all, nil, nil, nil)
 
 	var watchMeta *tools.ToolMeta
 	hasControl := false

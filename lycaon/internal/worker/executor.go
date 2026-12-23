@@ -9,7 +9,6 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/observability"
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -57,9 +56,9 @@ type LocalWorkerExecutor struct {
 }
 
 // SettlementRoundReader reports whether a job runs a round admitted at
-// settlement (an earlier round's next_round names this round).
+// settlement (an earlier round's next_round names this round) and what started it.
 type SettlementRoundReader interface {
-	AdmittedBySettlement(ctx context.Context, jobID string) (bool, error)
+	SettlementRoundStartedBy(ctx context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error)
 }
 
 type WorkerExecutionSessions interface {
@@ -134,13 +133,13 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if err != nil {
 		return api.WorkerResult{}, fmt.Errorf("worker task preamble reader: %w", err)
 	}
-	isContinuation, err := e.isSettlementAdmitted(ctx, task.ID)
+	startedBy, isContinuation, err := e.settlementRoundStartedBy(ctx, task.ID)
 	if err != nil {
 		return api.WorkerResult{}, fmt.Errorf("worker settlement round lookup: %w", err)
 	}
 	var prompt string
 	if isContinuation {
-		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, preambleReader, parentID)
+		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, preambleReader, parentID, startedBy)
 		if err != nil {
 			return api.WorkerResult{}, fmt.Errorf("worker continuation entry: %w", err)
 		}
@@ -206,11 +205,14 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		if _, active, waitErr := e.Waits.ForSession(ctx, child.ID); waitErr != nil {
 			return api.WorkerResult{}, waitErr
 		} else if active {
-			return api.WorkerResult{Status: "waiting", Response: "parked"}, nil
+			return api.WorkerResult{Status: string(api.WorkerStatusWaiting), Response: "parked"}, nil
 		}
 	}
 
-	finalizeOpts := e.workerFinalizeOpts(ctx, task, child, run.ProjectDir)
+	finalizeOpts, err := e.workerFinalizeOpts(ctx, task, child, run.ProjectDir)
+	if err != nil {
+		return api.WorkerResult{}, err
+	}
 	finalizeOpts.Reach = turn.RequestReach()
 	finalizeOpts.SpendLimitReached = turn != nil && turn.Outcome == promptresult.OutcomeSpendLimit
 	if _, reason, pending := e.Graceful.Closeout(child.ID); pending {
@@ -243,17 +245,21 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		Provenance:       outcome.Provenance,
 		PolicyFeedback:   outcome.PolicyFeedback,
 		Grounding:        outcome.Grounding,
+		ReportEvaluated:  outcome.ReportEvaluated,
 	}, nil
 }
 
-// Retries reuse the job's persisted assignment or continuation entry.
-func (e *LocalWorkerExecutor) isSettlementAdmitted(ctx context.Context, jobID string) (bool, error) {
+func (e *LocalWorkerExecutor) settlementRoundStartedBy(ctx context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error) {
 	if e.SettlementRounds == nil {
-		return false, nil
+		return "", false, nil
 	}
-	return e.SettlementRounds.AdmittedBySettlement(ctx, jobID)
+	return e.SettlementRounds.SettlementRoundStartedBy(ctx, jobID)
 }
 
+// Retries reuse the job's persisted assignment or continuation entry, found by its declared kind.
+// A row released builds wrote carries no kind and reads as an ordinary user
+// row, which never stands in for the assignment: the host sends the job's own
+// assignment again rather than trust an undeclared row.
 func (e *LocalWorkerExecutor) assignmentForReusedChild(ctx context.Context, childID, jobID, prompt string) (string, error) {
 	messages, err := e.Transcripts.GetWorkerJobMessages(ctx, childID, jobID)
 	if err != nil {
@@ -272,8 +278,11 @@ func (e *LocalWorkerExecutor) workerFinalizeOpts(
 	task api.WorkerTask,
 	child *api.Session,
 	projectDir string,
-) workercloseout.WorkerSummaryFinalizeOpts {
-	opts := e.Sessions.WorkerSummaryFinalizeOpts(ctx, child)
+) (workercloseout.WorkerSummaryFinalizeOpts, error) {
+	opts, err := e.Sessions.WorkerSummaryFinalizeOpts(ctx, child)
+	if err != nil {
+		return opts, err
+	}
 	opts.AgentType = strings.TrimSpace(task.AgentType)
 	opts.WorkerJobID = strings.TrimSpace(task.ID)
 	opts.ProjectDir = strings.TrimSpace(projectDir)
@@ -281,7 +290,7 @@ func (e *LocalWorkerExecutor) workerFinalizeOpts(
 	if strings.TrimSpace(task.ProjectID) != "" && e.Workspace != nil {
 		opts.ProjectRoots = e.Workspace.ProjectRoots(ctx, task.ProjectID)
 	}
-	return opts
+	return opts, nil
 }
 
 func watchWorkerPromptCancel(ctx context.Context, cancellation WorkerPromptCancellation, sessionID string) func() {
@@ -373,7 +382,7 @@ func ApplyEnqueueDefaults(task *api.WorkerTask, scope project.ProjectScope, cfg 
 		return fmt.Errorf("project_id required")
 	}
 	if strings.TrimSpace(task.AgentType) == "" {
-		task.AgentType = orchestration.ProfileImplementer
+		return fmt.Errorf("agent_type required")
 	}
 	if strings.TrimSpace(task.ProjectID) == "" {
 		task.ProjectID = scope.ProjectID

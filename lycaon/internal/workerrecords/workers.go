@@ -52,6 +52,7 @@ type Worker struct {
 	NextMessageSeq    int64                 `json:"next_message_seq,omitempty"`
 	ResultsAhead      int64                 `json:"results_ahead"`
 	StopRequestedAt   string                `json:"stop_requested_at,omitempty"`
+	StopRequestedSeq  int64                 `json:"stop_requested_seq,omitempty"`
 	CreatedAt         string                `json:"created_at"`
 	UpdatedAt         string                `json:"updated_at,omitempty"`
 }
@@ -66,7 +67,7 @@ func workerFromRow(w db.Workers) Worker {
 		Files: decodeStringSlice(w.FilesJson), Criteria: decodeStringSlice(w.CriteriaJson),
 		ClosedAt: w.ClosedAt.String, ClosedReason: w.ClosedReason,
 		NextRoundOrdinal: w.NextRoundOrdinal, NextMessageSeq: w.NextMessageSeq,
-		ResultsAhead: w.ResultsAhead, StopRequestedAt: w.StopRequestedAt.String,
+		ResultsAhead: w.ResultsAhead, StopRequestedAt: w.StopRequestedAt.String, StopRequestedSeq: w.StopRequestedSeq.Int64,
 		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 }
@@ -276,6 +277,21 @@ func (s *Store) Worker(ctx context.Context, actor Actor, workerID string) (Worke
 	return workerFromRow(w), nil
 }
 
+// ResolveHistoryIdentity finds a job, worker record, or child session on the actor's roster.
+func (s *Store) ResolveHistoryIdentity(ctx context.Context, actor Actor, identity string) (Worker, error) {
+	if err := actor.check(); err != nil {
+		return Worker{}, err
+	}
+	id, err := s.q.ResolveHistoryWorkerID(ctx, db.ResolveHistoryWorkerIDParams{Identity: identity, SessionID: actor.SessionID})
+	if db.IsNoRows(err) {
+		return Worker{}, ErrWorkerNotFound
+	}
+	if err != nil {
+		return Worker{}, err
+	}
+	return s.Worker(ctx, actor, id)
+}
+
 // Resolve finds a worker by name in the actor's own session.
 func (s *Store) Resolve(ctx context.Context, actor Actor, name string) (Worker, error) {
 	if err := actor.check(); err != nil {
@@ -315,6 +331,12 @@ type CloseReceipt struct {
 
 // Close ends a worker's use: a withdrawn plan leg, or a worker whose session
 // can no longer be used. Its history stays readable.
+// Close reasons the host writes itself.
+const (
+	CloseSuperseded = "superseded"
+	CloseWithdrawn  = "withdrawn"
+)
+
 func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason string) (CloseReceipt, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
@@ -335,6 +357,9 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 		}
 		now := s.stamp()
 		if _, err := q.CloseWorker(ctx, db.CloseWorkerParams{ClosedAt: nullString(now), ClosedReason: reason, ID: w.ID}); err != nil {
+			return CloseReceipt{}, err
+		}
+		if _, err := q.EndWorkerReplyRequests(ctx, db.EndWorkerReplyRequestsParams{ClosedBy: actor.PrincipalID, ClosedAt: nullString(now), WorkerID: w.ID}); err != nil {
 			return CloseReceipt{}, err
 		}
 		return CloseReceipt{WorkerID: w.ID, ClosedAt: now}, nil
@@ -456,7 +481,7 @@ func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID string) (
 		return "", err
 	}
 	now := s.stamp()
-	if _, err := q.SetWorkerStopRequested(ctx, db.SetWorkerStopRequestedParams{
+	if _, err := q.RecordWorkerStopRequested(ctx, db.RecordWorkerStopRequestedParams{
 		RequestedAt: now,
 		ID:          w.ID,
 	}); err != nil {
@@ -642,6 +667,11 @@ func normalizeCharter(charter api.WorkerTaskCharter) api.WorkerTaskCharter {
 	charter.DoneWhen = trimStringSlice(charter.DoneWhen)
 	charter.ContextRefs = trimStringSlice(charter.ContextRefs)
 	charter.SharedContext = strings.TrimSpace(charter.SharedContext)
+	if charter.Supplement != nil {
+		supp := normalizeCharter(*charter.Supplement)
+		supp.Supplement = nil
+		charter.Supplement = &supp
+	}
 	return charter
 }
 

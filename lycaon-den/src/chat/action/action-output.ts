@@ -1,4 +1,4 @@
-import type { ActionDescriptor, CommandExecutionOutput, CommandExecutionReceipt } from "../../api/types.ts";
+import type { ActionDescriptor, CommandExecutionOutput, CommandExecutionReceipt, CommandExecutionState } from "../../api/types.ts";
 
 const ACTION_OUTPUT_LINES = 4;
 
@@ -11,7 +11,15 @@ type ActionOutput = {
   hidden?: string;
 };
 
-const FAILED_STATES = new Set(["failed", "refused", "interrupted"]);
+const FAILED_EXECUTION_STATE = {
+  prepared: false,
+  waiting: false,
+  running: false,
+  completed: false,
+  refused: true,
+  failed: true,
+  interrupted: true,
+} as const satisfies Record<CommandExecutionState, boolean>;
 
 function splitLines(text: string): string[] {
   const lines = text.replace(/\n$/, "").split("\n");
@@ -42,7 +50,7 @@ export function actionOutput(action: ActionDescriptor, executions: readonly Comm
   if (action.status === "error") {
     for (let i = executions.length - 1; i >= 0; i--) {
       const row = executions[i]!;
-      if (!FAILED_STATES.has(row.state) && !(row.status_code !== undefined && row.status_code !== 0)) continue;
+      if (!FAILED_EXECUTION_STATE[row.state] && !(row.status_code !== undefined && row.status_code !== 0)) continue;
       const stderr = row.outputs?.find((output) => output.stream === "stderr" && output.size_bytes > 0);
       const stdout = row.outputs?.find((output) => output.stream === "stdout" && output.size_bytes > 0);
       const shown = (stderr && fromExecution(stderr, true)) ?? (stdout && fromExecution(stdout, true));

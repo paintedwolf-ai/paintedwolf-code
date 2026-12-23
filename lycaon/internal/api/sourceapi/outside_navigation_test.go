@@ -52,17 +52,17 @@ func TestOutsideNavigationFollowsTheRecordedFile(t *testing.T) {
 		ProjectID: p.ID, RootID: outside, Path: oldRel, FileID: head.FileID,
 		EntryKind: api.NavigationEntryKindFile, Status: api.NavigationResolved,
 	}
-	resolved := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, []api.NavigationReference{ref})[0]
+	resolved := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat", []api.NavigationReference{ref})[0]
 	if resolved.Status != api.NavigationResolved || resolved.Path != movedRel || resolved.FileID != head.FileID {
 		t.Fatalf("stable reference resolved to %+v", resolved)
 	}
 	testutil.FailErr(t, "remove the current file", os.Remove(moved))
-	missing := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, []api.NavigationReference{ref})[0]
+	missing := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat", []api.NavigationReference{ref})[0]
 	if missing.Status != api.NavigationMissing || missing.Deleted {
 		t.Fatalf("missing file resolved to %+v", missing)
 	}
 	testutil.FailErr(t, "redirect its address to the replacement", os.Symlink(old, moved))
-	redirected := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, []api.NavigationReference{ref})[0]
+	redirected := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat", []api.NavigationReference{ref})[0]
 	if redirected.Status != api.NavigationUnavailable || redirected.Deleted {
 		t.Fatalf("redirected address resolved to %+v", redirected)
 	}
@@ -71,19 +71,19 @@ func TestOutsideNavigationFollowsTheRecordedFile(t *testing.T) {
 
 	_, err = database.ExecContext(ctx, `DELETE FROM source_chat_files WHERE file_id = ?`, head.FileID)
 	testutil.FailErr(t, "remove chat reference", err)
-	released := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, []api.NavigationReference{ref})[0]
+	released := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat", []api.NavigationReference{ref})[0]
 	if released.Status != api.NavigationUnavailable {
 		t.Fatalf("unheld outside file resolved to %+v", released)
 	}
 
 	attached, err := project.NewSQLRegistry(database).AttachRoot(ctx, p.ID, project.AttachRootParams{Path: root})
 	testutil.FailErr(t, "attach the containing folder", err)
-	adopted := workspace.ResolveNavigationPaths(ctx, attached.After, sourcebranch.Trunk, []api.NavigationReference{ref})[0]
+	adopted := workspace.ResolveNavigationPaths(ctx, attached.After, sourcebranch.Trunk, "chat", []api.NavigationReference{ref})[0]
 	if adopted.Status != api.NavigationResolved || adopted.RootID != attached.Added.ID || adopted.Path != "moved.txt" || adopted.FileID != head.FileID {
 		t.Fatalf("adopted reference resolved to %+v", adopted)
 	}
 	ref.FileID = "unknown"
-	invalid := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, []api.NavigationReference{ref})[0]
+	invalid := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat", []api.NavigationReference{ref})[0]
 	if invalid.Status != api.NavigationUnavailable {
 		t.Fatalf("unknown identity resolved to %+v", invalid)
 	}

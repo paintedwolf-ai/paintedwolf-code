@@ -40,8 +40,7 @@ components:
         scope_mode:
           type: string
         workspace_state:
-          type: string
-          description: Derived workspace state for this worker (shared, retained, preparing, refreshed, reset, recovering).
+          $ref: ./worker-roster-workspace-state.generated.yaml#/components/schemas/WorkerRosterWorkspaceState
         state:
           $ref: worker.yaml#/components/schemas/WorkerState
         reason:
@@ -80,12 +79,16 @@ components:
         unread_message_count:
           type: integer
           minimum: 0
-          description: Worker messages not yet delivered to a coordinator turn.
-        results_ahead:
-          x-go-pointer: true
+          description: Worker messages not yet read by the coordinator.
+        replies_waiting:
           type: integer
           minimum: 0
-          description: Maximum unhandled results the worker may deliver before automatic continuation stops.
+          description: Open worker reply requests waiting for a coordinator answer.
+        message_history_revision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
         updated_at:
           x-go-type: "string"
           type: string

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -62,7 +63,7 @@ func TestAskRegistryStopsProtectedToolsBeforeHandler(t *testing.T) {
 	tc := tools.ToolContext{Source: tools.InvocationSource{AskMode: true}}
 	for _, name := range []string{"verify", "secret_generate", "promote_overlay", "code_rewrite"} {
 		_, err := registry.Run(t.Context(), name, nil, tc)
-		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tools.AskModeActiveCode {
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SessionAskModeActive {
 			t.Errorf("%s reject = %v", name, err)
 		}
 	}

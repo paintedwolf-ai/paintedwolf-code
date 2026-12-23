@@ -266,6 +266,7 @@ describe("restored attachment identity", () => {
           trust_tier: "untrusted",
           source: "notes.txt",
           media_type: "text/plain",
+          attachment_kind: "text",
           blob_id: "a".repeat(64),
           size_bytes: 5,
         },
@@ -313,6 +314,7 @@ describe("restored attachment identity", () => {
           trust_tier: "untrusted",
           source: "notes.txt",
           media_type: "text/plain",
+          attachment_kind: "text",
           blob_id: "a".repeat(64),
         },
         {

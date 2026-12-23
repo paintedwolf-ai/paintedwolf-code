@@ -4,18 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/survey"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -187,7 +188,7 @@ func TestSurveyRepoUnknownBundle(t *testing.T) {
 		t.Fatal("expected error for unknown bundle")
 	}
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject == nil || reject.Code != "SURVEY_BUNDLE_UNKNOWN" {
+	if !errors.As(err, &reject) || reject == nil || reject.Code != policycode.SurveyBundleUnknown {
 		t.Fatalf("err = %v want SURVEY_BUNDLE_UNKNOWN", err)
 	}
 }
@@ -199,7 +200,7 @@ func TestSurveyRepoBundleRequired(t *testing.T) {
 		t.Fatal("expected error for missing bundle")
 	}
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject == nil || reject.Code != "SURVEY_BUNDLE_REQUIRED" {
+	if !errors.As(err, &reject) || reject == nil || reject.Code != policycode.SurveyBundleRequired {
 		t.Fatalf("err = %v want SURVEY_BUNDLE_REQUIRED", err)
 	}
 }

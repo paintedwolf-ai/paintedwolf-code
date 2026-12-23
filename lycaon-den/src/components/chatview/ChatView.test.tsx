@@ -326,7 +326,7 @@ describe("ChatView composer", () => {
   it("answers a pending workflow question from the composer", async () => {
     const resolveWorkflowFeedback = vi.fn(async () => ({}));
     const { onSend, composer, setWorkflows } = mountChat({ client: { resolveWorkflowFeedback } });
-    setWorkflows({ active: workflowRun({ phase_id: "ask-phase", prompt: "Which branch?" }) });
+    setWorkflows({ active: workflowRun({ phase_id: "ask-phase", prompt: "Which branch?", response_type: "text" }) });
     expect((await screen.findByTestId("workflow-feedback-prompt")).textContent).toContain("Which branch?");
 
     await sendDraft(composer(), "main");
@@ -519,14 +519,14 @@ describe("ChatView surface", () => {
     expect(cancelWorker).toHaveBeenCalledWith("worker-1");
   });
 
-  it("stops live workers via worker-addressed stopWorker when worker_record_id is present", () => {
+  it("stops the worker, not the job its row names, for every worker that has a record", () => {
     const cancelWorker = vi.fn(async () => undefined);
-    const stopWorker = vi.fn(async () => ({ worker_id: "rec-42", worker_name: "scout" }));
+    const stopWorker = vi.fn(async () => ({ worker_id: "rec-1", worker_name: "scout" }));
     const { appStore } = mountChat({ client: { cancelWorker, stopWorker } });
     appStore.actions.setWorkers([
       {
-        id: "job-42",
-        worker_record_id: "rec-42",
+        id: "job-1",
+        worker_record_id: "rec-1",
         worker_name: "scout",
         label: "scout",
         agent_type: "implementer",
@@ -534,8 +534,8 @@ describe("ChatView surface", () => {
         created_at: "2026-12-01T00:00:00Z",
       },
     ]);
-    chatTabRailBindings()?.onCancelWorker("job-42");
-    expect(stopWorker).toHaveBeenCalledWith("rec-42");
+    chatTabRailBindings()?.onCancelWorker("job-1");
+    expect(stopWorker).toHaveBeenCalledWith("rec-1");
     expect(cancelWorker).not.toHaveBeenCalled();
   });
 

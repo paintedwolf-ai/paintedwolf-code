@@ -15,7 +15,7 @@ func TestComputeRunUIChromeFollowsApprovalPhaseAndBlueprint(t *testing.T) {
 	mgr, sessionID, _ := testWorkflowManager(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, sessionID, api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.0",
+		WorkflowID: "options", WorkflowVersion: "1.0.1",
 	})
 	testutil.FailErr(t, "StartHuman options", err)
 	// Awaiting requires the run to sit on a human_approval phase (select), not

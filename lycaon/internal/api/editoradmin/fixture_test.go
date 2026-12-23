@@ -79,7 +79,7 @@ func withSessions(sessions *sessionstore.Repositories) fixtureOption {
 
 func newEditorFixture(t *testing.T, opts ...fixtureOption) *editorFixture {
 	t.Helper()
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build secret matcher", err)
 	fingerprints, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x5a}, 32))
 	testutil.FailErr(t, "build fingerprinter", err)

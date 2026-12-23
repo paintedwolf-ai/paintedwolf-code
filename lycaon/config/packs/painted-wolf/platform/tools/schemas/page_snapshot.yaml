@@ -1,5 +1,6 @@
 tags: [browser, visual, inspection]
 description: Universal {state, snapshot, log, artifact} for a held page (does not close it).
+path_arguments: []
 schema:
   type: object
   properties:

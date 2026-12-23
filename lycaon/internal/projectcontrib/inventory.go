@@ -28,6 +28,7 @@ type inventoryRoot struct {
 	dirty     map[string]struct{}
 	full      bool
 	ready     bool
+	gen       uint64
 	validated time.Time
 	touched   time.Time
 	flight    *inventoryFlight
@@ -35,10 +36,15 @@ type inventoryRoot struct {
 }
 
 type inventoryFlight struct {
-	done  chan struct{}
-	full  bool
-	index []governance.ResolvedAgentsMD
-	err   error
+	done   chan struct{}
+	full   bool
+	gen    uint64
+	cancel context.CancelFunc
+	index  []governance.ResolvedAgentsMD
+	err    error
+	// superseded is set when a later change replaced this flight; joined
+	// readers then join the replacement instead of taking this result.
+	superseded bool
 }
 
 // Inventory caches discovery paths and captures fresh file bytes on each scan.
@@ -94,6 +100,10 @@ func (i *Inventory) scan(ctx context.Context, roots []string, maxAge time.Durati
 		}
 		indices[root] = index
 	}
+	return i.buildManifest(ctx, roots, indices)
+}
+
+func (i *Inventory) buildManifest(ctx context.Context, roots []string, indices map[string][]governance.ResolvedAgentsMD) (Manifest, error) {
 	out := Manifest{Surfaces: make([]Surface, 0, len(registry))}
 	totalBytes := 0
 	captured := make(map[string]string)
@@ -153,6 +163,12 @@ func (i *Inventory) changed(_ context.Context, ev repochange.Event) {
 		if entry.full || len(ev.Paths) == 0 || ev.Kind == repochange.HeadMoved {
 			entry.full = true
 			clear(entry.dirty)
+			if entry.flight != nil && !entry.flight.full {
+				entry.gen++
+				if entry.flight.cancel != nil {
+					entry.flight.cancel()
+				}
+			}
 			continue
 		}
 		for _, path := range ev.Paths {
@@ -184,6 +200,23 @@ func (i *Inventory) changed(_ context.Context, ev repochange.Event) {
 
 func keepEither(a, _ struct{}) struct{} { return a }
 
+func (i *Inventory) startFlightLocked(ctx context.Context, root string, entry *inventoryRoot) *inventoryFlight {
+	full, dirty, previous := entry.full, entry.dirty, entry.index
+	if _, rootChanged := dirty["."]; rootChanged {
+		full = true
+	}
+	entry.gen++
+	gen := entry.gen
+	refreshCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	flight := &inventoryFlight{done: make(chan struct{}), full: full, gen: gen, cancel: cancel}
+	entry.flight = flight
+	entry.full, entry.dirty = false, make(map[string]struct{})
+	i.refreshes.Go(func() {
+		i.refresh(refreshCtx, cancel, root, entry, flight, full, dirty, previous)
+	})
+	return flight
+}
+
 func (i *Inventory) read(ctx context.Context, root string, maxAge time.Duration) ([]governance.ResolvedAgentsMD, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -196,78 +229,78 @@ func (i *Inventory) read(ctx context.Context, root string, maxAge time.Duration)
 		root = canonical
 	}
 	repochange.EnsureRoot(ctx, root)
-	i.mu.Lock()
-	if err := i.ctx.Err(); err != nil {
-		i.mu.Unlock()
-		return nil, err
-	}
-	entry := i.roots[root]
-	if entry == nil {
-		if len(i.roots) >= inventoryRoots*2 {
-			i.mu.Unlock()
-			return nil, errors.New("project inventory is busy; retry after discovery completes")
+	for {
+		flight, index, err := i.join(ctx, root, maxAge)
+		if flight == nil {
+			return index, err
 		}
-		entry = &inventoryRoot{full: true, dirty: make(map[string]struct{})}
-		i.roots[root] = entry
-	}
-	if denied := entry.denied; denied != nil {
-		i.mu.Unlock()
-		changed := denied.AccessChanged()
-		i.mu.Lock()
-		if i.roots[root] != entry {
-			i.mu.Unlock()
-			return i.read(ctx, root, maxAge)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-flight.done:
 		}
-		if entry.denied == denied {
-			if !changed {
-				i.mu.Unlock()
-				return nil, denied
-			}
-			entry.denied, entry.ready, entry.full = nil, false, true
+		if !flight.superseded {
+			return slices.Clone(flight.index), flight.err
 		}
-	}
-	entry.touched = time.Now()
-	coverage := i.coverage(root)
-	// A full walk already in flight revalidates the root when it lands.
-	revalidating := entry.flight != nil && entry.flight.full
-	if (!coverage.Complete || !coverage.Recursive) && !revalidating && time.Since(entry.validated) >= repochange.CoverageRevalidationInterval {
-		entry.full = true
-	}
-	if entry.ready && !entry.full && len(entry.dirty) == 0 && entry.flight == nil {
-		index := slices.Clone(entry.index)
-		i.mu.Unlock()
-		return index, nil
-	}
-	// A recent index answers a status read; pending changes wait for the first read past the window.
-	if entry.ready && maxAge > 0 && time.Since(entry.validated) < maxAge {
-		index := slices.Clone(entry.index)
-		i.mu.Unlock()
-		return index, nil
-	}
-	flight := entry.flight
-	if flight == nil {
-		full, dirty, previous := entry.full, entry.dirty, entry.index
-		if _, rootChanged := dirty["."]; rootChanged {
-			full = true
-		}
-		flight = &inventoryFlight{done: make(chan struct{}), full: full}
-		entry.flight = flight
-		entry.full, entry.dirty = false, make(map[string]struct{})
-		i.refreshes.Go(func() {
-			i.refresh(context.WithoutCancel(ctx), root, entry, flight, full, dirty, previous)
-		})
-	}
-	i.mu.Unlock()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-flight.done:
-		return slices.Clone(flight.index), flight.err
 	}
 }
 
-func (i *Inventory) refresh(parent context.Context, root string, entry *inventoryRoot, flight *inventoryFlight, full bool, dirty map[string]struct{}, previous []governance.ResolvedAgentsMD) {
-	ctx, cancel := context.WithCancel(parent)
+// join answers from the cached index or returns the flight the caller must
+// wait for.
+func (i *Inventory) join(ctx context.Context, root string, maxAge time.Duration) (*inventoryFlight, []governance.ResolvedAgentsMD, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		if err := i.ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		entry := i.roots[root]
+		if entry == nil {
+			if len(i.roots) >= inventoryRoots*2 {
+				return nil, nil, errors.New("project inventory is busy; retry after discovery completes")
+			}
+			entry = &inventoryRoot{full: true, dirty: make(map[string]struct{})}
+			i.roots[root] = entry
+		}
+		if denied := entry.denied; denied != nil {
+			i.mu.Unlock()
+			changed := denied.AccessChanged()
+			i.mu.Lock()
+			if i.roots[root] != entry {
+				continue
+			}
+			if entry.denied == denied {
+				if !changed {
+					return nil, nil, denied
+				}
+				entry.denied, entry.ready, entry.full = nil, false, true
+			}
+		}
+		entry.touched = time.Now()
+		coverage := i.coverage(root)
+		// A full walk already in flight revalidates the root when it lands.
+		revalidating := entry.flight != nil && entry.flight.full
+		if (!coverage.Complete || !coverage.Recursive) && !revalidating && time.Since(entry.validated) >= repochange.CoverageRevalidationInterval {
+			entry.full = true
+		}
+		if entry.ready && !entry.full && len(entry.dirty) == 0 && entry.flight == nil {
+			return nil, slices.Clone(entry.index), nil
+		}
+		// A recent index answers a status read; pending changes wait for the first read past the window.
+		if entry.ready && maxAge > 0 && time.Since(entry.validated) < maxAge {
+			return nil, slices.Clone(entry.index), nil
+		}
+		if entry.flight != nil {
+			return entry.flight, nil, nil
+		}
+		return i.startFlightLocked(ctx, root, entry), nil, nil
+	}
+}
+
+func (i *Inventory) refresh(ctx context.Context, cancel context.CancelFunc, root string, entry *inventoryRoot, flight *inventoryFlight, full bool, dirty map[string]struct{}, previous []governance.ResolvedAgentsMD) {
 	stop := context.AfterFunc(i.ctx, cancel) //nolint:contextcheck // Inventory shutdown cancels discovery shared by independently cancelable readers.
 	defer stop()
 	defer cancel()
@@ -280,10 +313,14 @@ func (i *Inventory) refresh(parent context.Context, root string, entry *inventor
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	entry.flight = nil
-	if flight.err == nil {
+	if entry.flight == flight {
+		entry.flight = nil
+	}
+	flight.superseded = i.roots[root] != entry || entry.gen != flight.gen
+	superseded := flight.superseded || ctx.Err() != nil
+	if flight.err == nil && !superseded {
 		entry.index, entry.ready, entry.validated = flight.index, true, time.Now()
-	} else {
+	} else if flight.err != nil && !superseded {
 		entry.full = true
 		if denied := projectroot.DeniedCoverage(root, flight.err); denied != nil {
 			entry.ready = false

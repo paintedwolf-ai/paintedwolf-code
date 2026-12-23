@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from prepare import prepare
+from prepare import parser, prepare
 from test_admission import fixture_source
 from test_contracts import Tokenizer
 
@@ -39,7 +39,12 @@ class Preparation(unittest.TestCase):
             root = Path(directory)
             kept = row("train")
             paths = self.fixture(root, [kept, row("large", "x" * 2000)])
-            report = prepare(paths, root / "out", Tokenizer(), 500, {"fixture": True})
+            args = parser().parse_args([
+                "--model", str(root / "model"), "--out", str(root / "out"), "--max-length", "500",
+                *(arg for name, path in paths.items() for arg in ("--" + name, str(path))),
+            ])
+            report = prepare({name: getattr(args, name) for name in paths}, args.out,
+                             Tokenizer(), args.max_length, {"fixture": True})
             self.assertTrue(report["ready"])
             self.assertEqual(len(report["excluded"]), 1)
             excluded = report["excluded"][0]

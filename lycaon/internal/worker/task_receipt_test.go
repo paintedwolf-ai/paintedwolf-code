@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -134,7 +135,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	_, err = reg.Run(t.Context(), "task", map[string]any{
 		"agent_type": "repo-researcher", "name": strings.Repeat("x", 65), "brief": taskBrief("inspect"), "scope": map[string]any{"mode": "read"},
 	}, tctx)
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "TOOL_ARGS_INVALID" {
+	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected invalid name reject, got %v", err)
 	}
 
@@ -142,7 +143,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	_, err = reg.Run(t.Context(), "task", map[string]any{
 		"agent_type": "repo-researcher", "name": "wrong-name", "brief": taskBrief("inspect"), "workflow_work_id": "leg-1", "scope": map[string]any{"mode": "read"},
 	}, tctx)
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "TOOL_ARGS_INVALID" {
+	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected planned name mismatch reject, got %v", err)
 	}
 
@@ -176,6 +177,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    q.ReleaseAdmitted,
+		Withdraw:   q.WithdrawUnadmitted,
 	}
 	now := timelayout.Format(time.Now().UTC())
 	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
@@ -200,13 +202,22 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		Ops:   ops,
 		Queue: q,
 		Plan:  planSvc,
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+			if task != nil && task.Prompt != "" {
+				return task.Prompt, nil
+			}
+			return brief.Goal, nil
+		},
 		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			boundInstruct = workID == "leg-1"
 			task.WorkflowRunID = "run-plan"
 			return nil
 		},
 	}))
+	aff, err := ops.Reader.SessionAffordances(t.Context(), actor, workerops.AffordanceScope{})
+	testutil.FailErr(t, "observe planned worker roster", err)
 	tctx.Identity.ToolCallID = "instruct-planned-1"
+	tctx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 	_, err = wReg.Run(t.Context(), worker.InstructWorkerTool, map[string]any{
 		"worker": plannedName, "instructions": "re-check internal/api.go",
 	}, tctx)

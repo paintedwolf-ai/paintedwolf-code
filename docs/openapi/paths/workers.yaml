@@ -77,7 +77,7 @@ paths:
       - name: worker
         in: query
         required: true
-        description: Worker name or round job id on the session roster.
+        description: Round job ID, worker record ID, or child session ID on the session roster, in lookup order.
         schema:
           type: string
           minLength: 1
@@ -152,15 +152,16 @@ paths:
       - workers
       operationId: stopWorker
       x-person-action: record
-      summary: Stop a live worker across rounds
+      summary: Stop a worker
       description: >-
-        Records a stop request on the durable worker record so no continuation
-        round can start, and immediately cancels any active round job.
+        Stops the worker's open round at once, whichever round that is by then,
+        and starts no further round until the coordinator instructs the worker.
+        A worker that never started is withdrawn.
       parameters:
       - $ref: ../components/parameters.yaml#/components/parameters/WorkerId
       responses:
         '202':
-          description: Stop initiated on the worker record
+          description: Worker stopped
           content:
             application/json:
               schema:

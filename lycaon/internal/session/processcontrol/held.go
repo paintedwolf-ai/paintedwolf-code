@@ -33,7 +33,7 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 	fact := watch.ProcessCompletionFact{
 		OccurrenceID: "held_done:" + strings.TrimSpace(status.Handle),
 		Handle:       strings.TrimSpace(status.Handle),
-		Outcome:      string(status.Settled.Outcome),
+		Outcome:      awaitstore.Outcome(status.Settled.Outcome),
 		Report:       digest,
 	}
 	if _, err := m.recordReport(context.Background(), sessionID, fact, status.SettledAt, publishedAt, false); err != nil {

@@ -21,7 +21,8 @@ import {
   resolveHistoryFocusElement,
   workerHistorySectionId,
   workerHistorySenderLabel,
-  workerInstructionStatusLabel,
+  workerMessageReadStateLabel,
+  workerReplyStateLabel,
   workerRoundDisposition,
   workerRoundNextLabel,
   workerRoundStartedByLabel,
@@ -52,7 +53,7 @@ export function WorkerHistorySection(props: {
 }) {
   const [rounds, setRounds] = createSignal<WorkerHistoryRound[]>([]);
   const [messages, setMessages] = createSignal<WorkerHistoryMessage[]>([]);
-  const [historyResultsAhead, setHistoryResultsAhead] = createSignal<number | undefined>();
+  const [resultsAhead, setResultsAhead] = createSignal<number | undefined>();
   const [before, setBefore] = createSignal<number | undefined>();
   const [beforeRound, setBeforeRound] = createSignal<number | undefined>();
   const [loading, setLoading] = createSignal(false);
@@ -66,10 +67,10 @@ export function WorkerHistorySection(props: {
   const projectId = () => props.worker().project_id?.trim() || "";
   const sessionId = () => props.worker().parent_session_id?.trim() || "";
   const workerTarget = () => workerHistorySubject(props.worker());
-  const unreadCount = () =>
-    boardWorkerForTask(props.board?.(), props.worker())?.unread_message_count ?? 0;
-  const resultsAhead = () =>
-    historyResultsAhead() ?? boardWorkerForTask(props.board?.(), props.worker())?.results_ahead;
+  const boardWorker = () => boardWorkerForTask(props.board?.(), props.worker());
+  const unreadCount = () => boardWorker()?.unread_message_count ?? 0;
+  const repliesWaiting = () => boardWorker()?.replies_waiting ?? 0;
+  const messageHistoryRevision = () => boardWorker()?.message_history_revision ?? 0;
 
   const refreshKey = createMemo(() => {
     const row = props.worker();
@@ -82,28 +83,41 @@ export function WorkerHistorySection(props: {
       row.status,
       row.result_disposition ?? "",
       unreadCount(),
+      repliesWaiting(),
+      messageHistoryRevision(),
     ].join("|");
   });
 
-  let previousTarget = "";
+  let appliedTarget = "";
+  let appliedRevision: number | undefined;
+  let appliedRounds = false;
+  let historyGeneration = 0;
+  let earlierRequestSeq = 0;
   // Fetch when the request's facts change, not when the roster delivers a new row object.
   const historyRequest = createMemo(() => {
     const pid = projectId();
     const sid = sessionId();
     const target = workerTarget();
     const client = getLycaonClient();
-    return pid && sid && target && client ? { key: refreshKey(), pid, sid, target, client } : undefined;
+    const revision = messageHistoryRevision();
+    return pid && sid && target && client ? { key: refreshKey(), pid, sid, target, revision, client } : undefined;
   }, { equals: (a, b) => a?.key === b?.key && a?.client === b?.client });
   createEffect(historyRequest, (request) => {
     if (!request) return;
-    const { pid, sid, target, client } = request;
-    const switchedWorker = `${pid}|${sid}|${target}` !== previousTarget;
-    previousTarget = `${pid}|${sid}|${target}`;
+    const { pid, sid, target, revision, client } = request;
+    const targetKey = `${pid}|${sid}|${target}`;
+    const switchedWorker = targetKey !== appliedTarget;
     if (switchedWorker) {
+      appliedTarget = targetKey;
+      appliedRevision = undefined;
+      appliedRounds = false;
+      historyGeneration += 1;
+      earlierRequestSeq += 1;
+      setLoadingEarlier(false);
       setRounds([]);
       props.onRoundsChange?.([]);
       props.onBriefChange?.(undefined);
-      setHistoryResultsAhead(undefined);
+      setResultsAhead(undefined);
       setMessages([]);
       setBefore(undefined);
       setBeforeRound(undefined);
@@ -118,23 +132,31 @@ export function WorkerHistorySection(props: {
         { signal: controller.signal },
       )
       .then((page) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || targetKey !== appliedTarget) return;
+        const resetMessages = appliedRevision === undefined || revision !== appliedRevision;
+        const resetRounds = !appliedRounds;
+        if (resetMessages) {
+          historyGeneration += 1;
+          earlierRequestSeq += 1;
+          setLoadingEarlier(false);
+        }
+        appliedRevision = revision;
+        appliedRounds = true;
         props.onBriefChange?.(page.brief);
-        setHistoryResultsAhead(page.results_ahead);
+        setResultsAhead(page.results_ahead);
         setRounds((prev) => {
-          const next = mergeWorkerHistoryRounds(switchedWorker ? [] : prev, page.rounds ?? []);
+          const next = mergeWorkerHistoryRounds(resetRounds ? [] : prev, page.rounds ?? []);
           props.onRoundsChange?.(next);
           return next;
         });
         setMessages((prev) =>
-          mergeWorkerHistoryMessages(switchedWorker ? [] : prev, page.messages ?? []),
+          mergeWorkerHistoryMessages(resetMessages ? [] : prev, page.messages ?? []),
         );
-        if (switchedWorker) {
+        if (resetMessages) {
           setBefore(page.before);
+        }
+        if (resetRounds) {
           setBeforeRound(page.before_round);
-        } else {
-          setBefore((prev) => prev ?? page.before);
-          setBeforeRound((prev) => prev ?? page.before_round);
         }
       })
       .catch(() => {
@@ -158,25 +180,37 @@ export function WorkerHistorySection(props: {
     const target = workerTarget();
     const client = getLycaonClient();
     if (!pid || !sid || !target || !client || loadingEarlier() || !hasMoreEarlier()) return;
+    const reqTarget = `${pid}|${sid}|${target}`;
+    const reqGeneration = historyGeneration;
+    const reqSeq = ++earlierRequestSeq;
+    const reqBefore = (before() ?? 0) > 0 ? before() : undefined;
+    const reqBeforeRound = (beforeRound() ?? 0) > 0 ? beforeRound() : undefined;
     setLoadingEarlier(true);
     try {
       const page = await client.getWorkerHistory(pid, {
         sessionId: sid,
         worker: target,
-        before: (before() ?? 0) > 0 ? before() : undefined,
-        beforeRound: (beforeRound() ?? 0) > 0 ? beforeRound() : undefined,
+        before: reqBefore,
+        beforeRound: reqBeforeRound,
         limit: WORKER_HISTORY_PAGE_LIMIT,
       });
-      setRounds((prev) => {
-        const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
-        props.onRoundsChange?.(next);
-        return next;
-      });
-      setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));
-      setBefore(page.before);
-      setBeforeRound(page.before_round);
+      if (reqGeneration !== historyGeneration || reqTarget !== appliedTarget) return;
+      if (reqBeforeRound !== undefined) {
+        setRounds((prev) => {
+          const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
+          props.onRoundsChange?.(next);
+          return next;
+        });
+        setBeforeRound(page.before_round);
+      }
+      if (reqBefore !== undefined) {
+        setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));
+        setBefore(page.before);
+      }
+    } catch {
+      // Keep previously loaded rows visible when loading an earlier page fails.
     } finally {
-      setLoadingEarlier(false);
+      if (reqSeq === earlierRequestSeq) setLoadingEarlier(false);
     }
   };
 
@@ -254,37 +288,48 @@ export function WorkerHistorySection(props: {
             <h4 class="den-worker-transcript-coordination-heading">Messages and instructions</h4>
             <ul class="den-worker-history-list">
               <For each={messages()}>
-                {(msg) => (
-                  <li
-                    class={["den-worker-history-item", { "den-worker-history-item--highlight": highlightedKey() === `msg:${msg.seq}` }]}
-                    data-testid="worker-history-message"
-                    data-message-seq={msg.seq}
-                    data-sender-role={msg.sender_role}
-                    data-instruction-status={msg.instruction_status}
-                    data-needs-reply={msg.needs_reply ? "true" : undefined}
-                  >
-                    <div class="den-worker-history-meta">
-                      <span class="den-worker-history-sender">{workerHistorySenderLabel(msg.sender_role)}</span>
-                      <Show when={(msg.round_ordinal ?? 0) > 0}>
-                        <span class="den-worker-fact-badge">Round {msg.round_ordinal}</span>
-                      </Show>
-                      <Show when={msg.instruction_status ? workerInstructionStatusLabel(msg.instruction_status) : undefined} keyed>
-                        {(label) => (
-                          <span class="den-worker-fact-badge" data-testid="worker-instruction-status">
-                            {label}
-                          </span>
-                        )}
-                      </Show>
-                      <Show when={msg.needs_reply}>
-                        <span class="den-worker-fact-badge">Needs reply</span>
-                      </Show>
-                      <Show when={msg.sender_role === "worker" && !msg.delivered}>
-                        <span class="den-worker-fact-badge">Unread</span>
-                      </Show>
-                    </div>
-                    <p class="den-worker-history-body">{msg.body}</p>
-                  </li>
-                )}
+                {(msg) => {
+                  const readLabel = () => workerMessageReadStateLabel(msg.read_state);
+                  const replyLabel = () =>
+                    msg.reply_state ? workerReplyStateLabel(msg.reply_state) : undefined;
+                  return (
+                    <li
+                      class={["den-worker-history-item", { "den-worker-history-item--highlight": highlightedKey() === `msg:${msg.seq}` }]}
+                      data-testid="worker-history-message"
+                      data-message-seq={msg.seq}
+                      data-sender-role={msg.sender_role}
+                      data-read-state={msg.read_state}
+                      data-needs-reply={msg.needs_reply ? "true" : undefined}
+                      data-reply-state={msg.reply_state}
+                    >
+                      <div class="den-worker-history-meta">
+                        <span class="den-worker-history-sender">{workerHistorySenderLabel(msg.sender_role)}</span>
+                        <Show when={(msg.round_ordinal ?? 0) > 0}>
+                          <span class="den-worker-fact-badge">Round {msg.round_ordinal}</span>
+                        </Show>
+                        <span
+                          class="den-worker-fact-badge"
+                          data-testid="worker-message-read-state"
+                          data-read-state={msg.read_state}
+                        >
+                          {readLabel()}
+                        </span>
+                        <Show when={replyLabel()} keyed>
+                          {(label) => (
+                            <span
+                              class="den-worker-fact-badge"
+                              data-testid="worker-message-reply-state"
+                              data-reply-state={msg.reply_state}
+                            >
+                              {label}
+                            </span>
+                          )}
+                        </Show>
+                      </div>
+                      <p class="den-worker-history-body">{msg.body}</p>
+                    </li>
+                  );
+                }}
               </For>
             </ul>
           </section>
@@ -296,8 +341,6 @@ export function WorkerHistorySection(props: {
               <For each={rounds()}>
                 {(round) => {
                   const disp = () => workerRoundDisposition(round);
-                  const startedByLabel = () => workerRoundStartedByLabel(round.started_by);
-                  const nextLabel = () => workerRoundNextLabel(round);
                   const canToggleEarlier = () =>
                     Boolean(round.result_handle && round.result_handle !== props.worker().result_handle);
                   const summaryText = () =>
@@ -307,14 +350,13 @@ export function WorkerHistorySection(props: {
                       class={["den-worker-history-item", { "den-worker-history-item--highlight": highlightedKey() === `round:${round.worker_id}` }]}
                       data-testid="worker-history-round"
                       data-round-job-id={round.worker_id}
-                      data-started-by={round.started_by}
                     >
                       <div class="den-worker-history-meta">
                         <span class="den-worker-history-sender">Round {round.ordinal}</span>
-                        <Show when={startedByLabel()} keyed>
+                        <Show when={workerRoundStartedByLabel(round.started_by)}>
                           {(label) => (
                             <span class="den-worker-fact-badge" data-testid="worker-round-started-by">
-                              {label}
+                              {label()}
                             </span>
                           )}
                         </Show>
@@ -332,15 +374,10 @@ export function WorkerHistorySection(props: {
                             </span>
                           )}
                         </Show>
-                        <Show when={nextLabel()} keyed>
+                        <Show when={workerRoundNextLabel(round)}>
                           {(label) => (
-                            <span
-                              class="den-worker-fact-badge"
-                              data-testid="worker-round-next"
-                              data-next-round={round.next_round}
-                              data-next-refused={round.next_refused}
-                            >
-                              {label}
+                            <span class="den-worker-fact-badge" data-testid="worker-round-next">
+                              {label()}
                             </span>
                           )}
                         </Show>

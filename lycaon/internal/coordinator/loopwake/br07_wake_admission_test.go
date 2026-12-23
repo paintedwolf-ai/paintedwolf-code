@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type br07JobState struct {
@@ -67,16 +66,17 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 		return !ok || st.owed(), nil
 	}
 
-	f.deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, excludingJobID string) (bool, error) {
+	f.deps.ParentWorkerReading = deliveringParentReading(func() []string {
 		mu.Lock()
 		defer mu.Unlock()
+		var owed []string
 		for jobID, running := range inFlight {
-			if running && jobID != excludingJobID {
-				return false, nil
+			if running {
+				owed = append(owed, jobID)
 			}
 		}
-		return true, nil
-	}
+		return owed
+	})
 	f.deps.WorkerName = func(_ context.Context, jobID string) string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -85,7 +85,7 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 		}
 		return ""
 	}
-	f.deps.CompletionOwed = completionOwed
+	f.deps.ObserveCompletion = observeOwed(completionOwed)
 	f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
 		bus.Emit(ctx, sessionID, inform, env)
 	}
@@ -119,9 +119,9 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 	testutil.FailErr(t, "arm wait", err)
 	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "books",
 		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle},
-		nil, SleepMoverHost)
+		nil, SleepMoverHost, SleepHoldExplicitWait)
 	f.loop.Waits.MarkWaitCalled("session")
-	if f.loop.Waits.OnTurnComplete(t.Context(), "session", false) != UserTurnContinues {
+	if f.loop.Waits.OnTurnComplete(t.Context(), "session", UserTurnFacts()) != UserTurnContinues {
 		t.Fatal("wait settled the visible turn")
 	}
 
@@ -197,11 +197,11 @@ func TestBR07Decision003OwedCompletionWithNoParkedWaitStagesKick(t *testing.T) {
 	anchor.SetDefaultRegistry(reg)
 	bus.SetRegistry(reg)
 
-	f.deps.CompletionOwed = func(_ context.Context, _ string, jobID string) (bool, error) {
+	f.deps.ObserveCompletion = observeOwed(func(_ context.Context, _ string, jobID string) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		return owed[jobID], nil
-	}
+	})
 	f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
 		bus.Emit(ctx, sessionID, inform, env)
 	}
@@ -229,8 +229,8 @@ func TestBR07Decision003OwedCompletionWithNoParkedWaitStagesKick(t *testing.T) {
 
 	skip := func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.WorkerTaskFinished) && subject != "" {
-			owed, err := f.deps.CompletionOwed(t.Context(), "session", subject)
-			return err == nil && !owed
+			observation, err := f.deps.ObserveCompletion(t.Context(), "session", subject)
+			return err == nil && !observation.Owed
 		}
 		return false
 	}
@@ -260,11 +260,11 @@ func TestBR07Decision003SettledBetweenValidWakeAndKickStaging(t *testing.T) {
 	bus.SetRegistry(reg)
 
 	f.deps.WorkerName = func(_ context.Context, _ string) string { return "app-builder" }
-	f.deps.CompletionOwed = func(_ context.Context, _ string, jobID string) (bool, error) {
+	f.deps.ObserveCompletion = observeOwed(func(_ context.Context, _ string, jobID string) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		return owed[jobID], nil
-	}
+	})
 	f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
 		bus.Emit(ctx, sessionID, inform, env)
 	}
@@ -285,7 +285,7 @@ func TestBR07Decision003SettledBetweenValidWakeAndKickStaging(t *testing.T) {
 	})
 	testutil.FailErr(t, "arm wait", err)
 	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "app",
-		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
 	// Queue kick for the completion and admit the wake while job-app is still owed.
 	bus.Emit(t.Context(), "session", anchor.WorkerTaskFinished, anchor.Envelope{Subject: "job-app"})
@@ -309,8 +309,8 @@ func TestBR07Decision003SettledBetweenValidWakeAndKickStaging(t *testing.T) {
 
 	skip := func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.WorkerTaskFinished) && subject != "" {
-			owed, err := f.deps.CompletionOwed(t.Context(), "session", subject)
-			return err == nil && !owed
+			observation, err := f.deps.ObserveCompletion(t.Context(), "session", subject)
+			return err == nil && !observation.Owed
 		}
 		return false
 	}
@@ -367,16 +367,17 @@ func newBR07PropertyHarness(t *testing.T, reg *anchor.Registry, cov *br07Propert
 		pendingWakesByJob: map[string]bool{},
 		cov:               cov,
 	}
-	h.f.deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, excludingJobID string) (bool, error) {
+	h.f.deps.ParentWorkerReading = deliveringParentReading(func() []string {
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		var owed []string
 		for _, id := range h.jobIDs {
-			if !h.byID[id].finished && id != excludingJobID {
-				return false, nil
+			if !h.byID[id].finished {
+				owed = append(owed, id)
 			}
 		}
-		return true, nil
-	}
+		return owed
+	})
 	h.f.deps.WorkerName = func(_ context.Context, jobID string) string {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -385,7 +386,7 @@ func newBR07PropertyHarness(t *testing.T, reg *anchor.Registry, cov *br07Propert
 		}
 		return ""
 	}
-	h.f.deps.CompletionOwed = h.completionOwed
+	h.f.deps.ObserveCompletion = observeOwed(h.completionOwed)
 	h.f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
 		h.bus.Emit(ctx, sessionID, inform, env)
 	}
@@ -540,7 +541,7 @@ func runBR07InvariantI8Seed(t *testing.T, reg *anchor.Registry, seed uint64, cov
 				})
 				if armErr == nil {
 					h.f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "wait",
-						[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+						[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 					h.mu.Lock()
 					h.waitParked = true
 					h.mu.Unlock()
@@ -619,14 +620,14 @@ func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *te
 	}
 
 	f.deps.WorkerName = func(_ context.Context, _ string) string { return job.worker }
-	f.deps.CompletionOwed = func(_ context.Context, _ string, _ string) (bool, error) {
+	f.deps.ObserveCompletion = observeOwed(func(_ context.Context, _ string, _ string) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if readErr != nil {
 			return true, readErr
 		}
 		return job.owed(), nil
-	}
+	})
 	f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 		mu.Lock()
 		deliveries = append(deliveries, delivery)
@@ -648,7 +649,7 @@ func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *te
 	})
 	testutil.FailErr(t, "arm wait", err)
 	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "decision",
-		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
 	// 1. Transient decision-store read failure: wake is deferred/preserved and
 	// automatic retry is scheduled; wait is NOT settled on unavailable state.

@@ -7,6 +7,7 @@ import { fileOperationDetail, fileOperationLabel, fileOperationRetryable } from 
 import { replaceSourceOperations, sourceOperationsEventRevision, sourceOperationsFor, sourceOperationsResyncRevision } from "../../store/source-operations.ts";
 import { useNow } from "../../time/now.ts";
 import { DenButton } from "../../components/primitives/DenButton.tsx";
+import { SOURCE_OPERATION_STATE } from "../../api/vocab.generated.ts";
 
 /** Completed operations stay visible this long after the host's last update. */
 const COMPLETED_VISIBLE_MS = 8_000;
@@ -55,17 +56,17 @@ export function FileOperationStatus(props: Props) {
     const completed: SourceOperationStatus[] = [];
     for (const entry of entries) {
       const previous = observed.get(entry.operation_id);
-      if (previous !== undefined && previous !== entry.state && entry.state === "completed") completed.push(entry);
+      if (previous !== undefined && previous !== entry.state && entry.state === SOURCE_OPERATION_STATE.COMPLETED) completed.push(entry);
     }
     observed.clear();
     for (const entry of entries) observed.set(entry.operation_id, entry.state);
     for (const entry of completed) props.onComplete(entry);
   });
-  const hasCompleted = () => requests().some((entry) => entry.state === "completed" && !dismissed().has(entry.operation_id));
+  const hasCompleted = () => requests().some((entry) => entry.state === SOURCE_OPERATION_STATE.COMPLETED && !dismissed().has(entry.operation_id));
   const now = useNow("second", hasCompleted);
   const visible = () => requests().filter((entry) => {
     if (dismissed().has(entry.operation_id)) return false;
-    if (entry.state === "completed") return entry.completed_at !== undefined && now() - Date.parse(entry.completed_at) < COMPLETED_VISIBLE_MS;
+    if (entry.state === SOURCE_OPERATION_STATE.COMPLETED) return entry.completed_at !== undefined && now() - Date.parse(entry.completed_at) < COMPLETED_VISIBLE_MS;
     return true;
   });
   const act = async (entry: SourceOperationStatus, cancel: boolean) => {

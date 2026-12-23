@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - render_view
-requires_facts: [paintedwolf.can_render_view, paintedwolf.rejection_code, paintedwolf.unsupported]
+requires_facts: [paintedwolf.can_render_view, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "RENDER_ASSET_TYPE"
 effect: block
 x-paintedwolf-category: recoverable

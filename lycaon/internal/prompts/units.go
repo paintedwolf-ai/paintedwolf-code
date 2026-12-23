@@ -19,6 +19,15 @@ type UnitRenderer interface {
 	RenderUnit(ctx context.Context, ref string, data map[string]any) (string, error)
 }
 
+// RenderUnitSlot renders the units one slot carries for sel with vars, in
+// catalog order, keeping single-slot work scoped to that slot.
+func RenderUnitSlot(ctx context.Context, engine UnitRenderer, catalog promptunit.Catalog, sel promptunit.Selection, slot promptunit.Slot, vars map[string]any) (string, error) {
+	if engine == nil {
+		return "", nil
+	}
+	return renderSlotUnits(ctx, engine, catalog.Rendered(sel)[slot], vars)
+}
+
 // RenderUnitSlots renders the units each slot carries for sel with the same
 // variables the host template renders, in catalog order.
 func RenderUnitSlots(ctx context.Context, engine UnitRenderer, catalog promptunit.Catalog, sel promptunit.Selection, vars map[string]any) (UnitBlocks, error) {
@@ -31,19 +40,30 @@ func RenderUnitSlots(ctx context.Context, engine UnitRenderer, catalog promptuni
 	}
 	rendered := catalog.Rendered(sel)
 	for slot, units := range rendered {
-		var parts []string
-		for _, u := range units {
-			text, err := engine.RenderUnit(ctx, u.Ref, vars)
-			if err != nil {
-				return nil, fmt.Errorf("render unit %s: %w", u.ID, err)
-			}
-			if text = strings.TrimSpace(text); text != "" {
-				parts = append(parts, text)
-			}
+		block, err := renderSlotUnits(ctx, engine, units, vars)
+		if err != nil {
+			return nil, err
 		}
-		out[string(slot)] = strings.Join(parts, "\n\n")
+		out[string(slot)] = block
 	}
 	return out, nil
+}
+
+func renderSlotUnits(ctx context.Context, engine UnitRenderer, units []promptunit.Unit, vars map[string]any) (string, error) {
+	var parts []string
+	for _, u := range units {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		text, err := engine.RenderUnit(ctx, u.Ref, vars)
+		if err != nil {
+			return "", fmt.Errorf("render unit %s: %w", u.ID, err)
+		}
+		if text = strings.TrimSpace(text); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, "\n\n"), nil
 }
 
 // MergeUnitVars publishes rendered slot blocks as `units`.

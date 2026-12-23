@@ -9,16 +9,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-const (
-	WorkerCancelNotFoundCode        = "WORKER_CANCEL_NOT_FOUND"
-	WorkerCancelTerminalCode        = "WORKER_CANCEL_TERMINAL"
-	WorkerCancelSessionMismatchCode = "WORKER_CANCEL_SESSION_MISMATCH"
 )
 
 // CancelMode selects whether a worker receives a closeout report opportunity.
@@ -44,7 +39,7 @@ type CancelService struct {
 	Reject        *guidance.StaticRejectFormatter
 	// Results names the worker and result a refused job belongs to.
 	Names        JobNamer
-	OnJobRetired func(ctx context.Context, childSessionID, jobID string)
+	OnJobSettled func(ctx context.Context, childSessionID, jobID string) error
 }
 
 // CancelJob is a person's stop from the worker pane: it fences at once with
@@ -56,7 +51,7 @@ func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (ap
 	}
 	task, ok := s.Queue.Get(jobID)
 	if !ok {
-		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelNotFoundCode, map[string]any{"job_id": jobID})
+		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": jobID})
 	}
 	return s.cancelTask(ctx, task, strings.TrimSpace(task.ParentSessionID), reason, CancelImmediate)
 }
@@ -70,10 +65,10 @@ func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, 
 	}
 	task, ok := s.Queue.Get(jobID)
 	if !ok {
-		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelNotFoundCode, map[string]any{"job_id": jobID})
+		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": jobID})
 	}
 	if strings.TrimSpace(task.ParentSessionID) != sessionID {
-		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelSessionMismatchCode, map[string]any{"job_id": jobID})
+		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelSessionMismatch, map[string]any{"job_id": jobID})
 	}
 	return s.cancelTask(ctx, task, sessionID, reason, CancelGraceful)
 }
@@ -140,7 +135,7 @@ func (s *CancelService) abortTasks(ctx context.Context, tasks []api.WorkerTask, 
 	for _, task := range tasks {
 		if _, err := s.cancelTask(ctx, &task, strings.TrimSpace(task.ParentSessionID), reason, CancelImmediate); err != nil {
 			var reject *toolrejection.ToolReject
-			if errors.As(err, &reject) && reject.Code == WorkerCancelTerminalCode {
+			if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelTerminal {
 				continue
 			}
 			cancelErr = errors.Join(cancelErr, fmt.Errorf("cancel worker %s: %w", task.ID, err))
@@ -169,7 +164,7 @@ func (s *CancelService) cancelTask(ctx context.Context, task *api.WorkerTask, se
 	}
 	jobID := strings.TrimSpace(task.ID)
 	if task.Status.IsTerminal() {
-		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelTerminalCode, map[string]any{
+		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelTerminal, map[string]any{
 			"job_id": jobID,
 			"status": string(task.Status),
 		})
@@ -240,15 +235,18 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 				}
 			}
 		}
-		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelTerminalCode, map[string]any{"job_id": jobID, "status": string(task.Status)})
+		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelTerminal, map[string]any{"job_id": jobID, "status": string(task.Status)})
 	}
 	result := hostCancellationResult(settleCtx, *task, reason, s.reports())
-	report := *result.ChangeReport
 	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return api.WorkerCancelResult{}, err
 	}
-	if s.OnJobRetired != nil {
-		s.OnJobRetired(settleCtx, task.ChildSessionID, jobID)
+	report := *result.ChangeReport
+	if s.OnJobSettled != nil {
+		// Delivering the canceled outcome repeats this and retries a failure.
+		if err := s.OnJobSettled(settleCtx, task.ChildSessionID, jobID); err != nil {
+			slog.WarnContext(settleCtx, "settle canceled worker watches", "component", "worker", "job_id", jobID, "err", err)
+		}
 	}
 	if s.Cancellations != nil && sessionID != "" {
 		if err := s.Cancellations.Append(settleCtx, sessionID, workeroutcomes.CancellationInput{
@@ -309,13 +307,23 @@ func (s *CancelService) reports() ChangeReportDeps {
 	return s.Reports
 }
 
-func (s *CancelService) reject(ctx context.Context, code string, data map[string]any) error {
+func (s *CancelService) reject(ctx context.Context, code policycode.Code, data map[string]any) error {
 	var formatter *guidance.StaticRejectFormatter
 	var refs JobNamer
 	if s != nil {
 		formatter, refs = s.Reject, s.Names
 	}
 	return toolrejection.FormatDecisionReject(code, withResultRef(ctx, refs, data), formatter)
+}
+
+func cancellationChanges(report api.WorkerChangeReport) string {
+	if len(report.ChangedPaths) > 0 {
+		return fmt.Sprintf(" — %d path(s) changed since leg start", len(report.ChangedPaths))
+	}
+	if report.WorkspaceDirty {
+		return " — workspace dirty (paths unknown)"
+	}
+	return " — no verified file changes"
 }
 
 func cancellationSummary(task api.WorkerTask, reason string, report api.WorkerChangeReport) string {
@@ -325,13 +333,7 @@ func cancellationSummary(task api.WorkerTask, reason string, report api.WorkerCh
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s canceled", agent)
-	if len(report.ChangedPaths) > 0 {
-		fmt.Fprintf(&b, " — %d path(s) changed since leg start", len(report.ChangedPaths))
-	} else if report.WorkspaceDirty {
-		b.WriteString(" — workspace dirty (paths unknown)")
-	} else {
-		b.WriteString(" — no verified file changes")
-	}
+	b.WriteString(cancellationChanges(report))
 	if r := strings.TrimSpace(reason); r != "" {
 		fmt.Fprintf(&b, " (%s)", r)
 	}

@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -74,6 +74,10 @@ func (s *HarnessControl) handleHarnessToolApprovalCheckpoint(w http.ResponseWrit
 	}
 	sess, ok := requestscope.Session(s.sessionStore, s.responses, w, r, sessionID)
 	if !ok {
+		return
+	}
+	if err := validateHarnessSecretReq(req.Secret); err != nil {
+		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, err.Error())
 		return
 	}
 	toolCallID := "harness-tc-" + uuid.NewString()
@@ -158,7 +162,10 @@ func (s *HarnessControl) handleHarnessToolApprovalCheckpoint(w http.ResponseWrit
 	applyHarnessSocketCapability(&cpReq, grant, band, code)
 	applyHarnessDirectIPCapability(&cpReq, req, command, band, code)
 	applyHarnessDeclaredEndpoints(&cpReq, req)
-	applyHarnessSecretScreen(&cpReq, req, band, code)
+	if err := applyHarnessSecretScreen(&cpReq, req, band, code); err != nil {
+		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, err.Error())
+		return
+	}
 	applyHarnessFileChanges(&cpReq, req.FileChanges)
 	if err := applyHarnessPathSubjects(&cpReq, req, command, band, code); err != nil {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, err.Error())
@@ -223,9 +230,10 @@ func applyHarnessDeclaredEndpoints(cpReq *hitl.CheckpointRequest, req harnessToo
 		return
 	}
 	action := cpReq.ProposedAction
-	action.Invocation.Tool = "network"
-	cpReq.DeclaredEndpoints, action.Invocation.Args = hitl.BindDeclaredEndpoints(req.DeclaredHosts, &action.Execution.Contained)
-	count := cpReq.DeclaredEndpoints.HostCount
+	action.Invocation.Tool = hitl.NetworkEgressTool
+	declared, args := hitl.BindDeclaredEndpoints(req.DeclaredHosts, &action.Execution.Contained)
+	action.Invocation.Args = args
+	count := declared.HostCount
 	noun := "endpoints"
 	if count == 1 {
 		noun = "endpoint"
@@ -242,6 +250,7 @@ func applyHarnessDeclaredEndpoints(cpReq *hitl.CheckpointRequest, req harnessToo
 			"so this is where a planted instruction could carry data out inside a query.",
 		AllowLine: "connections to these " + countedNoun,
 	}
+	cpReq.Payload = declared
 }
 
 func applyHarnessDirectIPCapability(
@@ -290,13 +299,33 @@ func applyHarnessDirectIPCapability(
 			CommandSummary:       command,
 		},
 	)
-	cpReq.DirectIPCapability = &hitl.DirectIPCapability{
+	cpReq.Payload = &hitl.DirectIPCapability{
 		Visibility:           hitl.DirectIPVisibilityUnobserved,
 		AFUnix:               hitl.DirectIPAFUnixExactGrantsOnly,
 		DeclaredDestinations: append([]string(nil), req.DeclaredDestinations...),
 		ActionDigest:         "harness-direct-ip",
 		CommandSummary:       command,
 	}
+}
+
+func validateHarnessSecretReq(secret *harnessSecretReq) error {
+	if secret == nil {
+		return nil
+	}
+	if raw := strings.TrimSpace(secret.Surface); raw != "" {
+		if _, ok := secretmatch.ParseScreenSurface(raw); !ok {
+			return fmt.Errorf("secret.surface %q is not a declared screen surface", raw)
+		}
+	}
+	for i, recipient := range secret.Recipients {
+		if _, ok := secretmatch.ParseScreenSurface(string(recipient.Surface)); !ok {
+			return fmt.Errorf("secret.recipients[%d].surface %q is not a declared screen surface", i, recipient.Surface)
+		}
+		if !recipient.Surface.AcceptsDestination(recipient.Kind) {
+			return fmt.Errorf("secret.recipients[%d].kind %q does not match surface %q", i, recipient.Kind, recipient.Surface)
+		}
+	}
+	return nil
 }
 
 // applyHarnessSecretScreen seeds an outbound secret card through the payload
@@ -306,13 +335,16 @@ func applyHarnessSecretScreen(
 	req harnessToolApprovalReq,
 	band wire.ConsequenceBand,
 	code wire.ConsequenceCode,
-) {
+) error {
 	if req.Secret == nil || cpReq == nil {
-		return
+		return nil
 	}
-	surface := secretmatch.ScreenSurface(strings.TrimSpace(req.Secret.Surface))
-	if surface == "" {
-		surface = secretmatch.SurfaceModel
+	if err := validateHarnessSecretReq(req.Secret); err != nil {
+		return err
+	}
+	surface := secretmatch.SurfaceModel
+	if raw := strings.TrimSpace(req.Secret.Surface); raw != "" {
+		surface, _ = secretmatch.ParseScreenSurface(raw)
 	}
 	ruleID := strings.TrimSpace(req.Secret.RuleTitle)
 	if req.Secret.Managed {
@@ -333,7 +365,7 @@ func applyHarnessSecretScreen(
 		cpReq.Title = title
 	}
 	destination := strings.TrimSpace(req.Secret.Destination)
-	cpReq.SecretScreen = &hitl.SecretScreen{
+	screen := &hitl.SecretScreen{
 		Surface: string(surface), SurfaceLabel: label,
 		CanRedact: surface.CanRedact(), CanTrack: surface == secretmatch.SurfaceModel,
 		RedactionNote:    surface.RedactionNote(),
@@ -353,6 +385,7 @@ func applyHarnessSecretScreen(
 		OriginKind:      secretmatch.OriginField,
 		ToolCallID:      cpReq.ToolCallID,
 	}
+	cpReq.Payload = screen
 	if req.Secret.Managed && len(req.Secret.Recipients) > 0 {
 		grant := hitl.ApprovalGrant{
 			ID: "grant_harness_secret_" + cpReq.ToolCallID, Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: cpReq.SessionID, ProjectID: cpReq.ProjectID,
@@ -364,11 +397,12 @@ func applyHarnessSecretScreen(
 	}
 	// Matches the live screen's copy when the approval catalog has no entry.
 	cpReq.Explanation = &hitl.ApprovalExplanation{
-		What:      hitl.SecretImpact(cpReq.SecretScreen),
+		What:      hitl.SecretImpact(screen),
 		Who:       "An external destination would receive this content if you allow this request.",
 		IfWrong:   "Denying only blocks this request; the secret stays on your machine.",
 		AllowLine: "sending this outbound request despite the match",
 	}
+	return nil
 }
 
 func firstNonEmpty(values ...string) string {

@@ -44,9 +44,11 @@ func (w *wakeCounter) Terminal(context.Context, string, string) { w.terminals.Ad
 func (w *wakeCounter) AfterTerminal(context.Context, string, string, anchor.Envelope) {
 	w.afterTerm.Add(1)
 }
-func (w *wakeCounter) NudgeLegFinished(context.Context, string, time.Time, string) { w.legWakes.Add(1) }
-func (*wakeCounter) ShouldNudge(context.Context, string, string, string) bool      { return true }
-func (w *wakeCounter) Arm(context.Context, string, string)                         { w.closureArm.Add(1) }
+func (w *wakeCounter) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+	w.legWakes.Add(1)
+}
+func (*wakeCounter) ShouldNudge(context.Context, string, string, string) bool { return true }
+func (w *wakeCounter) Arm(context.Context, string, string)                    { w.closureArm.Add(1) }
 
 func (w *wakeCounter) bridge() *worker.SessionOutcomeBridge {
 	return &worker.SessionOutcomeBridge{Workers: w, Loop: w, Results: w, State: w, Closure: w}
@@ -139,7 +141,7 @@ func TestWorkerPollerTerminalQueueOpsNotifyOutcomes(t *testing.T) {
 	for _, tc := range []outcomeEvent{{kind: "complete", status: "complete"}, {kind: "failed"}, {kind: "complete", status: "canceled"}} {
 		prompt := map[string]string{"": "fail", "complete": "complete", "canceled": "cancel"}[tc.status]
 		id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
-			Prompt: prompt, Brief: prompt, ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
+			AgentType: "implementer", Prompt: prompt, Brief: prompt, ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
 			ExecutionTarget: api.ExecutionTargetLocal,
 		})
 		testutil.FailErr(t, "enqueue "+prompt, err)

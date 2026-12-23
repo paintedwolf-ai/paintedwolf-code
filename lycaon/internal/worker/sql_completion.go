@@ -102,7 +102,10 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	}
 	var next settlementOutcome
 	curJob, curErr := q.GetWorkerJob(ctx, id)
-	alreadyOrphaned := curErr == nil && api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(curJob.MergeStatus))) == api.WorkerMergeStatusOrphaned
+	if curErr != nil {
+		return JobCompletion{}, curErr
+	}
+	alreadyOrphaned := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(curJob.MergeStatus))) == api.WorkerMergeStatusOrphaned
 	if alreadyOrphaned {
 		mergeStatus = api.WorkerMergeStatusOrphaned
 	}
@@ -124,7 +127,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		if mergeStatus != api.WorkerMergeStatusPending {
 			checkpointID = ""
 		}
-		next, err = s.settleWorkerRoundTx(ctx, tx, q, id, resultID, result, mergeStatus, overlayPath, checkpointID, completedAt)
+		next, err = s.settleWorkerRoundTx(ctx, tx, q, id, result, mergeStatus, overlayPath, checkpointID, completedAt)
 		if err != nil {
 			return JobCompletion{}, err
 		}
@@ -200,7 +203,10 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		}
 	}
 	priorJob, priorErr := q.GetWorkerJob(ctx, claimed.ID)
-	alreadyOrphaned := priorErr == nil && api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(priorJob.MergeStatus))) == api.WorkerMergeStatusOrphaned
+	if priorErr != nil {
+		return false, priorErr
+	}
+	alreadyOrphaned := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(priorJob.MergeStatus))) == api.WorkerMergeStatusOrphaned
 	n, err := q.FailWorkerJob(ctx, db.FailWorkerJobParams{
 		PartialResult:  resultJSON,
 		Error:          db.NullString(errMsg),

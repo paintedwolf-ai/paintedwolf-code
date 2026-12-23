@@ -1,43 +1,52 @@
 import { describe, expect, it } from "vitest";
 import {
+  allWorkerMessageReadStates,
+  allWorkerMessageSenderRoles,
+  allWorkerReplyStates,
+  allWorkerRoundNextRefusals,
+} from "../../api/enum-registries.ts";
+import {
   mergeWorkerHistoryMessages,
   mergeWorkerHistoryRounds,
   workerHistorySectionId,
   workerHistorySenderLabel,
-  workerInstructionStatusLabel,
+  workerMessageReadStateLabel,
+  workerReplyStateLabel,
   workerRoundDisposition,
   workerRoundNextLabel,
-  workerRoundNextRefusedLabel,
-  workerRoundStartedByLabel,
 } from "./worker-history-model.ts";
 
 describe("worker-history-model", () => {
-  it("formats sender roles, instruction statuses, section ids, and round dispositions", () => {
+  it("maps every generated sender role, read state, and reply state to its label", () => {
     expect(workerHistorySectionId("job-1")).toBe("worker-history-job-1");
-    expect(workerHistorySenderLabel("coordinator")).toBe("Coordinator");
-    expect(workerHistorySenderLabel("worker")).toBe("Worker");
-    expect(workerHistorySenderLabel("person")).toBe("You");
-    expect(workerHistorySenderLabel("host")).toBe("Host");
-    expect(workerInstructionStatusLabel("applied")).toBe("Applied");
-    expect(workerInstructionStatusLabel("queued")).toBe("Queued");
-    expect(workerInstructionStatusLabel("not_applied")).toBeUndefined();
 
-    expect(workerRoundStartedByLabel("continuation")).toBe("Continuation");
-    expect(workerRoundStartedByLabel("dispatch")).toBeUndefined();
-    expect(workerRoundStartedByLabel("instruction")).toBeUndefined();
-    expect(workerRoundStartedByLabel(undefined)).toBeUndefined();
+    const senderLabels: Record<string, string> = {
+      coordinator: "Coordinator",
+      worker: "Worker",
+      person: "You",
+      host: "Host",
+    };
+    for (const role of allWorkerMessageSenderRoles()) {
+      expect(workerHistorySenderLabel(role)).toBe(senderLabels[role]);
+    }
 
-    expect(workerRoundNextLabel({ next_round: 2 })).toBe("Continued in round 2");
-    expect(workerRoundNextLabel({ next_refused: "results_waiting" })).toBe("Stopped: results waiting");
-    expect(workerRoundNextLabel({})).toBeUndefined();
-    expect(workerRoundNextRefusedLabel("spend_limit")).toBe("Stopped: spend limit reached");
-    expect(workerRoundNextRefusedLabel("workflow_stopped")).toBe("Stopped: workflow stopped");
-    expect(workerRoundNextRefusedLabel("approval_withdrawn")).toBe("Stopped: approval withdrawn");
-    expect(workerRoundNextRefusedLabel("result_unsealed")).toBe("Stopped: result unsealed");
-    expect(workerRoundNextRefusedLabel("write_overlap")).toBe("Stopped: write overlap");
-    expect(workerRoundNextRefusedLabel("coordination_denied")).toBe("Stopped: coordination denied");
-    expect(workerRoundNextRefusedLabel("unknown_future_reason" as never)).toBe("Stopped");
-    expect(workerRoundNextLabel({ next_refused: "unknown_future_reason" as never })).toBe("Stopped");
+    const readStates: Record<string, string> = {
+      read: "Read",
+      unread: "Unread",
+      blocked: "Could not be shown",
+    };
+    for (const state of allWorkerMessageReadStates()) {
+      expect(workerMessageReadStateLabel(state)).toBe(readStates[state]);
+    }
+
+    const replyStates: Record<string, string> = {
+      waiting: "Waiting for a reply",
+      answered: "Answered",
+      ended: "Closed without a reply",
+    };
+    for (const state of allWorkerReplyStates()) {
+      expect(workerReplyStateLabel(state)).toBe(replyStates[state]);
+    }
 
     expect(
       workerRoundDisposition(
@@ -56,6 +65,16 @@ describe("worker-history-model", () => {
     });
   });
 
+  it("tells every refusal apart, and still reads one it does not know as a stop", () => {
+    const refusals = allWorkerRoundNextRefusals();
+    const labels = refusals.map((next_refused) => workerRoundNextLabel({ next_refused }));
+    const unknown = workerRoundNextLabel({ next_refused: "from_a_newer_host" as never });
+    expect(unknown).toBeTruthy();
+    expect(new Set([...labels, unknown]).size).toBe(refusals.length + 1);
+    for (const label of labels) expect(label?.startsWith(unknown!)).toBe(true);
+    expect(workerRoundNextLabel({})).toBeUndefined();
+  });
+
   it("merges paged messages and rounds in ascending order without duplicates", () => {
     const mergedMessages = mergeWorkerHistoryMessages(
       [
@@ -63,8 +82,8 @@ describe("worker-history-model", () => {
           seq: 3,
           sender_role: "coordinator",
           body: "updated",
-          delivered: true,
-          instruction_status: "queued",
+          read: false,
+          read_state: "unread",
           created_at: "2026-11-15T01:03:00Z",
         },
       ],
@@ -73,23 +92,27 @@ describe("worker-history-model", () => {
           seq: 1,
           sender_role: "worker",
           body: "question",
-          delivered: true,
+          read: true,
+          read_state: "read",
+          read_at: "2026-11-15T01:02:00Z",
           needs_reply: true,
+          reply_state: "waiting",
           created_at: "2026-11-15T01:01:00Z",
         },
         {
           seq: 3,
           sender_role: "coordinator",
           body: "updated",
-          delivered: true,
-          instruction_status: "applied",
+          read: true,
+          read_state: "read",
+          read_at: "2026-11-15T01:04:00Z",
           created_at: "2026-11-15T01:03:00Z",
         },
       ],
     );
-    expect(mergedMessages.map((m) => [m.seq, m.instruction_status])).toEqual([
-      [1, undefined],
-      [3, "applied"],
+    expect(mergedMessages.map((m) => [m.seq, m.read_state, m.reply_state])).toEqual([
+      [1, "read", "waiting"],
+      [3, "read", undefined],
     ]);
 
     const mergedRounds = mergeWorkerHistoryRounds(

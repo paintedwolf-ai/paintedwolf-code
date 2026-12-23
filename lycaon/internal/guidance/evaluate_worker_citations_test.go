@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,7 +18,7 @@ func TestEvaluateWorkerCitations_barePathFindingBlocks(t *testing.T) {
 	eval := guidance.EvaluateWorkerCitations(evidence.CitationRoots{}, []guidance.WorkerFindingInput{
 		{Path: "internal/foo.go"},
 	}, nil, guidance.WorkerNarrativeInput{}, ev)
-	if eval.Code != guidance.WorkerEvidenceHandleUnknownCode {
+	if eval.Code != policycode.WorkerEvidenceHandleUnknown.String() {
 		t.Fatalf("eval = %+v want bare path finding blocked", eval)
 	}
 }
@@ -44,7 +45,7 @@ func TestEvaluateWorkerCitations_unknownHandle(t *testing.T) {
 	eval := guidance.EvaluateWorkerCitations(evidence.CitationRoots{}, []guidance.WorkerFindingInput{
 		{Path: "never.go", Line: 1, Excerpt: "package never"},
 	}, nil, guidance.WorkerNarrativeInput{}, ev)
-	if eval.Code != guidance.WorkerEvidenceHandleUnknownCode {
+	if eval.Code != policycode.WorkerEvidenceHandleUnknown.String() {
 		t.Fatalf("eval = %+v", eval)
 	}
 }
@@ -61,8 +62,8 @@ func TestEvaluateWorkerCitations_excerptMismatch(t *testing.T) {
 	eval := guidance.EvaluateWorkerCitations(evidence.CitationRoots{}, []guidance.WorkerFindingInput{
 		{Path: "f.go", Evidence: "read#1", Line: 42, Excerpt: "return 1"},
 	}, nil, guidance.WorkerNarrativeInput{}, ev)
-	if eval.Code != guidance.WorkerEvidenceHandleUnknownCode {
-		t.Fatalf("eval = %+v want %q for mismatched excerpt", eval, guidance.WorkerEvidenceHandleUnknownCode)
+	if eval.Code != policycode.WorkerEvidenceHandleUnknown.String() {
+		t.Fatalf("eval = %+v want %q for mismatched excerpt", eval, policycode.WorkerEvidenceHandleUnknown)
 	}
 	if len(eval.Resolutions) != 1 || eval.Resolutions[0].Verdict != evidence.VerdictUnverifiable {
 		t.Fatalf("resolved = %+v want unverifiable", eval.Resolutions)
@@ -128,7 +129,7 @@ func TestEvaluateWorkerCitations_urlNotObserved(t *testing.T) {
 	}
 	ev := ledgertest.BuildFromMessages("", msgs)
 	eval := guidance.EvaluateWorkerCitations(evidence.CitationRoots{}, nil, []string{"https://docs.example.com/b"}, guidance.WorkerNarrativeInput{}, ev)
-	if eval.Code != guidance.WorkerURLNotObservedCode {
+	if eval.Code != policycode.WorkerUrlNotObserved.String() {
 		t.Fatalf("eval = %+v", eval)
 	}
 }
@@ -189,8 +190,8 @@ func TestEvaluateWorkerCitations_visualIntentIsSurfaceUngrounded(t *testing.T) {
 	eval := guidance.EvaluateWorkerCitations(evidence.CitationRoots{}, []guidance.WorkerFindingInput{
 		{Evidence: "render#1", Line: 1, Excerpt: "image/png"},
 	}, nil, guidance.WorkerNarrativeInput{}, ev)
-	if eval.Code != guidance.SurfaceClaimUngroundedCode {
-		t.Fatalf("eval = %+v want %s", eval, guidance.SurfaceClaimUngroundedCode)
+	if eval.Code != policycode.SurfaceClaimUngrounded.String() {
+		t.Fatalf("eval = %+v want %s", eval, policycode.SurfaceClaimUngrounded)
 	}
 }
 
@@ -200,8 +201,8 @@ func TestEvaluateWorkerCitations_pageMeasureUngrounded(t *testing.T) {
 	eval := guidance.EvaluateWorkerCitations(evidence.CitationRoots{}, []guidance.WorkerFindingInput{
 		{Evidence: "page#1", Line: 1, Excerpt: `"width": 120`},
 	}, nil, guidance.WorkerNarrativeInput{}, ev)
-	if eval.Code != guidance.PageMeasureUngroundedCode {
-		t.Fatalf("eval = %+v want %s", eval, guidance.PageMeasureUngroundedCode)
+	if eval.Code != policycode.PageMeasureUngrounded.String() {
+		t.Fatalf("eval = %+v want %s", eval, policycode.PageMeasureUngrounded)
 	}
 
 	geom := evidence.BuildEvidenceRecord("/tmp/proj", "measure_page", map[string]any{"selectors": []any{"#box-a"}}, `{"elements":[{"selector":"#box-a","rect":{"width":120}}]}`)
@@ -226,8 +227,8 @@ func TestEvaluateSurfaceClaimComplete_renderWithoutPage(t *testing.T) {
 	}
 	ev := ledgertest.BuildFromMessages("", msgs)
 	code, offenders := guidance.EvaluateSurfaceClaimComplete("complete", ev)
-	if code != guidance.SurfaceClaimUngroundedCode {
-		t.Fatalf("code = %q want %s", code, guidance.SurfaceClaimUngroundedCode)
+	if code != policycode.SurfaceClaimUngrounded.String() {
+		t.Fatalf("code = %q want %s", code, policycode.SurfaceClaimUngrounded)
 	}
 	if len(offenders) == 0 {
 		t.Fatal("expected render handle offenders")
@@ -311,8 +312,8 @@ func TestEvaluateWorkerCitations_pageMeasureFabricatedWithGeometryPresent(t *tes
 	eval := guidance.EvaluateWorkerCitations(evidence.CitationRoots{}, []guidance.WorkerFindingInput{
 		{Evidence: "page#1", Line: 1, Excerpt: `"width": 132`},
 	}, nil, guidance.WorkerNarrativeInput{}, ev)
-	if eval.Code != guidance.PageMeasureUngroundedCode {
-		t.Fatalf("eval = %+v want %s for a figure present in no evidence record", eval, guidance.PageMeasureUngroundedCode)
+	if eval.Code != policycode.PageMeasureUngrounded.String() {
+		t.Fatalf("eval = %+v want %s for a figure present in no evidence record", eval, policycode.PageMeasureUngrounded)
 	}
 }
 
@@ -327,8 +328,8 @@ func TestEvaluateWorkerCitationsReportsURLOffendersAlongsidePathOffenders(t *tes
 		guidance.WorkerNarrativeInput{},
 		ev,
 	)
-	if eval.Code != guidance.WorkerEvidenceHandleUnknownCode {
-		t.Fatalf("eval.Code = %q want %s", eval.Code, guidance.WorkerEvidenceHandleUnknownCode)
+	if eval.Code != policycode.WorkerEvidenceHandleUnknown.String() {
+		t.Fatalf("eval.Code = %q want %s", eval.Code, policycode.WorkerEvidenceHandleUnknown)
 	}
 	if len(eval.UnobservedURLs) != 1 || eval.UnobservedURLs[0] != "https://example.com/unobserved" {
 		t.Fatalf("eval.UnobservedURLs = %v want [https://example.com/unobserved]", eval.UnobservedURLs)

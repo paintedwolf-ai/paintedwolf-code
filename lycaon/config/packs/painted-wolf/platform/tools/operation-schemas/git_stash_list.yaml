@@ -1,5 +1,6 @@
 tags: [git, mutation]
 description: "List stashes with immutable IDs and current selectors for apply/drop."
+path_arguments: []
 schema:
   type: object
   properties:

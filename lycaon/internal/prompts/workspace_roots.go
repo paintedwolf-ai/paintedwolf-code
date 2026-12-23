@@ -1,6 +1,8 @@
 package prompts
 
 import (
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pongoplain"
@@ -9,16 +11,14 @@ import (
 
 // WorkspaceRootRows builds the prompt rows shared by live assembly and
 // prompt_dump: one row per root with label, path, is_primary, and is_active
-// matched by the active root ID, capped at the prompt collection limit. The
+// matched by the active root ID, capped at the prompt collection limit while
+// preserving project order and reserving a slot for the active root. The
 // second return is the number of rows omitted by the cap.
 func WorkspaceRootRows(roots []projectroot.RootRef, activeRootID string) ([]map[string]any, int) {
 	active, _ := activeWorkspaceRoot(roots, activeRootID)
-	limit := len(roots)
-	if limit > pongoplain.MaxCollectionItems {
-		limit = pongoplain.MaxCollectionItems
-	}
-	rows := make([]map[string]any, 0, limit)
-	for _, r := range roots[:limit] {
+	selected := selectCappedRoots(roots, active.ID, pongoplain.MaxCollectionItems)
+	rows := make([]map[string]any, 0, len(selected))
+	for _, r := range selected {
 		row := map[string]any{
 			"label":      r.Label,
 			"variable":   r.Variable,
@@ -34,6 +34,46 @@ func WorkspaceRootRows(roots []projectroot.RootRef, activeRootID string) ([]map[
 	return rows, len(roots) - len(rows)
 }
 
+// selectCappedRoots preserves project order within limit, reserving the final
+// displayed slot for the active root if it would otherwise be omitted.
+func selectCappedRoots(roots []projectroot.RootRef, activeID string, limit int) []projectroot.RootRef {
+	if limit <= 0 || len(roots) == 0 {
+		return nil
+	}
+	if len(roots) <= limit {
+		return roots
+	}
+	if activeID != "" {
+		for i := limit; i < len(roots); i++ {
+			if roots[i].ID == activeID {
+				selected := make([]projectroot.RootRef, 0, limit)
+				selected = append(selected, roots[:limit-1]...)
+				selected = append(selected, roots[i])
+				return selected
+			}
+		}
+	}
+	return roots[:limit]
+}
+
+// SiblingRootVariable returns the shell variable of the first displayed
+// workspace root row that is not the active session folder, or "" when no
+// sibling row is displayed.
+func SiblingRootVariable(rows []map[string]any) string {
+	if len(rows) <= 1 {
+		return ""
+	}
+	for _, row := range rows {
+		if active, _ := row["is_active"].(bool); active {
+			continue
+		}
+		if v, _ := row["variable"].(string); strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
 // activeWorkspaceRoot resolves the session's active root by ID, falling back
 // to the primary root when the ID is empty or unknown.
 func activeWorkspaceRoot(roots []projectroot.RootRef, activeRootID string) (projectroot.RootRef, bool) {
@@ -46,8 +86,8 @@ func activeWorkspaceRoot(roots []projectroot.RootRef, activeRootID string) (proj
 	return projectroot.RootRef{}, false
 }
 
-// MergeWorkspaceRootsVars adds workspace_roots, project_dir, and
-// workspace_roots_omitted_count for workspace-roots.md.
+// MergeWorkspaceRootsVars adds workspace_roots, sibling_root_variable,
+// project_dir, and workspace_roots_omitted_count for workspace-roots.md.
 func MergeWorkspaceRootsVars(vars map[string]any, roots []projectroot.RootRef, activeRootID string) {
 	if vars == nil {
 		return
@@ -55,6 +95,11 @@ func MergeWorkspaceRootsVars(vars map[string]any, roots []projectroot.RootRef, a
 	rows, omitted := WorkspaceRootRows(roots, activeRootID)
 	vars["workspace_roots"] = rows
 	vars["workspace_roots_omitted_count"] = omitted
+	if sibling := SiblingRootVariable(rows); sibling != "" {
+		vars["sibling_root_variable"] = sibling
+	} else {
+		delete(vars, "sibling_root_variable")
+	}
 	if active, ok := activeWorkspaceRoot(roots, activeRootID); ok && active.Path != "" && !confine.PathObservationRestricted(active.Path) {
 		vars["project_dir"] = active.Path
 	}
@@ -115,12 +160,9 @@ func RootsChangedKickData(change projectroot.RootChange, after []projectroot.Roo
 }
 
 func rootsKickRows(roots []projectroot.RootRef, activeID string) []map[string]any {
-	limit := len(roots)
-	if limit > pongoplain.MaxCollectionItems {
-		limit = pongoplain.MaxCollectionItems
-	}
-	out := make([]map[string]any, 0, limit)
-	for _, r := range roots[:limit] {
+	selected := selectCappedRoots(roots, activeID, pongoplain.MaxCollectionItems)
+	out := make([]map[string]any, 0, len(selected))
+	for _, r := range selected {
 		row := map[string]any{
 			"id":        r.ID,
 			"label":     r.Label,

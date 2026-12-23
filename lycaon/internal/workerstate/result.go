@@ -11,8 +11,8 @@ const (
 	ResultChangeShelved  ResultChange = "shelved"
 )
 
-// ResultChanges returns every closed-set ResultChange value in canonical order.
-func ResultChanges() []ResultChange {
+// AllResultChanges returns every ResultChange value in canonical order.
+func AllResultChanges() []ResultChange {
 	return []ResultChange{
 		ResultChangeNone,
 		ResultChangeOpen,
@@ -76,6 +76,7 @@ func DeriveResult(w Facts, r ResultFacts) []Operation {
 				ops = append(ops, OpReject)
 			}
 			ops = append(ops, OpReview)
+		case ResultChangeNone, ResultChangeLanded, ResultChangeRejected:
 		}
 	}
 	if !r.Accounted {

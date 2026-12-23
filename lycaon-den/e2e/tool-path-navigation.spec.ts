@@ -185,7 +185,7 @@ modelIndependentWebE2e(`command activities contain long text at narrow card widt
  const source = `cd /${"long-directory/".repeat(30)} && cargo build && cargo test`;
  const facts: CommandActivity[] = groups.map((group, index) => {
   const id = `action-${index}`;
-  return { id, group, label: "Run process", subject: `${id}-${"x".repeat(256)}`, directory: `/${"directory/".repeat(24)}`, state: "completed", outcome: "Exited 0", status_code: 0, execution_ids: [id], spans: [], steps: [{id, command: id, count: 1, running: 0, waiting: 0, failed: 0, refused: 0, interrupted: 0, state: "completed", outcome: "Finished"}] };
+  return { id, group, headline_tier: 1, label: "Run process", subject: `${id}-${"x".repeat(256)}`, directory: `/${"directory/".repeat(24)}`, state: "completed", outcome: "Exited 0", status_code: 0, execution_ids: [id], spans: [], steps: [{id, command: id, count: 1, running: 0, waiting: 0, failed: 0, refused: 0, interrupted: 0, state: "completed", outcome: "Finished"}] };
  });
  const program: CommandProgramReceipt = { id: crypto.randomUUID(), parent_receipt_id: crypto.randomUUID(), language_version: 1, catalog_digest: "catalog", source_digest: "source", source_ref: "source", state: "completed", detail_ref: "detail", progress_state: "unchanged", started_at: "2026-10-30T10:00:00Z", activities: facts };
  await page.route("**/program-receipts/**", route => route.fulfill({ json: { program, executions: [], nodes: [], executions_omitted: 0, nodes_omitted: 0 } }));
@@ -274,7 +274,7 @@ modelIndependentWebE2e("process rows keep outcome visible and yield target space
   const facts: CommandActivity[] = [
     {
       id: "proc-1",
-      group: "Running programs",
+      group: "Running programs", headline_tier: 1,
       phase: "execute",
       label: "Run process",
       subject: source,
@@ -288,7 +288,7 @@ modelIndependentWebE2e("process rows keep outcome visible and yield target space
     },
     {
       id: "proc-space-1",
-      group: "Running programs",
+      group: "Running programs", headline_tier: 1,
       phase: "execute",
       label: "Run process",
       subject: singleSpaceTarget,
@@ -302,7 +302,7 @@ modelIndependentWebE2e("process rows keep outcome visible and yield target space
     },
     {
       id: "proc-space-2",
-      group: "Running programs",
+      group: "Running programs", headline_tier: 1,
       phase: "execute",
       label: "Run process",
       subject: doubleSpaceTarget,
@@ -316,7 +316,7 @@ modelIndependentWebE2e("process rows keep outcome visible and yield target space
     },
     {
       id: "read-1",
-      group: "Reading files",
+      group: "Reading files", headline_tier: 1,
       phase: "inspect",
       label: "Read file",
       subject: "src/main.go",

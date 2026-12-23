@@ -16,14 +16,18 @@ def create_store(path):
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("""CREATE TABLE messages (
             id TEXT, session_id TEXT, role TEXT, kind TEXT, visibility TEXT, ord INTEGER,
-            content TEXT, grounding_json TEXT, completion_report_json TEXT
+            content TEXT, grounding_json TEXT, completion_report_json TEXT,
+            workflow_feedback_json TEXT DEFAULT '', host_signal_id TEXT DEFAULT ''
         )""")
 
 
 def insert_closeout(path, session, grounding):
     with closing(sqlite3.connect(path)) as db, db:
-        db.execute("INSERT INTO messages VALUES (?, ?, 'assistant', '', 'transcript', 1, '', ?, '')",
-                   (f"closeout-{session}", session, json.dumps(grounding)))
+        db.execute(
+            "INSERT INTO messages (id, session_id, role, kind, visibility, ord, content, grounding_json, completion_report_json) "
+            "VALUES (?, ?, 'assistant', '', 'transcript', 1, '', ?, '')",
+            (f"closeout-{session}", session, json.dumps(grounding)),
+        )
 
 
 class SessionReceipts(unittest.TestCase):
@@ -65,10 +69,16 @@ class SessionReceipts(unittest.TestCase):
             if request_id == "repair":
                 insert_closeout(self.db, sid, repaired)
                 with closing(sqlite3.connect(self.db)) as db, db:
-                    db.execute("INSERT INTO messages VALUES (?, ?, 'assistant', 'agent_note', 'transcript', 2, '', '', '')",
-                               ("fixture-note", sid))
-                    db.execute("INSERT INTO messages VALUES (?, ?, 'assistant', '', 'transcript', 3, '', '', ?)",
-                               ("fixture-report", sid, '{"status":"complete"}'))
+                    db.execute(
+                        "INSERT INTO messages (id, session_id, role, kind, visibility, ord, content, grounding_json, completion_report_json) "
+                        "VALUES (?, ?, 'assistant', 'agent_note', 'transcript', 2, '', '', '')",
+                        ("fixture-note", sid),
+                    )
+                    db.execute(
+                        "INSERT INTO messages (id, session_id, role, kind, visibility, ord, content, grounding_json, completion_report_json) "
+                        "VALUES (?, ?, 'assistant', '', 'transcript', 3, '', '', ?)",
+                        ("fixture-report", sid, '{"status":"complete"}'),
+                    )
             return {"request_id": request_id, "tool_calls": list(tool_calls)}
 
         self.client.respond.side_effect = respond
