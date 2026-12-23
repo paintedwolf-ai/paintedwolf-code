@@ -67,6 +67,10 @@ func (p persistedRows) check(f DiscoveredFile, rec fileRecord) verdict {
 	if rec.contentSHA256 == "" || rec.revisionKey == "" {
 		return verdict{}
 	}
+	// The stored outcome must suit this lookup's byte limit.
+	if (f.Size > p.maxBytes) != (rec.state == DeclarationStateOversized) {
+		return verdict{}
+	}
 	if f.CatalogMetaOnly {
 		if !strings.HasPrefix(rec.revisionKey, f.RevisionKey) {
 			return verdict{}

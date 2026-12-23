@@ -38,7 +38,10 @@ type DeclarationExtraction struct {
 	// Partial indicates a parse error occurred even if partial declarations
 	// were produced; partial parses must NOT certify completeness.
 	Partial bool
-	Err     error
+	// SyntaxError reports that the bytes themselves do not parse, so unchanged
+	// bytes fail again. Other failures, such as a parse timeout, are retried.
+	SyntaxError bool
+	Err         error
 }
 
 // DeclarationExtractor extracts verified source declarations from file bytes.

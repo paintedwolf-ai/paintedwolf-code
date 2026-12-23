@@ -74,9 +74,10 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 			}
 		}
 		return declindex.DeclarationExtraction{
-			Supported: true,
-			Partial:   true,
-			Err:       fmt.Errorf("parse error in %s: %s", relPath, msg),
+			Supported:   true,
+			Partial:     true,
+			SyntaxError: true,
+			Err:         fmt.Errorf("parse error in %s: %s", relPath, msg),
 		}
 	}
 	symbols, err := sourceSymbolsFromAnalysis(analysis)

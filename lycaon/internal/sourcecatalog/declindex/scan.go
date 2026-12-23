@@ -555,17 +555,19 @@ func scanOneFile(
 		if ext.Err != nil {
 			msg = ext.Err.Error()
 		}
-		return fileUpdate{
+		u := fileUpdate{
 			path:        f.Path,
 			revisionKey: revKey,
 			state:       DeclarationStateError,
 			errorMsg:    msg,
 			verifiedSeq: verifiedSeq,
 			writeGen:    writeGen,
-			// Unchanged bytes fail the same way, so do not parse them again.
-			contentSHA256: contentDigest,
-			stamp:         openedStamp,
 		}
+		// Without a digest the row is never reused, so the file is tried again.
+		if ext.SyntaxError {
+			u.contentSHA256, u.stamp = contentDigest, openedStamp
+		}
+		return u
 	}
 	if !ext.Supported || len(ext.Declarations) == 0 {
 		return fileUpdate{

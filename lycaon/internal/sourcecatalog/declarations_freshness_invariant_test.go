@@ -126,6 +126,7 @@ type f19DeclHarness struct {
 	pinnedChanged   *atomic.Int64
 	clock           *atomic.Int64
 	onStamp         *atomic.Pointer[context.CancelFunc]
+	maxFileBytes    int64
 	ext             *stubDeclExtractor
 	mgr             *declindex.Manager
 	catIdx          *staticCatalogMetaIndex
@@ -238,12 +239,13 @@ func (h *f19DeclHarness) enumerate(ctx context.Context, drafts map[string]string
 		}
 	}
 	q := declindex.Query{
-		ProjectID: "p1",
-		RootID:    h.rootID,
-		RootPath:  h.rootDir,
-		Scope:     toDeclScope(agentScope),
-		Drafts:    overlay,
-		Extractor: h.ext,
+		ProjectID:    "p1",
+		RootID:       h.rootID,
+		MaxFileBytes: h.maxFileBytes,
+		RootPath:     h.rootDir,
+		Scope:        toDeclScope(agentScope),
+		Drafts:       overlay,
+		Extractor:    h.ext,
 	}
 	if h.catalogMetaOnly {
 		h.catIdx.revision.Add(1)
@@ -562,19 +564,36 @@ func checkF19Settling(t *testing.T, catalogMetaOnly bool) {
 	}
 	opens("after the edit was stored", 0)
 
-	// Unusable files settle too, instead of being parsed on every lookup.
-	writeDeclFile(t, h.rootDir, "extra01.go", "BROKEN\n")
-	if res := h.query(t, nil); !res.Incomplete || res.FilesErrored != 1 {
-		t.Fatalf("broken file = %+v, want one error", res)
+	// Bytes that cannot parse settle too. A timeout says nothing about the
+	// bytes, so that file is parsed again.
+	unusable := func(body string, wantOpens, wantParses int64) {
+		t.Helper()
+		lookup := func() {
+			if res := h.query(t, nil); !res.Incomplete || res.FilesErrored != 1 {
+				t.Fatalf("%q = %+v, want one error", body, res)
+			}
+		}
+		writeDeclFile(t, h.rootDir, "extra01.go", body)
+		lookup()
+		counter := workcount.For("catalog_declaration_file_opens")
+		opens, parses := counter.Count(h.rootID), h.ext.calls.Load()
+		lookup()
+		opens, parses = counter.Count(h.rootID)-opens, h.ext.calls.Load()-parses
+		if opens != wantOpens || parses != wantParses {
+			t.Fatalf("%q again: opened %d and parsed %d, want %d and %d", body, opens, parses, wantOpens, wantParses)
+		}
 	}
-	parses := h.ext.calls.Load()
-	before := workcount.For("catalog_declaration_file_opens").Count(h.rootID)
-	if res := h.query(t, nil); !res.Incomplete || res.FilesErrored != 1 {
-		t.Fatalf("settled broken file = %+v, want one error", res)
+	unusable("BROKEN\n", 0, 0)
+	unusable("TIMEOUT\n", 1, 1)
+
+	// A settled oversized file is read again when the byte limit allows it.
+	writeDeclFile(t, h.rootDir, "extra01.go", "DECL function Big\n"+strings.Repeat("// padding\n", 20))
+	h.maxFileBytes = 64
+	if res := h.query(t, nil); !slices.Contains(res.IncompleteReasons, "file_oversized") {
+		t.Fatalf("small limit = %+v, want an oversized file", res)
 	}
-	if got := workcount.For("catalog_declaration_file_opens").Count(h.rootID) - before; got != 0 || h.ext.calls.Load() != parses {
-		t.Fatalf("settled broken file opened %d and parsed %d, want 0 and 0", got, h.ext.calls.Load()-parses)
-	}
+	h.maxFileBytes = 0
+	h.assertMatchesOracle(t, "after the limit rose", h.query(t, nil), nil)
 }
 
 // A ctime later than the read, from a skewed or corrected clock, says nothing

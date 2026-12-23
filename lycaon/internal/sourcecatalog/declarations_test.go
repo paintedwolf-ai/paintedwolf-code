@@ -49,8 +49,11 @@ func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath str
 				Supported:    true,
 				Partial:      true,
 				Declarations: decls,
+				SyntaxError:  true,
 				Err:          errors.New("syntax error"),
 			}
+		} else if strings.HasPrefix(trimmed, "TIMEOUT") {
+			return declindex.DeclarationExtraction{Supported: true, Partial: true, Err: errors.New("parse timed out")}
 		}
 	}
 	return declindex.DeclarationExtraction{
