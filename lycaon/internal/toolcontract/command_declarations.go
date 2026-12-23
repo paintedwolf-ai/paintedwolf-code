@@ -188,6 +188,14 @@ func (r EffectRequirement) Mutates() bool {
 	return err == nil && effects&commandEffectBit(CommandMutation) != 0
 }
 
+// Egress reports whether the mode's compiled requirements include network
+// egress.
+func (r EffectRequirement) Egress() bool {
+	readOnly := commandEffectBit(CommandReadOnly)
+	effects, err := r.CommandEffects(&readOnly)
+	return err == nil && effects&commandEffectBit(CommandNetworkEgress) != 0
+}
+
 // ReadsOnly reports whether the mode's compiled requirements are read alone:
 // no mutation, process or egress.
 func (r EffectRequirement) ReadsOnly() bool {

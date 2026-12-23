@@ -76,7 +76,7 @@ func verifyFanoutCompletions(t *testing.T, ctx context.Context, h *wiring.Harnes
 		}
 		paths[read.session] = read.path
 	}
-	jobs, err := h.Workers.Queue.ListBySession(ctx, project, parent)
+	jobs, err := h.Workers.Tasks.ListBySession(ctx, project, parent)
 	testutil.FailErr(t, "list fanout jobs", err)
 	if len(jobs) != len(paths) {
 		t.Fatalf("found %d jobs for %d observed children", len(jobs), len(paths))

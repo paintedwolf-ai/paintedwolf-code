@@ -74,6 +74,8 @@ func (m *Verdicts) validateReviewSubmission(ctx context.Context, active *api.Wor
 				out.UngroundedSample = eval.UngroundedSample
 				out.UncitedReviewers = eval.UncitedReviewers
 				out.ObservedHandles = eval.ObservedHandles
+				out.UncreditedReason = eval.UncreditedReason
+				out.UncreditedQuery = eval.UncreditedQuery
 			} else {
 				out.Grounding = eval.Grounding
 			}
