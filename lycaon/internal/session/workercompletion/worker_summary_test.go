@@ -779,8 +779,8 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		},
 	}))
 	testutil.FailErr(t, "evaluate authorized worker summary", err)
-	if eval.HintCode != guidance.WorkerEvidenceHandleUnknownCode {
-		t.Fatalf("hint code = %q want %q", eval.HintCode, guidance.WorkerEvidenceHandleUnknownCode)
+	if eval.HintCode != policycode.WorkerEvidenceHandleUnknown {
+		t.Fatalf("hint code = %q want %q", eval.HintCode, policycode.WorkerEvidenceHandleUnknown)
 	}
 	if eval.HintData["citation_uncredited_reason"] != "aggregated" || eval.HintData["citation_uncredited_query"] != directQuery {
 		t.Fatalf("authorized HintData = %+v want reason=aggregated + directQuery", eval.HintData)

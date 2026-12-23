@@ -1,6 +1,9 @@
 package records
 
-import scanbase "github.com/lycaon/lycaon/internal/scan"
+import (
+	"github.com/lycaon/lycaon/internal/policycode"
+	scanbase "github.com/lycaon/lycaon/internal/scan"
+)
 
 // RequiredRoot identifies one root frozen into a scan pass at start time.
 type RequiredRoot = scanbase.RequiredRoot
