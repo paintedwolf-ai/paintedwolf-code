@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
@@ -28,13 +29,23 @@ import (
 
 func requirePythonHTTPRuntime(t *testing.T, run *secretSinkRun) *portablepython.Service {
 	t.Helper()
-	if svc := run.h.Commands.PortablePython(); svc != nil {
+	return requirePythonRuntime(t, run.h.Commands.PortablePython())
+}
+
+// requirePythonRuntime alone decides what a test does without the bundled
+// Python. A run that names one, finds one that does not start, or asks for
+// native qualification is meant to cover these tests, so it fails.
+func requirePythonRuntime(t *testing.T, svc *portablepython.Service) *portablepython.Service {
+	t.Helper()
+	if svc != nil {
 		return svc
 	}
-	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" || os.Getenv("PW_PORTABLE_PYTHON_ENGINE_DIR") != "" || os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR") != "" {
-		t.Fatal("portable Python runtime required for staged tool qualification")
+	_, missing := portablepython.DiscoverImageDir()
+	if missing == nil || os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" ||
+		os.Getenv(portablepython.EnvImageDir) != "" || os.Getenv(pythonruntime.EnvEngineDir) != "" {
+		t.Fatalf("bundled Python did not start (image lookup: %v)", missing)
 	}
-	t.Skip("staged portable Python is unavailable")
+	t.Skip("bundled Python is not staged; scripts/portable-python/stage-bundled.sh stages it")
 	return nil
 }
 
