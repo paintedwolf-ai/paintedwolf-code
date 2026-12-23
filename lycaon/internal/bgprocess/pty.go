@@ -141,7 +141,7 @@ func (r *Terminal) startPTY(
 			cancel:    cancel,
 		},
 		processIOState: processIOState{
-			buffer:        NewRingBuffer(r.ringBufferBytes),
+			buffer:        r.Output.newBuffer(sessionID),
 			ptyOutputDone: make(chan struct{}),
 			eventCtx:      detached,
 			screen:        newPTYScreen(int(size.Cols), int(size.Rows)),

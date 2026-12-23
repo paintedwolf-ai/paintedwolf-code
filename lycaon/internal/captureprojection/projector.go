@@ -134,6 +134,19 @@ func scopeContext(ctx context.Context, scope Scope) context.Context {
 	})
 }
 
+// BegunValue returns how many trailing bytes of value begin a protected value
+// that the next bytes may complete.
+func (p *Projector) BegunValue(ctx context.Context, scope Scope, value string, memory secretmatch.StreamMemoryAdmission) (int, error) {
+	if p == nil || p.matcher == nil {
+		return 0, ErrUnavailable
+	}
+	ctx = scopeContext(ctx, scope)
+	if err := p.prepare(ctx, scope); err != nil {
+		return 0, err
+	}
+	return p.matcher.BegunValue(ctx, value, memory)
+}
+
 // Text projects captured text with the same deterministic markers used by
 // transcript and outbound screening.
 func (p *Projector) Text(ctx context.Context, scope Scope, label, value string) (Text, error) {

@@ -26,6 +26,8 @@ type safeProjection struct {
 	// Empty is true when the buffer holds nothing to project.
 	Empty bool
 	Limit *captureprojection.LimitError
+	// retained is the raw window the projection was made from.
+	retained []OutputChunk
 }
 
 // projectWindow screens retained bytes together and drops masked tails.
@@ -40,7 +42,7 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	r.jobs.mu.Lock()
 	projector := r.projector
 	r.jobs.mu.Unlock()
-	out := safeProjection{Head: head, Next: next, Truncated: truncated}
+	out := safeProjection{Head: head, Next: next, Truncated: truncated, retained: chunks}
 	if projector == nil {
 		return out
 	}
