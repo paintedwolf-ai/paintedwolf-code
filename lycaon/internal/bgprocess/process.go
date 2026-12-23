@@ -42,6 +42,7 @@ type Process struct {
 type processRuntimeState struct {
 	stopped                 bool
 	exitCode                int
+	exitSignal              string
 	hasExit                 bool
 	settledProcesses        int
 	activityState           api.CommandActivityState

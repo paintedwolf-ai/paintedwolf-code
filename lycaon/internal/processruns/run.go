@@ -90,6 +90,8 @@ type End struct {
 	Reason   Reason
 	// ExitCode is nil without an exit status, as for a held call.
 	ExitCode *int
+	// Signal names the signal that ended the process.
+	Signal   string
 	Refusals int
 	At       time.Time
 }

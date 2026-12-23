@@ -105,7 +105,7 @@ func (r *Registry) recordSettled(ctx context.Context, proc *Process) {
 	if code := proc.exitCode; code >= 0 {
 		end.ExitCode = &code
 	}
-	end.At = proc.finishedAt
+	end.Signal, end.At = proc.exitSignal, proc.finishedAt
 	refusals := proc.confinementLocked().Refusals()
 	end.Refusals = len(refusals.Refusals) + refusals.Omitted
 	r.jobs.mu.Unlock()
