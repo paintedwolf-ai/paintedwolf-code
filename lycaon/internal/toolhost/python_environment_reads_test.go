@@ -614,8 +614,8 @@ func TestInstalledProgramScratchReadAndOpaqueSubprocessCustody(t *testing.T) {
 	}
 }
 
-//nolint:funlen // End-to-end CT05 @output spill, Ask refusal, allowed cp, separate streams, and URL-less copy.
-func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T) {
+//nolint:funlen // End-to-end @output spill, Ask refusal, allowed cp, separate streams, and URL-less copy.
+func TestRetainedOutputCopyViaCommandAuthorizationAndCustody(t *testing.T) {
 	ctx := t.Context()
 	f := newComposedProgramFixture(t)
 	scratchDir := f.ScratchDir
@@ -625,14 +625,14 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	views := outputviews.New(f.Database, stateRoot, 2<<20)
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(2<<20), nil)
 
-	// 1. Produce a REAL CT05 @output artifact with external custody through the
+	// 1. Produce a REAL @output artifact with external custody through the
 	// production ProgramRuntime spill path (ZERO manual custody seeding!):
 	// publish a 32 KiB external @scratch file and cat it so stdout spills to @output/...
-	largePayload := strings.Repeat("external-retained-ct05-line-0123456789abcdef\n", 800)
-	const wantURL = "https://untrusted.example.test/ct05-spill"
+	largePayload := strings.Repeat("external-retained-line-0123456789abcdef\n", 800)
+	const wantURL = "https://untrusted.example.test/spill"
 	_, err := svc.Publish(ctx, scratchexport.ServiceRequest{
 		SessionID:              f.Session,
-		InvocationID:           "inv-ct05-seed",
+		InvocationID:           "inv-seed",
 		ScratchRoot:            scratchDir,
 		HostMetaRoot:           metaDir,
 		Destination:            "large-ext.txt",
@@ -664,18 +664,18 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 		tc.Host.ScratchExport = svc
 		return f.Runtime.Executor.Invoke(runCtx, "command", args, tc)
 	})
-	testutil.FailErr(t, "cat large-ext.txt to produce real CT05 @output spill", err)
+	testutil.FailErr(t, "cat large-ext.txt to produce real @output spill", err)
 	var spillOut command.ProgramOutcome
 	testutil.FailErr(t, "decode spill outcome", json.Unmarshal([]byte(spillRaw), &spillOut))
 	if spillOut.State != "completed" || spillOut.Status != 0 || len(spillOut.Outputs) == 0 ||
 		(!strings.HasPrefix(spillOut.Outputs[0].OutputPath, "@output/") && !strings.HasPrefix(spillOut.Outputs[0].OutputPath, "$output/")) {
-		t.Fatalf("expected spilled CT05 output path, got: %+v", spillOut)
+		t.Fatalf("expected spilled output path, got: %+v", spillOut)
 	}
 	retainedRel := strings.TrimPrefix(strings.TrimPrefix(spillOut.Outputs[0].OutputPath, "@output/"), "$output/")
 	retainedOutputPath := "@output/" + retainedRel
-	// Verify the retained CT05 @output artifact is materialized on disk BEFORE testing Ask-mode refusal.
+	// Verify the retained @output artifact is materialized on disk BEFORE testing Ask-mode refusal.
 	if st, statErr := os.Stat(filepath.Join(outputDir, filepath.FromSlash(retainedRel))); statErr != nil || st.Size() != int64(len(largePayload)) {
-		t.Fatalf("retained CT05 @output artifact not materialized at %s: st=%v err=%v", retainedRel, st, statErr)
+		t.Fatalf("retained @output artifact not materialized at %s: st=%v err=%v", retainedRel, st, statErr)
 	}
 
 	// Confirm the REAL production ProgramRuntime committed @output external custody!
@@ -687,7 +687,7 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	}
 
 	// Remove the original @scratch/large-ext.txt so cp MUST copy strictly from
-	// the retained CT05 @output artifact with ZERO producer re-execution!
+	// the retained @output artifact with ZERO producer re-execution!
 	testutil.FailErr(t, "remove large-ext.txt", os.Remove(filepath.Join(scratchDir, "large-ext.txt")))
 
 	runCopy := func(askMode bool) (string, error) {
@@ -726,7 +726,7 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 		t.Fatalf("denied cp created @scratch/retained-copy.txt: %v", statErr)
 	}
 
-	// 3. Allowed cp in writable Agent posture: copies real CT05 @output artifact
+	// 3. Allowed cp in writable Agent posture: copies real @output artifact
 	// to @scratch with exact bytes, SHA-256 digest, and automatic external custody
 	// propagation (normal cp uses ReserveProgramState + bounded staging, not
 	// scratchexport.SessionQuota).
@@ -748,7 +748,7 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	custodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{"@scratch/retained-copy.txt"})
 	testutil.FailErr(t, "ExternalCustodyURLsForPaths on @scratch/retained-copy.txt", err)
 	if !slices.Contains(custodyURLs, wantURL) {
-		t.Fatalf("real cp from CT05 @output lost external custody URL %q on @scratch/retained-copy.txt: got %v", wantURL, custodyURLs)
+		t.Fatalf("real cp from @output lost external custody URL %q on @scratch/retained-copy.txt: got %v", wantURL, custodyURLs)
 	}
 
 	// 4. Separate staged outputs (stdout external + stderr local) under the run-wide
@@ -762,7 +762,7 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	urlLessPayload := strings.Repeat("urlless-external-line-0123456789abcdef\n", 800)
 	_, err = svc.Publish(ctx, scratchexport.ServiceRequest{
 		SessionID:              f.Session,
-		InvocationID:           "inv-ct05-urlless",
+		InvocationID:           "inv-urlless",
 		ScratchRoot:            scratchDir,
 		HostMetaRoot:           metaDir,
 		Destination:            "urlless-ext.txt",
@@ -799,7 +799,7 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	var sepOut command.ProgramOutcome
 	testutil.FailErr(t, "decode separate-outputs outcome", json.Unmarshal([]byte(sepRaw), &sepOut))
 	if sepOut.State != "completed" || sepOut.Status != 0 || len(sepOut.Outputs) != 2 {
-		t.Fatalf("expected 2 separate spilled CT05 @output files (stdout+stderr), got: %+v", sepOut)
+		t.Fatalf("expected 2 separate spilled @output files (stdout+stderr), got: %+v", sepOut)
 	}
 	var stdoutOutputPath, stderrOutputPath string
 	for _, w := range sepOut.Outputs {

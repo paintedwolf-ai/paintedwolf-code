@@ -519,15 +519,21 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		toolOutput = strings.HasPrefix(scopeRel, tooloutput.ToolOutputSpillDir+"/") ||
 			strings.HasPrefix(scopeRel, tooloutput.PromoteSpillDir+"/")
 	}
-	if rootID == projectroot.VirtualOutputLabel && op == sandbox.PathOpRead && scopeRel != "" && tctx.Host.SessionOutputViews != nil {
-		if err := tctx.Host.SessionOutputViews.VerifyAndRepairView(ctx, tctx.Identity.SessionID, filepath.Clean(dir), scopeRel); err != nil {
-			return Resolved{}, false, &toolrejection.ToolReject{
-				Code: policycode.CommandOutputReadUnavailable,
-				Data: map[string]any{"path": display, "reason": outputViewUnavailableReason(err)},
-			}
+	if rootID == projectroot.VirtualOutputLabel && op == sandbox.PathOpRead {
+		if err := PresentOutput(ctx, tctx, scopeRel); err != nil {
+			return Resolved{}, false, outputUnavailable(display, err)
 		}
 	}
 	return Resolved{Abs: abs, DisplayPath: display, ScopeRel: scopeRel, Root: projectroot.RootRef{ID: rootID, Label: area, Path: filepath.Clean(dir)}, External: true, Compressed: compressed, ToolOutput: toolOutput}, true, nil
+}
+
+func outputUnavailable(display string, err error) *toolrejection.ToolReject {
+	data := map[string]any{"path": display, "reason": outputViewUnavailableReason(err)}
+	var lost *outputviews.LostOutputError
+	if errors.As(err, &lost) && lost.ToolName != "" && lost.ToolCallID != "" {
+		data["output_tool"], data["output_call_id"] = lost.ToolName, lost.ToolCallID
+	}
+	return &toolrejection.ToolReject{Code: policycode.CommandOutputReadUnavailable, Data: data}
 }
 
 func outputViewUnavailableReason(err error) string {

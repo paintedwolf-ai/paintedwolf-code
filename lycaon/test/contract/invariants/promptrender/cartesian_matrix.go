@@ -250,11 +250,7 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	}
 	registerExpectedZeroBranches(tracker)
 	tracker.ObserveConditions(renderRecipient, occurrenceRecipient)
-	units, err := authoredUnits(s.Site)
-	if err != nil {
-		return nil, err
-	}
-	calls := newRenderedCallAudit(units, s.Names.KnownName, stockCallSchemas(s))
+	calls := newRenderedCallAudit(s.Names.KnownName, stockCallSchemas(s))
 	tracker.ObserveOutputs(calls.observe)
 
 	restore := tracker.Install()

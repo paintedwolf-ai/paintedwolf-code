@@ -29,10 +29,10 @@ func TestSecretChannelsForReachUsesLiveContracts(t *testing.T) {
 		t.Fatalf("deferred tools exposed immediate channels: %+v", ch)
 	}
 
-	// Retired tools (without live contracts) and unknown/non-secret tools expose zero channels.
-	retiredAndMissing := toolreach.Offered([]string{"edit", "replace_lines", "jq_edit", "nonexistent_tool", "secret_list"})
-	if ch := secretChannelsForReach(retiredAndMissing); len(ch.ProgramTools) != 0 || ch.TerminalOpen || ch.TerminalSend || len(ch.ArgumentTools) != 0 {
-		t.Fatalf("retired/missing/non-secret tools exposed channels: %+v", ch)
+	// Names without a contract and tools that take no secret expose no channels.
+	noChannel := toolreach.Offered([]string{"nonexistent_tool", "secret_list"})
+	if ch := secretChannelsForReach(noChannel); len(ch.ProgramTools) != 0 || ch.TerminalOpen || ch.TerminalSend || len(ch.ArgumentTools) != 0 {
+		t.Fatalf("unknown and non-secret tools exposed channels: %+v", ch)
 	}
 
 	// terminal_send alone selects only TerminalSend.

@@ -170,7 +170,14 @@ type renderedCallAudit struct {
 	found   map[string]bool
 }
 
-func newRenderedCallAudit(_ []authoredUnit, known func(string) bool, schemas callSchemas) *renderedCallAudit {
+// What the audit reports about a rendered call.
+const (
+	callUnsourced    = "neither authored whole nor host-built"
+	hostCallRejected = "host-built call is rejected"
+	callUnobserved   = "output observation failed"
+)
+
+func newRenderedCallAudit(known func(string) bool, schemas callSchemas) *renderedCallAudit {
 	return &renderedCallAudit{known: known, schemas: schemas, issued: map[string]string{}, found: map[string]bool{}}
 }
 
@@ -190,7 +197,7 @@ func (a *renderedCallAudit) observe(name, out string, obs pongoplain.OutputObser
 		if reason == "" {
 			reason = "missing provenance observation"
 		}
-		a.record(name, "<observation>", "output observation failed: "+reason)
+		a.record(name, "<observation>", callUnobserved+": "+reason)
 		return
 	}
 	for _, call := range toolvocab.CallsOf(a.known, out) {
@@ -227,7 +234,7 @@ func (a *renderedCallAudit) observe(name, out string, obs pongoplain.OutputObser
 			// dynamic interpolations.
 			a.record(name, text, "")
 		default:
-			a.record(name, text, "neither authored whole nor host-built")
+			a.record(name, text, callUnsourced)
 		}
 	}
 }
@@ -252,7 +259,7 @@ func (a *renderedCallAudit) issuedVerdict(text string) string {
 	}
 	verdict = strings.Join(a.schemas.issues(text), "; ")
 	if verdict != "" {
-		verdict = "host-built call is rejected: " + verdict
+		verdict = hostCallRejected + ": " + verdict
 	}
 	a.mu.Lock()
 	a.issued[key] = verdict

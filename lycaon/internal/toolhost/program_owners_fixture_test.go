@@ -21,10 +21,6 @@ func newComposedProgramFixture(t *testing.T) *programtest.Fixture {
 	testutil.FailErr(t, "register diff owner", f.Runtime.Registry.Register("diff", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return "", nil
 	}))
-	for _, form := range formTools {
-		tool := &native.FormTool{Name: form.name, Programs: f.Runtime, Argv: form.argv}
-		testutil.FailErr(t, "register form tool "+form.name, f.Runtime.Registry.Register(form.name, tool.Run))
-	}
 	b := f.Runtime.Boundary
 	catalog := sourcecatalog.Process()
 	owners, err := (programOwnerTools{

@@ -198,7 +198,7 @@ func (g claimGrammar) checkToolPath(bs BacktickSpan, report func(string, int, st
 // `capability_request.local_listen`: a declared schema path names an argument
 // some tool accepts, so a tool the reader holds, or can request with a
 // certified post-load schema, must accept the whole path. A single field name
-// outside a call makes no claim (decision 005 rule 3).
+// outside a call makes no claim.
 func (g claimGrammar) checkSchemaPath(bs BacktickSpan, report func(string, int, string)) {
 	raw := strings.TrimSpace(bs.Span)
 	if g.vocab == nil || !schemaPathSpanRe.MatchString(raw) {

@@ -45,13 +45,11 @@ func (r *processTable) finishDrain(sessionID string, drain *sessionDrain) {
 	for _, proc := range drain.procs {
 		<-proc.done
 	}
-	// Join live-output shutdown and release budget in order outside r.mu
+	// Join live-output shutdown and hand over its files outside r.mu
 	// BEFORE deleting the drain entry or closing drain.done.
-	for handle, proc := range drain.procs {
+	for _, proc := range drain.procs {
 		proc.liveOut.stop()
-		if fn := r.onLiveBudgetRelease; fn != nil {
-			fn(sessionID, handle)
-		}
+		r.onLiveFilesReleased(proc)
 	}
 	r.mu.Lock()
 	owned := make([]completionResources, 0, len(drain.procs))

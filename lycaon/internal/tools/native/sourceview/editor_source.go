@@ -13,9 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// The receipt note for text served from an unsaved document.
-const EditorDraftNote = "served the shared editor document; its unsaved text has not been published as a file version"
-
 // Text retains the origin needed to write back to the served document.
 type Text struct {
 	Content string
@@ -169,6 +166,3 @@ func observeWorkerSourceRead(ctx context.Context, tctx tools.ToolContext, resolv
 		Ino: st.Stat.Ino, Dev: st.Stat.Dev, Complete: sha != "",
 	})
 }
-
-// The receipt note for a draft whose file no longer exists on disk.
-const EditorAbsentNote = "served the shared editor document; the file was deleted on disk and only this unsaved draft remains, so a write recreates it"

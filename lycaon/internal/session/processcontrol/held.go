@@ -42,21 +42,20 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 		Outcome:      awaitstore.Outcome(status.Settled.Outcome),
 		Report:       digest,
 	}
-	if _, err := m.recordReport(context.Background(), sessionID, fact, status.SettledAt, publishedAt, false); err != nil {
-		return
+	if _, err := m.recordReport(context.Background(), sessionID, fact, status.SettledAt, publishedAt, false); err == nil {
+		observeProcessReportDelivery(sessionID, fact.Handle, fact.OccurrenceID, "held:"+fact.Handle, publishedAt)
+		awaitstore.EmitPhaseRecord(context.Background(), awaitstore.PhaseRecord{
+			SessionID:  sessionID,
+			Handle:     strings.TrimSpace(handle),
+			Tool:       status.Tool,
+			Phase:      "process_report_published",
+			Outcome:    string(status.Settled.Outcome),
+			RecordedAt: publishedAt,
+		})
 	}
-	observeProcessReportDelivery(sessionID, fact.Handle, fact.OccurrenceID, "held:"+fact.Handle, publishedAt)
 	if m.watches != nil {
 		_, _ = m.watches.RecordProcessDone(context.Background(), sessionID, fact)
 	}
-	awaitstore.EmitPhaseRecord(context.Background(), awaitstore.PhaseRecord{
-		SessionID:  sessionID,
-		Handle:     strings.TrimSpace(handle),
-		Tool:       status.Tool,
-		Phase:      "process_report_published",
-		Outcome:    string(status.Settled.Outcome),
-		RecordedAt: publishedAt,
-	})
 	m.nudgeProcessWait(context.Background(), sessionID, handle, anchor.ProcessFinished, env)
 }
 
@@ -73,14 +72,6 @@ func (m *Service) HandleState(sessionID, handle string) (known, running bool) {
 	}
 	_, complete := m.Report(sessionID, handle)
 	return complete, false
-}
-
-// HandleOutputActivity reports job or PTY output activity for wait(output_idle).
-func (m *Service) HandleOutputActivity(sessionID, handle string) (known, running, hasOutput bool, lastActivity time.Time) {
-	if m == nil || m.Background == nil {
-		return false, false, false, time.Time{}
-	}
-	return m.Background.OutputActivity(sessionID, handle)
 }
 
 // HandleSubject returns the readable command or tool target for a handle.

@@ -80,7 +80,7 @@ func parseHTTPWaitPort(target *url.URL) (uint16, error) {
 func validateConditionAuthority(conditions []awaitstore.Condition, tctx tools.ToolContext) error {
 	for _, condition := range conditions {
 		switch WaitTrigger(condition.Kind) {
-		case WaitTriggerTimer, WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle, WaitTriggerOverlayPromote, WaitTriggerScanDone, WaitTriggerProcessDone, WaitTriggerWatchMatch, WaitTriggerProgramDone, WaitTriggerOutputIdle:
+		case WaitTriggerTimer, WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle, WaitTriggerOverlayPromote, WaitTriggerScanDone, WaitTriggerProcessDone, WaitTriggerWatchMatch, WaitTriggerProgramDone:
 			continue
 		case WaitTriggerPortReady:
 			if condition.Port == 0 {

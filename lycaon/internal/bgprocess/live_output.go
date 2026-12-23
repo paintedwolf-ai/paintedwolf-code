@@ -2,12 +2,15 @@ package bgprocess
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,7 +18,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
@@ -28,52 +30,6 @@ const (
 	diagRetentionFailed    = "retention_failed"
 	diagFinalizationFailed = "finalization_failed"
 )
-
-// LiveOutputFileMeta binds one materialized output file to a specific status
-// generation, SHA-256 content digest, and independent leaf completeness.
-type LiveOutputFileMeta struct {
-	Path       string `json:"path"`
-	SHA256     string `json:"sha256"`
-	Bytes      int64  `json:"bytes"`
-	Generation uint64 `json:"generation"`
-	Complete   bool   `json:"complete"`
-	Truncated  bool   `json:"truncated,omitempty"`
-}
-
-// LiveOutputStatus is written atomically last to status.json in
-// @output/jobs/<host-id>/ or @output/terminals/<host-id>/.
-type LiveOutputStatus struct {
-	SchemaVersion          int                           `json:"schema_version"`
-	Kind                   string                        `json:"kind"`
-	Handle                 string                        `json:"handle"`
-	SessionID              string                        `json:"session_id"`
-	Generation             uint64                        `json:"generation"`
-	State                  string                        `json:"state"`
-	Running                bool                          `json:"running"`
-	Interrupted            bool                          `json:"interrupted,omitempty"`
-	FinalizationIncomplete bool                          `json:"finalization_incomplete,omitempty"`
-	RetentionDiagnostic    string                        `json:"retention_diagnostic,omitempty"`
-	AwaitingApproval       bool                          `json:"awaiting_approval,omitempty"`
-	ExitCode               *int                          `json:"exit_code,omitempty"`
-	TerminationReason      string                        `json:"termination_reason,omitempty"`
-	ExecFailure            *hostcmd.ExecFailure          `json:"exec_failure,omitempty"`
-	ProgramStopCode        string                        `json:"program_stop_code,omitempty"`
-	BoundaryRefusal        string                        `json:"boundary_refusal,omitempty"`
-	SandboxRefusalCount    int                           `json:"sandbox_refusal_count,omitempty"`
-	Truncated              bool                          `json:"truncated,omitempty"`
-	EvictedBytes           int64                         `json:"evicted_bytes,omitempty"`
-	ScreeningUnavailable   bool                          `json:"screening_unavailable,omitempty"`
-	Capped                 bool                          `json:"capped,omitempty"`
-	CursorStart            int64                         `json:"cursor_start"`
-	CursorEnd              int64                         `json:"cursor_end"`
-	VisibleEnd             *int64                        `json:"visible_end,omitempty"`
-	HeldSuffixBytes        int64                         `json:"held_suffix_bytes,omitempty"`
-	HasOutput              bool                          `json:"has_output"`
-	LastActivityAt         string                        `json:"last_activity_at,omitempty"`
-	StartedAt              string                        `json:"started_at,omitempty"`
-	FinishedAt             string                        `json:"finished_at,omitempty"`
-	Files                  map[string]LiveOutputFileMeta `json:"files"`
-}
 
 // LiveEndedFile carries one finalized screened file for durable retention.
 type LiveEndedFile struct {
@@ -97,31 +53,30 @@ type LiveEndedRetention struct {
 	Files     []LiveEndedFile
 }
 
-// LiveOutputSink connects bgprocess to the session @output directory and the
-// durable output retention service.
+// LiveFiles names the output files of one job or terminal.
+type LiveFiles struct {
+	SessionID string
+	Subdir    string // scratch.JobOutputsSubdir or scratch.TerminalOutputsSubdir
+	HostID    string
+	OutputDir string
+}
+
+// LiveOutputSink connects bgprocess to the session @output directory and to
+// the owner of the room in it.
 type LiveOutputSink interface {
 	SessionOutputDir(sessionID string) (string, bool)
+	// ReserveLiveFiles grants up to want bytes for the files of a running job.
+	ReserveLiveFiles(ctx context.Context, files LiveFiles, want int64) (int64, error)
+	// SettleLiveFiles records the room those files need after a write.
+	SettleLiveFiles(files LiveFiles, held int64)
+	// RetainEndedFiles turns the reservation into retained final files.
 	RetainEndedFiles(ctx context.Context, req LiveEndedRetention) error
-	MaxSessionBytes() int64
+	// EndLiveFiles keeps the files of a job that will not write final ones.
+	EndLiveFiles(ctx context.Context, files LiveFiles, reason TerminationReason) error
 }
 
-// LiveRetainedBytesProvider is optionally implemented by LiveOutputSink to
-// report durably retained session_output_views bytes (ordinary result views,
-// reach views, and finalized live views) so live views share MaxSessionBytes.
-type LiveRetainedBytesProvider interface {
-	SessionRetainedBytes(ctx context.Context, sessionID string) int64
-}
-
-// liveSessionBudget subtracts durably retained bytes, when known, so live views
-// contend fairly with ordinary result views.
-func liveSessionBudget(ctx context.Context, sink LiveOutputSink, sessionID string) int64 {
-	limit := sink.MaxSessionBytes()
-	provider, ok := sink.(LiveRetainedBytesProvider)
-	if limit <= 0 || !ok {
-		return limit
-	}
-	return max(0, limit-max(0, provider.SessionRetainedBytes(ctx, sessionID)))
-}
+// errNoOutputRoom reports that running jobs already use all the room they may.
+var errNoOutputRoom = errors.New("no room for this job's output files")
 
 // liveOutputState coordinates coalesced publication without ever inverting
 // lock order with processTable.mu:
@@ -129,12 +84,14 @@ func liveSessionBudget(ctx context.Context, sink LiveOutputSink, sessionID strin
 //   - timerMu ONLY guards timer and dirty and is NEVER held while calling into
 //     jobs.mu, publishMu, or pubMu.
 //   - pubMu serializes publications per handle. stop() is called ONLY outside
-//     jobs.mu and drains pubMu so no in-flight rename or budget update can
-//     complete after disposal returns.
+//     jobs.mu and drains pubMu so no in-flight rename can complete after
+//     disposal returns.
 type liveOutputState struct {
 	closed    atomic.Bool
 	published atomic.Bool
 	finalized atomic.Bool
+	// updateFailed is true while live updates keep failing.
+	updateFailed atomic.Bool
 
 	timerMu sync.Mutex
 	timer   *time.Timer
@@ -142,6 +99,8 @@ type liveOutputState struct {
 
 	pubMu      sync.Mutex
 	generation uint64
+	// onDisk holds the size of each data file written so far.
+	onDisk map[string]int64
 	// Package-internal test hooks for deterministic synchronization without sleeps.
 	testBeforeWriteHook func()
 	testOnStopWaitHook  func()
@@ -163,8 +122,8 @@ func (s *liveOutputState) stop() {
 	if hook := s.testOnStopWaitHook; hook != nil {
 		hook()
 	}
-	// Drain any in-flight publishLiveOutput outside jobs.mu so no rename or
-	// budget accounting can outlive disposal.
+	// Drain any in-flight publishLiveOutput outside jobs.mu so no rename can
+	// outlive disposal.
 	func() {
 		s.pubMu.Lock()
 		defer s.pubMu.Unlock()
@@ -182,205 +141,62 @@ func (r *Registry) SetLiveOutputSink(sink LiveOutputSink) {
 	r.jobs.mu.Unlock()
 }
 
-// ReleaseLiveOutputBudget releases aggregate session byte accounting for one
-// handle or, when handle is empty, for an entire closed session.
-func (r *Registry) ReleaseLiveOutputBudget(sessionID, handle string) {
-	if r == nil || r.Output == nil {
+// releaseLiveFiles hands over the files of a job that left before its final
+// files were retained. Callers have stopped its publication.
+func (r *Output) releaseLiveFiles(proc *Process) {
+	r.jobs.mu.Lock()
+	sink := r.liveSink
+	reason := proc.reason
+	r.jobs.mu.Unlock()
+	st := &proc.liveOut
+	st.pubMu.Lock()
+	unowned := len(st.onDisk) > 0 && !st.finalized.Load()
+	st.pubMu.Unlock()
+	if sink == nil || !unowned {
 		return
 	}
-	r.Output.releaseLiveBudget(sessionID, handle)
+	outputDir, ok := sink.SessionOutputDir(proc.SessionID)
+	if !ok {
+		return
+	}
+	ctx := context.Background()
+	if err := sink.EndLiveFiles(ctx, liveFilesOf(proc, outputDir), reason); err != nil {
+		slog.WarnContext(ctx, "live output files not retained", "session_id", proc.SessionID, "handle", proc.Handle, "error", err)
+	}
 }
 
-// LiveOutputBudgetBytes returns the currently charged live-output bytes (on-disk
-// leaves plus pending replacement reservations) for sessionID.
-func (r *Registry) LiveOutputBudgetBytes(sessionID string) int64 {
-	if r == nil || r.Output == nil {
-		return 0
+func liveFilesOf(proc *Process, outputDir string) LiveFiles {
+	files := LiveFiles{SessionID: proc.SessionID, Subdir: scratch.JobOutputsSubdir, HostID: proc.Handle, OutputDir: outputDir}
+	if proc.kind == processKindPTY {
+		files.Subdir = scratch.TerminalOutputsSubdir
 	}
-	sessionID = strings.TrimSpace(sessionID)
-	r.Output.liveBudgetMu.Lock()
-	defer r.Output.liveBudgetMu.Unlock()
+	return files
+}
+
+func contentBytes(files []LiveEndedFile) int64 {
 	var total int64
-	for _, hb := range r.Output.liveBudget[sessionID] {
-		total += hb.total()
+	for _, f := range files {
+		total += int64(len(f.Content))
 	}
 	return total
 }
 
-func (r *Output) releaseLiveBudget(sessionID, handle string) {
-	sessionID = strings.TrimSpace(sessionID)
-	handle = strings.TrimSpace(handle)
-	r.liveBudgetMu.Lock()
-	defer r.liveBudgetMu.Unlock()
-	if r.liveBudget == nil {
-		return
+// clipToRoom shortens files, smallest first, until they fit into room bytes.
+func clipToRoom(files []LiveEndedFile, room int64) (capped bool) {
+	bySize := make([]*LiveEndedFile, len(files))
+	for i := range files {
+		bySize[i] = &files[i]
 	}
-	if handle == "" {
-		delete(r.liveBudget, sessionID)
-		return
-	}
-	if handles := r.liveBudget[sessionID]; handles != nil {
-		delete(handles, handle)
-		if len(handles) == 0 {
-			delete(r.liveBudget, sessionID)
-		}
-	}
-}
-
-// handleLiveBudget tracks exact on-disk sizes per leaf plus peak pending bytes
-// reserved during an in-flight replacement. Shrinks are never released before
-// rename commits, and mixed-generation failures retain exact per-leaf charges.
-type handleLiveBudget struct {
-	leaves  map[string]int64
-	pending int64
-}
-
-func (h *handleLiveBudget) leavesTotal() int64 {
-	if h == nil {
-		return 0
-	}
-	var sum int64
-	for _, n := range h.leaves {
-		sum += n
-	}
-	return sum
-}
-
-func (h *handleLiveBudget) total() int64 {
-	if h == nil {
-		return 0
-	}
-	return h.leavesTotal() + h.pending
-}
-
-// reserveLiveBudget atomically reserves peak replacement bytes for handle
-// within maxSessionBytes across all competing handles in sessionID. It clips
-// files in place if the peak mixed-generation size would exceed the remaining
-// session allowance, and never releases shrunk bytes until after rename commits.
-func (r *Output) reserveLiveBudget(sessionID, handle string, files []LiveEndedFile, maxSessionBytes int64) (capped bool) {
-	r.liveBudgetMu.Lock()
-	defer r.liveBudgetMu.Unlock()
-	if r.liveBudget == nil {
-		r.liveBudget = make(map[string]map[string]*handleLiveBudget)
-	}
-	if r.liveBudget[sessionID] == nil {
-		r.liveBudget[sessionID] = make(map[string]*handleLiveBudget)
-	}
-	hb := r.liveBudget[sessionID][handle]
-	if hb == nil {
-		hb = &handleLiveBudget{leaves: make(map[string]int64)}
-		r.liveBudget[sessionID][handle] = hb
-	}
-
-	if maxSessionBytes > 0 {
-		var otherUsed int64
-		for h, entry := range r.liveBudget[sessionID] {
-			if h != handle {
-				otherUsed += entry.total()
-			}
-		}
-		avail := maxSessionBytes - otherUsed
-		if avail < 0 {
-			avail = 0
-		}
-		if peakBytes(hb.leaves, files) > avail {
+	slices.SortStableFunc(bySize, func(a, b *LiveEndedFile) int { return cmp.Compare(len(a.Content), len(b.Content)) })
+	for i, f := range bySize {
+		share := room / int64(len(bySize)-i)
+		if int64(len(f.Content)) > share {
+			clipSingleLeaf(f, int(share))
 			capped = true
-			clipDataFilesToPeakBudget(hb.leaves, files, avail)
 		}
-	}
-
-	oldTotal := hb.leavesTotal()
-	peak := peakBytes(hb.leaves, files)
-	if peak > oldTotal {
-		hb.pending = peak - oldTotal
-	} else {
-		hb.pending = 0
+		room -= int64(len(f.Content))
 	}
 	return capped
-}
-
-func (r *Output) recordLeafWritten(sessionID, handle, leaf string, size int64) {
-	r.liveBudgetMu.Lock()
-	defer r.liveBudgetMu.Unlock()
-	if r.liveBudget == nil || r.liveBudget[sessionID] == nil {
-		return
-	}
-	hb := r.liveBudget[sessionID][handle]
-	if hb == nil {
-		return
-	}
-	oldSize := hb.leaves[leaf]
-	hb.leaves[leaf] = size
-	if size > oldSize {
-		delta := size - oldSize
-		if hb.pending >= delta {
-			hb.pending -= delta
-		} else {
-			hb.pending = 0
-		}
-	}
-}
-
-func (r *Output) finishLiveBudgetReservation(sessionID, handle string) {
-	r.liveBudgetMu.Lock()
-	defer r.liveBudgetMu.Unlock()
-	if r.liveBudget == nil || r.liveBudget[sessionID] == nil {
-		return
-	}
-	if hb := r.liveBudget[sessionID][handle]; hb != nil {
-		hb.pending = 0
-	}
-}
-
-func peakBytes(oldLeaves map[string]int64, files []LiveEndedFile) int64 {
-	seen := make(map[string]bool, len(files))
-	var peak int64
-	for _, f := range files {
-		seen[f.Leaf] = true
-		peak += max(oldLeaves[f.Leaf], int64(len(f.Content)))
-	}
-	for leaf, sz := range oldLeaves {
-		if !seen[leaf] {
-			peak += sz
-		}
-	}
-	return peak
-}
-
-func clipDataFilesToPeakBudget(oldLeaves map[string]int64, files []LiveEndedFile, avail int64) {
-	var oldSum int64
-	for _, f := range files {
-		oldSum += oldLeaves[f.Leaf]
-	}
-	headroom := avail - oldSum
-	if headroom <= 0 {
-		// Zero headroom: never allow any leaf to grow above its current on-disk
-		// size (prevents mixed-generation growth before another leaf shrinks).
-		for i := range files {
-			limit := int(oldLeaves[files[i].Leaf])
-			if len(files[i].Content) <= limit {
-				continue
-			}
-			clipSingleLeaf(&files[i], limit)
-		}
-		return
-	}
-	var growIndices []int
-	var totalGrow int64
-	for i, f := range files {
-		if int64(len(f.Content)) > oldLeaves[f.Leaf] {
-			growIndices = append(growIndices, i)
-			totalGrow += int64(len(f.Content)) - oldLeaves[f.Leaf]
-		}
-	}
-	if totalGrow <= headroom || len(growIndices) == 0 {
-		return
-	}
-	shareGrow := headroom / int64(len(growIndices))
-	for _, idx := range growIndices {
-		limit := int(oldLeaves[files[idx].Leaf] + shareGrow)
-		clipSingleLeaf(&files[idx], limit)
-	}
 }
 
 func clipSingleLeaf(f *LiveEndedFile, limit int) {
@@ -408,11 +224,7 @@ func (r *Registry) OutputPathForHandle(sessionID, handle string) (string, bool) 
 	if !available {
 		return "", false
 	}
-	subdir := scratch.JobOutputsSubdir
-	if proc.kind == processKindPTY {
-		subdir = scratch.TerminalOutputsSubdir
-	}
-	rel, err := scratch.LiveOutputDirRel(subdir, proc.Handle)
+	rel, err := scratch.LiveOutputDirRel(liveFilesOf(proc, "").Subdir, proc.Handle)
 	if err != nil {
 		return "", false
 	}
@@ -432,7 +244,7 @@ func (r *Output) scheduleLiveOutput(ctx context.Context, proc *Process, immediat
 		return
 	}
 	if immediate {
-		_ = r.publishLiveOutput(ctx, proc, false)
+		r.publishLiveUpdate(ctx, proc)
 		return
 	}
 	st := &proc.liveOut
@@ -464,7 +276,16 @@ func (r *Output) flushCoalescedLiveOutput(ctx context.Context, proc *Process) {
 	}
 	st.dirty = false
 	st.timerMu.Unlock()
-	_ = r.publishLiveOutput(ctx, proc, false)
+	r.publishLiveUpdate(ctx, proc)
+}
+
+// publishLiveUpdate reports the first failure of a run of failed updates; the
+// next output or the job's end writes the files again.
+func (r *Output) publishLiveUpdate(ctx context.Context, proc *Process) {
+	err := r.publishLiveOutput(ctx, proc, false)
+	if failedBefore := proc.liveOut.updateFailed.Swap(err != nil); err != nil && !failedBefore {
+		slog.WarnContext(ctx, "live output update failed", "session_id", proc.SessionID, "handle", proc.Handle, "error", err)
+	}
 }
 
 // finalizeLiveOutput synchronously writes the final screened data files,
@@ -519,11 +340,15 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		st.timerMu.Unlock()
 	}
 
-	// Screen the full retained window under publishMu so secrets spanning chunks
-	// are always caught before any byte touches disk.
+	// Screen the full retained window so secrets spanning chunks are always
+	// caught before any byte touches disk. Writers do not wait for it.
 	proc.publishMu.Lock()
-	projection := r.projectWindowOpts(ctx, proc, 0, !finalize)
-	entryVT := proc.buffer.VTStateAt(projection.Head)
+	window := proc.captureWindowLocked()
+	entryVT := proc.buffer.VTStateAt(window.start)
+	proc.publishMu.Unlock()
+	projection, withheld := r.screenCaptured(ctx, proc, window, 0, !finalize)
+	proc.publishMu.Lock()
+	proc.withheld = recordWithheld(proc.withheld, window.head, window.start, withheld)
 	proc.publishMu.Unlock()
 
 	r.jobs.mu.Lock()
@@ -545,7 +370,6 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	r.jobs.mu.Unlock()
 
 	if discarded || st.closed.Load() {
-		r.releaseLiveBudget(proc.SessionID, proc.Handle)
 		return nil
 	}
 	// Only finalizeLiveOutput may publish ended status; a coalesced live tick
@@ -555,61 +379,59 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		return nil
 	}
 
-	subdir, kindName, dataFiles, screeningUnavailable, heldSuffix, primaryVTStripped := r.buildLiveDataFiles(ctx, proc, isPTY, finalize, entryVT, projection, confinement)
+	files := liveFilesOf(proc, outputDir)
+	kindName, dataFiles, screeningUnavailable, heldSuffix, primaryVTStripped := r.buildLiveDataFiles(ctx, proc, isPTY, finalize, entryVT, projection, confinement)
 
-	// Atomically reserve peak aggregate session byte budget BEFORE writing any
-	// file so competing handles cannot concurrently overcommit MaxSessionBytes,
-	// shrinks are not released until rename commits, and partial failures retain
-	// exact per-leaf disk charges.
-	capped := r.reserveLiveBudget(proc.SessionID, proc.Handle, dataFiles, liveSessionBudget(ctx, sink, proc.SessionID))
-	defer r.finishLiveBudgetReservation(proc.SessionID, proc.Handle)
+	// Ask for the room of the data and the status together, and shorten the
+	// data to it, before any file grows.
+	var written int64
+	for _, size := range st.onDisk {
+		written += size
+	}
+	grant, err := sink.ReserveLiveFiles(ctx, files, liveStatusRoom+max(written, contentBytes(dataFiles)))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		// Final files belong to their rows once they are retained.
+		if !st.finalized.Load() {
+			sink.SettleLiveFiles(files, st.heldBytes())
+		}
+	}()
+	if grant < liveStatusRoom {
+		return errNoOutputRoom
+	}
+	capped := clipToRoom(dataFiles, grant-liveStatusRoom)
 
 	if hook := st.testBeforeWriteHook; hook != nil {
 		hook()
 	}
 	if st.closed.Load() {
-		r.releaseLiveBudget(proc.SessionID, proc.Handle)
 		return nil
 	}
 
 	st.generation++
 	gen := st.generation
 
-	// 1. Atomically replace each data file first; update per-leaf budget charge
-	// immediately after each rename so partial failures stay accurately charged.
+	// 1. Atomically replace each data file first. Files that shrink go before
+	// files that grow, so the files never need more than the grant.
+	slices.SortStableFunc(dataFiles, func(a, b LiveEndedFile) int {
+		return cmp.Compare(int64(len(a.Content))-st.onDisk[a.Leaf], int64(len(b.Content))-st.onDisk[b.Leaf])
+	})
 	fileMetas := make(map[string]LiveOutputFileMeta, len(dataFiles))
 	for _, f := range dataFiles {
 		if st.closed.Load() {
-			r.releaseLiveBudget(proc.SessionID, proc.Handle)
 			return nil
 		}
-		if hook := st.testWriteFileHook; hook != nil {
-			if err := hook(f.Leaf); err != nil {
-				if finalize {
-					r.publishFallbackEndedStatus(outputDir, subdir, kindName, proc, gen, hasExit, exitCode, reason, fileMetas)
-				}
-				return fmt.Errorf("publish live %s: %w", f.Leaf, err)
-			}
-		}
-		liveFile := scratch.LiveOutputFile{Subdir: subdir, HostID: proc.Handle, Leaf: f.Leaf}
-		if err := scratch.PublishLiveOutputFile(outputDir, liveFile, bytes.NewReader(f.Content)); err != nil {
+		meta, err := st.writeLeaf(files, f, gen)
+		if err != nil {
 			if finalize {
-				// Best-effort ended status with bounded safe diagnostic so a stale
-				// "live" status is not stranded when status.json itself is writable.
-				r.publishFallbackEndedStatus(outputDir, subdir, kindName, proc, gen, hasExit, exitCode, reason, fileMetas)
+				// A stale "live" status must not stay when status.json itself is writable.
+				publishFallbackEndedStatus(ctx, files, kindName, gen, hasExit, exitCode, reason, fileMetas)
 			}
 			return fmt.Errorf("publish live %s: %w", f.Leaf, err)
 		}
-		r.recordLeafWritten(proc.SessionID, proc.Handle, f.Leaf, int64(len(f.Content)))
-		rel, _ := liveFile.Path()
-		fileMetas[f.Leaf] = LiveOutputFileMeta{
-			Path:       "@output/" + rel,
-			SHA256:     f.SHA256,
-			Bytes:      int64(len(f.Content)),
-			Generation: gen,
-			Complete:   f.Complete,
-			Truncated:  !f.Complete,
-		}
+		fileMetas[f.Leaf] = meta
 	}
 
 	// 2. Build trustworthy host status.json separately from untrusted payload.
@@ -624,7 +446,7 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	var retainErr error
 	if finalize {
 		allFiles := append(append([]LiveEndedFile(nil), dataFiles...), LiveEndedFile{
-			Leaf:           "status.json",
+			Leaf:           LiveStatusLeaf,
 			Representation: "json",
 			Content:        statusBytes,
 			SHA256:         sha256Hex(statusBytes),
@@ -633,8 +455,8 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		if err := sink.RetainEndedFiles(ctx, LiveEndedRetention{
 			SessionID: proc.SessionID,
 			ProjectID: proc.ProjectID,
-			Subdir:    subdir,
-			HostID:    proc.Handle,
+			Subdir:    files.Subdir,
+			HostID:    files.HostID,
 			ToolName:  originTool,
 			ToolCall:  toolCallID,
 			OutputDir: outputDir,
@@ -643,67 +465,59 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 			retainErr = err
 			status.FinalizationIncomplete = true
 			status.RetentionDiagnostic = diagRetentionFailed
-			if reEncoded, mErr := json.MarshalIndent(status, "", "  "); mErr == nil {
-				reEncoded = append(reEncoded, '\n')
+			if reEncoded, encodeErr := encodeLiveStatus(status); encodeErr == nil {
 				statusBytes = reEncoded
 			}
 		}
 	}
 
-	if st.closed.Load() {
-		r.releaseLiveBudget(proc.SessionID, proc.Handle)
-		return nil
+	if finalize && retainErr == nil {
+		st.finalized.Store(true)
+	}
+	if st.closed.Load() && retainErr != nil {
+		return retainErr
 	}
 
 	// 4. Atomically replace status.json LAST.
-	statusFile := scratch.LiveOutputFile{Subdir: subdir, HostID: proc.Handle, Leaf: "status.json"}
-	if err := scratch.PublishLiveOutputFile(outputDir, statusFile, bytes.NewReader(statusBytes)); err != nil {
-		return fmt.Errorf("publish live status.json: %w", err)
+	if err := writeLiveStatus(files, statusBytes); err != nil {
+		return fmt.Errorf("publish live %s: %w", LiveStatusLeaf, err)
 	}
 	st.published.Store(true)
-	if finalize && retainErr == nil {
-		st.finalized.Store(true)
-		// Durable ownership has transferred to session_output_views; release
-		// the transient live-output charge so ended bytes are charged once.
-		r.releaseLiveBudget(proc.SessionID, proc.Handle)
-	}
 	return retainErr
 }
 
-func (r *Output) publishFallbackEndedStatus(
-	outputDir, subdir, kindName string,
-	proc *Process,
-	gen uint64,
-	hasExit bool,
-	exitCode int,
-	reason TerminationReason,
-	files map[string]LiveOutputFileMeta,
-) {
-	status := LiveOutputStatus{
-		SchemaVersion:          liveOutputSchemaVersion,
-		Kind:                   kindName,
-		Handle:                 proc.Handle,
-		SessionID:              proc.SessionID,
-		Generation:             gen,
-		State:                  "ended",
-		Running:                false,
-		FinalizationIncomplete: true,
-		RetentionDiagnostic:    diagFinalizationFailed,
-		TerminationReason:      string(reason),
-		FinishedAt:             time.Now().UTC().Format(time.RFC3339Nano),
-		Files:                  files,
+// writeLeaf replaces one data file and remembers its size.
+func (s *liveOutputState) writeLeaf(files LiveFiles, f LiveEndedFile, generation uint64) (LiveOutputFileMeta, error) {
+	if hook := s.testWriteFileHook; hook != nil {
+		if err := hook(f.Leaf); err != nil {
+			return LiveOutputFileMeta{}, err
+		}
 	}
-	if hasExit {
-		code := exitCode
-		status.ExitCode = &code
+	file := scratch.LiveOutputFile{Subdir: files.Subdir, HostID: files.HostID, Leaf: f.Leaf}
+	if err := scratch.PublishLiveOutputFile(files.OutputDir, file, bytes.NewReader(f.Content)); err != nil {
+		return LiveOutputFileMeta{}, err
 	}
-	encoded, err := json.MarshalIndent(status, "", "  ")
-	if err != nil {
-		return
+	if s.onDisk == nil {
+		s.onDisk = map[string]int64{}
 	}
-	encoded = append(encoded, '\n')
-	statusFile := scratch.LiveOutputFile{Subdir: subdir, HostID: proc.Handle, Leaf: "status.json"}
-	_ = scratch.PublishLiveOutputFile(outputDir, statusFile, bytes.NewReader(encoded))
+	s.onDisk[f.Leaf] = int64(len(f.Content))
+	rel, err := file.Path()
+	return LiveOutputFileMeta{
+		Path: "@output/" + rel, SHA256: f.SHA256, Bytes: int64(len(f.Content)),
+		Generation: generation, Complete: f.Complete, Truncated: !f.Complete,
+	}, err
+}
+
+// heldBytes is the room the written files and their next status need.
+func (s *liveOutputState) heldBytes() int64 {
+	if len(s.onDisk) == 0 {
+		return 0
+	}
+	held := int64(liveStatusRoom)
+	for _, size := range s.onDisk {
+		held += size
+	}
+	return held
 }
 
 // cutTailJSONL retains the newest complete newline-terminated JSONL records
@@ -784,13 +598,12 @@ func (r *Output) buildLiveDataFiles(
 	entryVT VTSnapshot,
 	projection safeProjection,
 	confinement JobConfinement,
-) (subdir, kindName string, dataFiles []LiveEndedFile, screeningUnavailable bool, heldSuffix int, primaryVTStripped bool) {
+) (kindName string, dataFiles []LiveEndedFile, screeningUnavailable bool, heldSuffix int, primaryVTStripped bool) {
 	screeningUnavailable = !projection.Screened && !projection.Empty
 	r.jobs.mu.Lock()
 	projector := r.projector
 	r.jobs.mu.Unlock()
 	if isPTY {
-		subdir = scratch.TerminalOutputsSubdir
 		kindName = "terminal"
 		var termBytes []byte
 		if !screeningUnavailable && !projection.Empty {
@@ -824,9 +637,8 @@ func (r *Output) buildLiveDataFiles(
 			SHA256:         sha256Hex(termBytes),
 			Complete:       !projection.Truncated && !screeningUnavailable && heldSuffix == 0,
 		}}
-		return subdir, kindName, dataFiles, screeningUnavailable, heldSuffix, primaryVTStripped
+		return kindName, dataFiles, screeningUnavailable, heldSuffix, primaryVTStripped
 	}
-	subdir = scratch.JobOutputsSubdir
 	kindName = "job"
 	var outBytes []byte
 	if !screeningUnavailable && !projection.Empty {
@@ -852,96 +664,7 @@ func (r *Output) buildLiveDataFiles(
 			Complete:       true,
 		},
 	}
-	return subdir, kindName, dataFiles, screeningUnavailable, heldSuffix, false
-}
-
-func buildLiveOutputStatus(
-	proc *Process,
-	kindName string,
-	gen uint64,
-	finalize, awaiting, hasExit bool,
-	exitCode int,
-	reason TerminationReason,
-	failure *hostcmd.ExecFailure,
-	programStop string,
-	confinement JobConfinement,
-	projection safeProjection,
-	heldSuffix int,
-	primaryVTStripped, screeningUnavailable, capped, hasOutput bool,
-	lastActivity, startedAt, finishedAt time.Time,
-	fileMetas map[string]LiveOutputFileMeta,
-) (LiveOutputStatus, []byte, error) {
-	stateStr := "live"
-	effectiveRunning := true
-	if finalize {
-		stateStr = "ended"
-		effectiveRunning = false
-	}
-	refusals := confinement.Refusals()
-	boundaryRefusal := confinement.Report.BoundaryRefusal
-	if boundaryRefusal == "" && len(refusals.Refusals) > 0 {
-		boundaryRefusal = "sandbox_refused"
-	}
-	primaryLeaf := "output.txt"
-	if kindName == "terminal" {
-		primaryLeaf = "terminal.txt"
-	}
-	var visibleEnd *int64
-	if !screeningUnavailable && !capped {
-		if heldSuffix == 0 {
-			v := projection.Next
-			visibleEnd = &v
-		} else if !primaryVTStripped {
-			renderedLen := fileMetas[primaryLeaf].Bytes
-			rawLen := max(int64(0), projection.Next-projection.Head)
-			v := projection.Head + mapRenderedOffsetToRaw(renderedLen, rawLen, projection.Mappings)
-			visibleEnd = &v
-		}
-	}
-	status := LiveOutputStatus{
-		SchemaVersion:        liveOutputSchemaVersion,
-		Kind:                 kindName,
-		Handle:               proc.Handle,
-		SessionID:            proc.SessionID,
-		Generation:           gen,
-		State:                stateStr,
-		Running:              effectiveRunning,
-		AwaitingApproval:     awaiting,
-		TerminationReason:    string(reason),
-		ExecFailure:          failure,
-		ProgramStopCode:      programStop,
-		BoundaryRefusal:      boundaryRefusal,
-		SandboxRefusalCount:  len(refusals.Refusals),
-		Truncated:            projection.Truncated || capped,
-		EvictedBytes:         projection.Head,
-		ScreeningUnavailable: screeningUnavailable,
-		Capped:               capped,
-		CursorStart:          projection.Head,
-		CursorEnd:            projection.Next,
-		VisibleEnd:           visibleEnd,
-		HeldSuffixBytes:      int64(heldSuffix),
-		HasOutput:            hasOutput,
-		Files:                fileMetas,
-	}
-	if finalize && hasExit {
-		code := exitCode
-		status.ExitCode = &code
-	}
-	if !lastActivity.IsZero() {
-		status.LastActivityAt = lastActivity.UTC().Format(time.RFC3339Nano)
-	}
-	if !startedAt.IsZero() {
-		status.StartedAt = startedAt.UTC().Format(time.RFC3339Nano)
-	}
-	if finalize && !finishedAt.IsZero() {
-		status.FinishedAt = finishedAt.UTC().Format(time.RFC3339Nano)
-	}
-	statusBytes, err := json.MarshalIndent(status, "", "  ")
-	if err != nil {
-		return LiveOutputStatus{}, nil, err
-	}
-	statusBytes = append(statusBytes, '\n')
-	return status, statusBytes, nil
+	return kindName, dataFiles, screeningUnavailable, heldSuffix, false
 }
 
 func encodeNetworkJSONL(hosts []confine.EgressHost) []byte {

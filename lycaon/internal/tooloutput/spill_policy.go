@@ -196,7 +196,7 @@ func DiskPath(hostDataDir, wireRel string) string {
 
 // WriteAdvisoryDetailBlob writes screened advisory overflow detail to the
 // project's content-addressed spill blobstore and returns its relative path
-// and lowercase SHA-256 hex digest for CT05 outputviews publication.
+// and lowercase SHA-256 hex digest for publication as an output view.
 func WriteAdvisoryDetailBlob(ctx context.Context, hostDataDir string, content ScreenedOutput) (relPath, sha256Hex string, err error) {
 	payload := content.String()
 	sum := sha256.Sum256([]byte(payload))

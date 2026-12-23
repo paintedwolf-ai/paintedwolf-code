@@ -25,20 +25,13 @@ import (
 )
 
 const (
-	ct11CleanGo     = "package p\n\nfunc A() int {\n\treturn 1\n}\n\nfunc B() int {\n\treturn 2\n}\n"
-	ct11BrokenTwo   = "package p\n\nfunc A( {\n\treturn 1\n}\n\nfunc B( {\n\treturn 2\n}\n"
-	ct11BrokenOne   = "package p\n\nfunc A() int {\n\treturn 1\n}\n\nfunc B( {\n\treturn 2\n}\n"
-	ct11BrokenOther = "package p\n\nfunc A( {\n\treturn 99\n}\n\nfunc B( {\n\treturn 2\n}\n"
+	cleanGo     = "package p\n\nfunc A() int {\n\treturn 1\n}\n\nfunc B() int {\n\treturn 2\n}\n"
+	brokenTwo   = "package p\n\nfunc A( {\n\treturn 1\n}\n\nfunc B( {\n\treturn 2\n}\n"
+	brokenOne   = "package p\n\nfunc A() int {\n\treturn 1\n}\n\nfunc B( {\n\treturn 2\n}\n"
+	brokenOther = "package p\n\nfunc A( {\n\treturn 99\n}\n\nfunc B( {\n\treturn 2\n}\n"
 )
 
-func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
-	const (
-		cleanGo     = ct11CleanGo
-		brokenTwo   = ct11BrokenTwo
-		brokenOne   = ct11BrokenOne
-		brokenOther = ct11BrokenOther
-	)
-
+func TestEditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 	newOverlay := func(t *testing.T, dir string, docs *pythonEditorDocsStub, op string) (*pythondocuments.OverlayAdapter, tools.ToolContext) {
 		t.Helper()
 		tc := tools.ToolContext{
@@ -56,7 +49,7 @@ func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 		bridge := newEditorDocumentsBridgeForOperation(tc, op)
 		store := pythondocuments.NewHostDocumentStore(roots, bridge, door)
 		overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
-			ExecutionID: "exec-editor-ct11",
+			ExecutionID: "exec-editor",
 			Store:       store,
 			Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "workspace", Default: true}},
 		})
@@ -181,11 +174,7 @@ func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 	})
 }
 
-func TestCT11RebaseCapableEditorBlocksDisjointHumanEdits(t *testing.T) {
-	const (
-		cleanGo   = ct11CleanGo
-		brokenTwo = ct11BrokenTwo
-	)
+func TestRebaseCapableEditorBlocksDisjointHumanEdits(t *testing.T) {
 	humanEdited := strings.Replace(cleanGo, "return 2", "return 202", 1)
 
 	t.Run("disjoint human edit before validation", func(t *testing.T) {
@@ -275,13 +264,7 @@ func TestCT11RebaseCapableEditorBlocksDisjointHumanEdits(t *testing.T) {
 	})
 }
 
-func TestCT11RebaseCapableEditorReplacedDocumentIDAndAbsentDraft(t *testing.T) {
-	const (
-		cleanGo     = ct11CleanGo
-		brokenTwo   = ct11BrokenTwo
-		brokenOne   = ct11BrokenOne
-		brokenOther = ct11BrokenOther
-	)
+func TestRebaseCapableEditorReplacedDocumentIDAndAbsentDraft(t *testing.T) {
 	humanEdited := strings.Replace(cleanGo, "return 2", "return 202", 1)
 
 	t.Run("same revision number with replaced DocumentID", func(t *testing.T) {
@@ -453,14 +436,14 @@ func newRebaseOverlay(t *testing.T, dir string, docs *rebaseCapableEditorStub, o
 	bridge := newEditorDocumentsBridgeForOperation(tc, op).(*editorDocumentsBridge)
 	store := pythondocuments.NewHostDocumentStore(roots, bridge, door)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
-		ExecutionID: "exec-editor-rebase-ct11",
+		ExecutionID: "exec-editor-rebase",
 		Store:       store,
 		Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "workspace", Default: true}},
 	})
 	return overlay, tc, bridge
 }
 
-func TestCT11StopPathPreservesPartialEffectsAndFactsForDirectAndCommand(t *testing.T) {
+func TestStopPathPreservesPartialEffectsAndFactsForDirectAndCommand(t *testing.T) {
 	t.Run("earlier committed file plus syntax rejection preserves facts across direct and command projections", func(t *testing.T) {
 		syntaxReject := native.ValidateSourcePublicationSyntax(
 			context.Background(),
@@ -572,7 +555,7 @@ func TestCT11StopPathPreservesPartialEffectsAndFactsForDirectAndCommand(t *testi
 	})
 }
 
-func TestCT11ManagedCommandPytestPreservesPartialEffectsForSyntaxAndConflict(t *testing.T) {
+func TestManagedCommandPytestPreservesPartialEffectsForSyntaxAndConflict(t *testing.T) {
 	syntaxReject := toolrejection.AsToolReject(native.ValidateSourcePublicationSyntax(
 		context.Background(),
 		"command",
@@ -643,10 +626,10 @@ func (r staticPythonRunner) ExecuteCommand(_ context.Context, _ command.PythonEx
 	return r.resp, r.err
 }
 
-// TestCT11LiveDirectAndCommandPythonSyntaxHealth exercises real WASI Portable
+// TestLiveDirectAndCommandPythonSyntaxHealth exercises real WASI Portable
 // Python through both direct `python` and embedded `pytest` inside `command`
 // when the staged Portable Python image is available.
-func TestCT11LiveDirectAndCommandPythonSyntaxHealth(t *testing.T) {
+func TestLiveDirectAndCommandPythonSyntaxHealth(t *testing.T) {
 	imageDir, err := portablepython.DiscoverImageDir()
 	if err != nil {
 		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {

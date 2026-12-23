@@ -51,7 +51,7 @@ type Service struct {
 	checkoutUsage     tools.CheckoutUsageRecorder
 	editorDocuments   tools.EditorDocuments
 	CredentialFiles   tools.CredentialFiles
-	outputViews       tools.SessionOutputViewRepairer
+	outputViews       tools.SessionOutputViews
 	scratchExport     *scratchexport.Service
 	repoProvider      repoinfo.Provider
 	sourceNavDisabled func(ctx context.Context, sessionID string) bool
@@ -100,7 +100,7 @@ func (m *Service) SetSourceLedger(source sourceledger.Recorder, outsideReads sou
 func (m *Service) SetSourceMutations(source sourceeffect.Journal)     { m.sourceMutations = source }
 func (m *Service) SetCheckoutUsage(usage tools.CheckoutUsageRecorder) { m.checkoutUsage = usage }
 func (m *Service) SetEditorDocuments(documents tools.EditorDocuments) { m.editorDocuments = documents }
-func (m *Service) SetOutputViews(views tools.SessionOutputViewRepairer) {
+func (m *Service) SetOutputViews(views tools.SessionOutputViews) {
 	if m != nil {
 		m.outputViews = views
 	}

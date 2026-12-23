@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -326,7 +327,7 @@ const (
 	maxAreaCaptureBudget     = 8 * time.Millisecond
 )
 
-// recordSourceNavReadDelivery captures typed CT04 read and area observations
+// recordSourceNavReadDelivery captures typed read and area observations
 // from one confirmed mapped command source delivery on an attached root.
 func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolcontract.SourcePin, captured []byte, obs evidence.DeliveredSourceObservation) {
 	if run == nil || run.tc.Host.SourceNavDisabled || run.tc.Effects.Out == nil || len(captured) == 0 || len(captured) > sourcenav.MaxRevisionBytes {
@@ -580,7 +581,9 @@ func (pool readParsePool) capture(ctx context.Context, in areaReadInput) (readPa
 	go func() {
 		defer func() {
 			// A parser panic on this goroutine cannot unwind to command recovery.
-			_ = recover()
+			if recovered := recover(); recovered != nil {
+				observability.LogRecoveredPanic("command.read_parse", recovered)
+			}
 			<-pool.slots
 			close(ready)
 		}()

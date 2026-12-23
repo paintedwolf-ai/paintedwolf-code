@@ -64,7 +64,6 @@ func TestRestoredWaitsRetainEveryTriggerKindAcrossRestoreAndRecovery(t *testing.
 		WaitTriggerOverlayPromote: {Kind: string(WaitTriggerOverlayPromote)},
 		WaitTriggerScanDone:       {Kind: string(WaitTriggerScanDone)},
 		WaitTriggerProcessDone:    {Kind: string(WaitTriggerProcessDone), Handles: []string{"proc-1"}},
-		WaitTriggerOutputIdle:     {Kind: string(WaitTriggerOutputIdle), Handle: "proc-1", IdleMS: 5000},
 		WaitTriggerWatchMatch:     {Kind: string(WaitTriggerWatchMatch), Handles: []string{"watch-1"}},
 		WaitTriggerHTTPReady:      {Kind: string(WaitTriggerHTTPReady), URL: "https://example.test/health"},
 		WaitTriggerPortReady:      {Kind: string(WaitTriggerPortReady), Host: "127.0.0.1", Port: 8080},
@@ -74,7 +73,6 @@ func TestRestoredWaitsRetainEveryTriggerKindAcrossRestoreAndRecovery(t *testing.
 		WaitTriggerProgramDone: true, // host-only parked program trigger
 	}
 	durableOnlyTriggers := map[WaitTrigger]bool{
-		WaitTriggerOutputIdle: true,
 		WaitTriggerWatchMatch: true,
 		WaitTriggerHTTPReady:  true,
 		WaitTriggerPortReady:  true,

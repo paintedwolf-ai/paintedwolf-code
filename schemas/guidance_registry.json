@@ -506,10 +506,10 @@
       "summary": "No live command job exists in this session, so handle {{ paintedwolf.handle }} cannot be polled or stopped."
     },
     "COMMAND_OUTPUT_READ_UNAVAILABLE": {
-      "branch_instruction": "Preserve earlier results and retry the output read",
+      "branch_instruction": "Preserve earlier results",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The host could not complete a verified output read for {{ paintedwolf.path }} in this chat."
+      "summary": "{% if paintedwolf.output_tool %}The saved output behind {{ paintedwolf.path }} is gone. It was the result of {{ paintedwolf.output_tool }} call {{ paintedwolf.output_call_id }}.{% else %}{{ paintedwolf.path }} could not be read from saved output.{% endif %}"
     },
     "COMMAND_OUTPUT_SCREEN_LIMIT": {
       "category": "recoverable",

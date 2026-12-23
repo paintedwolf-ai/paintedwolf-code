@@ -371,7 +371,7 @@ type InvocationHost struct {
 	// SessionOutputDir contains host-published session output, never a command write root.
 	SessionOutputDir string
 	// SessionOutputViews verifies and repairs read-only views under SessionOutputDir.
-	SessionOutputViews SessionOutputViewRepairer `json:"-"`
+	SessionOutputViews SessionOutputViews `json:"-"`
 	// MaxToolSpillBytes shares the retention bound with recovery reads.
 	MaxToolSpillBytes int
 	// ModelContextWindow is the active model's context window in tokens.

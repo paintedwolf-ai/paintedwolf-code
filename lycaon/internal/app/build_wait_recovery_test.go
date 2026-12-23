@@ -270,26 +270,10 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 	}
 	testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
 
-	// Nil-safe sink controls.
-	var nilSink *appLiveOutputSink
-	if dir, ok := nilSink.SessionOutputDir("sess-sink"); ok || dir != "" {
-		t.Fatalf("nil sink SessionOutputDir = (%q, %v), want empty/false", dir, ok)
-	}
-	if err := nilSink.RetainEndedFiles(t.Context(), bgprocess.LiveEndedRetention{}); err != nil {
-		t.Fatalf("nil sink RetainEndedFiles = %v, want nil", err)
-	}
-	if got := nilSink.MaxSessionBytes(); got != outputviews.DefaultMaxSessionOutputBytes {
-		t.Fatalf("nil sink MaxSessionBytes = %d, want %d", got, outputviews.DefaultMaxSessionOutputBytes)
-	}
-
-	// Wired sink resolves the session output directory, respects configured budget,
-	// and forwards ended live output retention to outputviews.
-	const customBudget = 64 * 1024
-	views := outputviews.New(database, stateRoot, customBudget)
+	// The wired sink resolves the session output directory and forwards room and
+	// final files to the owner of the output folder.
+	views := outputviews.New(database, stateRoot, 64*1024)
 	sink := &appLiveOutputSink{builder: b, outputViews: views}
-	if got := sink.MaxSessionBytes(); got != customBudget {
-		t.Fatalf("wired sink MaxSessionBytes = %d, want %d", got, customBudget)
-	}
 	if dir, ok := sink.SessionOutputDir("sess-missing"); ok || dir != "" {
 		t.Fatalf("unknown session SessionOutputDir = (%q, %v), want empty/false", dir, ok)
 	}
@@ -299,7 +283,6 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 		t.Fatalf("wired sink SessionOutputDir = (%q, %v), want (%q, true)", outDir, ok, wantDir)
 	}
 
-	jobDir := filepath.Join(outDir, scratch.JobOutputsSubdir, "job-retain")
 	const retainedBody = "retained-output-line\n"
 	wantSum := sha256.Sum256([]byte(retainedBody))
 	wantSHA := hex.EncodeToString(wantSum[:])
@@ -310,7 +293,7 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 		HostID:    "job-retain",
 		ToolName:  "command",
 		ToolCall:  "call-retain",
-		OutputDir: jobDir,
+		OutputDir: outDir,
 		Files: []bgprocess.LiveEndedFile{
 			{
 				Leaf:           "output.txt",
@@ -324,46 +307,33 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 	// Verify observable retention in session_output_views so dropping the
 	// forwarding call fails the test.
 	var (
-		gotSessionID, gotProjectID, gotToolName, gotToolCall, gotRelPath, gotSHA string
-		gotRetainedBytes                                                         int64
-		gotComplete, gotMaterialized                                             int
+		gotSessionID, gotProjectID, gotToolName, gotToolCall, gotRelPath, gotSHA, gotPlacement string
+		gotRetainedBytes                                                                       int64
+		gotComplete                                                                            int
 	)
 	wantOccKey := "live:" + scratch.JobOutputsSubdir + ":job-retain:output.txt"
 	err = database.QueryRowContext(t.Context(), `
-		SELECT session_id, project_id, tool_name, tool_call_id, rel_path, blob_sha256, retained_bytes, complete, materialized
+		SELECT session_id, project_id, tool_name, tool_call_id, rel_path, blob_sha256, retained_bytes, complete, placement
 		FROM session_output_views
 		WHERE session_id = ? AND occurrence_key = ?`,
 		"sess-sink", wantOccKey,
-	).Scan(&gotSessionID, &gotProjectID, &gotToolName, &gotToolCall, &gotRelPath, &gotSHA, &gotRetainedBytes, &gotComplete, &gotMaterialized)
+	).Scan(&gotSessionID, &gotProjectID, &gotToolName, &gotToolCall, &gotRelPath, &gotSHA, &gotRetainedBytes, &gotComplete, &gotPlacement)
 	testutil.FailErr(t, "query retained output view", err)
 	if gotSessionID != "sess-sink" || gotProjectID != "proj-sink" || gotToolName != "command" || gotToolCall != "call-retain" {
 		t.Fatalf("retained view identity = (%q, %q, %q, %q), want (sess-sink, proj-sink, command, call-retain)",
 			gotSessionID, gotProjectID, gotToolName, gotToolCall)
 	}
-	if gotSHA != wantSHA || gotRetainedBytes != int64(len(retainedBody)) || gotComplete != 1 || gotMaterialized != 1 {
-		t.Fatalf("retained view metadata = (sha=%q bytes=%d complete=%d materialized=%d), want (sha=%q bytes=%d complete=1 materialized=1)",
-			gotSHA, gotRetainedBytes, gotComplete, gotMaterialized, wantSHA, len(retainedBody))
+	if gotSHA != wantSHA || gotRetainedBytes != int64(len(retainedBody)) || gotComplete != 1 || gotPlacement != string(outputviews.PlacementPresent) {
+		t.Fatalf("retained view metadata = (sha=%q bytes=%d complete=%d placement=%s), want (sha=%q bytes=%d complete=1 placement=present)",
+			gotSHA, gotRetainedBytes, gotComplete, gotPlacement, wantSHA, len(retainedBody))
 	}
-	testutil.FailErr(t, "EnsureSessionViews", views.EnsureSessionViews(t.Context(), "sess-sink", outDir))
+	testutil.FailErr(t, "VerifyAndRepairView", views.VerifyAndRepairView(t.Context(), "sess-sink", outDir, gotRelPath))
 	materialized, err := os.ReadFile(filepath.Join(outDir, gotRelPath))
 	testutil.FailErr(t, "read materialized retained file", err)
 	if string(materialized) != retainedBody {
 		t.Fatalf("materialized retained bytes = %q, want %q", string(materialized), retainedBody)
 	}
 
-	// programOutputDirectory and sessionIDs fail closed on missing dependencies.
-	if _, err := (&serveBuilder{}).programOutputDirectory(t.Context(), "sess-sink"); err == nil {
-		t.Fatal("expected error when session store is unavailable")
-	}
-	noExecBuilder := &serveBuilder{
-		storage: persistence.Runtime{Database: database, Directory: stateRoot, Sessions: sessionstore.NewSQL(database)},
-	}
-	if _, err := noExecBuilder.programOutputDirectory(t.Context(), "sess-sink"); err == nil {
-		t.Fatal("expected error when session execution manager is unavailable")
-	}
-	if ids, err := (sessionFiles{}).sessionIDs(t.Context()); err != nil || len(ids) != 0 {
-		t.Fatalf("nil-db sessionIDs = (%v, %v), want empty/nil", ids, err)
-	}
 	closedDB := testdbfixture.Open(t, filepath.Join(t.TempDir(), "closed.db"))
 	testutil.FailErr(t, "close db", closedDB.Close())
 	if _, err := (sessionFiles{database: closedDB}).sessionIDs(t.Context()); err == nil {

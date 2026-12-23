@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -19,13 +18,13 @@ import (
 )
 
 const (
-	// DefaultMaxSessionOutputBytes caps total retained result views per session.
+	// DefaultMaxSessionOutputBytes caps the files in one session's @output.
 	DefaultMaxSessionOutputBytes int64 = 256 << 20
 	recoveryBatchSize                  = 64
 )
 
 var (
-	// ErrQuotaExceeded marks a publication or repair that would exceed the session's view quota.
+	// ErrQuotaExceeded marks a file that does not fit even when every file that may make way has.
 	ErrQuotaExceeded = errors.New("session output view quota exceeded")
 	// ErrOutputViewNotFound marks a view path not bound to the caller's session.
 	ErrOutputViewNotFound = errors.New("session output view not found")
@@ -33,7 +32,21 @@ var (
 	ErrOutputViewUnavailable = errors.New("session output view is unavailable")
 	// ErrOccurrenceConflict marks an attempt to rebind an existing occurrence with different content or type.
 	ErrOccurrenceConflict = errors.New("session output occurrence identity conflict")
+
+	errReachWithdrawn = fmt.Errorf("%w: the session may no longer read it", ErrOutputViewUnavailable)
 )
+
+// LostOutputError marks a file that is missing together with its stored copy.
+// It names the call that made the result.
+type LostOutputError struct {
+	ToolName   string
+	ToolCallID string
+	Err        error
+}
+
+func (e *LostOutputError) Error() string { return e.Err.Error() }
+
+func (e *LostOutputError) Unwrap() error { return e.Err }
 
 // CommandRepairer verifies and repairs existing command stream views under @output.
 type CommandRepairer interface {
@@ -49,6 +62,10 @@ const (
 	RepresentationJSON Representation = "json"
 	RepresentationText Representation = "text"
 )
+
+// OriginReach marks the lists of files a guidance entry reaches. The session
+// must still be allowed to read them.
+const OriginReach = "reach"
 
 // PublishRequest describes one screened retained result to bind and materialize.
 type PublishRequest struct {
@@ -82,6 +99,9 @@ type View struct {
 	RetainedBytes  int64
 	OriginalBytes  int64
 	Origin         string
+	ToolName       string
+	ToolCallID     string
+	Placement      Placement
 }
 
 // Manager commits, materializes, verifies, repairs, and evicts session output views.
@@ -94,20 +114,15 @@ type Manager struct {
 	cmdMu         sync.RWMutex
 	commandRepair CommandRepairer
 
-	lockMu sync.Mutex
-	locks  map[string]*refLock
+	spaceMu sync.Mutex
+	spaces  map[string]*sessionSpace
 
-	verified *scratch.BoundedStatCache
-}
-
-type refLock struct {
-	mu    sync.Mutex
-	users int
+	verified *scratch.VerifiedFiles
 }
 
 // New creates an output view lifecycle manager backed by database and dataDir
-// with per-session quota maxSessionBytes (non-positive values fall back to
-// DefaultMaxSessionOutputBytes so the quota stays bounded).
+// with maxSessionBytes of files per session (non-positive values fall back to
+// DefaultMaxSessionOutputBytes so @output stays bounded).
 func New(database db.Handle, dataDir string, maxSessionBytes int64) *Manager {
 	if maxSessionBytes <= 0 {
 		maxSessionBytes = DefaultMaxSessionOutputBytes
@@ -116,8 +131,8 @@ func New(database db.Handle, dataDir string, maxSessionBytes int64) *Manager {
 		database:        database,
 		dataDir:         strings.TrimSpace(dataDir),
 		maxSessionBytes: maxSessionBytes,
-		locks:           make(map[string]*refLock),
-		verified:        scratch.NewBoundedStatCache(),
+		spaces:          make(map[string]*sessionSpace),
+		verified:        scratch.NewVerifiedFiles(),
 	}
 }
 
@@ -174,18 +189,15 @@ func (m *Manager) Publish(ctx context.Context, req PublishRequest) (published Vi
 		req.Representation = RepresentationText
 	}
 
-	unlockOcc := m.lockView(req.SessionID, "occ:"+req.OccurrenceKey)
-	defer unlockOcc()
+	space, unlock := m.lockSpace(req.SessionID)
+	defer unlock()
 
 	view, created, err := m.commitBinding(ctx, req, ext)
 	if err != nil {
 		return View{}, err
 	}
 
-	unlock := m.lockView(view.SessionID, view.RelPath)
-	defer unlock()
-
-	if view.Origin == "reach" {
+	if view.Origin == OriginReach {
 		if created {
 			defer func() {
 				if publishErr != nil {
@@ -197,33 +209,14 @@ func (m *Manager) Publish(ctx context.Context, req PublishRequest) (published Vi
 			return View{}, err
 		}
 	}
-	if err := m.materializeViewLocked(ctx, view, req.OutputDir); err != nil {
-		if view.Origin == "reach" {
-			return View{}, err
-		}
-		if created {
-			if _, delErr := m.database.ExecContext(ctx, `DELETE FROM session_output_views WHERE host_id = ? AND session_id = ? AND materialized = 0`, view.HostID, view.SessionID); delErr != nil {
-				slog.WarnContext(ctx, "delete pending output view binding after materialization failure", "session_id", view.SessionID, "host_id", view.HostID, "error", delErr)
-			}
-			m.deleteCachedStat(view.SessionID, view.RelPath)
-			_ = m.removeDerivedFiles(view, req.OutputDir)
+	if err := m.placeLocked(ctx, space, view, req.OutputDir); err != nil {
+		if created && view.Origin != OriginReach {
+			// The binding goes even when the caller has stopped waiting.
+			return View{}, errors.Join(err, m.deleteViewLocked(context.WithoutCancel(ctx), view, req.OutputDir))
 		}
 		return View{}, err
 	}
-	res, err := m.database.ExecContext(ctx, `UPDATE session_output_views SET materialized = 1 WHERE host_id = ? AND session_id = ?`, view.HostID, view.SessionID)
-	if err != nil {
-		return View{}, err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return View{}, err
-	}
-	if affected != 1 {
-		// Binding was evicted or session was deleted concurrently; remove any orphan file.
-		m.deleteCachedStat(view.SessionID, view.RelPath)
-		_ = m.removeDerivedFiles(view, req.OutputDir)
-		return View{}, ErrOutputViewUnavailable
-	}
+	view.Placement = PlacementPresent
 	return view, nil
 }
 
@@ -255,17 +248,9 @@ func (m *Manager) commitBinding(ctx context.Context, req PublishRequest, ext str
 		return existing, false, nil
 	}
 
-	var used int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(retained_bytes), 0) FROM session_output_views WHERE session_id = ?`, req.SessionID).Scan(&used); err != nil {
-		return View{}, false, err
-	}
-	if m.maxSessionBytes > 0 && used+req.RetainedBytes > m.maxSessionBytes {
-		return View{}, false, fmt.Errorf("%w: %d + %d > %d", ErrQuotaExceeded, used, req.RetainedBytes, m.maxSessionBytes)
-	}
-
 	hostID := uuid.NewString()
 	var relPath string
-	if strings.EqualFold(strings.TrimSpace(req.Origin), "reach") {
+	if req.Origin == OriginReach {
 		relPath, err = (scratch.ReachOutput{HostID: hostID}).Path()
 	} else {
 		relPath, err = (scratch.ResultOutput{HostID: hostID, Extension: ext}).Path()
@@ -277,16 +262,16 @@ func (m *Manager) commitBinding(ctx context.Context, req PublishRequest, ext str
 	if req.Complete {
 		completeInt = 1
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	now := placementTime()
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO session_output_views (
 			host_id, session_id, project_id, occurrence_key, tool_name, tool_call_id,
 			rel_path, blob_rel_path, blob_sha256, representation, complete,
-			retained_bytes, original_bytes, origin, materialized, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+			retained_bytes, original_bytes, origin, placement, placed_at, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
 		hostID, req.SessionID, req.ProjectID, req.OccurrenceKey, req.ToolName, req.ToolCallID,
 		relPath, req.BlobRelPath, req.BlobSHA256, req.Representation, completeInt,
-		req.RetainedBytes, req.OriginalBytes, req.Origin, now,
+		req.RetainedBytes, req.OriginalBytes, req.Origin, now, now,
 	)
 	if err != nil {
 		return View{}, false, err
@@ -308,17 +293,20 @@ func (m *Manager) commitBinding(ctx context.Context, req PublishRequest, ext str
 		RetainedBytes:  req.RetainedBytes,
 		OriginalBytes:  req.OriginalBytes,
 		Origin:         req.Origin,
+		ToolName:       req.ToolName,
+		ToolCallID:     req.ToolCallID,
+		Placement:      PlacementPending,
 	}, true, nil
 }
 
-// RecoverPending replays unmaterialized session output views after restart.
+// RecoverPending writes the files whose publication a restart interrupted.
 func (m *Manager) RecoverPending(ctx context.Context, outputDir func(context.Context, string) (string, error)) error {
 	if m == nil || m.database == nil || outputDir == nil {
 		return nil
 	}
 	after := ""
 	for {
-		views, err := m.listPendingBatch(ctx, after, recoveryBatchSize)
+		views, err := m.listViews(ctx, `placement = 'pending' AND host_id > ? ORDER BY host_id LIMIT ?`, after, recoveryBatchSize)
 		if err != nil {
 			return err
 		}
@@ -329,46 +317,8 @@ func (m *Manager) RecoverPending(ctx context.Context, outputDir func(context.Con
 				slog.WarnContext(ctx, "session output view recovery skipped unavailable session", "host_id", view.HostID, "session_id", view.SessionID, "error", dirErr)
 				continue
 			}
-			unlock := m.lockView(view.SessionID, view.RelPath)
-			if view.Origin == "reach" {
-				// Recovery must use the latest authorized generation under the path lock.
-				latest, found, lookupErr := m.lookupByRelPath(ctx, view.SessionID, view.RelPath)
-				if lookupErr != nil {
-					unlock()
-					return lookupErr
-				}
-				if !found {
-					unlock()
-					continue
-				}
-				view = latest
-				if err := m.checkReachLocked(ctx, view, dir); err != nil {
-					unlock()
-					if errors.Is(err, ErrOutputViewUnavailable) {
-						continue
-					}
-					return err
-				}
-			}
-			matErr := m.materializeViewLocked(ctx, view, dir)
-			if matErr == nil {
-				res, updErr := m.database.ExecContext(ctx, `UPDATE session_output_views SET materialized = 1 WHERE host_id = ? AND session_id = ?`, view.HostID, view.SessionID)
-				if updErr != nil {
-					unlock()
-					return updErr
-				}
-				if affected, affErr := res.RowsAffected(); affErr != nil {
-					unlock()
-					return affErr
-				} else if affected != 1 {
-					m.deleteCachedStat(view.SessionID, view.RelPath)
-					_ = m.removeDerivedFiles(view, dir)
-				}
-			}
-			unlock()
-			if matErr != nil {
-				slog.WarnContext(ctx, "session output view remains unmaterialized", "host_id", view.HostID, "session_id", view.SessionID, "error", matErr)
-				continue
+			if err := m.recoverPendingView(ctx, view, dir); err != nil {
+				return err
 			}
 		}
 		if len(views) < recoveryBatchSize {
@@ -377,35 +327,67 @@ func (m *Manager) RecoverPending(ctx context.Context, outputDir func(context.Con
 	}
 }
 
+func (m *Manager) recoverPendingView(ctx context.Context, view View, dir string) error {
+	space, unlock := m.lockSpace(view.SessionID)
+	defer unlock()
+	// The row may have changed since the batch was read.
+	current, found, err := m.lookupByRelPath(ctx, view.SessionID, view.RelPath)
+	if err != nil {
+		return err
+	}
+	if !found {
+		// A file without its row belongs to nobody.
+		return m.removeTamperedDerived(view, dir)
+	}
+	view = current
+	if err := m.checkReachLocked(ctx, view, dir); err != nil {
+		if errors.Is(err, ErrOutputViewUnavailable) {
+			return nil
+		}
+		return err
+	}
+	err = m.placeLocked(ctx, space, view, dir)
+	switch {
+	case err == nil, errors.Is(err, ErrOutputViewNotFound):
+		return nil
+	case errors.Is(err, ErrOutputViewUnavailable), errors.Is(err, ErrQuotaExceeded):
+		slog.WarnContext(ctx, "session output view remains pending", "host_id", view.HostID, "session_id", view.SessionID, "error", err)
+		return nil
+	default:
+		return err
+	}
+}
+
 // EvictView removes one view's durable binding and derived file on disk.
 func (m *Manager) EvictView(ctx context.Context, sessionID, hostID, outputDir string) error {
 	if m == nil || m.database == nil {
 		return nil
 	}
-	var relPath string
-	err := m.database.QueryRowContext(ctx, `SELECT rel_path FROM session_output_views WHERE host_id = ? AND session_id = ?`, hostID, sessionID).Scan(&relPath)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	unlock := m.lockView(sessionID, relPath)
+	_, unlock := m.lockSpace(sessionID)
 	defer unlock()
-	if _, reach := scratch.ParseReachOutputRel(relPath); reach && outputDir != "" {
-		return m.withdrawReachLocked(ctx, View{HostID: hostID, SessionID: sessionID, RelPath: relPath}, outputDir)
-	}
-	if _, err := m.database.ExecContext(ctx, `DELETE FROM session_output_views WHERE host_id = ? AND session_id = ?`, hostID, sessionID); err != nil {
+	views, err := m.listViews(ctx, `session_id = ? AND host_id = ?`, sessionID, hostID)
+	if err != nil || len(views) == 0 {
 		return err
 	}
-	m.deleteCachedStat(sessionID, relPath)
-	if strings.TrimSpace(outputDir) != "" {
-		return m.removeDerivedFiles(View{HostID: hostID, RelPath: relPath}, outputDir)
+	view := views[0]
+	if view.Origin == OriginReach && outputDir != "" {
+		return m.withdrawReachLocked(ctx, view, outputDir)
 	}
-	return nil
+	return m.deleteViewLocked(ctx, view, outputDir)
 }
 
-// ForgetSession drops cached stat entries for a deleted session.
+func (m *Manager) deleteViewLocked(ctx context.Context, view View, outputDir string) error {
+	if _, err := m.database.ExecContext(ctx, `DELETE FROM session_output_views WHERE host_id = ? AND session_id = ?`, view.HostID, view.SessionID); err != nil {
+		return err
+	}
+	m.verified.Forget(view.SessionID, view.RelPath)
+	if strings.TrimSpace(outputDir) == "" {
+		return nil
+	}
+	return m.removeDerivedFiles(view, outputDir)
+}
+
+// ForgetSession drops what is known about the files of a deleted session.
 func (m *Manager) ForgetSession(sessionID string) {
 	if m == nil {
 		return
@@ -413,58 +395,51 @@ func (m *Manager) ForgetSession(sessionID string) {
 	m.verified.ForgetSession(sessionID)
 }
 
-func (m *Manager) listPendingBatch(ctx context.Context, after string, limit int) ([]View, error) {
-	rows, err := m.database.QueryContext(ctx, `
-		SELECT host_id, session_id, project_id, occurrence_key, rel_path, blob_rel_path,
-		       blob_sha256, representation, complete, retained_bytes, original_bytes, origin
-		FROM session_output_views
-		WHERE materialized = 0 AND host_id > ?
-		ORDER BY host_id LIMIT ?`, after, limit)
+const viewColumns = `host_id, session_id, project_id, occurrence_key, rel_path, blob_rel_path,
+	blob_sha256, representation, complete, retained_bytes, original_bytes, origin,
+	tool_name, tool_call_id, placement`
+
+// listViews reads the views that match a constant condition.
+func (m *Manager) listViews(ctx context.Context, where string, args ...any) ([]View, error) {
+	rows, err := m.database.QueryContext(ctx, `SELECT `+viewColumns+` FROM session_output_views WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	return scanViews(rows)
+	var out []View
+	for rows.Next() {
+		view, err := scanView(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, view)
+	}
+	return out, rows.Err()
 }
 
 func lookupByOccurrenceTx(ctx context.Context, tx *sql.Tx, sessionID, occurrenceKey string) (View, bool, error) {
-	var v View
-	var complete int
-	err := tx.QueryRowContext(ctx, `
-		SELECT host_id, session_id, project_id, occurrence_key, rel_path, blob_rel_path,
-		       blob_sha256, representation, complete, retained_bytes, original_bytes, origin
-		FROM session_output_views
-		WHERE session_id = ? AND occurrence_key = ?`, sessionID, occurrenceKey).Scan(
-		&v.HostID, &v.SessionID, &v.ProjectID, &v.OccurrenceKey, &v.RelPath, &v.BlobRelPath,
-		&v.BlobSHA256, &v.Representation, &complete, &v.RetainedBytes, &v.OriginalBytes, &v.Origin,
-	)
+	return foundView(scanView(tx.QueryRowContext(ctx, `SELECT `+viewColumns+` FROM session_output_views
+		WHERE session_id = ? AND occurrence_key = ?`, sessionID, occurrenceKey).Scan))
+}
+
+func foundView(view View, err error) (View, bool, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return View{}, false, nil
 	}
-	if err != nil {
-		return View{}, false, err
-	}
-	v.Complete = complete != 0
-	v.OutputPath = "@output/" + v.RelPath
-	return v, true, nil
+	return view, err == nil, err
 }
 
-func scanViews(rows *sql.Rows) ([]View, error) {
-	var out []View
-	for rows.Next() {
-		var v View
-		var complete int
-		if err := rows.Scan(
-			&v.HostID, &v.SessionID, &v.ProjectID, &v.OccurrenceKey, &v.RelPath, &v.BlobRelPath,
-			&v.BlobSHA256, &v.Representation, &complete, &v.RetainedBytes, &v.OriginalBytes, &v.Origin,
-		); err != nil {
-			return nil, err
-		}
-		v.Complete = complete != 0
-		v.OutputPath = "@output/" + v.RelPath
-		out = append(out, v)
+func scanView(scan func(...any) error) (View, error) {
+	var v View
+	if err := scan(
+		&v.HostID, &v.SessionID, &v.ProjectID, &v.OccurrenceKey, &v.RelPath, &v.BlobRelPath,
+		&v.BlobSHA256, &v.Representation, &v.Complete, &v.RetainedBytes, &v.OriginalBytes, &v.Origin,
+		&v.ToolName, &v.ToolCallID, &v.Placement,
+	); err != nil {
+		return View{}, err
 	}
-	return out, rows.Err()
+	v.OutputPath = "@output/" + v.RelPath
+	return v, nil
 }
 
 func extensionForRepresentation(rep Representation, complete bool) (string, error) {

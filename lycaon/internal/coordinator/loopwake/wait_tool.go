@@ -130,14 +130,6 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 				return string(out), err
 			}
 		}
-		if winner, ready := loop.firstSatisfiedOutputIdle(tctx.Identity.SessionID, request.Conditions); ready {
-			retStatus = string(WaitTriggerOutputIdle)
-			if len(winner.Handles) > 0 {
-				retHandle = winner.Handles[0]
-			}
-			out, err := literaljson.Marshal(WaitToolResult{Status: string(WaitTriggerOutputIdle), Conditions: []awaitstore.Condition{winner}})
-			return string(out), err
-		}
 		resume := request.Resume
 		timeoutMS := request.TimeoutMS
 		reason := request.Reason
@@ -213,7 +205,13 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 		leaseID := lease.ID
 		retStatus = "parked"
 		retLeaseID = leaseID
-		monitorParkedWait(loop, deps, lease) //nolint:contextcheck // Monitor follows application lifetime.
+		if deps.Store != nil {
+			monitorCtx := deps.RuntimeContext
+			if monitorCtx == nil {
+				monitorCtx = context.Background()
+			}
+			startConditionMonitor(monitorCtx, loop, deps.Store, lease) //nolint:contextcheck // Monitor follows application lifetime.
+		}
 		result := WaitToolResult{
 			Status: "parked", LeaseID: leaseID, Reason: reason, UntilComplete: request.UntilComplete,
 			Resumed: resumed, Conditions: conditions,
@@ -230,17 +228,6 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 		}
 		return string(out), nil
 	})
-}
-
-func monitorParkedWait(loop *WaitSubscriptions, deps WaitToolDeps, lease awaitstore.Lease) {
-	if deps.Store == nil {
-		return
-	}
-	ctx := deps.RuntimeContext
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	startConditionMonitor(ctx, loop, deps.Store, lease)
 }
 
 func waitRequestReject(err error) error {
@@ -274,9 +261,6 @@ func prepareWaitRequest(ctx context.Context, loop *WaitSubscriptions, deps WaitT
 		return waitRequest{}, err
 	}
 	if err := validateConditionAuthority(request.Conditions, tctx); err != nil {
-		return waitRequest{}, err
-	}
-	if err := validateOutputIdleHandles(loop, tctx.Identity.SessionID, request.Conditions); err != nil {
 		return waitRequest{}, err
 	}
 	if request.UntilComplete {

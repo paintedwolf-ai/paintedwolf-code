@@ -82,9 +82,8 @@ func TestProgramPublicationRecoversRetainedOutputWithoutReexecution(t *testing.T
 		t.Fatal("recovery missed the window or claimed inline delivery")
 	}
 
-	// Verify RepairCommandOutputView repairs deleted/tampered stream views and
-	// ignores non-command paths, while EnsureCommandOutputViews and cache
-	// lifecycle helpers work on the restarted runtime.
+	// The restarted runtime brings a deleted file back and leaves other paths
+	// alone.
 	testutil.FailErr(t, "remove recovered stdout", os.Remove(physical))
 	testutil.FailErr(t, "repair deleted command stdout", restarted.RepairCommandOutputView(ctx, f.Session, f.OutputDir, programID+".stdout"))
 	repaired, err := os.ReadFile(physical)
@@ -96,18 +95,6 @@ func TestProgramPublicationRecoversRetainedOutputWithoutReexecution(t *testing.T
 		testutil.FailErr(t, "ignore non-matching rel "+ignored, restarted.RepairCommandOutputView(ctx, f.Session, f.OutputDir, ignored))
 	}
 	testutil.FailErr(t, "ensure command views", restarted.EnsureCommandOutputViews(ctx, f.Session, f.OutputDir))
-	hashes, repairs := restarted.CommandOutputRepairStats()
-	if hashes < 1 || repairs < 1 {
-		t.Fatalf("expected non-zero verify/repair stats, got hashes=%d repairs=%d", hashes, repairs)
-	}
-	restarted.ForgetCommandOutputCache(f.Session)
-	var nilRuntime *command.ProgramRuntime
-	testutil.FailErr(t, "nil runtime repair", nilRuntime.RepairCommandOutputView(ctx, f.Session, f.OutputDir, programID+".stdout"))
-	testutil.FailErr(t, "nil runtime ensure", nilRuntime.EnsureCommandOutputViews(ctx, f.Session, f.OutputDir))
-	if h, r := nilRuntime.CommandOutputRepairStats(); h != 0 || r != 0 {
-		t.Fatalf("nil runtime stats = %d, %d", h, r)
-	}
-	nilRuntime.ForgetCommandOutputCache(f.Session)
 }
 
 func newBudgetOverflowPublicationFixture(

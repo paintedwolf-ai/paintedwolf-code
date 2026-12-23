@@ -333,8 +333,8 @@ func sampleObjectForVar(name string, index int) map[string]any {
 			"disposition":      pair.disposition,
 			"acknowledged":     pair.acknowledged,
 		}
-		// Today's coordinator-worker-task-finished template reads worker_result.changed
-		// as a path list; BR01 replaces it with the bounded changed summary object.
+		// The coordinator-worker-task-finished template reads worker_result.changed
+		// as a path list.
 		if pair.disposition != "none" {
 			obj["changed"] = []string{"src/file" + suffix + ".go"}
 		}

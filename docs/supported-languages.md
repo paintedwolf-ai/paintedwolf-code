@@ -16,14 +16,14 @@ with vulnerable and safe examples for every rule in the
 | Capability | Tool | Coverage |
 |------------|------|----------|
 | Security findings | `scan_*` (OpenGrep rules) | Languages with a scan path |
-| Outline, structural search, mutation syntax health | `read(symbol=…)`, `grep(structural: true)`, `write` | Every listed language |
+| Navigation notes on reads and searches, syntax check after a file change | `command`, automatic | Every listed language |
 | Syntax highlighting | Den source viewer and diff | Every listed language |
 | Package registry | Egress baseline and package-action review | [Package registries](#package-registries) |
 
 ## The list
 
-`Grammar` is the `lang` value for `grep`; `—` means no
-security rules are selected. JSP is also scanned as an embedded format.
+`Grammar` is the parser's name for the language; `—` means no security rules
+are selected. JSP is also scanned as an embedded format.
 `filekind.LanguageForPath` decides which file gets which grammar.
 
 | Language | Grammar | OpenGrep scan path |

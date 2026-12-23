@@ -160,7 +160,6 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		if !proc.stopped {
 			proc.reason = TerminationExited
 		}
-		r.jobs.pruneCompletedLocked(proc.SessionID)
 		r.jobs.mu.Unlock()
 		settleCtx := context.WithoutCancel(ctx)
 		observation := r.Output.publishTerminal(settleCtx, proc)

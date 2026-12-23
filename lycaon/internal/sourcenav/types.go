@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
 
-// Stable OAR post-invoke policy identifiers for CT04 source navigation notes.
+// Stable OAR post-invoke policy identifiers for source navigation notes.
 const (
 	PolicyReadContext = "SOURCE_READ_CONTEXT"
 	PolicyWriteCalls  = "SOURCE_WRITE_CALLS"
@@ -23,7 +23,7 @@ const (
 	VariantAreaContext     = "area_context"
 )
 
-// Hard work and rendering bounds from the CT04 runtime contract.
+// Hard work and rendering bounds of a note and its foreground work.
 const (
 	MaxNoteBytes            = 240
 	MaxReadWindowLines      = 40
@@ -48,7 +48,7 @@ type Note struct {
 }
 
 // ReachPublishRequest passes a formatted atomic progressive reach generation to
-// the session output namespace publisher (bound to CT05 when available).
+// the session output namespace publisher.
 type ReachPublishRequest struct {
 	RootID, RootPath string
 	SessionID        string

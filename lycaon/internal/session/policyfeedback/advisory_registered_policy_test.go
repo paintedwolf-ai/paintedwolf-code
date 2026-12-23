@@ -234,9 +234,7 @@ func TestAdvisoryListsNeverSplitNamesOrInventTotals(t *testing.T) {
 // End-to-end through the real WriteTool EditorConfig producer and policyfeedback
 // delivery: delimiter-bearing, whitespace, and multibyte filenames with multiple
 // violations per file preserve whole item boundaries, accurate entry totals,
-// complete vs partial retention, and reachable @output/ pointers; legacy
-// display-only editorconfig_lines without structured boundaries is treated as
-// opaque and never split on "; ".
+// complete vs partial retention, and reachable @output/ pointers.
 func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T) {
 	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
 	workDir := t.TempDir()
@@ -354,49 +352,6 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 			}
 		} else if strings.Contains(delta, "@output/") {
 			t.Fatalf("%s: unreachable @output/ pointer advertised:\n%s", label, delta)
-		}
-	}
-}
-
-func TestEditorConfigLegacyOpaqueLinesDelivery(t *testing.T) {
-	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
-	// Legacy display-only editorconfig_lines without structured boundaries is
-	// treated as opaque (incomplete, never split into list items).
-	legacyLines := strings.Repeat("a, b; c.py:3 trim_trailing_whitespace; ", 30)
-	legacyRes := &oar.PipelineResult{
-		Enforced: true,
-		Decision: &oar.Decision{
-			Effect:   oarcore.EffectWarn,
-			Code:     policycode.EditorconfigMismatch,
-			Category: "informational",
-			Data:     map[string]any{"editorconfig_lines": legacyLines},
-			Copy: map[string]string{
-				"message": "Written lines break project EditorConfig rules",
-				"what":    "Offending lines: " + legacyLines,
-			},
-		},
-	}
-	legacyCtx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command"}, true, nil), guidance.AdvisoryDeliveryMeta{
-		SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "write",
-		ToolCallID: "call-legacy-ec", OccurrenceKey: "occ-legacy-ec", SessionOutputDir: f.outputDir,
-		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
-	})
-	legacyGot, legacyFacts := f.svc.DeliverPostToolResult(legacyCtx, oar.AnchorToolPost, "ok", legacyRes)
-	legacyDelta := strings.TrimPrefix(legacyGot, "ok")
-	if len(legacyDelta) > guidance.MaxOptionalPostInvokeWarnBytes {
-		t.Fatalf("legacy delta %d bytes over ceiling", len(legacyDelta))
-	}
-	legacyFB := legacyFacts.FeedbackFor(policycode.EditorconfigMismatch)
-	if complete, _ := legacyFB.Details["advisory_detail_complete"].(bool); complete {
-		t.Fatalf("opaque legacy editorconfig_lines must not claim complete retention: %+v", legacyFB.Details)
-	}
-	outPath, _ := legacyFB.Details["advisory_output_path"].(string)
-	retainedLegacyBytes, err := os.ReadFile(filepath.Join(f.outputDir, filepath.FromSlash(strings.TrimPrefix(outPath, "@output/"))))
-	testutil.FailErr(t, "read legacy retained detail", err)
-	retainedLegacy := string(retainedLegacyBytes)
-	for _, fabricated := range []string{"\n- a, b", "\n- c.py:3 trim_trailing_whitespace"} {
-		if strings.Contains(retainedLegacy, fabricated) {
-			t.Fatalf("opaque legacy editorconfig_lines fabricated split list item %q:\n%s", fabricated, retainedLegacy)
 		}
 	}
 }

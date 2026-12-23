@@ -124,14 +124,3 @@ func TestFormatDecisionRejectDelete(t *testing.T) {
 		t.Fatalf("msg = %q", err.Error())
 	}
 }
-
-func TestFormatDecisionRejectSurveyPathEscape(t *testing.T) {
-	t.Parallel()
-	err := toolrejection.FormatDecisionReject(policycode.SurveyPathEscape, map[string]any{"path": "../outside", "tool": "find"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
-	if err == nil {
-		t.Fatal("expected formatted error")
-	}
-	if !strings.Contains(err.Error(), "SURVEY_PATH_ESCAPE") {
-		t.Fatalf("msg = %q", err.Error())
-	}
-}

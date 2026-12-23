@@ -1,5 +1,5 @@
 // Package query implements jq and yq value queries and format-preserving
-// jq-edit writes. Edits publish at captured execution revisions.
+// yq writes. Edits publish at captured execution revisions.
 package query
 
 import (

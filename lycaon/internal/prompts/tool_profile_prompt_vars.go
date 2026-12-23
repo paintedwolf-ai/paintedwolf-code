@@ -38,11 +38,7 @@ func loadNativeToolFamilies() {
 			nativeOperationSet[name] = true
 		}
 		nativeMutationTools = cfg.WorkerBranchTools()
-		for _, name := range cfg.Group("filesystem") {
-			if !toolcontract.CommandFormTool(name) {
-				nativeWriteTools = append(nativeWriteTools, name)
-			}
-		}
+		nativeWriteTools = cfg.Group("filesystem")
 		for _, name := range cfg.AllTools() {
 			contract, ok := toolcontract.Lookup(name)
 			if !ok {

@@ -17,7 +17,7 @@ func (m *Manager) SetReachAuthorizer(check func(context.Context, View) (bool, er
 }
 
 func (m *Manager) checkReachLocked(ctx context.Context, v View, dir string) error {
-	if v.Origin != "reach" || m.authorizeReach == nil {
+	if v.Origin != OriginReach || m.authorizeReach == nil {
 		return nil
 	}
 	allowed, err := m.authorizeReach(ctx, v)
@@ -27,7 +27,7 @@ func (m *Manager) checkReachLocked(ctx context.Context, v View, dir string) erro
 	if allowed {
 		return nil
 	}
-	return errors.Join(ErrOutputViewUnavailable, m.withdrawReachLocked(context.WithoutCancel(ctx), v, dir))
+	return errors.Join(errReachWithdrawn, m.withdrawReachLocked(context.WithoutCancel(ctx), v, dir))
 }
 
 func (m *Manager) withdrawReachLocked(ctx context.Context, v View, dir string) error {
@@ -46,24 +46,19 @@ func (m *Manager) withdrawReachLocked(ctx context.Context, v View, dir string) e
 // an evicted view or affect any other occurrence.
 func (m *Manager) AdvanceReach(ctx context.Context, previous View, req PublishRequest) (View, error) {
 	parsed, ok := scratch.ParseReachOutputRel(previous.RelPath)
-	if !ok || parsed.HostID != previous.HostID || previous.Origin != "reach" ||
+	if !ok || parsed.HostID != previous.HostID || previous.Origin != OriginReach ||
 		req.SessionID != previous.SessionID || req.ProjectID != previous.ProjectID || req.OccurrenceKey != previous.OccurrenceKey ||
-		req.Origin != "reach" || req.OutputDir == "" || req.Representation != RepresentationText || !req.Complete ||
+		req.Origin != OriginReach || req.OutputDir == "" || req.Representation != RepresentationText || !req.Complete ||
 		req.RetainedBytes < 0 || req.OriginalBytes < 0 {
 		return View{}, ErrOccurrenceConflict
 	}
-	if req.RetainedBytes > m.maxSessionBytes {
-		return View{}, ErrQuotaExceeded
-	}
-	unlockOccurrence := m.lockView(previous.SessionID, "occ:"+previous.OccurrenceKey)
-	defer unlockOccurrence()
-	unlock := m.lockView(previous.SessionID, previous.RelPath)
+	space, unlock := m.lockSpace(previous.SessionID)
 	defer unlock()
 	current, found, err := m.lookupByRelPath(ctx, previous.SessionID, previous.RelPath)
 	if err != nil {
 		return View{}, err
 	}
-	if !found || current != previous {
+	if !found || current.BlobSHA256 != previous.BlobSHA256 || current.OccurrenceKey != previous.OccurrenceKey {
 		return View{}, ErrOccurrenceConflict
 	}
 	if err := m.checkReachLocked(ctx, current, req.OutputDir); err != nil {
@@ -73,48 +68,46 @@ func (m *Manager) AdvanceReach(ctx context.Context, previous View, req PublishRe
 		return current, nil
 	}
 
-	// Commit verified custody before the atomic rename. If the rename or
-	// materialized flag fails, the pending binding owns restart/next-read
-	// recovery and no partially written file can be observed.
+	if err := m.bindReachGeneration(ctx, space, current, req); err != nil {
+		return View{}, err
+	}
+	current.BlobRelPath, current.BlobSHA256 = req.BlobRelPath, req.BlobSHA256
+	current.OriginalBytes, current.RetainedBytes = req.OriginalBytes, req.RetainedBytes
+	if err := m.placeLocked(ctx, space, current, req.OutputDir); err != nil {
+		return View{}, err
+	}
+	current.Placement = PlacementPresent
+	return current, nil
+}
+
+// bindReachGeneration names a verified new generation before its file replaces
+// the old one, so a pending row always leads recovery to the new content. A
+// generation that cannot get room leaves the old one bound.
+func (m *Manager) bindReachGeneration(ctx context.Context, space *sessionSpace, current View, req PublishRequest) error {
+	// The stored copy stays pinned until the row refers to it.
 	release := bloblifecycle.AcquirePublication(m.dataDir)
 	defer release()
 	path := tooloutput.DiskPath(project.HostDataDir(m.dataDir, req.ProjectID), req.BlobRelPath)
 	spool, err := readVerifiedBlobToSpool(ctx, path, req.BlobRelPath, req.BlobSHA256, req.RetainedBytes)
 	if err != nil {
-		return View{}, err
+		return err
 	}
-	defer func() { _ = spool.Close() }()
-	reader, err := spool.Reader()
-	if err != nil {
-		return View{}, err
+	if err := spool.Close(); err != nil {
+		return err
+	}
+	if err := m.makeRoomLocked(ctx, space, current.SessionID, req.OutputDir, current.HostID, req.RetainedBytes); err != nil {
+		return err
 	}
 	res, err := m.database.ExecContext(ctx, `UPDATE session_output_views
- SET blob_rel_path=?, blob_sha256=?, retained_bytes=?, original_bytes=?, materialized=0
- WHERE host_id=? AND session_id=? AND occurrence_key=? AND origin='reach' AND blob_sha256=?
- AND (SELECT COALESCE(SUM(retained_bytes),0) FROM session_output_views
- WHERE session_id=? AND host_id<>?)<=?`,
+ SET blob_rel_path=?, blob_sha256=?, retained_bytes=?, original_bytes=?, placement='pending'
+ WHERE host_id=? AND session_id=? AND blob_sha256=?`,
 		req.BlobRelPath, req.BlobSHA256, req.RetainedBytes, req.OriginalBytes,
-		previous.HostID, req.SessionID, req.OccurrenceKey, previous.BlobSHA256,
-		req.SessionID, previous.HostID, m.maxSessionBytes-req.RetainedBytes)
+		current.HostID, current.SessionID, current.BlobSHA256)
 	if err != nil {
-		return View{}, err
+		return err
 	}
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		return View{}, errors.Join(ErrQuotaExceeded, err)
+		return errors.Join(ErrOccurrenceConflict, err)
 	}
-	if err := scratch.PublishReachOutput(req.OutputDir, parsed, reader); err != nil {
-		return View{}, err
-	}
-	m.deleteCachedStat(current.SessionID, current.RelPath)
-	res, err = m.database.ExecContext(context.WithoutCancel(ctx), `UPDATE session_output_views SET materialized=1
- WHERE host_id=? AND session_id=? AND blob_sha256=?`, current.HostID, current.SessionID, req.BlobSHA256)
-	if err != nil {
-		return View{}, err
-	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		return View{}, errors.Join(ErrOutputViewUnavailable, err, m.removeTamperedDerived(current, req.OutputDir))
-	}
-	current.BlobRelPath, current.BlobSHA256 = req.BlobRelPath, req.BlobSHA256
-	current.OriginalBytes, current.RetainedBytes = req.OriginalBytes, req.RetainedBytes
-	return current, nil
+	return nil
 }

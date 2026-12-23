@@ -38,16 +38,18 @@ type Process struct {
 }
 
 type processRuntimeState struct {
-	stopped                 bool
-	exitCode                int
-	hasExit                 bool
-	settledProcesses        int
-	activityState           api.CommandActivityState
-	startedAt               time.Time
-	finishedAt              time.Time
-	timeout                 time.Duration
-	reason                  TerminationReason
-	terminalPublished       bool
+	stopped           bool
+	exitCode          int
+	hasExit           bool
+	settledProcesses  int
+	activityState     api.CommandActivityState
+	startedAt         time.Time
+	finishedAt        time.Time
+	timeout           time.Duration
+	reason            TerminationReason
+	terminalPublished bool
+	// terminalFilesSettled is set once the final output files are written.
+	terminalFilesSettled    bool
 	terminalUnshownRefusals *int
 	stopResultReported      bool
 	discarded               bool

@@ -167,7 +167,7 @@ func TestMintedKindsCountOperationsOnlyThroughCommand(t *testing.T) {
 	}
 }
 
-func TestFormToolDoorMintsItsProgramsKinds(t *testing.T) {
+func TestRetiredToolsKeepTheirRecordedKinds(t *testing.T) {
 	b, err := evidence.LoadBinding()
 	testutil.FailErr(t, "load binding", err)
 	if b.ToolKind("code_rewrite") != "rewrite" {
@@ -175,8 +175,5 @@ func TestFormToolDoorMintsItsProgramsKinds(t *testing.T) {
 	}
 	if b.ToolKind("summarize") != "summarize" || b.ToolKind("survey_repo") != "survey" {
 		t.Fatalf("historical tool kinds lost: summarize=%q survey_repo=%q", b.ToolKind("summarize"), b.ToolKind("survey_repo"))
-	}
-	if b.ReceiptKind("terminal_open") != b.ToolKind("terminal_open") {
-		t.Fatal("a tool without a command form keeps its own kind")
 	}
 }

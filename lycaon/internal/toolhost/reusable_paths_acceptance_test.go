@@ -54,12 +54,11 @@ func runCommandWithCwd(t *testing.T, f *programtest.Fixture, cmd, cwd string) st
 	return raw
 }
 
-// FP03 acceptance case 1:
 // Take a host-built replacement program from toolreach that targets scratch and
 // another folder (including a relative part with spaces, $, ", \, and backticks),
 // and run it unchanged from another folder — both natively and through an
 // external interpreter.
-func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testing.T) {
+func TestToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testing.T) {
 	f, apiDir, _, folders := setupMultiFolderReusableFixture(t)
 
 	scratchSub := filepath.Join(f.ScratchDir, "dir space")
@@ -152,10 +151,9 @@ func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testin
 	}
 }
 
-// FP03 acceptance case 2:
 // Read a saved output copy named in a command result from a later command
 // running in another folder using the exact printed word unchanged.
-func TestFP03SavedOutputWordOpensFromAnotherFolder(t *testing.T) {
+func TestSavedOutputWordOpensFromAnotherFolder(t *testing.T) {
 	f, _, _, _ := setupMultiFolderReusableFixture(t)
 	prevCtx := f.Context
 	f.Context = func(dir string, tc *tools.ToolContext) {
@@ -201,11 +199,10 @@ func TestFP03SavedOutputWordOpensFromAnotherFolder(t *testing.T) {
 	}
 }
 
-// FP03 acceptance case 3:
 // Write a config file that names another folder by variable three ways:
 // <<EOF, <<'EOF', and <<"EOF". Give the first to an external program and verify
 // the two quoted-delimiter files hold the literal bytes $api unchanged.
-func TestFP03HeredocConfigExpansionAndQuotedDelimiters(t *testing.T) {
+func TestHeredocConfigExpansionAndQuotedDelimiters(t *testing.T) {
 	f, apiDir, _, _ := setupMultiFolderReusableFixture(t)
 
 	fixturePath := filepath.Join(apiDir, "fixture.txt")

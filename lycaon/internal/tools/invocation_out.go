@@ -423,12 +423,6 @@ func walkChangedFilesReader(r io.Reader, fn func(absPath string) error) error {
 	return scanner.Err()
 }
 
-// TruncateSourceContext marks the invocation's SourceContext as truncated so
-// incomplete lists cannot establish unique bare-name abbreviations.
-func (o *ToolInvocationOut) TruncateSourceContext() {
-	o.WithLock(func(o *ToolInvocationOut) { o.truncateSourceContext() })
-}
-
 func (o *ToolInvocationOut) truncateSourceContext() {
 	if o.SourceContext == nil {
 		o.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{}}

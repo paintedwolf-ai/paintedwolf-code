@@ -16,7 +16,7 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// AC-WR07-01: canonical display paths in receipts, CommandCwd, outside-root
+// Canonical display paths in receipts, CommandCwd, outside-root
 // grants, and host spill resolution, with active ≠ primary.
 func TestCanonicalResultPathsReceiptsAndCommandCwd(t *testing.T) {
 	fix := newMultiRootFixture(t)

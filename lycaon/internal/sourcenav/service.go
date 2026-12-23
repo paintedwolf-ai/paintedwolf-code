@@ -72,7 +72,7 @@ func (p PendingNote) HasNote() bool {
 
 const defaultForegroundMaxParseFiles = 8
 
-// Service evaluates CT04 source navigation policies deterministically with
+// Service evaluates source navigation policies deterministically with
 // bounded foreground work, lock-free parsing/reach/publication, monotonic
 // global generation fencing (zero closed-session retention), per-turn read
 // deduplication, and serialized per-session first-area claims.
@@ -95,7 +95,7 @@ type Service struct {
 }
 
 // NewService constructs a Service bound to optional catalog captures, manifest
-// provider, and progressive reach publisher (CT05).
+// provider, and progressive reach publisher.
 func NewService(captures *navcapture.CaptureIndex, manifests ManifestProvider, publisher ReachPublisher) *Service {
 	return NewServiceWithForegroundDeadline(captures, manifests, publisher, context.WithDeadline)
 }

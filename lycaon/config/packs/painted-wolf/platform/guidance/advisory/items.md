@@ -1,0 +1,1 @@
+{{ summary }}: {% if shown %}{{ shown }}{% if not complete %}, and more{% elif more %} (+{{ more }} more of {{ total }}){% endif %}{% elif not complete %}several items{% elif total == 1 %}1 item{% else %}{{ total }} items{% endif %}.

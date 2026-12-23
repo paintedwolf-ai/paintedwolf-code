@@ -125,13 +125,13 @@ func openAndWriteOverlay(t *testing.T, ctx context.Context, overlay *pythondocum
 	_ = f.Close()
 }
 
-// TestEditorBridgeAndMutationDoorA15A16 covers A15 (disk text edit, unsaved
-// open-document edit, and binary PDF in one run) and A16 (live editor conflict
+// TestEditorBridgeAndMutationDoor covers a mixed run (disk text edit, unsaved
+// open-document edit, and binary PDF together) and failures (live editor conflict
 // and publication error record no edit).
-func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
+func TestEditorBridgeAndMutationDoor(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("A15 disk text edit, unsaved editor draft edit, and PDF write", func(t *testing.T) {
+	t.Run("disk text edit, unsaved editor draft edit, and PDF write", func(t *testing.T) {
 		dir := t.TempDir()
 		testutil.FailErr(t, "seed disk.txt", os.WriteFile(filepath.Join(dir, "disk.txt"), []byte("disk-v1\n"), 0o644))
 		testutil.FailErr(t, "seed draft.txt", os.WriteFile(filepath.Join(dir, "draft.txt"), []byte("saved-on-disk\n"), 0o644))
@@ -175,7 +175,7 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 		openAndWriteOverlay(t, ctx, overlay, "report.pdf", []byte("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n\x00stream\n%%EOF\n"))
 
 		report, err := overlay.Settle(ctx, true)
-		testutil.FailErr(t, "settle A15", err)
+		testutil.FailErr(t, "settle", err)
 		if len(report.Published) != 3 {
 			t.Fatalf("published = %d, want 3 files (disk, draft, pdf): %+v", len(report.Published), report.Published)
 		}
@@ -277,7 +277,7 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("A16 live editor conflict and publication error record no edit", func(t *testing.T) {
+	t.Run("live editor conflict and publication error record no edit", func(t *testing.T) {
 		for _, tcCase := range []struct {
 			name     string
 			conflict bool

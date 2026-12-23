@@ -385,46 +385,6 @@ func (s *Store) PendingCoordinatorMessageWorkers(ctx context.Context, actor Acto
 	return out, nil
 }
 
-// NotApplied lists the instructions queued for a round that its worker never
-// received before the round ended. They start nothing; the coordinator sees
-// them with the round's result and decides whether to send them again.
-func (s *Store) NotApplied(ctx context.Context, actor Actor, workerID string, ordinal int64) ([]Message, error) {
-	if err := actor.check(); err != nil {
-		return nil, err
-	}
-	w, err := coordinatorWorkerAnyState(ctx, s.q, actor, workerID)
-	if err != nil {
-		return nil, err
-	}
-	r, err := s.q.GetWorkerRound(ctx, db.GetWorkerRoundParams{WorkerID: w.ID, Ordinal: ordinal})
-	if db.IsNoRows(err) {
-		return nil, ErrRoundNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !r.SettledAt.Valid {
-		return nil, nil
-	}
-	delivered := int64(0)
-	if w.ChildSessionID.Valid {
-		if delivered, err = s.q.GetWorkerDeliveredThrough(ctx, db.GetWorkerDeliveredThroughParams{WorkerID: w.ID, RecipientSessionID: w.ChildSessionID.String}); err != nil {
-			return nil, err
-		}
-	}
-	rows, err := s.q.ListRoundInstructionsAfter(ctx, db.ListRoundInstructionsAfterParams{
-		WorkerID: w.ID, RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, AfterSeq: max(delivered, r.InstructionLastSeq.Int64),
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Message, 0, len(rows))
-	for _, m := range rows {
-		out = append(out, messageFromRow(m))
-	}
-	return out, nil
-}
-
 // UnreadCoordinatorCount counts messages sent to the coordinator that have not
 // been delivered in a coordinator request yet.
 func (s *Store) UnreadCoordinatorCount(ctx context.Context, actor Actor, workerID string) (int, error) {

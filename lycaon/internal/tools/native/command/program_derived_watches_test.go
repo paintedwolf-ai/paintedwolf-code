@@ -366,7 +366,13 @@ type jobOutputSink struct{ session, dir string }
 func (s jobOutputSink) SessionOutputDir(session string) (string, bool) {
 	return s.dir, session == s.session
 }
-func (jobOutputSink) MaxSessionBytes() int64 { return 1 << 20 }
+func (jobOutputSink) ReserveLiveFiles(_ context.Context, _ bgprocess.LiveFiles, want int64) (int64, error) {
+	return want, nil
+}
+func (jobOutputSink) SettleLiveFiles(bgprocess.LiveFiles, int64) {}
+func (jobOutputSink) EndLiveFiles(context.Context, bgprocess.LiveFiles, bgprocess.TerminationReason) error {
+	return nil
+}
 func (jobOutputSink) RetainEndedFiles(context.Context, bgprocess.LiveEndedRetention) error {
 	return nil
 }

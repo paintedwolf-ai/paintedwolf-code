@@ -104,11 +104,11 @@ func TestPipelineMonitorSuppressesActions(t *testing.T) {
 	}
 }
 
-func TestLazyFactsSkipEvidenceForGreppyWhen(t *testing.T) {
-	names := FactsReferenced(`tool == "grep" && paintedwolf.pattern_parse_ok`, nil)
+func TestConditionReadsOnlyTheFactsItNames(t *testing.T) {
+	names := FactsReferenced(`tool == "command" && paintedwolf.stub_valid`, nil)
 	for _, n := range names {
 		if _, ok := expensiveFacts[n]; ok {
-			t.Fatalf("grep when should not pull expensive fact %s", n)
+			t.Fatalf("the condition pulls expensive fact %s", n)
 		}
 	}
 	names = FactsReferenced(`size(paintedwolf.unobserved_cited_paths) > 0`, nil)

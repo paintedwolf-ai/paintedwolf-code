@@ -38,6 +38,19 @@ func ReferenceTokenIndexes(text string) [][]int {
 	return toolcontract.SecretReferenceTokenPattern.FindAllStringSubmatchIndex(text, -1)
 }
 
+// LeadingReferenceToken returns the secret a complete token at the start of text
+// names, and the length of the token.
+func LeadingReferenceToken(text string) (secretID string, length int, ok bool) {
+	if !strings.HasPrefix(text, referenceTokenPrefix) {
+		return "", 0, false
+	}
+	at := toolcontract.SecretReferenceTokenPattern.FindStringSubmatchIndex(text)
+	if at == nil || at[0] != 0 {
+		return "", 0, false
+	}
+	return text[at[2]:at[3]], at[1], true
+}
+
 // CountReferenceTokens counts complete tokens directly in a byte buffer.
 func CountReferenceTokens(data []byte) int {
 	count := 0

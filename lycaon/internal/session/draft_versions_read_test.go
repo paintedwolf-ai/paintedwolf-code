@@ -166,9 +166,14 @@ func TestEditorConfigMismatchCardAnnotatesTheLandedWrite(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "sess-editorconfig"}
 	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.EditorconfigMismatch, map[string]any{
-		"path":               "tests/test_image.py",
-		"editorconfig_rules": []string{"trim_trailing_whitespace", "indent_style"},
-		"editorconfig_lines": "tests/test_image.py:16,28 trim_trailing_whitespace; tests/test_image.py:16,28 indent_style",
+		"path":                          "tests/test_image.py",
+		"editorconfig_rules":            []string{"trim_trailing_whitespace", "indent_style"},
+		"editorconfig_lines":            "tests/test_image.py:16,28 trim_trailing_whitespace; tests/test_image.py:16,28 indent_style",
+		"editorconfig_paths":            []string{"tests/test_image.py"},
+		"editorconfig_files_total":      1,
+		"editorconfig_entries":          []string{"tests/test_image.py:16,28 trim_trailing_whitespace", "tests/test_image.py:16,28 indent_style"},
+		"editorconfig_entries_total":    2,
+		"editorconfig_entries_complete": true,
 	}, &api.FeedbackSubject{Kind: "file", ID: "tests/test_image.py"})
 
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write",

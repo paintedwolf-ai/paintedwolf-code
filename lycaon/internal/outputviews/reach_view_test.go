@@ -31,7 +31,7 @@ func TestReachViewPublishVerifyAndTamperRepair(t *testing.T) {
 		Complete:       true,
 		RetainedBytes:  int64(len(body)),
 		OriginalBytes:  int64(len(body)),
-		Origin:         "reach",
+		Origin:         outputviews.OriginReach,
 		OutputDir:      f.outputDir,
 	})
 	testutil.FailErr(t, "publish reach view", err)
@@ -83,7 +83,7 @@ func TestReachGenerationCustodyAndEviction(t *testing.T) {
 	mgr := outputviews.New(f.sqlDB, f.dataDir, 64)
 	request := func(body string) outputviews.PublishRequest {
 		rel, sha := f.putRetainedBlob(t, body)
-		return outputviews.PublishRequest{SessionID: f.sessionID, ProjectID: f.projectID, Origin: "reach",
+		return outputviews.PublishRequest{SessionID: f.sessionID, ProjectID: f.projectID, Origin: outputviews.OriginReach,
 			OccurrenceKey: "reach:occ", Representation: "text", Complete: true, OutputDir: f.outputDir,
 			BlobRelPath: rel, BlobSHA256: sha, RetainedBytes: int64(len(body)), OriginalBytes: int64(len(body))}
 	}

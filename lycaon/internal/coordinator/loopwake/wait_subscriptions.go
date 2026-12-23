@@ -24,7 +24,6 @@ type WaitSubscriptionsDeps struct {
 	ObserveProcess            func(sessionID, handle string)
 	ProcessRunning            func(sessionID string, handles []string) bool
 	ProcessState              func(sessionID, handle string) (known, running bool)
-	OutputActivity            func(sessionID, handle string) (known, running, hasOutput bool, lastActivity time.Time)
 	ProcessSubject            func(sessionID, handle string) string
 	ScanCycleOpen             func(ctx context.Context, sessionID string) bool
 	WorkerName                func(ctx context.Context, jobID string) string
@@ -131,8 +130,9 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 	for attempt := range maxGenerationCommitAttempts {
 		lease, active, err := store.ForSession(ctx, sessionID)
 		if err != nil {
-			pending.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
-			return true, false
+			// The event is the only news of its occurrence, so it waits for the store.
+			l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
+			return true, true
 		}
 		if !active {
 			return false, false
@@ -164,8 +164,12 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 				return true, false
 			}
 			won, settleErr := store.SettleLease(ctx, lease.ID, "resolved", condition)
-			if settleErr != nil || !won {
-				pending.recordLeaseRefusal(settleErr)
+			if settleErr != nil {
+				l.Nudges.deferForReadRetry(ctx, sessionID, pending, settleErr)
+				return true, true
+			}
+			if !won {
+				pending.recordLeaseRefusal()
 				return true, false
 			}
 			l.settleRefreshLease(lease)
@@ -211,8 +215,12 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		} else {
 			won, err = store.SettleLease(ctx, lease.ID, "resolved", condition)
 		}
-		if err != nil || !won {
-			pending.recordLeaseRefusal(err)
+		if err != nil {
+			l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
+			return true, true
+		}
+		if !won {
+			pending.recordLeaseRefusal()
 			return true, false
 		}
 		l.settleRefreshLease(lease)

@@ -148,9 +148,6 @@ type appLiveOutputSink struct {
 }
 
 func (s *appLiveOutputSink) SessionOutputDir(sessionID string) (string, bool) {
-	if s == nil || s.builder == nil {
-		return "", false
-	}
 	dir, err := s.builder.programOutputDirectory(context.Background(), sessionID)
 	if err != nil || dir == "" {
 		return "", false
@@ -158,40 +155,29 @@ func (s *appLiveOutputSink) SessionOutputDir(sessionID string) (string, bool) {
 	return dir, true
 }
 
+func (s *appLiveOutputSink) ReserveLiveFiles(ctx context.Context, files bgprocess.LiveFiles, want int64) (int64, error) {
+	return s.outputViews.ReserveLive(ctx, files.SessionID, files.HostID, files.OutputDir, want)
+}
+
+func (s *appLiveOutputSink) SettleLiveFiles(files bgprocess.LiveFiles, held int64) {
+	s.outputViews.SettleLive(files.SessionID, files.HostID, held)
+}
+
 func (s *appLiveOutputSink) RetainEndedFiles(ctx context.Context, req bgprocess.LiveEndedRetention) error {
-	if s == nil || s.outputViews == nil {
-		return nil
-	}
 	return s.outputViews.RetainLiveEnded(ctx, req)
 }
 
-func (s *appLiveOutputSink) MaxSessionBytes() int64 {
-	if s == nil || s.outputViews == nil {
-		return outputviews.DefaultMaxSessionOutputBytes
-	}
-	return s.outputViews.MaxSessionBytes()
-}
-
-func (s *appLiveOutputSink) SessionRetainedBytes(ctx context.Context, sessionID string) int64 {
-	if s == nil || s.outputViews == nil {
-		return 0
-	}
-	return s.outputViews.SessionRetainedBytes(ctx, sessionID)
+func (s *appLiveOutputSink) EndLiveFiles(ctx context.Context, files bgprocess.LiveFiles, reason bgprocess.TerminationReason) error {
+	return s.outputViews.EndLive(ctx, files, string(reason))
 }
 
 func (b *serveBuilder) programOutputDirectory(ctx context.Context, sessionID string) (string, error) {
-	if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
-		return "", fmt.Errorf("session store unavailable")
-	}
 	sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
 	if sess == nil || sess.ID != sessionID {
 		return "", fmt.Errorf("command output session %q: %w", sessionID, sessionstore.ErrSessionNotFound)
-	}
-	if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Runner == nil || b.sessions.Manager.Runner.Execution == nil {
-		return "", fmt.Errorf("session execution manager unavailable")
 	}
 	directories, err := b.sessions.Manager.Runner.Execution.SessionDirectories(ctx, sess)
 	if err != nil {

@@ -6,6 +6,8 @@ import "github.com/lycaon/lycaon/internal/readerfactspec"
 
 // readerFreeTemplates maps each guidance ref that renders without a reader to its kind.
 var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
+	"advisory/document":                 readerfactspec.ReaderFreeKind("structural_guidance"),
+	"advisory/items":                    readerfactspec.ReaderFreeKind("structural_guidance"),
 	"agents-md":                         readerfactspec.ReaderFreeKind("structural_inject"),
 	"blueprint":                         readerfactspec.ReaderFreeKind("structural_inject"),
 	"compaction/chunk-summary-system":   readerfactspec.ReaderFreeKind("utility"),
@@ -15,13 +17,13 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"curator/user":                      readerfactspec.ReaderFreeKind("utility"),
 	"enrich/overlay-parent-rejected":    readerfactspec.ReaderFreeKind("structural_guidance"),
 	"execution-state":                   readerfactspec.ReaderFreeKind("structural_inject"),
+	"peer-rejection":                    readerfactspec.ReaderFreeKind("structural_guidance"),
 	"reject/_reject":                    readerfactspec.ReaderFreeKind("structural_guidance"),
 	"reject/spec-posture-block":         readerfactspec.ReaderFreeKind("structural_guidance"),
 	"scan-guidance-ephemeral":           readerfactspec.ReaderFreeKind("structural_inject"),
 	"source-nav/area":                   readerfactspec.ReaderFreeKind("structural_guidance"),
 	"source-nav/read":                   readerfactspec.ReaderFreeKind("structural_guidance"),
 	"source-nav/write":                  readerfactspec.ReaderFreeKind("structural_guidance"),
-	"survey/grep-empty-structural":      readerfactspec.ReaderFreeKind("structural_guidance"),
 	"survey/grep-empty-text":            readerfactspec.ReaderFreeKind("structural_guidance"),
 	"survey/grep-scope-dense":           readerfactspec.ReaderFreeKind("structural_guidance"),
 	"survey/jq-zoom":                    readerfactspec.ReaderFreeKind("structural_guidance"),

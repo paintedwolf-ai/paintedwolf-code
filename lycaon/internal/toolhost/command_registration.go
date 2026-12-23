@@ -663,12 +663,6 @@ func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary
 	return allowed, unresolvedProfile
 }
 
-// formTools are callable tools that run through their native command form.
-var formTools = []struct {
-	name string
-	argv func(map[string]any) []string
-}{}
-
 func registerCommandToolsWithPython(
 	reg *tools.DefaultRegistry,
 	runner *hostcmd.Runner,

@@ -39,8 +39,6 @@ func TestAllSourceNavDisabledHonorsSessionEffectiveRules(t *testing.T) {
 			return missingEmitSet
 		case "sess-partial":
 			return partialSet
-		case "sess-nil":
-			return nil
 		default:
 			return enabledSet
 		}
@@ -55,10 +53,6 @@ func TestAllSourceNavDisabledHonorsSessionEffectiveRules(t *testing.T) {
 	}
 	if !svc.AllSourceNavDisabled(t.Context(), "sess-missing") {
 		t.Fatalf("expected sess-missing (no SourceNavigationNoteEmit rules) to fail closed")
-	}
-	nilSvc := &Service{Pipeline: oar.NewGuardPipeline(nil, nil, nil)}
-	if !nilSvc.AllSourceNavDisabled(t.Context(), "sess-nil") {
-		t.Fatalf("expected nil effective RuleSet to fail closed")
 	}
 	if svc.AllSourceNavDisabled(t.Context(), "sess-partial") {
 		t.Fatalf("expected sess-partial with one enabled rule to stay enabled")

@@ -229,8 +229,6 @@ host_facts:
    type: bool
  - name: paintedwolf.stub_valid
    type: bool
- - name: paintedwolf.pattern_parse_ok
-   type: bool
  - name: paintedwolf.arg_validation_reason
    type: string
  - name: paintedwolf.arg_validation_field
@@ -873,13 +871,10 @@ host_facts:
    observation: Bounded list of usable Python folder variables for the invocation with the active folder first within 80 UTF-8 bytes, or empty when none apply.
  - name: paintedwolf.python_outside_read_route
    type: string
-   observation: Recovery route enum (command, read, or attach) selected from the invocation's offered capabilities.
+   observation: Recovery route enum (command or attach) selected from the invocation's offered capabilities.
  - name: paintedwolf.python_outside_route_command
    type: bool
    observation: True when paintedwolf.python_outside_read_route selects command with native cat.
- - name: paintedwolf.python_outside_route_read
-   type: bool
-   observation: True when paintedwolf.python_outside_read_route selects the read tool.
  - name: paintedwolf.secret_variables
    type: list<string>
    diagnostic: true
@@ -1348,12 +1343,6 @@ host_facts:
    type: bool
  - name: paintedwolf.command_loader_call
    type: string
- - name: paintedwolf.uncompressed_reader_call
-   type: string
- - name: paintedwolf.admitted_range_read_forms
-   type: list<string>
- - name: paintedwolf.range_read_forms_loadable_without_schema
-   type: bool
  - name: paintedwolf.admitted_file_read_forms
    type: list<string>
  - name: paintedwolf.file_read_forms_loadable_without_schema
@@ -1386,17 +1375,15 @@ host_facts:
    type: bool
  - name: paintedwolf.admitted_secret_config_forms
    type: list<string>
- - name: paintedwolf.secret_jq_edit_call
+ - name: paintedwolf.secret_yq_edit_call
    type: string
  - name: paintedwolf.secret_external_command_admitted
    type: bool
  - name: paintedwolf.secret_forms_loadable_without_schema
    type: bool
- - name: paintedwolf.command_jq_edit_reachable
+ - name: paintedwolf.command_yq_edit_reachable
    type: bool
  - name: paintedwolf.command_git_config_reachable
-   type: bool
- - name: paintedwolf.command_wc_reachable
    type: bool
  - name: paintedwolf.command_tee_reachable
    type: bool
@@ -1993,6 +1980,12 @@ host_facts:
  - name: paintedwolf.source_revision
    type: string
    diagnostic: true
+ - name: paintedwolf.output_call_id
+   type: string
+   diagnostic: true
+ - name: paintedwolf.output_tool
+   type: string
+   diagnostic: true
  - name: paintedwolf.spill_bytes
    type: string
    diagnostic: true
@@ -2296,10 +2289,10 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.source_nav_policy
    type: string
-   observation: Winning CT04 source navigation policy name for the current post-invoke tool result, or empty when none applies.
+   observation: Name of the source navigation policy that applies to the current post-invoke tool result, or empty when none applies.
  - name: paintedwolf.source_nav_summary
    type: string
-   observation: Screened, UTF-8 byte-bounded (at most 240 bytes) navigation summary for the winning CT04 policy.
+   observation: Screened, UTF-8 byte-bounded (at most 240 bytes) navigation summary for the policy that applies.
  - name: paintedwolf.watch_inspect_call
    type: string
    diagnostic: true

@@ -79,7 +79,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 		}
 	})
 
-	t.Run("all_three_read_routes_and_measured_advisory_bytes", func(t *testing.T) {
+	t.Run("both_read_routes_and_measured_advisory_bytes", func(t *testing.T) {
 		// Only tool reach varies across routes.
 		cases := []struct {
 			name      string
@@ -90,11 +90,6 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 				name:      "command_route",
 				reach:     toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "cat" }),
 				wantRoute: "command",
-			},
-			{
-				name:      "read_route",
-				reach:     toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "python3" }),
-				wantRoute: "read",
 			},
 			{
 				name:      "attach_route",

@@ -23,7 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 )
 
-type ct11ParityCase struct {
+type parityCase struct {
 	name            string
 	filename        string
 	beforeAbsent    bool
@@ -36,16 +36,16 @@ type ct11ParityCase struct {
 	parseConfigYAML string
 }
 
-// ct11BaselineParityCases pins the native-vs-Python A12 parity matrix so the
+// baselineParityCases pins the native-vs-Python parity matrix so the
 // expected outcomes remain verifiable even after native edit entry points are
 // retired in later milestone cards.
-func ct11BaselineParityCases() []ct11ParityCase {
+func baselineParityCases() []parityCase {
 	brokenTwoFaults := "package p\n\nfunc A( {\n\treturn 1\n}\n\nfunc B( {\n\treturn 2\n}\n"
 	brokenOneFault := "package p\n\nfunc A() int {\n\treturn 1\n}\n\nfunc B( {\n\treturn 2\n}\n"
 	brokenSameFault := "package p\n\nfunc A( {\n\treturn 99\n}\n\nfunc B( {\n\treturn 2\n}\n"
 	pathologicalBash := "  log) printf '%s' x ;;\n" + strings.Repeat("  local va=\"${arr[@]:-}\"\n  if [[ -n \"${v}\" ]]; then printf '%s' \"${v}\"; fi\n", 160)
 
-	return []ct11ParityCase{
+	return []parityCase{
 		{
 			name:         "clean_to_clean_go",
 			filename:     "a.go",
@@ -180,16 +180,16 @@ func newCT11PythonHarness(t *testing.T, dir string, op string) (*pythondocuments
 	recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
 	tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
 	tctx.Source.SourceLedger = recLedger
-	tctx.Identity.SessionID = "sess-ct11"
+	tctx.Identity.SessionID = "sess"
 	tctx.Identity.Agent = "coordinator"
-	tctx.Identity.ToolCallID = "call-ct11"
+	tctx.Identity.ToolCallID = "call"
 	tctx.Effects.Out = &tools.ToolInvocationOut{}
 
 	roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
 	door := NewPythonMutationDoor(tctx, roots).WithOperation(op)
 	store := pythondocuments.NewHostDocumentStore(roots, nil, door)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
-		ExecutionID: "exec-ct11",
+		ExecutionID: "exec",
 		Store:       store,
 		Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "workspace", Default: true}},
 	})
@@ -245,10 +245,10 @@ func assertSemanticRejectParity(t *testing.T, label string, nativeReject, python
 	}
 }
 
-// TestCT11NativeVsPythonSyntaxHealthParity verifies A12 parity between native
+// TestNativeVsPythonSyntaxHealthParity verifies parity between native
 // WriteTool and Portable Python source publication across the full taxonomy.
-func TestCT11NativeVsPythonSyntaxHealthParity(t *testing.T) {
-	for _, tc := range ct11BaselineParityCases() {
+func TestNativeVsPythonSyntaxHealthParity(t *testing.T) {
+	for _, tc := range baselineParityCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.parseConfigYAML != "" {
 				configtest.Overlay(t, map[config.Rel]string{config.SourceParsing: tc.parseConfigYAML})
@@ -350,7 +350,7 @@ func TestCT11NativeVsPythonSyntaxHealthParity(t *testing.T) {
 	}
 }
 
-func TestCT11OverlayCollapseAndGuestErrorDiscard(t *testing.T) {
+func TestOverlayCollapseAndGuestErrorDiscard(t *testing.T) {
 	t.Run("broken then repaired in overlay commits clean final bytes", func(t *testing.T) {
 		dir := t.TempDir()
 		testutil.FailErr(t, "seed a.go", os.WriteFile(filepath.Join(dir, "a.go"), []byte(cleanGoFixture), 0o644))
@@ -422,7 +422,7 @@ func TestCT11OverlayCollapseAndGuestErrorDiscard(t *testing.T) {
 	})
 }
 
-func TestCT11ModifiedAndUnchangedMoves(t *testing.T) {
+func TestModifiedAndUnchangedMoves(t *testing.T) {
 	t.Run("modified-bytes move to broken new destination leaves source intact", func(t *testing.T) {
 		dir := t.TempDir()
 		testutil.FailErr(t, "seed src.go", os.WriteFile(filepath.Join(dir, "src.go"), []byte(cleanGoFixture), 0o644))
@@ -520,7 +520,7 @@ func TestCT11ModifiedAndUnchangedMoves(t *testing.T) {
 	})
 }
 
-func TestCT11DeletesScratchAndNonEditableBypass(t *testing.T) {
+func TestDeletesScratchAndNonEditableBypass(t *testing.T) {
 	t.Run("delete of broken file retains existing semantics", func(t *testing.T) {
 		dir := t.TempDir()
 		testutil.FailErr(t, "seed broken.go", os.WriteFile(filepath.Join(dir, "broken.go"), []byte("package p\nfunc Broken( {\n"), 0o644))
@@ -550,7 +550,7 @@ func TestCT11DeletesScratchAndNonEditableBypass(t *testing.T) {
 		door := NewPythonMutationDoor(tctx, roots).WithOperation("python")
 		store := pythondocuments.NewHostDocumentStore(roots, nil, door)
 		overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
-			ExecutionID: "exec-ct11-scratch",
+			ExecutionID: "exec-scratch",
 			Store:       store,
 			Roots: []pythondocuments.RootSpec{
 				{ID: "r1", Label: "workspace", Default: true},
@@ -611,7 +611,7 @@ func TestCT11DeletesScratchAndNonEditableBypass(t *testing.T) {
 	})
 }
 
-func TestCT11PartialSettlementOrderAndConflictAndUnavailablePrior(t *testing.T) {
+func TestPartialSettlementOrderAndConflictAndUnavailablePrior(t *testing.T) {
 	t.Run("stable settlement order commits earlier and halts before later files", func(t *testing.T) {
 		dir := t.TempDir()
 		overlay, tctx, _, _ := newCT11PythonHarness(t, dir, "python")

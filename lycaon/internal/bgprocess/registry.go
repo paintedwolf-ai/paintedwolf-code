@@ -82,7 +82,7 @@ type processTable struct {
 	maxAwaited          int
 	maxRecent           int
 	onHandleEvicted     func(sessionID, handle string)
-	onLiveBudgetRelease func(sessionID, handle string)
+	onLiveFilesReleased func(*Process)
 }
 
 // Terminal owns held PTY interaction and sealed captures.
@@ -107,8 +107,6 @@ type Output struct {
 	screenMemory    func() (*toolcontract.ProgramMemory, error)
 	watchOutput     func(ctx context.Context, sessionID, handle string)
 	liveSink        LiveOutputSink
-	liveBudgetMu    sync.Mutex
-	liveBudget      map[string]map[string]*handleLiveBudget
 }
 
 // ProcessLifecycle owns settlement, termination, and resource release.
@@ -166,7 +164,7 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 		complete:        hooks.Complete,
 		refused:         hooks.Refused,
 	}
-	jobs.onLiveBudgetRelease = output.releaseLiveBudget
+	jobs.onLiveFilesReleased = output.releaseLiveFiles
 	lifecycle := &ProcessLifecycle{jobs: jobs, sweeper: sweeper, output: output}
 	terminal := &Terminal{jobs: jobs, sweeper: sweeper, ringBufferBytes: cfg.RingBufferBytes, Output: output, Lifecycle: lifecycle}
 	return &Registry{
@@ -216,11 +214,9 @@ func (r *processTable) remove(sessionID, handle string) {
 		r.mu.Unlock()
 		if removed != nil {
 			removed.liveOut.stop()
+			r.onLiveFilesReleased(removed)
 		}
 		owned.release()
-		if r.onLiveBudgetRelease != nil {
-			r.onLiveBudgetRelease(sessionID, handle)
-		}
 	}()
 	procs := r.sessions[sessionID]
 	if procs == nil {
@@ -281,7 +277,8 @@ func (r *processTable) pruneCompletedLocked(sessionID string) {
 	}
 	var completed []completedJob
 	for handle, proc := range procs {
-		if !proc.running && proc.hasExit {
+		// A visible job that is still writing its final files is not done.
+		if !proc.running && proc.hasExit && (proc.silent || proc.terminalFilesSettled) {
 			completed = append(completed, completedJob{
 				handle:     handle,
 				projectID:  proc.ProjectID,
@@ -301,13 +298,10 @@ func (r *processTable) pruneCompletedLocked(sessionID string) {
 		r.cleanupHandleAuxLocked(sessionID, job.projectID, job.handle)
 		if job.proc != nil {
 			job.proc.liveOut.closed.Store(true)
-			releaseBudget := r.onLiveBudgetRelease
-			go func(p *Process, sid, h string) {
+			go func(p *Process) {
 				p.liveOut.stop()
-				if releaseBudget != nil {
-					releaseBudget(sid, h)
-				}
-			}(job.proc, sessionID, job.handle)
+				r.onLiveFilesReleased(p)
+			}(job.proc)
 		}
 		if fn := r.onHandleEvicted; fn != nil {
 			go fn(sessionID, job.handle)

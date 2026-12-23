@@ -15,7 +15,7 @@ import (
 // shortened result views: @output/results/<host-id>/body.{txt,json}.
 const ResultOutputsSubdir = "results"
 
-// ReachOutputsSubdir is the session output subdirectory for progressive CT04
+// ReachOutputsSubdir is the session output subdirectory for progressive
 // reach lists: @output/reach/<host-id>.txt.
 const ReachOutputsSubdir = "reach"
 
@@ -30,6 +30,25 @@ func (o ReachOutput) Path() (string, error) {
 		return "", fseffect.ErrInvalidPath
 	}
 	return ReachOutputsSubdir + "/" + o.HostID + ".txt", nil
+}
+
+// OutputFolderRel reports a path that is the session output folder itself or a
+// folder of views below it, not one file.
+func OutputFolderRel(rel string) bool {
+	rel = strings.Trim(filepath.ToSlash(strings.TrimSpace(rel)), "/")
+	if rel == "" || rel == "." {
+		return true
+	}
+	family, _, _ := strings.Cut(rel, "/")
+	switch family {
+	case ResultOutputsSubdir, ReachOutputsSubdir, JobOutputsSubdir, TerminalOutputsSubdir:
+	default:
+		return false
+	}
+	_, result := ParseResultOutputRel(rel)
+	_, reach := ParseReachOutputRel(rel)
+	_, live := ParseLiveOutputRel(rel)
+	return !result && !reach && !live
 }
 
 // ParseReachOutputRel parses a slash-separated relative path under @output/reach/.

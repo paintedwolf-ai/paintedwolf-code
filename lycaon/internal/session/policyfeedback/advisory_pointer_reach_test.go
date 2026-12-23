@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
 
@@ -35,6 +37,7 @@ func pointerReaches() map[string]toolreach.Request {
 // when one recall read returns the whole detail, and changes with the
 // completeness of the location it names.
 func TestAdvisoryPointersNameOnlyReachableCompleteLocations(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	const path, handle = "@output/advisories/a.txt", "advisory#3"
 	for name, reach := range pointerReaches() {
 		canFile, canRecall := reach.CanReadOutputFile(), canRecallHandle(reach)
@@ -46,7 +49,7 @@ func TestAdvisoryPointersNameOnlyReachableCompleteLocations(t *testing.T) {
 					for _, complete := range []bool{false, true} {
 						for _, recallComplete := range []bool{false, complete} {
 							ret := advisoryRetentionResult{outputPath: out, evidenceHandle: h, complete: complete, recallComplete: recallComplete, unavailableReason: reason}
-							long, short := buildAdvisoryPointers(reach, ret)
+							long, short := renderAdvisoryPointers(t.Context(), reach, ret)
 							seen[[2]bool{complete, recallComplete}] = pointerPair{long, short}
 							wantHandle := hasRecall && (!hasFile || recallComplete)
 							if strings.Contains(long, path) != hasFile || strings.Contains(long, handle) != wantHandle {
@@ -55,7 +58,7 @@ func TestAdvisoryPointersNameOnlyReachableCompleteLocations(t *testing.T) {
 							if strings.Contains(short, path) != hasFile || strings.Contains(short, handle) && !wantHandle {
 								t.Fatalf("%s %+v: short pointer %q", name, ret, short)
 							}
-							if (long == "") != (!hasFile && !hasRecall && reason == "") || (short == "") != (long == "") {
+							if (long == "") != (!hasFile && !hasRecall) || (short == "") != (long == "") {
 								t.Fatalf("%s %+v: pointers %q / %q", name, ret, long, short)
 							}
 						}
@@ -72,7 +75,7 @@ func TestAdvisoryPointersNameOnlyReachableCompleteLocations(t *testing.T) {
 	}
 }
 
-func TestExtractAdvisoryListEditorConfigStructuredAndLegacyOpaque(t *testing.T) {
+func TestExtractAdvisoryListKeepsEditorConfigEntryBoundaries(t *testing.T) {
 	hostile := []string{
 		"a, b; c.py:3 trim_trailing_whitespace",
 		" lead; space, name.py:3 indent_style",
@@ -121,34 +124,18 @@ func TestExtractAdvisoryListEditorConfigStructuredAndLegacyOpaque(t *testing.T) 
 			wantTotal:    3,
 			wantComplete: false,
 		},
-		{
-			name: "legacy-display-only-opaque-never-split",
-			data: map[string]any{
-				"editorconfig_lines": strings.Join(hostile, "; "),
-			},
-			wantItems:    nil,
-			wantTotal:    0,
-			wantComplete: false,
-		},
-		{
-			name:         "empty-data",
-			data:         map[string]any{},
-			wantItems:    nil,
-			wantTotal:    0,
-			wantComplete: true,
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, complete := extractAdvisoryList(policycode.EditorconfigMismatch, tc.data)
-			if !slices.Equal(got.items, tc.wantItems) {
-				t.Fatalf("items = %#v, want %#v", got.items, tc.wantItems)
+			got := extractAdvisoryList(policycode.EditorconfigMismatch, tc.data)
+			if !slices.Equal(got.Names, tc.wantItems) {
+				t.Fatalf("items = %#v, want %#v", got.Names, tc.wantItems)
 			}
-			if got.total != tc.wantTotal {
-				t.Fatalf("total = %d, want %d", got.total, tc.wantTotal)
+			if got.Total != tc.wantTotal {
+				t.Fatalf("total = %d, want %d", got.Total, tc.wantTotal)
 			}
-			if complete != tc.wantComplete {
-				t.Fatalf("complete = %v, want %v", complete, tc.wantComplete)
+			if got.Complete != tc.wantComplete {
+				t.Fatalf("complete = %v, want %v", got.Complete, tc.wantComplete)
 			}
 		})
 	}
@@ -180,13 +167,13 @@ func TestExtractAdvisoryListHostileDelimitersAllCodes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.code.String(), func(t *testing.T) {
-			got, complete := extractAdvisoryList(tc.code, tc.data)
-			if !complete || len(got.items) != len(hostile) || got.total != len(hostile) {
-				t.Fatalf("items=%d total=%d complete=%v, want %d/%d/true", len(got.items), got.total, complete, len(hostile), len(hostile))
+			got := extractAdvisoryList(tc.code, tc.data)
+			if !got.Complete || len(got.Names) != len(hostile) || got.Total != len(hostile) {
+				t.Fatalf("items=%d total=%d complete=%v, want %d/%d/true", len(got.Names), got.Total, got.Complete, len(hostile), len(hostile))
 			}
 			for i, want := range hostile {
-				if !strings.Contains(got.items[i], want) {
-					t.Fatalf("item %d mangled: got %q want containing %q", i, got.items[i], want)
+				if !strings.Contains(got.Names[i], want) {
+					t.Fatalf("item %d mangled: got %q want containing %q", i, got.Names[i], want)
 				}
 			}
 		})

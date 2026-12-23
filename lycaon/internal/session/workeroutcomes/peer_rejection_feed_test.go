@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -15,11 +17,16 @@ func (s stubPeerSessions) Get(_ context.Context, id string) (*api.Session, error
 	return s[id], nil
 }
 
+func newTestFeed(t *testing.T) *PeerRejectionFeed {
+	t.Helper()
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	return NewPeerRejectionFeed()
+}
+
 func TestPeerRejectionFeedRecordsPathNotFoundPreservingExactIdentity(t *testing.T) {
-	feed := NewPeerRejectionFeed()
+	feed := newTestFeed(t)
 	exactPath := " @docs/leading space/hooks.go "
-	content := "Rejected: path does not exist.\nCode: READ_PATH_NOT_FOUND"
-	feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", content, guidance.ToolResultFacts{
+	feed.RecordPeerToolReject(t.Context(), "root-1", "job-a", "READ_PATH_NOT_FOUND", guidance.ToolResultFacts{
 		Feedback: []api.ToolFeedback{
 			{Code: "READ_PATH_NOT_FOUND", Details: map[string]any{"path": exactPath}},
 		},
@@ -38,8 +45,8 @@ func TestPeerRejectionFeedRecordsPathNotFoundPreservingExactIdentity(t *testing.
 
 func TestPeerRejectionFeedIgnoresUnrelatedAndWithheldFeedback(t *testing.T) {
 	t.Run("unrelated feedback before READ_PATH_NOT_FOUND", func(t *testing.T) {
-		feed := NewPeerRejectionFeed()
-		feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", "raw content ignored", guidance.ToolResultFacts{
+		feed := newTestFeed(t)
+		feed.RecordPeerToolReject(t.Context(), "root-1", "job-a", "READ_PATH_NOT_FOUND", guidance.ToolResultFacts{
 			Feedback: []api.ToolFeedback{
 				{Code: "SURVEY_PATH_ESCAPE", Details: map[string]any{"path": "/private/secret.txt"}},
 				{Code: "OTHER_ADVISORY", Details: map[string]any{"path": "unrelated/path.go"}},
@@ -53,8 +60,8 @@ func TestPeerRejectionFeedIgnoresUnrelatedAndWithheldFeedback(t *testing.T) {
 	})
 
 	t.Run("unrelated feedback when READ_PATH_NOT_FOUND omits path", func(t *testing.T) {
-		feed := NewPeerRejectionFeed()
-		feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", "raw content /etc/shadow", guidance.ToolResultFacts{
+		feed := newTestFeed(t)
+		feed.RecordPeerToolReject(t.Context(), "root-1", "job-a", "READ_PATH_NOT_FOUND", guidance.ToolResultFacts{
 			Feedback: []api.ToolFeedback{
 				{Code: "SURVEY_PATH_ESCAPE", Details: map[string]any{"path": "/private/secret.txt"}},
 				{Code: "READ_PATH_NOT_FOUND"},
@@ -101,8 +108,8 @@ func TestPeerRejectionFeedIgnoresUnrelatedAndWithheldFeedback(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				feed := NewPeerRejectionFeed()
-				feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", "raw content", tc.facts)
+				feed := newTestFeed(t)
+				feed.RecordPeerToolReject(t.Context(), "root-1", "job-a", "READ_PATH_NOT_FOUND", tc.facts)
 				notes := feed.RecentForRoot("root-1", 5)
 				if len(notes) != 1 {
 					t.Fatalf("len = %d want 1", len(notes))
@@ -125,7 +132,7 @@ func TestPeerRejectionFeedBindsRecipientScope(t *testing.T) {
 		"child-b": {ID: "child-b", ParentSessionID: "root-1", RootSessionID: "root-1", ProjectID: "proj-1", WorkspaceRootID: "wr-a", AgentType: "path-explorer"},
 		"child-c": {ID: "child-c", ParentSessionID: "root-1", RootSessionID: "root-1", ProjectID: "proj-1", WorkspaceRootID: "wr-b", AgentType: "path-explorer"},
 	}
-	feed := NewPeerRejectionFeed()
+	feed := newTestFeed(t)
 	feed.SetSources(sessions, nil)
 	feed.RecordForChild(context.Background(), "child-a", "READ_PATH_NOT_FOUND", "raw", guidance.ToolResultFacts{
 		Feedback: []api.ToolFeedback{
@@ -141,8 +148,8 @@ func TestPeerRejectionFeedBindsRecipientScope(t *testing.T) {
 }
 
 func TestPeerRejectionFeedNeverLeaksEscapePath(t *testing.T) {
-	feed := NewPeerRejectionFeed()
-	feed.RecordPeerToolReject("root-1", "job-a", "SURVEY_PATH_ESCAPE", "Rejected: /private/secret/outside.txt escapes root\nCode: SURVEY_PATH_ESCAPE", guidance.ToolResultFacts{
+	feed := newTestFeed(t)
+	feed.RecordPeerToolReject(t.Context(), "root-1", "job-a", "SURVEY_PATH_ESCAPE", guidance.ToolResultFacts{
 		Feedback: []api.ToolFeedback{
 			{Code: "SURVEY_PATH_ESCAPE", Details: map[string]any{"path": "/private/secret/outside.txt"}},
 		},
@@ -160,22 +167,21 @@ func TestPeerRejectionFeedNeverLeaksEscapePath(t *testing.T) {
 }
 
 func TestPeerRejectionFeedIgnoresRetiredAndNonShareableCodes(t *testing.T) {
-	feed := NewPeerRejectionFeed()
+	feed := newTestFeed(t)
 	for _, tc := range []struct {
-		code    string
-		content string
-		path    string
+		code string
+		path string
 	}{
-		{"GREP_PATH_NOT_FOUND", "Rejected: retired grep code\nCode: GREP_PATH_NOT_FOUND", "lycaon-den/src/hooks"},
-		{"FIND_PATH_NOT_FOUND", "Rejected: retired find code\nCode: FIND_PATH_NOT_FOUND", "missing"},
-		{"SUMMARIZE_EMPTY", "Rejected: retired summarize code\nCode: SUMMARIZE_EMPTY", ""},
-		{"PATH_OUTSIDE_PROJECT_DENIED", "Rejected: denied root\nCode: PATH_OUTSIDE_PROJECT_DENIED", "/etc/passwd"},
+		{"GREP_PATH_NOT_FOUND", "lycaon-den/src/hooks"},
+		{"FIND_PATH_NOT_FOUND", "missing"},
+		{"SUMMARIZE_EMPTY", ""},
+		{"PATH_OUTSIDE_PROJECT_DENIED", "/etc/passwd"},
 	} {
 		var facts guidance.ToolResultFacts
 		if tc.path != "" {
 			facts.Feedback = []api.ToolFeedback{{Code: tc.code, Details: map[string]any{"path": tc.path}}}
 		}
-		feed.RecordPeerToolReject("root-1", "job-a", tc.code, tc.content, facts)
+		feed.RecordPeerToolReject(t.Context(), "root-1", "job-a", tc.code, facts)
 	}
 	if got := feed.RecentForRoot("root-1", 5); len(got) != 0 {
 		t.Fatalf("expected no peer notes for retired/non-shareable codes, got %+v", got)
@@ -183,22 +189,29 @@ func TestPeerRejectionFeedIgnoresRetiredAndNonShareableCodes(t *testing.T) {
 }
 
 func TestPeerRejectionFeedDedupsAdjacent(t *testing.T) {
-	feed := NewPeerRejectionFeed()
-	content := "Rejected: path missing does not exist.\nCode: READ_PATH_NOT_FOUND"
+	feed := newTestFeed(t)
 	facts := guidance.ToolResultFacts{
 		Feedback: []api.ToolFeedback{
 			{Code: "READ_PATH_NOT_FOUND", Details: map[string]any{"path": "missing"}},
 		},
 	}
-	feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", content, facts)
-	feed.RecordPeerToolReject("root-1", "job-b", "READ_PATH_NOT_FOUND", content, facts)
+	feed.RecordPeerToolReject(t.Context(), "root-1", "job-a", "READ_PATH_NOT_FOUND", facts)
+	feed.RecordPeerToolReject(t.Context(), "root-1", "job-b", "READ_PATH_NOT_FOUND", facts)
 	if len(feed.RecentForRoot("root-1", 5)) != 1 {
 		t.Fatalf("len = %d want 1 duplicate suppressed", len(feed.RecentForRoot("root-1", 5)))
 	}
 }
 
-func TestPeerRejectSummaryDoomLoop(t *testing.T) {
-	if got := peerRejectSummary("DOOM_LOOP_REPEAT", guidance.ToolResultFacts{}, "Rejected: Identical grep call blocked after 8 repeats.\nCode: DOOM_LOOP_REPEAT"); got == "" {
-		t.Fatal("expected doom loop summary")
+// Every shared code yields a note, so a sibling hears about each of them.
+func TestPeerRejectSummaryCoversEverySharedCode(t *testing.T) {
+	newTestFeed(t)
+	codes := hintregistry.CodesIn(hintregistry.FamilyPeerShared)
+	if len(codes) == 0 {
+		t.Fatal("no shared codes")
+	}
+	for _, code := range codes {
+		if peerRejectSummary(t.Context(), code, guidance.ToolResultFacts{}) == "" {
+			t.Fatalf("%s is shared but yields no note", code)
+		}
 	}
 }

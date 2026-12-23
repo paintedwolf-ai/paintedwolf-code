@@ -332,7 +332,7 @@ func TestLiveOutputOverlappingCandidatesAndDefaultCatalogBehavior(t *testing.T) 
 	})
 
 	// 2. Real default Bundled() (64 KiB overlap) quantification across live
-	//    output file, status.json, activity/output_idle, consuming reader
+	//    output file, status.json, consuming reader
 	//    (ReadCommandOutput), and finalization.
 	t.Run("default_bundled_catalog_short_prompt_and_fallbacks", func(t *testing.T) {
 		matcher, err := secretmatch.BuildMatcher()
@@ -376,18 +376,12 @@ func TestLiveOutputOverlappingCandidatesAndDefaultCatalogBehavior(t *testing.T) 
 		if stLive.CursorEnd != int64(len(prompt)) || stLive.VisibleEnd == nil || *stLive.VisibleEnd != 0 || stLive.HeldSuffixBytes != int64(len(prompt)) || stLive.Files["terminal.txt"].Complete {
 			t.Fatalf("default Bundled live status mismatch: %+v", stLive)
 		}
-		// Consuming reader (ReadCommandOutput) and OutputActivity (wait output_idle)
-		// still see the prompt and monotonic producer activity immediately.
+		// The consuming reader sees the prompt immediately.
 		cmdSnap, err := reg.Output.ReadCommandOutput(ctx, "sess-default", proc.Handle, 0)
 		testutil.FailErr(t, "ReadCommandOutput fallback", err)
 		if len(cmdSnap.Output.Chunks) == 0 || cmdSnap.Output.Chunks[0].Text != prompt {
 			t.Fatalf("consuming reader fallback mismatch: chunks=%+v", cmdSnap.Output.Chunks)
 		}
-		known, running, hasOutput, lastActivity := reg.OutputActivity("sess-default", proc.Handle)
-		if !known || !running || !hasOutput || lastActivity.IsZero() {
-			t.Fatalf("OutputActivity (output_idle) mismatch: known=%t running=%t hasOutput=%t lastActivity=%v", known, running, hasOutput, lastActivity)
-		}
-
 		// Finalization publishes 100% of the prompt cleanly.
 		reg.jobs.mu.Lock()
 		proc.running = false

@@ -108,19 +108,20 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		Report:       digest,
 	}
 	observed, err := m.recordReport(ctx, completion.SessionID, fact, completion.FinishedAt, publishedAt, completion.ExitObservation.Observed())
-	if err != nil {
-		return
+	// The wake carries the report, so a session that waits hears of the exit
+	// even when its record could not be stored.
+	if err == nil {
+		observeProcessReportDelivery(completion.SessionID, handle, occID, completion.ToolCallID, publishedAt)
+		awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
+			SessionID:  completion.SessionID,
+			ToolCallID: completion.ToolCallID,
+			Handle:     handle,
+			Tool:       completion.OriginTool,
+			Phase:      "process_report_published",
+			Outcome:    string(completion.TerminationReason),
+			RecordedAt: publishedAt,
+		})
 	}
-	observeProcessReportDelivery(completion.SessionID, handle, occID, completion.ToolCallID, publishedAt)
-	awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
-		SessionID:  completion.SessionID,
-		ToolCallID: completion.ToolCallID,
-		Handle:     handle,
-		Tool:       completion.OriginTool,
-		Phase:      "process_report_published",
-		Outcome:    string(completion.TerminationReason),
-		RecordedAt: publishedAt,
-	})
 	env := anchor.Envelope{
 		Subject:                 handle,
 		CommandCompletionDigest: digest,

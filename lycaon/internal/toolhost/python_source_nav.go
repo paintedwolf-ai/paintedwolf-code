@@ -20,7 +20,7 @@ import (
 )
 
 // recordPythonSourceNavAreaReads records exact guest-only workspace reads from
-// structured PY05 DocumentReadRecords through the shared command area-read
+// structured DocumentReadRecords through the shared command area-read
 // capture owner (shared parse pool, content-aware language detection, read
 // cache, foreground budget, and directory metadata policy). It never infers
 // reads from stdout/stderr and rejects unverified, hidden, outside/scratch, or

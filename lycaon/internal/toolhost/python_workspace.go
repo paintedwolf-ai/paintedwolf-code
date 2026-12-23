@@ -36,6 +36,15 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 		if entry.Kind == projectpaths.PythonMountProject {
 			cfg = bindPythonRootPolicy(ctx, boundary, tc, cfg)
 		}
+		if entry.Kind == projectpaths.PythonMountOutput {
+			cfg.AdmitPath = func(readCtx context.Context, rel string, write, _ bool) error {
+				if write {
+					return nil
+				}
+				// The files stay for the program that started this Python run.
+				return projectpaths.PresentPythonOutput(readCtx, ctx, tc, rel)
+			}
+		}
 		if entry.Kind == projectpaths.PythonMountScratch {
 			cleanScratch := filepath.Clean(dir)
 			metaDir := strings.TrimSpace(tc.Host.SessionScratchExportMetaDir)

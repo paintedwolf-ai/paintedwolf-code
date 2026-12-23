@@ -3,7 +3,6 @@ package bgprocess
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -279,7 +278,7 @@ func TestLiveOutputDisposalFencesEveryPublicationStage(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(outDir, "jobs", proc.Handle, "status.json")); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("status.json exposed after disposal (stat err %v)", err)
 				}
-				if got := sessionLiveBudgetTotalForTest(reg.Output, "sess"); got != 0 {
+				if got := sink.runningData(); got != 0 {
 					t.Fatalf("session live budget %d after disposal, want 0", got)
 				}
 				if path, ok := reg.OutputPathForHandle("sess", proc.Handle); ok {
@@ -367,7 +366,7 @@ func TestLiveOutputPeakBudgetHoldsAcrossOverlapsAndLeafFailures(t *testing.T) {
 					if onDisk > sessionCap {
 						t.Fatalf("data on disk %d exceeds session cap %d", onDisk, sessionCap)
 					}
-					if charged := sessionLiveBudgetTotalForTest(reg.Output, "sess"); charged != onDisk {
+					if charged := sink.runningData(); charged != onDisk {
 						t.Fatalf("charged budget %d, want on-disk %d", charged, onDisk)
 					}
 				})
@@ -376,51 +375,35 @@ func TestLiveOutputPeakBudgetHoldsAcrossOverlapsAndLeafFailures(t *testing.T) {
 	}
 }
 
-// Over prior and replacement leaf sizes and every allowance, clipping keeps
-// the peak mixed-generation footprint within the allowance (or the bytes
-// already on disk), only ever keeps the newest suffix of each leaf, keeps
-// network records whole, and leaves fitting replacements untouched.
-func TestClipDataFilesToPeakBudgetBoundsPeakOverLeafSizes(t *testing.T) {
+// Over leaf sizes and every amount of room, clipping keeps the data within the
+// room, keeps only the newest part of each file and network records whole, and
+// leaves files that fit untouched.
+func TestClipToRoomOverLeafSizes(t *testing.T) {
 	const record = `{"h":"a"}` + "\n"
-	sizes := []int64{0, 10, 50, 90}
-	content := func(leaf string, n int64) []byte {
-		if leaf == "network.jsonl" {
-			return bytes.Repeat([]byte(record), int(n)/len(record))
-		}
-		var b strings.Builder
-		for i := range n {
-			b.WriteByte(byte('a' + i%26))
-		}
-		return []byte(b.String())
-	}
-	for _, oldOut := range sizes {
-		for _, oldNet := range sizes {
-			for _, newOut := range sizes {
-				for _, newNet := range sizes {
-					for _, avail := range []int64{0, 40, 100, 150} {
-						old := map[string]int64{"output.txt": oldOut, "network.jsonl": oldNet}
-						orig := []LiveEndedFile{
-							{Leaf: "output.txt", Content: content("output.txt", newOut)},
-							{Leaf: "network.jsonl", Content: content("network.jsonl", newNet)},
-						}
-						files := append([]LiveEndedFile(nil), orig...)
-						clipDataFilesToPeakBudget(old, files, avail)
-						label := fmt.Sprintf("old=%v new=%d/%d avail=%d", old, newOut, newNet, avail)
-						if peak := peakBytes(old, files); peak > max(avail, oldOut+oldNet) {
-							t.Fatalf("%s: peak %d exceeds allowance", label, peak)
-						}
-						fits := peakBytes(old, orig) <= avail
-						for i, f := range files {
-							if !bytes.HasSuffix(orig[i].Content, f.Content) || (fits && !bytes.Equal(f.Content, orig[i].Content)) {
-								t.Fatalf("%s: %s clipped to %q from %q", label, f.Leaf, f.Content, orig[i].Content)
-							}
-						}
-						for _, line := range bytes.Split(bytes.TrimSuffix(files[1].Content, []byte("\n")), []byte("\n")) {
-							if len(line) > 0 && !json.Valid(line) {
-								t.Fatalf("%s: network record cut mid-line: %q", label, files[1].Content)
-							}
-						}
+	sizes := []int{0, 10, 50, 90}
+	for _, output := range sizes {
+		for _, network := range sizes {
+			for _, room := range []int64{0, 7, 40, 100, 150, 180} {
+				orig := []LiveEndedFile{
+					{Leaf: "output.txt", Content: []byte(strings.Repeat("abcdefghij", output/10))},
+					{Leaf: "network.jsonl", Content: []byte(strings.Repeat(record, network/len(record)))},
+				}
+				files := append([]LiveEndedFile(nil), orig...)
+				capped := clipToRoom(files, room)
+				label := fmt.Sprintf("output=%d network=%d room=%d", output, network, room)
+				if got := contentBytes(files); got > room {
+					t.Fatalf("%s: %d bytes left", label, got)
+				}
+				if fits := contentBytes(orig) <= room; capped == fits {
+					t.Fatalf("%s: capped = %v, fits = %v", label, capped, fits)
+				}
+				for i, f := range files {
+					if !bytes.HasSuffix(orig[i].Content, f.Content) || (!capped && !bytes.Equal(f.Content, orig[i].Content)) {
+						t.Fatalf("%s: %s clipped to %q", label, f.Leaf, f.Content)
 					}
+				}
+				if len(files[1].Content)%len(record) != 0 {
+					t.Fatalf("%s: network record cut: %q", label, files[1].Content)
 				}
 			}
 		}

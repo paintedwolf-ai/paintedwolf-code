@@ -6,7 +6,6 @@ import type { NavigationEntryKind } from "../../api/types.ts";
 
 export const WAIT_CONDITION_LABELS = {
   process_done: "Waiting for a command to finish",
-  output_idle: "Waiting for command output to settle",
   watch_match: "Waiting for a watch",
   http_ready: "Waiting for a service",
   port_ready: "Waiting for a port",
@@ -17,7 +16,6 @@ export const WAIT_CONDITION_LABELS = {
 } as const;
 export const WAIT_CONDITION_PRIORITY = [
   "process_done",
-  "output_idle",
   "watch_match",
   "http_ready",
   "port_ready",
@@ -28,7 +26,6 @@ export const WAIT_CONDITION_PRIORITY = [
 ] as const;
 export const WAIT_CHICKLET_PRIORITY = [
   "process_done",
-  "output_idle",
   "http_ready",
   "port_ready",
   "overlay_promote_pending",

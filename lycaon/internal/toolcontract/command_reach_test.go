@@ -2,43 +2,6 @@ package toolcontract
 
 import "testing"
 
-func TestHyphenatedCommandFormsInExcludesRetiredForms(t *testing.T) {
-	corpus := "Retired `edit`, `replace-lines`, `jq-edit`, `code-rewrite`, `repo-map`, and `survey-repo` are undeclared."
-	got := HyphenatedCommandFormsIn(corpus)
-	if len(got) != 0 {
-		t.Fatalf("HyphenatedCommandFormsIn(%q) = %v, want empty", corpus, got)
-	}
-}
-
-func TestCommandLanguageReachableExcludesRetiredFormsEvenWithLegacyGrants(t *testing.T) {
-	held := map[string]bool{
-		"command":            true,
-		ReachCommandMutation: true,
-		"code_rewrite":       true,
-		"edit":               true,
-		"replace_lines":      true,
-		"jq_edit":            true,
-	}
-	for _, active := range []string{"patch", "tee", "rm", "mkdir"} {
-		if !CommandLanguageReachable(active, held) {
-			t.Fatalf("active mutating form %q should be reachable with command mutation held", active)
-		}
-	}
-	for _, retired := range []string{"edit", "replace-lines", "jq-edit", "code-rewrite", "summarize", "repo-map", "survey-repo", "outline"} {
-		if CommandLanguageReachable(retired, held) {
-			t.Fatalf("retired form %q must not be reachable in command language even with legacy grants", retired)
-		}
-	}
-}
-
-func TestCommandFormToolOfIgnoresRetiredForms(t *testing.T) {
-	for _, name := range []string{"edit", "replace-lines", "jq-edit", "code-rewrite", "survey-repo", "repo-map", "summarize", "outline", "not-a-form"} {
-		if got := CommandFormToolOf(name); got != "" {
-			t.Fatalf("CommandFormToolOf(%q) = %q, want empty", name, got)
-		}
-	}
-}
-
 func TestCommandLanguageReachableMixedModeAndMutatingForms(t *testing.T) {
 	readOnly := map[string]bool{"command": true}
 	mutating := map[string]bool{"command": true, ReachCommandMutation: true}

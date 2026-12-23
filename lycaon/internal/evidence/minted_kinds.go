@@ -23,27 +23,17 @@ var nativeOperations = sync.OnceValues(func() (map[string]bool, error) {
 	return out, nil
 })
 
-// ReceiptKind is the kind a call to tool is recorded under. A tool with a
-// command form runs as that program, so its receipt is the command's.
-func (b *Binding) ReceiptKind(tool string) string {
-	if toolcontract.CommandFormTool(tool) {
-		return b.ToolKind("command")
-	}
-	return b.ToolKind(tool)
-}
-
-// ReceiptKinds maps every declared tool to ReceiptKind.
-func (b *Binding) ReceiptKinds() map[string]string {
+// ToolKinds maps every declared tool to the kind its calls are recorded under.
+func (b *Binding) ToolKinds() map[string]string {
 	out := map[string]string{}
 	for _, tool := range b.DeclaredToolNames() {
-		out[tool] = b.ReceiptKind(tool)
+		out[tool] = b.ToolKind(tool)
 	}
 	return out
 }
 
 // MintedKinds maps every evidence kind to whether the reachable tools mint it,
-// directly or through a native operation command reaches. A reachable tool with
-// a command form mints its program's receipt and delivered source windows.
+// directly or through a native operation command reaches.
 func (b *Binding) MintedKinds(reachable map[string]bool) (map[string]bool, error) {
 	operations, err := nativeOperations()
 	if err != nil {
@@ -70,10 +60,6 @@ func (b *Binding) MintedKinds(reachable map[string]bool) (map[string]bool, error
 			if kind := strings.TrimSpace(variant.Kind); kind != "" {
 				out[kind] = true
 			}
-		}
-		if reachable[tool] && toolcontract.CommandFormTool(tool) {
-			out[b.ToolKind("command")] = true
-			out[SourceDeliveryKind] = true
 		}
 	}
 	for kind, tool := range b.KindMintedForMap() {

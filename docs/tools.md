@@ -109,7 +109,7 @@ Programs return handles after a bounded foreground wait.
 
 `terminal_read` returns output since the last read. The files under a job's or terminal's `output_path` can be read without moving a cursor; `shell_output_path` is its quoted `command` operand.
 
-While the process runs, secret screening can withhold the last 64 KiB of those files. `command_output`, `terminal_read` and `output_idle` do not wait for it.
+While the process runs, secret screening can withhold the last 64 KiB of those files. `command_output` and `terminal_read` do not wait for it.
 
 ## Evidence and provenance
 

@@ -120,7 +120,7 @@ changing a pack version, while a version bump alone does not prove compatibility
 
 ## Prompt overrides
 
-Project and site prompt overrides persist independently of bundled templates, so composition changes must respect include paths, slots, and template variables; a missing dependency fails rendering. Removed reader variables (`profile_has_summarize`, `profile_has_survey_repo`, `profile_has_code_rewrite`) evaluate to `false` without emitting a load note; validate overrides with `pw prompts render` and `--check`. Author rules live on the prompts SDK page.
+Project and site prompt overrides persist independently of bundled templates, so composition changes must respect include paths, slots, and template variables; a missing dependency fails rendering. Removed reader variables (`profile_has_summarize`, `profile_has_survey_repo`, `profile_has_code_rewrite`) evaluate to `false`, and the host logs a warning naming the template and the variable; validate overrides with `pw prompts render` and `--check`. Author rules live on the prompts SDK page.
 
 ### Writer and reader qualification
 

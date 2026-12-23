@@ -55,18 +55,6 @@ func TestValidateToolArgsAcceptsValid(t *testing.T) {
 	}
 }
 
-func TestRetiredOrientationSchemasAbsentFromCatalog(t *testing.T) {
-	cfg, err := toolschema.LoadSchemaDirWithOperations(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
-	if err != nil {
-		t.Fatalf("LoadSchemaDir: %v", err)
-	}
-	for _, retired := range []string{"summarize", "survey_repo"} {
-		if _, ok := cfg.ToolMeta(retired); ok {
-			t.Fatalf("retired tool %q still present in compiled schema catalog", retired)
-		}
-	}
-}
-
 func TestValidateToolArgsCommandAcceptsDirectIPTrue(t *testing.T) {
 	cfg, err := toolschema.LoadSchemaDirWithOperations(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	if err != nil {

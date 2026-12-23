@@ -261,11 +261,9 @@ func parseOneSedAddress(s string, pos int) (AddressKind, int, int, bool) {
 func scanSedDelimited(s string, pos int, delim byte) (string, int, bool) {
 	start := pos
 	for pos < len(s) {
-		if strings.HasPrefix(s[pos:], "{{paintedwolf-secret:") {
-			if idx := secretmatch.ReferenceTokenIndexes(s[pos:]); len(idx) > 0 && idx[0][0] == 0 {
-				pos += idx[0][1]
-				continue
-			}
+		if _, length, ok := secretmatch.LeadingReferenceToken(s[pos:]); ok {
+			pos += length
+			continue
 		}
 		c := s[pos]
 		if c == '\n' {
@@ -400,14 +398,11 @@ func parseSedSinkReplacement(raw string, delim byte, guardedRotation bool) ([]Re
 		}
 	}
 	for pos := 0; pos < len(raw); {
-		if strings.HasPrefix(raw[pos:], "{{paintedwolf-secret:") {
-			if idx := secretmatch.ReferenceTokenIndexes(raw[pos:]); len(idx) > 0 && idx[0][0] == 0 {
-				flush()
-				id := raw[pos+idx[0][2] : pos+idx[0][3]]
-				pieces = append(pieces, ReplacementPiece{Kind: PieceSecretRef, SecretID: id})
-				pos += idx[0][1]
-				continue
-			}
+		if id, length, ok := secretmatch.LeadingReferenceToken(raw[pos:]); ok {
+			flush()
+			pieces = append(pieces, ReplacementPiece{Kind: PieceSecretRef, SecretID: id})
+			pos += length
+			continue
 		}
 		c := raw[pos]
 		pos++

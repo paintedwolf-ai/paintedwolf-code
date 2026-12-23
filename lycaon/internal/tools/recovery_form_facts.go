@@ -64,12 +64,6 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 		}
 		return toolreach.Load(toolreach.ProgramTool).Text()
 	})
-	oar.RegisterRecoveryCall(gc, oar.KeyUncompressedReaderCall, func(*oar.GuardContext) hostsyntax.Value {
-		if request.Status("read") == toolreach.Callable && request.AcceptsField("read", "path") {
-			return (toolreach.Call{Tool: "read", Partial: true}).Text()
-		}
-		return nil
-	})
 
 	registerReadFormRecoveryFacts(gc, admittedIDs, admittedCalls, loaderOnly)
 	registerWriteAndArchiveFormRecoveryFacts(gc, admittedIDs, admittedCalls, admittedCall, loaderOnly, cmdFieldAdmitted, cmdLoaderOnly, request)
@@ -110,7 +104,7 @@ func registerWriteAndArchiveFormRecoveryFacts(
 	sedSecret := []string{"sed", "-i", "s/OLD/KEY=<reference>/", "FILE"}
 	yqSecret := []string{"yq", "-i", ".key = \"<reference>\"", "FILE"}
 	oar.RegisterRecoveryCalls(gc, oar.KeyAdmittedSecretConfigForms, func(*oar.GuardContext) []hostsyntax.Shell { return admittedCalls(sedSecret) })
-	oar.RegisterRecoveryCall(gc, oar.KeySecretJqEditCall, func(*oar.GuardContext) hostsyntax.Value { return admittedCall(yqSecret...) })
+	oar.RegisterRecoveryCall(gc, oar.KeySecretYqEditCall, func(*oar.GuardContext) hostsyntax.Value { return admittedCall(yqSecret...) })
 	oar.RegisterRecoveryProvider(gc, oar.KeySecretExternalCommandAdmitted, func(*oar.GuardContext) bool {
 		return cmdFieldAdmitted && request.ProgramMode("external", "dispatch")
 	})
@@ -129,14 +123,10 @@ func registerReadFormRecoveryFacts(
 	loaderOnly func(...[]string) bool,
 ) {
 	sedLines := []string{"sed", "-n", "1,10p", "FILE"}
-	catLines := []string{"cat", "-n", "FILE"}
 	catFile := []string{"cat", "FILE"}
 	headFile := []string{"head", "FILE"}
 	tailFile := []string{"tail", "FILE"}
 	grepPlain := []string{"grep", "PATTERN", "FILE"}
-
-	oar.RegisterRecoveryCalls(gc, oar.KeyAdmittedRangeReadForms, func(*oar.GuardContext) []hostsyntax.Shell { return admittedCalls(sedLines, catLines) })
-	oar.RegisterRecoveryProvider(gc, oar.KeyRangeReadFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(sedLines, catLines) })
 
 	oar.RegisterRecoveryCalls(gc, oar.KeyAdmittedFileReadForms, func(*oar.GuardContext) []hostsyntax.Shell { return admittedCalls(catFile, headFile, sedLines) })
 	oar.RegisterRecoveryProvider(gc, oar.KeyFileReadFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(catFile, headFile, sedLines) })
@@ -156,16 +146,13 @@ func registerSingleProgramReachFacts(
 	request toolreach.Request,
 ) {
 	callableAdmitted := cmdCallable && cmdFieldAdmitted
-	oar.RegisterRecoveryProvider(gc, oar.KeyCommandJqEditReachable, func(*oar.GuardContext) bool {
+	oar.RegisterRecoveryProvider(gc, oar.KeyCommandYqEditReachable, func(*oar.GuardContext) bool {
 		return cmdFieldAdmitted && request.ProgramInvocation(ctx, "yq", "-i", ".", "FILE")
 	})
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandGitConfigReachable, func(*oar.GuardContext) bool {
 		return callableAdmitted &&
 			request.ProgramInvocation(ctx, "git", "config", "--list") &&
 			request.ProgramInvocation(ctx, "git", "config", "--get", "core.bare")
-	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyCommandWcReachable, func(*oar.GuardContext) bool {
-		return callableAdmitted && request.ProgramInvocation(ctx, "wc", "-l", "FILE")
 	})
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandTeeReachable, func(*oar.GuardContext) bool { return callableAdmitted && request.ProgramInvocation(ctx, "tee", "FILE") })
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandSedReachable, func(*oar.GuardContext) bool {

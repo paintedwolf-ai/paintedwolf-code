@@ -67,8 +67,8 @@ func (e *Executor) ApplyProgramProgress(
 	}
 	defer releaseObservation()
 	if tc.Turn.TurnSurfaceID != "" {
-		surfaceTools, err := surfaceCommandFormTools(tc.Turn.TurnSurfaceID)
-		if err != nil || (surfaceTools != nil && !surfaceTools["update_progress"]) {
+		offered, err := surfaceTools(tc.Turn.TurnSurfaceID)
+		if err != nil || (offered != nil && !offered["update_progress"]) {
 			return result, &toolrejection.ToolReject{
 				Code:         policycode.ToolNotOffered,
 				OwnerRef:     "progress",

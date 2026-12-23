@@ -187,12 +187,6 @@ func TestWorkerInstructionOverflowUnappliedSettlementRaceAndRestart(t *testing.T
 		t.Fatalf("settle round 1 touched %d rows", n)
 	}
 
-	unapplied, err := f.records.NotApplied(t.Context(), f.coord, f.alphaID, 1)
-	testutil.FailErr(t, "not applied", err)
-	if len(unapplied) != 6 || unapplied[0].Seq != 65 || unapplied[5].Seq != 70 {
-		t.Fatalf("unapplied = %+v, want seq 65..70", unapplied)
-	}
-
 	// Settled worker receives neither round frame nor undelivered round-1 pages.
 	settledPage, err := restarted.PrepareMessages(t.Context(), alphaSess)
 	testutil.FailErr(t, "settled prepare", err)

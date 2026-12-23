@@ -68,6 +68,8 @@ func TestEnrichToolDeliversOnePolicyOrderedWinnerOverRaisedOrders(t *testing.T) 
 	editorconfig := func(f guidance.ToolResultFacts) guidance.ToolResultFacts {
 		return f.WithFeedback(policycode.EditorconfigMismatch, map[string]any{
 			"path": "app.go", "editorconfig_rules": []string{"trim_trailing_whitespace"}, "editorconfig_lines": "app.go:1 trim_trailing_whitespace",
+			"editorconfig_paths": []string{"app.go"}, "editorconfig_files_total": 1,
+			"editorconfig_entries": []string{"app.go:1 trim_trailing_whitespace"}, "editorconfig_entries_total": 1, "editorconfig_entries_complete": true,
 		}, nil)
 	}
 	raisers := map[string]func(guidance.ToolResultFacts) guidance.ToolResultFacts{

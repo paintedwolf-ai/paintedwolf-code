@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SetSourceNav binds the CT04 source navigation evaluator for post-invoke notes.
+// SetSourceNav binds the source navigation evaluator for post-invoke notes.
 func (m *Service) SetSourceNav(svc *sourcenav.Service) {
 	if m != nil {
 		m.sourceNav = svc

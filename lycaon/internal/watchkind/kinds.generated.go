@@ -9,7 +9,6 @@ var kinds = map[string]Kind{
 	"git_ref":                 {Watch: true, Arguments: []string{"root", "ref"}, Standing: true, SourceBacked: true},
 	"http_ready":              {Wait: true, Watch: true, Arguments: []string{"url", "method", "status_min", "status_max", "port"}},
 	"next_worker_done":        {Wait: true, Watch: true, Arguments: []string{"handles"}, CoordinatorSnapshot: true, WorkerDecision: true},
-	"output_idle":             {Wait: true, Arguments: []string{"handles", "idle_ms"}},
 	"overlay_promote_pending": {Wait: true, Watch: true, CoordinatorSnapshot: true},
 	"port_ready":              {Wait: true, Watch: true, Arguments: []string{"host", "port"}},
 	"process_done":            {Wait: true, Watch: true, Arguments: []string{"handles"}, OneShotWith: "handles"},

@@ -170,10 +170,6 @@ func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.
 	if err != nil {
 		return nil, nil, err
 	}
-	surfaceTools, err := surfaceCommandFormTools(filter.SurfaceID)
-	if err != nil {
-		return nil, nil, err
-	}
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	if err != nil {
 		return nil, nil, err
@@ -184,9 +180,6 @@ func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.
 		permitted, err := policy.CommandOperationAllowed(frozen, filter.ProfileID, spec.Name, spec.Name)
 		if err != nil {
 			return nil, nil, err
-		}
-		if !surfaceAllowsCommandForm(surfaceTools, spec.Name) {
-			permitted = false
 		}
 		if e.externalHidden && spec.ProgramSelector {
 			permitted = false
@@ -205,7 +198,8 @@ func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.
 	return reachable, modeReach, nil
 }
 
-func surfaceCommandFormTools(surfaceID string) (map[string]bool, error) {
+// surfaceTools names the tools a surface offers or loads, or nil without a surface.
+func surfaceTools(surfaceID string) (map[string]bool, error) {
 	if strings.TrimSpace(surfaceID) == "" {
 		return nil, nil
 	}
@@ -225,22 +219,6 @@ func surfaceCommandFormTools(surfaceID string) (map[string]bool, error) {
 		tools[name] = true
 	}
 	return tools, nil
-}
-
-func surfaceAllowsCommandForm(surfaceTools map[string]bool, command string) bool {
-	if surfaceTools == nil {
-		return true
-	}
-	identities, err := toolcontract.CommandPolicyIdentities(command)
-	if err != nil {
-		return false
-	}
-	for candidate := range identities.All {
-		if toolcontract.CommandFormTool(candidate) && !surfaceTools[candidate] {
-			return false
-		}
-	}
-	return true
 }
 
 // ValidateBound checks a binder-selected exact catalog mode. The adapter must

@@ -8,7 +8,7 @@ when: paintedwolf.operation in ["jq", "command"] && paintedwolf.rejection_code =
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq_edit
-message: jq_edit rewrite would lose source syntax
+message: yq -i rewrite would lose source syntax
 what: 'Rewriting {{ paintedwolf.path }} as {{ paintedwolf.format }} would lose a {{ paintedwolf.kind }}{% if paintedwolf.line %} at line {{ paintedwolf.line }}{% endif %}; nothing was written.'
 cause: The document holds syntax a structured rewrite cannot carry, such as TOML comments or datetimes, YAML anchors and aliases, or a YAML tag on a value the program changed.
 why: A write that silently drops comments, references, or types changes more than the program asked for.

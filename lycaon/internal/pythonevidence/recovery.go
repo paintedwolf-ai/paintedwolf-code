@@ -35,7 +35,6 @@ type ReachableSurface struct {
 	ProjectRunnerCommand   string   `json:"project_runner_command,omitempty"`
 	RequestToolsAvailable  bool     `json:"request_tools_available"`
 	RequestableTools       []string `json:"requestable_tools,omitempty"`
-	NativeReadOffered      bool     `json:"native_read_offered"`
 	ReadOnly               bool     `json:"read_only"`
 }
 
@@ -46,7 +45,6 @@ func ReachableSurfaceFromRequest(req toolreach.Request, readOnly bool, admittedP
 		DirectPythonOffered:   req.Status("python") == toolreach.Callable,
 		CommandOffered:        req.Status(toolreach.ProgramTool) == toolreach.Callable,
 		RequestToolsAvailable: req.Status(toolreach.LoaderTool) == toolreach.Callable,
-		NativeReadOffered:     req.Status(toolreach.ReadTool) == toolreach.Callable,
 		ReadOnly:              readOnly,
 	}
 	if req.Status("python") == toolreach.Loadable {
@@ -101,14 +99,6 @@ type AdmittedExternalRunnerForm struct {
 	CallableForm string `json:"callable_form"`
 }
 
-// NativeReadCallForm declares a bounded native `read` tool call for refreshing
-// a conflicted or ungrounded document revision.
-type NativeReadCallForm struct {
-	Tool         string `json:"tool"`
-	Path         string `json:"path"`
-	CallableForm string `json:"callable_form"`
-}
-
 // OARRecoveryFacts supplies structured, reachability-filtered facts consumed by
 // pack-owned OAR policy templates and model-visible recovery reporting.
 // InitiatingTool (`Invocation.Tool`) and stage/runtime facts are preserved
@@ -128,7 +118,6 @@ type OARRecoveryFacts struct {
 	ReachableDirectPython  *DirectPythonCallForm           `json:"reachable_direct_python,omitempty"`
 	RequestableNeed        *RequestToolsCallForm           `json:"requestable_need,omitempty"`
 	AdmittedExternalRunner *AdmittedExternalRunnerForm     `json:"admitted_external_runner,omitempty"`
-	ReachableNativeRead    *NativeReadCallForm             `json:"reachable_native_read,omitempty"`
 	Conflict               *pythonruntime.RevisionConflict `json:"conflict,omitempty"`
 	NoRecoveryRoute        bool                            `json:"no_recovery_route"`
 }
@@ -161,9 +150,11 @@ func BuildOARRecoveryFacts(surface ReachableSurface, ctx RecoveryStopContext) OA
 	case ctx.PolicyCode == policycode.HttpRequestHostDenied || ctx.PolicyCode == policycode.WritePathDenied:
 		// Switching languages cannot grant permission; preserve denial and any held op.
 	case ctx.PolicyCode == policycode.CommandRevisionConflict:
-		populateRevisionConflict(surface, ctx, &facts)
+		if !surface.ReadOnly && surface.DirectPythonOffered {
+			facts.ReachableDirectPython = directPythonForm()
+		}
 	case ctx.PolicyCode == policycode.CommandEffectNotAllowed:
-		populateEffectNotAllowed(surface, ctx, &facts)
+		// The effect is refused in every language; no other form reaches it.
 	default:
 		if !surface.ReadOnly && surface.DirectPythonOffered && facts.PendingHeldOperationID == "" {
 			facts.ReachableDirectPython = directPythonForm()
@@ -173,8 +164,7 @@ func BuildOARRecoveryFacts(surface ReachableSurface, ctx RecoveryStopContext) OA
 	facts.NoRecoveryRoute = facts.PendingHeldOperationID == "" &&
 		facts.ReachableDirectPython == nil &&
 		facts.RequestableNeed == nil &&
-		facts.AdmittedExternalRunner == nil &&
-		facts.ReachableNativeRead == nil
+		facts.AdmittedExternalRunner == nil
 	return facts
 }
 
@@ -271,36 +261,6 @@ func populateDirectPythonException(surface ReachableSurface, facts *OARRecoveryF
 func populateProjectRunnerFailure(surface ReachableSurface, facts *OARRecoveryFacts) {
 	facts.DiagnosticPreserved = true
 	facts.AdmittedExternalRunner = admittedRunnerForm(surface)
-}
-
-func populateRevisionConflict(surface ReachableSurface, ctx RecoveryStopContext, facts *OARRecoveryFacts) {
-	target := ctx.Target
-	if target == "" && ctx.Conflict != nil {
-		target = ctx.Conflict.Target.RelPath
-	}
-	if surface.NativeReadOffered {
-		facts.ReachableNativeRead = &NativeReadCallForm{
-			Tool:         "read",
-			Path:         target,
-			CallableForm: fmt.Sprintf(`read(path=%q)`, target),
-		}
-	}
-	if !surface.ReadOnly && surface.DirectPythonOffered {
-		facts.ReachableDirectPython = directPythonForm()
-	}
-}
-
-func populateEffectNotAllowed(surface ReachableSurface, ctx RecoveryStopContext, facts *OARRecoveryFacts) {
-	if facts.PendingHeldOperationID != "" {
-		return
-	}
-	if surface.ReadOnly && surface.NativeReadOffered {
-		facts.ReachableNativeRead = &NativeReadCallForm{
-			Tool:         "read",
-			Path:         ctx.Target,
-			CallableForm: fmt.Sprintf(`read(path=%q)`, ctx.Target),
-		}
-	}
 }
 
 // DiscoveryHint represents a Python-emitted AST or line coordinate. It is

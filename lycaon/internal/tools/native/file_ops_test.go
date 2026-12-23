@@ -142,6 +142,10 @@ func (f failingOutputViewRepairer) VerifyAndRepairView(context.Context, string, 
 	return f.err
 }
 
+func (f failingOutputViewRepairer) HoldSessionFiles(context.Context, string, string) (func(), error) {
+	return func() {}, f.err
+}
+
 func (f failingOutputViewRepairer) EnsureSessionViews(context.Context, string, string) error {
 	return f.err
 }

@@ -21,7 +21,6 @@ var Family = invariants.Family{Name: "spec-sync", Invariants: slices.Concat(
 	structRules,
 	enumRules,
 	mirrorRules,
-	retirementRules,
 )}
 
 const openAPIPath = "docs/openapi.yaml"

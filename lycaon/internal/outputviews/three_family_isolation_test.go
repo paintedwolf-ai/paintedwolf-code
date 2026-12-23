@@ -53,8 +53,15 @@ func retainThreeLiveLeaves(
 		},
 	})
 	testutil.FailErr(t, "retain three live leaves", err)
-	testutil.FailErr(t, "materialize all live leaves", mgr.EnsureSessionViews(t.Context(), f.sessionID, f.outputDir))
+	restoreAllFiles(t, mgr, f)
 	return outContent, netContent, statusContent
+}
+
+func restoreAllFiles(t *testing.T, mgr *outputviews.Manager, f *outputViewFixture) {
+	t.Helper()
+	release, err := mgr.HoldSessionFiles(t.Context(), f.sessionID, f.outputDir)
+	testutil.FailErr(t, "restore all files", err)
+	release()
 }
 
 func lookupViewRow(t *testing.T, f *outputViewFixture, relPath string) (hostID, blobRelPath string) {
@@ -123,7 +130,7 @@ func TestThreeFamilyOutputViewsCoexistenceAndIsolation(t *testing.T) {
 		Complete:       true,
 		RetainedBytes:  int64(len(reachBody)),
 		OriginalBytes:  int64(len(reachBody)),
-		Origin:         "reach",
+		Origin:         outputviews.OriginReach,
 		OutputDir:      f.outputDir,
 	})
 	testutil.FailErr(t, "publish reach view", err)
@@ -141,11 +148,11 @@ func TestThreeFamilyOutputViewsCoexistenceAndIsolation(t *testing.T) {
 	assertDiskFileBytes(t, f.outputDir, liveNetRel, liveNet)
 	assertDiskFileBytes(t, f.outputDir, liveStatusRel, liveStatus)
 
-	// Delete one file from each family and confirm EnsureSessionViews repairs all three.
+	// Delete one file from each family and confirm that a hold restores all three.
 	testutil.FailErr(t, "remove result file", os.Remove(filepath.Join(f.outputDir, filepath.FromSlash(resView.RelPath))))
 	testutil.FailErr(t, "remove reach file", os.Remove(filepath.Join(f.outputDir, filepath.FromSlash(reachView.RelPath))))
 	testutil.FailErr(t, "remove live file", os.Remove(filepath.Join(f.outputDir, filepath.FromSlash(liveOutRel))))
-	testutil.FailErr(t, "EnsureSessionViews repairs all three families", mgr.EnsureSessionViews(t.Context(), f.sessionID, f.outputDir))
+	restoreAllFiles(t, mgr, f)
 
 	assertDiskFileBytes(t, f.outputDir, resView.RelPath, []byte(resultBody))
 	assertDiskFileBytes(t, f.outputDir, reachView.RelPath, []byte(reachBody))
@@ -236,7 +243,7 @@ func TestLiveSiblingLeafIsolationOnEvictTamperAndFailedPendingRecovery(t *testin
 		outHostID, _ := lookupViewRow(t, f, outRel)
 
 		// Mark output.txt pending and remove its row mid-recovery so RecoverPending hits affected != 1 cleanup.
-		_, err := f.sqlDB.ExecContext(t.Context(), `UPDATE session_output_views SET materialized = 0 WHERE host_id = ? AND session_id = ?`, outHostID, f.sessionID)
+		_, err := f.sqlDB.ExecContext(t.Context(), `UPDATE session_output_views SET placement = 'pending' WHERE host_id = ? AND session_id = ?`, outHostID, f.sessionID)
 		testutil.FailErr(t, "mark output.txt pending", err)
 
 		err = mgr.RecoverPending(t.Context(), func(ctx context.Context, sessionID string) (string, error) {

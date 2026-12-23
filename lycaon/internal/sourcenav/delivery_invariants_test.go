@@ -32,7 +32,7 @@ func assertFinalFramedWithin(t *testing.T, ctx context.Context, note sourcenav.N
 func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 	warmGoGrammar(t)
 
-	// Long path with bidi and control characters that expand under CT12 escaping.
+	// Long path with bidi and control characters that expand under inline display escaping.
 	longPath := strings.Repeat("dir/", 12) + "file\u202e\tname`x.go"
 	longName := "VeryLongFunctionNameWithEscaped" + strings.Repeat("Segment", 8)
 	goSrc := "package demo\n\nfunc " + longName + "() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n"

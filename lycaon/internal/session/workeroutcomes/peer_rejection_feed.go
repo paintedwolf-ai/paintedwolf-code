@@ -2,6 +2,7 @@ package workeroutcomes
 
 import (
 	"context"
+	"log/slog"
 	"reflect"
 	"strings"
 	"sync"
@@ -40,11 +41,11 @@ func NewPeerRejectionFeed() *PeerRejectionFeed {
 }
 
 // RecordPeerToolReject stores a shareable structured rejection at root scope.
-func (f *PeerRejectionFeed) RecordPeerToolReject(rootSessionID, agent, code, content string, facts guidance.ToolResultFacts) {
-	f.recordScoped(rootSessionID, "", "", agent, code, content, facts)
+func (f *PeerRejectionFeed) RecordPeerToolReject(ctx context.Context, rootSessionID, agent, code string, facts guidance.ToolResultFacts) {
+	f.recordScoped(ctx, rootSessionID, "", "", agent, code, facts)
 }
 
-func (f *PeerRejectionFeed) recordScoped(rootSessionID, projectID, workspaceRootID, agent, code, content string, facts guidance.ToolResultFacts) {
+func (f *PeerRejectionFeed) recordScoped(ctx context.Context, rootSessionID, projectID, workspaceRootID, agent, code string, facts guidance.ToolResultFacts) {
 	if f == nil {
 		return
 	}
@@ -56,7 +57,7 @@ func (f *PeerRejectionFeed) recordScoped(rootSessionID, projectID, workspaceRoot
 	if !hintregistry.InFamily(code, hintregistry.FamilyPeerShared) {
 		return
 	}
-	summary := peerRejectSummary(code, facts, content)
+	summary := peerRejectSummary(ctx, code, facts)
 	ref := peerRejectRef(code, facts)
 	if summary == "" {
 		return
@@ -180,24 +181,22 @@ func matchingAuthorizedPath(code string, facts guidance.ToolResultFacts) string 
 	return ""
 }
 
-// peerRejectSummary builds an authorized structured summary without falling back
-// to raw rejection content or leaking denied/outside paths.
-func peerRejectSummary(code string, facts guidance.ToolResultFacts, _ string) string {
+// peerRejectSummary renders the note from typed facts, never from the raw
+// rejection, so it cannot carry a denied or outside path.
+func peerRejectSummary(ctx context.Context, code string, facts guidance.ToolResultFacts) string {
 	code = strings.TrimSpace(code)
 	props := hintregistry.PropertiesOf(code)
-	switch {
-	case props.Has(hintregistry.FamilyPathNotFound):
-		if path := matchingAuthorizedPath(code, facts); path != "" {
-			return code + ": " + path + " does not exist in project scope"
-		}
-		return "Requested path does not exist in project scope"
-	case code == policycode.SurveyPathEscape.String():
-		return "Path outside authorized project root was refused"
-	case props.Has(hintregistry.FamilyRepeatedCall):
-		return "Identical tool call blocked — do not replay the same args"
-	default:
+	note, err := guidance.RenderGuidance(ctx, "peer-rejection", map[string]any{
+		"path_missing":  props.Has(hintregistry.FamilyPathNotFound),
+		"path":          matchingAuthorizedPath(code, facts),
+		"path_outside":  code == policycode.SurveyPathEscape.String(),
+		"repeated_call": props.Has(hintregistry.FamilyRepeatedCall),
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "peer rejection note render failed", "code", code, "error", err)
 		return ""
 	}
+	return note
 }
 
 func peerRejectRef(code string, facts guidance.ToolResultFacts) string {
@@ -210,7 +209,7 @@ func peerRejectRef(code string, facts guidance.ToolResultFacts) string {
 	return code
 }
 
-func (m *PeerRejectionFeed) RecordForChild(ctx context.Context, childSessionID, code, content string, facts guidance.ToolResultFacts) {
+func (m *PeerRejectionFeed) RecordForChild(ctx context.Context, childSessionID, code, _ string, facts guidance.ToolResultFacts) {
 	if m == nil || m.sessions == nil {
 		return
 	}
@@ -231,7 +230,7 @@ func (m *PeerRejectionFeed) RecordForChild(ctx context.Context, childSessionID, 
 			}
 		}
 	}
-	m.recordScoped(root, sess.ProjectID, sess.WorkspaceRootID, agent, code, content, facts)
+	m.recordScoped(ctx, root, sess.ProjectID, sess.WorkspaceRootID, agent, code, facts)
 }
 
 func (m *PeerRejectionFeed) SetSources(sessions interface {

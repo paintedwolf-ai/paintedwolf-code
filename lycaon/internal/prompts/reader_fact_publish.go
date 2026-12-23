@@ -177,7 +177,7 @@ func publishReceiptKindFamily(
 	receiptPub *ReaderSourcePublisher,
 	vocab ReaderFactVocabulary,
 ) error {
-	kinds := evidence.ActiveBinding().ReceiptKinds()
+	kinds := evidence.ActiveBinding().ToolKinds()
 	for name := range vocab.ReceiptTools {
 		if err := PublishReaderFamilyMember(receiptPub, ReaderFamilyReceiptKind, name, kinds[name]); err != nil {
 			return err

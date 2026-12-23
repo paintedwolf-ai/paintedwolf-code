@@ -92,7 +92,7 @@ func TestMultiRootPathDiscoveryToolsRejectUnknownLabel(t *testing.T) {
 			continue
 		}
 		t.Run(name, func(t *testing.T) {
-			if toolcontract.IsCommandOperation(name) || toolcontract.CommandFormTool(name) {
+			if toolcontract.IsCommandOperation(name) {
 				source, ok := multiRootCommandProbe(name, probe)
 				if !ok {
 					t.Fatalf("missing native root probe for operation %s", name)
@@ -155,7 +155,7 @@ func TestMultiRootZeroRootsStructuredReject(t *testing.T) {
 			continue
 		}
 		t.Run(name, func(t *testing.T) {
-			if toolcontract.IsCommandOperation(name) || toolcontract.CommandFormTool(name) {
+			if toolcontract.IsCommandOperation(name) {
 				source, ok := multiRootCommandProbe(name, ".")
 				if !ok {
 					t.Fatalf("missing native root probe for operation %s", name)

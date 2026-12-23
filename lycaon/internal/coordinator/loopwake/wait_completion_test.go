@@ -340,11 +340,11 @@ func TestCompletionWaitReconciliationKeepsLiveProcessParked(t *testing.T) {
 	if !found {
 		t.Fatal("live process wait missing")
 	}
-	if done := reconcileWaitConditions(t.Context(), loop.Subscriptions, store, lease, dueConditionKinds{probe: true, process: true, idle: true}); done || !loop.Waits.IsSleeping("s1") {
+	if done, err := reconcileWaitConditions(t.Context(), loop.Subscriptions, store, lease); err != nil || done || !loop.Waits.IsSleeping("s1") {
 		t.Fatal("host liveness check ended a live process wait")
 	}
 	loop.Waits.InterruptSleep(t.Context(), "s1")
-	if done := reconcileWaitConditions(t.Context(), loop.Subscriptions, store, lease, dueConditionKinds{probe: true, process: true, idle: true}); !done {
+	if done, err := reconcileWaitConditions(t.Context(), loop.Subscriptions, store, lease); err != nil || !done {
 		t.Fatal("interrupted wait left its host monitor active")
 	}
 	if loop.Nudges.HasPendingLoopWakes("s1") {

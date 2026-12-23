@@ -3,12 +3,15 @@ package guidance_test
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Over every anchor, effect, declared category and emit channel, only
@@ -153,28 +156,33 @@ func TestSanitizeInlineDisplayTokenOverCharacterClasses(t *testing.T) {
 	}
 }
 
-func TestFormatBoundedListHonorsKnownTotalsAndIncompleteCoverage(t *testing.T) {
-	items := []string{"a.go", "b.go", "c.go"}
-	if got := guidance.FormatBoundedList(items, 3, true, 3); got != "a.go, b.go, c.go" {
-		t.Fatalf("full list = %q", got)
-	}
-	if got := guidance.FormatBoundedList(items, 42, true, 2); got != "a.go, b.go (+40 more of 42)" {
-		t.Fatalf("known total bounded = %q", got)
-	}
-	if got := guidance.FormatBoundedList(items, 42, true, 0); got != "42 items" {
-		t.Fatalf("known total zero shown = %q", got)
-	}
-	if got := guidance.FormatBoundedList(items, 0, false, 2); got != "a.go, b.go (+more; incomplete coverage)" {
-		t.Fatalf("incomplete bounded = %q", got)
-	}
-	if got := guidance.FormatBoundedList(items, 0, false, 0); got != "multiple items (incomplete coverage)" {
-		t.Fatalf("incomplete zero shown = %q", got)
+// Over every number of names shown, known totals and completeness, the list
+// shows exactly the leading names and counts the rest only when the count is known.
+func TestAdvisoryItemsShowLeadingNamesAndKnownCounts(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	names := []string{"a.go", "b.go", "c.go"}
+	for _, total := range []int{0, 3, 42} {
+		for _, complete := range []bool{false, true} {
+			for shown := 0; shown <= len(names)+1; shown++ {
+				label := fmt.Sprintf("total %d complete %t shown %d", total, complete, shown)
+				got, err := guidance.RenderAdvisoryItems(t.Context(), "Summary", guidance.AdvisoryItems{Names: names, Total: total, Complete: complete}, shown)
+				testutil.FailErr(t, label, err)
+				for i, name := range names {
+					if strings.Contains(got, name) != (i < shown) {
+						t.Fatalf("%s: %q", label, got)
+					}
+				}
+				known := max(total, len(names))
+				if strings.Contains(got, strconv.Itoa(known)) != (complete && min(shown, len(names)) < known) {
+					t.Fatalf("%s: count of %d in %q", label, known, got)
+				}
+			}
+		}
 	}
 }
 
-// Over line counts, line lengths and rune widths, and caps from below the
-// notice size to above the text, retained detail is the whole text when it
-// fits and otherwise a greedy run of whole leading lines plus one notice line
+// Over line counts, line lengths, rune widths and caps, retained detail is the
+// whole text when it fits and otherwise the longest run of whole leading lines
 // within the cap: no line or rune is ever cut.
 func TestBoundRetentionDetailOverLineShapesAndCaps(t *testing.T) {
 	widths := []string{"x", "é", "界", "🚀"}
@@ -198,22 +206,15 @@ func TestBoundRetentionDetailOverLineShapesAndCaps(t *testing.T) {
 					if complete || len(retained) > maxBytes || !utf8.ValidString(retained) {
 						t.Fatalf("%s: complete=%t len=%d valid=%t", label, complete, len(retained), utf8.ValidString(retained))
 					}
-					if retained == "" {
-						continue
-					}
-					parts := strings.Split(retained, "\n")
 					kept := 0
-					for kept < len(parts)-1 && kept < len(lines) && parts[kept] == lines[kept] {
-						kept++
+					if retained != "" {
+						kept = strings.Count(retained, "\n") + 1
 					}
-					if kept != len(parts)-1 || strings.HasPrefix(parts[kept], "L") {
+					if retained != strings.Join(lines[:kept], "\n") {
 						t.Fatalf("%s: retained cuts a line: %q", label, retained)
 					}
-					if kept > 0 && kept < len(lines) {
-						noticeBytes := len(retained) - len(strings.Join(lines[:kept], "\n"))
-						if len(strings.Join(lines[:kept+1], "\n"))+noticeBytes <= maxBytes {
-							t.Fatalf("%s: kept %d lines though %d fit", label, kept, kept+1)
-						}
+					if len(strings.Join(lines[:kept+1], "\n")) <= maxBytes {
+						t.Fatalf("%s: kept %d lines though %d fit", label, kept, kept+1)
 					}
 				}
 			}

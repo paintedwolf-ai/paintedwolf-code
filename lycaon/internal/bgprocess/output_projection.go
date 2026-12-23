@@ -39,25 +39,49 @@ type safeProjection struct {
 //
 // Callers hold proc.publishMu.
 func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64) safeProjection {
-	return r.projectWindowOpts(ctx, proc, cursor, false)
+	window := proc.captureWindowLocked()
+	projection, withheld := r.screenCaptured(ctx, proc, window, cursor, false)
+	proc.withheld = recordWithheld(proc.withheld, window.head, window.start, withheld)
+	return projection
 }
 
-func (r *Output) projectWindowOpts(ctx context.Context, proc *Process, cursor int64, trackUncertain bool) safeProjection {
+// capturedWindow is the retained output at one moment. It stays readable
+// while writers go on.
+type capturedWindow struct {
+	chunks    []OutputChunk
+	head      int64
+	start     int64 // first byte past a withheld range that straddles head
+	next      int64
+	truncated bool
+}
+
+// captureWindowLocked needs proc.publishMu.
+func (proc *Process) captureWindowLocked() capturedWindow {
 	chunks, next, truncated := proc.buffer.ReadSince(0)
-	if len(chunks) == 0 {
-		return safeProjection{Next: next, Truncated: truncated, Screened: true, Empty: true}
+	window := capturedWindow{chunks: chunks, next: next, truncated: truncated}
+	if len(chunks) > 0 {
+		window.head = chunks[0].Cursor
+		window.start = min(withheldThrough(proc.withheld, window.head), next)
 	}
-	head := chunks[0].Cursor
+	return window
+}
+
+// screenCaptured screens the window together and returns the spans it masked.
+func (r *Output) screenCaptured(ctx context.Context, proc *Process, window capturedWindow, cursor int64, trackUncertain bool) (safeProjection, []captureprojection.Span) {
+	chunks := window.chunks
+	if len(chunks) == 0 {
+		return safeProjection{Next: window.next, Truncated: window.truncated, Screened: true, Empty: true}, nil
+	}
 	r.jobs.mu.Lock()
 	projector := r.projector
 	r.jobs.mu.Unlock()
-	out := safeProjection{Head: head, Next: next, Truncated: truncated}
+	out := safeProjection{Head: window.start, Next: window.next, Truncated: window.truncated}
 	if projector == nil {
-		return out
+		return out, nil
 	}
 	memory, err := r.screenMemory()
 	if err != nil {
-		return out
+		return out, nil
 	}
 	rawBytes := int64(0)
 	for _, chunk := range chunks {
@@ -65,37 +89,32 @@ func (r *Output) projectWindowOpts(ctx context.Context, proc *Process, cursor in
 	}
 	rawCharge := rawBytes*2 + 1024
 	if err = memory.ReserveBytes(ctx, rawCharge); err != nil {
-		return out
+		return out, nil
 	}
 	defer memory.ReleaseBytes(rawCharge)
 	raw := joinOutputChunks(chunks)
-	if resume := withheldThrough(proc.withheld, head); resume > head {
-		drop := min(int(resume-head), len(raw))
-		raw = raw[drop:]
-		out.Head = head + int64(drop)
-	}
+	raw = raw[min(int(window.start-window.head), len(raw)):]
 	text, mappings, uncertainSuffix, release, err := r.screenWindow(ctx, proc, projector, raw, trackUncertain)
 	defer release()
 	if err != nil {
 		out.Limit = captureprojection.ScreeningLimit(err)
-		return out
+		return out, nil
 	}
 	copyCharge := int64(len(text))*2 + int64(len(chunks))*128
 	if err = memory.ReserveBytes(ctx, copyCharge); err != nil {
-		return out
+		return out, nil
 	}
 	defer memory.ReleaseBytes(copyCharge)
 	spans := make([]captureprojection.Span, len(mappings))
 	for i, span := range mappings {
 		spans[i] = captureprojection.Span{Start: int(span.InputStart), End: int(span.InputEnd)}
 	}
-	proc.withheld = recordWithheld(proc.withheld, head, out.Head, spans)
 	out.Text = text
 	out.Chunks = projectedChunks(chunks, out.Head, cursor, raw, text, mappings)
 	out.UncertainSuffixBytes = uncertainSuffix
 	out.Mappings = mappings
 	out.Screened = true
-	return out
+	return out, spans
 }
 
 // withheldThrough returns the end of the range the head sits inside, if any.

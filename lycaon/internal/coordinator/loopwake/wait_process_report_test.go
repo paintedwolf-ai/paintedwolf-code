@@ -93,11 +93,11 @@ func TestReconciliationWaitsForThePublishedCompletion(t *testing.T) {
 	lease, err := store.Arm(t.Context(), awaitstore.Lease{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID,
 		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"command-1"}}}})
 	testutil.FailErr(t, "arm process wait", err)
-	if done := reconcileWaitConditions(t.Context(), loop.Subscriptions, store, lease, dueConditionKinds{probe: true, process: true, idle: true}); done {
+	if done, err := reconcileWaitConditions(t.Context(), loop.Subscriptions, store, lease); err != nil || done {
 		t.Fatal("reconciliation settled an ended job before its completion was published")
 	}
 	published.Store(true)
-	if done := reconcileWaitConditions(t.Context(), loop.Subscriptions, store, lease, dueConditionKinds{probe: true, process: true, idle: true}); !done {
+	if done, err := reconcileWaitConditions(t.Context(), loop.Subscriptions, store, lease); err != nil || !done {
 		t.Fatal("reconciliation did not settle the published completion")
 	}
 	testutil.WaitFor(t, "the completion report is delivered", func() bool { return len(delivered()) == 1 })
@@ -159,4 +159,39 @@ func TestTimedProcessWaitReportsUnavailableHandle(t *testing.T) {
 	if len(result.Conditions) != 1 || result.Conditions[0].Outcome != "unavailable" {
 		t.Fatalf("unknown handle presented as completion: %+v", result)
 	}
+}
+
+// One read finds a completion published before the wait; after it only the
+// completion's own wake may end the wait.
+func TestProcessWaitReadsProcessStateOnce(t *testing.T) {
+	loop, store, _ := completionWaitFixture(t)
+	deps := loopDepsSnapshotForTest(loop)
+	var reads atomic.Int32
+	deps.ProcessState = func(string, string) (bool, bool) { reads.Add(1); return true, true }
+	loop.SetDeps(deps)
+	lease, err := store.Arm(t.Context(), awaitstore.Lease{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID,
+		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"command-1"}}}})
+	testutil.FailErr(t, "arm process wait", err)
+	monitorConditions(t.Context(), loop.Subscriptions, store, lease)
+	if got := reads.Load(); got != 1 {
+		t.Fatalf("process state was read %d times", got)
+	}
+}
+
+// A completion that arrives while the wait store cannot answer still ends the wait.
+func TestCompletionOutlivesAnUnreadableWaitStore(t *testing.T) {
+	loop, store, reg := completionWaitFixture(t)
+	delivered := recordDeliveries(loop)
+	_, err := reg.Run(t.Context(), "wait", completionWaitArgs(), tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1",
+		ProjectID: testdbseed.DefaultProjectID}})
+	testutil.FailErr(t, "park process wait", err)
+	rename := func(from, to string) {
+		_, err := store.DB.ExecContext(t.Context(), "ALTER TABLE "+from+" RENAME TO "+to)
+		testutil.FailErr(t, "rename "+from, err)
+	}
+	rename("wait_leases", "wait_leases_unreadable")
+	loop.Nudges.NudgeProcessFinished(t.Context(), "s1", "command-1", anchor.Envelope{CommandCompletionDigest: "handle=command-1 exit_code=0"})
+	rename("wait_leases_unreadable", "wait_leases")
+	testutil.WaitFor(t, "the completion report is delivered", func() bool { return len(delivered()) == 1 })
+	loop.Turns.WaitForAsyncTurns(t.Context())
 }

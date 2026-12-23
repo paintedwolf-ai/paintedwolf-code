@@ -437,6 +437,10 @@
     "paintedwolf.turn_tools": {
       "version": 1,
       "summary": "Host-cycle closeout checks apply through shared assignment report eligibility gating regardless of whether tools ran in the turn."
+    },
+    "paintedwolf.pattern_parse_ok": {
+      "version": 1,
+      "summary": "Host fact of type bool; no observation was declared."
     }
   },
   "vocabularies": {
@@ -867,6 +871,10 @@
       },
       "paintedwolf.turn_tools": {
         "content_contract": "paintedwolf.turn_tools",
+        "version": 1
+      },
+      "paintedwolf.pattern_parse_ok": {
+        "content_contract": "paintedwolf.pattern_parse_ok",
         "version": 1
       }
     },

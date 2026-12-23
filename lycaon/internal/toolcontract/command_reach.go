@@ -53,9 +53,6 @@ func DeniedCommandMarks(held map[string]bool, effects CommandEffects, isDenied f
 		return out
 	}
 	for name, spec := range lang.specs {
-		if tool := lang.formTool[name]; tool != "" && !held[tool] {
-			continue
-		}
 		if !specAllowsEffects(spec, effects) {
 			continue
 		}
@@ -77,7 +74,6 @@ type CommandReach struct {
 	commands       map[string]bool
 	specs          map[string]CommandSpecification
 	identities     map[string][]string
-	formTool       map[string]string
 	forms          map[string]bool
 	retired        map[string][]string
 	aliasForm      map[string]string
@@ -130,7 +126,6 @@ func newCommandReach(language LanguageCatalog, identities map[string][]string) (
 		commands:       map[string]bool{},
 		specs:          map[string]CommandSpecification{},
 		identities:     map[string][]string{},
-		formTool:       map[string]string{},
 		forms:          map[string]bool{},
 		retired:        map[string][]string{},
 		aliasForm:      map[string]string{},
@@ -153,17 +148,12 @@ func newCommandReach(language LanguageCatalog, identities map[string][]string) (
 		}
 	}
 	for _, disposition := range language.Tools {
-		switch disposition.Disposition {
-		case DispositionToolAndCommandForm:
-			for _, form := range disposition.CommandForms {
-				out.formTool[form] = disposition.Tool
-				out.admitForm(form)
-			}
-		case RoutineSchemaRetired:
-			out.retired[disposition.Tool] = disposition.CommandForms
-			for _, form := range disposition.CommandForms {
-				out.admitForm(form)
-			}
+		if disposition.Disposition != RoutineSchemaRetired {
+			continue
+		}
+		out.retired[disposition.Tool] = disposition.CommandForms
+		for _, form := range disposition.CommandForms {
+			out.admitForm(form)
 		}
 	}
 	return out, nil
@@ -225,8 +215,6 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 		switch {
 		case t.commands[name]:
 			forms = []string{name}
-		case t.formTool[name] != "":
-			forms = []string{name}
 		case t.aliasForm[name] != "":
 			forms = []string{t.aliasForm[name]}
 		default:
@@ -235,9 +223,6 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 	}
 	allowed := heldCommandEffects(held)
 	for _, form := range forms {
-		if tool := t.formTool[form]; tool != "" && !held[tool] {
-			continue
-		}
 		if form == t.ProgramSelector() && !held[ReachCommandExternalExecSelector] {
 			continue
 		}
@@ -275,36 +260,4 @@ func DeclaredCommandPrograms() []string {
 func IsDeclaredCommandProgram(name string) bool {
 	lang, err := loadCommandReachTables()
 	return err == nil && lang.commands[name]
-}
-
-// CommandFormToolOf returns the dual-state tool that gates a command form, or
-// empty when no dual-state tool gates it. A declared command alias reports the
-// gate of its canonical form.
-func CommandFormToolOf(name string) string {
-	lang, err := loadCommandReachTables()
-	if err != nil {
-		return ""
-	}
-	if tool := lang.formTool[name]; tool != "" {
-		return tool
-	}
-	return lang.formTool[lang.aliasForm[name]]
-}
-
-// HyphenatedCommandFormsIn returns the declared hyphenated command forms,
-// including declared aliases of those forms, named as backticked invocations in
-// corpus.
-func HyphenatedCommandFormsIn(corpus string) []string {
-	lang, err := loadCommandReachTables()
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, m := range namedForm.FindAllStringSubmatch(corpus, -1) {
-		name := m[1]
-		if lang.forms[name] {
-			out = append(out, name)
-		}
-	}
-	return out
 }

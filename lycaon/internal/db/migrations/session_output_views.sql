@@ -16,11 +16,16 @@ CREATE TABLE IF NOT EXISTS session_output_views (
     retained_bytes INTEGER NOT NULL CHECK (retained_bytes >= 0),
     original_bytes INTEGER NOT NULL CHECK (original_bytes >= 0),
     origin TEXT NOT NULL DEFAULT '',
-    materialized INTEGER NOT NULL DEFAULT 0 CHECK (materialized IN (0,1)),
+    placement TEXT NOT NULL CHECK (placement IN (
+        -- values:internal/outputviews.Placement
+        'made_way', 'pending', 'present'
+    )),
+    placed_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
     UNIQUE (session_id, occurrence_key),
     UNIQUE (session_id, rel_path)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_session_output_views_session ON session_output_views(session_id, host_id);
 CREATE INDEX IF NOT EXISTS idx_session_output_views_project_blob ON session_output_views(project_id, blob_rel_path);
-CREATE INDEX IF NOT EXISTS idx_session_output_views_pending ON session_output_views(materialized, host_id) WHERE materialized = 0;
+CREATE INDEX IF NOT EXISTS idx_session_output_views_pending ON session_output_views(host_id) WHERE placement = 'pending';
+CREATE INDEX IF NOT EXISTS idx_session_output_views_present ON session_output_views(session_id, placed_at, host_id) WHERE placement = 'present';

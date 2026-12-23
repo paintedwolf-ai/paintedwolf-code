@@ -8,7 +8,7 @@ when: paintedwolf.rejection_code == "JQ_EDIT_STREAM_CAP"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq_edit
-message: jq_edit result stream exceeded the cap
+message: yq -i produced too many documents
 what: The jq program produced more than {{ paintedwolf.cap }} documents for {{ paintedwolf.path }}; nothing was written.
 cause: The result stream exceeded the host's result cap.
 why: Writing only the documents that fit would silently drop the rest of the file.

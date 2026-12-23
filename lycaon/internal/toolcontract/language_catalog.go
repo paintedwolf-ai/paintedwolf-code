@@ -154,21 +154,14 @@ type ReuseReference struct {
 
 // ToolDisposition closes the cutover inventory over the stock manifest.
 type ToolDisposition struct {
-	CommandForms               []string `json:"command_forms"`
-	Tool                       string   `json:"tool"`
-	Owner                      string   `json:"owner"`
-	Disposition                string   `json:"disposition"`
-	Command                    string   `json:"command"`
-	Lifecycle                  string   `json:"lifecycle"`
-	Reuse                      string   `json:"reuse"`
-	Source                     string   `json:"source"`
-	Test                       string   `json:"test"`
-	Cleanup                    string   `json:"cleanup"`
-	SelectedDisposition        string   `json:"selected_disposition"`
-	BehaviorChangeOrRetention  string   `json:"behavior_change_or_retention"`
-	ExistingSemanticDifference string   `json:"existing_semantic_difference"`
-	ImplementingIssues         []string `json:"implementing_issues"`
-	ExistingRejectionCode      string   `json:"existing_rejection_code"`
+	CommandForms []string `json:"command_forms"`
+	Tool         string   `json:"tool"`
+	Owner        string   `json:"owner"`
+	Disposition  string   `json:"disposition"`
+	Command      string   `json:"command"`
+	Lifecycle    string   `json:"lifecycle"`
+	Source       string   `json:"source"`
+	Test         string   `json:"test"`
 }
 
 // FormFixture is a golden admission fragment, independent from native runtime proof.
@@ -435,7 +428,6 @@ func cloneLanguageCatalog(c LanguageCatalog) LanguageCatalog {
 		tools := make([]ToolDisposition, len(c.Tools))
 		for i, t := range c.Tools {
 			t.CommandForms = cloneStringSlice(t.CommandForms)
-			t.ImplementingIssues = cloneStringSlice(t.ImplementingIssues)
 			tools[i] = t
 		}
 		c.Tools = tools

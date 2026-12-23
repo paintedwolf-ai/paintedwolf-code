@@ -63,9 +63,9 @@ func TestGroundedFindingRequiresNativeRangeAndRevalidatesOnRevisionBump(t *testi
 }
 
 func TestReachableSurfaceFromRequestDerivesFromFrozenToolReach(t *testing.T) {
-	reqOffered := toolreach.Offered([]string{"python", "command", "read"})
+	reqOffered := toolreach.Offered([]string{"python", "command"})
 	sOffered := ReachableSurfaceFromRequest(reqOffered, false, "external -- python3 -m pytest")
-	if !sOffered.DirectPythonOffered || !sOffered.CommandOffered || !sOffered.NativeReadOffered || !sOffered.ProjectRunnerAvailable {
+	if !sOffered.DirectPythonOffered || !sOffered.CommandOffered || !sOffered.ProjectRunnerAvailable {
 		t.Fatalf("unexpected offered surface: %+v", sOffered)
 	}
 
@@ -120,7 +120,6 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 		CommandOffered:         true,
 		ProjectRunnerAvailable: true,
 		ProjectRunnerCommand:   "external -- python3 -m pytest",
-		NativeReadOffered:      true,
 		ReadOnly:               true,
 	}, RecoveryStopContext{
 		PolicyCode:            policycode.CommandEffectNotAllowed,
@@ -129,8 +128,8 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 		PriorCompletedEffects: 1,
 		Target:                "src/app.py",
 	})
-	if f4.AdmittedExternalRunner != nil || f4.ReachableDirectPython != nil || f4.ReachableNativeRead == nil {
-		t.Fatalf("read-only surface must only expose native read, got %+v", f4)
+	if f4.AdmittedExternalRunner != nil || f4.ReachableDirectPython != nil || !f4.NoRecoveryRoute {
+		t.Fatalf("read-only surface must offer no route to a refused write, got %+v", f4)
 	}
 }
 

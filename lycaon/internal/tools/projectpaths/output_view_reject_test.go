@@ -25,6 +25,10 @@ func (f syntheticFailingRepairer) VerifyAndRepairView(context.Context, string, s
 	return f.err
 }
 
+func (f syntheticFailingRepairer) HoldSessionFiles(context.Context, string, string) (func(), error) {
+	return func() {}, f.err
+}
+
 func (f syntheticFailingRepairer) EnsureSessionViews(context.Context, string, string) error {
 	return f.err
 }
@@ -32,7 +36,7 @@ func (f syntheticFailingRepairer) EnsureSessionViews(context.Context, string, st
 func TestResolveOutputViewRepairFailureNeverLeaksHostPath(t *testing.T) {
 	t.Parallel()
 
-	privateHostPath := filepath.Join(t.TempDir(), "private-host-secret-dir", "sessions", "sess-1", "output", "results", "r1.txt")
+	privateHostPath := filepath.Join(t.TempDir(), "private-host-secret-dir", "sessions", "sess-1", "output", "results", "r1", "body.txt")
 	outputDir := filepath.Join(t.TempDir(), "session-output")
 	if err := os.MkdirAll(filepath.Join(outputDir, "results"), 0o700); err != nil {
 		t.Fatalf("mkdir output dir: %v", err)
@@ -75,7 +79,7 @@ func TestResolveOutputViewRepairFailureNeverLeaksHostPath(t *testing.T) {
 					SessionOutputViews: syntheticFailingRepairer{err: tc.repairErr},
 				},
 			}
-			_, err := projectpaths.ResolveRead(t.Context(), nil, tctx, "@output/results/r1.txt")
+			_, err := projectpaths.ResolveRead(t.Context(), nil, tctx, "@output/results/r1/body.txt")
 			if err == nil {
 				t.Fatal("expected rejection on failing repair")
 			}
@@ -86,8 +90,8 @@ func TestResolveOutputViewRepairFailureNeverLeaksHostPath(t *testing.T) {
 			if rej.Code != policycode.CommandOutputReadUnavailable {
 				t.Fatalf("reject code = %q, want %q", rej.Code, policycode.CommandOutputReadUnavailable)
 			}
-			if gotPath, _ := rej.Data["path"].(string); gotPath != "@output/results/r1.txt" {
-				t.Fatalf("reject path = %q, want @output/results/r1.txt", gotPath)
+			if gotPath, _ := rej.Data["path"].(string); gotPath != "@output/results/r1/body.txt" {
+				t.Fatalf("reject path = %q, want @output/results/r1/body.txt", gotPath)
 			}
 			if gotReason, _ := rej.Data["reason"].(string); gotReason != tc.wantReason {
 				t.Fatalf("reject reason = %q, want %q", gotReason, tc.wantReason)

@@ -34,7 +34,7 @@ var commandReadCreditTargets = []invariants.Identity{
 }
 
 var commandDoors = []invariants.Invariant{{
-	// BB10 I11: external process starts in internal/tools/native/command route
+	// External process starts in internal/tools/native/command route
 	// exclusively through ExternalStages.Launch so launch-input verification,
 	// confinement, and policy gates cannot be bypassed by a second dispatch path.
 	Name: "command-external-starts-through-launch-door",
@@ -59,7 +59,7 @@ var commandDoors = []invariants.Invariant{{
 		}
 	},
 }, {
-	// BB10 I13: Portable Command evaluator and runtime packages never credit
+	// Portable Command evaluator and runtime packages never credit
 	// editor read bases directly; only the delivery helpers may grant read credit.
 	Name: "command-read-credit-through-delivery-bridge",
 	Anchors: []invariants.Anchor{
@@ -77,7 +77,7 @@ var commandDoors = []invariants.Invariant{{
 		}
 	},
 }, {
-	// CT14: Portable Command dispatch never invokes native write/tool handlers directly
+	// Portable Command dispatch never invokes native write/tool handlers directly
 	// around Executor.InvokeNative, and production promptloop wires EvaluateNativeRules
 	// into ToolContext.Effects so project rules govern reached native operations.
 	Name: "native-effects-through-invoke-native-and-rule-evaluator",

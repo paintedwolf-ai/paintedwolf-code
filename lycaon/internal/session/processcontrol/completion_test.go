@@ -568,3 +568,16 @@ func TestCommandCompletionPresentationClaimsAcrossWaitWatchAndKick(t *testing.T)
 		t.Fatalf("expected admitted receipt attached with 0 pending matches: %+v", viewAdmitted)
 	}
 }
+
+// A completion whose record cannot be stored still reaches the waiting session.
+func TestUnstoredCompletionWakesItsWait(t *testing.T) {
+	f := &completionFixture{waiting: true}
+	service := newCompletionFixtureService(t, f)
+	service.SetLoop(f, f)
+	_, err := service.database.ExecContext(t.Context(), `ALTER TABLE command_completions RENAME TO command_completions_unwritable`)
+	testutil.FailErr(t, "make completions unwritable", err)
+	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{SessionID: "session", Handle: "handle", OriginTool: "command", RunID: "run", FinishedAt: time.Now()})
+	if len(f.wakes) != 1 {
+		t.Fatalf("wakes = %v", f.wakes)
+	}
+}

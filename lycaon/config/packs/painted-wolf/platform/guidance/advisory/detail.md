@@ -1,0 +1,1 @@
+{% if complete %}Full{% else %}Partial{% endif %} detail: {% if path %}{{ path }}{% if handle %} (or recall handle:{{ handle }}){% endif %}{% elif short %}recall handle:{{ handle }}{% else %}recall(query="handle:{{ handle }}"){% endif %}.

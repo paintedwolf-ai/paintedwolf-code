@@ -185,8 +185,8 @@ func TestHistoricalCommandFormToolBoundary(t *testing.T) {
 		if got := toolcontract.ProgramResultProvenanceTool(name); got != want {
 			t.Errorf("ProgramResultProvenanceTool(%q) = %v, want %v", name, got, want)
 		}
-		if want && (toolcontract.CommandFormTool(name) || toolcontract.IsCommandOperation(name)) {
-			t.Errorf("%q: retired prior command-form tool must not be active CommandFormTool or IsCommandOperation", name)
+		if want && toolcontract.IsCommandOperation(name) {
+			t.Errorf("%q: a retired command-form tool is still a command operation", name)
 		}
 	}
 

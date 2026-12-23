@@ -155,7 +155,7 @@ func TestPublishIdempotentCollisionFreeAndPersistedAcrossRestart(t *testing.T) {
 	// Simulate process restart: delete derived file, open fresh manager on same DB.
 	testutil.FailErr(t, "delete derived view", os.Remove(abs))
 	restarted := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
-	testutil.FailErr(t, "ensure views after restart", restarted.EnsureSessionViews(t.Context(), f.sessionID, f.outputDir))
+	restoreAllFiles(t, restarted, f)
 
 	restoredBytes, err := os.ReadFile(abs)
 	testutil.FailErr(t, "read restored view", err)
@@ -303,8 +303,8 @@ func TestRecoverPendingMaterializesUnmaterializedViewsAtStartup(t *testing.T) {
 	// Simulate crash between DB commit and materialization.
 	abs := filepath.Join(f.outputDir, filepath.FromSlash(view.RelPath))
 	testutil.FailErr(t, "remove derived file", os.Remove(abs))
-	_, err = f.sqlDB.ExecContext(t.Context(), `UPDATE session_output_views SET materialized = 0 WHERE host_id = ?`, view.HostID)
-	testutil.FailErr(t, "reset materialized flag", err)
+	_, err = f.sqlDB.ExecContext(t.Context(), `UPDATE session_output_views SET placement = 'pending' WHERE host_id = ?`, view.HostID)
+	testutil.FailErr(t, "reset placement", err)
 
 	restarted := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
 	testutil.FailErr(t, "recover pending views", restarted.RecoverPending(t.Context(), func(_ context.Context, sid string) (string, error) {
@@ -402,9 +402,9 @@ func TestPublishFailureRetryAndConcurrentRepeatLeaveNoOrphan(t *testing.T) {
 			t.Fatalf("concurrent retries diverged: %+v vs %+v", v, first)
 		}
 	}
-	testutil.FailErr(t, "count bindings after retry", f.sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM session_output_views WHERE session_id = ? AND occurrence_key = ? AND materialized = 1`, f.sessionID, req.OccurrenceKey).Scan(&rows))
+	testutil.FailErr(t, "count bindings after retry", f.sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM session_output_views WHERE session_id = ? AND occurrence_key = ? AND placement = 'present'`, f.sessionID, req.OccurrenceKey).Scan(&rows))
 	if rows != 1 {
-		t.Fatalf("expected 1 materialized binding, got %d", rows)
+		t.Fatalf("expected 1 present binding, got %d", rows)
 	}
 
 	// Session deletion cascades session_output_views, releasing blob pins, and

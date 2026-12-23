@@ -556,6 +556,12 @@ func FindExpandedRetiredVariable(ctx context.Context, source string, retired map
 	return findRetiredInStatements(parsed.plan.Statements, source, retired)
 }
 
+// ExpandsVariable reports whether source expands the shell variable name.
+func ExpandsVariable(ctx context.Context, source, name string) bool {
+	_, _, found := FindExpandedRetiredVariable(ctx, source, map[string]struct{}{name: {}})
+	return found
+}
+
 func findRetiredInStatements(stmts []Statement, source string, retired map[string]struct{}) (string, string, bool) {
 	for _, stmt := range stmts {
 		if name, ref, ok := findRetiredInStatement(stmt, source, retired); ok {

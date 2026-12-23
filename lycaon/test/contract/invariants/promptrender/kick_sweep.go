@@ -469,7 +469,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"tokens":                       4200,
 		"spend_under_cent":             true,
 		"latest_message_seq":           4,
-		"worker_result":                map[string]any{"result_handle": "res-1", "acknowledge_call": workerroster.AcknowledgeCall("res-1"), "changed": []string{"a.go", "b.go"}, "changed_omitted": 1, "not_applied": []string{"c.go", "d.go"}},
+		"worker_result":                map[string]any{"result_handle": "res-1", "acknowledge_call": workerroster.AcknowledgeCall("res-1"), "changed": []string{"a.go", "b.go"}, "changed_omitted": 1},
 		"worker_digest":                "2 files updated",
 		"evidence_digest":              "[read#1] a.go:1",
 		"last_worker_decision_request": map[string]any{"worker": "impl-1", "options": []string{"opt-a", "opt-b"}},

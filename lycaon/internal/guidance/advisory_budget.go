@@ -21,7 +21,7 @@ const (
 	MaxCombinedOptionalPostInvokeWarnBytes = 1200
 
 	// MaxSourceNavigationNoteBytes is the lower UTF-8 byte ceiling for optional
-	// source navigation notes (CT04).
+	// source navigation notes.
 	MaxSourceNavigationNoteBytes = 240
 
 	// MaxAdvisoryDetailRetentionBytes caps each retained overflow advisory detail
@@ -193,85 +193,75 @@ func unsafeInlineRune(r rune) bool {
 	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
-// FormatBoundedList renders up to maxShown whole sanitized items with a
-// truthful count suffix. It never splits an item name and never fabricates a
-// total when complete is false.
-func FormatBoundedList(items []string, total int, complete bool, maxShown int) string {
-	if maxShown < 0 {
-		maxShown = 0
-	}
-	shownCount := len(items)
-	if shownCount > maxShown {
-		shownCount = maxShown
-	}
-	shown := make([]string, 0, shownCount)
-	for i := 0; i < shownCount; i++ {
-		shown = append(shown, SanitizeInlineDisplayToken(items[i]))
-	}
-	if !complete {
-		if len(shown) == 0 {
-			return "multiple items (incomplete coverage)"
-		}
-		return strings.Join(shown, ", ") + " (+more; incomplete coverage)"
-	}
-	knownTotal := total
-	if knownTotal < len(items) {
-		knownTotal = len(items)
-	}
-	if len(shown) == knownTotal && len(shown) > 0 {
-		return strings.Join(shown, ", ")
-	}
-	if len(shown) == 0 {
-		if knownTotal == 1 {
-			return "1 item"
-		}
-		return fmt.Sprintf("%d items", knownTotal)
-	}
-	omitted := knownTotal - len(shown)
-	return fmt.Sprintf("%s (+%d more of %d)", strings.Join(shown, ", "), omitted, knownTotal)
+// AdvisoryItems is the list an advisory names. Total is the known count and
+// Complete reports whether the producer saw every item.
+type AdvisoryItems struct {
+	Names    []string
+	Total    int
+	Complete bool
 }
 
-const retentionCapNotice = "\n[detail capped at retention limit; partial coverage]"
-const retentionExceedNotice = "[detail exceeds retention limit; partial coverage]"
+// known is the count the list can vouch for.
+func (l AdvisoryItems) known() int { return max(l.Total, len(l.Names)) }
 
-// BoundRetentionDetail caps retained overflow detail at maxBytes UTF-8 bytes
-// on whole-line boundaries, never splitting a name or multibyte rune.
+// RenderAdvisoryItems renders summary with up to maxShown whole names and the
+// count of the rest. It never splits a name.
+func RenderAdvisoryItems(ctx context.Context, summary string, list AdvisoryItems, maxShown int) (string, error) {
+	shown := make([]string, 0, len(list.Names))
+	for _, name := range list.Names[:min(len(list.Names), max(maxShown, 0))] {
+		shown = append(shown, SanitizeInlineDisplayToken(name))
+	}
+	return RenderGuidance(ctx, "advisory/items", map[string]any{
+		"summary": summary, "shown": strings.Join(shown, ", "), "complete": list.Complete,
+		"total": list.known(), "more": list.known() - len(shown),
+	})
+}
+
+// AdvisoryDocument is the whole advisory kept for a later read.
+type AdvisoryDocument struct {
+	Code, Tool, Revision, Occurrence, Body string
+	Items                                  AdvisoryItems
+}
+
+// RenderAdvisoryDocument renders the document stored behind a shortened advisory.
+func RenderAdvisoryDocument(ctx context.Context, doc AdvisoryDocument) (string, error) {
+	items := make([]string, 0, len(doc.Items.Names))
+	for _, name := range doc.Items.Names {
+		items = append(items, SanitizeInlineDisplayToken(name))
+	}
+	return RenderGuidance(ctx, "advisory/document", map[string]any{
+		"code": doc.Code, "tool": doc.Tool, "revision": doc.Revision, "occurrence": doc.Occurrence,
+		"body": strings.TrimSpace(doc.Body), "items": items, "complete": doc.Items.Complete,
+		"total": doc.Items.known(), "more": doc.Items.known() - len(items),
+	})
+}
+
+// StaticPolicyMessage returns a policy's authored message when it carries no
+// observed value, and "" otherwise.
+func StaticPolicyMessage(code string) string {
+	cfg, err := LoadHintConfigStock()
+	if err != nil {
+		return ""
+	}
+	message := strings.TrimSpace(cfg.HintCodes[code].Message)
+	if strings.Contains(message, "{{") || strings.Contains(message, "{%") {
+		return ""
+	}
+	return message
+}
+
+// BoundRetentionDetail keeps the leading whole lines of fullText that fit
+// maxBytes and reports whether that is all of it.
 func BoundRetentionDetail(fullText string, maxBytes int) (string, bool) {
 	if maxBytes <= 0 || len(fullText) <= maxBytes {
 		return fullText, true
 	}
-	budget := maxBytes - len(retentionCapNotice)
-	if budget <= 0 {
-		if len(retentionExceedNotice) <= maxBytes {
-			return retentionExceedNotice, false
-		}
+	// A line ending exactly at maxBytes leaves its newline just past it.
+	end := strings.LastIndexByte(fullText[:maxBytes+1], '\n')
+	if end < 0 {
 		return "", false
 	}
-	lines := strings.Split(fullText, "\n")
-	var b strings.Builder
-	kept := 0
-	for _, line := range lines {
-		sep := 0
-		if kept > 0 {
-			sep = 1
-		}
-		if b.Len()+sep+len(line) > budget {
-			break
-		}
-		if sep > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(line)
-		kept++
-	}
-	if kept == 0 {
-		if len(retentionExceedNotice) <= maxBytes {
-			return retentionExceedNotice, false
-		}
-		return "", false
-	}
-	b.WriteString(retentionCapNotice)
-	return b.String(), false
+	return fullText[:end], false
 }
 
 // AdvisoryDeliveryMeta binds an optional post-invoke warning delivery to the

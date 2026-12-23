@@ -45,23 +45,6 @@ func runGuidanceAndUtilityRenders(
 		}
 	}
 
-	// RenderWithReader templates: survey/*-specifics and editor/*, once per
-	// distinct reader.
-	for _, idx := range distinctReaderIndexes(len(cReps), func(i int) prompts.Reader { return cReps[i].auth.Reader }) {
-		cr := cReps[idx]
-		for _, ref := range []string{"survey/grep-specifics", "survey/find-specifics", "survey/read-specifics", "survey/jq-specifics"} {
-			if !cr.auth.Reader.Held()["command"] {
-				continue
-			}
-			out, err := gr.RenderWithReader(ctx, cr.auth.Reader, ref, nil)
-			if err != nil {
-				return err
-			}
-			sum.InjectAndGuidanceCount++
-			viols := checkClaimsOnce(s, ref+" ("+cr.state.ID+")", out, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
-			sum.Violations = append(sum.Violations, viols...)
-		}
-	}
 	if err := renderEditorActionPrompts(ctx, s, gr, wReps, sum); err != nil {
 		return err
 	}
@@ -433,17 +416,20 @@ func renderStructuralGuidanceVariants(
 		{"source-nav/area", map[string]any{"options": []map[string]any{{"counts": true, "separator": true, "alternate": "other"}, {}}, "dir": "pkg", "truncated": true, "files": 2, "dirs": 3, "reach": true, "external": 2, "ambiguous": true, "pointer": "selected"}},
 		{"source-nav/area", map[string]any{"options": []map[string]any{{"guides": "doc.md", "separator": true}, {}}, "dir": "pkg", "reach": true, "indexing": true}},
 		{"source-nav/area", map[string]any{"options": []map[string]any{{}}, "dir": "pkg", "reach": true, "external": 1, "complete": true}},
-		{"survey/grep-empty-structural", map[string]any{"files_parsed": 0}},
-		{"survey/grep-empty-structural", map[string]any{"files_parsed": 5}},
-		{"survey/grep-empty-text", map[string]any{"files_searched": 0}},
-		{"survey/grep-empty-text", map[string]any{"files_searched": 8, "operators": "||"}},
-		{"survey/grep-empty-text", map[string]any{"files_searched": 8}},
-		{"survey/grep-scope-dense", map[string]any{"file_count": 42, "count": 100}},
-		{"survey/grep-scope-dense", map[string]any{"file_count": 0, "count": 10}},
-		{"survey/jq-zoom", map[string]any{"bytes": 8000}},
 		{"utility/catalog-discovery", map[string]any{"total": 0, "has_more": false}},
 		{"utility/catalog-discovery", map[string]any{"total": 5, "has_more": true}},
 		{"utility/catalog-discovery", map[string]any{"total": 3, "has_more": false}},
+		{"advisory/document", map[string]any{"code": "C", "tool": "command", "revision": "r1", "occurrence": "o1", "body": "text", "items": []string{"a.go", "b.go"}, "complete": true, "total": 5, "more": 3}},
+		{"advisory/document", map[string]any{"code": "C", "body": "text", "items": []string{"a.go"}, "complete": false, "total": 1, "more": 0}},
+		{"advisory/items", map[string]any{"summary": "Stopped", "shown": "a.go, b.go", "complete": true, "total": 5, "more": 3}},
+		{"advisory/items", map[string]any{"summary": "Stopped", "shown": "a.go", "complete": false, "total": 1, "more": 0}},
+		{"advisory/items", map[string]any{"summary": "Stopped", "complete": false, "total": 1, "more": 1}},
+		{"advisory/items", map[string]any{"summary": "Stopped", "complete": true, "total": 1, "more": 1}},
+		{"advisory/items", map[string]any{"summary": "Stopped", "complete": true, "total": 5, "more": 5}},
+		{"peer-rejection", map[string]any{"path_missing": true, "path": "a.go"}},
+		{"peer-rejection", map[string]any{"path_missing": true}},
+		{"peer-rejection", map[string]any{"path_outside": true}},
+		{"peer-rejection", map[string]any{"repeated_call": true}},
 		{"utility/source-remove-permanent", map[string]any{"files": 1, "recovery_known": false, "recovery_bytes": 0, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 50, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 100, "content_bytes": 100}},

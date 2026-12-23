@@ -29,11 +29,6 @@ func TestRoundsCarryOnlyTheirOwnInstructions(t *testing.T) {
 	testutil.FailErr(t, "queue instruction", err)
 	f.settle(t, "job-1", "")
 
-	missed, err := f.store.NotApplied(t.Context(), f.coord, w.WorkerID, 1)
-	testutil.FailErr(t, "not applied", err)
-	if len(missed) != 1 || missed[0].Body != "check the encoder too" {
-		t.Fatalf("not applied = %+v", missed)
-	}
 	page, err := f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 0, workerrecords.MaxPageMessages, workerrecords.MaxHistoryPageBytes)
 	testutil.FailErr(t, "page between rounds", err)
 	if len(page.Messages) != 0 {
@@ -55,11 +50,6 @@ func TestRoundsCarryOnlyTheirOwnInstructions(t *testing.T) {
 	}
 	testutil.FailErr(t, "commit", f.store.CommitPage(t.Context(), child, w.WorkerID, 0, page.ID))
 	f.settle(t, "job-2", "")
-	missed, err = f.store.NotApplied(t.Context(), f.coord, w.WorkerID, 2)
-	testutil.FailErr(t, "round 2 not applied", err)
-	if len(missed) != 0 {
-		t.Fatalf("delivered instruction reported not applied: %+v", missed)
-	}
 }
 
 // A brief or agent change commits with the round, and the child session's

@@ -461,7 +461,6 @@ var titleKeys = map[string][]string{
 var fallbackTitleKeys = []string{"path", "file", "file_path", "command", "pattern", "query", "name_glob", "blueprint_path", "recipe", "url", "ref", "message", "to_agent", "tools", "paths", "refs"}
 var waitConditionPriority = []string{
 	"process_done",
-	"output_idle",
 	"http_ready",
 	"port_ready",
 	"overlay_promote_pending",
@@ -471,7 +470,6 @@ var waitConditionPriority = []string{
 }
 var waitConditionLabels = map[string]string{
 	"process_done":            "Waiting for a command to finish",
-	"output_idle":             "Waiting for command output to settle",
 	"http_ready":              "Waiting for a service",
 	"port_ready":              "Waiting for a port",
 	"overlay_promote_pending": "Waiting to combine results",

@@ -492,7 +492,7 @@ func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture)
 	}
 }
 
-func TestBR09OrchestrationAllowsReadsAndRefusesProgramWrites(t *testing.T) {
+func TestOrchestrationAllowsReadsAndRefusesProgramWrites(t *testing.T) {
 	f := newAskComposedFixture(t)
 	f.askMode = false
 	f.sessionMode = api.SessionModeAgent

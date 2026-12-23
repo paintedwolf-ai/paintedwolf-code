@@ -1,8 +1,7 @@
-// Package portablepython composes the Portable Python vertical production
-// path: verified WASI image discovery and compilation (PY02), manifest-backed
-// catalog and read-only pip inventory (PY01), per-invocation workspace overlay
-// and clean-success settlement (PY03), and admission, host-mediated HTTP, and
-// static preview dispatch (PY04).
+// Package portablepython runs Portable Python: it finds, verifies and compiles
+// the WASI image, serves the package catalog and pip inventory from its
+// manifest, gives each run a workspace overlay that settles on success, and
+// admits runs, their host-mediated HTTP and static previews.
 package portablepython
 
 import (
@@ -646,7 +645,6 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	// Apply production default limits whenever any limit field is unset.
 	limits := applyDefaultLimits(req.Limits)
 
-	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
 	store, rootSpecs := buildDocumentStore(req)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 		ExecutionID:    execID,

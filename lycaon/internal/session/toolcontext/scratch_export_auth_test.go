@@ -57,11 +57,6 @@ func TestServiceScratchExportAccessorAndAuthorizeScratchWrite(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	var nilSvc *Service
-	if nilSvc.ScratchExport() != nil {
-		t.Fatal("nil Service.ScratchExport must return nil")
-	}
-
 	folders := scratch.New(t.TempDir())
 	folders.BindNames(stubScratchNames{})
 	execMgr := &execution.Lifetime{}

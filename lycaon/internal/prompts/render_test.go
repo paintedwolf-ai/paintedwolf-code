@@ -89,7 +89,6 @@ func TestModelFacingRenderEntryPointsRequireReader(t *testing.T) {
 			"coordinator-iterations-low", "coordinator-spend-runway-low",
 			"utility/command-output-omitted", "compaction/continuation-record",
 			"recall/body-missing", "enrich/overlay-rebase-conflict",
-			"survey/grep-specifics",
 		} {
 			if _, err := gr.Render(ctx, ref, nil); err == nil {
 				t.Fatalf("GuidanceRenderer.Render accepted non-structural ref %q without Reader or toolreach.Request", ref)
@@ -137,9 +136,9 @@ func TestModelFacingRenderEntryPointsRequireReader(t *testing.T) {
 
 		// An actionable instruction in a partial a structural fragment includes fails the render.
 		seededEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-		testutil.FailErr(t, "register seeded structural guidance", seededEngine.Register("guidance/survey/jq-zoom.md", "Count {{ count }}. {% include \"partials/seeded-action.md\" %}"))
+		testutil.FailErr(t, "register seeded structural guidance", seededEngine.Register("guidance/source-nav/read.md", "Count {{ count }}. {% include \"partials/seeded-action.md\" %}"))
 		testutil.FailErr(t, "register seeded partial", seededEngine.Register("partials/seeded-action.md", "Inspect with (sed -n '1,10p' {{ path }})."))
-		if _, err := prompts.NewGuidanceRenderer(seededEngine).Render(ctx, "survey/jq-zoom", map[string]any{"count": 3}); err == nil {
+		if _, err := prompts.NewGuidanceRenderer(seededEngine).Render(ctx, "source-nav/read", map[string]any{"count": 3}); err == nil {
 			t.Fatal("GuidanceRenderer.Render accepted seeded transitive actionable partial in structural fragment")
 		}
 	})

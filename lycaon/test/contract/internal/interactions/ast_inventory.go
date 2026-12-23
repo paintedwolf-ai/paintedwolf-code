@@ -369,7 +369,7 @@ func emitActionsFromText(
 		}
 	}
 	for _, t := range toolvocab.ToolsIn(names, text) {
-		if names.KnownName(t) && !toolcontract.CommandFormTool(t) && !actions[t] {
+		if names.KnownName(t) && !actions[t] {
 			actions[t] = true
 		}
 	}

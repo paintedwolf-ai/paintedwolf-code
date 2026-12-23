@@ -15,8 +15,8 @@ import (
 )
 
 // For every tool in the stock catalog:
-//   - a call passed as a plain string in template inputs is rejected as
-//     "neither authored whole nor host-built";
+//   - a call passed as a plain string in template inputs is rejected
+//     as unsourced;
 //   - a plain string rendered alongside an unrelated matching sealed ToolCall
 //     under an unused key is still rejected;
 //   - a plain string rendered in the taken branch when a matching sealed
@@ -54,7 +54,7 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 	runTemplate := func(t *testing.T, tmpl *pongo2.Template, values map[string]any) []string {
 		t.Helper()
 		tracker := hoststate.NewCoverageTracker()
-		audit := newRenderedCallAudit(nil, s.Names.KnownName, stockCallSchemas(s))
+		audit := newRenderedCallAudit(s.Names.KnownName, stockCallSchemas(s))
 		tracker.ObserveOutputs(audit.observe)
 		ctx := tracker.TemplateRecordingContext(t.Context())
 		restore := tracker.Install()
@@ -73,20 +73,20 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 
 		// Negative: plain string spliced into template inputs must be reported.
 		gotPlain := runTemplate(t, tpl, map[string]any{"call": sealed.String()})
-		if len(gotPlain) != 1 || !strings.Contains(gotPlain[0], "neither authored whole nor host-built") {
-			t.Errorf("tool %s plain string: violations = %v, want single 'neither authored whole nor host-built'", tool, gotPlain)
+		if len(gotPlain) != 1 || !strings.HasPrefix(gotPlain[0], callUnsourced) {
+			t.Errorf("tool %s plain string: violations = %v, want one unsourced call", tool, gotPlain)
 		}
 
 		// Negative: unrelated matching sealed ToolCall under an unused key must not credit a plain string.
 		gotUnused := runTemplate(t, tpl, map[string]any{"call": sealed.String(), "unused_sealed": sealed})
-		if len(gotUnused) != 1 || !strings.Contains(gotUnused[0], "neither authored whole nor host-built") {
-			t.Errorf("tool %s unused sealed key: violations = %v, want single 'neither authored whole nor host-built'", tool, gotUnused)
+		if len(gotUnused) != 1 || !strings.HasPrefix(gotUnused[0], callUnsourced) {
+			t.Errorf("tool %s unused sealed key: violations = %v, want one unsourced call", tool, gotUnused)
 		}
 
 		// Negative: matching sealed ToolCall in an unselected branch must not credit a plain string.
 		gotUnselected := runTemplate(t, branchTpl, map[string]any{"use_sealed": false, "sealed": sealed, "plain": sealed.String()})
-		if len(gotUnselected) != 1 || !strings.Contains(gotUnselected[0], "neither authored whole nor host-built") {
-			t.Errorf("tool %s unselected branch: violations = %v, want single 'neither authored whole nor host-built'", tool, gotUnselected)
+		if len(gotUnselected) != 1 || !strings.HasPrefix(gotUnselected[0], callUnsourced) {
+			t.Errorf("tool %s unselected branch: violations = %v, want one unsourced call", tool, gotUnselected)
 		}
 
 		// Negative: matching ComposedSpans suppressed by template guard (cause == what) must not credit plain what.
@@ -94,8 +94,8 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 			"what":  sealed.String(),
 			"cause": pongoplain.ComposedSpans(sealed.String(), pongoplain.EmittedValue{Start: 0, End: len(sealed.String()), Value: sealed}),
 		})
-		if len(gotSuppressed) != 1 || !strings.Contains(gotSuppressed[0], "neither authored whole nor host-built") {
-			t.Errorf("tool %s suppressed composed field: violations = %v, want single 'neither authored whole nor host-built'", tool, gotSuppressed)
+		if len(gotSuppressed) != 1 || !strings.HasPrefix(gotSuppressed[0], callUnsourced) {
+			t.Errorf("tool %s suppressed composed field: violations = %v, want one unsourced call", tool, gotSuppressed)
 		}
 
 		// Negative: comparison/filter in condition does not credit plain emission.
@@ -104,20 +104,20 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 			"plain":  sealed.String(),
 			"upper":  strings.ToUpper(sealed.String()),
 		})
-		if len(gotCompare) != 1 || !strings.Contains(gotCompare[0], "neither authored whole nor host-built") {
-			t.Errorf("tool %s comparison/filter without emission: violations = %v, want single 'neither authored whole nor host-built'", tool, gotCompare)
+		if len(gotCompare) != 1 || !strings.HasPrefix(gotCompare[0], callUnsourced) {
+			t.Errorf("tool %s comparison/filter without emission: violations = %v, want one unsourced call", tool, gotCompare)
 		}
 
-		// Negative (Decision 957): default filter selecting a literal does not credit sealed fallback.
+		// Negative: default filter selecting a literal does not credit sealed fallback.
 		gotDefaultLit := runTemplate(t, defaultLitTpl, map[string]any{"sealed": sealed, "plain": sealed.String()})
-		if len(gotDefaultLit) != 1 || !strings.Contains(gotDefaultLit[0], "neither authored whole nor host-built") {
-			t.Errorf("tool %s default literal with sealed fallback: violations = %v, want single 'neither authored whole nor host-built'", tool, gotDefaultLit)
+		if len(gotDefaultLit) != 1 || !strings.HasPrefix(gotDefaultLit[0], callUnsourced) {
+			t.Errorf("tool %s default literal with sealed fallback: violations = %v, want one unsourced call", tool, gotDefaultLit)
 		}
 
-		// Negative (Decision 957): chained default filters selecting an intermediate winner do not credit sealed fallback.
+		// Negative: chained default filters selecting an intermediate winner do not credit sealed fallback.
 		gotChained := runTemplate(t, chainedDefaultTpl, map[string]any{"empty": "", "winner": "present", "sealed": sealed, "plain": sealed.String()})
-		if len(gotChained) != 1 || !strings.Contains(gotChained[0], "neither authored whole nor host-built") {
-			t.Errorf("tool %s chained default with sealed fallback: violations = %v, want single 'neither authored whole nor host-built'", tool, gotChained)
+		if len(gotChained) != 1 || !strings.HasPrefix(gotChained[0], callUnsourced) {
+			t.Errorf("tool %s chained default with sealed fallback: violations = %v, want one unsourced call", tool, gotChained)
 		}
 
 		// Positive: default filter actually selecting the sealed value is accepted.
@@ -138,8 +138,8 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 		// Shapes never bypass call validation when the span parses as a tool call.
 		invalidCallAsShape := hostsyntax.NewCallShape(tool + `(undeclared_audit_probe_arg="x")`)
 		gotInvalidShape := runTemplate(t, tpl, map[string]any{"call": invalidCallAsShape})
-		if len(gotInvalidShape) != 1 || !strings.Contains(gotInvalidShape[0], "host-built call is rejected") {
-			t.Errorf("tool %s CallShape with parseable invalid call: violations = %v, want 'host-built call is rejected'", tool, gotInvalidShape)
+		if len(gotInvalidShape) != 1 || !strings.HasPrefix(gotInvalidShape[0], hostCallRejected) {
+			t.Errorf("tool %s CallShape with parseable invalid call: violations = %v, want one rejected host call", tool, gotInvalidShape)
 		}
 
 		// A CallShape whose span the call parser classifies as an outline is accepted.
@@ -150,7 +150,7 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 	}
 }
 
-// Decision 965: provenance credit is strictly per-occurrence (never reused
+// Provenance credit is strictly per-occurrence (never reused
 // across separate occurrences in the same render, including across composed
 // fields), while valid repeated host emissions are accepted.
 func TestRenderedCallAuditPerOccurrenceProvenance(t *testing.T) {
@@ -170,7 +170,7 @@ func TestRenderedCallAuditPerOccurrenceProvenance(t *testing.T) {
 	runTemplate := func(t *testing.T, tmpl *pongo2.Template, values map[string]any) []string {
 		t.Helper()
 		tracker := hoststate.NewCoverageTracker()
-		audit := newRenderedCallAudit(nil, s.Names.KnownName, stockCallSchemas(s))
+		audit := newRenderedCallAudit(s.Names.KnownName, stockCallSchemas(s))
 		tracker.ObserveOutputs(audit.observe)
 		ctx := tracker.TemplateRecordingContext(t.Context())
 		restore := tracker.Install()
@@ -190,12 +190,12 @@ func TestRenderedCallAuditPerOccurrenceProvenance(t *testing.T) {
 
 		// Mixed origins in either order: one sealed emission must not credit a plain duplicate.
 		gotSealedFirst := runTemplate(t, pairTpl, map[string]any{"first": sealed, "second": plain})
-		if len(gotSealedFirst) != 1 || !strings.Contains(gotSealedFirst[0], "neither authored whole nor host-built") {
-			t.Errorf("tool %s {{ sealed }} {{ plain }}: violations = %v, want single 'neither authored whole nor host-built'", tool, gotSealedFirst)
+		if len(gotSealedFirst) != 1 || !strings.HasPrefix(gotSealedFirst[0], callUnsourced) {
+			t.Errorf("tool %s {{ sealed }} {{ plain }}: violations = %v, want one unsourced call", tool, gotSealedFirst)
 		}
 		gotPlainFirst := runTemplate(t, pairTpl, map[string]any{"first": plain, "second": sealed})
-		if len(gotPlainFirst) != 1 || !strings.Contains(gotPlainFirst[0], "neither authored whole nor host-built") {
-			t.Errorf("tool %s {{ plain }} {{ sealed }}: violations = %v, want single 'neither authored whole nor host-built'", tool, gotPlainFirst)
+		if len(gotPlainFirst) != 1 || !strings.HasPrefix(gotPlainFirst[0], callUnsourced) {
+			t.Errorf("tool %s {{ plain }} {{ sealed }}: violations = %v, want one unsourced call", tool, gotPlainFirst)
 		}
 
 		// Valid repeated host emissions are accepted.
@@ -208,22 +208,22 @@ func TestRenderedCallAuditPerOccurrenceProvenance(t *testing.T) {
 			plain+" "+plain,
 			pongoplain.EmittedValue{Start: 0, End: len(plain), Value: sealed},
 		)
-		if got := runTemplate(t, singleTpl, map[string]any{"body": compSealedFirst}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
-			t.Errorf("tool %s composed sealed+plain: violations = %v, want single 'neither authored whole nor host-built'", tool, got)
+		if got := runTemplate(t, singleTpl, map[string]any{"body": compSealedFirst}); len(got) != 1 || !strings.HasPrefix(got[0], callUnsourced) {
+			t.Errorf("tool %s composed sealed+plain: violations = %v, want one unsourced call", tool, got)
 		}
 		compPlainFirst := pongoplain.ComposedSpans(
 			plain+" "+plain,
 			pongoplain.EmittedValue{Start: len(plain) + 1, End: len(plain)*2 + 1, Value: sealed},
 		)
-		if got := runTemplate(t, singleTpl, map[string]any{"body": compPlainFirst}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
-			t.Errorf("tool %s composed plain+sealed: violations = %v, want single 'neither authored whole nor host-built'", tool, got)
+		if got := runTemplate(t, singleTpl, map[string]any{"body": compPlainFirst}); len(got) != 1 || !strings.HasPrefix(got[0], callUnsourced) {
+			t.Errorf("tool %s composed plain+sealed: violations = %v, want one unsourced call", tool, got)
 		}
 		compOnly := pongoplain.ComposedSpans(plain, pongoplain.EmittedValue{Start: 0, End: len(plain), Value: sealed})
-		if got := runTemplate(t, pairTpl, map[string]any{"first": compOnly, "second": plain}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
-			t.Errorf("tool %s composed field + plain field: violations = %v, want single 'neither authored whole nor host-built'", tool, got)
+		if got := runTemplate(t, pairTpl, map[string]any{"first": compOnly, "second": plain}); len(got) != 1 || !strings.HasPrefix(got[0], callUnsourced) {
+			t.Errorf("tool %s composed field + plain field: violations = %v, want one unsourced call", tool, got)
 		}
-		if got := runTemplate(t, pairTpl, map[string]any{"first": plain, "second": compOnly}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
-			t.Errorf("tool %s plain field + composed field: violations = %v, want single 'neither authored whole nor host-built'", tool, got)
+		if got := runTemplate(t, pairTpl, map[string]any{"first": plain, "second": compOnly}); len(got) != 1 || !strings.HasPrefix(got[0], callUnsourced) {
+			t.Errorf("tool %s plain field + composed field: violations = %v, want one unsourced call", tool, got)
 		}
 
 		// Valid repeated composed emissions are accepted.
@@ -241,25 +241,15 @@ func TestRenderedCallAuditPerOccurrenceProvenance(t *testing.T) {
 	}
 }
 
-// TestRenderedCallAuditNoGlobalTextPoolOrNeighborCredit proves Item 43 and Item 45:
-//   - a fixture or unrelated template unit can never credit a dynamic call;
-//   - an authored call in the same template never credits an adjacent identical
-//     plain dynamic call (even when mixing authored, host-built, and untrusted
-//     identical fragments in one render, including repeated calls);
-//   - missing or divergent observation (Observed=false) fails closed explicitly.
-func TestRenderedCallAuditNoGlobalTextPoolOrNeighborCredit(t *testing.T) {
+// Credit belongs to one occurrence: an authored or host-built call beside an
+// identical plain dynamic call never credits it, and a render without a usable
+// observation is a violation.
+func TestRenderedCallAuditGivesNoCreditToNeighbors(t *testing.T) {
 	s, err := LoadStock(t.Context())
 	testutil.FailErr(t, "LoadStock", err)
 	schemas := stockCallSchemas(s)
 	sealed := hostsyntax.NewToolCall("recall", map[string]any{"query": "handle:1"}, false)
 	plain := sealed.String()
-
-	// Even when the audit is constructed with unrelated templates and fixture units
-	// containing the exact same call text, a dynamic plain interpolation is rejected.
-	unrelatedUnits := []authoredUnit{
-		{path: "other.md", text: "See " + plain, fixture: false},
-		{path: "rule.yaml", text: plain, fixture: true},
-	}
 
 	run := func(t *testing.T, src string, vars map[string]any) []string {
 		t.Helper()
@@ -267,7 +257,7 @@ func TestRenderedCallAuditNoGlobalTextPoolOrNeighborCredit(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Compile(%q): %v", src, err)
 		}
-		audit := newRenderedCallAudit(unrelatedUnits, s.Names.KnownName, schemas)
+		audit := newRenderedCallAudit(s.Names.KnownName, schemas)
 		tracker := hoststate.NewCoverageTracker()
 		tracker.ObserveOutputs(audit.observe)
 		restore := tracker.Install()
@@ -278,15 +268,10 @@ func TestRenderedCallAuditNoGlobalTextPoolOrNeighborCredit(t *testing.T) {
 		return audit.violations()
 	}
 
-	// Dynamic plain call alone must NOT be credited by unrelatedUnits/fixtures.
-	if got := run(t, "{{ plain }}", map[string]any{"plain": plain}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
-		t.Fatalf("dynamic plain with unrelated/fixture units: violations = %v, want rejection", got)
-	}
-
 	// Authored literal + sealed host + untrusted plain of the EXACT same call in one render:
 	// authored and sealed pass, untrusted plain fails.
 	mixedTpl := "Authored " + plain + " Host {{ sealed }} RepeatedHost {{ sealed }} Untrusted {{ plain }}"
-	if got := run(t, mixedTpl, map[string]any{"sealed": sealed, "plain": plain}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
+	if got := run(t, mixedTpl, map[string]any{"sealed": sealed, "plain": plain}); len(got) != 1 || !strings.HasPrefix(got[0], callUnsourced) {
 		t.Fatalf("mixed authored+host+untrusted render: violations = %v, want single rejection for untrusted occurrence", got)
 	}
 
@@ -296,15 +281,15 @@ func TestRenderedCallAuditNoGlobalTextPoolOrNeighborCredit(t *testing.T) {
 		t.Fatalf("clean authored+repeated host render: violations = %v, want none", got)
 	}
 
-	// Missing / divergent observation (Item 45) must fail closed explicitly.
-	audit := newRenderedCallAudit(nil, s.Names.KnownName, schemas)
+	// A missing or divergent observation is reported.
+	audit := newRenderedCallAudit(s.Names.KnownName, schemas)
 	audit.observe("test.md", plain, pongoplain.OutputObservation{Observed: false, ObserveErr: "observer output diverged"})
-	if got := audit.violations(); len(got) != 1 || !strings.Contains(got[0], "output observation failed") {
+	if got := audit.violations(); len(got) != 1 || !strings.HasPrefix(got[0], callUnobserved) {
 		t.Fatalf("Observed=false violations = %v, want explicit observation failure", got)
 	}
 }
 
-// TestRenderedCallAuditRejectsUnspannedCopyAndSplitCalls proves that:
+// The audit rejects calls that no single source produced:
 //   - unknown, restored, or transformed policy copy rendered without spans
 //     never gains static or executable credit for a call it contains;
 //   - a call split across static and dynamic template fragments is rejected
@@ -322,7 +307,7 @@ func TestRenderedCallAuditRejectsUnspannedCopyAndSplitCalls(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Compile(%q): %v", src, err)
 		}
-		audit := newRenderedCallAudit(nil, s.Names.KnownName, schemas)
+		audit := newRenderedCallAudit(s.Names.KnownName, schemas)
 		tracker := hoststate.NewCoverageTracker()
 		tracker.ObserveOutputs(audit.observe)
 		restore := tracker.Install()
@@ -336,16 +321,16 @@ func TestRenderedCallAuditRejectsUnspannedCopyAndSplitCalls(t *testing.T) {
 	// Unknown/restored/transformed copy passed as plain strings (no spans)
 	// into reject-style templates must never gain static or executable credit.
 	rejectLike := "Blocked: {{ what }}\nFix: {{ fix }}"
-	if got := run(t, rejectLike, map[string]any{"what": "Restored failure", "fix": "Run " + plain}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
+	if got := run(t, rejectLike, map[string]any{"what": "Restored failure", "fix": "Run " + plain}); len(got) != 1 || !strings.HasPrefix(got[0], callUnsourced) {
 		t.Fatalf("unspanned restored/transformed copy: violations = %v, want rejection", got)
 	}
 
 	// A call split across static and dynamic fragments (partial overlap with
 	// DynamicSpans) must never gain static or executable credit.
-	if got := run(t, "`recall(query={{ arg }})`", map[string]any{"arg": `"handle:1"`}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
+	if got := run(t, "`recall(query={{ arg }})`", map[string]any{"arg": `"handle:1"`}); len(got) != 1 || !strings.HasPrefix(got[0], callUnsourced) {
 		t.Fatalf("split static+dynamic call (arg): violations = %v, want rejection", got)
 	}
-	if got := run(t, "`recall({{ rest }}`", map[string]any{"rest": `query="handle:1")`}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
+	if got := run(t, "`recall({{ rest }}`", map[string]any{"rest": `query="handle:1")`}); len(got) != 1 || !strings.HasPrefix(got[0], callUnsourced) {
 		t.Fatalf("split static+dynamic call (rest): violations = %v, want rejection", got)
 	}
 }

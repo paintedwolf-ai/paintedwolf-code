@@ -124,8 +124,6 @@ func invocationDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) string { return gc.Invocation.Tool }),
 		bindScalar(KeyToolArgs, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) map[string]any { return mapOrEmpty(gc.Invocation.ToolArgs) }),
-		bindScalar(KeyPatternParseOk, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.PatternParseOK }),
 		bindScalar(KeyArgValidationErrors, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) []string { return strList(gc.Invocation.ArgValidationErrors) }),
 		bindScalar(KeyArgValidationReason, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -153,13 +151,6 @@ func invocationDomainBindings() []domainFactBinding {
 					return false, false
 				}
 				return gc.Invocation.PythonOutsideReadRoute == PythonOutsideReadRouteCommand, true
-			}),
-		bindOptionalScalar(KeyPythonOutsideRouteRead, srcDeriv, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
-			func(gc *GuardContext) (bool, bool) {
-				if !gc.Invocation.PythonOutsideReadRoute.Valid() {
-					return false, false
-				}
-				return gc.Invocation.PythonOutsideReadRoute == PythonOutsideReadRouteRead, true
 			}),
 		bindScalar(KeyNativeOperation, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Invocation.NativeOperation }),

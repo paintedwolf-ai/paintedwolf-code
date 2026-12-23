@@ -124,6 +124,10 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, dir) != nil {
 		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEACCES
 	}
+	if lstatErr != nil {
+		// Admission may have put the file in place.
+		linfo, lstatErr = os.Lstat(abs)
+	}
 	if lstatErr == nil {
 		dev, ino, backingID, atime := statBackingMeta(linfo)
 		if linfo.IsDir() {

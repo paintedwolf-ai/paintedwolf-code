@@ -304,7 +304,7 @@ func mapWaitTriggerToCacheRefresh(tr WaitTrigger) cacherefresh.WaitTriggerKind {
 	switch tr {
 	case WaitTriggerProgramDone:
 		return cacherefresh.TriggerSessionProgram
-	case WaitTriggerProcessDone, WaitTriggerOutputIdle:
+	case WaitTriggerProcessDone:
 		return cacherefresh.TriggerLocalProcess
 	case WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle:
 		return cacherefresh.TriggerWorkerCompletion

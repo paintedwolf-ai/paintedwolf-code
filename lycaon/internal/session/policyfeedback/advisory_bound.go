@@ -3,7 +3,6 @@ package policyfeedback
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
@@ -59,8 +58,6 @@ type boundedWarnOutcome struct {
 	overflow    bool
 	retention   advisoryRetentionResult
 }
-
-const screeningUnavailableSummary = "Advisory details withheld while secret screening is unavailable."
 
 func (m *Service) boundOptionalPostInvokeWarn(
 	ctx context.Context,
@@ -153,11 +150,13 @@ func (m *Service) failClosedScreeningOutcome(
 	if decision.Rule != "" {
 		safeDetails[oar.PolicyRuleDetailKey] = decision.Rule
 	}
-	if ceiling <= 0 {
+	// Only the authored message is free of observed content.
+	message := guidance.StaticPolicyMessage(decision.Code.String())
+	if ceiling <= 0 || message == "" {
 		return boundedWarnOutcome{details: safeDetails, hasOrig: hasOrig, origSubject: origSubject, omitted: true, overflow: true, retention: ret}
 	}
 	fixed, err := guidance.RenderPolicyCopy(ctx, decision.Code.String(), string(decision.Effect), map[string]string{
-		"what": screeningUnavailableSummary,
+		"what": message,
 	}, nil)
 	if err != nil || fixed == "" || len(fixed) > ceiling || !utf8.ValidString(fixed) {
 		return boundedWarnOutcome{details: safeDetails, hasOrig: hasOrig, origSubject: origSubject, omitted: true, overflow: true, retention: ret}
@@ -248,7 +247,15 @@ func (m *Service) retainAdvisoryOverflow(
 	if m == nil || m.retention.ScreenText == nil {
 		return advisoryRetentionResult{complete: false, unavailableReason: "screening_unavailable"}
 	}
-	fullDetail, producerComplete := buildAdvisoryDetailDocument(decision, fullRender, meta)
+	list := extractAdvisoryList(decision.Code, decision.Data)
+	fullDetail, renderErr := guidance.RenderAdvisoryDocument(ctx, guidance.AdvisoryDocument{
+		Code: decision.Code.String(), Tool: meta.ToolName, Revision: meta.Revision, Occurrence: meta.OccurrenceKey,
+		Body: fullRender, Items: list,
+	})
+	if renderErr != nil {
+		slog.WarnContext(ctx, "advisory document render failed", "code", decision.Code, "session_id", meta.SessionID, "error", renderErr)
+		return advisoryRetentionResult{complete: false, unavailableReason: "unavailable"}
+	}
 	screened, screenErr := m.retention.ScreenText(ctx, meta.SessionID, fullDetail)
 	if screenErr != nil {
 		slog.WarnContext(ctx, "advisory overflow screening failed closed", "code", decision.Code, "session_id", meta.SessionID, "error", screenErr)
@@ -259,7 +266,10 @@ func (m *Service) retainAdvisoryOverflow(
 		maxBytes = m.retention.MaxRetentionBytes
 	}
 	retained, withinLimit := guidance.BoundRetentionDetail(screened, maxBytes)
-	complete := producerComplete && withinLimit
+	if retained == "" {
+		return advisoryRetentionResult{complete: false, unavailableReason: "unavailable"}
+	}
+	complete := list.Complete && withinLimit
 
 	res := advisoryRetentionResult{complete: complete}
 	if m.retention.OutputViews != nil && strings.TrimSpace(m.retention.DataDir) != "" &&
@@ -337,38 +347,6 @@ func advisoryOccurrenceKey(meta guidance.AdvisoryDeliveryMeta, code string) stri
 	return "advisory:" + base + ":" + strings.TrimSpace(code)
 }
 
-func buildAdvisoryDetailDocument(decision *oar.Decision, fullRender string, meta guidance.AdvisoryDeliveryMeta) (string, bool) {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Advisory: %s\n", decision.Code)
-	if meta.ToolName != "" {
-		fmt.Fprintf(&b, "Tool: %s\n", meta.ToolName)
-	}
-	if meta.Revision != "" {
-		fmt.Fprintf(&b, "Revision: %s\n", meta.Revision)
-	}
-	if meta.OccurrenceKey != "" {
-		fmt.Fprintf(&b, "Occurrence: %s\n", meta.OccurrenceKey)
-	}
-	b.WriteString("\n")
-	b.WriteString(strings.TrimSpace(fullRender))
-
-	list, complete := extractAdvisoryList(decision.Code, decision.Data)
-	if len(list.items) > 0 {
-		b.WriteString("\n\nItems:\n")
-		for _, item := range list.items {
-			b.WriteString("- ")
-			b.WriteString(guidance.SanitizeInlineDisplayToken(item))
-			b.WriteByte('\n')
-		}
-		if !complete {
-			b.WriteString("(incomplete coverage: producer hit collection bound)\n")
-		} else if list.total > len(list.items) {
-			fmt.Fprintf(&b, "(%d total items; %d retained)\n", list.total, len(list.items))
-		}
-	}
-	return strings.TrimRight(b.String(), "\n"), complete
-}
-
 func attachAdvisoryRetentionDetails(details map[string]any, ret advisoryRetentionResult) map[string]any {
 	out := maps.Clone(details)
 	if out == nil {
@@ -387,50 +365,36 @@ func attachAdvisoryRetentionDetails(details map[string]any, ret advisoryRetentio
 	return out
 }
 
-type advisoryListInfo struct {
-	items []string
-	total int
-}
-
 // extractAdvisoryList decodes producer-specific list items, totals, and
 // completeness flags from Decision.Data. It cannot be derived from the OAR
-// policy catalog because each producer uses a distinct fact shape (string
-// slices, semicolon-delimited strings, or place maps with separate total and
-// omitted keys) that requires_facts does not describe.
-func extractAdvisoryList(code policycode.Code, data map[string]any) (advisoryListInfo, bool) {
+// policy catalog because each producer names its list, total and
+// completeness facts differently, which requires_facts does not describe.
+func extractAdvisoryList(code policycode.Code, data map[string]any) guidance.AdvisoryItems {
 	if data == nil {
-		return advisoryListInfo{}, true
+		return guidance.AdvisoryItems{Complete: true}
 	}
 	switch code {
 	case policycode.GrepStoppedFiles:
 		items := stringSliceFromAny(data["grep_stopped_inputs"])
 		total := intFromAny(data["grep_stopped_count"], len(items))
 		complete := boolFromAny(data["grep_stopped_inputs_complete"]) && len(items) >= total
-		return advisoryListInfo{items: items, total: total}, complete
+		return guidance.AdvisoryItems{Names: items, Total: total, Complete: complete}
 	case policycode.OptionalProtectedReadWithheld:
 		items := stringSliceFromAny(data["paths"])
 		complete := boolFromAny(data["optional_read_paths_complete"])
-		return advisoryListInfo{items: items, total: len(items)}, complete
+		return guidance.AdvisoryItems{Names: items, Total: len(items), Complete: complete}
 	case policycode.SyntaxCheckOverridden:
 		items := stringSliceFromAny(data["paths"])
 		total := intFromAny(data["paths_total"], len(items))
 		complete := boolFromAny(data["paths_complete"]) && len(items) >= total
-		return advisoryListInfo{items: items, total: total}, complete
+		return guidance.AdvisoryItems{Names: items, Total: total, Complete: complete}
 	case policycode.EditorconfigMismatch:
-		if _, hasStructured := data["editorconfig_entries"]; hasStructured {
-			items := stringSliceFromAny(data["editorconfig_entries"])
-			total := intFromAny(data["editorconfig_entries_total"], len(items))
-			complete := boolFromAny(data["editorconfig_entries_complete"]) && len(items) >= total
-			return advisoryListInfo{items: items, total: total}, complete
-		}
-		// Legacy display-only editorconfig_lines carries joined prose without
-		// item boundaries; treat it as opaque rather than splitting on "; ".
-		if raw, _ := data["editorconfig_lines"].(string); raw != "" {
-			return advisoryListInfo{}, false
-		}
-		return advisoryListInfo{}, true
+		items := stringSliceFromAny(data["editorconfig_entries"])
+		total := intFromAny(data["editorconfig_entries_total"], len(items))
+		complete := boolFromAny(data["editorconfig_entries_complete"]) && len(items) >= total
+		return guidance.AdvisoryItems{Names: items, Total: total, Complete: complete}
 	default:
-		return advisoryListInfo{}, true
+		return guidance.AdvisoryItems{Complete: true}
 	}
 }
 
@@ -445,7 +409,7 @@ func renderBoundedAdvisory(
 	if screenInline == nil {
 		return "", false
 	}
-	longPtr, shortPtr := buildAdvisoryPointers(reach, ret)
+	longPtr, shortPtr := renderAdvisoryPointers(ctx, reach, ret)
 	renderCopy := func(copyMap map[string]string) (string, bool) {
 		renderCtx := ctx
 		if len(decision.EmittedCopyValues) > 0 {
@@ -494,7 +458,7 @@ func renderBoundedAdvisory(
 		{"instead", "why", "fix"},
 		{"instead", "why", "fix", "cause"},
 	}
-	list, complete := extractAdvisoryList(decision.Code, decision.Data)
+	list := extractAdvisoryList(decision.Code, decision.Data)
 	shortWhat := conciseSummaryWhat(decision)
 
 	tryWithPointer := func(ptr string) (string, bool) {
@@ -512,12 +476,16 @@ func renderBoundedAdvisory(
 			}
 		}
 		// Stage 2: Bounded producer list shrink (whole sanitized names only).
-		if len(list.items) > 0 {
+		if len(list.Names) > 0 {
 			for _, k := range []int{8, 4, 2, 1, 0} {
-				if k > len(list.items) {
+				if k > len(list.Names) {
 					continue
 				}
-				candidate := map[string]string{"what": boundedListSummaryWhat(decision, list, complete, k)}
+				what, err := guidance.RenderAdvisoryItems(ctx, strings.TrimRight(shortWhat, ". "), list, k)
+				if err != nil {
+					return "", false
+				}
+				candidate := map[string]string{"what": what}
 				if ptr != "" {
 					candidate["instead"] = ptr
 				}
@@ -552,45 +520,35 @@ func canRecallHandle(reach toolreach.Request) bool {
 	return reach.Known() && reach.Status("recall") == toolreach.Callable && reach.AcceptsField("recall", "query")
 }
 
-func buildAdvisoryPointers(reach toolreach.Request, ret advisoryRetentionResult) (longPtr, shortPtr string) {
-	canReadFile := reach.CanReadOutputFile()
-	canRecall := canRecallHandle(reach)
-
-	prefix := "Full detail"
-	if !ret.complete {
-		prefix = "Partial detail"
-	}
-	hasFile := canReadFile && ret.outputPath != ""
-	hasRecall := canRecall && ret.evidenceHandle != ""
-
+// renderAdvisoryPointers names the location the reader can open for the whole
+// advisory, in a long and a short form; both are empty when there is none.
+func renderAdvisoryPointers(ctx context.Context, reach toolreach.Request, ret advisoryRetentionResult) (longPtr, shortPtr string) {
+	hasFile := reach.CanReadOutputFile() && ret.outputPath != ""
+	hasRecall := canRecallHandle(reach) && ret.evidenceHandle != ""
+	facts := map[string]any{}
 	switch {
-	case hasFile && hasRecall && ret.recallComplete:
-		longPtr = fmt.Sprintf("%s: %s (or recall handle:%s).", prefix, ret.outputPath, ret.evidenceHandle)
-		shortPtr = fmt.Sprintf("%s: %s.", prefix, ret.outputPath)
 	case hasFile:
-		longPtr = fmt.Sprintf("%s: %s.", prefix, ret.outputPath)
-		shortPtr = longPtr
+		facts["path"], facts["complete"] = ret.outputPath, ret.complete
 	case hasRecall:
-		recallPrefix := "Full detail"
-		if !ret.recallComplete {
-			recallPrefix = "Partial detail"
-		}
-		longPtr = fmt.Sprintf(`%s: recall(query="handle:%s").`, recallPrefix, ret.evidenceHandle)
-		shortPtr = fmt.Sprintf("%s: recall handle:%s.", recallPrefix, ret.evidenceHandle)
-	case ret.unavailableReason == "quota_exceeded":
-		longPtr = "Full detail unavailable (session output quota exceeded)."
-		shortPtr = "Detail unavailable (quota)."
-	case ret.unavailableReason != "":
-		longPtr = "Full detail unavailable."
-		shortPtr = longPtr
+		facts["handle"], facts["complete"] = ret.evidenceHandle, ret.recallComplete
+	default:
+		return "", ""
 	}
-	return longPtr, shortPtr
-}
-
-func boundedListSummaryWhat(decision *oar.Decision, list advisoryListInfo, complete bool, maxShown int) string {
-	formatted := guidance.FormatBoundedList(list.items, list.total, complete, maxShown)
-	msg := conciseSummaryWhat(decision)
-	return fmt.Sprintf("%s: %s.", strings.TrimRight(msg, ". "), formatted)
+	render := func() string {
+		text, err := guidance.RenderGuidanceWithReach(ctx, reach, "advisory/detail", facts)
+		if err != nil {
+			slog.WarnContext(ctx, "advisory location render failed", "error", err)
+			return ""
+		}
+		return text
+	}
+	facts["short"] = true
+	shortPtr = render()
+	facts["short"] = false
+	if hasFile && hasRecall && ret.recallComplete {
+		facts["handle"] = ret.evidenceHandle
+	}
+	return render(), shortPtr
 }
 
 func conciseSummaryWhat(decision *oar.Decision) string {

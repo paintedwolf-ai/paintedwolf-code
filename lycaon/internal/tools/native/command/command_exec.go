@@ -168,6 +168,14 @@ func runCommandForeground(
 	if err := runner.ValidateStages(ctx, stages); err != nil {
 		return RunOutcome{}, err
 	}
+	// A promoted job outlives this call, and its output files with it.
+	ctx, outputFiles := projectpaths.WithOutputFiles(ctx)
+	started := false
+	defer func() {
+		if !started {
+			outputFiles.Close()
+		}
+	}()
 	bound, err := bindCommandForegroundConfine(ctx, tctx, extraWriteRoots, nil, cmdKey, toolName, confineJob)
 	if err != nil {
 		return RunOutcome{}, err
@@ -229,6 +237,8 @@ func runCommandForeground(
 		bound.close(ctx)
 		return RunOutcome{}, nameCatalogAlternates(commandStartError(err), tctx.Host.ExecutableAlternates)
 	}
+	started = true
+	registry.Lifecycle.OnExit(tctx.Identity.SessionID, handle, outputFiles.Close)
 	registry.Lifecycle.OnExit(tctx.Identity.SessionID, handle, releaseHistory)
 	if directIPApplied {
 		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
@@ -450,6 +460,9 @@ func bindCommandForegroundConfine(
 	confineJob bool,
 ) (commandForegroundConfine, error) {
 	bound := commandForegroundConfine{}
+	if err := projectpaths.HoldOutputForLaunch(ctx, tctx, cmdKey); err != nil {
+		return bound, err
+	}
 	if confineJob {
 		// One confinement result feeds execution and approval facts.
 		confReq, tr := tools.ConfineRequestForSpawn(ctx, tctx, extraWriteRoots)

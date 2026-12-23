@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // GlobFiles is pathname expansion's view of one invocation's logical paths.
@@ -134,15 +135,19 @@ func globOperand(path string) string {
 	return path
 }
 
-// globRefusal keeps cancellation and resource limits; any other refusal means
+// globRefusal keeps cancellation, resource limits and an output folder that
+// cannot be shown complete; any other refusal means
 // the walk observes nothing at that path, and the literal word reaches the
 // operation's own path authority.
 func globRefusal(err error) error {
 	var pathErr *PathError
+	reject := toolrejection.AsToolReject(err)
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
+	case reject != nil && reject.Code == policycode.CommandOutputReadUnavailable:
 		return err
 	case errors.As(err, &pathErr) && pathErr.Code == policycode.CommandLimitExceeded:
 		return err

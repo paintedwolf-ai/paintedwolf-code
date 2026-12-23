@@ -50,7 +50,7 @@ var oarPathCopyCodes = []string{
 	"SANDBOX_CONTROL_PLANE_DENIED",
 }
 
-// AC-WR06-01: every path-related OAR code renders its scenarios with the
+// Every path-related OAR code renders its scenarios with the
 // attached_folders the host actually emits for a session whose active root is
 // not the primary root, and no rendered copy contains an attached-root host
 // path or the retired `label → /abs/path` folder form.

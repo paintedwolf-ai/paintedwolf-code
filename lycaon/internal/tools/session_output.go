@@ -7,9 +7,14 @@ import (
 
 var ErrSessionOutputUnavailable = errors.New("session output is unavailable")
 
-// SessionOutputViewRepairer verifies and repairs read-only views under a
-// session's @output directory at native-read and pre-launch boundaries.
-type SessionOutputViewRepairer interface {
+// SessionOutputViews keeps the read-only files under a session's @output
+// directory in step with their stored copies.
+type SessionOutputViews interface {
+	// VerifyAndRepairView makes one file readable, bringing it back if needed.
 	VerifyAndRepairView(ctx context.Context, sessionID, outputDir, relPath string) error
+	// EnsureSessionViews withdraws what the session may no longer read.
 	EnsureSessionViews(ctx context.Context, sessionID, outputDir string) error
+	// HoldSessionFiles brings every file back and keeps all until release,
+	// which the caller owns even when an error is returned.
+	HoldSessionFiles(ctx context.Context, sessionID, outputDir string) (release func(), err error)
 }

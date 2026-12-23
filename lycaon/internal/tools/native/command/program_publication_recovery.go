@@ -2,30 +2,22 @@ package command
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"io"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/scratch"
 )
 
-// commandOutputRecovery owns command stream view recovery, verification, and
-// bounded unchanged-file stat caching across a ProgramRuntime.
+// commandOutputRecovery puts back damaged or missing command output files for a
+// ProgramRuntime.
 type commandOutputRecovery struct {
-	mu      sync.Mutex
-	cache   *scratch.BoundedStatCache
-	hashes  atomic.Int64
-	repairs atomic.Int64
+	once     sync.Once
+	verified *scratch.VerifiedFiles
 }
 
 // RecoverProgramPublications replays sealed output publication after restart.
@@ -51,16 +43,7 @@ func (r *ProgramRuntime) EnsureCommandOutputViews(ctx context.Context, sessionID
 	return r.outputRecovery.ensureViews(ctx, r, sessionID, outputDir)
 }
 
-// CommandOutputRepairStats returns the cumulative digest-hash and repair counts
-// observed by this ProgramRuntime (for bounded-work verification).
-func (r *ProgramRuntime) CommandOutputRepairStats() (hashes, repairs int64) {
-	if r == nil {
-		return 0, 0
-	}
-	return r.outputRecovery.hashes.Load(), r.outputRecovery.repairs.Load()
-}
-
-// ForgetCommandOutputCache retires cached stat entries for sessionID on session disposal.
+// ForgetCommandOutputCache drops what is known about the files of a deleted session.
 func (r *ProgramRuntime) ForgetCommandOutputCache(sessionID string) {
 	if r == nil {
 		return
@@ -168,28 +151,25 @@ func (c *commandOutputRecovery) ensureViews(ctx context.Context, r *ProgramRunti
 }
 
 func (c *commandOutputRecovery) forgetSession(sessionID string) {
-	c.mu.Lock()
-	cache := c.cache
-	c.mu.Unlock()
-	cache.ForgetSession(sessionID)
+	c.verifiedFiles().ForgetSession(sessionID)
 }
 
-func (c *commandOutputRecovery) statCache() *scratch.BoundedStatCache {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.cache == nil {
-		c.cache = scratch.NewBoundedStatCache()
-	}
-	return c.cache
+func (c *commandOutputRecovery) verifiedFiles() *scratch.VerifiedFiles {
+	c.once.Do(func() { c.verified = scratch.NewVerifiedFiles() })
+	return c.verified
 }
 
-func (c *commandOutputRecovery) verifyAndRepairFile(ctx context.Context, r *ProgramRuntime, sessionID, outputDir string, file invocation.ProgramOutputPublicationFile, alwaysVerifyDigest bool) error {
+func (c *commandOutputRecovery) verifyAndRepairFile(ctx context.Context, r *ProgramRuntime, sessionID, outputDir string, file invocation.ProgramOutputPublicationFile, reread bool) error {
 	output := scratch.CommandOutput{ProgramID: file.ProgramID, ExecutionID: file.ExecutionID, Stream: file.Stream}
 	rel, err := output.Path()
 	if err != nil {
 		return err
 	}
-	if file.Blob.ID != "" && c.verifyCanonicalFile(sessionID, outputDir, rel, file, alwaysVerifyDigest) {
+	stored := scratch.StoredFile{
+		SessionID: sessionID, OutputDir: outputDir, Rel: rel,
+		Content: file.Blob.ID, Size: file.Blob.Size, Matches: file.Blob.MatchesContentDigest,
+	}
+	if file.Blob.ID != "" && c.verifiedFiles().Intact(stored, reread) {
 		return nil
 	}
 	outputs, err := r.sessionOutputs(ctx, sessionID)
@@ -199,42 +179,8 @@ func (c *commandOutputRecovery) verifyAndRepairFile(ctx context.Context, r *Prog
 	if err := c.publish(ctx, outputs, sessionID, outputDir, output, file.Reference); err != nil {
 		return err
 	}
-	c.repairs.Add(1)
-	// Do not enroll the repaired file unverified; clear any stale entry so the
-	// next clean launch verifies its canonical digest before caching.
-	c.statCache().Delete(sessionID, rel)
+	c.verifiedFiles().Forget(sessionID, rel)
 	return nil
-}
-
-// verifyCanonicalFile opens rel under outputDir without following links at any
-// component, verifies regular-file mode/size/parent-identity against the open
-// descriptor, and hashes that exact descriptor on cache miss.
-func (c *commandOutputRecovery) verifyCanonicalFile(sessionID, outputDir, rel string, file invocation.ProgramOutputPublicationFile, alwaysVerifyDigest bool) bool {
-	root, err := fseffect.OpenReadRoot(outputDir)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = root.Close() }()
-	f, parentID, err := root.OpenCanonicalFile(rel)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o444 || info.Size() != file.Blob.Size {
-		return false
-	}
-	cacheKey := file.Blob.ID + "|" + parentID
-	if !alwaysVerifyDigest && c.statCache().Matches(sessionID, rel, cacheKey, info) {
-		return true
-	}
-	c.hashes.Add(1)
-	digest, err := hashOpenedFileSHA256(f)
-	if err != nil || !file.Blob.MatchesContentDigest(digest) {
-		return false
-	}
-	c.statCache().Record(sessionID, rel, cacheKey, info)
-	return true
 }
 
 func parseCommandOutputRel(rel string) (scratch.CommandOutput, bool) {
@@ -274,12 +220,4 @@ func parseCommandOutputRel(rel string) (scratch.CommandOutput, bool) {
 		return scratch.CommandOutput{}, false
 	}
 	return out, true
-}
-
-func hashOpenedFileSHA256(f *os.File) (string, error) {
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }

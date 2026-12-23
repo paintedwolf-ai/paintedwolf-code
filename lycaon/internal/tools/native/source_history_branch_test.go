@@ -114,7 +114,7 @@ func assertEffectActors(t *testing.T, page branchScopePage, rows int, actor stri
 }
 
 func TestSourceHistoryBranchScope(t *testing.T) {
-	t.Run("AC-BR-01 coordinator pages skip interleaved worker effects", func(t *testing.T) {
+	t.Run("coordinator pages skip interleaved worker effects", func(t *testing.T) {
 		f := newBranchScopeFixture(t)
 		f.interleave(30)
 		first := f.history(f.tc, 20, 0)
@@ -129,7 +129,7 @@ func TestSourceHistoryBranchScope(t *testing.T) {
 		}
 	})
 
-	t.Run("AC-BR-02 worker-only effects give an empty page with no cursor", func(t *testing.T) {
+	t.Run("worker-only effects give an empty page with no cursor", func(t *testing.T) {
 		f := newBranchScopeFixture(t)
 		content := []byte("tracked\n")
 		_, err := f.ledger.TrackFile(t.Context(), sourceledger.TrackInput{
@@ -146,7 +146,7 @@ func TestSourceHistoryBranchScope(t *testing.T) {
 		}
 	})
 
-	t.Run("AC-BR-03 worker leg sees only its own effects", func(t *testing.T) {
+	t.Run("worker leg sees only its own effects", func(t *testing.T) {
 		f := newBranchScopeFixture(t)
 		f.interleave(5)
 		page := f.history(f.workerContext(), 20, 0)

@@ -1705,7 +1705,8 @@ type SessionOutputViews struct {
 	RetainedBytes  int64  `json:"retained_bytes"`
 	OriginalBytes  int64  `json:"original_bytes"`
 	Origin         string `json:"origin"`
-	Materialized   int64  `json:"materialized"`
+	Placement      string `json:"placement"`
+	PlacedAt       string `json:"placed_at"`
 	CreatedAt      string `json:"created_at"`
 }
 

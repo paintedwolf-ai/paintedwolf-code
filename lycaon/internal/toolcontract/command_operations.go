@@ -47,40 +47,19 @@ func CommandOperations() ([]string, error) {
 	return out, nil
 }
 
-// CommandFormTool reports whether a callable tool runs through its command form.
-func CommandFormTool(name string) bool {
-	tools, err := commandFormTools()
-	return err == nil && tools[name]
-}
-
-var commandFormTools = sync.OnceValues(func() (map[string]bool, error) {
-	catalog, err := ReadOnlyLanguageV1()
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]bool{}
-	for _, disposition := range catalog.Tools {
-		if disposition.Disposition == DispositionToolAndCommandForm {
-			out[disposition.Tool] = true
-		}
-	}
-	return out, nil
-})
 
 // ProgramResultTool reports whether a tool's result is a command program outcome.
 func ProgramResultTool(name string) bool {
-	return IsClass(name, ClassProgramExecution) || CommandFormTool(name)
+	return IsClass(name, ClassProgramExecution)
 }
 
-// HistoricalCommandFormTool reports whether name is a retired tool whose
-// authoritative retirement record in schemas/agent-public-retirements.json
-// preserves a prior tool-and-command-form disposition (distinct from shipped
-// v1.0.2 releases, and distinct from routine RetiredToCommand tools that never
-// ran as command-form programs).
+// HistoricalCommandFormTool reports whether name is a retired tool whose calls
+// ran as command programs, as its retirement record states. Stored results of
+// those calls carry a program receipt.
 func HistoricalCommandFormTool(name string) bool {
 	r, ok := Retired(name)
 	return ok && r.PriorDisposition == DispositionToolAndCommandForm &&
-		RetiredToCommand(name) && !CommandFormTool(name) && !IsCommandOperation(name)
+		RetiredToCommand(name) && !IsCommandOperation(name)
 }
 
 // HistoricalPartialFileChange reports whether a recorded write came from a

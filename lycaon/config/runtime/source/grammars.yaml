@@ -1,7 +1,7 @@
 # Product support for registered tree-sitter grammars, by grammar name.
 #
-# structural_navigation: editor navigation, structural search and the
-#   STRUCTURAL_LANG_UNKNOWN roster offer the grammar.
+# structural_navigation: editor navigation and navigation notes offer the
+#   grammar.
 # embedded_scripts: the grammar's documents carry inline scripts, so an
 #   outline that finds only markup also runs the regex definition pass.
 # callable: the grammar expresses user-authored callables, so reach analysis

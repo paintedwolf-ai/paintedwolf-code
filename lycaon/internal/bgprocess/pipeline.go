@@ -247,7 +247,6 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 	} else if !proc.stopped || proc.reason == "" {
 		proc.reason = TerminationExited
 	}
-	r.jobs.pruneCompletedLocked(proc.SessionID)
 	delete(r.jobs.ports, proc.Handle)
 	delete(r.jobs.pids, proc.Handle)
 	r.jobs.pruneProjectCompletedLocked(proc.ProjectID)

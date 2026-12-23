@@ -12,7 +12,6 @@ type InvocationFacts struct {
 	Tool                            string
 	ToolArgs                        map[string]any
 	NativeOperation                 string
-	PatternParseOK                  bool
 	ArgValidationErrors             []string
 	ArgValidationReason             string
 	ArgValidationField              string

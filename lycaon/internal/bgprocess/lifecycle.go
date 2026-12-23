@@ -18,7 +18,10 @@ import (
 const processCloseTimeout = exec.TerminateGrace + exec.PipelineWaitDelay + 3*time.Second
 
 // Promote makes a job visible and publishes buffered output and any observed exit.
+// From here the job belongs to the session, so the caller's end no longer ends
+// the work for it.
 func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
+	ctx = context.WithoutCancel(ctx)
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil {
 		return err
@@ -98,7 +101,7 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 	refused := len(proc.confinementLocked().Refusals().Refusals) > 0
 	r.jobs.mu.Unlock()
 	if running && refused {
-		r.refusalObserved(context.WithoutCancel(ctx), proc)
+		r.refusalObserved(ctx, proc)
 	}
 	return nil
 }
@@ -430,6 +433,8 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	completion.Observation = stamped.Observation
 	completion.UnshownRefusals = max(0, len(stamped.Observation.Refusals.Refusals)-shown)
 	r.jobs.mu.Lock()
+	proc.terminalFilesSettled = true
+	r.jobs.pruneCompletedLocked(proc.SessionID)
 	proc.terminalUnshownRefusals = &completion.UnshownRefusals
 	if proc.stopResultReported && completion.UnshownRefusals == 0 {
 		completion.ExitObservation.Observe()

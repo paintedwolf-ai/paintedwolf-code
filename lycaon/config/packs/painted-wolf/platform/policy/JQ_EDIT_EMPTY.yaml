@@ -8,7 +8,7 @@ when: paintedwolf.operation in ["jq", "command"] && paintedwolf.rejection_code =
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq_edit
-message: jq_edit program produced no document
+message: yq -i produced no document
 what: The jq program produced no document for {{ paintedwolf.path }}; nothing was written.
 cause: The program emitted no value, for example through select, empty, or a failed optional path.
 why: Writing an empty result would erase the document rather than edit it.

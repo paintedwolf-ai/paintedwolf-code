@@ -107,14 +107,14 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 	}
 }
 
-type br09PythonSurfaceCase struct {
+type pythonSurfaceCase struct {
 	id              string
 	workersInFlight int
 	resultsPending  int
 	directReturns   bool
 }
 
-func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *testing.T) {
+func TestPythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *testing.T) {
 	ctx := t.Context()
 	var svc *portablepython.Service
 	if imageDir, err := portablepython.DiscoverImageDir(); err == nil {
@@ -143,39 +143,25 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 	surfCatalog, err := surfacecatalog.Load()
 	testutil.FailErr(t, "load surface catalog", err)
 
-	surfaces := []br09PythonSurfaceCase{
+	surfaces := []pythonSurfaceCase{
 		{surface.SurfaceImplementDispatch, 2, 0, true},
 		{surface.SurfaceImplementPark, 1, 0, true},
 		{surface.SurfaceImplementOverlayReview, 1, 1, true},
 	}
 
-	var receipt strings.Builder
-	receipt.WriteString("# BR09 Python Read-Only Authority & Typed Refusal Receipt\n\n")
-	if svc != nil {
-		receipt.WriteString("- Portable Python live guest execution: **ENABLED** (real WASI/native image)\n\n")
-	} else {
-		receipt.WriteString("- Portable Python live guest execution: **SKIPPED** (image not discovered on host; ProgramSurface + AdmissionObserver + OAR refusal verified)\n\n")
-	}
-
 	for _, sc := range surfaces {
 		t.Run(sc.id, func(t *testing.T) {
-			assertBR09PythonSurfaceReadOnlyAndRefusal(t, rt, surfCatalog, svc != nil, sc, &receipt)
+			assertPythonIsReadOnlyOnSurface(t, rt, surfCatalog, svc != nil, sc)
 		})
-	}
-
-	if receiptPath := strings.TrimSpace(os.Getenv("BR09_PYTHON_RECEIPT_PATH")); receiptPath != "" {
-		testutil.FailErr(t, "mkdir python receipt dir", os.MkdirAll(filepath.Dir(receiptPath), 0o755))
-		testutil.FailErr(t, "write python receipt", os.WriteFile(receiptPath, []byte(receipt.String()), 0o644))
 	}
 }
 
-func assertBR09PythonSurfaceReadOnlyAndRefusal(
+func assertPythonIsReadOnlyOnSurface(
 	t *testing.T,
 	rt *Runtime,
 	surfCatalog surfacecatalog.Catalog,
 	livePython bool,
-	sc br09PythonSurfaceCase,
-	receipt *strings.Builder,
+	sc pythonSurfaceCase,
 ) {
 	t.Helper()
 	ctx := t.Context()
@@ -212,9 +198,9 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 
 	baseTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
-			SessionID:  "sess-br09-py-" + sc.id,
+			SessionID:  "sess-py-" + sc.id,
 			Agent:      toolcontract.CoordinatorProfileID,
-			ToolCallID: "call-br09-py-" + sc.id,
+			ToolCallID: "call-py-" + sc.id,
 		},
 		Turn: tools.InvocationTurn{
 			TurnSurfaceID:     sc.id,
@@ -293,23 +279,16 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 		}
 	}
 
-	fmt.Fprintf(receipt, "## Surface `%s`\n\n", sc.id)
-	fmt.Fprintf(receipt, "- **Floor tools:** `%s`\n", strings.Join(floor, "`, `"))
-	fmt.Fprintf(receipt, "- **Command effects:** `%v`\n", spec.CommandEffects)
-	fmt.Fprintf(receipt, "- **Live facts:** `workers_in_flight=%d`, `results_pending=%d`, `direct_work_returns=%v`\n\n",
-		sc.workersInFlight, sc.resultsPending, sc.directReturns)
-
 	if livePython {
-		assertBR09LivePythonOnCoordinatingSurface(t, rt, sc.id, wsDir, baseTC, receipt)
+		assertLivePythonIsReadOnlyOnSurface(t, rt, sc.id, wsDir, baseTC)
 	}
 }
 
-func assertBR09LivePythonOnCoordinatingSurface(
+func assertLivePythonIsReadOnlyOnSurface(
 	t *testing.T,
 	rt *Runtime,
 	surfaceID, wsDir string,
 	baseTC tools.ToolContext,
-	receipt *strings.Builder,
 ) {
 	t.Helper()
 	ctx := t.Context()
@@ -326,7 +305,6 @@ func assertBR09LivePythonOnCoordinatingSurface(
 	if !readResp.CleanCompletion || !strings.Contains(readResp.Stdout, "fixture-read-only") {
 		t.Fatalf("%s read-only python unexpected response: %+v", surfaceID, readResp)
 	}
-	fmt.Fprintf(receipt, "### Read-only python (admitted)\n\n```\n%s\n```\n\n", strings.TrimSpace(readResp.Stdout))
 
 	// 2. Mutating python refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
 	mutTC := baseTC
@@ -343,7 +321,6 @@ func assertBR09LivePythonOnCoordinatingSurface(
 	if !strings.Contains(mutErr.Error(), "COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
 		t.Fatalf("%s mutating python error = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surfaceID, mutErr.Error())
 	}
-	fmt.Fprintf(receipt, "### Mutating python (refused)\n\n```text\n%s\n```\n\n", strings.TrimSpace(mutErr.Error()))
 
 	// 3. Network-egress python refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
 	egressTC := baseTC
@@ -357,5 +334,4 @@ func assertBR09LivePythonOnCoordinatingSurface(
 	if !strings.Contains(egressErr.Error(), "COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
 		t.Fatalf("%s egress python error = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surfaceID, egressErr.Error())
 	}
-	fmt.Fprintf(receipt, "### Network-egress python (refused)\n\n```text\n%s\n```\n\n", strings.TrimSpace(egressErr.Error()))
 }

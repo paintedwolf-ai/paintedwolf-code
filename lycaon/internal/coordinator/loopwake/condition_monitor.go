@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"net/netip"
 	"net/url"
@@ -30,12 +31,7 @@ func startConditionMonitor(ctx context.Context, loop *WaitSubscriptions, store *
 }
 
 func hasActiveCondition(conditions []awaitstore.Condition) bool {
-	return hasProbeCondition(conditions) || hasConditionKind(conditions, WaitTriggerOutputIdle)
-}
-
-func hasProbeCondition(conditions []awaitstore.Condition) bool {
-	return hasConditionKind(conditions, WaitTriggerHTTPReady) ||
-		hasConditionKind(conditions, WaitTriggerPortReady)
+	return hasConditionKind(conditions, WaitTriggerHTTPReady) || hasConditionKind(conditions, WaitTriggerPortReady)
 }
 
 func hasConditionKind(conditions []awaitstore.Condition, kind WaitTrigger) bool {
@@ -47,78 +43,20 @@ func hasConditionKind(conditions []awaitstore.Condition, kind WaitTrigger) bool 
 	return false
 }
 
-type dueConditionKinds struct {
-	probe   bool
-	process bool
-	idle    bool
-}
-
+// monitorConditions reads the wait's process state once and probes outside
+// servers until one answers. A completion published before the wait was armed is
+// found by that read; a later one wakes the wait itself, so nothing reads
+// process state again.
 func monitorConditions(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store, lease awaitstore.Lease) {
 	defer confine.ForgetEgressAction(lease.SessionID, lease.ToolCallID)
-	hasProbe := hasProbeCondition(lease.Conditions)
-	hasProcess := hasConditionKind(lease.Conditions, WaitTriggerProcessDone)
-	hasIdle := hasConditionKind(lease.Conditions, WaitTriggerOutputIdle)
-
-	now := loop.clock().Now()
-	probeDelay := conditionProbeStart
-	probeNextAt := now
-	processNextAt := now
-	idleNextAt := now
-
+	delay := conditionProbeStart
 	for {
-		now = loop.clock().Now()
-		due := dueConditionKinds{
-			probe:   hasProbe && !now.Before(probeNextAt),
-			process: hasProcess && !now.Before(processNextAt),
-			idle:    hasIdle && !now.Before(idleNextAt),
+		done, err := reconcileWaitConditions(ctx, loop, store, lease)
+		if err != nil {
+			slog.WarnContext(ctx, "wait condition check failed", "session_id", lease.SessionID, "lease_id", lease.ID, "error", err)
 		}
-		if reconcileWaitConditions(ctx, loop, store, lease, due) {
+		if done || err == nil && !hasActiveCondition(lease.Conditions) {
 			return
-		}
-		now = loop.clock().Now()
-		if due.probe {
-			probeNextAt = now.Add(probeDelay)
-			if probeDelay < conditionProbeMax {
-				probeDelay *= 2
-				if probeDelay > conditionProbeMax {
-					probeDelay = conditionProbeMax
-				}
-			}
-		}
-		if due.process {
-			processNextAt = now.Add(30 * time.Second)
-		}
-		if hasIdle {
-			if idleDelay, ok := nextOutputIdleDelay(loop, lease); ok {
-				idleNextAt = now.Add(idleDelay)
-			} else {
-				idleNextAt = now.Add(conditionProbeStart)
-			}
-		}
-
-		var nextWake time.Time
-		haveWake := false
-		consider := func(t time.Time) {
-			if !haveWake || t.Before(nextWake) {
-				nextWake = t
-				haveWake = true
-			}
-		}
-		if hasProbe {
-			consider(probeNextAt)
-		}
-		if hasProcess {
-			consider(processNextAt)
-		}
-		if hasIdle {
-			consider(idleNextAt)
-		}
-		delay := 30 * time.Second
-		if haveWake {
-			delay = nextWake.Sub(now)
-			if delay < 0 {
-				delay = 0
-			}
 		}
 		timerFired := make(chan struct{})
 		stopTimer := loop.clock().AfterFunc(delay, func() { close(timerFired) })
@@ -128,54 +66,43 @@ func monitorConditions(ctx context.Context, loop *WaitSubscriptions, store *awai
 			return
 		case <-timerFired:
 		}
+		if delay < conditionProbeMax {
+			delay *= 2
+			if delay > conditionProbeMax {
+				delay = conditionProbeMax
+			}
+		}
 	}
 }
 
-// Reconciliation stops only for a terminal lease or a completed settlement.
-// Store failures leave the host monitor alive for a later retry.
-func reconcileWaitConditions(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store, lease awaitstore.Lease, due dueConditionKinds) bool {
+// reconcileWaitConditions reports whether the wait has ended, settling it when a
+// condition already holds. An error means the store gave no answer.
+func reconcileWaitConditions(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store, lease awaitstore.Lease) (bool, error) {
 	if ctx.Err() != nil {
-		return true
+		return true, nil
 	}
 	active, ok, err := store.ForSession(ctx, lease.SessionID)
 	if err != nil {
-		return false
+		return false, err
 	}
 	if !ok || active.ID != lease.ID || waitDeadlineExpired(loop, lease) {
-		return true
+		return true, nil
 	}
 	for _, condition := range lease.Conditions {
-		var winner awaitstore.Condition
-		var terminal bool
-		switch condition.Kind {
-		case string(WaitTriggerHTTPReady), string(WaitTriggerPortReady):
-			if !due.probe {
-				continue
-			}
-			winner, terminal = conditionOutcome(ctx, lease, condition)
-		case string(WaitTriggerProcessDone):
-			if !due.process || len(condition.Handles) == 0 {
-				continue
-			}
+		winner, terminal := conditionOutcome(ctx, lease, condition)
+		if condition.Kind == string(WaitTriggerProcessDone) && len(condition.Handles) > 0 {
 			winner, terminal = loop.processConditionOutcome(ctx, lease.SessionID, condition)
-		case string(WaitTriggerOutputIdle):
-			if !due.idle || len(condition.Handles) != 1 {
-				continue
-			}
-			winner, terminal = loop.outputIdleConditionOutcome(lease.SessionID, condition)
-		default:
-			continue
 		}
 		if !terminal {
 			continue
 		}
 		if waitDeadlineExpired(loop, lease) {
-			return true
+			return true, nil
 		}
 		_, err := loop.resolveLease(ctx, store, lease, winner)
-		return err == nil
+		return err == nil, err
 	}
-	return false
+	return false, nil
 }
 
 func waitDeadlineExpired(loop *WaitSubscriptions, lease awaitstore.Lease) bool {
