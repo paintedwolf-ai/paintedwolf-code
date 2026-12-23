@@ -838,6 +838,7 @@
         "go"
       ],
       "workers": "shared",
+      "floor": 2,
       "continuable": true
     },
     "den:test": {
