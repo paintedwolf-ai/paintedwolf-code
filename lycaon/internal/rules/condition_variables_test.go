@@ -18,8 +18,12 @@ import (
 const conditionSources = "../conditions"
 
 // runVariables holds each run variable name the conditions look up, with a
-// value of the type they look it up as.
-type runVariables map[string]any
+// value of the type they look it up as. A name can be a value in one place and
+// hold other variables in another.
+type runVariables struct {
+	values  map[string]any
+	buckets map[string]bool
+}
 
 // namedVariables reads the names from the conditions' own lookups: every call
 // that passes a literal name to a function whose first parameter is the
@@ -45,7 +49,7 @@ func namedVariables(t *testing.T) runVariables {
 			}
 		}
 	}
-	names := runVariables{}
+	names := runVariables{values: map[string]any{}, buckets: map[string]bool{}}
 	for _, file := range files {
 		ast.Inspect(file, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
@@ -66,7 +70,7 @@ func namedVariables(t *testing.T) runVariables {
 			return true
 		})
 	}
-	if len(names) == 0 {
+	if len(names.values) == 0 {
 		t.Fatal("no variable lookups in the conditions")
 	}
 	return names
@@ -104,24 +108,30 @@ func lookedUpValue(fn *ast.FuncDecl) any {
 func (v runVariables) add(path string, value any) {
 	parts := strings.Split(path, ".")
 	for _, parent := range parts[:len(parts)-1] {
-		v[parent] = bucket{}
+		v.buckets[parent] = true
 	}
-	if last := parts[len(parts)-1]; v[last] != (bucket{}) {
-		v[last] = value
+	if last := parts[len(parts)-1]; value == (bucket{}) {
+		v.buckets[last] = true
+	} else {
+		v.values[last] = value
 	}
 }
 
 // sets returns the variables a condition is tried with: none, all, each alone,
 // and all but each. The condition, its argument and the phase name variables too.
 func (v runVariables) sets(id, phase string) []map[string]any {
-	named := maps.Clone(v)
+	named := runVariables{values: maps.Clone(v.values), buckets: v.buckets}
 	_, argument, _ := strings.Cut(id, ":")
 	for _, name := range []string{id, argument, phase} {
-		if name != "" && v[name] == nil {
-			named[name] = true
+		if name != "" && v.values[name] == nil && !v.buckets[name] {
+			named.values[name] = true
 		}
 	}
-	names := slices.Sorted(maps.Keys(named))
+	all := maps.Clone(named.values)
+	for name := range named.buckets {
+		all[name] = true
+	}
+	names := slices.Sorted(maps.Keys(all))
 	sets := []map[string]any{{}, named.variables(func(string) bool { return true })}
 	for _, name := range names {
 		sets = append(sets,
@@ -132,18 +142,18 @@ func (v runVariables) sets(id, phase string) []map[string]any {
 }
 
 // variables builds a run's variables from the names kept. A bucket holds every
-// other kept name, so a name is found wherever a condition looks for it.
+// other kept value, so a name is found wherever a condition looks for it.
 func (v runVariables) variables(keep func(string) bool) map[string]any {
-	leaves := map[string]any{}
-	for name, value := range v {
-		if value != (bucket{}) && keep(name) {
-			leaves[name] = value
+	values := map[string]any{}
+	for name, value := range v.values {
+		if keep(name) {
+			values[name] = value
 		}
 	}
-	vars := maps.Clone(leaves)
-	for name, value := range v {
-		if value == (bucket{}) && (keep(name) || len(leaves) == 1) {
-			vars[name] = maps.Clone(leaves)
+	vars := maps.Clone(values)
+	for name := range v.buckets {
+		if keep(name) || len(values) == 1 {
+			vars[name] = maps.Clone(values)
 		}
 	}
 	return vars
