@@ -1,0 +1,12 @@
+# Why a database the caller may see could not be read.
+name: DatabaseGapReason
+go_const_prefix: DatabaseGap
+values:
+  - id: recovery
+    comment: Its saved state is damaged or unconfirmed and needs recovery.
+  - id: limit
+    comment: Reading it reached a resource limit.
+  - id: busy
+    comment: Its root is being moved.
+  - id: unavailable
+    comment: It could not be opened or verified.

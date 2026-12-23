@@ -1,0 +1,8 @@
+# What a list left out for a database the caller may see.
+name: DatabaseGapScope
+go_const_prefix: DatabaseGapScope
+values:
+  - id: database
+    comment: The database is missing from the list.
+  - id: plans
+    comment: The database is listed without its pending reviews.

@@ -1,0 +1,117 @@
+package sessionadmin
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+type gapRegistry struct {
+	inv workspace.Inventory
+	err error
+}
+
+func (r *gapRegistry) WithInventory(ctx context.Context, fn func(workspace.Inventory) error) error {
+	if r.err != nil {
+		return r.err
+	}
+	return fn(r.inv)
+}
+
+// damage overwrites a private database in place, so only its content is wrong.
+func damage(t *testing.T, path string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	testutil.FailErr(t, "open private file", err)
+	_, err = f.WriteAt(make([]byte, 100), 0)
+	testutil.FailErr(t, "damage private file", errors.Join(err, f.Close()))
+}
+
+// The list keeps what it could read and accounts for every other database the
+// caller may see. One it may not see is absent from entries and gaps alike,
+// and a host that cannot decide returns an error instead of a shorter list.
+func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
+	const damaged, moving = 1, 2
+	ctx := t.Context()
+	dir := filepath.Join(t.TempDir(), "session")
+	d := workspace.NewDirectory(dir, func() error { return os.MkdirAll(dir, 0o700) })
+	defer d.Close()
+	reg := &gapRegistry{inv: workspace.Inventory{Scope: workspace.Scope{Project: "project", Session: "chat", Actor: "owner"}}}
+	for _, name := range []string{"healthy", "damaged", "moving", "hidden"} {
+		reg.inv.Roots = append(reg.inv.Roots, workspace.Root{ID: name, Label: name, Variable: name, Visible: name != "hidden", Authority: "one"})
+	}
+	budget, err := databaseBudget()
+	testutil.FailErr(t, "budget", err)
+	capture := func() *workspace.Frame {
+		t.Helper()
+		f, err := d.Capture(ctx, reg, reg.inv.Scope)
+		testutil.FailErr(t, "capture", err)
+		return f
+	}
+	keys := map[string]string{}
+	for _, e := range capture().Entries() {
+		in, err := capture().ReviewOperand(e, budget, true)
+		testutil.FailErr(t, "operand", err)
+		in.Args, in.OperationID = append(in.Args, "CREATE TABLE kept(i)"), e.Name
+		in.AdmitWrite = func(context.Context, shell.Write) error { return nil }
+		_, err = shell.Run(ctx, in)
+		testutil.FailErr(t, "seed "+e.Name, err)
+		keys[e.RootID()] = e.Key
+	}
+	damage(t, filepath.Join(dir, keys["damaged"]+".sqlite"))
+	reg.inv.Roots[moving].Frozen = true
+
+	check := func(f *workspace.Frame, entries []string, gaps map[string]wire.DatabaseGap) {
+		t.Helper()
+		out, err := listDatabases(ctx, f, budget)
+		testutil.FailErr(t, "list", err)
+		if len(out.Entries) != len(entries) || len(out.Gaps) != len(gaps) {
+			t.Fatalf("list = %+v, want entries %v gaps %v", out, entries, gaps)
+		}
+		for i, want := range entries {
+			if row := out.Entries[i]; row.RootID != want || row.Generation == 0 {
+				t.Fatalf("entry = %+v, want %s", row, want)
+			}
+		}
+		for _, got := range out.Gaps {
+			want, ok := gaps[got.RootID]
+			want.RootID, want.Label, want.Name = got.RootID, got.RootID, got.RootID+".db"
+			if !ok || got != want {
+				t.Fatalf("gap = %+v, want %+v", got, want)
+			}
+		}
+	}
+	database := func(reason wire.DatabaseGapReason) wire.DatabaseGap {
+		return wire.DatabaseGap{Scope: wire.DatabaseGapScopeDatabase, Reason: reason}
+	}
+	f := capture()
+	check(f, []string{"healthy"}, map[string]wire.DatabaseGap{"damaged": database(wire.DatabaseGapRecovery), "moving": database(wire.DatabaseGapBusy)})
+
+	reg.inv.Roots[damaged].Visible = false
+	reg.inv.Roots[moving].Authority = "two"
+	check(f, []string{"healthy"}, nil)
+	reg.inv.Roots[damaged].Visible, reg.inv.Roots[moving].Frozen = true, false
+
+	damage(t, filepath.Join(dir, "bindings.sqlite"))
+	check(f, []string{"healthy"}, map[string]wire.DatabaseGap{
+		"healthy": {Scope: wire.DatabaseGapScopePlans, Reason: wire.DatabaseGapUnavailable},
+		"damaged": database(wire.DatabaseGapRecovery),
+	})
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if out, err := listDatabases(canceled, f, budget); !errors.Is(err, context.Canceled) || len(out.Entries)+len(out.Gaps) != 0 {
+		t.Fatalf("canceled list = %+v, %v", out, err)
+	}
+	reg.err = errors.New("registry store failed")
+	if out, err := listDatabases(ctx, f, budget); !errors.Is(err, reg.err) || len(out.Entries)+len(out.Gaps) != 0 {
+		t.Fatalf("list without a registry = %+v, %v", out, err)
+	}
+}

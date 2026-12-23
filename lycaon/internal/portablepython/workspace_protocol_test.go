@@ -129,12 +129,17 @@ func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 	}
 	defer s.cancel()
 	d.Roots["src.db"] = "replaced"
-	if s.access.Roots["src.db"] != "private" || s.access.operand("@db/src.db") != "private" || s.access.operand("$db/SRC.db") != "private" {
+	resolves := func(public string) bool {
+		private, err := s.access.operand(public)
+		return err == nil && private == "private"
+	}
+	if s.access.Roots["src.db"] != "private" || !resolves("@db/src.db") || !resolves("$db/SRC.db") {
 		t.Fatal("caller retained a handle on the frozen view")
 	}
-	for _, public := range []string{"", "@", "db/src.db", "@other/src.db", "@db/missing.db"} {
-		if s.access.operand(public) != "" {
-			t.Errorf("operand %q resolved", public)
+	for public, managed := range map[string]bool{"": false, "@": false, "@db": false, "@db/": false, "db/src.db": false, "@other/src.db": false, "@db/../src.db": false, "@db/missing.db": true} {
+		private, err := s.access.operand(public)
+		if private != "" || !errors.Is(err, shell.ErrUnknownName) || errors.Is(err, shell.ErrUnmanagedOperand) == managed {
+			t.Errorf("operand %q = %q, %v", public, private, err)
 		}
 	}
 }

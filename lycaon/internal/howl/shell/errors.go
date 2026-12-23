@@ -44,6 +44,20 @@ const (
 // view. Hidden, detached and nonexistent names are indistinguishable.
 var ErrUnknownName = errors.New("no database with that name in this view")
 
+// ErrUnmanagedOperand reports an operand outside the session's database
+// namespace. It is one kind of unknown name; ATTACH refuses it as an address
+// it can never accept.
+var ErrUnmanagedOperand = fmt.Errorf("%w: not a session database address", ErrUnknownName)
+
+// bindingFailure classifies a broker or lease error. An error without a kind
+// of its own means the binding could not be verified, however it was reached.
+func bindingFailure(err error) error {
+	if err != nil && Kind(err) == Execution {
+		return classify(Stale, err)
+	}
+	return err
+}
+
 type StatementError struct {
 	Index int
 	Err   error
@@ -198,7 +212,7 @@ func Discovery(err error) (string, bool) {
 // replay or extend an earlier committed write in the same batch (for example,
 // a prose-only refusal or a read-only example query).
 func (k ErrorKind) RecoverySafeAfterCommit() bool {
-	return false
+	return k == UnknownName || k == AttachRefused
 }
 
 // RecoveryTarget extracts the public relation name, if any, that recovery

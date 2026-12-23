@@ -2,6 +2,7 @@ package portablepython
 
 import (
 	"context"
+	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -36,21 +37,22 @@ type WorkspaceUsage struct {
 // The namespace and basenames are supplied by the captured root frame, and a
 // name resolves as it does for command. The guest cannot change these bindings
 // by modifying its environment.
-func (d Databases) operand(public string) string {
+func (d Databases) operand(public string) (string, error) {
 	if len(public) < 2 || (public[0] != '$' && public[0] != '@') {
-		return ""
+		return "", shell.ErrUnmanagedOperand
 	}
-	prefix := d.Namespace + "/"
-	if !strings.HasPrefix(public[1:], prefix) {
-		return ""
+	name, ok := strings.CutPrefix(public[1:], d.Namespace+"/")
+	if !ok || path.Base(name) != name || name == "." || name == ".." {
+		return "", shell.ErrUnmanagedOperand
 	}
-	name := public[len(prefix)+1:]
 	for _, entry := range d.Order {
 		if workspace.Name(entry).Matches(name) {
-			return d.Roots[entry]
+			if private := d.Roots[entry]; private != "" {
+				return private, nil
+			}
 		}
 	}
-	return ""
+	return "", shell.ErrUnknownName
 }
 
 type guestBroker struct {
@@ -59,13 +61,12 @@ type guestBroker struct {
 }
 
 func (b guestBroker) Open(ctx context.Context, public string, readonly bool) (*shell.Lease, error) {
-	operand := b.access.operand(public)
+	operand, err := b.access.operand(public)
 	if !readonly || b.access.Validate(ctx) != nil {
 		return nil, errWorkspace
 	}
-	if operand == "" {
-		// A name outside the view is unknown on every route.
-		return nil, shell.ErrUnknownName
+	if err != nil {
+		return nil, err
 	}
 	return b.Broker.Open(ctx, operand, true)
 }

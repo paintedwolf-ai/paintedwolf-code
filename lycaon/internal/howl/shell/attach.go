@@ -72,8 +72,11 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		return fail(AttachRefused, "expected managed attachment path")
 	}
 	l, err := s.store.in.Broker.Open(ctx, operand, true)
+	if errors.Is(err, ErrUnmanagedOperand) {
+		return fail(AttachRefused, "expected managed attachment path")
+	}
 	if err != nil {
-		return err
+		return bindingFailure(err)
 	}
 	if l == nil || l.Close == nil {
 		return fail(Admission, "invalid peer lease")

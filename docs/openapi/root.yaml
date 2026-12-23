@@ -723,6 +723,8 @@ components:
   schemas:
     InvestigationOffer:
       $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationOffer
+    InvestigationGap:
+      $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationGap
     InvestigationOptions:
       $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationOptions
     InvestigationTransfer:
@@ -1333,6 +1335,12 @@ components:
       $ref: components/schemas/session/artifacts.yaml#/components/schemas/ArtifactListFacets
     SessionDatabases:
       $ref: components/schemas/session/databases.yaml#/components/schemas/SessionDatabases
+    DatabaseGap:
+      $ref: components/schemas/session/databases.yaml#/components/schemas/DatabaseGap
+    DatabaseGapReason:
+      $ref: components/schemas/database-gap-reason.generated.yaml#/components/schemas/DatabaseGapReason
+    DatabaseGapScope:
+      $ref: components/schemas/database-gap-scope.generated.yaml#/components/schemas/DatabaseGapScope
     SessionDatabase:
       $ref: components/schemas/session/databases.yaml#/components/schemas/SessionDatabase
     DatabaseImpact:

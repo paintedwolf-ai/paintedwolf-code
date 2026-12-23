@@ -90,7 +90,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return fail(BudgetExceeded, "statement count exceeded")
 	}
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
-		return err
+		return bindingFailure(err)
 	}
 	start := len(s.result.Evidence)
 	err := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {

@@ -158,7 +158,15 @@ func (f *Frame) Guard(ctx context.Context, keys []string, publish func() error) 
 		return f.guard(ctx, inv, keys, publish)
 	})
 }
-func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish func() error) error {
+
+// Authorize checks only the caller's authority over one entry, never its
+// storage. ErrBusy keeps the entry visible while its root moves.
+func (f *Frame) Authorize(ctx context.Context, key string) error {
+	return f.area.registry.WithInventory(ctx, func(inv Inventory) error {
+		return f.authorize(ctx, inv, []string{key})
+	})
+}
+func (f *Frame) authorize(ctx context.Context, inv Inventory, keys []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -191,6 +199,12 @@ func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish
 		if r != e.root {
 			return ErrStale
 		}
+	}
+	return nil
+}
+func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish func() error) error {
+	if err := f.authorize(ctx, inv, keys); err != nil {
+		return err
 	}
 	if d := f.area.directory; d != nil {
 		release, err := d.pin(ctx, false)

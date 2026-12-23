@@ -96,7 +96,7 @@ func openWorkspace(ctx context.Context, in Invocation, operand string, readonly 
 	}
 	main, err := in.Broker.Open(ctx, operand, readonly)
 	if err != nil {
-		return nil, err
+		return nil, bindingFailure(err)
 	}
 	if main == nil || main.Close == nil {
 		return nil, fail(Admission, "unowned database lease")
@@ -183,7 +183,7 @@ func validLease(ctx context.Context, l *Lease) error {
 	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || l.Authorize == nil || l.Source == nil {
 		return fail(Admission, "invalid database lease")
 	}
-	return l.Validate(ctx)
+	return bindingFailure(l.Validate(ctx))
 }
 func (s *session) closeConnection(ctx context.Context) error {
 	s.discard(0)
