@@ -44,10 +44,6 @@ sizes:
             review_adjudicate:
                 cap: 45500
                 reason: Carries the largest composed phase submit_verdict schema alongside review evidence, worker delegation, wait, and floor watch observation; cold tools load on demand.
-        worker_tool_surfaces:
-            implement:
-                cap: 44000
-                reason: Implementer carries sticky edit, command, verify, terminal, wait, and watch tools for concurrent job and readiness observation; scan, browser, secret, and watch_control schemas remain deferred or resource-implied.
         worker_personas:
             implementer:
                 cap: 36500
