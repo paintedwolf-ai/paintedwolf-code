@@ -195,7 +195,7 @@ func (w *worktreeWatcher) noteRegistrationFailureLocked(path string, err error) 
 
 // repriceDir keeps the budget aligned with kqueue as entries appear and
 // disappear. If a directory becomes too wide or the process budget is spent,
-// its watch is dropped and the polling path becomes authoritative.
+// its watch is dropped and it counts as unwatched.
 func (w *worktreeWatcher) repriceDir(path string, cost int) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
