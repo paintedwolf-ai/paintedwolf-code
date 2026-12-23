@@ -115,6 +115,10 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
+	messageReads, err := staged.messageReads(ctx, run.memory)
+	if err != nil {
+		return ProgramOutcome{}, err
+	}
 	if run.tc.Effects.Out != nil {
 		receipt, activityErr := r.Recorder.ActivitySummary(ctx, run.tc.Identity.SessionID, programID)
 		if activityErr != nil {
@@ -124,7 +128,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		run.tc.Effects.Out.CommandStarted = projection.StartedChildren > 0
 		defer func() {
 			run.tc.Effects.Out.CommandProgram.Outputs = append([]api.CommandProgramOutputWindow(nil), out.Outputs...)
-			run.tc.Effects.Out.CommandProgram.MessageReads = staged.messageReads(ctx, run.memory)
+			run.tc.Effects.Out.CommandProgram.MessageReads = messageReads
 		}()
 	}
 	facts.apply(&out)
@@ -389,7 +393,10 @@ func (r *ProgramRuntime) attachProgramStream(ctx context.Context, run *programRu
 			mappings = resolved.values
 		}
 	}
-	sample.messages, sample.memory = r.messageRowsIn(ctx, run, output, mappings), run.memory
+	if sample.messages, err = r.messageRowsIn(ctx, run, output, mappings); err != nil {
+		return err
+	}
+	sample.memory = run.memory
 	output.sample = sample
 	output.inline, output.window, output.ranges, err = sample.window(ctx, programRunOutputReach(ctx, run), name, reference, outputPath, complete)
 	if err != nil {

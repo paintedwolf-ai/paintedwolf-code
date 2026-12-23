@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"log/slog"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -62,15 +62,15 @@ func readRelationMessage(sourceID string) (recordrelations.Relation, api.Command
 
 // messageRowsIn finds the unread messages in a stream. A redacted stream keeps
 // no mappings, so its rows can only be screened.
-func (r *ProgramRuntime) messageRowsIn(ctx context.Context, run *programRun, output *screenedProgramOutput, mappings []toolcontract.StreamSourceMapping) messageRows {
+func (r *ProgramRuntime) messageRowsIn(ctx context.Context, run *programRun, output *screenedProgramOutput, mappings []toolcontract.StreamSourceMapping) (messageRows, error) {
 	out := messageRows{limit: CommandOutputBudget(run.tc.Host.ModelContextWindow)}
 	if r.UnreadMessages == nil || output.name != "stdout" {
-		return out
+		return out, nil
 	}
 	if output.redacted {
 		raw, err := output.stream.snapshotMappings(ctx, output.stream.Len())
 		if err != nil {
-			return out
+			return messageRows{}, err
 		}
 		defer func() { _ = raw.Close() }()
 		out.screened = screenedMessageRows(raw.Mappings, output.redactions)
@@ -81,8 +81,10 @@ func (r *ProgramRuntime) messageRowsIn(ctx context.Context, run *programRun, out
 			}
 		}
 	}
-	out.keepUnread(ctx, run.tc.Identity.SessionID, r.UnreadMessages)
-	return out
+	if err := out.keepUnread(ctx, run.tc.Identity.SessionID, r.UnreadMessages); err != nil {
+		return messageRows{}, err
+	}
+	return out, nil
 }
 
 func screenedMessageRows(mappings []toolcontract.StreamSourceMapping, redactions []secretmatch.StreamSpan) []messageRow {
@@ -101,7 +103,7 @@ func screenedMessageRows(mappings []toolcontract.StreamSourceMapping, redactions
 	return out
 }
 
-func (m *messageRows) keepUnread(ctx context.Context, sessionID string, unread UnreadMessages) {
+func (m *messageRows) keepUnread(ctx context.Context, sessionID string, unread UnreadMessages) error {
 	seen := map[api.CommandMessageRead]bool{}
 	var messages []api.CommandMessageRead
 	for _, rows := range [][]messageRow{m.rows, m.screened} {
@@ -113,12 +115,11 @@ func (m *messageRows) keepUnread(ctx context.Context, sessionID string, unread U
 		}
 	}
 	if len(messages) == 0 {
-		return
+		return nil
 	}
 	kept, err := unread(ctx, sessionID, messages)
 	if err != nil {
-		// The messages stay unread and reach the model through its next request.
-		slog.WarnContext(ctx, "message reads not checked", "session_id", sessionID, "error", err)
+		return fmt.Errorf("check unread messages: %w", err)
 	}
 	keep := make(map[api.CommandMessageRead]bool, len(kept))
 	for _, message := range kept {
@@ -134,13 +135,14 @@ func (m *messageRows) keepUnread(ctx context.Context, sessionID string, unread U
 		return out
 	}
 	m.rows, m.screened = filter(m.rows), filter(m.screened)
+	return nil
 }
 
 // delivered classifies each message by what the delivered parts hold of it. One
 // whole copy completes a message, whatever else is cut or screened.
-func (m messageRows) delivered(ctx context.Context, memory *toolcontract.ProgramMemory, parts []deliveredOutputPart) []api.CommandMessageRead {
+func (m messageRows) delivered(ctx context.Context, memory *toolcontract.ProgramMemory, parts []deliveredOutputPart) ([]api.CommandMessageRead, error) {
 	if len(m.rows) == 0 && len(m.screened) == 0 {
-		return nil
+		return nil, nil
 	}
 	var order []api.CommandMessageRead
 	states := map[api.CommandMessageRead]api.CommandMessageRead{}
@@ -168,8 +170,8 @@ func (m messageRows) delivered(ctx context.Context, memory *toolcontract.Program
 			mappings = append(mappings, row.mapping)
 		}
 		window, err := commandprogram.ProjectStreamMappings(ctx, memory, mappings, part.start, int64(len(part.data)), commandprogram.MappingExactSlice)
-		if err != nil || window == nil {
-			continue
+		if err != nil {
+			return nil, fmt.Errorf("project message rows: %w", err)
 		}
 		for _, group := range groupNumberedDeliveries(window.Mappings) {
 			rel, message, ok := readRelationMessage(group[0].Source.SourceID)
@@ -196,28 +198,35 @@ func (m messageRows) delivered(ctx context.Context, memory *toolcontract.Program
 	for _, message := range order {
 		out = append(out, states[message])
 	}
-	return out
+	return out, nil
 }
 
 // readCommand names the first message the parts cut that one command can read.
-func (m messageRows) readCommand(ctx context.Context, memory *toolcontract.ProgramMemory, parts []deliveredOutputPart) string {
-	for _, message := range m.delivered(ctx, memory, parts) {
+func (m messageRows) readCommand(ctx context.Context, memory *toolcontract.ProgramMemory, parts []deliveredOutputPart) (string, error) {
+	messages, err := m.delivered(ctx, memory, parts)
+	if err != nil {
+		return "", err
+	}
+	for _, message := range messages {
 		if message.State == toolcontract.MessageReadIncomplete && message.ReadCommand != "" {
-			return message.ReadCommand
+			return message.ReadCommand, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // messageReads states what the delivered streams carry of unread messages.
-func (outputs screenedProgramOutputs) messageReads(ctx context.Context, memory *toolcontract.ProgramMemory) *api.CommandMessageReads {
+func (outputs screenedProgramOutputs) messageReads(ctx context.Context, memory *toolcontract.ProgramMemory) (*api.CommandMessageReads, error) {
 	for _, output := range outputs {
-		messages := output.sample.messages.delivered(ctx, memory, output.ranges)
+		messages, err := output.sample.messages.delivered(ctx, memory, output.ranges)
+		if err != nil {
+			return nil, err
+		}
 		if len(messages) == 0 {
 			continue
 		}
 		digest := sha256.Sum256([]byte(output.inline))
-		return &api.CommandMessageReads{StdoutDigest: hex.EncodeToString(digest[:]), Messages: messages}
+		return &api.CommandMessageReads{StdoutDigest: hex.EncodeToString(digest[:]), Messages: messages}, nil
 	}
-	return nil
+	return nil, nil
 }

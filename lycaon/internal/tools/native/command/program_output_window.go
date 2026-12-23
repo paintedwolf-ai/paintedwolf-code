@@ -180,7 +180,11 @@ func (s outputSample) window(ctx context.Context, reach toolreach.Request, strea
 	parts := []deliveredOutputPart{{0, head}, {start, tail}}
 	nextLine := countLines(head) + 1
 	endLine := min(nextLine+149, nextLine+omittedLines-1)
-	notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(omittedLines), formatOmittedSize(start-int64(headEnd)), path, nextLine, max(nextLine, endLine), s.lines, s.total, complete, s.messages.readCommand(ctx, s.memory, parts))
+	readCommand, err := s.messages.readCommand(ctx, s.memory, parts)
+	if err != nil {
+		return "", window, nil, err
+	}
+	notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(omittedLines), formatOmittedSize(start-int64(headEnd)), path, nextLine, max(nextLine, endLine), s.lines, s.total, complete, readCommand)
 	if err != nil {
 		return "", window, nil, err
 	}
