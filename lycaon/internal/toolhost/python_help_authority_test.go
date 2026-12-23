@@ -1,11 +1,9 @@
 package toolhost
 
 import (
-	"os"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
