@@ -65,9 +65,9 @@ type Refusal struct {
 	Records bool
 	Target  string
 	// ReservedName is the record relation whose name a new object asked for.
-	ReservedName string
-	NotAvailable *recordrelations.NotAvailableError
-	HostOwned    *recordrelations.HostOwnedError
+	ReservedName   string
+	NotAvailable   *recordrelations.NotAvailableError
+	HostOwned      *recordrelations.HostOwnedError
 	RequestInvalid *recordrelations.RequestInvalidError
 }
 

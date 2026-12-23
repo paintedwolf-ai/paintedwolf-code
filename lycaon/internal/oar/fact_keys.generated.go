@@ -210,6 +210,7 @@ var (
 	KeyDatabaseDiscovery                        = NewFactKey[string]("paintedwolf.database_discovery", oarcore.TypeString)
 	KeyDatabaseExecution                        = NewFactKey[bool]("paintedwolf.database_execution", oarcore.TypeBool)
 	KeyDatabaseGeneration                       = NewFactKey[int64]("paintedwolf.database_generation", oarcore.TypeInt)
+	KeyDatabaseHeld                             = NewFactKey[bool]("paintedwolf.database_held", oarcore.TypeBool)
 	KeyDatabaseInterrupted                      = NewFactKey[bool]("paintedwolf.database_interrupted", oarcore.TypeBool)
 	KeyDatabaseInvalid                          = NewFactKey[bool]("paintedwolf.database_invalid", oarcore.TypeBool)
 	KeyDatabaseKind                             = NewFactKey[string]("paintedwolf.database_kind", oarcore.TypeString)

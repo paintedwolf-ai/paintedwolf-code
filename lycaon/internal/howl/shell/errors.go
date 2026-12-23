@@ -52,8 +52,8 @@ const (
 	PlanInvalid           ErrorKind = "plan_invalid"
 	// RecordsHeld is a record write that gave up waiting for an earlier commit
 	// on the same records. Nothing was applied.
-	RecordsHeld ErrorKind = "records_held"
-	RecordsCoded          ErrorKind = "records_coded"
+	RecordsHeld  ErrorKind = "records_held"
+	RecordsCoded ErrorKind = "records_coded"
 )
 
 // ErrUnknownName reports an operand that names no database in the caller's

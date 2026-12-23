@@ -106,8 +106,8 @@ type Result struct {
 	Commits         []Commit
 	// Records holds what became of each commit's record requests. A part that
 	// waits for the end of the call has no outcome here.
-	Records         []recordcommits.Record
-	Evidence        []Source
+	Records  []recordcommits.Record
+	Evidence []Source
 	// Statements records each completed statement's typed status and
 	// resource-limit attribution before stderr formatting.
 	Statements []StatementResult

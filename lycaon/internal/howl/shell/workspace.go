@@ -60,8 +60,8 @@ type session struct {
 	unregister                   func()
 	deadlineAfter                sqlconn.After
 	release                      func()
-	inStep          bool
-	pendingRollback bool
+	inStep                       bool
+	pendingRollback              bool
 	// unsettled is why the last transaction's end is not known.
 	unsettled error
 }

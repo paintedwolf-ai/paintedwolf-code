@@ -154,13 +154,13 @@ func runManagedPython(
 	}
 	req := PythonExecutionRequest{
 		ExecutionID: request.Invocation.Identity.ExecutionID,
-		ReadOnly: readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
-		RootPath: cwd.Root.Path,
-		RootID:   rootID,
-		CWD:      cwd.Abs,
-		Env:      env,
-		Stdin:    streams.Input,
-		ToolCtx:  tc,
+		ReadOnly:    readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
+		RootPath:    cwd.Root.Path,
+		RootID:      rootID,
+		CWD:         cwd.Abs,
+		Env:         env,
+		Stdin:       streams.Input,
+		ToolCtx:     tc,
 	}
 	if err := configure(&req); err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), err

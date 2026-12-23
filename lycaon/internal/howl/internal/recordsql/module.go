@@ -59,8 +59,8 @@ type Module struct {
 	statementCoverageReads []CoverageRecord
 	sessionCoverage        []CoverageRecord
 	failure                error
-	staging *stagingState
-	baseReadCount map[string]int
+	staging                *stagingState
+	baseReadCount          map[string]int
 	// Calls counts reader calls in the current statement.
 	Calls int
 }
@@ -88,7 +88,7 @@ func Register(d *sqlite.Driver) (*Module, error) {
 		reach:       map[string]*recordrelations.Reach{},
 		origins:     map[string]Origin{},
 		boundTables: map[string]map[string]bool{},
-		staging: newStagingState(),
+		staging:     newStagingState(),
 	}
 	for _, o := range append(roots, records...) {
 		if o.Kind != schema.Record {
@@ -487,39 +487,39 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	spec, writable := t.writeSpec()
 	var rows []recordrelations.ReadRow
 	if !writable || !spec.ReadBackStagedOnly {
-	key := readCacheKey(t.alias, t.rel.object.Name, req.Equal)
-	var ok bool
-	rows, ok = t.m.reads[key]
-	if !ok {
-		switch t.rel.catalog.Name {
-		case recordrelations.Coverage:
-			raw := t.m.coverageRows()
-			rows = make([]recordrelations.ReadRow, len(raw))
-			for i, r := range raw {
-				rows[i] = recordrelations.ReadRow{Values: r}
+		key := readCacheKey(t.alias, t.rel.object.Name, req.Equal)
+		var ok bool
+		rows, ok = t.m.reads[key]
+		if !ok {
+			switch t.rel.catalog.Name {
+			case recordrelations.Coverage:
+				raw := t.m.coverageRows()
+				rows = make([]recordrelations.ReadRow, len(raw))
+				for i, r := range raw {
+					rows[i] = recordrelations.ReadRow{Values: r}
+				}
+			default:
+				t.m.recordRead(t.alias, t.rel.catalog.Name)
+				var cov []recordrelations.CoverageEntry
+				var err error
+				t.m.Calls++
+				rows, cov, err = t.m.readers[t.alias].ReadRows(ctx, t.rel.catalog.Name, req)
+				if err != nil {
+					return err
+				}
+				t.m.recordCoverage(t.alias, cov)
 			}
-		default:
-			t.m.recordRead(t.alias, t.rel.catalog.Name)
-			var cov []recordrelations.CoverageEntry
-			var err error
-			t.m.Calls++
-			rows, cov, err = t.m.readers[t.alias].ReadRows(ctx, t.rel.catalog.Name, req)
-			if err != nil {
-				return err
+			visible := len(t.rel.catalog.Columns)
+			for _, row := range rows {
+				if len(row.Values) != visible {
+					return fmt.Errorf("invalid width in %s", t.rel.object.Name)
+				}
 			}
-			t.m.recordCoverage(t.alias, cov)
-		}
-		visible := len(t.rel.catalog.Columns)
-		for _, row := range rows {
-			if len(row.Values) != visible {
-				return fmt.Errorf("invalid width in %s", t.rel.object.Name)
+			if reach := t.m.reach[t.alias]; reach != nil {
+				rows = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
 			}
+			t.m.reads[key] = rows
 		}
-		if reach := t.m.reach[t.alias]; reach != nil {
-			rows = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
-		}
-		t.m.reads[key] = rows
-	}
 		if len(rows) > 0 && t.m.baseReadCount != nil {
 			t.m.baseReadCount[strings.ToLower(t.rel.object.Name)] += len(rows)
 		}
@@ -625,7 +625,6 @@ func (m *Module) coverageRows() [][]any {
 	}
 	return out
 }
-
 
 // readCacheKey encodes alias, relation name, and the full typed equality map
 // unambiguously so distinct filters (such as sha="a subject:b" vs sha="a" and

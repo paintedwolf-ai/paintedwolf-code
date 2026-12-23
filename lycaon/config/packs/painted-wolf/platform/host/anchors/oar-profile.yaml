@@ -628,6 +628,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_held
    type: bool
+   diagnostic: true
  - name: paintedwolf.database_interrupted
    type: bool
    diagnostic: true
