@@ -36,9 +36,14 @@ func (a *analysis) emitExports() {
 		if !r.declares {
 			continue
 		}
-		if r.ecosystem == ecosystem.Go {
+		switch r.ecosystem {
+		case ecosystem.Go:
 			a.goExports(r)
-		} else {
+		case ecosystem.Crates:
+			a.crateExports(r, "rust")
+		case ecosystem.Scarb:
+			a.crateExports(r, "cairo")
+		default:
 			a.webPackageExports(r)
 		}
 	}
@@ -94,28 +99,101 @@ func (a *analysis) webPackageExports(r packageRow) {
 			a.gap(File{Path: r.path, Lang: "javascript"}, "exports", "unresolved_entry", "resolution", int64(r.line), nil, nil)
 			continue
 		}
-		lines := map[string]decl{}
-		a.webNamesOf(origins[0], lines, map[string]bool{})
-		for _, name := range slices.Sorted(maps.Keys(lines)) {
-			at := lines[name]
-			web := exportSearch{origins: a.origins, noteLeftOut: func(string, string) {}, lang: "javascript", passed: map[string]bool{}}
-			found, reason := web.exported(origins[0], name, 0)
-			if len(found) == 0 {
-				if reason != relation.ReasonImportBinding {
-					a.gap(File{Path: at.file, Lang: "javascript"}, "exports", string(reason), "resolution", int64(at.node.Line), nil, nil)
-				}
-				a.emit("exports", r.id(), module, nil, name, nil, at.file, int64(at.node.Line))
+		a.moduleExports(r, "javascript", module, origins[0])
+	}
+}
+
+// moduleExports reports the names that one module exports, and returns the
+// declarations behind them.
+func (a *analysis) moduleExports(r packageRow, lang, module string, origin decl) []decl {
+	lines := map[string]decl{}
+	a.namesOf(lang, origin, lines, map[string]bool{})
+	var out []decl
+	for _, name := range slices.Sorted(maps.Keys(lines)) {
+		at := lines[name]
+		search := exportSearch{origins: a.origins, noteLeftOut: func(string, string) {}, lang: lang, passed: map[string]bool{}}
+		found, reason := search.exported(origin, name, 0)
+		if len(found) == 0 {
+			if reason != relation.ReasonImportBinding {
+				a.gap(File{Path: at.file, Lang: lang}, "exports", string(reason), "resolution", int64(at.node.Line), nil, nil)
 			}
-			for _, dec := range found {
-				a.emit("exports", r.id(), module, nil, name, dec.id, dec.file, int64(dec.node.Line))
+			a.emit("exports", r.id(), module, nil, name, nil, at.file, int64(at.node.Line))
+		}
+		for _, dec := range found {
+			a.emit("exports", r.id(), module, nil, name, dec.id, dec.file, int64(dec.node.Line))
+			dec.name = name
+			out = append(out, dec)
+		}
+	}
+	return out
+}
+
+// crateExports follows the public modules of a library from its first file.
+func (a *analysis) crateExports(r packageRow, lang string) {
+	p := a.layout.crates.packages[layoutRoot{lang, path.Dir(r.path)}]
+	if p == nil {
+		return
+	}
+	type module struct {
+		name   string
+		origin decl
+	}
+	entry, cert, _ := a.origins.moduleOrigins(lang, moduleName(File{Path: p.libFile, Lang: lang}))
+	if cert != certain || len(entry) != 1 {
+		// A package without a library exports nothing.
+		return
+	}
+	todo := []module{{crateName(r.name), entry[0]}}
+	passed := map[string]bool{}
+	for len(todo) > 0 {
+		m := todo[0]
+		todo = todo[1:]
+		if passed[m.origin.id] {
+			continue
+		}
+		passed[m.origin.id] = true
+		for _, dec := range a.moduleExports(r, lang, m.name, m.origin) {
+			d := a.docByPath[dec.file]
+			if d.unit.nodes[dec.index].Kind != "mod_item" {
+				continue
 			}
+			if !d.unit.declaresFile(dec.index) {
+				todo = append(todo, module{m.name + "." + dec.name, dec})
+				continue
+			}
+			file, cert, _ := a.origins.moduleOrigins(lang, strings.Join(slices.Concat(d.moduleBelow(), []string{d.decls[dec.index].name}), "."))
+			if cert != certain || len(file) != 1 {
+				a.gap(File{Path: dec.file, Lang: lang}, "exports", "unresolved_entry", "resolution", int64(dec.node.Line), nil, nil)
+				continue
+			}
+			todo = append(todo, module{m.name + "." + dec.name, file[0]})
 		}
 	}
 }
 
-// webNamesOf adds the names that a module exports, each with the statement that
-// does so. A star passes on everything but the default.
-func (a *analysis) webNamesOf(origin decl, names map[string]decl, passed map[string]bool) {
+// moduleBelow is the path that the modules declared in a file are named under.
+func (d *document) moduleBelow() []string {
+	if d.analysis.layout.startsCrate(d.unit.file) {
+		return d.analysis.layout.crateRoot(d.unit.file)
+	}
+	return strings.Split(d.module, ".")
+}
+
+// published reports what can be used outside of its package. Rust and Cairo
+// can also limit a name to a part of the crate.
+func (u *unit) published(i int) bool {
+	if !has(crateLanguages, u.file.Lang) {
+		return true
+	}
+	if use := u.ancestor(i, "use_declaration"); use >= 0 {
+		i = use
+	}
+	return strings.HasPrefix(strings.TrimSpace(u.raw(i)), "pub ")
+}
+
+// namesOf adds the names that a module exports, each with the statement that
+// does so. A star passes on everything but the default of a script.
+func (a *analysis) namesOf(lang string, origin decl, names map[string]decl, passed map[string]bool) {
 	d := a.docByPath[origin.file]
 	if d == nil || passed[origin.file] {
 		return
@@ -128,22 +206,25 @@ func (a *analysis) webNamesOf(origin decl, names map[string]decl, passed map[str
 		}
 	}
 	for i, dec := range d.decls {
-		if i != 0 && d.owner[i] == 0 && dec.exported {
+		if i != 0 && d.owner[i] == origin.index && dec.exported && d.unit.published(i) {
 			add(dec.name, i)
 		}
 	}
 	for k, to := range d.reexports {
-		if k.scope == 0 {
+		if k.scope == origin.index && d.unit.published(to.node) {
 			add(k.name, to.node)
 		}
 	}
+	if origin.index != 0 {
+		return
+	}
 	for _, specifier := range d.stars {
-		to := a.origins.locate("javascript", origin.file, specifier)
+		to := a.origins.locate(lang, origin.file, specifier)
 		if to.place != placeHere {
 			continue
 		}
-		if next, cert, _ := a.origins.moduleOrigins("javascript", to.name); cert == certain && len(next) == 1 {
-			a.webNamesOf(next[0], names, passed)
+		if next, cert, _ := a.origins.moduleOrigins(lang, to.name); cert == certain && len(next) == 1 {
+			a.namesOf(lang, next[0], names, passed)
 		}
 	}
 }

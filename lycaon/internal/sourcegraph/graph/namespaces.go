@@ -136,28 +136,27 @@ func (a *analysis) namespaces() {
 }
 
 // importOrigins finds what an import of module refers to, and the requirement
-// that decides it.
-func (d *document) importOrigins(module string) ([]decl, certainty, string) {
+// that decides it. The module is named as its package names it.
+func (d *document) importOrigins(module string) ([]decl, certainty, importTarget) {
 	if module == "" {
-		return nil, certain, ""
+		return nil, certain, importTarget{}
 	}
 	if local := d.localModule(module); local != nil {
-		return local, certain, ""
+		return local, certain, importTarget{}
 	}
-	requirement := ""
+	to := importTarget{place: placeHere, name: module}
 	if has(webLanguages, d.unit.file.Lang) || has(crateLanguages, d.unit.file.Lang) {
-		to := d.analysis.origins.locate(d.importLang(), d.unit.file.Path, module)
+		to = d.analysis.origins.locate(d.importLang(), d.unit.file.Path, module)
 		if to.place != placeHere {
-			return nil, certain, to.requirement
+			return nil, certain, to
 		}
-		module, requirement = to.name, to.requirement
 	}
 	lookup := d.analysis.origins.moduleOrigins
 	if d.provider.module.declared() {
 		lookup = d.analysis.origins.packageOrigins
 	}
-	matched, cert, _ := lookup(d.importLang(), module)
-	return matched, cert, requirement
+	matched, cert, _ := lookup(d.importLang(), to.name)
+	return matched, cert, to
 }
 
 // importLang is the language whose modules this file's imports name.

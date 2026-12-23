@@ -100,7 +100,7 @@ func (c *combinedOrigins) packageOrigins(lang, pkg string) ([]decl, certainty, s
 // script's import could name.
 func (c *combinedOrigins) locate(lang, from, written string) importTarget {
 	to := c.local.locate(lang, from, written)
-	if c.index != nil || lang == "go" || to.place == placeUnread {
+	if c.index != nil || !has(webLanguages, lang) || to.place == placeUnread {
 		return to
 	}
 	if webRelative(written) {
@@ -108,7 +108,7 @@ func (c *combinedOrigins) locate(lang, from, written string) importTarget {
 			return to
 		}
 	}
-	return importTarget{place: placeOutsideScope, requirement: to.requirement}
+	return importTarget{place: placeOutsideScope, requirement: to.requirement, module: to.module}
 }
 
 func (c *combinedOrigins) goPackage(dir string) ([]goFile, certainty, string) {

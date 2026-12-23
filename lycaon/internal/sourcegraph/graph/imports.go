@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"cmp"
 	"path"
 	"strings"
 
@@ -143,7 +144,7 @@ func bindNamed(d *document, i, nameNode int, module, name, alias string) {
 // importRow reports an import of a module, or of the member name in it, and
 // returns the module's origins.
 func (d *document) importRow(i int, module, name, alias string) []decl {
-	matched, cert, requirement := d.importOrigins(module)
+	matched, cert, to := d.importOrigins(module)
 	var target any
 	resolution := "unresolved"
 	if cert == certain && len(matched) == 1 {
@@ -156,7 +157,7 @@ func (d *document) importRow(i int, module, name, alias string) []decl {
 	} else {
 		d.gap(i, "imports", "unresolved_import")
 	}
-	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), module, name, nullable(alias), target, nullable(requirement), resolution)
+	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), cmp.Or(to.module, module), name, nullable(alias), target, nullable(to.requirement), resolution)
 	return matched
 }
 

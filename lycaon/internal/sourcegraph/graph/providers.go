@@ -193,7 +193,7 @@ func ImportReason(forms []string) string {
 }
 
 // packagedLanguages are those whose package manifests the graph reads.
-const packagedLanguages = "go javascript typescript vue"
+const packagedLanguages = "go javascript typescript vue rust cairo"
 
 // Every observable capability and coverage fallback comes from this registry.
 func capability(lang, rel string) (string, string, string) {

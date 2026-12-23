@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"cmp"
 	"path"
 	"slices"
 	"strings"
@@ -27,7 +28,9 @@ type cratePackage struct {
 type crateDependency struct {
 	// dir is the directory of a crate taken from this inventory.
 	dir string
-	row string
+	// name is the package, which the manifest can give another name.
+	name string
+	row  string
 	// inherited names the entry of the workspace that has the rest.
 	inherited string
 }
@@ -102,7 +105,7 @@ func (c crateLayout) read(lang, name string, data []byte) bool {
 					dep.inherited = key
 				}
 			}
-			row.local = dep.dir
+			row.local, dep.name = dep.dir, row.name
 			dep.row = c.rows.add(row)
 			if have, ok := to[crateName(key)]; !ok || have.dir == "" {
 				to[crateName(key)] = dep
@@ -199,7 +202,8 @@ func (c crateLayout) settle() {
 			}
 			for name, dep := range p.deps {
 				if dep.inherited != "" {
-					dep.dir = w.deps[crateName(dep.inherited)].dir
+					from := w.deps[crateName(dep.inherited)]
+					dep.dir, dep.name = from.dir, cmp.Or(from.name, dep.name)
 					p.deps[name] = dep
 				}
 			}
@@ -226,10 +230,11 @@ func (l sourceLayout) locateCrate(lang, from, written string) importTarget {
 	}
 	p := l.crates.packages[at]
 	if dep, ok := p.deps[segs[0]]; ok {
+		module := strings.Join(append([]string{crateName(dep.name)}, segs[1:]...), ".")
 		if to := l.crates.packages[layoutRoot{lang, dep.dir}]; to != nil && dep.dir != "" {
-			return importTarget{place: placeHere, name: libraryModule(to, lang, segs[1:]), requirement: dep.row}
+			return importTarget{place: placeHere, name: libraryModule(to, lang, segs[1:]), requirement: dep.row, module: module}
 		}
-		return importTarget{requirement: dep.row}
+		return importTarget{requirement: dep.row, module: module}
 	}
 	if segs[0] == p.lib && !withinCrate(from, p.libFile) {
 		return importTarget{place: placeHere, name: libraryModule(p, lang, segs[1:])}
@@ -315,7 +320,11 @@ func (d *document) useTree(i, j int, prefix string) {
 	alias := ""
 	switch u.nodes[j].Kind {
 	case "use_wildcard":
-		if module := d.crateRelative(i, join(u.name(u.first[j]))); u.reexports(i) && module != "" {
+		if d.owner[i] != 0 || !u.reexports(i) {
+			// The names that it brings into this file alone are not looked for.
+			return
+		}
+		if module := d.crateRelative(i, join(u.name(u.first[j]))); module != "" {
 			d.stars = append(d.stars, module)
 		}
 		return

@@ -43,6 +43,24 @@ func projectPairs() map[string]projectPair {
 			},
 			links: []string{"apps/web/main.ts:4 ^2.1.0 price packages/till/src/more.ts", "apps/web/main.ts:5 ^2.1.0 string packages/till/src/more.ts"},
 		},
+		"rust": {
+			uses: workspace{
+				"Cargo.toml":  "[package]\nname = \"shop\"\nedition = \"2021\"\n\n[dependencies]\ncoin = { package = \"big-till\", version = \"1.2\" }\n",
+				"src/main.rs": "use coin::price;\nuse coin::drawer;\n\nfn main() {\n    price();\n    drawer::open();\n}\n",
+			},
+			means: workspace{
+				"Cargo.toml":     "[package]\nname = \"big-till\"\nversion = \"1.2.3\"\nedition = \"2021\"\n\n[lib]\nname = \"till\"\n",
+				"src/lib.rs":     "pub mod drawer;\nmod prices;\npub use prices::price;\n",
+				"src/drawer.rs":  "pub fn open() {}\npub(crate) fn hidden() {}\n",
+				"src/prices.rs":  "pub fn price() {}\n",
+				"src/bin/run.rs": "pub fn price() {}\n",
+			},
+			others: []workspace{
+				{"Cargo.toml": "[package]\nname = \"coin\"\nversion = \"1.2.3\"\nedition = \"2021\"\n", "src/lib.rs": "pub mod drawer;\npub fn price() {}\n", "src/drawer.rs": "pub fn open() {}\n"},
+				{"Cargo.toml": "[package]\nname = \"big-till\"\nversion = \"1.2.3\"\nedition = \"2021\"\n", "src/lib.rs": "mod drawer;\nfn price() {}\n", "src/drawer.rs": "pub fn open() {}\n"},
+			},
+			links: []string{"src/main.rs:5 1.2 price src/prices.rs", "src/main.rs:6 1.2 drawer src/lib.rs"},
+		},
 		"go": {
 			uses: workspace{
 				"go.mod": "module example.com/shop\n\nrequire (\n\texample.org/till v1.2.0\n\texample.org/till/deep v0.1.0\n)\n",

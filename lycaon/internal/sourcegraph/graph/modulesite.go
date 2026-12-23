@@ -16,6 +16,9 @@ type importTarget struct {
 	// requirement is the packages row that decides the import, if a manifest
 	// asks for its package.
 	requirement string
+	// module is the import with the name its package has, where the manifest or
+	// the import gives it another one.
+	module string
 }
 
 type importPlace uint8

@@ -89,7 +89,7 @@ func (w *exportSearch) sees(dec decl) bool {
 // behindStars looks through every export * of a module. In a program that runs,
 // at most one of them supplies the name.
 func (w *exportSearch) behindStars(origin decl, name string, hops int) ([]decl, relation.UnresolvedCallReason) {
-	if w.passed[origin.file] {
+	if origin.index != 0 || w.passed[origin.file] {
 		return nil, relation.ReasonImportBinding
 	}
 	w.passed[origin.file] = true
