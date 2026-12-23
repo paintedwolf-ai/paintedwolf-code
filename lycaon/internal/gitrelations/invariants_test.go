@@ -595,7 +595,7 @@ func (s testStaticSource) Load(_ context.Context, _ []string) (relation.Snapshot
 	return relation.Snapshot{
 		ID: "snap-" + s.rootID,
 		Tables: map[string][][]any{
-			"snapshot": {{int64(relation.SchemaVersion), "snap-" + s.rootID, s.rootID}},
+			"snapshot": {{int64(relation.SchemaVersion), "snap-" + s.rootID, s.rootID, nil, int64(0)}},
 		},
 	}, nil
 }
