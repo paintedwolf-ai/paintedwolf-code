@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// Each exporter in a chat signs its files with one key. Purging the chat's
+// Each exporter in a chat seals its files with one key. Purging the chat's
 // folder drops the key, and with it every import of its files.
 const archiveKeysSchema = `
  CREATE TABLE IF NOT EXISTS archive_keys (owner TEXT PRIMARY KEY, secret BLOB NOT NULL CHECK(length(secret)=32));`
