@@ -36,8 +36,8 @@ func obligationShapes() map[string]workflowdef.PhaseDef {
 }
 
 // An obligation holds the run exactly while it is unsettled, whatever the
-// phase's other gates say and however the phase ends. The hold, the guard
-// state and the phase's own gates give the same answer, and one that cannot be
+// phase's other gates say and however the phase ends. The hold, the
+// dispatch guard and the phase's own gates give the same answer, and one that cannot be
 // read is never taken as settled.
 func TestObligationHoldsWhateverElseThePhaseNeeds(t *testing.T) {
 	for name, phase := range obligationShapes() {
@@ -89,9 +89,9 @@ func (h *transitionHarness) requireHold(t *testing.T, run *api.WorkflowRun, phas
 	if (err != nil) != (state == workflowphases.CheckUnknown) || (len(holds) > 0) != (state == workflowphases.CheckOpen) {
 		t.Fatalf("holds = %+v, %v with the obligation %s", holds, err, state)
 	}
-	guard := h.mgr.Policy.ActivePhaseGuardState(t.Context(), run.SessionID)
-	if guard.PhaseObligationPending != (state != workflowphases.CheckMet) || guard.PhaseObligationPending != slices.Contains(guard.PendingObligationKinds, heldKind) {
-		t.Fatalf("guard state = %+v with the obligation %s", guard, state)
+	pending, err := h.mgr.Policy.PendingObligations(t.Context(), run.SessionID)
+	if (err != nil) != (state == workflowphases.CheckUnknown) || slices.Contains(pending.Kinds, heldKind) != (state == workflowphases.CheckOpen) {
+		t.Fatalf("pending = %+v, %v with the obligation %s", pending, err, state)
 	}
 	_, vars := h.stored(t, run.ID)
 	for _, gate := range h.mgr.Phases.PhaseGates(t.Context(), run, phase, vars) {

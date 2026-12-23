@@ -132,71 +132,94 @@ func (m *SessionPolicy) ActivePhaseHasReviewLoop(ctx context.Context, sessionID 
 	return true
 }
 
-// ActivePhaseGuardState derives closeout and dispatch facts for the active phase.
-func (m *SessionPolicy) ActivePhaseGuardState(ctx context.Context, sessionID string) workflowfacts.WorkflowPhaseGuardState {
-	var state workflowfacts.WorkflowPhaseGuardState
+// activeManifest returns the session's active run and its workflow, nil when no
+// run is active.
+func (m *SessionPolicy) activeManifest(ctx context.Context, sessionID string) (*api.WorkflowRun, workflowdef.Manifest, error) {
 	if m == nil || strings.TrimSpace(sessionID) == "" {
-		return state
+		return nil, workflowdef.Manifest{}, nil
 	}
 	active, err := m.activeRunForPolicy(ctx, sessionID)
-	if err != nil || active == nil {
-		return state
+	if err != nil {
+		return nil, workflowdef.Manifest{}, fmt.Errorf("read active workflow run: %w", err)
+	}
+	if active == nil {
+		return nil, workflowdef.Manifest{}, nil
 	}
 	manifest, err := m.Resolver.ForRun(ctx, active)
 	if err != nil {
-		return state
+		return nil, workflowdef.Manifest{}, fmt.Errorf("read workflow of run: %w", err)
 	}
-	state.Phase = strings.TrimSpace(active.CurrentPhase)
-	current, currentOK := manifest.PhaseByID(active.CurrentPhase)
+	return active, manifest, nil
+}
+
+// ReportPhase reports whether the active run still has to reach its report phase.
+func (m *SessionPolicy) ReportPhase(ctx context.Context, sessionID string) (workflowfacts.ReportPhase, error) {
+	active, manifest, err := m.activeManifest(ctx, sessionID)
+	if err != nil || active == nil {
+		return workflowfacts.ReportPhase{}, err
+	}
+	state := workflowfacts.ReportPhase{Phase: strings.TrimSpace(active.CurrentPhase)}
+	current, found := manifest.PhaseByID(active.CurrentPhase)
 	for _, phase := range manifest.PhaseDefs {
 		if workflowdef.PhaseHasGate(phase, "topology_report_delivered") {
-			state.ReportPhaseDeclared = true
-			state.ReportCloseoutPending = !currentOK || !workflowdef.PhaseHasGate(current, "topology_report_delivered")
+			state.Declared = true
+			state.Ahead = !found || !workflowdef.PhaseHasGate(current, "topology_report_delivered")
 			break
 		}
 	}
-	if !currentOK || !current.HasOnEnterObligations() {
-		return state
+	return state, nil
+}
+
+// PendingObligations names the unsettled obligations of the active phase. One
+// that could not be read is an error unless another is known to be unsettled.
+func (m *SessionPolicy) PendingObligations(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error) {
+	active, manifest, err := m.activeManifest(ctx, sessionID)
+	if err != nil || active == nil {
+		return workflowfacts.PendingObligations{}, err
+	}
+	pending := workflowfacts.PendingObligations{Phase: strings.TrimSpace(active.CurrentPhase)}
+	if current, ok := manifest.PhaseByID(active.CurrentPhase); !ok || !current.HasOnEnterObligations() {
+		return pending, nil
 	}
 	checks, err := m.Checks.ObligationChecks(ctx, active)
 	if err != nil {
-		return state
+		return workflowfacts.PendingObligations{}, fmt.Errorf("read phase obligations: %w", err)
 	}
+	var unread error
 	for _, check := range checks {
-		if check.State != workflowphases.CheckMet && check.Subject != workflowphases.TopologyObligation {
-			state.PhaseObligationPending = true
-			state.PendingObligationKinds = append(state.PendingObligationKinds, check.Subject)
+		switch {
+		case check.Subject == workflowphases.TopologyObligation || check.State == workflowphases.CheckMet:
+		case check.State == workflowphases.CheckUnknown:
+			unread = check.Refusal()
+		default:
+			pending.Kinds = append(pending.Kinds, check.Subject)
 		}
 	}
-	return state
+	if len(pending.Kinds) == 0 && unread != nil {
+		return workflowfacts.PendingObligations{}, fmt.Errorf("read phase obligations: %w", unread)
+	}
+	return pending, nil
 }
 
 // ActiveReviewVerdictPending reports an unsatisfied review-loop evidence gate.
-func (m *SessionPolicy) ActiveReviewVerdictPending(ctx context.Context, sessionID string) bool {
-	if m == nil || sessionID == "" {
-		return false
-	}
-	active, err := m.activeRunForPolicy(ctx, sessionID)
+func (m *SessionPolicy) ActiveReviewVerdictPending(ctx context.Context, sessionID string) (bool, error) {
+	active, manifest, err := m.activeManifest(ctx, sessionID)
 	if err != nil || active == nil || active.Status != api.WorkflowRunStatusRunning {
-		return false
-	}
-	manifest, err := m.Resolver.ForRun(ctx, active)
-	if err != nil {
-		return false
+		return false, err
 	}
 	def, ok := manifest.PhaseByID(active.CurrentPhase)
 	if !ok || def.ReviewLoop == nil {
-		return false
+		return false, nil
 	}
 	key := strings.TrimSpace(def.ReviewLoop.EvidenceKey)
 	if key == "" {
-		return false
+		return false, nil
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, active.ID)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("read review verdict: %w", err)
 	}
-	return !workflowgates.SatisfiedInVars(vars, "evidence_passed:"+key)
+	return !workflowgates.SatisfiedInVars(vars, "evidence_passed:"+key), nil
 }
 
 // ActiveManifest returns coordinator_profile and rules from the active workflow manifest.

@@ -78,7 +78,14 @@ func (m *Service) cleared(ctx context.Context, sessionID string) kick.KickSkip {
 	workerFinished := anchor.InformRender(anchor.WorkerTaskFinished)
 	return func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.ReviewLoopContinue) || anchor.SameInform(id, anchor.ReviewLoopDecide) {
-			return m.workflows != nil && !m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
+			if m.workflows == nil {
+				return false
+			}
+			pending, err := m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
+			if err != nil {
+				slog.WarnContext(ctx, "Read review verdict; its guidance stays queued", "session_id", sessionID, "error", err)
+			}
+			return err == nil && !pending
 		}
 		if id == roundNotice {
 			return m.rounds != nil && !m.rounds.RoundRunning(subject)

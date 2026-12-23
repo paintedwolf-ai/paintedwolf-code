@@ -37,11 +37,11 @@ func (m *Service) WorkerAdmission() workeradmission.WorkerCycleGuardDeps {
 			}
 			return m.workflows.Ambient.ParallelTaskMaxWriteWorkers(ctx, sessionID)
 		},
-		PhaseGuardState: func(ctx context.Context, sessionID string) workflowfacts.WorkflowPhaseGuardState {
+		PendingObligations: func(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error) {
 			if m.workflows == nil {
-				return workflowfacts.WorkflowPhaseGuardState{}
+				return workflowfacts.PendingObligations{}, nil
 			}
-			return m.workflows.Policy.ActivePhaseGuardState(ctx, sessionID)
+			return m.workflows.Policy.PendingObligations(ctx, sessionID)
 		},
 		RepoKnownEmpty: func(ctx context.Context, workspacePath string) bool {
 			return repoinfo.MeasuredEmpty(ctx, m.repoProvider, workspacePath)

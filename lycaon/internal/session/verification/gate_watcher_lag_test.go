@@ -29,10 +29,8 @@ func (f fixedVerifySessionStore) Get(_ context.Context, id string) (*api.Session
 	return nil, nil
 }
 
-// TestGateStateWatcherLag is the regression test for GB07-F3 / Decision 099:
-// an authoritative verification gate must fail closed when watcher delivery
-// lags past quiet wait, refuse a stale receipt once settled after an external
-// edit, and pass once settled when content is unchanged.
+// A verification gate stays closed while watcher delivery lags, refuses a
+// stale receipt after an external edit, and passes on unchanged content.
 func TestGateStateWatcherLag(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
@@ -129,11 +127,8 @@ func TestGateStateWatcherLag(t *testing.T) {
 	}
 }
 
-// TestGateStateNoSentinelFallbackVerifiesContentDirectly verifies Decision 110:
-// when no sentinel barrier is available (SettleUnproven, e.g. cross-volume root),
-// authoritative gate evaluation falls back to VerifyContent directly: passing a
-// current receipt and refusing a stale receipt even while watcher delivery is
-// held back.
+// Without a sentinel barrier, as on a root of another volume, a gate compares
+// the content itself, so held-back watcher events cannot hide an edit.
 func TestGateStateNoSentinelFallbackVerifiesContentDirectly(t *testing.T) {
 	ctx := t.Context()
 	repochangetest.DisableSentinel(t)

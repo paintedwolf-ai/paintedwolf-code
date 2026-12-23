@@ -18,10 +18,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// TestGateStateWatcherLag proves GB10 I9 (Decisions 098 & 099, first case
-// GB07-F3): an authoritative verification gate must never pass a stale receipt
-// while watcher delivery is held back after an external edit, and must flip
-// cleanly once flushed.
+// A verification gate never passes a stale receipt while watcher delivery is
+// held back after an external edit, and asks for a repair once it is delivered.
 func TestGateStateWatcherLagInvariant(t *testing.T) {
 	ctx := t.Context()
 	sessions := storetest.New(t, testdbseed.DefaultProjectID)
@@ -67,13 +65,13 @@ func TestGateStateWatcherLagInvariant(t *testing.T) {
 	// neither GateState nor WorkflowSourceVerifyPassed may pass the stale receipt.
 	lagPassed, lagRepair, lagUnverified, _ := m.GateState(ctx, sess, history)
 	if lagPassed {
-		t.Fatalf("GB07-F3 false accept: GateState passed stale receipt while watcher delivery was held back (passed=%v, repair=%v, unverified=%v)",
+		t.Fatalf("GateState passed stale receipt while watcher delivery was held back (passed=%v, repair=%v, unverified=%v)",
 			lagPassed, lagRepair, lagUnverified)
 	}
 	wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID)
 	testutil.FailErr(t, "WorkflowSourceVerifyPassed during watcher lag", err)
 	if wfPassed {
-		t.Fatalf("GB07-F3 false accept: WorkflowSourceVerifyPassed returned true while watcher delivery was held back")
+		t.Fatalf("WorkflowSourceVerifyPassed returned true while watcher delivery was held back")
 	}
 
 	// 4. Release debounce and flush watcher: gate must now report stale/repair.
