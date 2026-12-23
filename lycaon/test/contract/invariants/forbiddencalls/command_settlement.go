@@ -14,6 +14,19 @@ const (
 )
 
 var commandSettlement = []invariants.Invariant{{
+	Name:  "command-database-publication-through-review",
+	Claim: "In session administration only the review of a database publishes its changes, so no other route saves one without a person's decision.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/tools/native", "ExecutionRevisions.PublishDatabaseChanges"),
+		invariants.Func("internal/api/sessionadmin", "Lifecycle.reviewSessionDatabase"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/api/sessionadmin/databases.go:Lifecycle.reviewSessionDatabase", Reason: "publishes after the person's decision on the reviewed digest"},
+	},
+	Check: func(r *invariants.Run) {
+		requireCommandMethodBoundary(r, "internal/tools/native", "ExecutionRevisions", "PublishDatabaseChanges", "internal/api/sessionadmin", "Lifecycle.reviewSessionDatabase")
+	},
+}, {
 	Name:  "command-redirects-publish-through-settlement",
 	Claim: "Redirects publish during settlement so unfinished commands cannot publish effects.",
 	Anchors: []invariants.Anchor{

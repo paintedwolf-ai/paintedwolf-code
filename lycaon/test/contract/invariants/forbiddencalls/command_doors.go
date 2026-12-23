@@ -34,6 +34,43 @@ var commandReadCreditTargets = []invariants.Identity{
 }
 
 var commandDoors = []invariants.Invariant{{
+	Name:  "command-session-database-proof-owner",
+	Claim: "A database batch proves that its command may reach the session database, so only the operation that authorizes the database seals one.",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/toolcontract", "BoundDatabaseBatch"),
+		invariants.Func("internal/toolhost", "databaseOperation"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/toolhost/command_database.go:databaseOperation", Reason: "authorizes the database before it seals the batch"},
+	},
+	Check: func(r *invariants.Run) {
+		const proofPkg = "github.com/lycaon/lycaon/internal/toolcontract"
+		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
+			if !f.Imports(proofPkg) {
+				continue
+			}
+			if f.DotImports(proofPkg) {
+				r.ReportAt(f.Syntax().Name.Pos(), f.Rel, "dot-imports the package that seals database batches")
+			}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, commandSite(f, ref.Pos), "seals a session database batch outside databaseOperation")
+			}, invariants.Identity{Pkg: proofPkg, Name: "BoundDatabaseBatch"})
+		}
+	},
+}, {
+	Name:  "command-managed-operand-routing",
+	Claim: "Command dispatch alone asks whether an operand names a managed device, so evaluation has one routing decision.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl(commandEvaluatorDir, "OperandRouting.DeviceOperand"),
+		invariants.Func(commandEvaluatorDir, "frame.dispatch"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/commandprogram/evaluate_simple.go:frame.dispatch", Reason: "routes the operand before it runs the command"},
+	},
+	Check: func(r *invariants.Run) {
+		requireCommandMethodBoundary(r, commandEvaluatorDir, "OperandRouting", "DeviceOperand", commandEvaluatorDir, "frame.dispatch")
+	},
+}, {
 	// BB10 I11: external process starts in internal/tools/native/command route
 	// exclusively through ExternalStages.Launch so launch-input verification,
 	// confinement, and policy gates cannot be bypassed by a second dispatch path.
