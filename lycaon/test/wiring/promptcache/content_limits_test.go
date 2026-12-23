@@ -760,7 +760,7 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		var tightRecoveredCmd struct {
 			Stdout string `json:"stdout"`
 		}
-		testutil.FailErr(t, "unmarshal recovered 1024-byte command spill JSON", json.Unmarshal(tightRecovered, &tightRecoveredCmd))
+		testutil.FailErr(t, "unmarshal recovered 1024-byte command spill JSON", json.NewDecoder(bytes.NewReader(tightRecovered)).Decode(&tightRecoveredCmd))
 		if tightRecoveredCmd.Stdout != expectedContent {
 			t.Fatalf("1024-byte recalled spill stdout mismatch: got %d bytes, want exact %d bytes of utf8.txt", len(tightRecoveredCmd.Stdout), len(expectedContent))
 		}
