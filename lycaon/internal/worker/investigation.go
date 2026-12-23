@@ -142,19 +142,16 @@ func (s *SQLStore) validDatabaseJob(row db.WorkerJobs, project, parent, child st
 	if row.ID == "" || row.Attempt < 1 || row.CancelRequestedAt.Valid || row.ProjectID != project || row.ParentSessionID.String != parent || row.ChildSessionID.String != child || parent == child || child == "" || parent == "" || project == "" {
 		return false
 	}
-	switch api.WorkerStatus(row.Status) {
-	case api.WorkerStatusComplete:
+	status := api.WorkerStatus(row.Status)
+	if status == api.WorkerStatusComplete {
 		return true
-	case api.WorkerStatusRunning:
-		if row.ClaimToken.String == "" {
-			return false
-		}
-		if !row.LeaseExpiresAt.Valid {
-			return true
-		}
-		until, err := time.Parse(time.RFC3339Nano, row.LeaseExpiresAt.String)
-		return err == nil && s.now().Before(until)
-	default:
+	}
+	if status != api.WorkerStatusRunning || row.ClaimToken.String == "" {
 		return false
 	}
+	if !row.LeaseExpiresAt.Valid {
+		return true
+	}
+	until, err := time.Parse(time.RFC3339Nano, row.LeaseExpiresAt.String)
+	return err == nil && s.now().Before(until)
 }

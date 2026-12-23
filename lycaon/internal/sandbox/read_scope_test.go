@@ -173,7 +173,7 @@ func (r *reconcileWrites) Allowed(sessionID, path string) bool {
 
 func TestCoordinatorScopeRequiresIndependentTurnPin(t *testing.T) {
 	root := t.TempDir()
-	profile := ToolProfile{ID: "coordinator", WriteGlobs: []string{"work/{self}/**", "work/{job}/**"}}
+	profile := ToolProfile{ID: "coordinator", WriteGlobs: []string{"work/{self}/**", "work/{job}/**"}, MergeReconcileWrites: true}
 	b := NewBoundary(Config{ProjectRootRequired: true}, []ToolProfile{profile})
 	for _, tc := range []struct {
 		name               string

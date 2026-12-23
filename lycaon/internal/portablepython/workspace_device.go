@@ -24,6 +24,36 @@ type workspaceDevice struct {
 	closed  bool
 }
 
+// attachWorkspace mounts the session's databases into inv, or returns nil when
+// this run is not granted them or a local module would shadow their client.
+func (s *Service) attachWorkspace(ctx context.Context, req ToolRequest, inv *pythonruntime.Invocation, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceDevice {
+	if req.Databases == nil || !s.WorkspaceAvailable() || !workspaceImportFree(ctx, *inv) {
+		return nil
+	}
+	access, err := req.Databases(ctx, inv.ExecutionID)
+	if err != nil {
+		return nil
+	}
+	session := newWorkspaceSession(ctx, access, latch, observer)
+	if session == nil {
+		return nil
+	}
+	device := &workspaceDevice{session: session}
+	inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = device
+	inv.DatabaseNamespace = session.access.Namespace
+	inv.Workspace = workspaceSettlement{inv.Workspace, device}
+	return device
+}
+
+// runWithWorkspace runs the guest and then closes its database mount, if any;
+// a mount that does not close cleanly fails the run.
+func (s *Service) runWithWorkspace(ctx context.Context, inv pythonruntime.Invocation, device *workspaceDevice) (_ *pythonruntime.ExecutionResult, err error) {
+	if device != nil {
+		defer func() { err = errors.Join(err, device.close()) }()
+	}
+	return s.runtime.Execute(ctx, inv)
+}
+
 func (d *workspaceDevice) OpenFile(name string, _ w.Oflag, _ fs.FileMode) (w.File, w.Errno) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

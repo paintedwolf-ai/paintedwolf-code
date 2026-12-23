@@ -110,7 +110,7 @@ func (f *databaseFixture) Invoke(t testing.TB, ctx context.Context, tool string,
 			ActiveRootID: "r1",
 		},
 	}
-	return f.ProgramFixture.InvokeToolContext(t, ctx, tool, args, tc)
+	return f.InvokeToolContext(t, ctx, tool, args, tc)
 }
 
 func (f *databaseFixture) Delivered() []evidence.Record {

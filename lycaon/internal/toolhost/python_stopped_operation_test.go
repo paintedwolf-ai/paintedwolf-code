@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -127,7 +128,7 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 		}
 		svc, err = portablepython.NewService(ctx, cfg)
 		if err == nil {
-			t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(ctx)) })
+			t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(context.WithoutCancel(ctx))) })
 		} else if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
 			testutil.FailErr(t, "open portable Python service", err)
 		}
