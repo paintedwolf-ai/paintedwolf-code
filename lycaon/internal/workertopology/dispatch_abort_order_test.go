@@ -5,7 +5,9 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -104,7 +106,11 @@ func (q *interceptQueue) lastEnqueuedJob() string {
 
 func newProductionTopologyFixture(t *testing.T, name, sessionID, wfRunID string) (*workerrecords.Store, *worker.SQLQueue, *interceptQueue, *workertopology.Runtime) {
 	t.Helper()
-	sqlDB := testdbfixture.Open(t, name+".db")
+	return newProductionTopologyFixtureOn(t, testdbfixture.Open(t, name+".db"), sessionID, wfRunID)
+}
+
+func newProductionTopologyFixtureOn(t *testing.T, sqlDB *db.Store, sessionID, wfRunID string) (*workerrecords.Store, *worker.SQLQueue, *interceptQueue, *workertopology.Runtime) {
+	t.Helper()
 	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
 	if wfRunID != "" {
 		insertWorkflowRun(t, sqlDB, wfRunID, sessionID)
@@ -1053,7 +1059,8 @@ func TestRuntimeAbortPreservesIndependentIndividualCancellation(t *testing.T) {
 func TestRuntimePreAdmitHeldJobAbortLostAckRecoversAcrossRestart(t *testing.T) {
 	const sessionID = "coord-preadmit-lost-ack"
 	const wfRunID = "wf-preadmit-lost-ack"
-	records, sqlQueue, iq, rt := newProductionTopologyFixture(t, "preadmit-lost-ack", sessionID, wfRunID)
+	sqlDB := testdbfixture.Open(t, "preadmit-lost-ack.db")
+	records, sqlQueue, iq, rt := newProductionTopologyFixtureOn(t, sqlDB, sessionID, wfRunID)
 	ctx := t.Context()
 
 	unitSpecs := []orchestration.TopologyUnit{
@@ -1141,6 +1148,16 @@ func TestRuntimePreAdmitHeldJobAbortLostAckRecoversAcrossRestart(t *testing.T) {
 		t.Fatalf("held cancel op = (%v, %q), want (true, topology_batch_abort_job)", hasHeldOp, kind)
 	}
 
+	// Cleanup long after the crash must leave the unfinished abort to be found.
+	expireReceipts := func() {
+		t.Helper()
+		cfg := db.DefaultRetention()
+		cfg.OperationJournals = time.Nanosecond
+		_, err := db.RunMaintenancePass(ctx, sqlDB, cfg, true)
+		testutil.FailErr(t, "expire worker receipts", err)
+	}
+	expireReceipts()
+
 	// A restarted host knows the batch only through its workers.
 	restore := func(name string) (*workertopology.Runtime, string) {
 		t.Helper()
@@ -1164,6 +1181,13 @@ func TestRuntimePreAdmitHeldJobAbortLostAckRecoversAcrossRestart(t *testing.T) {
 		testutil.FailErr(t, name+" GetBatch", err)
 		if gotBatch.Status != orchestration.TopologyBatchAborted || gotBatch.Reason != "human_abort" {
 			t.Fatalf("%s batch = %q (%q), want aborted (human_abort)", name, gotBatch.Status, gotBatch.Reason)
+		}
+	}
+	expireReceipts()
+	expireReceipts()
+	for _, u := range units {
+		if _, found, err := records.AbortedBatchOfWorker(ctx, actor, u.WorkerID); err != nil || found {
+			t.Fatalf("finished abort of worker %s after cleanup = (%v, %v), want gone", u.WorkerID, found, err)
 		}
 	}
 }

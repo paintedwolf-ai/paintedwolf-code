@@ -30,12 +30,6 @@ type BatchAbortOutcome struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
-const (
-	opKindBatchAbortIntent  = "topology_batch_abort_intent"
-	opKindBatchAbortOutcome = "topology_batch_abort_outcome"
-	opKindWorkerBatchAbort  = "topology_worker_batch_abort"
-)
-
 func batchAbortIntentOpID(batchID string) string {
 	return "topology:" + strings.TrimSpace(batchID) + ":abort:intent"
 }
@@ -76,10 +70,10 @@ func (s *Store) RecordBatchAbortIntent(ctx context.Context, actor Actor, intent 
 	req := struct {
 		BatchID string `json:"batch_id"`
 	}{BatchID: batchID}
-	return run(ctx, s, actor, Op{ID: batchAbortIntentOpID(batchID)}, opKindBatchAbortIntent, req, func(q *db.Queries, _ *sql.Tx) (BatchAbortIntent, error) {
+	return run(ctx, s, actor, Op{ID: batchAbortIntentOpID(batchID)}, db.WorkerOperationBatchAbortIntent, req, func(q *db.Queries, _ *sql.Tx) (BatchAbortIntent, error) {
 		for _, workerID := range normalized.WorkerIDs {
 			link := workerBatchAbort{BatchID: batchID, WorkerID: workerID}
-			digest, err := requestDigest(opKindWorkerBatchAbort, actor, link)
+			digest, err := requestDigest(db.WorkerOperationBatchAbortWorker, actor, link)
 			if err != nil {
 				return BatchAbortIntent{}, err
 			}
@@ -88,7 +82,7 @@ func (s *Store) RecordBatchAbortIntent(ctx context.Context, actor Actor, intent 
 				return BatchAbortIntent{}, err
 			}
 			if err := q.InsertWorkerOperation(ctx, db.InsertWorkerOperationParams{
-				OperationID: workerBatchAbortOpID(workerID), SessionID: actor.SessionID, Kind: opKindWorkerBatchAbort,
+				OperationID: workerBatchAbortOpID(workerID), SessionID: actor.SessionID, Kind: db.WorkerOperationBatchAbortWorker,
 				RequestDigest: digest, ReceiptJson: string(raw), CreatedAt: s.stamp(),
 			}); err != nil {
 				return BatchAbortIntent{}, err
@@ -104,7 +98,7 @@ func (s *Store) AbortedBatchOfWorker(ctx context.Context, actor Actor, workerID 
 	if err != nil || !ok {
 		return "", false, err
 	}
-	if kind != opKindWorkerBatchAbort {
+	if kind != db.WorkerOperationBatchAbortWorker {
 		return "", false, ErrOperationConflict
 	}
 	var link workerBatchAbort
@@ -124,7 +118,7 @@ func (s *Store) BatchAbortIntent(ctx context.Context, actor Actor, batchID strin
 	if err != nil || !ok {
 		return BatchAbortIntent{}, false, err
 	}
-	if kind != opKindBatchAbortIntent {
+	if kind != db.WorkerOperationBatchAbortIntent {
 		return BatchAbortIntent{}, false, ErrOperationConflict
 	}
 	var intent BatchAbortIntent
@@ -153,7 +147,7 @@ func (s *Store) RecordBatchAbortOutcome(ctx context.Context, actor Actor, outcom
 	req := struct {
 		BatchID string `json:"batch_id"`
 	}{BatchID: batchID}
-	return run(ctx, s, actor, Op{ID: batchAbortOutcomeOpID(batchID)}, opKindBatchAbortOutcome, req, func(_ *db.Queries, _ *sql.Tx) (BatchAbortOutcome, error) {
+	return run(ctx, s, actor, Op{ID: batchAbortOutcomeOpID(batchID)}, db.WorkerOperationBatchAbortOutcome, req, func(_ *db.Queries, _ *sql.Tx) (BatchAbortOutcome, error) {
 		return normalized, nil
 	})
 }
@@ -168,7 +162,7 @@ func (s *Store) BatchAbortOutcome(ctx context.Context, actor Actor, batchID stri
 	if err != nil || !ok {
 		return BatchAbortOutcome{}, false, err
 	}
-	if kind != opKindBatchAbortOutcome {
+	if kind != db.WorkerOperationBatchAbortOutcome {
 		return BatchAbortOutcome{}, false, ErrOperationConflict
 	}
 	var outcome BatchAbortOutcome
