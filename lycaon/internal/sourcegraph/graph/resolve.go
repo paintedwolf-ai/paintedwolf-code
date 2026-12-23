@@ -349,7 +349,6 @@ func (d *document) invoke(i int) {
 		}
 	}
 	r := d.analysis
-	d.observe(i, dec.id, false)
 	r.emit("calls", owner.qualified, dec.qualified, d.unit.file.Path, int64(n.Line), returned, d.ids[i], owner.id(), dec.id, int64(n.Column), use, d.unit.file.Lang)
 	r.emit("refs", d.ids[i], target, dec.id, owner.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
 	r.emit("edges", owner.id(), dec.id, relation.EdgeInvokes, "proven", d.ids[i])
@@ -393,7 +392,6 @@ func (d *document) unresolved(i int, name string, options []decl, basis relation
 	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(name), d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason), bit(bounded))
 	r.emit("refs", d.ids[i], name, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason))
 	for _, dec := range options[:limit] {
-		d.observe(i, dec.id, true)
 		r.emit("call_candidates", d.ids[i], dec.id, string(basis))
 	}
 	for _, rel := range []string{"calls", "refs", "edges", "arguments"} {

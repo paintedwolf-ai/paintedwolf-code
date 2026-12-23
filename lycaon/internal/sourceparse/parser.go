@@ -54,7 +54,7 @@ func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syn
 	if err != nil {
 		return graph.Syntax{}, err
 	}
-	return p.regions(ctx, src, r, listed, nil)
+	return p.regions(ctx, src, r, listed)
 }
 
 // Scope coalesces overlapping parses for readers sharing an authorized scope.

@@ -15,25 +15,25 @@ import (
 func TestEditedSemanticTargets(t *testing.T) {
 	for _, lang := range filekind.SupportedLanguages() {
 		t.Run(lang, func(t *testing.T) {
-			tc, ok := editable[lang]
+			tc, ok := grammar.Editable[lang]
 			if lang == "promql" {
-				tc.path = "metric.promql"
-				tc.source = `rate(metric{label="metric"}[5m])`
+				tc.Path = "metric.promql"
+				tc.Text = `rate(metric{label="metric"}[5m])`
 			} else if !ok {
 				t.Fatalf("missing target for %s", lang)
 			}
 			// Put both declarations before the use so the edit changes
 			// the reference and keeps both candidate definitions in scope.
 			if lang == "html" {
-				tc.source = `<input id="old"><input id="other"><label for="old">Name</label>`
+				tc.Text = `<input id="old"><input id="other"><label for="old">Name</label>`
 			}
 			if lang == "yaml" {
-				tc.source = "a: &old 1\nc: &other 2\nb: *old\n"
+				tc.Text = "a: &old 1\nc: &other 2\nb: *old\n"
 			}
-			w := workspace{tc.path: tc.source}
+			w := workspace{tc.Path: tc.Text}
 			c := managed(t, w)
 			for pass := range 2 {
-				text := tc.source
+				text := tc.Text
 				target := "old"
 				if pass > 0 {
 					target = "other"
@@ -50,7 +50,7 @@ func TestEditedSemanticTargets(t *testing.T) {
 						text = text[:k] + target + text[k+3:]
 					}
 				}
-				w[tc.path] = text
+				w[tc.Path] = text
 				cold := c.p.ParseCount()
 				links := "SELECT site_id,callee_id FROM calls"
 				switch lang {

@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tsparse"
+	ts "github.com/odvcencio/gotreesitter"
 )
 
 type workspace map[string]string
@@ -38,6 +41,12 @@ func (w workspace) Header(_ context.Context, f graph.File) ([]byte, error) {
 	return []byte(text), nil
 }
 func (w workspace) Validate(context.Context) error { return nil }
+
+// countParses reports the parses started under the returned context.
+func countParses(ctx context.Context) (context.Context, *atomic.Uint64) {
+	parses := new(atomic.Uint64)
+	return tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) { parses.Add(1) }), parses
+}
 
 func (w workspace) inspect(t *testing.T, c *graph.Cache, p *Parser) relation.Snapshot {
 	t.Helper()

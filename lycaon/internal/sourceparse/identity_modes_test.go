@@ -288,19 +288,14 @@ func TestIdentityIgnoresEarlierStatements(t *testing.T) {
 					alone = append(alone, answer(s, k))
 					testutil.FailErr(t, "close source", s.Close())
 				}
-				for _, prepared := range []bool{false, true} {
-					s := open()
-					if prepared {
-						testutil.FailErr(t, "prepare calls", s.PrepareCalls(t.Context()))
+				s := open()
+				for at, k := range everyThree(len(statements)) {
+					if got := answer(s, k); got != alone[k] {
+						t.Errorf("%s, step %d, statement %d: %.800s\nalone: %.800s", view, at, k, got, alone[k])
+						break
 					}
-					for at, k := range everyThree(len(statements)) {
-						if got := answer(s, k); got != alone[k] {
-							t.Errorf("%s, prepared %t, step %d, statement %d: %.800s\nalone: %.800s", view, prepared, at, k, got, alone[k])
-							break
-						}
-					}
-					testutil.FailErr(t, "close source", s.Close())
 				}
+				testutil.FailErr(t, "close source", s.Close())
 			}
 		})
 	}

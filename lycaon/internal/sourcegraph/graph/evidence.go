@@ -21,7 +21,6 @@ type analysis struct {
 	extIndex *summaryView
 	// room is what its statement had to leave free.
 	room         int64
-	navigation   *callIndex
 	writes       pythonMutations
 	requirements GoRequirements
 	origins      origins
