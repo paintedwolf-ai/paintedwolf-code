@@ -29,6 +29,16 @@ func (h *host) round(t *testing.T, w *hired, base *hired, end func(*testing.T, *
 	end(t, w)
 }
 
+// stored is the folder that holds a worker's last result, and no other.
+func (h *host) stored(t *testing.T, w *hired) string {
+	t.Helper()
+	round, _, err := h.records.RoundByJob(t.Context(), w.task.ID)
+	if err != nil || round.CheckpointID == "" {
+		t.Fatalf("round of %s = %+v, %v", w.session, round, err)
+	}
+	return filepath.Join(session.CheckpointStoreDirForTask(w.task), "checkpoints", round.CheckpointID)
+}
+
 func (h *host) partial(t *testing.T, w *hired) {
 	t.Helper()
 	won, err := h.services.Queue.Complete(t.Context(), w.task, api.WorkerResult{Status: "partial"})
@@ -89,9 +99,9 @@ func text(s *string) string {
 // Every state a result can wait in reads as promotable exactly when the
 // promotion lands it, and has a place or a reason.
 func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
-	unreadable := func(t *testing.T, w *hired) {
+	unreadable := func(t *testing.T, h *host, w *hired) {
 		t.Helper()
-		testutil.FailErr(t, "remove stored result", os.RemoveAll(session.CheckpointStoreDirForTask(w.task)))
+		testutil.FailErr(t, "remove stored result", os.RemoveAll(h.stored(t, w)))
 	}
 	for name, tc := range map[string]struct {
 		// arrange returns the result asked about and what holds it back.
@@ -169,7 +179,7 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			base, child := h.hire(t, "base"), h.hire(t, "child")
 			h.round(t, base, nil, h.finish)
 			h.round(t, child, base, h.finish)
-			unreadable(t, base)
+			unreadable(t, h, base)
 			return h.handle(t, child), ""
 		}},
 	} {
@@ -298,7 +308,7 @@ func TestAnUnreadableResultIsNotAnEmptyOne(t *testing.T) {
 		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+w.session+"\n")
 		h.finish(t, w)
 	}
-	store := session.CheckpointStoreDirForTask(one.task)
+	store := h.stored(t, one)
 	testutil.FailErr(t, "hide stored results", os.Rename(store, store+".away"))
 	readers := h.readers(coordinator)
 	lost, read := h.handle(t, one), h.handle(t, two)
@@ -313,7 +323,6 @@ func TestAnUnreadableResultIsNotAnEmptyOne(t *testing.T) {
 	if len(paths) != 1 || paths[0].OverlayId != read || paths[0].Complete != 1 || len(conflicts) != 1 || conflicts[0].OverlayId != read || conflicts[0].Complete != 1 {
 		t.Errorf("the readable result changes %+v and conflicts on %+v", paths, conflicts)
 	}
-	testutil.FailErr(t, "restore stored results", os.RemoveAll(store))
 	testutil.FailErr(t, "restore stored results", os.Rename(store+".away", store))
 	if shared := rows(t, readers.OverlayOverlaps); len(shared) != 1 || shared[0].OverlayCount != 2 || shared[0].Complete != 1 {
 		t.Fatalf("results that can be read again share %+v", shared)
@@ -330,7 +339,7 @@ func TestOverlapsSurviveAnotherUnreadableResult(t *testing.T) {
 		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+w.session+"\n")
 		h.finish(t, w)
 	}
-	store := session.CheckpointStoreDirForTask(broken.task)
+	store := h.stored(t, broken)
 	testutil.FailErr(t, "lose a stored result", os.Rename(store, store+".away"))
 	for reader, subject := range map[string]string{coordinator: h.handle(t, broken), one.session: "", broken.session: h.handle(t, broken)} {
 		shared, gaps := listed(t, h.readers(reader).OverlayOverlaps)

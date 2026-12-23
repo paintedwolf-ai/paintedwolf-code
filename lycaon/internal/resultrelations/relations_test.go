@@ -518,7 +518,11 @@ func TestRelationsReadOneSnapshot(t *testing.T) {
 		var readers recordrelations.Readers
 		resultrelations.Bind(&readers, src, recordrelations.Topology{SessionID: coordinator})
 		return func() [3]int {
-			return [3]int{len(rows(t, readers.OverlayPaths)), len(rows(t, readers.PromotionOrder)), len(rows(t, readers.OverlayConflicts))}
+			// A landing drops the stored list, so the files may come from the report.
+			paths, _ := listed(t, readers.OverlayPaths)
+			order, _ := listed(t, readers.PromotionOrder)
+			conflicts, _ := listed(t, readers.OverlayConflicts)
+			return [3]int{len(paths), len(order), len(conflicts)}
 		}
 	}
 	running := hold()
