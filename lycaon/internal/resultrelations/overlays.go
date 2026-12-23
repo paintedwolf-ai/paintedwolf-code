@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -12,8 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -85,18 +84,18 @@ func rooted(roots []projectroot.RootRef, reported []string) (paths []overlayplan
 // planned is the coordinator's landing plan as one actor may see it.
 type planned struct {
 	overlayplan.Plan
-	own func(handle string) bool
+	sight
 }
 
 // gaps marks what the plan decided from results without a full list of files.
 // Any of them may overlap the actor's own. Another worker's is counted, never named.
 func (p planned) gaps() (out []recordrelations.Incomplete) {
-	if !slices.ContainsFunc(p.Entries, func(e overlayplan.Entry) bool { return p.own(e.Handle) }) {
+	if !slices.ContainsFunc(p.Entries, func(e overlayplan.Entry) bool { return p.owns(e.Handle) }) {
 		return nil
 	}
 	others := 0
 	for _, handle := range p.Partial {
-		if p.own(handle) {
+		if p.owns(handle) {
 			out = append(out, unlisted(handle, 1))
 		} else {
 			others++
@@ -110,43 +109,31 @@ func (p planned) gaps() (out []recordrelations.Incomplete) {
 
 // plan reads the landing plan. A coordinator sees every entry, a worker its own.
 func (r reader) plan(ctx context.Context) (planned, error) {
-	coordinator, err := workerrecords.CoordinatorSessionTx(ctx, r.tx, r.session, r.isWorker)
-	if err != nil || coordinator == "" {
+	c, err := r.chat(ctx)
+	if err != nil || c.coordinator == "" {
 		return planned{}, err
 	}
-	mine := map[string]bool{}
-	if r.isWorker {
-		results, err := r.results(ctx, filter{})
-		if err != nil {
-			return planned{}, err
-		}
-		for _, res := range results {
-			mine[res.ResultID] = true
-		}
+	seen, err := r.sight(ctx, c)
+	if err != nil {
+		return planned{}, err
 	}
-	tasks, err := r.tasks.ListBySession(ctx, "", coordinator)
+	tasks, err := r.tasks.ListBySession(ctx, "", c.coordinator)
 	if err != nil {
 		return planned{}, err
 	}
 	from := r.src.Promotion.PlanSources()
-	// A base the host failed to read is not one that does not exist.
-	var lookupErr error
-	from.Lookup = func(jobID string) (*api.WorkerTask, bool) {
-		task, ok, err := r.tasks.ReadTask(ctx, jobID)
-		lookupErr = errors.Join(lookupErr, err)
-		return task, ok
-	}
+	from.Lineage = func(context.Context, string, string) (*resultlineage.Lineage, error) { return c.lineage, nil }
 	from.Results = func(ctx context.Context, sessionID string) (map[string]overlayplan.Result, error) {
 		return workerroster.Results(ctx, r.src.Workers(r.tx), sessionID)
 	}
-	plan, unread, err := r.src.Promotion.Plan(ctx, coordinator, tasks, from)
-	if err = errors.Join(err, lookupErr); err != nil {
+	plan, unread, err := r.src.Promotion.Plan(ctx, c.coordinator, tasks, from)
+	if err != nil {
 		return planned{}, err
 	}
 	if unread != nil {
-		slog.WarnContext(ctx, "plan from reported paths", "session_id", coordinator, "error", unread)
+		slog.WarnContext(ctx, "plan from reported paths", "session_id", c.coordinator, "error", unread)
 	}
-	return planned{Plan: plan, own: func(handle string) bool { return !r.isWorker || mine[handle] }}, nil
+	return planned{Plan: plan, sight: seen}, nil
 }
 
 func (r reader) overlayOverlaps(ctx context.Context, _ recordrelations.Request) (out []recordrelations.OverlayOverlapsRow, gaps []recordrelations.Incomplete, err error) {
@@ -156,7 +143,7 @@ func (r reader) overlayOverlaps(ctx context.Context, _ recordrelations.Request) 
 	}
 	gaps = plan.gaps()
 	for _, s := range plan.Shared {
-		if s.RootID != "" && slices.ContainsFunc(s.Handles, plan.own) {
+		if s.RootID != "" && slices.ContainsFunc(s.Handles, plan.owns) {
 			out = append(out, recordrelations.OverlayOverlapsRow{
 				RootId: s.RootID, Path: s.Rel, OverlayCount: int64(len(s.Handles)), Complete: flag(len(gaps) == 0), RowUntrusted: true,
 			})
@@ -172,7 +159,7 @@ func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request)
 	}
 	asked := filterOn(req, "overlay_id")
 	for _, e := range plan.Entries {
-		if !plan.own(e.Handle) || !asked.wants(e.Handle) {
+		if !plan.owns(e.Handle) || !asked.wants(e.Handle) {
 			continue
 		}
 		row := recordrelations.PromotionOrderRow{
@@ -183,12 +170,9 @@ func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request)
 			position := int64(e.Position)
 			row.Position = &position
 		}
-		// A worker learns its own place, never which other results shape it.
-		if !r.isWorker {
-			for column, handles := range map[**string][]string{&row.After: e.After, &row.Before: e.Before, &row.BlockedBy: e.BlockedBy} {
-				if *column, err = jsonList(handles); err != nil {
-					return nil, nil, err
-				}
+		for column, handles := range map[**string][]string{&row.After: e.After, &row.Before: e.Before, &row.BlockedBy: e.BlockedBy} {
+			if *column, err = plan.list(handles); err != nil {
+				return nil, nil, err
 			}
 		}
 		out = append(out, row)
@@ -203,7 +187,7 @@ func (r reader) overlayConflicts(ctx context.Context, req recordrelations.Reques
 	}
 	asked := filterOn(req, "overlay_id")
 	for _, e := range plan.Entries {
-		if !plan.own(e.Handle) || !asked.wants(e.Handle) {
+		if !plan.owns(e.Handle) || !asked.wants(e.Handle) {
 			continue
 		}
 		rows, complete, err := r.conflicts(ctx, e)

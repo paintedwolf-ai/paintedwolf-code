@@ -21,12 +21,14 @@ import (
 // would read as empty.
 func TestResultReadersNeedEverySource(t *testing.T) {
 	store := testdbfixture.Open(t, "store.db")
-	tasks := worker.NewSQLServices(store, 1).Tasks
+	services := worker.NewSQLServices(store, 1)
+	tasks := services.Tasks
 	whole := resultrelations.Sources{
 		Tasks: func(tx *sql.Tx) resultrelations.Tasks { return tasks.In(tx) },
 		Workers: func(tx *sql.Tx) workerops.Reader {
-			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), tasks.In(tx), nil, nil)
+			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), tasks.In(tx), nil, nil, nil)
 		},
+		Lineage:   services.Queue.Branches.LineageTx,
 		Roots:     func(context.Context, *api.WorkerTask) []projectroot.RootRef { return nil },
 		Promotion: promotionstate.New(),
 	}

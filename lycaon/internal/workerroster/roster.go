@@ -164,10 +164,10 @@ func Results(ctx context.Context, reader workerops.Reader, sessionID string) (ma
 	if err != nil {
 		return nil, err
 	}
-	refused := map[string]overlayplan.Reason{}
+	facts := map[string]workerstate.Facts{}
 	out := make(map[string]overlayplan.Result, len(unlanded))
 	for _, res := range unlanded {
-		if _, known := refused[res.WorkerID]; !known {
+		if _, known := facts[res.WorkerID]; !known {
 			at := slices.IndexFunc(workers, func(w workerrecords.Worker) bool { return w.ID == res.WorkerID })
 			if at < 0 {
 				return nil, workerrecords.ErrWorkerNotFound
@@ -176,11 +176,11 @@ func Results(ctx context.Context, reader workerops.Reader, sessionID string) (ma
 			if err != nil {
 				return nil, err
 			}
-			refused[res.WorkerID] = overlayplan.WorkerRefuses(snap.View)
+			facts[res.WorkerID] = snap.Facts
 		}
 		out[res.JobID] = overlayplan.Result{
 			WorkerID: res.WorkerID, Worker: res.Worker, Handle: res.ResultID, Round: res.Round,
-			Refused: refused[res.WorkerID], Shelved: res.ChangeState == workerrecords.ChangeShelved,
+			Refused: overlayplan.WorkerRefuses(facts[res.WorkerID], res.Stored), Shelved: res.ChangeState == workerrecords.ChangeShelved,
 		}
 	}
 	return out, nil

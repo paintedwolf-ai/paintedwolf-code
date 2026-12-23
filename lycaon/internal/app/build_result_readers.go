@@ -23,10 +23,11 @@ func (b *serveBuilder) wireResultReaders() error {
 	bind, err := resultReaderBinder(b.storage.Database, resultrelations.Sources{
 		Tasks: func(tx *sql.Tx) resultrelations.Tasks { return b.workerRuntime.Tasks.In(tx) },
 		// Only what a worker admits is read here, and neither a pending decision
-		// nor an approval changes that.
+		// nor an approval changes that; the plan reads other landings itself.
 		Workers: func(tx *sql.Tx) workerops.Reader {
-			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), b.workerRuntime.Tasks.In(tx), nil, nil)
+			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), b.workerRuntime.Tasks.In(tx), nil, nil, nil)
 		},
+		Lineage: b.workerRuntime.Queue.Branches.LineageTx,
 		Roots: func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
 			return worker.TaskRootRefs(ctx, task, b.storage.Projects)
 		},

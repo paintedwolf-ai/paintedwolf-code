@@ -1,8 +1,12 @@
 package worker
 
 import (
+	"context"
 	"crypto/sha256"
 	"io/fs"
+	"log/slog"
+	"maps"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/overlayplan"
@@ -25,14 +29,18 @@ func observedTarget(content []byte, exists bool, mode fs.FileMode) previewTarget
 	return previewTarget{exists: true, mode: mode.Perm(), sum: sha256.Sum256(content)}
 }
 
-// recordPreview keeps what a preview of a result found, with the project files
-// it found it against.
-func (s *MergeService) recordPreview(sessionID string, task *api.WorkerTask, out *api.WorkerMergeResult, assessment PromoteAssessment, roots []projectroot.RootRef) {
+// recordPreview keeps what a preview of a result found, with what it found it
+// against. A preview of some of the result's files says nothing of the others,
+// so it changes only the status of its paths.
+func (s *MergeService) recordPreview(ctx context.Context, chat ChatResults, task *api.WorkerTask, out *api.WorkerMergeResult, assessment PromoteAssessment, whole bool) {
 	if s.Reconcile == nil {
 		return
 	}
 	if rows := promotionstate.NormalizePromotePathStatusRows(out.PathStatus); len(rows) > 0 {
-		s.Reconcile.RecordPromotePathStatus(sessionID, task.ID, rows)
+		s.Reconcile.RecordPromotePathStatus(chat.SessionID, task.ID, rows)
+	}
+	if !whole {
+		return
 	}
 	order, after, before, _ := aggregateOverlayPromoteOrder(assessment.PathOrders)
 	found := overlayplan.PreviewSnapshot{
@@ -41,7 +49,61 @@ func (s *MergeService) recordPreview(sessionID string, task *api.WorkerTask, out
 	for _, c := range assessment.Conflicts {
 		found.ConflictPaths = append(found.ConflictPaths, c.Path)
 	}
-	s.Reconcile.RecordPreview(sessionID, task.ID, found, projectUnchanged(task, assessment, roots))
+	project := projectUnchanged(task, assessment, s.taskRootRefs(ctx, task))
+	rivals := s.rivalsUnchanged(ctx, chat, task, slices.Collect(maps.Keys(assessment.primary)))
+	s.Reconcile.RecordPreview(chat.SessionID, task.ID, found, func(ctx context.Context) bool { return project() && rivals(ctx) })
+}
+
+// rivalsUnchanged reports, whenever it is asked, whether the open results that
+// change any of paths are those that did when it was made.
+func (s *MergeService) rivalsUnchanged(ctx context.Context, chat ChatResults, task *api.WorkerTask, paths []string) func(context.Context) bool {
+	open, rivals, err := s.rivals(ctx, chat, task.ID, paths, nil)
+	if err != nil {
+		slog.WarnContext(ctx, "list the results a preview is compared with", "job_id", task.ID, "error", err)
+		return func(context.Context) bool { return false }
+	}
+	return func(ctx context.Context) bool {
+		chat, err := s.readResults(ctx, task)
+		if err != nil {
+			return false
+		}
+		_, now, err := s.rivals(ctx, chat, task.ID, paths, open)
+		if err != nil {
+			return false
+		}
+		return slices.Equal(now, rivals)
+	}
+}
+
+// rivals lists the open results and those that change any of paths. A stored
+// result never changes, so known answers for the ones it names.
+func (s *MergeService) rivals(ctx context.Context, chat ChatResults, jobID string, paths []string, known map[string]bool) (open map[string]bool, rivals []string, err error) {
+	if s.Sessions == nil {
+		return nil, nil, nil
+	}
+	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, chat.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	open = map[string]bool{}
+	for _, task := range tasks {
+		if task.ID == jobID {
+			continue
+		}
+		changes, seen := known[task.ID]
+		if !seen {
+			files, err := s.jobPromoteFiles(ctx, chat, &task)
+			if err != nil {
+				return nil, nil, err
+			}
+			changes = slices.ContainsFunc(files, func(file string) bool { return slices.Contains(paths, file) })
+		}
+		if open[task.ID] = changes; changes {
+			rivals = append(rivals, task.ID)
+		}
+	}
+	slices.Sort(rivals)
+	return open, rivals, nil
 }
 
 // projectUnchanged reports, whenever it is asked, whether every project file

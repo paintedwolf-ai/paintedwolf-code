@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,7 +54,9 @@ type host struct {
 	merge     *worker.MergeService
 	source    resultrelations.Sources
 	roots     map[string]string
-	rounds    int
+	// worker is the worker each job belongs to.
+	worker map[string]string
+	rounds int
 }
 
 // hired is a worker with the latest job it ran.
@@ -64,7 +67,7 @@ type hired struct {
 
 func newHost(t *testing.T) *host {
 	t.Helper()
-	h := &host{db: testdbfixture.Open(t, "store.db"), roots: map[string]string{}}
+	h := &host{db: testdbfixture.Open(t, "store.db"), roots: map[string]string{}, worker: map[string]string{}}
 	p := &project.Project{ID: testdbseed.DefaultProjectID}
 	for i, id := range []string{"root-a", "root-b"} {
 		dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -104,11 +107,10 @@ func newHost(t *testing.T) *host {
 	}
 	roster := workerroster.Source{Reader: workerops.Reader{Records: h.records, Jobs: h.services.Tasks, Decisions: h.decisions}}
 	promotion.SetPlanSources(promotionstate.PlanSources{
-		Results: roster.Results, Roots: roots, Lookup: h.services.Tasks.Get,
+		Results: roster.Results, Roots: roots, Lineage: branches.Lineage,
 		Stored: func(ctx context.Context, task *api.WorkerTask) ([]overlayplan.Path, bool, error) {
 			return session.StoredPaths(ctx, task, roots(ctx, task))
 		},
-		Accepts: func(task *api.WorkerTask) bool { return session.ResultReadable(context.Background(), task) },
 	})
 	h.source = resultrelations.Sources{
 		Snapshot: func(ctx context.Context) (*sql.Tx, func(), error) {
@@ -120,9 +122,10 @@ func newHost(t *testing.T) *host {
 		},
 		Tasks: func(tx *sql.Tx) resultrelations.Tasks { return h.services.Tasks.In(tx) },
 		Workers: func(tx *sql.Tx) workerops.Reader {
-			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), h.services.Tasks.In(tx), nil, nil)
+			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), h.services.Tasks.In(tx), nil, nil, nil)
 		},
-		Roots: roots, Promotion: promotion,
+		Lineage: branches.LineageTx,
+		Roots:   roots, Promotion: promotion,
 	}
 	return h
 }
@@ -172,6 +175,7 @@ func (h *host) start(t *testing.T, w *hired, base *hired) {
 		_, err = h.records.StartRound(t.Context(), h.actor(), workerrecords.Op{ID: "start-" + job}, w.id, workerrecords.RoundStart{JobID: job, ExecutionTarget: "local", Instruction: "go on"})
 	}
 	testutil.FailErr(t, "admit round", err)
+	h.worker[job] = w.id
 	claimed, err := h.services.Queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim", err)
 	if claimed == nil || claimed.ID != job {
@@ -255,8 +259,10 @@ func TestWorkspacesNameWhatTheyWerePreparedFrom(t *testing.T) {
 
 	included := func(w *hired) map[string]string {
 		out := map[string]string{}
-		for _, row := range rows(t, h.readers(w.session).IncludedResults) {
-			out[row.ResultRef] = row.How
+		for _, row := range rows(t, h.readers(coordinator).IncludedResults) {
+			if strings.HasPrefix(row.WorkspaceId, w.id+".") {
+				out[row.ResultRef] = row.How
+			}
 		}
 		return out
 	}
@@ -279,6 +285,12 @@ func TestWorkspacesNameWhatTheyWerePreparedFrom(t *testing.T) {
 	want("started before a landing", copier, map[string]string{})
 	d := stage("d", nil)
 	want("started after a landing", d, map[string]string{h.handle(t, a): resultrelations.IncludedPromoted})
+	if own, hidden := listed(t, h.readers(d.session).IncludedResults); len(own) != 0 || len(hidden) != 1 || hidden[0].Subject != "" || hidden[0].Count != 1 {
+		t.Fatalf("a worker reads another's landed result as %+v, missing %+v", own, hidden)
+	}
+	if own := rows(t, h.readers(c.session).IncludedResults); len(own) != 2 {
+		t.Fatalf("a stacked worker reads what it was built on as %+v", own)
+	}
 	want("already stacked when its base landed", c, map[string]string{h.handle(t, b): resultrelations.IncludedDirect, h.handle(t, a): resultrelations.IncludedTransitive})
 	before := included(c)
 	h.start(t, c, nil)
@@ -408,7 +420,7 @@ func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
 		}
 	}
 	mine := rows(t, h.readers(two.session).PromotionOrder)
-	if len(mine) != 1 || mine[0].OverlayId != h.handle(t, two) || mine[0].After != nil || mine[0].BlockedBy != nil {
+	if len(mine) != 1 || mine[0].OverlayId != h.handle(t, two) || text(mine[0].After) != "[]" || text(mine[0].BlockedBy) != "[]" {
 		t.Fatalf("a worker reads %+v", mine)
 	}
 

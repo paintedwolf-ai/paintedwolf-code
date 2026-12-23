@@ -86,23 +86,6 @@ func StoredPaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.
 	return paths, ok, nil
 }
 
-// ResultReadable reports whether the promoter can read what the host stored
-// for a result: a manifest in another format is not merged.
-func ResultReadable(ctx context.Context, task *api.WorkerTask) bool {
-	if _, _, found, err := OpenTaskCheckpointStore(task, ""); err != nil || found {
-		return err == nil
-	}
-	overlay := strings.TrimSpace(task.WorkspaceOverlayPath)
-	if overlay == "" {
-		return true
-	}
-	reader, err := workspacebaseline.Open(ctx, overlay, workspacebaseline.ContentStore(overlay))
-	if err != nil {
-		return false
-	}
-	return reader.Close() == nil
-}
-
 // checkpointChange is what an entry does to the file at its path. file is false
 // when the path held no file before or after: the manifest records folders too.
 func checkpointChange(e checkpoint.ManifestEntry) (c ResultChange, file bool) {

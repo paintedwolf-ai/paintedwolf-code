@@ -224,6 +224,8 @@ func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID stri
 type UnlandedResult struct {
 	JobID, WorkerID, Worker, ResultID string
 	Round                             int64
+	// Stored reports that the round left its changes in a checkpoint.
+	Stored bool
 	// ChangeState is ChangeShelved for changes set aside, or empty.
 	ChangeState string
 }
@@ -240,7 +242,7 @@ func (s *Store) UnlandedResults(ctx context.Context, actor Actor) ([]UnlandedRes
 	}
 	out := make([]UnlandedResult, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, UnlandedResult{JobID: r.JobID, WorkerID: r.WorkerID, Worker: r.Worker, ResultID: r.ResultID, Round: r.Ordinal, ChangeState: r.ChangeState})
+		out = append(out, UnlandedResult{JobID: r.JobID, WorkerID: r.WorkerID, Worker: r.Worker, ResultID: r.ResultID, Round: r.Ordinal, Stored: r.CheckpointID != "", ChangeState: r.ChangeState})
 	}
 	return out, nil
 }

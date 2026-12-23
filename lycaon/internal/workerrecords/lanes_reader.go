@@ -69,8 +69,6 @@ func ReadLanesTx(ctx context.Context, tx *sql.Tx, actorSessionID string, isWorke
 // LineageResult is a result as workspace lineage names it.
 type LineageResult struct {
 	ResultID, JobID string
-	CheckpointID    string
-	OverlayID       string
 	// LandedAt is when the project took the result's changes; empty until then.
 	LandedAt string
 }
@@ -79,7 +77,7 @@ type LineageResult struct {
 // order they were recorded.
 func ReadLineageResultsTx(ctx context.Context, tx *sql.Tx, coordinatorSessionID string) ([]LineageResult, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT res.id, j.id, r.checkpoint_id, COALESCE(j.workspace_overlay_id, ''),
+		SELECT res.id, j.id,
 		       COALESCE(CASE WHEN d.change_state = 'landed' THEN d.changed_at END, c.created_at, '')
 		FROM workers w
 		JOIN worker_rounds r ON r.worker_id = w.id
@@ -96,7 +94,7 @@ func ReadLineageResultsTx(ctx context.Context, tx *sql.Tx, coordinatorSessionID 
 	var out []LineageResult
 	for rows.Next() {
 		var r LineageResult
-		if err := rows.Scan(&r.ResultID, &r.JobID, &r.CheckpointID, &r.OverlayID, &r.LandedAt); err != nil {
+		if err := rows.Scan(&r.ResultID, &r.JobID, &r.LandedAt); err != nil {
 			return nil, fmt.Errorf("scan lineage result: %w", err)
 		}
 		out = append(out, r)

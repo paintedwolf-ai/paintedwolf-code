@@ -1,6 +1,7 @@
 package overlayplan_test
 
 import (
+	"errors"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,13 +21,37 @@ type stacked struct {
 	paths    []string
 }
 
+func checkpointOf(jobID string) string { return "cp-" + jobID }
+
+// recorded is the lineage of results that each record the one they started on.
+func recorded(results []stacked, unreadable ...string) *resultlineage.Lineage {
+	parents := map[string][]string{}
+	var read []resultlineage.Result
+	for _, r := range results {
+		read = append(read, resultlineage.Result{JobID: r.id, WorkerID: r.id, CheckpointID: checkpointOf(r.id), Status: r.status})
+		if r.base != "" {
+			parents[checkpointOf(r.id)] = []string{checkpointOf(r.base)}
+		}
+	}
+	return resultlineage.New(read, func(id string) (resultlineage.Checkpoint, error) {
+		for _, lost := range unreadable {
+			if id == checkpointOf(lost) {
+				return resultlineage.Checkpoint{}, errors.New("unreadable")
+			}
+		}
+		return resultlineage.Checkpoint{Parents: parents[id]}, nil
+	})
+}
+
 func plan(results []stacked, src overlayplan.Sources) map[string]overlayplan.Entry {
 	var tasks []api.WorkerTask
 	src.Results = map[string]overlayplan.Result{}
+	if src.Lineage == nil {
+		src.Lineage = recorded(results)
+	}
 	for _, r := range results {
 		tasks = append(tasks, api.WorkerTask{
 			ID: r.id, ParentSessionID: planned, Status: api.WorkerStatusComplete, MergeStatus: r.status, WorkspaceRoot: "/branches/" + r.id,
-			Scope:  &api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: r.base},
 			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: r.paths}},
 		})
 		src.Results[r.id] = overlayplan.Result{WorkerID: r.id, Handle: r.id}
@@ -58,63 +84,69 @@ func TestALandedSharedAncestorIsPlannedOnce(t *testing.T) {
 	}
 }
 
-func TestRefusedAncestryIsNotPromotable(t *testing.T) {
-	refuses := func(id string) overlayplan.Sources {
-		return overlayplan.Sources{Accepts: func(task api.WorkerTask) bool { return task.ID != id }}
-	}
-	type reasons map[string]overlayplan.Reason
+// The plan refuses a result for exactly what stops its landing, and what stops
+// one result says nothing of another.
+func TestWhatAResultCarriesDecidesWhetherItCanLand(t *testing.T) {
+	const rejected, applying = api.WorkerMergeStatusRejected, api.WorkerMergeStatusApplying
+	free := stacked{id: "free", status: pending}
 	for name, tc := range map[string]struct {
-		results []stacked
-		src     overlayplan.Sources
-		refused reasons
+		results    []stacked
+		unreadable []string
+		refused    map[string]overlayplan.Reason
+		blockedBy  map[string][]string
 	}{
-		"cycle": {
-			results: []stacked{{id: "a", base: "c", status: pending}, {id: "b", base: "a", status: pending}, {id: "c", base: "b", status: pending}, {id: "free", status: pending}},
-			refused: reasons{"a": overlayplan.ReasonCycle, "b": overlayplan.ReasonCycle, "c": overlayplan.ReasonCycle},
+		"rejected base": {
+			results: []stacked{{id: "base", status: rejected}, {id: "a", base: "base", status: pending}, {id: "b", base: "a", status: pending}, free},
+			refused: map[string]overlayplan.Reason{"a": overlayplan.ReasonBaseRejected, "b": overlayplan.ReasonBaseRejected},
 		},
-		"absent parent": {
-			results: []stacked{{id: "a", base: "missing", status: pending}, {id: "free", status: pending}},
-			refused: reasons{"a": overlayplan.ReasonParent},
+		"rejected below a landed base": {
+			results: []stacked{{id: "old", status: rejected}, {id: "base", base: "old", status: merged}, {id: "a", base: "base", status: pending}, free},
 		},
-		"rejected parent": {
-			results: []stacked{{id: "base", status: api.WorkerMergeStatusRejected}, {id: "a", base: "base", status: pending}, {id: "free", status: pending}},
-			refused: reasons{"a": overlayplan.ReasonParent},
+		"unrecorded base": {
+			results: []stacked{{id: "a", base: "missing", status: pending}, free},
+			refused: map[string]overlayplan.Reason{"a": overlayplan.ReasonBaseUnrecorded},
 		},
-		"unreadable parent": {
-			results: []stacked{{id: "base", status: pending}, {id: "a", base: "base", status: pending}, {id: "b", base: "a", status: pending}, {id: "free", status: pending}},
-			src:     refuses("base"),
-			refused: reasons{"base": overlayplan.ReasonUnreadable, "a": overlayplan.ReasonIncompatible, "b": overlayplan.ReasonIncompatible},
+		"unreadable base": {
+			results:    []stacked{{id: "base", status: pending}, {id: "a", base: "base", status: pending}, {id: "b", base: "a", status: pending}, free},
+			unreadable: []string{"base"},
+			refused: map[string]overlayplan.Reason{
+				"base": overlayplan.ReasonUnreadable, "a": overlayplan.ReasonUnreadable, "b": overlayplan.ReasonUnreadable,
+			},
+		},
+		"a landing that shares changes": {
+			results: []stacked{{id: "base", status: pending}, {id: "a", base: "base", status: applying}, {id: "b", base: "base", status: pending}, {id: "c", base: "a", status: pending}, free},
+			refused: map[string]overlayplan.Reason{
+				"base": overlayplan.ReasonBaseLanding, "a": overlayplan.ReasonApplying, "b": overlayplan.ReasonBaseLanding, "c": overlayplan.ReasonBaseLanding,
+			},
+			blockedBy: map[string][]string{"base": {"a"}, "b": {"a"}, "c": {"a"}},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			for id, e := range plan(tc.results, tc.src) {
+			got := plan(tc.results, overlayplan.Sources{Lineage: recorded(tc.results, tc.unreadable...)})
+			if got["free"].Handle == "" {
+				t.Fatal("the unrelated result is not planned")
+			}
+			for id, e := range got {
 				refused := tc.refused[id]
-				if e.Reason != refused || e.Promotable != (refused == "") || (e.Position > 0) != e.Promotable {
-					t.Fatalf("%s = %+v, want reason %q", id, e, refused)
-				}
-				if refused != overlayplan.ReasonCycle {
-					continue
-				}
-				for other := range tc.refused {
-					if other != id && !slices.Contains(e.BlockedBy, other) {
-						t.Fatalf("%s does not name %s in %v", id, other, e.BlockedBy)
-					}
+				if e.Reason != refused || e.Promotable != (refused == "") || (e.Position > 0) != e.Promotable || !slices.Equal(e.BlockedBy, tc.blockedBy[id]) {
+					t.Errorf("%s = %+v, want reason %q and blocked by %v", id, e, refused, tc.blockedBy[id])
 				}
 			}
 		})
 	}
 }
 
-// Over random stacks, rounds, states and previews, a result has a place or a
-// reason, never both; what is placed follows what it builds on; and a base is
-// always named by the result that carries it.
+// Over random rounds, stacks, states and previews, a result has a place or a
+// reason, never both; what is placed follows what it carries; and what it
+// carries is always named by the result that is to land it.
 func TestEveryResultHasAPlaceOrAReason(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	for range 2000 {
 		var tasks []api.WorkerTask
+		var history []stacked
 		src := overlayplan.Sources{Results: map[string]overlayplan.Result{}}
 		previews := map[string]overlayplan.PreviewSnapshot{}
-		latest := map[string]string{}
+		latest, builtOn := map[string]string{}, map[string]string{}
 		count := 2 + rng.IntN(7)
 		pick := func() []string {
 			if rng.IntN(3) > 0 {
@@ -123,23 +155,23 @@ func TestEveryResultHasAPlaceOrAReason(t *testing.T) {
 			return []string{"r" + strconv.Itoa(rng.IntN(count))}
 		}
 		for i := range count {
-			id, base := "r"+strconv.Itoa(i), ""
-			if i > 0 && rng.IntN(2) == 0 {
+			id, worker := "r"+strconv.Itoa(i), "w"+strconv.Itoa(rng.IntN(count))
+			// A worker's next round goes on from its last; a first one may start on any.
+			base := latest[worker]
+			if base == "" && i > 0 && rng.IntN(2) == 0 {
 				base = "r" + strconv.Itoa(rng.IntN(i))
 			}
-			task := api.WorkerTask{
-				ID: id, ParentSessionID: planned, Status: api.WorkerStatusComplete, MergeStatus: pending,
-				Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: base}, Result: &api.WorkerResult{Status: "complete"},
-			}
+			latest[worker], builtOn[id] = id, base
+			history = append(history, stacked{id: id, base: base, status: pending})
+			task := api.WorkerTask{ID: id, ParentSessionID: planned, Status: api.WorkerStatusComplete, MergeStatus: pending, Result: &api.WorkerResult{Status: "complete"}}
 			if rng.IntN(5) == 0 {
 				task.Status = api.WorkerStatusFailed
 			}
-			worker := "w" + strconv.Itoa(rng.IntN(count))
-			latest[worker] = id
 			tasks = append(tasks, task)
 			src.Results[id] = overlayplan.Result{WorkerID: worker, Handle: id, Round: int64(i), Shelved: rng.IntN(5) == 0}
 			previews[id] = overlayplan.PreviewSnapshot{Current: true, PromoteAfter: pick(), BlockedBy: pick()}
 		}
+		src.Lineage = recorded(history)
 		src.Preview = func(id string) (overlayplan.PreviewSnapshot, bool) { return previews[id], true }
 		built := overlayplan.Build(planned, tasks, src)
 		if len(built.Entries) != count {
@@ -154,49 +186,28 @@ func TestEveryResultHasAPlaceOrAReason(t *testing.T) {
 			if (e.Position > 0) != (e.Reason == "") || e.Position > 0 && len(e.BlockedBy) > 0 {
 				t.Fatalf("%s has a place and a reason: %+v", task.ID, e)
 			}
-			if task.Scope.BaseOverlayID == "" {
-				continue
+			if superseded := latest[src.Results[task.ID].WorkerID] != task.ID; superseded != (e.Reason == overlayplan.ReasonSuperseded) {
+				t.Fatalf("%s has a later round = %v and reads %+v", task.ID, superseded, e)
 			}
-			carrier := latest[src.Results[task.Scope.BaseOverlayID].WorkerID]
-			if carrier == task.ID {
-				continue
-			}
-			if !slices.Contains(e.After, carrier) {
-				t.Fatalf("%s builds on %s and lands after %v", task.ID, carrier, e.After)
-			}
-			switch base := entries[carrier]; {
-			case e.Reason == overlayplan.ReasonBaseNotPlaced && !slices.ContainsFunc(e.BlockedBy, func(id string) bool { return entries[id].Position == 0 }):
-				t.Fatalf("%s waits on a base it does not name: %+v", task.ID, e)
-			case e.Position > 0 && base.Position == 0:
-				t.Fatalf("%s is placed and its base is not: %+v", task.ID, base)
-			case e.Position > 0 && base.Position > e.Position && !reaches(tasks, src.Results, latest, carrier, task.ID):
-				t.Fatalf("%s is placed before its base %s", task.ID, carrier)
+			for base := builtOn[task.ID]; base != ""; base = builtOn[base] {
+				carrier := latest[src.Results[base].WorkerID]
+				if carrier == latest[src.Results[task.ID].WorkerID] {
+					continue
+				}
+				if !slices.Contains(e.After, carrier) {
+					t.Fatalf("%s carries %s and lands after %v", task.ID, base, e.After)
+				}
+				switch at := entries[carrier]; {
+				case e.Reason == overlayplan.ReasonBaseNotPlaced && !slices.ContainsFunc(e.BlockedBy, func(id string) bool { return entries[id].Position == 0 }):
+					t.Fatalf("%s waits on a base it does not name: %+v", task.ID, e)
+				case e.Position > 0 && at.Position == 0:
+					t.Fatalf("%s is placed and its base is not: %+v", task.ID, at)
+				case e.Position > 0 && at.Position > e.Position:
+					t.Fatalf("%s is placed before its base %s", task.ID, carrier)
+				}
 			}
 		}
 	}
-}
-
-// reaches reports that one result builds on another once each base stands for
-// the result that carries it: rounds of two workers can build on each other.
-func reaches(tasks []api.WorkerTask, results map[string]overlayplan.Result, latest map[string]string, from, to string) bool {
-	base := map[string]string{}
-	for _, task := range tasks {
-		base[task.ID] = task.Scope.BaseOverlayID
-	}
-	seen := map[string]bool{}
-	for queue := []string{from}; len(queue) > 0; queue = queue[1:] {
-		if queue[0] == to {
-			return true
-		}
-		if seen[queue[0]] {
-			continue
-		}
-		seen[queue[0]] = true
-		for at := base[queue[0]]; at != ""; at = base[at] {
-			queue = append(queue, latest[results[at].WorkerID])
-		}
-	}
-	return false
 }
 
 func TestResultsShareOnlyTheFilesBothChange(t *testing.T) {

@@ -2,7 +2,9 @@ package overlayplan
 
 import (
 	"cmp"
+	"slices"
 
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -12,16 +14,18 @@ type Reason string
 
 // The host refuses to land a result for one of these.
 const (
-	ReasonWorkerRunning    Reason = "worker_running"
 	ReasonWorkerRecovering Reason = "worker_recovering"
 	ReasonWorkerClosed     Reason = "worker_closed"
 	ReasonApplying         Reason = "applying"
 	ReasonRebasing         Reason = "rebasing"
-	ReasonCycle            Reason = "ancestry_cycle"
-	ReasonParent           Reason = "ancestor_unavailable"
-	ReasonIncompatible     Reason = "ancestor_incompatible"
-	ReasonUnreadable       Reason = "result_unreadable"
-	ReasonNotAdmitted      Reason = "changes_not_admitted"
+	// ReasonBaseRejected means it carries changes that were rejected.
+	ReasonBaseRejected Reason = "base_rejected"
+	// ReasonBaseLanding means a landing that shares changes with it has not settled.
+	ReasonBaseLanding Reason = "base_landing"
+	// ReasonBaseUnrecorded means it carries work that belongs to no result.
+	ReasonBaseUnrecorded Reason = "base_unrecorded"
+	ReasonUnreadable     Reason = "result_unreadable"
+	ReasonNotAdmitted    Reason = "changes_not_admitted"
 )
 
 // The host would land a result with one of these, and the plan does not suggest it.
@@ -32,13 +36,11 @@ const (
 	ReasonBaseNotPlaced Reason = "base_not_placed"
 )
 
-// Refuse is why the host will not land a result now, or empty when it will.
-// Both the promotion and the plan ask it. worker is what the worker's own
-// state refuses, and ancestry what the results it builds on do.
-func Refuse(status api.WorkerMergeStatus, worker, ancestry Reason) Reason {
+// refuse is why the host will not land a result now, or empty when it will.
+func refuse(status api.WorkerMergeStatus, worker, carried Reason) Reason {
 	switch status {
 	case api.WorkerMergeStatusPending:
-		return cmp.Or(worker, ancestry)
+		return cmp.Or(worker, carried)
 	case api.WorkerMergeStatusApplying:
 		return ReasonApplying
 	case api.WorkerMergeStatusRebasing:
@@ -48,24 +50,57 @@ func Refuse(status api.WorkerMergeStatus, worker, ancestry Reason) Reason {
 	return ReasonNotAdmitted
 }
 
-// WorkerRefuses is why a worker's state admits no promotion, or empty.
-func WorkerRefuses(view workerstate.View) Reason {
-	if view.Admits(workerstate.OpPromote) {
+// WorkerRefuses is why a worker admits no landing of a settled result, or empty.
+// stored reports that the result holds changes.
+func WorkerRefuses(worker workerstate.Facts, stored bool) Reason {
+	result := workerstate.ResultFacts{Settled: true, HasCheckpoint: stored, Change: workerstate.ResultChangeOpen}
+	if slices.Contains(workerstate.DeriveResult(worker, result), workerstate.OpPromote) {
 		return ""
 	}
-	switch view.State {
+	switch workerstate.Derive(worker).State {
 	case workerstate.Closed:
 		return ReasonWorkerClosed
 	case workerstate.Recovering:
 		return ReasonWorkerRecovering
-	case workerstate.Working, workerstate.Waiting, workerstate.Asking:
-		return ReasonWorkerRunning
-	case workerstate.Planned, workerstate.Delivered, workerstate.Idle, workerstate.Failed:
+	case workerstate.Working, workerstate.Waiting, workerstate.Asking, workerstate.Planned, workerstate.Delivered, workerstate.Idle, workerstate.Failed:
 	}
 	return ReasonNotAdmitted
 }
 
-// AncestryRefuses is why the chain a result builds on cannot be composed, or empty.
-func AncestryRefuses(task api.WorkerTask, lookup func(jobID string) (api.WorkerTask, bool), accepts func(api.WorkerTask) bool) Reason {
-	return expand(task, lookup, accepts).refusal
+// carried is what a result lands besides its own changes.
+type carried struct {
+	jobs []string
+	// refusal is why the host cannot land it with them, or empty.
+	refusal Reason
+	// landings are the jobs whose unsettled landings are in its way.
+	landings []string
+}
+
+func (src Sources) carried(jobID string) carried {
+	if src.Lineage == nil {
+		return carried{}
+	}
+	line, err := src.Lineage.Of(jobID)
+	if err != nil {
+		return carried{refusal: ReasonUnreadable}
+	}
+	var out carried
+	for _, r := range line.Unlanded {
+		out.jobs = append(out.jobs, r.JobID)
+	}
+	if out.landings, err = src.Lineage.Landings(jobID); err != nil {
+		return carried{refusal: ReasonUnreadable}
+	}
+	switch {
+	case len(out.landings) > 0:
+		out.refusal = ReasonBaseLanding
+	case line.Obstacle == nil:
+	case line.Obstacle.Block == resultlineage.BlockRefused:
+		out.refusal = ReasonBaseRejected
+	case line.Obstacle.Block == resultlineage.BlockLanding:
+		out.refusal = ReasonBaseLanding
+	default:
+		out.refusal = ReasonBaseUnrecorded
+	}
+	return out
 }

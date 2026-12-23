@@ -2,7 +2,11 @@ package resultrelations_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -67,7 +71,7 @@ func (h *host) stop(t *testing.T, w *hired) {
 // it, then the merge service lands it.
 func (h *host) land(t *testing.T, handle string) error {
 	t.Helper()
-	service := workerops.Service{Reader: workerops.NewReader(h.records, h.services.Tasks, h.decisions, nil)}
+	service := workerops.Service{Reader: workerops.NewReader(h.records, h.services.Tasks, h.decisions, h.services.Queue.Branches, nil)}
 	ref, unlock, err := service.Result(t.Context(), h.actor(), handle, workerstate.OpPromote)
 	if err != nil {
 		return err
@@ -146,7 +150,7 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			h.round(t, w, nil, h.finish)
 			return first, h.handle(t, w)
 		}},
-		"its worker runs again": {reason: overlayplan.ReasonWorkerRunning, arrange: func(t *testing.T, h *host) (string, string) {
+		"its worker runs again": {promotable: true, arrange: func(t *testing.T, h *host) (string, string) {
 			w := h.hire(t, "one")
 			h.round(t, w, nil, h.finish)
 			first := h.handle(t, w)
@@ -289,12 +293,203 @@ func TestAPreviewNeverPutsAResultBeforeWhatItCarries(t *testing.T) {
 	}
 	edit(base, nil, "base")
 	edit(child, base, "child")
-	edit(child, base, "child again")
+	edit(child, nil, "child again")
 	out, err := h.merge.PreviewForSession(t.Context(), coordinator, child.task.ID, "", nil)
 	testutil.FailErr(t, "preview", err)
 	row := h.order(t)[h.handle(t, child)]
 	if len(out.BlockedBy)+len(out.PromoteAfter) != 0 || text(row.Before) != "[]" || text(row.After) != `["`+h.handle(t, base)+`"]` || row.Position == nil || *row.Position != 2 {
 		t.Fatalf("the child reads %+v from a preview with blocked_by %v and promote_after %v", row, out.BlockedBy, out.PromoteAfter)
+	}
+}
+
+// A preview of a whole result counts until the project or a result it was
+// compared with changes; a preview of some of its files changes nothing.
+func TestAPreviewCountsWhileWhatItReadHolds(t *testing.T) {
+	h := newHost(t)
+	edit := func(name string, files ...string) *hired {
+		t.Helper()
+		w := h.hire(t, name)
+		h.start(t, w, nil)
+		for _, file := range files {
+			write(t, h.edit(t, w, "root-a", file), "package main // "+name+"\n")
+		}
+		h.finish(t, w)
+		return w
+	}
+	preview := func(w *hired, paths ...string) {
+		t.Helper()
+		_, err := h.merge.PreviewForSession(t.Context(), coordinator, w.task.ID, "", paths)
+		testutil.FailErr(t, "preview", err)
+	}
+	one := edit("one", "main.go", "one.go")
+	want := func(when string, state overlayplan.PreviewState) *string {
+		t.Helper()
+		if row := h.order(t)[h.handle(t, one)]; row.Preview != string(state) {
+			t.Fatalf("%s: %+v, want a %s preview", when, row, state)
+		}
+		row := rows(t, h.readers(one.session).OverlayConflicts)[0]
+		return row.PreviewId
+	}
+	preview(one, "one.go")
+	want("part of a result", overlayplan.PreviewNeverComputed)
+	preview(one)
+	first := want("the whole result", overlayplan.PreviewCurrent)
+	preview(one, "one.go")
+	if again := want("part of it later", overlayplan.PreviewCurrent); first == nil || again == nil || *first != *again {
+		t.Fatalf("a preview of part of a result replaced %v with %v", first, again)
+	}
+	edit("apart", "apart.go")
+	want("an unrelated result arrived", overlayplan.PreviewCurrent)
+	rival := edit("rival", "main.go")
+	want("a rival arrived", overlayplan.PreviewStale)
+	preview(one)
+	want("previewed against the rival", overlayplan.PreviewCurrent)
+	_, err := h.merge.RejectOverlay(t.Context(), coordinator, rival.task.ID, "no")
+	testutil.FailErr(t, "reject", err)
+	want("the rival was rejected", overlayplan.PreviewStale)
+}
+
+// A worker reads the results it was built on by name, and of any other only
+// that its own place depends on one.
+func TestAWorkerNamesOnlyItsOwnLineage(t *testing.T) {
+	h := newHost(t)
+	base, child, rival := h.hire(t, "base"), h.hire(t, "child"), h.hire(t, "rival")
+	h.round(t, base, nil, h.finish)
+	h.start(t, child, base)
+	h.start(t, rival, nil)
+	for _, w := range []*hired{child, rival} {
+		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+w.session+"\n")
+		h.finish(t, w)
+	}
+	own := func() recordrelations.PromotionOrderRow {
+		t.Helper()
+		mine := rows(t, h.readers(child.session).PromotionOrder)
+		if len(mine) != 1 || mine[0].OverlayId != h.handle(t, child) {
+			t.Fatalf("a worker reads %+v", mine)
+		}
+		return mine[0]
+	}
+	if row := own(); text(row.After) != `["`+h.handle(t, base)+`"]` {
+		t.Fatalf("a stacked worker reads %+v", row)
+	}
+	_, err := h.merge.PreviewForSession(t.Context(), coordinator, child.task.ID, "", nil)
+	testutil.FailErr(t, "preview", err)
+	if row, whole := own(), h.order(t)[h.handle(t, child)]; row.Before != nil || text(whole.Before) != `["`+h.handle(t, rival)+`"]` {
+		t.Fatalf("a worker reads %+v where the coordinator reads %+v", row, whole)
+	}
+}
+
+// Over random rounds, stacks, rejections, shelvings and landings, a result
+// lands exactly when it reads as promotable, and with exactly the results its
+// row puts first, or earlier rounds of those.
+func TestTheOrderSaysWhatEveryLandingDoes(t *testing.T) {
+	for seed := range uint64(6) {
+		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
+			h, rng := newHost(t), rand.New(rand.NewPCG(seed, 25))
+			var workers []*hired
+			running := map[*hired]bool{}
+			free := func() (out []*hired) {
+				for _, w := range workers {
+					if !running[w] {
+						out = append(out, w)
+					}
+				}
+				return out
+			}
+			for step := range 30 {
+				switch roll := rng.IntN(10); {
+				case len(workers) < 2 || roll == 0 && len(workers) < 5:
+					var base *hired
+					if idle := free(); len(idle) > 0 && rng.IntN(3) > 0 {
+						// A worker starts only on a result that can still land.
+						if on := idle[rng.IntN(len(idle))]; h.order(t)[h.handle(t, on)].Promotable == 1 {
+							base = on
+						}
+					}
+					w := h.hire(t, fmt.Sprintf("w%d", len(workers)))
+					h.round(t, w, base, h.finish)
+					workers = append(workers, w)
+				case roll < 4:
+					if idle := free(); len(idle) > 0 {
+						w := idle[rng.IntN(len(idle))]
+						h.start(t, w, nil)
+						write(t, h.edit(t, w, "root-a", w.session+".go"), "package changed // "+w.task.ID+"\n")
+						running[w] = true
+					}
+				case roll < 6:
+					for _, w := range workers {
+						if running[w] {
+							h.finish(t, w)
+							delete(running, w)
+							break
+						}
+					}
+				case roll == 6:
+					if idle := free(); len(idle) > 0 {
+						// The merge service refuses what cannot be rejected.
+						_, _ = h.merge.RejectOverlay(t.Context(), coordinator, idle[rng.IntN(len(idle))].task.ID, "no")
+					}
+				case roll == 7:
+					for handle, row := range h.order(t) {
+						if row.Reason == nil {
+							_, err := h.records.SetChange(t.Context(), h.actor(), workerrecords.Op{ID: fmt.Sprintf("shelve-%d", step)}, handle,
+								workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "not now"})
+							testutil.FailErr(t, "shelve", err)
+							break
+						}
+					}
+				default:
+					h.landOne(t, rng)
+				}
+			}
+		})
+	}
+}
+
+// landOne checks every row against the promotion, landing one of those it takes.
+func (h *host) landOne(t *testing.T, rng *rand.Rand) {
+	t.Helper()
+	before := h.order(t)
+	handles := slices.Sorted(maps.Keys(before))
+	rng.Shuffle(len(handles), func(i, j int) { handles[i], handles[j] = handles[j], handles[i] })
+	for _, handle := range handles {
+		row := before[handle]
+		if row.Promotable == 0 {
+			if err := h.land(t, handle); err == nil {
+				t.Fatalf("%s landed and reads %+v", handle, row)
+			}
+		}
+	}
+	at := slices.IndexFunc(handles, func(handle string) bool { return before[handle].Promotable == 1 })
+	if at < 0 {
+		return
+	}
+	row := before[handles[at]]
+	if err := h.land(t, handles[at]); err != nil {
+		t.Fatalf("%+v did not land: %v", row, err)
+	}
+	// lands are the workers whose results the row says land with it.
+	lands := map[string]bool{h.worker[text(row.TaskId)]: false}
+	var first []string
+	testutil.FailErr(t, "read after", json.Unmarshal([]byte(text(row.After)), &first))
+	for _, handle := range first {
+		lands[h.worker[text(before[handle].TaskId)]] = false
+	}
+	after := h.order(t)
+	for handle, was := range before {
+		if _, waits := after[handle]; waits {
+			continue
+		}
+		worker := h.worker[text(was.TaskId)]
+		if _, named := lands[worker]; !named {
+			t.Fatalf("%+v landed with %+v, which does not name its worker", was, row)
+		}
+		lands[worker] = true
+	}
+	for worker, landed := range lands {
+		if !landed {
+			t.Fatalf("%+v names %s, of which nothing landed", row, worker)
+		}
 	}
 }
 

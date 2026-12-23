@@ -1,6 +1,7 @@
 package promotionstate
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -11,11 +12,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// heldPreview is a result's latest preview, and what tells whether the project
-// files it read are unchanged.
+// heldPreview is a result's latest preview, and what tells whether everything it
+// read is unchanged.
 type heldPreview struct {
 	found     overlayplan.PreviewSnapshot
-	unchanged func() bool
+	unchanged func(context.Context) bool
 }
 
 // promotePathSessionStore holds one session's promote bookkeeping.
@@ -55,8 +56,8 @@ func (m *Service) RecordPromotePathStatus(sessionID, jobID string, statuses []ap
 }
 
 // RecordPreview keeps what a result's latest preview found. unchanged reports
-// whether every project file the preview read is as it was then.
-func (m *Service) RecordPreview(sessionID, jobID string, found overlayplan.PreviewSnapshot, unchanged func() bool) {
+// whether everything the preview read is as it was then.
+func (m *Service) RecordPreview(sessionID, jobID string, found overlayplan.PreviewSnapshot, unchanged func(context.Context) bool) {
 	if m == nil {
 		return
 	}
@@ -80,13 +81,13 @@ func (m *Service) RecordPreview(sessionID, jobID string, found overlayplan.Previ
 }
 
 // Preview returns a result's latest preview and whether it is current. It
-// reads the previewed files and never runs a preview.
-func (m *Service) Preview(sessionID, jobID string) (overlayplan.PreviewSnapshot, bool) {
+// reads what the preview read and never runs one.
+func (m *Service) Preview(ctx context.Context, sessionID, jobID string) (overlayplan.PreviewSnapshot, bool) {
 	held, ok := m.heldPreview(strings.TrimSpace(sessionID), strings.TrimSpace(jobID))
 	if !ok {
 		return overlayplan.PreviewSnapshot{}, false
 	}
-	held.found.Current = held.unchanged()
+	held.found.Current = held.unchanged(ctx)
 	return held.found, true
 }
 

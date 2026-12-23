@@ -739,6 +739,7 @@ SELECT CAST(COALESCE((SELECT MAX(live.ordinal) FROM worker_rounds live WHERE liv
 -- The results of a session's workers whose changes have not landed, with the
 -- order of each worker's rounds.
 SELECT r.job_id, r.worker_id, w.name AS worker, r.ordinal, res.id AS result_id,
+       r.checkpoint_id,
        CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state
 FROM workers w
 JOIN worker_rounds r ON r.worker_id = w.id

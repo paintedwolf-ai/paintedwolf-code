@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,7 +28,16 @@ func (c ChatResults) landed(jobIDs ...string) ChatResults {
 // Lineage reads the chat's write results from their rounds, and from their own
 // branches where they run no round.
 func (b *BranchService) Lineage(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error) {
-	rows, err := b.store.queries.ListSessionWriteResults(ctx, db.ListSessionWriteResultsParams{SessionID: sessionID, ProjectID: projectID})
+	return b.lineage(ctx, b.store.queries, projectID, sessionID)
+}
+
+// LineageTx is Lineage as tx sees the records.
+func (b *BranchService) LineageTx(ctx context.Context, tx *sql.Tx, projectID, sessionID string) (*resultlineage.Lineage, error) {
+	return b.lineage(ctx, b.store.queries.WithTx(tx), projectID, sessionID)
+}
+
+func (b *BranchService) lineage(ctx context.Context, queries *db.Queries, projectID, sessionID string) (*resultlineage.Lineage, error) {
+	rows, err := queries.ListSessionWriteResults(ctx, db.ListSessionWriteResultsParams{SessionID: sessionID, ProjectID: projectID})
 	if err != nil {
 		return nil, fmt.Errorf("read the chat's results: %w", err)
 	}

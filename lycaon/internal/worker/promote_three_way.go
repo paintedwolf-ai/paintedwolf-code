@@ -3,8 +3,10 @@ package worker
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/idset"
@@ -164,25 +166,27 @@ func (s *MergeService) overlapJobsForPath(ctx context.Context, chat ChatResults,
 		if task.ID == skipJobID {
 			continue
 		}
-		roots, pErr := s.jobPromotePaths(ctx, chat, &task, "")
-		if pErr != nil {
+		files, err := s.jobPromoteFiles(ctx, chat, &task)
+		if err != nil {
+			slog.WarnContext(ctx, "read what another result changes", "job_id", task.ID, "error", err)
 			continue
 		}
-		for _, root := range roots {
-			promote := PromoteRootsForTask(&task, s.taskRootRefs(ctx, &task))
-			files, err := expandOverlayPromoteFiles(promote, []string{root})
-			if err != nil {
-				continue
-			}
-			for _, f := range files {
-				if f == path {
-					ids = append(ids, task.ID)
-					break
-				}
-			}
+		if slices.Contains(files, path) {
+			ids = append(ids, task.ID)
 		}
 	}
 	return ids
+}
+
+// jobPromoteFiles lists the files a job's result changes. Only a result still in
+// its workspace names folders, whose files it reads there.
+func (s *MergeService) jobPromoteFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask) ([]string, error) {
+	roots := s.taskRootRefs(ctx, task)
+	composed, err := s.resolveComposedResult(ctx, chat, task, roots, "")
+	if err != nil || composed.hasCheckpoint {
+		return composed.paths, err
+	}
+	return expandOverlayPromoteFiles(PromoteRootsForTask(task, roots), normalizeMergePaths(ctx, nil, *task, roots, ""))
 }
 
 func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatResults, task *api.WorkerTask, mergePaths []string) (PromoteAssessment, error) {

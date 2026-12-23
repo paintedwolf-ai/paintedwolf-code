@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,10 +23,8 @@ type PlanSources struct {
 	// Stored lists the files the host stored a settled job's result as changing.
 	// ok is false when the host holds no list.
 	Stored func(ctx context.Context, task *api.WorkerTask) (paths []overlayplan.Path, ok bool, err error)
-	// Lookup loads a job a stacked result builds on.
-	Lookup func(jobID string) (*api.WorkerTask, bool)
-	// Accepts reports whether the promoter can read a stored result.
-	Accepts func(task *api.WorkerTask) bool
+	// Lineage reads what each result of a chat carries.
+	Lineage func(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error)
 }
 
 // storedKey names one settlement of a job. What the host stored for it never
@@ -61,7 +61,7 @@ func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.Worker
 	}
 	src := overlayplan.Sources{
 		Results: results,
-		Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) { return m.Preview(sessionID, jobID) },
+		Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) { return m.Preview(ctx, sessionID, jobID) },
 	}
 	if roots := from.Roots; roots != nil {
 		src.Roots = func(task api.WorkerTask) []projectroot.RootRef { return roots(ctx, &task) }
@@ -87,17 +87,11 @@ func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.Worker
 			return paths, true
 		}
 	}
-	if lookup := from.Lookup; lookup != nil {
-		src.Lookup = func(jobID string) (api.WorkerTask, bool) {
-			task, ok := lookup(jobID)
-			if !ok || task == nil {
-				return api.WorkerTask{}, false
-			}
-			return *task, true
+	at := slices.IndexFunc(tasks, func(task api.WorkerTask) bool { return results[task.ID].Handle != "" })
+	if from.Lineage != nil && at >= 0 {
+		if src.Lineage, err = from.Lineage(ctx, tasks[at].ProjectID, sessionID); err != nil {
+			return overlayplan.Plan{}, nil, err
 		}
-	}
-	if accepts := from.Accepts; accepts != nil {
-		src.Accepts = func(task api.WorkerTask) bool { return accepts(&task) }
 	}
 	plan = overlayplan.Build(sessionID, tasks, src)
 	return plan, unread, nil

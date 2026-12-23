@@ -289,8 +289,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		Stored: func(ctx context.Context, task *api.WorkerTask) ([]overlayplan.Path, bool, error) {
 			return session.StoredPaths(ctx, task, worker.TaskRootRefs(ctx, task, r.deps.Storage.Projects))
 		},
-		Lookup:  r.deps.Workers.Tasks.Get,
-		Accepts: func(task *api.WorkerTask) bool { return session.ResultReadable(baseCtx, task) },
+		Lineage: r.deps.Workers.Queue.Branches.Lineage,
 	})
 	if r.Snapshot != nil {
 		r.Snapshot.NamedWorkers = roster.Board

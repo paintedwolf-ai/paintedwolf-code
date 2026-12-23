@@ -182,6 +182,7 @@ func TestMergePlanCoversEachWorkersLatestResult(t *testing.T) {
 			}
 			return overlayplan.PreviewSnapshot{}, false
 		},
+		Lineage: recorded([]stacked{{id: "fixer-1", status: api.WorkerMergeStatusPending}, {id: "fixer-2", base: "fixer-1", status: api.WorkerMergeStatusPending}, {id: "docs-1", status: api.WorkerMergeStatusPending}}),
 		Results: map[string]overlayplan.Result{"fixer-1": {WorkerID: "fixer", Worker: "fixer", Handle: "r-fixer-1", Round: 1}, "fixer-2": {WorkerID: "fixer", Worker: "fixer", Handle: "r-fixer", Round: 2}, "docs-1": {WorkerID: "docs", Worker: "docs", Handle: "r-docs"}},
 	}).Wire()
 	if plan.PendingCount != 2 || len(plan.Entries) != 2 {

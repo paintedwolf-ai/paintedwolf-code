@@ -1,6 +1,7 @@
 package promotionstate
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
@@ -17,14 +18,14 @@ func TestPreviewRetainsConflictsAndClearsCompletedJobs(t *testing.T) {
 	s.RecordPromotePathStatus("session", "job", rows)
 	unchanged := true
 	want := overlayplan.PreviewSnapshot{ID: "p", Current: true, CleanPaths: []string{"b.go"}, ConflictPaths: []string{"a.go"}}
-	s.RecordPreview("session", "job", want, func() bool { return unchanged })
-	got, ok := s.Preview("session", "job")
+	s.RecordPreview("session", "job", want, func(context.Context) bool { return unchanged })
+	got, ok := s.Preview(t.Context(), "session", "job")
 	if !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("preview = %+v available=%v", got, ok)
 	}
 	got.CleanPaths[0] = "changed"
 	unchanged = false
-	if got, ok = s.Preview("session", "job"); !ok || got.Current {
+	if got, ok = s.Preview(t.Context(), "session", "job"); !ok || got.Current {
 		t.Fatalf("a preview of changed files is current: %+v", got)
 	}
 	board := s.PromotePathBoardLines("session")
@@ -39,7 +40,7 @@ func TestPreviewRetainsConflictsAndClearsCompletedJobs(t *testing.T) {
 	if len(s.PromotePathBoardLines("session")) != 0 {
 		t.Fatal("completed job retained on board")
 	}
-	if _, ok = s.Preview("session", "job"); ok {
+	if _, ok = s.Preview(t.Context(), "session", "job"); ok {
 		t.Fatal("completed preview retained")
 	}
 	s.SetMergeReconcilePaths("session", []string{"./a.go", "a.go", "../escape"})
