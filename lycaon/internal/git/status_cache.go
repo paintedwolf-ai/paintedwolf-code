@@ -48,7 +48,7 @@ type CachedStatus struct {
 	BuiltAt      time.Time
 	Revision     uint64
 	// ChangeSignal is who reported the change behind the last Invalidate for
-	// this dir (mutation|watcher|ttl|git_host), or empty on first load.
+	// this dir, or empty on first load and when the report did not say.
 	ChangeSignal []repochange.Source
 }
 
@@ -105,21 +105,24 @@ func (c *StatusCache) RegisterRepochangeObserver() (release func()) {
 		if ev.Kind != repochange.HeadMoved && ev.Kind != repochange.WorktreeChanged && ev.Kind != repochange.IndexChanged {
 			return
 		}
-		c.InvalidateWithSource(ev.ProjectDir, ev.Sources()...)
+		c.invalidate(ev.ProjectDir, ev.Sources())
 	})
 }
 
-// InvalidateWithSource marks status stale, clears subjects, and records who reported the change.
-func (c *StatusCache) InvalidateWithSource(dir string, sources ...repochange.Source) {
+// InvalidateWithSource invalidates dir for a change that source made.
+func (c *StatusCache) InvalidateWithSource(dir string, source repochange.Source) {
+	c.invalidate(dir, []repochange.Source{source})
+}
+
+// invalidate marks status stale, clears subjects, and records who reported the
+// change; no sources means that the report did not say.
+func (c *StatusCache) invalidate(dir string, sources []repochange.Source) {
 	if c == nil {
 		return
 	}
 	key := cacheKey(dir)
 	if key == "" {
 		return
-	}
-	if len(sources) == 0 {
-		sources = []repochange.Source{repochange.SourceGitHost}
 	}
 	c.mu.Lock()
 	// Revalidation leaves the last snapshot available.
@@ -130,17 +133,6 @@ func (c *StatusCache) InvalidateWithSource(dir string, sources ...repochange.Sou
 	delete(c.subjects, key)
 	c.lastSignal[key] = sources
 	c.mu.Unlock()
-}
-
-// LastChangeSignal returns the sources of the last Invalidate (or TTL miss marker).
-func (c *StatusCache) LastChangeSignal(dir string) []repochange.Source {
-	if c == nil {
-		return nil
-	}
-	key := cacheKey(dir)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.lastSignal[key]
 }
 
 // GetOrLoad returns cached Status when fresh; otherwise singleflight-loads.
