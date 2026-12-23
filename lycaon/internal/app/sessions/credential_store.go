@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/credentialstore"
+	"github.com/lycaon/lycaon/internal/secretcap"
 )
 
 func (r *Runtime) wireCredentialFiles(ctx context.Context, deps CheckpointDependencies) error {
@@ -18,7 +19,8 @@ func (r *Runtime) wireCredentialFiles(ctx context.Context, deps CheckpointDepend
 	if err := deps.Security.Harvest.RestoreFiles(values); err != nil {
 		return err
 	}
-	files := newCredentialFiles(deps.Security.Harvest, deps.Security.Fingerprinter, deps.Database, deps.Security.Capabilities, deps.Sessions.Evidence, deps.EventPublisher)
+	capabilities := func() *secretcap.Service { return deps.Security.Capabilities }
+	files := newCredentialFiles(deps.Security.Harvest, deps.Security.Fingerprinter, deps.Database, capabilities, deps.Sessions.Evidence, deps.EventPublisher)
 	deps.Resources.Track("credential-file-index", 23, files.closeCredentialIndex)
 	r.Manager.ToolContext.CredentialFiles = files
 	deps.Security.CredentialFiles = files
