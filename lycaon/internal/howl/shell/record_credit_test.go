@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -21,6 +22,27 @@ type mappedBuffer struct {
 func (b *mappedBuffer) RecordSourceMapping(m toolcontract.StreamSourceMapping) error {
 	b.mappings = append(b.mappings, m)
 	return nil
+}
+
+// verify checks that each mapping names the bytes its source delivered.
+func (b *mappedBuffer) verify(t *testing.T, want []string) {
+	t.Helper()
+	if len(b.mappings) != len(want) {
+		t.Fatalf("got %d mappings, want %d: %+v", len(b.mappings), len(want), b.mappings)
+	}
+	for i, m := range b.mappings {
+		if m.Source.SourceID != want[i] {
+			t.Fatalf("mapping %d source=%q want %q", i, m.Source.SourceID, want[i])
+		}
+		slice := b.Bytes()[m.OutputStartByte:m.OutputEndByte]
+		sum := sha256.Sum256(slice)
+		if hex.EncodeToString(sum[:]) != m.Source.SHA256 {
+			t.Fatalf("mapping %d digest mismatch for slice %q", i, string(slice))
+		}
+		if m.SourceStartByte != 0 || m.SourceEndByte != int64(len(slice)) || m.Source.EndByte != int64(len(slice)) {
+			t.Fatalf("mapping %d span mismatch: %+v", i, m)
+		}
+	}
 }
 
 type creditRecordsHost struct {
@@ -129,23 +151,38 @@ func TestRecordCreditDirectReadsAndFormattingModes(t *testing.T) {
 			if len(res.UncreditedRecordReads) != 0 {
 				t.Fatalf("unexpected uncredited reads: %+v", res.UncreditedRecordReads)
 			}
-			if len(out.mappings) != len(tc.want) {
-				t.Fatalf("got %d mappings, want %d: %+v", len(out.mappings), len(tc.want), out.mappings)
-			}
-			raw := out.Bytes()
-			for i, m := range out.mappings {
-				if m.Source.SourceID != tc.want[i] {
-					t.Fatalf("mapping %d source=%q want %q", i, m.Source.SourceID, tc.want[i])
-				}
-				slice := raw[m.OutputStartByte:m.OutputEndByte]
-				sum := sha256.Sum256(slice)
-				if hex.EncodeToString(sum[:]) != m.Source.SHA256 {
-					t.Fatalf("mapping %d digest mismatch for slice %q", i, string(slice))
-				}
-				if m.SourceStartByte != 0 || m.SourceEndByte != int64(len(slice)) || m.Source.EndByte != int64(len(slice)) {
-					t.Fatalf("mapping %d span mismatch: %+v", i, m)
-				}
-			}
+			out.verify(t, tc.want)
+		})
+	}
+}
+
+// Output held for a commit is credited at the bytes where it is delivered,
+// however much was delivered or held around it.
+func TestRecordCreditFollowsHeldOutput(t *testing.T) {
+	const (
+		lines    = "SELECT root_id, path, start_line, actor FROM source_lines;"
+		findings = "SELECT scan_id, fingerprint, rule_id, summary FROM scan_findings;"
+		write    = "INSERT INTO kept VALUES(1);"
+		line     = "record:source_lines/root-1/src%2Fa.go/1"
+		finding  = "record:scan_findings/scan-1/fp-1"
+	)
+	for name, tc := range map[string]struct {
+		sql  string
+		want []string
+	}{
+		"two held":            {"BEGIN;" + write + lines + findings + "COMMIT;", []string{line, finding}},
+		"held after delivery": {"SELECT 'before';" + "BEGIN;" + write + findings + lines + "COMMIT;" + "SELECT 'after';", []string{finding, line}},
+		"dropped in between":  {"BEGIN;" + write + lines + "SAVEPOINT s;" + findings + "ROLLBACK TO s;" + findings + lines + "COMMIT;", []string{line, finding, line}},
+		"dropped entirely":    {"BEGIN;" + write + lines + findings + "ROLLBACK;" + findings, []string{finding}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := creditRecordsHost{testHost: graphHost(t), readers: seededRecordReaders()}
+			h.records = seededRecordReaders()
+			invoke(t, h.testHost, "seed", 0, "", mainPath, "CREATE TABLE kept(n)")
+			var out mappedBuffer
+			_, err := Run(t.Context(), Invocation{Args: []string{mainPath, tc.sql}, Broker: h, Budget: h, OperationID: "credit", AdmitWrite: admitAll, Stdout: &out, Stderr: io.Discard})
+			testutil.FailErr(t, "run", err)
+			out.verify(t, tc.want)
 		})
 	}
 }

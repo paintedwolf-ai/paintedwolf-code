@@ -1,0 +1,105 @@
+package shell
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+const overflow = "abs(-9223372036854775807-1)"
+
+func runOn(r *Reader, text string) error {
+	c, err := r.Execute(text, Parameters{})
+	if err != nil {
+		return err
+	}
+	for {
+		row, err := c.Next()
+		if err != nil || row == nil {
+			return err
+		}
+	}
+}
+
+// A statement that fails ends the transaction it opened. The connection stays
+// usable, holds no lock and carries nothing into the next commit.
+func TestFailedStatementEndsItsOwnTransaction(t *testing.T) {
+	for name, text := range map[string]string{
+		"read":            "SELECT " + overflow,
+		"read of a table": "SELECT n," + overflow + " FROM saved",
+		"schema listing":  "SELECT " + overflow + " FROM sqlite_schema",
+		"temporary write": "INSERT INTO held SELECT " + overflow,
+		"write":           "INSERT INTO saved VALUES(2),(1)",
+		"reviewed write":  "DELETE FROM saved",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := graphHost(t)
+			invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE saved(n INTEGER PRIMARY KEY); INSERT INTO saved VALUES(1)")
+			r := writableReader(t, h)
+			testutil.FailErr(t, "temporary table", runOn(r, "CREATE TEMP TABLE held(n)"))
+			if err := runOn(r, text); err == nil {
+				t.Fatal("statement did not fail")
+			}
+			if !r.s.store.autocommit() || r.s.store.writer != nil || r.s.store.tx.dirty {
+				t.Fatal("the failed statement left its transaction open")
+			}
+			invoke(t, h, "other", 0, "", mainPath, "INSERT INTO saved VALUES(3)")
+			testutil.FailErr(t, "next write", runOn(r, "INSERT INTO saved VALUES(4)"))
+			if n := len(r.s.result.Commits); n != 1 || r.s.result.Commits[0].Affected != 1 {
+				t.Fatalf("commits %+v", r.s.result.Commits)
+			}
+			invoke(t, h, "check", 0, "1\n3\n4\n", mainPath, "SELECT n FROM saved ORDER BY n")
+		})
+	}
+}
+
+// A transaction the caller opened stays the caller's, until SQLite ends it.
+func TestFailedStatementKeepsTheCallersTransaction(t *testing.T) {
+	for _, tc := range []struct {
+		name, fail, saved string
+		open              bool
+		affected          int64
+	}{
+		{"kept", "INSERT INTO saved VALUES(1)", "1\n2\n5\n", true, 2},
+		{"ended by SQLite", "INSERT OR ROLLBACK INTO saved VALUES(1)", "1\n5\n", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := graphHost(t)
+			invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE saved(n INTEGER PRIMARY KEY); INSERT INTO saved VALUES(1)")
+			r := writableReader(t, h)
+			for _, text := range []string{"BEGIN", "INSERT INTO saved VALUES(2)"} {
+				testutil.FailErr(t, text, runOn(r, text))
+			}
+			if err := runOn(r, tc.fail); err == nil {
+				t.Fatal("statement did not fail")
+			}
+			if open := !r.s.store.autocommit(); open != tc.open || r.s.store.tx.dirty != tc.open {
+				t.Fatalf("transaction open=%t dirty=%t", open, r.s.store.tx.dirty)
+			}
+			testutil.FailErr(t, "next write", runOn(r, "INSERT INTO saved VALUES(5)"))
+			if tc.open {
+				testutil.FailErr(t, "commit", runOn(r, "COMMIT"))
+			}
+			if n := len(r.s.result.Commits); n != 1 || r.s.result.Commits[0].Affected != tc.affected {
+				t.Fatalf("commits %+v", r.s.result.Commits)
+			}
+			invoke(t, h, "check", 0, tc.saved, mainPath, "SELECT n FROM saved ORDER BY n")
+		})
+	}
+}
+
+func writableReader(t *testing.T, h *testHost) *Reader {
+	t.Helper()
+	admit := func(_ context.Context, w Write) error {
+		if w.Destructive {
+			return errors.New("declined")
+		}
+		return nil
+	}
+	r, err := OpenSession(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}, OperationID: "session", AdmitWrite: admit}, false)
+	testutil.FailErr(t, "open session", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close session", r.Close()) })
+	return r
+}
