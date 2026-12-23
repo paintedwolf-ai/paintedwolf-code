@@ -131,7 +131,7 @@ Database-only owners use transactions; owners spanning SQLite and the filesystem
 
 Transactions enqueue events through a durable outbox. Delivery is at-least-once, so events invalidate a projection rather than being the only copy of state, and a reconnect or gap ends in reconciliation.
 
-Startup recovery gates serving on structural state, draining bounded pages of interrupted turns, projections, and worker deliveries without enumerating history. Runners are supervised independently, so one failed loop does not redefine the host's state. Editable documents and their recovery are specified in [Files stage](files-stage.md#editors-and-documents).
+Startup recovery gates serving on structural state, draining bounded pages of interrupted turns, projections, and worker deliveries without enumerating history. A step that goes over sessions, projects or files recovers each on its own (`lycaon/internal/bootrecovery`): one that fails is logged with its identity, keeps no other from recovering, and is tried again at the next start. Only a fault of the step itself, such as an unreadable database, keeps the engine from serving. Runners are supervised independently, so one failed loop does not redefine the host's state. Editable documents and their recovery are specified in [Files stage](files-stage.md#editors-and-documents).
 
 ---
 
