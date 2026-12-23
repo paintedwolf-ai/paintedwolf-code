@@ -159,6 +159,15 @@ func (d *DeferredGate) PortGrants(session, project string) []hitl.LocalPort {
 	return reader.PortGrants(session, project)
 }
 
+// WatchPortGrants delegates to the sealed inner gate. No grant exists before the seal.
+func (d *DeferredGate) WatchPortGrants(fn func()) func() {
+	reader, ok := d.inner().(hitl.PortGrantReader)
+	if !ok {
+		return func() {}
+	}
+	return reader.WatchPortGrants(fn)
+}
+
 // An unsealed gate cannot confirm secret authority.
 func (d *DeferredGate) SecretFingerprintsCovered(chatSessionID, projectID, destinationID, surface string, fingerprints []string) bool {
 	inner := d.inner()

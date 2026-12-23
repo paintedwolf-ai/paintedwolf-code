@@ -43,6 +43,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/viewstate"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -65,15 +66,16 @@ func (b *serveBuilder) wireRuntimeServices() error {
 	wireProcessOutputWatchProducer(b, b.watchStore())
 	b.sessions.Manager.SetHeldCalls(b.interactions.Calls)
 	b.sessions.Manager.SetPageRegistry(b.interactions.Pages)
-	b.interactions.SetLiveListenGrant(func(_ context.Context, tctx tools.ToolContext) confine.LocalNetworkGrant {
-		if b.sessions.SandboxListen == nil {
-			return tools.LocalNetworkGrantOf(tctx)
-		}
-		ok, ports := b.sessions.SandboxListen.SessionPortsForProject(tctx.ChatSessionID(), tctx.Identity.ProjectID)
-		return confine.LocalNetworkGrant{
-			Listen:      ok,
-			ListenPorts: ports,
-		}
+	portGrants, ok := b.sessions.ApprovalGate.(hitl.PortGrantReader)
+	if !ok {
+		return fmt.Errorf("authz: approval gate %T does not implement PortGrantReader", b.sessions.ApprovalGate)
+	}
+	b.interactions.SetListenGrantOwner(terminal.ListenGrantOwner{
+		Current: func(_ context.Context, tctx tools.ToolContext) confine.LocalNetworkGrant {
+			ok, ports := b.sessions.SandboxListen.SessionPortsForProject(tctx.ChatSessionID(), tctx.Identity.ProjectID)
+			return confine.LocalNetworkGrant{Listen: ok, ListenPorts: ports}
+		},
+		Watch: portGrants.WatchPortGrants,
 	})
 	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.execution.Host.Boundary, b.boards.BrowserPool, b.boards.Progress); err != nil {
 		return err

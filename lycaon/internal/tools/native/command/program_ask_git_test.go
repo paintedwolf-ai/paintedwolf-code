@@ -217,6 +217,7 @@ type askWorkerBranch struct{}
 func (askWorkerBranch) ValidateMeta(context.Context) error { return nil }
 
 func (askWorkerBranch) EnsureParents(context.Context, string) error { return nil }
+func (askWorkerBranch) Watch(func()) func()                         { return func() {} }
 
 func runGitCLI(t *testing.T, bin, dir string, args ...string) {
 	t.Helper()

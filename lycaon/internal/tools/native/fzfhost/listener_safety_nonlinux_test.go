@@ -21,7 +21,7 @@ func TestUnixSocketListenerUnsupportedPlatformPreservesTCP(t *testing.T) {
 	sentinel := []byte("untouched-on-non-linux")
 	testutil.FailErr(t, "write sentinel file", os.WriteFile(sockPath, sentinel, 0o600))
 
-	_, _, err := StartHostListener(context.Background(), HostListenerConfig{
+	_, err := startHostListener(context.Background(), hostListenerConfig{
 		Addr: fzf.HostListenAddr{Sock: sockPath},
 	})
 	var ref *RefusalError
@@ -35,12 +35,12 @@ func TestUnixSocketListenerUnsupportedPlatformPreservesTCP(t *testing.T) {
 	}
 
 	// Normal TCP listener continues to work independently on non-Linux hosts.
-	tcpCloser, tcpAddr, tcpErr := StartHostListener(context.Background(), HostListenerConfig{
+	tcpListener, tcpErr := startHostListener(context.Background(), hostListenerConfig{
 		Addr: fzf.HostListenAddr{Host: "127.0.0.1", Port: 0},
 	})
 	testutil.FailErr(t, "start tcp listener on non-linux", tcpErr)
-	if tcpAddr == "" {
+	if tcpListener.addr == "" {
 		t.Fatal("expected non-empty bound TCP address")
 	}
-	testutil.FailErr(t, "close tcp listener", tcpCloser.Close())
+	testutil.FailErr(t, "close tcp listener", tcpListener.Close())
 }

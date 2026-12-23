@@ -16,6 +16,7 @@ type validatingBranchWorkspace struct {
 
 func (b validatingBranchWorkspace) ValidateMeta(context.Context) error        { return b.err }
 func (validatingBranchWorkspace) EnsureParents(context.Context, string) error { return nil }
+func (validatingBranchWorkspace) Watch(func()) func()                         { return func() {} }
 
 func TestValidateWorkerBranchChecksMetadata(t *testing.T) {
 	want := errors.New("invalid branch metadata")

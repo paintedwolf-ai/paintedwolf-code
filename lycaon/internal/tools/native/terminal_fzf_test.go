@@ -36,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/watchers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -641,6 +642,7 @@ func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
 	var denials atomic.Int32
 	var liveGranted atomic.Bool
 	liveGranted.Store(true)
+	var grantEnded watchers.Set
 	var restrictPort atomic.Bool
 	restrictPort.Store(true)
 
@@ -656,7 +658,7 @@ func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "register terminal tools with live listen", native.RegisterTerminalSessionTools(
-		reg, bg, terminal.WithBoundary(boundary), terminal.WithLiveListenGrant(liveListen),
+		reg, bg, terminal.WithBoundary(boundary), terminal.WithListenGrantOwner(terminal.ListenGrantOwner{Current: liveListen, Watch: grantEnded.Watch}),
 	))
 
 	tctx := tools.ToolContext{
@@ -707,6 +709,7 @@ func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
 
 	// 3. Revoke live listen grant mid-session: idle listener shuts down automatically.
 	liveGranted.Store(false)
+	grantEnded.Announce()
 	// Settlement follows listener shutdown and PTY cleanup. A transient dial
 	// failure or a different process reclaiming the port cannot prove revocation.
 	code, stopped, err := bg.Lifecycle.Wait(t.Context(), tctx.Identity.SessionID, opened.ID)
@@ -714,10 +717,10 @@ func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
 	if stopped || code != 130 {
 		t.Fatalf("revoked terminal exited %d, stopped=%v", code, stopped)
 	}
-	// No requests are in flight. The first denied idle check must revoke the session.
+	// No requests are in flight, so only the announcement asks.
 	requireClosed()
 	if got := denials.Load(); got != 1 {
-		t.Fatalf("idle listener observed %d denials, want revocation on the first", got)
+		t.Fatalf("withdrawal asked %d times, want once", got)
 	}
 }
 

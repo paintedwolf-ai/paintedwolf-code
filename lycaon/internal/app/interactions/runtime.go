@@ -22,23 +22,23 @@ type ResourceLifetime interface {
 	Track(string, int, func(context.Context) error)
 }
 type Runtime struct {
-	Processes  *bgprocess.Registry
-	Calls      *heldcall.Registry
-	Pages      *pagesession.Registry
-	Preview    *preview.Controller
-	publisher  *events.Publisher
-	resources  ResourceLifetime
-	liveListen terminal.LiveListenGrantFunc
+	Processes *bgprocess.Registry
+	Calls     *heldcall.Registry
+	Pages     *pagesession.Registry
+	Preview   *preview.Controller
+	publisher *events.Publisher
+	resources ResourceLifetime
+	listen    terminal.ListenGrantOwner
 }
 
 func New(publisher *events.Publisher, resources ResourceLifetime) *Runtime {
 	return &Runtime{publisher: publisher, resources: resources}
 }
 
-// SetLiveListenGrant wires live local-listen authority for terminal sessions.
-func (r *Runtime) SetLiveListenGrant(fn terminal.LiveListenGrantFunc) {
+// SetListenGrantOwner wires the owner of local-listen grants for terminal sessions.
+func (r *Runtime) SetListenGrantOwner(owner terminal.ListenGrantOwner) {
 	if r != nil {
-		r.liveListen = fn
+		r.listen = owner
 	}
 }
 func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgprocess.RefusalPublisher, settled func(string, string), cleanup func(string, int, func(context.Context, string) error) error) error {
@@ -83,7 +83,7 @@ func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, boundary *sandbox.Bo
 	if err := heldtools.Register(reg, r.Calls); err != nil {
 		return fmt.Errorf("held call tools: %w", err)
 	}
-	if err := native.RegisterTerminalSessionTools(reg, r.Processes, terminal.WithBoundary(boundary), terminal.WithLiveListenGrant(r.liveListen)); err != nil {
+	if err := native.RegisterTerminalSessionTools(reg, r.Processes, terminal.WithBoundary(boundary), terminal.WithListenGrantOwner(r.listen)); err != nil {
 		return fmt.Errorf("terminal session tools: %w", err)
 	}
 	if pool == nil {

@@ -58,7 +58,7 @@ type HostAuthorityConfig struct {
 	MaxWalkerOutputBytes int64
 	MaxChildOutputBytes  int64
 	AllowExec            func(ctx context.Context, kind, command string) error
-	LiveListenGrant      func(ctx context.Context) confine.LocalNetworkGrant
+	ListenGrant          ListenGrant
 	AllowClipboard       bool
 	ClipboardSink        func(ctx context.Context, text string) error
 	AllowPopup           bool
@@ -68,6 +68,14 @@ type HostAuthorityConfig struct {
 	ExecRunner           func(ctx context.Context, cwd, command string, env map[string]string) ([]byte, int, error)
 }
 
+// ListenGrant reads the owner of the local-listen grant. Watch calls back
+// whenever that grant can have ended, before the change that ends it returns.
+// The zero value stands for the grant fixed in the tool context.
+type ListenGrant struct {
+	Current func(ctx context.Context) confine.LocalNetworkGrant
+	Watch   func(ended func()) (stop func())
+}
+
 // HostAuthority enforces live host permissions, root attachment, held-path
 // reads/writes, confined child execution with receipts, and mid-session
 // revocation cancellation for both terminal_open and portable command fzf.
@@ -75,7 +83,7 @@ type HostAuthority struct {
 	cfg               HostAuthorityConfig
 	mu                sync.Mutex
 	sessionCancel     context.CancelFunc
-	listeners         []io.Closer
+	listeners         []*hostListener
 	receipts          []ChildReceipt
 	receiptsTotal     int
 	receiptsTruncated bool
@@ -109,13 +117,10 @@ func (h *HostAuthority) AttachCancel(cancel context.CancelFunc) {
 	h.mu.Unlock()
 }
 
-// TrackListener registers an active listener to be closed on revocation or session close.
-func (h *HostAuthority) TrackListener(c io.Closer) {
-	if c == nil {
-		return
-	}
+// trackListener registers an active listener to be closed on revocation or session close.
+func (h *HostAuthority) trackListener(l *hostListener) {
 	h.mu.Lock()
-	h.listeners = append(h.listeners, c)
+	h.listeners = append(h.listeners, l)
 	h.mu.Unlock()
 }
 
@@ -193,7 +198,7 @@ func (h *HostAuthority) triggerRevocation() {
 	h.listeners = nil
 	h.mu.Unlock()
 	for _, l := range ls {
-		_ = l.Close()
+		l.withdraw()
 	}
 	if cancel != nil {
 		cancel()
@@ -348,8 +353,8 @@ func (h *HostAuthority) AuthorizeListen(ctx context.Context, addr fzf.HostListen
 		return err
 	}
 	var grant confine.LocalNetworkGrant
-	if h.cfg.LiveListenGrant != nil {
-		grant = h.cfg.LiveListenGrant(ctx)
+	if h.cfg.ListenGrant.Current != nil {
+		grant = h.cfg.ListenGrant.Current(ctx)
 	} else {
 		grant = tools.LocalNetworkGrantOf(h.cfg.ToolContext)
 	}
@@ -391,6 +396,25 @@ func (h *HostAuthority) AuthorizeListen(ctx context.Context, addr fzf.HostListen
 		return &RefusalError{Code: policycode.FzfListenRefused, Effect: "listen-unsafe", Reason: "listen_unsafe_not_granted"}
 	}
 	return nil
+}
+
+// WatchListenAuthority calls fn whenever a fact behind CheckListenAuthority can
+// have ended: the listen grant, an attached root, or the worker branch.
+func (h *HostAuthority) WatchListenAuthority(fn func()) (stop func()) {
+	stopGrant := func() {}
+	if h.cfg.ListenGrant.Watch != nil {
+		stopGrant = h.cfg.ListenGrant.Watch(fn)
+	}
+	stopRoots := h.cfg.ToolContext.Source.RootHistory.Watch(fn)
+	stopBranch := func() {}
+	if branch := h.cfg.ToolContext.Source.BranchWorkspace; branch != nil {
+		stopBranch = branch.Watch(fn)
+	}
+	return func() {
+		stopGrant()
+		stopRoots()
+		stopBranch()
+	}
 }
 
 // CheckListenAuthority revalidates live listener authority (including port

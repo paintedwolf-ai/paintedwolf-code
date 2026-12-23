@@ -54,13 +54,17 @@ type OpenResult struct {
 	ChildReceiptsTruncated bool                        `json:"child_receipts_truncated,omitempty"`
 }
 
-// LiveListenGrantFunc resolves live local-listen authority for the active session.
-type LiveListenGrantFunc func(ctx context.Context, tctx tools.ToolContext) confine.LocalNetworkGrant
+// ListenGrantOwner reads the local-listen grant of a session and announces when
+// one can have ended. See fzfhost.ListenGrant.
+type ListenGrantOwner struct {
+	Current func(ctx context.Context, tctx tools.ToolContext) confine.LocalNetworkGrant
+	Watch   func(ended func()) (stop func())
+}
 
 type openConfig struct {
-	boundary        *sandbox.Boundary
-	liveListenGrant LiveListenGrantFunc
-	writeHistory    fzfhost.HistoryWriter
+	boundary     *sandbox.Boundary
+	listenGrant  ListenGrantOwner
+	writeHistory fzfhost.HistoryWriter
 }
 
 // OpenOption configures optional host dependencies for terminal_open.
@@ -73,11 +77,11 @@ func WithBoundary(b *sandbox.Boundary) OpenOption {
 	}
 }
 
-// WithLiveListenGrant wires live local-listen authority for revocation-aware
-// native terminal sessions.
-func WithLiveListenGrant(fn LiveListenGrantFunc) OpenOption {
+// WithListenGrantOwner wires the owner of local-listen grants, so native
+// terminal sessions lose a listener with its grant.
+func WithListenGrantOwner(owner ListenGrantOwner) OpenOption {
 	return func(c *openConfig) {
-		c.liveListenGrant = fn
+		c.listenGrant = owner
 	}
 }
 

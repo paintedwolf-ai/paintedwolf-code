@@ -3,9 +3,9 @@ package fzfhost
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/watchers"
 )
 
 func shortSocketDir(t *testing.T) string {
@@ -41,9 +42,9 @@ func TestListenerDynamicPortRestrictionsAndLiveGetPostRevocation(t *testing.T) {
 		ToolContext: tctx,
 		Paths:       paths,
 		AllowedRoot: dir,
-		LiveListenGrant: func(context.Context) confine.LocalNetworkGrant {
+		ListenGrant: ListenGrant{Current: func(context.Context) confine.LocalNetworkGrant {
 			return confine.LocalNetworkGrant{Listen: true, ListenPorts: []uint16{18443}}
-		},
+		}},
 	})
 	_, err = StartSession(context.Background(), SessionConfig{
 		Argv:          []string{"fzf", "--listen", "127.0.0.1:0"},
@@ -60,6 +61,7 @@ func TestListenerDynamicPortRestrictionsAndLiveGetPostRevocation(t *testing.T) {
 	var denials atomic.Int32
 	var listenGranted atomic.Bool
 	listenGranted.Store(true)
+	var grantEnded watchers.Set
 
 	childStarted := make(chan context.Context, 1)
 	release := make(chan struct{})
@@ -67,12 +69,15 @@ func TestListenerDynamicPortRestrictionsAndLiveGetPostRevocation(t *testing.T) {
 		ToolContext: tctx,
 		Paths:       paths,
 		AllowedRoot: dir,
-		LiveListenGrant: func(context.Context) confine.LocalNetworkGrant {
-			granted := listenGranted.Load()
-			if !granted {
-				denials.Add(1)
-			}
-			return confine.LocalNetworkGrant{Listen: granted}
+		ListenGrant: ListenGrant{
+			Current: func(context.Context) confine.LocalNetworkGrant {
+				granted := listenGranted.Load()
+				if !granted {
+					denials.Add(1)
+				}
+				return confine.LocalNetworkGrant{Listen: granted}
+			},
+			Watch: grantEnded.Watch,
 		},
 		ExecRunner: func(ctx context.Context, _, _ string, _ map[string]string) ([]byte, int, error) {
 			childStarted <- ctx
@@ -115,15 +120,12 @@ func TestListenerDynamicPortRestrictionsAndLiveGetPostRevocation(t *testing.T) {
 
 	// Capture the actual serving loop, not a later connection to a reused port.
 	liveAuth.mu.Lock()
-	listeners := append([]io.Closer(nil), liveAuth.listeners...)
+	listeners := slices.Clone(liveAuth.listeners)
 	liveAuth.mu.Unlock()
 	if len(listeners) != 1 {
 		t.Fatalf("tracked listeners = %d", len(listeners))
 	}
-	listener, ok := listeners[0].(*hostListener)
-	if !ok {
-		t.Fatalf("listener type %T", listeners[0])
-	}
+	listener := listeners[0]
 
 	// Exercise the real session callback so only revocation can cancel the child.
 	written := make(chan struct{})
@@ -134,6 +136,7 @@ func TestListenerDynamicPortRestrictionsAndLiveGetPostRevocation(t *testing.T) {
 		t.Fatal("command was already cancelled")
 	}
 	listenGranted.Store(false)
+	grantEnded.Announce()
 	code, err := p.Session().Wait()
 	if code != fzf.ExitInterrupt || err != nil {
 		t.Fatalf("revoked session = %d, %v", code, err)
@@ -143,9 +146,9 @@ func TestListenerDynamicPortRestrictionsAndLiveGetPostRevocation(t *testing.T) {
 	}
 	testutil.AwaitClosed(t, "listener stopped serving", listener.done)
 	testutil.AwaitClosed(t, "command returned after cancellation", written)
-	// No requests are in flight. The first denied idle check must revoke the session.
+	// No requests are in flight, so only the announcement asks.
 	if got := denials.Load(); got != 1 {
-		t.Fatalf("idle listener observed %d denials, want revocation on the first", got)
+		t.Fatalf("withdrawal asked %d times, want once", got)
 	}
 }
 

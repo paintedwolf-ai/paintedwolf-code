@@ -292,6 +292,7 @@ type validBranchWorkspace struct{}
 func (validBranchWorkspace) ValidateMeta(context.Context) error { return nil }
 
 func (validBranchWorkspace) EnsureParents(context.Context, string) error { return nil }
+func (validBranchWorkspace) Watch(func()) func()                         { return func() {} }
 
 func (f *windowFixture) windowRows(t *testing.T) int {
 	t.Helper()

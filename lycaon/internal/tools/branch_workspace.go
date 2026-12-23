@@ -14,6 +14,9 @@ import (
 type BranchWorkspace interface {
 	ValidateMeta(ctx context.Context) error
 	EnsureParents(ctx context.Context, branchRel string) error
+	// Watch calls changed after the branch tree was replaced or removed, when
+	// ValidateMeta can have started to refuse.
+	Watch(changed func()) (stop func())
 }
 
 // RequireBranchWorkspace validates worker-branch context wiring.

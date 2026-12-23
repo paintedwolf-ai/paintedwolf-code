@@ -268,9 +268,9 @@ func TestFzfHostUnauthorizedEffectsNeverDispatchAndRevocationAtDispatch(t *testi
 				execCalls.Add(1)
 				return []byte("ok"), 0, nil
 			},
-			LiveListenGrant: func(context.Context) confine.LocalNetworkGrant {
+			ListenGrant: ListenGrant{Current: func(context.Context) confine.LocalNetworkGrant {
 				return confine.LocalNetworkGrant{Listen: true}
-			},
+			}},
 			AllowClipboard: true,
 			ClipboardSink: func(context.Context, string) error {
 				clipCalls.Add(1)

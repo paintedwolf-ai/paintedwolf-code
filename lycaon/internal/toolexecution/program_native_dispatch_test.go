@@ -484,6 +484,7 @@ func (b *preparationBranch) ValidateMeta(context.Context) error {
 	return b.err
 }
 func (*preparationBranch) EnsureParents(context.Context, string) error { return nil }
+func (*preparationBranch) Watch(func()) func()                         { return func() {} }
 
 // An operation runs exactly where its scope admits it; an addressed-session
 // operation called from a worker refuses with a code naming the operation.

@@ -74,9 +74,12 @@ func startNativeFzfPTY(
 		Tool:           OpenToolName,
 		WriteHistory:   cfg.writeHistory,
 	}
-	if cfg.liveListenGrant != nil {
-		authCfg.LiveListenGrant = func(checkCtx context.Context) confine.LocalNetworkGrant {
-			return cfg.liveListenGrant(checkCtx, tctx)
+	if cfg.listenGrant.Current != nil {
+		authCfg.ListenGrant = fzfhost.ListenGrant{
+			Current: func(checkCtx context.Context) confine.LocalNetworkGrant {
+				return cfg.listenGrant.Current(checkCtx, tctx)
+			},
+			Watch: cfg.listenGrant.Watch,
 		}
 	}
 

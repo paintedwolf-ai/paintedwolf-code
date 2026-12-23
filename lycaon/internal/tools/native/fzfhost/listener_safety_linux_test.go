@@ -25,7 +25,7 @@ func TestUnixSocketListenerSafety(t *testing.T) {
 		sentinel := []byte("do-not-delete-regular-file")
 		testutil.FailErr(t, "write regular file", os.WriteFile(sockPath, sentinel, 0o600))
 
-		_, _, err := StartHostListener(context.Background(), HostListenerConfig{
+		_, err := startHostListener(context.Background(), hostListenerConfig{
 			Addr: fzf.HostListenAddr{Sock: sockPath},
 		})
 		var ref *RefusalError
@@ -47,7 +47,7 @@ func TestUnixSocketListenerSafety(t *testing.T) {
 		sockPath := filepath.Join(dir, "link.sock")
 		testutil.FailErr(t, "create symlink", os.Symlink(target, sockPath))
 
-		_, _, err := StartHostListener(context.Background(), HostListenerConfig{
+		_, err := startHostListener(context.Background(), hostListenerConfig{
 			Addr: fzf.HostListenAddr{Sock: sockPath},
 		})
 		var ref *RefusalError
@@ -69,12 +69,12 @@ func TestUnixSocketListenerSafety(t *testing.T) {
 	t.Run("replaced_before_close_never_unlinks_replacement", func(t *testing.T) {
 		dir := shortSocketDir(t)
 		sockPath := filepath.Join(dir, "replace.sock")
-		closer, bound, err := StartHostListener(context.Background(), HostListenerConfig{
+		closer, err := startHostListener(context.Background(), hostListenerConfig{
 			Addr: fzf.HostListenAddr{Sock: sockPath},
 		})
 		testutil.FailErr(t, "start unix listener", err)
-		if bound != sockPath {
-			t.Fatalf("bound = %q, want %q", bound, sockPath)
+		if closer.addr != sockPath {
+			t.Fatalf("bound = %q, want %q", closer.addr, sockPath)
 		}
 
 		// Replace the socket path with a regular file before Close.
@@ -105,7 +105,7 @@ func TestUnixSocketListenerSafety(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				c, _, err := StartHostListener(context.Background(), HostListenerConfig{
+				c, err := startHostListener(context.Background(), hostListenerConfig{
 					Addr: fzf.HostListenAddr{Sock: sockPath},
 				})
 				if err == nil {
@@ -136,7 +136,7 @@ func TestUnixSocketListenerSafety(t *testing.T) {
 		sockPath := filepath.Join(dir, "cancel.sock")
 		ctx, cancel := context.WithCancel(context.Background())
 
-		_, _, err := StartHostListener(ctx, HostListenerConfig{
+		_, err := startHostListener(ctx, hostListenerConfig{
 			Addr: fzf.HostListenAddr{Sock: sockPath},
 		})
 		testutil.FailErr(t, "start cancellable unix listener", err)
@@ -155,7 +155,7 @@ func TestUnixSocketListenerSafety(t *testing.T) {
 		testutil.FailErr(t, "mkdir orig parent", os.Mkdir(origParent, 0o700))
 		sockPath := filepath.Join(origParent, "held.sock")
 
-		closer, _, err := StartHostListener(context.Background(), HostListenerConfig{
+		closer, err := startHostListener(context.Background(), hostListenerConfig{
 			Addr: fzf.HostListenAddr{Sock: sockPath},
 		})
 		testutil.FailErr(t, "start held-parent unix listener", err)

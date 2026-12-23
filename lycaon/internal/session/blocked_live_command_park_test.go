@@ -108,7 +108,7 @@ func TestBranchWorkspaceRejectsMissingMeta(t *testing.T) {
 	testutil.FailErr(t, "CreateWorkerWorkspaceFromSources", err)
 	testutil.FailErr(t, "remove meta", os.RemoveAll(enginepaths.MetaDirForBranchRoot(binding.Root)))
 
-	branch, err := newBranchWorkspace(binding.Root)
+	branch, err := newBranchWorkspace(binding.Root, nil)
 	testutil.FailErr(t, "newBranchWorkspace", err)
 	if err := branch.ValidateMeta(context.Background()); !os.IsNotExist(err) {
 		t.Fatalf("ValidateMeta error = %v, want missing metadata", err)
@@ -128,7 +128,7 @@ func TestBranchWorkspaceRejectsInvalidMultiRootPath(t *testing.T) {
 	mgr := workspace.NewManager(filepath.Join(base, "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	binding, _, err := mgr.CreateWorkerWorkspaceFromSources(context.Background(), roots, roots, "primary", "job-roots")
 	testutil.FailErr(t, "create branch", err)
-	branch, err := newBranchWorkspace(binding.Root)
+	branch, err := newBranchWorkspace(binding.Root, nil)
 	testutil.FailErr(t, "new branch workspace", err)
 
 	if err := branch.EnsureParents(context.Background(), "../outside/file.txt"); err == nil {
@@ -150,7 +150,7 @@ func TestEnsureWorkerBranchRestoresPrimaryReadDeniesFromMetadata(t *testing.T) {
 		context.Background(), roots, roots, "primary", "job-read-deny",
 	)
 	testutil.FailErr(t, "create branch", err)
-	branch, err := newBranchWorkspace(binding.Root)
+	branch, err := newBranchWorkspace(binding.Root, nil)
 	testutil.FailErr(t, "new branch workspace", err)
 
 	tctx, err := workerworkspace.New(nil, nil, newBranchWorkspace).EnsureBranch(context.Background(), tools.ToolContext{Source: tools.InvocationSource{WorkerBranchRoot: binding.Root, BranchWorkspace: branch}})

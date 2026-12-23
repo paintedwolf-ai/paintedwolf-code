@@ -150,6 +150,7 @@ type boundBranch struct{}
 
 func (*boundBranch) ValidateMeta(context.Context) error          { return nil }
 func (*boundBranch) EnsureParents(context.Context, string) error { return nil }
+func (*boundBranch) Watch(func()) func()                         { return func() {} }
 func TestWriteWorkerEnrichmentBindsPersistedBranchRoots(t *testing.T) {
 	root := t.TempDir()
 	meta := enginepaths.MetaDirForBranchRoot(root)

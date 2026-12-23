@@ -18,16 +18,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-const (
-	maxListenerBodyBytes       = 1 << 20
-	listenerAuthorityPollDelay = 50 * time.Millisecond
-)
+const maxListenerBodyBytes = 1 << 20
 
-// HostListenerConfig configures an isolated HTTP/Unix socket listener for fzf.
-type HostListenerConfig struct {
+var errListenerWithdrawn = errors.New("permission to listen has ended")
+
+// hostListenerConfig configures an isolated HTTP/Unix socket listener for fzf.
+// WatchAuthority calls back whenever CheckAuthority can have started to refuse.
+type hostListenerConfig struct {
 	Addr           fzf.HostListenAddr
 	APIKey         string
 	CheckAuthority func(ctx context.Context, boundAddr fzf.HostListenAddr) error
+	WatchAuthority func(ended func()) (stop func())
 	OnActions      func(spec string) error
 	OnState        func() map[string]any
 }
@@ -36,9 +37,50 @@ type HostListenerConfig struct {
 type hostListener struct {
 	server     *http.Server
 	listener   net.Listener
+	addr       string
 	heldSocket *unixsocket.HeldSocketParent
+	stopWatch  func()
 	done       chan struct{}
 	once       sync.Once
+	closeErr   error
+
+	// serving orders requests against withdrawal: a request holds it for reading
+	// from its authority check until it has acted.
+	serving   sync.RWMutex
+	withdrawn bool
+}
+
+// admit runs act while the listener is still authorized, and otherwise answers
+// the request with the refusal.
+func (l *hostListener) admit(w http.ResponseWriter, r *http.Request, check func(context.Context) error, act func()) bool {
+	l.serving.RLock()
+	defer l.serving.RUnlock()
+	err := errListenerWithdrawn
+	if !l.withdrawn {
+		err = check(r.Context())
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		l.withdraw()
+		return false
+	}
+	act()
+	return true
+}
+
+// end withdraws the listener and returns once no request can act any more.
+func (l *hostListener) end() {
+	l.withdraw()
+	l.serving.Lock()
+	l.withdrawn = true
+	l.serving.Unlock()
+}
+
+// withdraw stops accepting connections and drops the idle ones before it
+// returns. It never waits for a request, so a request may call it.
+func (l *hostListener) withdraw() {
+	l.server.SetKeepAlivesEnabled(false)
+	_ = l.listener.Close()
 }
 
 func (l *hostListener) Close() error {
@@ -46,17 +88,19 @@ func (l *hostListener) Close() error {
 }
 
 func (l *hostListener) closeWithContext(parent context.Context) error {
-	var err error
 	l.once.Do(func() {
+		l.stopWatch()
+		_ = l.listener.Close()
+		<-l.done
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Second)
 		defer cancel()
 		shutdownErr := l.server.Shutdown(ctx)
-		_ = l.listener.Close()
-		<-l.done
-		cleanupErr := l.cleanupOwnedSocket()
-		err = errors.Join(shutdownErr, cleanupErr)
+		if shutdownErr != nil {
+			shutdownErr = errors.Join(shutdownErr, l.server.Close())
+		}
+		l.closeErr = errors.Join(shutdownErr, l.cleanupOwnedSocket())
 	})
-	return err
+	return l.closeErr
 }
 
 // cleanupOwnedSocket quarantines and unlinks the Unix socket strictly through
@@ -148,7 +192,7 @@ func bindHostListenerEndpoint(ctx context.Context, addr fzf.HostListenAddr) (bou
 	}, nil
 }
 
-func buildHostListenerHandler(cfg HostListenerConfig, boundHostAddr fzf.HostListenAddr, onRevoked func()) http.Handler {
+func (l *hostListener) handler(cfg hostListenerConfig, check func(context.Context) error) http.Handler {
 	keyBytes := []byte(cfg.APIKey)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -159,18 +203,15 @@ func buildHostListenerHandler(cfg HostListenerConfig, boundHostAddr fzf.HostList
 				return
 			}
 		}
-		if cfg.CheckAuthority != nil {
-			if authErr := cfg.CheckAuthority(r.Context(), boundHostAddr); authErr != nil {
-				http.Error(w, authErr.Error(), http.StatusForbidden)
-				go onRevoked()
-				return
-			}
-		}
 		switch r.Method {
 		case http.MethodGet:
 			state := map[string]any{}
-			if cfg.OnState != nil {
-				state = cfg.OnState()
+			if !l.admit(w, r, check, func() {
+				if cfg.OnState != nil {
+					state = cfg.OnState()
+				}
+			}) {
+				return
 			}
 			payload, err := literaljson.Marshal(state)
 			if err != nil {
@@ -189,16 +230,22 @@ func buildHostListenerHandler(cfg HostListenerConfig, boundHostAddr fzf.HostList
 				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 				return
 			}
-			if cfg.OnActions != nil {
-				if actErr := cfg.OnActions(string(body)); actErr != nil {
-					var ref *RefusalError
-					if errors.As(actErr, &ref) {
-						http.Error(w, actErr.Error(), http.StatusForbidden)
-						return
-					}
-					http.Error(w, actErr.Error(), http.StatusBadRequest)
-					return
+			var actErr error
+			if !l.admit(w, r, check, func() {
+				if cfg.OnActions != nil {
+					actErr = cfg.OnActions(string(body))
 				}
+			}) {
+				return
+			}
+			if actErr != nil {
+				status := http.StatusBadRequest
+				var ref *RefusalError
+				if errors.As(actErr, &ref) {
+					status = http.StatusForbidden
+				}
+				http.Error(w, actErr.Error(), status)
+				return
 			}
 			w.WriteHeader(http.StatusOK)
 		default:
@@ -208,80 +255,52 @@ func buildHostListenerHandler(cfg HostListenerConfig, boundHostAddr fzf.HostList
 	return mux
 }
 
-// StartHostListener creates an isolated HTTP/Unix socket listener for fzf
-// --listen / --listen-unsafe with optional x-api-key authentication, live
-// authority checks on both GET and POST, idle revocation shutdown, and
+// startHostListener creates an isolated HTTP/Unix socket listener for fzf
+// --listen / --listen-unsafe with optional x-api-key authentication, authority
+// checks on both GET and POST, closure when that authority is withdrawn, and
 // identity-verified Unix socket cleanup.
-func StartHostListener(ctx context.Context, cfg HostListenerConfig) (io.Closer, string, error) {
+func startHostListener(ctx context.Context, cfg hostListenerConfig) (*hostListener, error) {
 	bound, err := bindHostListenerEndpoint(ctx, cfg.Addr)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-
-	if cfg.CheckAuthority != nil {
-		if authErr := cfg.CheckAuthority(ctx, bound.boundHostAddr); authErr != nil {
-			_ = bound.ln.Close()
-			if bound.heldSocket != nil {
-				remErr := bound.heldSocket.RemoveOwned()
-				closeErr := bound.heldSocket.Close()
-				return nil, "", errors.Join(authErr, remErr, closeErr)
-			}
-			return nil, "", authErr
-		}
-	}
-
-	var hl *hostListener
-	srv := &http.Server{
-		Handler: buildHostListenerHandler(cfg, bound.boundHostAddr, func() {
-			_ = hl.closeWithContext(ctx)
-		}),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	hl = &hostListener{
-		server:     srv,
+	hl := &hostListener{
 		listener:   bound.ln,
+		addr:       bound.boundAddr,
 		heldSocket: bound.heldSocket,
+		stopWatch:  func() {},
 		done:       make(chan struct{}),
+	}
+	check := func(checkCtx context.Context) error {
+		if cfg.CheckAuthority == nil {
+			return nil
+		}
+		return cfg.CheckAuthority(checkCtx, bound.boundHostAddr)
+	}
+	hl.server = &http.Server{Handler: hl.handler(cfg, check), ReadHeaderTimeout: 5 * time.Second}
+	// Watching starts before the first check, so no withdrawal falls between them.
+	if cfg.WatchAuthority != nil {
+		hl.stopWatch = cfg.WatchAuthority(func() {
+			if check(ctx) != nil {
+				hl.end()
+			}
+		})
+	}
+	if authErr := check(ctx); authErr != nil {
+		hl.stopWatch()
+		return nil, errors.Join(authErr, bound.ln.Close(), hl.cleanupOwnedSocket())
 	}
 
 	go func() {
 		defer close(hl.done)
-		_ = srv.Serve(bound.ln)
+		_ = hl.server.Serve(bound.ln)
 	}()
-
-	go watchListenerAuthority(ctx, hl, cfg.CheckAuthority, bound.boundHostAddr)
-
-	return hl, bound.boundAddr, nil
-}
-
-func watchListenerAuthority(
-	ctx context.Context,
-	hl *hostListener,
-	check func(context.Context, fzf.HostListenAddr) error,
-	boundHostAddr fzf.HostListenAddr,
-) {
-	if check == nil {
+	go func() {
 		select {
 		case <-ctx.Done():
-			_ = hl.closeWithContext(ctx)
 		case <-hl.done:
 		}
-		return
-	}
-	ticker := time.NewTicker(listenerAuthorityPollDelay)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			_ = hl.closeWithContext(ctx)
-			return
-		case <-hl.done:
-			return
-		case <-ticker.C:
-			if authErr := check(ctx, boundHostAddr); authErr != nil {
-				_ = hl.closeWithContext(ctx)
-				return
-			}
-		}
-	}
+		_ = hl.closeWithContext(ctx)
+	}()
+	return hl, nil
 }

@@ -66,6 +66,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.Incarnations = branchgen.New()
 	r.Workspace = workspace.NewManager(r.BranchRoot, workspace.HostSelector(), workspace.Filesystem{}).WithPrivateGit(deps.Execution.PrivateGit).WithRecovery(coordinator).WithIncarnations(r.Incarnations)
 	r.Queue.Branches.SetWorkerWorkspaceManager(r.Workspace)
+	deps.Sessions.Manager.Workers.Workspaces.SetIncarnations(r.Incarnations)
 	r.Queue.Branches.SetBaselineStore(deps.Storage.SourceLedger.Baselines)
 	r.Queue.Branches.SetProjectStore(deps.Storage.Projects)
 

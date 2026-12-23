@@ -20,6 +20,7 @@ type writeLegWorkspace struct{}
 func (writeLegWorkspace) ValidateMeta(context.Context) error { return nil }
 
 func (writeLegWorkspace) EnsureParents(context.Context, string) error { return nil }
+func (writeLegWorkspace) Watch(func()) func()                         { return func() {} }
 
 // The production owner composition runs the shell probe a model writes.
 func TestACOP02RevParseProbeFallsThroughToPwdOnAWriteLeg(t *testing.T) {

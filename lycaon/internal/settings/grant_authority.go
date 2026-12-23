@@ -607,6 +607,22 @@ func (g *RuleApprovalGate) PortGrants(session, project string) []hitl.LocalPort 
 	return out
 }
 
+// WatchPortGrants watches both owners of local-port grants: chat leases and
+// approvals.yaml.
+func (g *RuleApprovalGate) WatchPortGrants(fn func()) func() {
+	stopChat, stopDurable := func() {}, func() {}
+	if g != nil && g.grants != nil {
+		stopChat = g.grants.portGrantsEnded.Watch(fn)
+	}
+	if g != nil && g.store != nil {
+		stopDurable = g.store.portGrantsEnded.Watch(fn)
+	}
+	return func() {
+		stopChat()
+		stopDurable()
+	}
+}
+
 // approvalScopeRef resolves the settings layer an action is evaluated against.
 // An action carrying either project identity reads the project layer.
 func approvalScopeRef(action hitl.ProposedAction) (llm.SettingsScope, ProjectRef) {

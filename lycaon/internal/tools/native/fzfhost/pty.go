@@ -289,20 +289,24 @@ func buildHostCallbacks(
 				}
 				return auth.AuthorizeListen(checkCtx, boundAddr, unsafe)
 			}
-			closer, boundAddr, err := StartHostListener(lCtx, HostListenerConfig{
+			listenerCfg := hostListenerConfig{
 				Addr:           addr,
 				APIKey:         apiKey,
 				CheckAuthority: checkAuth,
 				OnActions:      onActions,
 				OnState:        onState,
-			})
+			}
+			if hostAuth != nil {
+				listenerCfg.WatchAuthority = hostAuth.WatchListenAuthority
+			}
+			listener, err := startHostListener(lCtx, listenerCfg)
 			if err != nil {
 				return nil, "", err
 			}
 			if hostAuth != nil {
-				hostAuth.TrackListener(closer)
+				hostAuth.trackListener(listener)
 			}
-			return closer, boundAddr, nil
+			return listener, listener.addr, nil
 		},
 		CreateTempFile: func(data []byte) (string, error) {
 			if hostAuth != nil {
