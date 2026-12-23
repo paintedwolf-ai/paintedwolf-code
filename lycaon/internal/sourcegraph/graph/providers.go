@@ -101,35 +101,34 @@ func specialForm(lang, name string) bool { return has(SpecialForms[lang], name) 
 var unboundImports = map[string][]string{
 	"bash":       {"wildcard"},
 	"c_sharp":    {"module", "wildcard"},
-	"cairo":      {"module", "named"},
 	"circom":     {"wildcard"},
 	"clojure":    {"wildcard"},
-	"commonlisp": {"named", "wildcard"},
-	"cpp":        {"module", "named", "wildcard"},
+	"commonlisp": {"wildcard"},
+	"cpp":        {"module", "wildcard"},
 	"dart":       {"wildcard"},
 	"elixir":     {"wildcard"},
 	"go":         {"wildcard"},
-	"groovy":     {"module", "named", "wildcard"},
-	"hack":       {"module", "named"},
+	"groovy":     {"module", "wildcard"},
+	"hack":       {"module"},
 	"java":       {"module", "wildcard"},
 	"jsonnet":    {"module"},
-	"julia":      {"module", "named", "wildcard"},
+	"julia":      {"module", "wildcard"},
 	"kotlin":     {"module", "wildcard"},
 	"lua":        {"module"},
-	"move":       {"module", "named"},
+	"move":       {"module"},
 	"ocaml":      {"module", "wildcard"},
-	"perl":       {"module", "named"},
+	"perl":       {"module"},
 	"php":        {"module"},
 	"powershell": {"wildcard"},
 	"python":     {"wildcard"},
 	"ql":         {"module", "wildcard"},
 	"r":          {"wildcard"},
 	"ruby":       {"module", "wildcard"},
-	"rust":       {"module", "named", "wildcard"},
-	"scala":      {"module", "named", "wildcard"},
-	"scheme":     {"module", "named", "wildcard"},
-	"solidity":   {"module", "named", "wildcard"},
-	"swift":      {"module", "named", "wildcard"},
+	"rust":       {"wildcard"},
+	"scala":      {"module", "wildcard"},
+	"scheme":     {"module", "wildcard"},
+	"solidity":   {"module", "wildcard"},
+	"swift":      {"module", "wildcard"},
 	"vue":        {"module", "named"},
 }
 
@@ -190,8 +189,11 @@ func capabilities(r rows) {
 		}
 	}
 }
-func (a *analysis) recordScope(file File, root Node, id string, direct bool) {
+func (a *analysis) recordScope(file File, root Node, id string, direct, directImports bool) {
 	for _, rel := range semantic {
+		if directImports && rel == "imports" {
+			continue
+		}
 		a.recordScopeFor(file, rel, root, id, direct)
 	}
 }

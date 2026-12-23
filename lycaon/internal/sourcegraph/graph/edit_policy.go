@@ -72,6 +72,16 @@ func (u *unit) declarationName(i int) int {
 		}
 
 	case "commonlisp":
+		if u.nodes[i].Kind == "defun" {
+			if hdr := u.first[i]; hdr > 0 {
+				return u.field(hdr, "function_name")
+			}
+		}
+		if u.first[i] > 0 && u.nodes[u.first[i]].Kind == "defun" {
+			if hdr := u.first[u.first[i]]; hdr > 0 {
+				return u.field(hdr, "function_name")
+			}
+		}
 		return u.first[i]
 	case "scheme":
 		head := u.first[i]
