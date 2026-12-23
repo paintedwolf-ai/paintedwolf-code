@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -65,6 +66,12 @@ func (v *DatabaseView) SnapshotMeta(ctx context.Context) graph.SnapshotMeta {
 	}
 	v.meta = &meta
 	return meta
+}
+
+// HasGitRepository reports whether this root resides in a Git repository.
+func (v *DatabaseView) HasGitRepository(context.Context) bool {
+	_, ok := gitrepo.Discover(v.Root.Path)
+	return ok
 }
 
 func (v *DatabaseView) validateScope(ctx context.Context) error {
