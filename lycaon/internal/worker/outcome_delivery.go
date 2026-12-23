@@ -172,9 +172,6 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 		)
 		return
 	}
-	if !api.WorkerResultStatusReactable(status) {
-		return
-	}
 	if !b.State.ShouldNudge(ctx, parentID, task.ProjectID, jobID) {
 		return
 	}

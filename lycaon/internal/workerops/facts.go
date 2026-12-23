@@ -279,7 +279,7 @@ func (r Reader) StateResultJobIDs(ctx context.Context, actor workerrecords.Actor
 
 // WorkerStoppedWithWorkLeft reports whether the worker that produced resultID
 // is open, has no round running or queued, and whose latest settled round did
-// not complete its assignment (P32).
+// not complete its assignment.
 func (r Reader) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecords.Actor, resultID string) (string, bool, error) {
 	if r.Records == nil || strings.TrimSpace(resultID) == "" {
 		return "", false, nil
@@ -306,33 +306,19 @@ func (r Reader) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecor
 		return "", false, err
 	}
 	latest, ok := snap.Latest()
-	if !ok || latest.SettledAt == "" {
+	if !ok {
 		return w.Name, false, nil
 	}
-	return w.Name, workeroutcomes.WorkerRoundStoppedWithWorkLeft(r.roundFact(w, snap.Dispositions, latest)), nil
+	return w.Name, r.need(snap, latest).StoppedWithWorkLeft, nil
 }
 
-// roundFact reads one round as the fact worker outcomes derive from.
-func (r Reader) roundFact(w workerrecords.Worker, dispositions map[string]workerrecords.Disposition, round workerrecords.Round) workeroutcomes.WorkerRoundFact {
-	job, _ := r.job(round.JobID)
-	disp := dispositions[round.ResultID]
-	return workeroutcomes.WorkerRoundFact{
-		WorkerRecordID: w.ID,
-		WorkerHandle:   w.Name,
-		WorkerClosed:   w.ClosedAt != "",
-		StopRequested:  w.StopRequestedAt != "",
-		JobID:          round.JobID,
-		Round:          int(round.Ordinal),
-		Settled:        round.SettledAt != "",
-		JobStatus:      job.Status,
-		ResultID:       round.ResultID,
-		CheckpointID:   round.CheckpointID,
-		Result:         job.Result,
-		NextRound:      int(round.NextRound),
-		NextRefused:    round.NextRefused,
-		Accounted:      disp.AccountedAt != "",
-		ChangeState:    disp.ChangeState,
+// need is what a worker's latest round asks of the coordinator.
+func (r Reader) need(snap Snapshot, latest workerrecords.Round) workeroutcomes.CoordinatorNeed {
+	var job *api.WorkerTask
+	if found, ok := r.job(latest.JobID); ok {
+		job = &found
 	}
+	return workeroutcomes.NeedOf(snap.Worker.ClosedAt != "", latest, job, snap.Dispositions[latest.ResultID])
 }
 
 func (r Reader) job(jobID string) (api.WorkerTask, bool) {

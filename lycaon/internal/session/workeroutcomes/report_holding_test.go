@@ -66,28 +66,27 @@ func (f *lifecycleFixture) runChain(t *testing.T, c chain) (workerrecords.Worker
 	return w, jobs
 }
 
-// assertDerivationAgrees checks the per-worker outcome derived from the worker
-// records against the coordinator's reading of the same store.
-func (f *lifecycleFixture) assertDerivationAgrees(t *testing.T, workerID string, reading workeroutcomes.ParentReading) {
+// assertNeedAgrees checks what a worker asks of its coordinator against the
+// state, outcome and obligations in the same reading.
+func assertNeedAgrees(t *testing.T, workerID string, reading workeroutcomes.ParentReading) {
 	t.Helper()
-	facts, err := workeroutcomes.QuerySessionWorkerRounds(t.Context(), f.db, f.parentID)
-	testutil.FailErr(t, "query worker rounds", err)
-	outcomes := workeroutcomes.DeriveWorkerOutcomes(facts)
-	outcome := outcomes[slices.IndexFunc(outcomes, func(o workeroutcomes.WorkerCoordinatorNeed) bool { return o.WorkerRecordID == workerID })]
 	worker := reading.Workers[slices.IndexFunc(reading.Workers, func(w workeroutcomes.WorkerReading) bool { return w.Key.WorkerID == workerID })]
 
 	open := slices.Contains([]workerstate.State{workerstate.Working, workerstate.Asking, workerstate.Waiting}, worker.State)
-	if outcome.HasUnsettledRound != open {
-		t.Errorf("derived round open = %v, reading state = %s", outcome.HasUnsettledRound, worker.State)
+	if (worker.Need == workeroutcomes.CoordinatorNeed{}) != open {
+		t.Errorf("need = %+v, reading state = %s", worker.Need, worker.State)
 	}
-	if outcome.JobID != worker.Key.JobID || outcome.Closed != worker.Closed {
-		t.Errorf("derived latest %s closed %v, reading latest %s closed %v", outcome.JobID, outcome.Closed, worker.Key.JobID, worker.Closed)
+	if worker.Need.NeedsCoordinator && !slices.Contains(worker.UnaccountedJobs, worker.Key.JobID) {
+		t.Errorf("%s needs the coordinator but does not hold the report: %v", worker.Key.JobID, worker.UnaccountedJobs)
 	}
-	if outcome.NeedsCoordinator && !slices.Contains(worker.UnaccountedJobs, outcome.JobID) {
-		t.Errorf("%s needs the coordinator but does not hold the report: %v", outcome.JobID, worker.UnaccountedJobs)
+	if finished := !open && worker.OutcomeStatus == "complete"; (worker.Need.Standing == workeroutcomes.StandingComplete) != finished {
+		t.Errorf("standing = %q, reading %s with outcome %q", worker.Need.Standing, worker.State, worker.OutcomeStatus)
 	}
-	if finished := !open && worker.OutcomeStatus == "complete"; (outcome.Standing == workeroutcomes.StandingComplete) != finished {
-		t.Errorf("derived standing = %q, reading %s with outcome %q", outcome.Standing, worker.State, worker.OutcomeStatus)
+	settled := slices.ContainsFunc(reading.SettledWorkers(), func(s workeroutcomes.SettledWorker) bool {
+		return s.Name == worker.Key.WorkerName && s.JobID == worker.Key.JobID && s.Status != ""
+	})
+	if settled == open {
+		t.Errorf("listed as settled = %v, reading state = %s", settled, worker.State)
 	}
 }
 
@@ -129,7 +128,7 @@ func TestFinalReportWaitsForTheResultThatEndsAChain(t *testing.T) {
 					} else {
 						f.assertReport(t, reading, workeroutcomes.EligibilityBlockUnaccountedResults, jobs[1:])
 					}
-					f.assertDerivationAgrees(t, w.ID, reading)
+					assertNeedAgrees(t, w.ID, reading)
 				})
 			}
 		}
@@ -154,7 +153,7 @@ func TestFinalReportWaitsForAWorkerCarryingOn(t *testing.T) {
 			w, _ := f.runChain(t, tc.chain)
 			reading := f.read(t)
 			f.assertReport(t, reading, tc.reason, nil)
-			f.assertDerivationAgrees(t, w.ID, reading)
+			assertNeedAgrees(t, w.ID, reading)
 		})
 	}
 }
@@ -167,12 +166,12 @@ func TestEarlierFinishedResultStillHoldsTheReport(t *testing.T) {
 	w, jobs := f.runChain(t, chain{rounds: []chainRound{finished, finished}, account: true})
 	reading := f.read(t)
 	f.assertReport(t, reading, workeroutcomes.EligibilityBlockUnaccountedResults, jobs[:1])
-	f.assertDerivationAgrees(t, w.ID, reading)
+	assertNeedAgrees(t, w.ID, reading)
 }
 
-// A worker held for another worker's output agrees in both readings while that
+// A worker held for another worker's output keeps its round open while that
 // worker runs and after it fails.
-func TestWaitingWorkerAgreesInBothReadings(t *testing.T) {
+func TestWaitingWorkerKeepsItsRoundOpen(t *testing.T) {
 	f := newLifecycleFixture(t)
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 	producer := f.createWorker(t, "producer", "c-prod", "implementer", "write", "")
@@ -182,11 +181,11 @@ func TestWaitingWorkerAgreesInBothReadings(t *testing.T) {
 
 	reading := f.read(t)
 	f.assertReport(t, reading, workeroutcomes.EligibilityBlockActiveWorkers, nil)
-	f.assertDerivationAgrees(t, dependent.ID, reading)
+	assertNeedAgrees(t, dependent.ID, reading)
 
 	f.settleJob(t, producer, 1, job, api.WorkerStatusFailed, "", api.WorkerMergeStatus(""), "", true)
 	reading = f.read(t)
 	f.assertReport(t, reading, workeroutcomes.EligibilityBlockActionablePrerequisites, []string{job})
-	f.assertDerivationAgrees(t, dependent.ID, reading)
-	f.assertDerivationAgrees(t, producer.ID, reading)
+	assertNeedAgrees(t, dependent.ID, reading)
+	assertNeedAgrees(t, producer.ID, reading)
 }
