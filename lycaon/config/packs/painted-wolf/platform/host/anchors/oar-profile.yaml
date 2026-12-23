@@ -641,6 +641,8 @@ host_facts:
    type: string
  - name: paintedwolf.records_required
    type: string
+ - name: paintedwolf.records_reserved_name
+   type: string
  - name: paintedwolf.records_save_target
    type: string
  - name: paintedwolf.records_scope

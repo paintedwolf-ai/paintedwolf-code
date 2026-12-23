@@ -342,6 +342,14 @@ func runRecordsEntryWritableAndNarrowed(
 	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE VIEW saved_calls AS SELECT path, callee FROM calls'`); got.Status != 0 {
 		t.Fatalf("writable root.db refused CREATE VIEW: %+v", got)
 	}
+	// A host relation's name is refused with the name itself.
+	rawName, err := f.Call(t, ctx, `sqlite3 "$db/root.db" 'CREATE TABLE tasks(x)'`)
+	testutil.FailErr(t, "call reserved name", err)
+	var nameOut command.ProgramOutcome
+	testutil.FailErr(t, "decode reserved name", json.Unmarshal([]byte(rawName), &nameOut))
+	if nameOut.Status == 0 || nameOut.Refusal == nil || nameOut.Refusal.Code != DatabaseStoppedCode || nameOut.Refusal.Details["records_reserved_name"] != "tasks" {
+		t.Fatalf("reserved name: outcome=%+v refusal=%+v", nameOut, nameOut.Refusal)
+	}
 	// Live recovery on records.db persistent DDL under a writable profile.
 	*observed = nil
 	rawRec, err := f.Call(t, ctx, `sqlite3 `+records+` 'CREATE TABLE forbidden(x)'`)

@@ -58,8 +58,10 @@ type Refusal struct {
 	ReadOnly bool
 	// Records is set for a write to a record relation or into the records
 	// database; Target names the object the statement tried to change.
-	Records      bool
-	Target       string
+	Records bool
+	Target  string
+	// ReservedName is the record relation whose name a new object asked for.
+	ReservedName string
 	NotAvailable *recordrelations.NotAvailableError
 }
 
@@ -173,7 +175,7 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 				return sqlite.AuthorizerDeny
 			}
 			if !a.record(p, action) {
-				refusal := &Refusal{Code: code, ReadOnly: a.readOnlyViolation(action)}
+				refusal := &Refusal{Code: code, ReadOnly: a.readOnlyViolation(action), ReservedName: a.reservedRecordName(action)}
 				if target, ok := a.recordWrite(action); ok {
 					refusal.Records, refusal.Target = true, target
 				}
@@ -382,6 +384,18 @@ func (a Policy) recordTarget(tokens []string) (sqlite.AuthorizerActionCode, stri
 		return 0, "", false
 	}
 	return code, name, true
+}
+
+// reservedRecordName returns the record relation a new object would share its
+// name with. The name is reserved in every database.
+func (a Policy) reservedRecordName(v Action) string {
+	switch v.Code {
+	case sqlite.AuthCreateTable, sqlite.AuthCreateTempTable, sqlite.AuthCreateView, sqlite.AuthCreateTempView, sqlite.AuthCreateIndex, sqlite.AuthCreateTempIndex:
+		if name := Fold(v.X); a.Objects[name].Kind == schema.Record {
+			return name
+		}
+	}
+	return ""
 }
 
 // recordWrite reports a refused change to a record relation, or a persistent
