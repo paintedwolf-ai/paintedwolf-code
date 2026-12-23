@@ -395,8 +395,8 @@ func settledLegKnob(legs []settledLeg) casegen.Knob {
 // workerTaskFinishedCases queue the worker-finished kick with the result
 // notice workerroster.Source.ResultNotice describes: the worker, its leg
 // status and what followed the round, the result handle when the round named
-// one, and the changed paths (bounded, with an omitted count). They render on stock coordinators through RenderPendingNudge and
-// RenderPendingNudgeParts.
+// one, and the changed paths (bounded, with an omitted count). They render on
+// stock coordinators through RenderPendingNudge and RenderPendingNudgeParts.
 func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	// A device-owned coordinator profile keeps every stock pack, so its
 	// readers receive this kick too. Preserve offered vs requestable vs
