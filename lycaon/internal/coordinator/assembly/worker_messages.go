@@ -23,7 +23,7 @@ type MessageDeliveryRecorder interface {
 type PendingMessageRead struct {
 	WorkerID  string
 	Seq       int64
-	Recipient string
+	Recipient inject.WorkerMessageRecipient
 }
 
 // MessageDelivery is one request's outstanding message slice.

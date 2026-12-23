@@ -1891,7 +1891,7 @@
       "summary": "Overlay {{ paintedwolf.overlay_id }} (stacked on {{ paintedwolf.base_overlay_id }}) has {{ paintedwolf.conflict_count }} path(s) in conflict after rebasing onto the just-promoted parent{% if paintedwolf.conflict_paths %}: {{ paintedwolf.conflict_paths }}{% endif %}"
     },
     "OVERLAY_REJECT_WORKER_WORKING": {
-      "branch_instruction": "Branch on Code; reject once the worker has no round running",
+      "branch_instruction": "Branch on Code; stop the worker, then reject",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}The worker{% endif %} is working on a later round that builds on {% if paintedwolf.overlay_id %}result `{{ paintedwolf.overlay_id }}`{% else %}this result{% endif %}"
@@ -2387,10 +2387,10 @@
       "summary": "Artifact {{ paintedwolf.artifact_id }} has MIME {{ paintedwolf.mime }}, which the decision card cannot preview."
     },
     "RESULT_CHANGES_NOT_ADMITTED": {
-      "branch_instruction": "Branch on Code RESULT_CHANGES_NOT_ADMITTED; do not retry until the worker's state changes",
+      "branch_instruction": "Branch on Code RESULT_CHANGES_NOT_ADMITTED; follow the route for this operation and result change state.",
       "category": "recoverable",
       "emit": "guard:promote_overlay",
-      "summary": "The worker that holds these changes is {{ paintedwolf.state }}, which does not admit this now."
+      "summary": "The named result ({{ paintedwolf.result_change }}) of worker {{ paintedwolf.worker }} ({{ paintedwolf.state }}) does not admit {{ paintedwolf.operation }} now."
     },
     "RESULT_HANDLE_UNKNOWN": {
       "branch_instruction": "Branch on Code RESULT_HANDLE_UNKNOWN; do not retry the same call",

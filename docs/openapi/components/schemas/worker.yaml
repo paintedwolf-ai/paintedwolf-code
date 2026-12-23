@@ -1173,6 +1173,11 @@ components:
           type: array
           items:
             type: string
+        carried_results:
+          description: Handles of the same worker's earlier results that landed with this one.
+          type: array
+          items:
+            type: string
         conflict_digest:
           type: array
           items:

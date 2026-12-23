@@ -121,7 +121,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 
 	legStatus := ""
 	if result.CompletionReport != nil {
-		legStatus = strings.TrimSpace(result.CompletionReport.LegStatus)
+		legStatus = string(result.CompletionReport.LegStatus)
 	}
 	changedFiles := mergeStatus == api.WorkerMergeStatusPending
 	resultSealed := !changedFiles || checkpointID != "" || overlayPath != ""

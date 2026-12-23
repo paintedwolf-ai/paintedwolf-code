@@ -11210,6 +11210,8 @@ export interface components {
             promote_after?: string[];
             /** @description Handles of results these changes must land before. */
             blocked_by?: string[];
+            /** @description Handles of the same worker's earlier results that landed with this one. */
+            carried_results?: string[];
             conflict_digest?: components["schemas"]["WorkerPromoteConflictDigest"][];
             conflicts?: components["schemas"]["WorkerMergeConflict"][];
             overlay_intent?: components["schemas"]["WorkerOverlayIntent"];

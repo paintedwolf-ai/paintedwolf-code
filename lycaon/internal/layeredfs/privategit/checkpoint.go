@@ -15,6 +15,85 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
+// LiveGitState is a read-only snapshot of a managed view's private Git refs,
+// HEAD, and index digest, used to detect commit-only rounds without importing
+// objects or recording a checkpoint lease.
+type LiveGitState struct {
+	HeadRef            string
+	Refs               map[string]string
+	IndexDigest        string
+	ChangedFromInitial bool
+}
+
+// InspectGitState reads the current private Git state for viewID without
+// mutating the retained object store. ok is false if the view has no
+// initialized private repository.
+func (m *Manager) InspectGitState(ctx context.Context, viewID string) (LiveGitState, bool, error) {
+	view, err := getManagedView(m, viewID)
+	if err != nil {
+		return LiveGitState{}, false, nil //nolint:nilerr // An unmanaged view has no initialized private repository.
+	}
+	view.mu.Lock()
+	repo := view.repos["."]
+	if repo == nil {
+		lookup, err := establishedRepoLocked(m, view, ".") //nolint:contextcheck // Hydration checks durable local metadata synchronously.
+		if err != nil {
+			view.mu.Unlock()
+			return LiveGitState{}, false, err
+		}
+		if lookup.established {
+			repo = view.repos["."]
+		}
+	}
+	if repo == nil || repo.metrics.State != StateReady || repo.privateGitDir == "" {
+		view.mu.Unlock()
+		return LiveGitState{}, false, nil
+	}
+	privGitDir := repo.privateGitDir
+	initialHead := repo.initialHeadOID
+	initialRefs := maps.Clone(repo.initialRefs)
+	view.mu.Unlock()
+
+	if err := syncViewGitOverlay(view); err != nil {
+		return LiveGitState{}, true, err
+	}
+	headSym, headOID, _, err := resolveHeadState(privGitDir)
+	if err != nil {
+		return LiveGitState{}, true, err
+	}
+	_, currentRefs, idxDigest, err := collectCapturedRefAndIndexOIDs(ctx, privGitDir)
+	if err != nil {
+		return LiveGitState{}, true, err
+	}
+	branches := filterBranchRefs(currentRefs)
+	headRef := headSym
+	if headRef == "" {
+		headRef = headOID
+	}
+	// A durable record written before initial refs were kept has no starting ref
+	// map, so its refs cannot show a change; HEAD and the stash still can.
+	changed := headOID != initialHead ||
+		(len(initialRefs) > 0 && !maps.Equal(currentRefs, initialRefs)) ||
+		resolveRefInGitDir(privGitDir, "refs/stash") != ""
+	return LiveGitState{
+		HeadRef:            headRef,
+		Refs:               branches,
+		IndexDigest:        idxDigest,
+		ChangedFromInitial: changed,
+	}, true, nil
+}
+
+func filterBranchRefs(all map[string]string) map[string]string {
+	branches := make(map[string]string)
+	for ref, oid := range all {
+		if strings.HasPrefix(ref, "refs/tags/") || strings.HasPrefix(ref, "refs/stash") {
+			continue
+		}
+		branches[ref] = oid
+	}
+	return branches
+}
+
 // CaptureCheckpointGitState captures a coherent CheckpointGitState (HEAD, detached HEAD,
 // refs, deleted refs, tags, stashes, index, config) and imports any new private objects
 // into the engine-retained object store under a checkpoint lease.
@@ -87,7 +166,7 @@ func captureCheckpointGitState(
 		return nil, err
 	}
 
-	tipOIDs, currentRefs, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
+	tipOIDs, currentRefs, idxDigest, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +238,7 @@ func captureCheckpointGitState(
 		DeletedRefs:  deletedRefs,
 		Tags:         tags,
 		Stashes:      stashes,
+		IndexDigest:  idxDigest,
 		Artifact: CheckpointGitArtifacts{
 			IndexBytes:      idxBytes,
 			ConfigBytes:     cfgBytes,
@@ -227,7 +307,7 @@ func (m *Manager) recordViewInitialState(ctx context.Context, viewID string) err
 	if err != nil {
 		return err
 	}
-	_, currentRefs, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
+	_, currentRefs, _, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
 	if err != nil {
 		return err
 	}
@@ -244,56 +324,8 @@ func (m *Manager) recordViewInitialState(ctx context.Context, viewID string) err
 }
 
 func (m *Manager) viewHasDivergence(ctx context.Context, viewID string) (bool, error) {
-	view, err := getManagedView(m, viewID)
-	if err != nil {
-		return false, nil //nolint:nilerr // An unmanaged view has no private git repository to diverge.
-	}
-	view.mu.Lock()
-	repo := view.repos["."]
-	if repo == nil {
-		lookup, err := establishedRepoLocked(m, view, ".") //nolint:contextcheck // Hydration checks durable local metadata synchronously.
-		if err != nil {
-			view.mu.Unlock()
-			return false, err
-		}
-		if !lookup.established {
-			view.mu.Unlock()
-			return false, nil
-		}
-		repo = view.repos["."]
-	}
-	if repo == nil || repo.metrics.State != StateReady || repo.privateGitDir == "" {
-		view.mu.Unlock()
-		return false, nil
-	}
-	privGitDir := repo.privateGitDir
-	initialHead := repo.initialHeadOID
-	initialRefs := maps.Clone(repo.initialRefs)
-	view.mu.Unlock()
-
-	if err := syncViewGitOverlay(view); err != nil {
-		return false, err
-	}
-	_, headOID, _, err := resolveHeadState(privGitDir)
-	if err != nil {
-		return false, err
-	}
-	if headOID != initialHead {
-		return true, nil
-	}
-	// Legacy durable records written before initial_refs existed have no starting
-	// ref map; skip the ref-map equality check so unchanged legacy workers do not
-	// falsely report divergence (HEAD and stash checks above/below still apply).
-	if len(initialRefs) > 0 {
-		_, currentRefs, err := collectCapturedRefAndIndexOIDs(ctx, privGitDir)
-		if err != nil {
-			return false, err
-		}
-		if !maps.Equal(currentRefs, initialRefs) {
-			return true, nil
-		}
-	}
-	return resolveRefInGitDir(privGitDir, "refs/stash") != "", nil
+	state, _, err := m.InspectGitState(ctx, viewID)
+	return state.ChangedFromInitial, err
 }
 
 // VerifyCheckpointHistory verifies that all objects referenced by a retained checkpoint

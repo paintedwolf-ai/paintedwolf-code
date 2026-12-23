@@ -407,14 +407,20 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	})
 	testutil.FailErr(t, "instruct r3", err)
 
-	_, _, err = e.invoke(t, "promote_overlay", "promote-while-working", map[string]any{"overlay_id": names2.Handle})
-	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	// While R3 is unsettled, rejecting or shelving R2 is refused, while previewing and promoting R2 are admitted.
 	_, _, err = e.invoke(t, "reject_overlay", "reject-while-working", map[string]any{"overlay_id": names2.Handle})
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	_, err = e.merge.PromoteOverlay(t.Context(), "coord", job2.ID, api.PromoteOverlayInput{})
-	wantReject(t, err, policycode.OverlayPromoteNotPending.String())
+	_, _, err = e.invoke(t, ShelveOverlayTool, "shelve-while-working", map[string]any{"overlay_id": names2.Handle, "reason": "defer"})
+	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = e.merge.RejectOverlay(t.Context(), "coord", job2.ID, "discard")
 	wantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
+	_, _, err = e.invoke(t, "preview_overlay", "preview-while-working", map[string]any{"overlay_id": names2.Handle})
+	testutil.FailErr(t, "preview sealed earlier result while later round is admitted", err)
+	_, _, err = e.invoke(t, "promote_overlay", "promote-while-working", map[string]any{"overlay_id": names2.Handle})
+	testutil.FailErr(t, "promote sealed earlier result while later round is admitted", err)
+	if task2, ok := e.queue.Get(job2.ID); !ok || task2.MergeStatus != api.WorkerMergeStatusMerged {
+		t.Fatalf("promote r2 status = %+v, want merged", task2)
+	}
 }
 
 func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {

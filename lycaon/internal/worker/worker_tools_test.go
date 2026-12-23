@@ -187,6 +187,10 @@ func TestWorkerToolRejections(t *testing.T) {
 	wantReject(t, err, "WORKER_TYPE_UNAVAILABLE")
 	_, err = f.run(t, ShelveOverlayTool, "call-3", map[string]any{"overlay_id": "result-job-1", "reason": "later"})
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	var changeReject *toolrejection.ToolReject
+	if !errors.As(err, &changeReject) || changeReject.Data["result_change"] != "none" || changeReject.Data["later_round_unsettled"] != false || changeReject.Data["promotion_in_flight"] != false {
+		t.Fatalf("RESULT_CHANGES_NOT_ADMITTED data = %v, want result_change=none later_round_unsettled=false promotion_in_flight=false", changeReject.Data)
+	}
 	_, err = f.run(t, ShelveOverlayTool, "call-4", map[string]any{"overlay_id": "result-missing", "reason": "later"})
 	wantReject(t, err, "RESULT_HANDLE_UNKNOWN")
 

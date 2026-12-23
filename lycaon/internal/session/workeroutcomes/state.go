@@ -195,6 +195,8 @@ func (m *State) buildAffordanceScope(ctx context.Context, sess *api.Session, his
 		}
 	}
 	return scope
+}
+
 // SetWorkerRounds sets the worker-records reader for per-worker coordinator need,
 // open changes, and completion state.
 func (m *State) SetWorkerRounds(read WorkerRoundsReader) { m.workerRounds = read }

@@ -371,7 +371,7 @@ func verifyEstablishedPrivateRepo(
 		return "", "", "", fmt.Errorf("%w: %w: durable lease_id %q does not match active lease %q", layeredfs.ErrGitPending, ErrCorruptObjectStore, durable.LeaseID, repo.leaseID)
 	}
 	if !hasDurable && strings.TrimSpace(leaseID) == "" {
-		tipOIDs, _, err := collectCapturedRefAndIndexOIDs(context.Background(), gitDir)
+		tipOIDs, _, _, err := collectCapturedRefAndIndexOIDs(context.Background(), gitDir)
 		if err != nil || len(tipOIDs) == 0 {
 			return "", "", "", fmt.Errorf("%w: %w: recover private repository refs for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}
@@ -401,7 +401,7 @@ func verifyEstablishedPrivateRepo(
 			return "", "", "", fmt.Errorf("%w: %w: initial HEAD object %s missing from retained and private object stores", layeredfs.ErrGitPending, ErrCorruptObjectStore, headOID)
 		}
 	}
-	tipOIDs, _, rErr := collectCapturedRefAndIndexOIDs(context.Background(), gitDir)
+	tipOIDs, _, _, rErr := collectCapturedRefAndIndexOIDs(context.Background(), gitDir)
 	if rErr != nil {
 		return "", "", "", fmt.Errorf("%w: %w: inspect established private repository refs/index: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, rErr)
 	}

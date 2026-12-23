@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -166,7 +167,11 @@ func (c *Coordinator) OverlayParentChainOnMaterializedView(view *adapter.Prepare
 
 func (c *Coordinator) overlayParentEntry(matPath string, e checkpoint.ManifestEntry) error {
 	if e.Deleted || e.Kind == layeredfs.EntryAbsent {
-		return os.RemoveAll(matPath)
+		// A parent directory already replaced by a file took this path with it.
+		if err := os.RemoveAll(matPath); err != nil && !errors.Is(err, syscall.ENOTDIR) {
+			return err
+		}
+		return nil
 	}
 	if e.DirectoryReplaced {
 		if err := os.RemoveAll(matPath); err != nil {

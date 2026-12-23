@@ -238,10 +238,10 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelTerminal, map[string]any{"job_id": jobID, "status": string(task.Status)})
 	}
 	result := hostCancellationResult(settleCtx, *task, reason, s.reports())
-	report := *result.ChangeReport
 	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return api.WorkerCancelResult{}, err
 	}
+	report := *result.ChangeReport
 	if s.OnJobSettled != nil {
 		// Delivering the canceled outcome repeats this and retries a failure.
 		if err := s.OnJobSettled(settleCtx, task.ChildSessionID, jobID); err != nil {
@@ -316,6 +316,16 @@ func (s *CancelService) reject(ctx context.Context, code policycode.Code, data m
 	return toolrejection.FormatDecisionReject(code, withResultRef(ctx, refs, data), formatter)
 }
 
+func cancellationChanges(report api.WorkerChangeReport) string {
+	if len(report.ChangedPaths) > 0 {
+		return fmt.Sprintf(" — %d path(s) changed since leg start", len(report.ChangedPaths))
+	}
+	if report.WorkspaceDirty {
+		return " — workspace dirty (paths unknown)"
+	}
+	return " — no verified file changes"
+}
+
 func cancellationSummary(task api.WorkerTask, reason string, report api.WorkerChangeReport) string {
 	agent := strings.TrimSpace(task.AgentType)
 	if agent == "" {
@@ -323,13 +333,7 @@ func cancellationSummary(task api.WorkerTask, reason string, report api.WorkerCh
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s canceled", agent)
-	if len(report.ChangedPaths) > 0 {
-		fmt.Fprintf(&b, " — %d path(s) changed since leg start", len(report.ChangedPaths))
-	} else if report.WorkspaceDirty {
-		b.WriteString(" — workspace dirty (paths unknown)")
-	} else {
-		b.WriteString(" — no verified file changes")
-	}
+	b.WriteString(cancellationChanges(report))
 	if r := strings.TrimSpace(reason); r != "" {
 		fmt.Fprintf(&b, " (%s)", r)
 	}

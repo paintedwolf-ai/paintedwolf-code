@@ -25,6 +25,23 @@ type Refusal struct {
 	// open, else of the newest changed result; WorkflowWorkID is a planned
 	// leg's work identity. Recovery steps are built from them.
 	ChangedResult, WorkflowWorkID string
+	// ResultScoped is true when the refusal came from per-result admission,
+	// in which case ResultOps holds the operations admitted on that result
+	// and ResultFacts holds the result's own facts.
+	ResultScoped bool
+	ResultOps    []workerstate.Operation
+	ResultFacts  workerstate.ResultFacts
+}
+
+func resultRefusal(snap Snapshot, resultID string, rf workerstate.ResultFacts, ops []workerstate.Operation, op workerstate.Operation) *Refusal {
+	r := refusal(snap, op)
+	if resultID != "" {
+		r.ChangedResult = resultID
+	}
+	r.ResultScoped = true
+	r.ResultOps = ops
+	r.ResultFacts = rf
+	return r
 }
 
 func refusal(snap Snapshot, op workerstate.Operation) *Refusal {
@@ -337,9 +354,11 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 	}
 	var carried []workerrecords.Round
 	if !replayed {
-		if !snap.View.Admits(workerstate.OpShelve) {
-			return workerrecords.Disposition{}, refusal(snap, workerstate.OpShelve)
+		rf, err := s.Reader.ResultFacts(ctx, snap, ref.ResultID)
+		if err != nil {
+			return workerrecords.Disposition{}, err
 		}
+		ops := workerstate.DeriveResult(snap.Facts, rf)
 		changed := false
 		for _, r := range snap.Rounds {
 			if r.ResultID == ref.ResultID {
@@ -349,6 +368,12 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 			if r.ResultID != "" && r.CheckpointID != "" && snap.Dispositions[r.ResultID].ChangeState == "" {
 				carried = append(carried, r)
 			}
+		}
+		if !slices.Contains(ops, workerstate.OpShelve) {
+			if !changed && snap.View.Admits(workerstate.OpShelve) {
+				return workerrecords.Disposition{}, ErrNoChanges
+			}
+			return workerrecords.Disposition{}, resultRefusal(snap, ref.ResultID, rf, ops, workerstate.OpShelve)
 		}
 		if !changed {
 			return workerrecords.Disposition{}, ErrNoChanges
@@ -390,10 +415,11 @@ type HistoryQuery struct {
 
 // HistoryPage is one page of a worker's story, newest first.
 type HistoryPage struct {
-	Worker   workerrecords.Worker
-	State    workerstate.View
-	Rounds   []workerrecords.Round
-	Messages []workerrecords.Message
+	Worker    workerrecords.Worker
+	State     workerstate.View
+	Rounds    []workerrecords.Round
+	ResultOps map[string][]workerstate.Operation
+	Messages  []workerrecords.Message
 	// Before continues to older messages; zero when none are left.
 	Before int64
 	// BeforeRound continues to older rounds; zero when none are left.
@@ -429,6 +455,10 @@ func (s *Service) ReadHistoryPage(ctx context.Context, actor workerrecords.Actor
 		beforeRound = rounds[len(rounds)-1].Ordinal
 	}
 	slices.Reverse(rounds)
+	resultOps, err := s.historyResultOps(ctx, actor, snap, rounds)
+	if err != nil {
+		return HistoryPage{}, err
+	}
 	msgs, nextBefore, err := s.Reader.Records.HistoryBounded(ctx, actor, w.ID, q.BeforeSeq, q.Limit, q.MaxBytes)
 	if err != nil {
 		return HistoryPage{}, err
@@ -437,10 +467,46 @@ func (s *Service) ReadHistoryPage(ctx context.Context, actor workerrecords.Actor
 		Worker:      snap.Worker,
 		State:       snap.View,
 		Rounds:      rounds,
+		ResultOps:   resultOps,
 		Messages:    msgs,
 		Before:      nextBefore,
 		BeforeRound: beforeRound,
 	}, nil
+}
+
+func (s *Service) historyResultOps(ctx context.Context, actor workerrecords.Actor, snap Snapshot, rounds []workerrecords.Round) (map[string][]workerstate.Operation, error) {
+	hasResult := false
+	for _, r := range rounds {
+		if r.ResultID != "" {
+			hasResult = true
+			break
+		}
+	}
+	if !hasResult {
+		return nil, nil
+	}
+	dispositions, err := s.Reader.Records.Dispositions(ctx, actor, snap.Worker.ID)
+	if err != nil {
+		return nil, err
+	}
+	evalSnap := snap
+	evalSnap.Rounds = rounds
+	evalSnap.Dispositions = make(map[string]workerrecords.Disposition, len(dispositions))
+	for _, d := range dispositions {
+		evalSnap.Dispositions[d.ResultID] = d
+	}
+	out := make(map[string][]workerstate.Operation, len(rounds))
+	for _, r := range rounds {
+		if r.ResultID == "" {
+			continue
+		}
+		ops, err := s.Reader.ResultOps(ctx, evalSnap, r.ResultID)
+		if err != nil {
+			return nil, err
+		}
+		out[r.ResultID] = ops
+	}
+	return out, nil
 }
 
 // Result resolves a result handle for an operation on its changes while
@@ -462,9 +528,15 @@ func (s *Service) Result(ctx context.Context, actor workerrecords.Actor, handle 
 		unlock()
 		return workerrecords.ResultRef{}, nil, err
 	}
-	if !snap.View.Admits(op) {
+	rf, err := s.Reader.ResultFacts(ctx, snap, ref.ResultID)
+	if err != nil {
 		unlock()
-		return workerrecords.ResultRef{}, nil, refusal(snap, op)
+		return workerrecords.ResultRef{}, nil, err
+	}
+	ops := workerstate.DeriveResult(snap.Facts, rf)
+	if !slices.Contains(ops, op) {
+		unlock()
+		return workerrecords.ResultRef{}, nil, resultRefusal(snap, ref.ResultID, rf, ops, op)
 	}
 	return ref, unlock, nil
 }
@@ -619,6 +691,14 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 	switch change := snap.Dispositions[ref.ResultID].ChangeState; change {
 	case workerrecords.ChangeLanded, workerrecords.ChangeRejected:
 		return workerrecords.ReviewSubject{}, &ReviewSettledError{Worker: w.Name, Change: change}
+	}
+	rf, err := s.Reader.ResultFacts(ctx, snap, ref.ResultID)
+	if err != nil {
+		return workerrecords.ReviewSubject{}, err
+	}
+	ops := workerstate.DeriveResult(snap.Facts, rf)
+	if !slices.Contains(ops, workerstate.OpReview) {
+		return workerrecords.ReviewSubject{}, resultRefusal(snap, ref.ResultID, rf, ops, workerstate.OpReview)
 	}
 	return subject, nil
 }

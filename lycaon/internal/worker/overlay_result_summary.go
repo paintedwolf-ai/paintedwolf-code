@@ -48,6 +48,8 @@ type OverlayToolResult struct {
 	BlockedByOmitted          int                                  `json:"blocked_by_omitted,omitempty"`
 	OverlapOverlayIDs         []string                             `json:"overlap_overlay_ids,omitempty"`
 	OverlapOverlayIDsOmitted  int                                  `json:"overlap_overlay_ids_omitted,omitempty"`
+	CarriedResults            []string                             `json:"carried_results,omitempty"`
+	CarriedResultsOmitted     int                                  `json:"carried_results_omitted,omitempty"`
 	SourceEvidence            *api.WorkerSourceEvidence            `json:"source_evidence,omitempty"`
 	SourceEvidenceRefsOmitted int                                  `json:"source_evidence_refs_omitted,omitempty"`
 	SpillPath                 string                               `json:"spill_path,omitempty"`
@@ -133,6 +135,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 	promoteAfter, promoteAfterOmitted := capHandleList(out.PromoteAfter)
 	blockedBy, blockedByOmitted := capHandleList(out.BlockedBy)
 	overlapIDs, overlapOmitted := capHandleList(out.OverlapOverlayIDs)
+	carriedResults, carriedOmitted := capHandleList(out.CarriedResults)
 
 	proj := OverlayToolResult{
 		ResultHandle:             out.ResultHandle,
@@ -148,6 +151,8 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 		BlockedByOmitted:         blockedByOmitted,
 		OverlapOverlayIDs:        overlapIDs,
 		OverlapOverlayIDsOmitted: overlapOmitted,
+		CarriedResults:           carriedResults,
+		CarriedResultsOmitted:    carriedOmitted,
 		SourceEvidence:           cloneSourceEvidence(out.SourceEvidence),
 		SpillPath:                out.SpillPath,
 		Error:                    out.Error,
@@ -404,6 +409,10 @@ func refitOverlayToolResult(proj OverlayToolResult) OverlayToolResult {
 		proj.PromoteAfter = proj.PromoteAfter[:len(proj.PromoteAfter)-1]
 		proj.PromoteAfterOmitted++
 	}
+	for len(proj.CarriedResults) > 0 && !fits(proj) {
+		proj.CarriedResults = proj.CarriedResults[:len(proj.CarriedResults)-1]
+		proj.CarriedResultsOmitted++
+	}
 	if proj.SourceEvidence != nil && !fits(proj) {
 		for len(proj.SourceEvidence.EvidenceRefs) > 0 && !fits(proj) {
 			proj.SourceEvidence.EvidenceRefs = proj.SourceEvidence.EvidenceRefs[:len(proj.SourceEvidence.EvidenceRefs)-1]
@@ -417,7 +426,7 @@ func refitOverlayToolResult(proj OverlayToolResult) OverlayToolResult {
 }
 
 func hasOverlayOmission(p OverlayToolResult) bool {
-	if p.PromoteAfterOmitted > 0 || p.BlockedByOmitted > 0 || p.OverlapOverlayIDsOmitted > 0 || p.SourceEvidenceRefsOmitted > 0 {
+	if p.PromoteAfterOmitted > 0 || p.BlockedByOmitted > 0 || p.OverlapOverlayIDsOmitted > 0 || p.CarriedResultsOmitted > 0 || p.SourceEvidenceRefsOmitted > 0 {
 		return true
 	}
 	if p.Changed != nil && (p.Changed.Omitted > 0 || p.Changed.GroupsOmitted > 0 || p.Changed.GroupsOmittedFiles > 0) {
@@ -445,6 +454,10 @@ func shrinkPriority1ToFit(proj OverlayToolResult, applySpill func(OverlayToolRes
 	for len(proj.PromoteAfter) > 0 && !fits(proj) {
 		proj.PromoteAfter = proj.PromoteAfter[:len(proj.PromoteAfter)-1]
 		proj.PromoteAfterOmitted++
+	}
+	for len(proj.CarriedResults) > 0 && !fits(proj) {
+		proj.CarriedResults = proj.CarriedResults[:len(proj.CarriedResults)-1]
+		proj.CarriedResultsOmitted++
 	}
 	if proj.SourceEvidence != nil && !fits(proj) {
 		for len(proj.SourceEvidence.EvidenceRefs) > 0 && !fits(proj) {

@@ -397,6 +397,7 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 		return nil
 	}
 	kept := q.Branches.keptCheckpoint(ctx, task)
+	q.Branches.recordStoppedChanges(ctx, task, kept, result)
 	var won bool
 	var next settlementOutcome
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
