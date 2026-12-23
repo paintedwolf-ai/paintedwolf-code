@@ -115,10 +115,10 @@ describe("worker investigations", () => {
   const answers = [
     { answer: "a refused field", error: new LycaonApiError("", 400, "invalid_request", { details: { field: "destination" } }), settled: true, checkSettled: true },
     { answer: "a reused operation", error: new LycaonApiError("", 409, "idempotency_conflict"), settled: true, checkSettled: true },
-    { answer: "a busy database", error: new LycaonApiError("", 409, "database_busy"), settled: true, checkSettled: false },
-    { answer: "an unreadable database", error: new LycaonApiError("", 503, "database_unreadable"), settled: true, checkSettled: false },
-    { answer: "changed access", error: new LycaonApiError("", 409, "database_access_changed"), settled: true, checkSettled: false },
-    { answer: "an unconfirmed commit", error: new LycaonApiError("", 409, "database_commit_unconfirmed"), settled: false, checkSettled: false },
+    { answer: "a busy database", error: new LycaonApiError("The host's reason.", 409, "database_busy"), settled: true, checkSettled: false },
+    { answer: "an unreadable database", error: new LycaonApiError("The host's reason.", 503, "database_unreadable"), settled: true, checkSettled: false },
+    { answer: "changed access", error: new LycaonApiError("The host's reason.", 409, "database_access_changed"), settled: true, checkSettled: false },
+    { answer: "an unconfirmed commit", error: new LycaonApiError("The host's reason.", 409, "database_commit_unconfirmed"), settled: false, checkSettled: false },
     { answer: "a host fault", error: new LycaonApiError("", 500, "internal_error"), settled: false, checkSettled: false },
     { answer: "no reply", error: new Error("reply lost"), settled: false, checkSettled: false },
   ];
@@ -152,6 +152,7 @@ describe("worker investigations", () => {
     const pending = mount(async (request) => { sent.push(request); throw error; });
     await copy();
     await vi.waitFor(() => expect(screen.getByRole("status").textContent).not.toBe(""));
+    if (error instanceof LycaonApiError && error.message) expect(screen.getByRole("status").textContent).toContain(error.message);
     expect(pending.size).toBe(settled ? 0 : 1);
     expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(!settled);
     fireEvent.click(screen.getByRole("button", { name: settled ? "Create table" : "Check copy receipt" }));
