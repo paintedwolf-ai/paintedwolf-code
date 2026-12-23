@@ -246,7 +246,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	workerDigests := workeroutcomes.NewDigests()
 	workerCancellations := workeroutcomes.NewCancellations(workeroutcomes.CancellationPorts{Sessions: store.Sessions, Execution: turnExecution, Stops: m.Stops, Graceful: workerCancel, Cards: workerCards})
 	workerDelivery := workeroutcomes.NewDeliveryPolicy(workeroutcomes.DeliveryPolicyPorts{Sessions: store.Sessions, Profiles: m.Profiles, Facts: m.ToolPolicy, Feedback: m.Coordinator.Feedback})
-	workerResults := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Presentation: store.WorkerPresentation, Sessions: store.Sessions, Limits: m.Limits, Cancellations: workerCancellations, Digests: workerDigests, Closure: m.Coordinator.ProgressClosure})
+	workerResults := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Sessions: store.Sessions, Limits: m.Limits, Cancellations: workerCancellations, Digests: workerDigests, Closure: m.Coordinator.ProgressClosure})
 	workerSummaries := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, EvidenceStore: store.Evidence, Limits: m.Limits, Verification: m.Verification, Resources: m.Chats, Delivery: workerDelivery, Cards: workerCards, Digests: workerDigests, InspectChanges: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
 		return InspectOverlayChanges(ctx, task, roots, "")
 	}, InspectEntries: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {
@@ -257,6 +257,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	}, OverlayStatus: ResolveWorkerSummaryStatus, OverlayPending: OverlayAwaitingPromote})
 	workerResults.SetSummaries(workerSummaries)
 	m.Coordinator.Guidance = guidancedelivery.New(store.Sessions, store.Transcript, turnTranscript, workerState, workerResults, m.Coordinator.ProgressClosure)
+	m.Coordinator.Guidance.SetOwedResults(store.DB())
 	m.Processes = processcontrol.New(store.DB(), store.Sessions, m.Verification, m.ToolPolicy, m.Coordinator.Guidance)
 	m.Submissions.SetProcessObserver(m.Processes.Observe)
 	m.Workers = workerexecution.New(store.Sessions, store.Evidence, m.Workspace, gate, m.Coordinator.Guidance, m.Limits, router, workerexecution.PeerServices{Cancel: workerCancel, Cards: workerCards, Cancellations: workerCancellations, Delivery: workerDelivery, Summaries: workerSummaries, Results: workerResults, Digests: workerDigests, State: workerState, Notes: workerNotes, Workspaces: workerworkspace.New(store.Sessions, m.Workspace, newBranchWorkspace)})
@@ -268,12 +269,12 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	turnSettlement.Clocks = turnClocks
 	m.Coordinator.Nudges = turnnudges.New(m.Coordinator.Loading.Ledger, turnSpend)
 	turnInstructions := instructions.New(store.Sessions, store.Transcript, turnTranscript, captures, m.Coordinator.Guidance.DeliverPending)
-	turnInstructions.SetWaitEnds(func(ctx context.Context, sessionID string) []string {
-		var texts []string
+	turnInstructions.SetWaitEnds(func(ctx context.Context, sessionID string) []instructions.WaitEnd {
+		var ends []instructions.WaitEnd
 		for _, ended := range m.Coordinator.Runtime.CoordinatorLoop().Deliveries.TakeEndedWaits(ctx, sessionID) {
-			texts = append(texts, loopwake.WaitEndedText(ended))
+			ends = append(ends, instructions.WaitEnd{Text: loopwake.WaitEndedText(ended), Shows: loopwake.WaitShows(ended)})
 		}
-		return texts
+		return ends
 	})
 	m.Runner = turnexecution.New(store.Sessions, store.Turns, svc, turnexecution.Components{Execution: turnExecution, Workspace: m.Workspace, Spend: turnSpend, Transcript: turnTranscript, Turns: turnTurns, Chats: m.Chats, SubmissionState: turnSubmissionState, Settlement: turnSettlement, Clocks: turnClocks, Closeouts: turnCloseouts, Guidance: m.Coordinator.Guidance, Curation: turnCuration, Status: turnStatus, Instructions: turnInstructions, Preparation: turnPreparation, Authorization: turnAuthorization, History: turnHistory, PostTurn: turnPostTurn, ToolResults: interruptions})
 	m.ReaderFacts = readerfacts.New(readerfacts.Sources{Catalog: &m.Catalog, Profiles: m.Profiles, Workspace: m.Workspace, Workspaces: m.Workers.Workspaces, ToolContext: m.ToolContext})

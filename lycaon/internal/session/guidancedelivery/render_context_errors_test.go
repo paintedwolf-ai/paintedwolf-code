@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -42,6 +43,9 @@ type stubCycleState struct{}
 
 func (stubCycleState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	return surface.ImplementSessionState{}
+}
+func (stubCycleState) WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error) {
+	return nil, false, nil
 }
 
 type stubFrameSource struct {
@@ -151,7 +155,7 @@ func TestRenderContextErrorsPropagateAndSkipCleanly(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, signals := newRenderContextErrorHarness(t, tc.sessions, tc.transcripts, tc.frame, tc.reader)
 
-			err := svc.DeliverPending(t.Context(), "sess-1")
+			err := svc.DeliverPending(t.Context(), "sess-1", nil)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("DeliverPending err = %v, want %v", err, tc.wantErr)

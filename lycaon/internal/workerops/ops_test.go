@@ -45,6 +45,7 @@ type fixture struct {
 	enqueued       []workerops.RoundJob
 	woken          []string
 	released       []string
+	withdrawn      []string
 	observedRounds map[string]int64
 }
 
@@ -68,6 +69,10 @@ func newFixture(t *testing.T) *fixture {
 		},
 		Release: func(_ context.Context, jobID string) error {
 			f.released = append(f.released, jobID)
+			return nil
+		},
+		Cancel: func(_ context.Context, jobID string, _ *api.WorkerResult) error {
+			f.withdrawn = append(f.withdrawn, jobID)
 			return nil
 		},
 		Agents: func(agent string) (bool, bool) {
@@ -608,7 +613,7 @@ func TestReadBoundedParityAndHistoryPagedBounds(t *testing.T) {
 	if p1.Before == 0 || len(p1.Messages) == 0 {
 		t.Fatalf("expected more message pages: len=%d before=%d", len(p1.Messages), p1.Before)
 	}
-	unread, err := f.records.OpenPageBounded(t.Context(), f.coord, f.workerID, 0, 5, workerrecords.MaxHistoryPageBytes)
+	unread, err := f.records.Messages.ListOutstanding(t.Context(), f.coord, f.workerID, workerrecords.OutstandingOptions{Limit: 5, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "unread after history", err)
 	if len(unread.Messages) != 5 {
 		t.Fatalf("unread messages cleared by HistoryPaged: got %d", len(unread.Messages))

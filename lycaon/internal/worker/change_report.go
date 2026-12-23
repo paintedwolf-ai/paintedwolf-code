@@ -146,7 +146,7 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 		}
 		stop, err := deps.Workers.Stop(ctx, coordinatorActor(tctx), op, name, reason, cancel)
 		if err != nil {
-			return "", workerToolReject("worker_cancel", name, "", err)
+			return "", ToolRejectFromError("worker_cancel", name, "", err)
 		}
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: outcome})
@@ -181,7 +181,7 @@ func RegisterAnswerDecisionTool(reg *tools.DefaultRegistry, deps AnswerDecisionT
 		}
 		jobID, unlock, err := deps.Workers.Asking(ctx, coordinatorActor(tctx), name)
 		if err != nil {
-			return "", workerToolReject("answer_decision", name, "", err)
+			return "", ToolRejectFromError("answer_decision", name, "", err)
 		}
 		defer unlock()
 		captureWorkerSubject(tctx, svc.Tasks, jobID)

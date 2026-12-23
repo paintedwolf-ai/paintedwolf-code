@@ -63,6 +63,16 @@ func RecordsWrite(err error) (string, bool) {
 	return "", false
 }
 
+// RecordsReservedName returns the record relation whose name a refused new
+// table, view or index asked for.
+func RecordsReservedName(err error) (string, bool) {
+	var denied *admit.Refusal
+	if errors.As(err, &denied) && denied.ReservedName != "" {
+		return denied.ReservedName, true
+	}
+	return "", false
+}
+
 // RecordsFilter returns the relation and the value a record read lacked.
 func RecordsFilter(err error) (*recordrelations.FilterRequiredError, bool) {
 	var missing *recordrelations.FilterRequiredError

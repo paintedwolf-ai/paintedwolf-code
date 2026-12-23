@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/boot"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -201,13 +200,6 @@ func wireCoordinatorWatchDelivery(
 			},
 		})
 	}
-	if mgr.Coordinator.Guidance != nil {
-		mgr.Coordinator.Guidance.SetKickAdmittedObserver(func(ctx context.Context, sessionID, kickID, subject, receiptID string) {
-			if anchor.SameInform(kickID, anchor.ProcessFinished) && subject != "" {
-				_ = watch.MarkPresentationAdmittedByHandle(ctx, watchStore, sessionID, subject, receiptID)
-			}
-		})
-	}
 	if mgr.Submissions != nil && mgr.Submissions.Gate != nil {
 		gate := mgr.Submissions.Gate
 		watchStore.SetTreeStoppingFunc(func(sessionID string) bool {
@@ -230,6 +222,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	workerOps := &workerops.Service{
 		Reader: b.boards.WorkerReader(), Agents: prompts.AgentMutationCapable,
 		Accounted: b.boards.ReleaseAccounted, Release: b.workerRuntime.Queue.ReleaseAdmitted,
+		Cancel: b.workerRuntime.Queue.Cancel,
 		WakeParked: func(ctx context.Context, jobID string) error {
 			settled, err := waits.SettleWorkerWait(ctx, jobID, awaitstore.Condition{Kind: "instruction", Outcome: "received"})
 			if err != nil || !settled {

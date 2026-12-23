@@ -45,6 +45,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workernotice"
 	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -363,6 +364,9 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	// A file the person has open is the document, for reads and writes alike.
 	b.sessions.Manager.ToolContext.SetEditorDocuments(editorDocumentsAdapter{service: editorDocuments})
 	b.wireRecordReaders()
+	if b.sessions.Manager.Coordinator.Workers != nil {
+		b.sessions.Manager.Coordinator.Workers.EventsDB = b.storage.Database
+	}
 	projectViews := viewstate.New(nil)
 	deps.Source.ProjectViews = projectViews
 	b.sessions.Manager.ViewContexts.SetSources(projectViews, visibleEditorsAdapter{service: editorDocuments})
@@ -415,7 +419,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 	if err := b.sessions.Manager.Workers.Results.ValidateWorkflow(); err != nil {
 		return err
 	}
-	workerOutcomes := &worker.SessionOutcomeBridge{Workers: b.sessions.Manager.Coordinator.Workers, Loop: b.sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges, Results: b.sessions.Manager.Workers.Results, State: b.sessions.Manager.Workers.State, Closure: b.sessions.Manager.Coordinator.ProgressClosure}
+	workerOutcomes := &worker.SessionOutcomeBridge{Workers: b.sessions.Manager.Coordinator.Workers, Results: b.sessions.Manager.Workers.Results, Closure: b.sessions.Manager.Coordinator.ProgressClosure}
 	bindWorkerOutcomeWatches(b, workerOutcomes)
 	var executor worker.WorkerExecutor = b.workerRuntime.Executor
 	if configdir.IsHarnessChannel() {
@@ -427,6 +431,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 		executor = scripted
 	}
 	b.worker.poller = worker.NewLocalWorkerPoller(b.workerRuntime.Queue, b.workerRuntime.Tasks, executor, b.worker.cfg, workerOutcomes)
+	b.workerRuntime.Outcomes = b.worker.poller.Outcomes
 	b.workerRuntime.Queue.SetRunningCancel(b.worker.poller.Abort)
 	b.worker.poller.Quiet = b.quietRounds()
 	b.worker.poller.Blocked = b.blockedPrerequisites()
@@ -479,7 +484,9 @@ func (b *serveBuilder) quietRounds() *worker.QuietRounds {
 		Notify: b.sessions.Manager.Coordinator.Workers.RoundNotice,
 		After:  b.worker.cfg.RoundPolicy().QuietNoticeAfter,
 		Waiting: func(ctx context.Context, task *wire.WorkerTask) bool {
-			pending, err := workerops.PrerequisitePending(ctx, queries.LatestRoundJobForJob, b.workerRuntime.Tasks.Get, *task)
+			pending, err := workerops.PrerequisitePending(ctx, func(ctx context.Context, id string) (workerrecords.ProducerState, error) {
+				return workerrecords.ProducerStateFromQueries(ctx, queries, id)
+			}, b.workerRuntime.Tasks.Get, *task)
 			return err == nil && pending
 		},
 	}
@@ -516,8 +523,6 @@ func (b *serveBuilder) serveApp() *ServeApp {
 		storeClaim:           b.storage.Claim,
 		decider:              b.decisions.Decider,
 		projects:             b.storage.Projects,
-		projectRegistry:      b.storage.Projects,
-		scanning:             b.scanning,
 		eventPub:             b.events.Publisher,
 		recovery:             b.startup.recovery,
 	}

@@ -116,14 +116,14 @@ func TestRecoveryWithdrawsDraftAfterFencingUnpublishedOutput(t *testing.T) {
 				} else {
 					testutil.FailErr(t, "recover boot", recovery.RecoverOrphanedTurns(ctx))
 				}
-				status, err := st.Turns.LatestTurnStatus(ctx, sess.ID)
+				last, err := st.Turns.LatestTurnState(ctx, sess.ID)
 				testutil.FailErr(t, "read fenced turn", err)
 				state, err := st.Sessions.Get(ctx, sess.ID)
 				testutil.FailErr(t, "read recovered session", err)
 				draft, err := st.Transcript.GetMessage(ctx, sess.ID, placeholder.ID)
 				testutil.FailErr(t, "read acknowledged draft", err)
-				if status != store.TurnStatusInterrupted || state.Status != api.SessionStatusIdle || draft.DraftStatus != api.DraftStatusWithdrawn || api.IsPromptHistoryMessage(draft) {
-					t.Fatalf("recovered turn=%s session=%s draft=%s in prompt=%t", status, state.Status, draft.DraftStatus, api.IsPromptHistoryMessage(draft))
+				if last.Status != store.TurnStatusInterrupted || state.Status != api.SessionStatusIdle || draft.DraftStatus != api.DraftStatusWithdrawn || api.IsPromptHistoryMessage(draft) {
+					t.Fatalf("recovered turn=%s session=%s draft=%s in prompt=%t", last.Status, state.Status, draft.DraftStatus, api.IsPromptHistoryMessage(draft))
 				}
 				if seq != 0 && draft.Seq != seq {
 					t.Fatalf("repeated recovery advanced draft sequence from %d to %d", seq, draft.Seq)

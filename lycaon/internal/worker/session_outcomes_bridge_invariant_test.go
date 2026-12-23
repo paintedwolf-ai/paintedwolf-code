@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -17,7 +16,6 @@ import (
 // fulfill the narrow peer contracts declared by the worker package.
 var (
 	_ WorkerResultProjection = (*workeroutcomes.Results)(nil)
-	_ WorkerCycleWakeState   = (*workeroutcomes.State)(nil)
 	_ ProgressClosureArm     = (*progressclosure.Service)(nil)
 )
 
@@ -28,11 +26,9 @@ type invariantMockSessions struct {
 	projectFailureErr  error
 	terminalProofErr   error
 	proofCalled        bool
-	nudgeCalled        bool
 	armCalled          bool
 	terminalParentID   string
 	terminalJobID      string
-	terminalEnvelope   anchor.Envelope
 	terminalCallsCount atomic.Int32
 }
 
@@ -56,14 +52,6 @@ func (m *invariantMockSessions) RecordTerminalProof(context.Context, string, str
 	return m.terminalProofErr
 }
 
-func (m *invariantMockSessions) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
-}
-
-func (m *invariantMockSessions) ShouldNudge(context.Context, string, string, string) bool {
-	return true
-}
-
 func (m *invariantMockSessions) Arm(context.Context, string, string) {
 	m.armCalled = true
 }
@@ -73,13 +61,6 @@ func (m *invariantMockSessions) Terminal(_ context.Context, parentID, jobID stri
 	m.terminalJobID = jobID
 	m.terminalCallsCount.Add(1)
 }
-
-func (m *invariantMockSessions) AfterTerminal(_ context.Context, _, _ string, env anchor.Envelope) {
-	m.terminalEnvelope = env
-	m.nudgeCalled = true
-}
-
-func (m *invariantMockSessions) NudgeLegFinished(context.Context, string, interface{}, string) {}
 
 func TestSessionOutcomeBridge_InvariantProjectResultError(t *testing.T) {
 	ctx := context.Background()
@@ -95,7 +76,6 @@ func TestSessionOutcomeBridge_InvariantProjectResultError(t *testing.T) {
 
 	bridge := &SessionOutcomeBridge{
 		Results: mock,
-		State:   mock,
 		Workers: mock,
 		Closure: mock,
 	}
@@ -109,9 +89,6 @@ func TestSessionOutcomeBridge_InvariantProjectResultError(t *testing.T) {
 	}
 	if mock.proofCalled {
 		t.Fatal("RecordTerminalProof must not be called when ProjectResult fails")
-	}
-	if mock.nudgeCalled {
-		t.Fatal("nudge must not be triggered when ProjectResult fails")
 	}
 	if mock.armCalled {
 		t.Fatal("closure must not be armed when ProjectResult fails")
@@ -132,7 +109,6 @@ func TestSessionOutcomeBridge_InvariantRecordTerminalProofError(t *testing.T) {
 
 	bridge := &SessionOutcomeBridge{
 		Results: mock,
-		State:   mock,
 		Workers: mock,
 		Closure: mock,
 	}
@@ -146,9 +122,6 @@ func TestSessionOutcomeBridge_InvariantRecordTerminalProofError(t *testing.T) {
 	}
 	if !mock.proofCalled {
 		t.Fatal("RecordTerminalProof was expected to be called")
-	}
-	if mock.nudgeCalled {
-		t.Fatal("nudge must not be triggered when RecordTerminalProof fails")
 	}
 	if mock.armCalled {
 		t.Fatal("closure must not be armed when RecordTerminalProof fails")
@@ -169,7 +142,6 @@ func TestSessionOutcomeBridge_InvariantProjectFailureError(t *testing.T) {
 
 	bridge := &SessionOutcomeBridge{
 		Results: mock,
-		State:   mock,
 		Workers: mock,
 		Closure: mock,
 	}
@@ -180,9 +152,6 @@ func TestSessionOutcomeBridge_InvariantProjectFailureError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "project worker failure") || !errors.Is(err, expectedErr) {
 		t.Fatalf("unexpected error: %v", err)
-	}
-	if mock.nudgeCalled {
-		t.Fatal("nudge must not be triggered when ProjectFailure fails")
 	}
 }
 

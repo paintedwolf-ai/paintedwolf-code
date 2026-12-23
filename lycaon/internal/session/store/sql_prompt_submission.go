@@ -101,8 +101,8 @@ func (sub *sqlSubmissions) GetPromptSubmission(ctx context.Context, id string) (
 	return sub.core.promptSubmissionFromRow(ctx, row)
 }
 
-func (sub *sqlSubmissions) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error) {
-	rows, err := sub.core.queries.ListQueuedUserPromptSubmissionsBySession(ctx, sessionID)
+func (sub *sqlSubmissions) ListRunnablePromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error) {
+	rows, err := sub.core.queries.ListRunnablePromptSubmissionsBySession(ctx, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list queued user prompt submissions: %w", err)
 	}

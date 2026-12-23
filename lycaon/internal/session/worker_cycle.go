@@ -61,6 +61,7 @@ func (m *Host) SetWorkerQueue(tasks WorkerCycleTasks, progress promptsource.Work
 		m.Workers.Cards.SetInvestigations(tasks, investigations)
 		m.Workers.Summaries.SetTasks(tasks)
 		m.Workers.Results.SetWorkers(tasks)
+		m.Coordinator.Owed.Task = tasks.Get
 		m.Workers.Workspaces.SetTasks(tasks)
 		m.Workers.Workspaces.SetBranches(branches)
 		if m.ToolContext != nil {
@@ -179,6 +180,14 @@ func (m *Host) SetDeliveredWorkerIDs(list workeroutcomes.DeliveredWorkerIDs) {
 func (m *Host) SetWorkerAffordances(fn workeroutcomes.WorkerAffordances) {
 	if m != nil && m.Workers.State != nil {
 		m.Workers.State.SetWorkerAffordances(fn)
+	}
+}
+
+// SetWorkerRoundFacts sets the worker-records reader for per-worker coordinator
+// need and open-change derivation.
+func (m *Host) SetWorkerRoundFacts(read workeroutcomes.WorkerRoundsReader) {
+	if m != nil && m.Workers.State != nil {
+		m.Workers.State.SetWorkerRounds(read)
 	}
 }
 

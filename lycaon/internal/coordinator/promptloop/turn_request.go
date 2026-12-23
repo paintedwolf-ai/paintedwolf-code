@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -18,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -49,32 +47,17 @@ func (st *promptLoopTurnState) requestFrame() *inject.CoordinatorTurnFrame {
 	return nil
 }
 
-// clearCallObservations drops the worker facts the previous model call
-// observed, so each call's frame reports only what its own request saw.
+// clearCallObservations drops what the previous model call observed, so each
+// call's frame reports only what its own request saw.
 func (st *promptLoopTurnState) clearCallObservations() {
 	if st == nil {
 		return
 	}
-	st.coordinatorFrame.ObservedWorkerResults = nil
-	st.coordinatorFrame.WorkerNotices = nil
-	st.coordinatorFrame.BatchWakeCount = 0
-	st.coordinatorFrame.WorkerClaims = nil
 	st.coordinatorFrame.CloseoutObservations = nil
 }
 
-// observeDeliveredMessages records the worker facts the delivered request carried.
-func (st *promptLoopTurnState) observeDeliveredMessages(ctx context.Context, messages []api.Message) {
-	if st == nil {
-		return
-	}
-	st.coordinatorFrame.WorkerNotices = workercompletion.CurrentWorkerNotices(messages)
-	if st.observePrompt != nil && actionoutcome.CurrentLeaseID(ctx) != "" {
-		st.coordinatorFrame.ObservedWorkerResults = workercompletion.CompleteActionableResults(messages)
-	}
-}
-
 // finishOutboundRequest attaches recovery, training capture and source
-// attribution to an assembled request and records the worker batch it carries.
+// attribution to an assembled request.
 func (l *modelTurn) finishOutboundRequest(
 	ctx context.Context,
 	sess *api.Session,
@@ -93,9 +76,6 @@ func (l *modelTurn) finishOutboundRequest(
 	}
 	if st != nil {
 		st.output.recoveryAdmitted = false
-		if lease := actionoutcome.CurrentLeaseID(ctx); lease != "" && st.observePrompt != nil && l.Context.Deps.BatchSnapshot != nil {
-			st.coordinatorFrame.BatchWakeCount, st.coordinatorFrame.WorkerClaims = l.Context.Deps.BatchSnapshot(sessionID, lease)
-		}
 	}
 	return req, sourceRequest
 }

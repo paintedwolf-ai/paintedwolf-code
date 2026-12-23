@@ -284,13 +284,13 @@ func TestPollerReplaysUnacknowledgedTerminalOutcome(t *testing.T) {
 
 	recorder := &flakyOutcomeRecorder{}
 	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
-	if err := poller.deliverPendingOutcomes(t.Context()); err == nil {
+	if err := poller.Outcomes.DeliverPending(t.Context()); err == nil {
 		t.Fatal("first outcome delivery unexpectedly succeeded")
 	}
-	if err := poller.deliverPendingOutcomes(t.Context()); err != nil {
+	if err := poller.Outcomes.DeliverPending(t.Context()); err != nil {
 		t.Fatalf("replay terminal outcome: %v", err)
 	}
-	if err := poller.deliverPendingOutcomes(t.Context()); err != nil {
+	if err := poller.Outcomes.DeliverPending(t.Context()); err != nil {
 		t.Fatalf("read acknowledged outcomes: %v", err)
 	}
 	if got := recorder.attempts.Load(); got != 2 {
@@ -356,7 +356,7 @@ func TestPollerDeliversOutcomesBehindAFailingOne(t *testing.T) {
 
 	recorder := &stuckOutcomeRecorder{stuck: ids[0]}
 	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
-	if err := poller.deliverPendingOutcomes(t.Context()); err == nil {
+	if err := poller.Outcomes.DeliverPending(t.Context()); err == nil {
 		t.Fatal("delivery must report the failing outcome")
 	}
 	for _, id := range ids[1:] {

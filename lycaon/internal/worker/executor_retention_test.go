@@ -46,9 +46,9 @@ func TestWorkerBridgeReleasesParentAfterQueueAcknowledgement(t *testing.T) {
 		t.Fatal("completed worker missing")
 	}
 	sessions := &cycleDeliverySessions{proofCountSessions: &proofCountSessions{}, tasks: queue.reads}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Closure: sessions}
 	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), bridge)
-	testutil.FailErr(t, "deliver committed outcome", poller.deliverOutcome(t.Context(), *task))
+	testutil.FailErr(t, "deliver committed outcome", poller.Outcomes.deliver(t.Context(), *task))
 	testutil.FailErr(t, "read outcomes during parent release", sessions.readError)
 	if !sessions.notified || sessions.pendingAtRelease != 0 {
 		t.Fatalf("parent release: notified=%v pending outcomes=%d", sessions.notified, sessions.pendingAtRelease)

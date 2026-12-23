@@ -63,7 +63,7 @@ func DerivedCommandHandoffBound(commandHandle string, outputCursor int64) Derive
 	}
 }
 
-// ReconcileShellJoin reconciles a shell wait join against presentation claims and any derived watch
+// ReconcileShellJoin reconciles a shell wait join with the queued notice and any derived watch
 // on commandHandle so no duplicate fallback kick, collected frame, or ambient wake is delivered.
 func (s *Store) ReconcileShellJoin(ctx context.Context, owner Owner, commandHandle string) error {
 	return reconcileShellJoin(ctx, s, owner, commandHandle)
@@ -79,12 +79,7 @@ func reconcileShellJoin(ctx context.Context, s *Store, owner Owner, commandHandl
 		return nil
 	}
 	joinReceipt := "shell_wait:" + commandHandle
-	if fact, done, err := lookupProcess(s, ctx, owner.SessionID, commandHandle); err == nil && done && fact.OccurrenceID != "" {
-		dec, cErr := ClaimPresentation(ctx, s, owner, fact.OccurrenceID, ClaimDirectWait, true, joinReceipt)
-		if cErr == nil && dec.TransferredKick {
-			notifyProcessKickTransfer(s, owner.SessionID, commandHandle)
-		}
-	}
+	notifyProcessKickTransfer(s, owner.SessionID, commandHandle)
 	notifyProcessObserve(s, owner.SessionID, commandHandle)
 
 	now := s.clock.Now()

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -33,10 +32,7 @@ type SessionLimits interface {
 	Effective(context.Context, *api.Session) settings.SessionLimits
 }
 
-type WorkerPresentation func(ctx context.Context, sessionID, jobID string) (attempt int, presented bool, err error)
-
 type Results struct {
-	presentation   WorkerPresentation
 	tasks          TaskReader
 	summaries      SummaryProjection
 	cancellations  CancellationProjection
@@ -54,10 +50,9 @@ type Results struct {
 
 // ResultNotices describes a settled worker round for its coordinator's
 // notice. The attempt identifies the job claim that produced it.
-type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, attempt int, err error)
+type ResultNotices func(ctx context.Context, jobID string) (notice *anchor.FinishedWorker, attempt int, err error)
 
 type ResultPorts struct {
-	Presentation   WorkerPresentation
 	Tasks          TaskReader
 	Summaries      SummaryProjection
 	Cancellations  CancellationProjection
@@ -71,7 +66,7 @@ type ResultPorts struct {
 }
 
 func NewResults(ports ResultPorts) *Results {
-	return &Results{presentation: ports.Presentation, tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
+	return &Results{tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
 }
 func (m *Results) SetSummaries(summaries SummaryProjection) { m.summaries = summaries }
 func (m *Results) SetWorkers(tasks TaskReader)              { m.tasks = tasks }
@@ -147,9 +142,10 @@ func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completing
 		return env
 	}
 	env.Subject = jobID
-	now := time.Now().UTC()
-	env.CompletedAt = &now
-	if digest := m.digests.Take(jobID); digest != "" {
+	if task, ok := m.TaskByID(jobID); ok {
+		env.CompletedAt = task.CompletedAt
+	}
+	if digest := m.digests.Digest(jobID); digest != "" {
 		env.WorkerDigest = digest
 	}
 	if m.decisions != nil {
@@ -199,10 +195,19 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 		AgentType:       task.AgentType,
 		DelegationID:    task.DelegationID,
 		LegID:           task.LegID,
+		WorkerRecordID:  task.WorkerRecordID,
+		Round:           task.Round,
+		ResultHandle:    task.ResultHandle,
 		ParentSessionID: task.ParentSessionID,
 		ChildSessionID:  task.ChildSessionID,
 		ProjectDir:      task.WorkspacePath,
 		ProjectID:       task.ProjectID,
+		CompletedAt:     task.CompletedAt,
+	}
+	if task.Result != nil {
+		out.NextRound = task.Result.NextRound
+		out.NextRefused = task.Result.NextRefused
+		out.Provenance = task.Result.Provenance
 	}
 	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)

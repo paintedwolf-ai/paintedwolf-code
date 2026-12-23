@@ -127,10 +127,10 @@ func TestCoordinatorTurnRecoversOnceFromLengthTruncatedToolCall(t *testing.T) {
 		t.Fatalf("requests = %d, want 2", len(client.requests))
 	}
 
-	status, err := sessionStore.Turns.LatestTurnStatus(ctx, sess.ID)
-	testutil.FailErr(t, "LatestTurnStatus", err)
-	if status != store.TurnStatusComplete {
-		t.Fatalf("turn status = %q, want %q", status, store.TurnStatusComplete)
+	last, err := sessionStore.Turns.LatestTurnState(ctx, sess.ID)
+	testutil.FailErr(t, "LatestTurnState", err)
+	if last.Status != store.TurnStatusComplete {
+		t.Fatalf("turn status = %q, want %q", last.Status, store.TurnStatusComplete)
 	}
 }
 
@@ -191,10 +191,10 @@ func TestCoordinatorTurnSecondLengthTruncationRecordsTypedOutcomeWithoutFailedTu
 		t.Fatal("expected a visible terminal notice")
 	}
 
-	status, err := sessionStore.Turns.LatestTurnStatus(ctx, sess.ID)
-	testutil.FailErr(t, "LatestTurnStatus", err)
-	if status != store.TurnStatusComplete {
-		t.Fatalf("turn status = %q, want %q", status, store.TurnStatusComplete)
+	last, err := sessionStore.Turns.LatestTurnState(ctx, sess.ID)
+	testutil.FailErr(t, "LatestTurnState", err)
+	if last.Status != store.TurnStatusComplete {
+		t.Fatalf("turn status = %q, want %q", last.Status, store.TurnStatusComplete)
 	}
 }
 

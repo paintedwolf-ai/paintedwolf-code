@@ -39,12 +39,13 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 		})
 		testutil.FailErr(t, "create child", err)
 		testutil.FailErr(t, "bind child", h.Workers.Queue.SetChildSessionID(ctx, id, child.ID))
-		testutil.FailErr(t, "record decision", sessiondecisions.NewSQL(h.DB).Put(ctx, api.WorkerDecisionRequest{
+		_, err = sessiondecisions.NewSQL(h.DB).Put(ctx, api.WorkerDecisionRequest{
 			ChildSessionID: child.ID,
 			WorkerID:       id,
 			Question:       "Choose",
 			Options:        []string{"A", "B"},
-		}))
+		})
+		testutil.FailErr(t, "record decision", err)
 		won, err := h.Workers.Queue.Complete(ctx, claimed, api.WorkerResult{Status: "needs_decision", Summary: "choose"})
 		testutil.FailErr(t, "suspend worker asking", err)
 		if !won {

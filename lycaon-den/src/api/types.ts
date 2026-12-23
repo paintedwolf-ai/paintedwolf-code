@@ -6543,8 +6543,15 @@ export interface components {
             disposition_label?: string;
             /** @description Derived display label for workspace_state. */
             workspace_label?: string;
-            /** @description Worker messages not yet delivered to a coordinator turn. */
+            /** @description Worker messages not yet read by the coordinator. */
             unread_message_count?: number;
+            /** @description Open worker reply requests waiting for a coordinator answer. */
+            replies_waiting?: number;
+            /**
+             * Format: int64
+             * @description Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
+             */
+            message_history_revision?: number;
             /**
              * Format: date-time
              * @description Most recent activity timestamp for recency ordering.
@@ -8794,7 +8801,7 @@ export interface components {
             note_carrier_id?: string;
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer" | "closeout_blocked";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_continuation" | "worker_decision_answer" | "closeout_blocked";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**
@@ -9459,7 +9466,7 @@ export interface components {
             egress?: "proxy_only" | "direct" | "local_only";
             /** @description worker: the worker's role. */
             role?: string;
-            /** @description worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state. */
+            /** @description worker: the worker's state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state. */
             state?: string;
             /**
              * Format: int64
@@ -9726,6 +9733,11 @@ export interface components {
          */
         WorkerBlockerClass: "decision" | "checkpoint" | "sandbox";
         WorkerDecisionRequest: {
+            /**
+             * Format: uuid
+             * @description Host-assigned durable identifier for this worker decision request
+             */
+            decision_id?: string;
             /** Format: uuid */
             worker_id: string;
             /** Format: uuid */
@@ -9753,6 +9765,10 @@ export interface components {
             worker_record_id?: string;
             worker_name?: string;
             round?: number;
+            /** @description Round ordinal admitted in this round's settlement. Absent when none was. */
+            next_round?: number;
+            /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
             /** Format: uuid */
             result_handle?: string;
             /** Format: uuid */
@@ -11239,6 +11255,12 @@ export interface components {
             response?: string;
             status?: string;
             hint_code?: string;
+            /** @description Host-recorded origin of the result. */
+            provenance?: components["schemas"]["WorkerResultProvenance"];
+            /** @description Round ordinal admitted in this round's settlement. Absent when none was. */
+            next_round?: number;
+            /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
             /** @description The host evaluated the worker report at closeout; delivery evaluates a result that was not. */
             report_evaluated?: boolean;
@@ -11376,6 +11398,8 @@ export interface components {
             promote_after?: string[];
             /** @description Handles of results these changes must land before. */
             blocked_by?: string[];
+            /** @description Handles of the same worker's earlier results that landed with this one. */
+            carried_results?: string[];
             conflict_digest?: components["schemas"]["WorkerPromoteConflictDigest"][];
             conflicts?: components["schemas"]["WorkerMergeConflict"][];
             overlay_intent?: components["schemas"]["WorkerOverlayIntent"];
@@ -11523,8 +11547,6 @@ export interface components {
         };
         /** @enum {string} */
         WorkerMessageSenderRole: "coordinator" | "worker" | "person" | "host";
-        /** @enum {string} */
-        WorkerInstructionStatus: "applied" | "queued" | "not_applied";
         WorkerHistoryRound: {
             ordinal: number;
             /**
@@ -11544,6 +11566,11 @@ export interface components {
             review_of?: string;
             /** @description The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded. */
             brief?: string;
+            started_by?: components["schemas"]["WorkerRoundStartedBy"];
+            /** @description The round ordinal admitted in this round's settlement. Absent when none was admitted. */
+            next_round?: number;
+            /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
             worker_summary?: components["schemas"]["WorkerSummaryMeta"];
@@ -11556,12 +11583,25 @@ export interface components {
             seq: number;
             sender_role: components["schemas"]["WorkerMessageSenderRole"];
             round_ordinal?: number;
+            /** @description Latest later round whose opening set carried this instruction. */
+            opened_round?: number;
             body: string;
             artifact_ref?: string;
             needs_reply?: boolean;
-            reply_to_seq?: number;
-            delivered: boolean;
-            instruction_status?: components["schemas"]["WorkerInstructionStatus"];
+            /** @description Earlier message numbers this message answers. */
+            reply_to?: number[];
+            /** @description Reply request state when needs_reply is true. */
+            reply_state?: components["schemas"]["WorkerReplyState"];
+            /** @description True exactly when read_at is present. */
+            read: boolean;
+            read_state: components["schemas"]["WorkerMessageReadState"];
+            /**
+             * Format: date-time
+             * @description When the recipient's model read the complete body; absent until read.
+             */
+            read_at?: string;
+            /** @description Why the message could not be shown whole when read_state is blocked. */
+            blocked_reason?: components["schemas"]["WorkerMessageBlockReason"];
             /** Format: date-time */
             created_at: string;
         };
@@ -13694,6 +13734,11 @@ export interface components {
             truncated: boolean;
             view?: components["schemas"]["ViewContext"];
         };
+        /**
+         * @description Why a next round called for at settlement was not admitted.
+         * @enum {string}
+         */
+        WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap";
         /** @enum {string} */
         NavigationStatus: "pending" | "resolved" | "ambiguous" | "missing" | "unavailable";
         /**
@@ -13926,6 +13971,8 @@ export interface components {
             receipt_count?: number;
             diff_stat?: components["schemas"]["WorkerDiffStat"][];
         };
+        /** @enum {string} */
+        WorkerResultProvenance: "complete_leg" | "cancel_complete_leg" | "decision_pending" | "stopped" | "report_missing" | "spend_limit";
         /** @description Structured worker execute failure for Den (SSE worker topic and GET /v1/workers). Copy templates live in config/packs/painted-wolf/platform/host/user-notices. */
         WorkerFailure: {
             code?: string;
@@ -13948,6 +13995,8 @@ export interface components {
             scope?: components["schemas"]["NoticeScope"];
             /** @description Which declared resolution produced `tier`/`scope`. */
             resolution?: string;
+            /** @description Policy refusal that prevented a settlement-admitted round from claiming. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
         };
         /** @enum {string} */
         ApprovalPathAccess: "read" | "write";
@@ -17720,6 +17769,23 @@ export interface components {
             next_cursor?: string;
             workers: components["schemas"]["WorkerTask"][];
         };
+        /** @enum {string} */
+        WorkerRoundStartedBy: "dispatch" | "instruction" | "continuation";
+        /**
+         * @description Lifecycle state of a message's reply request.
+         * @enum {string}
+         */
+        WorkerReplyState: "waiting" | "answered" | "ended";
+        /**
+         * @description Whether a message's complete body reached its recipient's model.
+         * @enum {string}
+         */
+        WorkerMessageReadState: "read" | "unread" | "blocked";
+        /**
+         * @description Why a message could not be shown whole to its recipient.
+         * @enum {string}
+         */
+        WorkerMessageBlockReason: "screened";
         /**
          * @description Derived workspace state for this worker.
          * @enum {string}
@@ -35776,7 +35842,6 @@ export type WorkerPromotePathStatus = components["schemas"]["WorkerPromotePathSt
 export type WorkerPromoteJobPathStatus = components["schemas"]["WorkerPromoteJobPathStatus"];
 export type WorkerTask = components["schemas"]["WorkerTask"];
 export type WorkerMessageSenderRole = components["schemas"]["WorkerMessageSenderRole"];
-export type WorkerInstructionStatus = components["schemas"]["WorkerInstructionStatus"];
 export type WorkerHistoryRound = components["schemas"]["WorkerHistoryRound"];
 export type WorkerHistoryMessage = components["schemas"]["WorkerHistoryMessage"];
 export type WorkerHistoryResponse = components["schemas"]["WorkerHistoryResponse"];
@@ -35982,6 +36047,7 @@ export type NavigationEntryKind = components["schemas"]["NavigationEntryKind"];
 export type NavigationTarget = components["schemas"]["NavigationTarget"];
 export type ViewWorkerFile = components["schemas"]["ViewWorkerFile"];
 export type SourceContext = components["schemas"]["SourceContext"];
+export type WorkerRoundNextRefused = components["schemas"]["WorkerRoundNextRefused"];
 export type NavigationStatus = components["schemas"]["NavigationStatus"];
 export type NavigationUnavailableReason = components["schemas"]["NavigationUnavailableReason"];
 export type NavigationReference = components["schemas"]["NavigationReference"];
@@ -36007,6 +36073,7 @@ export type ChangedPathGroup = components["schemas"]["ChangedPathGroup"];
 export type ChangedPathSummary = components["schemas"]["ChangedPathSummary"];
 export type WorkerDiffStat = components["schemas"]["WorkerDiffStat"];
 export type WorkerChangeReport = components["schemas"]["WorkerChangeReport"];
+export type WorkerResultProvenance = components["schemas"]["WorkerResultProvenance"];
 export type WorkerFailure = components["schemas"]["WorkerFailure"];
 export type ApprovalPathAccess = components["schemas"]["ApprovalPathAccess"];
 export type ApprovalPathSubject = components["schemas"]["ApprovalPathSubject"];
@@ -36328,6 +36395,10 @@ export type WorkflowTopologyLeg = components["schemas"]["WorkflowTopologyLeg"];
 export type WorkflowRunUi = components["schemas"]["WorkflowRunUi"];
 export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
+export type WorkerRoundStartedBy = components["schemas"]["WorkerRoundStartedBy"];
+export type WorkerReplyState = components["schemas"]["WorkerReplyState"];
+export type WorkerMessageReadState = components["schemas"]["WorkerMessageReadState"];
+export type WorkerMessageBlockReason = components["schemas"]["WorkerMessageBlockReason"];
 export type WorkerRosterWorkspaceState = components["schemas"]["WorkerRosterWorkspaceState"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];

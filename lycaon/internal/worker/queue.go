@@ -65,6 +65,9 @@ type WorkerQueue interface {
 	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
 	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
 	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
+	// TurnLostAgain reports a job whose recovered turn the app lost a second
+	// time. Its turn does not run again by itself.
+	TurnLostAgain(ctx context.Context, jobID string) (bool, error)
 	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
 	MarkOutcomeDelivered(ctx context.Context, jobID string) error
 }
@@ -180,15 +183,22 @@ type RunnableWakeSource interface {
 	RunnableWake() <-chan struct{}
 }
 
-type runnableSignal struct {
+// OutcomeWakeSource exposes process-local notifications of committed worker outcomes.
+type OutcomeWakeSource interface {
+	OutcomeWake() <-chan struct{}
+}
+
+// wakeSignal tells one reader that durable state changed. Raises coalesce, so
+// the reader reads all of that state for each wake.
+type wakeSignal struct {
 	wake chan struct{}
 }
 
-func newRunnableSignal() *runnableSignal {
-	return &runnableSignal{wake: make(chan struct{}, 1)}
+func newWakeSignal() *wakeSignal {
+	return &wakeSignal{wake: make(chan struct{}, 1)}
 }
 
-func (s *runnableSignal) NotifyRunnable() {
+func (s *wakeSignal) raise() {
 	if s == nil {
 		return
 	}
@@ -198,7 +208,7 @@ func (s *runnableSignal) NotifyRunnable() {
 	}
 }
 
-func (s *runnableSignal) RunnableWake() <-chan struct{} {
+func (s *wakeSignal) raised() <-chan struct{} {
 	if s == nil {
 		return nil
 	}

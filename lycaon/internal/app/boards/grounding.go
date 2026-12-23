@@ -92,7 +92,8 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	if r.deps.Workers.Cancel != nil {
 		r.deps.Workers.Cancel.Names = r.WorkerRecords
 	}
-	r.deps.Sessions.Manager.SetWorkerMessages(&workermessaging.Delivery{Records: r.WorkerRecords})
+	r.WorkerMessages = &workermessaging.Delivery{Records: r.WorkerRecords}
+	r.deps.Sessions.Manager.SetWorkerMessages(r.WorkerMessages)
 	r.deps.Sessions.Manager.SetWorkerNames(r.WorkerRecords.NameByJob)
 	if workers := r.deps.Sessions.Manager.Coordinator.Workers; workers != nil {
 		workers.RoundProvenance = func(ctx context.Context, jobID string) (string, int64, string, int64, bool, error) {
@@ -339,6 +340,15 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 			ObservedRounds: aff.ObservedRounds,
 		}, nil
 	})
+	if r.deps.Storage.Database != nil {
+		sqlDB := r.deps.Storage.Database
+		r.deps.Sessions.Manager.SetWorkerRoundFacts(func(ctx context.Context, sessionID string) ([]workeroutcomes.WorkerRoundFact, error) {
+			return workeroutcomes.QuerySessionWorkerRounds(ctx, sqlDB, sessionID)
+		})
+	}
+	if r.deps.Sessions.Manager.Coordinator.ProgressClosure != nil {
+		r.deps.Sessions.Manager.Coordinator.ProgressClosure.SetStoppedWithWorkLeft(roster.Reader.WorkerStoppedWithWorkLeft)
+	}
 
 	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls}); err != nil {
 		return fmt.Errorf("handoff tools: %w", err)

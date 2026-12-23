@@ -54,6 +54,12 @@ func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 	return out, nil
 }
 
+// HasOutcomeDelivery reports whether post-terminal side effects for jobID have been acknowledged.
+func (s *SQLStore) HasOutcomeDelivery(ctx context.Context, jobID string) (bool, error) {
+	n, err := s.queries.HasWorkerOutcomeDelivery(ctx, jobID)
+	return n != 0, err
+}
+
 // MarkOutcomeDelivered acknowledges all post-terminal side effects for a job.
 func (s *SQLStore) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
 	return s.queries.MarkWorkerOutcomeDelivered(ctx, db.MarkWorkerOutcomeDeliveredParams{

@@ -20,7 +20,7 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 	if err := m.deliverWaitEnds(ctx, id); err != nil {
 		return "", err
 	}
-	if err := m.deliverKicks(ctx, id); err != nil {
+	if err := m.deliverKicks(ctx, id, in.ShowsResults); err != nil {
 		return "", err
 	}
 	if visibleContent == "" && len(in.ArtifactIDs) == 0 && len(in.ContentParts) == 0 {
@@ -74,7 +74,7 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 	if err := m.captures.SealPromptCheckpoint(ctx, id, userMsg.ID); err != nil {
 		return "", err
 	}
-	if err := m.transcript.Append(ctx, id, userMsg); err != nil {
+	if err := m.appendShowing(ctx, id, userMsg, in.ShowsResults); err != nil {
 		// The admission ID makes a replayed append idempotent.
 		if strings.TrimSpace(in.SubmissionID) == "" || !errors.Is(err, store.ErrDuplicateMessageID) {
 			return "", err

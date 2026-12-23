@@ -249,7 +249,6 @@ func settleModelOutputSQL(ctx context.Context, s *sqlCore, out ModelOutput) (Mod
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
 	_, lookupErr := q.GetModelOutput(ctx, out.ID)
-	replay := lookupErr == nil
 	if db.IsNoRows(lookupErr) {
 		active, err := q.SessionHasActiveTurnAttempt(ctx, db.SessionHasActiveTurnAttemptParams{
 			SessionID: out.SessionID, AttemptID: db.NullString(out.TurnAttemptID),
@@ -282,10 +281,6 @@ func settleModelOutputSQL(ctx context.Context, s *sqlCore, out ModelOutput) (Mod
 		return ModelOutput{}, fmt.Errorf("model output id %s reused with different content or identity", out.ID)
 	}
 	committed := out
-	committed.WorkerResults, err = settleWorkerPresentations(ctx, q, out, replay)
-	if err != nil {
-		return ModelOutput{}, err
-	}
 	committed.CreatedAt, err = db.ParseTime(committedRow.CreatedAt)
 	if err != nil {
 		return ModelOutput{}, err
