@@ -2,6 +2,7 @@ package backup_test
 
 import (
 	"database/sql"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -57,7 +58,7 @@ func TestSavedInvestigationsReturnWithARestore(t *testing.T) {
 
 	result, err := backup.Stage(t.Context(), backup.StageOpts{ConfigDir: root, DBPath: storePath, SQLDB: store, ArchivePath: archivePath(t, archive), SchemaVersion: db.SchemaVersion})
 	testutil.FailErr(t, "stage", err)
-	for _, database := range []*sql.DB{ledger, image, store} {
+	for _, database := range []io.Closer{ledger, image, store} {
 		testutil.FailErr(t, "close before restart", database.Close())
 	}
 	testutil.FailErr(t, "apply", backup.ApplyPending(t.Context(), root))

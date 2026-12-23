@@ -28,7 +28,7 @@ func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func(
 			}
 		})
 		t.Cleanup(unbind)
-		repochangetest.ControlStream(t, rootPath)
+		repochangetest.ControlStream(t, rootPath, repochange.SettleQuiet)
 		repochangetest.Watch(t, rootPath)
 		testutil.WaitFor(t, "watcher coverage complete", func() bool {
 			cov := repochange.Coverage(rootPath)

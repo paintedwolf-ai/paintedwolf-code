@@ -27,7 +27,7 @@ func watchedCatalog(t *testing.T, root string) *sourcecatalog.Catalog {
 	t.Setenv("HOME", cfgDir)
 	cat := sourcecatalog.New()
 	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
-	repochangetest.ControlStream(t, root)
+	repochangetest.ControlStream(t, root, repochange.SettleQuiet)
 	repochangetest.Watch(t, root)
 	testutil.WaitFor(t, "watcher coverage complete", func() bool {
 		cov := repochange.Coverage(root)
