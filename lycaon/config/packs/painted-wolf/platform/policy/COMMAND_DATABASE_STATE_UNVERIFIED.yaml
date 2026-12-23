@@ -3,8 +3,9 @@ id: COMMAND_DATABASE_STATE_UNVERIFIED
 kind: policy
 on: tool.rejected
 selector:
-  tools: [command, verify]
-requires_facts: [paintedwolf.database_commits, paintedwolf.database_partial, paintedwolf.database_recovery, paintedwolf.database_stale, paintedwolf.database_statement, paintedwolf.database_uncertain, paintedwolf.database_unresolved_calls, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
+  x-paintedwolf-tools:
+    - {class: program_execution}
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_partial, paintedwolf.database_recovery, paintedwolf.database_statement, paintedwolf.database_uncertain, paintedwolf.database_unresolved_calls, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_STATE_UNVERIFIED"
 effect: block
 x-paintedwolf-category: recoverable

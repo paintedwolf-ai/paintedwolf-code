@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonnative"
@@ -243,7 +244,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "src.db") as db:
 	defer cancel()
 	h := &guestAuthority{cancelOnLoad: cancel}
 	stop := executeAuthorizedGuest(t, ctx, svc, dir, code, h)
-	if !h.loaded.Load() || stop.Stop == nil || stop.Stop.Code != pythonruntime.StopCancelled || stop.CleanCompletion || stop.Stdout != "" || stop.Workspace.Rows != 0 {
+	if !h.loaded.Load() || stop.Stop == nil || stop.Stop.Code != policycode.PythonCancelled || stop.CleanCompletion || stop.Stdout != "" || stop.Workspace.Rows != 0 {
 		t.Fatalf("cancelled guest clean=%v stop=%+v stdout=%q usage=%+v", stop.CleanCompletion, stop.Stop, stop.Stdout, stop.Workspace)
 	}
 	fresh := executeAuthorizedGuest(t, t.Context(), svc, dir, code, &guestAuthority{})

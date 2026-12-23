@@ -5,6 +5,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // structuralIndex lives only for the binding pass. It owns the visible
@@ -52,7 +54,7 @@ func (d *document) link(i int, to *document, target int, name string) {
 	if target >= 0 {
 		resolution = "resolved"
 		dest = to.ids[target]
-		d.analysis.emit("edges", d.ids[i], dest, "resolves", "proven", d.ids[i])
+		d.analysis.emit("edges", d.ids[i], dest, relation.EdgeResolves, "proven", d.ids[i])
 	} else {
 		d.gap(i, "refs", "unresolved_reference")
 		d.gap(i, "edges", "unresolved_reference")
@@ -248,7 +250,7 @@ func linkSelectors(d *document) {
 			continue
 		}
 		if parent := d.unit.ancestor(i, "function_call"); parent >= 0 {
-			d.edge(i, parent, "selector_input", "proven")
+			d.edge(i, parent, relation.EdgeSelectorInput, "proven")
 		}
 	}
 }

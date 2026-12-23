@@ -70,6 +70,7 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 				"profile_command_external_exec": true,
 				"reviews_confined_writes":       true,
 			}
+			rows, omitted := prompts.WorkspaceRootRows(tc.roots, tc.activeID)
 			prompts.SetWorkspaceRootRows(ctx, rows, omitted)
 			ws := render(t, "partials/workspace-roots.md", ctx)
 			cs := render(t, "partials/command-surface.md", ctx)

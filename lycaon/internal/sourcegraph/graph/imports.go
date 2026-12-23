@@ -3,6 +3,8 @@ package graph
 import (
 	"path"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 type imported struct {
@@ -195,7 +197,7 @@ func (d *document) bind(i int, module, name, alias string) {
 	if len(matched) == 1 {
 		resolution = "resolved"
 		target = matched[0].doc.unit.file.Path
-		d.analysis.emit("edges", d.ids[i], matched[0].id(), "imports", "proven", d.ids[i])
+		d.analysis.emit("edges", d.ids[i], matched[0].id(), relation.EdgeImports, "proven", d.ids[i])
 	} else if len(matched) > 1 {
 		resolution = "ambiguous"
 		d.gap(i, "imports", "ambiguous_import")
