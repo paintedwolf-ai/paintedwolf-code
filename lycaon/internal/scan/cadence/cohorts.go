@@ -149,21 +149,25 @@ func (d rootDispatcher) ensureCohortAssessment(ctx context.Context, generation d
 			RequiredScanners: assessment.required, Target: scanbase.FullTargetSelection(generation.snapshot),
 			Trigger: request.Trigger,
 		}
-		_, err = d.c.runs.EnsureAssessment(ctx, *assessment.draft)
-		if errors.Is(err, scanbase.ErrAssessmentIdentityMismatch) && generation.canonical != request.CanonicalPath {
-			if frozenRoots, hasFrozen, rErr := d.c.fullPasses.RequiredRootsForPass(ctx, cohort.passID); rErr == nil && hasFrozen && len(frozenRoots) > 1 {
-				if _, member := d.c.resolveRootForFrozenPass(ctx, generation.canonical, frozenRoots); member {
-					if bindErr := d.c.fullPasses.BindPassRootSnapshot(ctx, cohort.passID, generation.canonical, generation.snapshot.ID); bindErr != nil {
-						return assessment, bindErr
-					}
-					// Secondary root of a multi-root project pass binds its
-					// authoritative snapshot into the frozen pass before enqueueing.
-					assessment.draft = nil
-					assessment.multiRootSecondary = true
-					return assessment, nil
+		if generation.canonical != request.CanonicalPath {
+			frozenRoots, _, err := d.c.fullPasses.RequiredRootsForPass(ctx, cohort.passID)
+			if err != nil {
+				return cohortAssessment{}, err
+			}
+			if _, member := d.c.resolveRootForFrozenPass(ctx, generation.canonical, frozenRoots); member && len(frozenRoots) > 1 {
+				if err := d.c.fullPasses.BindPassRootSnapshot(ctx, cohort.passID, generation.canonical, generation.snapshot.ID); err != nil {
+					return assessment, err
 				}
+				// The assessment belongs to the pass's own root, which may start later.
+				assessment.draft.CanonicalPath, assessment.draft.SourceSnapshotID = request.CanonicalPath, ""
+				assessment.draft.SnapshotPending = true
+				_, err := d.c.runs.EnsureAssessment(ctx, *assessment.draft)
+				assessment.draft = nil
+				assessment.multiRootSecondary = true
+				return assessment, err
 			}
 		}
+		_, err = d.c.runs.EnsureAssessment(ctx, *assessment.draft)
 		return assessment, err
 	}
 	if !recorded {
