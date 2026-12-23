@@ -53,7 +53,7 @@ type Results struct {
 
 // ResultNotices describes a settled worker round for its coordinator's
 // notice. The attempt identifies the job claim that produced it.
-type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, attempt int, err error)
+type ResultNotices func(ctx context.Context, jobID string) (notice *anchor.FinishedWorker, attempt int, err error)
 
 type ResultPorts struct {
 	Presentation   WorkerPresentation
