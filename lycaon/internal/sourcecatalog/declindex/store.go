@@ -499,9 +499,9 @@ func currentProof(ctx context.Context, req Query, idx CleanIndex) coverageProof 
 func (p coverageProof) valid() bool { return p.catalog || p.watch.Valid }
 
 type coverageSnapshot struct {
-	proof          coverageProof
-	parserVersion  string
-	revision       uint64
+	proof         coverageProof
+	parserVersion string
+	revision      uint64
 	// verifiedSeq is the invalidationSeq from before the files were checked.
 	verifiedSeq    uint64
 	verifiedScope  int

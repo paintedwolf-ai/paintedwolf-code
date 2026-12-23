@@ -172,7 +172,6 @@ type compiledCandidateQuery struct {
 	predicateClauses []string
 	predicateArgs    []any
 	selective        bool
-	provenExclusion  bool
 	pageSize         int
 
 	// Compiled Go-side necessary-condition filters used when streaming DFS
@@ -193,13 +192,12 @@ func compilePathCandidateQuery(q PathCandidateQuery) compiledCandidateQuery {
 		pageSize = TreeFilePageLimit
 	}
 	c := compiledCandidateQuery{
-		scope:           q.Scope,
-		subtree:         normalizeDir(q.SubtreePrefix),
-		minDepth:        q.MinDepth,
-		maxDepth:        q.MaxDepth,
-		hasMaxDepth:     q.HasMaxDepth || q.MaxDepth > 0,
-		provenExclusion: !q.Unrepresentable,
-		pageSize:        pageSize,
+		scope:       q.Scope,
+		subtree:     normalizeDir(q.SubtreePrefix),
+		minDepth:    q.MinDepth,
+		maxDepth:    q.MaxDepth,
+		hasMaxDepth: q.HasMaxDepth || q.MaxDepth > 0,
+		pageSize:    pageSize,
 	}
 	if len(q.Kinds) > 0 {
 		c.kinds = make(map[EntryKind]struct{}, len(q.Kinds))
@@ -246,8 +244,6 @@ func (c *compiledCandidateQuery) compileNamePredicates(q PathCandidateQuery) {
 			c.basenameExact = folded
 			c.basenameExactFold = true
 			c.selective = true
-		} else {
-			c.provenExclusion = false
 		}
 	}
 	if q.BasenamePrefix != "" {
@@ -263,8 +259,6 @@ func (c *compiledCandidateQuery) compileNamePredicates(q PathCandidateQuery) {
 			c.basenamePrefix = folded
 			c.basenamePrefixFold = true
 			c.selective = true
-		} else {
-			c.provenExclusion = false
 		}
 	}
 }
@@ -286,8 +280,6 @@ func (c *compiledCandidateQuery) compileLiteralPredicates(q PathCandidateQuery) 
 			c.predicateArgs = append(c.predicateArgs, folded)
 			c.requiredLiterals = append(c.requiredLiterals, folded)
 			c.selective = true
-		} else {
-			c.provenExclusion = false
 		}
 	}
 }
@@ -297,7 +289,6 @@ func (c *compiledCandidateQuery) compileSubsequencePredicate(q PathCandidateQuer
 		return
 	}
 	if !isASCII(q.Subsequence) || len(q.Subsequence) > 64 {
-		c.provenExclusion = false
 		return
 	}
 	sub := q.Subsequence
@@ -511,7 +502,7 @@ func (r *IndexReader) OpenPathCandidates(ctx context.Context, query PathCandidat
 }
 
 func (r *IndexReader) openPathCandidates(ctx context.Context, query PathCandidateQuery, compiled compiledCandidateQuery, ownsReader bool) (*PathCandidateIterator, error) {
-	proof, frontier, invalidDirs, examined, err := r.evaluateScopeCoverage(ctx, compiled.subtree, compiled.provenExclusion, query.FollowSymlinks, query.Unrepresentable)
+	proof, frontier, invalidDirs, examined, err := r.evaluateScopeCoverage(ctx, compiled.subtree, query.FollowSymlinks, query.Unrepresentable)
 	if err != nil {
 		return nil, err
 	}
@@ -535,17 +526,16 @@ func (r *IndexReader) openPathCandidates(ctx context.Context, query PathCandidat
 func frontierOnlyIterator(projectID string, root Root, status TreeStatus, compiled compiledCandidateQuery, reason FrontierReason, detail string, retired bool) *PathCandidateIterator {
 	frontier := []LiveFrontierScope{{Path: compiled.subtree, Reason: reason, Detail: detail}}
 	proof := ScopeCoverageProof{
-		ProjectID:       projectID,
-		RootID:          root.ID,
-		RootPath:        root.Path,
-		Subtree:         compiled.subtree,
-		Instance:        status.Instance,
-		Revision:        status.Revision,
-		Complete:        status.Complete,
-		Refreshing:      status.Refreshing,
-		Retired:         retired,
-		ProvenExclusion: compiled.provenExclusion,
-		FrontierCount:   len(frontier),
+		ProjectID:     projectID,
+		RootID:        root.ID,
+		RootPath:      root.Path,
+		Subtree:       compiled.subtree,
+		Instance:      status.Instance,
+		Revision:      status.Revision,
+		Complete:      status.Complete,
+		Refreshing:    status.Refreshing,
+		Retired:       retired,
+		FrontierCount: len(frontier),
 	}
 	return &PathCandidateIterator{
 		root:     root,

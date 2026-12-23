@@ -254,8 +254,8 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	testutil.FailErr(t, "basename exact", err)
 	got := candidatePaths(collectAllCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close exact", it.Close())
-	if !it.Proof().ProvenExclusion || !slices.Equal(got, []string{"docs/Älpha.SQL", "src/Alpha.go"}) {
-		t.Fatalf("basename exact: proven=%v got=%v", it.Proof().ProvenExclusion, got)
+	if !slices.Equal(got, []string{"docs/Älpha.SQL", "src/Alpha.go"}) {
+		t.Fatalf("basename exact: got=%v", got)
 	}
 
 	// Basename prefix + subtree + kind filter (all entries under src/ are ASCII).
@@ -282,8 +282,8 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	testutil.FailErr(t, "subsequence", err)
 	got = candidatePaths(collectAllCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close subsequence", it.Close())
-	if !it.Proof().ProvenExclusion || !slices.Equal(got, []string{"docs/Älpha.SQL", "src/nested/beta.txt"}) {
-		t.Fatalf("subsequence: proven=%v got=%v", it.Proof().ProvenExclusion, got)
+	if !slices.Equal(got, []string{"docs/Älpha.SQL", "src/nested/beta.txt"}) {
+		t.Fatalf("subsequence: got=%v", got)
 	}
 
 	// Non-ASCII case-insensitive query cannot prove exclusion -> broadens scan, keeps Älpha.SQL.
@@ -295,9 +295,6 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	testutil.FailErr(t, "non-ascii case-insensitive", err)
 	got = candidatePaths(collectAllCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close non-ascii", it.Close())
-	if it.Proof().ProvenExclusion {
-		t.Fatal("expected ProvenExclusion=false for non-ASCII case-insensitive basename")
-	}
 	if !slices.Contains(got, "docs/Älpha.SQL") {
 		t.Fatalf("broadened scan dropped non-ASCII file: %v", got)
 	}
@@ -333,9 +330,6 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	})
 	testutil.FailErr(t, "unrepresentable", err)
 	defer func() { _ = it.Close() }()
-	if it.Proof().ProvenExclusion {
-		t.Fatal("expected ProvenExclusion=false for unrepresentable query")
-	}
 	if cands := collectAllCandidates(t, t.Context(), it); len(cands) != 0 {
 		t.Fatalf("frontier-covered unrepresentable query emitted %d indexed candidates; want 0", len(cands))
 	}

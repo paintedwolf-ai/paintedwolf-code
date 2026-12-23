@@ -36,12 +36,6 @@ func (e fileOutlineDeclarationExtractor) ParserVersion() string {
 	return e.version
 }
 
-// ConcurrentSafe reports that fileOutlineDeclarationExtractor holds no mutable
-// state and is safe for concurrent ExtractDeclarations calls across goroutines.
-func (e fileOutlineDeclarationExtractor) ConcurrentSafe() bool {
-	return true
-}
-
 func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
