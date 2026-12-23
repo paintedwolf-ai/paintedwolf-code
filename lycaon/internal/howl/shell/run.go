@@ -262,6 +262,9 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if s.reader != nil && deps.incomplete() {
 		return ErrPartial
 	}
+	if err := checkNewNames(p); err != nil {
+		return err
+	}
 	auto, err := s.beginWrite(ctx, p, deps)
 	if err != nil {
 		return err

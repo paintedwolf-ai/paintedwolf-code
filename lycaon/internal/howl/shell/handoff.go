@@ -71,7 +71,7 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 		if target == "" {
 			target = name
 		}
-		if source.store.policy.Reserved(target) || strings.ContainsRune(target, 0) || len(target) > 1024 {
+		if source.store.policy.Reserved(target) || strings.ContainsRune(target, 0) || checkNewName(target) != nil {
 			return fail(Admission, "invalid destination")
 		}
 		projected := proof{}

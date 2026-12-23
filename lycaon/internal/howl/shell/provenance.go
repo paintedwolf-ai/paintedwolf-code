@@ -171,6 +171,36 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 	return s.authorize(ctx, deps)
 }
 
+// maxObjectName bounds the name of an object when it is made or renamed.
+const maxObjectName = 1024
+
+func checkNewName(name string) error {
+	if len(name) > maxObjectName {
+		return fail(BudgetExceeded, "object name too long")
+	}
+	return nil
+}
+
+// checkNewNames refuses a statement before it makes a name over the limit.
+// Objects that already have one can still be read, changed and dropped.
+func checkNewNames(p *admit.Plan) error {
+	if !p.DDL {
+		return nil
+	}
+	if _, to, ok := renamedTable(p.Tokens); ok {
+		return checkNewName(to)
+	}
+	for o := range p.Writes {
+		switch effect, _ := p.Effect(o, nil); effect {
+		case "create table", "create view", "create index":
+			if err := checkNewName(o.Name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *workspaceStore) userObjects(ctx context.Context, db string) (result map[string]string, err error) {
 	// #nosec G202 -- Only quoted main or temp identifiers vary. Values use placeholders.
 	rows, err := s.c.QueryContext(ctx, "SELECT name,type FROM "+quote(db)+".sqlite_schema WHERE sql IS NOT NULL")
