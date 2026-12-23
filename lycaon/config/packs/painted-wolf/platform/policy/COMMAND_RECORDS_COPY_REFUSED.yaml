@@ -1,0 +1,55 @@
+spec_version: "1.0"
+id: COMMAND_RECORDS_COPY_REFUSED
+kind: policy
+on: tool.rejected
+selector:
+  tools: [command, verify]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_statement, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_read, paintedwolf.records_save_target, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_RECORDS_COPY_REFUSED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Records cannot be copied to persistent storage
+what: >-
+  {% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} tried to save into {% if paintedwolf.records_save_target %}{{ paintedwolf.records_save_target }}{% else %}persistent storage{% endif %}{% if paintedwolf.records_read %} after reading {{ paintedwolf.records_read }}{% endif %} and was refused.
+cause: >-
+  These host records may not be copied into persistent tables, saved investigations, or shared findings.
+why: >-
+  Nothing was saved and all uncommitted changes in this invocation were discarded.{% if paintedwolf.database_commits %} Confirmed database commits before the refusal: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Earlier completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
+fix: >-
+  Use TEMP tables or views for working state inside this invocation, which does not persist. {{ paintedwolf.next_steps }}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: single-relation-first-statement
+    vars:
+      tool: command
+      database_statement: 1
+      records_read: ['messages']
+      records_save_target: notes
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: multiple-relations-after-earlier-writes
+    vars:
+      tool: command
+      database_statement: 3
+      database_commits: 1
+      records_read: ['messages', 'tasks']
+      records_save_target: saved_rows
+      program_effects_final: true
+      program_completed_effects: 1
+      program_uncertain_effects: 0
+  - id: shared-findings-target
+    vars:
+      tool: command
+      database_statement: 2
+      records_read: ['messages']
+      records_save_target: shared_findings
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: effects-not-final
+    vars:
+      tool: command
+      records_read: ['observations']
+      records_save_target: archive

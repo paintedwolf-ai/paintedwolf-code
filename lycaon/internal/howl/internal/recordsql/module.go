@@ -50,7 +50,9 @@ type Module struct {
 	boundTables            map[string]map[string]bool
 	statement              context.Context
 	statementNum           int
-	reads                  map[string][][]any
+	reads                  map[string][]recordrelations.ReadRow
+	readCols               map[string]map[string]bool
+	untrusted              bool
 	statementReads         []ReadOrigin
 	statementCoverage      []CoverageRecord
 	statementCoverageReads []CoverageRecord
@@ -218,7 +220,9 @@ func (m *Module) Begin(ctx context.Context) {
 func (m *Module) BeginStatement(ctx context.Context, statement int) {
 	m.statement = ctx
 	m.statementNum = statement
-	m.reads = map[string][][]any{}
+	m.reads = map[string][]recordrelations.ReadRow{}
+	m.readCols = nil
+	m.untrusted = false
 	m.statementReads = nil
 	m.statementCoverage = nil
 	m.statementCoverageReads = nil
@@ -282,12 +286,23 @@ func (m *Module) RecordDeliveryTruncation(subject string) []CoverageRecord {
 	return added
 }
 
+// SetReadColumns records the authorizer-reported columns read per relation for
+// the current statement so untrusted marking checks only columns actually read.
+func (m *Module) SetReadColumns(cols map[string]map[string]bool) {
+	m.readCols = cols
+}
+
+// Untrusted reports whether any cursor in the current statement fetched a row
+// whose untrusted flag was set while an untrusted column of that relation was
+// in the statement's read set.
+func (m *Module) Untrusted() bool { return m.untrusted }
+
 // Failure returns the typed cause of the statement's last failed read.
 // SQLite carries only a message across the cursor boundary.
 func (m *Module) Failure() error { return m.failure }
 
 // End releases the statement's rows.
-func (m *Module) End() { m.statement, m.reads = nil, nil }
+func (m *Module) End() { m.statement, m.reads, m.readCols = nil, nil, nil }
 
 func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) { return m.Connect(c, args) }
 func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {
@@ -371,10 +386,11 @@ func (t *table) Disconnect() error { return nil }
 func (t *table) Destroy() error    { return errors.New("protected record relation") }
 
 type cursor struct {
-	t      *table
-	rows   [][]any
-	args   []any
-	offset int
+	t                 *table
+	rows              []recordrelations.ReadRow
+	args              []any
+	offset            int
+	untrustedEligible bool
 }
 
 func (c *cursor) Filter(idxNum int, idxStr string, vals []vtab.Value) error {
@@ -436,14 +452,18 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	if !ok {
 		switch t.rel.catalog.Name {
 		case recordrelations.Coverage:
-			rows = t.m.coverageRows()
+			raw := t.m.coverageRows()
+			rows = make([]recordrelations.ReadRow, len(raw))
+			for i, r := range raw {
+				rows[i] = recordrelations.ReadRow{Values: r}
+			}
 		case recordrelations.Diagnostics:
 			t.m.recordRead(t.alias, t.rel.catalog.Name)
 			if t.m.readers[t.alias] != nil && t.m.readers[t.alias].Diagnostics != nil {
 				var cov []recordrelations.CoverageEntry
 				var err error
 				t.m.Calls++
-				rows, cov, err = t.m.readers[t.alias].Read(ctx, t.rel.catalog.Name, req)
+				rows, cov, err = t.m.readers[t.alias].ReadRows(ctx, t.rel.catalog.Name, req)
 				if err != nil {
 					return err
 				}
@@ -454,7 +474,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			var cov []recordrelations.CoverageEntry
 			var err error
 			t.m.Calls++
-			rows, cov, err = t.m.readers[t.alias].Read(ctx, t.rel.catalog.Name, req)
+			rows, cov, err = t.m.readers[t.alias].ReadRows(ctx, t.rel.catalog.Name, req)
 			if err != nil {
 				return err
 			}
@@ -462,16 +482,18 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		}
 		visible := len(t.rel.catalog.Columns)
 		for _, row := range rows {
-			if len(row) != visible {
+			if len(row.Values) != visible {
 				return fmt.Errorf("invalid width in %s", t.rel.object.Name)
 			}
 		}
 		if reach := t.m.reach[t.alias]; reach != nil {
-			rows = reach.FilterRows(t.rel.catalog.Name, rows, scopeVal)
+			rows = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
 		}
 		t.m.reads[key] = rows
 	}
 	c.rows, c.offset = rows, 0
+	c.untrustedEligible = t.hasUntrustedRead()
+	c.observeRow()
 	c.args = make([]any, len(t.rel.catalog.Arguments))
 	for i, name := range t.rel.catalog.Arguments {
 		c.args[i] = req.Equal[name]
@@ -479,8 +501,31 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	return nil
 }
 
+func (t *table) hasUntrustedRead() bool {
+	if len(t.rel.catalog.Untrusted) == 0 || t.m.readCols == nil {
+		return false
+	}
+	cols := t.m.readCols[t.rel.object.Name]
+	if len(cols) == 0 {
+		return false
+	}
+	for _, col := range t.rel.catalog.Untrusted {
+		if cols[col] {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *cursor) observeRow() {
+	if c.untrustedEligible && !c.Eof() && c.rows[c.offset].Untrusted {
+		c.t.m.untrusted = true
+	}
+}
+
 func (c *cursor) Next() error {
 	c.offset++
+	c.observeRow()
 	return c.t.m.statement.Err()
 }
 func (c *cursor) Eof() bool { return c.offset >= len(c.rows) }
@@ -488,7 +533,8 @@ func (c *cursor) Column(col int) (vtab.Value, error) {
 	if c.Eof() {
 		return nil, errors.New("exhausted cursor")
 	}
-	row := c.rows[c.offset]
+	c.observeRow()
+	row := c.rows[c.offset].Values
 	switch {
 	case col >= 0 && col < len(row):
 		return row[col], nil

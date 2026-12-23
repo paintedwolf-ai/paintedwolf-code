@@ -95,6 +95,9 @@ const (
 	// StopDatabaseProtected ends a run that opened, changed or removed a
 	// session database as an ordinary file.
 	StopDatabaseProtected StopCode = "PYTHON_DATABASE_PROTECTED"
+	// StopRecordsCopyRefused ends a run that attempted a persistent copy after
+	// reading a non-persistable host record relation.
+	StopRecordsCopyRefused StopCode = "COMMAND_RECORDS_COPY_REFUSED"
 )
 
 // ReferencePlace records the number of complete managed references in a finished output or published file.
