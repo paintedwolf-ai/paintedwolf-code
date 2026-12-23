@@ -148,8 +148,9 @@ exec python3 -c 'import json, os, sys; print(json.dumps(dict(os.environ))); sys.
         result, _ = self.run_wrapper("arguments")
         self.assertIn(b"ARG -test.timeout=10m0s\n", result.stdout)
         self.assertIn(b"LEAD unset\n", result.stdout)
-        # Later than any host's clock, so the binary is always bounded; the arithmetic has its own unit test.
-        result, _ = self.run_wrapper("arguments", **{backstop.DEADLINE_ENV: "1e15"})
+        # Later than any host's clock and within Go's range, so the binary is always bounded; the
+        # arithmetic has its own unit test.
+        result, _ = self.run_wrapper("arguments", **{backstop.DEADLINE_ENV: "9e9"})
         arguments = [line.removeprefix(b"ARG ") for line in result.stdout.splitlines() if line.startswith(b"ARG ")]
         timeouts = [argument for argument in arguments if argument.startswith(b"-test.timeout=")]
         self.assertEqual(len(timeouts), 1)
