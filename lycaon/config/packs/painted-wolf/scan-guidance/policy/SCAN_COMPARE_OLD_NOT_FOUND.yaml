@@ -9,7 +9,7 @@ requires_facts: [paintedwolf.rejection_code, paintedwolf.scan_baseline_missing]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_OLD_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-emit: guard:scan_compare
 message: Baseline scan id not found
 what: '{% if paintedwolf.scan_baseline_missing %}No compatible previous completed baseline exists for this new scan.{% else %}scan_comparison() could not resolve the requested baseline in this root database.{% endif %}'
 cause: '{% if paintedwolf.scan_baseline_missing %}Automatic baseline selection found no compatible recorded history.{% else %}The requested baseline record was not found; this is distinct from a record that exists but is incomplete.{% endif %}'

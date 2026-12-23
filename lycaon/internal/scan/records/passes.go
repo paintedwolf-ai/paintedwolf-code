@@ -164,11 +164,12 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 			return nil, nil, err
 		}
 		missing := missingResults(pass, scans)
-		if missing > 0 && pass.State == "running" {
+		if missing > 0 && pass.State == scanbase.PassStateRunning {
 			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: missing})
 		}
 		counts, known := openCounts(scans)
-		for _, sev := range closedSeverities {
+		for _, level := range closedSeverities {
+			sev := string(level)
 			row := recordrelations.ScanStatusRow{
 				PassId:            pass.PassID,
 				StartedAt:         pass.StartedAt,

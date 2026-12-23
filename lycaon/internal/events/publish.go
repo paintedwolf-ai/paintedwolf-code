@@ -414,18 +414,6 @@ func (p *Publisher) PublishGrounding(ctx context.Context, projectIDOrDir, sessio
 	}))
 }
 
-// PublishFindings emits findings.updated (session-keyed) after a record_finding append.
-func (p *Publisher) PublishFindings(ctx context.Context, sessionID string, revision uint64) {
-	if p == nil || p.Hub == nil {
-		return
-	}
-	key := p.sessionKey(ctx, sessionID)
-	key.EntityRevision = revision
-	logPublishFailure(ctx, "PublishFindings", api.EventTopicFindings, p.Hub.Publish(ctx, api.EventTopicFindings, key, api.FindingsEvent{
-		Revision: revision,
-	}))
-}
-
 // PublishProgress emits progress.updated (session-keyed) after an update_progress write.
 func (p *Publisher) PublishProgress(ctx context.Context, sessionID string, revision uint64) {
 	if p == nil || p.Hub == nil {

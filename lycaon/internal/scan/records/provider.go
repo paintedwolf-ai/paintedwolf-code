@@ -18,7 +18,7 @@ import (
 )
 
 // closedSeverities is the closed severity vocabulary emitted by scan_status.
-var closedSeverities = []string{"critical", "high", "medium", "low", "info", "unknown"}
+var closedSeverities = api.AllFindingLevelValues()
 
 // Readable compiles the reader's path filter for one root.
 type Readable = func(context.Context) (func(rel string) bool, error)

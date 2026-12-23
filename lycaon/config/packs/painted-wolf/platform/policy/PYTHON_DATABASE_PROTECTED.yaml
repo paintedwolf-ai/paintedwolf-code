@@ -4,7 +4,7 @@ kind: policy
 on: tool.rejected
 selector:
   tools: [python]
-requires_facts: [paintedwolf.database_discovery, paintedwolf.database_namespace, paintedwolf.database_python, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_discovery, paintedwolf.database_python, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "PYTHON_DATABASE_PROTECTED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -24,7 +24,6 @@ x-paintedwolf-scenarios:
     vars:
       tool: python
       database_python: true
-      database_namespace: '"$db"'
       database_visible: ['"$db/app.db"']
     expect_contains:
       - '"$db/app.db"'

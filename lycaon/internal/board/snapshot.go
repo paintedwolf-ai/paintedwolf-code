@@ -109,9 +109,6 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if level == "" {
-		level = api.BoardDetailLevelCompact
-	}
 	sessionID = strings.TrimSpace(sessionID)
 
 	var tasks []api.WorkerTask
