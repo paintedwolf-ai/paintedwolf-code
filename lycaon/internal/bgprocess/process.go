@@ -33,6 +33,11 @@ type Process struct {
 	silent    bool
 	continued bool // The foreground program handed execution to a job.
 	run       processruns.Run
+	// endMu is held while the job's final output and then its ended record are
+	// published. ended turns true between the two; hasExit is already true when
+	// the program exits.
+	endMu sync.Mutex
+	ended bool
 
 	processRuntimeState
 	processIOState
