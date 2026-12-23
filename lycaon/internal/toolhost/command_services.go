@@ -25,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
-	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -255,11 +254,9 @@ type ProgramServices struct {
 	Clock commandprogram.Clock
 	// GitStartSSH starts the managed Git SSH service; nil uses gitexec.StartAgentSSH.
 	GitStartSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
-	// ScratchExport settles pending parked/backgrounded verify save_as exports across restart.
-	ScratchExport         *scratchexport.Service
-	VerifyOrigin          scratchexport.VerifyOriginLookup
-	ScratchExportDirs     func(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error)
-	AuthorizeScratchWrite func(ctx context.Context, sessionID string, dest scratch.Destination) error
+	// PendingVerify saves the result of a verify call that ends parked or in
+	// the background, also after a restart.
+	PendingVerify scratchexport.PendingVerifyCoordinator
 }
 
 func (r *CommandServices) programs() *command.ProgramRuntime {
@@ -290,10 +287,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 		r.verifyTool.MatchingChild = receipts.MatchingChild
 	}
 	programs.ExternalHidden = services.ExternalHidden
-	programs.ScratchExport = services.ScratchExport
-	programs.VerifyOrigin = services.VerifyOrigin
-	programs.ScratchExportDirs = services.ScratchExportDirs
-	programs.AuthorizeScratchWrite = services.AuthorizeScratchWrite
+	programs.PendingVerify = services.PendingVerify
 	programs.Clock = services.Clock
 	r.owners.startSSH = services.GitStartSSH
 	if programs.Executor != nil {

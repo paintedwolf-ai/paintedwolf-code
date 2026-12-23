@@ -97,10 +97,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	defer o.mu.Unlock()
 	child.mu.Lock()
 	defer child.mu.Unlock()
-	for _, edit := range child.FileEdits {
-		o.RecordFileEdit(edit)
-	}
-	o.FileEdits, o.FileEditsOmitted = o.omittedFileEdits.Merge(o.FileEdits, o.FileEditsOmitted, &child.omittedFileEdits, child.FileEditsOmitted)
+	o.MergeFileEdits(&child.Log)
 	if context := child.SourceContext; context != nil {
 		for _, target := range context.Locations {
 			o.recordSourceLocation(target)
@@ -183,9 +180,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	// A parked or promoted program can still change the same paths.
 	// Publish durable effects, never optional advice about a partial chain.
 	o.DiscardSourceWrites()
-	taken.FileEdits, o.FileEdits = o.FileEdits, nil
-	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
-	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
+	taken.Log = o.TakeFileEdits()
 	taken.SourceContext, o.SourceContext = o.SourceContext, nil
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
 	taken.ChangedFiles = o.ChangedFiles

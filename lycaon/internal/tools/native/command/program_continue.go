@@ -271,13 +271,9 @@ func pendingVerifyCoordinator(r *ProgramRuntime) scratchexport.PendingVerifyCoor
 	if r == nil {
 		return scratchexport.PendingVerifyCoordinator{}
 	}
-	return scratchexport.PendingVerifyCoordinator{
-		Service:        r.ScratchExport,
-		OriginLookup:   r.VerifyOrigin,
-		SessionDirs:    r.ScratchExportDirs,
-		AuthorizeWrite: r.AuthorizeScratchWrite,
-		WithSurface:    toolpolicy.ReplaceCoordinatorSurface,
-	}
+	coordinator := r.PendingVerify
+	coordinator.WithSurface = toolpolicy.ReplaceCoordinatorSurface
+	return coordinator
 }
 
 func persistPendingVerify(ctx context.Context, r *ProgramRuntime, run *programRun) error {

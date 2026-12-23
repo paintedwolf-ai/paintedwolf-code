@@ -2,10 +2,7 @@ package app
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
@@ -33,7 +30,6 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
-	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -429,10 +425,17 @@ func (b *serveBuilder) wireMCP() error {
 				Provenance: b.storage.Sessions.Evidence, SourceObserver: b.storage.Sessions.Evidence,
 				SourceRuns: b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
 				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
-				ScratchExport:         b.sessions.Manager.ToolContext.ScratchExport(),
-				VerifyOrigin:          invocation.NewReceiptOriginReader(b.storage.Database),
-				ScratchExportDirs:     b.existingScratchExportDirectories,
-				AuthorizeScratchWrite: b.authorizeScratchWrite,
+				PendingVerify: scratchexport.PendingVerifyCoordinator{
+					Service:      b.sessions.Manager.ToolContext.ScratchExport(),
+					OriginLookup: invocation.NewReceiptOriginReader(b.storage.Database),
+					// Both read owners that later wiring steps set.
+					SessionDirs: func(ctx context.Context, sessionID string) (string, string, bool, error) {
+						return b.sessionFiles().scratchExportDirectories(ctx, sessionID)
+					},
+					AuthorizeWrite: func(ctx context.Context, sessionID string, dest scratch.Destination) error {
+						return b.scratchWrites().authorize(ctx, sessionID, dest)
+					},
+				},
 			}); err != nil {
 				return err
 			}
@@ -550,66 +553,4 @@ func (a derivedCommandWatchAdapter) ReconcileShellJoin(ctx context.Context, tc t
 	}
 	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
 	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
-}
-
-// authorizeScratchWrite enforces verified root authority (via
-// ResolveEffectiveMode), destination validity, and worker write restrictions
-// without calling ToolContext.Build or provisioning session directories.
-func (b *serveBuilder) authorizeScratchWrite(ctx context.Context, sessionID string, dest scratch.Destination) error {
-	var policy toolpolicy.Engine
-	if b != nil && b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Coordinator != nil && b.sessions.Manager.Coordinator.Guards != nil {
-		policy = b.sessions.Manager.Coordinator.Guards.Policy()
-	}
-	return b.authorizeScratchWriteWithPolicy(ctx, sessionID, dest, policy)
-}
-
-func (b *serveBuilder) authorizeScratchWriteWithPolicy(ctx context.Context, sessionID string, dest scratch.Destination, policy toolpolicy.Engine) error {
-	if _, err := scratch.NormalizeDestination(dest.RelPath); err != nil {
-		return err
-	}
-	if b == nil || b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
-		return scratchexport.ErrWriteNotAuthorized
-	}
-	rootAuth, err := b.storage.Sessions.ResolveEffectiveMode(ctx, sessionID)
-	if err != nil || rootAuth.RootSessionID == "" || rootAuth.Mode != wire.SessionModeAgent {
-		return scratchexport.ErrWriteNotAuthorized
-	}
-	sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
-	if err != nil || sess == nil {
-		return scratchexport.ErrWriteNotAuthorized
-	}
-	profileID := prompts.CoordinatorProfileID
-	if sess.IsWorkerChild() {
-		resolved, pErr := prompts.ToolProfileForAgent(sess.AgentType)
-		if pErr != nil {
-			return scratchexport.ErrWriteNotAuthorized
-		}
-		profileID = resolved
-	}
-	if !toolpolicy.IsScratchWriteAllowed(ctx, policy, sess, profileID) {
-		return scratchexport.ErrWriteNotAuthorized
-	}
-	if sess.IsWorkerChild() {
-		if !toolpolicy.IsOperationVisible(ctx, policy, sess, "write") {
-			return scratchexport.ErrWriteNotAuthorized
-		}
-		if b.storage.Database == nil {
-			return scratchexport.ErrWriteNotAuthorized
-		}
-		job, jobErr := db.New(b.storage.Database).GetLatestWorkerJobByChildSession(ctx, sql.NullString{String: sessionID, Valid: true})
-		if jobErr != nil || strings.TrimSpace(job.ID) == "" || !job.ScopeJson.Valid || strings.TrimSpace(job.ScopeJson.String) == "" {
-			return scratchexport.ErrWriteNotAuthorized
-		}
-		var scope wire.TaskScope
-		if unmarshalErr := json.Unmarshal([]byte(job.ScopeJson.String), &scope); unmarshalErr != nil || !scope.Normalized().IsWrite() {
-			return scratchexport.ErrWriteNotAuthorized
-		}
-		if b.workerRuntime != nil && b.workerRuntime.Queue != nil {
-			task, found, taskErr := b.workerRuntime.Queue.ReadTask(ctx, job.ID)
-			if taskErr != nil || !found || task == nil || !task.EffectiveScope().IsWrite() {
-				return scratchexport.ErrWriteNotAuthorized
-			}
-		}
-	}
-	return nil
 }

@@ -355,14 +355,14 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	parking := &testVerifyParking{}
 	f.Runtime.Parking = parking
 	f.Runtime.ParkThreshold = 15 * time.Millisecond
-	f.Runtime.ScratchExport = svc
-	f.Runtime.ScratchExportDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
+	f.Runtime.PendingVerify.Service = svc
+	f.Runtime.PendingVerify.SessionDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
 		if sessionID == f.Session {
 			return scratchDir, metaDir, true, nil
 		}
 		return "", "", false, nil
 	}
-	f.Runtime.AuthorizeScratchWrite = func(_ context.Context, sessionID string, _ scratch.Destination) error {
+	f.Runtime.PendingVerify.AuthorizeWrite = func(_ context.Context, sessionID string, _ scratch.Destination) error {
 		if sessionID != f.Session || !authAllowed.Load() {
 			return scratchexport.ErrWriteNotAuthorized
 		}
@@ -608,14 +608,14 @@ func assertBackgroundVerifySettlement(t *testing.T, occupyWhileRunning bool) {
 	scratchDir := t.TempDir()
 	metaDir := t.TempDir()
 	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), fixedMetaOutcomes(t.TempDir()))
-	f.Runtime.ScratchExport = exportSvc
-	f.Runtime.ScratchExportDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
+	f.Runtime.PendingVerify.Service = exportSvc
+	f.Runtime.PendingVerify.SessionDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
 		if sessionID == f.Session {
 			return scratchDir, metaDir, true, nil
 		}
 		return "", "", false, nil
 	}
-	f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratch.Destination) error { return nil }
+	f.Runtime.PendingVerify.AuthorizeWrite = func(context.Context, string, scratch.Destination) error { return nil }
 
 	verifyTool := &native.VerifyTool{Programs: f.Runtime}
 	testutil.FailErr(t, "register verify", f.Runtime.Registry.Register("verify", verifyTool.Run))
@@ -734,14 +734,14 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	scratchDir := t.TempDir()
 	metaDir := t.TempDir()
 	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), fixedMetaOutcomes(t.TempDir()))
-	f.Runtime.ScratchExport = exportSvc
-	f.Runtime.ScratchExportDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
+	f.Runtime.PendingVerify.Service = exportSvc
+	f.Runtime.PendingVerify.SessionDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
 		if sessionID == f.Session {
 			return scratchDir, metaDir, true, nil
 		}
 		return "", "", false, nil
 	}
-	f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratch.Destination) error { return nil }
+	f.Runtime.PendingVerify.AuthorizeWrite = func(context.Context, string, scratch.Destination) error { return nil }
 
 	verifyContract, ok := toolcontract.Lookup("verify")
 	if !ok {
@@ -775,8 +775,8 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	coord := scratchexport.PendingVerifyCoordinator{
 		Service:        exportSvc,
 		OriginLookup:   invocation.NewReceiptOriginReader(f.Database),
-		SessionDirs:    f.Runtime.ScratchExportDirs,
-		AuthorizeWrite: f.Runtime.AuthorizeScratchWrite,
+		SessionDirs:    f.Runtime.PendingVerify.SessionDirs,
+		AuthorizeWrite: f.Runtime.PendingVerify.AuthorizeWrite,
 	}
 	testutil.FailErr(t, "PersistPending with small ceiling", coord.PersistPending(ctx, scratchexport.PersistPendingRequest{
 		SessionID:    f.Session,
@@ -879,14 +879,14 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 		f.Runtime.Parking = parker
 
 		exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), fixedMetaOutcomes(t.TempDir()))
-		f.Runtime.ScratchExport = exportSvc
-		f.Runtime.ScratchExportDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
+		f.Runtime.PendingVerify.Service = exportSvc
+		f.Runtime.PendingVerify.SessionDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
 			if sessionID == f.Session {
 				return scratchDir, metaDir, true, nil
 			}
 			return "", "", false, nil
 		}
-		f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratch.Destination) error { return nil }
+		f.Runtime.PendingVerify.AuthorizeWrite = func(context.Context, string, scratch.Destination) error { return nil }
 
 		verifyTool := &native.VerifyTool{Programs: f.Runtime}
 		testutil.FailErr(t, "register verify", f.Runtime.Registry.Register("verify", verifyTool.Run))

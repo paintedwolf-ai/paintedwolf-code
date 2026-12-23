@@ -97,19 +97,19 @@ Calls in one response run together only as their `batch_policy` allows: `serial`
 
 ## Long-running work
 
-Programs and repository walks return handles after a bounded foreground wait.
+Programs return handles after a bounded foreground wait.
 
-- **Command jobs.** A `running` program continues in order without replay. `command_output` reads retained output by handle and cursor (initially zero); continue from `next_cursor`. `command_stop` requests cancellation of the program and its jobs, limited to host-launched processes. Check `running` separately from `stop_requested`.
+- **Command jobs.** A `running` program continues in order without replay. `command_output` reads retained output from a cursor. `command_stop` requests cancellation of the program and its jobs, limited to host-launched processes. Check `running` separately from `stop_requested`.
 - **Held calls.** Only read-only tools under `detach_after_budget` can return `{"running": true, "handle": "held-1", "tool": "<tool>", "waited_ms": 30000}`. Effects settle within their turn. `held_result` reads outcomes. `held_stop` or restart ends the call.
 - **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable, idempotent lease. Restart interrupts them without replay. `watch` registers alternatives while work continues. Delivered matches earn citable `watch_match#N` receipts. One-shot timers select the earliest alternative. Delays must end before expiry. Local timers use the first repeated minute or first valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and consider only the newest instant for catch-up within one period or 24 hours, whichever is shorter.
 
 ### Interactive exec (PTY)
 
-`command` with `terminal_capture` runs one process in a sealed PTY and returns its settled screen. Approval and evidence refer to the same action. Terminal tools support input and successive states. New authority requires a new process.
+`command` with `terminal_capture` runs one process in a sealed PTY and returns its settled screen. Terminal tools hold a PTY for input or several states. New authority requires a new process.
 
-`terminal_read` reads output since the last read of `terminal_open`’s `id`. For jobs and terminals, `output_path` names a virtual directory. When available, `shell_output_path` provides a quoted `command` operand. File reads preserve cursors.
+`terminal_read` returns output since the last read. The files under a job's or terminal's `output_path` can be read without moving a cursor; `shell_output_path` is its quoted `command` operand.
 
-While a job or terminal is still running, the bundled secret detector can withhold up to the most recent 64 KiB of unconfirmed output from live files under `output_path` (including the entire live file for short output) until enough subsequent output arrives or the process exits and finalizes the view. Producer activity (`status.json` cursor/held fields and `output_idle` waits) tracks raw output independently, and the stateful on-demand readers (`command_output`, `terminal_read`) screen and return retained output directly without waiting for finalization.
+While the process runs, secret screening can withhold the last 64 KiB of those files. `command_output`, `terminal_read` and `output_idle` do not wait for it.
 
 ## Evidence and provenance
 
@@ -121,7 +121,7 @@ Tool classes live in `native-tools.yaml`'s `tool_classes`, compiled into `intern
 
 ### Source provenance
 
-Turn briefs, read receipts, edit rejects and `source_history` report ledger actors (`you`, `agent`, `user`, `external`, `mixed`, `unknown`). For untracked paths or failed lookups, report that no record is available. Absence cannot establish that a file is unchanged. `restore_version` writes a retained version forward.
+Turn briefs, read receipts, edit rejects and `source_history` report ledger actors (`you`, `agent`, `user`, `external`, `mixed`, `unknown`). A failed lookup or untracked path means no record, never unchanged. `restore_version` writes a retained version forward.
 
 ### Recall
 

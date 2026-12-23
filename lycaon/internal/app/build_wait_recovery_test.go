@@ -351,7 +351,7 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 		t.Fatalf("materialized retained bytes = %q, want %q", string(materialized), retainedBody)
 	}
 
-	// programOutputDirectory and listSessionIDs fail closed on missing dependencies.
+	// programOutputDirectory and sessionIDs fail closed on missing dependencies.
 	if _, err := (&serveBuilder{}).programOutputDirectory(t.Context(), "sess-sink"); err == nil {
 		t.Fatal("expected error when session store is unavailable")
 	}
@@ -361,12 +361,12 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 	if _, err := noExecBuilder.programOutputDirectory(t.Context(), "sess-sink"); err == nil {
 		t.Fatal("expected error when session execution manager is unavailable")
 	}
-	if ids, err := (&serveBuilder{}).listSessionIDs(t.Context()); err != nil || len(ids) != 0 {
-		t.Fatalf("nil-db listSessionIDs = (%v, %v), want empty/nil", ids, err)
+	if ids, err := (sessionFiles{}).sessionIDs(t.Context()); err != nil || len(ids) != 0 {
+		t.Fatalf("nil-db sessionIDs = (%v, %v), want empty/nil", ids, err)
 	}
 	closedDB := testdbfixture.Open(t, filepath.Join(t.TempDir(), "closed.db"))
 	testutil.FailErr(t, "close db", closedDB.Close())
-	if _, err := (&serveBuilder{storage: persistence.Runtime{Database: closedDB}}).listSessionIDs(t.Context()); err == nil {
+	if _, err := (sessionFiles{database: closedDB}).sessionIDs(t.Context()); err == nil {
 		t.Fatal("expected error listing sessions from closed database")
 	}
 }
@@ -546,6 +546,12 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 	}
 }
 
+func withPolicy(b *serveBuilder, policy toolpolicy.Engine) scratchWriteAuthority {
+	authority := b.scratchWrites()
+	authority.policy = policy
+	return authority
+}
+
 type stubAppWritePolicy struct {
 	writeVisible bool
 }
@@ -615,49 +621,49 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	testutil.FailErr(t, "normalize dest", err)
 
 	// 1. Invalid destination rejected.
-	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-agent", scratch.Destination{RelPath: "../escape.json"}, policy); err == nil {
+	if err := withPolicy(b, policy).authorize(ctx, "sess-agent", scratch.Destination{RelPath: "../escape.json"}); err == nil {
 		t.Fatal("expected invalid destination rejection")
 	}
 	// 2. Ask-mode root session denied.
-	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-ask", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	if err := withPolicy(b, policy).authorize(ctx, "sess-ask", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("ask-mode err = %v, want ErrWriteNotAuthorized", err)
 	}
 	// 3. Worker whose own row says Agent AND write is visible, BUT effective root
 	// is Ask -> MUST BE DENIED via ResolveEffectiveMode!
-	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-under-ask", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-under-ask", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker under ask root err = %v, want ErrWriteNotAuthorized", err)
 	}
 	// 4. Worker under Agent root with visible write, BUT real read-only worker_jobs
 	// scope -> MUST BE DENIED!
-	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-ro-scope", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-ro-scope", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("read-only worker scope with visible write err = %v, want ErrWriteNotAuthorized", err)
 	}
 	// 5. Worker under Agent root with missing worker_jobs row (failed lookup) -> DENIED!
-	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-missing-job", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-missing-job", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker with missing job row err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 6. Worker with unwired policy via b.authorizeScratchWrite fails closed!
-	if err := b.authorizeScratchWrite(ctx, "sess-worker-rw-scope", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	// 6. Worker with unwired policy fails closed!
+	if err := b.scratchWrites().authorize(ctx, "sess-worker-rw-scope", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker with unwired policy err = %v, want ErrWriteNotAuthorized", err)
 	}
 	// 7. Worker under Agent root with real writable scope -> ALLOWED!
-	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-rw-scope", validDest, policy); err != nil {
+	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-rw-scope", validDest); err != nil {
 		t.Fatalf("writable worker scope denied: %v", err)
 	}
 	// 8. Coordinator with unwired (nil) policy fails closed; with wired writable policy -> ALLOWED!
-	if err := b.authorizeScratchWrite(ctx, "sess-agent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	if err := b.scratchWrites().authorize(ctx, "sess-agent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("coordinator with unwired policy err = %v, want ErrWriteNotAuthorized", err)
 	}
-	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-agent", validDest, policy); err != nil {
+	if err := withPolicy(b, policy).authorize(ctx, "sess-agent", validDest); err != nil {
 		t.Fatalf("writable agent session denied: %v", err)
 	}
 	// 9. Unavailable authority (missing session) fails closed AND creates ZERO
 	// scratch directories under stateRoot!
-	if err := b.authorizeScratchWrite(ctx, "sess-nonexistent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	if err := b.scratchWrites().authorize(ctx, "sess-nonexistent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("missing session err = %v, want ErrWriteNotAuthorized", err)
 	}
 	if _, statErr := os.Stat(enginepaths.ScratchRootUnder(stateRoot)); !errors.Is(statErr, fs.ErrNotExist) {
-		t.Fatalf("authorizeScratchWrite must not provision scratch directories: %v", statErr)
+		t.Fatalf("authorize must not provision scratch directories: %v", statErr)
 	}
 }
 
@@ -702,14 +708,14 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 	testutil.FailErr(t, "normalize dest", err)
 
 	routingCtx := toolpolicy.WithCoordinatorSurface(ctx, "implement_routing")
-	if err := b.authorizeScratchWriteWithPolicy(routingCtx, "sess-coord", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	if err := withPolicy(b, policy).authorize(routingCtx, "sess-coord", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("coordinator implement_routing err = %v, want ErrWriteNotAuthorized", err)
 	}
-	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-coord", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	if err := withPolicy(b, policy).authorize(ctx, "sess-coord", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("coordinator without captured surface err = %v, want ErrWriteNotAuthorized", err)
 	}
 	investigateCtx := toolpolicy.WithCoordinatorSurface(ctx, "implement_investigate")
-	testutil.FailErr(t, "coordinator implement_investigate must be allowed", b.authorizeScratchWriteWithPolicy(investigateCtx, "sess-coord", validDest, policy))
+	testutil.FailErr(t, "coordinator implement_investigate must be allowed", withPolicy(b, policy).authorize(investigateCtx, "sess-coord", validDest))
 
 	// Successful coordinator publication through Preflight + Publish with captured surface.
 	coordScratch := t.TempDir()
@@ -723,7 +729,7 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 			SessionScratchExportMetaDir: coordMeta,
 			ScratchExport:               coordSvc,
 			AuthorizeScratchWrite: func(authCtx context.Context, d scratch.Destination) error {
-				return b.authorizeScratchWriteWithPolicy(authCtx, "sess-coord", d, policy)
+				return withPolicy(b, policy).authorize(authCtx, "sess-coord", d)
 			},
 		},
 	}
@@ -749,10 +755,10 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 		t.Fatalf("unexpected published path: %+v", pubRes)
 	}
 
-	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-explorer", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-explorer", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("explore_readonly worker even with write job scope err = %v, want ErrWriteNotAuthorized", err)
 	}
-	testutil.FailErr(t, "implement worker with write job scope must be allowed", b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-impl", validDest, policy))
+	testutil.FailErr(t, "implement worker with write job scope must be allowed", withPolicy(b, policy).authorize(ctx, "sess-worker-impl", validDest))
 
 	// Stale save_as preflight on both implement_routing coordinator and explore_readonly worker
 	// refuses with SCRATCH_EXPORT_WRITE_DENIED, zero producer calls, and zero published files.
@@ -777,7 +783,7 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 					SessionScratchExportMetaDir: metaDir,
 					ScratchExport:               svc,
 					AuthorizeScratchWrite: func(authCtx context.Context, d scratch.Destination) error {
-						return b.authorizeScratchWriteWithPolicy(authCtx, tcCase.sessionID, d, policy)
+						return withPolicy(b, policy).authorize(authCtx, tcCase.sessionID, d)
 					},
 				},
 			}
@@ -824,7 +830,7 @@ func assertPendingVerifyAmbientSurfaceIsolation(t *testing.T, ctx context.Contex
 					return sDir, mDir, true, nil
 				},
 				AuthorizeWrite: func(authCtx context.Context, sessionID string, d scratch.Destination) error {
-					return b.authorizeScratchWriteWithPolicy(authCtx, sessionID, d, policy)
+					return withPolicy(b, policy).authorize(authCtx, sessionID, d)
 				},
 				WithSurface: toolpolicy.ReplaceCoordinatorSurface,
 			}

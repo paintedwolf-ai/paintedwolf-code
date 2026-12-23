@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -15,7 +16,7 @@ func TestMergeChildComposesFileEdits(t *testing.T) {
 	text := func(value string) *string { return &value }
 	parent := &tools.ToolInvocationOut{}
 	parent.RecordFileEdit(api.FileEditSnapshot{RootID: "r1", Path: "a.go", Before: text("2"), After: "3"})
-	child := &tools.ToolInvocationOut{FileEditsOmitted: 2}
+	child := &tools.ToolInvocationOut{Log: fileedit.Log{FileEditsOmitted: 2}}
 	child.RecordFileEdit(api.FileEditSnapshot{RootID: "r1", Path: "a.go", Before: text("1"), After: "2"})
 	for i := range api.MaxFileEdits {
 		child.RecordFileEdit(api.FileEditSnapshot{RootID: "r1", Path: fmt.Sprintf("%d.go", i), After: "x"})

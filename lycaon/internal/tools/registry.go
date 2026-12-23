@@ -94,11 +94,8 @@ type ToolInvocationOut struct {
 	WorkerReport     *api.WorkerReportAcceptance
 	Completion       *api.ToolCompletion
 	OverlayPromotion *api.OverlayPromotion
-	// FileEdits holds the call's text changes, one per file.
-	FileEdits []api.FileEditSnapshot
-	// FileEditsOmitted counts text changes past the bounds of FileEdits.
-	FileEditsOmitted       int
-	omittedFileEdits       fileedit.Omitted
+	// Log holds the call's text changes.
+	fileedit.Log
 	sourceWritesIncomplete bool
 	sourceWriteBytes       int
 	Visual                 *VisualCapture

@@ -1,4 +1,4 @@
-package promptloop_test
+package hostfacts
 
 import (
 	"bytes"

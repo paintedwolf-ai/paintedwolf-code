@@ -73,11 +73,11 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	t.Helper()
 	out := &tools.ToolInvocationOut{}
 	value := reflect.ValueOf(out).Elem()
-	for i := range value.NumField() {
-		field, info := value.Field(i), value.Type().Field(i)
-		if !info.IsExported() {
+	for _, info := range reflect.VisibleFields(value.Type()) {
+		if !info.IsExported() || info.Anonymous {
 			continue
 		}
+		field := value.FieldByIndex(info.Index)
 		switch field.Kind() {
 		case reflect.Pointer:
 			field.Set(reflect.New(field.Type().Elem()))
@@ -112,9 +112,8 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 func TestToolInvocationOutFieldsEachHaveOneMergeRule(t *testing.T) {
 	outType := reflect.TypeFor[tools.ToolInvocationOut]()
 	exported := map[string]bool{}
-	for i := range outType.NumField() {
-		field := outType.Field(i)
-		if !field.IsExported() {
+	for _, field := range reflect.VisibleFields(outType) {
+		if !field.IsExported() || field.Anonymous {
 			continue
 		}
 		exported[field.Name] = true
