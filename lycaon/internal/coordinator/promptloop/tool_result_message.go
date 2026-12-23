@@ -319,7 +319,7 @@ func (l *toolInvocations) publishOutputViewForSpill(
 	if !overlayPromote && tooloutput.IsStructuredToolJSON(out.Preview) {
 		injected := tooloutput.InjectOutputView(out.Preview, tooloutput.OutputViewMetadata{
 			OutputPath:     published.OutputPath,
-			Representation: published.Representation,
+			Representation: string(published.Representation),
 			Complete:       published.Complete,
 			RetainedBytes:  published.RetainedBytes,
 			OriginalBytes:  published.OriginalBytes,
