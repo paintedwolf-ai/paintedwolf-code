@@ -1,0 +1,235 @@
+package worker
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func (f *settlementFixture) startReadRound(t *testing.T) {
+	t.Helper()
+	_ = f.seedAndClaim(t, api.WorkerTask{
+		ID:    "job-1",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}, nil)
+}
+
+func (f *settlementFixture) instruct(t *testing.T, opID, body string) int64 {
+	t.Helper()
+	rec, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: opID}, f.worker.WorkerID, workerrecords.MessageSpec{Body: body})
+	testutil.FailErr(t, "append "+opID, err)
+	return rec.Seq
+}
+
+func (f *settlementFixture) requestStop(t *testing.T) {
+	t.Helper()
+	_, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+	testutil.FailErr(t, "request stop", err)
+}
+
+func (f *settlementFixture) fence(t *testing.T) {
+	t.Helper()
+	_, err := f.q.RequestCancellation(t.Context(), "job-1")
+	testutil.FailErr(t, "request cancellation", err)
+}
+
+func (f *settlementFixture) settleStopped(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", &api.WorkerResult{
+		Status:     string(api.WorkerStatusCanceled),
+		Provenance: api.WorkerResultProvenanceStopped,
+	}))
+}
+
+// assertStopRecordedAt reports whether a stop is in force and which message
+// sequence it was given at.
+func (f *settlementFixture) assertStopRecordedAt(t *testing.T, wantSeq int64) {
+	t.Helper()
+	w, err := db.New(f.db).GetWorker(t.Context(), f.worker.WorkerID)
+	testutil.FailErr(t, "worker", err)
+	if !w.StopRequestedAt.Valid || !w.StopRequestedSeq.Valid || w.StopRequestedSeq.Int64 != wantSeq {
+		t.Fatalf("stop = (at=%v seq=%v), want one recorded at seq %d", w.StopRequestedAt, w.StopRequestedSeq, wantSeq)
+	}
+}
+
+func (f *settlementFixture) assertOutstanding(t *testing.T, want ...int64) {
+	t.Helper()
+	out, err := f.records.ListOutstanding(t.Context(), f.child, f.worker.WorkerID, workerrecords.OutstandingOptions{
+		Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes,
+	})
+	testutil.FailErr(t, "outstanding", err)
+	got := make([]int64, 0, len(out.Messages))
+	for _, m := range out.Messages {
+		got = append(got, m.Seq)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("outstanding = %v, want %v", got, want)
+	}
+}
+
+// assertInstructionRound checks that the stopped round was followed by exactly
+// one round, opened by the given instructions, and that the stop is cleared.
+func (f *settlementFixture) assertInstructionRound(t *testing.T, wantOpening ...int64) {
+	t.Helper()
+	rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+	testutil.FailErr(t, "rounds", err)
+	wantJob := NextRoundJobID("job-1")
+	if len(rounds) != 2 || rounds[0].NextRound != 2 || rounds[0].NextRefused != "" ||
+		rounds[1].JobID != wantJob || rounds[1].StartedBy != api.WorkerRoundStartedByInstruction {
+		t.Fatalf("rounds = %+v, want round 1 next=2 and round 2 job=%s started_by=instruction", rounds, wantJob)
+	}
+	w, err := db.New(f.db).GetWorker(t.Context(), f.worker.WorkerID)
+	testutil.FailErr(t, "worker", err)
+	if w.StopRequestedAt.Valid || w.StopRequestedSeq.Valid {
+		t.Fatalf("stop not cleared by round 2: at=%v seq=%v", w.StopRequestedAt, w.StopRequestedSeq)
+	}
+	frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
+	testutil.FailErr(t, "round 2 frame", err)
+	got := make([]int64, 0, len(frame.Instructions))
+	for _, m := range frame.Instructions {
+		got = append(got, m.Seq)
+	}
+	if !ok || frame.Ordinal != 2 || !slices.Equal(got, wantOpening) {
+		t.Fatalf("round %d opening = %v (ok=%v), want round 2 %v", frame.Ordinal, got, ok, wantOpening)
+	}
+	startedBy, admitted, err := f.records.SettlementRoundStartedBy(t.Context(), wantJob)
+	testutil.FailErr(t, "settlement started by", err)
+	if !admitted || startedBy != api.WorkerRoundStartedByInstruction {
+		t.Fatalf("SettlementRoundStartedBy = (%q, %v), want (instruction, true)", startedBy, admitted)
+	}
+}
+
+func (f *settlementFixture) assertNoNextRound(t *testing.T, wantRefused api.WorkerRoundNextRefused) {
+	t.Helper()
+	rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+	testutil.FailErr(t, "rounds", err)
+	if len(rounds) != 1 || rounds[0].NextRound != 0 || rounds[0].NextRefused != wantRefused {
+		t.Fatalf("rounds = %+v, want one round with next_refused=%q", rounds, wantRefused)
+	}
+}
+
+// An instruction sent after a stop starts one round when the stopped round
+// settles, on every path that settles a canceled round, and clears the stop.
+func TestInstructionAfterStopStartsOneRound(t *testing.T) {
+	t.Run("running_round", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		f.startReadRound(t)
+		before := f.instruct(t, "before-stop", "earlier waiting instruction")
+		f.requestStop(t)
+		f.fence(t)
+		after := f.instruct(t, "after-stop", "stop that and do this")
+
+		// The stop stays recorded until settlement admits the round.
+		f.assertStopRecordedAt(t, before)
+		f.settleStopped(t)
+		f.assertInstructionRound(t, before, after)
+
+		testutil.FailErr(t, "repeat finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
+		f.assertInstructionRound(t, before, after)
+	})
+
+	t.Run("pending_round_stopped_at_once", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		_, err := f.q.Enqueue(t.Context(), api.WorkerTask{
+			ID:              "job-1",
+			ProjectID:       testdbseed.DefaultProjectID,
+			ParentSessionID: f.coord.SessionID,
+			ChildSessionID:  f.child.SessionID,
+			AgentType:       "repo-researcher",
+			Prompt:          "initial work",
+			Brief:           "Inspect parser",
+			ExecutionTarget: api.ExecutionTargetLocal,
+			Scope:           &api.TaskScope{Mode: api.TaskScopeModeRead},
+		})
+		testutil.FailErr(t, "enqueue job-1", err)
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-1"}, f.worker.WorkerID, workerrecords.RoundSpec{
+			JobID: "job-1", StartedBy: api.WorkerRoundStartedByDispatch, ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "admit round 1", err)
+		f.requestStop(t)
+		after := f.instruct(t, "after-stop", "redirect immediately")
+
+		testutil.FailErr(t, "immediate cancel", f.q.Cancel(t.Context(), "job-1", nil))
+		f.assertInstructionRound(t, after)
+	})
+
+	t.Run("host_fences_the_job_again", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		f.startReadRound(t)
+		f.requestStop(t)
+		after := f.instruct(t, "after-stop", "stop that and do this")
+		f.fence(t)
+		f.fence(t)
+
+		// Fencing is the host's act, so it does not move the stop past the instruction.
+		f.assertStopRecordedAt(t, 0)
+		f.settleStopped(t)
+		f.assertInstructionRound(t, after)
+	})
+}
+
+// Without a showable instruction sent after the latest stop, or with the round
+// refused, the stopped round is followed by nothing and the stop stays.
+func TestStoppedWorkerStaysStopped(t *testing.T) {
+	t.Run("instruction_was_already_waiting", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		f.startReadRound(t)
+		before := f.instruct(t, "before-stop", "sent before stop")
+		f.requestStop(t)
+		f.fence(t)
+		testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
+
+		f.assertNoNextRound(t, "")
+		f.assertStopRecordedAt(t, before)
+		f.assertOutstanding(t, before)
+	})
+
+	t.Run("instruction_cannot_be_shown", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		f.startReadRound(t)
+		f.requestStop(t)
+		f.fence(t)
+		after := f.instruct(t, "after-stop", "screened after stop")
+		testutil.FailErr(t, "block instruction", f.records.RecordBlock(t.Context(), f.child, f.worker.WorkerID, after, workerrecords.BlockReasonScreened))
+		testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
+
+		f.assertNoNextRound(t, "")
+		f.assertStopRecordedAt(t, 0)
+	})
+
+	t.Run("coordinator_stopped_again_after_the_instruction", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		f.startReadRound(t)
+		f.requestStop(t)
+		f.fence(t)
+		between := f.instruct(t, "between-stops", "do this instead")
+		f.requestStop(t)
+		f.settleStopped(t)
+
+		f.assertNoNextRound(t, "")
+		f.assertStopRecordedAt(t, between)
+		f.assertOutstanding(t, between)
+	})
+
+	t.Run("next_round_refused", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+			return api.WorkerRoundNextRefusedSpendLimit, nil
+		}
+		f.startReadRound(t)
+		f.requestStop(t)
+		f.fence(t)
+		after := f.instruct(t, "after-stop", "new direction")
+		testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
+
+		f.assertNoNextRound(t, api.WorkerRoundNextRefusedSpendLimit)
+		f.assertStopRecordedAt(t, 0)
+		f.assertOutstanding(t, after)
+	})
+}
