@@ -1332,25 +1332,22 @@ type PersonActions struct {
 }
 
 type ProcessRuns struct {
-	Handle         string         `json:"handle"`
-	Attempt        int64          `json:"attempt"`
-	SessionID      string         `json:"session_id"`
-	Incarnation    string         `json:"incarnation"`
-	Kind           string         `json:"kind"`
-	Mode           sql.NullString `json:"mode"`
-	Command        string         `json:"command"`
-	StartedAt      string         `json:"started_at"`
-	Phase          string         `json:"phase"`
-	EndedAt        sql.NullString `json:"ended_at"`
-	Outcome        sql.NullString `json:"outcome"`
-	SubState       sql.NullString `json:"sub_state"`
-	Reason         sql.NullString `json:"reason"`
-	Failure        sql.NullString `json:"failure"`
-	Tool           sql.NullString `json:"tool"`
-	RejectionCodes sql.NullString `json:"rejection_codes"`
-	ExitCode       sql.NullInt64  `json:"exit_code"`
-	Signal         sql.NullString `json:"signal"`
-	Refusals       int64          `json:"refusals"`
+	Handle      string         `json:"handle"`
+	Attempt     int64          `json:"attempt"`
+	SessionID   string         `json:"session_id"`
+	Incarnation string         `json:"incarnation"`
+	Mode        string         `json:"mode"`
+	Command     string         `json:"command"`
+	StartedAt   string         `json:"started_at"`
+	Phase       string         `json:"phase"`
+	EndedAt     sql.NullString `json:"ended_at"`
+	Outcome     sql.NullString `json:"outcome"`
+	SubState    sql.NullString `json:"sub_state"`
+	Reason      sql.NullString `json:"reason"`
+	Failure     sql.NullString `json:"failure"`
+	ExitCode    sql.NullInt64  `json:"exit_code"`
+	Signal      sql.NullString `json:"signal"`
+	Refusals    int64          `json:"refusals"`
 }
 
 type ProjectPromotions struct {
