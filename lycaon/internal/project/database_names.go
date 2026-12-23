@@ -18,6 +18,8 @@ type databaseNames struct {
 	history    map[string]databaseHistory   // by session
 	namespaces map[string]map[string]string // by project, then session
 	epochs     map[string]uint64            // by root
+	// unnamed holds restored chats by project until its folders are first read.
+	unnamed map[string]map[string]struct{}
 }
 
 // advanceEpoch ends every authority issued for a root before its name or path
@@ -108,6 +110,7 @@ func (d *databaseNames) reserveLocked(project, session, name string) {
 		d.namespaces[project] = make(map[string]string)
 	}
 	d.namespaces[project][session] = name
+	delete(d.unnamed[project], session)
 }
 
 // restore reserves a stored name, or blocks the session when its recorded
@@ -123,42 +126,39 @@ func (d *databaseNames) restore(project, session, name string) {
 	d.reserveLocked(project, session, name)
 }
 
-// restoreSessions reloads every chat's history and reserves its name, even
-// when the previous process served only reads and no folder ever changed.
-func (d *databaseNames) restoreSessions(ctx context.Context, conn db.Handle, inventory func(project string) (workspace.Inventory, error)) error {
+// restoreSessions reloads every chat's history. A chat whose history records no
+// name gets one from nameChats.
+func (d *databaseNames) restoreSessions(ctx context.Context, conn db.Handle) error {
 	records, err := readDatabaseSessionHistory(ctx, conn)
 	if err != nil {
 		return err
 	}
-	projects := map[string]string{}
-	names := map[string]string{}
-	for session, record := range records {
-		if record.Blocked {
-			continue
-		}
-		name := record.Namespace
-		if name == "" {
-			name = projects[record.Project]
-		}
-		if name == "" {
-			inv, err := inventory(record.Project)
-			if err != nil {
-				record.Blocked = true
-				records[session] = record
-				continue
-			}
-			name = inv.AvailableNamespace()
-			projects[record.Project] = name
-		}
-		names[session] = name
-	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.history = records
-	for session, name := range names {
-		d.reserveLocked(records[session].Project, session, name)
+	d.unnamed = make(map[string]map[string]struct{})
+	for session, record := range records {
+		switch {
+		case record.Blocked:
+		case record.Namespace != "":
+			d.reserveLocked(record.Project, session, record.Namespace)
+		default:
+			if d.unnamed[record.Project] == nil {
+				d.unnamed[record.Project] = make(map[string]struct{})
+			}
+			d.unnamed[record.Project][session] = struct{}{}
+		}
 	}
 	return nil
+}
+
+// nameChats reserves name for the project's restored chats that have none.
+func (d *databaseNames) nameChats(project, name string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for session := range d.unnamed[project] {
+		d.reserveLocked(project, session, name)
+	}
 }
 
 func (d *databaseNames) release(ctx context.Context, conn db.Handle, session string) error {
@@ -174,6 +174,9 @@ func (d *databaseNames) release(ctx context.Context, conn db.Handle, session str
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.history, session)
+	for _, sessions := range d.unnamed {
+		delete(sessions, session)
+	}
 	for project, names := range d.namespaces {
 		delete(names, session)
 		if len(names) == 0 {

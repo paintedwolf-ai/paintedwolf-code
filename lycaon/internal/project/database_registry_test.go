@@ -249,6 +249,41 @@ func TestDatabaseInventoryLeavesOtherFolderChangesFree(t *testing.T) {
 	}
 }
 
+// A restored chat keeps its database name from the first folder change on, even
+// when the store fails while the engine starts serving it.
+func TestRestoredChatKeepsItsDatabaseNameAfterAFailedRead(t *testing.T) {
+	ctx := t.Context()
+	store := testdbfixture.Open(t, "project.db")
+	seed := project.NewSQLRegistry(store)
+	p, err := seed.Create(ctx, project.CreateParams{Roots: []project.AttachRootParams{{Path: t.TempDir(), Label: "db"}}})
+	testutil.FailErr(t, "create", err)
+	testdbseed.InsertSession(t, store, "chat", p.ID)
+	_, err = store.ExecContext(ctx, "UPDATE sessions SET scratch_name='abcdefghij' WHERE id='chat'")
+	testutil.FailErr(t, "assign name", err)
+
+	r := project.NewSQLRegistry(store)
+	testutil.FailErr(t, "restore", r.RestoreDatabaseSessions(ctx))
+	reg := r.DatabaseRegistry(workspace.Scope{Project: p.ID, Session: "abcdefghij", Actor: "reader"}, func(context.Context, *project.Project) (project.DatabaseRootView, error) {
+		return func(project.Root) (string, bool, bool) { return "scope", true, true }, nil
+	})
+	namespace := func(ctx context.Context) (string, error) {
+		var name string
+		err := reg.WithInventory(ctx, func(inv workspace.Inventory) error { name = inv.Namespace; return nil })
+		return name, err
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := namespace(stopped); !errors.Is(err, context.Canceled) {
+		t.Fatalf("failed read: %v, want the read's own error", err)
+	}
+	if _, err := r.AttachRoot(ctx, p.ID, project.AttachRootParams{Path: t.TempDir(), Label: "db_2"}); !errors.Is(err, project.ErrReservedRootLabel) {
+		t.Fatalf("a folder took the chat's name: %v", err)
+	}
+	if name, err := namespace(ctx); err != nil || name != "db_2" {
+		t.Fatalf("namespace=%q err=%v, want db_2", name, err)
+	}
+}
+
 func TestDatabaseInventoryChecksActorOncePerDelivery(t *testing.T) {
 	ctx := t.Context()
 	registry := project.NewSQLRegistry(testdbfixture.Open(t, "project.db"))
