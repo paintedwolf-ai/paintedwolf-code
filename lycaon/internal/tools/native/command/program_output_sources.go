@@ -210,7 +210,7 @@ func tagRecordDelivery(run *programRun, reference, relation, identity string) {
 	}
 	run.tc.Effects.Out.AddSourceDelivery(tools.SourceDeliveryTag{
 		Handle:   handle,
-		Coverage: relation + "/" + identity,
+		Coverage: hostmarker.FormatRecordCoverage(relation, identity),
 	})
 }
 
@@ -457,8 +457,8 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 	var emitted []tools.EmittedRecordPin
 	var existing []tools.UncreditedRecordRead
 	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-		emitted = append(emitted, out.EmittedRecordPins...)
-		existing = append(existing, out.UncreditedRecordReads...)
+		emitted = append(emitted, out.RecordDeliveries.Emitted...)
+		existing = append(existing, out.RecordDeliveries.Uncredited...)
 	})
 	for sourceID := range creditedRecords {
 		if relName, id, ok := evidence.ParseRecordSourcePin(sourceID); ok {

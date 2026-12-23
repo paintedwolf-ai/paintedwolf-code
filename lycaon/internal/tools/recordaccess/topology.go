@@ -1,16 +1,17 @@
-package tools
+package recordaccess
 
 import (
 	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// RecordTopology derives record authority from the invocation's identity. A
+// Topology derives record authority from the invocation's identity. A
 // worker is named by its record id, the id its rows carry. A job id names one
 // round and never stands in for it.
-func (tc ToolContext) RecordTopology() recordrelations.Topology {
+func Topology(tc tools.ToolContext) recordrelations.Topology {
 	visible := make(map[string]bool, len(tc.Source.Roots))
 	for _, r := range tc.Source.Roots {
 		if id := strings.TrimSpace(r.ID); !r.Outside && id != "" {

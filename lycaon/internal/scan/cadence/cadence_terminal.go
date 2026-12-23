@@ -2,11 +2,12 @@ package cadence
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
-	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,7 +18,6 @@ func (c *Service) OnTerminal(ctx context.Context, scan api.CodeScan) {
 	}
 	if err := (seriesPlanner{c: c}).settleTerminal(ctx, scan); err != nil {
 		slog.WarnContext(ctx, "settle scan series", "scan_id", scan.ID, "error", err)
-		return
 	}
 }
 
@@ -25,6 +25,10 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 	behind := scan.Status == api.CodeScanStatusComplete && p.scanGenerationBehind(ctx, scan)
 	p.c.mu.Lock()
 	defer p.c.mu.Unlock()
+	return errors.Join(p.settleSeriesLocked(ctx, scan, behind), p.recordPassRootProofsLocked(ctx, scan))
+}
+
+func (p seriesPlanner) settleSeriesLocked(ctx context.Context, scan api.CodeScan, behind bool) error {
 	row, err := p.c.series.SeriesByActiveScan(ctx, scan.ID)
 	if err != nil || row == nil {
 		return err
@@ -58,32 +62,40 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 			p.arm(row, now, 0)
 		}
 	}
-	if err := p.c.series.UpsertSeries(ctx, *row); err != nil {
+	return p.c.series.UpsertSeries(ctx, *row)
+}
+
+// recordPassRootProofsLocked persists the scanned root's proofs for every pass
+// the scan answers, including passes that reused it. A pass whose proofs could
+// not be stored is queued for reconciliation.
+func (p seriesPlanner) recordPassRootProofsLocked(ctx context.Context, scan api.CodeScan) error {
+	if p.c.fullPasses == nil {
+		return nil
+	}
+	passIDs, err := p.c.fullPasses.PassIDsForScan(ctx, scan.ID)
+	if err != nil {
 		return err
 	}
-	if scan.AssessmentID != "" && p.c.fullPasses != nil {
-		p.recordPassRootProof(ctx, scan)
+	for _, passID := range passIDs {
+		fallbackSession := ""
+		if passID == scan.AssessmentID {
+			fallbackSession = scan.SessionID
+		}
+		if err := p.c.recordProofsForPassPath(ctx, passID, scan.CanonicalPath, fallbackSession, false); err != nil {
+			slog.WarnContext(ctx, "record pass root proof; queued for reconciliation",
+				"pass_id", passID, "path", scan.CanonicalPath, "error", err)
+			if p.c.pendingProofPasses == nil {
+				p.c.pendingProofPasses = make(map[string]bool)
+			}
+			p.c.pendingProofPasses[passID] = true
+		}
 	}
 	return nil
 }
 
-// recordPassRootProof persists the durable per-root proof for each bound
-// recipient when all scanners for that root reach a terminal state. If
-// persistence fails transiently, the pass is queued for durable reconciliation.
-func (p seriesPlanner) recordPassRootProof(ctx context.Context, scan api.CodeScan) {
-	if err := p.c.recordProofsForPassPath(ctx, scan.AssessmentID, scan.CanonicalPath, scan.SessionID, false); err != nil {
-		slog.WarnContext(ctx, "record pass root proof; queued for reconciliation",
-			"pass_id", scan.AssessmentID, "path", scan.CanonicalPath, "error", err)
-		if p.c.pendingProofPasses == nil {
-			p.c.pendingProofPasses = make(map[string]bool)
-		}
-		p.c.pendingProofPasses[scan.AssessmentID] = true
-	}
-}
-
-// ReconcilePassRootProofs durably recomputes and persists any missing per-root
-// recipient proofs for passID from authoritative durable scan and binding rows.
-// Existing proofs are never overwritten so tampered/withheld proofs stay intact.
+// ReconcilePassRootProofs recomputes passID's per-root recipient proofs from
+// durable scan and binding rows. It stores missing proofs and corrects
+// incomplete ones; complete and withheld proofs stay as recorded.
 func (c *Service) ReconcilePassRootProofs(ctx context.Context, passID string) error {
 	if c == nil || c.fullPasses == nil || strings.TrimSpace(passID) == "" {
 		return nil
@@ -129,12 +141,6 @@ func (c *Service) reconcilePendingProofs(ctx context.Context) {
 }
 
 func (c *Service) resolveRootForFrozenPass(ctx context.Context, canonicalPath string, frozen []scanbase.RequiredRoot) (scanbase.RequiredRoot, bool) {
-	if len(frozen) == 0 {
-		if c.RootIdentity != nil {
-			return c.RootIdentity(ctx, "", canonicalPath)
-		}
-		return scanbase.RequiredRoot{}, false
-	}
 	frozenByID := make(map[string]scanbase.RequiredRoot, len(frozen))
 	for _, r := range frozen {
 		frozenByID[r.RootID] = r
@@ -161,139 +167,119 @@ func (c *Service) resolveRootForFrozenPass(ctx context.Context, canonicalPath st
 	return scanbase.RequiredRoot{}, false
 }
 
-func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonicalPath, fallbackSessionID string, missingOnly bool) error {
+// recordProofsForPassPath stores one root's proof for the host and for each
+// recipient once no scan of the root is running. With keepSettled, complete and
+// withheld proofs already stored are kept.
+func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonicalPath, fallbackSessionID string, keepSettled bool) error {
 	frozenRoots, hasFrozen, err := c.fullPasses.RequiredRootsForPass(ctx, passID)
-	if err != nil {
+	if err != nil || !hasFrozen {
 		return err
 	}
 	root, ok := c.resolveRootForFrozenPass(ctx, canonicalPath, frozenRoots)
-	if !ok || root.RootID == "" {
-		if hasFrozen {
-			return nil
-		}
+	if !ok {
 		return nil
+	}
+	request, err := c.fullPasses.ReadFullPassRequest(ctx, passID)
+	if err != nil {
+		return err
 	}
 	passScans, err := c.fullPasses.PassScans(ctx, passID)
 	if err != nil {
 		return err
 	}
-	var rootScans []api.CodeScan
-	allTerminal := true
-	allComplete := true
-	for _, sc := range passScans {
-		if sc.CanonicalPath != canonicalPath {
-			continue
-		}
-		rootScans = append(rootScans, sc)
-		switch sc.Status {
-		case api.CodeScanStatusComplete:
-			if sc.CoverageStatus != api.ScanCoverageComplete {
-				allComplete = false
-			}
-		case api.CodeScanStatusPending, api.CodeScanStatusRunning:
-			allTerminal = false
-			allComplete = false
-		default:
-			allComplete = false
-		}
-	}
-	if !allTerminal || len(rootScans) == 0 {
-		return nil
-	}
-	resultDigest := scanbase.ComputePassRootResultDigest(passID, rootScans)
-	invRev, err := scanfindings.InventoryRevision(rootScans)
-	if err != nil {
+	rootScans := slices.DeleteFunc(passScans, func(s api.CodeScan) bool { return s.CanonicalPath != canonicalPath })
+	answer, err := scanbase.AnswerPassRoot(passID, root.WantedScanners(request.Scanners), rootScans)
+	if err != nil || answer.Running || len(rootScans) == 0 {
 		return err
 	}
-	boundSessions, err := c.fullPasses.SessionIDsForPass(ctx, passID)
+	stored := map[string]scanbase.PassRootProof{}
+	if keepSettled {
+		proofs, err := c.fullPasses.ListPassRootProofs(ctx, passID)
+		if err != nil {
+			return err
+		}
+		for _, proof := range proofs {
+			if proof.RootID == root.RootID {
+				stored[proof.Audience] = proof
+			}
+		}
+	}
+	recipients, err := c.proofRecipients(ctx, passID, root.RootID, fallbackSessionID)
 	if err != nil {
 		return err
-	}
-	if sid := strings.TrimSpace(fallbackSessionID); sid != "" {
-		seen := false
-		for _, existing := range boundSessions {
-			if existing == sid {
-				seen = true
-				break
-			}
-		}
-		if !seen {
-			boundSessions = append(boundSessions, sid)
-		}
-	}
-	existingByAudience := map[string]bool{}
-	if missingOnly {
-		existingProofs, lErr := c.fullPasses.ListPassRootProofs(ctx, passID)
-		if lErr != nil {
-			return lErr
-		}
-		for _, ep := range existingProofs {
-			if ep.RootID == root.RootID {
-				existingByAudience[ep.Audience] = true
-			}
-		}
 	}
 	var firstErr error
-	persistProof := func(audience string, visible bool) {
-		if audience == "" {
-			return
+	for _, recipient := range recipients {
+		row := passRootProof(passID, root, answer, recipient)
+		if prev, found := stored[recipient.audience]; found &&
+			(prev.Complete || prev.Withheld || prev.ProofDigest == row.ProofDigest) {
+			continue
 		}
-		if missingOnly && existingByAudience[audience] {
-			return
-		}
-		withheld := !visible
-		scopeComplete := allComplete && visible
-		proof := scanbase.PassProof{
-			Operation:         "scan_totals_for_pass",
-			ResultDigest:      resultDigest,
-			Audience:          audience,
-			PassID:            passID,
-			RootID:            root.RootID,
-			RootIncarnation:   root.Incarnation,
-			InventoryRevision: invRev,
-			ScopeComplete:     scopeComplete,
-			Withheld:          withheld,
-			IsSubtotal:        !scopeComplete || withheld,
-		}
-		proof.Digest = scanbase.ComputeProofDigest(proof)
-		row := scanbase.PassRootProof{
-			PassID:            passID,
-			RootID:            root.RootID,
-			Incarnation:       root.Incarnation,
-			Operation:         proof.Operation,
-			ResultDigest:      proof.ResultDigest,
-			InventoryRevision: proof.InventoryRevision,
-			Audience:          proof.Audience,
-			Complete:          scopeComplete,
-			Withheld:          withheld,
-			ProofDigest:       proof.Digest,
-		}
-		if c.ProofPersistHook != nil {
-			if hookErr := c.ProofPersistHook(ctx, row); hookErr != nil {
-				if firstErr == nil {
-					firstErr = hookErr
-				}
-				return
-			}
-		}
-		if err := c.fullPasses.RecordPassRootProof(ctx, row); err != nil && firstErr == nil {
+		if err := c.persistProof(ctx, row); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
-	// Persist host-level completion independently of any recipient binding so
-	// scanadmin, cadence, and merge passes settle cleanly without a session.
-	persistProof(scanbase.PassCompletionAudience, true)
-	for _, sid := range boundSessions {
-		audience := ""
-		if c.ProofAudience != nil {
-			audience = c.ProofAudience(ctx, sid, passID)
-		} else {
-			audience = scanbase.BoundAudience(sid, "workflow")
-		}
-		visible := c.RootVisible == nil || c.RootVisible(ctx, sid, root.RootID)
-		persistProof(audience, visible)
-	}
 	return firstErr
+}
+
+type proofRecipient struct {
+	audience string
+	visible  bool
+}
+
+// proofRecipients starts with the host, so passes no session asked for settle too.
+func (c *Service) proofRecipients(ctx context.Context, passID, rootID, fallbackSessionID string) ([]proofRecipient, error) {
+	sessions, err := c.fullPasses.SessionIDsForPass(ctx, passID)
+	if err != nil {
+		return nil, err
+	}
+	if sid := strings.TrimSpace(fallbackSessionID); sid != "" && !slices.Contains(sessions, sid) {
+		sessions = append(sessions, sid)
+	}
+	out := []proofRecipient{{audience: scanbase.PassCompletionAudience, visible: true}}
+	for _, sid := range sessions {
+		if audience := scanbase.SessionProofAudience(sid); audience != "" {
+			out = append(out, proofRecipient{audience: audience, visible: c.RootVisible == nil || c.RootVisible(ctx, sid, rootID)})
+		}
+	}
+	return out, nil
+}
+
+func passRootProof(passID string, root scanbase.RequiredRoot, answer scanbase.PassRootAnswer, recipient proofRecipient) scanbase.PassRootProof {
+	complete := answer.Complete && recipient.visible
+	proof := scanbase.PassProof{
+		Operation:         "scan_totals_for_pass",
+		ResultDigest:      answer.ResultDigest,
+		Audience:          recipient.audience,
+		PassID:            passID,
+		RootID:            root.RootID,
+		RootIncarnation:   root.Incarnation,
+		InventoryRevision: answer.InventoryRevision,
+		ScopeComplete:     complete,
+		Withheld:          !recipient.visible,
+		IsSubtotal:        !complete,
+	}
+	return scanbase.PassRootProof{
+		PassID:            passID,
+		RootID:            root.RootID,
+		Incarnation:       root.Incarnation,
+		Operation:         proof.Operation,
+		ResultDigest:      proof.ResultDigest,
+		InventoryRevision: proof.InventoryRevision,
+		Audience:          proof.Audience,
+		Complete:          complete,
+		Withheld:          proof.Withheld,
+		ProofDigest:       scanbase.ComputeProofDigest(proof),
+	}
+}
+
+func (c *Service) persistProof(ctx context.Context, row scanbase.PassRootProof) error {
+	if c.ProofPersistHook != nil {
+		if err := c.ProofPersistHook(ctx, row); err != nil {
+			return err
+		}
+	}
+	return c.fullPasses.RecordPassRootProof(ctx, row)
 }
 
 // An empty registry result can indicate a read failure; unknown selection preserves the series.

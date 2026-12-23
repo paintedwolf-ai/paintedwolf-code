@@ -177,15 +177,24 @@ func (s *stubPassStore) FullPass(_ context.Context, passID string) (*scanbase.Fu
 type stubAccounting struct {
 	preview        scanrecords.AccountingPreview
 	err            error
+	run            scanrecords.RunInventory
 	reads          int
 	writes         int
 	lastRootFilter string
 }
 
-func (s *stubAccounting) PreviewAccounting(_ context.Context, _, rootCanonicalPath string, _ scanfindings.SetAside, _ string) (scanrecords.AccountingPreview, error) {
+func (s *stubAccounting) RunInventory(context.Context, string, scanfindings.InventoryScope) (scanrecords.RunInventory, error) {
+	return s.run, s.err
+}
+
+func (s *stubAccounting) PreviewAccounting(_ context.Context, _ string, scope scanfindings.InventoryScope, _ scanfindings.SetAside, _ string) (scanrecords.AccountingPreview, error) {
 	s.reads++
-	s.lastRootFilter = rootCanonicalPath
+	s.lastRootFilter = scope.RootPath
 	return s.preview, s.err
+}
+
+func allPaths(context.Context) (func(string) bool, error) {
+	return func(string) bool { return true }, nil
 }
 
 type stubGraphSource struct{}
@@ -334,7 +343,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 			return revision + ":" + rootPath + "/" + path
 		},
 	}
-	scope := scanrecords.RootScope{ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a", Audience: "coord"}
+	scope := scanrecords.RootScope{Readable: allPaths, ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a", Audience: "coord"}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scope, "sess-1")
 	ctx := t.Context()
@@ -613,6 +622,7 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 
 	p1Readers := &recordrelations.Readers{}
 	prov.BindRoot(p1Readers, scanrecords.RootScope{
+		Readable:        allPaths,
 		ProjectID:       "proj-1",
 		RootID:          "root-p1",
 		RootIncarnation: "inc-1",
@@ -621,6 +631,7 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 	}, "sess-p1")
 	p2Readers := &recordrelations.Readers{}
 	prov.BindRoot(p2Readers, scanrecords.RootScope{
+		Readable:        allPaths,
 		ProjectID:       "proj-2",
 		RootID:          "root-p2",
 		RootIncarnation: "inc-1",
@@ -667,6 +678,7 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 	// Changed incarnation on proj-1 (inc-2 vs frozen inc-1): all root/scan readers exclude stale pass-p1/scan-p1.
 	staleReaders := &recordrelations.Readers{}
 	prov.BindRoot(staleReaders, scanrecords.RootScope{
+		Readable:        allPaths,
 		ProjectID:       "proj-1",
 		RootID:          "root-p1",
 		RootIncarnation: "inc-2",
@@ -690,6 +702,7 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 	// Missing ProjectID fails closed (never falls back to physical path equality).
 	unscopedReaders := &recordrelations.Readers{}
 	prov.BindRoot(unscopedReaders, scanrecords.RootScope{
+		Readable:        allPaths,
 		ProjectID:       "",
 		RootID:          "root-p1",
 		RootIncarnation: "inc-1",
@@ -767,6 +780,7 @@ func TestRootScanReadersParityAcrossForeignPageBoundary(t *testing.T) {
 	}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scanrecords.RootScope{
+		Readable:        allPaths,
 		ProjectID:       "proj-auth",
 		RootID:          "root-auth",
 		RootIncarnation: "inc-1",

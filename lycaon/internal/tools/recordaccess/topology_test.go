@@ -1,4 +1,4 @@
-package tools
+package recordaccess
 
 import (
 	"slices"
@@ -6,13 +6,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func TestRecordTopologyIsolatesWorkers(t *testing.T) {
+func TestTopologyIsolatesWorkers(t *testing.T) {
 	// Worker WITHOUT a branch root must still be classified IsWorker=true with
 	// authoritative SessionID, WorkerID, LegID, SandboxID, and ReviewAssignments.
-	tc := ToolContext{
-		Identity: InvocationIdentity{
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{
 			ProjectID:       "p",
 			SessionID:       "sess-w1",
 			WorkerJobID:     "job-w1",
@@ -20,19 +21,19 @@ func TestRecordTopologyIsolatesWorkers(t *testing.T) {
 			WorkerLegID:     "leg-w1",
 			ParentSessionID: "sess-root",
 		},
-		Host:   InvocationHost{SandboxID: "sandbox-w1", SessionScratchDir: "/tmp/scratch-not-sandbox", ReviewAssignments: map[string]bool{"rev-1": true}},
-		Source: InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: "/tmp/r1"}}},
+		Host:   tools.InvocationHost{SandboxID: "sandbox-w1", SessionScratchDir: "/tmp/scratch-not-sandbox", ReviewAssignments: map[string]bool{"rev-1": true}},
+		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: "/tmp/r1"}}},
 	}
-	top := tc.RecordTopology()
+	top := Topology(tc)
 	if !top.IsWorker || top.SessionID != "sess-w1" || top.WorkerID != "worker-w1" || top.LegID != "leg-w1" || top.SandboxID != "sandbox-w1" || !top.ReviewAssignments["rev-1"] {
 		t.Fatalf("worker without branch root topology = %+v", top)
 	}
 	// A scratch path or branch alone must never fabricate worker, leg, or sandbox identities.
-	plainRoot := ToolContext{
-		Identity: InvocationIdentity{SessionID: "sess-plain"},
-		Host:     InvocationHost{SessionScratchDir: "/tmp/scratch-only"},
-		Source:   InvocationSource{ProjectSourceBranch: "branch-only"},
-	}.RecordTopology()
+	plainRoot := Topology(tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-plain"},
+		Host:     tools.InvocationHost{SessionScratchDir: "/tmp/scratch-only"},
+		Source:   tools.InvocationSource{ProjectSourceBranch: "branch-only"},
+	})
 	if plainRoot.IsWorker || plainRoot.LegID != "" || plainRoot.SandboxID != "" || plainRoot.WorkerID != "" {
 		t.Fatalf("non-authoritative fields fabricated topology = %+v", plainRoot)
 	}
@@ -56,16 +57,16 @@ func TestRecordTopologyIsolatesWorkers(t *testing.T) {
 	}
 	// Root session binds paired ChildWorkerSessions, excludes swapped siblings
 	// within its visible subtree as well as unrelated sessions, and keeps SandboxID empty.
-	rootTC := ToolContext{
-		Identity: InvocationIdentity{SessionID: "sess-root"},
-		Host: InvocationHost{
+	rootTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-root"},
+		Host: tools.InvocationHost{
 			ChildWorkerSessions: map[string]string{
 				"worker-w1": "sess-w1",
 				"worker-w2": "sess-w2",
 			},
 		},
 	}
-	rootTop := rootTC.RecordTopology()
+	rootTop := Topology(rootTC)
 	if rootTop.SandboxID != "" {
 		t.Fatalf("local root SandboxID = %q, want empty", rootTop.SandboxID)
 	}
