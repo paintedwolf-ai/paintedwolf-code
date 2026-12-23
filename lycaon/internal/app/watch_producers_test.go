@@ -43,6 +43,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -480,9 +481,9 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 
 // watchParentReader reads a coordinator's workers the way the host does.
 func watchParentReader(database *db.Store) func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-	queue := worker.NewSQLServices(database, 8).Queue
+	tasks := worker.NewSQLServices(database, 8).Tasks
 	return workeroutcomes.NewState(workeroutcomes.StatePorts{
-		Workers: queue, BoundedLedger: queue.ParentReads,
+		Workers: tasks, BoundedLedger: tasks.ParentReads,
 		WorkerFacts: workeroutcomes.WorkerFactsPort{
 			Records: workerrecords.New(database), Decisions: sessiondecisions.NewSQL(database),
 		},
