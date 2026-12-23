@@ -90,6 +90,7 @@ func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 	for name, tc := range map[string]struct {
 		files map[string]string
 		want  invariantstest.Outcome
+		site  invariants.Finding
 	}{
 		"schema values mark allowed": {
 			files: base(nil),
@@ -100,35 +101,44 @@ func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 				"lycaon/internal/db/queries/a.sql": markedQuery,
 			}),
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "lycaon/internal/db/queries/a.sql", Line: 1, Key: "lycaon/internal/db/queries/a.sql:status"},
 		},
 		"go sql literal values mark rejected": {
 			files: base(map[string]string{
 				"lycaon/internal/db/sample.go": markedGo,
 			}),
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "internal/db/sample.go", Line: 3, Key: "internal/db/sample.go:<package>:status"},
 		},
 		"quoted dash-dash literal does not hide following IN list": {
 			files: base(map[string]string{
 				"lycaon/internal/db/queries/quoted.sql": quotedDashDashQuery,
 			}),
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "lycaon/internal/db/queries/quoted.sql", Line: 1, Key: "lycaon/internal/db/queries/quoted.sql:status"},
 		},
 		"escaped single quote before dash-dash does not hide following IN list": {
 			files: base(map[string]string{
 				"lycaon/internal/db/queries/escaped.sql": escapedQuoteDashDashQuery,
 			}),
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "lycaon/internal/db/queries/escaped.sql", Line: 1, Key: "lycaon/internal/db/queries/escaped.sql:status"},
 		},
 		"plain SQL line comment inside IN list rejected": {
 			files: base(map[string]string{
 				"lycaon/internal/db/queries/comment.sql": plainCommentQuery,
 			}),
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "lycaon/internal/db/queries/comment.sql", Line: 1, Key: "lycaon/internal/db/queries/comment.sql:status"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule), tc.want, 1)
+			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
+			invariantstest.Expect(t, result, tc.want, 1)
+			if tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, tc.site.File, tc.site.Line, tc.site.Key)
+			}
 		})
 	}
 }

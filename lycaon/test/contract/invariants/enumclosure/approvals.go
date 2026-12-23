@@ -3,14 +3,14 @@ package enumclosure
 import (
 	"go/ast"
 	"go/types"
-	"slices"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 var (
 	approvalGrantCategoriesRule = invariants.Invariant{
-		Name: "approval-grant-categories-are-registered",
+		Name:  "approval-grant-categories-are-registered",
+		Claim: "Every approval grant category is declared once in the registry, and every wire category has a host declaration.",
 		Anchors: []invariants.Anchor{
 			invariants.Decl("internal/hitl", "approvalGrantCategoryRegistry"),
 			invariants.Decl("internal/hitl", "ApprovalGrantCategory"),
@@ -19,7 +19,8 @@ var (
 		Check: approvalGrantCategoriesAreRegistered,
 	}
 	executionCapabilitiesRule = invariants.Invariant{
-		Name: "execution-capabilities-are-registered",
+		Name:  "execution-capabilities-are-registered",
+		Claim: "Every execution capability is registered, and the registry names only declared capabilities.",
 		Anchors: []invariants.Anchor{
 			invariants.Decl("internal/hitl", "executionCapabilityRegistry"),
 			invariants.Decl("internal/hitl", "ExecutionCapability"),
@@ -27,7 +28,8 @@ var (
 		Check: executionCapabilitiesAreRegistered,
 	}
 	approvalTargetKindsRule = invariants.Invariant{
-		Name: "approval-target-kinds-are-registered",
+		Name:  "approval-target-kinds-are-registered",
+		Claim: "Every approval target kind is registered, and the registry names only declared kinds.",
 		Anchors: []invariants.Anchor{
 			invariants.Decl("internal/hitl", "approvalTargetRegistry"),
 			invariants.Decl("pkg/api", "ApprovalTargetKind"),
@@ -46,7 +48,7 @@ func approvalGrantCategoriesAreRegistered(r *invariants.Run) {
 	wireValues := stringEnumValues(r, "pkg/api", "ApprovalGrantCategory")
 	for _, value := range sortedKeys(wireValues) {
 		if _, ok := declaredValues[value]; !ok {
-			r.Report("pkg/api.%s (%q) has no matching ApprovalGrantCategory declaration in internal/hitl", wireValues[value], value)
+			r.ReportAt(wireValues[value].Pos(), wireValues[value].Name(), "pkg/api.%s (%q) has no matching ApprovalGrantCategory declaration in internal/hitl", wireValues[value].Name(), value)
 		}
 	}
 }
@@ -69,28 +71,29 @@ func approvalTargetKindsAreRegistered(r *invariants.Run) {
 	compareConstRegistrationBothWays(r, "pkg/api", "internal/hitl.approvalTargetRegistry", declared, registered)
 }
 
-func compareConstRegistrationBothWays(r *invariants.Run, pkgDir, registryName string, declared map[string]*types.Const, registered []string) {
+func compareConstRegistrationBothWays(r *invariants.Run, pkgDir, registryName string, declared map[string]*types.Const, registered []*ast.Ident) {
 	seen := map[string]bool{}
-	for _, name := range registered {
+	for _, id := range registered {
+		name := id.Name
 		if seen[name] {
-			r.Report("%s.%s lists %s more than once", pkgDir, registryName, name)
+			r.ReportAt(id.Pos(), name, "%s.%s lists %s more than once", pkgDir, registryName, name)
 		}
 		seen[name] = true
 		if declared[name] == nil {
-			r.Report("%s.%s lists %s, which is not a declared constant", pkgDir, registryName, name)
+			r.ReportAt(id.Pos(), name, "%s.%s lists %s, which is not a declared constant", pkgDir, registryName, name)
 		}
 	}
 	for _, name := range sortedKeys(declared) {
-		if !slices.Contains(registered, name) {
-			r.Report("%s.%s is declared but missing from %s", pkgDir, name, registryName)
+		if !seen[name] {
+			r.ReportAt(declared[name].Pos(), name, "%s.%s is declared but missing from %s", pkgDir, name, registryName)
 		}
 	}
 }
 
 // fieldIdentsInSlice extracts identifier values assigned to fieldName inside
 // struct elements of a slice composite literal.
-func fieldIdentsInSlice(r *invariants.Run, node ast.Node, fieldName string) []string {
-	var out []string
+func fieldIdentsInSlice(r *invariants.Run, node ast.Node, fieldName string) []*ast.Ident {
+	var out []*ast.Ident
 	ast.Inspect(node, func(n ast.Node) bool {
 		lit, ok := n.(*ast.CompositeLit)
 		if !ok {
@@ -102,7 +105,7 @@ func fieldIdentsInSlice(r *invariants.Run, node ast.Node, fieldName string) []st
 		for _, elt := range lit.Elts {
 			item, ok := elt.(*ast.CompositeLit)
 			if !ok {
-				r.ReportAt(elt.Pos(), "expected a registry literal with %s", fieldName)
+				r.ReportAt(elt.Pos(), fieldName, "expected a registry literal with %s", fieldName)
 				continue
 			}
 			start := len(out)
@@ -117,13 +120,13 @@ func fieldIdentsInSlice(r *invariants.Run, node ast.Node, fieldName string) []st
 				}
 				switch val := kv.Value.(type) {
 				case *ast.Ident:
-					out = append(out, val.Name)
+					out = append(out, val)
 				case *ast.SelectorExpr:
-					out = append(out, val.Sel.Name)
+					out = append(out, val.Sel)
 				}
 			}
 			if len(out) == start {
-				r.ReportAt(item.Pos(), "expected a named constant for %s", fieldName)
+				r.ReportAt(item.Pos(), fieldName, "expected a named constant for %s", fieldName)
 			}
 		}
 		return false

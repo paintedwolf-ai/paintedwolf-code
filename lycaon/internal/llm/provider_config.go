@@ -103,6 +103,11 @@ func LoadProviderConfig() (*ProviderConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ParseProviderConfig(data)
+}
+
+// ParseProviderConfig decodes a provider catalog and resolves its named policies.
+func ParseProviderConfig(data []byte) (*ProviderConfig, error) {
 	cfg, err := decodeProviderConfig(data)
 	if err != nil {
 		return nil, fmt.Errorf("parse provider configuration: %w", err)

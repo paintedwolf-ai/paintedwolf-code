@@ -9,6 +9,14 @@ import (
 )
 
 var hoststateHoldTree = map[string]string{
+	"lycaon/test/contract/internal/hoststate/accessors.go": `package hoststate
+func BuildWorkerState() {}
+func ExecutorForOverlay() {}
+func FreezeTurnAuthorityWithResources() {}
+func RegistryAndExecutorForOverlay() {}
+func ResolveWorkerSeed() {}
+func WorkerReaderForSession() {}
+`,
 	"lycaon/test/contract/internal/hoststate/oracle.go":              "package hoststate\n\nimport \"errors\"\n\nvar ErrAuthorityMemosNotHeld = errors.New(\"not held\")\n\nfunc HoldAuthorityMemos() func() { return func() {} }\nfunc FreezeTurnAuthority() error { return nil }\nfunc FreezeWorkerAuthority() error { return nil }\nfunc WorkerStates() error { return nil }\n",
 	"lycaon/test/contract/internal/hoststate/authority_hold_test.go": "package hoststate_test\n\nimport (\n\t\"errors\"\n\t\"testing\"\n\n\t\"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\nfunc TestAuthorityAccessorsRequireHold(t *testing.T) {\n\tif err := hoststate.FreezeTurnAuthority(); !errors.Is(err, hoststate.ErrAuthorityMemosNotHeld) {\n\t\tt.Fatalf(\"err = %v, want ErrAuthorityMemosNotHeld\", err)\n\t}\n}\n",
 	"lycaon/test/contract/sample/sample_test.go":                     "package sample\n\nimport (\n\t\"testing\"\n\n\t\"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\nfunc TestHeld(t *testing.T) {\n\tt.Parallel()\n\tt.Cleanup(hoststate.HoldAuthorityMemos())\n\t_ = hoststate.FreezeTurnAuthority()\n}\n",
@@ -151,7 +159,7 @@ func TestHostStateAuthorityTestsHoldMemos(t *testing.T) {
 			res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(hoststateHoldTree, tc.overrides)), holdRule)
 			invariantstest.Expect(t, res, tc.want, 1)
 			if tc.wantFile != "" {
-				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, "")
+				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, tc.wantFile)
 			}
 		})
 	}

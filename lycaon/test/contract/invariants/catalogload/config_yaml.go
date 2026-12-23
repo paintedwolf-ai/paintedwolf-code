@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 
+	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
@@ -123,6 +124,7 @@ var strictConfigRows = []strictCheck{
 var configYAML = []invariants.Invariant{{
 	// Every bundled YAML document parses.
 	Name:    "config-yaml-is-syntactically-valid",
+	Claim:   "Every configuration YAML document must parse.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.Tree("lycaon/config", ".yaml", ".yml") {
@@ -134,7 +136,7 @@ var configYAML = []invariants.Invariant{{
 					break
 				}
 				if err != nil {
-					r.Report("lycaon/config/%s: %v", f.Rel, err)
+					r.ReportInput(snib.InputSite{File: "lycaon/config/" + f.Rel, Line: 1, Key: "yaml"}, "lycaon/config/%s: %v", f.Rel, err)
 					break
 				}
 			}
@@ -143,12 +145,13 @@ var configYAML = []invariants.Invariant{{
 }, {
 	// Bundled files carry only fields their production type declares.
 	Name:    "config-yaml-parses-strictly-against-its-type",
+	Claim:   "Each typed configuration file must conform to its declared decoder.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config")},
 	Check: func(r *invariants.Run) {
 		for _, row := range strictConfigRows {
 			for _, rel := range r.Glob("lycaon/config/" + row.glob) {
 				if err := row.decode(r.Bytes(rel)); err != nil {
-					r.Report("%s (%s): %v", rel, row.label, err)
+					r.ReportInput(snib.InputSite{File: rel, Line: 1, Key: row.label}, "%s (%s): %v", rel, row.label, err)
 				}
 			}
 		}

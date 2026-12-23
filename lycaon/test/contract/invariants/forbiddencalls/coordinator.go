@@ -15,16 +15,17 @@ var coordinator = []invariants.Invariant{{
 	// A match context carries a workflow only through anchor.RunMatch, which
 	// binds the workflow version.
 	Name:    "match-context-workflow-through-run-match",
+	Claim:   "A match context carries a workflow only through anchor.RunMatch, which binds the workflow version.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/coordinator/anchor", "MatchContext.Workflow"), invariants.Func("internal/coordinator/anchor", "RunMatch")},
 	Exempt:  []invariants.Exemption{{Key: "internal/coordinator/anchor/binding.go:RunMatch", Reason: "the binding constructor itself"}},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				lit, ok := n.(*ast.CompositeLit)
-				if !ok || !isMatchContext(r, f, lit.Type) || !setsField(lit, "Workflow") || r.Exempt(f.Site(lit.Pos())) {
+				if !ok || !isMatchContext(r, f, lit.Type) || !setsField(lit, "Workflow") {
 					return true
 				}
-				r.ReportAt(lit.Pos(), "builds MatchContext{Workflow: ...}; use anchor.RunMatch to bind the workflow version")
+				r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "builds MatchContext{Workflow: ...}; use anchor.RunMatch to bind the workflow version")
 				return true
 			})
 		}
@@ -58,6 +59,7 @@ var transcriptPublish = []invariants.Invariant{{
 	// AppendMessages stamps ord and seq onto its variadic slice; publishing
 	// the pre-stamp value would pin the card at the top of the transcript.
 	Name:    "publish-message-append-uses-the-stamped-copy",
+	Claim:   "AppendMessages stamps ord and seq onto its variadic slice, publishing the pre-stamp value would pin the card at the top of the transcript.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/events", "Publisher.PublishMessageAppend"), invariants.Func("internal/session/store", "sqlTranscript.AppendMessages")},
 	Check: func(r *invariants.Run) {
 		publishAppend := invariants.Identity{
@@ -86,7 +88,7 @@ var transcriptPublish = []invariants.Invariant{{
 								return
 							}
 							if id, ok := call.Args[len(call.Args)-1].(*ast.Ident); ok && copied[id.Name] {
-								r.ReportAt(call.Pos(), "publishes %s after appending it by value; publish the stamped slice element", id.Name)
+								r.ReportAt(call.Pos(), f.Site(call.Pos()), "publishes %s after appending it by value; publish the stamped slice element", id.Name)
 							}
 						}
 					}
@@ -99,6 +101,7 @@ var transcriptPublish = []invariants.Invariant{{
 var coordinatorWaits = []invariants.Invariant{{
 	// Every armed sleep names who ends it and why it holds.
 	Name:    "enter-sleep-names-its-mover-and-hold",
+	Claim:   "Every armed sleep names who ends it and why it holds, so a waiting coordinator can always be explained.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/loopwake", "Waits.EnterSleep"), invariants.Decl("internal/coordinator/loopwake", "SleepMoverHost"), invariants.Decl("internal/coordinator/loopwake", "SleepHoldNone")},
 	Check: func(r *invariants.Run) {
 		enterSleep := invariants.Identity{
@@ -110,22 +113,18 @@ var coordinatorWaits = []invariants.Invariant{{
 		for _, pkg := range r.TypedPackages(invariants.Source...) {
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
-				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
-					if ref.Use != invariants.RefCall {
-						r.ReportAt(ref.Pos, "EnterSleep used as a value; its arguments cannot be checked")
-						return
-					}
-					call := ref.Node.(*ast.CallExpr)
+				r.CallsTo(f, syntax[i], invariants.ReportUse("EnterSleep used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, _ invariants.Identity) {
 					calls++
+					key := f.Site(call.Pos())
 					if len(call.Args) != 8 {
-						r.ReportAt(call.Pos(), "EnterSleep takes a mover and a hold kind; this call passes %d arguments", len(call.Args))
+						r.ReportAt(call.Pos(), key, "EnterSleep takes a mover and a hold kind; this call passes %d arguments", len(call.Args))
 						return
 					}
 					if !namedLoopwakeConstant(pkg, call.Args[6], "SleepMover") {
-						r.ReportAt(call.Pos(), "mover %s is not a named SleepMover constant", exprString(call.Args[6]))
+						r.ReportAt(call.Pos(), key, "mover %s is not a named SleepMover constant", exprString(call.Args[6]))
 					}
 					if !namedLoopwakeConstant(pkg, call.Args[7], "SleepHoldKind") {
-						r.ReportAt(call.Pos(), "hold kind %s is not a named SleepHoldKind constant", exprString(call.Args[7]))
+						r.ReportAt(call.Pos(), key, "hold kind %s is not a named SleepHoldKind constant", exprString(call.Args[7]))
 					}
 				}, enterSleep)
 			}
@@ -135,15 +134,16 @@ var coordinatorWaits = []invariants.Invariant{{
 }, {
 	// The sleep deadline moves only where the lease moves with it.
 	Name:    "sleep-deadline-writes-stay-in-the-lease-funnel",
+	Claim:   "The sleep deadline moves only where the lease moves with it.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/coordinator/loopwake")},
 	Exempt: []invariants.Exemption{
-		{Key: "enterSleep", Reason: "arms the sleep and opens its lease"},
-		{Key: "breakSleep", Reason: "ends the sleep and closes its lease"},
-		{Key: "DisarmTimerBackstop", Reason: "disarms the backstop and moves the lease with it"},
+		{Key: "internal/coordinator/loopwake/wait_timer.go:enterSleep", Reason: "arms the sleep and opens its lease"},
+		{Key: "internal/coordinator/loopwake/wait_lifecycle.go:breakSleep", Reason: "ends the sleep and closes its lease"},
+		{Key: "internal/coordinator/loopwake/wait_lifecycle.go:DisarmTimerBackstop", Reason: "disarms the backstop and moves the lease with it"},
 	},
 	Check: func(r *invariants.Run) {
 		pkg := r.TypedPackage("internal/coordinator/loopwake")
-		for _, file := range pkg.Syntax() {
+		for i, file := range pkg.Syntax() {
 			for _, decl := range file.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
 				if !ok || fn.Body == nil {
@@ -155,9 +155,8 @@ var coordinatorWaits = []invariants.Invariant{{
 						return true
 					}
 					for _, lhs := range assign.Lhs {
-						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "until" && isSleepState(pkg.Info.Selections[sel]) &&
-							!r.Exempt(fn.Name.Name) {
-							r.ReportAt(assign.Pos(), "%s writes the sleep deadline outside the lease funnel", fn.Name.Name)
+						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "until" && isSleepState(pkg.Info.Selections[sel]) {
+							r.ReportAt(assign.Pos(), pkg.Files[i].Site(assign.Pos()), "%s writes the sleep deadline outside the lease funnel", fn.Name.Name)
 						}
 					}
 					return true
@@ -221,6 +220,7 @@ var runtimeLock = []invariants.Invariant{{
 	// Runtime methods snapshot an engine field under depsMu and call it after
 	// Unlock: an engine call re-enters Runtime and would deadlock.
 	Name:    "runtime-methods-release-deps-mu-before-engine-calls",
+	Claim:   "Runtime methods snapshot an engine field under depsMu and call it after Unlock: an engine call re-enters Runtime and would deadlock.",
 	Anchors: runtimeLockAnchors(),
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/coordinator" }, "internal/coordinator") {
@@ -232,7 +232,7 @@ var runtimeLock = []invariants.Invariant{{
 					return
 				}
 				for _, pos := range lockedEngineCalls(fn) {
-					r.ReportAt(pos, "%s calls an engine while r.depsMu is held; snapshot, Unlock, then call", fn.Name.Name)
+					r.ReportAt(pos, f.Site(pos), "%s calls an engine while r.depsMu is held; snapshot, Unlock, then call", fn.Name.Name)
 				}
 			})
 		}

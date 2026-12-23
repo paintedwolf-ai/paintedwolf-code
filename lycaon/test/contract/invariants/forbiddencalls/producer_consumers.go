@@ -19,7 +19,8 @@ const modelcallDir = "internal/llm/modelcall"
 // a constant purpose must name a registered one. A kind chosen at run time is
 // refused at dispatch instead.
 var producerConsumers = []invariants.Invariant{{
-	Name: "producer-consumers-name-registered-producers",
+	Name:  "producer-consumers-name-registered-producers",
+	Claim: "Every model request made for a session names a registered producer and its declared purpose.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl(modelcallDir, "registeredSessionProducers"),
 		invariants.Decl(modelcallDir, "SessionProducerKind"),
@@ -46,7 +47,7 @@ var producerConsumers = []invariants.Invariant{{
 						if summarizer && hasPurpose {
 							consumers++
 							if !purposes[purpose] {
-								r.ReportAt(lit.Pos(), "summarizer purpose %q is not a registered producer purpose", purpose)
+								r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "summarizer purpose %q is not a registered producer purpose", purpose)
 							}
 						}
 						return true
@@ -58,11 +59,11 @@ var producerConsumers = []invariants.Invariant{{
 					consumers++
 					want, ok := registered[name]
 					if !ok {
-						r.ReportAt(lit.Pos(), "producer %s is not registered", name)
+						r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "producer %s is not registered", name)
 						return true
 					}
 					if hasPurpose && purpose != want {
-						r.ReportAt(lit.Pos(), "purpose %q beside producer %s, whose registered purpose is %q", purpose, name, want)
+						r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "purpose %q beside producer %s, whose registered purpose is %q", purpose, name, want)
 					}
 					return true
 				})
@@ -91,7 +92,7 @@ func producerKindConstants(r *invariants.Run) map[string]string {
 				}
 				for i, name := range vs.Names {
 					if i < len(vs.Values) {
-						if value, ok := invariants.StringLit(vs.Values[i]); ok {
+						if value, ok := invariants.LiteralString(vs.Values[i]); ok {
 							out[name.Name] = value
 						}
 					}
@@ -120,11 +121,11 @@ func registeredProducers(r *invariants.Run, constants map[string]string) (map[st
 			return true
 		}
 		if _, declared := constants[id.Name]; !declared {
-			r.ReportAt(id.Pos(), "registered producer %s is not a SessionProducerKind constant", id.Name)
+			r.ReportAt(id.Pos(), id.Name, "registered producer %s is not a SessionProducerKind constant", id.Name)
 			return true
 		}
 		if !hasPurpose {
-			r.ReportAt(lit.Pos(), "registered producer %s declares no constant purpose", id.Name)
+			r.ReportAt(lit.Pos(), id.Name, "registered producer %s declares no constant purpose", id.Name)
 			return true
 		}
 		kinds[id.Name] = purpose

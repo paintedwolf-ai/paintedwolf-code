@@ -25,13 +25,13 @@ func checkVocabLiterals(r *invariants.Run) {
 				continue
 			}
 			scanned++
-			scanFileLiterals(r, reg, pkg, pkg.Syntax()[i])
+			scanFileLiterals(r, reg, pkg, f, pkg.Syntax()[i])
 		}
 	}
 	r.Expect(scanned, "non-generated Go files scanned for vocab literals")
 }
 
-func scanFileLiterals(r *invariants.Run, reg *Registry, pkg *invariants.TypedPackage, file *ast.File) {
+func scanFileLiterals(r *invariants.Run, reg *Registry, pkg *invariants.TypedPackage, f *invariants.GoFile, file *ast.File) {
 	reported := map[token.Pos]bool{}
 	memberSpecs := memberDeclSites(pkg, reg, file)
 	report := func(pos token.Pos, vt *VocabType, lit, context string) {
@@ -40,10 +40,10 @@ func scanFileLiterals(r *invariants.Run, reg *Registry, pkg *invariants.TypedPac
 		}
 		reported[pos] = true
 		if constName, ok := vt.Members[lit]; ok {
-			r.ReportAt(pos, "string literal %q %s %s; use %s", lit, context, vt.Name, constName)
+			r.ReportAt(pos, f.Site(pos), "string literal %q %s %s; use %s", lit, context, vt.Name, constName)
 			return
 		}
-		r.ReportAt(pos, "string literal %q %s %s; use a declared constant", lit, context, vt.Name)
+		r.ReportAt(pos, f.Site(pos), "string literal %q %s %s; use a declared constant", lit, context, vt.Name)
 	}
 
 	ast.Inspect(file, func(n ast.Node) bool {
@@ -225,7 +225,7 @@ func checkContextualLiteral(pkg *invariants.TypedPackage, reg *Registry, lit *as
 	if lit.Kind != token.STRING {
 		return
 	}
-	s, ok := invariants.StringLit(lit)
+	s, ok := invariants.LiteralString(lit)
 	if !ok || s == "" {
 		return
 	}

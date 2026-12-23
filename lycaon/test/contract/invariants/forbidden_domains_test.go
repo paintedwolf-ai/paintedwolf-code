@@ -1,0 +1,107 @@
+package invariants_test
+
+import (
+	"testing"
+
+	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
+)
+
+func TestDomainAuthorities(t *testing.T) {
+	t.Parallel()
+	const module = "github.com/lycaon/lycaon/"
+	catalogStore := map[string]string{
+		"lycaon/internal/llm/modelinfo/snapshot.go":                            "package modelinfo\nfunc StoreCatalogSnapshot() {}\nfunc ReadCatalog() {}\n",
+		"lycaon/internal/llm/providerprofile/publish.go":                       "package providerprofile\nimport \"" + module + "internal/llm/modelinfo\"\nfunc PublishCatalogSnapshot() { modelinfo.StoreCatalogSnapshot() }\nfunc PublishCatalogRules() {}\nfunc ReadCatalog() {}\n",
+		"lycaon/internal/llm/providerprofile/providerprofiletest/publisher.go": "package providerprofiletest\nfunc Publish() {}\nfunc RestoreOnCleanup() {}\n",
+	}
+	platforms := map[string]string{}
+	for dir := range forbiddencalls.RuntimePlatformBoundaries {
+		platforms["lycaon/"+dir+"/host.go"] = "package host\nimport \"runtime\"\nconst OS = runtime.GOOS\n"
+	}
+	for _, tc := range []struct {
+		argumentCase
+		key string
+	}{
+		{argumentCase{
+			"catalog-snapshots-publish-through-providerprofile", "internal/app/catalog.go",
+			"package app\nimport (\"" + module + "internal/llm/modelinfo\"; \"" + module + "internal/llm/providerprofile\")\nfunc read() { modelinfo.ReadCatalog(); providerprofile.ReadCatalog() }\nfunc probe() { $() }\n",
+			"modelinfo.StoreCatalogSnapshot", "providerprofile.PublishCatalogSnapshot", 4, catalogStore,
+		}, "internal/app/catalog.go:probe"},
+		{argumentCase{
+			"tests-publish-catalog-through-scoped-helper", "internal/app/catalog_test.go",
+			"package app\nimport (\"testing\"; \"" + module + "internal/llm/providerprofile\")\nfunc TestCatalog(t *testing.T) { providerprofile.$() }\n",
+			"PublishCatalogRules", "ReadCatalog", 3, catalogStore,
+		}, "internal/app/catalog_test.go"},
+		{argumentCase{
+			"closeout-observations-use-single-assembly-source", "internal/app/pending.go",
+			"package app\nimport \"" + module + "internal/llm/modelcall\"\nfunc probe(assembled modelcall.CloseoutObservations) modelcall.CloseoutObservations { return $ }\n",
+			"modelcall.CloseoutObservations{}", "assembled", 3, map[string]string{
+				"lycaon/internal/llm/modelcall/closeout.go":           "package modelcall\ntype CloseoutObservations struct{}\n",
+				"lycaon/internal/session/verification/summary.go":     "package verification\nfunc AssemblyVerificationSummary() {}\n",
+				"lycaon/internal/session/closeoutassembly/observe.go": "package closeoutassembly\nimport (\"" + module + "internal/llm/modelcall\"; \"" + module + "internal/session/verification\")\nfunc executionObservationPayload() modelcall.CloseoutObservations { verification.AssemblyVerificationSummary(); return modelcall.CloseoutObservations{} }\n",
+				"lycaon/internal/api/pending.go":                      "package api\ntype harnessPendingDTO struct{}\n",
+			},
+		}, "internal/app/pending.go:probe"},
+		{argumentCase{
+			"command-outputs-publish-through-materialization", "internal/app/output.go",
+			"package app\nimport \"" + module + "internal/scratch\"\nfunc probe() { scratch.$() }\n",
+			"PublishCommandOutput", "ReadCommandOutput", 3, map[string]string{
+				"lycaon/internal/scratch/output.go":              "package scratch\nfunc PublishCommandOutput() {}\nfunc ReadCommandOutput() {}\n",
+				"lycaon/internal/tools/native/command/output.go": "package command\nimport \"" + module + "internal/scratch\"\ntype ProgramRuntime struct{}\nfunc (ProgramRuntime) materializeProgramOutputs() { scratch.PublishCommandOutput() }\n",
+			},
+		}, "internal/app/output.go:probe"},
+		{argumentCase{
+			"download-egress-classes-use-httpclient-download", "internal/browserengine/fetch.go",
+			"package browserengine\nimport (\"" + module + "internal/egressclass\"; \"" + module + "internal/httpclient\")\nfunc install() { httpclient.Download(egressclass.BrowserEngineDownload) }\nfunc probe() { httpclient.$(egressclass.BrowserEngineDownload) }\n",
+			"Bounded", "FixedPublicDownload", 4, map[string]string{
+				"lycaon/internal/egressclass/class.go": "package egressclass\ntype ID string\nconst BrowserEngineDownload ID = \"browser_engine_download\"\nfunc All() {}\n",
+				"lycaon/internal/httpclient/client.go": "package httpclient\nfunc Download(any) {}\nfunc FixedPublicDownload(any) {}\nfunc Bounded(any) {}\n",
+			},
+		}, "internal/browserengine/fetch.go:probe"},
+		{argumentCase{
+			"refusal-witnesses-use-source-identity", "test/contract/refusal_test.go",
+			"package contract\nimport \"" + module + "test/contract/internal/rejectinventory\"\nfunc probe(w rejectinventory.Witness) bool { return w.$ }\n",
+			"Line == 40", "Func == \"refuse\"", 3, map[string]string{
+				"lycaon/test/contract/internal/rejectinventory/witness.go": "package rejectinventory\ntype Witness struct { Func string; Line int }\n",
+			},
+		}, "test/contract/refusal_test.go:probe"},
+		{argumentCase{
+			"review-details-minted-only-in-review-domain", "internal/app/review.go",
+			"package app\nimport \"" + module + "internal/workflow/review/reviewdetails\"\nfunc probe() { reviewdetails.$() }\n",
+			"Mint", "Read", 3, map[string]string{
+				"lycaon/internal/workflow/review/internal/reviewmint/permit.go": "package reviewmint\nfunc IssuePermit() {}\n",
+				"lycaon/internal/workflow/review/reviewdetails/details.go":      "package reviewdetails\nfunc Mint() {}\nfunc Read() {}\n",
+				"lycaon/internal/workflow/review/facts.generated.go":            "package review\nimport (\"" + module + "internal/workflow/review/internal/reviewmint\"; \"" + module + "internal/workflow/review/reviewdetails\")\nfunc projectReviewDetails() { reviewmint.IssuePermit(); reviewdetails.Mint() }\n",
+				"lycaon/internal/workflow/review/submit_verdict_tool.go":        "package review\nfunc rejectSubmitVerdict() { projectReviewDetails() }\n",
+			},
+		}, "internal/app/review.go:probe"},
+		{argumentCase{
+			"runtime-platform-checks-live-in-declared-boundaries", "internal/app/host.go",
+			"package app\nimport \"runtime\"\nfunc probe() string { return runtime.$ }\n",
+			"GOOS", "Version()", 3, platforms,
+		}, "internal/app/host.go:probe"},
+		{argumentCase{
+			"worker-summary-cards-append-through-cards-project", "internal/session/workerresults/cards.go",
+			"package workerresults\nimport (\"" + module + "internal/session/store\"; \"" + module + "pkg/api\")\ntype Cards struct{ rows store.TranscriptRepository }\nfunc (c Cards) ProjectOccurrence() { c.rows.$() }\nfunc workerCompletionMessage() api.Message { return api.Message{WorkerSummary: \"done\"} }\n",
+			"UpdateMessage", "AppendMessage", 4, map[string]string{
+				"lycaon/pkg/api/message.go":                "package api\ntype Message struct{ WorkerSummary string }\n",
+				"lycaon/internal/db/queries.go":            "package db\ntype Queries struct{}\nfunc (Queries) UpdateMessage() {}\nfunc (Queries) UpdateMessageToolResult() {}\n",
+				"lycaon/internal/session/store/rows.go":    "package store\ntype TranscriptRepository struct{}\nfunc (TranscriptRepository) UpdateMessage() {}\nfunc (TranscriptRepository) AppendMessage() {}\n",
+				"lycaon/internal/session/transcript/tx.go": "package transcript\ntype Transcript struct{}\nfunc (Transcript) UpdateMessage() {}\n",
+			},
+		}, "internal/session/workerresults/cards.go:ProjectOccurrence"},
+		{argumentCase{
+			"catalog-tools-state-no-uncoded-outcome", "internal/tools/fetch.go",
+			"package tools\nimport \"" + module + "pkg/api\"\nfunc probe() api.ToolResultOutcome { return api.$ }\n",
+			"ToolResultFailed", "ToolResultCompleted", 3, map[string]string{
+				"docs/openapi/vocab/ToolResultOutcome.yaml": "name: ToolResultOutcome\ngroups: {unsuccessful: Failed calls}\nvalues:\n  - {id: completed}\n  - {id: failed, groups: [unsuccessful]}\n",
+				"lycaon/pkg/api/outcome.go":                 "package api\ntype ToolResultOutcome string\nconst ToolResultCompleted ToolResultOutcome = \"completed\"\nconst ToolResultFailed ToolResultOutcome = \"failed\"\n",
+			},
+		}, "internal/tools/fetch.go:probe"},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			t.Parallel()
+			tc.checkKey(t, forbiddencalls.Family, tc.key)
+		})
+	}
+}

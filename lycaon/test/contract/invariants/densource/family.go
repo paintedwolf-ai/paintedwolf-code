@@ -7,43 +7,43 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 const settingsNavModel = "lycaon-den/src/settings/settings-nav-model.ts"
 
 // Family is the den-source rule table.
 var Family = invariants.Family{Name: "den-source", Invariants: []invariants.Invariant{
-	{Name: "den-names-no-closeout-surface", Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/surface", "SurfaceDeliversReport")}, Check: denNamesNoCloseoutSurface},
-	{Name: "settings-pointers-name-real-sections", Anchors: []invariants.Anchor{invariants.File(settingsNavModel)}, Check: settingsPointersNameRealSections},
+	{Name: "den-names-no-closeout-surface", Claim: "Production Den source does not branch on either host closeout identifier.", Anchors: []invariants.Anchor{invariants.Dir("lycaon-den/src")}, Check: denNamesNoCloseoutSurface},
+	{Name: "settings-pointers-name-real-sections", Claim: "User-facing settings references name sections and tabs declared in the navigation model.", Anchors: []invariants.Anchor{invariants.File(settingsNavModel)}, Check: settingsPointersNameRealSections},
 }}
 
-// Den branches on CoordinatorLoopProgress.provisional_hidden, never on a
-// closeout surface id; the closeout surfaces exist in the catalog.
+// The host supplies provisional_hidden. Den need not know which surface ran.
 func denNamesNoCloseoutSurface(r *invariants.Run) {
 	closeout := []string{toolcontract.SurfaceImplementInvestigate, spawn.SurfaceImplementSynthesis}
-	for _, id := range closeout {
-		if !surface.SurfaceDeliversReport(id) {
-			r.Report("%s is not a closeout surface", id)
-		}
-		if _, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: id}, 1); err != nil {
-			r.Report("closeout surface %s is not in the surface catalog: %v", id, err)
-		}
-	}
-	for _, f := range r.Tree("lycaon-den/src", ".ts", ".tsx") {
-		if strings.Contains(f.Rel, ".test.") {
+	files := r.Tree("lycaon-den/src", ".ts", ".tsx")
+	checked := 0
+	for _, f := range files {
+		if strings.Contains(f.Rel, ".test.") || strings.Contains(f.Rel, ".spec.") {
 			continue
 		}
+		checked++
+		text := f.Text()
 		for _, id := range closeout {
-			if strings.Contains(f.Text(), `"`+id+`"`) {
-				r.Report("lycaon-den/src/%s names %s", f.Rel, id)
+			for _, quote := range []string{"'", "\"", "`"} {
+				if at := strings.Index(text, quote+id+quote); at >= 0 {
+					r.ReportInput(invariants.TextSite("lycaon-den/src/"+f.Rel, text, at, id), "Den names %s instead of using provisional_hidden", id)
+				}
 			}
 		}
 	}
+	r.Expect(checked, "Den production sources")
 }
 
 var (
@@ -85,16 +85,19 @@ func settingsPointersNameRealSections(r *invariants.Run) {
 				where := dir + "/" + f.Rel
 				switch tabs, checked := settingsTabs[p.section]; {
 				case !slices.Contains(sections, p.section):
-					r.Report("%s: \"Settings → %s\" names no section; sections: %s", where, p.section, strings.Join(sections, ", "))
+					r.ReportInput(snib.InputSite{File: where, Line: p.line, Key: pointerLead + p.section}, "%s: \"Settings → %s\" names no section; sections: %s", where, p.section, strings.Join(sections, ", "))
 				case checked && p.tab != "" && !slices.Contains(tabs, p.tab):
-					r.Report("%s: \"Settings → %s → %s\" names no tab under %s; tabs: %s", where, p.section, p.tab, p.section, strings.Join(tabs, ", "))
+					r.ReportInput(snib.InputSite{File: where, Line: p.line, Key: p.section + pointerSep + p.tab}, "%s: \"Settings → %s → %s\" names no tab under %s; tabs: %s", where, p.section, p.tab, p.section, strings.Join(tabs, ", "))
 				}
 			}
 		}
 	}
 }
 
-type pointer struct{ section, tab string }
+type pointer struct {
+	section, tab string
+	line         int
+}
 
 // pointers finds the Settings pointers in copy. Emphasis and quoting are how
 // a doc writes a name, not part of it.
@@ -112,13 +115,14 @@ func pointers(text string, sections []string) []pointer {
 		if strings.HasSuffix(text[:at], "System ") || strings.HasSuffix(text[:at], pointerSep) {
 			continue
 		}
+		line := 1 + strings.Count(text[:at], "\n")
 		rest := text[idx:]
 		section, ok := longestPrefix(rest, sections)
 		if !ok {
-			out = append(out, pointer{section: firstWords(rest)})
+			out = append(out, pointer{line: line, section: firstWords(rest)})
 			continue
 		}
-		p := pointer{section: section}
+		p := pointer{line: line, section: section}
 		if tabs, checked := settingsTabs[section]; checked {
 			if tail, ok := strings.CutPrefix(rest[len(section):], pointerSep); ok {
 				if tab, found := longestPrefix(tail, tabs); found {
@@ -138,7 +142,10 @@ func longestPrefix(s string, candidates []string) (string, bool) {
 	best := ""
 	for _, c := range candidates {
 		if len(c) > len(best) && strings.HasPrefix(s, c) {
-			best = c
+			next, _ := utf8.DecodeRuneInString(s[len(c):])
+			if !unicode.IsLetter(next) && !unicode.IsDigit(next) && next != '_' {
+				best = c
+			}
 		}
 	}
 	return best, best != ""

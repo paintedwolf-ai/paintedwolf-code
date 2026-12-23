@@ -31,25 +31,25 @@ func checkVocabExhaustiveness(r *invariants.Run) {
 				continue
 			}
 			scanned++
-			scanFileExhaustiveness(r, reg, prog, pkg, pkg.Syntax()[i])
+			scanFileExhaustiveness(r, reg, prog, pkg, f, pkg.Syntax()[i])
 		}
 	}
 	r.Expect(scanned, "non-generated Go files scanned for vocab exhaustiveness")
 }
 
-func scanFileExhaustiveness(r *invariants.Run, reg *Registry, prog *invariants.Program, pkg *invariants.TypedPackage, file *ast.File) {
+func scanFileExhaustiveness(r *invariants.Run, reg *Registry, prog *invariants.Program, pkg *invariants.TypedPackage, f *invariants.GoFile, file *ast.File) {
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.SwitchStmt:
-			checkVocabSwitch(r, reg, prog, pkg, node)
+			checkVocabSwitch(r, reg, prog, pkg, f, node)
 		case *ast.IfStmt:
-			checkEmptyVocabDefault(r, reg, pkg, node)
+			checkEmptyVocabDefault(r, reg, pkg, f, node)
 		}
 		return true
 	})
 }
 
-func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program, pkg *invariants.TypedPackage, stmt *ast.SwitchStmt) {
+func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program, pkg *invariants.TypedPackage, f *invariants.GoFile, stmt *ast.SwitchStmt) {
 	if stmt.Tag == nil || stmt.Body == nil {
 		return
 	}
@@ -77,7 +77,7 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program
 
 	if defaultClause != nil {
 		if defaulted, pos, ok := defaultAssignsOrReturnsMember(pkg, defaultClause, vt); ok {
-			r.ReportAt(pos, "switch default on %s silently defaults to vocab member %q", vt.Name, defaulted)
+			r.ReportAt(pos, f.Site(pos), "switch default on %s silently defaults to vocab member %q", vt.Name, defaulted)
 			return
 		}
 	}
@@ -96,13 +96,13 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program
 	}
 	preview := formatMissingPreview(missing)
 	if defaultClause == nil {
-		r.ReportAt(stmt.Pos(), "switch on %s omits %d member(s) (%s) without a fail-closed default", vt.Name, len(missing), preview)
+		r.ReportAt(stmt.Pos(), f.Site(stmt.Pos()), "switch on %s omits %d member(s) (%s) without a fail-closed default", vt.Name, len(missing), preview)
 		return
 	}
-	r.ReportAt(defaultClause.Pos(), "switch on %s omits %d member(s) (%s) and default does not return a non-nil error on every reachable path", vt.Name, len(missing), preview)
+	r.ReportAt(defaultClause.Pos(), f.Site(defaultClause.Pos()), "switch on %s omits %d member(s) (%s) and default does not return a non-nil error on every reachable path", vt.Name, len(missing), preview)
 }
 
-func checkEmptyVocabDefault(r *invariants.Run, reg *Registry, pkg *invariants.TypedPackage, stmt *ast.IfStmt) {
+func checkEmptyVocabDefault(r *invariants.Run, reg *Registry, pkg *invariants.TypedPackage, f *invariants.GoFile, stmt *ast.IfStmt) {
 	target, vt, ok := emptyVocabComparison(pkg, reg, stmt.Cond)
 	if !ok || stmt.Body == nil {
 		return
@@ -117,7 +117,7 @@ func checkEmptyVocabDefault(r *invariants.Run, reg *Registry, pkg *invariants.Ty
 				continue
 			}
 			if val, ok := vocabMemberValue(pkg, assign.Rhs[i], vt); ok {
-				r.ReportAt(assign.Pos(), "empty check on %s silently defaults to vocab member %q", vt.Name, val)
+				r.ReportAt(assign.Pos(), f.Site(assign.Pos()), "empty check on %s silently defaults to vocab member %q", vt.Name, val)
 			}
 		}
 	}
@@ -154,7 +154,7 @@ func unwrapStringCast(pkg *invariants.TypedPackage, expr ast.Expr) ast.Expr {
 }
 
 func isEmptyStringLit(expr ast.Expr) bool {
-	s, ok := invariants.StringLit(ast.Unparen(expr))
+	s, ok := invariants.LiteralString(ast.Unparen(expr))
 	return ok && s == ""
 }
 

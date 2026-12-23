@@ -12,6 +12,7 @@ import (
 var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Invariant{
 	{
 		Name:    "restrictive-vocabularies-decide-on-effective-values",
+		Claim:   "A decision on a restrictive vocabulary treats an unset or undeclared value as the restrictive one.",
 		Anchors: []invariants.Anchor{invariants.Dir(vocabDir)},
 		Exempt: []invariants.Exemption{
 			{Key: "internal/llm/mock_provider.go:isMockUserPrompt", Reason: "the scripted test provider picks which row it answers by the row's provenance and grants nothing"},
@@ -21,16 +22,19 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 	},
 	{
 		Name:    "identity-keys-refuse-empty-parts",
+		Claim:   "State held under an identity key is never shared because part of the identity was empty.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + identityKeyDir)},
 		Check:   identityKeysRefuseEmptyParts,
 	},
 	{
 		Name:    "binding-identities-refuse-unknown-providers",
+		Claim:   "A tool with an unknown provider never receives a binding identity.",
 		Anchors: []invariants.Anchor{invariants.Decl("internal/tools", "ToolMeta.BindingIdentity")},
 		Check:   bindingIdentitiesRefuseUnknownProviders,
 	},
 	{
 		Name:    "security-overlays-only-tighten",
+		Claim:   "Overlay files can tighten a security catalog but never loosen it.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + securityOverlayDir)},
 		Exempt: []invariants.Exemption{
 			{Key: "cmd/codegen-credential-names/main.go:run:CredentialNames", Reason: "check mode compares generated output with the bundled catalog"},

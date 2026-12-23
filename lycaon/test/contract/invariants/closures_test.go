@@ -21,6 +21,8 @@ import (
 // or unparsable source.
 type failureModes struct {
 	rule                   invariants.Invariant
+	seedFile, seedKey      string
+	seedLine               int
 	clean, seeded, renamed map[string]string
 	empty                  func(t *testing.T) *invariants.Corpus
 	unreadable             invariants.Invariant
@@ -45,7 +47,11 @@ func (m failureModes) run(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(tc.corpus(t), tc.rule), tc.want, 0)
+			result := invariants.Evaluate(tc.corpus(t), tc.rule)
+			invariantstest.Expect(t, result, tc.want, 0)
+			if tc.want == invariantstest.Violates && m.seedFile != "" {
+				invariantstest.ExpectSite(t, result.Violations, m.seedFile, m.seedLine, m.seedKey)
+			}
 		})
 	}
 }
@@ -170,8 +176,9 @@ var readerFactsTree = map[string]string{
 func TestPromptVarsThroughVarsFailsClosed(t *testing.T) {
 	t.Parallel()
 	failureModes{
-		rule:  invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "prompt-vars-through-vars")),
-		clean: readerFactsTree,
+		rule:     invariantstest.Rule(t, forbiddencalls.Family, "prompt-vars-through-vars"),
+		clean:    readerFactsTree,
+		seedFile: "internal/kick/render.go", seedLine: 5, seedKey: "internal/kick/render.go:render:Reader.Facts",
 		seeded: invariantstest.With(readerFactsTree, map[string]string{
 			"lycaon/internal/kick/render.go": "package kick\n\nimport \"github.com/lycaon/lycaon/internal/prompts\"\n\nfunc render(r prompts.Reader) map[string]any { return r.Facts() }\n",
 		}),
@@ -179,7 +186,7 @@ func TestPromptVarsThroughVarsFailsClosed(t *testing.T) {
 			promptsDir + "reader_facts_vocab.go": strings.ReplaceAll(readerFactsTree[promptsDir+"reader_facts_vocab.go"], "func Vars(", "func Variables("),
 		}),
 		empty:           tree(nil),
-		unreadable:      invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "prompt-vars-through-vars")),
+		unreadable:      invariantstest.Rule(t, forbiddencalls.Family, "prompt-vars-through-vars"),
 		unreadableFiles: invariantstest.With(readerFactsTree, map[string]string{promptsDir + "broken.go": "package prompts\n\nfunc broken( {\n"}),
 	}.run(t)
 }

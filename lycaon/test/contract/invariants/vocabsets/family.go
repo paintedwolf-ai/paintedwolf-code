@@ -28,26 +28,30 @@ func literalSetAnchors() []invariants.Anchor {
 var Family = invariants.Family{
 	Name: "vocab-sets",
 	Invariants: []invariants.Invariant{
-		{Name: "policy-selectors-follow-tool-schemas", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf")}, Check: policySelectorsFollowSchemas},
+		{Name: "policy-selectors-follow-tool-schemas", Claim: "Shipped rules select only declared tools and use a declared group instead of repeating its members.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf")}, Check: policySelectorsFollowSchemas},
 		{
 			Name:    "policy-dependencies-follow-compiled-reads",
+			Claim:   "A shipped rule lists exactly the facts that its compiled condition and next steps read.",
 			Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf")},
 			Check:   policyDependenciesFollowReads,
 		},
 		{
 			Name:    "literal-sets-do-not-copy-declared-vocabularies",
+			Claim:   "A set of values that a vocabulary declares is read from that vocabulary, so the two cannot drift.",
 			Anchors: literalSetAnchors(),
 			Exempt:  slices.Concat(vocabCopyExemptions, scannerChoices(), independentUses(), formatterPriorities(), independentConfiguration()),
 			Check:   literalSetsDoNotCopyDeclaredVocabularies,
 		},
 		{
 			Name:    "literal-sets-do-not-pad-declared-vocabularies",
+			Claim:   "No literal set adds undeclared values to a declared vocabulary.",
 			Anchors: literalSetAnchors(),
 			Exempt:  paddedVocabExemptions,
 			Check:   literalSetsDoNotPadDeclaredVocabularies,
 		},
 		{
 			Name:    "literal-sets-do-not-duplicate-across-files",
+			Claim:   "A set of three or more values used in several files has one declaration.",
 			Anchors: literalSetAnchors(),
 			Exempt:  slices.Concat(duplicateSetExemptions, detectorChoices(), independentRoles()),
 			Check:   literalSetsDoNotDuplicateAcrossFiles,
@@ -242,9 +246,7 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 	r.Expect(len(vocabs.All()), "declared vocabularies")
 	sets := slices.Clone(allLiteralSets(r))
 	checkCatalogTables(r, sets)
-	for _, issue := range checkPythonPolicyCodeValidations(vocabs, sets) {
-		r.Report("%s", issue)
-	}
+	reportIssues(r, checkPythonPolicyCodeValidations(r, vocabs, sets))
 	r.Expect(len(sets), "extracted literal string sets")
 
 	// Account for every occurrence, including branches that have identical
@@ -270,11 +272,9 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 		}
 	}
 	for _, m := range found {
-		if !r.Exempt(reviewedCount(m.key, counts[m.key])) {
-			s, v := m.site, m.vocab
-			r.Report("%s:%d: %s %s literal set [%s] duplicates declared vocabulary %s (%s) at %q",
-				s.File, s.Line, s.Lang, s.Shape, strings.Join(s.Members, ","), v.Name, v.Source, s.Location)
-		}
+		s, v := m.site, m.vocab
+		r.ReportInput(s.site(reviewedCount(m.key, counts[m.key])), "%s %s literal set [%s] duplicates declared vocabulary %s (%s) at %q",
+			s.Lang, s.Shape, strings.Join(s.Members, ","), v.Name, v.Source, s.Location)
 	}
 }
 
@@ -282,15 +282,13 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 	vocabs := invariants.Vocabularies(r.Corpus)
 	sets := slices.Clone(allLiteralSets(r))
 	checkCatalogTables(r, sets)
-	checkPythonPolicyCodeValidations(vocabs, sets)
+	checkPythonPolicyCodeValidations(r, vocabs, sets)
 	verifySchemaConsumers(r, sets)
 	verifyRequestFields(r, sets)
 	workflowMirrors(r, sets)
 	r.Expect(len(sets), "extracted literal string sets")
 
-	for _, issue := range detectionPairs(r, sets) {
-		r.Report("%s", issue)
-	}
+	reportIssues(r, detectionPairs(r, sets))
 
 	byMembers := map[string][]LiteralSet{}
 	members := map[string][]string{}
@@ -332,9 +330,6 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 		for _, site := range files {
 			paths = append(paths, participant(site.File, site.Location, site.Shape))
 		}
-		if r.Exempt(duplicateIdentity(members[key], paths...)) {
-			continue
-		}
 		locs := make([]string, 0, len(files))
 		distinct := map[string]bool{}
 		for _, st := range files {
@@ -342,7 +337,7 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 			locs = append(locs, fmt.Sprintf("%s:%d %q %q", st.File, st.Line, st.Location, st.Shape))
 		}
 		sort.Strings(locs)
-		r.Report("literal set [%s] is duplicated across %d files: %s",
+		r.ReportInput(files[0].site(duplicateIdentity(members[key], paths...)), "literal set [%s] is duplicated across %d files: %s",
 			strings.Join(members[key], ","), len(distinct), strings.Join(locs, ", "))
 	}
 }

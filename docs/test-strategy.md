@@ -95,27 +95,7 @@ Performance cases judge countable work, not elapsed time or rates. The engine co
 
 ## Shared test infrastructure
 
-Repository-wide source assertions read one corpus snapshot
-(`lycaon/pkg/testcorpus`, and `lycaon-den/src/test/source-corpus.ts` for Den)
-instead of each test walking and parsing the tree. The invariants contract,
-`lycaon/test/contract/invariants/`, loads the Go tree, its type-checked program,
-`schema.sql` and the catalogs once. Each invariant is a row in its family's
-table, naming anchors that must exist, exemptions that must each match and
-selections that must not be empty. Exercise each rule against the production source or catalog it governs.
-A violation, missing anchor, stale exemption, empty required selection or
-unreadable input fails the contract. Do not add fixture suites that test the
-invariant tests themselves.
-
-### Contract organization
-
-Contract suites live in domain packages under `lycaon/test/contract/`; keep a
-scanner with the contract it proves and put cross-domain mechanics under
-`internal/`. The `hosted`, `release` and `runner` packages execute verification
-and release scripts against stub tools, so they run where their imports change
-and in every full profile rather than in `test:contract`. Laws about workflows,
-the Taskfile and the verification plan are Python tests in
-`scripts/verification_tests/ci` that parse the YAML and JSON and run scripts on
-stub hosts; none asserts on workflow text.
+See [Shared test infrastructure](shared-test-infrastructure.md) for the corpus, invariant fixtures and contract packages.
 
 ## Reference userlands
 

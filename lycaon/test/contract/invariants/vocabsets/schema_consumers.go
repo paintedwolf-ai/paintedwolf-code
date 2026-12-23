@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 type collectionRole struct {
@@ -22,7 +23,7 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 	one := func(key collectionRole) *LiteralSet {
 		matches := index[key]
 		if len(matches) != 1 {
-			r.Report("%s %s: expected one %s, got %d", key.file, key.binding, key.shape, len(matches))
+			r.ReportInput(snib.InputSite{File: key.file, Key: key.binding}, "%s %s: expected one %s, got %d", key.file, key.binding, key.shape, len(matches))
 			return nil
 		}
 		return &sets[matches[0]]
@@ -35,7 +36,7 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 				continue
 			}
 			if !slices.Equal(use.Members, decl.Members) {
-				r.Diff(consumer.file+" "+consumer.binding+" against "+source.file+" "+source.binding, decl.Members, use.Members)
+				r.Agree(invariants.SetIn(source.file+" "+source.binding, decl.File, decl.Line, decl.Members), invariants.SetIn(consumer.file+" "+consumer.binding, use.File, use.Line, use.Members))
 				continue
 			}
 			use.NonSet = "verified projection of " + source.file + " " + source.binding
@@ -54,7 +55,7 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 	if core != nil && adapters != nil {
 		for _, key := range adapters.Members {
 			if !slices.Contains(core.Members, key) {
-				r.Report("host adapter for undeclared core anchor %q", key)
+				r.ReportInput(adapters.site(key), "host adapter for undeclared core anchor %q", key)
 			}
 		}
 		adapters.NonSet = "core anchor adapters checked by TestHostCapabilityDocumentCoversEveryCoreAnchor"

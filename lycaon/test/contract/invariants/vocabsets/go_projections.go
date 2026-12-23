@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 // A declaration used for dispatch may legitimately project every member
@@ -98,13 +99,13 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 			}
 			observed++
 			if len(want) == 0 || s.Shape != "slice" || !slices.Equal(s.Members, want) {
-				r.Report("%s:%d %s covers %q, want %q", s.File, s.Line, projection.binding, s.Members, want)
+				r.ReportInput(s.site(projection.binding), "%s covers %q, want %q", projection.binding, s.Members, want)
 				continue
 			}
 			s.NonSet = "full projection checked against its catalog"
 		}
 		if observed != 1 {
-			r.Report("%s: found %d projections for %s, want one", projection.file, observed, projection.binding)
+			r.ReportInput(snib.InputSite{File: "lycaon/internal/" + projection.file, Key: projection.binding}, "%s: found %d projections for %s, want one", projection.file, observed, projection.binding)
 		}
 	}
 	providerKinds, ok := invariants.Vocabularies(r.Corpus).ByName("provider-kinds")
@@ -148,13 +149,13 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 			found = true
 			want := slices.Sorted(maps.Keys(spec.keys))
 			if s.Shape != "map" || s.Domain != spec.domain || !slices.Contains(spec.values, s.TableValue) || !slices.Equal(s.Members, want) {
-				r.Report("%s:%d dispatch %s (%s to %s) covers %q, want %s to %v over %q", s.File, s.Line, s.Location, s.Domain, s.TableValue, s.Members, spec.domain, spec.values, want)
+				r.ReportInput(s.site(spec.binding), "dispatch %s (%s to %s) covers %q, want %s to %v over %q", s.Location, s.Domain, s.TableValue, s.Members, spec.domain, spec.values, want)
 				continue
 			}
 			s.NonSet = "verified dispatch over the active catalog"
 		}
 		if !found {
-			r.Report("missing dispatch %s in %s", spec.binding, spec.path)
+			r.ReportInput(snib.InputSite{File: "lycaon/internal/" + spec.path, Key: spec.binding}, "missing dispatch %s in %s", spec.binding, spec.path)
 		}
 	}
 }
