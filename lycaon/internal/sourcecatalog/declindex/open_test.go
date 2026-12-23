@@ -137,7 +137,7 @@ func TestRootFileOpenerAncestorAndLeafSymlinkRefused(t *testing.T) {
 		openedInfo: realInfo,
 		readBytes:  int64(len(content)),
 	}
-	reason, recErr := recheckFileBeforePublish(osRoot, opener, ancestorUpdate, mgr.stampOf)
+	reason, recErr := recheckFileBeforePublish(osRoot, opener, ancestorUpdate, mgr.stampOf, maxDeclarationFileBytes)
 	if reason != "symlink_or_nonregular" || recErr == nil {
 		t.Fatalf("recheckFileBeforePublish(ancestor symlink) = (%q, %v), want (symlink_or_nonregular, non-nil)", reason, recErr)
 	}
@@ -150,7 +150,7 @@ func TestRootFileOpenerAncestorAndLeafSymlinkRefused(t *testing.T) {
 		openedInfo: realInfo,
 		readBytes:  int64(len(content)),
 	}
-	reason, recErr = recheckFileBeforePublish(osRoot, opener, leafUpdate, mgr.stampOf)
+	reason, recErr = recheckFileBeforePublish(osRoot, opener, leafUpdate, mgr.stampOf, maxDeclarationFileBytes)
 	if reason != "symlink_or_nonregular" || recErr == nil {
 		t.Fatalf("recheckFileBeforePublish(leaf symlink) = (%q, %v), want (symlink_or_nonregular, non-nil)", reason, recErr)
 	}
@@ -199,7 +199,7 @@ func TestRootFileOpenerRevokedPermissionAndSameInodeEdit(t *testing.T) {
 			state:      DeclarationStateComplete,
 			openedInfo: permInfo,
 			readBytes:  int64(len(permContent)),
-		}, mgr.stampOf)
+		}, mgr.stampOf, maxDeclarationFileBytes)
 		if reason != "permission_denied" || !errors.Is(recErr, os.ErrPermission) {
 			t.Fatalf("recheckFileBeforePublish(chmod 0000) = (%q, %v), want (permission_denied, os.ErrPermission)", reason, recErr)
 		}
@@ -217,7 +217,7 @@ func TestRootFileOpenerRevokedPermissionAndSameInodeEdit(t *testing.T) {
 		state:      DeclarationStateComplete,
 		openedInfo: editInfo,
 		readBytes:  int64(len(editContent)),
-	}, mgr.stampOf)
+	}, mgr.stampOf, maxDeclarationFileBytes)
 	if reason != "concurrent_modification" || recErr == nil {
 		t.Fatalf("recheckFileBeforePublish(same-inode chtimes) = (%q, %v), want (concurrent_modification, non-nil)", reason, recErr)
 	}
@@ -333,7 +333,7 @@ func TestRootFileOpenerParityAndFallbackModes(t *testing.T) {
 			if u.state != DeclarationStateComplete || len(u.rows) != 1 || u.rows[0].Name != "Parity" {
 				t.Fatalf("scanOneFile(%s) = %+v", tc.name, u)
 			}
-			if reason, recErr := recheckFileBeforePublish(osRoot, tc.opener, u, mgr.stampOf); reason != "" || recErr != nil {
+			if reason, recErr := recheckFileBeforePublish(osRoot, tc.opener, u, mgr.stampOf, maxDeclarationFileBytes); reason != "" || recErr != nil {
 				t.Fatalf("recheckFileBeforePublish(%s) = (%q, %v), want (\"\", nil)", tc.name, reason, recErr)
 			}
 		})
