@@ -1,4 +1,4 @@
-package structrewrite
+package structmatch
 
 import (
 	"context"
@@ -24,12 +24,12 @@ type Engine struct{}
 `
 
 func TestGoFuncDeclarationMatchesByName(t *testing.T) {
-	res := run(t, Request{LangName: "go", Source: []byte(declSrc),
-		Pattern: `func Run($$$ARGS) $RET { $$$BODY }`})
-	if len(res.Matches) != 1 {
-		t.Fatalf("want 1 match, got %d: %+v", len(res.Matches), res.Matches)
+	res := run(t, request{langName: "go", source: []byte(declSrc),
+		pattern: `func Run($$$ARGS) $RET { $$$BODY }`})
+	if len(res) != 1 {
+		t.Fatalf("want 1 match, got %d: %+v", len(res), res)
 	}
-	m := res.Matches[0]
+	m := res[0]
 	if !strings.HasPrefix(m.Text, "func Run(a int) string") {
 		t.Fatalf("matched the wrong node: %q", m.Text)
 	}
@@ -43,17 +43,17 @@ func TestGoFuncDeclarationMatchesByName(t *testing.T) {
 
 // Named functions cannot match anonymous closures.
 func TestGoFuncPatternNameIsNotDropped(t *testing.T) {
-	named := run(t, Request{LangName: "go", Source: []byte(declSrc),
-		Pattern: `func Run($$$ARGS) $RET { $$$BODY }`})
-	other := run(t, Request{LangName: "go", Source: []byte(declSrc),
-		Pattern: `func helper($$$ARGS) { $$$BODY }`})
-	if len(named.Matches) != 1 || len(other.Matches) != 1 {
-		t.Fatalf("want 1 match each, got %d and %d", len(named.Matches), len(other.Matches))
+	named := run(t, request{langName: "go", source: []byte(declSrc),
+		pattern: `func Run($$$ARGS) $RET { $$$BODY }`})
+	other := run(t, request{langName: "go", source: []byte(declSrc),
+		pattern: `func helper($$$ARGS) { $$$BODY }`})
+	if len(named) != 1 || len(other) != 1 {
+		t.Fatalf("want 1 match each, got %d and %d", len(named), len(other))
 	}
-	if named.Matches[0].Text == other.Matches[0].Text {
+	if named[0].Text == other[0].Text {
 		t.Fatal("patterns with different names returned the same match — the name was dropped")
 	}
-	for _, m := range named.Matches {
+	for _, m := range named {
 		if strings.Contains(m.Text, "closure") {
 			t.Fatalf("named pattern matched an anonymous closure: %q", m.Text)
 		}
@@ -61,23 +61,23 @@ func TestGoFuncPatternNameIsNotDropped(t *testing.T) {
 }
 
 func TestGoMetaVarNameBinds(t *testing.T) {
-	res := run(t, Request{LangName: "go", Source: []byte(declSrc),
-		Pattern: `func $NAME($$$ARGS) $RET { $$$BODY }`})
-	if len(res.Matches) != 1 {
-		t.Fatalf("want 1 match, got %d: %+v", len(res.Matches), res.Matches)
+	res := run(t, request{langName: "go", source: []byte(declSrc),
+		pattern: `func $NAME($$$ARGS) $RET { $$$BODY }`})
+	if len(res) != 1 {
+		t.Fatalf("want 1 match, got %d: %+v", len(res), res)
 	}
-	if got := res.Matches[0].Bindings["NAME"]; got != "Run" {
+	if got := res[0].Bindings["NAME"]; got != "Run" {
 		t.Fatalf("NAME = %q, want %q", got, "Run")
 	}
 }
 
 func TestGoMethodDeclarationPattern(t *testing.T) {
-	res := run(t, Request{LangName: "go", Source: []byte(declSrc),
-		Pattern: `func (e *Engine) $NAME($$$ARGS) $RET { $$$BODY }`})
-	if len(res.Matches) != 1 {
-		t.Fatalf("want 1 match, got %d: %+v", len(res.Matches), res.Matches)
+	res := run(t, request{langName: "go", source: []byte(declSrc),
+		pattern: `func (e *Engine) $NAME($$$ARGS) $RET { $$$BODY }`})
+	if len(res) != 1 {
+		t.Fatalf("want 1 match, got %d: %+v", len(res), res)
 	}
-	m := res.Matches[0]
+	m := res[0]
 	if got := m.Bindings["NAME"]; got != "Run" {
 		t.Fatalf("NAME = %q, want %q", got, "Run")
 	}
@@ -88,9 +88,9 @@ func TestGoMethodDeclarationPattern(t *testing.T) {
 
 // Grammar fields constrain metavariable slots.
 func TestMetaVarDoesNotCrossGrammarSlots(t *testing.T) {
-	res := run(t, Request{LangName: "go", Source: []byte(declSrc),
-		Pattern: `func $NAME($$$ARGS) $RET`})
-	for _, m := range res.Matches {
+	res := run(t, request{langName: "go", source: []byte(declSrc),
+		pattern: `func $NAME($$$ARGS) $RET`})
+	for _, m := range res {
 		if strings.HasPrefix(m.Bindings["RET"], "{") {
 			t.Fatalf("RET bound a body block instead of a result type: %q", m.Bindings["RET"])
 		}
@@ -98,24 +98,15 @@ func TestMetaVarDoesNotCrossGrammarSlots(t *testing.T) {
 }
 
 func TestResultLessFuncPatternDoesNotMatchClosure(t *testing.T) {
-	res := run(t, Request{LangName: "go", Source: []byte(declSrc),
-		Pattern: `func Run($$$ARGS) { $$$BODY }`})
-	if len(res.Matches) != 0 {
-		t.Fatalf("want 0 matches, got %d: %+v", len(res.Matches), res.Matches)
-	}
-}
-
-func TestResultLessFuncPatternDoesNotRewriteClosure(t *testing.T) {
-	res := run(t, Request{LangName: "go", Source: []byte(declSrc),
-		Pattern: `func Run($$$ARGS) { $$$BODY }`, Fix: `func Run($$$ARGS) { panic("x") }`})
-	if res.Changed {
-		t.Fatalf("pattern rewrote an unrelated node:\n%s", res.Rewritten)
+	res := run(t, request{langName: "go", source: []byte(declSrc),
+		pattern: `func Run($$$ARGS) { $$$BODY }`})
+	if len(res) != 0 {
+		t.Fatalf("want 0 matches, got %d: %+v", len(res), res)
 	}
 }
 
 func TestUnbalancedPatternIsRejected(t *testing.T) {
-	if _, err := Run(t.Context(), Request{LangName: "go", Source: []byte(declSrc),
-		Pattern: `func Run($$$ARGS) {`}); err == nil {
+	if err := ValidatePattern(t.Context(), "go", `func Run($$$ARGS) {`); err == nil {
 		t.Fatal("want an error for an unbalanced fragment")
 	}
 }
@@ -141,41 +132,41 @@ func TestPatternFidelityRejectsDroppedFunctionName(t *testing.T) {
 
 func TestPHPFunctionDeclarationPattern(t *testing.T) {
 	src := []byte("<?php\nfunction run($a, $b) { echo $a; }\n")
-	res := run(t, Request{LangName: "php", Source: src,
-		Pattern: `function $NAME($$$ARGS) { $$$BODY }`})
-	if len(res.Matches) != 1 {
-		t.Fatalf("want 1 match, got %d: %+v", len(res.Matches), res.Matches)
+	res := run(t, request{langName: "php", source: src,
+		pattern: `function $NAME($$$ARGS) { $$$BODY }`})
+	if len(res) != 1 {
+		t.Fatalf("want 1 match, got %d: %+v", len(res), res)
 	}
-	m := res.Matches[0]
+	m := res[0]
 	if m.Bindings["NAME"] != "run" || m.Bindings["ARGS"] != "$a, $b" {
 		t.Fatalf("bindings = %+v", m.Bindings)
 	}
-	other := run(t, Request{LangName: "php", Source: src,
-		Pattern: `function nope($$$ARGS) { $$$BODY }`})
-	if len(other.Matches) != 0 {
-		t.Fatalf("literal name should not match, got %+v", other.Matches)
+	other := run(t, request{langName: "php", source: src,
+		pattern: `function nope($$$ARGS) { $$$BODY }`})
+	if len(other) != 0 {
+		t.Fatalf("literal name should not match, got %+v", other)
 	}
 }
 
 func TestCSharpLocalFunctionPattern(t *testing.T) {
 	src := []byte("class C { void M() { void Run(int a) { return; } Run(1); } }")
-	res := run(t, Request{LangName: "c_sharp", Source: src,
-		Pattern: `void $NAME($$$ARGS) { $$$BODY }`})
-	if len(res.Matches) != 1 {
-		t.Fatalf("want 1 match, got %d: %+v", len(res.Matches), res.Matches)
+	res := run(t, request{langName: "c_sharp", source: src,
+		pattern: `void $NAME($$$ARGS) { $$$BODY }`})
+	if len(res) != 1 {
+		t.Fatalf("want 1 match, got %d: %+v", len(res), res)
 	}
-	if got := res.Matches[0].Bindings["NAME"]; got != "Run" {
+	if got := res[0].Bindings["NAME"]; got != "Run" {
 		t.Fatalf("NAME = %q, want %q", got, "Run")
 	}
 }
 
 func TestGoTypeAndVarDeclarationPatterns(t *testing.T) {
-	res := run(t, Request{LangName: "go", Source: []byte(declSrc),
-		Pattern: `type $NAME struct { $$$FIELDS }`})
-	if len(res.Matches) != 1 {
-		t.Fatalf("want 1 type match, got %d: %+v", len(res.Matches), res.Matches)
+	res := run(t, request{langName: "go", source: []byte(declSrc),
+		pattern: `type $NAME struct { $$$FIELDS }`})
+	if len(res) != 1 {
+		t.Fatalf("want 1 type match, got %d: %+v", len(res), res)
 	}
-	if got := res.Matches[0].Bindings["NAME"]; got != "Engine" {
+	if got := res[0].Bindings["NAME"]; got != "Engine" {
 		t.Fatalf("NAME = %q, want %q", got, "Engine")
 	}
 }
@@ -183,11 +174,11 @@ func TestGoTypeAndVarDeclarationPatterns(t *testing.T) {
 // Expression patterns resolve inside statement context.
 func TestExpressionPatternStillUsesWrapper(t *testing.T) {
 	src := []byte("package main\n\nfunc main() {\n\te.Run(1, 2)\n}\n")
-	res := run(t, Request{LangName: "go", Source: src, Pattern: `$X.Run($$$ARGS)`})
-	if len(res.Matches) != 1 {
-		t.Fatalf("want 1 match, got %d: %+v", len(res.Matches), res.Matches)
+	res := run(t, request{langName: "go", source: src, pattern: `$X.Run($$$ARGS)`})
+	if len(res) != 1 {
+		t.Fatalf("want 1 match, got %d: %+v", len(res), res)
 	}
-	if got := res.Matches[0].Bindings["X"]; got != "e" {
+	if got := res[0].Bindings["X"]; got != "e" {
 		t.Fatalf("X = %q, want %q", got, "e")
 	}
 }

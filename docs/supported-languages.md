@@ -127,7 +127,7 @@ commands that add, install, or run a named package.
 A language needs a gotreesitter grammar and either native engine support or
 path-filtered generic rules. Adding it to `supportedLanguages` makes tests
 require a shape row in
-[`language_matrix_test.go`](../lycaon/internal/structrewrite/language_matrix_test.go),
+[`language_matrix_test.go`](../lycaon/internal/structmatch/language_matrix_test.go),
 a security corpus, and a registry entry. Also name it in `scan-excludes.yaml`
 and the
 [directory-priority catalog](../lycaon/config/runtime/source/directory-priority.yaml),

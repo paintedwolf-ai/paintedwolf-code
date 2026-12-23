@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/structrewrite"
+	"github.com/lycaon/lycaon/internal/structmatch"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -21,7 +21,7 @@ type FlagCount struct {
 	Truncated bool   `json:"truncated,omitempty"`
 }
 
-// CountFlags runs WalkSearch for each rule and returns counts for rules with
+// CountFlags searches the project for each rule and returns counts for rules with
 // matches. Rules with zero matches are omitted.
 func CountFlags(ctx context.Context, projectDir string, rules []Pattern) []FlagCount {
 	root := strings.TrimSpace(projectDir)
@@ -49,11 +49,10 @@ func countRule(ctx context.Context, root string, rule Pattern) (int, bool) {
 		langName = rule.Langs[0]
 	}
 	scopes := rule.PathScope
-	files, truncated, err := structrewrite.WalkSearch(ctx, structrewrite.WalkRequest{
+	count, truncated, err := structmatch.CountMatches(ctx, structmatch.TreeRequest{
 		Root:       root,
 		Pattern:    rule.Pattern,
 		LangName:   langName,
-		Recursive:  true,
 		MaxFiles:   maxWalkFilesPerRule,
 		MaxMatches: maxMatchesPerRule,
 		PathIncluded: func(relSlash string, isDir bool) bool {
@@ -62,7 +61,7 @@ func countRule(ctx context.Context, root string, rule Pattern) (int, bool) {
 			}
 			relSlash = filepath.ToSlash(relSlash)
 			if len(rule.Langs) > 0 {
-				lang, ok := structrewrite.SupportedLanguage("", relSlash)
+				lang, ok := structmatch.SupportedLanguage("", relSlash)
 				if !ok || !langAllowed(lang, rule.Langs) {
 					return false
 				}
@@ -76,15 +75,7 @@ func countRule(ctx context.Context, root string, rule Pattern) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
-	total := 0
-	for _, f := range files {
-		total += len(f.Matches)
-	}
-	if total > maxMatchesPerRule {
-		total = maxMatchesPerRule
-		truncated = true
-	}
-	return total, truncated
+	return count, truncated
 }
 
 func pathMatchesScopes(rel string, scopes []string) bool {

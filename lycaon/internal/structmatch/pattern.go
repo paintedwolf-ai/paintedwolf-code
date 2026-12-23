@@ -1,4 +1,4 @@
-package structrewrite
+package structmatch
 
 import (
 	"context"

@@ -1,4 +1,4 @@
-package structrewrite
+package structmatch
 
 import (
 	"context"
@@ -221,14 +221,14 @@ func TestLanguageShapeMatrix(t *testing.T) {
 	for _, lang := range languageShapeMatrix {
 		for _, p := range lang.patterns {
 			t.Run(lang.lang+"/"+p.shape, func(t *testing.T) {
-				res := run(t, Request{LangName: lang.lang, Source: []byte(lang.src), Pattern: p.pattern})
-				if len(res.Matches) == 0 {
+				res := run(t, request{langName: lang.lang, source: []byte(lang.src), pattern: p.pattern})
+				if len(res) == 0 {
 					t.Fatalf("pattern %q found nothing in:\n%s", p.pattern, lang.src)
 				}
 				for k, want := range p.bindings {
-					if got := res.Matches[0].Bindings[k]; got != want {
+					if got := res[0].Bindings[k]; got != want {
 						t.Fatalf("pattern %q binding $%s = %q, want %q (all: %+v)",
-							p.pattern, k, got, want, res.Matches[0].Bindings)
+							p.pattern, k, got, want, res[0].Bindings)
 					}
 				}
 			})

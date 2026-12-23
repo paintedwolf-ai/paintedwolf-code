@@ -1,4 +1,4 @@
-package structrewrite
+package structmatch
 
 import (
 	"errors"
@@ -9,7 +9,7 @@ import (
 )
 
 func TestSourceAnalysisRecoveredRetainsDiagnostics(t *testing.T) {
-	for _, operation := range []string{"structural match", "extract symbol", "walk search", "file search for panic.go"} {
+	for _, operation := range []string{"structural match", "pattern check", "tree search"} {
 		t.Run(operation, func(t *testing.T) {
 			failure := sourceAnalysisRecovered(operation, "swift", 123, "forced panic")
 			if failure.Reason != "panic" || failure.Language != "swift" || failure.SourceBytes != 123 {
@@ -22,18 +22,17 @@ func TestSourceAnalysisRecoveredRetainsDiagnostics(t *testing.T) {
 	}
 }
 
-func TestWalkSearchPanicReturnsFailure(t *testing.T) {
+func TestCountMatchesPanicReturnsFailure(t *testing.T) {
 	dir := t.TempDir()
 	writeWalkFile(t, dir, "main.go", "package main\nfunc main() { f(1) }\n")
-	files, truncated, err := WalkSearch(t.Context(), WalkRequest{
-		Root: dir, Pattern: "f($A)",
-		PathIncluded: func(string, bool) bool { panic("source boundary failed") },
-	})
+	req := treeRequest(dir)
+	req.PathIncluded = func(string, bool) bool { panic("source boundary failed") }
+	count, truncated, err := CountMatches(t.Context(), req)
 	var failure *tsparse.Failure
 	if !errors.As(err, &failure) || failure.Reason != "panic" {
 		t.Fatalf("walk panic lost its parser failure: %v", err)
 	}
-	if len(files) != 0 || truncated || !strings.Contains(failure.Detail, "source boundary failed") {
-		t.Fatalf("walk panic claimed results or lost its cause: files=%+v truncated=%v failure=%+v", files, truncated, failure)
+	if count != 0 || truncated || !strings.Contains(failure.Detail, "source boundary failed") {
+		t.Fatalf("walk panic claimed results or lost its cause: count=%d truncated=%v failure=%+v", count, truncated, failure)
 	}
 }

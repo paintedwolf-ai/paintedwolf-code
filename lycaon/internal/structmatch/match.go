@@ -1,19 +1,12 @@
-package structrewrite
+package structmatch
 
 import "github.com/odvcencio/gotreesitter"
-
-// binding records a captured single metavariable's text and byte span.
-type binding struct {
-	text      string
-	startByte int
-	endByte   int
-}
 
 // matchEnv accumulates metavariable bindings during a single match attempt.
 type matchEnv struct {
 	lang   *gotreesitter.Language
 	src    []byte
-	single map[string]binding
+	single map[string]string
 	multi  map[string][]*gotreesitter.Node
 }
 
@@ -21,7 +14,7 @@ func newMatchEnv(lang *gotreesitter.Language, src []byte) *matchEnv {
 	return &matchEnv{
 		lang:   lang,
 		src:    src,
-		single: map[string]binding{},
+		single: map[string]string{},
 		multi:  map[string][]*gotreesitter.Node{},
 	}
 }
@@ -62,13 +55,9 @@ func matchNode(p *patternNode, c *gotreesitter.Node, env *matchEnv) bool {
 		}
 		txt := c.Text(env.src)
 		if prev, ok := env.single[p.meta.name]; ok {
-			return prev.text == txt
+			return prev == txt
 		}
-		env.single[p.meta.name] = binding{
-			text:      txt,
-			startByte: int(c.StartByte()),
-			endByte:   int(c.EndByte()),
-		}
+		env.single[p.meta.name] = txt
 		return true
 	}
 	if c.Type(env.lang) != p.kind {

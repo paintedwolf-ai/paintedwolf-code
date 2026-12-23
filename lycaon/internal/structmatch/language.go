@@ -1,6 +1,6 @@
-// Package structrewrite matches and rewrites syntax trees using $VAR bindings
-// and $$$VAR sequences.
-package structrewrite
+// Package structmatch matches syntax trees against code patterns with $VAR
+// bindings and $$$VAR sequences.
+package structmatch
 
 import (
 	"fmt"
