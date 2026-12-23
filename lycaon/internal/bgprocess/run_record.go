@@ -21,7 +21,7 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, und
 	if err != nil {
 		return err
 	}
-	proc.run, err = r.runs.Start(ctx, processruns.Start{
+	proc.run, err = r.Output.runs.Start(ctx, processruns.Start{
 		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
 		Kind: processruns.KindProcess, Mode: string(proc.mode), Command: hostcmd.CommandLine(proc.Stages),
 		StartedAt: proc.startedAt, Running: underway,
@@ -30,7 +30,7 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, und
 		return err
 	}
 	if err := r.jobs.place(proc, workDir, capacity); err != nil {
-		r.recordEnd(ctx, proc, processruns.Unavailable(startFailureReason("", err)))
+		r.Output.recordEnd(ctx, proc, processruns.Unavailable(startFailureReason("", err)))
 		return err
 	}
 	return nil
@@ -68,7 +68,7 @@ func (r *Registry) failStart(ctx context.Context, proc *Process, cause error) er
 	r.jobs.mu.Lock()
 	reason := proc.reason
 	r.jobs.mu.Unlock()
-	r.recordEnd(ctx, proc, processruns.Unavailable(startFailureReason(reason, cause)))
+	r.Output.recordEnd(ctx, proc, processruns.Unavailable(startFailureReason(reason, cause)))
 	return r.jobs.failStart(proc, cause)
 }
 
@@ -96,10 +96,17 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 	}
 }
 
-// recordSettled writes a finished job's terminal record. It runs before the
-// completion is published, so a woken reader finds the job ended.
-func (r *Registry) recordSettled(ctx context.Context, proc *Process) {
+// recordSettled writes a finished job's terminal record once. The caller holds
+// endMu and has published the final output, and publishes the completion after
+// it: a reader that finds the job ended has all of it, and a woken reader finds
+// it ended.
+func (r *Output) recordSettled(ctx context.Context, proc *Process) {
 	r.jobs.mu.Lock()
+	if proc.kind == processKindPTY || !proc.hasExit || proc.endRecorded {
+		r.jobs.mu.Unlock()
+		return
+	}
+	proc.endRecorded = true
 	end := processruns.Exited(proc.exitCode == 0 && proc.failure == nil)
 	failure := ""
 	if proc.reason != TerminationExited {
@@ -111,11 +118,12 @@ func (r *Registry) recordSettled(ctx context.Context, proc *Process) {
 		end.ExitCode = &code
 	}
 	end.Signal, end.At = proc.exitSignal, proc.finishedAt
-	refusals := proc.confinementLocked().Refusals()
-	end.Refusals = len(refusals.Refusals) + refusals.Omitted
+	confinement := proc.confinementLocked()
 	r.jobs.mu.Unlock()
+	refusals := confinement.SettledRefusals(ctx)
+	end.Refusals = len(refusals.Refusals) + refusals.Omitted
 	if failure != "" {
-		end.Failure = r.Output.ScreenCommand(ctx, processCaptureScope(proc), failure)
+		end.Failure = r.ScreenCommand(ctx, processCaptureScope(proc), failure)
 	}
 	r.recordEnd(ctx, proc, end)
 }
@@ -137,7 +145,7 @@ func exitReason(stopCode string, failure *hostcmd.ExecFailure) (processruns.Reas
 	return reason, failure.Detail
 }
 
-func (r *Registry) recordEnd(ctx context.Context, proc *Process, end processruns.End) {
+func (r *Output) recordEnd(ctx context.Context, proc *Process, end processruns.End) {
 	if end.At.IsZero() {
 		end.At = time.Now().UTC()
 	}
