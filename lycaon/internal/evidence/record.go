@@ -11,8 +11,15 @@ type Record struct {
 	SourceDelivery *SourceDelivery // exact delivered native window; never execution input
 	RecordID       string          `json:"record_id,omitempty"`
 	Handle         string          // kind#ordinal, e.g. read#3
-	Kind           string
-	Shape          string // evidence shape id (file_region, url, …)
+	// MintedWith is the handle on the message that delivered this record, when
+	// one result was recorded under several handles.
+	MintedWith string `json:"-"`
+	// MintedIn is the session of MintedWith when another session delivered it.
+	MintedIn string `json:"-"`
+	// Program is the command program that recorded this while it ran.
+	Program string `json:"-"`
+	Kind    string
+	Shape   string // evidence shape id (file_region, url, …)
 	// Fidelity describes capture quality, independent of content trust.
 	Fidelity   string
 	SourceTool string // registry tool name that produced this record
@@ -50,6 +57,13 @@ type Record struct {
 	Attempt        int            `json:"attempt,omitempty"`
 	HeadSHA        string         `json:"head_sha,omitempty"`
 	RecordedAt     string         `json:"at,omitempty"` // RFC3339 in gate JSONL
+}
+
+// HoldsResult reports whether Body has everything the result said. The record
+// of a summary keeps only its task line.
+func (rec Record) HoldsResult() bool {
+	partial := rec.SourceTool == "summarize" && rec.MintedWith == ""
+	return len(rec.Body) > 0 && !rec.Truncated && !partial
 }
 
 // recordPathRoots is the root identity of a record's indexed paths.

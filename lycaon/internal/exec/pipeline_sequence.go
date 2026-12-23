@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	osexec "os/exec"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -273,6 +274,25 @@ func (s *sequenceRun) groupExit(group StageGroup) int {
 	return toolcontract.RightmostNonzeroStatus(statuses)
 }
 
+// lastSignal names the signal that ended the stage groupExit took its status from.
+func (s *sequenceRun) lastSignal() string {
+	for _, group := range slices.Backward(s.groups) {
+		if s.skipped[group.Start] {
+			continue
+		}
+		for i := group.End - 1; i >= group.Start; i-- {
+			if s.stageFailed(group, i) {
+				if exitCodeFromWait(s.waitErrs[i]) != s.lastExit {
+					return ""
+				}
+				return terminatingSignal(s.waitErrs[i])
+			}
+		}
+		return ""
+	}
+	return ""
+}
+
 // stageFailed reports a non-zero status, except SIGPIPE ending a stage whose
 // reader finished first: that is a successful early-consumer exit.
 func (s *sequenceRun) stageFailed(group StageGroup, i int) bool {
@@ -376,6 +396,7 @@ func (s *sequenceRun) finalize(buf []byte, truncated bool, maxOut int) (*Pipelin
 	res := &PipelineResult{
 		Stages:           stageRuns,
 		ExitCode:         s.lastExit,
+		Signal:           s.lastSignal(),
 		Output:           buf,
 		TimedOut:         s.timeout != nil,
 		SettledProcesses: settledTotal,

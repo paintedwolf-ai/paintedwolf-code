@@ -34,6 +34,9 @@ type storedLineRangesPayload struct {
 	UntrustedContent bool              `json:"untrusted_content,omitempty"`
 	ExternalCustody  bool              `json:"external_custody,omitempty"`
 	CustodySeq       int               `json:"custody_seq,omitempty"`
+	MintedWith       string            `json:"minted_with,omitempty"`
+	MintedIn         string            `json:"minted_in,omitempty"`
+	Program          string            `json:"program,omitempty"`
 }
 
 func marshalEvidenceLineRanges(rec evidence.Record) (string, error) {
@@ -55,6 +58,9 @@ func marshalEvidenceLineRanges(rec evidence.Record) (string, error) {
 		UntrustedContent: aux.UntrustedContent,
 		ExternalCustody:  aux.ExternalCustody,
 		CustodySeq:       aux.CustodySeq,
+		MintedWith:       rec.MintedWith,
+		MintedIn:         rec.MintedIn,
+		Program:          rec.Program,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -92,6 +98,8 @@ func unmarshalEvidenceLineRanges(raw string, rec *evidence.Record) error {
 	rec.Surface = payload.Surface
 	rec.ArtifactID = payload.ArtifactID
 	rec.FrameIndex = payload.FrameIndex
+	rec.MintedWith, rec.MintedIn = payload.MintedWith, payload.MintedIn
+	rec.Program = payload.Program
 	return nil
 }
 

@@ -356,18 +356,18 @@ func TestCommandProgramCurlResultIngestionAndFileCustody(t *testing.T) {
 		testutil.FailErr(t, "step 2 partial sed", err)
 		evAfterPartial, err := s.h.Store.Evidence.LoadLedger(t.Context(), s.session)
 		testutil.FailErr(t, "LoadLedger after sed -i", err)
-		custodyAfterPartial := evidence.ExternalCustodyURLs(evAfterPartial, []string{"saved.txt"})
-		if !slices.Contains(custodyAfterPartial, apiBase+"/v1/saved") {
-			t.Fatalf("partial edit (sed -i) must preserve external custody URLs, got %v", custodyAfterPartial)
+		custodyAfterPartial := evidence.ExternalCustody(evAfterPartial, []string{"saved.txt"})
+		if !slices.Contains(custodyAfterPartial.URLs, apiBase+"/v1/saved") {
+			t.Fatalf("partial edit (sed -i) must preserve external custody URLs, got %v", custodyAfterPartial.URLs)
 		}
 
 		_, err = s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, "step 3 full overwrite")
 		testutil.FailErr(t, "step 3 full overwrite", err)
 		evAfterOverwrite, err := s.h.Store.Evidence.LoadLedger(t.Context(), s.session)
 		testutil.FailErr(t, "LoadLedger after > overwrite", err)
-		custodyAfterOverwrite := evidence.ExternalCustodyURLs(evAfterOverwrite, []string{"saved.txt"})
-		if len(custodyAfterOverwrite) != 0 {
-			t.Fatalf("full local overwrite (>) must supersede older external custody, got %v", custodyAfterOverwrite)
+		custodyAfterOverwrite := evidence.ExternalCustody(evAfterOverwrite, []string{"saved.txt"})
+		if len(custodyAfterOverwrite.URLs) != 0 {
+			t.Fatalf("full local overwrite (>) must supersede older external custody, got %v", custodyAfterOverwrite.URLs)
 		}
 
 		_, err = s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, "step 4 cat after overwrite")

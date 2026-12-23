@@ -1331,6 +1331,28 @@ type PersonActions struct {
 	RecordedAt     string `json:"recorded_at"`
 }
 
+type ProcessRuns struct {
+	Handle         string         `json:"handle"`
+	Attempt        int64          `json:"attempt"`
+	SessionID      string         `json:"session_id"`
+	Incarnation    string         `json:"incarnation"`
+	Kind           string         `json:"kind"`
+	Mode           sql.NullString `json:"mode"`
+	Command        string         `json:"command"`
+	StartedAt      string         `json:"started_at"`
+	Phase          string         `json:"phase"`
+	EndedAt        sql.NullString `json:"ended_at"`
+	Outcome        sql.NullString `json:"outcome"`
+	SubState       sql.NullString `json:"sub_state"`
+	Reason         sql.NullString `json:"reason"`
+	Failure        sql.NullString `json:"failure"`
+	Tool           sql.NullString `json:"tool"`
+	RejectionCodes sql.NullString `json:"rejection_codes"`
+	ExitCode       sql.NullInt64  `json:"exit_code"`
+	Signal         sql.NullString `json:"signal"`
+	Refusals       int64          `json:"refusals"`
+}
+
 type ProjectPromotions struct {
 	ProjectID       string `json:"project_id"`
 	RootID          string `json:"root_id"`
@@ -1395,6 +1417,7 @@ type Projects struct {
 	StorageTier           string         `json:"storage_tier"`
 	PromotionResidualCode string         `json:"promotion_residual_code"`
 	PromotionResidualPath string         `json:"promotion_residual_path"`
+	SourceHistoryEpoch    string         `json:"source_history_epoch"`
 }
 
 type PromptAttachmentAdmissions struct {
@@ -1580,6 +1603,20 @@ type ScanIgnoreState struct {
 	AppliedAt     string `json:"applied_at"`
 }
 
+type ScanPassRootProofs struct {
+	PassID            string `json:"pass_id"`
+	RootID            string `json:"root_id"`
+	Incarnation       string `json:"incarnation"`
+	Operation         string `json:"operation"`
+	ResultDigest      string `json:"result_digest"`
+	InventoryRevision string `json:"inventory_revision"`
+	Audience          string `json:"audience"`
+	Complete          int64  `json:"complete"`
+	Withheld          int64  `json:"withheld"`
+	ProofDigest       string `json:"proof_digest"`
+	RecordedAt        string `json:"recorded_at"`
+}
+
 type ScanRunFacts struct {
 	ScanID                string `json:"scan_id"`
 	BaseSnapshotID        string `json:"base_snapshot_id"`
@@ -1656,12 +1693,14 @@ type SecurityAssessments struct {
 }
 
 type SecurityFullPasses struct {
-	ID            string `json:"id"`
-	CanonicalPath string `json:"canonical_path"`
-	ScannersJson  string `json:"scanners_json"`
-	Trigger       string `json:"trigger"`
-	RequestedAt   string `json:"requested_at"`
-	StartedAt     string `json:"started_at"`
+	ID                string `json:"id"`
+	CanonicalPath     string `json:"canonical_path"`
+	ScannersJson      string `json:"scanners_json"`
+	Trigger           string `json:"trigger"`
+	RequestedAt       string `json:"requested_at"`
+	StartedAt         string `json:"started_at"`
+	RequiredRootsJson string `json:"required_roots_json"`
+	StartOrder        int64  `json:"start_order"`
 }
 
 type SessionDeleteReclamations struct {
@@ -1944,6 +1983,8 @@ type SourceEffects struct {
 	Ordinal         int64          `json:"ordinal"`
 	WalkVisible     int64          `json:"walk_visible"`
 	CreatedTs       string         `json:"created_ts"`
+	Epoch           string         `json:"epoch"`
+	ChangeClass     string         `json:"change_class"`
 }
 
 type SourceFileRequests struct {

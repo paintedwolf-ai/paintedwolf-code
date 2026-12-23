@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
@@ -41,6 +42,9 @@ func (ev *sqlEvidence) CommitProgramObservation(ctx context.Context, sessionID, 
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
+	if receipt != nil {
+		evidence.BindUncreditedCommandHandle(sessionID, receipt.ID, rec.Handle)
+	}
 	bumpUntrusted(s, sessionID, rec)
 	bumpSecretExposure(s, sessionID, rec)
 	return rec.Handle, nil
@@ -55,6 +59,8 @@ func programProvenanceRecords(roots evidence.CitationRoots, prov evidence.Progra
 		evidence.BuildProgramCustodyReplacementRecord(roots, prov),
 	} {
 		if rec.Kind != "" {
+			rec.Program = strings.TrimSpace(prov.ProgramID)
+			rec.MintedIn, rec.MintedWith = prov.MintedIn, prov.MintedWith
 			recs = append(recs, rec)
 		}
 	}
@@ -183,20 +189,20 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 	return inserted, nil
 }
 
-// ExternalCustodyURLsForPaths returns external URLs associated with any of paths in sessionID.
-func (ev *sqlEvidence) ExternalCustodyURLsForPaths(ctx context.Context, sessionID, projectDir string, paths []string) ([]string, error) {
+// ExternalCustodyForPaths returns the external content any of paths holds in sessionID.
+func (ev *sqlEvidence) ExternalCustodyForPaths(ctx context.Context, sessionID, projectDir string, paths []string) (evidence.ExternalContent, error) {
 	if len(paths) == 0 {
-		return nil, nil
+		return evidence.ExternalContent{}, nil
 	}
 	roots, err := sessionCitationRoots(ctx, ev.core.queries, sessionID, projectDir)
 	if err != nil {
-		return nil, err
+		return evidence.ExternalContent{}, err
 	}
 	metaLedger, err := loadMetadataLedger(ctx, ev.core.queries, sessionID, roots)
 	if err != nil {
-		return nil, err
+		return evidence.ExternalContent{}, err
 	}
-	return evidence.ExternalCustodyURLs(metaLedger, custodyQueryKeys(roots, paths)), nil
+	return evidence.ExternalCustody(metaLedger, custodyQueryKeys(roots, paths)), nil
 }
 
 // custodyQueryKeys maps path tokens to the keys custody is indexed under, so

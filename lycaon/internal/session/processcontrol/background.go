@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -15,7 +16,7 @@ func (m *Service) StopBackgroundProcess(sessionID, handle string) (*api.Backgrou
 		return nil, fmt.Errorf("background registry unavailable")
 	}
 	if isHeldHandle(handle) {
-		if result, err := m.Held.Stop(sessionID, handle); err == nil {
+		if result, err := m.Held.Stop(sessionID, handle, processruns.ReasonStoppedByUser); err == nil {
 			return &api.BackgroundProcessStopResult{ProcessID: result.Handle, StopRequested: result.Running, Running: result.Running}, nil
 		}
 	}

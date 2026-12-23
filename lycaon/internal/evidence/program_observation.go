@@ -196,6 +196,9 @@ type ProgramHTTPProvenance struct {
 	CustodyPaths     []string
 	CustodyTrees     []string
 	ClearedPaths     []string
+	// The result that placed the custody, when no program did.
+	MintedIn   string `json:",omitempty"`
+	MintedWith string `json:",omitempty"`
 }
 
 // BuildProgramHTTPRecord constructs an http_response ledger record for a command

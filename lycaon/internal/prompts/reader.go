@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -44,6 +45,8 @@ type HostFacts struct {
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
 	// turn's lane, mode, root and web-search exclusions.
 	SpawnAllowlist []string
+	// DeniedRecordKinds holds record kinds denied by policy rules for this session.
+	DeniedRecordKinds map[recordrelations.Kind]bool
 }
 
 // TurnProjection is the tool projection one model request carries.
@@ -73,7 +76,9 @@ type Reader struct {
 	offered     []string
 	requestable []string
 	effects     toolcontract.CommandEffects
+	recordReach recordrelations.Reach
 	held        map[string]bool
+	reachable   map[string]bool
 	mints       map[string]bool
 	selection   promptunit.Selection
 	facts       map[string]any
@@ -139,6 +144,10 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	// A requestable tool is not held until it loads: copy that names it would
 	// name a tool the request does not offer.
 	held := readerProfileHeldSet(profile, toolNameSet(offered), effects, host.CommandExternalHidden)
+	reachable := held
+	if len(requestable) > 0 {
+		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
+	}
 	mode := surfacecatalog.ExecutionMode(surfaceID)
 	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
 	if err != nil {
@@ -147,6 +156,16 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	role := ReaderRoleWorker
 	if hostKind == promptunit.HostCoordinator {
 		role = ReaderRoleCoordinator
+	}
+
+	recordReach := recordrelations.Reach{
+		Kinds:            readerRecordKinds(profile, host),
+		CommandScope:     profile.CommandScope,
+		RootRelations:    slices.Clone(profile.RootRelations),
+		CommandExecution: held["command"],
+		Topology: recordrelations.Topology{
+			IsWorker: hostKind == promptunit.HostWorker,
+		},
 	}
 
 	retained := resolved
@@ -161,7 +180,9 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		offered:     offered,
 		requestable: requestable,
 		effects:     effects,
+		recordReach: recordReach,
 		held:        held,
+		reachable:   reachable,
 		mints:       evidenceMints(held),
 		selection: promptunit.Selection{
 			Host: hostKind,
@@ -365,6 +386,14 @@ func (r Reader) WithVision(vision bool) Reader {
 	return r
 }
 
+// WithWorkspaceRoots returns a copy of r carrying the given workspace_roots
+// rows in its fact map.
+func (r Reader) WithWorkspaceRoots(rows []map[string]any) Reader {
+	r.facts = maps.Clone(r.facts)
+	r.facts["workspace_roots"] = rows
+	return r
+}
+
 // ProfileID returns the reader's tool profile ID.
 func (r Reader) ProfileID() string { return r.profileID }
 
@@ -392,8 +421,38 @@ func (r Reader) Requestable() []string { return slices.Clone(r.requestable) }
 // Effects returns the command effects admitted for this reader.
 func (r Reader) Effects() toolcontract.CommandEffects { return r.effects }
 
-// Held returns the reach set: offered tools plus command reach marks.
+// Held returns the tool and command reach set currently held by this reader.
 func (r Reader) Held() map[string]bool { return maps.Clone(r.held) }
+
+// Reachable returns the tool and command reach set covering both held and
+// requestable tools once loaded.
+func (r Reader) Reachable() map[string]bool { return maps.Clone(r.reachable) }
+
+// readerRecordKinds returns the record kinds the profile allows and the
+// session's rules do not deny.
+func readerRecordKinds(profile sandbox.ToolProfile, host HostFacts) map[recordrelations.Kind]bool {
+	kinds := maps.Clone(sandbox.ProfileRecordKinds(profile))
+	for kind, denied := range host.DeniedRecordKinds {
+		if denied {
+			delete(kinds, kind)
+		}
+	}
+	return kinds
+}
+
+// CanReadRecordRelation reports whether r can read the named typed record
+// relation via sqlite3 under its record-kind and command-scope reach.
+func (r Reader) CanReadRecordRelation(name recordrelations.Name) bool {
+	if !r.Valid() || !r.CanReachProgram("sqlite3") {
+		return false
+	}
+	rel, ok := recordrelations.Lookup(string(name))
+	if !ok {
+		return false
+	}
+	allowed, _ := r.recordReach.CanReadObject(string(name), rel.Database == recordrelations.RootDatabase)
+	return allowed
+}
 
 // CanReachProgram reports whether r can execute name as a command program.
 func (r Reader) CanReachProgram(name string) bool {
