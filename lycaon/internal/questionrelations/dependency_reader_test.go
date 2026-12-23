@@ -2,6 +2,8 @@ package questionrelations_test
 
 import (
 	"database/sql"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,6 +106,10 @@ func TestDependenciesFollowTheirPrerequisitesOutcome(t *testing.T) {
 			if want.state == "met" && !changed {
 				based.state, based.reason = "blocked", questionrelations.DependencyNoResult
 			}
+			if status == api.WorkerSummaryStatusOpen {
+				// The queue starts what waits for a round that ended with work left open.
+				want = dependency{target: "producer", state: "met"}
+			}
 			got := dependencies(t, store, "coord")
 			begun := dependency{target: "producer", state: "met"}
 			if len(got) != 3 || got["after/producer"] != want || got["based/producer"] != based || got["begun/producer"] != begun {
@@ -121,29 +127,51 @@ func TestDependenciesFollowTheirPrerequisitesOutcome(t *testing.T) {
 }
 
 // A prerequisite is met exactly when the queue would start the job that waits
-// for it, whatever the producer may change and wherever its changes are.
+// for it, whatever its producer reports, may change and has landed.
 func TestAPrerequisiteIsMetWhenTheQueueStartsTheJob(t *testing.T) {
-	for _, mode := range []api.TaskScopeMode{api.TaskScopeModeRead, api.TaskScopeModeWrite} {
-		for _, merge := range []api.WorkerMergeStatus{
-			"", api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusMerged, api.WorkerMergeStatusRebasing,
-			api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted,
-		} {
-			store := openTestDB(t)
-			seedSession(t, store, "coord", "")
-			seedJob(t, store, "producer", "s-producer", `{"status":"complete"}`, string(merge), `{"mode":"`+string(mode)+`"}`)
-			_, err := store.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('result', 'producer', 'complete', ?)`, time.Now().UTC().Format(time.RFC3339Nano))
-			testutil.FailErr(t, "seed result", err)
-			seedJob(t, store, "after", "s-after", "", "", "")
-			_, err = store.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'pending' WHERE id = 'after'`)
-			testutil.FailErr(t, "queue the waiting job", err)
-			_, err = store.ExecContext(t.Context(), `INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES ('after', 'producer')`)
-			testutil.FailErr(t, "declare prerequisite", err)
-			row := dependencies(t, store, "coord")["after/producer"]
-			claimed, err := worker.NewSQLServices(store, 1).Queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
-			testutil.FailErr(t, "claim", err)
-			if (row.state == "met") != (claimed != nil) || (row.state == "met") != (row.reason == "") {
-				t.Fatalf("%s producer with %q changes reads %+v and the queue starts %+v", mode, merge, row, claimed)
+	store := openTestDB(t)
+	seedSession(t, store, "coord", "")
+	run := func(query string, args ...any) {
+		t.Helper()
+		_, err := store.ExecContext(t.Context(), query, args...)
+		testutil.FailErr(t, "seed", err)
+	}
+	pairs := 0
+	for _, status := range api.AllWorkerSummaryStatusValues() {
+		for _, mode := range []api.TaskScopeMode{api.TaskScopeModeRead, api.TaskScopeModeWrite} {
+			for _, merge := range []api.WorkerMergeStatus{
+				"", api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusMerged, api.WorkerMergeStatusRebasing,
+				api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted,
+			} {
+				name := fmt.Sprintf("%s-%s-%s", status, mode, merge)
+				producer, waiting := "producer-"+name, "waiting-"+name
+				seedJob(t, store, producer, "s-"+producer, `{"status":"`+string(status)+`"}`, string(merge), `{"mode":"`+string(mode)+`"}`)
+				run(`INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "r-"+name, producer, time.Now().UTC().Format(time.RFC3339Nano))
+				seedJob(t, store, waiting, "s-"+waiting, "", "", "")
+				run(`UPDATE worker_jobs SET status = 'pending' WHERE id = ?`, waiting)
+				run(`INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES (?, ?)`, waiting, producer)
+				pairs++
 			}
+		}
+	}
+	declared := dependencies(t, store, "coord")
+	if len(declared) != pairs {
+		t.Fatalf("%d of %d prerequisites are listed", len(declared), pairs)
+	}
+	started := map[string]bool{}
+	queue := worker.NewSQLServices(store, pairs).Queue
+	for {
+		claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim", err)
+		if claimed == nil {
+			break
+		}
+		started[claimed.ID] = true
+	}
+	for pair, row := range declared {
+		waiting, _, _ := strings.Cut(pair, "/")
+		if (row.state == "met") != started[waiting] || (row.state == "met") != (row.reason == "") {
+			t.Errorf("%s reads %+v and the queue starting it is %v", pair, row, started[waiting])
 		}
 	}
 }

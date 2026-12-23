@@ -61,6 +61,9 @@ func dependencyState(producer workerrecords.WorkerResultRow, found bool, p worke
 	if !found {
 		return ReqUnknown, DependencyEvaluationFailed
 	}
+	if producer.OutputReady && !p.Base {
+		return ReqMet, ""
+	}
 	mapped, err := MapWorkerStatus(producer.SummaryStatus)
 	switch {
 	case err != nil:
@@ -71,17 +74,15 @@ func dependencyState(producer workerrecords.WorkerResultRow, found bool, p worke
 		return ReqBlocked, DependencyFailed
 	case p.Base && producer.ResultRef == "":
 		return ReqBlocked, DependencyNoResult
-	case p.Base || !producer.Writes:
+	case p.Base:
 		return ReqMet, ""
 	}
 	switch api.WorkerMergeStatus(producer.MergeStatus) {
-	case api.WorkerMergeStatusMerged:
-		return ReqMet, ""
 	case api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned:
 		return ReqBlocked, DependencyRejected
 	case api.WorkerMergeStatusAborted:
 		return ReqBlocked, DependencyNoResult
-	case api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
+	case api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing, api.WorkerMergeStatusMerged:
 	}
 	return ReqOpen, DependencyUnlanded
 }

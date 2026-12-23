@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WorkerResultRow is the internal host-shaped projection of a worker job's
@@ -26,7 +28,7 @@ type WorkerResultRow struct {
 	ResultRef       string // worker_results.id when HasChanges; empty otherwise
 	Accounted       bool   // worker_result_dispositions.accounted_at IS NOT NULL
 	MergeStatus     string
-	Writes          bool // the job may change files, so its changes have to land
+	OutputReady     bool // api.WorkerOutputReady of the job: what waits for it may start
 	ChangeState     string
 	ShelveReason    string
 	Disposition     string
@@ -83,7 +85,9 @@ func queryWorkerResults(ctx context.Context, tx *sql.Tx, where string, args ...a
 				OR COALESCE(j.merge_status, '') NOT IN ('', 'aborted') THEN 1 ELSE 0 END AS has_changes,
 			CASE WHEN disp.accounted_at IS NOT NULL AND disp.accounted_at != '' THEN 1 ELSE 0 END AS accounted,
 			COALESCE(j.merge_status, ''),
-			CASE WHEN json_extract(CASE WHEN json_valid(j.scope_json) THEN j.scope_json ELSE '{}' END, '$.mode') = 'write' THEN 1 ELSE 0 END AS writes,
+			j.status,
+			COALESCE(json_extract(CASE WHEN json_valid(j.result_json) THEN j.result_json ELSE '{}' END, '$.status'), ''),
+			COALESCE(json_extract(CASE WHEN json_valid(j.scope_json) THEN j.scope_json ELSE '{}' END, '$.mode'), ''),
 			COALESCE(disp.change_state, ''),
 			COALESCE(disp.shelve_reason, ''),
 			COALESCE(rd.checkpoint_id, ''),
@@ -109,7 +113,7 @@ func queryWorkerResults(ctx context.Context, tx *sql.Tx, where string, args ...a
 	for rows.Next() {
 		var row WorkerResultRow
 		var hasChanges, accounted int
-		var checkpointID, accountedAt string
+		var checkpointID, accountedAt, jobStatus, resultStatus, scopeMode string
 		if err := rows.Scan(
 			&row.JobID,
 			&row.WorkerID,
@@ -122,7 +126,9 @@ func queryWorkerResults(ctx context.Context, tx *sql.Tx, where string, args ...a
 			&hasChanges,
 			&accounted,
 			&row.MergeStatus,
-			&row.Writes,
+			&jobStatus,
+			&resultStatus,
+			&scopeMode,
 			&row.ChangeState,
 			&row.ShelveReason,
 			&checkpointID,
@@ -134,6 +140,10 @@ func queryWorkerResults(ctx context.Context, tx *sql.Tx, where string, args ...a
 		); err != nil {
 			return nil, fmt.Errorf("scan worker result row: %w", err)
 		}
+		row.OutputReady = api.WorkerOutputReady(&api.WorkerTask{
+			Status: api.WorkerStatus(jobStatus), Result: &api.WorkerResult{Status: resultStatus},
+			Scope: &api.TaskScope{Mode: api.TaskScopeMode(scopeMode)}, MergeStatus: api.WorkerMergeStatus(row.MergeStatus),
+		})
 		row.HasChanges = hasChanges != 0
 		if row.HasChanges && row.ResultID != "" {
 			row.ResultRef = row.ResultID
