@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
-	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -77,9 +76,7 @@ func (f *searchFixture) mount(h Handler) http.Handler {
 func (f *searchFixture) addProject(t *testing.T, name, label string, files map[string]string) *project.Project {
 	t.Helper()
 	dir := t.TempDir()
-	// macOS can report the files below after the inventory settles, which
-	// starts a refresh that no test asked for.
-	repochangetest.ControlStream(t, dir)
+	catalogtest.ControlRoot(t, dir)
 	for rel, body := range files {
 		testutil.FailErr(t, "write "+rel, os.WriteFile(filepath.Join(dir, rel), []byte(body), 0o600))
 	}
