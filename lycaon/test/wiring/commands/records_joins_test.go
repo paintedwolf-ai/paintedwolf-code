@@ -127,7 +127,7 @@ func TestDependencyFindingReachesOnlyItsCurrentPackage(t *testing.T) {
 	lib := "go-lib|example.org/lib|v1.2.3|shop.go|5|lib.Price|Total|Checkout"
 	other := "go-other|example.org/other|v1.0.0|pair.go|5|other.Run|Pair|"
 	joinsWant(t, "current reach in Go", joinsRead(t, run, reach, 3), lib, other)
-	joinsWant(t, "current reach in npm", joinsRead(t, run, joinsIn(reach, "db1"), 3), "npm-price|@shop/price|1.2.3|cart.js|2|price|total|cart")
+	joinsWant(t, "current reach in npm", joinsRead(t, run, joinsIn(reach, "db1"), 3), "npm-price|@shop/price|1.2.3|cart.js|2|price|cart.total|cart.cart")
 	joinsWant(t, "nothing is historical yet", joinsRead(t, run, historical, 3))
 	joinsWant(t, "languages with full package evidence", joinsRead(t, run, "SELECT lang FROM capabilities WHERE relation = 'package_evidence' AND support = 'complete'", 0))
 
