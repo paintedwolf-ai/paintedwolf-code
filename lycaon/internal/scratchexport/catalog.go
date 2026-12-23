@@ -12,7 +12,7 @@ import (
 )
 
 // SaveAsArgName is the single optional tool property name for saving results to scratch.
-const SaveAsArgName = "save_as"
+const SaveAsArgName = toolschema.SaveAsArgument
 
 // producers is the set of save_as producers the bundled tool catalog declares.
 // A bundled catalog that does not load offers no save_as; it fails boot elsewhere.

@@ -79,7 +79,7 @@ func (m *Manager) RetainLiveEnded(ctx context.Context, req bgprocess.LiveEndedRe
 		occKey   string
 		blobRel  string
 		shaHex   string
-		rep      string
+		rep      Representation
 		complete int
 		size     int64
 	}
