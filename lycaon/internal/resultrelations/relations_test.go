@@ -405,7 +405,7 @@ func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
 		if len(found) != 1 || found[0].Status != status || found[0].Preview != string(preview) {
 			t.Fatalf("conflicts = %+v, want %s from a %s preview", found, status, preview)
 		}
-		if placed := rows(t, h.readers(two.session).PromotionOrder); len(placed) != 1 || placed[0].Preview != string(preview) {
+		if placed := rows(t, h.readers(two.session).PromotionOrder); len(placed) != 1 || placed[0].Preview != string(preview) || (placed[0].OrderKind != nil) != (preview == overlayplan.PreviewCurrent) {
 			t.Fatalf("promotion order = %+v from a %s preview", placed, preview)
 		}
 		return found[0].PreviewId

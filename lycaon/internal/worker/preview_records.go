@@ -34,9 +34,9 @@ func (s *MergeService) recordPreview(sessionID string, task *api.WorkerTask, out
 	if rows := promotionstate.NormalizePromotePathStatusRows(out.PathStatus); len(rows) > 0 {
 		s.Reconcile.RecordPromotePathStatus(sessionID, task.ID, rows)
 	}
+	order, after, before, _ := aggregateOverlayPromoteOrder(assessment.PathOrders)
 	found := overlayplan.PreviewSnapshot{
-		ID: "preview-" + uuid.NewString(), PromoteOrder: out.PromoteOrder, PromoteAfter: out.PromoteAfter, BlockedBy: out.BlockedBy,
-		CleanPaths: assessment.CleanPaths,
+		ID: "preview-" + uuid.NewString(), PromoteOrder: order, PromoteAfter: after, BlockedBy: before, CleanPaths: assessment.CleanPaths,
 	}
 	for _, c := range assessment.Conflicts {
 		found.ConflictPaths = append(found.ConflictPaths, c.Path)
