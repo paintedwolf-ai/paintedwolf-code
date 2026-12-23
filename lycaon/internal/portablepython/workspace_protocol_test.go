@@ -121,7 +121,7 @@ func TestWorkspaceValuesRoundTrip(t *testing.T) {
 // A session binds only a valid frozen view of uniquely named databases.
 func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 	_, p := newDeviceProbe(t)
-	valid := func(context.Context) error { return nil }
+	valid := func(context.Context, ...string) error { return nil }
 	view := func(edit func(*Databases)) Databases {
 		d := Databases{Namespace: "db", Order: []string{"src.db"}, Roots: map[string]string{"src.db": "private"}, Broker: p, Budget: p, Validate: valid}
 		edit(&d)
@@ -140,7 +140,9 @@ func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 		"folded duplicate": view(func(d *Databases) {
 			d.Order, d.Roots = []string{"src.db", "SRC.db"}, map[string]string{"src.db": "private", "SRC.db": "x"}
 		}),
-		"invalid": view(func(d *Databases) { d.Validate = func(context.Context) error { return errors.New("revoked") } }),
+		"invalid": view(func(d *Databases) {
+			d.Validate = func(_ context.Context, _ ...string) error { return errors.New("revoked") }
+		}),
 	} {
 		if s := newWorkspaceSession(t.Context(), d, pythonruntime.NewStopLatch(nil), p); s != nil {
 			s.cancel()

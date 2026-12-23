@@ -36,7 +36,8 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 	bindings := map[string]string{}
 	writable := map[string]bool{}
 	entries := map[string]workspace.Entry{}
-	var keys, order []string
+	keys := map[string]string{}
+	var order []string
 	for _, entry := range f.Entries() {
 		for _, root := range roots {
 			if entry.RootID() != root.ID || entry.Name == "" {
@@ -53,7 +54,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 			if write && !entry.ReadOnly() {
 				writable[entry.Name] = true
 			}
-			keys = append(keys, entry.Key)
+			keys[entry.Name] = entry.Key
 			order = append(order, entry.Name)
 		}
 	}
@@ -64,17 +65,24 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 			return nil
 		}
 		bindings[rec.Name] = filepath.Join(projectpaths.DatabaseDir(tc), rec.Name)
-		keys = append(keys, rec.Key)
+		keys[rec.Name] = rec.Key
 		order = append(order, rec.Name)
 	}
 	if len(keys) == 0 {
 		return nil
 	}
-	validate := func(ctx context.Context) error {
+	validate := func(ctx context.Context, used ...string) error {
 		if !b.DatabasePythonAllowed(ctx, tc.Identity.SessionID, tc.ProfileID()) {
 			return workspace.ErrUnavailable
 		}
-		return f.Guard(ctx, keys, func() error { return nil })
+		consumed := make([]string, 0, len(used))
+		for _, name := range used {
+			consumed = append(consumed, keys[name])
+		}
+		if len(consumed) == 0 {
+			return ctx.Err()
+		}
+		return f.Guard(ctx, consumed, func() error { return nil })
 	}
 	return func(ctx context.Context, execution string) (portablepython.Databases, error) {
 		var none portablepython.Databases
@@ -101,7 +109,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 			if !write || !ok || !writable[rootName] || w.RootID != entry.Key || w.Digest == "" {
 				return workspace.ErrUnavailable
 			}
-			if err := validate(ctx); err != nil {
+			if err := validate(ctx, rootName); err != nil {
 				return err
 			}
 			return gate.Admit(ctx, entry, w)

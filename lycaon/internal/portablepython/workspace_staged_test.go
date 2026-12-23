@@ -59,6 +59,7 @@ func (b *stagedBudget) Reserve(_ context.Context, _ string, n int64) (func(), er
 // with its committed image path for byte comparison.
 type stagedDatabase struct {
 	databases portablepython.Databases
+	registry  *stagedRegistry
 	committed string
 	private   string
 }
@@ -81,10 +82,11 @@ func newStagedDatabase(t *testing.T, writable bool, seeds ...string) stagedDatab
 	})
 	testutil.FailErr(t, "broker", err)
 	budget := &stagedBudget{}
-	out := stagedDatabase{private: private, databases: portablepython.Databases{
+	out := stagedDatabase{private: private, registry: reg, databases: portablepython.Databases{
 		Namespace: frame.Namespace(), Roots: map[string]string{}, Writable: map[string]bool{}, Broker: b, Budget: budget,
 	}}
 	var keys []string
+	named := map[string]string{}
 	for i, e := range frame.Entries() {
 		operand := filepath.Join(dir, e.Name)
 		r, err := shell.Run(t.Context(), shell.Invocation{Args: []string{operand, seeds[i]}, Broker: b, Budget: budget, OperationID: "seed", AdmitWrite: func(context.Context, shell.Write) error { return nil }})
@@ -95,11 +97,21 @@ func newStagedDatabase(t *testing.T, writable bool, seeds ...string) stagedDatab
 			out.committed = filepath.Join(private, e.Key+".sqlite")
 		}
 		keys = append(keys, e.Key)
+		named[e.Name] = e.Key
 		out.databases.Order = append(out.databases.Order, e.Name)
 		out.databases.Roots[e.Name] = operand
 		out.databases.Writable[e.Name] = writable
 	}
-	out.databases.Validate = func(ctx context.Context) error { return frame.Guard(ctx, keys, func() error { return nil }) }
+	out.databases.Validate = func(ctx context.Context, used ...string) error {
+		consumed := keys
+		if len(used) != 0 {
+			consumed = nil
+			for _, name := range used {
+				consumed = append(consumed, named[name])
+			}
+		}
+		return frame.Guard(ctx, consumed, func() error { return nil })
+	}
 	return out
 }
 
@@ -352,5 +364,104 @@ peer.close()
 `)
 	if resp.ExitCode != 0 || resp.Stdout != "[('fresh',)]\n" || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished || len(resp.Databases.RootOutcomes) != 2 {
 		t.Fatalf("exit=%d out=%q err=%q databases=%+v diagnostics=%v", resp.ExitCode, resp.Stdout, resp.Stderr, resp.Databases, resp.RuntimeDiagnostics)
+	}
+}
+
+// fullStore has no room for another private copy.
+type fullStore struct{ shell.Broker }
+
+func (fullStore) Stage(context.Context, string) (shell.Staging, error) { return nil, shell.ErrQuota }
+
+// TestFullStorageKeepsReads proves a program can still read a database when
+// there is no room for its changes, and that its write names the limit.
+func TestFullStorageKeepsReads(t *testing.T) {
+	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v); INSERT INTO notes VALUES(1,'a')")
+	s.databases.Broker = fullStore{s.databases.Broker}
+	resp := s.run(t, `
+db = sqlite3.connect(PATH)
+print(db.execute("SELECT v FROM notes").fetchall())
+for write in (
+    lambda: db.execute("INSERT INTO notes VALUES(2,'b')"),
+    lambda: db.executemany("INSERT INTO notes VALUES(?,'b')", [(2,)]),
+):
+    try:
+        write()
+    except sqlite3.OperationalError as e:
+        print(e.host_code, db.in_transaction)
+print(db.execute("SELECT count(*) FROM notes").fetchall())
+`)
+	if want := "[('a',)]\nbudget_exceeded False\nbudget_exceeded False\n[(1,)]\n"; resp.ExitCode != 0 || resp.Stdout != want {
+		t.Fatalf("exit=%d out=%q want %q err=%q", resp.ExitCode, resp.Stdout, want, resp.Stderr)
+	}
+}
+
+// TestOversizedValuesNameTheLimit covers each way a value crosses to and from
+// the program. Rows sent before the refused one stay in the transaction, as in
+// sqlite3.
+func TestOversizedValuesNameTheLimit(t *testing.T) {
+	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v)")
+	resp := s.run(t, `
+db = sqlite3.connect(PATH)
+big = b"x" * (256 << 10)
+for step in (
+    lambda: db.execute("INSERT INTO notes VALUES(1,?)", (big,)),
+    lambda: db.executemany("INSERT INTO notes VALUES(?,?)", [(2, b"ok"), (3, big)]),
+    lambda: db.execute("SELECT zeroblob(262144)").fetchall(),
+):
+    try:
+        step()
+        print("accepted")
+    except sqlite3.OperationalError as e:
+        print(type(e).__name__)
+print(db.execute("SELECT k FROM notes").fetchall())
+`)
+	if want := "QuotaExceededError\nQuotaExceededError\nQuotaExceededError\n[(2,)]\n"; resp.ExitCode != 0 || resp.Stdout != want {
+		t.Fatalf("exit=%d out=%q want %q err=%q", resp.ExitCode, resp.Stdout, want, resp.Stderr)
+	}
+}
+
+// TestSettlementRestsOnConsumedRoots detaches the second root after the
+// program ends. Changes that never read it still publish; changes derived from
+// it do not, however its rows reached the first database.
+func TestSettlementRestsOnConsumedRoots(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		published  bool
+	}{
+		{"unused", "c = sqlite3.connect(PATH)\nc.execute('INSERT INTO items VALUES(2)')\nc.commit()", true},
+		{"attached", "c = sqlite3.connect(PATH)\nc.execute('ATTACH ? AS other', (PATHS[1],))\nc.execute('INSERT INTO items SELECT n FROM other.items')\nc.commit()", false},
+		{"copied by the program", "rows = sqlite3.connect(PATHS[1]).execute('SELECT n FROM items').fetchall()\nc = sqlite3.connect(PATH)\nc.executemany('INSERT INTO items VALUES(?)', rows)\nc.commit()", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const seed = "CREATE TABLE items(n INTEGER);INSERT INTO items VALUES(1)"
+			s := newStagedDatabase(t, true, seed, seed)
+			receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
+			testutil.FailErr(t, "receipts", err)
+			s.databases.SettlementStore = receipts
+			s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
+			validate := s.databases.Validate
+			s.databases.Validate = func(ctx context.Context, used ...string) error {
+				if len(used) == 0 {
+					return ctx.Err()
+				}
+				return validate(ctx, used...)
+			}
+			s.databases.StepHook = func(_ context.Context, step string) error {
+				if step == "revalidate" {
+					s.registry.Lock()
+					defer s.registry.Unlock()
+					s.registry.inv.Roots = s.registry.inv.Roots[:1]
+				}
+				return nil
+			}
+			resp := s.run(t, tc.code)
+			if resp.ExitCode != 0 || resp.Databases == nil {
+				t.Fatalf("program: %+v", resp)
+			}
+			rows := queryInt64(t, s.committed, "SELECT count(*) FROM items")
+			if published := resp.Databases.Outcome == portablepython.DatabasePublished; published != tc.published || (rows == 2) != tc.published {
+				t.Fatalf("outcome %s with %d rows, want published %t", resp.Databases.Outcome, rows, tc.published)
+			}
+		})
 	}
 }

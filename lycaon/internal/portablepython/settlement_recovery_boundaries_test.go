@@ -112,6 +112,13 @@ func (d *countingDiskDoor) RenamePath(_ context.Context, req pythondocuments.Pub
 	}, nil
 }
 
+func (d *countingDiskDoor) SetTimesPath(_ context.Context, req pythondocuments.PublishSetTimesRequest) (pythondocuments.PublishResult, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.calls[req.Target.RelPath]++
+	return pythondocuments.PublishResult{CommittedRevision: req.BaseRevision}, nil
+}
+
 func (d *countingDiskDoor) MkdirPath(_ context.Context, req pythondocuments.PublishMkdirRequest) (pythondocuments.PublishResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

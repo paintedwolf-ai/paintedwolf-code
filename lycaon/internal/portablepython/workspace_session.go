@@ -23,6 +23,29 @@ type workspaceConnection struct {
 	cursor   *shell.Cursor
 	cursorID string
 	many     *shell.ManyStmt
+	// unstaged is why a writable database opened for reading only.
+	unstaged error
+}
+
+// refusal gives a refused write its real cause: a database that had no room
+// for this program's changes is at a limit, not read-only.
+func (c *workspaceConnection) refusal(err error) error {
+	if c.unstaged != nil && shell.Kind(err) == shell.ReadOnly {
+		return c.unstaged
+	}
+	return err
+}
+
+// refused undoes the transaction a statement opened when it was refused before
+// it ran. sqlite3 begins only once a statement compiles, so nothing may leave
+// that transaction, or the locks that come with it, behind.
+func (c *workspaceConnection) refused(wasOpen bool, err error) error {
+	if !wasOpen && c.reader.InTransaction() && shell.Kind(err) != shell.Execution {
+		if undo := c.reader.Rollback(); undo != nil {
+			err = errors.Join(err, undo)
+		}
+	}
+	return c.refusal(err)
 }
 
 type workspaceSession struct {
@@ -35,7 +58,10 @@ type workspaceSession struct {
 	connections map[string]*workspaceConnection
 	usage       WorkspaceUsage
 	// stages holds at most one staged image per root for the invocation.
-	stages          map[string]shell.Staging
+	stages map[string]shell.Staging
+	// used names every root this program opened. Its reads and writes rest on
+	// all of them, so each must stay authorized until settlement.
+	used            map[string]bool
 	discardedWrites int
 }
 
@@ -60,7 +86,7 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	latch.RegisterSealer(cancel)
 	d.Writable = maps.Clone(d.Writable)
 	d.Previews = maps.Clone(d.Previews)
-	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, stages: map[string]shell.Staging{}}
+	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, stages: map[string]shell.Staging{}, used: map[string]bool{}}
 	if !s.valid() {
 		s.cancel()
 		return nil
@@ -68,7 +94,11 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	return s
 }
 func (s *workspaceSession) valid() bool {
-	return s.ctx.Err() == nil && !s.latch.Stopped() && s.access.Validate(s.ctx) == nil
+	return s.ctx.Err() == nil && !s.latch.Stopped() && s.validate(s.ctx) == nil
+}
+
+func (s *workspaceSession) validate(ctx context.Context) error {
+	return s.access.Validate(ctx, slices.Sorted(maps.Keys(s.used))...)
 }
 func workspaceID() string {
 	var b [16]byte
@@ -110,10 +140,13 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 	req, err := parseWorkspaceFrame(b)
 	var reply workspaceReply
 	var guard *shell.Cursor
-	if err == nil && s.valid() && s.usage.Requests <= 32768 {
-		reply, guard, err = s.handle(req)
-	} else {
+	switch {
+	case err != nil || !s.valid():
 		err = errWorkspace
+	case s.usage.Requests > 32768:
+		err = errWorkspaceLimit
+	default:
+		reply, guard, err = s.handle(req)
 	}
 	if err != nil {
 		s.usage.Refused++
@@ -149,35 +182,48 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 	return data, guard
 }
 
+// refuseOversized answers a request too large to read.
+func (s *workspaceSession) refuseOversized() []byte {
+	s.usage.Requests++
+	s.usage.Refused++
+	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{HostWorkCharged: 1 + uint64(workspaceRequest/1024)})
+	return []byte(`{"error":"limit"}`)
+}
+
 func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
 	var out workspaceReply
 	if q.Action == "connect" {
 		if len(s.connections) >= maxWorkspaceConnections {
-			return out, nil, errWorkspace
+			return out, nil, errWorkspaceLimit
 		}
 		rootName := s.access.name(q.Root)
 		in := shell.Invocation{
 			Origin:      s.access.Origin,
 			Args:        []string{q.Root},
-			Broker:      guestBroker{Broker: s.access.Broker, access: s.access, stages: s.stages},
+			Broker:      guestBroker{Broker: s.access.Broker, access: s.access, stages: s.stages, used: s.used},
 			Budget:      s.access.Budget,
 			OperationID: s.access.OperationID,
 			Previews:    s.access.Previews[rootName],
 		}
 		open := shell.OpenReader
+		var unstaged error
 		if s.access.Writable[rootName] {
 			b, err := s.staged(q.Root)
-			if err != nil {
+			switch {
+			case err == nil:
+				in.Broker, open = b, shell.OpenStaged
+			case shell.Kind(err) == shell.BudgetExceeded:
+				unstaged = err
+			default:
 				return out, nil, err
 			}
-			in.Broker, open = b, shell.OpenStaged
 		}
 		r, err := open(s.ctx, in)
 		if err != nil {
 			return out, nil, err
 		}
 		id := workspaceID()
-		s.connections[id] = &workspaceConnection{reader: r}
+		s.connections[id] = &workspaceConnection{reader: r, unstaged: unstaged}
 		out.Connection = id
 		inTx := r.InTransaction()
 		out.InTransaction = &inTx
@@ -189,7 +235,10 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 	}
 	if q.Action == "execute" || q.Action == "executemany" || q.Action == "many_open" || q.Action == "rollback" || q.Action == "commit" || q.Action == "begin" {
 		s.usage.Statements++
-		if conn.cursor != nil || conn.many != nil || s.usage.Statements > shell.MaxStatements {
+		if s.usage.Statements > shell.MaxStatements {
+			return out, nil, errWorkspaceLimit
+		}
+		if conn.cursor != nil || conn.many != nil {
 			return out, nil, errWorkspace
 		}
 	}
@@ -218,14 +267,15 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		if err != nil {
 			return out, nil, err
 		}
+		wasOpen := conn.reader.InTransaction()
 		if q.Begin {
 			if err := conn.reader.BeginImplicitMode(q.SQL, q.Isolation); err != nil {
-				return out, nil, err
+				return out, nil, conn.refusal(err)
 			}
 		}
 		n, err := conn.reader.ExecuteMany(q.SQL, paramSets)
 		if err != nil {
-			return out, nil, err
+			return out, nil, conn.refused(wasOpen, err)
 		}
 		inTx := conn.reader.InTransaction()
 		out.RowCount = &n
@@ -239,20 +289,12 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		wasOpen := conn.reader.InTransaction()
 		if q.Begin {
 			if err := conn.reader.BeginImplicitMode(q.SQL, q.Isolation); err != nil {
-				return out, nil, err
+				return out, nil, conn.refusal(err)
 			}
 		}
 		c, err := conn.reader.Execute(q.SQL, p)
 		if err != nil {
-			// sqlite3 begins only once a statement compiles. A statement
-			// refused before it ran must not leave its transaction, and the
-			// locks that come with it, behind.
-			if !wasOpen && conn.reader.InTransaction() && shell.Kind(err) != shell.Execution {
-				if undo := conn.reader.Rollback(); undo != nil {
-					err = errors.Join(err, undo)
-				}
-			}
-			return out, nil, err
+			return out, nil, conn.refused(wasOpen, err)
 		}
 		rc, lrid := c.RowCount, c.LastRowID
 		out.RowCount = &rc
@@ -321,7 +363,7 @@ func (s *workspaceSession) handleCursor(conn *workspaceConnection, c *shell.Curs
 					_ = c.Close()
 					conn.cursor = nil
 					conn.cursorID = ""
-					return out, nil, errWorkspace
+					return out, nil, errWorkspaceLimit
 				}
 			}
 			out.Rows = append(out.Rows, values)
@@ -349,7 +391,7 @@ func (s *workspaceSession) handleMany(conn *workspaceConnection, q workspaceRequ
 	case "many_open":
 		m, err := conn.reader.OpenMany(q.SQL)
 		if err != nil {
-			return out, nil, err
+			return out, nil, conn.refusal(err)
 		}
 		if q.Begin {
 			if err := conn.reader.BeginImplicitMode(q.SQL, q.Isolation); err != nil {
@@ -371,7 +413,7 @@ func (s *workspaceSession) handleMany(conn *workspaceConnection, q workspaceRequ
 		}
 		n, err := conn.many.Step(p)
 		if err != nil {
-			return out, nil, err
+			return out, nil, conn.refusal(err)
 		}
 		inTx := conn.reader.InTransaction()
 		out.RowCount = &n
@@ -393,7 +435,7 @@ func (s *workspaceSession) handleMany(conn *workspaceConnection, q workspaceRequ
 // staged returns the invocation's staged image of a writable root, created
 // at the first connect so TEMP and transactions stay on one connection.
 func (s *workspaceSession) staged(public string) (guestBroker, error) {
-	b := guestBroker{Broker: s.access.Broker, access: s.access, stages: s.stages, operand: s.access.operand(public)}
+	b := guestBroker{Broker: s.access.Broker, access: s.access, stages: s.stages, used: s.used, operand: s.access.operand(public)}
 	if b.operand == "" {
 		return b, errWorkspace
 	}

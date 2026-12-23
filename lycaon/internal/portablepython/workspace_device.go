@@ -127,6 +127,9 @@ type workspaceFile struct {
 	guard    *shell.Cursor
 	offset   int
 	release  func()
+	// oversized marks a request past the limit. Its bytes are dropped and the
+	// program gets the limit error in place of a reply.
+	oversized bool
 }
 
 func (f *workspaceFile) Dev() (uint64, w.Errno)    { return 5, 0 }
@@ -179,9 +182,10 @@ func (f *workspaceFile) Write(p []byte) (int, w.Errno) {
 	if !f.valid() || f.response != nil {
 		return 0, w.EACCES
 	}
-	if len(p) > workspaceRequest-f.request.Len() {
-		f.clear()
-		return 0, w.EINVAL
+	if f.oversized || len(p) > workspaceRequest-f.request.Len() {
+		f.oversized = true
+		f.request = bytes.Buffer{}
+		return len(p), 0
 	}
 	f.request.Write(p)
 	return len(p), 0
@@ -199,6 +203,10 @@ func (f *workspaceFile) Seek(offset int64, whence int) (int64, w.Errno) {
 	}
 	if offset != 0 || whence != io.SeekStart || f.response != nil {
 		return 0, w.EINVAL
+	}
+	if f.oversized {
+		f.response = f.d.session.refuseOversized()
+		return 0, 0
 	}
 	f.response, f.guard = f.d.session.exchange(f.request.Bytes())
 	return 0, 0

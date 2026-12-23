@@ -19,8 +19,13 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement, fileRep
 		return nil
 	}
 	switch ds.Outcome {
-	case "", portablepython.DatabasePublished, portablepython.DatabaseOverlayPending, portablepython.DatabaseCommitting:
+	case "", portablepython.DatabaseCommitting:
 		return nil
+	case portablepython.DatabasePublished, portablepython.DatabaseOverlayPending:
+		// A saved change with a reason left work that follows a commit undone.
+		if ds.Reason == "" {
+			return nil
+		}
 	}
 	code, reason, objects := settlementFailureDetail(ds)
 	committedDB := committedDatabaseRoots(ds)
@@ -69,6 +74,8 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement, fileRep
 	case portablepython.DatabaseInterrupted:
 		data["database_uncertain"] = true
 		stop = policycode.CommandDatabaseStateUnverified
+	case portablepython.DatabasePublished, portablepython.DatabaseOverlayPending:
+		stop = classifyDatabaseKind(data, shell.ErrorKind(reason))
 	case portablepython.DatabaseRefused:
 		stop = classifyRefusedSettlement(data, reason, settlementReviewPending(ds))
 	}

@@ -76,10 +76,10 @@ func TestDatabaseAuthorityMatrixParity(t *testing.T) {
 	memory, err := toolcontract.NewProgramMemory(limits)
 	testutil.FailErr(t, "program memory", err)
 
-	workDir := t.TempDir()
+	workDir, otherDir := t.TempDir(), t.TempDir()
 	roots := []pythondocuments.HostRootConfig{
 		{ID: "r-rw", Dir: workDir},
-		{ID: "r-ro", Dir: workDir},
+		{ID: "r-ro", Dir: otherDir},
 	}
 
 	var rwEntry, roEntry workspace.Entry
@@ -302,7 +302,7 @@ func verifyAuthorityMatrixCell(
 	tc.Source.ProjectSourceBranch = sourcebranch.Trunk
 	tc.Source.Roots = []projectroot.RootRef{
 		{ID: "r-rw", Path: workDir, IsPrimary: true},
-		{ID: "r-ro", Path: workDir},
+		{ID: "r-ro", Path: roots[1].Dir},
 	}
 
 	// Independent expected truth table (never calling databaseWrites).

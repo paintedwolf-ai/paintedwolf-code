@@ -51,6 +51,15 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 		{name: "published", in: &portablepython.DatabaseSettlement{Outcome: portablepython.DatabasePublished}, wantNil: true},
 		{name: "overlay_pending", in: &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseOverlayPending}, wantNil: true},
 		{
+			name: "failure_after_commit",
+			in: &portablepython.DatabaseSettlement{Outcome: portablepython.DatabasePublished, Reason: string(shell.Execution),
+				RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Reason: string(shell.Execution), Generation: 2}}},
+			wantCode:      policycode.CommandDatabaseStopped,
+			wantFlag:      "database_execution",
+			wantNotFlag:   "database_partial_settlement",
+			wantDBCommits: 1,
+		},
+		{
 			name:     "conflict",
 			in:       &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseRefused, Reason: "stale_generation", Objects: []string{"notes"}},
 			wantCode: policycode.CommandDatabaseStopped,
@@ -231,18 +240,17 @@ func TestPythonTerminalRejectionPreservesConfirmedDatabaseEffects(t *testing.T) 
 func TestDatabaseStopHandlesConflictAndUnsupportedShape(t *testing.T) {
 	t.Parallel()
 	shape := DatabaseStop(shell.Unsupported, &shell.UnsupportedShapeError{
-		Code:   policycode.CommandDatabaseShapeUnsupported,
-		Reason: shell.ShapeCrossTableTrigger,
+		Reason: shell.ShapeNullableKey,
 		Object: "events",
 	}, shell.Result{})
-	if shape.Code != policycode.CommandDatabaseShapeUnsupported || shape.Data["database_shape_reason"] != string(shell.ShapeCrossTableTrigger) || !slices.Equal(shape.Data["database_objects"].([]string), []string{"events"}) {
+	if shape.Code != policycode.CommandDatabaseShapeUnsupported || shape.Data["database_shape_reason"] != string(shell.ShapeNullableKey) || !slices.Equal(shape.Data["database_objects"].([]string), []string{"events"}) {
 		t.Fatalf("unexpected shape stop: %+v", shape)
 	}
 	conflict := DatabaseStop(shell.Stale, &shell.ConflictError{
 		Reason:  "changeset_conflict",
 		Objects: []string{"notes"},
 	}, shell.Result{})
-	if conflict.Code != "COMMAND_DATABASE_STOPPED" || conflict.Data["database_conflict"] != true || conflict.Data["database_kind"] != "changeset_conflict" || !slices.Equal(conflict.Data["database_objects"].([]string), []string{"notes"}) {
+	if conflict.Code != policycode.CommandDatabaseStopped || conflict.Data["database_conflict"] != true || conflict.Data["database_kind"] != "changeset_conflict" || !slices.Equal(conflict.Data["database_objects"].([]string), []string{"notes"}) {
 		t.Fatalf("unexpected conflict stop: %+v", conflict)
 	}
 }
@@ -369,7 +377,7 @@ func newSettlementStopEnv(t *testing.T) *settlementStopEnv {
 
 func refusalDetails(t *testing.T, refusal *guidance.Refusal) map[string]any {
 	t.Helper()
-	if len(refusal.Facts.Feedback) != 1 || refusal.Facts.Feedback[0].Code != refusal.Code() {
+	if len(refusal.Facts.Feedback) != 1 || refusal.Facts.Feedback[0].Code != refusal.Code().String() {
 		t.Fatalf("unexpected refusal feedback envelope: code=%q feedback=%+v", refusal.Code(), refusal.Facts.Feedback)
 	}
 	return refusal.Facts.Feedback[0].Details
@@ -455,14 +463,14 @@ func assertRuleBranchTaken(t *testing.T, obs *settlementObservation, ruleID, bra
 	}
 }
 
-func assertSuppressedDatabaseDelivery(t *testing.T, code string, refusal *guidance.Refusal, obs *settlementObservation) {
+func assertSuppressedDatabaseDelivery(t *testing.T, want policycode.Code, refusal *guidance.Refusal, obs *settlementObservation) {
 	t.Helper()
-	d := refusalDetails(t, refusal)
-	if !slices.Equal(refusal.Facts.Codes, []string{code}) || d[oar.PolicyRuleDetailKey] != code {
+	d, code := refusalDetails(t, refusal), want.String()
+	if !slices.Equal(refusal.Facts.Codes, []policycode.Code{want}) || d[oar.PolicyRuleDetailKey] != code {
 		t.Fatalf("unexpected matched rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
 	}
 	assertRuleBranchTaken(t, obs, code, "when", 1, 0)
-	if code == policycode.CommandDatabaseStopped.String() {
+	if want == policycode.CommandDatabaseStopped {
 		assertRuleBranchTaken(t, obs, code, "steps[0].when", 0, 1)
 		assertRuleBranchTaken(t, obs, code, "steps[1].when", 0, 1)
 	}
@@ -504,7 +512,7 @@ func TestPythonDatabaseSettlementStopFromProductionSettlement(t *testing.T) {
 		env := newSettlementStopEnv(t)
 		first := env.order[0]
 		stop := &toolrejection.ToolReject{
-			Code: "COMMAND_DATABASE_STOPPED",
+			Code: policycode.CommandDatabaseStopped,
 			Data: map[string]any{
 				"tool":                      "python",
 				"database_kind":             string(shell.UnknownObject),
@@ -516,20 +524,20 @@ func TestPythonDatabaseSettlementStopFromProductionSettlement(t *testing.T) {
 				"program_uncertain_effects": int64(0),
 			},
 			DatabaseDiscovery: func(context.Context, string, string) (string, string) {
-				return env.roots[first], ""
+				return workspace.QuotedOperand("db", first), ""
 			},
 			NoFallback: true,
 		}
 		refusal, obs := env.evaluateDelivery(t, "db.execute('SELECT * FROM missing')", stop)
 		d := refusalDetails(t, refusal)
-		if !slices.Equal(refusal.Facts.Codes, []string{"COMMAND_DATABASE_STOPPED"}) || d[oar.PolicyRuleDetailKey] != "COMMAND_DATABASE_STOPPED" {
+		if !slices.Equal(refusal.Facts.Codes, []policycode.Code{policycode.CommandDatabaseStopped}) || d[oar.PolicyRuleDetailKey] != policycode.CommandDatabaseStopped.String() {
 			t.Fatalf("unexpected positive control rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
 		}
-		assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "when", 1, 0)
-		assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "steps[0].when", 1, 0)
-		assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "steps[0].reach", 1, 0)
-		assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "steps[1].when", 0, 1)
-		if len(obs.steps) != 1 || obs.steps[0].ruleID != "COMMAND_DATABASE_STOPPED" || obs.steps[0].resolved.Err != nil || len(obs.steps[0].resolved.Calls) != 1 {
+		assertRuleBranchTaken(t, obs, policycode.CommandDatabaseStopped.String(), "when", 1, 0)
+		assertRuleBranchTaken(t, obs, policycode.CommandDatabaseStopped.String(), "steps[0].when", 1, 0)
+		assertRuleBranchTaken(t, obs, policycode.CommandDatabaseStopped.String(), "steps[0].reach", 1, 0)
+		assertRuleBranchTaken(t, obs, policycode.CommandDatabaseStopped.String(), "steps[1].when", 0, 1)
+		if len(obs.steps) != 1 || obs.steps[0].ruleID != policycode.CommandDatabaseStopped.String() || obs.steps[0].resolved.Err != nil || len(obs.steps[0].resolved.Calls) != 1 {
 			t.Fatalf("positive control expected 1 permissible recovery call, got %+v", obs.steps)
 		}
 		call := obs.steps[0].resolved.Calls[0]
@@ -568,13 +576,15 @@ db2.close()
 			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
-					Namespace:       env.frame.Namespace(),
-					Order:           env.order,
-					Roots:           env.roots,
-					Writable:        env.writable,
-					Broker:          env.broker,
-					Budget:          env.budget,
-					Validate:        func(ctx context.Context) error { return env.frame.Guard(ctx, env.keys, func() error { return nil }) },
+					Namespace: env.frame.Namespace(),
+					Order:     env.order,
+					Roots:     env.roots,
+					Writable:  env.writable,
+					Broker:    env.broker,
+					Budget:    env.budget,
+					Validate: func(ctx context.Context, _ ...string) error {
+						return env.frame.Guard(ctx, env.keys, func() error { return nil })
+					},
 					SettlementStore: env.receipts,
 					AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
 				}, nil
@@ -593,7 +603,7 @@ db2.close()
 		}
 		refusal, obs := env.evaluateDelivery(t, code, stop)
 		d := refusalDetails(t, refusal)
-		if !slices.Equal(refusal.Facts.Codes, []string{policycode.CommandDatabaseShapeUnsupported.String()}) || d[oar.PolicyRuleDetailKey] != policycode.CommandDatabaseShapeUnsupported.String() {
+		if !slices.Equal(refusal.Facts.Codes, []policycode.Code{policycode.CommandDatabaseShapeUnsupported}) || d[oar.PolicyRuleDetailKey] != policycode.CommandDatabaseShapeUnsupported.String() {
 			t.Fatalf("unexpected shape rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
 		}
 		assertRuleBranchTaken(t, obs, policycode.CommandDatabaseShapeUnsupported.String(), "when", 1, 0)
@@ -628,13 +638,15 @@ for name in (%q, %q):
 			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
-					Namespace:       env.frame.Namespace(),
-					Order:           env.order,
-					Roots:           env.roots,
-					Writable:        env.writable,
-					Broker:          env.broker,
-					Budget:          env.budget,
-					Validate:        func(ctx context.Context) error { return env.frame.Guard(ctx, env.keys, func() error { return nil }) },
+					Namespace: env.frame.Namespace(),
+					Order:     env.order,
+					Roots:     env.roots,
+					Writable:  env.writable,
+					Broker:    env.broker,
+					Budget:    env.budget,
+					Validate: func(ctx context.Context, _ ...string) error {
+						return env.frame.Guard(ctx, env.keys, func() error { return nil })
+					},
 					SettlementStore: env.receipts,
 					AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
 					StepHook: func(ctx context.Context, step string) error {
@@ -701,13 +713,15 @@ with open("/workspace/doc.txt", "w") as f:
 			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
-					Namespace:       env.frame.Namespace(),
-					Order:           env.order,
-					Roots:           env.roots,
-					Writable:        env.writable,
-					Broker:          env.broker,
-					Budget:          env.budget,
-					Validate:        func(ctx context.Context) error { return env.frame.Guard(ctx, env.keys, func() error { return nil }) },
+					Namespace: env.frame.Namespace(),
+					Order:     env.order,
+					Roots:     env.roots,
+					Writable:  env.writable,
+					Broker:    env.broker,
+					Budget:    env.budget,
+					Validate: func(ctx context.Context, _ ...string) error {
+						return env.frame.Guard(ctx, env.keys, func() error { return nil })
+					},
 					SettlementStore: env.receipts,
 					AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
 					StepHook: func(ctx context.Context, step string) error {
@@ -759,13 +773,15 @@ db.close()
 			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
-					Namespace:       env.frame.Namespace(),
-					Order:           env.order,
-					Roots:           env.roots,
-					Writable:        env.writable,
-					Broker:          env.broker,
-					Budget:          env.budget,
-					Validate:        func(ctx context.Context) error { return env.frame.Guard(ctx, env.keys, func() error { return nil }) },
+					Namespace: env.frame.Namespace(),
+					Order:     env.order,
+					Roots:     env.roots,
+					Writable:  env.writable,
+					Broker:    env.broker,
+					Budget:    env.budget,
+					Validate: func(ctx context.Context, _ ...string) error {
+						return env.frame.Guard(ctx, env.keys, func() error { return nil })
+					},
 					SettlementStore: env.receipts,
 					AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
 					StepHook: func(_ context.Context, step string) error {

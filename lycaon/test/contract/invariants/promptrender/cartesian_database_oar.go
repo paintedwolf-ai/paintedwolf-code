@@ -113,7 +113,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 		name       string
 		settlement *portablepython.DatabaseSettlement
 		fileReport *pythonruntime.SettlementReport
-		wantCode   string
+		wantCode   policycode.Code
 	}{
 		{
 			name: "conflict-prepublication",
@@ -238,16 +238,6 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 			wantCode: policycode.CommandDatabaseShapeUnsupported,
 		},
 		{
-			name: "shape-cross-table-trigger",
-			settlement: &portablepython.DatabaseSettlement{
-				Outcome: portablepython.DatabaseRefused,
-				Code:    policycode.CommandDatabaseShapeUnsupported,
-				Reason:  string(shell.ShapeCrossTableTrigger),
-				Objects: []string{"events"},
-			},
-			wantCode: policycode.CommandDatabaseShapeUnsupported,
-		},
-		{
 			name: "shape-generic",
 			settlement: &portablepython.DatabaseSettlement{
 				Outcome: portablepython.DatabaseRefused,
@@ -264,7 +254,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 			}
 			obs := h.ObserveRejectedTool(ctx, cell, "python", map[string]any{"code": "db.commit()"}, rejection)
 			label := fmt.Sprintf("python-database-settlement/%s/%s", tc.name, cell.Label)
-			if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != tc.wantCode || obs.Historical == "" {
+			if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != tc.wantCode.String() || obs.Historical == "" {
 				return fmt.Errorf("%s: unexpected refusal delivery %+v", label, obs)
 			}
 			if tc.settlement.Outcome == portablepython.DatabasePartialSettlement && len(obs.NextCalls) != 0 {

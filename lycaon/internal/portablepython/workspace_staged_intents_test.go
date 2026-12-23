@@ -318,6 +318,36 @@ func TestPythonAndShellRefactorParityMultiLanguage(t *testing.T) {
 	}
 }
 
+// TestRequestIdentityIsWhatWasAsked repeats one request in every way one
+// action can: by another statement and by another connection. It stays one
+// request, and a different one stays separate.
+func TestRequestIdentityIsWhatWasAsked(t *testing.T) {
+	request := func(name string) string {
+		return "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'" + name + "',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='old'"
+	}
+	for route, statements := range map[string][]string{
+		"shell":  {"BEGIN;" + request("first") + ";SELECT 1;" + request("first") + ";" + request("second") + ";COMMIT"},
+		"python": {request("first"), request("first"), request("second")},
+	} {
+		t.Run(route, func(t *testing.T) {
+			fx := newRefactorFixture(t, map[string]string{"main.py": "def old():\n    return 1\n\ndef run():\n    return old()\n"})
+			for _, text := range statements {
+				testutil.FailErr(t, "request", runRouteSQL(t, fx, route, "action", text))
+			}
+			plans, err := fx.reviews.List(t.Context())
+			testutil.FailErr(t, "plans", err)
+			var names []string
+			for _, plan := range plans {
+				names = append(names, plan.Intent.Rename.NewName)
+			}
+			slices.Sort(names)
+			if !slices.Equal(names, []string{"first", "second"}) {
+				t.Fatalf("requests became %v", names)
+			}
+		})
+	}
+}
+
 func TestPythonGuestRenameCommitAndRollbackBoundary(t *testing.T) {
 	svc := newRealPortablePythonService(t)
 	if !svc.WorkspaceAvailable() {
@@ -329,13 +359,15 @@ func TestPythonGuestRenameCommitAndRollbackBoundary(t *testing.T) {
 
 	keys := []string{fx.entry.Key}
 	dbs := portablepython.Databases{
-		Namespace:   fx.frame.Namespace(),
-		Order:       []string{fx.entry.Name},
-		Roots:       map[string]string{fx.entry.Name: fx.operand},
-		Writable:    map[string]bool{fx.entry.Name: true},
-		Broker:      fx.broker,
-		Budget:      fx.budget,
-		Validate:    func(ctx context.Context) error { return fx.frame.Guard(ctx, keys, func() error { return nil }) },
+		Namespace: fx.frame.Namespace(),
+		Order:     []string{fx.entry.Name},
+		Roots:     map[string]string{fx.entry.Name: fx.operand},
+		Writable:  map[string]bool{fx.entry.Name: true},
+		Broker:    fx.broker,
+		Budget:    fx.budget,
+		Validate: func(ctx context.Context, _ ...string) error {
+			return fx.frame.Guard(ctx, keys, func() error { return nil })
+		},
 		Origin:      relation.Origin{SessionID: "s1", Agent: "coordinator", Turn: 1},
 		OperationID: "guest-pw04",
 		Previews:    map[string]shell.Previews{fx.entry.Name: fx.reviews},

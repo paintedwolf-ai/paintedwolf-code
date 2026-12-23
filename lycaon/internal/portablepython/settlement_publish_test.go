@@ -160,7 +160,7 @@ with open("/workspace/out.txt", "w") as f:
 		// Simulate restart: reopen receipt store from disk and drain outbox!
 		reopenedReceipts, err := portablepython.NewSettlementReceiptStore(receiptDir)
 		testutil.FailErr(t, "reopen receipt store", err)
-		updated, err := portablepython.RetryPendingOverlay(t.Context(), reopenedReceipts, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, s.databases.Validate)
+		updated, err := portablepython.RetryPendingOverlay(t.Context(), reopenedReceipts, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) })
 		testutil.FailErr(t, "retry pending overlay", err)
 		if updated.Decision != portablepython.DatabasePublished || updated.OverlayPending {
 			t.Fatalf("expected published after recovery, got %+v", updated)
@@ -449,13 +449,15 @@ with open("/workspace/m.txt", "w") as f:
 				Settlement: portablepython.SettlementOptions{Store: receipts},
 				Databases: func(context.Context, string) (portablepython.Databases, error) {
 					return portablepython.Databases{
-						Namespace:       frame.Namespace(),
-						Order:           order,
-						Roots:           rootsMap,
-						Writable:        writableMap,
-						Broker:          b,
-						Budget:          budget,
-						Validate:        func(ctx context.Context) error { return frame.Guard(ctx, keys, func() error { return nil }) },
+						Namespace: frame.Namespace(),
+						Order:     order,
+						Roots:     rootsMap,
+						Writable:  writableMap,
+						Broker:    b,
+						Budget:    budget,
+						Validate: func(ctx context.Context, _ ...string) error {
+							return frame.Guard(ctx, keys, func() error { return nil })
+						},
 						SettlementStore: receipts,
 						AdmitWrite: func(_ context.Context, rootName string, _ shell.Write) error {
 							if rootName == secondName {
@@ -519,13 +521,15 @@ with open("/workspace/m.txt", "w") as f:
 			Settlement: portablepython.SettlementOptions{Store: receipts},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
-					Namespace:       frame.Namespace(),
-					Order:           order,
-					Roots:           rootsMap,
-					Writable:        writableMap,
-					Broker:          b,
-					Budget:          budget,
-					Validate:        func(ctx context.Context) error { return frame.Guard(ctx, keys, func() error { return nil }) },
+					Namespace: frame.Namespace(),
+					Order:     order,
+					Roots:     rootsMap,
+					Writable:  writableMap,
+					Broker:    b,
+					Budget:    budget,
+					Validate: func(ctx context.Context, _ ...string) error {
+						return frame.Guard(ctx, keys, func() error { return nil })
+					},
 					SettlementStore: receipts,
 					AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
 					StepHook: func(ctx context.Context, step string) error {

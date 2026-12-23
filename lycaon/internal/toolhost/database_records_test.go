@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
@@ -210,7 +212,12 @@ func requireRecordsRefusals(t *testing.T, f *programtest.Fixture, launches *atom
 	} {
 		for _, script := range group.scripts {
 			raw, err := f.Call(t, t.Context(), script)
-			requireDatabasePathRefusal(t, script, raw, err, group.code)
+			testutil.FailErr(t, script, err)
+			var out command.ProgramOutcome
+			testutil.FailErr(t, "decode "+script, json.Unmarshal([]byte(raw), &out))
+			if out.StopCode != group.code || out.Status == 0 || out.Stdout != "" || out.CompletedEffects != 0 || out.UncertainEffects != 0 {
+				t.Fatalf("%s: want %s, got %+v", script, group.code, out)
+			}
 			if seen := f.Executions(t)["command"]; seen != "" || launches.Load() != 0 {
 				t.Fatalf("%s reached external dispatch %q launches=%d", script, seen, launches.Load())
 			}

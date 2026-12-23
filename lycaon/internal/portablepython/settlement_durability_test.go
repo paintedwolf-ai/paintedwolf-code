@@ -176,6 +176,108 @@ func TestProductionRestartDurabilityScopeBindingAndSerialization(t *testing.T) {
 	}
 }
 
+// TestLaterProgramFinishesAbandonedSettlement restarts after a commit whose
+// file change was not yet written and runs a different program. It sees both
+// halves of the earlier change. While the earlier program still holds its
+// receipt, the new one leaves it alone.
+func TestLaterProgramFinishesAbandonedSettlement(t *testing.T) {
+	receiptDir := t.TempDir()
+	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY)")
+	s.databases.SettlementStore = nil
+	files := pythondocuments.NewMemoryDocumentStore()
+	run := func(id, session, code string) *portablepython.ToolResponse {
+		t.Helper()
+		resp, err := newDurablePortablePythonService(t, receiptDir).ExecuteTool(t.Context(), portablepython.ToolRequest{
+			ExecutionID: id, CallID: id, SessionID: session, Actor: "coordinator", View: "primary", Surface: "agent",
+			Store:      files,
+			RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
+			Settlement: portablepython.SettlementOptions{ProjectID: "project"},
+			Databases:  func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+			RawArgs:    map[string]any{"code": code},
+		})
+		testutil.FailErr(t, id, err)
+		return resp
+	}
+	name := s.databases.Order[0]
+	s.databases.StepHook = func(_ context.Context, step string) error {
+		if step == "after_db_commit:"+name {
+			return errors.New("stopped before the receipt was saved")
+		}
+		return nil
+	}
+	first := run("first", "session", "import os, sqlite3\nc = sqlite3.connect(os.environ['db'] + '/"+name+"')\nc.execute('INSERT INTO notes VALUES(1)')\nc.commit()\nopen('/workspace/note.txt', 'w').write('one')")
+	if first.Databases == nil || first.Databases.Outcome != portablepython.DatabaseInterrupted {
+		t.Fatalf("first program: %+v", first.Databases)
+	}
+	s.databases.StepHook = nil
+	const look = "import os\nprint(os.path.exists('/workspace/note.txt'))"
+	if got := run("other", "another session", look); got.Stdout != "False\n" {
+		t.Fatalf("another session finished the change: %q", got.Stdout)
+	}
+	holder, err := portablepython.NewSettlementReceiptStore(receiptDir)
+	testutil.FailErr(t, "holder", err)
+	release, err := holder.Acquire(t.Context(), "first")
+	testutil.FailErr(t, "hold receipt", err)
+	if got := run("during", "session", look); got.Stdout != "False\n" {
+		t.Fatalf("claimed a held settlement: %q", got.Stdout)
+	}
+	release()
+	if got := run("later", "session", look); got.Stdout != "True\n" {
+		t.Fatalf("left the settlement unfinished: %q", got.Stdout)
+	}
+	dec, ok, err := holder.Load("first")
+	if err != nil || !ok || dec.Decision != portablepython.DatabasePublished || dec.OutboxCleanupPending {
+		t.Fatalf("receipt %+v %v %v", dec, ok, err)
+	}
+}
+
+// closingBroker fails to release a database once its changes are being saved.
+type closingBroker struct {
+	shell.Broker
+	shell.Stager
+	saving *atomic.Bool
+}
+
+func (b closingBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
+	lease, err := b.Broker.Open(ctx, operand, readonly)
+	if err == nil && !readonly {
+		done := lease.Close
+		lease.Close = func() error {
+			if b.saving.Load() {
+				return errors.Join(done(), errors.New("release failed"))
+			}
+			return done()
+		}
+	}
+	return lease, err
+}
+
+// TestFailureAfterCommitKeepsTheCommit proves an error that follows a commit
+// is reported with the commit, and does not become a refusal.
+func TestFailureAfterCommitKeepsTheCommit(t *testing.T) {
+	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY)")
+	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
+	testutil.FailErr(t, "receipts", err)
+	s.databases.SettlementStore = receipts
+	s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
+	var saving atomic.Bool
+	s.databases.Broker = closingBroker{s.databases.Broker, s.databases.Broker.(shell.Stager), &saving}
+	s.databases.StepHook = func(_ context.Context, step string) error {
+		if step == "import" {
+			saving.Store(true)
+		}
+		return nil
+	}
+	resp := s.run(t, "db = sqlite3.connect(PATH)\ndb.execute('INSERT INTO notes VALUES(1)')\ndb.commit()")
+	if rows := queryInt64(t, s.committed, "SELECT count(*) FROM notes"); rows != 1 || !saving.Load() {
+		t.Fatalf("rows %d, saving %t", rows, saving.Load())
+	}
+	d := resp.Databases
+	if d == nil || d.Outcome != portablepython.DatabasePublished || d.Reason == "" || len(d.RootOutcomes) != 1 || d.RootOutcomes[0].Outcome != portablepython.DatabasePublished || d.RootOutcomes[0].Generation == 0 {
+		t.Fatalf("settlement %+v", d)
+	}
+}
+
 // TestCrashAfterRootCommitBeforeSaveReconciles verifies that a crash strictly
 // after CommitStaged commits howl_commits and before receipts.Save updates the
 // durable receipt is reconciled on restart from the durable intent + actual
@@ -323,10 +425,10 @@ open("/workspace/b.txt", "w").write("file-2")
 	// Fail-closed checks on RetryPendingOverlay: missing broker, missing operand, revoked authority.
 	reopened, err := portablepython.NewSettlementReceiptStore(receiptDir)
 	testutil.FailErr(t, "reopen store", err)
-	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, nil, s.databases.Roots[name], s.databases.Budget, s.databases.Validate); err == nil {
+	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, nil, s.databases.Roots[name], s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) }); err == nil {
 		t.Fatal("expected fail-closed error when broker is nil")
 	}
-	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, s.databases.Broker, "", s.databases.Budget, s.databases.Validate); err == nil {
+	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, s.databases.Broker, "", s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) }); err == nil {
 		t.Fatal("expected fail-closed error when operand is empty")
 	}
 	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, func(context.Context) error {
@@ -342,7 +444,7 @@ open("/workspace/b.txt", "w").write("file-2")
 
 	// Now retry legitimately: a.txt is skipped (no false conflict!), b.txt publishes cleanly!
 	s.databases.StepHook = nil
-	updated, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, s.databases.Validate)
+	updated, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) })
 	testutil.FailErr(t, "two-file retry", err)
 	if updated.Decision != portablepython.DatabasePublished || updated.OverlayPending {
 		t.Fatalf("expected published after two-file retry, got %+v", updated)
@@ -361,7 +463,7 @@ open("/workspace/b.txt", "w").write("file-2")
 		OutboxRoot:     name,
 		OutboxID:       shell.OverlayOutboxPrefix + ghostID,
 	}))
-	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, ghostID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, s.databases.Validate); err == nil {
+	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, ghostID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) }); err == nil {
 		t.Fatal("expected fail-closed error when referenced outbox entry is missing")
 	}
 }
@@ -662,7 +764,7 @@ open("/workspace/b.txt", "w").write("file-2")
 				}
 				return nil
 			}
-			returned, retryErr := portablepython.RetryPendingOverlay(t.Context(), store, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, s.databases.Validate)
+			returned, retryErr := portablepython.RetryPendingOverlay(t.Context(), store, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) })
 			if retryErr == nil {
 				t.Fatal("expected terminal save failure, got nil")
 			}
@@ -697,7 +799,7 @@ open("/workspace/b.txt", "w").write("file-2")
 
 			// Clear fault and verify clean recovery to durable partial settlement.
 			store.BeforeSave = nil
-			recovered, recErr := portablepython.RetryPendingOverlay(t.Context(), store, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, s.databases.Validate)
+			recovered, recErr := portablepython.RetryPendingOverlay(t.Context(), store, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) })
 			var conflictErr *pythondocuments.RevisionConflictError
 			if !errors.As(recErr, &conflictErr) {
 				t.Fatalf("expected durable RevisionConflictError on recovery, got %v", recErr)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -351,7 +352,11 @@ func reconcileInterruptedSettlement(
 		return dec, errors.New("cannot reconcile interrupted database settlement without database broker")
 	}
 	if access.Validate != nil {
-		if err := access.Validate(ctx); err != nil {
+		var planned []string
+		for _, root := range dec.PlannedRoots {
+			planned = append(planned, root.Root)
+		}
+		if err := access.Validate(ctx, planned...); err != nil {
 			return dec, fmt.Errorf("reconcile authority revoked: %w", err)
 		}
 	}
@@ -433,7 +438,7 @@ func reconcileInterruptedSettlement(
 		if overlayStore == nil {
 			return dec, errors.New("cannot resume pending overlay without document store")
 		}
-		return RetryPendingOverlay(ctx, receipts, dec.ExecutionID, overlayStore, access.Broker, access.Roots[dec.OutboxRoot], access.Budget, access.Validate, overlay)
+		return RetryPendingOverlay(ctx, receipts, dec.ExecutionID, overlayStore, access.Broker, access.Roots[dec.OutboxRoot], access.Budget, access.validator(dec.OutboxRoot), overlay)
 	}
 	dec.Decision = DatabasePublished
 	dec.OverlayPending = false
@@ -496,6 +501,9 @@ func replayOrReconcileSettlement(
 		} else {
 			access = &a
 			dbRoots = a.Order
+			if a.Close != nil {
+				defer a.Close()
+			}
 		}
 	}
 
@@ -521,7 +529,7 @@ func replayOrReconcileSettlement(
 			dbBroker = access.Broker
 			dbOperand = access.Roots[prior.OutboxRoot]
 			dbBudget = access.Budget
-			validate = access.Validate
+			validate = access.validator(prior.OutboxRoot)
 		}
 		updated, retryErr := RetryPendingOverlay(ctx, receipts, execID, store, dbBroker, dbOperand, dbBudget, validate, overlay)
 		if updated != nil {
@@ -563,7 +571,7 @@ func deletePendingOutbox(
 		return fmt.Errorf("cannot delete settled overlay outbox %q without database authority", prior.OutboxID)
 	}
 	if access.Validate != nil {
-		if err := access.Validate(ctx); err != nil {
+		if err := access.Validate(ctx, prior.OutboxRoot); err != nil {
 			return fmt.Errorf("outbox cleanup authority revoked: %w", err)
 		}
 	}
@@ -608,7 +616,41 @@ func (s *Service) acquireAndReplaySettlement(
 		releaseExec()
 		return nil, nil, replayErr
 	}
+	if prior == nil {
+		s.recoverAbandoned(ctx, req, execID, receiptStore, store, rootSpecs)
+	}
 	return releaseExec, prior, nil
+}
+
+// recoverAbandoned finishes settlements an earlier program in this session
+// left undone, before a new program reads what they were about to change. It
+// claims only work no running program holds, under this caller's authority. A
+// settlement it cannot finish stays recorded for the next one.
+func (s *Service) recoverAbandoned(
+	ctx context.Context,
+	req ToolRequest,
+	execID string,
+	receipts *SettlementReceiptStore,
+	store pythondocuments.DocumentStore,
+	rootSpecs []pythondocuments.RootSpec,
+) {
+	pending, err := receipts.Unsettled(req.Settlement.ProjectID, req.SessionID)
+	if err != nil {
+		slog.WarnContext(ctx, "list unfinished Python settlements", "error", err)
+	}
+	for _, id := range pending {
+		if id == execID || ctx.Err() != nil {
+			continue
+		}
+		release, claimed, err := receipts.claim(id)
+		if err == nil && claimed {
+			_, err = replayOrReconcileSettlement(ctx, req, id, receipts, store, nil, rootSpecs)
+			release()
+		}
+		if err != nil {
+			slog.WarnContext(ctx, "recover unfinished Python settlement", "execution_id", id, "error", err)
+		}
+	}
 }
 
 func (s *Service) attachWorkspaceSettlement(

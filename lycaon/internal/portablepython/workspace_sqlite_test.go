@@ -126,7 +126,7 @@ func TestWorkspaceSQLiteHelpRevocation(t *testing.T) {
 				if boundary == "frame" {
 					return portablepython.Databases{}, refused
 				}
-				return portablepython.Databases{Namespace: "db", Order: []string{"name.db"}, Validate: func(context.Context) error {
+				return portablepython.Databases{Namespace: "db", Order: []string{"name.db"}, Validate: func(_ context.Context, _ ...string) error {
 					if boundary == "before" || rendered {
 						return refused
 					}

@@ -65,7 +65,7 @@ func (s *workspaceSession) settleAll(
 			}
 			if prior.OverlayPending {
 				operand := s.access.Roots[prior.OutboxRoot]
-				updated, retryErr := RetryPendingOverlay(ctx, receipts, execID, store, s.access.Broker, operand, s.access.Budget, s.access.Validate, overlay)
+				updated, retryErr := RetryPendingOverlay(ctx, receipts, execID, store, s.access.Broker, operand, s.access.Budget, s.access.validator(prior.OutboxRoot), overlay)
 				if overlay != nil {
 					overlay.ClearOverlay()
 				}
@@ -97,7 +97,7 @@ func (s *workspaceSession) settleAll(
 	if err := s.runStepHook(ctx, "revalidate"); err != nil {
 		return s.recordRefusal(ctx, overlay, CommitKindMixed, err)
 	}
-	if err := s.access.Validate(ctx); err != nil {
+	if err := s.validate(ctx); err != nil {
 		return s.discardAllWithError(ctx, overlay, err)
 	}
 
@@ -453,13 +453,13 @@ func (s *workspaceSession) commitPreparedRoots(
 	var outcomes []DatabaseRootOutcome
 	var committedSteps []string
 	for _, p := range prepared {
-		if err := s.access.Validate(ctx); err != nil {
+		if err := s.validate(ctx); err != nil {
 			ro := classifyRootFailure(p.entry.name, p.opID, p.prepared.Summary, err)
 			outcomes = append(outcomes, ro)
 			return outcomes, committedSteps, ro, err
 		}
 		res, summary, err := shell.CommitStaged(ctx, p.req, p.prepared)
-		if err != nil {
+		if err != nil && len(res.Commits) == 0 {
 			ro := classifyRootFailure(p.entry.name, p.opID, summary, err)
 			outcomes = append(outcomes, ro)
 			return outcomes, committedSteps, ro, err
@@ -468,10 +468,18 @@ func (s *workspaceSession) commitPreparedRoots(
 		if len(res.Commits) > 0 {
 			gen = res.Commits[len(res.Commits)-1].Generation
 		}
+		// The changes are saved. What failed is the work that follows a commit,
+		// which the database still holds for its next writer.
+		reason := ""
+		if err != nil {
+			reason = string(shell.Kind(err))
+			intent.Reason = reason
+		}
 		committedSteps = appendUniqueStep(committedSteps, "db_commit:"+p.entry.name)
 		outcomes = append(outcomes, DatabaseRootOutcome{
 			Root:              p.entry.name,
 			Outcome:           DatabasePublished,
+			Reason:            reason,
 			OperationID:       p.opID,
 			Generation:        gen,
 			PriorGeneration:   summary.BaseGeneration,

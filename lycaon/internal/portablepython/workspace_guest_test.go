@@ -112,7 +112,7 @@ func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepyth
 			if basename == "" {
 				basename = "src.db"
 			}
-			return portablepython.Databases{Namespace: namespace, Order: []string{basename, "other.db"}, Roots: map[string]string{basename: "private-a", "other.db": "private-b"}, Broker: h, Budget: h, Validate: func(ctx context.Context) error {
+			return portablepython.Databases{Namespace: namespace, Order: []string{basename, "other.db"}, Roots: map[string]string{basename: "private-a", "other.db": "private-b"}, Broker: h, Budget: h, Validate: func(ctx context.Context, _ ...string) error {
 				if h.revokeAfterLoad && h.loaded.Load() {
 					return errors.New("private-a")
 				}

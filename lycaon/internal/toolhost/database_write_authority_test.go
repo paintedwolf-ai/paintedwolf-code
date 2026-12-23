@@ -216,3 +216,28 @@ func TestPythonApprovalAcrossExecutions(t *testing.T) {
 	waits("another change", run(change("r-rw", "other")))
 	testutil.FailErr(t, "approved change after another was refused", run(first))
 }
+
+// TestPythonValidatesConsumedRoots detaches one root of several: work that
+// used it loses its authority, and work that did not keeps its own.
+func TestPythonValidatesConsumedRoots(t *testing.T) {
+	fx := newPythonWriteFixture(t)
+	dbs, err := fx.open(fx.ctx, "exec-consumed")
+	testutil.FailErr(t, "open databases", err)
+	defer dbs.Close()
+	kept, lost := fx.entries["r-rw"].Name, fx.entries["r-rw2"].Name
+	testutil.FailErr(t, "both attached", dbs.Validate(fx.ctx, kept, lost))
+	var roots []workspace.Root
+	for _, root := range fx.registry.Roots {
+		if root.ID != "r-rw2" {
+			roots = append(roots, root)
+		}
+	}
+	fx.registry.Roots = roots
+	testutil.FailErr(t, "nothing used yet", dbs.Validate(fx.ctx))
+	testutil.FailErr(t, "unrelated root detached", dbs.Validate(fx.ctx, kept))
+	for _, used := range [][]string{{lost}, {kept, lost}, {"unknown.db"}} {
+		if dbs.Validate(fx.ctx, used...) == nil {
+			t.Fatalf("%v kept its authority", used)
+		}
+	}
+}

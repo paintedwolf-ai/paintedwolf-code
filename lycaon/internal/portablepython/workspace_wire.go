@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"strconv"
@@ -19,7 +20,10 @@ const (
 	workspaceTotal    = 16 << 20
 )
 
-var errWorkspace = errors.New("invalid workspace request")
+var (
+	errWorkspace      = errors.New("invalid workspace request")
+	errWorkspaceLimit = fmt.Errorf("workspace request limit: %w", shell.ErrQuota)
+)
 
 type workspaceRowParams struct {
 	Values []wireValue          `json:"values"`
@@ -293,13 +297,16 @@ func workspaceValue(x any) (wireValue, error) {
 		}
 		return wireValue{"f", strconv.FormatFloat(v, 'g', -1, 64)}, nil
 	case string:
-		if !utf8.ValidString(v) || len(v) > shell.ReaderRowLimit {
+		if len(v) > shell.ReaderRowLimit {
+			return wireValue{}, errWorkspaceLimit
+		}
+		if !utf8.ValidString(v) {
 			return wireValue{}, errWorkspace
 		}
 		return wireValue{"s", v}, nil
 	case []byte:
 		if len(v) > shell.ReaderRowLimit {
-			return wireValue{}, errWorkspace
+			return wireValue{}, errWorkspaceLimit
 		}
 		return wireValue{"b", base64.StdEncoding.EncodeToString(v)}, nil
 	}

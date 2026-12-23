@@ -157,7 +157,9 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 	})
 	contractcheck.FailErr(t, "stored broker", err)
 	keys := []string{entries[0].Key}
-	validate := func(ctx context.Context) error { return frame.Guard(ctx, keys, func() error { return nil }) }
+	validate := func(ctx context.Context, _ ...string) error {
+		return frame.Guard(ctx, keys, func() error { return nil })
+	}
 	writableMap := map[string]bool{}
 	if p.Writable {
 		writableMap[p.Basename] = true

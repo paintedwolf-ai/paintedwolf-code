@@ -15,13 +15,16 @@ import (
 // Writable names the roots this invocation stages writes for: the
 // intersection of Python's write access and the command's database authority.
 type Databases struct {
-	Namespace       string
-	Order           []string
-	Roots           map[string]string
-	Writable        map[string]bool
-	Broker          shell.Broker
-	Budget          relation.Budget
-	Validate        func(context.Context) error
+	Namespace string
+	Order     []string
+	Roots     map[string]string
+	Writable  map[string]bool
+	Broker    shell.Broker
+	Budget    relation.Budget
+	// Validate confirms that Python may still use session databases and that
+	// each named root is still the one this invocation was given. A change to a
+	// root the program never used is not its concern.
+	Validate        func(ctx context.Context, roots ...string) error
 	Origin          relation.Origin
 	OperationID     string
 	Previews        map[string]shell.Previews
@@ -114,6 +117,14 @@ func (d Databases) name(public string) string {
 	return ""
 }
 
+// validator checks one root, for work that outlives the program's session.
+func (d Databases) validator(root string) func(context.Context) error {
+	if d.Validate == nil {
+		return nil
+	}
+	return func(ctx context.Context) error { return d.Validate(ctx, root) }
+}
+
 func (d Databases) operand(public string) string { return d.Roots[d.name(public)] }
 
 // guestBroker opens roots read-only. A staged connection opens its one staged
@@ -124,15 +135,18 @@ type guestBroker struct {
 	shell.Broker
 	access  Databases
 	stages  map[string]shell.Staging
+	used    map[string]bool
 	stage   shell.Staging
 	operand string
 }
 
 func (b guestBroker) Open(ctx context.Context, public string, readonly bool) (*shell.Lease, error) {
-	operand := b.access.operand(public)
-	if operand == "" || b.access.Validate(ctx) != nil {
+	name := b.access.name(public)
+	operand := b.access.Roots[name]
+	if operand == "" || b.access.Validate(ctx, name) != nil {
 		return nil, errWorkspace
 	}
+	b.used[name] = true
 	if !readonly {
 		if b.stage == nil || operand != b.operand {
 			return nil, errWorkspace

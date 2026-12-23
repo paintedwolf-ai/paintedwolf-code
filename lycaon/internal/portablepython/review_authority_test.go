@@ -274,11 +274,11 @@ func TestStagedReviewGrantNarrowedBetweenReviewAndCommit(t *testing.T) {
 
 	var revoked atomic.Bool
 	origValidate := s.databases.Validate
-	s.databases.Validate = func(ctx context.Context) error {
+	s.databases.Validate = func(ctx context.Context, roots ...string) error {
 		if revoked.Load() {
 			return errors.New("grant narrowed after approval")
 		}
-		return origValidate(ctx)
+		return origValidate(ctx, roots...)
 	}
 	s.databases.StepHook = func(_ context.Context, step string) error {
 		if step == "approve" {

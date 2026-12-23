@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -280,11 +279,14 @@ type inflightSlot struct {
 // SettlementReceiptStore persists durable SettlementDecisions atomically via
 // fseffect and serializes concurrent executions sharing an ExecutionID.
 type SettlementReceiptStore struct {
-	mu               sync.Mutex
-	dir              string
-	inMem            map[string]SettlementDecision
-	ops              map[string]pythondocuments.OperationRecord
-	inflight         map[string]*inflightSlot
+	mu       sync.Mutex
+	dir      string
+	inMem    map[string]SettlementDecision
+	ops      map[string]pythondocuments.OperationRecord
+	inflight map[string]*inflightSlot
+	// unsettled is every receipt with work left, read once from dir and then
+	// kept by Save.
+	unsettled        map[string]SettlementScope
 	OnLockContention func(executionID string)
 	BeforeSave       func(decision SettlementDecision) error
 }
@@ -315,29 +317,16 @@ func (s *SettlementReceiptStore) acquireFileLock(ctx context.Context, executionI
 	if s.dir == "" {
 		return func() {}, nil
 	}
-	lockPath := filepath.Join(s.dir, ".locks", hashKey(executionID)+".lock")
-	f, err := filelock.Open(lockPath)
-	if err != nil {
-		return nil, fmt.Errorf("open settlement lock file: %w", err)
-	}
 	for {
-		locked, err := filelock.TryExclusive(f)
-		if err != nil {
-			_ = f.Close()
-			return nil, fmt.Errorf("acquire settlement file lock: %w", err)
-		}
-		if locked {
-			return func() {
-				_ = filelock.Unlock(f)
-				_ = f.Close()
-			}, nil
+		release, locked, err := s.tryFileLock(executionID)
+		if err != nil || locked {
+			return release, err
 		}
 		if s.OnLockContention != nil {
 			s.OnLockContention(executionID)
 		}
 		select {
 		case <-ctx.Done():
-			_ = f.Close()
 			return nil, ctx.Err()
 		case <-time.After(5 * time.Millisecond):
 		}
@@ -359,15 +348,7 @@ func (s *SettlementReceiptStore) Acquire(ctx context.Context, executionID string
 	slot.refs++
 	s.mu.Unlock()
 
-	releaseSlot := func() {
-		<-slot.ch
-		s.mu.Lock()
-		slot.refs--
-		if slot.refs == 0 {
-			delete(s.inflight, executionID)
-		}
-		s.mu.Unlock()
-	}
+	releaseSlot := func() { s.releaseSlot(executionID, slot) }
 
 	select {
 	case slot.ch <- struct{}{}:
@@ -414,6 +395,7 @@ func (s *SettlementReceiptStore) Save(decision SettlementDecision) error {
 	}
 	if s.dir == "" {
 		s.inMem[isolated.ExecutionID] = isolated
+		s.track(isolated)
 		return nil
 	}
 	p, err := s.pathFor(isolated.ExecutionID)
@@ -430,6 +412,9 @@ func (s *SettlementReceiptStore) Save(decision SettlementDecision) error {
 		Mode:     0o600,
 		DirMode:  0o700,
 	})
+	if err == nil {
+		s.track(isolated)
+	}
 	return err
 }
 

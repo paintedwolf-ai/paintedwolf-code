@@ -60,7 +60,7 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 		out, err := py.ExecuteTool(t.Context(), portablepython.ToolRequest{
 			Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{"sqlite3"},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
-				return portablepython.Databases{Namespace: variable, Order: []string{name}, Validate: func(context.Context) error { checks++; return nil }}, nil
+				return portablepython.Databases{Namespace: variable, Order: []string{name}, Validate: func(_ context.Context, _ ...string) error { checks++; return nil }}, nil
 			},
 			WorkspaceHelp: func(_ context.Context, namespace, basename string, _ bool) (string, error) {
 				renders++
@@ -135,12 +135,12 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 	})
 	blocks := databaseBlocks(t, managedHelp())["python"]
 	run(map[string]any{"code": blocks[0]})
-	code := `import os, sqlite3
+	code := `import os, sqlite3, tempfile
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
     assert db.execute("SELECT path,callee FROM guest_saved").fetchall()==[("source.go","Callee")]
     # The SQL handle is live while local temporary storage is writable.
-    with open("/tmp/root.db","wb") as scratch:
+    with open(Path(tempfile.gettempdir()) / "root.db","wb") as scratch:
         scratch.write(b"guest temporary bytes")
     for path in ("/@db/root.db", "/@db/root.db-wal", "/@db/missing.db"):
         for mode in ("rb", "wb"):
@@ -149,7 +149,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
                     raise AssertionError("guest opened protected bytes")
             except OSError:
                 pass
-    with open("/tmp/root.db","rb") as scratch:
+    with open(Path(tempfile.gettempdir()) / "root.db","rb") as scratch:
         assert scratch.read()==b"guest temporary bytes"
     db.execute("ATTACH DATABASE ? AS peer",(os.path.join(os.environ["db"],"peer.db"),))
     assert db.execute("select count(*) from peer.files").fetchone()==(0,)
@@ -231,7 +231,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 	}
 	stage("unicode/utf16/utf16.go")
 	partial := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT caller FROM calls WHERE callee='EncodeRune' ORDER BY line"`)
-	if partial.Status != 3 || partial.Stdout != "Encode\nAppendRune\n" || partial.CompletedEffects != 0 {
+	if partial.Status != 3 || partial.Stdout != "Encode\nAppendRune\n" || !strings.HasPrefix(partial.Stderr, "sqlite3: statement=1 incomplete_evidence=") || partial.CompletedEffects != 0 {
 		t.Fatalf("Go utf16 command %+v", partial)
 	}
 	uncertain := run(map[string]any{"code": `import os, sqlite3
