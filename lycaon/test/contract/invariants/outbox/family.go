@@ -34,7 +34,6 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/workerrecords/dispositions.go:SetChange", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
 	{Key: "internal/worker/sql_query.go:MarkOutcomeDelivered", Reason: "acknowledges that an outcome its job already announced reached the coordinator; no event payload carries the acknowledgement, the next claim is woken through NotifyRunnable, and the coordinator's reading sees its generation move"},
 
-
 	// Path reservations.
 	{Key: "internal/call/sql_store.go:InsertReservation", Reason: "records one path reservation; reservations are coordination state that worker promotion releases in its own transaction"},
 	{Key: "internal/call/sql_store.go:DeleteReservation", Reason: "releases one path reservation"},
