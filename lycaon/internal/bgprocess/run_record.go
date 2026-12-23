@@ -152,6 +152,12 @@ func (r *Output) recordEnd(ctx context.Context, proc *Process, end processruns.E
 		end.At = time.Now().UTC()
 	}
 	if _, err := r.runs.End(ctx, proc.run, end); err != nil {
+		r.jobs.mu.Lock()
+		if r.unrecorded[proc.SessionID] == nil {
+			r.unrecorded[proc.SessionID] = map[string]processruns.End{}
+		}
+		r.unrecorded[proc.SessionID][proc.Handle] = end
+		r.jobs.mu.Unlock()
 		slog.ErrorContext(ctx, "record process end", "session_id", proc.SessionID, "handle", proc.Handle, "err", err)
 	}
 }

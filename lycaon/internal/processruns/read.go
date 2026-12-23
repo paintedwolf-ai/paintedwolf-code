@@ -31,6 +31,8 @@ type Live struct {
 	// LastWrite is on the host's monotonic clock, and nil before the program
 	// writes.
 	LastWrite *time.Duration
+	// End is the end of a job whose terminal record could not be written.
+	End *End
 }
 
 // Details is one handle's process facts, read from its current attempt.
@@ -59,8 +61,9 @@ const currentAttempts = `
 	)
 	ORDER BY run.started_at, run.handle`
 
-// Tasks reads the session's handles in start order.
-func Tasks(ctx context.Context, tx *sql.Tx, sessionID string) ([]Task, error) {
+// Tasks reads the session's handles in start order. live is what the host
+// running the jobs knows.
+func Tasks(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Live) ([]Task, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT handle, attempt, phase = 'ended', COALESCE(sub_state, ''), COALESCE(outcome, ''), COALESCE(reason, '')`+
 		currentAttempts, sessionID)
@@ -74,6 +77,9 @@ func Tasks(ctx context.Context, tx *sql.Tx, sessionID string) ([]Task, error) {
 		var ended bool
 		if err := rows.Scan(&task.ID, &task.CurrentAttempt, &ended, &task.SubState, &task.Outcome, &task.Reason); err != nil {
 			return nil, fmt.Errorf("read process task: %w", err)
+		}
+		if end := live[task.ID].End; end != nil && !ended {
+			ended, task.SubState, task.Outcome, task.Reason = true, end.SubState, end.Outcome, end.Reason
 		}
 		if ended {
 			task.State = TaskDone
@@ -126,6 +132,10 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 		switch {
 		case endedAt.Valid:
 			d.Refusals = &recorded
+		case run.End != nil:
+			end := *run.End
+			d.ExitCode, d.Signal, d.Reason, d.Failure = end.ExitCode, end.Signal, end.Reason, end.Failure
+			d.Refusals, d.EndedAt = &end.Refusals, &end.At
 		case tracked:
 			d.Refusals = &run.Refusals
 		}

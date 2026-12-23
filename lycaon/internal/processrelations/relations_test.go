@@ -129,11 +129,27 @@ func TestOutputReportsALossOnlyToReadsThatAskedForIt(t *testing.T) {
 }
 
 // Every relation of a retained job is complete, one the host let go is a
-// reported loss, and another session reads neither.
+// reported loss, and another session reads neither. An end that the database
+// refused to record changes none of it.
 func TestRetainedJobsAreCompleteAndForgottenOnesAreReported(t *testing.T) {
+	for _, recorded := range []bool{true, false} {
+		t.Run(fmt.Sprintf("recorded=%t", recorded), func(t *testing.T) { readRetainedAndForgotten(t, recorded) })
+	}
+}
+
+func readRetainedAndForgotten(t *testing.T, recorded bool) {
+	t.Helper()
 	config := bgprocess.DefaultConfig()
 	config.MaxRecent = 1
 	f := newFixture(t, config)
+	if !recorded {
+		tx, err := f.database.BeginTx(t.Context(), nil)
+		testutil.FailErr(t, "begin", err)
+		_, err = tx.ExecContext(t.Context(), `CREATE TRIGGER refuse_ends BEFORE UPDATE OF phase ON process_runs
+			WHEN NEW.phase = 'ended' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		testutil.FailErr(t, "refuse ends", err)
+		testutil.FailErr(t, "commit", tx.Commit())
+	}
 	forgotten := f.run(t, "one\n")
 	kept := f.run(t, "two\n")
 	type result struct {
@@ -193,6 +209,11 @@ func TestRetainedJobsAreCompleteAndForgottenOnesAreReported(t *testing.T) {
 	details, _, err := f.readers("session").ProcessDetails(t.Context(), recordrelations.Request{})
 	if err != nil || len(details) != 2 {
 		t.Fatalf("details = %+v, err = %v, want both runs", details, err)
+	}
+	for _, detail := range details {
+		if detail.EndedAt == nil || detail.ExitCode == nil || *detail.ExitCode != 0 {
+			t.Fatalf("ended command reads as unfinished: %+v", detail)
+		}
 	}
 	others, _, err := f.readers("other").ProcessDetails(t.Context(), recordrelations.Request{})
 	if err != nil || len(others) != 0 {
