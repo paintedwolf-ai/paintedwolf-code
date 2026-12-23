@@ -280,6 +280,18 @@ func (b *serveBuilder) wireScan() error {
 		Coordinator: b.scanning.Coordinator,
 		Passes:      b.scanning.Store.FullPasses,
 		Accounting:  workflowAccountingAdapter{inv: b.workflows.Manager.Inventory},
+		ScannedDigest: func(ctx context.Context, revision, rootPath, path string) string {
+			snapshots := b.storage.SourceLedger.Snapshots
+			entry, found, err := snapshots.Lookup(ctx, revision, rootPath, path)
+			if err != nil || !found {
+				return ""
+			}
+			digest, err := snapshots.Digest(ctx, entry)
+			if err != nil {
+				return ""
+			}
+			return digest
+		},
 	}
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(func(ctx context.Context, tctx tools.ToolContext, rootID, incarnation string, readers *recordrelations.Readers) {
 		projectID := strings.TrimSpace(tctx.Identity.ProjectID)

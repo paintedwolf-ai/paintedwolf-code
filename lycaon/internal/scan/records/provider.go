@@ -95,9 +95,10 @@ type Provider struct {
 	// AccountingWrites counts any mutation triggered by scan_accounting().
 	// Pure read-only evaluation must leave this counter at zero.
 	AccountingWrites atomic.Int64
-	// ArtifactDigest resolves the current content digest for a (rootID, path)
-	// pair when populating historical correlation metadata on scan_findings.
-	ArtifactDigest func(rootID, path string) string
+	// ScannedDigest returns the SHA-256 of one file as a scan's source revision
+	// held it, or "" when that content can no longer be identified. It is never
+	// the file's digest today: a finding joins current facts only when equal.
+	ScannedDigest func(ctx context.Context, revision, rootPath, path string) string
 	// ScopedScanLimit caps the number of authorized scans returned by one
 	// unfiltered root scan listing before marking incomplete evidence. Zero
 	// defaults to 500.

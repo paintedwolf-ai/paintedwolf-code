@@ -244,6 +244,7 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, cache 
 		if scanRev == "" {
 			scanRev = s.HeadSHA
 		}
+		digests := map[string]string{}
 		for _, f := range s.Findings {
 			sev := normalizeSeverity(f.Level)
 			state := "open"
@@ -270,9 +271,10 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, cache 
 				endLine = loc.EndLine
 				endCol = loc.EndColumn
 			}
-			var artifactDigest string
-			if p.ArtifactDigest != nil && path != "" {
-				artifactDigest = p.ArtifactDigest(scope.RootID, path)
+			artifactDigest, known := digests[path]
+			if !known && p.ScannedDigest != nil && path != "" && s.SourceSnapshotID != "" {
+				artifactDigest = p.ScannedDigest(ctx, s.SourceSnapshotID, scope.CanonicalPath, path)
+				digests[path] = artifactDigest
 			}
 			var introducedAt, introducedScanID string
 			if f.History != nil {
