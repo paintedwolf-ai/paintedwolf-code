@@ -518,7 +518,6 @@ type WorkerReadyResolution struct {
 	ProposedReconciled bool                          `json:"proposed_reconciled,omitempty"`
 	SuggestedHunks     []WorkerPromoteHunkResolution `json:"suggested_hunks,omitempty"`
 	NeedsReview        bool                          `json:"needs_review,omitempty"`
-	Advisory           string                        `json:"advisory,omitempty"`
 }
 
 type WorkerSourceEvidence struct {
