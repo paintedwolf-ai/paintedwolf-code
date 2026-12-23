@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,11 +20,11 @@ import (
 const parkedIdentityModel = "claude-sonnet-4-6"
 
 type parkedIdentityFixture struct {
-	service *Service
-	feed    *modelfeed.Feed
-	clock   *promptcachesim.FakeClock
-	tracker *barrierLedgerTracker
-	sends   func() int
+	service   *Service
+	feed      *modelfeed.Feed
+	clock     *promptcachesim.FakeClock
+	tracker   *barrierLedgerTracker
+	refreshes func() int
 }
 
 // newParkedIdentityFixture parks one session behind a catalog provider with a
@@ -38,8 +39,9 @@ func newParkedIdentityFixture(t *testing.T) *parkedIdentityFixture {
 	t.Cleanup(server.Close)
 
 	// Each kind keeps its shipped cache policy; without one nothing is parked.
+	// The model runs without thinking, which a cache refresh cannot carry.
 	catalog := mustTestProviderCatalog(t, CatalogEntry{
-		ID: "parked", Kind: "anthropic", BaseURL: server.URL, Models: []modelinfo.Entry{{ID: parkedIdentityModel}},
+		ID: "parked", Kind: "anthropic", BaseURL: server.URL, Models: []modelinfo.Entry{{ID: parkedIdentityModel, ReasoningEffort: "none"}},
 	})
 	credentials := credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age"))
 	testutil.FailErr(t, "store key", credentials.Set("parked", "fixture-key"))
@@ -59,10 +61,18 @@ func newParkedIdentityFixture(t *testing.T) *parkedIdentityFixture {
 			Capacity: NewCapacityGate(CapacityPolicy{}), Refusals: providerretry.NewModelRefusalGate(),
 		},
 		feed: feed, clock: clock, tracker: &barrierLedgerTracker{},
-		sends: func() int {
+		refreshes: func() (count int) {
 			mu.Lock()
 			defer mu.Unlock()
-			return len(*bodies)
+			for _, body := range *bodies {
+				var request struct {
+					MaxTokens *int `json:"max_tokens"`
+				}
+				if json.Unmarshal(body, &request) == nil && request.MaxTokens != nil && *request.MaxTokens == 0 {
+					count++
+				}
+			}
+			return count
 		},
 	}
 	fixture.service.AttachCacheRefresh(t.Context(), CacheRefreshWiringConfig{
@@ -148,12 +158,11 @@ func TestParkedCacheEndsWhenTheProviderIdentityChanges(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newParkedIdentityFixture(t)
-			sent := f.sends()
 			change(t, f.service)
 			testutil.FailErr(t, "rebuild", f.service.Registry.Reload(t.Context()))
 			out := f.service.CacheRefresh.Step(t.Context(), "session", "coordinator")
-			if !out.EndedForPark || out.Reason != "scope_changed" || f.sends() != sent {
-				t.Fatalf("cache refresh after the change = %+v with %d sends, want the park ended and nothing sent", out, f.sends()-sent)
+			if !out.EndedForPark || out.Reason != "scope_changed" || f.refreshes() != 0 {
+				t.Fatalf("cache refresh after the change = %+v with %d cache refreshes sent, want the park ended and none sent", out, f.refreshes())
 			}
 		})
 	}
