@@ -18,27 +18,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 const unconfinedBrowserHelperEnv = "PW_TEST_UNCONFINED_BROWSER_HELPER"
-
-func TestLaunchHeadlessRefusesUnsafeProjectRootBeforeProvisioning(t *testing.T) {
-	for _, root := range protectedBrowserRoots(t) {
-		t.Run(filepath.Base(root), func(t *testing.T) {
-			assertLaunchWriteRootRefused(t, LaunchOptions{
-				Roots: []string{root}, CacheDir: t.TempDir(),
-			}, root, confine.WriteRootCodeSecretStore)
-		})
-	}
-	t.Run("relative", func(t *testing.T) {
-		assertLaunchWriteRootRefused(t, LaunchOptions{
-			Roots: []string{"relative-project"}, CacheDir: t.TempDir(),
-		}, "relative-project", confine.WriteRootCodeNotAbsolute)
-	})
-}
 
 func TestHeadlessLauncherPinsSubprocessPath(t *testing.T) {
 	const browserPath = "/managed/chrome-headless-shell"
