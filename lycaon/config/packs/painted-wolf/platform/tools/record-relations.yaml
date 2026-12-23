@@ -224,7 +224,6 @@ relations:
     completeness: retained_body
     fields:
       - { field: command.commandOutputResult.settled_processes, column: settled_processes }
-      - { field: confine.Report.sandbox_refusals, drop: related }
       - { field: confine.Report.sandbox_refusal_witness, column: refusal_witness }
       - { field: confine.Report.remote_package_execution, column: remote_package_environment }
       - { field: confine.RemotePackageExecutionBoundary.environment, column: remote_package_environment }
@@ -242,6 +241,7 @@ relations:
     persistable: false
     completeness: retained_body
     fields:
+      - { field: confine.Report.sandbox_refusals, column: target }
       - { field: confine.SandboxRefusal.own_socket_reference_available, drop: derived }
 
   source_files:

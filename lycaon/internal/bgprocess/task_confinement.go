@@ -42,7 +42,6 @@ func (r *Output) Confinements(ctx context.Context, sessionID string, handles ...
 		task := TaskConfinement{TaskID: job.ID, Network: confinement.Network(), SettledProcesses: settled}
 		task.Report = confinement.Report.WithSandboxRefusals(confinement.Refusals())
 		task.Report.BoundaryRefusal = string(refusal.Attribution)
-		task.Report.SandboxRefusals = slices.Clone(task.Report.SandboxRefusals)
 		if err := screen.confinement(ctx, &task); err != nil {
 			return nil, fmt.Errorf("read confinement of %s: %w", job.ID, err)
 		}
