@@ -36,6 +36,9 @@ type databaseRequest struct {
 type databaseFault struct {
 	name  string
 	apply func(*testing.T, *workerHistoryTestEnv) context.Context
+	// chat means that the chat itself cannot be loaded, which these routes
+	// answer like every other route of a chat.
+	chat bool
 }
 
 // databaseOperations are the published operations on a chat's databases.
@@ -167,7 +170,7 @@ func ledgerTables(t *testing.T, e *workerHistoryTestEnv, visit func(*sql.DB, []s
 }
 
 func dropLedgerTable(table string) databaseFault {
-	return databaseFault{"ledger " + table, func(t *testing.T, e *workerHistoryTestEnv) context.Context {
+	return databaseFault{name: "ledger " + table, apply: func(t *testing.T, e *workerHistoryTestEnv) context.Context {
 		ledgerTables(t, e, func(ledger *sql.DB, _ []string) {
 			_, err := ledger.ExecContext(t.Context(), `DROP TABLE IF EXISTS "`+table+`"`)
 			testutil.FailErr(t, "drop "+table, err)
@@ -180,13 +183,13 @@ func dropLedgerTable(table string) databaseFault {
 // request. Whatever a route could not read, it does not call the request
 // invalid, the database absent or the list complete.
 func TestDatabaseRoutesNeverBlameTheRequestForAFailedRead(t *testing.T) {
-	faults := []databaseFault{{"canceled request", func(t *testing.T, _ *workerHistoryTestEnv) context.Context {
+	faults := []databaseFault{{name: "canceled request", apply: func(t *testing.T, _ *workerHistoryTestEnv) context.Context {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		return ctx
 	}}}
-	for _, table := range []string{"worker_jobs", "project_roots", "sessions"} {
-		faults = append(faults, databaseFault{"store " + table, func(t *testing.T, e *workerHistoryTestEnv) context.Context {
+	for table, chat := range map[string]bool{"worker_jobs": false, "project_roots": true, "sessions": true} {
+		faults = append(faults, databaseFault{name: "store " + table, chat: chat, apply: func(t *testing.T, e *workerHistoryTestEnv) context.Context {
 			moveTable(t, e, table)
 			return t.Context()
 		}})
@@ -246,7 +249,11 @@ func TestDatabaseRoutesNeverBlameTheRequestForAFailedRead(t *testing.T) {
 			reached = true
 			var failure wire.ErrorResponse
 			testutil.FailErr(t, "decode failure", json.Unmarshal(got.Body.Bytes(), &failure))
-			if got.Code != http.StatusServiceUnavailable || failure.Code != wire.ApiErrorCodeDatabaseUnreadable {
+			want := routeAnswer{http.StatusServiceUnavailable, wire.ApiErrorCodeDatabaseUnreadable}
+			if fault.chat {
+				want = routeAnswer{http.StatusInternalServerError, wire.ApiErrorCodeInternalError}
+			}
+			if (routeAnswer{got.Code, failure.Code}) != want {
 				t.Errorf("%s %s: %d %s", fault.name, request.name, got.Code, got.Body.String())
 			}
 		}

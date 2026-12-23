@@ -17,6 +17,9 @@ import (
 // state it sets, if any, by the fact that reports the state as lost.
 type scriptStep struct{ text, carries string }
 
+// insertNothing sets changes() to 0 and leaves last_insert_rowid() alone.
+const insertNothing = "INSERT INTO kept SELECT 0 WHERE 0"
+
 // continueScript does what a stop tells the author: rebuild the connection
 // state it names, then run the script from the statement it quotes. Without a
 // place to continue from, nothing was saved and the script runs again.
@@ -89,7 +92,7 @@ func writeLostResults(t *testing.T, steps []scriptStep, facts map[string]any) []
 		}
 		for i, step := range steps {
 			steps[i].text = strings.ReplaceAll(step.text, call, value)
-			if strings.HasPrefix(step.text, "INSERT") || call != "last_insert_rowid()" && (strings.HasPrefix(step.text, "UPDATE") || strings.HasPrefix(step.text, "DELETE")) {
+			if strings.HasPrefix(step.text, "INSERT") && (call != "last_insert_rowid()" || step.text != insertNothing) {
 				break
 			}
 		}
@@ -151,13 +154,13 @@ func TestDatabaseStopContinuesWithoutSkippingOrRepeatingAWrite(t *testing.T) {
 	}
 	for _, function := range hardening.ConnectionFunctions() {
 		use := scriptStep{text: "INSERT INTO kept SELECT 50+" + function + "()"}
-		change := scriptStep{text: "UPDATE kept SET i=i+100 WHERE i<3"}
-		idle := scriptStep{text: "UPDATE kept SET i=0 WHERE i<0"}
+		change := scriptStep{text: "INSERT INTO kept SELECT i+100 FROM kept WHERE i<3"}
+		idle := scriptStep{text: insertNothing}
 		scripts[function] = []scriptStep{insert(1), insert(2), use, change, use, begin, change, insert(1), use, commit, idle, use, insert(4)}
 		scripts[function+" in a temporary table"] = []scriptStep{insert(1), insert(2), {text: "CREATE TEMP TABLE held AS SELECT " + function + "() AS i", carries: temporary}, {text: "INSERT INTO kept SELECT i FROM held"}, insert(3)}
 		scripts[function+" beside a temporary table"] = []scriptStep{{text: "CREATE TEMP TABLE held(i)", carries: temporary}, {text: "INSERT INTO held VALUES(5),(6)", carries: temporary}, insert(1), idle, use, change, use}
 	}
-	scripts["temporary from saved"] = []scriptStep{insert(1), insert(2), {text: "CREATE TEMP TABLE held AS SELECT i FROM kept", carries: temporary}, {text: "DELETE FROM kept WHERE i=1"}, {text: "INSERT INTO kept SELECT i+10 FROM held"}, begin, {text: "INSERT INTO held SELECT i FROM kept", carries: temporary}, {text: "INSERT INTO kept SELECT i+20 FROM held"}, commit, insert(3)}
+	scripts["temporary from saved"] = []scriptStep{insert(1), insert(2), {text: "CREATE TEMP TABLE held AS SELECT i FROM kept", carries: temporary}, insert(7), {text: "INSERT INTO kept SELECT i+10 FROM held"}, begin, {text: "INSERT INTO held SELECT i FROM kept", carries: temporary}, {text: "INSERT INTO kept SELECT i+20 FROM held"}, commit, insert(3)}
 	scripts["temporary first"] = []scriptStep{{text: "CREATE TEMP TABLE held(i)", carries: temporary}, {text: "INSERT INTO held SELECT i FROM seeds", carries: temporary}, {text: "INSERT INTO kept SELECT i FROM held"}, {text: "DROP TABLE held", carries: temporary}, insert(1), insert(2)}
 	scripts["backquotes"] = []scriptStep{insert(1), {text: "INSERT INTO kept SELECT length('``')"}, {text: "INSERT INTO kept SELECT length('`')"}, insert(2)}
 	table := 0
