@@ -688,6 +688,8 @@ anchors:
     trigger_class: assembly_inject
     surface: worker
     planes: [inform]
+    envelope:
+      vars: {}
 
   - id: inject.source_changes
     title: Source change brief inject

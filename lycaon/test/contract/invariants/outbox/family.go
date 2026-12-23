@@ -19,10 +19,6 @@ var outboxDoor = invariants.Decl("internal/eventoutbox", "Outbox.EnqueueTx")
 // silentMutators write an event-carrying table outside any announcing
 // transaction, each with the reason the write needs no event of its own.
 var silentMutators = []invariants.Exemption{
-	// Worker rounds settle inside job completion and cancellation, which
-	// announce the job; no event payload carries a round.
-	{Key: "internal/workerrecords/rounds.go:AdmitRound", Reason: "records the round an admitted job runs and any profile change; the job announces its own admission and neither the round nor the agent is on an event payload"},
-	{Key: "internal/workerrecords/rounds.go:AdmitRoundTx", Reason: "records a round inside a caller's transaction; the caller's job transition announces admission and no event carries the round"},
 	// Workers bind inside the job's child-session transaction; the roster reads
 	// worker records on each request and no event payload carries one.
 	{Key: "internal/workerrecords/workers.go:CreateWorker", Reason: "creates a worker for the task that starts it; the job announces its admission"},
