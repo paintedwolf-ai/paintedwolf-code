@@ -86,19 +86,14 @@ func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.Tool
 }
 
 func publishVerifySaveAs(ctx context.Context, tc tools.ToolContext, saveAs, raw string) (string, error) {
-	// If pending-export persistence already failed before relinquishing control,
-	// return the running/parked response with its export_error intact without
-	// attaching a contradictory save_as_pending promise.
+	// A failed export was already reported; it must not also be promised.
 	var probe map[string]any
 	if json.Unmarshal([]byte(raw), &probe) == nil && probe != nil {
 		if _, hasExportErr := probe["export_error"]; hasExportErr {
 			return raw, nil
 		}
 	}
-	// Never publish a parked, held, or background start receipt as a completed
-	// save_as export! Inspect authoritative lifecycle facts even when raw JSON
-	// does not decode as ProgramOutcome, distinguish settled from running when
-	// a handle remains, and retain the actual result/job handle ahead of ProgramID.
+	// A check that still runs has no result to save yet.
 	if unsettled, handle := UnsettledVerifyLifecycle(raw, tc); unsettled {
 		if metaDir := strings.TrimSpace(tc.Host.SessionScratchExportMetaDir); metaDir != "" {
 			if programID := verifyProgramID(raw, tc); programID != "" {
@@ -119,35 +114,11 @@ func publishVerifySaveAs(ctx context.Context, tc tools.ToolContext, saveAs, raw 
 		SourceTool:        "verify",
 		ExactMappingValid: false,
 	}
-	meta := map[string]any{"tool": "verify"}
-	var facts tools.SingleJSONExportFacts
-	var prog command.ProgramOutcome
-	if json.Unmarshal([]byte(raw), &prog) == nil {
-		if prog.State != "" {
-			meta["state"] = prog.State
-		}
-		if prog.Outcome != "" {
-			meta["outcome"] = prog.Outcome
-		}
-		if prog.Status != 0 {
-			meta["status"] = prog.Status
-		}
-		if prog.StopCode != "" {
-			meta["stop_code"] = prog.StopCode
-		}
-		if prog.Truncated {
-			meta["truncated"] = true
-			facts.ProducerTruncated = true
-		}
-		if len(prog.BackgroundJobs) > 0 {
-			meta["background_jobs"] = prog.BackgroundJobs
-		}
+	check := command.ReadSettledCheck(raw)
+	if check.Unfinished {
+		return tools.RefuseSaveAs(ctx, tc, saveAs, raw, scratchexport.ErrOperationUnfinished), nil
 	}
-	if tc.Effects.Out != nil && tc.Effects.Out.SourceRun != nil {
-		meta["verdict"] = tc.Effects.Out.SourceRun.Verdict
-		meta["exit_code"] = tc.Effects.Out.SourceRun.ExitCode
-	}
-	return tools.PublishSingleJSONResponse(ctx, tc, saveAs, raw, origin, meta, facts)
+	return tools.PublishSingleJSONResponse(ctx, tc, saveAs, raw, origin, check.Facts, tools.SingleJSONExportFacts{ProducerTruncated: check.Truncated})
 }
 
 func verifyProgramID(raw string, tc tools.ToolContext) string {
@@ -214,7 +185,7 @@ func UnsettledVerifyLifecycle(raw string, tc tools.ToolContext) (bool, string) {
 		return false, ""
 	}
 
-	// Retain actual result/job handle ahead of ProgramID.
+	// A result or job handle can be waited on; the program ID is the last resort.
 	if tc.Effects.Out != nil {
 		if tc.Effects.Out.Completion != nil {
 			if h := strings.TrimSpace(tc.Effects.Out.Completion.ResultHandle); h != "" {

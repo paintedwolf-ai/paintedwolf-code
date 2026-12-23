@@ -152,13 +152,13 @@ func TestExportRecordsStayPrivateToTheirSession(t *testing.T) {
 
 // A copy keeps exact source mapping only when its bytes are the source's.
 func TestDerivedCopyKeepsCustody(t *testing.T) {
-	src := OriginRecord{RelPath: "a", SHA256: "digest", Bytes: 12, Custody: CustodyMixed, ExternalUntrusted: true, ExactMappingValid: true, Ranges: []RangeProvenance{{Custody: CustodyExternal, ExactMapping: true}}}
+	src := OriginRecord{RelPath: "a", SHA256: "digest", Bytes: 12, Custody: CustodyMixed, ExternalUntrusted: true, ExactMappingValid: true}
 	exact := DeriveFromCopy(src, "b", true, src.FileVersion, src.SHA256, src.Bytes)
 	if !exact.ExactMappingValid || !exact.ExternalUntrusted {
 		t.Fatalf("exact copy = %+v", exact)
 	}
 	changed := DeriveFromCopy(src, "c", false, src.FileVersion, "other", 9)
-	if changed.ExactMappingValid || !changed.ExternalUntrusted || changed.Custody != CustodyMixed || changed.Ranges[0].ExactMapping {
+	if changed.ExactMappingValid || !changed.ExternalUntrusted || changed.Custody != CustodyMixed {
 		t.Fatalf("changed copy = %+v", changed)
 	}
 }

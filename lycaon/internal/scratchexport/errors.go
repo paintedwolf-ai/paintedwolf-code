@@ -53,6 +53,8 @@ var (
 	ErrWriteNotAuthorized = errors.New("scratch export write is not authorized under current posture")
 	// ErrScratchUnavailable marks a save_as request in a call without a session scratch folder.
 	ErrScratchUnavailable = errors.New("session scratch is unavailable for export")
+	// ErrOperationUnfinished marks a call that ended before it had a result to save.
+	ErrOperationUnfinished = errors.New("the operation ended before it had a result to save")
 	// ErrInterrupted marks an export the host stopped before its file was ready.
 	ErrInterrupted = errors.New("scratch export was interrupted before its file was ready")
 )
@@ -64,6 +66,8 @@ func ErrorCode(err error) policycode.Code {
 		return policycode.Code{}
 	case errors.Is(err, ErrWriteNotAuthorized):
 		return policycode.ScratchExportWriteDenied
+	case errors.Is(err, ErrOperationUnfinished):
+		return policycode.ScratchExportOperationUnfinished
 	case errors.Is(err, ErrScratchUnavailable):
 		return policycode.ScratchExportUnavailable
 	case errors.Is(err, ErrHostMetaUnavailable):

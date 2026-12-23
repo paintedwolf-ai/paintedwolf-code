@@ -110,11 +110,9 @@ func buildOriginRecord(intent PublicationIntent, version FileVersion) OriginReco
 		FileVersion:       version,
 		Custody:           origin.Custody,
 		ExternalUntrusted: origin.ExternalUntrusted,
-		SourceHandle:      origin.SourceHandle,
 		SourceTool:        origin.SourceTool,
 		SourceURLs:        origin.SourceURLs,
 		ExactMappingValid: origin.ExactMappingValid,
-		Ranges:            origin.Ranges,
 		PublishedAt:       time.Now().UTC().Format(time.RFC3339Nano),
 	}
 }

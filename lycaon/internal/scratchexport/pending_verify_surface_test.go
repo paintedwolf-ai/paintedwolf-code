@@ -68,7 +68,7 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("PersistPending: %v", err)
 		}
-		out := coord.SettleByProgramID(ctx, "sess-coord", "prog-1", "inv-1", `{"verdict":"pass"}`)
+		out := coord.SettleByProgramID(ctx, "sess-coord", "prog-1", "inv-1", SettledCheck{Raw: `{"verdict":"pass"}`})
 		var env map[string]any
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("unmarshal settled output: %v", err)
@@ -97,7 +97,7 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 		}
 		// The caller's own surface must not reach the worker's permission check.
 		ambientCtx := withSurface(ctx, "implement_investigate")
-		out := coord.SettleByProgramID(ambientCtx, "sess-worker", "prog-w1", "inv-w1", `{"verdict":"pass"}`)
+		out := coord.SettleByProgramID(ambientCtx, "sess-worker", "prog-w1", "inv-w1", SettledCheck{Raw: `{"verdict":"pass"}`})
 		var env map[string]any
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("unmarshal settled output: %v", err)
@@ -140,7 +140,7 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 				if err := SavePendingVerifyBinding(metaDir, rec); err != nil {
 					t.Fatalf("SavePendingVerifyBinding tamper: %v", err)
 				}
-				out := coord.SettleByProgramID(withSurface(ctx, "implement_investigate"), "sess-coord", "prog-t1", "inv-t1", `{"verdict":"pass"}`)
+				out := coord.SettleByProgramID(withSurface(ctx, "implement_investigate"), "sess-coord", "prog-t1", "inv-t1", SettledCheck{Raw: `{"verdict":"pass"}`})
 				var env map[string]any
 				if err := json.Unmarshal([]byte(out), &env); err != nil {
 					t.Fatalf("unmarshal settled output: %v", err)

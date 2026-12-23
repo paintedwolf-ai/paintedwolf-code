@@ -275,11 +275,11 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 		t.Fatalf("saved receipt missing literal reader paths: %+v", savedSummary)
 	}
 	// Verify bounded envelope formatting with a long nested legal path stays valid JSON.
-	longRel := strings.Repeat("segment/", 16) + "long-export-file-name.jsonl"
+	longRel := strings.Repeat("segment/", 16) + "long-export-file-name.txt"
 	longEnv, err := scratchexport.FormatSavedEnvelope(scratchexport.Receipt{
 		RelPath:   longRel,
 		SavedPath: "$scratch/" + longRel,
-		Format:    scratchexport.FormatJSONL,
+		Format:    scratchexport.FormatText,
 		Bytes:     128,
 		Complete:  true,
 	}, nil)

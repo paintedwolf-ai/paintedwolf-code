@@ -18,7 +18,6 @@ const (
 	// ExportInternalDirName is the host-reserved directory inside session scratch
 	// holding private same-filesystem staging files prior to atomic rename.
 	ExportInternalDirName = ".pw-export"
-
 )
 
 var (

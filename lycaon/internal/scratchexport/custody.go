@@ -38,29 +38,13 @@ type FileVersion struct {
 	Stat          scratch.StatFingerprint `json:"stat"`
 }
 
-// RangeProvenance captures per-record or byte-range provenance for mixed-origin
-// results. ExactMapping is true only when the range is an unmodified exact copy.
-type RangeProvenance struct {
-	StartByte    int64        `json:"start_byte,omitempty"`
-	EndByte      int64        `json:"end_byte,omitempty"`
-	RecordIndex  *int         `json:"record_index,omitempty"`
-	SourceHandle string       `json:"source_handle,omitempty"`
-	SourceTool   string       `json:"source_tool,omitempty"`
-	SourcePath   string       `json:"source_path,omitempty"`
-	SourceURL    string       `json:"source_url,omitempty"`
-	Custody      CustodyClass `json:"custody"`
-	ExactMapping bool         `json:"exact_mapping"`
-}
-
 // OriginInput supplies producer-known origin and custody facts before publication.
 type OriginInput struct {
 	Custody           CustodyClass      `json:"custody"`
 	ExternalUntrusted bool              `json:"external_untrusted"`
-	SourceHandle      string            `json:"source_handle,omitempty"`
 	SourceTool        string            `json:"source_tool,omitempty"`
 	SourceURLs        []string          `json:"source_urls,omitempty"`
 	ExactMappingValid bool              `json:"exact_mapping_valid"`
-	Ranges            []RangeProvenance `json:"ranges,omitempty"`
 }
 
 // OriginRecord is the durable provenance record bound to session, file version,
@@ -76,11 +60,9 @@ type OriginRecord struct {
 	FileVersion       FileVersion       `json:"file_version"`
 	Custody           CustodyClass      `json:"custody"`
 	ExternalUntrusted bool              `json:"external_untrusted"`
-	SourceHandle      string            `json:"source_handle,omitempty"`
 	SourceTool        string            `json:"source_tool,omitempty"`
 	SourceURLs        []string          `json:"source_urls,omitempty"`
 	ExactMappingValid bool              `json:"exact_mapping_valid"`
-	Ranges            []RangeProvenance `json:"ranges,omitempty"`
 	PublishedAt       string            `json:"published_at,omitempty"`
 }
 
@@ -98,14 +80,34 @@ type CustodyAssessment struct {
 	Record            OriginRecord
 }
 
+// ExternalSources names where the file came from when any of it came from
+// outside: its source addresses, or the tool that saved it when it has none.
+func (a CustodyAssessment) ExternalSources() []string {
+	external := a.PendingIntent || a.Found &&
+		(a.ExternalUntrusted || a.Custody == CustodyExternal || a.Custody == CustodyMixed)
+	if !external {
+		return nil
+	}
+	if len(a.SourceURLs) > 0 {
+		return slices.Clone(a.SourceURLs)
+	}
+	tool, custody := strings.TrimSpace(a.Record.SourceTool), a.Custody
+	if tool == "" {
+		tool = "unknown"
+	}
+	if custody == "" {
+		custody = CustodyExternal
+	}
+	return []string{"scratch-export:" + tool + ":" + string(custody)}
+}
+
 // NormalizeOrigin ensures external/untrusted custody is conservatively derived
-// from the custody class and all per-record/range entries, even for opaque data.
+// from the custody class and the source addresses, even for opaque data.
 func NormalizeOrigin(in OriginInput) OriginInput {
 	out := in
 	if out.Custody == "" {
 		out.Custody = CustodyLocal
 	}
-	hasLocal := out.Custody == CustodyLocal
 	hasExternal := out.ExternalUntrusted || out.Custody == CustodyExternal || out.Custody == CustodyMixed || len(out.SourceURLs) > 0
 
 	urlSet := make(map[string]struct{}, len(out.SourceURLs))
@@ -124,34 +126,10 @@ func NormalizeOrigin(in OriginInput) OriginInput {
 		addURL(u)
 	}
 
-	if len(in.Ranges) > 0 {
-		out.Ranges = make([]RangeProvenance, len(in.Ranges))
-		for i, r := range in.Ranges {
-			if r.Custody == "" {
-				r.Custody = out.Custody
-			}
-			if r.Custody == CustodyExternal || r.Custody == CustodyMixed || strings.TrimSpace(r.SourceURL) != "" {
-				hasExternal = true
-			}
-			if r.Custody == CustodyLocal {
-				hasLocal = true
-			}
-			if out.Custody == CustodyOpaque {
-				r.ExactMapping = false
-			}
-			addURL(r.SourceURL)
-			out.Ranges[i] = r
-		}
-	}
-
 	if hasExternal {
 		out.ExternalUntrusted = true
 		if out.Custody == CustodyLocal {
-			if hasLocal && len(out.Ranges) > 0 {
-				out.Custody = CustodyMixed
-			} else {
-				out.Custody = CustodyExternal
-			}
+			out.Custody = CustodyExternal
 		}
 	}
 	if out.Custody == CustodyOpaque {
@@ -163,10 +141,8 @@ func NormalizeOrigin(in OriginInput) OriginInput {
 }
 
 // DeriveFromCopy computes conservative custody for a scratch file copied or
-// derived from src. Exact evidence mapping survives ONLY on an observable exact
-// byte-for-byte copy from an unmodified exact-mapped source. Any transformation,
-// append, overwrite, or opaque subprocess invalidates exact mappings while
-// preserving external/untrusted custody.
+// derived from src. Only an exact copy of an unmodified source keeps its exact
+// mapping; every other result keeps the external origin alone.
 func DeriveFromCopy(src OriginRecord, destRel string, exactByteMatch bool, newVersion FileVersion, newSHA256 string, newBytes int64) OriginRecord {
 	dest := src
 	dest.RelPath = destRel
@@ -177,11 +153,9 @@ func DeriveFromCopy(src OriginRecord, destRel string, exactByteMatch bool, newVe
 	dest.SourceURLs = append([]string(nil), src.SourceURLs...)
 
 	if exactByteMatch && src.ExactMappingValid && newSHA256 != "" && newSHA256 == src.SHA256 && newBytes == src.Bytes {
-		dest.Ranges = append([]RangeProvenance(nil), src.Ranges...)
 		return dest
 	}
 
-	// Conservative downgrade: invalidate all exact mappings, preserve external/mixed custody.
 	dest.ExactMappingValid = false
 	if src.ExternalUntrusted || src.Custody == CustodyExternal || src.Custody == CustodyMixed {
 		dest.ExternalUntrusted = true
@@ -192,13 +166,6 @@ func DeriveFromCopy(src OriginRecord, destRel string, exactByteMatch bool, newVe
 		}
 	} else {
 		dest.Custody = CustodyOpaque
-	}
-	if len(src.Ranges) > 0 {
-		dest.Ranges = make([]RangeProvenance, len(src.Ranges))
-		for i, r := range src.Ranges {
-			r.ExactMapping = false
-			dest.Ranges[i] = r
-		}
 	}
 	return dest
 }
@@ -319,7 +286,7 @@ func assessOrigin(rec OriginRecord, mutated, pending bool) CustodyAssessment {
 func joinOrigins(origins []OriginRecord) OriginRecord {
 	joined := origins[0]
 	joined.SourceURLs = slices.Clone(joined.SourceURLs)
-	joined.Ranges, joined.ExactMappingValid = nil, false
+	joined.ExactMappingValid = false
 	joined.Custody = conservativeMutatedCustody(joined.Custody, joined.ExternalUntrusted)
 	for _, other := range origins[1:] {
 		joined.ExternalUntrusted = joined.ExternalUntrusted || other.ExternalUntrusted

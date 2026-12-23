@@ -658,7 +658,7 @@ func assertPendingVerifyAmbientSurfaceIsolation(t *testing.T, ctx context.Contex
 				SessionID: tcCase.sessionID, InvocationID: "inv-amb-" + tcCase.sessionID, ProgramID: "prog-amb-" + tcCase.sessionID,
 				DestRel: "amb.json", ScratchDir: sDir, MetaDir: mDir, SurfaceID: "",
 			}))
-			out := coord.SettleByProgramID(ambientCoordCtx, tcCase.sessionID, "prog-amb-"+tcCase.sessionID, "inv-amb-"+tcCase.sessionID, `{"verdict":"pass"}`)
+			out := coord.SettleByProgramID(ambientCoordCtx, tcCase.sessionID, "prog-amb-"+tcCase.sessionID, "inv-amb-"+tcCase.sessionID, scratchexport.SettledCheck{Raw: `{"verdict":"pass"}`})
 			var env map[string]any
 			testutil.FailErr(t, "unmarshal settled", json.Unmarshal([]byte(out), &env))
 			if tcCase.wantSaved {

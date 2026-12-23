@@ -797,7 +797,7 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	// Settle across restart with an oversized whole verify envelope (> 128 bytes):
 	// must refuse atomically with SCRATCH_EXPORT_RECORD_TOO_LARGE without publishing any scratch file.
 	oversizedSettled := `{"program_id":"prog-small-cap","state":"completed","status":0,"stdout":"` + strings.Repeat("v", 256) + `","truncated":false}`
-	settledOut := coord.SettleByProgramID(ctx, f.Session, "prog-small-cap", rec.ID, oversizedSettled)
+	settledOut := coord.SettleByProgramID(ctx, f.Session, "prog-small-cap", rec.ID, command.ReadSettledCheck(oversizedSettled))
 	if !strings.Contains(settledOut, `"export_error"`) || !strings.Contains(settledOut, `"SCRATCH_EXPORT_RECORD_TOO_LARGE"`) || !strings.Contains(settledOut, `"operation_completed":true`) {
 		t.Fatalf("oversized verify envelope across restart did not fail atomically with SCRATCH_EXPORT_RECORD_TOO_LARGE: %s", settledOut)
 	}
@@ -819,8 +819,8 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 		SpillCeiling: 1 << 20,
 	}))
 	completeSettled := `{"program_id":"prog-complete-cap","state":"completed","status":0,"stdout":"ok-verify-output\n","truncated":false}`
-	firstOut := coord.SettleByProgramID(ctx, f.Session, "prog-complete-cap", recOK.ID, completeSettled)
-	replayOut := coord.SettleByProgramID(ctx, f.Session, "prog-complete-cap", recOK.ID, completeSettled)
+	firstOut := coord.SettleByProgramID(ctx, f.Session, "prog-complete-cap", recOK.ID, command.ReadSettledCheck(completeSettled))
+	replayOut := coord.SettleByProgramID(ctx, f.Session, "prog-complete-cap", recOK.ID, command.ReadSettledCheck(completeSettled))
 	var firstEnv, replayEnv struct {
 		Saved *struct {
 			Path     string `json:"path"`

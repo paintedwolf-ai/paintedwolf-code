@@ -224,9 +224,6 @@ func PublishSingleJSONResponse(
 	facts SingleJSONExportFacts,
 ) (string, error) {
 	origin.ExactMappingValid = false
-	for i := range origin.Ranges {
-		origin.Ranges[i].ExactMapping = false
-	}
 	applyPost := func(s string) string {
 		if facts.PostFormat != nil {
 			return facts.PostFormat(s)

@@ -308,11 +308,6 @@ func settlePendingVerify(ctx context.Context, r *ProgramRuntime, run *programRun
 	if coord.Service == nil {
 		coord.Service = run.tc.Host.ScratchExport
 	}
-	meta := map[string]any{"tool": "verify"}
-	if run.tc.Effects.Out != nil && run.tc.Effects.Out.SourceRun != nil {
-		meta["verdict"] = run.tc.Effects.Out.SourceRun.Verdict
-		meta["exit_code"] = run.tc.Effects.Out.SourceRun.ExitCode
-	}
 	return coord.SettlePending(ctx, scratchexport.SettleVerifyRequest{
 		SessionID:      run.tc.Identity.SessionID,
 		InvocationID:   invID,
@@ -322,8 +317,7 @@ func settlePendingVerify(ctx context.Context, r *ProgramRuntime, run *programRun
 		MetaDir:        run.tc.Host.SessionScratchExportMetaDir,
 		SpillCeiling:   int64(run.tc.Host.MaxToolSpillBytes),
 		SurfaceID:      run.tc.Turn.TurnSurfaceID,
-		SettledRaw:     settledRaw,
-		Meta:           meta,
+		Check:          ReadSettledCheck(settledRaw),
 		CallAuthorizer: run.tc.Host.AuthorizeScratchWrite,
 	})
 }

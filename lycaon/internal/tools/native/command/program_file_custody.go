@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,33 +45,6 @@ func (r *programRun) scratchRelPath(normPath string) (string, bool) {
 		return "", false
 	}
 	return dest.RelPath, true
-}
-
-func scratchCustodyMarkers(assessment scratchexport.CustodyAssessment) []string {
-	if !assessment.Found && !assessment.PendingIntent {
-		return nil
-	}
-	isExternal := assessment.ExternalUntrusted ||
-		assessment.Custody == scratchexport.CustodyExternal ||
-		assessment.Custody == scratchexport.CustodyMixed ||
-		assessment.PendingIntent
-	if !isExternal {
-		return nil
-	}
-	var out []string
-	out = appendUniqueProvenanceStrings(out, assessment.SourceURLs...)
-	if len(out) == 0 {
-		sourceTool := strings.TrimSpace(assessment.Record.SourceTool)
-		if sourceTool == "" {
-			sourceTool = "unknown"
-		}
-		custody := string(assessment.Custody)
-		if custody == "" {
-			custody = string(scratchexport.CustodyExternal)
-		}
-		out = append(out, fmt.Sprintf("scratch-export:%s:%s", sourceTool, custody))
-	}
-	return out
 }
 
 func (r *programRun) inspectScratchCustody(rel string) (scratchexport.CustodyAssessment, bool, error) {
@@ -121,7 +93,7 @@ func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) 
 			return nil, err
 		}
 		if checked {
-			urls = appendUniqueProvenanceStrings(urls, scratchCustodyMarkers(assessment)...)
+			urls = appendUniqueProvenanceStrings(urls, assessment.ExternalSources()...)
 		}
 	}
 

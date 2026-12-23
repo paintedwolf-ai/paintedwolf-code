@@ -201,9 +201,6 @@ func (i *PublicationIntent) describe(framed FramedPayload) {
 	i.Lines, i.Rows, i.OriginalTotal = framed.Lines, framed.Rows, framed.OriginalTotal
 	i.ProducerTruncated, i.ExportTruncated = framed.ProducerTruncated, framed.ExportTruncated
 	i.Continuation = framed.Continuation
-	if framed.Origin != nil {
-		i.Origin = *framed.Origin
-	}
 	i.Origin = NormalizeOrigin(i.Origin)
 }
 

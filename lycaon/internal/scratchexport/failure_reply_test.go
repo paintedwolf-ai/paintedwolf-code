@@ -16,6 +16,7 @@ var failureCauses = []error{
 	ErrParentMissing, ErrParentNotDirectory, ErrHardLinkTarget, ErrNonRegularTarget, ErrDestinationExists,
 	ErrQuotaExceeded, ErrRecordTooLarge, ErrInvalidFormat, ErrProvenanceMismatch, ErrSessionMismatch,
 	ErrOutcomePersistence, ErrRecordedExportFailed, ErrCleanupFailed, ErrInvalidDestination, ErrInterrupted,
+	ErrOperationUnfinished,
 }
 
 // Every failure keeps the operation's result and carries its code with copy
@@ -39,7 +40,7 @@ func TestEveryFailureReplyCarriesItsPolicyCopy(t *testing.T) {
 				if reply.Status != "ok" && reply.Result != result {
 					t.Fatalf("%s lost the operation's result: %+v", code, reply)
 				}
-				if got.Code != code || got.Path != "$scratch/out.json" || got.OperationCompleted != completed || got.RerunOperation {
+				if got.Code != code || got.Path != "$scratch/out.json" || got.OperationCompleted != (completed && cause != ErrOperationUnfinished) || got.RerunOperation {
 					t.Fatalf("%s: export_error = %+v", code, got)
 				}
 				if got.Detail == "" || got.Fix == "" {

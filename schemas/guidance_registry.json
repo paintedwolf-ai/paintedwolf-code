@@ -2596,32 +2596,32 @@
     "SCRATCH_EXPORT_CLEANUP_FAILED": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The result was not saved, and a temporary copy of it could not be removed from @scratch."
+      "summary": "The result was not saved, and a temporary copy of it could not be removed from $scratch."
     },
     "SCRATCH_EXPORT_DESTINATION_EXISTS": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "A file already exists at that path in @scratch. It was not changed."
+      "summary": "A file already exists at that path in $scratch. It was not changed."
     },
     "SCRATCH_EXPORT_FAILED": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The result was not saved to @scratch."
+      "summary": "The result was not saved to $scratch."
     },
     "SCRATCH_EXPORT_HARD_LINK_REFUSED": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "That path in @scratch names a file that has other hard links. It was not changed."
+      "summary": "That path in $scratch names a file that has other hard links. It was not changed."
     },
     "SCRATCH_EXPORT_HOST_META_UNAVAILABLE": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "Results cannot be saved to @scratch in this session right now."
+      "summary": "Results cannot be saved to $scratch in this session right now."
     },
     "SCRATCH_EXPORT_INVALID_DESTINATION": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "`save_as` needs a relative path to a new file inside @scratch, without `..`."
+      "summary": "`save_as` needs a relative path to a new file inside $scratch, without `..`."
     },
     "SCRATCH_EXPORT_INVALID_FORMAT": {
       "category": "recoverable",
@@ -2631,22 +2631,22 @@
     "SCRATCH_EXPORT_NON_REGULAR_TARGET": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "That path in @scratch is a folder or a special file."
+      "summary": "That path in $scratch is a folder or a special file."
     },
     "SCRATCH_EXPORT_OUTCOME_PERSISTENCE_FAILED": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The host cannot confirm that this result was or will be saved to @scratch."
+      "summary": "The host cannot confirm that this result was or will be saved to $scratch."
     },
     "SCRATCH_EXPORT_PARENT_MISSING": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The folder in that path does not exist in @scratch."
+      "summary": "The folder in that path does not exist in $scratch."
     },
     "SCRATCH_EXPORT_PARENT_NOT_DIRECTORY": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "Part of that path in @scratch is a file, not a folder."
+      "summary": "Part of that path in $scratch is a file, not a folder."
     },
     "SCRATCH_EXPORT_PROVENANCE_MISMATCH": {
       "category": "recoverable",
@@ -2656,7 +2656,7 @@
     "SCRATCH_EXPORT_QUOTA_EXCEEDED": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "@scratch has no room left for this result. Every file in @scratch counts, and deleting files makes room again."
+      "summary": "$scratch has no room left for this result. Every file in $scratch counts, and deleting files makes room again."
     },
     "SCRATCH_EXPORT_RECORDED_FAILURE": {
       "category": "recoverable",
@@ -2671,27 +2671,27 @@
     "SCRATCH_EXPORT_RESERVED_PATH": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "That path in @scratch is reserved for the host."
+      "summary": "That path in $scratch is reserved for the host."
     },
     "SCRATCH_EXPORT_SESSION_MISMATCH": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "That file in @scratch belongs to another session."
+      "summary": "That file in $scratch belongs to another session."
     },
     "SCRATCH_EXPORT_SYMLINK_REFUSED": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "That path in @scratch goes through a symbolic link."
+      "summary": "That path in $scratch goes through a symbolic link."
     },
     "SCRATCH_EXPORT_UNAVAILABLE": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "This session has no @scratch folder to save to."
+      "summary": "This session has no $scratch folder to save to."
     },
     "SCRATCH_EXPORT_WRITE_DENIED": {
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "This session may not write to @scratch."
+      "summary": "This session may not write to $scratch."
     },
     "SECRET_GENERATE_INVALID": {
       "branch_instruction": "Keep the value host-generated and use the documented bounds",

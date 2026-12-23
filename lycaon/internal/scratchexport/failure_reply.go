@@ -2,6 +2,7 @@ package scratchexport
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -44,7 +45,7 @@ func attachFailure(result, dest string, exportErr error, completed bool) string 
 		Code:               ErrorCode(exportErr).String(),
 		Destination:        display,
 		Path:               display,
-		OperationCompleted: completed,
+		OperationCompleted: completed && !errors.Is(exportErr, ErrOperationUnfinished),
 	}
 	failure.Detail, failure.Fix = failureCopy(ErrorCode(exportErr))
 	var reply map[string]any
