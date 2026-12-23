@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // RemoveTree releases managed files only after all archive readers finish.
@@ -25,34 +28,34 @@ func RemoveTreeWithHook(dataDir, path string, beforeRemove func(string) error) e
 	lifecycle := ForDevice(dataDir)
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
-	return removeTreePostOrder(clean, beforeRemove)
-}
 
-func removeTreePostOrder(path string, beforeRemove func(string) error) error {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	heldRoot, err := os.OpenRoot(root)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
-	if info.IsDir() {
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			return err
+	defer func() { _ = heldRoot.Close() }()
+
+	if _, err := heldRoot.Lstat(rel); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
 		}
-		for _, entry := range entries {
-			if err := removeTreePostOrder(filepath.Join(path, entry.Name()), beforeRemove); err != nil {
-				return err
-			}
-		}
+		return err
 	}
-	if beforeRemove != nil {
-		if err := beforeRemove(path); err != nil {
-			return err
+	expected, err := fspath.EntryIdentity(filepath.Join(root, rel))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
 		}
+		return err
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	removal := fseffect.TreeRemoval{ContinuePastFailures: true, BeforeEntry: beforeRemove}
+	if err := removal.Remove(fseffect.Location{Root: root, Rel: rel}, expected); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
 	return nil

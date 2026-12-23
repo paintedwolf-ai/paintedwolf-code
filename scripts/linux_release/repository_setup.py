@@ -9,7 +9,10 @@ import subprocess
 import tempfile
 from urllib.parse import urlsplit
 
-from scripts.release_semver import linux_package_version, parse
+from scripts.release_semver import release_channels, linux_package_version, parse
+from .rpm_build import prepare_tree
+from .native_package_records import SetupFile, SetupPackage, SetupReceipt
+from .support_matrix import setup_packages
 from .openpgp import selection
 from .repository_objects import encoded, immutable
 from .repository_operations import identity
@@ -21,7 +24,7 @@ PACKAGE = "painted-wolf-code-repo"
 
 
 def package_identity(version, family, channel, signing_generation):
-    if (family not in {"deb", "rpm"} or channel not in {"stable", "preview"}
+    if (family not in setup_packages() or channel not in release_channels()
             or type(signing_generation) is not int or signing_generation < 1):
         raise ValueError("setup identity requires a native family, channel and positive trust generation")
     native = linux_package_version(parse(version))
@@ -82,8 +85,7 @@ def build(manifest, directory, catalog, destination, base_url, private=None, reh
             subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(tree), str(artifact)], check=True)
         else:
             top = work / "rpmbuild"
-            for name in ["BUILD", "RPMS", "SOURCES", "SPECS", "SRPMS", "BUILDROOT"]:
-                (top / name).mkdir(parents=True)
+            prepare_tree(top)
             spec = top / "SPECS/setup.spec"
             # A validated semantic version and private temporary paths are the only substitutions.
             spec.write_text(f"""Name: {PACKAGE}
@@ -113,13 +115,13 @@ cp -a {tree}/. %{{buildroot}}/
     sign("detached", checksums, destination / "SHA256SUMS.asc", catalog, private, rehearsal)
     verify("detached", checksums, destination / "SHA256SUMS.asc", catalog, rehearsal)
     immutable(destination / "package-key.asc", public.read_bytes())
-    receipt = {"format_version": 1, "rehearsal": rehearsal, "published": False, "family": family,
-               "channel": channel, "version": manifest["version"], "source_commit": manifest["source_commit"],
-               "repository_generation": identity(manifest), "inventory_sha256": manifest["inventory_sha256"],
-               "signing_generation": selected["generation"], "key_fingerprint": selected["fingerprint"],
-               "package": {"file": artifact.name, "sha256": digest(artifact), "bytes": artifact.stat().st_size},
-               "installed_files": [{"path": name, "sha256": hashlib.sha256(data).hexdigest()}
-                                   for name, data in sorted(paths.items())]}
+    receipt = SetupReceipt(format_version=1, rehearsal=rehearsal, published=False, family=family,
+               channel=channel, version=manifest["version"], source_commit=manifest["source_commit"],
+               repository_generation=identity(manifest), inventory_sha256=manifest["inventory_sha256"],
+               signing_generation=selected["generation"], key_fingerprint=selected["fingerprint"],
+               package=SetupPackage(file=artifact.name, sha256=digest(artifact), bytes=artifact.stat().st_size),
+               installed_files=[SetupFile(path=name, sha256=hashlib.sha256(data).hexdigest())
+                                   for name, data in sorted(paths.items())])
     immutable(destination / "setup.json", encoded(receipt))
     return receipt
 

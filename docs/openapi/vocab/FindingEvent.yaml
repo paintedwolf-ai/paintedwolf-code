@@ -1,0 +1,9 @@
+# FindingEvent: stored in scan_finding_events.event.
+name: FindingEvent
+go_package: lycaon/internal/scan
+go_untyped: true
+go_const_prefix: findingEvent
+description: What a finding event records.
+values:
+  - id: introduced
+  - id: fixed

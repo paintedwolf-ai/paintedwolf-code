@@ -3,7 +3,8 @@ id: COMMAND_DATABASE_NAME_UNKNOWN
 kind: policy
 on: tool.rejected
 selector:
-  tools: [command, verify]
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.database_commits, paintedwolf.database_generation, paintedwolf.database_lost_attachments, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rowid, paintedwolf.database_lost_temporary, paintedwolf.database_namespace, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_NAME_UNKNOWN"
 effect: block

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	execpkg "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -234,7 +235,7 @@ func TestUnsafeRepoConfigRefused(t *testing.T) {
 			if !errors.As(err, &unsafeCfg) {
 				t.Fatalf("err = %v (%T), want *UnsafeRepoConfigError", err, err)
 			}
-			if unsafeCfg.Code() != "GIT_REPO_CONFIG_UNSAFE" {
+			if unsafeCfg.Code() != policycode.GitRepoConfigUnsafe {
 				t.Fatalf("Code = %q", unsafeCfg.Code())
 			}
 			if !strings.Contains(unsafeCfg.KeyList(), tc.wantIn) {

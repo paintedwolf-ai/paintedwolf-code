@@ -344,13 +344,13 @@ detection:
 }
 
 func TestImportAtomicOnFailure(t *testing.T) {
-	// Not parallel: mutates package-level copyFileFn.
+	// Not parallel: mutates package-level writeStageFileFn.
 	cfg := t.TempDir()
 	src := filepath.Join(t.TempDir(), "src")
 	writeMinimalPack(t, src, "atomic-pack", map[string]string{"hit": goodRule("Hit")})
-	old := copyFileFn
-	t.Cleanup(func() { copyFileFn = old })
-	copyFileFn = func(src, dst string) error {
+	old := writeStageFileFn
+	t.Cleanup(func() { writeStageFileFn = old })
+	writeStageFileFn = func(dst string, data []byte) error {
 		return errors.New("injected write failure")
 	}
 	_, err := ImportPack(cfg, shippedPacks(t), ImportRequest{SourcePath: src})

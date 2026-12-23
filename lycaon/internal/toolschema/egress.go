@@ -12,6 +12,9 @@ const (
 	EgressKey     = "x-paintedwolf-egress"
 	EgressPartKey = "x-paintedwolf-egress-part"
 	EgressWhenKey = "x-paintedwolf-egress-when"
+	// EgressSecretSlotKey marks an egress argument a guest request may fill
+	// with a secret reference the host resolves.
+	EgressSecretSlotKey = "x-paintedwolf-egress-secret-slot"
 )
 
 // Request parts an egress argument is sent in.
@@ -25,9 +28,10 @@ const EgressItems = "[]"
 
 // ArgumentEgress is one property's declaration; it covers the property's subtree.
 type ArgumentEgress struct {
-	Egress bool
-	Part   string
-	When   *EgressCondition
+	Egress     bool
+	Part       string
+	When       *EgressCondition
+	SecretSlot bool
 }
 
 // EgressCondition limits egress by a sibling property: by default the sibling
@@ -116,7 +120,7 @@ func egressWalkObject(node map[string]any, path []string, property bool, declare
 		var walked any
 		props, isProps := child.(map[string]any)
 		switch {
-		case key == EgressKey || key == EgressPartKey || key == EgressWhenKey:
+		case key == EgressKey || key == EgressPartKey || key == EgressWhenKey || key == EgressSecretSlotKey:
 			continue
 		case key == "properties" && property && isProps:
 			walked, err = egressWalkProperties(props, path, declared, out)
@@ -184,9 +188,10 @@ func parseEgress(node map[string]any) (ArgumentEgress, bool, error) {
 	raw, has := node[EgressKey]
 	rawPart, hasPart := node[EgressPartKey]
 	rawWhen, hasWhen := node[EgressWhenKey]
+	rawSlot, hasSlot := node[EgressSecretSlotKey]
 	if !has {
-		if hasPart || hasWhen {
-			return ArgumentEgress{}, false, fmt.Errorf("%s and %s need %s", EgressPartKey, EgressWhenKey, EgressKey)
+		if hasPart || hasWhen || hasSlot {
+			return ArgumentEgress{}, false, fmt.Errorf("%s, %s and %s need %s", EgressPartKey, EgressWhenKey, EgressSecretSlotKey, EgressKey)
 		}
 		return ArgumentEgress{}, false, nil
 	}
@@ -195,16 +200,20 @@ func parseEgress(node map[string]any) (ArgumentEgress, bool, error) {
 		return ArgumentEgress{}, true, fmt.Errorf("%s must be true or false", EgressKey)
 	}
 	if !egress {
-		if hasPart || hasWhen {
-			return ArgumentEgress{}, true, fmt.Errorf("an argument with %s: false declares no %s or %s", EgressKey, EgressPartKey, EgressWhenKey)
+		if hasPart || hasWhen || hasSlot {
+			return ArgumentEgress{}, true, fmt.Errorf("an argument with %s: false declares no %s, %s or %s", EgressKey, EgressPartKey, EgressWhenKey, EgressSecretSlotKey)
 		}
 		return ArgumentEgress{}, true, nil
+	}
+	secretSlot, ok := rawSlot.(bool)
+	if hasSlot && (!ok || !secretSlot) {
+		return ArgumentEgress{}, true, fmt.Errorf("%s must be true when declared", EgressSecretSlotKey)
 	}
 	part, _ := rawPart.(string)
 	if part != EgressPartHead && part != EgressPartBody {
 		return ArgumentEgress{}, true, fmt.Errorf("%s must be %s or %s", EgressPartKey, EgressPartHead, EgressPartBody)
 	}
-	decl := ArgumentEgress{Egress: true, Part: part}
+	decl := ArgumentEgress{Egress: true, Part: part, SecretSlot: secretSlot}
 	if hasWhen {
 		when, err := parseEgressCondition(rawWhen)
 		if err != nil {

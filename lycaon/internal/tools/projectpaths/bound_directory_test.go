@@ -10,7 +10,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -46,7 +47,7 @@ func TestAttachedAncestorKeepsNativeReadsAndWalksOutsideHostState(t *testing.T) 
 	wantControlPlane := func(err error) {
 		t.Helper()
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != isolation.CodeControlPlaneDenied {
+		if !errors.As(err, &reject) || reject.Code != policycode.SandboxControlPlaneDenied {
 			t.Fatalf("state path refusal = %v", err)
 		}
 	}

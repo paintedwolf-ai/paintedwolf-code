@@ -41,7 +41,7 @@ func (f pinnedDiskFixture) disk(t *testing.T, name string) string {
 
 func requireRejectCode(t *testing.T, err error, code string) {
 	t.Helper()
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != code {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code.String() != code {
 		t.Fatalf("want %s, got %v", code, err)
 	}
 }

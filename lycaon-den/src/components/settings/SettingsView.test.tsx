@@ -8,9 +8,9 @@ import {
   createSettingsStore,
   INITIAL_SETTINGS_STATE,
 } from "../../store/settings-store.ts";
-import type { SettingsSection } from "../../settings/settings-nav-model.ts";
 import { PROJECT_SETTINGS_OVERLAY_COPY } from "../../settings/security/project-settings-overlay-copy.ts";
 import { mockProjectsStore } from "../../test/projects-fixture.ts";
+import type { SettingsSection } from "../../../shared/shell-vocabulary.generated.ts";
 
 const mockClient = stubClient({
   getHostResources: vi.fn().mockResolvedValue({
@@ -22,6 +22,7 @@ const mockClient = stubClient({
   }),
   refreshHostResources: vi.fn(),
   listProviders: vi.fn(),
+  listModelRuleWarnings: vi.fn().mockResolvedValue([]),
   listProviderKinds: vi.fn().mockResolvedValue([]),
   listApprovalGrants: vi.fn().mockResolvedValue({ grants: [] }),
   getLimitsSettings: vi.fn().mockResolvedValue({

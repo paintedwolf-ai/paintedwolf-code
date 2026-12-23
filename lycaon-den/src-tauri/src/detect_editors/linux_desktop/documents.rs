@@ -41,14 +41,46 @@ impl Drop for Export {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DocumentExportError {
+    InvalidPath,
+    Refused { stderr: String },
+    TimedOut,
+    Unavailable(String),
+    InvalidOutput(String),
+}
+
+impl std::fmt::Display for DocumentExportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidPath => f.write_str("The editor file has no absolute name."),
+            Self::Refused { stderr } => {
+                write!(f, "The document portal refused editor access: {stderr}")
+            }
+            Self::TimedOut => f.write_str("The document portal did not answer in time."),
+            Self::Unavailable(msg) => write!(f, "Flatpak is unavailable: {msg}"),
+            Self::InvalidOutput(msg) => f.write_str(msg),
+        }
+    }
+}
+
 /// Exports `path` to `app` with the same `flatpak` program the desktop entry runs.
-pub(crate) fn export(flatpak: &Path, path: &Path, app: &str) -> Result<Export, String> {
+pub(crate) fn export(
+    flatpak: &Path,
+    path: &Path,
+    app: &str,
+) -> Result<Export, DocumentExportError> {
     export_within(flatpak, path, app, TIMEOUT)
 }
 
-fn export_within(flatpak: &Path, path: &Path, app: &str, timeout: Duration) -> Result<Export, String> {
+fn export_within(
+    flatpak: &Path,
+    path: &Path,
+    app: &str,
+    timeout: Duration,
+) -> Result<Export, DocumentExportError> {
     if !path.is_absolute() || path.file_name().is_none() {
-        return Err("The editor file has no absolute name.".into());
+        return Err(DocumentExportError::InvalidPath);
     }
     let mut command = Command::new(flatpak);
     command
@@ -58,12 +90,12 @@ fn export_within(flatpak: &Path, path: &Path, app: &str, timeout: Duration) -> R
         .arg(path);
     let output = run(command, timeout)?;
     if !output.success {
-        return Err(format!(
-            "The document portal refused editor access: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        return Err(DocumentExportError::Refused {
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        });
     }
-    let (exported, id) = exported_path(output.stdout, path)?;
+    let (exported, id) =
+        exported_path(output.stdout, path).map_err(DocumentExportError::InvalidOutput)?;
     Ok(Export { path: exported, flatpak: flatpak.to_path_buf(), id, retained: false })
 }
 
@@ -74,12 +106,12 @@ struct Output {
 }
 
 /// Runs `command` to completion, stopping the child it started past `timeout`.
-fn run(mut command: Command, timeout: Duration) -> Result<Output, String> {
+fn run(mut command: Command, timeout: Duration) -> Result<Output, DocumentExportError> {
     if let Some(result) = crate::external_launch::External::new(command.get_program())
         .args(command.get_args()).broker_output(timeout, OUTPUT_LIMIT) {
         let output = result.map_err(|error| match error.kind() {
-            std::io::ErrorKind::TimedOut => "The document portal did not answer in time.".to_string(),
-            _ => format!("Flatpak is unavailable: {error}"),
+            std::io::ErrorKind::TimedOut => DocumentExportError::TimedOut,
+            _ => DocumentExportError::Unavailable(error.to_string()),
         })?;
         return Ok(Output { success: output.status.success(), stdout: output.stdout, stderr: output.stderr });
     }
@@ -89,15 +121,18 @@ fn run(mut command: Command, timeout: Duration) -> Result<Output, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("Flatpak is unavailable: {error}"))?;
+        .map_err(|error| DocumentExportError::Unavailable(error.to_string()))?;
     let deadline = Instant::now() + timeout;
     let status = loop {
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|error| DocumentExportError::Unavailable(error.to_string()))?
+        {
             break status;
         }
         if Instant::now() >= deadline {
             stop(&mut child);
-            return Err("The document portal did not answer in time.".into());
+            return Err(DocumentExportError::TimedOut);
         }
         std::thread::sleep(Duration::from_millis(10));
     };

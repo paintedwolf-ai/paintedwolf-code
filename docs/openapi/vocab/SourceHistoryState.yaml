@@ -1,0 +1,8 @@
+# SourceHistoryState: stored in source_history_entries.state.
+name: SourceHistoryState
+go_package: lycaon/internal/db
+go_const_prefix: SourceHistoryState
+description: Whether a source history entry is in effect or undone.
+values:
+  - id: applied
+  - id: undone

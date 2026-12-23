@@ -52,7 +52,7 @@ describe("SessionTranscript draft rails", () => {
         kind: "draft",
         content: "Reading the build layout before I dispatch.",
         visibility: "transcript",
-        draft_status: "committed",
+        draft_status: "step",
         draft_version_count: 1,
         tool_calls: [{ id: "tc1", name: "read", args: { path: "README.md" } }],
         created_at: "t1",
@@ -93,7 +93,7 @@ describe("SessionTranscript draft rails", () => {
             kind: "draft",
             content:
               "Reading the build layout\nbefore I dispatch the worker fan-out.",
-            draft_status: "committed",
+            draft_status: "step",
             visibility: "transcript",
             draft_version_count: 1,
             tool_calls: [{ id: "tc1", name: "read", args: { path: "README.md" } }],

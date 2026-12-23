@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestRasterizeUnknownIconRejectsWithSerializableGuidance(t *testing.T) {
@@ -15,7 +16,7 @@ func TestRasterizeUnknownIconRejectsWithSerializableGuidance(t *testing.T) {
 		Markup: `<svg xmlns="http://www.w3.org/2000/svg"><use href="#kit-not-a-real-icon-zz"/></svg>`,
 	})
 	rej := &browserengine.RejectError{}
-	if !errors.As(err, &rej) || rej.Code != "RENDER_KIT_UNKNOWN" {
+	if !errors.As(err, &rej) || rej.Code != policycode.RenderKitUnknown {
 		t.Fatalf("got %#v want RENDER_KIT_UNKNOWN", err)
 	}
 	if naming, ok := rej.Data["naming"].(string); !ok || naming == "" {

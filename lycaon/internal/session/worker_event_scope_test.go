@@ -149,6 +149,7 @@ func TestWorkflowDeliveryRequiresAcceptedCurrentPhaseCloseout(t *testing.T) {
 				msg.CompletionReport.Scope = api.CompletionReportScopeSession
 			}
 			if tc.toolCall {
+				msg.DraftStatus = api.DraftStatusStep
 				msg.ToolCalls = []api.ToolCall{{ID: "call", Name: "read"}}
 			}
 			testutil.FailErr(t, "append closeout", repositories.Transcript.AppendMessages(t.Context(), sess.ID, msg))

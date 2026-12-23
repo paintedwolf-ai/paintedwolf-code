@@ -8,6 +8,7 @@ import {
   workerDispositionPresentation,
   type WorkerDispositionBadge,
 } from "./worker-state-presentation.ts";
+import { WORKER_INSTRUCTION_STATUS, WORKER_MESSAGE_SENDER_ROLE } from "../../api/vocab.generated.ts";
 
 export const WORKER_HISTORY_PAGE_LIMIT = 20;
 
@@ -22,24 +23,24 @@ export function workerHistorySectionId(workerId: string): string {
 
 export function workerHistorySenderLabel(role: WorkerMessageSenderRole): string {
   switch (role) {
-    case "coordinator":
+    case WORKER_MESSAGE_SENDER_ROLE.COORDINATOR:
       return "Coordinator";
-    case "worker":
+    case WORKER_MESSAGE_SENDER_ROLE.WORKER:
       return "Worker";
-    case "person":
+    case WORKER_MESSAGE_SENDER_ROLE.PERSON:
       return "You";
-    case "host":
+    case WORKER_MESSAGE_SENDER_ROLE.HOST:
       return "Host";
   }
 }
 
 export function workerInstructionStatusLabel(status: WorkerInstructionStatus): string {
   switch (status) {
-    case "applied":
+    case WORKER_INSTRUCTION_STATUS.APPLIED:
       return "Applied";
-    case "queued":
+    case WORKER_INSTRUCTION_STATUS.QUEUED:
       return "Queued";
-    case "not_applied":
+    case WORKER_INSTRUCTION_STATUS.NOT_APPLIED:
       return "Not applied";
   }
 }

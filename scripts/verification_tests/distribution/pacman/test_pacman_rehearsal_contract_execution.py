@@ -1,11 +1,13 @@
 """Pacman rehearsal, installation, remote VM, and assembly CLI contracts."""
 
 from contextlib import ExitStack, contextmanager
-from io import StringIO
+from io import BytesIO, StringIO
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -134,14 +136,50 @@ class PacmanRehearsalContractTests(unittest.TestCase):
                 return ""
             return "f" * 40 + "\n"
 
+        transferred: list[bytes] = []
+
+        def fake_run(cmd, **kwargs):
+            if "tar -xzf -" in cmd[-1] and kwargs.get("stdin") is not None:
+                transferred.append(kwargs["stdin"].read())
+
         argv = ["repository_remote", "--receipt", str(receipt), "--ssh-host", "host.example",
                 "--ssh-port", "22", "--ssh-identity", str(self.work / "id"), "--ssh-known-hosts", str(self.work / "kh")]
         with patch.object(sys, "argv", argv), \
              patch.object(repository_remote.subprocess, "check_output", side_effect=check_out), \
-             patch.object(repository_remote.subprocess, "run"), \
+             patch.object(repository_remote.subprocess, "run", side_effect=fake_run), \
              patch.object(sys, "stdout", new_callable=StringIO):
             repository_remote.main()
         self.assertTrue(json.loads(receipt.read_text())["rehearsal"])
+        self.assertEqual(len(transferred), 1)
+        extracted = self.work / "relocated-remote-bundle"
+        extracted.mkdir()
+        with tarfile.open(fileobj=BytesIO(transferred[0]), mode="r:gz") as archive:
+            archive.extractall(extracted)
+        clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        subprocess.run(
+            [sys.executable, "-B", "-m", "scripts.linux_release.pacman_rehearsal", "--help"],
+            cwd=extracted,
+            env=clean_env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        resolved_download = subprocess.check_output(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                "import importlib, sys; "
+                "importlib.import_module('scripts.linux_release.pacman_rehearsal'); "
+                "print(sys.modules['ci_policy.download'].__file__)",
+            ],
+            cwd=extracted,
+            env=clean_env,
+            text=True,
+        ).strip()
+        self.assertEqual(
+            Path(resolved_download).resolve(),
+            (extracted / "scripts/ci_policy/download.py").resolve(),
+        )
         with patch.object(sys, "argv", [*argv[:4], "-bad-host", *argv[5:]]), \
              patch.object(sys, "stderr", new_callable=StringIO):
             with self.assertRaises(SystemExit):

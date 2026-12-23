@@ -43,10 +43,11 @@ func dispatchCohorts(claimed []scanbase.SeriesRow) []dispatchCohort {
 }
 
 type cohortAssessment struct {
-	id       string
-	required []string
-	trigger  api.ScanTrigger
-	draft    *scanbase.AssessmentDraft
+	id                 string
+	required           []string
+	trigger            api.ScanTrigger
+	draft              *scanbase.AssessmentDraft
+	multiRootSecondary bool
 }
 
 func hasExecutableMember(rows []scanbase.SeriesRow, executionErrors map[string]error) bool {
@@ -109,6 +110,7 @@ func (d rootDispatcher) enqueueCohort(ctx context.Context, generation dispatchGe
 			AssessmentID: assessment.id, RequiredScanners: assessment.required,
 			ExecutionManifest: &execution.Manifest, ExecutionFingerprint: execution.Fingerprint,
 			BaseSnapshotID: selection.BaseSnapshotID, Assessment: assessment.draft,
+			MultiRootPass: assessment.multiRootSecondary,
 		})
 		if enqueueErr != nil {
 			failures = append(failures, newDispatchFailure(row.ScannerID, enqueueErr))
@@ -148,6 +150,20 @@ func (d rootDispatcher) ensureCohortAssessment(ctx context.Context, generation d
 			Trigger: request.Trigger,
 		}
 		_, err = d.c.runs.EnsureAssessment(ctx, *assessment.draft)
+		if errors.Is(err, scanbase.ErrAssessmentIdentityMismatch) && generation.canonical != request.CanonicalPath {
+			if frozenRoots, hasFrozen, rErr := d.c.fullPasses.RequiredRootsForPass(ctx, cohort.passID); rErr == nil && hasFrozen && len(frozenRoots) > 1 {
+				if _, member := d.c.resolveRootForFrozenPass(ctx, generation.canonical, frozenRoots); member {
+					if bindErr := d.c.fullPasses.BindPassRootSnapshot(ctx, cohort.passID, generation.canonical, generation.snapshot.ID); bindErr != nil {
+						return assessment, bindErr
+					}
+					// Secondary root of a multi-root project pass binds its
+					// authoritative snapshot into the frozen pass before enqueueing.
+					assessment.draft = nil
+					assessment.multiRootSecondary = true
+					return assessment, nil
+				}
+			}
+		}
 		return assessment, err
 	}
 	if !recorded {

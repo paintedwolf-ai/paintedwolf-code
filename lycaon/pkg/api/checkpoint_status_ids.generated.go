@@ -26,3 +26,33 @@ var allCheckpointStatusValues = []CheckpointStatus{
 func AllCheckpointStatusValues() []CheckpointStatus {
 	return append([]CheckpointStatus(nil), allCheckpointStatusValues...)
 }
+
+// IsOpen reports whether the value is in the open group: The checkpoint is
+// awaiting human resolution.
+func (v CheckpointStatus) IsOpen() bool {
+	switch v {
+	case CheckpointStatusPending:
+		return true
+	}
+	return false
+}
+
+// CheckpointStatusOpenValues returns the open group in vocab order.
+func CheckpointStatusOpenValues() []CheckpointStatus {
+	return []CheckpointStatus{CheckpointStatusPending}
+}
+
+// IsTerminal reports whether the value is in the terminal group: The
+// checkpoint has reached a final settled disposition.
+func (v CheckpointStatus) IsTerminal() bool {
+	switch v {
+	case CheckpointStatusApproved, CheckpointStatusRejected, CheckpointStatusExpired, CheckpointStatusCanceled:
+		return true
+	}
+	return false
+}
+
+// CheckpointStatusTerminalValues returns the terminal group in vocab order.
+func CheckpointStatusTerminalValues() []CheckpointStatus {
+	return []CheckpointStatus{CheckpointStatusApproved, CheckpointStatusRejected, CheckpointStatusExpired, CheckpointStatusCanceled}
+}

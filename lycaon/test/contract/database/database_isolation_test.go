@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Exercise both the virtual spelling and an independently discovered live
@@ -86,7 +86,7 @@ func protectSavedDatabase(t *testing.T, f *databaseFixture, dir string) func(*te
 		// a visible entry is protected, a name outside the view is unknown,
 		// and a storage path is private. sqlite3 resolves its operand through
 		// the view, where a storage path is a name it does not hold.
-		protected, unknown, private := projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseNameUnknownCode, projectpaths.DatabasePrivatePathCode
+		protected, unknown, private := policycode.CommandDatabaseOperandProtected.String(), policycode.CommandDatabaseNameUnknown.String(), policycode.CommandDatabasePrivatePath.String()
 		for i, probe := range []struct{ source, code string }{
 			{`unzip -o -q -d "$db" "$scratch/replacement.zip"`, protected},
 			{`chmod 644 "$db/root.db"`, protected},

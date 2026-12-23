@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -170,7 +171,7 @@ func TestContentApplyRejectStructuredError(t *testing.T) {
 	if reject == nil {
 		t.Fatalf("err = %v want structured ToolReject", gateErr)
 	}
-	if reject.Code != "CONTENT_APPLY_REJECTED" {
+	if reject.Code != policycode.ContentApplyRejected {
 		t.Fatalf("code = %q want CONTENT_APPLY_REJECTED", reject.Code)
 	}
 	if got := reject.Data["user_guidance"]; got != "shorten the timeout instead" {

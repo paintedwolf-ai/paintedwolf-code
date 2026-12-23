@@ -80,7 +80,7 @@ func (t *Tracker) ObserveSession(ctx context.Context, ev api.SessionEvent) {
 	switch {
 	case ev.Status == api.SessionStatusBusy:
 		t.enqueue(func() { t.turnStarted(ctx, ev.ID, ev.CurrentTurn) })
-	case ev.Status == api.SessionStatusIdle && (ev.IdleDisposition != "" || ev.HostError != nil):
+	case ev.Status == api.SessionStatusIdle && ev.IdleDisposition != "":
 		t.enqueue(func() { t.turnEnded(ctx, ev.ID) })
 	}
 	if ev.Title != "" {

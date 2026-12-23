@@ -17,10 +17,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -217,7 +218,7 @@ func TestBB05_M08_ProcessAndWaitReadRaces(t *testing.T) {
 	recPark := <-parking.parked
 	interruptedRaw := recPark.park.Interrupt(t.Context())
 	interrupted := decodeOutcome(t, interruptedRaw)
-	if interrupted.State != "interrupted" || interrupted.Status != 130 || interrupted.StopCode != toolrejection.ToolOwnerInterruptedCode {
+	if interrupted.State != "interrupted" || interrupted.Status != 130 || interrupted.StopCode != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("interrupted parked wait = %+v", interrupted)
 	}
 	<-recPark.settled

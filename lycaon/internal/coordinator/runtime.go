@@ -78,6 +78,7 @@ func (r *Runtime) refreshDepsLocked() {
 	}
 	if r.loopDeps != nil {
 		deps := r.loopDeps()
+		deps.Context.BatchSnapshot = r.coordLoop.Deliveries.BatchSnapshot
 		deps.Context.ObservePrompt = r.coordLoop.Observations.ObservePrompt
 		deps.Context.CommitTurnContext = r.assemblyEngineLocked().CommitTurnContext
 		deps.Context.SwapObservedSessionMode = r.swapObservedSessionMode

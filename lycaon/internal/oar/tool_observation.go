@@ -3,10 +3,7 @@ package oar
 // ObserveToolCall publishes the call's identity and arguments.
 func (gc *GuardContext) ObserveToolCall(name string, arguments map[string]any) {
 	gc.Invocation.Tool = name
-	if gc.Published == nil {
-		gc.Published = map[string]any{}
-	}
-	gc.Published["paintedwolf.native_operation"] = ""
+	gc.Invocation.NativeOperation = ""
 	gc.Invocation.ToolArgs = arguments
 }
 

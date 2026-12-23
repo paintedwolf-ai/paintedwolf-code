@@ -4,8 +4,8 @@ import "testing"
 
 func TestSignalVocabularyIsExact(t *testing.T) {
 	seen := map[signalKind]bool{}
-	for _, name := range []string{"TERM", "KILL", "INT", "HUP", "STOP", "CONT", "USR1", "USR2"} {
-		kind, err := parseSignal(name)
+	for _, name := range AllProcessSignalNameValues() {
+		kind, err := parseSignal(string(name))
 		if err != nil || kind == 0 || seen[kind] {
 			t.Fatalf("signal %q: kind=%d err=%v already accepted=%v", name, kind, err, seen[kind])
 		}

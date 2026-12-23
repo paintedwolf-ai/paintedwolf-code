@@ -192,7 +192,9 @@ func NewGitServer(t *testing.T, sessions *store.Repositories, reg project.Regist
 	for _, opt := range opts {
 		opt(&deps)
 	}
-	return hostapi.NewServer(RequiredTestDeps(t, deps), nil, hostapi.TestAPIToken)
+	srv := hostapi.NewServer(RequiredTestDeps(t, deps), nil, hostapi.TestAPIToken)
+	StopBackgroundOnCleanup(t, srv)
+	return srv
 }
 
 func NewGitTestServer(t *testing.T, opts ...TestDeps) (*hostapi.Server, string) {

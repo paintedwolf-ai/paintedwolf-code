@@ -1,3 +1,4 @@
+import { CONTEXT_NAV_ITEM_ID } from "../../../shared/shell-vocabulary.generated.ts";
 import { createSignal } from "solid-js";
 import { crossbarServerQuery } from "../../search/crossbar-model.ts";
 import type { CrossbarMode } from "../../search/crossbar-modes.ts";
@@ -52,18 +53,18 @@ export function createShellSearchState({ nav, showProjects, showSearch,
     publishCrossbar(next);
   };
   let searchArgsSerial = 0;
-  const searchOpen = () => nav() === "search";
+  const searchOpen = () => nav() === CONTEXT_NAV_ITEM_ID.SEARCH;
   const crossbarOpen = () => crossbarArgs() != null;
 
   // Search participates in full-stage navigation.
   const closeSearch = () => {
     // A split companion retains its query while chat becomes foreground.
     if (searchIsSplitCompanion()) {
-      if (nav() === "search") showProjects();
+      if (nav() === CONTEXT_NAV_ITEM_ID.SEARCH) showProjects();
       return;
     }
     setSearchArgs(null);
-    if (nav() === "search") showProjects();
+    if (nav() === CONTEXT_NAV_ITEM_ID.SEARCH) showProjects();
   };
 
   const openSearch = (

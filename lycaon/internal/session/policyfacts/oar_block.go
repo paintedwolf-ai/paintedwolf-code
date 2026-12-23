@@ -7,10 +7,11 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,13 +40,13 @@ func RejectFromGuardErr(ctx context.Context, err error) *guidance.Refusal {
 	}
 	var nudge *guidance.ErrGroundingNudge
 	if errors.As(err, &nudge) && nudge != nil {
-		body, renderErr := guidance.RenderPolicyCopy(ctx, nudge.Code, string(oarcore.EffectBlock), nudge.Copy, nudge.Data)
+		body, renderErr := guidance.RenderPolicyCopy(ctx, nudge.Code.String(), string(oarcore.EffectBlock), nudge.Copy, nudge.Data)
 		if renderErr != nil {
-			body = nudge.Code
+			body = nudge.Code.String()
 		}
 		return guidance.NewRefusal(nudge.Code, body).WithPolicyCopy(nudge.Copy).WithDetails(nudge.Data, nil).WithCause(err)
 	}
-	return guidance.NewRefusal("", err.Error())
+	return guidance.NewRefusal(policycode.Code{}, err.Error())
 }
 
 // CloseoutBlock runs coordinator.closeout_check after closeout citation facts.
@@ -109,7 +110,7 @@ func (m *Service) FinishBlock(ctx context.Context, sess *api.Session, observe fu
 	}
 	reject, blocked, err := m.renderBlock(ctx, anchor, gc)
 	if err != nil {
-		return guidance.NewRefusal("", err.Error()), true
+		return guidance.NewRefusal(policycode.Code{}, err.Error()), true
 	}
 	return reject, blocked
 }
@@ -146,7 +147,7 @@ func (m *Service) FormatDoomLoopReject(ctx context.Context, sessionID, tool stri
 		return nil
 	})
 	if err != nil {
-		return guidance.NewRefusal("", err.Error()), nil
+		return guidance.NewRefusal(policycode.Code{}, err.Error()), nil
 	}
 	if blocked {
 		return reject, nil
@@ -156,7 +157,7 @@ func (m *Service) FormatDoomLoopReject(ctx context.Context, sessionID, tool stri
 
 // EscalateRepeatedCode preserves the original rejection when no escalation matches.
 func (m *Service) EscalateRepeatedCode(ctx context.Context, sessionID, tool string, original *guidance.Refusal, total int) *guidance.Refusal {
-	if m == nil || total <= 0 || original == nil || original.Code() == "" {
+	if m == nil || total <= 0 || original == nil || original.Code().IsZero() {
 		return nil
 	}
 	var sess *api.Session
@@ -171,11 +172,11 @@ func (m *Service) EscalateRepeatedCode(ctx context.Context, sessionID, tool stri
 	code := original.Code()
 	instead := strings.TrimSpace(original.Copy["instead"])
 	reject, blocked, err := m.Block(ctx, oar.AnchorToolRejected, sess, tool, nil, func(gc *oar.GuardContext) error {
-		loopguard.ObserveDoomLoopCodeRepeat(gc, total, tool, code, instead)
+		loopguard.ObserveDoomLoopCodeRepeat(gc, total, tool, code.String(), instead)
 		return nil
 	})
 	if err != nil {
-		return guidance.NewRefusal("", err.Error())
+		return guidance.NewRefusal(policycode.Code{}, err.Error())
 	}
 	if !blocked {
 		return nil
@@ -197,8 +198,8 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	defer func() {
 		if m != nil && sess != nil && raised.Succeeded() && facts.Succeeded() {
 			var candidateFacts guidance.ToolResultFacts
-			delivered, candidateFacts = m.evaluateCredentialCandidates(ctx, sess, tool, args, delivered)
-			facts = facts.Merge(candidateFacts)
+			delivered, candidateFacts = m.evaluateCredentialCandidates(ctx, sess, tool, args, output, delivered)
+			facts = facts.Then(candidateFacts)
 		}
 	}()
 	if m == nil || sess == nil {
@@ -209,16 +210,16 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	}
 	gc := oar.NewGuardContext()
 	m.FillSessionFacts(ctx, gc, sess, tool, args)
-	gc.SetContentSegments([]oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: "none", TrustTier: "untrusted", Source: tool}})
-	if strings.HasPrefix(tool, "mcp_") && m.MCP != nil {
+	gc.SetContentSegments(toolSegments(tool, output))
+	if ingestion.IsMCPToolName(tool) && m.MCP != nil {
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
 	}
 	ObserveConfine(gc, raised.Confine)
 	if paths := m.optionalReads.observe(sess.ID, raised); len(paths) > 0 {
 		gc.Refusals.OptionalReadPaths = paths
-		gc.PutRejectData(optionalReadNoticeCode, map[string]any{"paths": paths})
+		gc.PutRejectData(policycode.OptionalProtectedReadWithheld.String(), map[string]any{"paths": paths})
 		defer func() {
-			if !facts.HasCode(optionalReadNoticeCode) {
+			if !facts.HasCode(policycode.OptionalProtectedReadWithheld) {
 				m.optionalReads.release(sess.ID, paths)
 			}
 		}()
@@ -229,11 +230,12 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveGitNoRepositoryOnWriteLeg(gc, raised)
 	ObserveGrepStoppedFiles(gc, raised)
 	ObserveDatabaseLimitedFiles(gc, raised)
+	var publication pythonPublication
 	if len(raised.PythonUnresolvedPlaces) > 0 {
-		places, display, total := projectPythonReferencePlaces(raised.PythonUnresolvedPlaces)
-		gc.PutRejectData(toolrejection.SecretReferenceNotResolvedCode, map[string]any{"secret_unresolved_places": places, "secret_unresolved_places_total": total, "secret_unresolved_places_omitted": total - len(places)})
-		gc.ObservationData["secret_unresolved_places_display"] = display
+		publication.places, publication.display, publication.total = projectPythonReferencePlaces(raised.PythonUnresolvedPlaces)
+		publication.observe(gc)
 	}
+	ObservePythonOutsidePaths(ctx, gc, raised.PythonOutsidePaths)
 	ObserveHTTPRequestWebPage(gc, raised)
 	ObserveHTTPRequestLoopbackOtherSession(gc, raised)
 	ObserveSourceParsingFeedback(gc, raised)
@@ -245,13 +247,29 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	if raised.Succeeded() {
 		m.ObserveMintedCredential(ctx, sess, tool, args, output)
 	}
-	res, err := m.Pipeline.EvaluateBlock(ctx, oar.AnchorToolPost, gc)
-	if err != nil {
-		facts.ContentReplaced = true
-		return "", facts.WithOutcome(api.ToolResultOutcomeError)
+	delivered, facts = m.deliverToolPolicy(ctx, oar.AnchorToolPost, gc, output)
+	if publication.total == 0 || raised.ContentReplaced || facts.ContentReplaced || !m.Pipeline.AnchorEnforced(oar.AnchorReferencePublication) {
+		return delivered, facts
 	}
-	delivered, facts = m.feedback.DeliverPostToolResult(ctx, oar.AnchorToolPost, output, res)
-	return delivered, facts
+	// A stopped tool can still publish files or stream bytes.
+	ref := oar.NewGuardContext()
+	m.FillSessionFacts(ctx, ref, sess, tool, args)
+	ref.SetContentSegments(toolSegments(tool, output))
+	publication.observe(ref)
+	delivered, contribution := m.deliverToolPolicy(ctx, oar.AnchorReferencePublication, ref, delivered)
+	return delivered, facts.Then(contribution)
+}
+
+func toolSegments(tool, output string) []oar.ContentSegment {
+	return []oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Source: tool}}
+}
+
+func (m *Service) deliverToolPolicy(ctx context.Context, anchor string, gc *oar.GuardContext, output string) (string, guidance.ToolResultFacts) {
+	res, err := m.Pipeline.EvaluateBlock(ctx, anchor, gc)
+	if err != nil {
+		return "", guidance.ToolResultFacts{ContentReplaced: true, Outcome: api.ToolResultOutcomeError}
+	}
+	return m.feedback.DeliverPostToolResult(ctx, anchor, output, res)
 }
 
 // fruitlessSearchRun reads question-specific counts without recording an attempt.

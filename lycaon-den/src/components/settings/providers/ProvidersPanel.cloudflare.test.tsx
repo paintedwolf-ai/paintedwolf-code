@@ -1,3 +1,4 @@
+import { providerKindProperties } from "../../../test/provider-kind-properties.ts";
 import { describe, expect, it, vi } from "vitest";
 import { flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -6,6 +7,7 @@ import { createSettingsStore } from "../../../store/settings-store.ts";
 import { ProvidersPanel } from "./ProvidersPanel.tsx";
 
 const template = {
+  ...providerKindProperties["cloudflare-workers-ai"],
   kind: "cloudflare-workers-ai",
   label: "Cloudflare Workers AI",
   base_url: "https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1",
@@ -16,7 +18,7 @@ const completeUrl = template.base_url.replace("YOUR_ACCOUNT_ID", accountId);
 
 function setup(providers: ProviderMeta[] = []) {
   const client = {
-    listProviders: vi.fn().mockResolvedValue(providers),
+    listProviders: vi.fn().mockResolvedValue({ providers }),
     listProviderKinds: vi.fn().mockResolvedValue([template]),
     createProvider: vi.fn().mockResolvedValue(undefined),
     updateProvider: vi.fn().mockResolvedValue(undefined),
@@ -43,6 +45,7 @@ describe("Cloudflare provider setup", () => {
       configured: true,
       ready_to_assign: false,
       credential_present: true,
+      credential_source: "stored",
       features: { tool_calls: true, thinking: false, prompt_cache: "none" },
       models: [],
     };

@@ -8,17 +8,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-)
-
-// Codes for an ordinary file operation that names a managed database.
-const (
-	DatabaseOperandProtectedCode = "COMMAND_DATABASE_OPERAND_PROTECTED"
-	DatabasePrivatePathCode      = "COMMAND_DATABASE_PRIVATE_PATH"
-	DatabaseNameUnknownCode      = "COMMAND_DATABASE_NAME_UNKNOWN"
 )
 
 // DatabaseAccess is the kind of ordinary access refused on a managed
@@ -42,32 +36,32 @@ func DatabaseRefusal(p *ProgramPaths, operand string, write bool) error {
 	if write {
 		access = DatabaseWrite
 	}
-	return &PathError{Code: DatabaseOperandProtectedCode, Operand: operand, Cause: DatabaseRejection(p, operand, access)}
+	return &PathError{Code: policycode.CommandDatabaseOperandProtected, Operand: operand, Cause: DatabaseRejection(p, operand, access)}
 }
 
 // DatabasePrivateRefusal refuses an operand whose reached identity lies in
 // private database storage, such as a link into it.
 func DatabasePrivateRefusal(tc tools.ToolContext, boundary *sandbox.Boundary, operand string) error {
-	return &PathError{Code: DatabasePrivatePathCode, Operand: operand, Cause: &toolrejection.ToolReject{
-		Code: DatabasePrivatePathCode, Data: map[string]any{"path": operand}, NoFallback: true, DatabaseRecovery: DatabaseRecovery(tc, boundary, nil, ""),
+	return &PathError{Code: policycode.CommandDatabasePrivatePath, Operand: operand, Cause: &toolrejection.ToolReject{
+		Code: policycode.CommandDatabasePrivatePath, Data: map[string]any{"path": operand}, NoFallback: true, DatabaseRecovery: DatabaseRecovery(tc, boundary, nil, ""),
 	}}
 }
 
 // DatabaseRejection classifies operand against the namespace: private
 // storage, a name no visible entry matches, or a protected entry.
 func DatabaseRejection(p *ProgramPaths, operand string, access DatabaseAccess) *toolrejection.ToolReject {
-	code := DatabaseOperandProtectedCode
+	code := policycode.CommandDatabaseOperandProtected
 	var entry *workspace.Entry
 	if DatabasePrivate(p, operand) {
-		code = DatabasePrivatePathCode
+		code = policycode.CommandDatabasePrivatePath
 	} else if _, e, err := DatabaseOperand(p, operand); err == nil {
 		entry = &e
 	} else if abs, _ := DatabasePath(p, operand); abs != DatabaseDir(p.ToolContext()) && errors.Is(err, shell.ErrUnknownName) {
 		// The namespace itself is a protected directory, not a name.
-		code = DatabaseNameUnknownCode
+		code = policycode.CommandDatabaseNameUnknown
 	}
 	data := map[string]any{"path": operand}
-	if code == DatabaseOperandProtectedCode {
+	if code == policycode.CommandDatabaseOperandProtected {
 		data[string(access)] = true
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true, DatabaseRecovery: DatabaseRecovery(p.ToolContext(), p.boundary, entry, "")}
@@ -76,7 +70,7 @@ func DatabaseRejection(p *ProgramPaths, operand string, access DatabaseAccess) *
 // RefineDatabaseAccess narrows a read of an entry by the refusing command's
 // catalog name and family. Write and launch are already decided by the producer.
 func RefineDatabaseAccess(reject *toolrejection.ToolReject, command, family string) {
-	if reject == nil || reject.Code != DatabaseOperandProtectedCode || reject.Data[string(DatabaseRawRead)] != true {
+	if reject == nil || reject.Code != policycode.CommandDatabaseOperandProtected || reject.Data[string(DatabaseRawRead)] != true {
 		return
 	}
 	var access DatabaseAccess
@@ -125,8 +119,9 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 		return nil
 	}
 	var rootID, label string
+	recordsEntry := false
 	if entry != nil {
-		rootID, label = entry.RootID(), entry.Label
+		rootID, label, recordsEntry = entry.RootID(), entry.Label, entry.Records()
 	}
 	return func(ctx context.Context, session, profile string) (toolrejection.DatabaseRecovery, bool) {
 		if session == "" || session != tc.Identity.SessionID || profile != tc.ProfileID() {
@@ -165,13 +160,18 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 					writableMore++
 				}
 			}
-			if e.RootID() == rootID && e.Label == label {
+			if !recordsEntry && e.RootID() == rootID && e.Label == label {
 				out.Discovery, out.Relation, readOnly, entryMatched = operand, relation, entryReadOnly, true
 			}
 		}
+		if recordsEntry {
+			out.Discovery, out.Relation, readOnly, entryMatched = workspace.QuotedOperand(frame.Namespace(), workspace.RecordsName), relation, true, true
+		}
 		if out.Discovery == "" && len(out.Visible) > 0 {
 			out.Discovery = out.Visible[0]
-			_, _, readOnly = frame.Operand(visible[0].RootID(), visible[0].Label)
+			if !recordsEntry {
+				_, _, readOnly = frame.Operand(visible[0].RootID(), visible[0].Label)
+			}
 			out.Relation = ""
 		}
 		if boundary != nil {

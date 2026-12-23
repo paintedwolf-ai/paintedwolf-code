@@ -3,7 +3,8 @@ id: COMMAND_DATABASE_OPERAND_PROTECTED
 kind: policy
 on: tool.rejected
 selector:
-  tools: [command, verify]
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.database_copy, paintedwolf.database_discovery, paintedwolf.database_launch, paintedwolf.database_metadata, paintedwolf.database_python, paintedwolf.database_resolve, paintedwolf.database_save, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.database_writable, paintedwolf.database_write, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_OPERAND_PROTECTED"
 effect: block

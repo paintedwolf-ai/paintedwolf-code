@@ -1,32 +1,20 @@
 package workerroster
 
-import (
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
-	"github.com/lycaon/lycaon/pkg/api"
-)
+import "github.com/lycaon/lycaon/pkg/api"
 
-// resultChangedSummary returns the stored changed-path summary for job, falling
-// back to summarizing the job's recorded changed paths when no stored summary exists.
-func (s Source) resultChangedSummary(job *api.WorkerTask) workercompletion.ChangedPathSummary {
+// resultChangedSummary returns the stored changed-path summary for job.
+func (s Source) resultChangedSummary(job *api.WorkerTask) api.ChangedPathSummary {
 	if job == nil {
-		return workercompletion.ChangedPathSummary{}
+		return api.ChangedPathSummary{}
 	}
 	if s.ChangedSummary != nil {
 		if stored, ok := s.ChangedSummary(job.ID); ok && stored != nil && !stored.Empty() {
 			return *stored.Clone()
 		}
 	}
-	if job.Result == nil || job.Result.ChangeReport == nil || len(job.Result.ChangeReport.ChangedPaths) == 0 {
-		return workercompletion.ChangedPathSummary{}
+	if job.Result != nil && job.Result.ChangeReport != nil &&
+		job.Result.ChangeReport.Changed != nil && !job.Result.ChangeReport.Changed.Empty() {
+		return *job.Result.ChangeReport.Changed.Clone()
 	}
-	var suggested []string
-	if paths := job.EffectiveScope().Paths; len(paths) > 0 {
-		suggested = paths
-	} else {
-		suggested = job.Files
-	}
-	return workercompletion.SummarizeChangedEntries(
-		workercompletion.ChangedEntriesFromPaths(job.Result.ChangeReport.ChangedPaths),
-		suggested,
-	)
+	return api.ChangedPathSummary{}
 }

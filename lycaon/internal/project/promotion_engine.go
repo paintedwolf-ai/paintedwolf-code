@@ -15,9 +15,11 @@ import (
 )
 
 var (
-	ErrPromotionDraftChanged    = errors.New("draft workspace changed after staging; source was preserved")
-	ErrPromotionCleanupFailed   = errors.New("remove draft workspace")
-	ErrPromotionRemovalConflict = errors.New("unexpected entry at promotion removal path; preserved")
+	ErrPromotionDraftChanged       = errors.New("draft workspace changed after staging; source was preserved")
+	ErrPromotionCleanupFailed      = errors.New("remove draft workspace")
+	ErrPromotionRemovalConflict    = errors.New("unexpected entry at promotion removal path; preserved")
+	ErrPromotionInvalidPath        = errors.New("promotion work paths do not match the destination")
+	ErrPromotionResidualUnverified = errors.New("promotion residual path could not be verified")
 )
 
 // PromotionEngine rolls durable promotion intents forward to completion.
@@ -44,6 +46,102 @@ type PromotionStepError struct {
 func (e *PromotionStepError) Error() string { return e.Err.Error() }
 
 func (e *PromotionStepError) Unwrap() error { return e.Err }
+
+func (e *PromotionStepError) isConfinedStep() bool { return !isPromotionStoreFailure(e) }
+
+type promotionStoreError struct {
+	op  string
+	err error
+}
+
+func (e *promotionStoreError) Error() string {
+	return fmt.Sprintf("%s: %v", e.op, e.err)
+}
+
+func (e *promotionStoreError) Unwrap() error { return e.err }
+
+func errorTreeAll(err error, allowBranch, allowLeaf func(error) bool) bool {
+	if err == nil {
+		return true
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		parts := multi.Unwrap()
+		if len(parts) == 0 {
+			return false
+		}
+		for _, part := range parts {
+			if !errorTreeAll(part, allowBranch, allowLeaf) {
+				return false
+			}
+		}
+		return true
+	}
+	if allowBranch != nil && allowBranch(err) {
+		return true
+	}
+	if inner := errors.Unwrap(err); inner != nil {
+		return errorTreeAll(inner, allowBranch, allowLeaf)
+	}
+	return allowLeaf != nil && allowLeaf(err)
+}
+
+func isConfinedStepNode(err error) bool {
+	node, ok := err.(interface{ isConfinedStep() bool })
+	return ok && node.isConfinedStep()
+}
+
+func isRecoverableDeferralLeaf(err error) bool {
+	return errors.Is(err, ErrProjectBusy) ||
+		errors.Is(err, ErrMutationInProgress) ||
+		errors.Is(err, ErrPromotionConflict) ||
+		errors.Is(err, ErrNotFound) ||
+		errors.Is(err, ErrPromotionNotFound)
+}
+
+// ClassifyPromotionRecoveryError reports whether err is wholly confined to a
+// single project during recovery: every independent branch in err's unwrap tree
+// must be either a confined *PromotionStepError or a recoverable deferral
+// sentinel. A *PromotionStepError joined with any structural cause is classified
+// as non-recoverable so recovery halts before residual or draft cleanup.
+func ClassifyPromotionRecoveryError(err error) (stepErr *PromotionStepError, recoverable bool) {
+	if err == nil {
+		return nil, false
+	}
+	if !errorTreeAll(err, isConfinedStepNode, isRecoverableDeferralLeaf) {
+		return nil, false
+	}
+	_ = errors.As(err, &stepErr)
+	return stepErr, true
+}
+
+func isWhollyExemptStoreError(err error) bool {
+	return errorTreeAll(err, nil, func(e error) bool {
+		return errors.Is(e, ErrPromotionPhase) || errors.Is(e, ErrPromotionNotFound) || errors.Is(e, ErrNotFound)
+	})
+}
+
+func isWhollyExemptBookkeepingError(err error) bool {
+	return errorTreeAll(err, nil, func(e error) bool {
+		return errors.Is(e, ErrPromotionPhase) || errors.Is(e, ErrPromotionNotFound)
+	})
+}
+
+func wrapPromotionStoreError(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if isWhollyExemptStoreError(err) {
+		return err
+	}
+	return &promotionStoreError{op: op, err: err}
+}
+
+func isPromotionStoreFailure(err error) bool {
+	var storeErr *promotionStoreError
+	return errors.As(err, &storeErr) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded)
+}
 
 func promotionRecoveryCode(err error) PromotionRecoveryCode {
 	switch {
@@ -75,28 +173,32 @@ func (e *PromotionEngine) Run(ctx context.Context, projectID string) (*Project, 
 		if err != nil {
 			return nil, err
 		}
-		if err := validatePromotionPaths(promotion); err != nil {
-			return nil, err
-		}
 		var p *Project
-		switch promotion.Phase {
-		case PromotionQueued:
-			err = e.stage(ctx, promotion)
-		case PromotionStaged:
-			err = e.install(ctx, promotion)
-		case PromotionInstalled:
-			p, err = e.commit(ctx, promotion)
-		case PromotionCommitted:
-			p, err = e.cleanup(ctx, promotion)
-		default:
-			err = fmt.Errorf("%w: unknown phase %q", ErrPromotionPhase, promotion.Phase)
+		if err = validatePromotionPaths(promotion); err == nil {
+			switch promotion.Phase {
+			case PromotionQueued:
+				err = e.stage(ctx, promotion)
+			case PromotionStaged:
+				err = e.install(ctx, promotion)
+			case PromotionInstalled:
+				p, err = e.commit(ctx, promotion)
+			case PromotionCommitted:
+				p, err = e.cleanup(ctx, promotion)
+			default:
+				err = fmt.Errorf("%w: unknown phase %q", ErrPromotionPhase, promotion.Phase)
+			}
 		}
 		if err != nil {
 			code := promotionRecoveryCode(err)
-			_, _ = e.registry.AdvancePromotion(
+			if _, advErr := e.registry.AdvancePromotion(
 				context.WithoutCancel(ctx), projectID, promotion.Phase, promotion.Phase,
 				promotion.SourceSHA256, promotion.ManifestSHA256, code, err.Error(),
-			)
+			); advErr != nil && !isWhollyExemptBookkeepingError(advErr) {
+				return nil, fmt.Errorf("record promotion failure (%w): %w", err, advErr)
+			}
+			if isPromotionStoreFailure(err) {
+				return nil, err
+			}
 			return nil, &PromotionStepError{Phase: promotion.Phase, Code: code, Err: err}
 		}
 		if p != nil && p.Promotion == nil {
@@ -185,7 +287,7 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	_, err = e.registry.AdvancePromotion(
 		ctx, promotion.ProjectID, PromotionQueued, PromotionStaged, sourceDigest, digest, PromotionRecoveryNone, "",
 	)
-	return err
+	return wrapPromotionStoreError("advance promotion to staged", err)
 }
 
 func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) error {
@@ -249,7 +351,7 @@ func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) err
 		ctx, promotion.ProjectID, PromotionStaged, PromotionInstalled,
 		promotion.SourceSHA256, digest, PromotionRecoveryNone, "",
 	)
-	return err
+	return wrapPromotionStoreError("advance promotion to installed", err)
 }
 
 func (e *PromotionEngine) commit(ctx context.Context, promotion *Promotion) (*Project, error) {
@@ -263,13 +365,17 @@ func (e *PromotionEngine) commit(ctx context.Context, promotion *Promotion) (*Pr
 	if digest != promotion.ManifestSHA256 {
 		return nil, fmt.Errorf("installed workspace changed before commit")
 	}
-	return e.registry.CommitPromotion(ctx, promotion.ProjectID)
+	p, err := e.registry.CommitPromotion(ctx, promotion.ProjectID)
+	if err != nil {
+		return nil, wrapPromotionStoreError("commit promotion", err)
+	}
+	return p, nil
 }
 
 func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*Project, error) {
 	p, err := e.registry.Get(ctx, promotion.ProjectID)
 	if err != nil {
-		return nil, err
+		return nil, wrapPromotionStoreError("load committed promotion project", err)
 	}
 	root, ok := rootByID(p.Roots, promotion.RootID)
 	if !ok || root.Kind != RootKindAttached || !SamePath(root.Path, promotion.DestinationPath) {
@@ -283,7 +389,7 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 		return nil, err
 	}
 	if err := e.registry.DeletePromotion(ctx, promotion.ProjectID, residual); err != nil {
-		return nil, err
+		return nil, wrapPromotionStoreError("delete promotion", err)
 	}
 	p.Promotion = nil
 	p.PromotionResidual = residual
@@ -335,7 +441,7 @@ func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Pr
 		}
 		if strings.TrimSpace(promotion.DraftIdentity) == "" {
 			if err := e.registry.RecordPromotionDraftIdentity(ctx, promotion.ProjectID, identityBefore); err != nil {
-				return nil, err
+				return nil, wrapPromotionStoreError("record promotion draft identity", err)
 			}
 			promotion.DraftIdentity = identityBefore
 		}
@@ -366,7 +472,7 @@ func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Pr
 	}
 	if !promotion.DraftMoved {
 		if err := e.registry.MarkPromotionDraftMoved(ctx, promotion.ProjectID); err != nil {
-			return nil, err
+			return nil, wrapPromotionStoreError("mark promotion draft moved", err)
 		}
 		promotion.DraftMoved = true
 	}
@@ -419,8 +525,10 @@ func verifyOwnedRemovalDir(path, recordedIdentity string) (bool, error) {
 	return true, nil
 }
 
+const promotedDraftRemovalSuffix = ".paintedwolf-promote-removal"
+
 func promotedDraftRemovalPath(source string) string {
-	return filepath.Clean(source) + ".paintedwolf-promote-removal"
+	return filepath.Clean(source) + promotedDraftRemovalSuffix
 }
 
 func verifyPromotionSource(ctx context.Context, promotion *Promotion) error {
@@ -442,12 +550,12 @@ func promotionPaths(projectID, destination string) (string, string) {
 
 func validatePromotionPaths(promotion *Promotion) error {
 	if promotion == nil || strings.TrimSpace(promotion.ProjectID) == "" {
-		return fmt.Errorf("promotion identity is required")
+		return fmt.Errorf("%w: promotion identity is required", ErrPromotionInvalidPath)
 	}
 	wantStage, wantReservation := promotionPaths(promotion.ProjectID, promotion.DestinationPath)
 	if filepath.Clean(promotion.StagePath) != filepath.Clean(wantStage) ||
 		filepath.Clean(promotion.ReservationPath) != filepath.Clean(wantReservation) {
-		return fmt.Errorf("promotion work paths do not match the destination")
+		return ErrPromotionInvalidPath
 	}
 	return nil
 }

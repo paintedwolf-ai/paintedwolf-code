@@ -171,7 +171,7 @@ func (s *HarnessControl) handleHarnessAskUser(w http.ResponseWriter, r *http.Req
 		prompt = "REST or GraphQL?"
 	}
 	// An omitted type lets the host choose it from the purpose and artifacts, as for ask_user.
-	rt := workflowdef.FeedbackResponseType(strings.TrimSpace(req.ResponseType))
+	rt := wire.FeedbackResponseType(strings.TrimSpace(req.ResponseType))
 	artifacts := make([]string, 0, len(req.Artifacts))
 	for _, a := range req.Artifacts {
 		if id := strings.TrimSpace(a); id != "" {
@@ -210,7 +210,7 @@ func (s *HarnessControl) handleHarnessAskUser(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		reject := &workflowinputs.AskUserReject{}
 		if errors.As(err, &reject) {
-			s.responses.FailDetails(w, wire.ApiErrorCodeAskUserRejected, map[string]any{"reject_code": reject.Code}, reject.Error())
+			s.responses.FailDetails(w, wire.ApiErrorCodeAskUserRejected, map[string]any{"reject_code": reject.Code.String()}, reject.Error())
 			return
 		}
 		s.responses.InternalError(w, r, err)
@@ -247,8 +247,8 @@ func (s *HarnessControl) handleHarnessAskUser(w http.ResponseWriter, r *http.Req
 
 func harnessAskUserArgs(prompt string, req harnessAskUserReq, artifacts []string) map[string]any {
 	args := map[string]any{"prompt": prompt, "artifacts": artifacts}
-	if strings.TrimSpace(req.ResponseType) == string(workflowdef.FeedbackResponseSecret) {
-		args["response_type"] = string(workflowdef.FeedbackResponseSecret)
+	if strings.TrimSpace(req.ResponseType) == string(wire.FeedbackResponseSecret) {
+		args["response_type"] = string(wire.FeedbackResponseSecret)
 		args["secret"] = req.Secret
 	}
 	if purpose := strings.TrimSpace(req.Purpose); purpose != "" {

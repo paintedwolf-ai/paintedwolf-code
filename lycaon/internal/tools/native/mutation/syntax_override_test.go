@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -46,7 +47,7 @@ func TestSourceEditSyntaxOverrideRecordsItsReason(t *testing.T) {
 			if result.err != nil || !strings.Contains(h.read("main.go"), "func (") {
 				t.Fatalf("edit override: %v", result.err)
 			}
-			if !h.tc.Effects.Out.Facts.HasCode(tools.SyntaxCheckOverriddenCode) {
+			if !h.tc.Effects.Out.Facts.HasCode(policycode.SyntaxCheckOverridden) {
 				t.Fatal("override not recorded")
 			}
 		})

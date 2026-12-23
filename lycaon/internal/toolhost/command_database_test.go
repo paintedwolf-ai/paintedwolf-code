@@ -14,12 +14,14 @@ import (
 	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
@@ -297,15 +299,17 @@ func TestDatabaseBrokerReadRevocation(t *testing.T) {
 		{ID: "root", Label: "root", Path: f.Dir, IsPrimary: true},
 		{ID: "peer", Label: "peer", Path: peer},
 	}
+	approvalGate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{Agent: "fixture", ProjectID: "p", SessionID: f.Session},
 		Source:   tools.InvocationSource{Roots: roots, ActiveRootID: "root", SourceWorkspaceKind: api.SourceWorkspaceKindProject},
-		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir},
+		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: approvalGate, SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir},
 	}
 	f.Configure = func(c *tools.ToolContext) {
 		c.Source.Roots = roots
 		c.Source.ActiveRootID = "root"
 		c.Host.Databases = frame
+		c.Host.RecordsApprovalGate = approvalGate
 	}
 	seed := callComposedProgram(t, f, `sqlite3 "$db/root.db" "CREATE TABLE saved(i INTEGER); INSERT INTO saved VALUES (1),(2);"`)
 	if seed.Status != 0 {
@@ -428,22 +432,20 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		t.Fatalf("graph limit kind = %q", kind)
 	}
 	result := shell.Result{OutputTruncated: true, UnresolvedCalls: 14, LimitedFiles: 3, Commits: []shell.Commit{{Generation: 4}, {Generation: 7}}}
-	hints, err := guidance.LoadHintConfigStock()
-	testutil.FailErr(t, "hints", err)
 	// A stop that leaves the saved state unverified must reach the person;
 	// every other database stop stays quiet.
 	// An unknown name has a code of its own, so it needs no classification flag.
 	unverified := map[shell.ErrorKind]bool{shell.Uncertain: true, shell.Stale: true, shell.Missing: true, shell.Recovery: true, shell.Unreadable: true}
 	for kind, want := range flags {
 		stop := DatabaseStop(kind, limit, result)
-		code, visibility := DatabaseStoppedCode, api.ToolResultUiVisibilityBenign
+		code, visibility := policycode.CommandDatabaseStopped, api.ToolResultUiVisibilityBenign
 		if unverified[kind] {
-			code, visibility = DatabaseStateUnverifiedCode, api.ToolResultUiVisibilityNormal
+			code, visibility = policycode.CommandDatabaseStateUnverified, api.ToolResultUiVisibilityNormal
 		}
 		if kind == shell.UnknownName {
-			code = projectpaths.DatabaseNameUnknownCode
+			code = policycode.CommandDatabaseNameUnknown
 		}
-		if got := guidance.UiVisibilityForCode(hints, stop.Code); got != visibility {
+		if got := stop.Code.UIVisibility(); got != visibility {
 			t.Fatalf("%s: %s visibility = %s", kind, stop.Code, got)
 		}
 		if stop.Code != code || !stop.NoFallback || stop.Data["database_kind"] != string(kind) ||

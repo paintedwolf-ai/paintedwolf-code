@@ -27,8 +27,9 @@ type RootRef struct {
 	Outside bool
 }
 
-// PythonVariable returns the folder key exported to the guest, or none.
-// The value names the mount. Access to individual files remains mediated.
+// PythonVariable returns the folder key a worked Python example can use without
+// exact approval, or none. The guest binds every usable folder; access to
+// individual files remains mediated.
 func (root RootRef) PythonVariable() string {
 	if root.Outside || root.Path == "" || root.ID == "" || root.Variable == "" || confine.PathObservationRestricted(root.Path) {
 		return ""
@@ -92,6 +93,10 @@ const (
 	VirtualOutputLabel  = "output"
 )
 
+// virtualRootLabels declares every host namespace. Release checks read this
+// declaration, so a label outside it is neither reserved nor retired.
+var virtualRootLabels = []string{VirtualScratchLabel, VirtualOutputLabel}
+
 // WorkerBranchRootID identifies a worker's own branch when it is addressed as
 // one root rather than through the project roots it copies.
 const WorkerBranchRootID = "worker-branch"
@@ -111,8 +116,20 @@ var (
 // IsVirtualRootLabel reports whether label names a host namespace. Labels
 // compare case-insensitively, as attached root labels do.
 func IsVirtualRootLabel(label string) bool {
+	_, ok := CanonicalVirtualRootLabel(label)
+	return ok
+}
+
+// CanonicalVirtualRootLabel returns the declared spelling of a virtual root
+// label, matched without regard to case.
+func CanonicalVirtualRootLabel(label string) (string, bool) {
 	label = strings.TrimSpace(label)
-	return strings.EqualFold(label, VirtualScratchLabel) || strings.EqualFold(label, VirtualOutputLabel)
+	for _, virtual := range virtualRootLabels {
+		if strings.EqualFold(label, virtual) {
+			return virtual, true
+		}
+	}
+	return "", false
 }
 
 // BranchDirForID derives a stable host-only directory from a root ID.
@@ -122,7 +139,17 @@ func BranchDirForID(id string) (string, error) {
 		return "", fmt.Errorf("project root id required")
 	}
 	sum := sha256.Sum256([]byte(id))
-	return "root-" + hex.EncodeToString(sum[:]), nil
+	return branchRootDirPrefix + hex.EncodeToString(sum[:]), nil
+}
+
+// branchRootDirPrefix starts every branch directory BranchDirForID derives.
+const branchRootDirPrefix = "root-"
+
+// IsRootScopedBranchRel reports whether a branch-relative path lies under a
+// root's branch directory rather than in branch metadata.
+func IsRootScopedBranchRel(branchRel string) bool {
+	dir, _, _ := strings.Cut(filepath.ToSlash(filepath.Clean(branchRel)), "/")
+	return strings.HasPrefix(dir, branchRootDirPrefix)
 }
 
 // PrimaryRoot returns the sole primary root.

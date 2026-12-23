@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_DIRECT_IP_DENIED"
 effect: block
 x-paintedwolf-category: user-decision
 x-paintedwolf-emit: guard:sandbox_direct_ip
+x-paintedwolf-families: [isolation]
 message: direct network authority declined
 what: Direct network authority was declined for this action.
 cause: The person answered the host approval request without granting this capability.

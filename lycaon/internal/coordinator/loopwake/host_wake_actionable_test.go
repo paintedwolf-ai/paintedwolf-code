@@ -78,17 +78,22 @@ func TestHostWakeActionablePendingOverlayPromote(t *testing.T) {
 	}
 }
 
-func TestHostWakeActionableNeedsDecisionMidBatch(t *testing.T) {
-	history := []api.Message{{
-		Role:    api.MessageRoleAssistant,
-		Content: `<task agent_type="security-reviewer" job_id="job-dec" state="needs_decision"><summary>needs a decision</summary></task>`,
-		WorkerSummary: &api.WorkerSummaryMeta{
-			WorkerID: "job-dec",
-			Status:   api.WorkerSummaryStatusNeedsDecision,
-		},
-	}}
-	if !loopwake.HostWakeActionableFromHistory(history, busyImplementSessionState()) {
-		t.Fatal("needs_decision must be actionable while siblings are in flight")
+func TestHostWakeDecisionTracksLiveWorkerState(t *testing.T) {
+	stale := api.Message{WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "a", Status: api.WorkerSummaryStatusNeedsDecision}}
+	closeout := api.Message{Role: api.MessageRoleAssistant, Visibility: api.MessageVisibilityTranscript, Kind: api.MessageKindCompletionReport}
+	for _, history := range [][]api.Message{nil, {stale}, {stale, closeout}, {closeout}} {
+		busy := busyImplementSessionState()
+		if loopwake.HostWakeActionableFromHistory(history, busy) {
+			t.Fatal("historical decision woke a busy sibling")
+		}
+		busy.WorkersAsking = 1
+		if !loopwake.HostWakeActionableFromHistory(history, busy) {
+			t.Fatal("live request lost behind compacted history or busy sibling")
+		}
+		busy.WorkerReadUnknown = true
+		if loopwake.HostWakeActionableFromHistory(history, busy) {
+			t.Fatal("unknown worker reading admitted a wake")
+		}
 	}
 }
 
@@ -230,46 +235,26 @@ func TestHostWakeActionableCompletionKindSettlesWithoutInspectingGrounding(t *te
 	}
 }
 
-func TestHostWakeActionableCommittedToolDraftIsNotCloseout(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "fix the tunnel", Visibility: api.MessageVisibilityTranscript},
-		{
-			Role:        api.MessageRoleAssistant,
-			Kind:        api.MessageKindDraft,
-			DraftStatus: api.DraftStatusCommitted,
-			Visibility:  api.MessageVisibilityTranscript,
-			ToolCalls:   []api.ToolCall{{ID: "call-ask", Name: "ask_user"}},
-		},
-		{
-			Role:       api.MessageRoleTool,
-			Content:    `{"status":"answered"}`,
-			Visibility: api.MessageVisibilityTranscript,
-		},
+func TestToolStepReopensSettledIntentByStatus(t *testing.T) {
+	user := api.Message{Role: api.MessageRoleUser, Visibility: api.MessageVisibilityTranscript}
+	closeout := api.Message{
+		Role: api.MessageRoleAssistant, Kind: api.MessageKindDraft,
+		DraftStatus: api.DraftStatusCommitted, Visibility: api.MessageVisibilityTranscript,
 	}
-	if !loopwake.HostWakeActionableFromHistory(history, idleImplementSessionState()) {
-		t.Fatal("a retried ask_user step committed as a draft must not settle the intent")
-	}
-}
-
-func TestHostWakeActionableToolStepAfterProseCloseoutActionable(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "fix the tunnel", Visibility: api.MessageVisibilityTranscript},
-		{
-			Role:        api.MessageRoleAssistant,
-			Kind:        api.MessageKindDraft,
-			DraftStatus: api.DraftStatusCommitted,
-			Content:     "The tunnel is up.",
-			Visibility:  api.MessageVisibilityTranscript,
-		},
-		{
-			Role:        api.MessageRoleAssistant,
-			DraftStatus: api.DraftStatusCommitted,
-			Visibility:  api.MessageVisibilityTranscript,
-			ToolCalls:   []api.ToolCall{{ID: "call-ask", Name: "ask_user"}},
-		},
-	}
-	if !loopwake.HostWakeActionableFromHistory(history, idleImplementSessionState()) {
-		t.Fatal("a tool step after a prose answer must reopen the intent")
+	for _, kind := range append(api.AllMessageKindValues(), "") {
+		for _, status := range append(api.AllDraftStatusValues(), "") {
+			for _, calls := range [][]api.ToolCall{nil, {{ID: "call"}}} {
+				row := api.Message{
+					Role: api.MessageRoleAssistant, Kind: kind, DraftStatus: status,
+					Visibility: api.MessageVisibilityTranscript, ToolCalls: calls,
+				}
+				history := []api.Message{user, closeout, row}
+				got := loopwake.HostWakeActionableFromHistory(history, idleImplementSessionState())
+				if got != (status == api.DraftStatusStep) {
+					t.Fatalf("kind=%q status=%q calls=%d: actionable=%v", kind, status, len(calls), got)
+				}
+			}
+		}
 	}
 }
 
@@ -319,7 +304,8 @@ func TestHostWakeWithoutRequestIsNeverActionable(t *testing.T) {
 		{name: "open workflow obligations", obligations: true, run: running},
 		{name: "running workflow", run: running},
 		{name: "pending overlay promote", state: surface.ImplementSessionState{PendingOverlayIDs: []string{"job-1"}}},
-		{name: "worker needs a decision", history: needsDecision},
+		{name: "worker needs a decision", history: needsDecision, state: surface.ImplementSessionState{WorkersAsking: 1}},
+		{name: "decision outside retained history", state: surface.ImplementSessionState{WorkersAsking: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, hasRequest := range []bool{false, true} {

@@ -1,7 +1,18 @@
-"""Content identities shared by collection, training, and export."""
+"""Shared model inputs and content identities for collection, training, and export."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
+
+
+TRAINING_SPLITS = ("train", "validation", "holdout")
+
+
+def training_parser(description):
+    parser = argparse.ArgumentParser(description=description)
+    for name in ("model", *TRAINING_SPLITS, "out"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    return parser
 
 
 def digest(value):

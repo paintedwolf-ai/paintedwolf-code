@@ -32,21 +32,34 @@ var persistenceSharedDirs = []invariants.Invariant{{
 			"internal/blobcache",
 			"internal/bloblifecycle",
 		)
+		removeTargets := []invariants.Identity{
+			{Pkg: "os", Name: "Remove"},
+			{Pkg: "os", Name: "RemoveAll"},
+		}
 		for _, f := range files {
 			f.Funcs(func(fn *ast.FuncDecl) {
 				fnKey := f.Rel + ":" + fn.Name.Name
-				f.Calls(fn.Body, func(call *ast.CallExpr, pkg, name string) {
-					if pkg != "os" || (name != "Remove" && name != "RemoveAll") || len(call.Args) == 0 {
-						return
-					}
-					if name == "Remove" && !isSharedDirArg(call.Args[0]) {
+				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+					if ref.Object.Name == "Remove" {
+						if ref.Use != invariants.RefCall {
+							if designatedSharedDirPruners[fnKey] || r.Exempt(fnKey) {
+								return
+							}
+							r.ReportAt(ref.Pos, "os.Remove used as a value in %s; its arguments cannot be checked", fn.Name.Name)
+							return
+						}
+						call := ref.Node.(*ast.CallExpr)
+						if len(call.Args) == 0 || !isSharedDirArg(call.Args[0]) {
+							return
+						}
+					} else if ref.Use == invariants.RefCall && len(ref.Node.(*ast.CallExpr).Args) == 0 {
 						return
 					}
 					if designatedSharedDirPruners[fnKey] || r.Exempt(fnKey) {
 						return
 					}
-					r.ReportAt(call.Pos(), "os.%s removes a shared directory in %s outside designated pruners (GB10 I7)", name, fn.Name.Name)
-				})
+					r.ReportAt(ref.Pos, "os.%s removes a shared directory in %s outside designated pruners (GB10 I7)", ref.Object.Name, fn.Name.Name)
+				}, removeTargets...)
 			})
 		}
 	},

@@ -248,7 +248,7 @@ func TestPassiveDirtyEditInvalidatesWatchedWarmSnapshot(t *testing.T) {
 
 	// Mutate file and signal invalidation deterministically.
 	writeDeclFile(t, root.Path, "a.go", "DECL function NewName\n")
-	repochange.Advance(root.Path)
+	repochange.Notify(ctx, repochange.Event{ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Source: repochange.SourceMutation})
 	cat.InvalidateRoot(root.Path, "a.go")
 
 	if snap.Revalidate(ctx) {
@@ -989,8 +989,7 @@ func checkNestedDeclarationProof(t *testing.T, existing bool) {
 		charges := 0
 		q.RowBudget = func(int64) error {
 			charges++
-			// Advance is visible before any observer delivers invalidation.
-			repochange.Advance(path)
+			repochange.Notify(t.Context(), repochange.Event{ProjectDir: path, Kind: repochange.WorktreeChanged, Source: repochange.SourceMutation})
 			return nil
 		}
 		r, err := cat.Trees.EnumerateDeclarations(t.Context(), q)

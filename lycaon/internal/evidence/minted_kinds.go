@@ -64,7 +64,7 @@ func (b *Binding) MintedKinds(reachable map[string]bool) (map[string]bool, error
 		variants := b.toolVariants[tool]
 		b.mu.RUnlock()
 		for _, variant := range variants {
-			if tool == "command" && strings.TrimSpace(variant.WhenArgPresent) == "terminal_capture" && !reachable[toolcontract.ReachCommandExternalExec] {
+			if contract, ok := toolcontract.Lookup(tool); ok && contract.Supports(toolcontract.CapabilityTerminalCapture) && strings.TrimSpace(variant.WhenArgPresent) == "terminal_capture" && !reachable[toolcontract.ReachCommandExternalExec] {
 				continue
 			}
 			if kind := strings.TrimSpace(variant.Kind); kind != "" {

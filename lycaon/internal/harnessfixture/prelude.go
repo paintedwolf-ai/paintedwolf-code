@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -73,12 +74,13 @@ func (p Prelude) Validate() error {
 		return fmt.Errorf("preparation requires 1 to 16 steps")
 	}
 	seen := map[string]bool{}
+	outcomes := api.AllToolResultOutcomeValues()
 	for _, step := range p.Steps {
 		if step.ID == "" || seen[step.ID] || step.Tool == "" || step.Args == nil {
 			return fmt.Errorf("preparation requires unique step ids, tools, and arguments")
 		}
-		if step.Outcome != api.ToolResultOutcomeCompleted && step.Outcome != api.ToolResultOutcomeRejected && step.Outcome != api.ToolResultOutcomeError {
-			return fmt.Errorf("preparation step must require a completed, rejected, or error result")
+		if !slices.Contains(outcomes, step.Outcome) {
+			return fmt.Errorf("preparation step requires a declared tool result outcome")
 		}
 		if step.CheckpointStatus != "" && step.CheckpointStatus != api.CheckpointStatusApproved && step.CheckpointStatus != api.CheckpointStatusRejected {
 			return fmt.Errorf("preparation checkpoint must require an approved or rejected decision")
@@ -329,7 +331,7 @@ func matchPreludeResult(step PreludeStep, result *api.ToolResult) error {
 
 func hasConversation(rows []api.Message) bool {
 	for _, row := range rows {
-		if row.Role == api.MessageRoleUser || row.Role == api.MessageRoleAssistant || row.ToolResult != nil || len(row.ToolCalls) != 0 {
+		if row.Role.IsConversational() || row.ToolResult != nil || len(row.ToolCalls) != 0 {
 			return true
 		}
 	}

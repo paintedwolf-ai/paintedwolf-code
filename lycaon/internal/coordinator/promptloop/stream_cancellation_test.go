@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/policytest"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -132,7 +133,7 @@ func TestEmptyRecoveryUsesFrozenRequestEligibility(t *testing.T) {
 			if len(obs.Segments) != 0 || len(obs.TextAction.Tools) != 0 {
 				t.Fatal("provider text entered recovery observation")
 			}
-			return guidance.NewRefusal("MODEL_RESPONSE_EMPTY", "host recovery"), true
+			return guidance.NewRefusal(policycode.ModelResponseEmpty, "host recovery"), true
 		}}}}
 		render := turn.emptyResponseRecovery(sess, req, nil)
 		body, err := render(t.Context())
@@ -254,16 +255,28 @@ func TestOARContentSegmentsPreserveDeveloperRoleAndAuthority(t *testing.T) {
 	}
 }
 
-// Only the declared trusted tier reads as trusted; anything else is unknown
-// unless it is declared untrusted.
+// Typed segments carry source values until the guard publishes its trust facts.
+// Only the declared trusted tier can clear the untrusted-content signal.
 func TestOARContentTrustTierTrustsOnlyDeclaredTrust(t *testing.T) {
-	for _, tier := range []api.ContentTrustTier{api.ContentTrustTierTrusted, api.ContentTrustTierUntrusted, api.ContentTrustTierUnknown, "", "verified"} {
-		want := "unknown"
-		if tier == api.ContentTrustTierTrusted || tier == api.ContentTrustTierUntrusted {
-			want = string(tier)
+	for _, tc := range []struct {
+		tier api.ContentTrustTier
+		want api.ContentTrustTier
+	}{
+		{api.ContentTrustTierTrusted, api.ContentTrustTierTrusted},
+		{api.ContentTrustTierUntrusted, api.ContentTrustTierUntrusted},
+		{api.ContentTrustTierUnknown, api.ContentTrustTierUnknown},
+		{"", api.ContentTrustTierUntrusted},
+		{"verified", api.ContentTrustTierUntrusted},
+	} {
+		seg := oarContentSegment("x", api.MessageRoleUser, api.MessageOriginUser, api.ContentAuthorityUser, tc.tier, "")
+		if seg.TrustTier != tc.tier {
+			t.Errorf("tier %q: raw segment trust tier = %q, want %q", tc.tier, seg.TrustTier, tc.tier)
 		}
-		if got := oarContentSegment("x", api.MessageRoleUser, api.MessageOriginUser, api.ContentAuthorityUser, tier, "").TrustTier; got != want {
-			t.Errorf("tier %q: %q, want %q", tier, got, want)
+		gc := oar.NewGuardContext()
+		gc.SetContentSegments([]oar.ContentSegment{seg})
+		got := gc.Content.ContentTrustTiers
+		if len(got) != 1 || got[0] != string(tc.want) || gc.Content.ContentContainsUntrusted != (tc.want != api.ContentTrustTierTrusted) {
+			t.Errorf("tier %q: %q, untrusted=%t, want %q", tc.tier, got, gc.Content.ContentContainsUntrusted, tc.want)
 		}
 	}
 }

@@ -6,15 +6,15 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestAskReceiptReplayPreservesPromptAndRejectsChangedInput(t *testing.T) {
-	ask := runstate.CoordinatorAsk{ID: "ask", RunID: "run", State: runstate.CoordinatorAskPending, ToolCallID: "operation", InputDigest: "digest", Prompt: "Review retained evidence", ResponseType: workflowdef.FeedbackResponseSingleChoice, Options: []string{"Approve", "Reject"}, ArtifactIDs: []string{"first", "second"}, IssuedRevision: 3}
+	ask := runstate.CoordinatorAsk{ID: "ask", RunID: "run", State: runstate.CoordinatorAskPending, ToolCallID: "operation", InputDigest: "digest", Prompt: "Review retained evidence", ResponseType: api.FeedbackResponseSingleChoice, Options: []string{"Approve", "Reject"}, ArtifactIDs: []string{"first", "second"}, IssuedRevision: 3}
 	vars := runstate.SetCoordinatorAsk(nil, ask)
 	handle, ok, err := replayUserInputFromVars(vars, "run", "operation", "digest")
 	if err != nil || !ok || handle.Prompt != ask.Prompt || handle.IssuedRevision != 3 {
@@ -22,7 +22,7 @@ func TestAskReceiptReplayPreservesPromptAndRejectsChangedInput(t *testing.T) {
 	}
 	_, _, err = replayUserInputFromVars(vars, "run", "operation", "changed")
 	var reject *AskUserReject
-	if !errors.As(err, &reject) || reject.Code != "ASK_USER_OPERATION_CONFLICT" {
+	if !errors.As(err, &reject) || reject.Code != policycode.AskUserOperationConflict {
 		t.Fatalf("changed input replay=%v", err)
 	}
 	id, prompt, pending := pendingCoordinatorAskFromVars(vars)
@@ -89,7 +89,7 @@ func TestProtectedInputWireMetadataRetainsBoundedLifetime(t *testing.T) {
 	for _, ttl := range []any{float64(1.5), float64(-1), float64(maxAskSecretAgentUseLifetimeSeconds + 1), "60"} {
 		_, err := parseAskUserArgs(map[string]any{"prompt": "Provide key", "secret": map[string]any{"name": "Key", "agent_use_ttl_seconds": ttl}})
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "ASK_USER_SECRET_METADATA_INVALID" || reject.Data["field"] != "secret.agent_use_ttl_seconds" {
+		if !errors.As(err, &reject) || reject.Code != policycode.AskUserSecretMetadataInvalid || reject.Data["field"] != "secret.agent_use_ttl_seconds" {
 			t.Fatalf("unusable lifetime %v refusal=%v", ttl, err)
 		}
 	}
@@ -140,7 +140,7 @@ func TestAskToolPreservesStructuredRequestRejection(t *testing.T) {
 	}
 	_, err := reg.Run(t.Context(), "ask_user", map[string]any{"prompt": "Provide input", "response_type": "unsupported"}, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "coordinator", SessionID: "session"}})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "ASK_USER_RESPONSE_TYPE_INVALID" || reject.Data["response_type"] != "unsupported" {
+	if !errors.As(err, &reject) || reject.Code != policycode.AskUserResponseTypeInvalid || reject.Data["response_type"] != "unsupported" {
 		t.Fatalf("structured request refusal=%v", err)
 	}
 }

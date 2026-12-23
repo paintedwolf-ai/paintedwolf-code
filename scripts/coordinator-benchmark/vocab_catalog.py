@@ -1,0 +1,486 @@
+"""Shared declared-vocabulary loader for repository tooling and benchmark oracles.
+
+Reads closed wire enumerations and group properties from the generated JSON
+artifact (``schemas/wire_vocabularies.generated.json``), alongside guidance/workflow
+registries, provider metadata, decision catalogs, and SQLite schema checks.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+from functools import lru_cache
+from pathlib import Path
+from typing import Iterable, TypeVar
+
+_BIALY_DIR = str(Path(__file__).resolve().parents[1] / "bialy")
+if _BIALY_DIR not in sys.path:
+    sys.path.insert(0, _BIALY_DIR)
+import decision_head_contract  # noqa: E402
+
+
+def repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+if str(repo_root()) not in sys.path:
+    sys.path.insert(0, str(repo_root()))
+from scripts.harness.wire_vocabularies import load_wire_enum_group, load_wire_enum_set
+
+
+def platform_catalog_directory() -> Path:
+    return repo_root() / "lycaon/config/packs/painted-wolf/platform"
+
+
+def host_catalog_directory() -> Path:
+    return platform_catalog_directory() / "host"
+
+
+def security_host_catalog_directory() -> Path:
+    return repo_root() / "lycaon/config/packs/painted-wolf/security/host"
+
+
+def native_tool_class(name: str) -> frozenset[str]:
+    """Read a nonempty class of native tools from the same platform pack as the host."""
+    import yaml
+
+    path = platform_catalog_directory() / "tools/native-tools.yaml"
+    members = yaml.safe_load(path.read_text(encoding="utf-8"))["tool_classes"][name]
+    if (not isinstance(members, list) or not members
+            or any(not isinstance(tool, str) or not tool or tool != tool.strip() for tool in members)
+            or len(set(members)) != len(members)):
+        raise ValueError(f"invalid native tool class {name!r}")
+    return frozenset(members)
+
+
+def require_declared_members(
+    name: str,
+    members: Iterable[str],
+    *,
+    catalog_path: Path | None = None,
+) -> frozenset[str]:
+    """Validate that every member belongs to wire enum ``name`` and return a frozenset."""
+    declared = load_wire_enum_set(name, catalog_path=catalog_path)
+    result = frozenset(members)
+    unknown = sorted(result - declared)
+    if unknown:
+        raise ValueError(
+            f"undeclared {name} value(s): {', '.join(unknown)} "
+            f"(declared: {', '.join(sorted(declared))})"
+        )
+    return result
+
+
+def guidance_registry_path() -> Path:
+    return repo_root() / "schemas" / "guidance_registry.json"
+
+
+def approval_outcome_codes_path() -> Path:
+    return security_host_catalog_directory() / "approval-outcome-codes.yaml"
+
+
+def retired_policy_codes_path() -> Path:
+    return host_catalog_directory() / "retired-policy-codes.yaml"
+
+
+@lru_cache(maxsize=8)
+def _load_guidance_registry_cached(path_str: str) -> dict:
+    path = Path(path_str)
+    if not path.is_file():
+        raise FileNotFoundError(f"guidance registry not found: {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must contain a JSON object")
+    return data
+
+
+def load_guidance_registry(*, registry_path: Path | None = None) -> dict:
+    path = registry_path if registry_path is not None else guidance_registry_path()
+    return _load_guidance_registry_cached(str(path.resolve()))
+
+
+def load_guidance_hint_codes(*, registry_path: Path | None = None) -> frozenset[str]:
+    path = registry_path if registry_path is not None else guidance_registry_path()
+    registry = _load_guidance_registry_cached(str(path.resolve()))
+    hint_codes_raw = registry.get("hint_codes")
+    if not isinstance(hint_codes_raw, dict) or not hint_codes_raw:
+        raise ValueError(f"{path} missing hint_codes mapping")
+    hint_codes: set[str] = set()
+    for key in hint_codes_raw.keys():
+        if not isinstance(key, str) or not key or key != key.strip():
+            raise ValueError(f"{path} contains invalid hint_code key: {key!r}")
+        hint_codes.add(key)
+    return frozenset(hint_codes)
+
+
+def _catalog_mapping(path: Path, top_key: str, *, allow_empty: bool = False) -> dict:
+    import yaml
+
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path} must contain a top-level mapping")
+    mapping = doc.get(top_key)
+    if not isinstance(mapping, dict) or (not allow_empty and not mapping):
+        raise ValueError(f"{path} missing {top_key!r} mapping")
+    for key in mapping:
+        if not isinstance(key, str) or not key or key != key.strip():
+            raise ValueError(f"{path} contains invalid {top_key!r} key: {key!r}")
+    return mapping
+
+
+@lru_cache(maxsize=8)
+def _load_policy_codes_catalog_cached(
+    registry_path_str: str,
+    outcomes_path_str: str,
+    retired_path_str: str,
+) -> tuple[frozenset[str], frozenset[str]]:
+    hint_codes = load_guidance_hint_codes(registry_path=Path(registry_path_str))
+    outcomes = frozenset(_catalog_mapping(Path(outcomes_path_str), "approval_outcomes"))
+    retired = frozenset(_catalog_mapping(Path(retired_path_str), "retired_codes", allow_empty=True))
+    live = hint_codes | outcomes
+    overlap = sorted(live & retired)
+    if overlap:
+        raise ValueError(f"retired policy code(s) also declared active: {', '.join(overlap)}")
+    return live, retired
+
+
+def _policy_catalog_paths(
+    *,
+    registry_path: Path | None = None,
+    outcomes_path: Path | None = None,
+    retired_path: Path | None = None,
+) -> tuple[str, str, str]:
+    reg = registry_path if registry_path is not None else guidance_registry_path()
+    out = outcomes_path if outcomes_path is not None else approval_outcome_codes_path()
+    ret = retired_path if retired_path is not None else retired_policy_codes_path()
+    return str(reg.resolve()), str(out.resolve()), str(ret.resolve())
+
+
+def load_approval_outcome_codes(*, outcomes_path: Path | None = None) -> frozenset[str]:
+    """Return declared live approval outcome policy IDs from ``approval-outcome-codes.yaml``."""
+    path = outcomes_path if outcomes_path is not None else approval_outcome_codes_path()
+    return frozenset(_catalog_mapping(path.resolve(), "approval_outcomes"))
+
+
+def load_retired_policy_codes(*, retired_path: Path | None = None) -> frozenset[str]:
+    """Return retired policy IDs from ``retired-policy-codes.yaml``."""
+    path = retired_path if retired_path is not None else retired_policy_codes_path()
+    return frozenset(_catalog_mapping(path.resolve(), "retired_codes", allow_empty=True))
+
+
+def load_live_policy_codes(
+    *,
+    registry_path: Path | None = None,
+    outcomes_path: Path | None = None,
+    retired_path: Path | None = None,
+) -> frozenset[str]:
+    """Return all declared live policy IDs (guidance registry + approval outcomes)."""
+    live, _ = _load_policy_codes_catalog_cached(
+        *_policy_catalog_paths(
+            registry_path=registry_path,
+            outcomes_path=outcomes_path,
+            retired_path=retired_path,
+        )
+    )
+    return live
+
+
+_PolicyCodeContainerT = TypeVar(
+    "_PolicyCodeContainerT",
+    tuple[str, ...],
+    list[str],
+    set[str],
+    frozenset[str],
+)
+
+
+def _validate_live_policy_codes(
+    codes: _PolicyCodeContainerT,
+    *,
+    registry_path: Path | None = None,
+    outcomes_path: Path | None = None,
+    retired_path: Path | None = None,
+) -> _PolicyCodeContainerT:
+    container_type = type(codes)
+    if container_type not in (tuple, list, set, frozenset):
+        raise TypeError(
+            "require_live_policy_codes expects tuple, list, set, or frozenset; "
+            f"got {container_type.__name__}"
+        )
+    if not codes:
+        raise ValueError("require_live_policy_codes requires at least one policy code")
+    for item in codes:
+        if not isinstance(item, str) or not item or item != item.strip():
+            raise ValueError(f"invalid policy code entry: {item!r}")
+
+    live, retired = _load_policy_codes_catalog_cached(
+        *_policy_catalog_paths(
+            registry_path=registry_path,
+            outcomes_path=outcomes_path,
+            retired_path=retired_path,
+        )
+    )
+    retired_hits = sorted({c for c in codes if c in retired})
+    undeclared_hits = sorted({c for c in codes if c not in live and c not in retired})
+    if retired_hits or undeclared_hits:
+        parts: list[str] = []
+        if retired_hits:
+            parts.append(f"retired policy code(s): {', '.join(retired_hits)}")
+        if undeclared_hits:
+            parts.append(f"undeclared policy code(s): {', '.join(undeclared_hits)}")
+        raise ValueError("; ".join(parts))
+    return container_type(codes)
+
+
+def require_live_policy_codes(codes: _PolicyCodeContainerT) -> _PolicyCodeContainerT:
+    """Validate every member against stock live policy IDs while preserving container shape, order, and multiplicity.
+
+    Accepts ``tuple``, ``list``, ``set``, or ``frozenset`` of live policy IDs declared in
+    ``schemas/guidance_registry.json`` or ``approval-outcome-codes.yaml``. Fails closed on
+    empty containers, non-string or untrimmed entries, retired policy codes, or unknown symbols.
+    Always validates against the repository's stock catalogs (no path-override parameters).
+    """
+    return _validate_live_policy_codes(codes)
+
+
+def require_guidance_codes(*codes: str) -> tuple[str, ...]:
+    """Keep a scenario's expected refusals independent while checking their published identities."""
+    unknown = set(codes) - load_guidance_hint_codes()
+    if unknown:
+        raise ValueError(f"undeclared guidance codes: {sorted(unknown)}")
+    return codes
+
+
+def guidance_codes_with_prefix(*prefixes: str) -> frozenset[str]:
+    codes = load_guidance_hint_codes()
+    matched = frozenset(c for c in codes if any(c.startswith(p) for p in prefixes))
+    if not matched:
+        raise ValueError(f"no guidance hint_codes matched prefixes {prefixes!r}")
+    return matched
+
+
+def guidance_codes_by_emit(emit: str) -> frozenset[str]:
+    """Return all declared hint_codes whose ``emit`` field equals ``emit``."""
+    hint_codes = load_guidance_registry().get("hint_codes") or {}
+    matched = frozenset(
+        str(code)
+        for code, meta in hint_codes.items()
+        if isinstance(meta, dict) and meta.get("emit") == emit
+    )
+    if not matched:
+        raise ValueError(f"no guidance hint_codes declared with emit={emit!r}")
+    return matched
+
+
+def guidance_emit_family(code: str) -> str:
+    """Return the declared ``emit`` family for ``code`` from ``guidance_registry.json``."""
+    hint_codes = load_guidance_registry().get("hint_codes") or {}
+    meta = hint_codes.get(code)
+    if isinstance(meta, dict):
+        emit = str(meta.get("emit") or "").strip()
+        if emit:
+            return emit
+    return "other"
+
+
+@lru_cache(maxsize=1)
+def load_workflow_vocabulary() -> tuple[dict, ...]:
+    path = repo_root() / "schemas" / "workflow_vocabulary.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    entries = data.get("entries")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("schemas/workflow_vocabulary.json missing entries list")
+    return tuple(entries)
+
+
+def provider_kinds_in_group(group: str) -> frozenset[str]:
+    """Use declared picker membership independently of configured templates."""
+    path = host_catalog_directory() / "provider-kinds.yaml"
+    members = set()
+    for kind, spec in _catalog_mapping(path, "kinds").items():
+        picker = spec.get("picker_group") if isinstance(spec, dict) else None
+        if not isinstance(picker, str) or not picker or picker != picker.strip():
+            raise ValueError(f"{path} contains invalid picker_group for {kind!r}")
+        if picker == group:
+            members.add(kind)
+    return frozenset(members)
+
+
+@lru_cache(maxsize=1)
+def load_decision_release() -> dict:
+    path = host_catalog_directory() / "decision-release.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def decision_head_names() -> tuple[str, ...]:
+    """Return declared decision head names from ``decision-release.json``."""
+    heads = load_decision_release().get("heads")
+    if not isinstance(heads, dict) or not heads:
+        raise ValueError("decision-release.json missing heads mapping")
+    return tuple(str(k) for k in heads.keys())
+
+
+def decision_kind_names() -> tuple[str, ...]:
+    """Return declared turn decision kind names from the structured release-role contract."""
+    return decision_head_contract.turn_kind_names()
+
+
+def nativegen_tiers_catalog_path() -> Path:
+    return (
+        repo_root()
+        / "lycaon"
+        / "internal"
+        / "llm"
+        / "providers"
+        / "nativegen"
+        / "tiers.json"
+    )
+
+
+@lru_cache(maxsize=1)
+def _load_nativegen_tiers() -> tuple[dict, ...]:
+    path = nativegen_tiers_catalog_path()
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, list) or not raw:
+        raise ValueError(f"{path} must contain a non-empty JSON array of tiers")
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise ValueError(f"{path} contains non-object tier entry: {entry!r}")
+        for field in ("id", "short_name"):
+            val = entry.get(field)
+            if not isinstance(val, str) or not val or val != val.strip():
+                raise ValueError(f"{path} tier missing valid {field!r}: {entry!r}")
+    return tuple(raw)
+
+
+@lru_cache(maxsize=1)
+def nativegen_tier_ids() -> tuple[str, ...]:
+    """Read declared nativegen model tier IDs from ``tiers.json``."""
+    return tuple(entry["id"] for entry in _load_nativegen_tiers())
+
+
+@lru_cache(maxsize=1)
+def nativegen_tier_short_names() -> tuple[str, ...]:
+    """Read declared short tier labels (e.g. ``e4b``, ``12b``, ``26b``) from ``tiers.json``."""
+    return tuple(entry["short_name"] for entry in _load_nativegen_tiers())
+
+
+def worker_terminal_statuses(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Terminal ``WorkerStatus`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("WorkerStatus", "terminal", catalog_path=catalog_path)
+
+
+def worker_unsuccessful(status: str) -> bool:
+    """Pollers must not accept a child session from an unknown or failed job."""
+    require_declared_members("WorkerStatus", (status,))
+    return status in load_wire_enum_group("WorkerStatus", "unsuccessful")
+
+
+def worker_canceled_status(*, catalog_path: Path | None = None) -> str:
+    """Declared canceled status from ``WorkerStatus``."""
+    return next(iter(require_declared_members("WorkerStatus", ("canceled",), catalog_path=catalog_path)))
+
+
+def session_settled_statuses(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Settled ``SessionStatus`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("SessionStatus", "settled", catalog_path=catalog_path)
+
+
+def session_active_statuses(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Working ``SessionStatus`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("SessionStatus", "working", catalog_path=catalog_path)
+
+
+def checkpoint_pending_statuses(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Open ``CheckpointStatus`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("CheckpointStatus", "open", catalog_path=catalog_path)
+
+
+def checkpoint_terminal_statuses(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Terminal ``CheckpointStatus`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("CheckpointStatus", "terminal", catalog_path=catalog_path)
+
+
+def provider_transient_error_codes(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Transient provider ``ApiErrorCode`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("ApiErrorCode", "provider_transient", catalog_path=catalog_path)
+
+
+def source_write_change_ops(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Write ``SourceChangeOp`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("SourceChangeOp", "write", catalog_path=catalog_path)
+
+
+def require_sqlite_columns(
+    conn: sqlite3.Connection,
+    table: str,
+    required: Iterable[str],
+) -> frozenset[str]:
+    """Verify every required column exists on ``table``; raise if any is missing."""
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    present = frozenset(str(row[1]) for row in rows)
+    missing = sorted(set(required) - present)
+    if missing:
+        raise RuntimeError(
+            f"SQLite table {table!r} is missing required column(s): {', '.join(missing)}"
+        )
+    return present
+
+
+def load_tool_schema_properties(path: Path) -> dict:
+    """Load the ``schema.properties`` mapping from a shipped tool YAML file."""
+    import yaml
+
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return (doc.get("schema") or doc.get("parameters") or doc).get("properties") or {}
+
+
+def watch_capacity_code(codes: Iterable[object]) -> str:
+    """Return the first declared WATCH_* guidance code in ``codes``, or empty string."""
+    declared = guidance_codes_with_prefix("WATCH_")
+    return next((c for c in codes if isinstance(c, str) and c in declared), "")
+
+
+@lru_cache(maxsize=1)
+def model_eligibility_roles() -> tuple[str, ...]:
+    """Every eligible routing slot has a required property in the public model contract."""
+    import yaml
+
+    path = repo_root() / "docs/openapi/components/schemas/settings/models.yaml"
+    schema = yaml.safe_load(path.read_text(encoding="utf-8"))["components"]["schemas"]["ModelRoleEligibilitySet"]
+    roles = schema["required"]
+    if (not isinstance(roles, list) or not roles or schema.get("additionalProperties") is not False
+            or any(not isinstance(role, str) or not role.strip() for role in roles)
+            or len(set(roles)) != len(roles) or set(roles) != set(schema["properties"])):
+        raise ValueError("invalid ModelRoleEligibilitySet")
+    return tuple(roles)
+
+
+def approval_grant_scopes() -> frozenset[str]:
+    """Read the inline approval inventory contract, outside generated wire groups."""
+    import yaml
+
+    path = repo_root() / "docs/openapi/components/schemas/settings/approvals.yaml"
+    schemas = yaml.safe_load(path.read_text(encoding="utf-8"))["components"]["schemas"]
+    scope = schemas["ApprovalGrantScope"]
+    values = scope.get("enum")
+    if (scope.get("type") != "string" or not isinstance(values, list) or not values
+            or any(not isinstance(item, str) or not item.strip() for item in values)
+            or len(set(values)) != len(values)):
+        raise ValueError("invalid ApprovalGrantScope enumeration")
+    return frozenset(values)
+
+
+def shipped_watch_contract(watch_yaml: Path) -> tuple[set[str], set[str], set[str]]:
+    """Return ``(prop_names, delivery_enum, condition_kinds)`` from shipped ``watch.yaml``."""
+    props = load_tool_schema_properties(watch_yaml)
+    delivery = set(((props.get("delivery") or {}).get("enum")) or ())
+    kinds = set(
+        (((props.get("conditions") or {}).get("items") or {}).get("properties") or {})
+        .get("kind", {})
+        .get("enum")
+        or ()
+    )
+    return set(props.keys()), delivery, kinds

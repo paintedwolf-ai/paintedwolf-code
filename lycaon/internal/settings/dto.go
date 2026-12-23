@@ -75,8 +75,8 @@ func LimitsToDTO(scope wire.SettingsScope, lim SessionLimits, mergedFrom []strin
 
 // SecurityScannersToDTO converts effective Security scanners settings to API response.
 func SecurityScannersToDTO(cfg SecurityScannersConfig, mergedFrom []string) wire.SecurityScannersSettingsResponse {
-	scope := wire.LandedChangeScope(cfg.LandedChangeScope)
-	if !wire.IsKnownLandedChangeScope(scope) {
+	scope, ok := ParseLandedChangeScope(string(cfg.LandedChangeScope))
+	if !ok {
 		scope = wire.LandedChangeScopePathScoped
 	}
 	verify := wire.SourceVerify(cfg.SourceVerify)
@@ -168,7 +168,7 @@ func RejectedRows(rejected []ProjectRejection) []wire.ProjectSettingsRejectedRow
 	}
 	rows := make([]wire.ProjectSettingsRejectedRow, 0, len(rejected))
 	for _, r := range rejected {
-		rows = append(rows, wire.ProjectSettingsRejectedRow{Code: ProjectSettingsUnreadable, Detail: r.Detail})
+		rows = append(rows, wire.ProjectSettingsRejectedRow{Code: r.Code, Detail: r.Detail})
 	}
 	return rows
 }

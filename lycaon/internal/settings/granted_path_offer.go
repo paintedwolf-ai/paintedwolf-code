@@ -31,16 +31,13 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 	if !filepath.IsAbs(abs) {
 		return nil
 	}
-	access := pathgrant.AccessRead
-	if target.Mode == gate.ModeWrite {
-		access = pathgrant.AccessWrite
-	}
-	subject, err := pathgrant.FileToolSubject(action.Invocation.Tool, target.Path, access, target.Exists)
-	if err != nil {
+	subject, ok := hitl.SelectedFileSubject(action, target)
+	if !ok {
 		return nil
 	}
 	var creations []hitl.ApprovedWriteRootCreation
 	if len(subject.Create) > 0 {
+		var err error
 		if creations, err = hitl.ApprovedCreationsForSubject(subject); err != nil {
 			return nil
 		}

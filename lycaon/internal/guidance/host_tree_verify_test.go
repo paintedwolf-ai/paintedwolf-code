@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
@@ -50,7 +51,7 @@ func TestHostVerifyRejectsFabricatedExcerpt(t *testing.T) {
 	eval := guidance.EvaluateWorkerCitations(evidence.CitationRoots{ProjectDir: dir}, []guidance.WorkerFindingInput{
 		{Path: "internal/foo/bar.go", Line: 3, Excerpt: `func Baz() { panic("never written") }`},
 	}, nil, guidance.WorkerNarrativeInput{}, ev)
-	if eval.Code != guidance.WorkerEvidenceHandleUnknownCode {
+	if eval.Code != policycode.WorkerEvidenceHandleUnknown.String() {
 		t.Fatalf("eval.Code = %q want WORKER_EVIDENCE_HANDLE_UNKNOWN for fabricated excerpt", eval.Code)
 	}
 }

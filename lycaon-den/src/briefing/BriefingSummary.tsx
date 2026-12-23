@@ -6,6 +6,7 @@ import { briefingCopy } from "./briefing-copy.ts";
 import { openBriefingEvidence, type BriefingRecordLink } from "./briefing-evidence.ts";
 import { splitBriefingInline } from "./briefing-inline.ts";
 import { SUMMARY_FADE_CLASS, claimSummaryFade, markSummaryShown } from "./summary-fade.ts";
+import { BRIEFING_ATTEMPT_STATUS } from "../api/vocab.generated.ts";
 
 /** One section as a surface shows it; no text means it is still being written. */
 export type SummarySection = {
@@ -24,7 +25,7 @@ export type SummarySection = {
 export function snapshotSections(snapshot: BriefingSnapshot | null, stalled = false): SummarySection[] {
   if (!snapshot) return [];
   const done: SummarySection[] = (snapshot.result?.summary ?? []).map((section) => ({ id: section.section_id, text: section.text, source: section.source }));
-  if (snapshot.status !== "pending" || stalled) return done;
+  if (snapshot.status !== BRIEFING_ATTEMPT_STATUS.PENDING || stalled) return done;
   const shown = new Set(done.map((section) => section.id));
   return [...done, ...snapshot.pending_sections.filter((id) => !shown.has(id)).map((id) => ({ id }))];
 }

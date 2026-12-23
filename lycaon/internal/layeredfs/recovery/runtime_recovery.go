@@ -262,7 +262,7 @@ func (c *Coordinator) ReleaseWorkerResult(workerID string) error {
 	}
 	var errs []error
 	for _, claim := range claims {
-		if claim.WorkerID == workerID && (claim.Kind == ClaimCheckpoint || claim.Kind == ClaimActiveView || claim.Kind == ClaimStackedChild) {
+		if claim.WorkerID == workerID && claim.Kind.ReleasedWithWorkerResult() {
 			errs = append(errs, c.ReleaseClaim(claim.ClaimID))
 		}
 	}

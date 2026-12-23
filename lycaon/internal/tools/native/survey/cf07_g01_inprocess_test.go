@@ -65,28 +65,53 @@ func (c *cf07BarrierCatalog) ObserveDependencyScope(ctx context.Context, root so
 	return c.real.ObserveDependencyScope(ctx, root)
 }
 
+// cf07ColdSummaryTrees holds the cold-warming summary state until release is
+// closed so deterministic cold-route checks do not race fast background scans.
+type cf07ColdSummaryTrees struct {
+	real    *sourcecatalog.TreeStores
+	release <-chan struct{}
+	opened  int
+}
+
+func (c *cf07ColdSummaryTrees) OpenSummary(ctx context.Context, projectID string, root sourcecatalog.Root, scope sourcecatalog.TreeScope, wait time.Duration) (*sourcecatalog.SummaryReader, sourcecatalog.TreeStatus, error) {
+	c.opened++
+	if c.release != nil {
+		select {
+		case <-c.release:
+		default:
+			if wait <= 0 {
+				return nil, sourcecatalog.TreeStatus{State: sourcecatalog.StateWarming, Refreshing: true}, nil
+			}
+		}
+	}
+	return c.real.OpenSummary(ctx, projectID, root, scope, wait)
+}
+
+func (c *cf07ColdSummaryTrees) OpenDependencySummary(ctx context.Context, projectID string, root sourcecatalog.Root, scope sourcecatalog.TreeScope) (*sourcecatalog.SummaryReader, sourcecatalog.TreeStatus, error) {
+	return c.real.OpenDependencySummary(ctx, projectID, root, scope)
+}
+
 type cf07RouteQualification struct {
 	ReadyExactEqual          bool `json:"ready_exact_equal"`
-	ColdRefusedWarming       bool `json:"cold_refused_warming"`
 	SerializedHasInventory   bool `json:"serialized_has_inventory_fresh"`
 	ColdCoverageWarmingState bool `json:"cold_coverage_warming_state"`
 }
 
 type cf07G01Summary struct {
-	Family                       string                            `json:"family"`
-	Lane                         string                            `json:"lane"`
-	SeedBase                     string                            `json:"seed_base"`
-	TotalInstances               int                               `json:"total_instances"`
-	ByCommand                    map[string]int                    `json:"by_command"`
-	ByMode                       map[string]int                    `json:"by_mode"`
-	ReadyExactMatch              int                               `json:"ready_exact_match"`
-	StaleMarkedCount             int                               `json:"stale_marked_count"`
-	StaleWaitBoundObserved       int                               `json:"stale_wait_bound_observed"`
-	ColdSilentLiveFallbackCount  int                               `json:"cold_silent_live_fallback_count"`
-	ColdSummarizeWarmingSubtree  int                               `json:"cold_summarize_warming_subtree"`
-	SurveyInventoryWarmingIssued int                               `json:"survey_inventory_warming_issued"`
-	FCF0101Confirmed             bool                              `json:"f_cf01_01_confirmed"`
-	RealRouteQualification       map[string]cf07RouteQualification `json:"real_route_qualification"`
+	Family                      string                            `json:"family"`
+	Lane                        string                            `json:"lane"`
+	SeedBase                    string                            `json:"seed_base"`
+	TotalInstances              int                               `json:"total_instances"`
+	ByCommand                   map[string]int                    `json:"by_command"`
+	ByMode                      map[string]int                    `json:"by_mode"`
+	ReadyExactMatch             int                               `json:"ready_exact_match"`
+	StaleMarkedCount            int                               `json:"stale_marked_count"`
+	StaleWaitBoundObserved      int                               `json:"stale_wait_bound_observed"`
+	ColdSilentLiveFallbackCount int                               `json:"cold_silent_live_fallback_count"`
+	ColdSummarizeWarmingSubtree int                               `json:"cold_summarize_warming_subtree"`
+	ColdSummarizeReadySubtree   int                               `json:"cold_summarize_ready_subtree"`
+	FCF0101Confirmed            bool                              `json:"f_cf01_01_confirmed"`
+	RealRouteQualification      map[string]cf07RouteQualification `json:"real_route_qualification"`
 }
 
 func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
@@ -109,6 +134,8 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 
 	rootBase := t.TempDir()
 	ctx := context.Background()
+	barrierInstances := 0
+	coldSummarizeCases := 0
 
 	// 1. 600 seeded manual-clock barrier instances with exact set equality (not inclusion-only).
 	for i := 0; i < totalInstances; i++ {
@@ -136,6 +163,7 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 		root := projectroot.RootRef{ID: fmt.Sprintf("r-%d", i), Path: dir}
 
 		if cmd == "summarize" && mode == "cold_warming" {
+			coldSummarizeCases++
 			caps := summarize.DefaultCaps()
 			caps.Gather.IndexWaitMs = 0
 			tool := &SummarizeTool{
@@ -149,12 +177,19 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 				t.Fatalf("instance %d cold summarize returned unexpected error: %v", i, err)
 			}
 			resp := decodeSummarizeResponse(t, raw)
-			if resp.Coverage.CatalogState == "warming" || resp.Coverage.CatalogRefreshing {
+			switch {
+			case resp.Coverage.CatalogState == "warming" || resp.Coverage.CatalogRefreshing:
 				summary.ColdSummarizeWarmingSubtree++
+			case resp.Coverage.CatalogState == "ready" && !resp.Coverage.CatalogRefreshing && resp.Gather.Candidates > 0:
+				summary.ColdSummarizeReadySubtree++
+			default:
+				t.Fatalf("instance %d cold summarize returned invalid state=%q refreshing=%v candidates=%d",
+					i, resp.Coverage.CatalogState, resp.Coverage.CatalogRefreshing, resp.Gather.Candidates)
 			}
 			continue
 		}
 
+		barrierInstances++
 		if mode == "ready" || mode == "stale_timeout" {
 			_, err := sourceInventoryForScope(ctx, realCatalog, "proj", root, dir)
 			testutil.FailErr(t, "warm catalog", err)
@@ -170,9 +205,11 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 			t.Fatalf("instance %d (%s/%s) unexpected error: %v", i, cmd, mode, err)
 		}
 
-		if len(barrier.observedWaits) > 0 && barrier.observedWaits[0] == safecmd.SurveyCatalogJoin {
-			summary.StaleWaitBoundObserved++
+		if len(barrier.observedWaits) == 0 || barrier.observedWaits[0] != safecmd.SurveyCatalogJoin {
+			t.Fatalf("instance %d (%s/%s) did not observe manual-clock 2s join bound %v: got %v",
+				i, cmd, mode, safecmd.SurveyCatalogJoin, barrier.observedWaits)
 		}
+		summary.StaleWaitBoundObserved++
 
 		switch mode {
 		case "ready":
@@ -199,15 +236,24 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 	// 2. Real-route qualification of all 4 actual discovery routes (FindTool, GrepTool, wc Counter, SummarizeTool).
 	t.Run("real-routes-all-four", func(t *testing.T) { assertCF07G01DiscoveryRoutes(t, ctx, &summary) })
 
-	summary.FCF0101Confirmed = summary.SurveyInventoryWarmingIssued == 0 &&
-		summary.ColdSilentLiveFallbackCount > 0 &&
-		summary.ColdSummarizeWarmingSubtree > 0
+	if barrierInstances+coldSummarizeCases != totalInstances {
+		t.Fatalf("population accounting mismatch: barrier=%d cold_summarize=%d total=%d",
+			barrierInstances, coldSummarizeCases, totalInstances)
+	}
+	if summary.ColdSummarizeWarmingSubtree+summary.ColdSummarizeReadySubtree != coldSummarizeCases {
+		t.Fatalf("cold summarize outcomes mismatch: warming=%d ready=%d total=%d",
+			summary.ColdSummarizeWarmingSubtree, summary.ColdSummarizeReadySubtree, coldSummarizeCases)
+	}
+
+	summary.FCF0101Confirmed = summary.ColdSilentLiveFallbackCount > 0 &&
+		summary.RealRouteQualification["summarize"].ColdCoverageWarmingState
 
 	if !summary.FCF0101Confirmed {
-		t.Fatalf("expected F-CF01-01 cold warming discrepancy confirmation, got %+v", summary)
+		t.Fatalf("expected cold calls to walk the live tree and report warming summarize coverage, got %+v", summary)
 	}
-	if summary.StaleWaitBoundObserved != totalInstances-summary.ColdSummarizeWarmingSubtree {
-		t.Fatalf("manual-clock 2s join bound not observed on all inventory instances: got %d", summary.StaleWaitBoundObserved)
+	if summary.StaleWaitBoundObserved != barrierInstances {
+		t.Fatalf("manual-clock 2s join bound not observed on all barrier inventory instances: got %d want %d",
+			summary.StaleWaitBoundObserved, barrierInstances)
 	}
 
 	// Verify G01-INC-03 cold boundary explicitly.
@@ -221,7 +267,7 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 			t.Fatalf("G01-INC-03 unexpected error: %v", err)
 		}
 		if !inv.live {
-			t.Fatalf("G01-INC-03 expected silent live fallback (F-CF01-01), got live=%v stale=%v", inv.live, inv.stale)
+			t.Fatalf("G01-INC-03 expected a live walk, got live=%v stale=%v", inv.live, inv.stale)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("deadline error leaked instead of typed refusal or fallback")
@@ -260,7 +306,6 @@ func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf
 	}
 	summary.RealRouteQualification["find"] = cf07RouteQualification{
 		ReadyExactEqual:        true,
-		ColdRefusedWarming:     false,
 		SerializedHasInventory: strings.Contains(string(findRawBytes), `"inventory"`),
 	}
 
@@ -279,7 +324,6 @@ func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf
 	testutil.FailErr(t, "marshal grepResponse", err)
 	summary.RealRouteQualification["grep"] = cf07RouteQualification{
 		ReadyExactEqual:        true,
-		ColdRefusedWarming:     false,
 		SerializedHasInventory: strings.Contains(string(grepRawBytes), `"inventory"`),
 	}
 
@@ -294,21 +338,37 @@ func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf
 	}
 	summary.RealRouteQualification["wc"] = cf07RouteQualification{
 		ReadyExactEqual:        true,
-		ColdRefusedWarming:     false,
 		SerializedHasInventory: false,
 	}
 
-	// Route 4: SummarizeTool (cold IndexWaitMs=0 vs ready)
-	caps := summarize.DefaultCaps()
-	caps.Gather.IndexWaitMs = 0
-	sumTool := &SummarizeTool{Boundary: boundary, Caps: caps, Catalog: sourcecatalog.New()}
-	sumRaw, err := sumTool.Run(ctx, map[string]any{"path": ".", "task": "inspect cold tree"}, tctx)
-	testutil.FailErr(t, "SummarizeTool.Run", err)
-	sResp := decodeSummarizeResponse(t, sumRaw)
+	// Route 4: SummarizeTool (deterministic cold warming barrier, then real warmed ready completion)
+	sumCatalog := sourcecatalog.New()
+	coldRelease := make(chan struct{})
+	coldTrees := &cf07ColdSummaryTrees{real: sumCatalog.Trees, release: coldRelease}
+	coldCaps := summarize.DefaultCaps()
+	coldCaps.Gather.IndexWaitMs = 0
+	coldSumTool := &SummarizeTool{Boundary: boundary, Caps: coldCaps, Catalog: sumCatalog, treeOpener: coldTrees}
+	coldSumRaw, err := coldSumTool.Run(ctx, map[string]any{"path": ".", "task": "inspect cold tree"}, tctx)
+	testutil.FailErr(t, "SummarizeTool.Run cold", err)
+	coldResp := decodeSummarizeResponse(t, coldSumRaw)
+	if coldTrees.opened == 0 || coldResp.Coverage.CatalogState != "warming" || !coldResp.Coverage.CatalogRefreshing {
+		t.Fatalf("deterministic cold summarize did not observe warming state: opened=%d state=%q refreshing=%v",
+			coldTrees.opened, coldResp.Coverage.CatalogState, coldResp.Coverage.CatalogRefreshing)
+	}
+	close(coldRelease)
+	readyCaps := summarize.DefaultCaps()
+	readyCaps.Gather.IndexWaitMs = 30_000
+	readySumTool := &SummarizeTool{Boundary: boundary, Caps: readyCaps, Catalog: sumCatalog, treeOpener: coldTrees}
+	readySumRaw, err := readySumTool.Run(ctx, map[string]any{"path": ".", "task": "inspect ready tree"}, tctx)
+	testutil.FailErr(t, "SummarizeTool.Run ready", err)
+	readyResp := decodeSummarizeResponse(t, readySumRaw)
+	if readyResp.Coverage.CatalogState != "ready" || readyResp.Coverage.CatalogRefreshing || readyResp.Gather.Candidates == 0 {
+		t.Fatalf("warmed summarize did not reach valid ready completion: state=%q refreshing=%v candidates=%d",
+			readyResp.Coverage.CatalogState, readyResp.Coverage.CatalogRefreshing, readyResp.Gather.Candidates)
+	}
 	summary.RealRouteQualification["summarize"] = cf07RouteQualification{
-		ReadyExactEqual:          sResp.Gather.Candidates > 0,
-		ColdRefusedWarming:       false,
-		SerializedHasInventory:   strings.Contains(sumRaw, `"inventory"`),
-		ColdCoverageWarmingState: sResp.Coverage.CatalogState == "warming" || sResp.Coverage.CatalogRefreshing,
+		ReadyExactEqual:          readyResp.Gather.Candidates > 0,
+		SerializedHasInventory:   strings.Contains(coldSumRaw, `"inventory"`),
+		ColdCoverageWarmingState: coldResp.Coverage.CatalogState == "warming" && coldResp.Coverage.CatalogRefreshing,
 	}
 }

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from capture_storage import ledger_path
 from wea import tb06_sidecar_runner as tb06
 
 
@@ -59,7 +60,8 @@ class TestTB06SidecarAttribution(unittest.TestCase):
             with self.subTest(slot=slot.slot_id, fault=fault), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 app = Mock(directory=root)
-                db_path = root / "store.db"
+                ledger_path(root).parent.mkdir(exist_ok=True)
+                db_path = ledger_path(root)
                 with closing(sqlite3.connect(db_path)) as db, db:
                     db.executescript("""
                        CREATE TABLE source_versions (id TEXT, file_id TEXT, project_id TEXT, root_id TEXT, path TEXT,

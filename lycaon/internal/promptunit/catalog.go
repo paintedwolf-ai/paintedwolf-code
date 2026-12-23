@@ -162,12 +162,7 @@ var knownAttachTargets = sync.OnceValues(func() (map[string]bool, error) {
 			out[tool] = true
 		}
 	}
-	for _, mark := range []string{
-		toolcontract.ReachCommandMutation,
-		toolcontract.ReachCommandExternalExec,
-		toolcontract.ReachCommandExternalExecSelector,
-		toolcontract.ReachCommandNetworkEgress,
-	} {
+	for _, mark := range toolcontract.ReachCommandMarks() {
 		out[mark] = true
 	}
 	return out, nil

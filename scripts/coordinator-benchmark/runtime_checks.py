@@ -2,6 +2,7 @@
 import errno
 import json
 import shlex
+from vocab_catalog import load_wire_enum_group
 
 PROGRAM = """import json, pathlib, sys
 output, receipt, call = sys.argv[1:]
@@ -75,7 +76,7 @@ def project_scans(overview, requested):
                 or scan.get('assessment_id') != requested['assessment_id']):
             raise ValueError('full pass has an invalid scanner binding')
         scan_ids.add(scan['id'])
-        if scan.get('status') not in {'pending', 'running', 'complete'}:
+        if scan.get('status') not in load_wire_enum_group('CodeScanStatus', 'answers_request'):
             raise ValueError('full pass scanner did not succeed: ' + member['scanner_id']
                              + ' (' + str(scan.get('status')) + ')')
         ready = ready and scan['status'] == 'complete'

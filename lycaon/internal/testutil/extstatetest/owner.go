@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extensionstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Owner builds a quiet subsystem owner.
@@ -59,4 +60,4 @@ func InstallPack(t *testing.T, scope extensionstate.Scope, source, version, ref 
 }
 
 // DeviceScope is the device mutation target.
-func DeviceScope() extensionstate.Scope { return extensionstate.Scope{Kind: "device"} }
+func DeviceScope() extensionstate.Scope { return extensionstate.Scope{Kind: api.ExtensionsScopeDevice} }

@@ -50,7 +50,7 @@ Every entry point uses `openSourceLocation`: search results, transcript citation
 - **A reader's aim outranks a presentation.** A click aims for the reader; Walk, a restored session or a conflict aims on behalf of something else. A presentation may open beside a pending reader open but never in front of it.
 - **A reference names its root.** A chat reference stores the root the host resolved it under; a path outside the session folder displays as `@label/rel`. A label no root carries is outside the project, never a folder of that name.
 - **Deleted paths open their history.** A known deletion opens the retained contents read-only as removed lines with the deletion time; an unknown path stays missing. Lookup reads the indexed path in history, never scans for candidates, and current content always wins.
-- **A worker path asks its own workspace.** A worker path of unknown kind is listed from its workspace by `workspace_key`, never the project tree; one without a workspace key reports the workspace unavailable, as its read would.
+- **A worker path asks its own workspace.** A worker path of unknown kind is listed from its workspace by `workspace_key`, never the project tree; a link that names only its worker job takes the workspace the host names for that job (`GET /v1/sessions/{id}/workers/{worker_id}/workspace`), and a job with no workspace or a worker path without a workspace key reports the workspace unavailable, as its read would.
 
 ## External editor
 

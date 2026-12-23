@@ -63,91 +63,81 @@ type ReadResponse struct {
 }
 
 // OutlineResponse is the outline presentation shared by the read tool and
-// the outline command built-in.
-func OutlineResponse(path string, outline fileoutline.Result) ReadResponse {
-	var symbols []readOutlineSymbol
-	var summary string
+// the outline command built-in. The outline's declared kind alone selects the
+// form; a kind without its payload, or an unknown kind, is refused.
+func OutlineResponse(path string, outline fileoutline.Result) (ReadResponse, error) {
 	large := outline.TotalLines > readcaps.AutoOutlineThreshold
-	if outline.LogDigest == nil {
-		symbols = make([]readOutlineSymbol, 0, len(outline.Symbols))
+	resp := ReadResponse{
+		Path:              path,
+		Mode:              "outline",
+		TotalLines:        outline.TotalLines,
+		OutlineSource:     outline.Source,
+		Language:          outline.Language,
+		SurveyRecommended: large,
+		OutlineKind:       outline.Kind,
+	}
+	switch outline.Kind {
+	case api.OutlineKindSymbols:
+		resp.Symbols = make([]readOutlineSymbol, 0, len(outline.Symbols))
 		for _, sym := range outline.Symbols {
-			symbols = append(symbols, readOutlineSymbol{
-				Kind: sym.Kind,
-				Name: sym.Name,
-				Line: sym.Line,
-			})
+			resp.Symbols = append(resp.Symbols, readOutlineSymbol{Kind: sym.Kind, Name: sym.Name, Line: sym.Line})
 		}
-		switch {
-		case large && len(outline.Symbols) > 0:
-			summary = fmt.Sprintf(
-				"%d lines — large file (outline only); symbols[] lists defs with line numbers. For how/what: summarize(path=%q). For edits: sed -n START,ENDp %s at known lines — not full-file paging",
-				outline.TotalLines,
-				path,
-				path,
-			)
-		case large:
-			summary = fmt.Sprintf(
-				"%d lines — large file (outline only, no defs in symbols[]). For how/what: summarize(path=%q); else grep -n to anchor then sed -n START,ENDp %s (short files: cat %s once OK)",
-				outline.TotalLines,
-				path,
-				path,
-				path,
-			)
-		default:
-			summary = fmt.Sprintf(
-				"%d lines — requested outline; symbols[] lists available definitions. Use cat %s for the full short file",
-				outline.TotalLines,
-				path,
-			)
+		resp.Parses = outline.Parses
+		resp.Errors = outline.Errors
+		resp.Diagnostics = outline.Diagnostics
+		resp.ParseFailure = outline.ParseFailure
+		resp.TruncationBanner = toolkit.OutlineBanner(symbolOutlineSummary(path, outline, large))
+	case api.OutlineKindLogDigest:
+		if outline.LogDigest == nil {
+			return ReadResponse{}, fmt.Errorf("outline %s: log digest kind without a digest", path)
 		}
-		if outline.Parses != nil && !*outline.Parses && len(outline.Errors) > 0 {
-			summary += fmt.Sprintf(
-				"; Parse: %d tree-sitter syntax error(s), first at line %d — see errors[] (informational; build/verify is authoritative)",
-				len(outline.Errors), outline.Errors[0].Row,
-			)
-		}
-	} else {
-		summary = fmt.Sprintf(
+		resp.LogDigest = outline.LogDigest
+		resp.OutlineSource = "log"
+		resp.Language = ""
+		resp.TruncationBanner = toolkit.OutlineBanner(fmt.Sprintf(
 			"%d lines — log digest (format %s, %d/%d records parsed); for how/what summarize(path=%q); else survey facets then ranges at cluster anchors (not full-file paging)",
 			outline.TotalLines,
 			outline.LogDigest.Format,
 			outline.LogDigest.ParsedCount,
 			outline.LogDigest.RecordCount,
 			path,
-		)
+		))
+	default:
+		return ReadResponse{}, fmt.Errorf("outline %s: unknown outline kind %q", path, outline.Kind)
 	}
-	resp := ReadResponse{
-		Path:              path,
-		Mode:              "outline",
-		Symbols:           symbols,
-		TotalLines:        outline.TotalLines,
-		OutlineSource:     outline.Source,
-		Language:          outline.Language,
-		TruncationBanner:  toolkit.OutlineBanner(summary),
-		SurveyRecommended: large,
-	}
-	if outline.LogDigest == nil {
-		resp.OutlineKind = api.OutlineKindSymbols
-		resp.Parses = outline.Parses
-		resp.Errors = outline.Errors
-		resp.Diagnostics = outline.Diagnostics
-		resp.ParseFailure = outline.ParseFailure
-	} else {
-		applyLogOutlineFields(&resp, outline)
-	}
-	return resp
+	return resp, nil
 }
 
-func applyLogOutlineFields(resp *ReadResponse, outline fileoutline.Result) {
-	if outline.LogDigest == nil {
-		return
+func symbolOutlineSummary(path string, outline fileoutline.Result, large bool) string {
+	var summary string
+	switch {
+	case large && len(outline.Symbols) > 0:
+		summary = fmt.Sprintf(
+			"%d lines — large file (outline only); symbols[] lists defs with line numbers. For how/what: summarize(path=%q). For edits: sed -n START,ENDp %s at known lines — not full-file paging",
+			outline.TotalLines,
+			path,
+			path,
+		)
+	case large:
+		summary = fmt.Sprintf(
+			"%d lines — large file (outline only, no defs in symbols[]). For how/what: summarize(path=%q); else grep -n to anchor then sed -n START,ENDp %s (short files: cat %s once OK)",
+			outline.TotalLines,
+			path,
+			path,
+			path,
+		)
+	default:
+		summary = fmt.Sprintf(
+			"%d lines — requested outline; symbols[] lists available definitions. Use cat %s for the full short file",
+			outline.TotalLines,
+			path,
+		)
 	}
-	resp.OutlineKind = api.OutlineKindLogDigest
-	resp.LogDigest = outline.LogDigest
-	resp.OutlineSource = "log"
-	resp.Symbols = nil
-	resp.Parses = nil
-	resp.Errors = nil
-	resp.Diagnostics = nil
-	resp.Language = ""
+	if outline.Parses != nil && !*outline.Parses && len(outline.Errors) > 0 {
+		summary += fmt.Sprintf(
+			"; Parse: %d tree-sitter syntax error(s), first at line %d — see errors[] (informational; build/verify is authoritative)",
+			len(outline.Errors), outline.Errors[0].Row,
+		)
+	}
+	return summary
 }

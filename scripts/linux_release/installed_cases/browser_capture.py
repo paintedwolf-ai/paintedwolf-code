@@ -189,7 +189,7 @@ def capture_and_download(binding: dict) -> tuple[str, dict, dict]:
                     turn.submit()
                     results = []
                     try:
-                        results = turn.wait()
+                        results = turn.wait(include_result=True)
                         facts['capture'] = capture_result(results, destination, digest, size)
                         facts['raster'] = observed_raster(provider, turn)
                     except CaseFailed as error:

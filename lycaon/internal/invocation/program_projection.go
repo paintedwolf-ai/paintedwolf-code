@@ -3,6 +3,7 @@ package invocation
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -50,8 +51,20 @@ type ExecutionProjection struct {
 }
 
 // ProjectProgram does not infer effects from a command, stdout or utility status.
-// A completed allowed read excludes whole-program resubmission even with NoEffect.
+// A completed allowed read excludes whole-program resubmission even with EffectNone.
 func (r *SQLRecorder) ProjectProgram(ctx context.Context, sessionID, programID string, maximum int) (ProgramProjection, error) {
+	return projectProgramWithVisibility(ctx, r, sessionID, programID, maximum, false)
+}
+
+// ProjectProgramForPublication projects the post-publication receipt shape
+// (including retained child outputs and transport before publication commits)
+// so settlement can fit delivery windows once before CommitProgramPublication.
+// External readers must use ProjectProgram so pending outputs stay invisible.
+func ProjectProgramForPublication(ctx context.Context, r *SQLRecorder, sessionID, programID string, maximum int) (ProgramProjection, error) {
+	return projectProgramWithVisibility(ctx, r, sessionID, programID, maximum, true)
+}
+
+func projectProgramWithVisibility(ctx context.Context, r *SQLRecorder, sessionID, programID string, maximum int, includePending bool) (ProgramProjection, error) {
 	var out ProgramProjection
 	if r == nil || r.database == nil {
 		return out, fmt.Errorf("invocation recorder is not configured")
@@ -64,14 +77,14 @@ func (r *SQLRecorder) ProjectProgram(ctx context.Context, sessionID, programID s
 		return out, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	out, err = projectProgram(ctx, tx, sessionID, programID, maximum)
+	out, err = projectProgram(ctx, tx, sessionID, programID, maximum, includePending)
 	if err != nil {
 		return out, err
 	}
 	return out, tx.Commit()
 }
 
-func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string, maximum int) (ProgramProjection, error) {
+func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string, maximum int, includePending bool) (ProgramProjection, error) {
 	var out ProgramProjection
 	var err error
 	out.Program, err = readProgram(ctx, tx, sessionID, programID)
@@ -87,7 +100,7 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 		return out, err
 	}
 	var unsettled int
-	err = tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE effect_certainty='completed'),count(*) FILTER (WHERE effect_certainty IN ('unknown','attempted')),count(*) FILTER (WHERE owner_invoked=1),count(*) FILTER (WHERE owner_invoked=1 AND lifecycle='read_only'),count(*) FILTER (WHERE owner_started=1 OR owner_invoked=1),count(*) FILTER (WHERE state IN ('prepared','waiting','running')),count(*) FILTER (WHERE native_gap_json != ''),count(*) FILTER (WHERE status_code <> 0),COALESCE(MAX(`+admittedProgramExecution+`),0) FROM invocation_program_executions WHERE program_id=?`, programID).Scan(&out.CompletedEffects, &out.UncertainEffects, &out.ExecutedChildren, &out.ExecutedReads, &out.StartedChildren, &unsettled, &out.NativeGaps, &out.NonzeroExecutions, &out.HasAdmittedActivity)
+	err = tx.QueryRowContext(ctx, programCountsSQL+admittedProgramExecution+`),0) FROM invocation_program_executions WHERE program_id=?`, programID).Scan(&out.CompletedEffects, &out.UncertainEffects, &out.ExecutedChildren, &out.ExecutedReads, &out.StartedChildren, &unsettled, &out.NativeGaps, &out.NonzeroExecutions, &out.HasAdmittedActivity)
 	if err != nil {
 		return out, err
 	}
@@ -95,22 +108,22 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 	if err != nil {
 		return out, err
 	}
-	out.Effects, err = selectExecutionProjection(ctx, tx, programID, "completed", maximum)
+	out.Effects, err = selectExecutionProjection(ctx, tx, programID, "completed", maximum, includePending)
 	if err != nil {
 		return out, err
 	}
-	out.Unknown, err = selectExecutionProjection(ctx, tx, programID, "uncertain", maximum)
+	out.Unknown, err = selectExecutionProjection(ctx, tx, programID, "uncertain", maximum, includePending)
 	if err != nil {
 		return out, err
 	}
-	stopped, err := selectExecutionProjection(ctx, tx, programID, "stopped", 1)
+	stopped, err := selectExecutionProjection(ctx, tx, programID, "stopped", 1, includePending)
 	if err != nil {
 		return out, err
 	}
 	if len(stopped) > 0 {
 		out.Stopped = &stopped[0]
 	}
-	out.Nonzero, err = selectExecutionProjection(ctx, tx, programID, "nonzero", maximum)
+	out.Nonzero, err = selectExecutionProjection(ctx, tx, programID, "nonzero", maximum, includePending)
 	if err != nil {
 		return out, err
 	}
@@ -128,7 +141,7 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 		out.FreshInvocationLimitation = "outcome_requires_owner_reconciliation"
 	case !exact:
 		out.FreshInvocationLimitation = "exact_source_not_retained"
-	case out.Program.State != "rejected":
+	case out.Program.State != api.CommandProgramStateRejected:
 		out.FreshInvocationLimitation = "program_is_not_a_zero_execution_rejection"
 	default:
 		out.FreshInvocationReference = out.Program.SourceRef
@@ -136,11 +149,11 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 	return out, nil
 }
 
-func selectExecutionProjection(ctx context.Context, tx *sql.Tx, program, kind string, maximum int) ([]ExecutionProjection, error) {
+func selectExecutionProjection(ctx context.Context, tx *sql.Tx, program, kind string, maximum int, includePending bool) ([]ExecutionProjection, error) {
 	if err := validateExecutionProjectionKind(kind); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT e.ordinal,n.source_unit_id,n.start_byte,n.end_byte,n.line,n.column_number FROM invocation_program_executions e JOIN invocation_program_nodes n ON n.program_id=e.program_id AND n.node_id=e.node_id WHERE e.program_id=? AND `+executionProjectionSelection+` ORDER BY e.ordinal DESC LIMIT ?`, program, kind, kind, kind, kind, maximum)
+	rows, err := tx.QueryContext(ctx, executionProjectionSitesSQL+executionProjectionSelection+` ORDER BY e.ordinal DESC LIMIT ?`, program, kind, kind, kind, kind, maximum)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +190,7 @@ func selectExecutionProjection(ctx context.Context, tx *sql.Tx, program, kind st
 		if len(values) != 1 {
 			return nil, fmt.Errorf("selected execution disappeared")
 		}
-		if err := readExecutionOutputs(ctx, tx, program, values); err != nil {
+		if err := readExecutionOutputsWithVisibility(ctx, tx, program, values, includePending); err != nil {
 			return nil, err
 		}
 		entry.projection.Receipt = values[0]
@@ -186,7 +199,8 @@ func selectExecutionProjection(ctx context.Context, tx *sql.Tx, program, kind st
 	return out, nil
 }
 
-const executionProjectionSelection = `((?='completed' AND e.effect_certainty='completed') OR (?='uncertain' AND e.effect_certainty IN ('unknown','attempted')) OR (?='stopped' AND (e.host_stop_code<>'' OR e.stop_code<>'' OR e.state IN ('refused','failed','interrupted'))) OR (?='nonzero' AND e.status_code <> 0))`
+//go:embed execution_projection_selection.sql
+var executionProjectionSelection string
 
 func validateExecutionProjectionKind(kind string) error {
 	switch kind {
@@ -196,3 +210,9 @@ func validateExecutionProjectionKind(kind string) error {
 		return fmt.Errorf("unknown execution projection selector")
 	}
 }
+
+//go:embed program_counts.sql
+var programCountsSQL string
+
+//go:embed execution_projection_sites.sql
+var executionProjectionSitesSQL string

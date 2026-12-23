@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -139,7 +139,7 @@ print("ordinary-ok")
 	for _, tc := range managedCases {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := run(tc.code)
-			if resp.Stop == nil || resp.Stop.Code != pythonruntime.StopDatabaseProtected {
+			if resp.Stop == nil || resp.Stop.Code != policycode.PythonDatabaseProtected {
 				t.Fatalf("%s: want StopDatabaseProtected, got stop=%+v exit=%d stderr=%q", tc.name, resp.Stop, resp.ExitCode, resp.Stderr)
 			}
 		})

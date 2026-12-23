@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -24,7 +26,7 @@ import (
 // A repair reads against the persisted cycle, and an inactive cycle never stitches.
 func TestCitationRepairReadsRetainedDraftBeforeGuard(t *testing.T) {
 	const pinned = "## Recon report\n\nThe backend manages session lifecycle [missing#1]."
-	retained := activeRetained(pinned, 1, false, guidance.SynthHandleNotInLegsCode)
+	retained := activeRetained(pinned, 1, false, policycode.SynthHandleNotInLegs.String())
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Closeout: CloseoutDeps{
 			CloseoutStallState: func(_ context.Context, sessionID string) guidance.RetainedCloseout {
@@ -100,12 +102,12 @@ func TestCloseoutToolRecoveryRetiresBeforeEveryOutcome(t *testing.T) {
 					t.Fatal("tool recovery assembled an old conclusion")
 					return guidance.CoordinatorCompletionReport{}, nil
 				},
-			}, Tools: ToolsDeps{BeforeToolRun: func(context.Context, *api.Session, []api.Message, string, map[string]any) (string, bool, error) {
+			}, Tools: ToolsDeps{PolicyCode: stockPolicyCode, BeforeToolRun: func(context.Context, *api.Session, []api.Message, string, map[string]any) (string, bool, error) {
 				if retained.Active {
 					t.Fatal("admission saw active pin")
 				}
 				if outcome == "rejected" || outcome == "blocked" {
-					return "", false, guidance.NewRefusal("COMMAND_REPEAT_FAILURE", "failed prior observation")
+					return "", false, guidance.NewRefusal(policycodetest.Declare(t, "COMMAND_REPEAT_FAILURE"), "failed prior observation")
 				}
 				return "", false, nil
 			}}, Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }, CheckpointTurn: func(context.Context, string, string, store.TurnPhase, string) error {
@@ -119,11 +121,11 @@ func TestCloseoutToolRecoveryRetiresBeforeEveryOutcome(t *testing.T) {
 			}}})
 			st := &promptLoopTurnState{
 				turnBatchState:    turnBatchState{turnToolPlan: toolsurface.Compile([]string{"write"}, nil)},
-				turnStreamState:   turnStreamState{offeredToolNames: []string{"write"}},
 				turnID:            "turn",
 				attemptID:         "attempt",
 				turnCloseoutState: turnCloseoutState{closeoutRetry: closeoutRetryState{attempt: 2, documentAttempt: 1, prevKey: "old", codes: []string{"citation"}}},
 			}
+			st.stampOfferedToolNames([]tools.ToolMeta{{Name: "write"}})
 			st.reader = testCoordinatorReader(t, st.offeredToolNames...)
 			sess := &api.Session{ID: "session"}
 			for i := 0; i < 7; i++ {
@@ -177,10 +179,12 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 	defer release()
 
 	for _, repair := range []struct {
-		code, contract, offer string
+		code     policycode.Code
+		contract string
+		offer    string
 	}{
-		{code: guidance.InvestHandleNotObservedCode, contract: "Keep the answer and its valid citations", offer: "use a tool with effects"},
-		{code: guidance.ReportFenceUnreadableCode, contract: "emit only the report fence", offer: "use an offered tool"},
+		{code: policycode.InvestHandleNotObserved, contract: "Keep the answer and its valid citations", offer: "use a tool with effects"},
+		{code: policycode.ReportFenceUnreadable, contract: "emit only the report fence", offer: "use an offered tool"},
 	} {
 		for _, tc := range []struct {
 			name          string
@@ -193,21 +197,21 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 			{name: "prose only", offered: []string{"read"}, prose: true},
 			{name: "after a document repair", offered: []string{"read"}, priorDocument: true, want: true},
 		} {
-			t.Run(repair.code+"/"+tc.name, func(t *testing.T) {
+			t.Run(repair.code.String()+"/"+tc.name, func(t *testing.T) {
 				engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 				var rendered string
 				loop := NewPromptLoopForTest(PromptLoopDeps{Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }}, Closeout: CloseoutDeps{
 					HintConfig: loadCoordinatorTestHintConfig(t),
 					CloseoutStallState: func(context.Context, string) guidance.RetainedCloseout {
 						if tc.priorDocument {
-							return guidance.RetainedCloseout{Active: true, ForcedBy: []string{guidance.ReportDocumentInvalidCode}}
+							return guidance.RetainedCloseout{Active: true, ForcedBy: []string{policycode.ReportDocumentInvalid.String()}}
 						}
 						return guidance.RetainedCloseout{}
 					},
 					CloseoutTrackingDeps: CloseoutTrackingDeps{
-						RenderHostKick: func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
+						RenderRepairKick: func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
 							var err error
-							rendered, err = engine.RenderKick(ctx, reader, id, data)
+							rendered, err = engine.RenderRepairKick(ctx, reader, id, data)
 							return rendered, err
 						},
 					},

@@ -1,6 +1,8 @@
 spec_version: "1.0"
 id: COORDINATOR_SPEND_WIND_DOWN
 kind: hint
+x-paintedwolf-category: policy
+x-paintedwolf-families: [host_block]
 message: |-
   [host:coordinator-spend-soft-stop]
 

@@ -62,7 +62,7 @@ func FindOversizedChunks(messages []ContextMessage, cfg CompactionConfig, bindin
 		if m.CompactionCheckpoint || messageview.IsCompactionSummary(m.ContentParts) {
 			continue
 		}
-		if m.CompactedChunk != nil && m.CompactedChunk.CompactedTokens < m.CompactedChunk.OriginalTokens {
+		if m.CompactedChunk.Reduced() {
 			continue
 		}
 		ensureToolName(&messages[i], names)
@@ -156,7 +156,7 @@ func FindPromptTailToolChunks(messages []ContextMessage, cfg CompactionConfig, b
 		if api.MessageRole(m.Role) != api.MessageRoleTool {
 			continue
 		}
-		if m.CompactedChunk != nil && m.CompactedChunk.CompactedTokens < m.CompactedChunk.OriginalTokens {
+		if m.CompactedChunk.Reduced() {
 			continue
 		}
 		ensureToolName(&messages[i], names)
@@ -271,6 +271,8 @@ func classifyChunk(m ContextMessage) ChunkKind {
 		if tokenest.EstimateDefault(m.Content) >= DefaultCompactionConfig().ChunkTokenThreshold {
 			return ChunkKindAssistantOutput
 		}
+		return ChunkKindUnknown
+	case api.MessageRoleSystem:
 		return ChunkKindUnknown
 	default:
 		return ChunkKindUnknown
