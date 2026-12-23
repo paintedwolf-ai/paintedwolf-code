@@ -140,6 +140,11 @@ func (l *liveCountsLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTas
 	return nil, nil
 }
 
+func (l *liveCountsLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := l.Get(id)
+	return task, found, nil
+}
+
 func (l *liveCountsLedger) Get(id string) (*api.WorkerTask, bool) {
 	for i := range l.tasks {
 		if l.tasks[i].ID == id {

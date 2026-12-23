@@ -38,6 +38,17 @@ type failingLedger struct {
 	workeroutcomes.CycleLedger
 	listErr    error
 	pendingErr error
+	// failRead is the job read that fails, counted from 1; 0 fails none.
+	failRead int
+	reads    int
+}
+
+func (f *failingLedger) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	f.reads++
+	if f.reads == f.failRead {
+		return nil, false, errors.New("sqlite busy")
+	}
+	return f.CycleLedger.ReadTask(ctx, id)
 }
 
 func (f *failingLedger) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -752,5 +763,45 @@ func TestBoundedParentReadIgnoresHistoryAndUnrelatedParents(t *testing.T) {
 	}
 	if !slices.Equal(reading.PendingOverlayJobs, []string{oldOverlayJob}) {
 		t.Fatalf("older unresolved overlay = %v, want [%s]", reading.PendingOverlayJobs, oldOverlayJob)
+	}
+}
+
+// A job the reading cannot load leaves the whole reading unknown, whichever
+// read it was: absence and failure are different answers.
+func TestEveryUnreadableJobLeavesTheParentReadingUnknown(t *testing.T) {
+	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite}
+	f := newLifecycleFixture(t)
+
+	producer := f.createWorker(t, "producer", "c-prod", "implementer", "write", "")
+	producerJob := f.enqueueAndAdmit(t, producer, "job-prod", api.WorkerStatusRunning, writeScope, "wt/prod", nil)
+	dependent := f.createWorker(t, "dependent", "", "implementer", "write", "")
+	f.enqueueAndAdmit(t, dependent, "job-dep", api.WorkerStatusPending, writeScope, "wt/dep", []string{producerJob})
+	settled := f.createWorker(t, "settled", "c-set", "path-explorer", "read", "")
+	f.enqueueAndAdmit(t, settled, "job-set", api.WorkerStatusRunning, readScope, "", nil)
+	f.settleJob(t, settled, 1, "job-set", api.WorkerStatusComplete, "complete", "", "", true)
+
+	read := func(ledger *failingLedger) (workeroutcomes.ParentReading, error) {
+		return workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
+			ProjectID:            f.projectID,
+			CoordinatorSessionID: f.parentID,
+			WorkerEnabled:        true,
+			Ledger:               ledger,
+			BoundedLedger:        f.tasks.ParentReads,
+			Facts:                workeroutcomes.WorkerFactsPort{Records: f.records, Decisions: f.decisions},
+		})
+	}
+	whole := &failingLedger{CycleLedger: f.tasks}
+	reading, err := read(whole)
+	testutil.FailErr(t, "ReadParent", err)
+	if !reading.Known || whole.reads == 0 {
+		t.Fatalf("reading known=%v after %d job reads", reading.Known, whole.reads)
+	}
+	for n := 1; n <= whole.reads; n++ {
+		reading, err := read(&failingLedger{CycleLedger: f.tasks, failRead: n})
+		unknown, ok := workeroutcomes.IsReadUnknown(err)
+		if !ok || unknown.Kind != workeroutcomes.ReadUnknownReadFailed || reading.Known || reading.WholeSetWait("").Satisfied {
+			t.Errorf("job read %d of %d failed, reading = %+v, err = %v", n, whole.reads, reading, err)
+		}
 	}
 }

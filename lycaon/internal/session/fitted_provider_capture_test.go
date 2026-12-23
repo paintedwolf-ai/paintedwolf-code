@@ -152,6 +152,11 @@ func (l *fittedCycleLedger) ListPendingOutcomes(_ context.Context) ([]wire.Worke
 	return append([]wire.WorkerTask(nil), l.pending...), nil
 }
 
+func (l *fittedCycleLedger) ReadTask(_ context.Context, id string) (*wire.WorkerTask, bool, error) {
+	task, found := l.Get(id)
+	return task, found, nil
+}
+
 func (l *fittedCycleLedger) Get(id string) (*wire.WorkerTask, bool) {
 	for i := range l.tasks {
 		if l.tasks[i].ID == id {

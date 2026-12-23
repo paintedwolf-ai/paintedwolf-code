@@ -21,6 +21,11 @@ func (s stubCycleLedger) ListBySession(context.Context, string, string, ...api.W
 func (s stubCycleLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
 	return nil, nil
 }
+func (s stubCycleLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := s.Get(id)
+	return task, found, nil
+}
+
 func (s stubCycleLedger) Get(id string) (*api.WorkerTask, bool) {
 	t, ok := s.tasks[id]
 	return t, ok
