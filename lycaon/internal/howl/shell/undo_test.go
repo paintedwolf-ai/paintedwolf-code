@@ -83,6 +83,7 @@ func TestUndoAfterRename(t *testing.T) {
 	}{
 		{"BEGIN; INSERT INTO t VALUES(2); ALTER TABLE t RENAME TO u; DELETE FROM u; COMMIT;", 2},
 		{"DELETE FROM t; ALTER TABLE t RENAME TO u;", 3},
+		{"BEGIN; DELETE FROM t; INSERT INTO t VALUES(2); ALTER TABLE t RENAME TO u; DELETE FROM u; COMMIT;", 2},
 	} {
 		h := graphHost(t)
 		invoke(t, h, "seed", 0, "", mainPath, "BEGIN; CREATE TABLE t(n); INSERT INTO t VALUES(1); COMMIT;")

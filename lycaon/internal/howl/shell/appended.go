@@ -83,20 +83,11 @@ func (s *workspaceStore) remember(ctx context.Context, p *admit.Plan, w Write) e
 	for _, name := range w.Objects {
 		if _, exists := w.PriorRows[name]; !exists {
 			if w.Effects[name] == "create table" {
-				s.tx.created = maps.Clone(s.tx.created)
-				if s.tx.created == nil {
-					s.tx.created = map[string]bool{}
-				}
-				s.tx.created[name] = true
+				s.tx.cover(name)
 			}
 			continue
 		}
-		if s.tx.created[name] || s.tx.saved[name] != nil {
-			continue
-		}
-		if done, err := s.captured(ctx, name, w.Generation+1); err != nil {
-			return err
-		} else if done {
+		if s.tx.covered[name] || s.tx.saved[name] != nil {
 			continue
 		}
 		before, err := s.savedLayout(ctx, name, w.Generation+1)
@@ -113,17 +104,25 @@ func (s *workspaceStore) remember(ctx context.Context, p *admit.Plan, w Write) e
 		s.tx.saved[name] = before
 	}
 	if from, to, ok := renamedTable(p.Tokens); ok {
-		s.tx.saved, s.tx.created = maps.Clone(s.tx.saved), maps.Clone(s.tx.created)
+		s.tx.saved = maps.Clone(s.tx.saved)
 		if before := s.tx.saved[from]; before != nil {
 			delete(s.tx.saved, from)
 			s.tx.saved[to] = before
 		}
-		if s.tx.created[from] {
-			delete(s.tx.created, from)
-			s.tx.created[to] = true
+		if s.tx.covered[from] {
+			s.tx.cover(to)
 		}
 	}
 	return nil
+}
+
+// cover says that a table needs no undo copy in this transaction any more.
+func (tx *transaction) cover(name string) {
+	tx.covered = maps.Clone(tx.covered)
+	if tx.covered == nil {
+		tx.covered = map[string]bool{}
+	}
+	tx.covered[name] = true
 }
 
 func renamedTable(t []string) (from, to string, ok bool) {
@@ -161,11 +160,6 @@ func (s *workspaceStore) watchAppends(ctx context.Context) error {
 		})
 		return nil
 	})
-}
-
-func (s *workspaceStore) captured(ctx context.Context, name string, generation int64) (done bool, err error) {
-	err = s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.howl_checkpoint WHERE name=? AND generation=?)", name, generation).Scan(&done)
-	return done, err
 }
 
 // savedLayout describes a table as it is now.
@@ -279,7 +273,7 @@ func (s *workspaceStore) capture(ctx context.Context, name string, b *committed)
 		if _, err := s.c.ExecContext(ctx, "INSERT INTO main."+backupName(key)+"("+target+strings.Join(columns, ",")+") SELECT "+strings.Join(source, ",")+" FROM main."+quote(name)); err != nil {
 			return err
 		}
-		if err := s.removeAppended(ctx, key, b, current.keyPositions()); err != nil {
+		if err := s.removeAppended(ctx, key, b, current.at); err != nil {
 			return err
 		}
 		if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main."+backupName(key)).Scan(&b.Rows); err != nil {

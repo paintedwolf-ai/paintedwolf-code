@@ -166,7 +166,7 @@ func TestChatSurvivesDeathAtEveryLedgerWrite(t *testing.T) {
 	}
 	for _, mode := range []string{"unsynced", "spilled"} {
 		t.Run(mode, func(t *testing.T) {
-			leftovers, changed := 0, 0
+			leftovers := 0
 			for nth := 1; ; nth++ {
 				dir := t.TempDir()
 				out, err := childProcess(t, dir, mode, strconv.Itoa(nth)).CombinedOutput()
@@ -175,14 +175,10 @@ func TestChatSurvivesDeathAtEveryLedgerWrite(t *testing.T) {
 					t.Fatalf("write %d: %v\n%s", nth, err, out)
 				}
 				ledger := filepath.Join(dir, "bindings.sqlite")
-				died, _ := os.ReadFile(ledger)
 				if _, err := os.Lstat(ledger + "-journal"); err == nil {
 					leftovers++
 				}
 				verifyChat(t, dir, nth)
-				if after, _ := os.ReadFile(ledger); len(died) != 0 && !bytes.Equal(died, after) {
-					changed++
-				}
 				if err == nil {
 					t.Logf("%d ledger writes, %d journals left over", nth-1, leftovers)
 					break

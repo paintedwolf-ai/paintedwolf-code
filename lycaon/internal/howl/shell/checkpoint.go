@@ -28,19 +28,10 @@ func (s *workspaceStore) checkpoint(ctx context.Context, w Write) error {
 	}
 	copies := 0
 	for _, name := range w.Objects {
-		if w.PriorRows[name] == 0 || s.tx.created[name] {
+		if w.PriorRows[name] == 0 || s.tx.covered[name] {
 			continue
 		}
-		before, key := s.tx.saved[name], name
-		if before != nil {
-			key = admit.Fold(before.Table)
-		}
-		if done, err := s.captured(ctx, key, generation); err != nil {
-			return err
-		} else if done {
-			copies++
-			continue
-		}
+		before := s.tx.saved[name]
 		if before == nil {
 			var err error
 			if before, err = s.savedLayout(ctx, name, generation); err != nil {
@@ -51,6 +42,7 @@ func (s *workspaceStore) checkpoint(ctx context.Context, w Write) error {
 		if err != nil {
 			return err
 		}
+		s.tx.cover(name)
 		if saved {
 			copies++
 		}

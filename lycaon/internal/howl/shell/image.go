@@ -173,8 +173,6 @@ type stored struct {
 	key, at []int
 }
 
-func (c stored) keyPositions() []int { return c.at }
-
 // all lists every value to copy, the row id last.
 func (c stored) all() []string {
 	if c.rowid == "" {
