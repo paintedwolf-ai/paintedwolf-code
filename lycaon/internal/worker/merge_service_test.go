@@ -95,12 +95,8 @@ func (s *mergeStoreStub) SetMergeStatuses(_ context.Context, updates []worker.Me
 	return nil
 }
 
-func (s *mergeStoreStub) LaterRounds(context.Context, string) ([]string, bool, error) {
-	return nil, false, nil
-}
-
-func (s *mergeStoreStub) RejectedCheckpointAncestor(context.Context, string, string) (string, bool, error) {
-	return "", false, nil
+func (s *mergeStoreStub) WorkerBusy(context.Context, string) (bool, error) {
+	return false, nil
 }
 
 func (s *mergeStoreStub) CommitPromotion(ctx context.Context, _ string, _ string, commit worker.PromotionCommit) error {

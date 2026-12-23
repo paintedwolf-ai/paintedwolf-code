@@ -318,7 +318,8 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
 FROM workers WHERE child_session_id = ?;
 
 -- name: ListSessionWriteResults :many
--- The write jobs of one chat, with the checkpoint each settled round holds.
+-- The jobs of one chat that hold changes or may, with the checkpoint each
+-- settled round holds.
 SELECT j.id, CAST(COALESCE(j.merge_status, '') AS TEXT) AS merge_status,
        CAST(COALESCE(j.workspace_relpath, '') AS TEXT) AS workspace_relpath,
        CAST(COALESCE(j.workspace_overlay_id, '') AS TEXT) AS workspace_overlay_id,
@@ -329,7 +330,7 @@ FROM worker_jobs j
 LEFT JOIN worker_rounds r ON r.job_id = j.id
 WHERE COALESCE(j.parent_session_id, '') = CAST(sqlc.arg(session_id) AS TEXT)
   AND j.project_id = sqlc.arg(project_id)
-  AND json_extract(NULLIF(j.scope_json, ''), '$.mode') = 'write'
+  AND (COALESCE(j.merge_status, '') != '' OR json_extract(NULLIF(j.scope_json, ''), '$.mode') = 'write')
 ORDER BY j.created_at, j.id;
 
 -- name: CountWorkerLaterUnsettledRounds :one

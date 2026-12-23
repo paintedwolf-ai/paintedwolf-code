@@ -236,10 +236,8 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 		if _, err := os.Lstat(filepath.Join(fixture.source, "child.go")); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("failed promotion left child.go: %v", err)
 		}
-		for _, id := range []string{parentManifest.CheckpointID, childManifest.CheckpointID} {
-			if _, landed, err := coordinator.LoadLandingReceipt(id); err != nil || landed {
-				t.Fatalf("failed promotion left a landing for %s: landed=%v err=%v", id, landed, err)
-			}
+		if task, ok := fixture.queue.Get(parent.ID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+			t.Fatalf("failed promotion settled the parent: %+v", task)
 		}
 	}
 
@@ -274,10 +272,8 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	}
 	assertFileHolds(t, filepath.Join(fixture.source, "main.go"), "package parent\n")
 	assertFileHolds(t, filepath.Join(fixture.source, "child.go"), "package child\n")
-	for _, id := range []string{parentManifest.CheckpointID, childManifest.CheckpointID} {
-		if _, landed, err := coordinator.LoadLandingReceipt(id); err != nil || !landed {
-			t.Fatalf("no landing for %s: landed=%v err=%v", id, landed, err)
-		}
+	if task, ok := fixture.queue.Get(parent.ID); !ok || task.MergeStatus != api.WorkerMergeStatusMerged {
+		t.Fatalf("the landing left the parent it carried: %+v", task)
 	}
 	claims, err := coordinator.ListClaims()
 	testutil.FailErr(t, "claims", err)
