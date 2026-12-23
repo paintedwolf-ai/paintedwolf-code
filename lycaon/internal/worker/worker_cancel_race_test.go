@@ -1135,9 +1135,7 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 			ID: "rounds-settled-job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "rounds-idle-child",
 			AgentType: "repo-researcher", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
 			Prompt: "survey", Brief: "survey",
-		}); putErr != nil {
-		testutil.FailErr(t, "put decision", putErr)
-	}
+		}))
 		_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "rounds-admit"}, w.WorkerID, workerrecords.RoundSpec{
 			JobID: "rounds-settled-job", ExecutionTarget: "local",
 		})
