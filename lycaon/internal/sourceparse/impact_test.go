@@ -135,12 +135,12 @@ func TestChangeIdentityAcrossGrammars(t *testing.T) {
 				return
 			}
 			tc, ok := editable[lang]
-			if !ok || !strings.Contains(tc.source, "old") {
+			if !ok || !strings.Contains(tc.Source, "old") {
 				t.Fatalf("missing independent change fixture for %s", lang)
 			}
-			live := strings.ReplaceAll(tc.source, "old", "fresh")
-			c := managed(t, workspace{tc.path: live})
-			c.base = workspace{tc.path: tc.source}
+			live := strings.ReplaceAll(tc.Source, "old", "fresh")
+			c := managed(t, workspace{tc.Path: live})
+			c.base = workspace{tc.Path: tc.Source}
 			const query = `SELECT x.kind,x.match_state,x.before_id IS NOT NULL,x.after_id IS NOT NULL,
 coalesce(p.match_state,''),x.before_id IS x.after_id,coalesce(d.name,'')
 FROM changes x LEFT JOIN definitions d ON d.id=x.after_id

@@ -137,7 +137,7 @@ db.execute("UPDATE frame SET a=a*10 WHERE a=1")
 db.execute("DELETE FROM frame WHERE a=2")
 db.commit()
 db.execute("CREATE TEMP TABLE scratch(x)")
-for sql in ("DELETE FROM calls", "INSERT INTO rename_requests VALUES('s','d','n')"):
+for sql in ("DELETE FROM calls", "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('s','d','n')"):
     try:
         db.execute(sql)
         raise AssertionError(sql)

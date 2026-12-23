@@ -64,7 +64,7 @@ func TestMetadataParity(t *testing.T) {
 				testutil.FailErr(t, "scan", err)
 			}
 			actual := declaration.String
-			graph := dbName == "main" && kind == "table" && name != "custom" && name != "rename_requests" && name != "retarget_requests"
+			graph := dbName == "main" && kind == "table" && name != "custom" && name != "rename_requests" && name != "retarget_requests" && name != "apply_requests"
 			if kind == "index" {
 				pragma := "PRAGMA " + dbName + ".index_info(" + quote(name) + ")"
 				info := stockRows(t, c, pragma)

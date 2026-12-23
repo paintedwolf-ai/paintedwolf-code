@@ -366,7 +366,7 @@ func TestStagedConnectionReadsItsOwnWrites(t *testing.T) {
 	testutil.FailErr(t, "begin for select", r.BeginImplicit("SELECT 1"))
 	for q, kind := range map[string]shell.ErrorKind{
 		"DELETE FROM calls": shell.Admission,
-		"INSERT INTO rename_requests VALUES('s','d','n')": shell.Unsupported,
+		"INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('s','d','n')": shell.Admission,
 	} {
 		if _, err := run(r, q); shell.Kind(err) != kind {
 			t.Errorf("%q: %s, want %s", q, chain(err), kind)

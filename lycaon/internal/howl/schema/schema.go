@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -44,6 +45,23 @@ const (
 	Intent
 )
 
+// IntentTable declares one host-owned request table in the workspace schema.
+// All staged exclusions, provenance requirements, and schema classification
+// derive from this single typed inventory.
+type IntentTable struct {
+	Name             string
+	RequiresSnapshot bool
+}
+
+var intentTables = []IntentTable{
+	{Name: "rename_requests", RequiresSnapshot: true},
+	{Name: "retarget_requests", RequiresSnapshot: true},
+	{Name: "apply_requests", RequiresSnapshot: false},
+}
+
+// IntentTables returns a copy of the declared host-owned intent tables.
+func IntentTables() []IntentTable { return slices.Clone(intentTables) }
+
 // Fold implements SQLite's ASCII case-insensitive identifier comparison,
 // preserving all whitespace and non-ASCII bytes.
 func Fold(s string) string {
@@ -61,20 +79,28 @@ func Fold(s string) string {
 	return s
 }
 
-// intentTables is the single authoritative set of declared typed intent
-// request relations in the reference schema. Schema discovery and staged
-// change-set exclusions both derive from this owner.
-var intentTables = map[string]bool{
-	"rename_requests":   true,
-	"retarget_requests": true,
+// IsIntentTable reports whether name is a declared host-owned intent table
+// under SQLite's ASCII identifier folding (quoted whitespace preserved).
+func IsIntentTable(name string) bool {
+	folded := Fold(name)
+	for _, t := range IntentTables() {
+		if folded == t.Name {
+			return true
+		}
+	}
+	return false
 }
 
-// IsIntentTable reports whether name is a declared typed intent request
-// relation using SQLite's exact ASCII case-folding identifier rule (preserving
-// quoted whitespace so lookalikes such as " rename_requests " remain ordinary
-// tables).
-func IsIntentTable(name string) bool {
-	return intentTables[Fold(name)]
+// IntentRequiresSnapshot reports whether the named intent table requires a
+// snapshot dependency in its selection.
+func IntentRequiresSnapshot(name string) bool {
+	folded := Fold(name)
+	for _, t := range IntentTables() {
+		if folded == t.Name {
+			return t.RequiresSnapshot
+		}
+	}
+	return false
 }
 
 type Column struct {

@@ -22,7 +22,10 @@ type Databases struct {
 	Broker          shell.Broker
 	Budget          relation.Budget
 	Validate        func(context.Context) error
+	Origin          relation.Origin
 	OperationID     string
+	Previews        map[string]shell.Previews
+	Close           func()
 	AdmitWrite      func(ctx context.Context, rootName string, w shell.Write) error
 	Screen          func(string) (string, int)
 	ScreenKey       []byte

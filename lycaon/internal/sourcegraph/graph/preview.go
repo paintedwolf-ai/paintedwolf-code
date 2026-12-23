@@ -83,13 +83,22 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		return relation.Preview{}, err
 	}
 	if in.SnapshotID != s.id.SnapshotID || in.RootID != s.id.RootID {
-		return refusal("stale_snapshot")
+		var moved []string
+		if len(in.SourceDigests) > 0 && s.list(ctx) == nil {
+			moved = movedSourcePaths(in.SourceDigests, s.inventory)
+		}
+		return relation.Preview{Reason: "stale_snapshot", MovedSources: moved}, nil
 	}
 	if in.PlanID == "" || in.OperationID == "" || (in.Rename != nil) == (len(in.Retarget) > 0) || len(in.Retarget) > 4096 {
 		return refusal("invalid_selection")
 	}
 	if err := s.list(ctx); err != nil {
 		return relation.Preview{}, err
+	}
+	if len(in.SourceDigests) > 0 {
+		if moved := movedSourcePaths(in.SourceDigests, s.inventory); len(moved) > 0 {
+			return relation.Preview{Reason: "stale_source", MovedSources: moved}, nil
+		}
 	}
 	if s.partial {
 		return refusal("incomplete_inventory")
@@ -276,4 +285,18 @@ func (q *selection) preserved(after *selection) bool {
 		}
 	}
 	return true
+}
+
+func movedSourcePaths(pinned map[string]string, inventory []File) []string {
+	current := make(map[string]string, len(inventory))
+	for _, f := range inventory {
+		current[f.Path] = f.Digest
+	}
+	var moved []string
+	for _, path := range slices.Sorted(maps.Keys(pinned)) {
+		if want := pinned[path]; want == "" || current[path] != want {
+			moved = append(moved, path)
+		}
+	}
+	return moved
 }

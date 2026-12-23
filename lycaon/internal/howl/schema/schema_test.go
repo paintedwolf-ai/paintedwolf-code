@@ -29,25 +29,46 @@ func TestManifest(t *testing.T) {
 			}
 		}
 	}
-	for name, kind := range map[string]Kind{"calls": Graph, "dependencies": View, "base_calls": Graph, "catalog.investigations": Catalog, "rename_requests": Intent, "retarget_requests": Intent} {
+	for name, kind := range map[string]Kind{"calls": Graph, "dependencies": View, "base_calls": Graph, "catalog.investigations": Catalog} {
 		if names[name].Kind != kind {
 			t.Errorf("wrong ownership for %s", name)
 		}
 	}
-	for _, o := range objects {
-		if o.Kind == Intent && (!IsIntentTable(o.Name) || !IsIntentTable(strings.ToUpper(o.Name))) {
-			t.Errorf("declared intent table %s missing or misclassified", o.Name)
+	declared := IntentTables()
+	if len(declared) == 0 {
+		t.Fatal("IntentTables must not be empty")
+	}
+	declaredSet := map[string]IntentTable{}
+	for _, intent := range declared {
+		declaredSet[intent.Name] = intent
+		if names[intent.Name].Kind != Intent {
+			t.Errorf("declared intent %s not classified as Intent (got %v)", intent.Name, names[intent.Name].Kind)
 		}
+		if !IsIntentTable(intent.Name) || !IsIntentTable(strings.ToUpper(intent.Name)) {
+			t.Errorf("IsIntentTable(%q) = false", intent.Name)
+		}
+		if IntentRequiresSnapshot(intent.Name) != intent.RequiresSnapshot {
+			t.Errorf("IntentRequiresSnapshot(%q) mismatch", intent.Name)
+		}
+	}
+	for _, o := range objects {
 		if o.Kind == Intent {
-			for _, lookalike := range []string{" " + o.Name, o.Name + " ", " " + o.Name + " ", "\t" + o.Name} {
-				if IsIntentTable(lookalike) {
-					t.Errorf("quoted whitespace lookalike %q misclassified as intent", lookalike)
-				}
+			if _, ok := declaredSet[o.Name]; !ok {
+				t.Errorf("schema Intent object %s missing from IntentTables", o.Name)
 			}
 		}
 	}
-	if IsIntentTable("calls") || IsIntentTable("items") {
-		t.Errorf("ordinary or graph table misclassified as intent")
+	for _, lookalike := range []string{"notes", " rename_requests ", "rename_requests ", " apply_requests", "rename_reque\u017fts", "apply_reque\u017fts"} {
+		if IsIntentTable(lookalike) || IntentRequiresSnapshot(lookalike) {
+			t.Errorf("non-intent identifier %q must not classify as an intent table", lookalike)
+		}
+	}
+	if Fold("RENAME_REQUESTS") != "rename_requests" || Fold(" rename_requests ") != " rename_requests " || Fold("rename_reque\u017fts") != "rename_reque\u017fts" {
+		t.Error("Fold must apply SQLite ASCII-only folding preserving whitespace and non-ASCII runes")
+	}
+	declared[0].Name = "mutated"
+	if IntentTables()[0].Name == "mutated" {
+		t.Error("IntentTables mutation escaped caller")
 	}
 	objects[0].Columns[0].Name = "edited"
 	again, err := Objects()
