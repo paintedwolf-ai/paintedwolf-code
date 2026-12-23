@@ -266,6 +266,10 @@ func taskEnqueueOutput(ctx context.Context, tctx tools.ToolContext, scope projec
 	if reviewedStoppedWorker != "" {
 		out["reviewed_worker"] = reviewedStoppedWorker
 		out["worker_stopped_with_work_left"] = true
+		// A review only reads, so the linked checkout note never applies beside this one.
+		if note := guidance.WorkersStoppedWithWorkLeft(ctx, reviewedStoppedWorker); note != "" {
+			out["guidance"] = note
+		}
 	}
 	if task.EffectiveScope().IsWrite() {
 		out["workspace_kind"] = "private_snapshot"

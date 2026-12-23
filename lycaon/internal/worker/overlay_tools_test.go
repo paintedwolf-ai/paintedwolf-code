@@ -100,6 +100,25 @@ func TestFormatOverlayPromoteHostContentRecipientAuthority(t *testing.T) {
 	}
 }
 
+// The receipt for a result whose worker stopped with work left names the
+// worker after its payload; any other receipt says nothing more.
+func TestOverlayReceiptSaysWhenItsWorkerStoppedWithWorkLeft(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	t.Cleanup(func() { guidance.SetGuidanceRenderer(nil) })
+
+	out := api.WorkerMergeResult{JobID: "job-a", ResultHandle: "result-a", Status: api.WorkerMergeStatusMerged}
+	for _, stopped := range []bool{false, true} {
+		content, err := formatOverlayPromoteHostContent(t.Context(), "result-a", out, "impl-1", stopped, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, after, _ := strings.Cut(content, "\n")
+		if strings.Contains(after, "impl-1") != stopped {
+			t.Fatalf("stopped=%v leaves %q after the receipt", stopped, after)
+		}
+	}
+}
+
 // lookupLimitedQueue serves its task for the first reads only, so a job can
 // vanish between the lookup that picks the promote lock and the reread under it.
 type lookupLimitedQueue struct {

@@ -300,6 +300,7 @@ func formatOverlayPromoteHostContent(ctx context.Context, overlayID string, out 
 	if stoppedWithWorkLeft {
 		projected.Worker = stoppedWorker
 		projected.WorkerStoppedWithWorkLeft = true
+		banners += "\n" + guidance.WorkersStoppedWithWorkLeft(ctx, stoppedWorker)
 	}
 	content, err := projectcontrol.FormatOverlayHostToolContent(hostmarker.OverlayPromoteEventPrefix, projected, banners)
 	if err != nil {
@@ -318,6 +319,9 @@ func formatOverlayRejectHostContent(ctx context.Context, overlayID string, out a
 	banners, err := guidance.RenderOverlayParentRejectedBanners(ctx, overlayID, out.Orphaned)
 	if err != nil {
 		return "", err
+	}
+	if out.WorkerStoppedWithWorkLeft {
+		banners += "\n" + guidance.WorkersStoppedWithWorkLeft(ctx, out.Worker)
 	}
 	content, err := projectcontrol.FormatOverlayHostToolContent(hostmarker.OverlayRejectEventPrefix, out, banners)
 	if err != nil {

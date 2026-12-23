@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -254,6 +255,9 @@ func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if workerName, stopped, _ := deps.Ops.Reader.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), handle); stopped {
 			payload["worker"] = workerName
 			payload["worker_stopped_with_work_left"] = true
+			if note := guidance.WorkersStoppedWithWorkLeft(ctx, workerName); note != "" {
+				payload["guidance"] = note
+			}
 		}
 		raw, err := json.Marshal(payload)
 		return string(raw), err

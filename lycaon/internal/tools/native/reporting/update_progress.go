@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -86,6 +87,9 @@ func ProgressHandler(store progress.Store, scopeKey ProgressScopeKey, reconcilia
 		}
 		if len(result.StoppedWithWorkLeft) > 0 {
 			payload["workers_stopped_with_work_left"] = result.StoppedWithWorkLeft
+			if note := guidance.WorkersStoppedWithWorkLeft(ctx, result.StoppedWithWorkLeft...); note != "" {
+				payload["guidance"] = note
+			}
 		}
 		raw, _ := literaljson.Marshal(payload)
 		return string(raw), nil
