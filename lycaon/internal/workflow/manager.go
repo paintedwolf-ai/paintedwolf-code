@@ -135,11 +135,11 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	manager.Phases.Feedback = manager.Feedback
 	entries.Blueprints = manager.Blueprints
 
-	manager.Policy = &workflowruntime.SessionPolicy{Runs: store.Runs, Resolver: &manager.Resolver, Sessions: sessions.Sessions, Registry: nil, Gates: gates, Approvals: manager.Approvals}
+	manager.Policy = &workflowruntime.SessionPolicy{Runs: store.Runs, Resolver: &manager.Resolver, Sessions: sessions.Sessions, Checks: manager.Phases, Gates: gates, Approvals: manager.Approvals}
 	if sessions.Sessions != nil {
 		manager.Policy.ResolveEffectiveMode = sessions.Sessions.ResolveEffectiveMode
 	}
-	manager.Snapshots = &workflowruntime.Snapshots{Sessions: sessions.Sessions, Registry: nil, Approvals: manager.Approvals, Coverage: manager.Coverage, Verdicts: manager.Verdicts}
+	manager.Snapshots = &workflowruntime.Snapshots{Sessions: sessions.Sessions, Checks: manager.Phases, Approvals: manager.Approvals, Coverage: manager.Coverage, Verdicts: manager.Verdicts}
 	manager.Presentation = &workflowpresentation.Runs{Reader: store.Runs, Resolver: &manager.Resolver, Asks: manager.Asks, Scaffold: scaffold, Obligations: manager.Obligations, Choices: manager.Phases, Approvals: manager.Approvals}
 	manager.Fanout.Policy = manager.Policy
 	manager.Publication.Projector = manager.Presentation
@@ -171,8 +171,6 @@ func (m *RunManager) SetConditionRegistry(reg *conditions.ConditionRegistry) {
 	if m == nil {
 		return
 	}
-	m.Policy.Registry = reg
-	m.Snapshots.Registry = reg
 	m.Phases.Registry = reg
 	m.Approvals.Registry = reg
 	m.Children.Registry = reg

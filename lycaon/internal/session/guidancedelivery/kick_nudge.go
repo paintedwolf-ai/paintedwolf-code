@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -420,7 +421,12 @@ func (m *Service) WorkflowObligationsOpen(ctx context.Context, sessionID string)
 	if err != nil {
 		return false
 	}
-	return len(unsatisfiedFrameGateLeaves(frame)) > 0
+	for _, row := range frame.Runtime.Phases {
+		if row.ID == strings.TrimSpace(frame.RunContext.CurrentPhase) {
+			return slices.ContainsFunc(row.Gates, inject.WorkflowGateState.Blocks)
+		}
+	}
+	return len(frame.RunContext.FailedLeaves) > 0
 }
 
 // Persisted failed leaves cover phases without runtime gate rows.

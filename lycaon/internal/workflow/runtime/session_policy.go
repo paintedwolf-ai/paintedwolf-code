@@ -9,12 +9,12 @@ import (
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/spawn"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -158,39 +158,17 @@ func (m *SessionPolicy) ActivePhaseGuardState(ctx context.Context, sessionID str
 	if !currentOK || !current.HasOnEnterObligations() {
 		return state
 	}
-	kinds := make([]string, 0, len(current.OnEnter.Obligations))
-	for _, ob := range current.OnEnter.Obligations {
-		kinds = append(kinds, ob.Kind)
-	}
-	vars, err := m.Runs.GetScaffoldVars(ctx, active.ID)
+	checks, err := m.Checks.ObligationChecks(ctx, active)
 	if err != nil {
-		state.PhaseObligationPending = true
-		state.PendingObligationKinds = kinds
 		return state
 	}
-	// Check only obligation gates.
-	ec := conditions.EvalContextFromRun(ctx, m.sessionForRun(ctx, active), active, vars)
-	var pending []string
-	for _, kind := range kinds {
-		settled, evalErr := m.Registry.Evaluate(workflowdef.ObligationGateLeaf(kind), ec)
-		if evalErr != nil || !settled {
-			pending = append(pending, kind)
+	for _, check := range checks {
+		if check.State != workflowphases.CheckMet && check.Subject != workflowphases.TopologyObligation {
+			state.PhaseObligationPending = true
+			state.PendingObligationKinds = append(state.PendingObligationKinds, check.Subject)
 		}
 	}
-	state.PhaseObligationPending = len(pending) > 0
-	state.PendingObligationKinds = pending
 	return state
-}
-
-func (m *SessionPolicy) sessionForRun(ctx context.Context, run *api.WorkflowRun) *api.Session {
-	if m == nil || m.Sessions == nil || run == nil {
-		return nil
-	}
-	sess, err := m.Sessions.Get(ctx, run.SessionID)
-	if err != nil {
-		return nil
-	}
-	return sess
 }
 
 // ActiveReviewVerdictPending reports an unsatisfied review-loop evidence gate.
@@ -318,7 +296,7 @@ type SessionPolicy struct {
 	Runs                 runstate.RunsRepository
 	Resolver             *workflowcatalog.Resolver
 	Sessions             Sessions
-	Registry             *conditions.ConditionRegistry
+	Checks               PhaseChecks
 	Gates                workflowgates.GateEvaluator
 	Approvals            ApprovalState
 }
