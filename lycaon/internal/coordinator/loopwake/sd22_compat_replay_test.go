@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -126,7 +127,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s01") })
 		deps := busyWaitLoopDeps()
-		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
+		deps.ParentWorkerReading = idleParentReading
 		deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(1))
 		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
@@ -142,7 +143,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s02") })
 		deps := busyWaitLoopDeps()
-		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
+		deps.ParentWorkerReading = idleParentReading
 		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 			run:  &api.WorkflowRun{ID: "run-02", Status: api.WorkflowRunStatusRunning},
 			vars: map[string]any{"user_feedback": map[string]any{"phase-1": map[string]any{"pending": true}}},
@@ -161,7 +162,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s03") })
 		deps := busyWaitLoopDeps()
-		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
+		deps.ParentWorkerReading = idleParentReading
 		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 			run: &api.WorkflowRun{ID: "run-03", Status: api.WorkflowRunStatusRunning},
 			vars: map[string]any{
@@ -228,7 +229,12 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s06") })
 		deps := busyWaitLoopDeps()
 		workerIdle := false
-		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return workerIdle, nil }
+		deps.ParentWorkerReading = func(ctx context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
+			if workerIdle {
+				return idleParentReading(ctx, sess)
+			}
+			return busyParentReading(ctx, sess)
+		}
 		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s06", map[string]any{
@@ -313,7 +319,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s10") })
 		deps := busyWaitLoopDeps()
-		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
+		deps.ParentWorkerReading = idleParentReading
 		deps.ScanCycleOpen = func(context.Context, string) bool { return true }
 		rec := attachRecorder(&deps)
 		owed := trackOwed(&deps)
@@ -337,7 +343,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s11") })
 		deps := busyWaitLoopDeps()
-		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
+		deps.ParentWorkerReading = idleParentReading
 		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s11", map[string]any{
@@ -377,7 +383,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s13") })
 		deps := busyWaitLoopDeps()
-		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
+		deps.ParentWorkerReading = idleParentReading
 		deps.ProcessState = func(string, string) (bool, bool) { return true, true }
 		deps.ProcessRunning = func(string, []string) bool { return true }
 		rec := attachRecorder(&deps)

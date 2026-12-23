@@ -16,6 +16,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -155,8 +156,11 @@ func restartOn(t *testing.T, store *awaitstore.Store, host *restoredHost, sessio
 		return &api.Session{ID: id, Status: api.SessionStatusIdle}, nil
 	}
 	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
-	deps.WorkerCycleIdle = func(_ context.Context, sess *api.Session, _ string) (bool, error) {
-		return host.read(host.idle, sess.ID), nil
+	deps.ParentWorkerReading = func(ctx context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
+		if host.read(host.idle, sess.ID) {
+			return idleParentReading(ctx, sess)
+		}
+		return busyParentReading(ctx, sess)
 	}
 	deps.HostWakeOverlayPromoteDue = func(_ context.Context, id string) bool { return host.read(host.overlay, id) }
 	deps.ScanCycleOpen = func(context.Context, string) bool { return true }

@@ -355,7 +355,7 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	testutil.FailErr(t, "call reserved name", err)
 	var nameOut command.ProgramOutcome
 	testutil.FailErr(t, "decode reserved name", json.Unmarshal([]byte(rawName), &nameOut))
-	if nameOut.Status == 0 || nameOut.Refusal == nil || nameOut.Refusal.Code != DatabaseStoppedCode || nameOut.Refusal.Details["records_reserved_name"] != "tasks" {
+	if nameOut.Status == 0 || nameOut.Refusal == nil || nameOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || nameOut.Refusal.Details["records_reserved_name"] != "tasks" {
 		t.Fatalf("reserved name: outcome=%+v refusal=%+v", nameOut, nameOut.Refusal)
 	}
 	// Live recovery on records.db persistent DDL under a writable profile.
