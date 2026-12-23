@@ -141,7 +141,6 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
 	commands.SetPortablePython(py)
 	commands.setProgramExecutor(f.Runtime.Executor)
-	service.BindDatabasePython(py.WorkspaceAvailable, tcService.DatabasePythonReady)
 	f.Runtime.PortablePython = runner
 	testutil.FailErr(t, "register python", f.Runtime.Registry.Register("python", runner.Run))
 
