@@ -3,8 +3,6 @@ package toolhost
 import (
 	"context"
 	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -119,20 +117,13 @@ func databaseGuestStop(err error) *toolrejection.ToolReject {
 }
 
 // databaseGuestRefusal is the token a guest exception carries: the database
-// stop's code and its classification facts, never a bare kind word.
+// stop's code and, where its policy explains one, the reason.
 func databaseGuestRefusal(err error) string {
 	stop := databaseGuestStop(err)
-	var flags []string
-	for key, value := range stop.Data {
-		if value == true {
-			flags = append(flags, key)
-		}
+	if reason, ok := stop.Data["database_reason"].(string); ok {
+		return stop.Code.String() + ": " + reason
 	}
-	if len(flags) == 0 {
-		return stop.Code.String()
-	}
-	slices.Sort(flags)
-	return stop.Code.String() + ": " + strings.Join(flags, " ")
+	return stop.Code.String()
 }
 
 // pythonRecordsStop builds the same DatabaseStop and live DatabaseRecovery

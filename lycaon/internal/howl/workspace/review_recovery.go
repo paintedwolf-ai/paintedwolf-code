@@ -1,6 +1,10 @@
 package workspace
 
-import "context"
+import (
+	"context"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+)
 
 // ObservePublication asks the original source owner about a durable operation.
 // Unresolved evidence is distinct from an observed non-publication.
@@ -29,14 +33,14 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 	}
 	from := item.State
 	switch from {
-	case "applied", "failed":
+	case ReviewApplied, ReviewFailed:
 		return item, nil
-	case "applying", "partial":
-	default:
+	}
+	if !from.Offers(ActionReconcile) {
 		return Review{}, ErrStale
 	}
 	// A publisher must persist all operation references before its first effect.
-	item.State, item.Reason = "failed", "no_publication"
+	item.State, item.Reason = ReviewFailed, relation.ReasonNoPublication
 	if len(item.JournalIDs) > 0 {
 		if len(item.JournalIDs) != len(item.Bases) {
 			return Review{}, unreadable("invalid publication references")
@@ -57,9 +61,9 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 		}
 		switch {
 		case commits == len(item.Bases):
-			item.State, item.Reason = "applied", ""
+			item.State, item.Reason = ReviewApplied, ""
 		case unresolved || commits > 0:
-			item.State, item.Reason = "partial", "inspect_source_ledger"
+			item.State, item.Reason = ReviewPartial, relation.ReasonInspectSourceLedger
 		}
 	}
 	if err := r.save(ctx, item, from); err != nil {

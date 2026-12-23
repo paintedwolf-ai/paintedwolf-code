@@ -71,7 +71,7 @@ func selectNodes(a *analysis) *selection {
 
 func (b binding) location() location { return location{b.doc.unit.file.Path, b.index} }
 
-func refusal(reason string) (relation.Preview, error) { return relation.Preview{Reason: reason}, nil }
+func refusal(reason relation.ReviewReason) (relation.Preview, error) { return relation.Preview{Reason: reason}, nil }
 
 // Preview reads a pinned source and verifies a private overlay. No step opens
 // an editor or publishes a file. The review owner must obtain its own bases.
@@ -83,16 +83,16 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		return relation.Preview{}, err
 	}
 	if in.SnapshotID != s.id.SnapshotID || in.RootID != s.id.RootID {
-		return refusal("stale_snapshot")
+		return refusal(relation.ReasonStaleSnapshot)
 	}
 	if in.PlanID == "" || in.OperationID == "" || (in.Rename != nil) == (len(in.Retarget) > 0) || len(in.Retarget) > 4096 {
-		return refusal("invalid_selection")
+		return refusal(relation.ReasonInvalidSelection)
 	}
 	if err := s.list(ctx); err != nil {
 		return relation.Preview{}, err
 	}
 	if s.partial {
-		return refusal("incomplete_inventory")
+		return refusal(relation.ReasonIncompleteInventory)
 	}
 	before := NewSourceWithBudget(s.cache, overlay{View: s.view, files: s.inventory}, s.parser, s.transient)
 	defer func() { _ = before.Close() }()
@@ -113,34 +113,34 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	var scoped location
 	if !before.live.editable() {
 		if in.Rename == nil {
-			return refusal("incomplete_source")
+			return refusal(relation.ReasonIncompleteSource)
 		}
 		target := q.defs[in.Rename.DefinitionID]
 		if !q.privateTarget(before.live, target) {
-			return refusal("incomplete_source")
+			return refusal(relation.ReasonIncompleteSource)
 		}
 		scoped = target.location()
 	}
 	if in.Rename != nil {
 		if !q.rename(before.live, *in.Rename) {
-			return refusal("unsafe_rename")
+			return refusal(relation.ReasonUnsafeRename)
 		}
 	} else {
 		for _, request := range in.Retarget {
 			if !q.retarget(request) {
-				return refusal("unsafe_retarget")
+				return refusal(relation.ReasonUnsafeRetarget)
 			}
 		}
 	}
 	if len(q.hunks) == 0 || len(q.hunks) > 4096 {
-		return refusal("invalid_edits")
+		return refusal(relation.ReasonInvalidEdits)
 	}
 	slices.SortFunc(q.hunks, func(a, b relation.Hunk) int {
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Start, b.Start))
 	})
 	staged := overlay{View: s.view, files: slices.Clone(before.inventory), content: map[string]string{}}
 	if !staged.apply(before.live, q.hunks) {
-		return refusal("overlapping_or_stale")
+		return refusal(relation.ReasonOverlappingOrStale)
 	}
 	after := NewSourceWithBudget(s.cache, staged, s.parser, s.transient)
 	defer func() { _ = after.Close() }()
@@ -152,16 +152,16 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	}
 	checked := selectNodes(after.live)
 	if !q.preserved(checked) {
-		return refusal("binding_changed")
+		return refusal(relation.ReasonBindingChanged)
 	}
 	if scoped.path != "" {
 		d := checked.docs[scoped.path]
 		target := d.definitions[scoped.index]
 		if target.name != in.Rename.NewName || !checked.privateTarget(after.live, target) {
-			return refusal("incomplete_recheck")
+			return refusal(relation.ReasonIncompleteRecheck)
 		}
 	} else if !after.live.editable() {
-		return refusal("incomplete_recheck")
+		return refusal(relation.ReasonIncompleteRecheck)
 	}
 	digest := sha256.New()
 	enc := json.NewEncoder(digest)

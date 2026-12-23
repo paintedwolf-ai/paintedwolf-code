@@ -155,6 +155,7 @@ func buildHostBindingRegistrations(
 		regs = appendDeclaredFactRegistrations(regs, env, socketReferenceRegistrations())
 		regs = appendDeclaredFactRegistrations(regs, env, diagnosticKnowledgeRegistrations())
 		regs = appendDeclaredFactRegistrations(regs, env, []BindingRegistration{nextStepsRegistration()})
+		regs = appendDeclaredFactRegistrations(regs, env, reasonWordsRegistrations())
 		regs = appendDeclaredFactRegistrations(regs, env, recoveryToolsDomainRegistrations())
 		regs = appendDeclaredFactRegistrations(regs, env, diagnosticProjectionRegistrations(decl, env))
 	}

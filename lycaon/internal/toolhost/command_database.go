@@ -235,9 +235,6 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					}
 					reason := shell.Kind(err)
 					cause := DatabaseStop(reason, err, result)
-					if reason == shell.ReviewDenied && gate.Challenged() {
-						cause.Data["database_review"] = true
-					}
 					// Recovery is attached only where it cannot replay or extend an
 					// earlier committed write: either the stop kind's recovery is safe
 					// after commits, or the invocation is standalone, complete, and has

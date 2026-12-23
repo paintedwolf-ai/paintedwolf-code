@@ -350,7 +350,7 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	testutil.FailErr(t, "call missing table", err)
 	var missOut command.ProgramOutcome
 	testutil.FailErr(t, "decode missing table", json.Unmarshal([]byte(rawMiss), &missOut))
-	if missOut.Status == 0 || missOut.CompletedEffects != 0 || missOut.Refusal == nil || missOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || missOut.Refusal.Details["database_kind"] != string(shell.UnknownObject) || len(*observed) != 1 || len((*observed)[0].Calls) != 1 {
+	if missOut.Status == 0 || missOut.CompletedEffects != 0 || missOut.Refusal == nil || missOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || missOut.Refusal.Details["database_reason"] != string(shell.UnknownObject) || len(*observed) != 1 || len((*observed)[0].Calls) != 1 {
 		t.Fatalf("root live recovery: outcome=%+v refusal=%+v observed=%+v", missOut, missOut.Refusal, *observed)
 	}
 	recoveryCmd, _ := (*observed)[0].Calls[0].Args["command"].(string)

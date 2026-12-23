@@ -90,7 +90,8 @@ by the same definition.
 
 ## Tool schemas
 
-`tool_schemas:` lists pack tool schemas. The flow sequence on a line marked
+`tool_schemas:` lists the pack documents that repeat the values: tool schemas,
+and policies with a [table of reasons](../../agent-tool-feedback.md#reasons). The flow sequence on a line marked
 `# codegen:<Enum>` or `# codegen:<Enum>.<group>` is rewritten to the current
 values in declaration order.
 
@@ -107,7 +108,8 @@ requires production decisions on such a value to read it through `Effective()`.
 
 A vocabulary that is stored but not on the wire sets `go_package:` to the
 directory of the package that uses it. Its Go goes there, and it renders no
-OpenAPI schema unless it sets `openapi: true`. `go_type:` renames its Go type and
+OpenAPI schema unless it sets `openapi: true`. `go_type:` renames its Go type,
+`go_const_prefix: ""` names its constants by value alone and
 `go_untyped: true` emits plain string constants. A value a published build wrote
 but nothing writes now is `retired: true`: it stays in full lists and
 `All<Enum>Values` so stored rows remain readable, while groups, value regions,

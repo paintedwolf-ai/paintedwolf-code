@@ -40,14 +40,14 @@ func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.B
 			}
 			bases, err := revisions.DatabaseBases(ctx, tc, entry, preview)
 			if err != nil {
-				reason := "destination_unavailable"
+				reason := relation.ReasonDestinationUnavailable
 				switch {
 				case errors.Is(err, native.ErrDatabaseDestinationScope):
-					reason = "destination_scope"
+					reason = relation.ReasonDestinationScope
 				case errors.Is(err, native.ErrDatabaseDestinationCapture):
-					reason = "destination_revision_unavailable"
+					reason = relation.ReasonDestinationRevisionUnavailable
 				case errors.Is(err, workspace.ErrStale):
-					reason = "destination_changed"
+					reason = relation.ReasonDestinationChanged
 				}
 				return relation.Preview{Reason: reason}, nil, nil
 			}

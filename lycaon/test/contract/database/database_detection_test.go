@@ -254,7 +254,7 @@ func runDatabaseRecovery(t *testing.T, ctx context.Context, f *databaseFixture, 
 		testutil.FailErr(t, "settle failed query", err)
 		var out command.ProgramOutcome
 		testutil.FailErr(t, "decode disposition", json.Unmarshal([]byte(raw), &out))
-		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != policycode.CommandDatabaseStopped.String() || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["database_kind"] != string(tc.kind) || out.Refusal.Feedback == "" || len(*observations) != 1 {
+		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != policycode.CommandDatabaseStopped.String() || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["database_reason"] != string(tc.kind) || out.Refusal.Feedback == "" || len(*observations) != 1 {
 			t.Fatalf("%s: outcome=%+v rejection=%+v observations=%v", tc.script, out, out.Refusal, *observations)
 		}
 		// The effects sentence is chosen from these ledger facts, never from
