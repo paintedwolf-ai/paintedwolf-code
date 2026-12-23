@@ -289,19 +289,19 @@ func TestEveryOutcomeAndRequirementStateIsReachedOrReserved(t *testing.T) {
 	runEveryTransition(t, store)
 	readers := coordinatorReaders(store)
 	reached := map[string]bool{}
-	tasks, err := readers.Tasks(t.Context(), recordrelations.Request{})
+	tasks, _, err := readers.Tasks(t.Context(), recordrelations.Request{})
 	testutil.FailErr(t, "read tasks", err)
 	for _, task := range tasks {
 		if task.Outcome != nil {
 			reached[*task.Outcome] = true
 		}
 	}
-	requirements, err := readers.Requirements(t.Context(), recordrelations.Request{})
+	requirements, _, err := readers.Requirements(t.Context(), recordrelations.Request{})
 	testutil.FailErr(t, "read requirements", err)
 	for _, req := range requirements {
 		reached[req.State] = true
 	}
-	events, err := readers.Events(t.Context(), recordrelations.Request{})
+	events, _, err := readers.Events(t.Context(), recordrelations.Request{})
 	testutil.FailErr(t, "read events", err)
 	for _, ev := range events {
 		if ev.RequirementState != nil {
@@ -373,13 +373,13 @@ func TestStoppedRoundsWithKeptChangesOpenAReadablePromotion(t *testing.T) {
 	}
 
 	readers := coordinatorReaders(store)
-	events, err := readers.Events(ctx, recordrelations.Request{Equal: map[string]any{"kind": "promotion_opened"}})
+	events, _, err := readers.Events(ctx, recordrelations.Request{Equal: map[string]any{"kind": "promotion_opened"}})
 	testutil.FailErr(t, "read promotions opened", err)
 	if len(events) != 2 {
 		t.Fatalf("promotions opened = %+v, want one for each stopped round", events)
 	}
 	for _, ev := range events {
-		reqs, err := readers.Requirements(ctx, recordrelations.Request{Equal: map[string]any{"id": *ev.RequirementId}})
+		reqs, _, err := readers.Requirements(ctx, recordrelations.Request{Equal: map[string]any{"id": *ev.RequirementId}})
 		testutil.FailErr(t, "read requirement "+*ev.RequirementId, err)
 		if len(reqs) != 1 || reqs[0].State != string(questionledgers.ReqOpen) {
 			t.Fatalf("requirement %s = %+v, want open", *ev.RequirementId, reqs)
@@ -457,12 +457,12 @@ func TestLateJoinedScanCompletionFallsInsideItsBounds(t *testing.T) {
 
 func assertScanFinishedWithinItsBounds(t *testing.T, readers *recordrelations.Readers, id string, outcome questionledgers.TaskOutcome) {
 	t.Helper()
-	tasks, err := readers.Tasks(t.Context(), recordrelations.Request{Equal: map[string]any{"id": id}})
+	tasks, _, err := readers.Tasks(t.Context(), recordrelations.Request{Equal: map[string]any{"id": id}})
 	testutil.FailErr(t, "read task "+id, err)
 	if len(tasks) != 1 || tasks[0].Outcome == nil || *tasks[0].Outcome != string(outcome) || tasks[0].SettledSeq == nil {
 		t.Fatalf("task %s = %+v, want settled %s", id, tasks, outcome)
 	}
-	events, err := readers.Events(t.Context(), recordrelations.Request{})
+	events, _, err := readers.Events(t.Context(), recordrelations.Request{})
 	testutil.FailErr(t, "read events of "+id, err)
 	events = slices.DeleteFunc(events, func(ev recordrelations.EventsRow) bool { return ev.TaskId == nil || *ev.TaskId != id })
 	if len(events) != 1 || tasks[0].StartedSeq == nil || events[0].Seq <= *tasks[0].StartedSeq || events[0].Seq > *tasks[0].SettledSeq {
