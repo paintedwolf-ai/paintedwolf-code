@@ -2,7 +2,6 @@ package sourcenav
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -179,7 +178,6 @@ func evaluateAreaContext(
 				Manifest:             manifest,
 				Language:             best.language,
 				TargetNames:          best.declaredCallables,
-				Role:                 navcapture.ReachRoleCall,
 				ExcludeRootID:        best.key.rootID,
 				ExcludeSubtree:       best.key.dir,
 				ExcludedDeclarations: best.declarationCounts(&in.Observation),
@@ -223,7 +221,6 @@ func evaluateAreaContext(
 		Summary:          summary,
 		Pointer:          view.Path,
 		Path:             best.key.dir,
-		DedupKey:         fmt.Sprintf("%s|%s|%s", best.key.rootID, best.key.viewID, best.key.dir),
 		DistinctFiles:    reachRes.DistinctFiles,
 		DistinctSites:    reachRes.DistinctSites,
 		CoverageComplete: reachRes.Coverage.Complete,

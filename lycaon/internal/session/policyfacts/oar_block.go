@@ -217,10 +217,12 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveConfine(gc, raised.Confine)
 	if paths, complete := m.optionalReads.observe(sess.ID, raised); len(paths) > 0 {
 		gc.Refusals.OptionalReadPaths = paths
-		data := map[string]any{"paths": paths}
-		if !complete {
-			data["optional_read_paths_complete"] = false
+		total := guidance.UnknownListTotal
+		if complete {
+			total = len(paths)
 		}
+		data := map[string]any{}
+		guidance.StateList(data, "paths", paths, total)
 		gc.PutRejectData(policycode.OptionalProtectedReadWithheld.String(), data)
 		defer func() {
 			if !facts.HasCode(policycode.OptionalProtectedReadWithheld) {

@@ -2,8 +2,6 @@ package sourcenav_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
 	"testing"
@@ -37,7 +35,7 @@ func TestNoteFollowsFromFactsNotFromSpeed(t *testing.T) {
 						if !fast.HasNote() || (fast.Note.Pointer != "") != published || fast.Note.DistinctSites != 1 || fast.Note.DistinctFiles != 1 {
 							t.Fatalf("fast note: %+v", fast.Note)
 						}
-						if len(fast.Note.Summary) > sourcenav.MaxNoteBytes || !published && strings.Contains(fast.Note.Summary, "caller/use.go") {
+						if len(fast.Note.Summary) > guidance.MaxSourceNavigationNoteBytes || !published && strings.Contains(fast.Note.Summary, "caller/use.go") {
 							t.Fatalf("unsafe summary: %q", fast.Note.Summary)
 						}
 						if got := preparedNote(t, policy, published, slow); got.Note != fast.Note {
@@ -58,11 +56,10 @@ func preparedNote(t *testing.T, policy string, published bool, slow string) sour
 		}
 	}
 	caller := []byte("package user\nfunc Use(){Run()}\n")
-	digest := sha256.Sum256(caller)
-	manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{{
-		RootID: "a", Path: "caller/use.go", Size: int64(len(caller)), ContentDigest: hex.EncodeToString(digest[:]),
-		ReadBytes: func(context.Context) ([]byte, error) { step("source"); return caller, nil },
-	}}}
+	file := pinned(t, "a", "caller/use.go", caller)
+	read := file.ReadBytes
+	file.ReadBytes = func(ctx context.Context) ([]byte, error) { step("source"); return read(ctx) }
+	manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{file}}
 	provider := checkedManifests{
 		stubManifests{manifest: manifest, ok: true, onCall: func(context.Context) { step("manifest") }},
 		func(context.Context, navcapture.CaptureManifest) bool { step("grant"); return true },
@@ -77,7 +74,7 @@ func preparedNote(t *testing.T, policy string, published bool, slow string) sour
 	svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), provider, publisher)
 	svc.BeginTurn("s", "turn")
 	defer svc.ClearSession("s")
-	input := sourcenav.EvaluateInput{SessionID: "s", TurnID: "turn", CallerID: "coordinator"}
+	input := sourcenav.EvaluateInput{EnabledPolicies: everyPolicy, SessionID: "s", TurnID: "turn", CallerID: "coordinator"}
 	if policy == sourcenav.PolicyWriteCalls {
 		input.Observation.Writes = []guidance.SourceNavCommittedWrite{{RootID: "a", ViewID: "primary", Path: "pkg/core.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package pkg\nfunc Run(){}\n")}}
 	} else {
@@ -104,7 +101,7 @@ func TestInlineCountNeedsItsOriginalGrant(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
-					{RootID: "a", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){Run()}\n")},
+					pinned(t, "a", "caller/use.go", []byte("package user\nfunc Use(){Run()}\n")),
 				}}
 				provider := checkedManifests{stubManifests{manifest: manifest, ok: true}, func(_ context.Context, m navcapture.CaptureManifest) bool {
 					if m.RootID != manifest.RootID || m.Revision != manifest.Revision {
@@ -118,7 +115,7 @@ func TestInlineCountNeedsItsOriginalGrant(t *testing.T) {
 				svc := sourcenav.NewService(captures, provider, &stubPublisher{})
 				svc.BeginTurn("s", "turn")
 				defer svc.ClearSession("s")
-				input := sourcenav.EvaluateInput{SessionID: "s", TurnID: "turn", CallerID: "coordinator"}
+				input := sourcenav.EvaluateInput{EnabledPolicies: everyPolicy, SessionID: "s", TurnID: "turn", CallerID: "coordinator"}
 				if policy == sourcenav.PolicyWriteCalls {
 					input.Observation.Writes = []guidance.SourceNavCommittedWrite{{RootID: "a", ViewID: "primary", Path: "pkg/core.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package pkg\nfunc Run(){}\n")}}
 				} else {
@@ -149,7 +146,7 @@ func TestIndexingReservationsDoNotStartBeforeDelivery(t *testing.T) {
 		svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), provider, pub)
 		svc.BeginTurn("s", "turn")
 		prepare := func(dir string) sourcenav.PendingNote {
-			p, _ := svc.Prepare(t.Context(), sourcenav.EvaluateInput{SessionID: "s", TurnID: "turn", CallerID: "coordinator", Observation: guidance.SourceNavObservation{
+			p, _ := svc.Prepare(t.Context(), sourcenav.EvaluateInput{EnabledPolicies: everyPolicy, SessionID: "s", TurnID: "turn", CallerID: "coordinator", Observation: guidance.SourceNavObservation{
 				AreaReads: []guidance.SourceNavAreaRead{{RootID: "a", ViewID: "primary", Path: dir + "/core.go", Dir: dir, FirstLine: 1, LastLine: 2, Language: "go", DeclaredCallables: []string{"Run"}}},
 			}})
 			return p

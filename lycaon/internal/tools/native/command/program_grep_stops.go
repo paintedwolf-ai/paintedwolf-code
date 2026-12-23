@@ -38,12 +38,9 @@ func stateGrepStops(e *programEvaluation) {
 		"grep_lines_emitted_before_stop": first.LinesEmitted,
 		"grep_pattern_literal":           searches[0].PatternLiteral,
 		"grep_stopped_count":             totalStopped,
-		"grep_stopped_inputs":            inputs,
 		"grep_searched_files":            searched,
 		"grep_matched_files":             matched,
 	}
-	if len(inputs) < totalStopped {
-		details["grep_stopped_inputs_complete"] = false
-	}
+	guidance.StateList(details, "grep_stopped_inputs", inputs, totalStopped)
 	out.Facts = out.Facts.WithFeedback(policycode.GrepStoppedFiles, details, nil)
 }

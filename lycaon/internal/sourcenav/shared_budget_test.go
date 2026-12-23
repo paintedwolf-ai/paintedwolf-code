@@ -50,9 +50,10 @@ func TestPrepareRejectsStaleOrMismatchedParsedUnits(t *testing.T) {
 			svc := sourcenav.NewService(nil, nil, nil)
 			svc.BeginTurn("s-mismatch", "t1")
 			cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-				SessionID: "s-mismatch",
-				TurnID:    "t1",
-				CallerID:  "coordinator",
+				EnabledPolicies: everyPolicy,
+				SessionID:       "s-mismatch",
+				TurnID:          "t1",
+				CallerID:        "coordinator",
 				Observation: guidance.SourceNavObservation{
 					InvocationID: "inv-mismatch",
 					Reads: []guidance.SourceNavReadWindow{{
@@ -91,9 +92,10 @@ func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
 	}
 
 	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-		SessionID: "s-empty-units",
-		TurnID:    "t1",
-		CallerID:  "coordinator",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-empty-units",
+		TurnID:          "t1",
+		CallerID:        "coordinator",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-empty-units",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -151,7 +153,7 @@ func checkStagedListEnd(t *testing.T, mode string) {
 	svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), provider, publisher)
 	svc.BeginTurn("session", "turn")
 	defer svc.ClearSession("session")
-	pending, _ := svc.Prepare(t.Context(), sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", Observation: guidance.SourceNavObservation{
+	pending, _ := svc.Prepare(t.Context(), sourcenav.EvaluateInput{EnabledPolicies: everyPolicy, SessionID: "session", TurnID: "turn", Observation: guidance.SourceNavObservation{
 		AreaReads: []guidance.SourceNavAreaRead{{RootID: "r", ViewID: "primary", Path: "pkg/source.go", Dir: "pkg", FirstLine: 1, LastLine: 3, Language: "go", DeclaredCallables: []string{"Target"}}},
 	}})
 	if !pending.HasNote() || pending.Note.Pointer == "" {
@@ -183,7 +185,7 @@ func TestListThatCannotAdvanceIsWithdrawn(t *testing.T) {
 		t.Run(build, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ready := navcapture.CaptureManifest{ScopeID: "scope", RootID: "r", ViewID: "primary", Enumerated: true, Files: []navcapture.PinnedFile{
-					{RootID: "r", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){Target()}\n")},
+					pinned(t, "r", "caller/use.go", []byte("package user\nfunc Use(){Target()}\n")),
 				}}
 				indexing := ready
 				indexing.Enumerated, indexing.Files, indexing.IncompleteReason = false, nil, "indexing"
@@ -197,7 +199,7 @@ func TestListThatCannotAdvanceIsWithdrawn(t *testing.T) {
 				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{ok: true, manifest: indexing}, publisher)
 				svc.BeginTurn("session", "turn")
 				defer svc.ClearSession("session")
-				pending, _ := svc.Prepare(t.Context(), sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", Observation: guidance.SourceNavObservation{
+				pending, _ := svc.Prepare(t.Context(), sourcenav.EvaluateInput{EnabledPolicies: everyPolicy, SessionID: "session", TurnID: "turn", Observation: guidance.SourceNavObservation{
 					AreaReads: []guidance.SourceNavAreaRead{{RootID: "r", ViewID: "primary", Path: "pkg/source.go", Dir: "pkg", FirstLine: 1, LastLine: 3, Language: "go", DeclaredCallables: []string{"Target"}}},
 				}})
 				svc.Settle(pending, true, pending.HasNote())

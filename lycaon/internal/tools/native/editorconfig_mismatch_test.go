@@ -61,8 +61,7 @@ func TestWriteReportsDeclaredEditorConfigMismatchWithoutRewriting(t *testing.T) 
 			"app.py:3 trim_trailing_whitespace",
 			"app.py:3 indent_style",
 		},
-		"editorconfig_entries_total":    2,
-		"editorconfig_entries_complete": true,
+		guidance.StatedListKey: guidance.ListStatement{Field: "editorconfig_entries", Total: 2, Complete: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("details = %#v, want %#v", got, want)
@@ -163,11 +162,8 @@ func TestReportEditorConfigMismatchPreservesStructuredBoundariesAndCounts(t *tes
 		if !reflect.DeepEqual(gotEntries, wantEntries) {
 			t.Fatalf("editorconfig_entries = %#v, want %#v", gotEntries, wantEntries)
 		}
-		if gotTotal, _ := got["editorconfig_entries_total"].(int); gotTotal != len(wantEntries) {
-			t.Fatalf("editorconfig_entries_total = %d, want %d", gotTotal, len(wantEntries))
-		}
-		if complete, _ := got["editorconfig_entries_complete"].(bool); !complete {
-			t.Fatalf("editorconfig_entries_complete = %v, want true", got["editorconfig_entries_complete"])
+		if stated := guidance.StatedList(got); stated.Total != len(wantEntries) || !stated.Complete {
+			t.Fatalf("stated total %d, complete %t; want %d and complete", stated.Total, stated.Complete, len(wantEntries))
 		}
 		if gotLines, _ := got["editorconfig_lines"].(string); gotLines != strings.Join(wantEntries, "; ") {
 			t.Fatalf("editorconfig_lines did not match joined structured entries")
@@ -194,14 +190,11 @@ func TestReportEditorConfigMismatchPreservesStructuredBoundariesAndCounts(t *tes
 			if len(gotEntries) != wantKept {
 				t.Fatalf("files=%d: kept %d entries, want %d", files, len(gotEntries), wantKept)
 			}
-			if gotTotal, _ := got["editorconfig_entries_total"].(int); gotTotal != wantEntriesTotal {
-				t.Fatalf("files=%d: entries_total = %d, want %d", files, gotTotal, wantEntriesTotal)
+			if stated := guidance.StatedList(got); stated.Total != wantEntriesTotal || stated.Complete != wantComplete {
+				t.Fatalf("files=%d: stated total %d, complete %t; want %d, %t", files, stated.Total, stated.Complete, wantEntriesTotal, wantComplete)
 			}
 			if gotFiles, _ := got["editorconfig_files_total"].(int); gotFiles != files {
 				t.Fatalf("files=%d: files_total = %d, want %d", files, gotFiles, files)
-			}
-			if gotComplete, _ := got["editorconfig_entries_complete"].(bool); gotComplete != wantComplete {
-				t.Fatalf("files=%d: complete = %v, want %v", files, gotComplete, wantComplete)
 			}
 			if gotLines, _ := got["editorconfig_lines"].(string); gotLines != strings.Join(gotEntries, "; ") {
 				t.Fatalf("files=%d: editorconfig_lines diverged from kept structured entries", files)

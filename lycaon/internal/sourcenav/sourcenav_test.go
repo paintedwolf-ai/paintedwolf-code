@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/repomap"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
@@ -22,6 +24,10 @@ import (
 func TestMain(m *testing.M) {
 	guidancetestsetup.Install()
 	os.Exit(m.Run())
+}
+
+var everyPolicy = map[string]bool{
+	sourcenav.PolicyReadContext: true, sourcenav.PolicyWriteCalls: true, sourcenav.PolicyAreaContext: true,
 }
 
 func warmGoGrammar(t *testing.T) {
@@ -98,9 +104,10 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 
 	// Mid-body slice missing name line -> missing_name variant within 25 ms default cap.
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s1",
-		TurnID:    "turn-1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s1",
+		TurnID:          "turn-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-1",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -120,18 +127,19 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 	if note.Policy != sourcenav.PolicyReadContext || note.Variant != sourcenav.VariantMissingName {
 		t.Fatalf("got policy=%s variant=%s, want SOURCE_READ_CONTEXT/missing_name", note.Policy, note.Variant)
 	}
-	if note.UnitFirstLine != 3 || note.UnitLastLine != 8 || note.Path != "demo.go" {
-		t.Fatalf("got unit %s:%d-%d, want demo.go:3-8", note.Path, note.UnitFirstLine, note.UnitLastLine)
+	if note.Path != "demo.go" || !strings.Contains(note.Summary, "3-8") {
+		t.Fatalf("got %q for %s, want lines 3-8 of demo.go", note.Summary, note.Path)
 	}
-	if note.Summary == "" || len(note.Summary) > sourcenav.MaxNoteBytes {
-		t.Fatalf("invalid summary length %d (max %d)", len(note.Summary), sourcenav.MaxNoteBytes)
+	if note.Summary == "" || len(note.Summary) > guidance.MaxSourceNavigationNoteBytes {
+		t.Fatalf("invalid summary length %d (max %d)", len(note.Summary), guidance.MaxSourceNavigationNoteBytes)
 	}
 
 	// Distinct invocation in the SAME turn is deduplicated per unit across variants.
 	if dup, dupOK := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s1",
-		TurnID:    "turn-1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s1",
+		TurnID:          "turn-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-2",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -150,9 +158,10 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 
 	// Next turn (turn-2) evicts turn-1 state: opening read missing end -> missing_boundary.
 	bNote, bOK := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s1",
-		TurnID:    "turn-2",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s1",
+		TurnID:          "turn-2",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-3",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -166,15 +175,16 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 			}},
 		},
 	})
-	if !bOK || bNote.Variant != sourcenav.VariantMissingBoundary || bNote.UnitFirstLine != 3 || bNote.UnitLastLine != 8 {
+	if !bOK || bNote.Variant != sourcenav.VariantMissingBoundary || !strings.Contains(bNote.Summary, "3-8") {
 		t.Fatalf("expected missing_boundary 3-8 on next turn, got ok=%v note=%+v", bOK, bNote)
 	}
 
 	// Complete unit yields no note (and does not climb to outer ancestor).
 	if fullNote, fullOK := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s1",
-		TurnID:    "turn-3",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s1",
+		TurnID:          "turn-3",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-4",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -197,9 +207,10 @@ func TestSuppressedDeliveryReleasesReservationForNextEligibleCall(t *testing.T) 
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n}\n"
 	svc := sourcenav.NewService(nil, nil, nil)
 	in := sourcenav.EvaluateInput{
-		SessionID: "s-rel",
-		TurnID:    "turn-1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-rel",
+		TurnID:          "turn-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-a",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -245,9 +256,10 @@ func TestReadContextMarkdownSectionExtent(t *testing.T) {
 
 	svc := sourcenav.NewService(nil, nil, nil)
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-md",
-		TurnID:    "t1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-md",
+		TurnID:          "t1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			Reads: []guidance.SourceNavReadWindow{{
 				RootID:      "r1",
@@ -263,8 +275,8 @@ func TestReadContextMarkdownSectionExtent(t *testing.T) {
 	if !ok || note.Policy != sourcenav.PolicyReadContext || note.Variant != sourcenav.VariantMissingBoundary {
 		t.Fatalf("expected markdown missing_boundary, got ok=%v note=%+v", ok, note)
 	}
-	if note.UnitFirstLine != 51 || note.UnitLastLine != 68 {
-		t.Fatalf("got markdown extent %d-%d, want 51-68", note.UnitFirstLine, note.UnitLastLine)
+	if !strings.Contains(note.Summary, "51-68") {
+		t.Fatalf("got %q, want lines 51-68", note.Summary)
 	}
 }
 
@@ -275,18 +287,10 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 	bodyEdit := "package pkg\n\nfunc Compute(x int) int {\n\treturn x + 2\n}\n"
 
 	files := make([]navcapture.PinnedFile, 0, 64)
-	files = append(files, navcapture.PinnedFile{
-		RootID:       "r1",
-		Path:         "pkg/compute.go",
-		OverlayBytes: []byte(bodyEdit),
-	})
+	files = append(files, pinned(t, "r1", "pkg/compute.go", []byte(bodyEdit)))
 	for i := 1; i <= 63; i++ {
 		callerSrc := fmt.Sprintf("package c%d\n\nfunc Use%d() int {\n\treturn Compute(%d)\n}\n", i, i, i)
-		files = append(files, navcapture.PinnedFile{
-			RootID:       "r1",
-			Path:         fmt.Sprintf("callers/f%02d.go", i),
-			OverlayBytes: []byte(callerSrc),
-		})
+		files = append(files, pinned(t, "r1", fmt.Sprintf("callers/f%02d.go", i), []byte(callerSrc)))
 	}
 	manifest := navcapture.CaptureManifest{
 		ScopeID:    "scope-1",
@@ -297,12 +301,11 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 	}
 
 	captures := navcapture.NewCaptureIndex(nil, nil, 256, 8<<20)
-	// Warm captures through background preparation so foreground 25 ms query hits cached captures.
+	// Warm captures through background preparation so foreground query hits cached captures.
 	prep := captures.StartPreparation(t.Context(), navcapture.ReachRequest{
 		Manifest:    manifest,
 		Language:    "go",
 		TargetNames: []string{"Compute"},
-		Role:        navcapture.ReachRoleCall,
 		Analyzer: func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
 			out := repomap.TagsFromBytes(ctx, path, src)
 			fc := navcapture.FileCapture{Language: out.Language}
@@ -327,9 +330,10 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 
 	// Comment-only edit produces 0 net changes -> suppressed.
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s1",
-		TurnID:    "t1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s1",
+		TurnID:          "t1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			Writes: []guidance.SourceNavCommittedWrite{{
 				RootID:         "r1",
@@ -347,9 +351,10 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 
 	// Body edit across 63 matching files emits bounded write note + complete reach list within 25 ms.
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s1",
-		TurnID:    "t2",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s1",
+		TurnID:          "t2",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			Writes: []guidance.SourceNavCommittedWrite{{
 				RootID:         "r1",
@@ -369,8 +374,8 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 		t.Fatalf("got sites=%d files=%d complete=%v ptr=%q, want 63/63/true/@output/reach/r-123.txt",
 			note.DistinctSites, note.DistinctFiles, note.CoverageComplete, note.Pointer)
 	}
-	if len(note.Summary) > sourcenav.MaxNoteBytes {
-		t.Fatalf("write summary exceeded %d bytes: %d", sourcenav.MaxNoteBytes, len(note.Summary))
+	if len(note.Summary) > guidance.MaxSourceNavigationNoteBytes {
+		t.Fatalf("write summary exceeded %d bytes: %d", guidance.MaxSourceNavigationNoteBytes, len(note.Summary))
 	}
 	if len(pub.bodies) != 1 {
 		t.Fatalf("expected 1 published reach list, got %d", len(pub.bodies))
@@ -396,9 +401,9 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 		Revision:   1,
 		Enumerated: true,
 		Files: []navcapture.PinnedFile{
-			{RootID: "r1", Path: "pkg/work.go", OverlayBytes: []byte(v3)},
-			{RootID: "r1", Path: "pkg/ work.go", OverlayBytes: []byte(v3)},
-			{RootID: "r1", Path: "use/use.go", OverlayBytes: []byte(caller)},
+			pinned(t, "r1", "pkg/work.go", []byte(v3)),
+			pinned(t, "r1", "pkg/ work.go", []byte(v3)),
+			pinned(t, "r1", "use/use.go", []byte(caller)),
 		},
 	}
 	captures := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
@@ -406,9 +411,10 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 
 	// 1. Discontinuous revision gap (rev1->rev2 then rev-external->rev3) must be suppressed.
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-rev",
-		TurnID:    "t1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-rev",
+		TurnID:          "t1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			Writes: []guidance.SourceNavCommittedWrite{
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev1", AfterRevision: "rev2", BeforeBytes: []byte(v1), AfterBytes: []byte(v2)},
@@ -421,9 +427,10 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 
 	// 2. Continuous repeated writes (rev1->rev2 then rev2->rev3) collapse cleanly.
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-rev",
-		TurnID:    "t2",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-rev",
+		TurnID:          "t2",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			Writes: []guidance.SourceNavCommittedWrite{
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev1", AfterRevision: "rev2", BeforeBytes: []byte(v1), AfterBytes: []byte(v2)},
@@ -436,9 +443,10 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 
 	// 3. Exact path identity including whitespace: "pkg/ work.go" is distinct from "pkg/work.go".
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-rev",
-		TurnID:    "t3",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-rev",
+		TurnID:          "t3",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			Writes: []guidance.SourceNavCommittedWrite{
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/ work.go", BeforeRevision: "rev1", AfterRevision: "rev2", BeforeBytes: []byte(v1), AfterBytes: []byte(v2)},
@@ -450,9 +458,10 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 
 	// 4. Missing before bytes (nil with BeforeAbsent=false) must NOT fabricate CallableCreated.
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-rev",
-		TurnID:    "t4",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-rev",
+		TurnID:          "t4",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			Writes: []guidance.SourceNavCommittedWrite{
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev0", AfterRevision: "rev1", BeforeBytes: nil, BeforeAbsent: false, AfterBytes: []byte(v1)},
@@ -464,9 +473,10 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 
 	// 5. Authorized empty before file (non-nil []byte{}) and pinned absent file (BeforeAbsent=true) both succeed.
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-rev",
-		TurnID:    "t5",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-rev",
+		TurnID:          "t5",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			Writes: []guidance.SourceNavCommittedWrite{
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev0", AfterRevision: "rev1", BeforeBytes: []byte{}, AfterBytes: []byte(v1)},
@@ -476,9 +486,10 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 		t.Fatalf("authorized empty before file should detect CallableCreated, got ok=%v note=%+v", ok, note)
 	}
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-rev",
-		TurnID:    "t6",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-rev",
+		TurnID:          "t6",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			Writes: []guidance.SourceNavCommittedWrite{
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", AfterRevision: "rev1", BeforeAbsent: true, AfterBytes: []byte(v1)},
@@ -512,7 +523,7 @@ func TestCanceledCallLeavesNoClaim(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				manifests := stubManifests{ok: true, manifest: navcapture.CaptureManifest{ScopeID: "s", ViewID: "v1", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
-					{RootID: "r1", Path: "use/use.go", OverlayBytes: []byte("package use\nfunc Run() { Work(1) }\n")},
+					pinned(t, "r1", "use/use.go", []byte("package use\nfunc Run() { Work(1) }\n")),
 				}}}
 				if during == "before" || policy == sourcenav.PolicyReadContext {
 					cancel()
@@ -523,7 +534,7 @@ func TestCanceledCallLeavesNoClaim(t *testing.T) {
 				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), manifests, pub)
 				svc.BeginTurn("s-cancel", "t1")
 				defer svc.ClearSession("s-cancel")
-				in := sourcenav.EvaluateInput{SessionID: "s-cancel", TurnID: "t1", CallerID: "c1", Observation: observation}
+				in := sourcenav.EvaluateInput{EnabledPolicies: everyPolicy, SessionID: "s-cancel", TurnID: "t1", CallerID: "c1", Observation: observation}
 				if p, _ := svc.Prepare(ctx, in); p.HasNote() || len(pub.bodies) != 0 {
 					t.Fatalf("canceled call gave %+v and published %d lists", p.Note, len(pub.bodies))
 				}
@@ -556,9 +567,10 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 	svc := sourcenav.NewService(captures, manifests, nil)
 
 	in := sourcenav.EvaluateInput{
-		SessionID: "s-par",
-		TurnID:    "turn-1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-par",
+		TurnID:          "turn-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			AreaReads: []guidance.SourceNavAreaRead{{
 				RootID:            "r1",
@@ -612,9 +624,10 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 
 	// 1. Prepare turn A (read + area), do not settle yet.
 	readA := sourcenav.EvaluateInput{
-		SessionID: "s-late",
-		TurnID:    "turn-A",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-late",
+		TurnID:          "turn-A",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-A",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -630,9 +643,10 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 	}
 
 	areaA := sourcenav.EvaluateInput{
-		SessionID: "s-late",
-		TurnID:    "turn-A",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-late",
+		TurnID:          "turn-A",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-A-area",
 			AreaReads: []guidance.SourceNavAreaRead{{
@@ -731,9 +745,10 @@ func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 	svc := sourcenav.NewService(nil, nil, nil)
 
 	firstHalf := sourcenav.EvaluateInput{
-		SessionID: "s-dist",
-		TurnID:    "turn-1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-dist",
+		TurnID:          "turn-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-1",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -782,10 +797,10 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	after := "package pkg\nfunc Compute(x int) int { return x + 2 }\n"
 
 	files := make([]navcapture.PinnedFile, 0, 12)
-	files = append(files, navcapture.PinnedFile{RootID: "r1", RootPath: root, Path: "pkg/compute.go", OverlayBytes: []byte(after)})
+	files = append(files, pinned(t, "r1", "pkg/compute.go", []byte(after)))
 	for i := 1; i <= 11; i++ {
 		src := fmt.Sprintf("package c%d\nfunc U%d() int { return Compute(%d) }\n", i, i, i)
-		files = append(files, navcapture.PinnedFile{RootID: "r1", RootPath: root, Path: fmt.Sprintf("callers/f%02d.go", i), OverlayBytes: []byte(src)})
+		files = append(files, pinned(t, "r1", fmt.Sprintf("callers/f%02d.go", i), []byte(src)))
 	}
 
 	entered := make(chan struct{})
@@ -817,9 +832,10 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	svc := sourcenav.NewService(captures, manifests, pub)
 
 	writeIn := sourcenav.EvaluateInput{
-		SessionID: "s-bg",
-		TurnID:    "t1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-bg",
+		TurnID:          "t1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			Writes: []guidance.SourceNavCommittedWrite{{
 				RootID: "r1", ViewID: "primary", Path: "pkg/compute.go",
@@ -851,9 +867,10 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	svc.ClearSession("s-bg")
 	svc.BeginTurn("s-bg", "t-reopen")
 	reopenIn := sourcenav.EvaluateInput{
-		SessionID: "s-bg",
-		TurnID:    "t-reopen",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-bg",
+		TurnID:          "t-reopen",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			Reads: []guidance.SourceNavReadWindow{{
 				RootID: "r1", ViewID: "primary", Path: "pkg/compute.go", Revision: "r2",
@@ -907,9 +924,10 @@ func TestAreaContextAggregationDeduplicatesOverlappingWindowsAndTruncatedCounts(
 	// pkgB has one read (1..30 => 30 distinct lines) with a truncated listing.
 	// True distinct-line aggregation MUST pick pkgB and format truncated counts with "+".
 	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-		SessionID: "s-agg",
-		TurnID:    "t1",
-		CallerID:  "coordinator",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-agg",
+		TurnID:          "t1",
+		CallerID:        "coordinator",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-agg",
 			TurnID:       "t1",
@@ -995,14 +1013,8 @@ func TestReachPublicationKeepsOnlyCommittedPointers(t *testing.T) {
 		Revision:   1,
 		Enumerated: true,
 		Files: []navcapture.PinnedFile{
-			{
-				RootID: "r1", Path: "caller/use.go", Size: int64(len(callerSrc)),
-				OverlayBytes: callerSrc,
-			},
-			{
-				RootID: "r1", Path: "caller/use2.go", Size: int64(len(callerSrc2)),
-				OverlayBytes: callerSrc2,
-			},
+			pinned(t, "r1", "caller/use.go", callerSrc),
+			pinned(t, "r1", "caller/use2.go", callerSrc2),
 		},
 	}
 	areaObs := guidance.SourceNavObservation{
@@ -1055,7 +1067,8 @@ func checkCommittedReachPointer(t *testing.T, manifest navcapture.CaptureManifes
 		svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, pub)
 		svc.BeginTurn("s-ok", "t1")
 		p, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-			SessionID: "s-ok", ProjectID: "proj-exp", SessionOutputDir: "/out",
+			EnabledPolicies: everyPolicy,
+			SessionID:       "s-ok", ProjectID: "proj-exp", SessionOutputDir: "/out",
 			TurnID: "t1", CallerID: "c1", Observation: pol.obs,
 		})
 		if !ok || !p.HasNote() || p.Note.Policy != pol.want {
@@ -1091,7 +1104,8 @@ func checkDeclinedReachHasNoPointer(t *testing.T, manifest navcapture.CaptureMan
 		svcDecline := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, declinePub)
 		svcDecline.BeginTurn("s2", "t1")
 		pDec, okDec := svcDecline.Prepare(t.Context(), sourcenav.EvaluateInput{
-			SessionID: "s2", ProjectID: "proj-exp", SessionOutputDir: "/out",
+			EnabledPolicies: everyPolicy,
+			SessionID:       "s2", ProjectID: "proj-exp", SessionOutputDir: "/out",
 			TurnID: "t1", CallerID: "c1", Observation: pol.obs,
 		})
 		if !okDec || !pDec.HasNote() || pDec.Note.Policy != pol.want {
@@ -1121,7 +1135,8 @@ func checkCanceledTurnWithdrawsReach(t *testing.T, manifest navcapture.CaptureMa
 		svcCanceled := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, cancelParentPub)
 		svcCanceled.BeginTurn("s3", "t1")
 		pCan, okCan := svcCanceled.Prepare(parentCtx, sourcenav.EvaluateInput{
-			SessionID: "s3", ProjectID: "proj-exp", SessionOutputDir: "/out",
+			EnabledPolicies: everyPolicy,
+			SessionID:       "s3", ProjectID: "proj-exp", SessionOutputDir: "/out",
 			TurnID: "t1", CallerID: "c1", Observation: pol.obs,
 		})
 		if okCan && pCan.HasNote() {
@@ -1132,4 +1147,19 @@ func checkCanceledTurnWithdrawsReach(t *testing.T, manifest navcapture.CaptureMa
 			t.Fatalf("canceled publication withdrew %d times, want exactly 1", got)
 		}
 	})
+}
+
+// pinned writes one file and pins it, as a listed project file is pinned.
+func pinned(t *testing.T, rootID, path string, content []byte) navcapture.PinnedFile {
+	t.Helper()
+	root := t.TempDir()
+	full := filepath.Join(root, path)
+	testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(full), 0o755))
+	testutil.FailErr(t, "write file", os.WriteFile(full, content, 0o600))
+	info, err := os.Stat(full)
+	testutil.FailErr(t, "read file identity", err)
+	return navcapture.PinnedFile{
+		RootID: rootID, RootPath: root, Path: path, Size: info.Size(), Version: fspath.ObserveFile(info),
+		ReadBytes: func(context.Context) ([]byte, error) { return os.ReadFile(full) },
+	}
 }

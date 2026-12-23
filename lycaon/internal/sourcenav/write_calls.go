@@ -2,7 +2,6 @@ package sourcenav
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -144,7 +143,7 @@ func analyzeCommittedWrite(ctx context.Context, w guidance.SourceNavCommittedWri
 	var beforeCallables []repomap.CallableFact
 	if !w.BeforeAbsent && len(w.BeforeBytes) > 0 {
 		beforeOut := repomap.TagsFromBytes(ctx, w.Path, w.BeforeBytes)
-		if beforeOut.Failure != nil || slices.ContainsFunc(beforeOut.Gaps, repomap.EmbeddedGap.HidesCode) {
+		if beforeOut.Failure != nil || hidesCode(beforeOut.Gaps) {
 			return writeCandidate{}, false
 		}
 		beforeCallables = beforeOut.Callables
@@ -154,7 +153,7 @@ func analyzeCommittedWrite(ctx context.Context, w guidance.SourceNavCommittedWri
 	var afterDefinitions []repomap.DefinitionSpan
 	if !w.AfterAbsent && len(w.AfterBytes) > 0 {
 		afterOut := repomap.TagsFromBytes(ctx, w.Path, w.AfterBytes)
-		if afterOut.Failure != nil || slices.ContainsFunc(afterOut.Gaps, repomap.EmbeddedGap.HidesCode) {
+		if afterOut.Failure != nil || hidesCode(afterOut.Gaps) {
 			return writeCandidate{}, false
 		}
 		afterCallables = afterOut.Callables
@@ -271,7 +270,6 @@ func buildWriteCallsNote(
 		Manifest:             manifest,
 		Language:             cand.lang,
 		TargetNames:          cand.changedNames,
-		Role:                 navcapture.ReachRoleCall,
 		ExcludeRootID:        cand.rootID,
 		ExcludePath:          cand.path,
 		ExcludedDeclarations: cand.remainingDeclarations,
@@ -314,7 +312,6 @@ func buildWriteCallsNote(
 		Summary:          summary,
 		Pointer:          view.Path,
 		Path:             cand.path,
-		DedupKey:         fmt.Sprintf("%s|%s|%s|%s", cand.rootID, cand.viewID, cand.path, strings.Join(cand.changedNames, ",")),
 		DistinctFiles:    res.DistinctFiles,
 		DistinctSites:    res.DistinctSites,
 		CoverageComplete: res.Coverage.Complete,
@@ -351,6 +348,10 @@ func formatWriteCallsSummary(ctx context.Context, cand writeCandidate, multiFile
 	return view.fit(ctx, PolicyWriteCalls, "source-nav/write", data, available, layouts...)
 }
 
+func hidesCode(gaps []repomap.EmbeddedGap) bool {
+	return slices.ContainsFunc(gaps, repomap.EmbeddedGap.HidesCode)
+}
+
 func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
 	if ctx.Err() != nil {
 		return navcapture.FileCapture{}, ctx.Err()
@@ -361,16 +362,11 @@ func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navca
 	}
 	if failure := out.Failure; failure != nil {
 		//nolint:nilerr // The capture records the parse failure.
-		return navcapture.FileCapture{
-			Language:        out.Language,
-			ParseFailed:     true,
-			ParseIncomplete: failure.Incomplete(),
-			FailureReason:   failure.Reason,
-		}, nil
+		return navcapture.FileCapture{Language: out.Language, ParseFailed: true}, nil
 	}
 	fc := navcapture.FileCapture{
 		Language:    out.Language,
-		Gaps:        out.Gaps,
+		Unread:      hidesCode(out.Gaps),
 		Definitions: make([]navcapture.CaptureDefinition, 0, len(out.Definitions)),
 		Calls:       make([]navcapture.CaptureCall, 0, len(out.Calls)),
 	}

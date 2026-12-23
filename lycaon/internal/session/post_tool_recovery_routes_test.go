@@ -171,8 +171,9 @@ func TestOptionalProtectedReadNoticePreservesSuccessfulCommand(t *testing.T) {
 	if !facts.Succeeded() || !slices.Equal(facts.Codes, []policycode.Code{code}) || invocation.SettlementIsolation(nil, facts.Codes) != nil {
 		t.Fatalf("successful command became an isolation stop: %+v", facts)
 	}
-	paths, _ := facts.FeedbackFor(code).Details["paths"].([]string)
-	if !slices.Equal(paths, []string{path}) || !strings.HasPrefix(out, original) || !strings.Contains(out, path) {
+	stated := guidance.StatedList(facts.FeedbackFor(code).Details)
+	paths := stated.Items
+	if !stated.Complete || !slices.Equal(paths, []string{path}) || !strings.HasPrefix(out, original) || !strings.Contains(out, path) {
 		t.Fatalf("notice lost the command result or its observed path: paths=%v output=%s", paths, out)
 	}
 	out, facts = mgr.ToolPolicy.AfterTool(ctx, sess, "command", nil, original, 1, raised)

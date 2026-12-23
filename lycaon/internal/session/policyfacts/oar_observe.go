@@ -302,11 +302,7 @@ func syntaxOverrideDetails(raised guidance.ToolResultFacts) map[string]any {
 			}
 		}
 	}
-	details["paths"] = paths
-	if len(paths) < total {
-		details["paths_total"] = total
-		details["paths_complete"] = false
-	}
+	guidance.StateList(details, "paths", paths, total)
 	return details
 }
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/agentpolicy"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
@@ -424,9 +425,9 @@ func seedProducerReachFixture(t *testing.T, ctx context.Context) producerReachFi
 		Revision:   1,
 		Enumerated: true,
 		Files: []navcapture.PinnedFile{
-			{RootID: "r1", Path: "caller/use.go", OverlayBytes: callerSrc},
-			{RootID: "r1", Path: "pkg/a.go", OverlayBytes: aSrc},
-			{RootID: "r1", Path: "pkg/b.go", OverlayBytes: bSrc},
+			pinned(t, "r1", "caller/use.go", callerSrc),
+			pinned(t, "r1", "pkg/a.go", aSrc),
+			pinned(t, "r1", "pkg/b.go", bSrc),
 		},
 	}
 	outDir := t.TempDir()
@@ -440,6 +441,9 @@ func seedProducerReachFixture(t *testing.T, ctx context.Context) producerReachFi
 
 // prepareInTurn announces the turn first, as the prompt loop does.
 func prepareInTurn(ctx context.Context, svc *sourcenav.Service, in sourcenav.EvaluateInput) (sourcenav.PendingNote, bool) {
+	if in.EnabledPolicies == nil {
+		in.EnabledPolicies = map[string]bool{sourcenav.PolicyReadContext: true, sourcenav.PolicyWriteCalls: true, sourcenav.PolicyAreaContext: true}
+	}
 	svc.BeginTurn(in.SessionID, in.TurnID)
 	return svc.Prepare(ctx, in)
 }
@@ -1026,11 +1030,11 @@ func checkRecordSourceNavReadDeliveryPreservesAreaContextForSmallDirArmBAndNeste
 		t.Fatalf("expected AreaReads preserved for Arm B partial slice")
 	}
 	candB, okB := prepareInTurn(ctx, svc, sourcenav.EvaluateInput{
-		SessionID:        "s-arm-b",
-		TurnID:           "t1",
-		CallerID:         "coordinator",
-		Observation:      armBNav,
-		DisabledPolicies: map[string]bool{sourcenav.PolicyReadContext: true},
+		SessionID:       "s-arm-b",
+		TurnID:          "t1",
+		CallerID:        "coordinator",
+		Observation:     armBNav,
+		EnabledPolicies: map[string]bool{sourcenav.PolicyAreaContext: true},
 	})
 	if !okB || !candB.HasNote() || candB.Note.Policy != sourcenav.PolicyAreaContext {
 		t.Fatalf("expected SOURCE_AREA_CONTEXT when SOURCE_READ_CONTEXT is disabled (Arm B), got ok=%v cand=%+v", okB, candB)
@@ -1142,5 +1146,20 @@ func checkRecordSourceNavReadDeliverySetsInvocationIDAndPreventsDoubleMerge(t *t
 			len(first.Reads), len(first.AreaReads),
 			len(second.Reads), len(second.AreaReads),
 			len(mergedDistinct.Reads), len(mergedDistinct.AreaReads))
+	}
+}
+
+// pinned writes one file and pins it, as a listed project file is pinned.
+func pinned(t *testing.T, rootID, path string, content []byte) navcapture.PinnedFile {
+	t.Helper()
+	root := t.TempDir()
+	full := filepath.Join(root, path)
+	testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(full), 0o755))
+	testutil.FailErr(t, "write file", os.WriteFile(full, content, 0o600))
+	info, err := os.Stat(full)
+	testutil.FailErr(t, "read file identity", err)
+	return navcapture.PinnedFile{
+		RootID: rootID, RootPath: root, Path: path, Size: info.Size(), Version: fspath.ObserveFile(info),
+		ReadBytes: func(context.Context) ([]byte, error) { return os.ReadFile(full) },
 	}
 }

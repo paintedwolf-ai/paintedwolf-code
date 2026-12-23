@@ -126,7 +126,7 @@ func (s *Service) settleReach(d *reachDelivery, delivered bool) {
 	case needsProgress:
 		go func() {
 			defer s.finishReach(d)
-			d.closePartial("admission_limit")
+			d.closePartial(navcapture.ReasonAdmissionLimit)
 		}()
 	}
 }
@@ -144,14 +144,12 @@ func (s *Service) followReach(d *reachDelivery) {
 		ready, ok := await(d.ctx)
 		if !ok {
 			if d.ctx.Err() == nil {
-				d.closePartial("manifest_changed")
+				d.closePartial(navcapture.ReasonManifestChanged)
 			}
 			return
 		}
 		d.request.Manifest = ready
 	}
-	d.request.MaxParseFiles = 0
-	d.request.MaxForegroundBytes = 0
 	prep := s.captures.StartPreparation(d.ctx, d.request)
 	defer prep.Unsubscribe()
 	var generation uint64
@@ -180,8 +178,8 @@ func (s *Service) followReach(d *reachDelivery) {
 		if result.Finished {
 			if !extends {
 				reason := result.Coverage.PartialReason
-				if reason == "" || reason == "indexing" {
-					reason = "capture_gap"
+				if reason == "" || reason == navcapture.ReasonIndexing {
+					reason = navcapture.ReasonCaptureGap
 				}
 				d.closePartial(reason)
 			}
@@ -210,7 +208,7 @@ func extendsSelection(previous, next navcapture.ReachResult) bool {
 }
 
 // closePartial writes the last generation of a list that will not be completed.
-func (d *reachDelivery) closePartial(reason string) {
+func (d *reachDelivery) closePartial(reason navcapture.PartialReason) {
 	d.list.Result.Coverage.PartialReason = reason
 	d.advance()
 }

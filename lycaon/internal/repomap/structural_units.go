@@ -2,6 +2,7 @@ package repomap
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 
@@ -92,6 +93,7 @@ func extractStructuralUnits(
 	emittedDefSpans := make(map[byteSpan]struct{}, len(defs))
 	walkTruncated := false
 	root := tree.RootNode()
+	comments := filekind.CommentKinds(langName)
 
 	var walk func(node *gotreesitter.Node, keyPrefix string)
 	walk = func(node *gotreesitter.Node, keyPrefix string) {
@@ -136,7 +138,7 @@ func extractStructuralUnits(
 			}
 		}
 
-		if shouldEmitStructuralUnit(isRoot, lang, node, src, kind, node.NamedChildCount(), firstLine, lastLine, hasDef) {
+		if shouldEmitStructuralUnit(isRoot, comments, lang, node, src, kind, node.NamedChildCount(), firstLine, lastLine, hasDef) {
 			unit := StructuralUnit{
 				Kind:      kind,
 				FirstLine: firstLine,
@@ -152,10 +154,13 @@ func extractStructuralUnits(
 					unit.NameLine = firstLine
 				}
 				unit.Named = true
-				emittedDefSpans[span] = struct{}{}
 			}
+			// The limit is on units. Scripts further down still count.
 			if len(units) < maxStructuralUnits {
 				units = append(units, unit)
+				if unit.Named {
+					emittedDefSpans[span] = struct{}{}
+				}
 			} else {
 				walkTruncated = true
 			}
@@ -199,24 +204,6 @@ func extractStructuralUnits(
 	return normalized, walkTruncated || normTruncated || embedded.truncated, embedded
 }
 
-// grammarCommentKinds is the single authoritative set of inert CST comment node
-// kinds across supported tree-sitter grammars. Shebangs and compiler/build
-// directives are intentionally excluded so significant directives are preserved.
-var grammarCommentKinds = map[string]bool{
-	"comment":               true,
-	"line_comment":          true,
-	"block_comment":         true,
-	"doc_comment":           true,
-	"documentation_comment": true,
-	"html_comment":          true,
-	"xml_comment":           true,
-	"multiline_comment":     true,
-	"single_line_comment":   true,
-	"delimited_comment":     true,
-	"block_comment_content": true,
-	"comment_content":       true,
-}
-
 // isSignificantDirective reports whether a comment-shaped token carries an
 // interpreter shebang or compiler/build directive that must remain semantically
 // visible rather than being discarded as an inert comment.
@@ -229,11 +216,10 @@ func isSignificantDirective(text string) bool {
 		strings.HasPrefix(trimmed, "#pragma")
 }
 
-// isCommentNode classifies inert comment syntax consistently for structural
-// units and callable header/body hashing using the grammar's exact comment node
-// kinds while protecting significant directives (shebangs, compiler/build pragmas).
-func isCommentNode(lang *gotreesitter.Language, node *gotreesitter.Node, src []byte) bool {
-	if node == nil || !grammarCommentKinds[node.Type(lang)] {
+// isCommentNode reports whether node holds only a comment, given the grammar's
+// comment kinds. A shebang or a compiler directive is not one.
+func isCommentNode(comments []string, lang *gotreesitter.Language, node *gotreesitter.Node, src []byte) bool {
+	if node == nil || !slices.Contains(comments, node.Type(lang)) {
 		return false
 	}
 	if len(src) > 0 {
@@ -246,7 +232,7 @@ func isCommentNode(lang *gotreesitter.Language, node *gotreesitter.Node, src []b
 	return true
 }
 
-func shouldEmitStructuralUnit(isRoot bool, lang *gotreesitter.Language, node *gotreesitter.Node, src []byte, kind string, namedChildren int, firstLine, lastLine int, hasDef bool) bool {
+func shouldEmitStructuralUnit(isRoot bool, comments []string, lang *gotreesitter.Language, node *gotreesitter.Node, src []byte, kind string, namedChildren int, firstLine, lastLine int, hasDef bool) bool {
 	if isRoot && genericFileRoots[kind] {
 		return false
 	}
@@ -260,7 +246,7 @@ func shouldEmitStructuralUnit(isRoot bool, lang *gotreesitter.Language, node *go
 	if namedChildren == 0 || lastLine <= firstLine {
 		return false
 	}
-	if isCommentNode(lang, node, src) {
+	if isCommentNode(comments, lang, node, src) {
 		return false
 	}
 	return true

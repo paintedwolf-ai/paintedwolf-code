@@ -2,15 +2,6 @@ package filekind
 
 import "strings"
 
-// caseInsensitiveLanguages fold callable identifier case per grammar rules.
-var caseInsensitiveLanguages = map[string]bool{
-	"apex":       true,
-	"commonlisp": true,
-	"hack":       true,
-	"php":        true,
-	"powershell": true,
-}
-
 // supportedDialects maps recognized grammar dialects to their parent supported language.
 var supportedDialects = map[string]string{
 	"tsx": "typescript",
@@ -30,17 +21,11 @@ func parentGrammar(lang string) string {
 // Dialects that interoperate across files share one family; all other languages
 // default to their normalized grammar name.
 func LanguageFamily(lang string) string {
-	norm := strings.ToLower(strings.TrimSpace(lang))
-	switch norm {
-	case "":
-		return ""
-	case "javascript", "typescript", "tsx", "jsx":
-		return "js_ts"
-	case "c", "cpp":
-		return "c_cpp"
-	default:
-		return norm
+	name := parentGrammar(lang)
+	if family := supportFor(name).Identifiers.Family; family != "" {
+		return family
 	}
+	return name
 }
 
 // LanguageMatchesFamily reports whether a file whose grammar is lang can
@@ -65,31 +50,18 @@ func LanguageMatchesFamily(lang, targetFamily string) bool {
 // declarations and call sites for reach analysis. Unknown or undeclared
 // grammars fail closed (false).
 func IsCallableLanguage(lang string) bool {
-	spec := supportFor(parentGrammar(lang))
-	return spec.StructuralNavigation && spec.Callable
+	return CallableFacts(lang) != nil
 }
 
 // NormalizeIdentifier applies grammar-native case and quoting rules for
 // identifier comparison while preserving original spelling for display.
 func NormalizeIdentifier(lang, name string) string {
-	normLang := strings.ToLower(strings.TrimSpace(lang))
-	ident := strings.TrimSpace(name)
-	if ident == "" {
-		return ""
+	rules := supportFor(parentGrammar(lang)).Identifiers
+	ident := strings.TrimPrefix(strings.TrimSpace(name), rules.Prefix)
+	if last := len(ident) - 1; last > 0 && ident[0] == ident[last] && strings.IndexByte(rules.Quotes, ident[0]) >= 0 {
+		ident = ident[1:last]
 	}
-	switch normLang {
-	case "c_sharp":
-		ident = strings.TrimPrefix(ident, "@")
-	case "kotlin", "swift", "scala":
-		if len(ident) >= 2 && ident[0] == '`' && ident[len(ident)-1] == '`' {
-			ident = ident[1 : len(ident)-1]
-		}
-	case "json", "yaml":
-		if len(ident) >= 2 && ((ident[0] == '"' && ident[len(ident)-1] == '"') || (ident[0] == '\'' && ident[len(ident)-1] == '\'')) {
-			ident = ident[1 : len(ident)-1]
-		}
-	}
-	if caseInsensitiveLanguages[normLang] {
+	if rules.IgnoreCase {
 		return strings.ToLower(ident)
 	}
 	return ident

@@ -14,18 +14,16 @@ type rowDedupKey struct {
 // reachSelection holds the rows and declarations one query has taken from the
 // files read so far. Files enter whole: match reads one, accept takes it.
 type reachSelection struct {
-	role         ReachRole
 	normTargets  map[string]string
 	seenRows     map[rowDedupKey]struct{}
 	seenFiles    map[string]struct{}
 	visibleDecls map[string]int
 	rows         []ReachRow
-	gaps         []ReachGap
+	unread       bool
 }
 
-func newReachSelection(role ReachRole, normTargets map[string]string) reachSelection {
+func newReachSelection(normTargets map[string]string) reachSelection {
 	return reachSelection{
-		role:         role,
 		normTargets:  normTargets,
 		seenRows:     make(map[rowDedupKey]struct{}),
 		seenFiles:    make(map[string]struct{}),
@@ -36,9 +34,10 @@ func newReachSelection(role ReachRole, normTargets map[string]string) reachSelec
 // fileMatches is what one file adds to a selection.
 type fileMatches struct {
 	rows  []ReachRow
-	gaps  []ReachGap
 	keys  []rowDedupKey
 	decls []string
+	// unread reports a script in the file that could hold more.
+	unread bool
 }
 
 func (m fileMatches) bytes() int64 {
@@ -46,14 +45,11 @@ func (m fileMatches) bytes() int64 {
 	for _, row := range m.rows {
 		size += reachRowBytes(row)
 	}
-	for _, gap := range m.gaps {
-		size += int64(96 + len(gap.RootID) + len(gap.Path) + len(gap.Language))
-	}
 	return size
 }
 
 func (s *reachSelection) match(rootID, rel, contentID, lang string, captured FileCapture) fileMatches {
-	found := fileMatches{gaps: embeddedCodeGaps(rootID, rel, captured.Gaps)}
+	found := fileMatches{unread: captured.Unread}
 	inFile := make(map[rowDedupKey]struct{})
 	add := func(name string, line, startByte, endByte int) {
 		matched, wanted := s.normTargets[filekind.NormalizeIdentifier(lang, name)]
@@ -77,37 +73,26 @@ func (s *reachSelection) match(rootID, rel, contentID, lang string, captured Fil
 	}
 	for _, def := range captured.Definitions {
 		norm := filekind.NormalizeIdentifier(lang, def.Name)
-		if _, wanted := s.normTargets[norm]; !wanted {
-			continue
+		if _, wanted := s.normTargets[norm]; wanted {
+			found.decls = append(found.decls, norm)
 		}
-		found.decls = append(found.decls, norm)
-		if s.role != ReachRoleDefinition {
-			continue
-		}
-		line := def.NameLine
-		if line <= 0 {
-			line = def.FirstLine
-		}
-		add(def.Name, line, def.StartByte, def.EndByte)
 	}
-	if s.role == ReachRoleCall {
-		for _, call := range captured.Calls {
-			add(call.Name, call.Line, call.StartByte, call.EndByte)
-		}
+	for _, call := range captured.Calls {
+		add(call.Name, call.Line, call.StartByte, call.EndByte)
 	}
 	return found
 }
 
-// gapReason is why a selection that read every file is still incomplete.
-func (s *reachSelection) gapReason() string {
-	if len(s.gaps) == 0 {
-		return ""
+// reason is why a selection that took every file is still incomplete.
+func (s *reachSelection) reason() PartialReason {
+	if s.unread {
+		return ReasonUnreadScript
 	}
-	return embeddedGapReason
+	return ""
 }
 
 func (s *reachSelection) accept(found fileMatches) {
-	s.gaps = append(s.gaps, found.gaps...)
+	s.unread = s.unread || found.unread
 	for _, norm := range found.decls {
 		s.visibleDecls[norm]++
 	}
@@ -116,8 +101,4 @@ func (s *reachSelection) accept(found fileMatches) {
 		s.seenFiles[key.rootID+"\x00"+key.path] = struct{}{}
 		s.rows = append(s.rows, found.rows[i])
 	}
-}
-
-func (s *reachSelection) fold(rootID, rel, contentID, lang string, captured FileCapture) {
-	s.accept(s.match(rootID, rel, contentID, lang, captured))
 }

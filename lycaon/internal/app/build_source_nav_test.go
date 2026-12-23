@@ -83,7 +83,7 @@ func TestWorkspaceManifestProviderMultiRootBoundaryAndCancellation(t *testing.T)
 	if len(m.Files) != 1 || m.Files[0].RootID != "root-a" || m.Files[0].Path != "pkg/a.go" {
 		t.Fatalf("multi-root leak: got %+v", m.Files)
 	}
-	if m.Files[0].ContentDigest != "" || m.Files[0].Version.Known {
+	if m.Files[0].Version.Known {
 		t.Fatalf("expected no foreground stat pin when catalog entry has no pin: %+v", m.Files[0])
 	}
 
@@ -237,10 +237,11 @@ func setup63FileSourceNavFixture(t *testing.T) (string, *api.Session, []projectr
 	sess := &api.Session{ID: "sess-63", ProjectID: "proj-63"}
 	roots := []projectroot.RootRef{{ID: "r1", Path: rootDir}}
 	writeIn := sourcenav.EvaluateInput{
-		SessionID: sess.ID,
-		ProjectID: sess.ProjectID,
-		TurnID:    "turn-1",
-		CallerID:  sess.ID,
+		EnabledPolicies: map[string]bool{sourcenav.PolicyReadContext: true, sourcenav.PolicyWriteCalls: true, sourcenav.PolicyAreaContext: true},
+		SessionID:       sess.ID,
+		ProjectID:       sess.ProjectID,
+		TurnID:          "turn-1",
+		CallerID:        sess.ID,
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-write-1",
 			Writes: []guidance.SourceNavCommittedWrite{{
