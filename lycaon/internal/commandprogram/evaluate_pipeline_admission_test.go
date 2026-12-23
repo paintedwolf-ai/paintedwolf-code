@@ -20,9 +20,9 @@ var arrivalRefusals = map[string]policycode.Code{
 // arrivalDispatch admits gated children in a fixed arrival order. No gated
 // child proceeds until all of them have entered, so none can be stopped before
 // it arrives; then each waits until the one before it has returned from its
-// owner. "refuse X" is an owner refusing with
-// arrivalRefusals[X]. Gated children write nothing,
-// since a pipe write returns only once its consumer reads.
+// owner. "refuse X" is an owner refusing with arrivalRefusals[X]. Gated
+// children write nothing, since a pipe write returns only once its consumer
+// reads.
 type arrivalDispatch struct {
 	inner Dispatch
 	run   *arrivals
