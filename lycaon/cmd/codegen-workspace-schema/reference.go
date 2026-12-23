@@ -25,13 +25,13 @@ func reference(reasons vocabulary) (string, error) {
 			b.WriteString("\nOne row for each package that a manifest declares or requires, with the version as the manifest writes it. local_path is set when the package is taken from a directory. capabilities says for which languages manifests are read.\n")
 		}
 		if o.Qualified() == "exports" {
-			b.WriteString("\nOne row for each name that other projects can import, under the module path they write. package_id is the declaring row of packages. definition_id is NULL when the name does not stand for one declaration of this project. path and line then give the statement that exports it. An npm package without an exports field has only its main module here.\n")
+			b.WriteString("\nOne row for each name that other projects can import, under the module path they write. package_id is the declaring row of packages. definition_id is NULL when the name does not stand for one declaration of this project. path and line then give the statement that exports it. package_name is the name in the package clause of a Go package, which an import without an alias goes by. An npm package without an exports field has only its main module here.\n")
 		}
 		if o.Qualified() == "imports" {
 			b.WriteString("\nmodule is the text of the import, and name the imported member, empty when the module itself is imported. package_id is the requires row of packages that decides the import.\n")
 		}
 		if o.Qualified() == "unresolved_calls" {
-			b.WriteString("\nA call through an import has its import_id, and in member the name it reaches in the imported module.\n")
+			b.WriteString("\nA call through an import has its import_id, and in member the name it reaches in the imported module. A Go import without an alias takes its name from the package it imports. When that package is not in this project, import_id is NULL and qualifier has the name written in the call. It belongs to the import without an alias, in the same file, whose exports have that package_name in the project that declares them.\n")
 			b.WriteString("\nEvery call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites in the statement's path and caller scope.\n\n")
 			for _, r := range reasons.Values {
 				fmt.Fprintf(&b, "- `%s` %s\n", r.ID, strings.TrimSpace(r.Comment))

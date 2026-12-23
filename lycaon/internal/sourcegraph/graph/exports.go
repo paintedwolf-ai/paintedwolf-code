@@ -63,7 +63,7 @@ func (a *analysis) goExports(r packageRow) {
 			d := a.docByPath[f.path]
 			for _, i := range slices.Sorted(maps.Keys(d.decls)) {
 				if dec := d.decls[i]; i != 0 && dec.exported && d.unit.goTopLevel(i) {
-					a.emit("exports", r.id(), importPath, dec.name, dec.id, dec.file, int64(dec.node.Line))
+					a.emit("exports", r.id(), importPath, clause, dec.name, dec.id, dec.file, int64(dec.node.Line))
 				}
 			}
 		}
@@ -104,10 +104,10 @@ func (a *analysis) webPackageExports(r packageRow) {
 				if reason != relation.ReasonImportBinding {
 					a.gap(File{Path: at.file, Lang: "javascript"}, "exports", string(reason), "resolution", int64(at.node.Line), nil, nil)
 				}
-				a.emit("exports", r.id(), module, name, nil, at.file, int64(at.node.Line))
+				a.emit("exports", r.id(), module, nil, name, nil, at.file, int64(at.node.Line))
 			}
 			for _, dec := range found {
-				a.emit("exports", r.id(), module, name, dec.id, dec.file, int64(dec.node.Line))
+				a.emit("exports", r.id(), module, nil, name, dec.id, dec.file, int64(dec.node.Line))
 			}
 		}
 	}

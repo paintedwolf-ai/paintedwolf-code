@@ -412,15 +412,21 @@ func classifyUnresolved(optionCount int, basis relation.UnresolvedCallReason) re
 	}
 }
 
-// reached is the import and the export of it that a call goes through. The
-// import is -1 when the call goes through none.
-func (d *document) reached(site callReference) (int, string) {
-	if site.deferred.kind == deferGoImport && site.deferred.module == "" {
-		if i := d.goImportNamed(site.deferred.pkg); i >= 0 {
-			return i, firstSegment(site.deferred.name)
-		}
+// reached is the import that a call goes through, or -1, and the export of it
+// that the call asks for. When the import takes its name from a package that is
+// not here, the call's qualifier is all there is to tell which import it means.
+func (d *document) reached(site callReference) (through int, qualifier, member string) {
+	if site.deferred.kind != deferGoImport || site.deferred.module != "" {
+		return site.through, "", site.member
 	}
-	return site.through, site.member
+	member = firstSegment(site.deferred.name)
+	if i := d.goImportNamed(site.deferred.pkg); i >= 0 {
+		return i, "", member
+	}
+	if d.goPackageDeclares(site.deferred.pkg) {
+		return -1, "", ""
+	}
+	return -1, site.deferred.pkg, member
 }
 
 func (d *document) unresolved(i int, site callReference, options []decl, basis relation.UnresolvedCallReason) {
@@ -436,8 +442,8 @@ func (d *document) unresolved(i int, site callReference, options []decl, basis r
 	} else if reason == relation.ReasonCandidateOverflow {
 		d.gap(i, "call_candidates", string(reason))
 	}
-	through, member := d.reached(site)
-	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(site.target), d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason), bit(bounded), d.id(through), nullable(member))
+	through, qualifier, member := d.reached(site)
+	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(site.target), d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason), bit(bounded), d.id(through), nullable(qualifier), nullable(member))
 	r.emit("refs", d.ids[i], site.target, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason))
 	for _, dec := range options[:limit] {
 		d.observe(i, dec.id, true)

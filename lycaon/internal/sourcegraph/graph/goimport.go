@@ -4,7 +4,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -199,51 +198,27 @@ func (u *unit) goShadowed(masks []int, site int) bool {
 	})
 }
 
-// goImportNamed is the import without a name of its own by which the file
-// refers to package pkg, or -1. A package outside the inventory shows no
-// package clause, and is known by the name that Go's own tools assume for its
-// path.
+// goImportNamed is the import without a name of its own whose files carry the
+// package clause pkg, or -1. For a package outside the inventory only its own
+// project knows the clause.
 func (d *document) goImportNamed(pkg string) int {
 	o := d.analysis.origins
-	var unseen []int
 	for k, importPath := range d.goImports {
 		to := o.locate("go", d.unit.file.Path, importPath)
-		if to.place == placeHere {
-			if files, _, _ := o.goPackage(to.name); len(files) > 0 {
-				if clause, ok := goImportable(files); ok && clause == pkg {
-					return d.goImportNodes[k]
-				}
-				continue
-			}
-		}
-		unseen = append(unseen, k)
-	}
-	found := -1
-	for _, k := range unseen {
-		if goAssumedName(d.goImports[k]) != pkg {
+		if to.place != placeHere {
 			continue
 		}
-		if found >= 0 {
-			return -1
+		files, _, _ := o.goPackage(to.name)
+		if clause, ok := goImportable(files); ok && clause == pkg {
+			return d.goImportNodes[k]
 		}
-		found = d.goImportNodes[k]
 	}
-	return found
+	return -1
 }
 
-// goAssumedName is the package name that goimports and gopls assume for an
-// import path: its last element, without a major version, a go- prefix, or
-// what follows the first character that no name can have.
-func goAssumedName(importPath string) string {
-	base := path.Base(importPath)
-	if len(base) > 1 && base[0] == 'v' && strings.Trim(base[1:], "0123456789") == "" {
-		if dir := path.Dir(importPath); dir != "." {
-			base = path.Base(dir)
-		}
-	}
-	base = strings.TrimPrefix(base, "go-")
-	if i := strings.IndexFunc(base, func(r rune) bool { return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }); i >= 0 {
-		base = base[:i]
-	}
-	return base
+// goPackageDeclares reports whether a file of the same package declares name.
+func (d *document) goPackageDeclares(name string) bool {
+	return slices.ContainsFunc(d.analysis.goFiles[path.Dir(d.unit.file.Path)], func(f goFile) bool {
+		return f.pkg == d.packageName && len(d.analysis.docByPath[f.path].symbols[symbol{0, name}]) > 0
+	})
 }

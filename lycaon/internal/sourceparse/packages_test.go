@@ -46,18 +46,19 @@ func projectPairs() map[string]projectPair {
 		"go": {
 			uses: workspace{
 				"go.mod": "module example.com/shop\n\nrequire (\n\texample.org/till v1.2.0\n\texample.org/till/deep v0.1.0\n)\n",
-				"main.go": "package main\n\nimport (\n\t\"fmt\"\n\n\t\"example.org/till/go-coin\"\n\tdeep \"example.org/till/deep/coin\"\n)\n\n" +
-					"func main() {\n\tcoin.Price()\n\tdeep.Price()\n\tfmt.Println()\n}\n",
+				"main.go": "package main\n\nimport (\n\t\"fmt\"\n\n\t\"example.org/till/slips.v3\"\n\t\"example.org/till/tills\"\n\tdeep \"example.org/till/deep/coin\"\n)\n\n" +
+					"func main() {\n\tcoin.Price()\n\tpaper.Price()\n\tdeep.Price()\n\tfmt.Println()\n}\n",
 			},
 			means: workspace{
-				"go.mod": "module example.org/till\n", "go-coin/price.go": goPrice, "internal/coin/price.go": goPrice,
+				"go.mod": "module example.org/till\n", "tills/price.go": goPrice, "slips.v3/price.go": "package paper\n\nfunc Price() {}\n", "internal/coin/price.go": goPrice,
 				"deep/go.mod": "module example.org/till/deep\n", "deep/coin/price.go": goPrice,
 			},
 			others: []workspace{
-				{"go.mod": "module example.org/drawer\n", "go-coin/price.go": goPrice},
+				{"go.mod": "module example.org/drawer\n", "tills/price.go": goPrice},
+				{"go.mod": "module example.org/till\n", "slips.v3/price.go": "package slips\n\nfunc Price() {}\n"},
 				{"package.json": `{"name": "example.org/till", "main": "index.ts"}`, "index.ts": price},
 			},
-			links: []string{"main.go:11 v1.2.0 Price go-coin/price.go", "main.go:12 v0.1.0 Price deep/coin/price.go"},
+			links: []string{"main.go:12 v1.2.0 Price tills/price.go", "main.go:13 v1.2.0 Price slips.v3/price.go", "main.go:14 v0.1.0 Price deep/coin/price.go"},
 		},
 	}
 }
@@ -99,13 +100,20 @@ func linksInto(t *testing.T, from, to relation.Snapshot) []string {
 	}
 	out := []string{}
 	for _, c := range records(t, from, "unresolved_calls") {
-		for _, i := range by(records(t, from, "imports"), "id", c["import_id"]) {
+		through := by(records(t, from, "imports"), "id", c["import_id"])
+		if c["qualifier"] != nil {
+			through = slices.DeleteFunc(by(records(t, from, "imports"), "path", c["path"]), func(i map[string]any) bool { return i["alias"] != nil })
+		}
+		for _, i := range through {
 			for _, r := range by(records(t, from, "packages"), "id", i["package_id"]) {
 				for _, p := range by(by(records(t, to, "packages"), "role", "declares"), "name", r["name"]) {
 					if p["ecosystem"] != r["ecosystem"] {
 						continue
 					}
 					for _, e := range by(by(by(records(t, to, "exports"), "package_id", p["id"]), "module", i["module"]), "name", c["member"]) {
+						if c["qualifier"] != nil && c["qualifier"] != e["package_name"] {
+							continue
+						}
 						out = append(out, fmt.Sprintf("%v:%v %v %v %v", c["path"], c["line"], r["version"], e["name"], e["path"]))
 					}
 				}
