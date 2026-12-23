@@ -13,10 +13,8 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-const (
-	DefaultWalkMaxFileBytes = 256 * 1024
-	DefaultWalkMaxFiles     = 4000
-)
+// DefaultWalkMaxFileBytes is the largest file a source walk reads.
+const DefaultWalkMaxFileBytes = 256 * 1024
 
 // Tag identifies a definition; Kind omits the query capture's "definition." prefix.
 type Tag struct {

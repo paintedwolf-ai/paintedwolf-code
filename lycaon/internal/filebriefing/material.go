@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/briefing"
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/runeclamp"
-	"github.com/lycaon/lycaon/internal/summarize"
+	"github.com/lycaon/lycaon/internal/tokenest"
 )
 
 // Input is one host-resolved file presentation.
@@ -61,38 +61,30 @@ type leadingExcerpt struct {
 }
 
 func BuildMaterial(ctx context.Context, input Input, cfg Config) (Material, error) {
-	// Budget estimates share the summary tokenizer.
-	caps := summarize.DefaultCaps()
-	caps.Gather.SymbolWindowLines = cfg.Material.SymbolWindowLines
-	caps.Pack.WireBudgetTokens = 0
-
 	outline := fileoutline.AnalyzeText(ctx, input.Path, []byte(input.Source))
 	outlineBudget := cfg.Material.PromptBudgetTokens - cfg.Material.HeaderBudgetTokens -
 		cfg.Material.EnvelopeReserveTokens - cfg.Material.MinimumPackTokens
-	outlineSymbols := fitOutlineSymbols(caps, outline.Symbols, cfg.Material.OutlineSymbols, outlineBudget)
+	outlineSymbols := fitOutlineSymbols(outline.Symbols, cfg.Material.OutlineSymbols, outlineBudget)
 	outlineInventory := renderOutlineInventory(outlineSymbols, len(outline.Symbols))
 	selectionSymbols := sampleOutlineSymbols(outline.Symbols, min(6, cfg.Material.OutlineSymbols))
 	header := numberedHeader(input.Source, cfg.Material.HeaderLines, cfg.Material.HeaderBudgetTokens)
-	reserve := caps.EstimateTokens(header.Text) + caps.EstimateTokens(outlineInventory) + cfg.Material.EnvelopeReserveTokens
-	caps.Pack.InputBudgetTokens = cfg.Material.PromptBudgetTokens - reserve
-	if caps.Pack.InputBudgetTokens < cfg.Material.MinimumPackTokens {
+	reserve := tokenest.EstimateDefault(header.Text) + tokenest.EstimateDefault(outlineInventory) + cfg.Material.EnvelopeReserveTokens
+	budget := cfg.Material.PromptBudgetTokens - reserve
+	if budget < cfg.Material.MinimumPackTokens {
 		return Material{}, fmt.Errorf("file briefing material budget is below minimum pack size")
 	}
 
-	result, err := summarize.BriefContent(ctx, summarize.ContentInput{
-		Path: input.Path, Content: input.Source,
-		Task: selectionTask(cfg.Task, selectionSymbols), Analysis: outline,
-	}, caps)
-	if err != nil {
-		return Material{}, err
-	}
+	windows := selectWindows(windowRequest{
+		Path: input.Path, Source: input.Source, Task: selectionTask(cfg.Task, selectionSymbols), Outline: outline,
+		BudgetTokens: budget, RankedSharePct: cfg.Material.RankedSharePct, WindowLines: cfg.Material.SymbolWindowLines,
+	})
 	facts := fileFacts{
 		Path: input.Path, Language: outline.Language, PhysicalLines: physicalLineCount(input.Source),
 		Bytes: len(input.Source), DeclarationsTotal: len(outline.Symbols), OutlineSource: outline.Source,
 	}
 	preview := Preview{Language: outline.Language, LineCount: facts.PhysicalLines}
-	coverage := coverageForMaterial(outline, facts, header, outlineSymbols, result.Pack)
-	prompt := renderPrompt(input, header, facts, coverage, outlineInventory, result.Pack)
+	coverage := coverageForMaterial(outline, facts, header, outlineSymbols, windows)
+	prompt := renderPrompt(input, header, facts, coverage, outlineInventory, windows)
 	return Material{
 		Preview:   preview,
 		Locations: locationsFromOutline(outlineSymbols),
@@ -137,10 +129,10 @@ func boundOutlineSymbols(symbols []fileoutline.Symbol) []fileoutline.Symbol {
 	return out
 }
 
-func fitOutlineSymbols(caps summarize.Caps, symbols []fileoutline.Symbol, limit, budget int) []fileoutline.Symbol {
+func fitOutlineSymbols(symbols []fileoutline.Symbol, limit, budget int) []fileoutline.Symbol {
 	for count := min(len(symbols), limit); count > 0; count-- {
 		sampled := sampleOutlineSymbols(symbols, count)
-		if caps.EstimateTokens(renderOutlineInventory(sampled, len(symbols))) <= budget {
+		if tokenest.EstimateDefault(renderOutlineInventory(sampled, len(symbols))) <= budget {
 			return sampled
 		}
 	}
@@ -177,7 +169,7 @@ func selectionTask(task string, symbols []fileoutline.Symbol) string {
 	return out.String()
 }
 
-func coverageForMaterial(outline fileoutline.Result, facts fileFacts, header leadingExcerpt, outlineSymbols []fileoutline.Symbol, pack summarize.ContextPack) materialCoverage {
+func coverageForMaterial(outline fileoutline.Result, facts fileFacts, header leadingExcerpt, outlineSymbols []fileoutline.Symbol, windows []sourceWindow) materialCoverage {
 	method := outline.Source + "_stratified_symbol_windows"
 	if outline.Source == "" {
 		method = "bounded_structural_fallback"
@@ -197,7 +189,7 @@ func coverageForMaterial(outline fileoutline.Result, facts fileFacts, header lea
 	if header.CompleteThroughLine > 0 {
 		covered = append(covered, sourceRange{StartLine: 1, EndLine: header.CompleteThroughLine})
 	}
-	for _, window := range pack.Substance {
+	for _, window := range windows {
 		range_ := sourceRange{
 			StartLine: max(1, window.StartLine), EndLine: min(facts.PhysicalLines, window.EndLine), Symbol: window.Symbol,
 		}
@@ -240,7 +232,7 @@ func locationsFromOutline(symbols []fileoutline.Symbol) []Location {
 	return out
 }
 
-func renderPrompt(input Input, header leadingExcerpt, facts fileFacts, coverage materialCoverage, outlineInventory string, pack summarize.ContextPack) string {
+func renderPrompt(input Input, header leadingExcerpt, facts fileFacts, coverage materialCoverage, outlineInventory string, windows []sourceWindow) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "File: %s\nPresentation: %s\nSource SHA-256: %s\n", jsonString(input.Path), jsonString(input.Presentation), jsonString(input.SourceSHA256))
 	fmt.Fprintf(&out, "Authoritative file facts: %s\nMaterial coverage: %s\n", jsonString(facts), jsonString(coverage))
@@ -258,11 +250,8 @@ func renderPrompt(input Input, header leadingExcerpt, facts fileFacts, coverage 
 		Content   string `json:"content"`
 	}{headerStart, header.EndLine, header.Complete, header.Text}))
 	out.WriteString("\n</leading_source_excerpt_json>\n\n<context_pack_jsonl>\n")
-	for _, window := range pack.Substance {
+	for _, window := range windows {
 		fmt.Fprintf(&out, `{"type":"window","symbol":%s,"start_line":%d,"end_line":%d,"body":%s}`+"\n", jsonString(window.Symbol), window.StartLine, window.EndLine, jsonString(window.Body))
-	}
-	for _, edge := range pack.Imports {
-		fmt.Fprintf(&out, `{"type":"dependency","kind":%s,"from":%s,"to":%s}`+"\n", jsonString(edge.Kind), jsonString(edge.From), jsonString(edge.To))
 	}
 	out.WriteString("</context_pack_jsonl>")
 	return out.String()
