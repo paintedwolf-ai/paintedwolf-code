@@ -142,8 +142,7 @@ func processCPUCapacity() int {
 
 // Grants per resource, those not given when first requested, and those not
 // given even though the request fit when made; grants released; plus the most
-// requests ever
-// holding or awaiting each resource at once.
+// requests ever holding or awaiting each resource at once.
 var (
 	brokerAcquired       = workcount.For("broker_acquired")
 	brokerWaited         = workcount.For("broker_waited")

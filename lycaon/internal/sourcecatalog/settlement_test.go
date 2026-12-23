@@ -15,6 +15,13 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// joinBuild waits for the build that brings roots up to date, as ObserveWithin
+// does within its grace.
+func joinBuild(ctx context.Context, catalog *Catalog, projectID string, roots []Root) (Snapshot, error) {
+	out := catalog.snapshot(ctx, projectID, roots, rebuildAlways)
+	return out.snapshot, out.err
+}
+
 func newSettlementTestCatalog() *Catalog {
 	catalog := New()
 	catalog.Trees.broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
@@ -50,7 +57,7 @@ func TestObserveServesMovingGenerationWhileReconciling(t *testing.T) {
 	}
 
 	roots := []Root{{ID: "root", Path: rootPath}}
-	snapshot, err := catalog.Snapshot(t.Context(), "project", roots)
+	snapshot, err := joinBuild(t.Context(), catalog, "project", roots)
 	if err != nil {
 		testutil.FailErr(t, "build moving generation", err)
 	}
@@ -71,7 +78,7 @@ func TestObserveServesMovingGenerationWhileReconciling(t *testing.T) {
 		t.Fatal("background reconciliation did not start")
 	}
 	close(releaseRefresh)
-	pinned, err := catalog.Snapshot(t.Context(), "project", roots)
+	pinned, err := joinBuild(t.Context(), catalog, "project", roots)
 	if err != nil {
 		testutil.FailErr(t, "join reconciliation", err)
 	}
@@ -108,7 +115,7 @@ func TestObserveJoinsKnownInvalidationOnce(t *testing.T) {
 	}
 
 	roots := []Root{{ID: "root", Path: rootPath}}
-	_, err := catalog.Snapshot(t.Context(), "project", roots)
+	_, err := joinBuild(t.Context(), catalog, "project", roots)
 	testutil.FailErr(t, "build initial generation", err)
 	catalog.InvalidateRoot(rootPath)
 
@@ -150,7 +157,7 @@ func TestSettlementBoundsReuseWithoutCompleteWatcherCoverage(t *testing.T) {
 	catalog := newSettlementTestCatalog()
 	catalog.now = func() time.Time { return now }
 	root := Root{ID: "root", Path: rootPath}
-	first, err := catalog.Snapshot(context.Background(), "project", []Root{root})
+	first, err := joinBuild(context.Background(), catalog, "project", []Root{root})
 	if err != nil {
 		testutil.FailErr(t, "build first snapshot", err)
 	}
@@ -168,7 +175,7 @@ func TestSettlementBoundsReuseWithoutCompleteWatcherCoverage(t *testing.T) {
 	if _, settled := catalog.CurrentSettled(context.Background(), "project", []Root{root}); settled {
 		t.Fatal("snapshot past incomplete-coverage TTL reported fresh")
 	}
-	second, err := catalog.Snapshot(context.Background(), "project", []Root{root})
+	second, err := joinBuild(context.Background(), catalog, "project", []Root{root})
 	if err != nil {
 		testutil.FailErr(t, "reconcile late source", err)
 	}
@@ -188,7 +195,7 @@ func TestSettlementKeepsRevisionWhenTreeIsUnchanged(t *testing.T) {
 	catalog := newSettlementTestCatalog()
 	catalog.now = func() time.Time { return now }
 	root := Root{ID: "root", Path: rootPath}
-	first, err := catalog.Snapshot(context.Background(), "project", []Root{root})
+	first, err := joinBuild(context.Background(), catalog, "project", []Root{root})
 	testutil.FailErr(t, "build first snapshot", err)
 
 	now = now.Add(incompleteCoverageTTL + time.Millisecond)
@@ -260,7 +267,7 @@ func TestObserveWithinServesTheCompleteGenerationWhileItIsStale(t *testing.T) {
 		return Snapshot{State: StateReady, Roots: append([]Root(nil), roots...)}, nil
 	}
 	roots := []Root{{ID: "root", Path: rootPath}}
-	first, err := catalog.Snapshot(t.Context(), "project", roots)
+	first, err := joinBuild(t.Context(), catalog, "project", roots)
 	if err != nil {
 		testutil.FailErr(t, "build the first generation", err)
 	}
@@ -311,7 +318,7 @@ func TestUnsettledRefreshNeverPassesForACurrentGeneration(t *testing.T) {
 				return Snapshot{}, cause
 			}
 			roots := []Root{{ID: "root", Path: t.TempDir()}}
-			_, err := catalog.Snapshot(t.Context(), "project", roots)
+			_, err := joinBuild(t.Context(), catalog, "project", roots)
 			testutil.FailErr(t, "build the first generation", err)
 			catalog.InvalidateRoot(roots[0].Path)
 
@@ -324,8 +331,8 @@ func TestUnsettledRefreshNeverPassesForACurrentGeneration(t *testing.T) {
 					t.Fatalf("%s lost the last complete generation: %+v", read, snapshot)
 				}
 			}
-			snapshot, err := catalog.Snapshot(t.Context(), "project", roots)
-			requireUnsettled("Snapshot", snapshot, err)
+			snapshot, err := joinBuild(t.Context(), catalog, "project", roots)
+			requireUnsettled("joined build", snapshot, err)
 			if got := builds.Load(); got != 2 {
 				t.Fatalf("one read ran %d builds, want its own answer from one", got-1)
 			}
@@ -411,7 +418,7 @@ func TestObserveMultiRootUnresolvedPreservesValidPeers(t *testing.T) {
 	rootA := Root{ID: "rootA", Path: rootAPath}
 	rootB := Root{ID: "rootB", Path: rootBPath}
 	rootC := Root{ID: "rootC", Path: rootCPath}
-	_, err := catalog.Snapshot(t.Context(), "project", []Root{rootA, rootB})
+	_, err := joinBuild(t.Context(), catalog, "project", []Root{rootA, rootB})
 	testutil.FailErr(t, "build initial multi-root generation", err)
 	catalog.InvalidateRoot(rootAPath)
 	catalog.InvalidateRoot(rootBPath)
