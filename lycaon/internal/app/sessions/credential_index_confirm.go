@@ -9,15 +9,23 @@ import (
 	"github.com/lycaon/lycaon/internal/secretharvest"
 )
 
+func (i *credentialIndex) nextOrder() uint64 {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.order++
+	return i.order
+}
+
 // confirmProject compares what the project's settled roots were read from with
 // the disk and reports whether anything changed. With reread set, the changed
 // paths are queued to be read again. A root without a settled pass has nothing
-// to confirm; its waiter waits for the pass.
-func (i *credentialIndex) confirmProject(ctx context.Context, projectID string, reread bool) (bool, error) {
+// to confirm; its waiter waits for the pass. A root read in full since asked
+// needs no comparison.
+func (i *credentialIndex) confirmProject(ctx context.Context, projectID string, asked uint64, reread bool) (bool, error) {
 	i.mu.Lock()
 	var roots []*credentialRoot
 	for _, root := range i.roots {
-		if root.projectID == projectID && !root.withdrawn && root.ready {
+		if root.projectID == projectID && !root.withdrawn && root.ready && root.fullBegan < asked {
 			roots = append(roots, root)
 		}
 	}

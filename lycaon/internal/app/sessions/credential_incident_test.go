@@ -55,6 +55,7 @@ func buildEightDirFixture(t *testing.T, root string) {
 		testutil.FailErr(t, "write synthetic candidate", os.WriteFile(filepath.Join(dir, "deep", ".env"), []byte("FIXTURE_KEY_"+strings.ToUpper(name)+"=synthetic-value-"+name+"-9901\n"), 0o600))
 	}
 	testutil.FailErr(t, "write status leaf", os.WriteFile(filepath.Join(root, "status.md"), []byte("ok\n"), 0o600))
+	repochangetest.Settle(t, root)
 }
 
 type incidentLogCapture struct {
