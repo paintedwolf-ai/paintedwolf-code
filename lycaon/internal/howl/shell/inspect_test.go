@@ -104,7 +104,7 @@ func TestEveryAllowedNameIsListed(t *testing.T) {
 	}
 	names := func() []string {
 		t.Helper()
-		_, names, err := InspectTables(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
+		_, names, err := Tables(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
 		testutil.FailErr(t, "inspect", err)
 		return names
 	}
