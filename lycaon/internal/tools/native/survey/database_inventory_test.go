@@ -716,20 +716,32 @@ func TestDatabaseInventoryPathLookupAfterPartialListing(t *testing.T) {
 	}
 }
 
-func TestDatabaseInventoryNegativeContinuationConfined(t *testing.T) {
-	ctx := t.Context()
-	const (
-		baseSrc  = "package p\n\nfunc Target() {}\n"
-		usageSrc = "package p\n\nfunc Use() { Target() }\n"
-	)
-	unproven := func(context.Context, string, time.Duration) repochange.SettleStatus {
+const (
+	continuationBase  = "package p\n\nfunc Target() {}\n"
+	continuationUsage = "package p\n\nfunc Use() { Target() }\n"
+)
+
+// continuationView lists root with no watcher proof, so every absence it has
+// answered is checked again before it lists more.
+func continuationView(t *testing.T, root string) *DatabaseView {
+	t.Helper()
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	v, _, _ := scopedSource(t, root, tc)
+	t.Cleanup(v.Close)
+	v.Catalog = sourcecatalog.New()
+	v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
 		return repochange.SettleUnproven
 	}
+	return v
+}
 
-	// Compare stable negatives across missing components, non-directory
-	// ancestors, and excluded symlink directories/files both before and after
-	// populating the outside target — outcome must be identical and never probe
-	// or admit outside content.
+// Compare stable negatives across missing components, non-directory
+// ancestors, and excluded symlink directories/files both before and after
+// populating the outside target — outcome must be identical and never probe
+// or admit outside content.
+func TestAbsentPathsNeverProbeLinkTargets(t *testing.T) {
+	ctx := t.Context()
 	for _, populatedTarget := range []bool{false, true} {
 		label := "empty_link_target"
 		if populatedTarget {
@@ -738,20 +750,15 @@ func TestDatabaseInventoryNegativeContinuationConfined(t *testing.T) {
 		t.Run(label, func(t *testing.T) {
 			root := t.TempDir()
 			outside := t.TempDir()
-			testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseSrc), 0o600))
-			testutil.FailErr(t, "write usage", os.WriteFile(filepath.Join(root, "usage.go"), []byte(usageSrc), 0o600))
+			testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(continuationBase), 0o600))
+			testutil.FailErr(t, "write usage", os.WriteFile(filepath.Join(root, "usage.go"), []byte(continuationUsage), 0o600))
 			if populatedTarget {
-				testutil.FailErr(t, "write outside", os.WriteFile(filepath.Join(outside, "secret.go"), []byte(usageSrc), 0o600))
+				testutil.FailErr(t, "write outside", os.WriteFile(filepath.Join(outside, "secret.go"), []byte(continuationUsage), 0o600))
 			}
 			testutil.FailErr(t, "symlink dir", os.Symlink(outside, filepath.Join(root, "linkdir")))
 			testutil.FailErr(t, "symlink file", os.Symlink(filepath.Join(outside, "secret.go"), filepath.Join(root, "linkfile.go")))
 
-			tc := testfixture.Context(root)
-			tc.Identity.ProjectID = "p"
-			v, _, _ := scopedSource(t, root, tc)
-			defer v.Close()
-			v.Catalog = sourcecatalog.New()
-			v.settleWatch = unproven
+			v := continuationView(t, root)
 
 			for _, neg := range []string{
 				"missing/dir/a.go",
@@ -783,35 +790,33 @@ func TestDatabaseInventoryNegativeContinuationConfined(t *testing.T) {
 			}
 		})
 	}
+}
 
-	// Controlled ancestor replacement mid-walk: after step 0 opens "sub",
-	// replace root/sub with a symlink to an outside directory (empty, populated
-	// with inner/target.go, or mode 0000 unreadable). The held directory
-	// descriptor keeps verification inside the original directory with zero
-	// outside metadata probe and identical non-revoking outcomes.
+// Controlled ancestor replacement mid-walk: after step 0 opens "sub",
+// replace root/sub with a symlink to an outside directory (empty, populated
+// with inner/target.go, or mode 0000 unreadable). The held directory
+// descriptor keeps verification inside the original directory with zero
+// outside metadata probe and identical non-revoking outcomes.
+func TestAbsentPathCheckStaysInOpenedDirectory(t *testing.T) {
+	ctx := t.Context()
 	for _, outsideMode := range []string{"empty", "populated", "unreadable"} {
 		t.Run("ancestor_replaced_mid_walk_"+outsideMode, func(t *testing.T) {
 			root := t.TempDir()
 			outside := t.TempDir()
 			backup := filepath.Join(t.TempDir(), "sub-orig")
-			testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseSrc), 0o600))
+			testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(continuationBase), 0o600))
 			testutil.FailErr(t, "mkdir sub/inner", os.MkdirAll(filepath.Join(root, "sub", "inner"), 0o700))
 			switch outsideMode {
 			case "populated":
 				testutil.FailErr(t, "mkdir outside/inner", os.MkdirAll(filepath.Join(outside, "inner"), 0o700))
-				testutil.FailErr(t, "write outside target", os.WriteFile(filepath.Join(outside, "inner", "target.go"), []byte(usageSrc), 0o600))
+				testutil.FailErr(t, "write outside target", os.WriteFile(filepath.Join(outside, "inner", "target.go"), []byte(continuationUsage), 0o600))
 			case "unreadable":
 				testutil.FailErr(t, "mkdir outside/inner", os.MkdirAll(filepath.Join(outside, "inner"), 0o700))
 				testutil.FailErr(t, "chmod outside 0000", os.Chmod(outside, 0o000))
 				t.Cleanup(func() { _ = os.Chmod(outside, 0o700) })
 			}
 
-			tc := testfixture.Context(root)
-			tc.Identity.ProjectID = "p"
-			v, _, _ := scopedSource(t, root, tc)
-			defer v.Close()
-			v.Catalog = sourcecatalog.New()
-			v.settleWatch = unproven
+			v := continuationView(t, root)
 
 			got, err := v.FilesAt(ctx, "sub/inner/target.go")
 			testutil.FailErr(t, "FilesAt(sub/inner/target.go)", err)
@@ -838,12 +843,15 @@ func TestDatabaseInventoryNegativeContinuationConfined(t *testing.T) {
 			}
 		})
 	}
+}
 
-	// Controlled root replacement between validation and continuation
-	// acquisition: swap the root path itself to a symlink pointing outside
-	// (empty, populated with sub/inner/target.go, or mode 0000 unreadable).
-	// Verification must fail closed with ErrRevoked in all three modes before
-	// probing any child inside the outside directory.
+// Controlled root replacement between validation and continuation
+// acquisition: swap the root path itself to a symlink pointing outside
+// (empty, populated with sub/inner/target.go, or mode 0000 unreadable).
+// Verification must fail closed with ErrRevoked in all three modes before
+// probing any child inside the outside directory.
+func TestAbsentPathCheckRefusesReplacedRoot(t *testing.T) {
+	ctx := t.Context()
 	for _, outsideMode := range []string{"empty", "populated", "unreadable"} {
 		t.Run("root_replaced_before_acquire_"+outsideMode, func(t *testing.T) {
 			parent := t.TempDir()
@@ -851,22 +859,17 @@ func TestDatabaseInventoryNegativeContinuationConfined(t *testing.T) {
 			backup := filepath.Join(parent, "root-orig")
 			outside := t.TempDir()
 			testutil.FailErr(t, "mkdir root", os.MkdirAll(filepath.Join(root, "sub", "inner"), 0o700))
-			testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseSrc), 0o600))
+			testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(continuationBase), 0o600))
 			switch outsideMode {
 			case "populated":
 				testutil.FailErr(t, "mkdir outside/sub/inner", os.MkdirAll(filepath.Join(outside, "sub", "inner"), 0o700))
-				testutil.FailErr(t, "write outside target", os.WriteFile(filepath.Join(outside, "sub", "inner", "target.go"), []byte(usageSrc), 0o600))
+				testutil.FailErr(t, "write outside target", os.WriteFile(filepath.Join(outside, "sub", "inner", "target.go"), []byte(continuationUsage), 0o600))
 			case "unreadable":
 				testutil.FailErr(t, "chmod outside 0000", os.Chmod(outside, 0o000))
 				t.Cleanup(func() { _ = os.Chmod(outside, 0o700) })
 			}
 
-			tc := testfixture.Context(root)
-			tc.Identity.ProjectID = "p"
-			v, _, _ := scopedSource(t, root, tc)
-			defer v.Close()
-			v.Catalog = sourcecatalog.New()
-			v.settleWatch = unproven
+			v := continuationView(t, root)
 
 			got, err := v.FilesAt(ctx, "sub/inner/target.go")
 			testutil.FailErr(t, "FilesAt(sub/inner/target.go)", err)
@@ -898,30 +901,26 @@ func TestDatabaseInventoryNegativeContinuationConfined(t *testing.T) {
 			}
 		})
 	}
+}
 
-	// Genuine visible creation underneath a previously missing component still
-	// revokes expansion.
-	t.Run("genuine_visible_creation_revokes", func(t *testing.T) {
-		root := t.TempDir()
-		testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseSrc), 0o600))
-		tc := testfixture.Context(root)
-		tc.Identity.ProjectID = "p"
-		v, _, _ := scopedSource(t, root, tc)
-		defer v.Close()
-		v.Catalog = sourcecatalog.New()
-		v.settleWatch = unproven
+// Genuine visible creation underneath a previously missing component still
+// revokes expansion.
+func TestCreatedPathRevokesItsAbsence(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(continuationBase), 0o600))
+	v := continuationView(t, root)
 
-		got, err := v.FilesAt(ctx, "sub/new.go")
-		testutil.FailErr(t, "FilesAt(sub/new.go)", err)
-		if len(got) != 0 {
-			t.Fatalf("expected absent sub/new.go, got %+v", got)
-		}
-		testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(root, "sub"), 0o700))
-		testutil.FailErr(t, "write sub/new.go", os.WriteFile(filepath.Join(root, "sub", "new.go"), []byte(usageSrc), 0o600))
-		if _, err := v.FilesAt(ctx, "base.go"); !errors.Is(err, graph.ErrRevoked) {
-			t.Fatalf("FilesAt(base.go) after visible creation = %v, want ErrRevoked", err)
-		}
-	})
+	got, err := v.FilesAt(ctx, "sub/new.go")
+	testutil.FailErr(t, "FilesAt(sub/new.go)", err)
+	if len(got) != 0 {
+		t.Fatalf("expected absent sub/new.go, got %+v", got)
+	}
+	testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(root, "sub"), 0o700))
+	testutil.FailErr(t, "write sub/new.go", os.WriteFile(filepath.Join(root, "sub", "new.go"), []byte(continuationUsage), 0o600))
+	if _, err := v.FilesAt(ctx, "base.go"); !errors.Is(err, graph.ErrRevoked) {
+		t.Fatalf("FilesAt(base.go) after visible creation = %v, want ErrRevoked", err)
+	}
 }
 
 func TestDatabaseInventoryOrderedQuietUsesCatalog(t *testing.T) {

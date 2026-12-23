@@ -82,6 +82,10 @@ func TestSummaryAdmissionIgnoresFinishOrder(t *testing.T) {
 		"larger first":  {start: now, parse: func(f File) time.Duration { return time.Hour - time.Duration(f.Size)*time.Millisecond }},
 		"smaller first": {start: now, parse: func(f File) time.Duration { return time.Duration(f.Size) * time.Millisecond }},
 		"alone, later first": {parse: now, start: func(f File) time.Duration {
+			// The first file's read has to begin before others are started.
+			if index[f.Path] == 0 {
+				return 0
+			}
 			group, place := index[f.Path]/MaxWorkers, index[f.Path]%MaxWorkers
 			return time.Duration((group+1)*MaxWorkers-place) * time.Second
 		}},
