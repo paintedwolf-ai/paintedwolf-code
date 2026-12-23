@@ -144,7 +144,11 @@ WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
           ))
         OR COALESCE(state.latest_round_unsettled, 0) != 0
         OR COALESCE(state.has_unlanded_changes, 0) != 0
-        OR COALESCE(state.latest_changed_state, '') NOT IN ('', 'landed'))
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('',
+          -- codegen:ChangeState=landed:start
+          'landed'
+          -- codegen:ChangeState=landed:end
+          ))
   )
   AND NOT EXISTS (
     SELECT 1 FROM worker_rounds cur
@@ -347,6 +351,40 @@ func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (i
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const getFollowingUnfinishedRoundJob = `-- name: GetFollowingUnfinishedRoundJob :one
+WITH RECURSIVE following(worker_id, next_round) AS (
+    SELECT origin.worker_id, origin.next_round FROM worker_rounds origin WHERE origin.job_id = ?1
+    UNION ALL
+    SELECT r.worker_id, r.next_round
+    FROM following f
+    JOIN worker_rounds r ON r.worker_id = f.worker_id AND r.ordinal = f.next_round
+    JOIN worker_jobs j ON j.id = r.job_id
+    WHERE j.status IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    )
+)
+SELECT r.job_id
+FROM following f
+JOIN worker_rounds r ON r.worker_id = f.worker_id AND r.ordinal = f.next_round
+JOIN worker_jobs j ON j.id = r.job_id
+WHERE j.status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
+`
+
+// The first round without an outcome that a settled round led to, passing
+// through rounds that ended before they ran.
+func (q *Queries) GetFollowingUnfinishedRoundJob(ctx context.Context, jobID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getFollowingUnfinishedRoundJob, jobID)
+	var job_id string
+	err := row.Scan(&job_id)
+	return job_id, err
 }
 
 const getLandedChangeIDByWorkerJobID = `-- name: GetLandedChangeIDByWorkerJobID :one
@@ -936,7 +974,11 @@ WHERE consumer.status = 'pending' AND (
           ))
         OR COALESCE(state.latest_round_unsettled, 0) != 0
         OR COALESCE(state.has_unlanded_changes, 0) != 0
-        OR COALESCE(state.latest_changed_state, '') NOT IN ('', 'landed'))
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('',
+          -- codegen:ChangeState=landed:start
+          'landed'
+          -- codegen:ChangeState=landed:end
+          ))
     ) OR
     (state.latest_round_unsettled = 0 AND (
       state.latest_changed_state = 'rejected'
@@ -2268,7 +2310,11 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
           ))
         OR COALESCE(state.latest_round_unsettled, 0) != 0
         OR COALESCE(state.has_unlanded_changes, 0) != 0
-        OR COALESCE(state.latest_changed_state, '') NOT IN ('', 'landed'))
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('',
+          -- codegen:ChangeState=landed:start
+          'landed'
+          -- codegen:ChangeState=landed:end
+          ))
   )
   AND NOT EXISTS (
     SELECT 1 FROM worker_rounds cur
