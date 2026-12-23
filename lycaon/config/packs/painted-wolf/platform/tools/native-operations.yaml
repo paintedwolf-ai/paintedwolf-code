@@ -124,6 +124,7 @@ secret_reference_surface:
 secret_reference_args:
   write:
     - content
+
 execution_capabilities:
   write: [file_change]
   copy: [file_change]
@@ -422,6 +423,39 @@ command_activity:
       - {when: otherwise, group: "Searching codebase", headline_tier: 1, label: "Find files", phase: inspect}
     process_list:
       - {when: otherwise, group: "Inspecting processes", label: "Check processes", phase: inspect}
+
+  # Stored executions of forms nothing can run any more keep the row they had.
+  retired:
+    operations:
+      survey_repo:
+        entries:
+          - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Map repository", phase: inspect, subject: bundle}
+      code_rewrite:
+        entries:
+          - {when: mutation, group: "Editing files", headline_tier: 1, label: "Rewrite code", phase: mutate}
+      jq_edit:
+        owner: filesystem
+        entries:
+          - {when: mutation, group: "Editing files", headline_tier: 1, label: "Update data file", phase: mutate}
+      replace_lines:
+        owner: filesystem
+        entries:
+          - {when: mutation, group: "Editing files", headline_tier: 1, label: "Edit file", phase: mutate}
+    commands:
+      repo-map: &repo_map
+        - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Map repository", phase: inspect, subject: bundle}
+      survey-repo: *repo_map
+      outline:
+        - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Outline symbols", phase: inspect}
+      summarize:
+        - {when: always, group: "Summarizing source", headline_tier: 2, label: "Summarize source", phase: inspect, subject: focus}
+      edit: &edit_file
+        - {when: mutation, group: "Editing files", headline_tier: 1, label: "Edit file", phase: mutate}
+      replace-lines: *edit_file
+      code-rewrite:
+        - {when: mutation, group: "Editing files", headline_tier: 1, label: "Rewrite code", phase: mutate}
+      jq-edit:
+        - {when: mutation, group: "Editing files", headline_tier: 1, label: "Update data file", phase: mutate}
 
   # Presentations for executions no entry presents, keyed by the typed fact
   # selecting each: a background launch, an evaluator construct, a mutation, a

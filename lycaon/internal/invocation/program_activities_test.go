@@ -20,6 +20,7 @@ type testActivityGroup struct {
 var (
 	groupCheckingFileMetadata  = testActivityGroup{name: "Checking file metadata", headlineTier: 0}
 	groupComparingFiles        = testActivityGroup{name: "Comparing files", headlineTier: 1}
+	groupEditingFiles          = testActivityGroup{name: "Editing files", headlineTier: 1}
 	groupInspectingEnvironment = testActivityGroup{name: "Inspecting environment", headlineTier: 0}
 	groupInspectingGit         = testActivityGroup{name: "Inspecting Git", headlineTier: 1}
 	groupManagingGitBranches   = testActivityGroup{name: "Managing Git branches", headlineTier: 0}
@@ -264,6 +265,17 @@ func withReads(input activityInput, paths ...string) activityInput {
 	return input
 }
 
+func writingActivity(id, operation, command string) activityInput {
+	input := activityFixture(id, "root", operation, command, 0)
+	input.receipt.Lifecycle = "effect_attempt"
+	input.receipt.EffectClasses = []string{"mutation"}
+	if operation == "replace_lines" || operation == "jq_edit" {
+		input.receipt.Owner = "filesystem"
+	}
+	input.arguments["path_targets"] = map[string]any{"write": []any{"out.go"}}
+	return input
+}
+
 func mutatingActivity(input activityInput) activityInput {
 	input.receipt.Lifecycle = "effect_attempt"
 	input.receipt.EffectClasses = nil
@@ -300,6 +312,13 @@ func TestActivityHostPresentationTaxonomy(t *testing.T) {
 		{"survey_repo", activityFixture("s2", "root", "survey_repo", "", 0), makeActivityRule("primary", groupMappingCodebase, "Map repository", "inspect")},
 		{"repo-map", activityFixture("s3", "root", "command", "repo-map", 0), makeActivityRule("primary", groupMappingCodebase, "Map repository", "inspect")},
 		{"outline", activityFixture("s4", "root", "command", "outline", 0), makeActivityRule("primary", groupMappingCodebase, "Outline symbols", "inspect")},
+		{"edit", writingActivity("e1", "edit", "edit"), makeActivityRule("primary", groupEditingFiles, "Edit file", "mutate")},
+		{"replace_lines", writingActivity("e2", "replace_lines", ""), makeActivityRule("primary", groupEditingFiles, "Edit file", "mutate")},
+		{"replace-lines", writingActivity("e3", "command", "replace-lines"), makeActivityRule("primary", groupEditingFiles, "Edit file", "mutate")},
+		{"jq_edit", writingActivity("e4", "jq_edit", ""), makeActivityRule("primary", groupEditingFiles, "Update data file", "mutate")},
+		{"jq-edit", writingActivity("e5", "command", "jq-edit"), makeActivityRule("primary", groupEditingFiles, "Update data file", "mutate")},
+		{"code_rewrite", writingActivity("e6", "code_rewrite", ""), makeActivityRule("primary", groupEditingFiles, "Rewrite code", "mutate")},
+		{"code-rewrite", writingActivity("e7", "command", "code-rewrite"), makeActivityRule("primary", groupEditingFiles, "Rewrite code", "mutate")},
 		{"ls", activityFixture("f1", "root", "list_dir", "ls", 0), makeActivityRule("primary", groupSearchingCodebase, "Find files", "inspect")},
 		{"tree", activityFixture("f2", "root", "list_dir", "tree", 0), makeActivityRule("primary", groupSearchingCodebase, "Find files", "inspect")},
 		{"diff", activityFixture("f3", "root", "diff", "diff", 0), makeActivityRule("primary", groupComparingFiles, "Compare files", "inspect")},
