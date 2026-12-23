@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/litprefilter"
 	"github.com/lycaon/lycaon/internal/optionalwork"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sharedcall"
 )
 
@@ -58,11 +60,14 @@ type CaptureCall struct {
 }
 
 // FileCapture is the bounded per-file-revision capture payload cached for
-// snapshot-bound navigation queries.
+// snapshot-bound navigation queries. In a file that embeds another language,
+// Definitions and Calls are those of the embedded code and Gaps are the
+// regions they do not cover.
 type FileCapture struct {
 	Language        string
 	Definitions     []CaptureDefinition
 	Calls           []CaptureCall
+	Gaps            []repomap.EmbeddedGap
 	ParseIncomplete bool
 	ParseFailed     bool
 	FailureReason   string
@@ -436,6 +441,9 @@ func fileCaptureBytes(key captureCacheKey, c FileCapture) int64 {
 	for _, call := range c.Calls {
 		size += int64(48 + len(call.Name))
 	}
+	for _, gap := range c.Gaps {
+		size += int64(64 + len(gap.Language))
+	}
 	return max(size, 1)
 }
 
@@ -447,6 +455,7 @@ func cloneFileCapture(c FileCapture) FileCapture {
 	if len(c.Calls) > 0 {
 		out.Calls = append([]CaptureCall(nil), c.Calls...)
 	}
+	out.Gaps = slices.Clone(c.Gaps)
 	return out
 }
 

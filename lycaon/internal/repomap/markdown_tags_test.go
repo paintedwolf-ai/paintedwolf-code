@@ -64,11 +64,11 @@ func FuzzMarkdownDefinitionRanges(f *testing.F) {
 		}
 		src := []byte(source)
 		previousEnd := 0
-		parsed := markdownTags(src)
+		parsed := markdownTags(src, NavigationFacts)
 		if parsed.failure != nil {
 			testutil.FailErr(t, "parse bounded Markdown input", parsed.failure)
 		}
-		for _, tag := range parsed.tags {
+		for _, tag := range parsed.facts.Tags {
 			span, name := tag.Range, tag.NameRange
 			if int(span.StartByte) < previousEnd || span.StartByte > span.EndByte || int(span.EndByte) > len(src) ||
 				name.StartByte < span.StartByte || name.EndByte > span.EndByte || name.StartByte > name.EndByte {

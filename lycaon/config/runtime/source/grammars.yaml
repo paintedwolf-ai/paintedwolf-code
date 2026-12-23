@@ -7,7 +7,6 @@
 # callable: the grammar expresses user-authored callables, so reach analysis
 #   follows its declarations and calls. Omitted means it does not.
 # embedded_elements: elements whose content is parsed as another grammar.
-#   language_attribute names the start-tag attribute that selects a dialect.
 #
 # A name the grammar registry does not hold, a repeated name, or an entry
 # with no property is refused at load.
@@ -64,7 +63,7 @@ grammars:
     structural_navigation: true
     embedded_scripts: true
     embedded_elements:
-      - {element: script_element, default_language: javascript, language_attribute: lang}
+      - {element: script_element, default_language: javascript}
       - {element: style_element, default_language: css}
   - name: java
     structural_navigation: true
@@ -141,7 +140,7 @@ grammars:
     structural_navigation: true
     embedded_scripts: true
     embedded_elements:
-      - {element: script_element, default_language: javascript, language_attribute: lang}
+      - {element: script_element, default_language: javascript}
       - {element: style_element, default_language: css}
   - name: xml
     structural_navigation: true

@@ -4,9 +4,9 @@ package repomap
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
@@ -45,106 +45,147 @@ type Diagnostics struct {
 	HintCode    string    `json:"hint_code,omitempty"`
 }
 
-// taggerSlot holds one grammar's compiled tags query. A compiled query is never
-// written again, so any number of parses read it at once.
+// taggerSlot caches one compiled, concurrency-safe tags query without
+// retaining source buffers or syntax trees between calls.
 type taggerSlot struct {
-	once  sync.Once
-	err   error
-	query *gotreesitter.Query
+	language *gotreesitter.Language
+	err      error
+	noTagger bool
+	query    *gotreesitter.Query
+}
+
+type taggerKey struct {
+	name, query string
+	language    *gotreesitter.Language
 }
 
 type taggerCache struct {
-	mu sync.Mutex
-	by map[string]*taggerSlot
+	// Aggregate work by cache, never by input path or file identity.
+	compiled    atomic.Uint64
+	released    atomic.Uint64
+	transferred atomic.Uint64
+	mu          sync.RWMutex
+	by          map[taggerKey]*taggerSlot
 }
 
-// bundledTaggers compiles each supported grammar's query once for the process.
-var bundledTaggers taggerCache
+var defaultTaggerCache = &taggerCache{}
 
 type tagParseResult struct {
-	tags           []gotreesitter.Tag
-	calls          []CallReference
-	units          []StructuralUnit
-	unitsTruncated bool
-	callables      []CallableFact
-	embedded       *tsparse.Failure
-	noTagger       bool
-	failure        *tsparse.Failure
+	facts    TreeFacts
+	tree     *gotreesitter.Tree
+	noTagger bool
+	failure  *tsparse.Failure
 }
 
-func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []byte) (result tagParseResult) {
+func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []byte) tagParseResult {
+	return c.tagWithOptions(ctx, entry, src, DefinitionFacts, false)
+}
+
+func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEntry, src []byte, scope FactScope, retainTree bool) (result tagParseResult) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			cause := fmt.Errorf("source analysis panic: %v", recovered)
-			result = tagParseResult{failure: &tsparse.Failure{Reason: "panic", Language: entry.Name, SourceBytes: len(src), Cause: cause, Detail: cause.Error()}}
+			result = tagParseResult{failure: analysisPanic(entry.Name, len(src), recovered)}
 		}
 	}()
-	if entry.Name == "markdown" {
-		return markdownTags(src)
-	}
-	slot := c.slot(entry)
-	if slot.err != nil {
-		return tagParseResult{failure: &tsparse.Failure{Reason: "tagger_configuration", Language: entry.Name, SourceBytes: len(src), Cause: slot.err, Detail: slot.err.Error()}}
-	}
-	if slot.query == nil {
-		return tagParseResult{noTagger: true}
-	}
-	lang := entry.Language()
-	var (
-		calls          []CallReference
-		units          []StructuralUnit
-		unitsTruncated bool
-		callables      []CallableFact
-		embedded       embeddedAnalysis
-	)
-	raw, err := tagWithRecover(slot.query, func() (*gotreesitter.Tree, error) {
-		return tsparse.Parse(ctx, lang, src, tsparse.Analysis)
-	}, func(tree *gotreesitter.Tree, rawTags []gotreesitter.Tag) {
-		defs := definitionSpans(rawTags)
-		calls = callReferences(entry.Name, lang, tree, src, rawTags, defs)
-		units, unitsTruncated, embedded = extractStructuralUnits(ctx, entry.Name, lang, tree, src, defs)
-		callables = extractCallableFacts(entry.Name, lang, tree, src, defs)
-		if len(embedded.calls) > 0 {
-			calls = append(calls, embedded.calls...)
-		}
-		if len(embedded.callables) > 0 {
-			callables = append(callables, embedded.callables...)
-		}
-	})
-	if err != nil {
-		var failure *tsparse.Failure
-		errors.As(err, &failure)
-		if failure == nil {
-			failure = &tsparse.Failure{Reason: "parser_error", Cause: err, Detail: err.Error()}
-		}
-		failure.Language, failure.SourceBytes = entry.Name, len(src)
-		if failure.Cause != nil {
-			failure.Detail = failure.Cause.Error()
-		}
+	if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
 		return tagParseResult{failure: failure}
 	}
-	return tagParseResult{tags: raw, calls: calls, units: units, unitsTruncated: unitsTruncated, callables: callables, embedded: embedded.failure}
+	if scope > NavigationFacts {
+		return tagParseResult{failure: &tsparse.Failure{Reason: "tagger_configuration", Language: entry.Name, SourceBytes: len(src), Detail: "unknown fact scope"}}
+	}
+	if entry.Name == "markdown" {
+		parsed := markdownTags(src, scope)
+		if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
+			return tagParseResult{failure: failure}
+		}
+		return parsed
+	}
+	slot := c.slot(entry)
+	if failure := slot.failure(entry.Name, len(src)); failure != nil {
+		return tagParseResult{failure: failure}
+	}
+	if slot.noTagger {
+		return tagParseResult{noTagger: true}
+	}
+	if group, _ := ctx.Value(analysisKey{}).(*analysisScope); !retainTree && group != nil {
+		var facts TreeFacts
+		err := group.borrow(ctx, entry, src, slot, scope, nil, func(_ *gotreesitter.Tree, f TreeFacts) error { facts = f; return nil })
+		if err == nil {
+			return tagParseResult{facts: facts}
+		}
+		if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
+			return tagParseResult{failure: failure}
+		}
+		return tagParseResult{failure: parseFailure(err, entry.Name, len(src))}
+	}
+	tree, err := tsparse.Parse(ctx, slot.language, src, tsparse.Analysis)
+	if err != nil {
+		return tagParseResult{failure: parseFailure(err, entry.Name, len(src))}
+	}
+	// Until successful transfer, this frame owns the parse even on panic.
+	defer func() {
+		if result.tree == nil {
+			tree.Release()
+			c.released.Add(1)
+		} else {
+			c.transferred.Add(1)
+		}
+	}()
+	facts, failure := slot.extract(ctx, entry.Name, tree, scope)
+	if failure != nil {
+		return tagParseResult{failure: failure}
+	}
+	result.facts = facts
+	if retainTree {
+		result.tree = tree
+	}
+	return result
 }
 
 func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {
-	c.mu.Lock()
-	if c.by == nil {
-		c.by = make(map[string]*taggerSlot)
-	}
-	s := c.by[entry.Name]
-	if s == nil {
-		s = &taggerSlot{}
-		c.by[entry.Name] = s
-	}
-	c.mu.Unlock()
-	s.once.Do(func() {
-		if q := grammars.ResolveTagsQuery(entry); strings.TrimSpace(q) != "" {
-			// A panic must not leave a slot that reads as an untagged grammar.
-			s.err = errTaggerUnfinished
-			s.query, s.err = gotreesitter.NewQuery(q, entry.Language())
+	key := taggerKey{entry.Name, entry.TagsQuery, entry.Language()}
+	c.mu.RLock()
+	if c.by != nil {
+		if s, ok := c.by[key]; ok {
+			c.mu.RUnlock()
+			return s
 		}
-	})
+	}
+	c.mu.RUnlock()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.by == nil {
+		c.by = make(map[taggerKey]*taggerSlot)
+	}
+	if s, ok := c.by[key]; ok {
+		return s
+	}
+	q := grammars.ResolveTagsQuery(entry)
+	if strings.TrimSpace(q) == "" {
+		s := &taggerSlot{language: key.language, noTagger: true}
+		c.by[key] = s
+		return s
+	}
+	compiled, err := gotreesitter.NewQuery(q, key.language)
+	c.compiled.Add(1)
+	if err != nil {
+		s := &taggerSlot{language: key.language, err: err}
+		c.by[key] = s
+		return s
+	}
+	s := &taggerSlot{language: key.language, query: compiled}
+	c.by[key] = s
 	return s
 }
 
-var errTaggerUnfinished = errors.New("tags query did not finish compiling")
+func parseFailure(err error, name string, size int) *tsparse.Failure {
+	var failure *tsparse.Failure
+	if errors.As(err, &failure) {
+		// Every waiter owns its diagnostics, including shared parse failures.
+		owned := *failure
+		owned.Language, owned.SourceBytes = name, size
+		return &owned
+	}
+	return &tsparse.Failure{Reason: "parser_error", Language: name, SourceBytes: size, Cause: err, Detail: err.Error()}
+}

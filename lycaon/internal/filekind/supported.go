@@ -14,9 +14,8 @@ import (
 // grammar, such as <script> or <style> in HTML. Reach-family eligibility and
 // embedded-block parsing both read it.
 type EmbeddedElementSpec struct {
-	ElementKind string `yaml:"element"`            // CST node kind in the host grammar
-	DefaultLang string `yaml:"default_language"`   // grammar used when no attribute selects one
-	LangAttr    string `yaml:"language_attribute"` // start-tag attribute that selects a dialect
+	ElementKind string `yaml:"element"`          // CST node kind in the host grammar
+	DefaultLang string `yaml:"default_language"` // grammar used when no attribute selects one
 }
 
 type grammarSupport struct {

@@ -31,6 +31,24 @@ TypeScript and TSX finalization stays inside the active parse whenever a timeout
 or cancellation flag is set. The upstream lazy finalizer creates a new parser
 without those limits, so deferring it would escape the caller's budget.
 
+The Cairo grammar blob (`grammars/grammar_blobs/cairo.bin`) and highlight query
+are repinned from `https://github.com/amaanq/tree-sitter-cairo`
+(`6238f609bea233040fe927858156dee5515a0745`, which did not parse Cairo 2
+`visibility_modifier` / `pub` declarations) to the official StarkWare Cairo
+grammar `https://github.com/starkware-libs/tree-sitter-cairo` (Apache-2.0),
+commit `638b096f276196e0e201970f39f665c2e4613b0d`:
+
+- `src/parser.c` SHA-256: `2fb592fda7bcad7f97e52c2c7bf5e41a715eb2fc2b4139737b8fb05b08ccf1c4`
+- `queries/highlights.scm` SHA-256: `231ba765fbcb4bb313836196b988de0ec896fd0cef713dc7bc26cbc356776c02`
+- Compiled with `go run ./cmd/ts2go -input <parser.c> -output <out.go> -package grammars -name cairo`
+  yielding `grammar_blobs/cairo.bin` (2075 states, 250 symbols, no external scanner),
+  SHA-256 `470a316a0b884aa48763286a6ef4462985763f277f92640fcc7829fbdad52dc9`.
+- Removed the obsolete `amaanq/tree-sitter-cairo` external scanner files
+  (`cairo_scanner.go`, `cairo_external_lex_states_gen.go`,
+  `z_subset_scanner_register_cairo.go`) and updated `languages.lock`,
+  `languages.manifest`, `grammar_updates.json`, `registry_builtin_gen.go`,
+  `z_subset_registry_register_cairo.go`, and `zzz_scanner_attachments.go`.
+
 The host regression fixtures are in
 [`swift_test.go`](../lycaon/internal/syntaxhealth/swift_test.go) and its adjacent
 `testdata/swift/` directory. They retain the original source bytes.
@@ -409,3 +427,38 @@ The upstream `LICENSE` and source notices remain in the module directory.
 `lycaon/internal/layeredfs/nfsserver` translates NFSv3 and MOUNTv3 RPCs against
 `lycaon/internal/layeredfs` using this pinned module.
 
+
+## SQLite driver
+
+`sqlite/` is the production source of [modernc.org/sqlite v1.63.0](https://gitlab.com/cznic/sqlite/-/tree/v1.63.0),
+commit `65d59984f4cd1416aad39e11a0d25c20e7f190b5`. The complete upstream
+module was verified before applying [sqlite.patch](sqlite.patch).
+
+* Module checksum `h1:ClxazqRFNfr7XPHTVLbyzTVz2PjWPz+BfJNu2e8JDMs=`
+* Module metadata checksum `h1:Jzjh1mt4s0HuQ0KvtB1LIuHiGRmU2D5pgj8dUhW7/SE=`
+
+The replacement in `lycaon/go.mod` keeps one driver for application storage
+and workspace SQL. The patch exposes SQLite's tokenizer and single-statement
+prepare metadata, autocommit state, and statement effects. It keeps a scoped
+work limit active through prepare, stepping and finalization alongside normal
+context cancellation. Workspace connections opt into raw text and a row byte
+limit before copying variable-width results. Their private virtual table
+registrations must be released after closing all statements and connections.
+Ordinary application connections retain their conversions and module namespace.
+
+To refresh, verify the selected release with `go mod download -json` outside
+the replaced module. Record its commit, Sum and GoModSum above. In a writable
+copy of the verified source, review and apply the patch with `git apply`
+from the module root, removing changes already absorbed upstream. Retain
+`go.mod`, `go.sum`, `AUTHORS`, `CONTRIBUTORS`, `LICENSE*`, `vendor.json` and
+all non-test Go files in the root, `internal/`, `lib/`, `pcache/`, `vec/`,
+`vfs/` and `vtab/` except the port generator `addport.go`. Include every
+platform. Review new packages and embedded files before replacing the
+directory. [vendor.json](sqlite/vendor.json) records the upstream generated
+library inputs and digest before the local patch adds `lib/lex.go`.
+
+Update the require version and dependency inventory together. Exercise
+workspace query admission, cancellation, bounded reads and private registration
+teardown, and run the ordinary storage lifecycle and stress suites through
+`./task`. Remove the copy and local replacement once upstream supplies the
+required controls and both connection modes pass qualification.

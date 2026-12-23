@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -143,7 +144,7 @@ func analyzeCommittedWrite(ctx context.Context, w guidance.SourceNavCommittedWri
 	var beforeCallables []repomap.CallableFact
 	if !w.BeforeAbsent && len(w.BeforeBytes) > 0 {
 		beforeOut := repomap.TagsFromBytes(ctx, w.Path, w.BeforeBytes)
-		if beforeOut.Failure != nil || beforeOut.EmbeddedFailure != nil {
+		if beforeOut.Failure != nil || slices.ContainsFunc(beforeOut.Gaps, repomap.EmbeddedGap.HidesCode) {
 			return writeCandidate{}, false
 		}
 		beforeCallables = beforeOut.Callables
@@ -153,7 +154,7 @@ func analyzeCommittedWrite(ctx context.Context, w guidance.SourceNavCommittedWri
 	var afterDefinitions []repomap.DefinitionSpan
 	if !w.AfterAbsent && len(w.AfterBytes) > 0 {
 		afterOut := repomap.TagsFromBytes(ctx, w.Path, w.AfterBytes)
-		if afterOut.Failure != nil || afterOut.EmbeddedFailure != nil {
+		if afterOut.Failure != nil || slices.ContainsFunc(afterOut.Gaps, repomap.EmbeddedGap.HidesCode) {
 			return writeCandidate{}, false
 		}
 		afterCallables = afterOut.Callables
@@ -358,12 +359,7 @@ func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navca
 	if ctx.Err() != nil {
 		return navcapture.FileCapture{}, ctx.Err()
 	}
-	failure := out.Failure
-	if failure == nil {
-		// Calls in a block that was not analyzed would be missing from a count.
-		failure = out.EmbeddedFailure
-	}
-	if failure != nil {
+	if failure := out.Failure; failure != nil {
 		//nolint:nilerr // The capture records the parse failure.
 		return navcapture.FileCapture{
 			Language:        out.Language,
@@ -374,8 +370,19 @@ func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navca
 	}
 	fc := navcapture.FileCapture{
 		Language:    out.Language,
+		Gaps:        out.Gaps,
 		Definitions: make([]navcapture.CaptureDefinition, 0, len(out.Definitions)),
 		Calls:       make([]navcapture.CaptureCall, 0, len(out.Calls)),
+	}
+	if !filekind.IsCallableLanguage(out.Language) {
+		// The host's own definitions are markup; its scripts hold the functions.
+		for _, c := range out.Callables {
+			fc.Definitions = append(fc.Definitions, navcapture.CaptureDefinition{
+				Kind: c.Kind, Name: c.Name, NameLine: c.NameLine, FirstLine: c.FirstLine,
+				LastLine: c.LastLine, StartByte: c.StartByte, EndByte: c.EndByte,
+			})
+		}
+		out.Definitions = nil
 	}
 	for _, d := range out.Definitions {
 		fc.Definitions = append(fc.Definitions, navcapture.CaptureDefinition{

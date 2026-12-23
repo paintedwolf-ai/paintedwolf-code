@@ -24,7 +24,6 @@ func TestExternalLexStatesDefaultElectionInventory(t *testing.T) {
 		{name: "blade", load: BladeLanguage},
 		{name: "c_sharp", load: CSharpLanguage},
 		{name: "caddy", load: CaddyLanguage},
-		{name: "cairo", load: CairoLanguage},
 		{name: "cmake", load: CmakeLanguage},
 		{name: "cobol", load: CobolLanguage},
 		{name: "cooklang", load: CooklangLanguage},

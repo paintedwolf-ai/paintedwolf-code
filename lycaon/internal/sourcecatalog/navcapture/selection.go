@@ -20,6 +20,7 @@ type reachSelection struct {
 	seenFiles    map[string]struct{}
 	visibleDecls map[string]int
 	rows         []ReachRow
+	gaps         []ReachGap
 }
 
 func newReachSelection(role ReachRole, normTargets map[string]string) reachSelection {
@@ -35,6 +36,7 @@ func newReachSelection(role ReachRole, normTargets map[string]string) reachSelec
 // fileMatches is what one file adds to a selection.
 type fileMatches struct {
 	rows  []ReachRow
+	gaps  []ReachGap
 	keys  []rowDedupKey
 	decls []string
 }
@@ -44,11 +46,14 @@ func (m fileMatches) bytes() int64 {
 	for _, row := range m.rows {
 		size += reachRowBytes(row)
 	}
+	for _, gap := range m.gaps {
+		size += int64(96 + len(gap.RootID) + len(gap.Path) + len(gap.Language))
+	}
 	return size
 }
 
 func (s *reachSelection) match(rootID, rel, contentID, lang string, captured FileCapture) fileMatches {
-	var found fileMatches
+	found := fileMatches{gaps: embeddedCodeGaps(rootID, rel, captured.Gaps)}
 	inFile := make(map[rowDedupKey]struct{})
 	add := func(name string, line, startByte, endByte int) {
 		matched, wanted := s.normTargets[filekind.NormalizeIdentifier(lang, name)]
@@ -93,7 +98,16 @@ func (s *reachSelection) match(rootID, rel, contentID, lang string, captured Fil
 	return found
 }
 
+// gapReason is why a selection that read every file is still incomplete.
+func (s *reachSelection) gapReason() string {
+	if len(s.gaps) == 0 {
+		return ""
+	}
+	return embeddedGapReason
+}
+
 func (s *reachSelection) accept(found fileMatches) {
+	s.gaps = append(s.gaps, found.gaps...)
 	for _, norm := range found.decls {
 		s.visibleDecls[norm]++
 	}

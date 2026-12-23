@@ -10,7 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/litprefilter"
+	"github.com/lycaon/lycaon/internal/repomap"
 )
+
+const embeddedGapReason = "embedded_gap"
 
 // ReachRole names the syntactic role searched across a snapshot.
 type ReachRole string
@@ -119,6 +122,25 @@ type ReachAmbiguity struct {
 	MatchCriterion      string
 }
 
+// ReachGap is embedded code that an analyzed file holds and reach could not
+// read in full.
+type ReachGap struct {
+	RootID string
+	Path   string
+	repomap.EmbeddedGap
+}
+
+// embeddedCodeGaps selects the gaps that can hide a definition or call.
+func embeddedCodeGaps(rootID, rel string, gaps []repomap.EmbeddedGap) []ReachGap {
+	var out []ReachGap
+	for _, gap := range gaps {
+		if gap.HidesCode() {
+			out = append(out, ReachGap{rootID, rel, gap})
+		}
+	}
+	return out
+}
+
 // ReachResult is one immutable atomic generation of snapshot-bound reach facts.
 type ReachResult struct {
 	Finished      bool
@@ -131,6 +153,7 @@ type ReachResult struct {
 	DistinctFiles int
 	DistinctSites int
 	Rows          []ReachRow
+	Gaps          []ReachGap
 }
 
 // LookupReach evaluates a bounded reach query against req.Manifest, reusing
@@ -188,7 +211,9 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 
 	partialReason = idx.foldQueuedReachMisses(ctx, req, maxFileBytes, queuedMisses, &res, acc, partialReason)
 
-	res.Rows = acc.rows
+	partialReason = firstNonEmpty(partialReason, acc.gapReason())
+
+	res.Rows, res.Gaps = acc.rows, acc.gaps
 	sortReachRows(res.Rows)
 	res.DistinctFiles = len(acc.seenFiles)
 	res.DistinctSites = len(res.Rows)

@@ -7,7 +7,6 @@ import (
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/heldcall"
@@ -32,6 +31,7 @@ type promptSurfaceDeps struct {
 	SessionView             SessionView
 	WebSearchEnabled        func() bool
 	WorkspaceRoots          WorkspaceRootsLoader
+	ProjectDatabases        func(context.Context, string, string, []map[string]any) []map[string]any
 	CoordinatorProfile      func(context.Context, string) string
 	WorkflowArchive         func(context.Context, string) string
 }
@@ -48,8 +48,7 @@ type turnContextDeps struct {
 	PeerReservations  PeerReservationSource
 	ReadMessageWindow inject.MessageWindowReader
 	Deliveries        Deliveries
-	SkillPointer      func(sessionID string) *turnload.SkillRank
-	SkillPreload      func(sessionID string) *turnload.SkillPreload
+	Skills            SkillSource
 	SynthesisEvidence SynthesisEvidenceSource
 	TurnSourceBriefs  func(ctx context.Context, sess *api.Session) map[string]inject.SourceChangeBrief
 	Workers           Workers
@@ -92,6 +91,7 @@ func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*prom
 		SessionView:             snapshot.SessionView,
 		WebSearchEnabled:        snapshot.WebSearchEnabled,
 		WorkspaceRoots:          snapshot.WorkspaceRoots,
+		ProjectDatabases:        snapshot.ProjectDatabases,
 	}
 	if workflows := snapshot.Workflows; workflows != nil {
 		surfaceDeps.CoordinatorProfile = func(ctx context.Context, sessionID string) string {
@@ -123,8 +123,7 @@ func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*prom
 		PeerReservations:  snapshot.PeerReservations,
 		ReadMessageWindow: snapshot.ReadMessageWindow,
 		Deliveries:        snapshot.Deliveries,
-		SkillPointer:      snapshot.SkillPointer,
-		SkillPreload:      snapshot.SkillPreload,
+		Skills:            snapshot.Skills,
 		SynthesisEvidence: snapshot.SynthesisEvidence,
 		TurnSourceBriefs:  snapshot.TurnSourceBriefs,
 		Workers:           snapshot.Workers,

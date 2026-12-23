@@ -235,7 +235,11 @@ func assertCommandMetaMatchesReader(t *testing.T, exec *toolexecution.Executor, 
 	}
 	wantArgs := allowsEffect(t, effects, toolcontract.CommandExternalExec)
 	if wantArgs {
-		wantParts = append(wantParts, "external_exec", "external_exec_selector")
+		wantParts = append(wantParts, "external_exec")
+		if reader.CanReachProgram("cat") {
+			wantParts = append(wantParts, "external_exec_read")
+		}
+		wantParts = append(wantParts, "external_exec_selector")
 	}
 	if allowsEffect(t, effects, toolcontract.CommandNetworkEgress) {
 		wantParts = append(wantParts, "network_egress")

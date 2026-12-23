@@ -2,6 +2,7 @@ package navcapture
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,15 +81,13 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 	if len(p.rows) > 0 {
 		rowsCopy = append([]ReachRow(nil), p.rows...)
 	}
+	gapsCopy := slices.Clone(p.gaps)
 	distinctFiles := len(p.seenFiles)
 	distinctSites := len(p.rows)
 	analyzedFiles := p.analyzedFiles
 	skippedFiles := p.skippedFiles
 	processedEligible := p.processedEligible
-	skipReason := partialWhy
-	if skipReason == "" {
-		skipReason = p.skipReason
-	}
+	skipReason := firstNonEmpty(firstNonEmpty(partialWhy, p.skipReason), p.gapReason())
 	visibleCopy := make(map[string]int, len(p.visibleDecls))
 	for k, v := range p.visibleDecls {
 		visibleCopy[k] = v
@@ -126,6 +125,7 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 	}
 
 	res.Rows = rowsCopy
+	res.Gaps = gapsCopy
 	res.DistinctFiles = distinctFiles
 	res.DistinctSites = distinctSites
 	res.Coverage.AnalyzedFiles = analyzedFiles

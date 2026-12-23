@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -29,6 +30,7 @@ func outlineCaptureAnalyzer(ctx context.Context, path string, src []byte) (navca
 	}
 	fc := navcapture.FileCapture{
 		Language: res.Language,
+		Gaps:     res.EmbeddedGaps,
 	}
 	if res.ParseFailure != nil {
 		if res.ParseFailure.Incomplete() {
@@ -38,6 +40,15 @@ func outlineCaptureAnalyzer(ctx context.Context, path string, src []byte) (navca
 		}
 		fc.FailureReason = res.ParseFailure.Reason
 		return fc, nil
+	}
+	if res.Language == "html" || res.Language == "vue" {
+		res.Definitions = nil
+		for _, c := range res.Callables {
+			fc.Definitions = append(fc.Definitions, navcapture.CaptureDefinition{
+				Kind: c.Kind, Name: c.Name, NameLine: c.NameLine, FirstLine: c.FirstLine,
+				LastLine: c.LastLine, StartByte: c.StartByte, EndByte: c.EndByte,
+			})
+		}
 	}
 	for _, d := range res.Definitions {
 		fc.Definitions = append(fc.Definitions, navcapture.CaptureDefinition{
@@ -192,6 +203,57 @@ func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
 	})
 	if overlayRes.DistinctSites != 1 || overlayRes.Rows[0].Name != "pinnedOnly" {
 		t.Fatalf("overlay snapshot failed to preserve pinned bytes: %+v", overlayRes)
+	}
+}
+
+// Code embedded in a page is reached like any other file of its family. A
+// script reach cannot read leaves the answer incomplete and says where, while
+// a style or data region hides no call.
+func TestReachCarriesEmbeddedCodeAndItsGaps(t *testing.T) {
+	for _, host := range []string{"page.html", "page.vue"} {
+		for _, tc := range []struct {
+			region string
+			reason repomap.EmbedGapReason
+		}{
+			{`<style lang="scss">$a: 1;</style>`, ""},
+			{`<script type="application/json">{"render": 1}</script>`, ""},
+			{`<script lang="coffee">render 1</script>`, repomap.EmbedUnsupported},
+			{`<script>render(1); function (</script>`, repomap.EmbedMalformed},
+		} {
+			t.Run(host+"/"+tc.region, func(t *testing.T) {
+				root := t.TempDir()
+				writeTestFile(t, root, "lib.js", "export function render(x) { return x }\n")
+				writeTestFile(t, root, host, "<script>function show() { render(1) }</script>\n"+tc.region+"\n")
+				cat := sourcecatalog.New()
+				req := navcapture.ReachRequest{
+					Manifest: navcapture.CaptureManifest{
+						ScopeID: "s", ViewID: "v", Revision: 1, Enumerated: true,
+						Files: []navcapture.PinnedFile{pinDiskFile(t, "r", root, "lib.js"), pinDiskFile(t, "r", root, host)},
+					},
+					Language: "javascript", TargetNames: []string{"render"}, Role: navcapture.ReachRoleCall,
+					Analyzer: outlineCaptureAnalyzer,
+				}
+				prepared := cat.Captures.StartPreparation(t.Context(), req)
+				defer prepared.Unsubscribe()
+				<-prepared.Done()
+				for mode, res := range map[string]navcapture.ReachResult{
+					"lookup": cat.Captures.LookupReach(t.Context(), req), "preparation": prepared.Snapshot(),
+				} {
+					if !slices.ContainsFunc(res.Rows, func(r navcapture.ReachRow) bool { return r.Path == host && r.Line == 1 }) {
+						t.Errorf("%s: rows = %+v, want the embedded call", mode, res.Rows)
+					}
+					if res.Coverage.EligibleFiles != 2 || res.Coverage.Complete != (tc.reason == "") {
+						t.Errorf("%s: coverage = %+v", mode, res.Coverage)
+					}
+					if tc.reason == "" && len(res.Gaps) == 0 {
+						continue
+					}
+					if len(res.Gaps) != 1 || res.Gaps[0].Path != host || res.Gaps[0].Reason != tc.reason || res.Gaps[0].FirstLine != 2 {
+						t.Errorf("%s: gaps = %+v, want one %q at line 2", mode, res.Gaps, tc.reason)
+					}
+				}
+			})
+		}
 	}
 }
 

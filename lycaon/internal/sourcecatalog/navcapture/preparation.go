@@ -268,6 +268,7 @@ func (p *ReachPreparation) finishCatchup(canceled bool) {
 // dropRowsLocked gives up everything this selection view retains.
 func (p *ReachPreparation) dropRowsLocked() {
 	p.rows = nil
+	p.gaps = nil
 	p.seenRows = nil
 	p.seenFiles = nil
 	p.visibleDecls = nil

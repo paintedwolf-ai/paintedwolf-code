@@ -2,7 +2,6 @@ package repomap
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strings"
 
@@ -13,19 +12,17 @@ import (
 
 // FileTagOutcome contains definitions or analysis failures for one source file.
 type FileTagOutcome struct {
-	Tags           []Tag
-	Definitions    []DefinitionSpan
-	Calls          []CallReference
-	Units          []StructuralUnit
+	Tags        []Tag
+	Definitions []DefinitionSpan
+	Calls       []CallReference
+	Units       []StructuralUnit
+	// UnitsTruncated reports that Units stops at its bound; other facts are whole.
 	UnitsTruncated bool
 	Callables      []CallableFact
+	Gaps           []EmbeddedGap
 	Language       string
 	Failure        *tsparse.Failure
-	// EmbeddedFailure reports that a block in another language, such as a
-	// page's script, was not analyzed. The facts of the file around it hold;
-	// those of the block are missing.
-	EmbeddedFailure *tsparse.Failure
-	Skip            SkipStats
+	Skip           SkipStats
 }
 
 func definitionTags(rel, langName string, raw []gotreesitter.Tag) []Tag {
@@ -87,95 +84,74 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 	return out
 }
 
-// tagWithRecover returns only complete bounded parses and runs optional
-// single-parse CST extraction before releasing the tree.
-func tagWithRecover(
-	query *gotreesitter.Query,
-	parse func() (*gotreesitter.Tree, error),
-	inspect func(tree *gotreesitter.Tree, raw []gotreesitter.Tag),
-) (tags []gotreesitter.Tag, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			tags, err = nil, &tsparse.Failure{Reason: "panic", Cause: fmt.Errorf("tag extraction panic: %v", recovered)}
-		}
-	}()
-	tree, err := parse()
-	if err != nil {
-		return nil, err
+func tagTreeWithQuery(q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
+	if q == nil || tree == nil || tree.RootNode() == nil {
+		return nil
 	}
-	defer tree.Release()
-	raw := queryTags(query, tree)
-	if inspect != nil {
-		inspect(tree, raw)
-	}
-	return raw, nil
-}
-
-// queryTags reads the tags of a parsed tree. It holds no node once it returns:
-// the tree's memory goes back to the parser.
-func queryTags(query *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
-	if tree.RootNode() == nil {
+	matches := q.Execute(tree)
+	if len(matches) == 0 {
 		return nil
 	}
 	source := tree.Source()
-	var tags []gotreesitter.Tag
-	for _, match := range query.Execute(tree) {
-		var tag gotreesitter.Tag
-		for _, capture := range match.Captures {
-			switch {
-			case capture.Name == "name":
-				tag.Name, tag.NameRange = capture.Node.Text(source), capture.Node.Range()
-			case strings.HasPrefix(capture.Name, "definition."), strings.HasPrefix(capture.Name, "reference."):
-				tag.Kind, tag.Range = capture.Name, capture.Node.Range()
-			}
+	tags := make([]gotreesitter.Tag, 0, len(matches))
+	for _, m := range matches {
+		tag := extractTagFromMatch(m, source)
+		if tag.Kind != "" {
+			tags = append(tags, tag)
 		}
-		if tag.Kind == "" {
-			continue
-		}
-		if tag.Name == "" {
-			tag.Name, tag.NameRange = string(source[tag.Range.StartByte:tag.Range.EndByte]), tag.Range
-		}
-		tags = append(tags, tag)
 	}
 	return tags
 }
 
-func tagSourceWithGrammar(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, cache *taggerCache) FileTagOutcome {
-	parsed := cache.tag(ctx, entry, src)
-	if parsed.noTagger {
-		return FileTagOutcome{
-			Language: entry.Name,
-			Skip:     SkipStats{NoTagger: 1},
+func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.Tag {
+	var tag gotreesitter.Tag
+	for _, c := range m.Captures {
+		switch {
+		case c.Name == "name":
+			tag.Name = c.Node.Text(source)
+			tag.NameRange = c.Node.Range()
+		case strings.HasPrefix(c.Name, "definition.") || strings.HasPrefix(c.Name, "reference."):
+			tag.Kind = c.Name
+			tag.Range = c.Node.Range()
 		}
 	}
+	if tag.Kind != "" && tag.Name == "" {
+		tag.Name = string(source[tag.Range.StartByte:tag.Range.EndByte])
+		tag.NameRange = tag.Range
+	}
+	return tag
+}
+
+func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, scope FactScope, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {
+	parsed := defaultTaggerCache.tagWithOptions(ctx, entry, src, scope, retainTree)
 	if parsed.failure != nil {
 		skip := SkipStats{ParseFailed: 1}
 		if parsed.failure.Incomplete() {
 			skip = SkipStats{ParseIncomplete: 1}
 		}
-		return FileTagOutcome{Language: entry.Name, Skip: skip, Failure: parsed.failure}
+		return FileTagOutcome{Language: entry.Name, Skip: skip, Failure: parsed.failure}, nil
 	}
-	defs := definitionSpans(parsed.tags)
-	tags := definitionTags(rel, entry.Name, parsed.tags)
-	if len(tags) == 0 {
-		return FileTagOutcome{
-			Calls:           parsed.calls,
-			Units:           parsed.units,
-			UnitsTruncated:  parsed.unitsTruncated,
-			Callables:       parsed.callables,
-			EmbeddedFailure: parsed.embedded,
-			Language:        entry.Name,
-			Skip:            SkipStats{NoTags: 1},
-		}
+	return parsed.facts.FileTags(rel, entry.Name), parsed.tree
+}
+
+// FileTags projects successful extraction into the same file-relative
+// navigation result used by TagsFromBytesWithGrammar.
+func (f TreeFacts) FileTags(rel, language string) FileTagOutcome {
+	if !f.HasTagger {
+		return FileTagOutcome{Language: language, Skip: SkipStats{NoTagger: 1}}
 	}
-	return FileTagOutcome{
-		Tags:            tags,
-		Definitions:     defs,
-		Calls:           parsed.calls,
-		Units:           parsed.units,
-		UnitsTruncated:  parsed.unitsTruncated,
-		Callables:       parsed.callables,
-		EmbeddedFailure: parsed.embedded,
-		Language:        entry.Name,
+	out := FileTagOutcome{
+		Tags:           definitionTags(rel, language, f.Tags),
+		Definitions:    f.Definitions,
+		Calls:          f.Calls,
+		Units:          f.Units,
+		UnitsTruncated: f.UnitsTruncated,
+		Callables:      f.Callables,
+		Gaps:           f.Gaps,
+		Language:       language,
 	}
+	if len(out.Tags) == 0 {
+		out.Skip.NoTags = 1
+	}
+	return out
 }
