@@ -400,8 +400,9 @@ func TestCallSettlingWhileItsStartIsRecordedStillEndsItsRecord(t *testing.T) {
 	release, settled := make(chan struct{}), make(chan struct{})
 	ledger.onStart = func() { close(release); <-settled }
 	outcome, err := registry.Run(t.Context(), spec("find", "a", time.Millisecond), func(ctx context.Context) Settled {
-		defer context.AfterFunc(ctx, func() { close(settled) })
-		return blocked(release)(ctx)
+		result := blocked(release)(ctx)
+		context.AfterFunc(ctx, func() { close(settled) })
+		return result
 	})
 	testutil.FailErr(t, "run", err)
 	awaitSettleCallback(t, rec, outcome.Handle)
