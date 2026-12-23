@@ -41,7 +41,7 @@ func (g batch4StubApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (
 type batch4AskPolicy struct{}
 
 func (batch4AskPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
-	return &platform.PolicyDecision{Allowed: true, RequiresApproval: true}, nil
+	return &platform.PolicyDecision{RequiresApproval: true}, nil
 }
 
 func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
@@ -138,7 +138,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		t.Fatalf("register command: %v", err)
 	}
 	execNoCheckpoints := toolexecution.NewExecutor(batch4AskPolicy{}, askReg, "implement")
-	_, err = execNoCheckpoints.Invoke(ctx, "command", map[string]any{"program": "ls"}, baseTC)
+	_, err = execNoCheckpoints.Invoke(ctx, "command", map[string]any{"command": "ls"}, baseTC)
 	witnesses.record(t,
 		"approval required without checkpoints",
 		err,

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
+	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -325,8 +326,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 	}
 	origin := stored.Intent.Origin
 	if req.Action == "inspect" || req.Action == "apply" && stored.State == "ready" {
-		runner := s.Sessions.Runner
-		if runner == nil || len(runner.History.DatabaseCommandAnchors(ctx, sess.ID, tc.Identity.Agent, origin)) == 0 {
+		if len(history.DatabaseCommandAnchors(ctx, s.TranscriptStore, sess.ID, tc.Identity.Agent, origin)) == 0 {
 			return out, workspace.ErrUnavailable
 		}
 	}
@@ -405,7 +405,7 @@ func (s *Lifecycle) enterDatabaseReview(ctx context.Context, sess *wire.Session,
 	if err != nil {
 		return nil, workspace.Unreadable(err)
 	}
-	anchors := runner.History.DatabaseCommandAnchors(ctx, sess.ID, actor, origin)
+	anchors := history.DatabaseCommandAnchors(ctx, s.TranscriptStore, sess.ID, actor, origin)
 	if actor != profile || len(anchors) == 0 {
 		return nil, workspace.ErrStale
 	}

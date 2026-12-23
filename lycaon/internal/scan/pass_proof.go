@@ -56,18 +56,6 @@ func (e *GateProofError) Error() string {
 	return fmt.Sprintf("scan gate proof invalid (%s)", e.Reason)
 }
 
-// BoundAudience binds a proof or gate expectation to a specific recipient
-// scope (session + profile) so two sessions sharing a profile with different
-// reach never share proofs.
-func BoundAudience(sessionID, profileID string) string {
-	sessionID = strings.TrimSpace(sessionID)
-	profileID = strings.TrimSpace(profileID)
-	if sessionID == "" || profileID == "" {
-		return ""
-	}
-	return sessionID + ":" + profileID
-}
-
 // ComputeResultDigest hashes the canonical host-computed answer lines for an
 // operation so a proof cannot be detached from the answer it certifies.
 func ComputeResultDigest(operation string, canonicalRows ...string) string {

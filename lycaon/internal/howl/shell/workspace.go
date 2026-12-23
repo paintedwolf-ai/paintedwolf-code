@@ -54,22 +54,14 @@ type session struct {
 	opts                         Options
 	bindings                     map[string]any
 	delivered, bytes, statements int
-	// unresolved counts call sites in the current statement's scope that
-	// are listed in unresolved_calls instead of calls.
-	unresolved int64
-	// limited counts files the current statement's reads left out at the
-	// resource limit; unscoped marks such a read of a relation a path prefix
-	// does not narrow.
-	limited       int64
-	unscoped      bool
-	retired       map[string]bool
-	result        Result
-	module        *graphsql.Module
-	records       *recordsql.Module
-	copyState     *CopyState
-	unregister    func()
-	deadlineAfter sqlconn.After
-	release       func()
+	retired                      map[string]bool
+	result                       Result
+	module                       *graphsql.Module
+	records                      *recordsql.Module
+	copyState                    *CopyState
+	unregister                   func()
+	deadlineAfter                sqlconn.After
+	release                      func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {

@@ -56,12 +56,12 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_metadata: true
-      database_discovery: '"$db/calls.db"'
-      database_visible: ['"$db/calls.db"', '"$db/notes.db"', '"$db/orders.db"', '"$db/people.db"', '"$db/tasks.db"']
+      database_discovery: '"$db/api.db"'
+      database_visible: ['"$db/api.db"', '"$db/docs.db"', '"$db/jobs.db"', '"$db/tools.db"', '"$db/web.db"']
       database_visible_more: 2
     expect_contains:
-      - '"$db/calls.db"'
-      - '"$db/tasks.db"'
+      - '"$db/api.db"'
+      - '"$db/web.db"'
       - "2"
   - id: resolve
     vars:

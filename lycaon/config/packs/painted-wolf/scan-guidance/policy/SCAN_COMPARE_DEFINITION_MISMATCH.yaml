@@ -9,7 +9,7 @@ requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_DEFINITION_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-emit: guard:scan_compare
 message: Scanner definition changed — comparison is incompatible
 what: The two scans passed to scan_comparison() have different execution fingerprints.
 cause: Their engine artifact, rules, exclusions, parser, mapper, or runtime definition changed.

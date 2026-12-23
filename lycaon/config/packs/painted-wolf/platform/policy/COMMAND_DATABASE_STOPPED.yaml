@@ -32,6 +32,21 @@ x-paintedwolf-scenarios:
     expect_contains:
       - '"$db/app.db"'
       - '"$db/lib.db"'
+  - id: list-relations
+    vars:
+      tool: command
+      database_execution: true
+      database_line: 1
+      database_text: SELECT body FROM drafts
+      database_discovery: '"$db/app.db"'
+  - id: inspect-relation
+    vars:
+      tool: command
+      database_execution: true
+      database_line: 1
+      database_text: SELECT body FROM drafts
+      database_discovery: '"$db/app.db"'
+      database_relation: notes
   - id: protected
     vars:
       tool: command

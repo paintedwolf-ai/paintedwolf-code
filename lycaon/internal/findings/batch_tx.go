@@ -12,9 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrReceiptConflict reports a retry with a receipt_id that was already
@@ -159,20 +157,12 @@ func (s *SQLStore) ApplyBatchTx(ctx context.Context, req BatchApplyRequest) (Bat
 		if err != nil {
 			return BatchApplyResult{}, fmt.Errorf("insert finding row %d: %w", row.Ordinal, err)
 		}
-		fid := FormatFindingID(rootSession, seq)
-		key := events.PublishKey{
-			Project:        strings.TrimSpace(req.ProjectID),
-			Session:        rootSession,
-			Facet:          "shared_findings",
-			EventID:        "shared_findings:" + fid,
-			EntityRevision: uint64(seq),
-		}
-		if err := s.outbox.EnqueueTx(ctx, tx, api.EventTopicFindings, key, api.FindingsEvent{Revision: uint64(seq)}); err != nil {
-			return BatchApplyResult{}, fmt.Errorf("enqueue finding outbox row %d: %w", row.Ordinal, err)
+		if err := s.announceTx(ctx, tx, req.ProjectID, rootSession, seq); err != nil {
+			return BatchApplyResult{}, fmt.Errorf("finding row %d: %w", row.Ordinal, err)
 		}
 		statuses = append(statuses, BatchRowStatus{
 			Ordinal:   row.Ordinal,
-			FindingID: fid,
+			FindingID: FormatFindingID(rootSession, seq),
 			Seq:       seq,
 			Status:    "appended",
 		})
