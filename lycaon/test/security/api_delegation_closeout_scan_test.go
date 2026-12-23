@@ -62,7 +62,7 @@ func TestDelegationCloseoutWithoutSecurityEvidenceGatePending(t *testing.T) {
 		JobID: jobID, ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "AdmitRound", err)
-	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', completed_at = ? WHERE id = ?`, now, jobID)
 	testutil.FailErr(t, "finish plan job", err)
 	_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-closeout-1', ?, 'complete', ?)`, jobID, now)
 	testutil.FailErr(t, "insert worker_results", err)

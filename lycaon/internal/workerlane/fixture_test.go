@@ -67,10 +67,10 @@ func (f *roundFixture) round(t *testing.T, jobID, resultID, checkpoint string) {
 func (f *roundFixture) settleRound(t *testing.T, jobID, resultID, checkpoint string) {
 	t.Helper()
 	now := timelayout.Format(time.Now().UTC())
-	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
-	testutil.FailErr(t, "insert result", err)
-	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', completed_at = ? WHERE id = ?`, now, jobID)
 	testutil.FailErr(t, "finish job", err)
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
+	testutil.FailErr(t, "insert result", err)
 	n, err := db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), CheckpointID: checkpoint, JobID: jobID})
 	testutil.FailErr(t, "settle round", err)
 	if n != 1 {

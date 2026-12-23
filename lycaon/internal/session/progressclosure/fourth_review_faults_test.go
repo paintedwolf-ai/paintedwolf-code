@@ -43,9 +43,9 @@ func TestFourthReview_AcknowledgeResultsAcceptsFailedRound(t *testing.T) {
 		JobID: "job-fail", ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit round", err)
+	handle := fmt.Sprintf("fixer#%d", round.Ordinal)
 	_, err = f.sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'failed', completed_at = ? WHERE id = 'job-fail'`, now)
 	testutil.FailErr(t, "fail job", err)
-	handle := fmt.Sprintf("fixer#%d", round.Ordinal)
 	_, err = f.sqlDB.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, 'job-fail', 'failed', ?)`,
 		handle, now)
 	testutil.FailErr(t, "insert failed result", err)

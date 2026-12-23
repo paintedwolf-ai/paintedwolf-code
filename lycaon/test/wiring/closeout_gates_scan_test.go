@@ -77,7 +77,7 @@ func TestCloseoutGatesPassedAnchoredSecurityEvidence(t *testing.T) {
 		JobID: "job-leg-1", ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "AdmitRound", err)
-	_, err = sqlDB.ExecContext(context.Background(), `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, "job-leg-1")
+	_, err = sqlDB.ExecContext(context.Background(), `UPDATE worker_jobs SET status = 'complete', completed_at = ? WHERE id = 'job-leg-1'`, now)
 	testutil.FailErr(t, "finish plan job", err)
 	_, err = sqlDB.ExecContext(context.Background(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-leg-1', 'job-leg-1', 'complete', ?)`, now)
 	testutil.FailErr(t, "insert worker_results", err)
