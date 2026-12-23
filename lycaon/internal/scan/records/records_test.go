@@ -330,8 +330,8 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		Coordinator: coord,
 		Passes:      passes,
 		Accounting:  acct,
-		ArtifactDigest: func(rootID, path string) string {
-			return rootID + ":" + path + ":sha256"
+		ScannedDigest: func(_ context.Context, revision, rootPath, path string) string {
+			return revision + ":" + rootPath + "/" + path
 		},
 	}
 	scope := scanrecords.RootScope{ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a", Audience: "coord"}
@@ -342,7 +342,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 	// 1. scan_findings carries historical root_id, artifact_digest, scan_revision, start_column, end_column.
 	out, err := runSQL(ctx, readers, false, "SELECT fingerprint, root_id, artifact_digest, scan_revision, start_column, end_column FROM scan_findings WHERE scan_id = 'scan-1'")
 	testutil.FailErr(t, "scan_findings", err)
-	if out != "fp-1|root-a|root-a:pkg/db.go:sha256|snap-1|7|25" {
+	if out != "fp-1|root-a|snap-1:/repo/a/pkg/db.go|snap-1|7|25" {
 		t.Fatalf("scan_findings mismatch: %q", out)
 	}
 
