@@ -408,7 +408,7 @@ func TestSessionQuotaMeasurementSurvivesCallersThatLeave(t *testing.T) {
 		var left []chan error
 		for _, occurrence := range []string{"occ-1", "occ-2", "occ-3"} {
 			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
+			t.Cleanup(cancel)
 			leaving, left = append(leaving, cancel), append(left, reserve(ctx, occurrence))
 		}
 		stays := reserve(t.Context(), "occ-stays")

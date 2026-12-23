@@ -28,7 +28,7 @@ type Call[T any] struct {
 // Start runs work with the values of ctx but not its cancellation. The caller
 // counts as the first one and must call Wait.
 func Start[T any](ctx context.Context, work func(context.Context) (T, error)) *Call[T] {
-	shared, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	shared, cancel := context.WithCancel(context.WithoutCancel(ctx)) // #nosec G118 -- Completion or the last caller to leave cancels it.
 	c := &Call[T]{callers: 1, cancel: cancel, done: make(chan struct{})}
 	go c.run(shared, work)
 	return c
