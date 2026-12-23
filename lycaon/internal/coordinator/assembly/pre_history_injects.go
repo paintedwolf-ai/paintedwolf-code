@@ -175,22 +175,6 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	if msg, ok := e.watchDeliveryInject(turn); ok {
 		tail = append(tail, msg)
 	}
-	if coordinator && !sess.IsWorkerChild() && deps.Deliveries.CoordinationDenied != nil && deps.Injects != nil {
-		notice, occID, ok, err := deps.Deliveries.CoordinationDenied.PrepareCoordinationDenied(ctx, sess)
-		if err != nil {
-			// Do not fail the coordinator turn on a transient notice error; the
-			// durable occurrence stays pending for retry.
-			slog.WarnContext(ctx, "prepare coordination denied notice", "session_id", sess.ID, "error", err)
-		} else if ok {
-			if block := inject.RenderCoordinationDeniedBlock(ctx, deps.Injects, sess.ID, notice); block != "" {
-				tail = append(tail, api.Message{
-					ID:   inject.CoordinationDeniedMessageID(occID),
-					Role: api.MessageRoleSystem, Content: block,
-					Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
-				})
-			}
-		}
-	}
 
 	if coordinator && !sess.IsWorkerChild() {
 		surfaceID := ""
@@ -355,6 +339,12 @@ func (e *turnContextAssembler) turnStateInject(
 			slog.WarnContext(ctx, "worker roster for turn state", "session_id", sess.ID, "error", err)
 		}
 		in.Workers, in.WorkersOmitted = workers, omitted
+	}
+	if e.deps.Workers.Rule != nil {
+		if in.CoordinationRule, err = e.deps.Workers.Rule(ctx, sess); err != nil {
+			slog.WarnContext(ctx, "coordination rule for turn state", "session_id", sess.ID, "error", err)
+			in.CoordinationRuleUnread = true
+		}
 	}
 
 	block, err := inject.RenderTurnStateBlock(ctx, e.deps.Injects, sess.ID, in)

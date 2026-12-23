@@ -96,9 +96,6 @@ type ModelOutput struct {
 	SessionID     string
 	Iteration     int
 	MessageID     string
-	// RequestID is the dispatched provider request identifier that produced
-	// this output, recorded atomically in store_meta when present.
-	RequestID     string
 	ProviderID    string
 	Model         string
 	Content       string

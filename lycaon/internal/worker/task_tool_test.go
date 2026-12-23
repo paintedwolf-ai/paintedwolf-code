@@ -99,7 +99,7 @@ func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worke
 		deps.CoordinationGate = &workeradmission.CoordinationRecordsGate{
 			ProfileAllowsCoordination: func(context.Context, string, string) (bool, bool) { return true, true },
 			ResolveAgentProfile:       func(string) (string, bool) { return "worker", true },
-			CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+			CheckRuleDenial: func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
 				return nil, nil
 			},
 		}
@@ -298,7 +298,7 @@ func newCoordinationGateHarness(t *testing.T) *coordinationGateHarness {
 			}
 			return def.ToolProfile, def.ToolProfile != ""
 		},
-		CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+		CheckRuleDenial: func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
 			if !h.denied {
 				return nil, nil
 			}

@@ -33,7 +33,6 @@ func TestDispatchUnitEnforcesCoordinationGateAndPreservesAdmittedWork(t *testing
 	denied := false
 	var backendErr error
 	profiles := map[string]bool{"coordinator": true, "explore_readonly": true}
-	var observedDenials int
 	rt.ResolveCallerProfile = func(context.Context, string) (string, bool) { return "coordinator", true }
 	rt.CoordinationGate = &workeradmission.CoordinationRecordsGate{
 		ProfileAllowsCoordination: func(_ context.Context, _, profileID string) (bool, bool) {
@@ -46,7 +45,7 @@ func TestDispatchUnitEnforcesCoordinationGateAndPreservesAdmittedWork(t *testing
 			}
 			return "", false
 		},
-		CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+		CheckRuleDenial: func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
 			if backendErr != nil {
 				return nil, backendErr
 			}
@@ -59,9 +58,6 @@ func TestDispatchUnitEnforcesCoordinationGateAndPreservesAdmittedWork(t *testing
 				UnitID:   "approvals/rules/deny-coordination",
 				Scope:    "project",
 			}, nil
-		},
-		OnRuleDenied: func(string, workeradmission.CoordinationRuleDenial) {
-			observedDenials++
 		},
 	}
 
@@ -90,8 +86,8 @@ func TestDispatchUnitEnforcesCoordinationGateAndPreservesAdmittedWork(t *testing
 	denied = true
 	_, err = rt.DispatchUnit(ctx, batch.ID, units[1].ID)
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != workeradmission.CodeCoordinationRecordsDenied || observedDenials != 1 {
-		t.Fatalf("DispatchUnit under deny = %v observed=%d, want %s", err, observedDenials, workeradmission.CodeCoordinationRecordsDenied)
+	if !errors.As(err, &rej) || rej.Code != workeradmission.CodeCoordinationRecordsDenied {
+		t.Fatalf("DispatchUnit under deny = %v, want %s", err, workeradmission.CodeCoordinationRecordsDenied)
 	}
 	u2, err := rt.GetUnit(ctx, batch.ID, units[1].ID)
 	testutil.FailErr(t, "GetUnit leg-2 after deny", err)

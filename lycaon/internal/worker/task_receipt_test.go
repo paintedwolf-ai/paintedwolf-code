@@ -181,7 +181,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		CoordinationGate: &workeradmission.CoordinationRecordsGate{
 			ProfileAllowsCoordination: func(context.Context, string, string) (bool, bool) { return true, true },
 			ResolveAgentProfile:       func(string) (string, bool) { return "worker", true },
-			CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+			CheckRuleDenial: func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
 				return nil, nil
 			},
 		},

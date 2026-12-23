@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/actionoutcome"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -150,21 +149,11 @@ func (l *modelTurn) runAssistantStreamTurn(
 		return api.Message{}, nil, err
 	}
 	clearStream()
-	var dispatchedNotice dispatchedCoordinationDenied
-	if st != nil {
-		dispatchedNotice = st.dispatchedCoordinationDenied
-	}
 	promptAssistant, err := l.Projection.settleAssistantStreamTurn(
 		ctx, sessionID, st, assistantMsg, completion, tokens, outputID, modelIteration, sess != nil && !sess.IsWorkerChild(),
 	)
 	if err != nil {
 		return api.Message{}, completion, withdrawFailedDraft(err)
-	}
-	settledByTurnStore := st != nil && st.attemptID != "" && l.Projection.Deps.SettleModelOutput != nil
-	if !settledByTurnStore && dispatchedNotice.requestID != "" && l.Context.Deps.RecordCommittedCoordinationDeniedResponse != nil {
-		if recErr := l.Context.Deps.RecordCommittedCoordinationDeniedResponse(ctx, sessionID, dispatchedNotice.requestID, promptAssistant.ID); recErr != nil {
-			slog.WarnContext(ctx, "record coordination denied response provenance", "session_id", sessionID, "request_id", dispatchedNotice.requestID, "response_id", promptAssistant.ID, "error", recErr)
-		}
 	}
 	if st != nil && st.observePrompt != nil {
 		st.observePrompt(st.coordinatorFrame)
@@ -218,7 +207,7 @@ func (l *turnProjection) settleAssistantStreamTurn(
 		}
 		committed, settleErr := l.Deps.SettleModelOutput(ctx, store.ModelOutput{
 			ID: outputID, TurnAttemptID: st.attemptID, SessionID: sessionID,
-			Iteration: iteration, MessageID: assistantMsg.ID, RequestID: st.dispatchedCoordinationDenied.requestID,
+			Iteration: iteration, MessageID: assistantMsg.ID,
 			ProviderID: completion.ProviderID, Model: completion.Model, Scripted: completion.Scripted,
 			Content: wireAssistant.Content, ToolCallsJSON: string(callsJSON),
 			ReasoningJSON: string(reasoningJSON), FinishReason: completion.FinishReason, CreatedAt: assistantMsg.CreatedAt,
@@ -323,9 +312,6 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	onProgress func(*modelcall.Completion),
 	overflowRecovered bool,
 ) (_ *modelcall.Completion, _ []string, err error) {
-	if st != nil {
-		st.dispatchedCoordinationDenied = dispatchedCoordinationDenied{}
-	}
 	// Secret overlays live for one outbound decision.
 	if st.hasSecretStorageOverlays() {
 		defer st.clearSecretStorageOverlays()
@@ -386,21 +372,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	req.EmptyResponseRecovery = l.emptyResponseRecovery(sess, req, st)
 	req = trainingcapture.Prepare(ctx, req, l.trainingCapturePolicy(ctx, sess, turnReader(st)))
 	req, sourceRequest := modelcall.CaptureSourceRequest(req)
-	var dispatchedNotice dispatchedCoordinationDenied
-	if occID, ok := inject.CoordinationDeniedOccurrenceID(req.Messages); ok {
-		if l.Context.Deps.BindDispatchedCoordinationDenied != nil {
-			if bindErr := l.Context.Deps.BindDispatchedCoordinationDenied(ctx, sessionID, occID, llmCallID); bindErr != nil {
-				slog.WarnContext(ctx, "bind dispatched coordination denied request", "session_id", sessionID, "occurrence_id", occID, "request_id", llmCallID, "error", bindErr)
-				req.Messages = stripCoordinationDeniedMessage(req.Messages, occID)
-			} else {
-				dispatchedNotice = dispatchedCoordinationDenied{occurrenceID: occID, requestID: llmCallID}
-			}
-		} else {
-			dispatchedNotice = dispatchedCoordinationDenied{occurrenceID: occID, requestID: llmCallID}
-		}
-	}
 	if st != nil {
-		st.dispatchedCoordinationDenied = dispatchedNotice
 		st.output.recoveryAdmitted = false
 	}
 	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
@@ -478,18 +450,6 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	completion.ProviderID = providerID
 	completion.Model = model
 	return completion, tokens, nil
-}
-
-func stripCoordinationDeniedMessage(messages []api.Message, occurrenceID string) []api.Message {
-	targetID := inject.CoordinationDeniedMessageID(occurrenceID)
-	out := make([]api.Message, 0, len(messages))
-	for _, m := range messages {
-		if m.Role == api.MessageRoleSystem && m.Origin == api.MessageOriginHost && m.ID == targetID {
-			continue
-		}
-		out = append(out, m)
-	}
-	return out
 }
 
 func (l *modelTurn) checkModelOutput(ctx context.Context, sess *api.Session, st *promptLoopTurnState, req modelcall.CompletionRequest, response *llm.ToolResponse, llmCallID, sessionID string) (bool, error) {

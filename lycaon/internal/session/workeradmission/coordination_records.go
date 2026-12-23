@@ -145,10 +145,7 @@ type CoordinationRecordsGate struct {
 	ResolveAgentProfile func(agentType string) (profileID string, ok bool)
 	// CheckRuleDenial evaluates active records approval rules for the
 	// coordination kind. Returning an error fails closed.
-	CheckRuleDenial func(ctx context.Context, projectID, sessionID, rootSessionID, tool string) (*CoordinationRuleDenial, error)
-	// OnRuleDenied records an observed denial transition for sessionID so the
-	// coordinator notice survives even if open workers finish before the next turn.
-	OnRuleDenied func(sessionID string, denial CoordinationRuleDenial)
+	CheckRuleDenial func(ctx context.Context, projectID, sessionID, rootSessionID string) (*CoordinationRuleDenial, error)
 }
 
 // CoordinationStartInput describes a worker start or dispatch to check.
@@ -239,28 +236,30 @@ func (g *CoordinationRecordsGate) resolveWorkerProfile(explicitProfile, agentTyp
 	return p, nil
 }
 
-func (g *CoordinationRecordsGate) checkRule(ctx context.Context, projectID, sessionID, rootSessionID, tool, worker string) error {
+// RuleDenial returns the rule that refuses starting and instructing workers for
+// the session now, or nil when none does. CheckStart and CheckInstruct refuse by
+// the same answer; an error refuses as well.
+func (g *CoordinationRecordsGate) RuleDenial(ctx context.Context, projectID, sessionID, rootSessionID string) (*CoordinationRuleDenial, error) {
+	if g == nil {
+		return nil, &CoordinationAuthorityUnavailableError{Reason: "coordination_gate_unavailable"}
+	}
 	if g.CheckRuleDenial == nil {
-		return &CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
+		return nil, &CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
 	}
 	if strings.TrimSpace(rootSessionID) == "" {
 		rootSessionID = sessionID
 	}
-	denial, err := g.CheckRuleDenial(ctx, projectID, sessionID, rootSessionID, tool)
-	if err != nil {
-		if errors.Is(err, ErrCoordinationAuthorityUnavailable) {
-			return err
-		}
-		return &CoordinationAuthorityUnavailableError{
-			Reason: "approval_backend_failed",
-			Cause:  err,
-		}
+	denial, err := g.CheckRuleDenial(ctx, projectID, sessionID, rootSessionID)
+	if err != nil && !errors.Is(err, ErrCoordinationAuthorityUnavailable) {
+		err = &CoordinationAuthorityUnavailableError{Reason: "approval_backend_failed", Cause: err}
 	}
-	if denial == nil {
-		return nil
-	}
-	if g.OnRuleDenied != nil && strings.TrimSpace(sessionID) != "" {
-		g.OnRuleDenied(sessionID, *denial)
+	return denial, err
+}
+
+func (g *CoordinationRecordsGate) checkRule(ctx context.Context, projectID, sessionID, rootSessionID, tool, worker string) error {
+	denial, err := g.RuleDenial(ctx, projectID, sessionID, rootSessionID)
+	if err != nil || denial == nil {
+		return err
 	}
 	cat := strings.TrimSpace(denial.Category)
 	if cat == "" {

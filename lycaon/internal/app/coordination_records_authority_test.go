@@ -99,11 +99,11 @@ func TestCoordinationRecordsAuthorityWiringClosures(t *testing.T) {
 		agents:    configuration.Agents{Registry: orchestrationtest.Registry(t)},
 		execution: execution.Runtime{Host: &toolhost.Runtime{Boundary: boundary}},
 	}
-	gate, tracker := b.coordinationRecordsAuthority()
-	if gate == nil || tracker == nil {
-		t.Fatal("coordinationRecordsAuthority returned nil gate or tracker")
+	gate := b.coordinationRecordsAuthority()
+	if gate == nil {
+		t.Fatal("coordinationRecordsAuthority returned no gate")
 	}
-	if _, err := gate.CheckRuleDenial(ctx, "p1", "s1", "s1", "task"); !errors.Is(err, workeradmission.ErrCoordinationAuthorityUnavailable) {
+	if _, err := gate.CheckRuleDenial(ctx, "p1", "s1", "s1"); !errors.Is(err, workeradmission.ErrCoordinationAuthorityUnavailable) {
 		t.Fatalf("nil authority CheckRuleDenial = %v, want ErrCoordinationAuthorityUnavailable", err)
 	}
 	if allowed, ok := gate.ProfileAllowsCoordination(ctx, "s1", "coordinator"); !ok || !allowed {

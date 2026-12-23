@@ -12,7 +12,6 @@ func TestCoordinationRecordsGateMatrix(t *testing.T) {
 	for _, ruleDenied := range []bool{false, true} {
 		for _, callerHasCoord := range []bool{false, true} {
 			for _, workerHasCoord := range []bool{false, true} {
-				var observed int
 				gate := &CoordinationRecordsGate{
 					ProfileAllowsCoordination: func(_ context.Context, _, profileID string) (bool, bool) {
 						switch profileID {
@@ -30,7 +29,7 @@ func TestCoordinationRecordsGateMatrix(t *testing.T) {
 						}
 						return "", false
 					},
-					CheckRuleDenial: func(context.Context, string, string, string, string) (*CoordinationRuleDenial, error) {
+					CheckRuleDenial: func(context.Context, string, string, string) (*CoordinationRuleDenial, error) {
 						if !ruleDenied {
 							return nil, nil
 						}
@@ -40,9 +39,6 @@ func TestCoordinationRecordsGateMatrix(t *testing.T) {
 							UnitID:   "approvals/rules/no-workers",
 							Scope:    "project",
 						}, nil
-					},
-					OnRuleDenied: func(string, CoordinationRuleDenial) {
-						observed++
 					},
 				}
 
@@ -67,8 +63,8 @@ func TestCoordinationRecordsGateMatrix(t *testing.T) {
 					t.Fatalf("CheckStart(denied=%t caller=%t worker=%t) = %v, want ToolReject", ruleDenied, callerHasCoord, workerHasCoord, err)
 				}
 				if ruleDenied {
-					if rej.Code != CodeCoordinationRecordsDenied || rej.Data["rule_id"] != "approvals/rules/no-workers" || observed != 1 {
-						t.Fatalf("rule denial reject = %+v observed=%d, want %s with rule_id and observed=1", rej, observed, CodeCoordinationRecordsDenied)
+					if rej.Code != CodeCoordinationRecordsDenied || rej.Data["rule_id"] != "approvals/rules/no-workers" {
+						t.Fatalf("rule denial reject = %+v, want %s with rule_id", rej, CodeCoordinationRecordsDenied)
 					}
 				} else if !callerHasCoord {
 					if rej.Code != CodeCoordinationRecordsProfileRequired || rej.Data["records_profile"] != "caller" || rej.Data["rejection_reason"] != "coordinator_profile_missing_coordination" {
@@ -87,7 +83,7 @@ func TestCoordinationRecordsGateMatrix(t *testing.T) {
 func TestCoordinationRecordsGateFailsClosedOnUnavailableAuthority(t *testing.T) {
 	ctx := context.Background()
 	allowAll := func(context.Context, string, string) (bool, bool) { return true, true }
-	noRule := func(context.Context, string, string, string, string) (*CoordinationRuleDenial, error) {
+	noRule := func(context.Context, string, string, string) (*CoordinationRuleDenial, error) {
 		return nil, nil
 	}
 	resolveOK := func(string) (string, bool) { return "worker", true }
@@ -156,18 +152,13 @@ func TestCoordinationRecordsGateFailsClosedOnUnavailableAuthority(t *testing.T) 
 	}
 
 	// Rule evaluation backend error is classified as ErrCoordinationAuthorityUnavailable
-	// (distinct from explicit COORDINATION_RECORDS_DENIED), preserves cause, and
-	// does not record an observed denial transition.
+	// (distinct from explicit COORDINATION_RECORDS_DENIED) and preserves cause.
 	ruleErr := errors.New("approval store unreadable")
-	var observedOnErr int
 	gateErr := &CoordinationRecordsGate{
 		ProfileAllowsCoordination: allowAll,
 		ResolveAgentProfile:       resolveOK,
-		CheckRuleDenial: func(context.Context, string, string, string, string) (*CoordinationRuleDenial, error) {
+		CheckRuleDenial: func(context.Context, string, string, string) (*CoordinationRuleDenial, error) {
 			return nil, ruleErr
-		},
-		OnRuleDenied: func(string, CoordinationRuleDenial) {
-			observedOnErr++
 		},
 	}
 	err := gateErr.CheckInstruct(ctx, CoordinationInstructInput{SessionID: "s1", CallerProfile: "caller", AgentType: "implementer"})
@@ -177,9 +168,6 @@ func TestCoordinationRecordsGateFailsClosedOnUnavailableAuthority(t *testing.T) 
 	var rej *toolrejection.ToolReject
 	if errors.As(err, &rej) {
 		t.Fatalf("rule eval error returned ToolReject %+v; backend failure must remain distinct from denial", rej)
-	}
-	if observedOnErr != 0 {
-		t.Fatalf("backend failure triggered %d observed denials, want 0", observedOnErr)
 	}
 }
 

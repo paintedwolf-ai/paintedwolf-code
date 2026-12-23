@@ -90,29 +90,21 @@ type SelectionSource interface {
 	FullCatalog(string) bool
 }
 
-// CoordinationDeniedDeliveryRecorder prepares the coordinator's typed
-// coordination-denied host notice, binds occurrence membership at final request
-// dispatch, records durable request-to-response provenance at response commit,
-// and reconciles delivery against that association.
-type CoordinationDeniedDeliveryRecorder interface {
-	PrepareCoordinationDenied(ctx context.Context, sess *api.Session) (notice inject.CoordinationDeniedNotice, occurrenceID string, ok bool, err error)
-	BindCoordinationDeniedRequest(ctx context.Context, sessionID, occurrenceID, requestID string) error
-	RecordCoordinationDeniedResponse(ctx context.Context, sessionID, requestID, responseID string) error
-	CommitCoordinationDenied(ctx context.Context, sessionID, occurrenceID, requestID, responseID string) error
-}
-
 // AssemblyDeps wires prompt message assembly for coordinator and worker turns.
 // Deliveries are the pages a request carries that commit only after its
 // response succeeds, so a failed request shows them again.
 type Deliveries struct {
-	SiblingNotes       SiblingNoteDeliveryRecorder
-	Messages           MessageDeliveryRecorder
-	Watches            WatchDeliveryRecorder
-	CoordinationDenied CoordinationDeniedDeliveryRecorder
+	SiblingNotes SiblingNoteDeliveryRecorder
+	Messages     MessageDeliveryRecorder
+	Watches      WatchDeliveryRecorder
 }
 
 // WorkerRosterSource returns a coordinator session's bounded worker roster.
 type WorkerRosterSource func(ctx context.Context, sessionID string) (rows []map[string]any, omitted int, err error)
+
+// CoordinationRuleSource returns the approval rule that refuses starting and
+// instructing workers for a coordinator session now, or nil when none does.
+type CoordinationRuleSource func(ctx context.Context, sess *api.Session) (*inject.CoordinationRule, error)
 
 // Workers describes workers in model requests: a worker's own leg context,
 // and a coordinator's roster of its workers, one map per worker in roster
@@ -120,6 +112,8 @@ type WorkerRosterSource func(ctx context.Context, sessionID string) (rows []map[
 type Workers struct {
 	Leg    WorkerContextBuilder
 	Roster WorkerRosterSource
+	// Rule is asked on every request: it holds as long as the rule stands.
+	Rule CoordinationRuleSource
 	// Branch reports the isolated branch root for a worker child session.
 	Branch func(ctx context.Context, sess *api.Session) (string, bool)
 }
@@ -478,33 +472,6 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 		}
 		turn.PendingWatches = inject.WatchDelivery{}
 		turn.WatchRequestSeq++
-	}
-	return nil
-}
-
-// BindDispatchedCoordinationDenied records occurrence membership at final
-// request dispatch, after assembly and request fitting have finalized req.Messages.
-func (e *AssemblyEngine) BindDispatchedCoordinationDenied(ctx context.Context, sessionID, occurrenceID, requestID string) error {
-	if recorder := e.deps().Deliveries.CoordinationDenied; recorder != nil {
-		return recorder.BindCoordinationDeniedRequest(ctx, sessionID, occurrenceID, requestID)
-	}
-	return nil
-}
-
-// RecordCommittedCoordinationDeniedResponse associates a dispatched request ID
-// with its durably committed response ID.
-func (e *AssemblyEngine) RecordCommittedCoordinationDeniedResponse(ctx context.Context, sessionID, requestID, responseID string) error {
-	if recorder := e.deps().Deliveries.CoordinationDenied; recorder != nil {
-		return recorder.RecordCoordinationDeniedResponse(ctx, sessionID, requestID, responseID)
-	}
-	return nil
-}
-
-// CommitDispatchedCoordinationDenied reconciles a bound occurrence against the
-// committed response associated with its dispatched request.
-func (e *AssemblyEngine) CommitDispatchedCoordinationDenied(ctx context.Context, sessionID, occurrenceID, requestID, responseID string) error {
-	if recorder := e.deps().Deliveries.CoordinationDenied; recorder != nil {
-		return recorder.CommitCoordinationDenied(ctx, sessionID, occurrenceID, requestID, responseID)
 	}
 	return nil
 }

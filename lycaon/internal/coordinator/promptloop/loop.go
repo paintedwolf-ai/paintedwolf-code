@@ -3,7 +3,6 @@ package promptloop
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"math"
 	"strings"
 
@@ -218,7 +217,6 @@ loop:
 				return nil, err
 			}
 		}
-		l.commitDispatchedCoordinationDenied(turnCtx, id, assistantMsg.ID, st)
 		if err := l.Model.commitCompletionCue(turnCtx, st); err != nil {
 			return nil, err
 		}
@@ -263,20 +261,6 @@ loop:
 
 	closeoutCtx := hostctx.WithRoundMode(ctx, id, sess.Mode)
 	return l.finalizePromptLoopRun(closeoutCtx, sess, id, profileID, userPrompt, maxIter, closeoutNudgeSent, loopExit, in, st)
-}
-
-func (l *PromptLoop) commitDispatchedCoordinationDenied(ctx context.Context, sessionID, responseID string, st *promptLoopTurnState) {
-	if st == nil || st.dispatchedCoordinationDenied.occurrenceID == "" || st.dispatchedCoordinationDenied.requestID == "" {
-		return
-	}
-	d := st.dispatchedCoordinationDenied
-	st.dispatchedCoordinationDenied = dispatchedCoordinationDenied{}
-	if l.Context.Deps.CommitDispatchedCoordinationDenied == nil {
-		return
-	}
-	if err := l.Context.Deps.CommitDispatchedCoordinationDenied(ctx, sessionID, d.occurrenceID, d.requestID, responseID); err != nil {
-		slog.WarnContext(ctx, "commit coordination denied notice", "session_id", sessionID, "occurrence_id", d.occurrenceID, "request_id", d.requestID, "response_id", responseID, "error", err)
-	}
 }
 
 func (l *turnInbox) takeTurnInput(ctx context.Context, id string, st *promptLoopTurnState, userPrompt *string) (bool, error) {

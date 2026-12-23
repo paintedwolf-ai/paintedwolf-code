@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -234,10 +235,9 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 			return err
 		},
 	}
-	coordGate, coordNotice := b.coordinationRecordsAuthority()
+	coordGate := b.coordinationRecordsAuthority()
 	workerOps.CoordinationGate = coordGate
 	if b.workerRuntime != nil {
-		b.workerRuntime.ObserveCoordinationDenial = coordNotice.ObserveDenial
 		if b.workerRuntime.Topology != nil {
 			b.workerRuntime.Topology.CoordinationGate = coordGate
 			b.workerRuntime.Topology.ResolveCallerProfile = b.resolveSessionToolProfile
@@ -248,12 +248,13 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	taskDeps.CoordinationGate = coordGate
 	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
 	b.sessions.Manager.Coordinator.Guards.SetAskInstructionCheck(workerOps.CheckAskInstruction)
-	b.sessions.Manager.SetCoordinationDeniedNotice(coordNotice)
-	if b.sessions.Manager.Resources != nil {
-		if err := b.sessions.Manager.Resources.RegisterDisposal("coordination-denied-notice", 55, coordNotice.ForgetSession); err != nil {
-			return fmt.Errorf("coordination denied notice disposal: %w", err)
+	b.sessions.Manager.SetCoordinationRule(func(ctx context.Context, sess *wire.Session) (*inject.CoordinationRule, error) {
+		denial, err := coordGate.RuleDenial(ctx, sess.ProjectID, sess.ID, sess.ID)
+		if err != nil || denial == nil {
+			return nil, err
 		}
-	}
+		return &inject.CoordinationRule{Name: denial.RuleName(), Scope: denial.Scope}, nil
+	})
 	if err := worker.RegisterTaskTool(b.execution.Host.Registry, taskDeps); err != nil {
 		return fmt.Errorf("task tool: %w", err)
 	}
@@ -419,24 +420,14 @@ func evaluateCoordinationRuleDenial(ctx context.Context, gate hitl.ApprovalGate,
 	return workeradmission.ExtractCoordinationRecordsDenial(res.Denied, matched), nil
 }
 
-func (b *serveBuilder) coordinationRecordsAuthority() (*workeradmission.CoordinationRecordsGate, *workerops.CoordinationDeniedTracker) {
-	checkRuleDenial := func(ctx context.Context, projectID, sessionID, rootSessionID, _ string) (*workeradmission.CoordinationRuleDenial, error) {
+func (b *serveBuilder) coordinationRecordsAuthority() *workeradmission.CoordinationRecordsGate {
+	checkRuleDenial := func(ctx context.Context, projectID, sessionID, rootSessionID string) (*workeradmission.CoordinationRuleDenial, error) {
 		if b.execution.Host == nil || b.execution.Host.Authority == nil {
 			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
 		}
 		return evaluateCoordinationRuleDenial(ctx, b.execution.Host.Authority.ApprovalGate(), projectID, sessionID, rootSessionID)
 	}
-	var reader workerops.Reader
-	if b.boards != nil {
-		reader = b.boards.WorkerReader()
-	}
-	tracker := &workerops.CoordinationDeniedTracker{
-		DB:              b.storage.Database,
-		SpoolDir:        b.storage.Directory,
-		Reader:          reader,
-		CheckRuleDenial: checkRuleDenial,
-	}
-	gate := &workeradmission.CoordinationRecordsGate{
+	return &workeradmission.CoordinationRecordsGate{
 		ProfileAllowsCoordination: func(ctx context.Context, sessionID, profileID string) (bool, bool) {
 			if b.execution.Host == nil || b.execution.Host.Boundary == nil {
 				return false, false
@@ -458,9 +449,7 @@ func (b *serveBuilder) coordinationRecordsAuthority() (*workeradmission.Coordina
 			return def.ToolProfile, def.ToolProfile != ""
 		},
 		CheckRuleDenial: checkRuleDenial,
-		OnRuleDenied:    tracker.RecordObservedDenial,
 	}
-	return gate, tracker
 }
 
 func (b *serveBuilder) wireMCP() error {

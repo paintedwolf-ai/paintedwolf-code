@@ -44,10 +44,7 @@ type Runtime struct {
 	// LaneRoots lists every open worker's current lane, which branch
 	// reconciliation keeps.
 	LaneRoots func(context.Context) ([]string, error)
-	// ObserveCoordinationDenial records an active coordination-records deny
-	// transition while workers are open when a round settles.
-	ObserveCoordinationDenial func(ctx context.Context, projectID, sessionID string) error
-	deps                      Dependencies
+	deps      Dependencies
 }
 
 // SetRepoProvider binds the repo provider to the worker context loader.
