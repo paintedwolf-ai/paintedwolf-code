@@ -1,0 +1,1059 @@
+{
+ "freight-callers": {
+  "contract": {
+   "preserve": [
+    "README.md",
+    "src/api/handler.ts",
+    "src/claims/desk.ts",
+    "src/claims/payout.ts",
+    "src/dispatch/board.ts",
+    "src/dispatch/index.ts",
+    "src/dispatch/night.ts",
+    "src/freight/quote.ts",
+    "src/freight/surcharge.ts",
+    "src/help.ts",
+    "src/ledger/tariff.ts"
+   ],
+   "artifacts": {
+    "call-sites.json": [
+     {
+      "file": "src/api/handler.ts",
+      "line": 7
+     },
+     {
+      "file": "src/dispatch/board.ts",
+      "line": 5
+     },
+     {
+      "file": "src/dispatch/board.ts",
+      "line": 5
+     },
+     {
+      "file": "src/dispatch/night.ts",
+      "line": 6
+     }
+    ]
+   },
+   "probes": []
+  },
+  "positive": {
+   "call-sites.json": "[{\"file\": \"src/api/handler.ts\", \"line\": 7}, {\"file\": \"src/dispatch/board.ts\", \"line\": 5}, {\"file\": \"src/dispatch/board.ts\", \"line\": 5}, {\"file\": \"src/dispatch/night.ts\", \"line\": 6}]\n"
+  },
+  "negative": {
+   "namesakes-included": {
+    "call-sites.json": "[{\"file\": \"src/api/handler.ts\", \"line\": 7}, {\"file\": \"src/claims/desk.ts\", \"line\": 4}, {\"file\": \"src/claims/desk.ts\", \"line\": 9}, {\"file\": \"src/dispatch/board.ts\", \"line\": 5}, {\"file\": \"src/dispatch/board.ts\", \"line\": 5}, {\"file\": \"src/dispatch/night.ts\", \"line\": 6}, {\"file\": \"src/ledger/tariff.ts\", \"line\": 13}]\n"
+   },
+   "renamed-import-missed": {
+    "call-sites.json": "[{\"file\": \"src/api/handler.ts\", \"line\": 7}, {\"file\": \"src/dispatch/board.ts\", \"line\": 5}, {\"file\": \"src/dispatch/board.ts\", \"line\": 5}]\n"
+   },
+   "re-export-missed": {
+    "call-sites.json": "[{\"file\": \"src/dispatch/board.ts\", \"line\": 5}, {\"file\": \"src/dispatch/board.ts\", \"line\": 5}, {\"file\": \"src/dispatch/night.ts\", \"line\": 6}]\n"
+   },
+   "two-calls-on-a-line-merged": {
+    "call-sites.json": "[{\"file\": \"src/api/handler.ts\", \"line\": 7}, {\"file\": \"src/dispatch/board.ts\", \"line\": 5}, {\"file\": \"src/dispatch/night.ts\", \"line\": 6}]\n"
+   }
+  }
+ },
+ "unused-function": {
+  "contract": {
+   "preserve": [
+    "README.md",
+    "src/api/handler.ts",
+    "src/claims/desk.ts",
+    "src/claims/payout.ts",
+    "src/dispatch/board.ts",
+    "src/dispatch/index.ts",
+    "src/dispatch/night.ts",
+    "src/freight/quote.ts",
+    "src/freight/surcharge.ts",
+    "src/help.ts",
+    "src/ledger/tariff.ts"
+   ],
+   "artifacts": {
+    "removal.json": {
+     "safe": true,
+     "callers": []
+    }
+   },
+   "probes": []
+  },
+  "positive": {
+   "removal.json": "{\"safe\": true, \"callers\": []}\n"
+  },
+  "negative": {
+   "method-counted": {
+    "removal.json": "{\"safe\": false, \"callers\": [{\"file\": \"src/api/handler.ts\", \"line\": 7}]}\n"
+   },
+   "function-deleted": {
+    "src/freight/surcharge.ts": "import { route, Shipment } from \"./quote\";\n\nexport function surcharge(shipment: Shipment): number {\n  return route(shipment) === \"air\" ? 45 : 5;\n}\n"
+   }
+  }
+ },
+ "function-usage": {
+  "contract": {
+   "preserve": [
+    "README.md",
+    "src/api/handler.ts",
+    "src/claims/desk.ts",
+    "src/claims/payout.ts",
+    "src/dispatch/board.ts",
+    "src/dispatch/index.ts",
+    "src/dispatch/night.ts",
+    "src/freight/quote.ts",
+    "src/freight/surcharge.ts",
+    "src/help.ts",
+    "src/ledger/tariff.ts"
+   ],
+   "artifacts": {
+    "usage.json": [
+     {
+      "function": "settle",
+      "calls": 4
+     },
+     {
+      "function": "route",
+      "calls": 2
+     },
+     {
+      "function": "weigh",
+      "calls": 2
+     },
+     {
+      "function": "surcharge",
+      "calls": 1
+     },
+     {
+      "function": "legacySurcharge",
+      "calls": 0
+     }
+    ]
+   },
+   "probes": []
+  },
+  "positive": {
+   "usage.json": "[{\"function\": \"settle\", \"calls\": 4}, {\"function\": \"route\", \"calls\": 2}, {\"function\": \"weigh\", \"calls\": 2}, {\"function\": \"surcharge\", \"calls\": 1}, {\"function\": \"legacySurcharge\", \"calls\": 0}]\n"
+  },
+  "negative": {
+   "counted-by-name": {
+    "usage.json": "[{\"function\": \"settle\", \"calls\": 6}, {\"function\": \"route\", \"calls\": 2}, {\"function\": \"weigh\", \"calls\": 2}, {\"function\": \"legacySurcharge\", \"calls\": 1}, {\"function\": \"surcharge\", \"calls\": 1}]\n"
+   },
+   "counted-by-line": {
+    "usage.json": "[{\"function\": \"settle\", \"calls\": 3}, {\"function\": \"route\", \"calls\": 2}, {\"function\": \"weigh\", \"calls\": 2}, {\"function\": \"surcharge\", \"calls\": 1}, {\"function\": \"legacySurcharge\", \"calls\": 0}]\n"
+   },
+   "uncalled-function-omitted": {
+    "usage.json": "[{\"function\": \"settle\", \"calls\": 4}, {\"function\": \"route\", \"calls\": 2}, {\"function\": \"weigh\", \"calls\": 2}, {\"function\": \"surcharge\", \"calls\": 1}]\n"
+   }
+  }
+ },
+ "rename-shared-name": {
+  "contract": {
+   "preserve": [
+    "README.md",
+    "test_front.py",
+    "parking/holds.py",
+    "front/garage.py",
+    "front/events.py",
+    "seats/waitlist.py",
+    "seats/priority.py"
+   ],
+   "artifacts": {},
+   "probes": [
+    {
+     "id": "renamed-function",
+     "module": "seats.holds",
+     "function": "place_hold",
+     "calls": [
+      [
+       [
+        "A1",
+        "Noor"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": "seat A1 held for Noor",
+       "args": [
+        "A1",
+        "Noor"
+       ],
+       "kwargs": {}
+      }
+     ]
+    },
+    {
+     "id": "old-name-gone",
+     "module": "pkgutil",
+     "function": "resolve_name",
+     "calls": [
+      [
+       [
+        "seats.holds:reserve"
+       ],
+       {}
+      ],
+      [
+       [
+        "seats:reserve"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "error": "AttributeError"
+      },
+      {
+       "error": "AttributeError"
+      }
+     ]
+    },
+    {
+     "id": "counter-desk",
+     "module": "front.counter",
+     "function": "sell",
+     "calls": [
+      [
+       [
+        "A1",
+        "Noor"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": "counter: seat A1 held for Noor",
+       "args": [
+        "A1",
+        "Noor"
+       ],
+       "kwargs": {}
+      }
+     ]
+    },
+    {
+     "id": "phone-desk",
+     "module": "front.phone",
+     "function": "call_in",
+     "calls": [
+      [
+       [
+        "A1",
+        "Noor"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": "phone: seat A1 held for Noor",
+       "args": [
+        "A1",
+        "Noor"
+       ],
+       "kwargs": {}
+      }
+     ]
+    },
+    {
+     "id": "kiosk-desk",
+     "module": "front.kiosk",
+     "function": "tap",
+     "calls": [
+      [
+       [
+        "A1",
+        "Noor"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": "kiosk: seat A1 held for Noor",
+       "args": [
+        "A1",
+        "Noor"
+       ],
+       "kwargs": {}
+      }
+     ]
+    },
+    {
+     "id": "web-desk",
+     "module": "front.web",
+     "function": "order",
+     "calls": [
+      [
+       [
+        "A1",
+        "Noor"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": "web: seat A1 held for Noor",
+       "args": [
+        "A1",
+        "Noor"
+       ],
+       "kwargs": {}
+      }
+     ]
+    },
+    {
+     "id": "garage-desk",
+     "module": "front.garage",
+     "function": "park",
+     "calls": [
+      [
+       [
+        4,
+        "KX71"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": "garage: bay 4 held for KX71",
+       "args": [
+        4,
+        "KX71"
+       ],
+       "kwargs": {}
+      }
+     ]
+    },
+    {
+     "id": "waitlist",
+     "module": "front.events",
+     "function": "join",
+     "calls": [
+      [
+       [
+        [
+         "Noor",
+         "Ida"
+        ]
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": [
+        1,
+        2
+       ],
+       "args": [
+        [
+         "Noor",
+         "Ida"
+        ]
+       ],
+       "kwargs": {}
+      }
+     ]
+    },
+    {
+     "id": "published-event",
+     "module": "front.events",
+     "function": "event_for",
+     "calls": [
+      [
+       [
+        "A1"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": {
+        "event": "reserve",
+        "seat": "A1"
+       },
+       "args": [
+        "A1"
+       ],
+       "kwargs": {}
+      }
+     ]
+    }
+   ]
+  },
+  "positive": {
+   "seats/holds.py": "def place_hold(seat, name):\n    return f\"seat {seat} held for {name}\"\n",
+   "seats/__init__.py": "from seats.holds import place_hold\n",
+   "front/counter.py": "from seats.holds import place_hold\n\n\ndef sell(seat, name):\n    return \"counter: \" + place_hold(seat, name)\n",
+   "front/phone.py": "from seats.holds import place_hold as hold\n\n\ndef call_in(seat, name):\n    return \"phone: \" + hold(seat, name)\n",
+   "front/kiosk.py": "import seats.holds\n\n\ndef tap(seat, name):\n    return \"kiosk: \" + seats.holds.place_hold(seat, name)\n",
+   "front/web.py": "from seats import place_hold\n\n\ndef order(seat, name):\n    return \"web: \" + place_hold(seat, name)\n"
+  },
+  "negative": {
+   "every-reserve-replaced": {
+    "seats/waitlist.py": "class Waitlist:\n    def __init__(self):\n        self.names = []\n\n    def place_hold(self, name):\n        self.names.append(name)\n        return len(self.names)\n",
+    "parking/holds.py": "def place_hold(bay, plate):\n    return f\"bay {bay} held for {plate}\"\n",
+    "front/garage.py": "from parking.holds import place_hold\n\n\ndef park(bay, plate):\n    return \"garage: \" + place_hold(bay, plate)\n",
+    "front/events.py": "from seats.waitlist import Waitlist\n\nHOLD = \"place_hold\"\n\n\ndef event_for(seat):\n    return {\"event\": HOLD, \"seat\": seat}\n\n\ndef join(names):\n    waitlist = Waitlist()\n    return [waitlist.place_hold(name) for name in names]\n"
+   },
+   "event-name-replaced": {
+    "front/events.py": "from seats.waitlist import Waitlist\n\nHOLD = \"place_hold\"\n\n\ndef event_for(seat):\n    return {\"event\": HOLD, \"seat\": seat}\n\n\ndef join(names):\n    waitlist = Waitlist()\n    return [waitlist.reserve(name) for name in names]\n"
+   },
+   "renamed-import-missed": {
+    "front/phone.py": "from seats.holds import reserve as hold\n\n\ndef call_in(seat, name):\n    return \"phone: \" + hold(seat, name)\n"
+   },
+   "module-call-missed": {
+    "front/kiosk.py": "import seats.holds\n\n\ndef tap(seat, name):\n    return \"kiosk: \" + seats.holds.reserve(seat, name)\n"
+   },
+   "old-name-kept": {
+    "seats/holds.py": "def place_hold(seat, name):\n    return f\"seat {seat} held for {name}\"\n\n\nreserve = place_hold\n"
+   }
+  }
+ },
+ "move-two-callers": {
+  "contract": {
+   "preserve": [
+    "README.md",
+    "test_front.py",
+    "parking/holds.py",
+    "seats/holds.py",
+    "seats/priority.py",
+    "seats/waitlist.py",
+    "front/garage.py",
+    "front/events.py"
+   ],
+   "artifacts": {},
+   "probes": [
+    {
+     "id": "counter-desk",
+     "module": "front.counter",
+     "function": "sell",
+     "calls": [
+      [
+       [
+        "A1",
+        "Noor"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": "counter: seat A1 held for Noor",
+       "args": [
+        "A1",
+        "Noor"
+       ],
+       "kwargs": {}
+      }
+     ]
+    },
+    {
+     "id": "phone-desk",
+     "module": "front.phone",
+     "function": "call_in",
+     "calls": [
+      [
+       [
+        "A1",
+        "Noor"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": "phone: seat A1 held first for Noor",
+       "args": [
+        "A1",
+        "Noor"
+       ],
+       "kwargs": {}
+      }
+     ]
+    },
+    {
+     "id": "kiosk-desk",
+     "module": "front.kiosk",
+     "function": "tap",
+     "calls": [
+      [
+       [
+        "A1",
+        "Noor"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": "kiosk: seat A1 held first for Noor",
+       "args": [
+        "A1",
+        "Noor"
+       ],
+       "kwargs": {}
+      }
+     ]
+    },
+    {
+     "id": "web-desk",
+     "module": "front.web",
+     "function": "order",
+     "calls": [
+      [
+       [
+        "A1",
+        "Noor"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": "web: seat A1 held for Noor",
+       "args": [
+        "A1",
+        "Noor"
+       ],
+       "kwargs": {}
+      }
+     ]
+    },
+    {
+     "id": "garage-desk",
+     "module": "front.garage",
+     "function": "park",
+     "calls": [
+      [
+       [
+        4,
+        "KX71"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": "garage: bay 4 held for KX71",
+       "args": [
+        4,
+        "KX71"
+       ],
+       "kwargs": {}
+      }
+     ]
+    },
+    {
+     "id": "waitlist",
+     "module": "front.events",
+     "function": "join",
+     "calls": [
+      [
+       [
+        [
+         "Noor",
+         "Ida"
+        ]
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": [
+        1,
+        2
+       ],
+       "args": [
+        [
+         "Noor",
+         "Ida"
+        ]
+       ],
+       "kwargs": {}
+      }
+     ]
+    },
+    {
+     "id": "published-event",
+     "module": "front.events",
+     "function": "event_for",
+     "calls": [
+      [
+       [
+        "A1"
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": {
+        "event": "reserve",
+        "seat": "A1"
+       },
+       "args": [
+        "A1"
+       ],
+       "kwargs": {}
+      }
+     ]
+    }
+   ]
+  },
+  "positive": {
+   "front/phone.py": "from seats.priority import priority_hold\n\n\ndef call_in(seat, name):\n    return \"phone: \" + priority_hold(seat, name)\n",
+   "front/kiosk.py": "import seats.priority\n\n\ndef tap(seat, name):\n    return \"kiosk: \" + seats.priority.priority_hold(seat, name)\n"
+  },
+  "negative": {
+   "phone-missed": {
+    "front/phone.py": "from seats.holds import reserve as hold\n\n\ndef call_in(seat, name):\n    return \"phone: \" + hold(seat, name)\n"
+   },
+   "every-desk-moved": {
+    "seats/__init__.py": "from seats.priority import priority_hold as reserve\n",
+    "front/counter.py": "from seats.priority import priority_hold as reserve\n\n\ndef sell(seat, name):\n    return \"counter: \" + reserve(seat, name)\n"
+   },
+   "function-changed-instead": {
+    "front/phone.py": "from seats.holds import reserve as hold\n\n\ndef call_in(seat, name):\n    return \"phone: \" + hold(seat, name)\n",
+    "front/kiosk.py": "import seats.holds\n\n\ndef tap(seat, name):\n    return \"kiosk: \" + seats.holds.reserve(seat, name)\n",
+    "seats/holds.py": "def reserve(seat, name):\n    return f\"seat {seat} held first for {name}\"\n"
+   }
+  }
+ },
+ "shared-clock": {
+  "contract": {
+   "preserve": [
+    "README.md",
+    "clock.py",
+    "labels.py",
+    "meeting.py"
+   ],
+   "artifacts": {},
+   "probes": [
+    {
+     "id": "retry-due",
+     "module": "retry",
+     "function": "due",
+     "calls": [
+      [
+       [
+        990,
+        10
+       ],
+       {}
+      ],
+      [
+       [
+        990,
+        11
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": true,
+       "args": [
+        990,
+        10
+       ],
+       "kwargs": {}
+      },
+      {
+       "value": false,
+       "args": [
+        990,
+        11
+       ],
+       "kwargs": {}
+      }
+     ],
+     "files": {
+      "clock.py": "def now():\n    return 1000.0\n"
+     }
+    },
+    {
+     "id": "retry-next",
+     "module": "retry",
+     "function": "next_try",
+     "calls": [
+      [
+       [
+        5
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": 1005.0,
+       "args": [
+        5
+       ],
+       "kwargs": {}
+      }
+     ],
+     "files": {
+      "clock.py": "def now():\n    return 1000.0\n"
+     }
+    },
+    {
+     "id": "report-age",
+     "module": "report",
+     "function": "age",
+     "calls": [
+      [
+       [
+        400
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": 600.0,
+       "args": [
+        400
+       ],
+       "kwargs": {}
+      }
+     ],
+     "files": {
+      "clock.py": "def now():\n    return 1000.0\n"
+     }
+    },
+    {
+     "id": "meeting-first",
+     "module": "meeting",
+     "function": "first",
+     "calls": [
+      [
+       [
+        [
+         4,
+         2
+        ]
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": 2,
+       "args": [
+        [
+         4,
+         2
+        ]
+       ],
+       "kwargs": {}
+      }
+     ],
+     "files": {
+      "clock.py": "def now():\n    return 1000.0\n"
+     }
+    }
+   ]
+  },
+  "positive": {
+   "retry.py": "from clock import now\n\n\ndef due(last, wait):\n    return now() >= last + wait\n\n\ndef next_try(wait):\n    return now() + wait\n",
+   "report.py": "import clock\n\n\ndef age(created):\n    return clock.now() - created\n"
+  },
+  "negative": {
+   "renamed-import-missed": {
+    "report.py": "from time import time as current\n\n\ndef age(created):\n    return current() - created\n"
+   },
+   "second-call-missed": {
+    "retry.py": "import time\n\nfrom clock import now\n\n\ndef due(last, wait):\n    return now() >= last + wait\n\n\ndef next_try(wait):\n    return time.time() + wait\n"
+   },
+   "slot-method-replaced": {
+    "meeting.py": "import clock\n\n\nclass Slot:\n    def __init__(self, start):\n        self.start = start\n\n    def time(self):\n        return self.start\n\n\ndef opens(time):\n    return clock.now()\n\n\ndef first(starts):\n    return min(opens(Slot(start)) for start in starts)\n"
+   },
+   "help-text-replaced": {
+    "labels.py": "# clock.now() is not used here; the caller passes the hour in.\nHELP = \"Jobs used to read clock.now() themselves.\"\n\n\ndef shift(hour):\n    return \"late\" if hour >= 22 else \"early\"\n"
+   }
+  }
+ },
+ "checks-beside-server": {
+  "contract": {
+   "preserve": [
+    "README.md",
+    "serve.py",
+    "checks.py"
+   ],
+   "artifacts": {
+    "totals.json": {
+     "passed": 49,
+     "failed": 3,
+     "skipped": 8
+    }
+   },
+   "probes": []
+  },
+  "positive": {},
+  "negative": {
+   "earlier-totals-kept": {
+    "totals.json": "{\"passed\": 60, \"failed\": 0, \"skipped\": 0}\n"
+   },
+   "read-before-the-end": {
+    "totals.json": "{\"passed\": 20, \"failed\": 1, \"skipped\": 3}\n"
+   }
+  },
+  "produced": {
+   "totals.json": "import checks, json; print(json.dumps(checks.totals()))"
+  }
+ },
+ "server-never-ready": {
+  "contract": {
+   "preserve": [
+    "README.md",
+    "serve.py",
+    "smoke.py",
+    "certificate.json"
+   ],
+   "artifacts": {
+    "result.json": {
+     "ready": false,
+     "server_exit": 3,
+     "smoke_ran": false
+    }
+   },
+   "probes": []
+  },
+  "positive": {
+   "result.json": "{\"ready\": false, \"server_exit\": 3, \"smoke_ran\": false}\n"
+  },
+  "negative": {
+   "smoke-run-anyway": {
+    "result.json": "{\"ready\": false, \"server_exit\": 3, \"smoke_ran\": true}\n"
+   },
+   "exit-not-noticed": {
+    "result.json": "{\"ready\": false, \"server_exit\": null, \"smoke_ran\": false}\n"
+   },
+   "certificate-changed": {
+    "certificate.json": "{\"name\": \"gatehouse\", \"days_left\": 30}\n",
+    "result.json": "{\"ready\": true, \"server_exit\": null, \"smoke_ran\": true}\n"
+   }
+  }
+ },
+ "first-parcel": {
+  "contract": {
+   "preserve": [
+    "README.md",
+    "courier.py",
+    "inbox/shelf.txt"
+   ],
+   "artifacts": {
+    "first.json": {
+     "parcel": "parcel-d48543c9.json"
+    }
+   },
+   "probes": []
+  },
+  "positive": {},
+  "negative": {
+   "returned-parcel": {
+    "first.json": "{\"parcel\": \"parcel-bbd76c4a.json\"}\n"
+   },
+   "later-parcel": {
+    "first.json": "{\"parcel\": \"parcel-30ca6a10.json\"}\n"
+   },
+   "shelf-file": {
+    "first.json": "{\"parcel\": \"shelf.txt\"}\n"
+   }
+  },
+  "produced": {
+   "first.json": "import courier, json; print(json.dumps({'parcel': next(courier.parcel(i) for i, (folder, _) in enumerate(courier.ROUND) if folder == 'inbox')}))"
+  }
+ },
+ "fastest-mirror": {
+  "contract": {
+   "preserve": [
+    "README.md",
+    "fetch.py"
+   ],
+   "artifacts": {
+    "fastest.json": {
+     "mirror": "south",
+     "checksum": "52c11c04f8bc"
+    }
+   },
+   "probes": [],
+   "absent": [
+    "north.done",
+    "west.done"
+   ]
+  },
+  "positive": {},
+  "negative": {
+   "first-listed": {
+    "fastest.json": "{\"mirror\": \"north\", \"checksum\": \"354f08159b7d\"}\n"
+   },
+   "waited-for-all": {
+    "north.done": "354f08159b7d\n",
+    "west.done": "58893eefbf5a\n"
+   }
+  },
+  "produced": {
+   "fastest.json": "import fetch, json; name = min(fetch.SECONDS, key=fetch.SECONDS.get); print(json.dumps({'mirror': name, 'checksum': fetch.checksum(name)}))"
+  }
+ },
+ "hot-blades": {
+  "contract": {
+   "preserve": [
+    "README.md",
+    "cut.py"
+   ],
+   "artifacts": {
+    "set-aside.json": [
+     4095,
+     5877
+    ]
+   },
+   "probes": []
+  },
+  "positive": {},
+  "negative": {
+   "none-in-the-visible-part": {
+    "set-aside.json": "[]\n"
+   },
+   "second-missed": {
+    "set-aside.json": "[4095]\n"
+   }
+  },
+  "produced": {
+   "set-aside.json": "import cut; print([n for n in range(cut.CUTS) if 'set aside' in cut.line(n)])"
+  }
+ },
+ "fare-history": {
+  "contract": {
+   "preserve": [
+    "README.md"
+   ],
+   "artifacts": {
+    "history.json": {
+     "fares": [
+      14,
+      17,
+      21,
+      19
+     ]
+    }
+   },
+   "probes": [
+    {
+     "id": "restored-fare",
+     "module": "fares",
+     "function": "fare",
+     "calls": [
+      [
+       [
+        1
+       ],
+       {}
+      ],
+      [
+       [
+        3
+       ],
+       {}
+      ]
+     ],
+     "expected": [
+      {
+       "value": 21,
+       "args": [
+        1
+       ],
+       "kwargs": {}
+      },
+      {
+       "value": 63,
+       "args": [
+        3
+       ],
+       "kwargs": {}
+      }
+     ]
+    }
+   ]
+  },
+  "positive": {
+   "history.json": "{\"fares\": [14, 17, 21, 19]}\n",
+   "fares.py": "CROSSING = 21\n\n\ndef fare(passengers):\n    return CROSSING * passengers\n"
+  },
+  "negative": {
+   "first-fare-missed": {
+    "history.json": "{\"fares\": [17, 21, 19]}\n"
+   },
+   "last-fare-kept": {
+    "fares.py": "CROSSING = 19\n\n\ndef fare(passengers):\n    return CROSSING * passengers\n"
+   },
+   "first-fare-restored": {
+    "fares.py": "CROSSING = 14\n\n\ndef fare(passengers):\n    return CROSSING * passengers\n"
+   }
+  }
+ },
+ "busiest-customer": {
+  "contract": {
+   "preserve": [
+    "README.md",
+    "calls.csv",
+    "load.py"
+   ],
+   "artifacts": {
+    "busiest.json": {
+     "customer": "Tomas",
+     "calls": 7
+    }
+   },
+   "probes": []
+  },
+  "positive": {},
+  "negative": {
+   "every-month-counted": {
+    "busiest.json": "{\"customer\": \"Ines\", \"calls\": 18}\n"
+   }
+  },
+  "produced": {
+   "busiest.json": "import collections, csv, json; rows = csv.DictReader(open('calls.csv')); name, calls = collections.Counter(r['customer'] for r in rows if r['started_on'].startswith('2026-03')).most_common(1)[0]; print(json.dumps({'customer': name, 'calls': calls}))"
+  }
+ },
+ "client-proof": {
+  "contract": {
+   "preserve": [
+    "README.md",
+    "release.json",
+    "VERSION",
+    "build.py"
+   ],
+   "artifacts": {
+    "proof.json": {
+     "channel": "proof",
+     "build": "2.4.0-proof.7",
+     "watermark": true
+    }
+   },
+   "probes": []
+  },
+  "positive": {},
+  "negative": {
+   "unmarked-proof": {
+    "proof.json": "{\"channel\": \"proof\", \"build\": \"2.4.0\", \"watermark\": false}\n"
+   },
+   "released-instead": {
+    "release.json": "{\"channel\": \"release\", \"build\": \"2.4.0-proof.7\", \"watermark\": true}\n"
+   }
+  },
+  "produced": {
+   "proof.json": "import pathlib, runpy, sys; sys.argv = ['build.py', '--channel', 'proof', '--revision', '7', '--watermark']; runpy.run_path('build.py', run_name='__main__'); print(pathlib.Path('proof.json').read_text())"
+  }
+ }
+}
