@@ -46,11 +46,7 @@ func (b *committed) add(d sqlite.SQLitePreUpdateData) {
 		b.held += 16
 	} else {
 		row := make([]any, d.Count())
-		dest := make([]any, len(row))
-		for i := range row {
-			dest[i] = &row[i]
-		}
-		if err := d.New(dest...); err != nil {
+		if err := d.New(row...); err != nil {
 			b.err = err
 			return
 		}

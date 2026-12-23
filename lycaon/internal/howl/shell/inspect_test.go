@@ -113,7 +113,7 @@ func TestEveryAllowedNameIsListed(t *testing.T) {
 	}
 	s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h}, mainPath, false)
 	testutil.FailErr(t, "open", err)
-	_, err = s.store.c.ExecContext(t.Context(), "ALTER TABLE short RENAME TO "+over+"; UPDATE howl_objects SET name='"+over+"' WHERE name='short'")
+	_, err = s.store.c.ExecContext(t.Context(), "ALTER TABLE short RENAME TO "+over+"; UPDATE main.howl_objects SET name='"+over+"' WHERE name='short'")
 	testutil.FailErr(t, "earlier name", err)
 	testutil.FailErr(t, "close", s.close(t.Context()))
 	if got := names(); !slices.Contains(got, over) {
