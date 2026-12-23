@@ -50,7 +50,7 @@ type Result struct {
 }
 
 type prevalidatedTarget struct {
-	doc           *nativejq.PreservingDocument
+	doc           *nativejq.Document
 	compiledRegex textsearch.PosixRegex
 	publicLines   []lineRecord
 	matchedLine   int
@@ -64,7 +64,7 @@ func prevalidateTarget(ctx context.Context, deps ExecuteDeps, req *Request, disp
 		if req.ScalarAssign == nil {
 			return state, errors.New("managed scalar assignment details missing")
 		}
-		state.doc, err = nativejq.OpenPreservingDocument(displayPath, req.ScalarAssign.ExplicitFormat, content)
+		state.doc, err = nativejq.OpenDocument(displayPath, req.ScalarAssign.ExplicitFormat, content)
 		if err != nil {
 			return state, err
 		}
@@ -243,7 +243,7 @@ func resolveOperandValue(resolution *secretcap.Resolution, id string) (string, e
 	return resolution.Substitute(secretmatch.ReferenceToken(id))
 }
 
-func applyScalarAssign(doc *nativejq.PreservingDocument, displayPath string, assign *ScalarAssignment, resolution *secretcap.Resolution) (string, error) {
+func applyScalarAssign(doc *nativejq.Document, displayPath string, assign *ScalarAssignment, resolution *secretcap.Resolution) (string, error) {
 	newVal, err := resolveOperandValue(resolution, assign.NewRefID)
 	if err != nil {
 		return "", err

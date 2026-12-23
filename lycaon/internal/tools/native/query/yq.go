@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
@@ -227,14 +225,9 @@ func (r *yqRun) printer(out io.Writer) (yqlib.Printer, error) {
 	if err != nil {
 		return nil, err
 	}
-	indent := 2
-	if text, ok := r.inv.value("-I"); ok {
-		if indent, err = strconv.Atoi(strings.TrimPrefix(text, "=")); err != nil || indent < 0 {
-			return nil, errors.New("indent must not be negative")
-		}
-		if maxBytes := r.inv.owners.limit("whole_file_bytes"); maxBytes > 0 && int64(indent) > maxBytes {
-			return nil, tools.CommandLimitExceeded("whole_file_bytes", maxBytes, int64(indent))
-		}
+	indent, err := r.indent()
+	if err != nil {
+		return nil, err
 	}
 	unwrap := format == yqlib.YamlFormat || format == yqlib.PropertiesFormat
 	if value, ok := r.inv.argv.Last("-r"); ok {
@@ -371,57 +364,4 @@ func (r *yqRun) capture(file commandprogram.Field) (*source, error) {
 	}
 	r.sources[file] = captured
 	return captured, nil
-}
-
-// inPlace evaluates into the first file and publishes the result at the
-// revisions it read, as jq-edit does; unchanged text publishes nothing.
-func (r *yqRun) inPlace() error {
-	target := r.files[0]
-	bound, err := r.inv.paths.Bind(r.inv.ctx, target.Value, true)
-	if err != nil {
-		return err
-	}
-	if bound.Null {
-		return r.inv.usage(target.Value, "a document PATH for -i")
-	}
-	source, err := r.capture(target)
-	if err != nil {
-		return r.fail(err)
-	}
-	destination, err := r.inv.owners.Revisions.CaptureDestination(r.inv.ctx, r.inv.tc, bound.Resolved.Abs)
-	if err != nil {
-		return err
-	}
-	if err := r.inv.recordPin(destination); err != nil {
-		return err
-	}
-	if explicitInput, ok := r.isSameFormatStructuredTarget(); ok {
-		displayPath := bound.Resolved.DisplayPath
-		if displayPath == "" {
-			displayPath = target.Value
-		}
-		handled, err := r.inPlacePreserving(displayPath, source, destination, explicitInput)
-		if handled || err != nil {
-			return err
-		}
-	}
-	result, err := r.inv.owners.Revisions.NewBufferedBytes(r.inv.ctx, r.inv.owners.limit("whole_file_bytes"), "whole_file_bytes")
-	if err != nil {
-		return err
-	}
-	defer result.Close()
-	printer, err := r.printer(result)
-	if err != nil {
-		if toolrejection.AsToolReject(err) != nil {
-			return err
-		}
-		return r.fail(err)
-	}
-	if err := r.evaluate(printer); err != nil {
-		return r.fail(err)
-	}
-	if string(result.Bytes) == source.text {
-		return nil
-	}
-	return r.inv.publishBytes(source, destination, result.Bytes)
 }

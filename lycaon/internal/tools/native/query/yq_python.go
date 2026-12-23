@@ -2,6 +2,7 @@ package query
 
 import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 )
 
@@ -34,23 +35,25 @@ func runPythonYq(inv *invocation) error {
 	}
 	args, err := inv.jqArguments()
 	if err != nil || args == nil {
-		return err
+		return inv.reportUsage(err)
 	}
 	for _, file := range args.files {
-		if err := inv.rewritePythonYq(args, file); err != nil || inv.status != 0 {
+		if err := inv.reportUsage(inv.rewritePythonYq(args, file)); err != nil || inv.status != 0 {
 			return err
 		}
 	}
 	return nil
 }
 
-func (inv *invocation) pythonYqPreserving() bool {
-	for _, flag := range []string{"-y", "-c", "-s", "-S", "-a", "-R", "--tab", "--raw-output0", "--stream", "--argjson", "--slurpfile", "--rawfile", "--args", "--jsonargs"} {
+// pythonYqPreserving reports whether the results replace the document as they
+// are. The other flags ask for another input or another layout.
+func (inv *invocation) pythonYqPreserving(format string) bool {
+	for _, flag := range []string{"-c", "-s", "-S", "-a", "-R", "--tab", "--raw-output0", "--stream"} {
 		if inv.flag(flag) {
 			return false
 		}
 	}
-	return true
+	return format != "json" && format != "toml" || !inv.flag("-y") && !inv.flag("-Y")
 }
 
 // rewritePythonYq holds one file's output through its pinned publication.
@@ -75,29 +78,12 @@ func (inv *invocation) rewritePythonYq(args *jqArgs, file commandprogram.Field) 
 	if err := inv.recordPin(destination); err != nil {
 		return err
 	}
-	if inv.pythonYqPreserving() && args != nil {
-		displayPath := bound.Resolved.DisplayPath
-		if displayPath == "" {
-			displayPath = file.Value
-		}
-		edited, err := nativejq.Edit(inv.ctx, nativejq.EditRequest{
-			Path:  displayPath,
-			Query: args.query,
-			Text:  source.text,
-			Vars:  inv.editVars(),
-		})
-		if err != nil {
-			return err
-		}
-		if edited.Text == source.text {
-			return nil
-		}
-		work := &queryWorking{inv: inv}
-		defer work.Close()
-		if err := work.resize(int64(len(edited.Text))); err != nil {
-			return err
-		}
-		return inv.publishText(source, destination, edited.Text, work)
+	displayPath := bound.Resolved.DisplayPath
+	if displayPath == "" {
+		displayPath = file.Value
+	}
+	if format, err := nativejq.DetectFormat(displayPath, ""); err == nil && inv.pythonYqPreserving(format) {
+		return inv.editPythonYq(args, displayPath, source, destination)
 	}
 	result, err := inv.owners.Revisions.NewBufferedBytes(inv.ctx, inv.owners.limit("whole_file_bytes"), "whole_file_bytes")
 	if err != nil {
@@ -117,15 +103,21 @@ func (inv *invocation) rewritePythonYq(args *jqArgs, file commandprogram.Field) 
 	return nil
 }
 
-// editVars returns bound --arg values (first definition wins, matching jq).
-func (inv *invocation) editVars() map[string]any {
-	vars := map[string]any{}
-	for _, item := range inv.argv.Items {
-		if option := item.Option; option != nil && option.Key == "--arg" && len(option.Values) == 2 {
-			if _, taken := vars[option.Values[0].Value]; !taken {
-				vars[option.Values[0].Value] = option.Values[1].Value
-			}
-		}
+// editPythonYq changes the file where the program's results differ from it.
+func (inv *invocation) editPythonYq(args *jqArgs, displayPath string, src *source, destination toolcontract.ExecutionRevision) error {
+	stream := &inputs{inv: inv}
+	defer stream.close()
+	variables, err := inv.variables(stream, args.positional)
+	if err != nil {
+		return err
 	}
-	return vars
+	if stream.openErrors {
+		inv.status = jqUsage
+		return nil
+	}
+	edited, err := nativejq.Edit(inv.ctx, nativejq.EditRequest{Path: displayPath, Query: args.query, Text: src.text, Variables: variables})
+	if err != nil || edited.Text == src.text {
+		return err
+	}
+	return inv.publishEdited(src, destination, edited.Text)
 }

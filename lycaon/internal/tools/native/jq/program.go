@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/itchyny/gojq"
@@ -108,20 +107,6 @@ func queryDiagnostics(options ProgramOptions) []gojq.CompilerOption {
 			return line
 		}),
 	}
-}
-
-// sortedVariables orders a variable map by name.
-func sortedVariables(vars map[string]any) []Variable {
-	names := make([]string, 0, len(vars))
-	for name := range vars {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	out := make([]Variable, len(names))
-	for i, name := range names {
-		out[i] = Variable{Name: name, Value: vars[name]}
-	}
-	return out
 }
 
 // Halt is a query's explicit halt or halt_error: its exit code and, for
