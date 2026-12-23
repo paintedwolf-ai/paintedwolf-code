@@ -547,11 +547,13 @@ class ThinmintRunExecutionTests(unittest.TestCase):
     def test_batch_status_queued_only_and_mixed_orders(self):
         queue = execution.Queue(self.queue_root, self.root / "history")
         spec = plan.catalog()["resources"]["thinmint"]
+        q_dir = self.root / "queued-batch"
+        q_dir.mkdir(exist_ok=True)
         with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
                 execution.Lease(queue, "busy", 10, {"kind": "invocation", "state": "running"}) as busy_lease, \
                 resources.Reservation(queue, execution.lock_file, busy_lease.entry["ticket"], "busy",
                                       {"locks": ["other"], "workers": 10}, 12, order=1) as busy_res, \
-                execution.Lease(queue, "queued-batch", 3, {"kind": "batch", "state": "running"}) as q_lease, \
+                execution.Lease(queue, "queued-batch", 3, {"kind": "batch", "state": "running", "directory": str(q_dir)}) as q_lease, \
                 resources.Reservation(queue, execution.lock_file, q_lease.entry["ticket"], "thinmint",
                                       spec, 12, order=2) as q_res:
             self.assertTrue(busy_res.try_acquire())
@@ -566,18 +568,21 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             self.assertEqual(op["required_workers"], 3)
             self.assertEqual(op["free_workers"], 2)
 
-        # Mixed batch in both reservation orders: top-level current_grant counts only running width.
+        # Mixed batch in both reservation orders: keep running/queued identities fixed
+        # and swap only order values so queued actually appears first in one subtest.
         for queued_first in (True, False):
             with self.subTest(queued_first=queued_first), \
                     tempfile.TemporaryDirectory(prefix="tm-mixed-") as tmp, \
                     patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}):
+                b_dir = Path(tmp) / "batch"
+                b_dir.mkdir()
                 mq = execution.Queue(Path(tmp) / "queue", Path(tmp) / "history")
-                with execution.Lease(mq, "mixed-batch", 5, {"kind": "batch", "state": "running"}) as b_lease, \
-                        resources.Reservation(mq, execution.lock_file, b_lease.entry["ticket"], "op-a",
-                                              {"locks": ["a"], "workers": 2}, 12, order=1 if queued_first else 2) as op_a, \
-                        resources.Reservation(mq, execution.lock_file, b_lease.entry["ticket"], "op-b",
-                                              {"locks": ["b"], "workers": 3}, 12, order=2 if queued_first else 1) as op_b:
-                    running_op, queued_op = (op_b, op_a) if queued_first else (op_a, op_b)
+                running_order, queued_order = (2, 1) if queued_first else (1, 2)
+                with execution.Lease(mq, "mixed-batch", 5, {"kind": "batch", "state": "running", "directory": str(b_dir)}) as b_lease, \
+                        resources.Reservation(mq, execution.lock_file, b_lease.entry["ticket"], "op-running",
+                                              {"locks": ["a"], "workers": 2}, 12, order=running_order) as running_op, \
+                        resources.Reservation(mq, execution.lock_file, b_lease.entry["ticket"], "op-queued",
+                                              {"locks": ["b"], "workers": 3}, 12, order=queued_order) as queued_op:
                     # Force queued_op to stay queued via conflicting holder.
                     with resources.Reservation(mq, execution.lock_file, "blocker", "blocker",
                                                {"locks": queued_op.entry["locks"], "workers": 1}, 12, order=0) as blk:
@@ -586,6 +591,8 @@ class ThinmintRunExecutionTests(unittest.TestCase):
                         self.assertFalse(queued_op.try_acquire())
                         status = batch.status_details(mq)
                         entry = next(r for r in status["runs"] if r["ticket"] == b_lease.entry["ticket"])
+                        expected_first = queued_op.entry["ticket"] if queued_first else running_op.entry["ticket"]
+                        self.assertEqual(entry["reservations"][0]["ticket"], expected_first)
                         self.assertEqual(entry["current_grant"], running_op.entry["workers"])
                         by_res = {r["ticket"]: r for r in entry["reservations"]}
                         self.assertEqual(by_res[running_op.entry["ticket"]]["current_grant"], running_op.entry["workers"])
@@ -753,8 +760,10 @@ class ThinmintRunExecutionTests(unittest.TestCase):
 
         # (b) Ambiguous custody (2 running reservations, no PW_TEST_RESOURCE_FD) fails closed for thinmint.
         # (c) With PW_TEST_RESOURCE_FD pointing to the 1-slot non-Go sibling, thinmint cannot borrow Go sibling.
+        bp_dir = self.root / "batch-parent"
+        bp_dir.mkdir(exist_ok=True)
         with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
-                execution.Lease(queue, "batch-parent", 4, {"kind": "batch"}) as batch_lease, \
+                execution.Lease(queue, "batch-parent", 4, {"kind": "batch", "directory": str(bp_dir)}) as batch_lease, \
                 resources.Reservation(queue, execution.lock_file, batch_lease.entry["ticket"], "go-sib",
                                       spec, 12, order=1) as go_res, \
                 resources.Reservation(queue, execution.lock_file, batch_lease.entry["ticket"], "non-go-sib",
