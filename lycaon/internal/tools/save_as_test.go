@@ -1,10 +1,13 @@
-package tools
+package tools_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -12,8 +15,91 @@ import (
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
+
+func TestSaveAsSafeDiagnosticsOmitPrivateHostRootSentinel(t *testing.T) {
+	t.Parallel()
+	const privateSentinel = "/private/host-root-sentinel-xyz/session-99/scratch"
+	wrappedFS := &os.PathError{
+		Op:   "openat",
+		Path: privateSentinel + "/sub/out.json",
+		Err:  os.ErrExist,
+	}
+
+	// 1. Pre-execution rejection via MapSaveAsReject omits raw host paths and
+	// does not reflect invalid rawDest inputs; marks BeforeEffect=true.
+	for _, tc := range []struct {
+		name    string
+		rawDest string
+		err     error
+		want    string
+	}{
+		{
+			name:    "wrapped destination exists",
+			rawDest: "sub/out.json",
+			err:     fmt.Errorf("%w: %w", scratchexport.ErrDestinationExists, wrappedFS),
+			want:    "$scratch/sub/out.json",
+		},
+		{
+			name:    "invalid raw traversal with sentinel",
+			rawDest: "../host-root-sentinel-xyz/escape.json",
+			err:     fmt.Errorf("%w: %w", scratchexport.ErrInvalidDestination, wrappedFS),
+			want:    "$scratch/<invalid>",
+		},
+		{
+			name:    "unexpected wrapped os.PathError",
+			rawDest: privateSentinel + "/abs.json",
+			err:     wrappedFS,
+			want:    "$scratch/<invalid>",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mapped := tools.MapSaveAsReject(tc.rawDest, tc.err)
+			rej := toolrejection.AsToolReject(mapped)
+			if rej == nil || !rej.BeforeEffect {
+				t.Fatalf("expected BeforeEffect ToolReject, got %#v", mapped)
+			}
+			if gotPath, _ := rej.Data["path"].(string); gotPath != tc.want {
+				t.Fatalf("reject path = %q, want %q", gotPath, tc.want)
+			}
+			rawJSON, err := json.Marshal(rej.Data)
+			if err != nil {
+				t.Fatalf("marshal reject data: %v", err)
+			}
+			if strings.Contains(string(rawJSON), "host-root-sentinel-xyz") {
+				t.Fatalf("pre-execution reject leaked private sentinel: %s", string(rawJSON))
+			}
+		})
+	}
+
+	// 2. Post-operation AttachExportFailure omits private host sentinel and
+	// never reflects invalid rawDest inputs, while marking operation_completed=true
+	// and rerun_operation=false.
+	attached := scratchexport.AttachExportFailure(
+		`{"ok":true}`,
+		"../host-root-sentinel-xyz/escape.json",
+		fmt.Errorf("%w: %w", scratchexport.ErrParentMissing, wrappedFS),
+	)
+	if strings.Contains(attached, "host-root-sentinel-xyz") {
+		t.Fatalf("AttachExportFailure leaked private sentinel: %s", attached)
+	}
+	var env struct {
+		ExportError struct {
+			Path               string `json:"path"`
+			OperationCompleted bool   `json:"operation_completed"`
+			RerunOperation     bool   `json:"rerun_operation"`
+		} `json:"export_error"`
+	}
+	if err := json.Unmarshal([]byte(attached), &env); err != nil {
+		t.Fatalf("unmarshal AttachExportFailure: %v", err)
+	}
+	if env.ExportError.Path != "$scratch/<invalid>" || !env.ExportError.OperationCompleted || env.ExportError.RerunOperation {
+		t.Fatalf("unexpected AttachExportFailure payload: %+v", env.ExportError)
+	}
+}
 
 // Every tool the catalog declares with save_as runs only when its result can be
 // saved and has not been saved before, and then finds its destination ready.
@@ -30,22 +116,22 @@ func TestDeclaredSaveAsToolsRunOnceWithAReadyDestination(t *testing.T) {
 		declared++
 		t.Run(name, func(t *testing.T) {
 			var destinations []string
-			reg := NewDefaultRegistry()
-			testutil.FailErr(t, "register", reg.Register(name, func(ctx context.Context, _ map[string]any, tc ToolContext) (string, error) {
+			reg := tools.NewDefaultRegistry()
+			testutil.FailErr(t, "register", reg.Register(name, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 				destinations = append(destinations, tc.Execution.SaveAs)
 				if tc.Execution.SaveAs == "" {
 					return result, nil
 				}
-				return PublishSingleJSONResponse(ctx, tc, tc.Execution.SaveAs, result, scratchexport.OriginInput{Custody: scratchexport.CustodyLocal, SourceTool: name}, nil, SingleJSONExportFacts{})
+				return tools.PublishSingleJSONResponse(ctx, tc, tc.Execution.SaveAs, result, scratchexport.OriginInput{Custody: scratchexport.CustodyLocal, SourceTool: name}, nil, tools.SingleJSONExportFacts{})
 			}))
 			scratchDir, metaDir := t.TempDir(), t.TempDir()
 			var permission error
 			call := func(id string, args map[string]any) (string, error) {
-				return reg.Run(t.Context(), name, args, ToolContext{
-					Invocation: Invocation{ID: id},
-					Identity:   InvocationIdentity{SessionID: "session"},
-					Execution:  InvocationExecution{SaveAs: "left-over.json"},
-					Host: InvocationHost{
+				return reg.Run(t.Context(), name, args, tools.ToolContext{
+					Invocation: tools.Invocation{ID: id},
+					Identity:   tools.InvocationIdentity{SessionID: "session"},
+					Execution:  tools.InvocationExecution{SaveAs: "left-over.json"},
+					Host: tools.InvocationHost{
 						SessionScratchDir:           scratchDir,
 						SessionScratchExportMetaDir: metaDir,
 						ScratchExport: scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), scratchexport.FileOutcomes{
