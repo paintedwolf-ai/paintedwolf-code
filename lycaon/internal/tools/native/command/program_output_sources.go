@@ -210,7 +210,7 @@ func tagRecordDelivery(run *programRun, reference, relation, identity string) {
 	}
 	run.tc.Effects.Out.AddSourceDelivery(tools.SourceDeliveryTag{
 		Handle:   handle,
-		Coverage: relation + "/" + identity,
+		Coverage: hostmarker.FormatRecordCoverage(relation, identity),
 	})
 }
 
