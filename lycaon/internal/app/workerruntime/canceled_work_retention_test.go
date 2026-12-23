@@ -41,6 +41,7 @@ func (f *engineFixture) claimMaterializedWorker() *api.WorkerTask {
 	testutil.FailErr(f.t, "claim branch", err)
 	meta, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(claimed.WorkspaceRoot))
 	testutil.FailErr(f.t, "job meta", err)
+	f.branches = append(f.branches, claimed.WorkspaceRoot)
 	if meta.PreparationKind == adapter.PreparationMounted {
 		f.t.Fatalf("expected a materialized tree: %+v", meta)
 	}
