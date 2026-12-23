@@ -103,6 +103,11 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, branch StoppedBranch) 
 	return record, nil
 }
 
+// HoldSpaceReserve sets that room aside, and reports whether it is there or not needed.
+func (m *Manager) HoldSpaceReserve() bool {
+	return m.recovery == nil || m.recovery.HoldSpaceReserve()
+}
+
 // ReleaseSpaceReserve frees the room set aside for finishing a cancel on a full volume.
 func (m *Manager) ReleaseSpaceReserve() bool {
 	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
