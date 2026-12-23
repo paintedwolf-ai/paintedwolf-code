@@ -40,13 +40,20 @@ func hasMatchedDatabaseRoot(f *workspace.Frame, roots []pythondocuments.HostRoot
 // Only the intersection of the Python workspace and the managed database
 // snapshot is visible. A raw broker is never copied to the guest.
 func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, initiatingTool string) func(context.Context, string) (portablepython.Databases, error) {
-	f := tc.Host.Databases
+	f, fault := tc.Host.Databases, tc.Host.DatabaseFault
 	reach := toolreach.FromContext(ctx)
-	if f == nil || !reach.ProgramMode("sqlite3", "query") || reach.Status("command") != toolreach.Callable {
+	if f == nil && fault == nil || !reach.ProgramMode("sqlite3", "query") || reach.Status("command") != toolreach.Callable {
 		return nil
 	}
 	if initiatingTool != "python" || reach.Status("python") != toolreach.Callable || !projectpaths.WorkspaceImportAvailable(ctx, tc, b) {
 		return nil
+	}
+	refused := func(err error) (portablepython.Databases, error) {
+		budget, budgetErr := databaseMemory()
+		return portablepython.Databases{Namespace: guestNamespace(tc), Fault: err, Budget: budget, Refusal: databaseGuestRefusal, RefusalCode: databaseGuestRefusalCode}, budgetErr
+	}
+	if fault != nil {
+		return func(context.Context, string) (portablepython.Databases, error) { return refused(fault) }
 	}
 	bindings := map[string]string{}
 	var keys, order []string
@@ -88,19 +95,14 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 	return func(ctx context.Context, execution string) (portablepython.Databases, error) {
 		var none portablepython.Databases
 		if err := validate(ctx); err != nil {
-			return none, err
+			return refused(err)
 		}
-		limits, err := toolcontract.CatalogProgramMemoryLimits()
-		if err != nil {
-			return none, err
-		}
-		mem, err := toolcontract.NewProgramMemory(limits)
+		budget, err := databaseMemory()
 		if err != nil {
 			return none, err
 		}
 		parser := sourceparse.New()
-		budget := projectpaths.DatabaseBudget{Memory: mem}
-		broker, err := databaseBroker(ctx, tc, b, sourcecatalog.Process(), mem, f, parser, budget, execution, false)
+		broker, err := databaseBroker(ctx, tc, b, sourcecatalog.Process(), budget.Memory, f, parser, budget, execution, false)
 		if err != nil {
 			return none, err
 		}
@@ -108,12 +110,35 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 	}
 }
 
+// databaseMemory is the memory one run's database work shares.
+func databaseMemory() (projectpaths.DatabaseBudget, error) {
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	if err != nil {
+		return projectpaths.DatabaseBudget{}, err
+	}
+	memory, err := toolcontract.NewProgramMemory(limits)
+	return projectpaths.DatabaseBudget{Memory: memory}, err
+}
+
+// guestNamespace names the databases for a run that cannot open them. Without
+// a frame it is the name a new chat with these folders gets.
+func guestNamespace(tc tools.ToolContext) string {
+	if tc.Host.Databases != nil {
+		return tc.Host.Databases.Namespace()
+	}
+	var folders workspace.Inventory
+	for _, root := range tc.Source.Roots {
+		folders.Roots = append(folders.Roots, workspace.Root{Label: root.Label, Variable: root.Variable})
+	}
+	return folders.AvailableNamespace()
+}
+
 func databaseGuestRefusalCode(err error) string {
 	return databaseGuestStop(err).Code.String()
 }
 
 func databaseGuestStop(err error) *toolrejection.ToolReject {
-	return DatabaseStop(shell.Kind(err), err, shell.Result{})
+	return projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{})
 }
 
 // databaseGuestRefusal is the token a guest exception carries: the database
@@ -129,7 +154,7 @@ func databaseGuestRefusal(err error) string {
 // pythonRecordsStop builds the same DatabaseStop and live DatabaseRecovery
 // payload for a Portable Python records refusal as the sqlite3 command route.
 func pythonRecordsStop(tc tools.ToolContext, boundary *sandbox.Boundary, reason shell.ErrorKind, err error) *toolrejection.ToolReject {
-	stop := DatabaseStop(reason, err, shell.Result{Status: 1})
+	stop := projectpaths.DatabaseStop(reason, err, shell.Result{Status: 1})
 	if relation, ok := shell.RecoveryTarget(reason, err); ok {
 		var entry *workspace.Entry
 		if tc.Host.Databases != nil {

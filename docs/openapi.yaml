@@ -25801,20 +25801,18 @@ components:
       description: Why a source proposal came to nothing, or to less than it proposed.
       enum:
         - stale_snapshot
-        - invalid_selection
         - incomplete_inventory
         - incomplete_source
         - unsafe_rename
         - unsafe_retarget
-        - invalid_edits
-        - overlapping_or_stale
+        - result_too_large
         - binding_changed
         - incomplete_recheck
         - preview_too_large
         - cannot_validate_source
         - destination_scope
-        - destination_revision_unavailable
-        - destination_changed
+        - destination_read_only
+        - destination_too_large
         - destination_unavailable
         - source_changed
         - no_publication
@@ -32447,6 +32445,7 @@ components:
         - database_limit_reached
         - database_damaged
         - database_commit_unconfirmed
+        - database_source_refused
         - database_unreadable
         - watch_capacity_reached
       x-error-recovery:

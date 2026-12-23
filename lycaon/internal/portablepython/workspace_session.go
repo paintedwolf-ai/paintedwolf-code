@@ -33,7 +33,13 @@ type workspaceSession struct {
 }
 
 func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {
-	if !workspace.NamespaceName(d.Namespace) || d.Validate == nil || d.Refusal == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
+	if !workspace.NamespaceName(d.Namespace) || d.Refusal == nil || d.Budget == nil {
+		return nil
+	}
+	if d.Fault != nil {
+		d.Validate = context.Context.Err
+		d.Order, d.Roots = nil, nil
+	} else if d.Validate == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
 		return nil
 	}
 	for i, v := range d.Order {
@@ -111,6 +117,8 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 			revoked = true
 			_ = s.closeReader()
 			err = validateErr
+		} else if s.access.Fault != nil {
+			err = s.access.Fault
 		} else if err == nil {
 			reply, guard, err = s.handle(req)
 			if err == nil {

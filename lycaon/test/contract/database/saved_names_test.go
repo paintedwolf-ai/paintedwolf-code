@@ -1,10 +1,12 @@
 package database
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scratch"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -38,11 +40,11 @@ func TestChatRecoversDatabasesAfterAnUnreadableStart(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "close database views", service.CloseDatabases()) })
 	sess, err := sessions.Get(ctx, f.Session)
 	testutil.FailErr(t, "session", err)
-	if service.DatabaseFrame(ctx, sess, "") != nil {
-		t.Fatal("databases served without the chat's saved names")
+	if frame, err := service.DatabaseFrame(ctx, sess, ""); frame != nil || !errors.Is(err, workspace.ErrUnreadable) {
+		t.Fatalf("a chat without readable saved names got %v, %v", frame, err)
 	}
 	testutil.FailErr(t, "remove damage", os.Remove(names))
-	if service.DatabaseFrame(ctx, sess, "") == nil {
+	if frame, err := service.DatabaseFrame(ctx, sess, ""); frame == nil || err != nil {
 		t.Fatal("the chat's databases stayed unavailable after its saved names became readable")
 	}
 }

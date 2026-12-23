@@ -22,17 +22,22 @@ func (s *Lifecycle) databaseReviewer(sess *wire.Session, profile string) databas
 }
 
 // actions leaves out source changes whose command the chat no longer holds.
-func (v databaseReviewer) actions(ctx context.Context, state workspace.ReviewState, origin relation.Origin) []string {
+func (v databaseReviewer) actions(ctx context.Context, state workspace.ReviewState, origin relation.Origin) ([]string, error) {
 	if !v.decides {
-		return nil
+		return nil, nil
 	}
 	var out []string
 	for _, action := range state.Actions() {
-		publishes := action == workspace.ActionInspect || action == workspace.ActionApply
-		if publishes && len(history.DatabaseCommandAnchors(ctx, v.transcript, v.session, v.actor, origin)) == 0 {
-			continue
+		if action == workspace.ActionInspect || action == workspace.ActionApply {
+			anchors, err := history.DatabaseCommandAnchors(ctx, v.transcript, v.session, v.actor, origin)
+			if err != nil {
+				return nil, workspace.Unreadable(err)
+			}
+			if len(anchors) == 0 {
+				continue
+			}
 		}
 		out = append(out, string(action))
 	}
-	return out
+	return out, nil
 }

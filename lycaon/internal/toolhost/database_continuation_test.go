@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -19,13 +20,16 @@ type scriptStep struct{ text, carries string }
 // continueScript does what a stop tells the author: rebuild the connection
 // state it names, then run the script from the statement it quotes. Without a
 // place to continue from, nothing was saved and the script runs again.
-func continueScript(t *testing.T, steps []scriptStep, lines []int, facts map[string]any) []scriptStep {
+//
+// Temporary rows that cannot be made again leave no place either. Then it
+// returns how many statements the stop says are saved.
+func continueScript(t *testing.T, steps []scriptStep, lines []int, facts map[string]any) (rest []scriptStep, kept int) {
 	t.Helper()
 	line, _ := facts["database_resume_line"].(float64)
-	if line == 0 {
-		return steps
+	if line == 0 || facts["database_lost_rows"] == true && facts["database_commits"] == float64(0) {
+		return steps, len(steps)
 	}
-	text, _ := facts["database_resume_text"].(string)
+	text := quoted(t, facts["database_resume_text"])
 	skip, _ := facts["database_resume_repeat"].(float64)
 	for i, step := range steps {
 		if lines[i] != int(line) || step.text != text {
@@ -38,16 +42,59 @@ func continueScript(t *testing.T, steps []scriptStep, lines []int, facts map[str
 		if facts["database_resume_saved"] == true {
 			i++
 		}
+		if facts["database_lost_rows"] == true {
+			return nil, i
+		}
 		var out []scriptStep
 		for _, earlier := range steps[:i] {
 			if earlier.carries != "" && facts[earlier.carries] == true {
 				out = append(out, earlier)
 			}
 		}
-		return append(out, steps[i:]...)
+		return append(out, writeLostResults(t, steps[i:], facts)...), len(steps)
 	}
 	t.Fatalf("the stop quotes %q at line %v, which the script does not hold", text, line)
-	return nil
+	return nil, 0
+}
+
+// quoted reads the text of a code span as Markdown does.
+func quoted(t *testing.T, fact any) string {
+	t.Helper()
+	span, _ := fact.(string)
+	text := strings.TrimLeft(span, "`")
+	fence := span[:len(span)-len(text)]
+	text, closed := strings.CutSuffix(text, fence)
+	if fence == "" || !closed || strings.Contains(text, fence) {
+		t.Fatalf("the stop does not quote its statement: %q", span)
+	}
+	if inner, ok := strings.CutPrefix(text, " "); ok && strings.HasSuffix(inner, " ") {
+		return inner[:len(inner)-1]
+	}
+	return text
+}
+
+// writeLostResults writes the reported results instead of the calls, until a
+// statement gives each function a new result.
+func writeLostResults(t *testing.T, steps []scriptStep, facts map[string]any) []scriptStep {
+	t.Helper()
+	steps = slices.Clone(steps)
+	lost, _ := facts["database_lost_functions"].(string)
+	for _, result := range strings.Split(lost, ", ") {
+		if result == "" {
+			continue
+		}
+		call, value, ok := strings.Cut(result, " = ")
+		if !ok {
+			t.Fatalf("unreadable result %q", result)
+		}
+		for i, step := range steps {
+			steps[i].text = strings.ReplaceAll(step.text, call, value)
+			if strings.HasPrefix(step.text, "INSERT") || call != "last_insert_rowid()" && (strings.HasPrefix(step.text, "UPDATE") || strings.HasPrefix(step.text, "DELETE")) {
+				break
+			}
+		}
+	}
+	return steps
 }
 
 // Following a stop saves exactly what the uninterrupted script would have:
@@ -102,6 +149,17 @@ func TestDatabaseStopContinuesWithoutSkippingOrRepeatingAWrite(t *testing.T) {
 		"temporary":    {{text: "CREATE TEMP TABLE held(i)", carries: temporary}, {text: "INSERT INTO held VALUES(5)", carries: temporary}, {text: "INSERT INTO kept SELECT i FROM held"}, begin, {text: "INSERT INTO held VALUES(6)", carries: temporary}, {text: "INSERT INTO kept SELECT i FROM held"}, commit, insert(1)},
 		"attached":     {insert(1), {text: "ATTACH '@db/peer.db' AS peer", carries: attached}, {text: "INSERT INTO kept SELECT i FROM peer.facts"}, begin, {text: "INSERT INTO kept SELECT i FROM peer.facts"}, commit, {text: "DETACH peer", carries: attached}, insert(2)},
 	}
+	for _, function := range hardening.ConnectionFunctions() {
+		use := scriptStep{text: "INSERT INTO kept SELECT 50+" + function + "()"}
+		change := scriptStep{text: "UPDATE kept SET i=i+100 WHERE i<3"}
+		idle := scriptStep{text: "UPDATE kept SET i=0 WHERE i<0"}
+		scripts[function] = []scriptStep{insert(1), insert(2), use, change, use, begin, change, insert(1), use, commit, idle, use, insert(4)}
+		scripts[function+" in a temporary table"] = []scriptStep{insert(1), insert(2), {text: "CREATE TEMP TABLE held AS SELECT " + function + "() AS i", carries: temporary}, {text: "INSERT INTO kept SELECT i FROM held"}, insert(3)}
+		scripts[function+" beside a temporary table"] = []scriptStep{{text: "CREATE TEMP TABLE held(i)", carries: temporary}, {text: "INSERT INTO held VALUES(5),(6)", carries: temporary}, insert(1), idle, use, change, use}
+	}
+	scripts["temporary from saved"] = []scriptStep{insert(1), insert(2), {text: "CREATE TEMP TABLE held AS SELECT i FROM kept", carries: temporary}, {text: "DELETE FROM kept WHERE i=1"}, {text: "INSERT INTO kept SELECT i+10 FROM held"}, begin, {text: "INSERT INTO held SELECT i FROM kept", carries: temporary}, {text: "INSERT INTO kept SELECT i+20 FROM held"}, commit, insert(3)}
+	scripts["temporary first"] = []scriptStep{{text: "CREATE TEMP TABLE held(i)", carries: temporary}, {text: "INSERT INTO held SELECT i FROM seeds", carries: temporary}, {text: "INSERT INTO kept SELECT i FROM held"}, {text: "DROP TABLE held", carries: temporary}, insert(1), insert(2)}
+	scripts["backquotes"] = []scriptStep{insert(1), {text: "INSERT INTO kept SELECT length('``')"}, {text: "INSERT INTO kept SELECT length('`')"}, insert(2)}
 	table := 0
 	prepare := func() string {
 		t.Helper()
@@ -139,11 +197,23 @@ func TestDatabaseStopContinuesWithoutSkippingOrRepeatingAWrite(t *testing.T) {
 				for i := range broken {
 					broken[i].text = strings.ReplaceAll(broken[i].text, "kept", target)
 				}
-				rest := slices.DeleteFunc(continueScript(t, broken, lines, out.Refusal.Details), func(s scriptStep) bool { return s.text == "INSERT INTO missing VALUES(0)" })
+				rest, kept := continueScript(t, broken, lines, out.Refusal.Details)
+				rest = slices.DeleteFunc(rest, func(s scriptStep) bool { return s.text == "INSERT INTO missing VALUES(0)" })
 				if len(rest) > 0 {
 					if again := call(rest, inline, "kept"); again.Status != 0 {
 						t.Errorf("%s inline=%t at %d: continuation %+v %+v", name, inline, at, again, again.Refusal)
 					}
+				}
+				want := want
+				if kept < len(broken) {
+					if kept > at {
+						kept--
+					}
+					partial := prepare()
+					if out := call(steps[:kept], inline, partial); out.Status != 0 {
+						t.Fatalf("%s: first %d statements %+v", name, kept, out)
+					}
+					want = saved(partial)
 				}
 				if got := saved(target); got != want {
 					t.Errorf("%s inline=%t at %d: saved %q, want %q; facts %v", name, inline, at, got, want, out.Refusal.Details)

@@ -31,7 +31,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
-	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -352,7 +351,7 @@ func TestRecordsFilterRequiredFacts(t *testing.T) {
 		rel, _ := recordrelations.Lookup(string(name))
 		for _, q := range rel.Requires {
 			seen++
-			cause := toolhost.DatabaseStop(shell.RecordsFilterRequired, &shell.StatementError{Index: 2, Err: &recordrelations.FilterRequiredError{Relation: rel.Name, Column: q.Column}}, shell.Result{})
+			cause := projectpaths.DatabaseStop(shell.RecordsFilterRequired, &shell.StatementError{Index: 2, Err: &recordrelations.FilterRequiredError{Relation: rel.Name, Column: q.Column}}, shell.Result{})
 			if cause.Code != policycode.CommandRecordsFilterRequired || cause.Data["database_relation"] != string(rel.Name) ||
 				cause.Data["records_required"] != q.Column || cause.Data["records_example"] != rel.Example() {
 				t.Errorf("%s.%s: %s %v", rel.Name, q.Column, cause.Code, cause.Data)
@@ -430,7 +429,7 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 	tc.Host.Databases = frame
 
 	// One original rejection created in Agent mode with stale roots planted.
-	orig := toolhost.DatabaseStop(shell.RecordsReadOnly, &shell.StatementError{Index: 1, Err: nil}, shell.Result{Status: 1})
+	orig := projectpaths.DatabaseStop(shell.RecordsReadOnly, &shell.StatementError{Index: 1, Err: nil}, shell.Result{Status: 1})
 	orig.Data["database_roots"] = []string{"@db/hidden-label.db"}
 	orig.Data["database_roots_more"] = 13
 	orig.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, &recordsEntry, "")

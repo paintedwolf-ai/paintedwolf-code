@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	howlws "github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -53,7 +54,10 @@ func sessionDatabaseFrame(ctx context.Context, s *conformanceSweep, chat string)
 		return ctx, nil, howlws.Entry{}, projectpaths.DatabaseBudget{}, err
 	}
 	scoped := sandbox.WithSessionID(ctx, sess.ID)
-	frame := s.host.Sessions.Manager.Workspace.DatabaseFrame(scoped, sess, profile)
+	frame, err := s.host.Sessions.Manager.Workspace.DatabaseFrame(scoped, sess, profile)
+	if err != nil {
+		return scoped, nil, howlws.Entry{}, projectpaths.DatabaseBudget{}, err
+	}
 	if frame == nil || len(frame.Entries()) == 0 {
 		return scoped, nil, howlws.Entry{}, projectpaths.DatabaseBudget{}, errors.New("session has no workspace database frame")
 	}
@@ -197,7 +201,7 @@ func sessionPrepareReviewDatabase(ctx context.Context, s *conformanceSweep, _ *c
 		Generation:  meta.Generation,
 		Objects:     []string{"alpha"},
 		PriorRows:   map[string]int64{"alpha": 1},
-		Effects:     map[string]string{"alpha": "delete (unfiltered)"},
+		Effects:     map[string]schema.WriteEffect{"alpha": schema.EffectDeleteAll},
 		Destructive: true,
 	})
 	pending, err := frame.PendingWrites(scoped, entry, meta.Generation, budget)

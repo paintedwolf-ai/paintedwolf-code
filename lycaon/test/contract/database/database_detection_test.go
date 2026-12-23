@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -149,7 +150,7 @@ func TestDatabaseReachAdmission(t *testing.T) {
 	testutil.FailErr(t, "current", err)
 	queue, err := frame.PendingWrites(ctx, entry, metadata.Generation, budget)
 	testutil.FailErr(t, "pending", err)
-	if len(queue) != 1 || len(queue[0].Impacts) != 1 || queue[0].Impacts[0].Table != "invoices" || queue[0].Impacts[0].Effect != "drop table" || queue[0].Impacts[0].Rows != 1 {
+	if len(queue) != 1 || len(queue[0].Impacts) != 1 || queue[0].Impacts[0].Table != "invoices" || queue[0].Impacts[0].Effect != schema.EffectDropTable || queue[0].Impacts[0].Rows != 1 {
 		t.Fatalf("destructive write skipped review %+v", queue)
 	}
 	_, err = frame.DecideWrite(ctx, entry, metadata.Generation, queue[0].ID, queue[0].Digest, true, budget)

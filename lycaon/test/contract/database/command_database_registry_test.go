@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -294,7 +295,8 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 	t.Helper()
 	f, service, peer, latest := j.f, j.service, j.peer, j.latest
 	retained := databaseCacheBudget(t)
-	frame := service.DatabaseFrame(ctx, sess, "fixture")
+	frame, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
 	candidate, ok := rows[0]["database_candidate"].(prompts.DatabaseCandidate)
 	if !ok || candidate.RootGeneration != frame.Epoch() || candidate.Operand != claim.Operand || candidate.RootID != "root" {
 		t.Fatal("cue does not identify current root", candidate)
@@ -428,13 +430,15 @@ func (j *databaseJourney) restrictedPeer(t *testing.T, ctx context.Context, sess
 
 	// A disappearing peer must fail closed for that reader only. Recreating
 	// a directory with the same path cannot revive an outstanding lease.
-	beforeMove := service.DatabaseFrame(ctx, sess, "fixture")
+	beforeMove, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
 	peerEntry, err := beforeMove.Lookup("peer.db")
 	testutil.FailErr(t, "peer binding", err)
 	rootEntry, err := beforeMove.Lookup("root.db")
 	testutil.FailErr(t, "main binding", err)
 	testutil.FailErr(t, "move peer", os.Rename(peer, peer+".away"))
-	during := service.DatabaseFrame(ctx, sess, "fixture")
+	during, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
 	if _, err := during.Lookup("peer.db"); err == nil {
 		t.Fatal("missing directory still offered")
 	}
@@ -516,6 +520,7 @@ func (j *databaseJourney) publication(t *testing.T, ctx context.Context, sess *a
 	review := databaseReviewJourney{j, sess, tc, entry, revisions, ledger, mutations, run, verify, source}
 	in := review.stdinConsent(t, ctx)
 	review.applyAndUndo(t, ctx, in)
+	checkSourceAnswers(t, review.tc, revisions, entry, f.Dir)
 	exerciseDatabaseJournal(t, review.tc, revisions, entry, f.Dir, func(revoke bool) {
 		mode := api.SessionModeAgent
 		if revoke {
@@ -556,7 +561,7 @@ func (j *databaseReviewJourney) stdinConsent(t *testing.T, ctx context.Context) 
 	testutil.FailErr(t, "review generation", err)
 	pending, err := frame.PendingWrites(ctx, entry, meta.Generation, projectpaths.DatabaseBudget{Memory: memory})
 	testutil.FailErr(t, "review pending", err)
-	if len(pending) != 1 || len(pending[0].Impacts) != 1 || pending[0].Impacts[0].Table != "saved" || pending[0].Impacts[0].Effect != "drop table" || pending[0].Impacts[0].Rows != 2 {
+	if len(pending) != 1 || len(pending[0].Impacts) != 1 || pending[0].Impacts[0].Table != "saved" || pending[0].Impacts[0].Effect != schema.EffectDropTable || pending[0].Impacts[0].Rows != 2 {
 		t.Fatalf("drop challenge %+v", pending)
 	}
 	c := pending[0]
@@ -679,7 +684,7 @@ func (j *databaseReviewJourney) graphAuthorization(t *testing.T, ctx context.Con
 		testutil.FailErr(t, "graph generation", err)
 		queue, err := frame.PendingWrites(ctx, entry, m.Generation, budget)
 		testutil.FailErr(t, "graph receipt", err)
-		if len(queue) != 1 || len(queue[0].Impacts) != 1 || queue[0].Impacts[0].Table != "names" || !strings.HasPrefix(queue[0].Impacts[0].Effect, "update") {
+		if len(queue) != 1 || len(queue[0].Impacts) != 1 || queue[0].Impacts[0].Table != "names" || queue[0].Impacts[0].Effect != schema.EffectUpdateAll {
 			t.Fatalf("graph challenges %+v", queue)
 		}
 		_, err = frame.DecideWrite(ctx, entry, m.Generation, queue[0].ID, queue[0].Digest, true, budget)
@@ -750,7 +755,8 @@ func (j *databaseReviewJourney) rename(t *testing.T, ctx context.Context) {
 	if err := frame.Guard(ctx, []string{entry.Key}, func() error { t.Fatal("revoked publication"); return nil }); err == nil {
 		t.Fatal("stale publication allowed")
 	}
-	renewed := service.DatabaseFrame(ctx, sess, "fixture")
+	renewed, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
 	if renewed == nil || renewed.Epoch() <= frame.Epoch() {
 		t.Fatal("missing new epoch")
 	}

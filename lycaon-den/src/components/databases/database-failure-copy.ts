@@ -2,10 +2,19 @@ import { LycaonApiError } from "../../api/http.ts";
 import {
   isApiErrorCodeDatabaseCommitUnsettled, isApiErrorCodeDatabaseFailure, isApiErrorCodeDatabaseReceiptRefusal,
 } from "../../api/vocab-groups.generated.ts";
+import { databaseReviewReasonCopy } from "./database-review-copy.ts";
+
+function sourceRefusal(reason: unknown): string | undefined {
+  return Object.entries(databaseReviewReasonCopy).find(([id]) => id === reason)?.[1];
+}
 
 /** Gives the host's reason for a failed database request, or `otherwise`. */
 export function databaseFailureCopy(error: unknown, otherwise: string): string {
   if (!(error instanceof LycaonApiError) || !isApiErrorCodeDatabaseFailure(error.code)) return otherwise;
+  if (error.code === "database_source_refused") {
+    const why = sourceRefusal(error.details?.reason);
+    if (why) return `${why} The proposal stays open.`;
+  }
   return [error.message, error.suggestedAction].filter(Boolean).join(" ") || otherwise;
 }
 

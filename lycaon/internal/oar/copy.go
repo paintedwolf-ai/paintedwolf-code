@@ -3,8 +3,8 @@ package oar
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 func DeclaresCopyFact(name string) bool {

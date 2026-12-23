@@ -131,16 +131,27 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, a
 	}
 	defer func() {
 		clearErr := Access(c, func(raw Control) error { raw.SetStatementProgress(nil); return nil })
-		if spent.Load() >= ticks {
-			err = ErrBudget
-		} else if e := context.Cause(limited); e != nil {
-			err = e
+		if interrupted(err) {
+			// The statement was stopped from outside. Say what stopped it. A
+			// finished statement and one that failed by itself keep their result.
+			if spent.Load() >= ticks {
+				err = ErrBudget
+			} else if e := context.Cause(limited); e != nil {
+				err = e
+			}
 		}
 		if clearErr != nil {
 			err = errors.Join(err, clearErr)
 		}
 	}()
 	return fn(limited)
+}
+
+// interrupted reports the error of a statement that did not end by itself.
+func interrupted(err error) bool {
+	var code *sqlite.Error
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.As(err, &code) && code.Code()&0xff == lib.SQLITE_INTERRUPT
 }
 
 func Lex(c *sql.Conn, sql string) (tokens []string, complete bool, err error) {

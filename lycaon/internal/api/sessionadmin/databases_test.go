@@ -3,6 +3,7 @@ package sessionadmin
 import (
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"log/slog"
@@ -83,7 +84,7 @@ func TestDatabaseReviewDisclosesOnlyTableEffects(t *testing.T) {
 	frame, err := dir.Capture(ctx, reviewRegistry{scope}, scope)
 	testutil.FailErr(t, "capture", err)
 	entry := frame.Entries()[0]
-	write := shell.Write{RootID: entry.Key, SQL: "UPDATE work SET x=:secret_binding WHERE value='secret_literal'", Digest: "opaque", Generation: 3, Objects: []string{"work"}, Parameters: map[string]any{":secret_binding": "secret_value"}, PriorRows: map[string]int64{"work": 6}, Effects: map[string]string{"work": "update (filtered)"}, Destructive: true}
+	write := shell.Write{RootID: entry.Key, SQL: "UPDATE work SET x=:secret_binding WHERE value='secret_literal'", Digest: "opaque", Generation: 3, Objects: []string{"work"}, Parameters: map[string]any{":secret_binding": "secret_value"}, PriorRows: map[string]int64{"work": 6}, Effects: map[string]schema.WriteEffect{"work": schema.EffectUpdateFiltered}, Destructive: true}
 	if err := frame.WriteGate(entry, nil).Admit(ctx, write); err == nil {
 		t.Fatal("unreviewed change")
 	}
@@ -92,8 +93,9 @@ func TestDatabaseReviewDisclosesOnlyTableEffects(t *testing.T) {
 		t.Fatal("challenge", err)
 	}
 	c := requests[0]
-	plan := writePlan(c, "approval")
-	if plan.Reason != "" || plan.Generation != 3 || plan.ParameterCount != 1 || len(plan.Impacts) != 1 || plan.Impacts[0].ExistingRows != 6 || plan.Impacts[0].Effect != "update (filtered)" || plan.Impacts[0].Table != "work" {
+	plan, err := databaseReviewer{decides: true}.writePlan(ctx, c, workspace.ReviewAwaitingApproval)
+	testutil.FailErr(t, "plan", err)
+	if plan.Reason != "" || plan.Generation != 3 || plan.ParameterCount != 1 || len(plan.Impacts) != 1 || plan.Impacts[0].ExistingRows != 6 || plan.Impacts[0].Effect != string(schema.EffectUpdateFiltered) || plan.Impacts[0].Table != "work" {
 		t.Fatal("review scope", plan)
 	}
 	_, failure := frame.DecideWrite(ctx, entry, 4, c.ID, c.Digest, true, nil)
