@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -195,8 +194,15 @@ func (l *toolBatch) fitToolRow(ctx context.Context, sessionID string, sess *api.
 		fit := l.shortenToolRow(ctx, sessionID, sess, out, row, maxBytes, maxSpillBytes)
 		limit = fit.limit
 		if fit.reject != nil {
-			if err := l.refuseToolRow(ctx, sessionID, sess, out, row, fit.reject, maxBytes, st); err != nil {
-				return limit, err
+			// A result that already is a refusal keeps its own code.
+			if !out.refused() {
+				l.refuseToolRow(ctx, sessionID, sess, out, row, fit, st)
+			}
+			row.raw = nil
+			if !projectsWithin(row.stored, maxBytes) {
+				if err := cutRefusal(row, l.Tools.rowCode(ctx, sessionID, row, fit), maxBytes); err != nil {
+					return limit, err
+				}
 			}
 		}
 	}
@@ -209,35 +215,37 @@ func (l *toolBatch) fitToolRow(ctx context.Context, sessionID string, sess *api.
 	return limit, nil
 }
 
+// refused reports a call whose result already is a refusal or a host fault.
+func (out *toolCallOutcome) refused() bool {
+	return out.endTurn != nil || out.toolMsg.ToolResult == nil || out.toolMsg.ToolResult.Outcome == api.ToolResultOutcomeRejected
+}
+
+// rowCode is the code a row is cut to: its own, or the refusal's.
+func (l *toolInvocations) rowCode(ctx context.Context, sessionID string, row *resultRow, fit outputFit) policycode.Code {
+	if result := row.stored.ToolResult; result != nil && len(result.Codes) > 0 {
+		return l.storedCode(ctx, sessionID, result.Codes[0])
+	}
+	return fit.reject.Code
+}
+
 // refuseToolRow replaces a result that cannot be shortened with a refusal. The
-// call ran and its evidence stands, so the row keeps its handles. A result that
-// already is a refusal keeps its own code and is cut to it.
-func (l *toolBatch) refuseToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *resultRow, reject *toolrejection.ToolReject, maxBytes int, st *promptLoopTurnState) error {
-	code := reject.Code
-	if result := out.toolMsg.ToolResult; result != nil && len(result.Codes) > 0 && (out.endTurn != nil || result.Outcome == api.ToolResultOutcomeRejected) {
-		code = l.Tools.storedCode(ctx, sessionID, result.Codes[0])
-	} else if result != nil {
-		call := api.ToolCall{ID: out.toolMsg.ToolResult.ToolCallID, Name: out.toolName, Args: out.toolArgs}
-		var toolCtx tools.ToolContext
-		if out.toolCtx != nil {
-			toolCtx = *out.toolCtx
-		}
-		run := l.Tools.refuseOutputDelivery(ctx, sess, call, toolCtx, out.run, reject.Code, reject.Data)
-		refused := l.settleRejectedInvocation(ctx, sess, sessionID, call, out.toolMsg.ToolResult.AssistantMessageID, run)
-		refused.index, refused.toolArgs, refused.toolCtx = out.index, out.toolArgs, out.toolCtx
-		refused.toolMsg.CreatedAt = out.toolMsg.CreatedAt
-		*out = refused
-		bindReviewResult(&out.toolMsg, st)
-		handles := row.stored.EvidenceHandles
-		row.stored, row.raw = l.Projection.storageSafeMessage(ctx, out.toolMsg)
-		row.stored.EvidenceHandles = handles
-		row.write(messageText(row.stored))
+// call ran and its evidence stands, so the row keeps its handles.
+func (l *toolBatch) refuseToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *resultRow, fit outputFit, st *promptLoopTurnState) {
+	call := api.ToolCall{ID: out.toolMsg.ToolResult.ToolCallID, Name: out.toolName, Args: out.toolArgs}
+	var toolCtx tools.ToolContext
+	if out.toolCtx != nil {
+		toolCtx = *out.toolCtx
 	}
-	row.raw = nil
-	if projectsWithin(row.stored, maxBytes) {
-		return nil
-	}
-	return cutRefusal(row, code, maxBytes)
+	run := l.Tools.refuseOutputDelivery(ctx, sess, call, toolCtx, out.run, fit.reject.Code, fit.reject.Data)
+	refused := l.settleRejectedInvocation(ctx, sess, sessionID, call, out.toolMsg.ToolResult.AssistantMessageID, run)
+	refused.index, refused.toolArgs, refused.toolCtx = out.index, out.toolArgs, out.toolCtx
+	refused.toolMsg.CreatedAt = out.toolMsg.CreatedAt
+	*out = refused
+	bindReviewResult(&out.toolMsg, st)
+	handles := row.stored.EvidenceHandles
+	row.stored, _ = l.Projection.storageSafeMessage(ctx, out.toolMsg)
+	row.stored.EvidenceHandles = handles
+	row.write(messageText(row.stored))
 }
 
 // storeToolRow writes the receipt and the row in one transaction. When the

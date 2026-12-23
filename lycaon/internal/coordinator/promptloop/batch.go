@@ -658,9 +658,11 @@ func (l *toolBatch) runOneToolCall(
 	if ingestion.IsRetrievalTool(tc.Name) || strings.TrimSpace(run.captures.retrievedFrom) != "" {
 		toolOrigin = api.MessageOriginRetrieval
 	}
-	if reject := l.admitToolOutput(ctx, sess, tc, &run); reject != nil {
-		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, run, reject.Code, reject.Data))
+	admitted := l.admitToolOutput(ctx, sess, tc, &run)
+	if admitted.reject != nil {
+		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, run, admitted.reject.Code, admitted.reject.Data))
 	}
+	run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, admitted.limit)
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentToolResult, oar.ContentObservation{Segments: []oar.ContentSegment{
 		oarContentSegment(run.content, api.MessageRoleTool, toolOrigin, api.ContentAuthorityNone, api.ContentTrustTierUntrusted, tc.Name),
 	}}, tc.Name, tc.Args); blocked {
@@ -694,28 +696,28 @@ func (l *toolBatch) runOneToolCall(
 
 // admitToolOutput refuses a successful result the host could not retain whole,
 // and gives a diff the page the model reads.
-func (l *toolBatch) admitToolOutput(ctx context.Context, sess *api.Session, tc api.ToolCall, run *toolInvocation) *toolrejection.ToolReject {
+func (l *toolBatch) admitToolOutput(ctx context.Context, sess *api.Session, tc api.ToolCall, run *toolInvocation) outputFit {
 	_, maxSpillBytes := l.toolResultLimits(ctx, sess)
 	if run.succeeded() {
 		if code, data := tooloutput.ClassifyEmitReject(tc.Name, tc.Args, run.content, maxSpillBytes); !code.IsZero() {
 			spillWireLog.Info("tool emit rejected", "code", code, "tool", tc.Name, "bytes", data["bytes"], "cap", data["cap"])
-			return &toolrejection.ToolReject{Code: code, Data: data}
+			return outputFit{reject: &toolrejection.ToolReject{Code: code, Data: data}}
 		}
 	}
 	if tc.Name != toolcontract.ToolGitDiff {
-		return nil
+		return outputFit{}
 	}
 	stored, _ := l.Projection.storageSafeMessage(ctx, api.Message{Content: run.content, ToolResult: &api.ToolResult{Content: run.content, ToolArgs: tc.Args}})
 	screened := messageText(stored)
 	page, reject := projectGitDiff(ctx, l.Tools.hostDataDir(sess), tooloutput.Screened(screened), maxSpillBytes)
 	if reject != nil {
-		return reject
+		return outputFit{reject: reject}
 	}
-	if page != screened {
-		run.content = page
-		run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, agentpresence.OutputLimit{Spilled: true})
+	if page == screened {
+		return outputFit{}
 	}
-	return nil
+	run.content = page
+	return outputFit{limit: agentpresence.OutputLimit{Spilled: true}}
 }
 
 // toolCallNames names each call of a batch, in order.

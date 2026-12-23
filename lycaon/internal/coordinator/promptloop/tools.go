@@ -179,7 +179,10 @@ func statedOrOwnerFailure(facts guidance.ToolResultFacts, contract toolcontract.
 }
 
 func rejectionFailure(code, class, ownerRef string, details ...map[string]any) *api.InvocationFailure {
-	code = strings.TrimSpace(code)
+	// A guard that failed states no code; the ledger keeps none without one.
+	if code = strings.TrimSpace(code); code == "" {
+		code, class = policycode.ToolOwnerFailed.String(), api.FailureClassOwnerError
+	}
 	var data map[string]any
 	if len(details) > 0 {
 		data = details[0]

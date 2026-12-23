@@ -46,7 +46,7 @@ func TestTaskArgumentValidationPrecedesScopeGuard(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.call.ID, tc.call.Name = "dispatch", "task"
-			settlement, guarded, ran := runTaskArgumentCall(t, tc.call)
+			settlement, details, guarded, ran := runTaskArgumentCall(t, tc.call)
 			if guarded != tc.guard || ran != tc.owner {
 				t.Fatalf("guard=%v owner=%v; want guard=%v owner=%v", guarded, ran, tc.guard, tc.owner)
 			}
@@ -61,9 +61,8 @@ func TestTaskArgumentValidationPrecedesScopeGuard(t *testing.T) {
 			}
 			if tc.field != "" {
 				// The brief text closed, then carried the call's files and scope.
-				details := settlement.Failure.Details
-				trailing, _ := details["json_trailing_members"].([]string)
-				if details["field"] != tc.field || details["json_malformed"] != true || !slices.Equal(trailing, []string{"files", "scope"}) {
+				trailing, _ := details["json_trailing_members"].([]any)
+				if details["field"] != tc.field || details["json_malformed"] != true || !slices.Equal(trailing, []any{"files", "scope"}) {
 					t.Fatalf("diagnostic did not name the members after the early close: %v", details)
 				}
 			}
@@ -71,7 +70,8 @@ func TestTaskArgumentValidationPrecedesScopeGuard(t *testing.T) {
 	}
 }
 
-func runTaskArgumentCall(t *testing.T, call api.ToolCall) (invocation.Settlement, bool, bool) {
+// runTaskArgumentCall returns the call's settlement and the details its result reports.
+func runTaskArgumentCall(t *testing.T, call api.ToolCall) (settled invocation.Settlement, details map[string]any, guardRan, ownerRan bool) {
 	t.Helper()
 	guarded, ran := false, false
 	cfg, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
@@ -117,5 +117,12 @@ func runTaskArgumentCall(t *testing.T, call api.ToolCall) (invocation.Settlement
 	})
 	testutil.FailErr(t, "run dispatch", err)
 	_, settlement := rec.only(t)
-	return settlement, guarded, ran
+	messages, err := sessionStore.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "load transcript", err)
+	for _, msg := range messages {
+		if msg.ToolResult != nil && len(msg.ToolResult.Feedback) > 0 {
+			details = msg.ToolResult.Feedback[0].Details
+		}
+	}
+	return settlement, details, guarded, ran
 }

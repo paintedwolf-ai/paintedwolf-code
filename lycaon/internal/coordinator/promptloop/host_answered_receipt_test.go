@@ -73,7 +73,7 @@ func (r *recordingRecorder) Settle(_ context.Context, id string, in invocation.S
 
 func (r *recordingRecorder) Record(ctx context.Context, _ *sql.Tx, receipt api.InvocationReceipt) error {
 	_, err := r.Settle(ctx, receipt.ID, invocation.Settlement{
-		Status: receipt.Status, Invoked: receipt.Invoked, Failure: receipt.Failure, SourceVerdict: receipt.SourceVerdict,
+		Status: receipt.Status, Invoked: receipt.Invoked, Failure: receipt.Failure, Isolation: receipt.Isolation, SourceVerdict: receipt.SourceVerdict,
 		EvidenceKind: receipt.Evidence.Kind, EvidenceRef: receipt.Evidence.Ref, OwnerRef: receipt.Evidence.OwnerRef,
 	})
 	return err

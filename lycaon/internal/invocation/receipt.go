@@ -199,8 +199,8 @@ func validateSettlement(in Settlement) error {
 	if in.Status == api.InvocationStatusCompleted && in.Failure != nil {
 		return fmt.Errorf("completed invocation cannot carry failure")
 	}
-	if in.Status != api.InvocationStatusCompleted && in.Failure == nil {
-		return fmt.Errorf("non-completed invocation failure is required")
+	if in.Status != api.InvocationStatusCompleted && failureCode(in.Failure) == "" {
+		return fmt.Errorf("non-completed invocation failure code is required")
 	}
 	if err := validateIsolationSettlement(in); err != nil {
 		return err

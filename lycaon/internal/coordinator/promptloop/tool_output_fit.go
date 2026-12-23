@@ -58,8 +58,9 @@ func withResultCode(msg api.Message, code policycode.Code, pinned bool) api.Mess
 	return msg
 }
 
-// rowFit is the outcome of fitting one row.
-type rowFit struct {
+// outputFit is how a result's output was admitted: what the model reads of it,
+// or why the model cannot be given it.
+type outputFit struct {
 	limit  agentpresence.OutputLimit
 	reject *toolrejection.ToolReject
 }
@@ -68,14 +69,14 @@ type rowFit struct {
 // survey keeps the beginning of its page, JSON stays valid, text is cut, and
 // the whole output is retained and named in a notice. The row is unchanged
 // when it returns a refusal.
-func (l *toolBatch) shortenToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *resultRow, maxBytes, maxSpillBytes int) rowFit {
+func (l *toolBatch) shortenToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *resultRow, maxBytes, maxSpillBytes int) outputFit {
 	body, around := row.content, func(text string) string { return text }
 	if marked, ok := datamark.Split(row.content); ok {
 		body, around = marked.Body, marked.With
 	}
 	shorten := rowShortener{row: row, around: around, maxBytes: maxBytes}
 	if limit, ok := l.Tools.clampSurveyRow(ctx, body, shorten); ok {
-		return rowFit{limit: limit}
+		return outputFit{limit: limit}
 	}
 	hostDataDir := l.Tools.hostDataDir(sess)
 	overlay := tooloutput.IsOverlayPromoteTool(out.toolName)
@@ -90,7 +91,7 @@ func (l *toolBatch) shortenToolRow(ctx context.Context, sessionID string, sess *
 			data = tooloutput.EnrichSpillCapReject(out.toolName, toolArgsForEnrich(row.stored, out.toolArgs), body, maxSpillBytes)
 		}
 		spillWireLog.Info("tool spill rejected at commit", "code", spill.RejectCode, "tool", out.toolName, "original_bytes", spill.OriginalBytes, "reason", data["reason"])
-		return rowFit{reject: &toolrejection.ToolReject{Code: spill.RejectCode, Data: data}}
+		return outputFit{reject: &toolrejection.ToolReject{Code: spill.RejectCode, Data: data}}
 	}
 	spillWireLog.Info("tool spill written", "tool", out.toolName, "original_bytes", spill.OriginalBytes, "spill_bytes", spill.SpillBytes, "spill_path", spill.SpillPath, "capped", spill.SpillCapped)
 
@@ -120,9 +121,9 @@ func (l *toolBatch) shortenToolRow(ctx context.Context, sessionID string, sess *
 		if spill.SpillPath != "" {
 			data["spill_path"] = spill.SpillPath
 		}
-		return rowFit{reject: &toolrejection.ToolReject{Code: policycode.ToolResultTooLarge, Data: data}}
+		return outputFit{reject: &toolrejection.ToolReject{Code: policycode.ToolResultTooLarge, Data: data}}
 	}
-	return rowFit{limit: agentpresence.OutputLimit{Spilled: true}}
+	return outputFit{limit: agentpresence.OutputLimit{Spilled: true}}
 }
 
 // hostDataDir is the session's project data folder, created on first use.

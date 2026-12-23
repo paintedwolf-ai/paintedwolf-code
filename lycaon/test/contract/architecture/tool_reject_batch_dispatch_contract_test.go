@@ -35,8 +35,9 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 	limits := settings.ApplyDerivedSessionLimits(settings.DefaultSessionLimits(), llm.CappedSessionLimits(compaction.DefaultCompactionConfig()))
 	limits.MaxToolSpillBytes = limits.MaxToolResultBytes
 	reg := tools.NewDefaultRegistry()
+	size := 0
 	handler := func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return strings.Repeat("x", limits.MaxToolSpillBytes+1), nil
+		return strings.Repeat("x", size), nil
 	}
 	for _, name := range []string{"read", "git_show"} {
 		contractcheck.FailErr(t, "register "+name, reg.Register(name, handler))
@@ -86,9 +87,15 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 		{"missing", policycode.ToolOwnerFailed.String(), "(github.com/lycaon/lycaon/internal/tools.ToolRegistry).Definition", promptloop.ContractTurn{}, "", nil},
 		{"git_show", "HELD_CALL_CAP_REACHED", "errors.As", promptloop.ContractTurn{}, "", nil},
 		{"read", policycode.ToolResultTooLarge.String(), "(*" + pkg + ".toolBatch).admitToolOutput", promptloop.ContractTurn{}, "", nil},
+		// The output passes admission and is over the limit only as a row.
+		{"read", policycode.ToolOutputSpillUnavailable.String(), "(*" + pkg + ".toolBatch).shortenToolRow", promptloop.ContractTurn{}, "", nil},
 	} {
 		sess := &api.Session{ID: tc.code, AgentType: orchestration.ProfileCoordinator, Posture: api.SessionPostureBuild}
 		call := api.ToolCall{ID: "call", Name: tc.tool}
+		size = limits.MaxToolSpillBytes + 1
+		if tc.code == policycode.ToolOutputSpillUnavailable.String() {
+			size = limits.MaxToolSpillBytes
+		}
 		history, err := loop.ExecuteBatchForContract(t.Context(), sess, api.CoordinatorRunContext{}, nil, tc.surfaceID, tc.turn, []api.ToolCall{call})
 		contractcheck.FailErr(t, tc.code, err)
 		msg := history[len(history)-1]
