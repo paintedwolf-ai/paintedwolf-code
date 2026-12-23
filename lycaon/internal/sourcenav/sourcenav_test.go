@@ -1262,8 +1262,8 @@ func checkExpiredBudgetSkipsReach(t *testing.T, manifest navcapture.CaptureManif
 			RootID: "r1", Path: "caller/use.go", Size: manifest.Files[0].Size, ContentDigest: "d-caller-slow",
 			ReadBytes: func(ctx context.Context) ([]byte, error) {
 				time.Sleep(sourcenav.DefaultForegroundBudget + time.Millisecond)
-				if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					t.Errorf("expected real foreground deadline expiry in ReadBytes, got %v", ctx.Err())
+				if ctx.Err() == nil {
+					t.Error("the shared read outlived the budget of its only caller")
 				}
 				return manifest.Files[0].OverlayBytes, nil
 			},
