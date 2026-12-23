@@ -21,7 +21,6 @@ type diskUsage struct {
 	files           map[string]int64
 	writers         map[string]bool
 	total, reserved int64
-	audits          int
 }
 
 func (d *Directory) audit(ctx context.Context) error {
@@ -60,7 +59,6 @@ func (d *Directory) audit(ctx context.Context) error {
 		}
 	}
 	d.usage.files, d.usage.total = files, total
-	d.usage.audits++
 	return nil
 }
 
@@ -96,6 +94,10 @@ func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
 	if charge > SessionBytes-u.reserved {
 		return nil, shell.ErrQuota
 	}
+	free, err := claimWrite(ctx, path)
+	if err != nil {
+		return nil, err
+	}
 	if u.writers == nil {
 		u.writers = map[string]bool{}
 	}
@@ -104,6 +106,7 @@ func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
 	return sync.OnceFunc(func() {
 		d.publishMu.Lock()
 		defer d.publishMu.Unlock()
+		defer free()
 		delete(u.writers, key)
 		u.reserved -= charge
 		info, err := os.Lstat(path)
