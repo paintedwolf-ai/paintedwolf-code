@@ -175,9 +175,6 @@ func (v *BacktickVocab) populateToolsAndCommands(schemas *toolschema.Config) err
 		for _, cf := range td.CommandForms {
 			v.commands[cf] = true
 		}
-		if td.ExistingRejectionCode != "" {
-			v.codes[td.ExistingRejectionCode] = true
-		}
 	}
 	for _, cmd := range lang.Commands {
 		v.commands[cmd.Name] = true

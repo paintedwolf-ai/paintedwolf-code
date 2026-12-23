@@ -79,8 +79,13 @@ func TestProgramOutputLifetimeReconstructsActualClaimsAndKeepsReachableBodies(t 
 	}
 	foundFile, found, err := f.recorder.LookupProgramOutputFile(t.Context(), f.session, f.program, output.ExecutionID, "stdout")
 	testutil.FailErr(t, "lookup published program output file", err)
-	if !found || foundFile.Reference != output.Reference || foundFile.Blob.ID == "" {
+	if !found || foundFile.Reference != output.Reference {
 		t.Fatalf("lookup mismatch: found=%v file=%+v", found, foundFile)
+	}
+	stored, err := foundFile.Blob()
+	testutil.FailErr(t, "read the published file's stored copy", err)
+	if stored.ID == "" {
+		t.Fatalf("published file has no stored copy: %+v", foundFile)
 	}
 	if _, miss, err := f.recorder.LookupProgramOutputFile(t.Context(), "foreign-session", f.program, output.ExecutionID, "stdout"); err != nil || miss {
 		t.Fatalf("foreign session lookup must miss cleanly: miss=%v err=%v", miss, err)
