@@ -732,3 +732,11 @@ WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
   AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
   AND json_extract(m.tool_result_json, '$.worker_report.worker_id') = w.id
 ORDER BY m.ord DESC LIMIT 1;
+
+-- The assignment and successful attempt own settlement. Round cards are
+-- optional projections and may not exist when delivery is lost.
+-- name: GetSettledAttemptResultID :one
+SELECT r.id FROM worker_results r
+JOIN worker_attempts a ON a.id = r.worker_attempt_id AND a.worker_job_id = r.worker_job_id
+WHERE r.worker_job_id = sqlc.arg(worker_job_id) AND r.status = 'complete'
+  AND a.attempt = sqlc.arg(attempt) AND a.status = 'succeeded';

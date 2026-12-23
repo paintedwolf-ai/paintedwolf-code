@@ -408,6 +408,27 @@ func (q *Queries) GetLatestWorkerJobByChildSession(ctx context.Context, childSes
 	return i, err
 }
 
+const getSettledAttemptResultID = `-- name: GetSettledAttemptResultID :one
+SELECT r.id FROM worker_results r
+JOIN worker_attempts a ON a.id = r.worker_attempt_id AND a.worker_job_id = r.worker_job_id
+WHERE r.worker_job_id = ?1 AND r.status = 'complete'
+  AND a.attempt = ?2 AND a.status = 'succeeded'
+`
+
+type GetSettledAttemptResultIDParams struct {
+	WorkerJobID string `json:"worker_job_id"`
+	Attempt     int64  `json:"attempt"`
+}
+
+// The assignment and successful attempt own settlement. Round cards are
+// optional projections and may not exist when delivery is lost.
+func (q *Queries) GetSettledAttemptResultID(ctx context.Context, arg GetSettledAttemptResultIDParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getSettledAttemptResultID, arg.WorkerJobID, arg.Attempt)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getWorkerJob = `-- name: GetWorkerJob :one
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
        execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
