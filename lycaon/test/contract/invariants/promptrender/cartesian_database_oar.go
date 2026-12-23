@@ -11,7 +11,9 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -49,7 +51,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	for _, cell := range cells {
 		for _, variant := range stops {
 			tools := []string{"command"}
-			if cell.IsBoundary && variant.command != "" {
+			if cell.IsBoundary && variant.command != "" && variant.coded.IsZero() {
 				tools = append(tools, "verify")
 			}
 			for _, tool := range tools {
@@ -68,6 +70,12 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					}
 					if variant.kind == shell.RecordsCopyRefused {
 						cause = errors.Join(cause, &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "saved_notes"})
+					}
+					if !variant.coded.IsZero() {
+						cause = errors.Join(cause, &scan.DrilldownReject{Code: variant.coded})
+						if _, ok := shell.RecoveryTarget(shell.Kind(cause), cause); !ok {
+							return fmt.Errorf("%s: a coded record refusal has no recovery target", variant.coded)
+						}
 					}
 					rejection := toolhost.DatabaseStop(variant.kind, &shell.StatementError{Index: index, Err: cause}, result)
 					rejection.Data["database_discovery"] = "@db/hidden-label.db"
@@ -152,12 +160,17 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	return runDatabaseRedirects(ctx, s, h, cells, sum)
 }
 
+// listScansQuery is the read an unknown scan id recovers with.
+const listScansQuery = "SELECT scan_id, scanner, state FROM scan_runs ORDER BY started_at DESC LIMIT 20"
+
 type databaseStopCase struct {
 	kind              shell.ErrorKind
 	relation, command string
 	revoked, partial  bool
 	// required is the value a record read lacked.
 	required string
+	// coded is the code a record relation refused the read with.
+	coded policycode.Code
 	// fallback simulates a recovery projection that fell back to another root
 	// (Discovery set, Relation cleared).
 	fallback bool
@@ -172,6 +185,8 @@ func databaseStops() ([]databaseStopCase, error) {
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls"},
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls", revoked: true},
 		{kind: shell.UnknownObject, partial: true},
+		{kind: shell.RecordsCoded, coded: policycode.ScanNotFound, command: listScansQuery},
+		{kind: shell.RecordsCoded, coded: policycode.ScanNotFound, command: listScansQuery, revoked: true},
 	}
 	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownName, shell.AttachRefused, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded, shell.RecordsReadOnly, shell.RecordsCopyRefused} {
 		cases = append(cases, databaseStopCase{kind: kind})
