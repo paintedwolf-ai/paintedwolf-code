@@ -3,8 +3,6 @@ package assembly_test
 import (
 	"context"
 	"errors"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -60,11 +59,7 @@ func newContextQualEnv(t *testing.T) *contextQualEnv {
 	})
 	testutil.FailErr(t, "create worker", err)
 
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	moduleRoot := filepath.Join(filepath.Dir(file), "..", "..", "..")
+	moduleRoot := testpath.ModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: moduleRoot})
 	inj := prompts.NewInjectRenderer(pe)
 

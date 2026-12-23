@@ -65,7 +65,7 @@ func holdCompaction(t *testing.T, m *Service, sessionID string) func() {
 			return nil
 		})
 	}()
-	<-entered
+	testutil.FailErr(t, "hold compaction", testutil.WaitForStart(t, "manual pass", entered, done))
 	var once sync.Once
 	release := func() {
 		once.Do(func() {

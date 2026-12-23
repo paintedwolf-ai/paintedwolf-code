@@ -99,6 +99,41 @@ class ArchLintChangesTest(unittest.TestCase):
         again = arch_lint_changes.base_checks(self.repo, self.base, self.binary, POLICY, self.work)
         self.assertEqual(list(again), [("dead-func", "x/store.Old")])
 
+    def test_check_subprocesses_use_the_module_toolchain_with_modules_off(self):
+        toolchain = self.tmp / "module toolchain"
+        (toolchain / "bin").mkdir(parents=True)
+        self.executable("module toolchain/bin/go", '#!/bin/sh\necho module\n')
+        self.executable("go", """#!/bin/sh
+if [ "$GO111MODULE" = off ]; then
+    echo system
+elif [ "$PWD" = "$MODULE" ] && [ "$*" = "env GOROOT" ]; then
+    echo resolve >> "$PROBES"
+    echo "$TOOLCHAIN"
+else
+    exit 1
+fi
+""")
+        probes = self.tmp / "probes"
+        scope = change_report.Scope(self.base, "test base", ["lycaon/go.mod"])
+        env = {"PATH": str(self.tmp) + os.pathsep + os.environ["PATH"], "MODULE": str((self.repo / "lycaon").resolve()),
+               "TOOLCHAIN": str(toolchain), "PROBES": str(probes), "GOROOT": str(self.tmp / "old")}
+
+        def check(*args):
+            probe = 'GO111MODULE=off go version && echo "$GOROOT"'
+            self.assertEqual(subprocess.check_output(["sh", "-c", probe], text=True).splitlines(),
+                             ["module", str(toolchain)])
+            return "checked", [], False
+
+        with mock.patch.dict(os.environ, env), mock.patch.object(arch_lint_changes, "ROOT", self.repo), \
+                mock.patch.object(change_report, "resolve", return_value=scope), mock.patch.object(change_report, "emit"), \
+                mock.patch.object(arch_lint_changes, "build"), mock.patch.object(arch_lint_changes, "golangci_lint"), \
+                mock.patch.object(arch_lint_changes, "changes", side_effect=check) as run_check:
+            self.assertEqual(arch_lint_changes.main([]), 0)
+            run_check.assert_called_once()
+            self.assertEqual(os.environ["PATH"], env["PATH"])
+            self.assertEqual(os.environ["GOROOT"], env["GOROOT"])
+        self.assertEqual(probes.read_text().splitlines(), ["resolve"])
+
     def test_a_change_without_go_runs_only_cross_language_checks(self):
         self.write_findings({
             "reach": [finding("dead-func", "x/store.New")],
@@ -249,6 +284,45 @@ Path(os.environ["TEST_BUN_INSTALL"]).write_text(json.dumps([sys.argv[1:], Path("
                 self.assertEqual(arch_lint_changes.main([]), 1)
                 self.assertEqual(arch_lint_changes.main(["--den"]), 0)
                 self.assertEqual(arch_lint_changes.main(["--all"]), 0)
+
+    def test_go_checks_and_unparam_scope_cgo_cflags_per_tree(self):
+        probe_arch = self.executable("probe-arch-lint", """#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[0] in ("reach", "vet"):
+    go_dir = args[args.index("-dir") + 1]
+    with open(os.path.join(go_dir, f"cgo-{args[0]}.txt"), "w") as out:
+        out.write(os.environ.get("CGO_CFLAGS", ""))
+print("[]")
+""")
+        probe_linter = self.executable("probe-linter", """#!/usr/bin/env python3
+import os
+with open("cgo-unparam.txt", "w") as out:
+    out.write(os.environ.get("CGO_CFLAGS", ""))
+print("{}")
+""")
+        arch_lint_changes.checks(probe_arch, self.repo, POLICY, go=True, den=False, refs=False)
+        arch_lint_changes.unparam(self.repo, self.base, probe_linter, ["./internal/store"])
+        reach_cflags = (self.repo / "lycaon" / "cgo-reach.txt").read_text()
+        vet_cflags = (self.repo / "lycaon" / "cgo-vet.txt").read_text()
+        unparam_cflags = (self.repo / "lycaon" / "cgo-unparam.txt").read_text()
+        self.assertIn("-DPW_GO_ANALYSIS_DIR=", reach_cflags)
+        self.assertEqual(reach_cflags, vet_cflags)
+        self.assertEqual(reach_cflags, unparam_cflags)
+
+        seen_base = []
+        real_run = arch_lint_changes.run
+
+        def capture_base(args, cwd=None, env=None):
+            if args and str(args[0]) == str(probe_arch) and args[1] == "reach":
+                seen_base.append(env["CGO_CFLAGS"])
+            return real_run(args, cwd=cwd, env=env)
+
+        with mock.patch.object(arch_lint_changes, "run", side_effect=capture_base):
+            arch_lint_changes.base_checks(self.repo, self.base, probe_arch, POLICY, self.work, go=True, den=False, refs=False)
+        self.assertEqual(len(seen_base), 1)
+        self.assertIn("-DPW_GO_ANALYSIS_DIR=", seen_base[0])
+        self.assertNotEqual(seen_base[0], reach_cflags)
 
     def test_main_needs_a_base(self):
         with mock.patch.object(arch_lint_changes, "build", return_value=self.binary), \

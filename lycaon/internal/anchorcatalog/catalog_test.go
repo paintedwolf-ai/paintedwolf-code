@@ -3,22 +3,18 @@ package anchorcatalog_test
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/processfixture"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 func catalogPath(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	modRoot := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	modRoot := testpath.ModuleRoot()
 	return filepath.Join(modRoot, "config", "packs", "painted-wolf", "platform", "host", "anchors", "catalog.yaml")
 }
 

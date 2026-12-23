@@ -2,18 +2,14 @@ package configlayout_test
 
 import (
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 func TestFindModuleRootFromModuleDir(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	root := testpath.ModuleRoot()
 	t.Chdir(root)
 	got := configlayout.FindModuleRoot()
 	if !filepath.IsAbs(got) {
@@ -25,22 +21,15 @@ func TestFindModuleRootFromModuleDir(t *testing.T) {
 }
 
 func TestFindModuleRootFromNestedDir(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	file := testpath.CallerFile()
+	root := testpath.ModuleRoot()
 	if got := configlayout.FindModuleRootFrom(filepath.Dir(file)); got != root {
 		t.Fatalf("FindModuleRootFrom(internal/configlayout) = %q, want %q", got, root)
 	}
 }
 
 func TestIsModuleRoot(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	root := testpath.ModuleRoot()
 	if !configlayout.IsModuleRoot(root) {
 		t.Fatalf("IsModuleRoot(%q) = false, want true", root)
 	}
@@ -59,11 +48,7 @@ func TestIsModuleRoot(t *testing.T) {
 
 // Repository-root launches resolve the adjacent module directory.
 func TestFindModuleRootFromRepositoryRootIsAbsolute(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	moduleDir := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	moduleDir := testpath.ModuleRoot()
 	t.Chdir(filepath.Dir(moduleDir))
 
 	root := configlayout.FindModuleRoot()

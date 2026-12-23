@@ -175,7 +175,10 @@ jobs:
           if-no-files-found: error
 
       - name: Warm release compiler inputs
-        if: steps.state.outputs.prepare == 'true' && (runner.os == 'macOS' && (steps.release.outputs.cache-hit != 'true' || steps.setup.outputs.go-cache-hit != 'true'))
+        if: >-
+          steps.state.outputs.prepare == 'true' &&
+          ((runner.os == 'macOS' && (steps.release.outputs.cache-hit != 'true' || steps.setup.outputs.go-cache-hit != 'true')) ||
+           (runner.os == 'Linux' && steps.setup.outputs.go-cache-hit != 'true'))
         run: ./task setup-dev -- --release-cache
 
       - name: Publish prepared release compiler cache

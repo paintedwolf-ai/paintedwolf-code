@@ -2,10 +2,14 @@
 from fnmatch import fnmatchcase
 import hashlib
 import json
+from pathlib import Path
 import re
 
 PREFIX = 'automation/queue-batch-'
-HOLD = 'no-combine'
+# Read the same JSON array the job uses before allocating a runner.
+WORKFLOW = Path(__file__).resolve().parents[3] / '.github/workflows/queue-batching.yml'
+_LABELS, = re.findall(r"contains\(fromJSON\('([^']+)'\), github\.event\.label\.name\)", WORKFLOW.read_text())
+HOLDS = frozenset(json.loads(_LABELS))
 MARKER = '\n<!-- queue-batch-v1\n'
 
 
@@ -30,7 +34,7 @@ def identity(base, sources):
 
 
 def held(pull, files, policy):
-    return (HOLD in pull.get('labels', [])
+    return (not HOLDS.isdisjoint(pull.get('labels', []))
             or any(fnmatchcase(pull['headRefName'], pattern) for pattern in policy['held_branches'])
             or any(path.startswith('.github/workflows/') for path in files)
             or any(fnmatchcase(path, pattern) for path in files for pattern in policy['held_paths']))
