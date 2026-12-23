@@ -10614,7 +10614,7 @@ export interface components {
             max_iterations?: number | null;
             /** @description Iteration cap for coordinator overlay promote surface. */
             overlay_promote_max_iterations?: number | null;
-            /** @description Tool results larger than this are truncated before LLM history append. 0 uses the derived ceiling. A larger value is saved, but the ceiling still applies. */
+            /** @description Tool results larger than this are truncated before LLM history append. 0 uses the derived ceiling. A larger value is saved, but the ceiling still applies, and a smaller one is applied as 4096. */
             max_tool_result_bytes?: number | null;
             /** @description When true (default), host may auto-prompt coordinator after worker legs. */
             coordinator_loop?: boolean | null;
@@ -10647,7 +10647,7 @@ export interface components {
             max_iterations: number;
             /** @description Iteration cap for coordinator overlay promote surface. */
             overlay_promote_max_iterations: number;
-            /** @description Effective size above which tool results are truncated before LLM history append. The saved preference capped at the scope's derived ceiling; the ceiling itself when the preference is 0 or unset. */
+            /** @description Effective size above which tool results are truncated before LLM history append. The saved preference capped at the scope's derived ceiling; the ceiling itself when the preference is 0 or unset. Never below 4096. */
             max_tool_result_bytes: number;
             /** @description When true (default), host may auto-prompt coordinator after worker legs. */
             coordinator_loop?: boolean;

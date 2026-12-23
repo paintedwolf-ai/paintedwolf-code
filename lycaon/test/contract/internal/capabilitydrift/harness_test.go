@@ -104,7 +104,7 @@ func runTurn(t *testing.T, tr turn) turnResult {
 			return policycode.Resolve(id)
 		}},
 		Projection: promptloop.ProjectionDeps{
-			AppendMessages:              func(context.Context, string, ...api.Message) error { return nil },
+			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 			AppendSettledResult: func(_ context.Context, _ string, msg api.Message, settle func(*sql.Tx) error) (api.Message, error) {
 				return msg, settle(nil)
 			},

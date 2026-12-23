@@ -58,7 +58,7 @@ func (m *Projection) Build() promptloop.ProjectionDeps {
 			}
 			return stored, recordReview(ctx, sessionID, stored)
 		},
-		Streams:                 m.Transcript.Streams,
+		Streams: m.Transcript.Streams,
 	}
 	deps.OnToolReject = func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts) {
 		if m != nil && m.Stash != nil {
