@@ -101,8 +101,11 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 func (r *Registry) recordSettled(ctx context.Context, proc *Process) {
 	r.jobs.mu.Lock()
 	end := processruns.Exited(proc.exitCode == 0 && proc.failure == nil)
+	failure := ""
 	if proc.reason != TerminationExited {
 		end = processruns.Stopped(proc.reason.RunReason())
+	} else {
+		end.Reason, failure = exitReason(proc.programStopCode, proc.failure)
 	}
 	if code := proc.exitCode; code >= 0 {
 		end.ExitCode = &code
@@ -111,7 +114,27 @@ func (r *Registry) recordSettled(ctx context.Context, proc *Process) {
 	refusals := proc.confinementLocked().Refusals()
 	end.Refusals = len(refusals.Refusals) + refusals.Omitted
 	r.jobs.mu.Unlock()
+	if failure != "" {
+		end.Failure = r.Output.ScreenCommand(ctx, processCaptureScope(proc), failure)
+	}
 	r.recordEnd(ctx, proc, end)
+}
+
+// exitReason is what an exit status does not say about a run that ended by
+// itself.
+func exitReason(stopCode string, failure *hostcmd.ExecFailure) (processruns.Reason, string) {
+	reason, detail := processruns.Reason(stopCode), ""
+	if failure == nil {
+		return reason, detail
+	}
+	if reason == "" {
+		reason = map[hostcmd.ExecFailureKind]processruns.Reason{
+			hostcmd.ExecFailureRedirectCommit: processruns.ReasonRedirectCommit,
+			hostcmd.ExecFailureStageLaunch:    processruns.ReasonStageLaunch,
+			hostcmd.ExecFailureRun:            processruns.ReasonRunFailed,
+		}[failure.Kind]
+	}
+	return reason, failure.Detail
 }
 
 func (r *Registry) recordEnd(ctx context.Context, proc *Process, end processruns.End) {
@@ -144,7 +167,7 @@ func (r TerminationReason) RunReason() processruns.Reason {
 	return ""
 }
 
-// ScreenCommand returns a run's command line as it may be stored and shown.
+// ScreenCommand returns the text of a run record as it may be stored and shown.
 func (r *Output) ScreenCommand(ctx context.Context, scope captureprojection.Scope, command string) string {
 	screened, err := r.ProjectCapturedText(ctx, scope.ProjectID, scope.RootSessionID, scope.SessionID, "capture.process.command", command)
 	if err != nil {

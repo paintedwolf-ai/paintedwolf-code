@@ -1345,6 +1345,7 @@ type ProcessRuns struct {
 	Outcome     sql.NullString `json:"outcome"`
 	SubState    sql.NullString `json:"sub_state"`
 	Reason      sql.NullString `json:"reason"`
+	Failure     sql.NullString `json:"failure"`
 	ExitCode    sql.NullInt64  `json:"exit_code"`
 	Signal      sql.NullString `json:"signal"`
 	Refusals    int64          `json:"refusals"`

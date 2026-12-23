@@ -3,17 +3,21 @@ package bgprocess_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/processruns"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -223,5 +227,59 @@ func TestFailedStartsLeaveATypedRecordOrNoHandle(t *testing.T) {
 				t.Fatalf("start = %q, %v; want no handle and no job", handle, err)
 			}
 		})
+	}
+}
+
+// A run that ends by itself records what its exit status leaves out: the stop
+// policy's code before the error's own kind, and the screened error text.
+func TestEndedRunsRecordWhatTheirExitStatusLeavesOut(t *testing.T) {
+	const secret = "private-failure-value-7315"
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{Secret: secret, RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle,
+			Source: secretmatch.SourceRememberedMatch, NonDisclosable: true}}
+	})
+	for _, failure := range []struct {
+		err  error
+		want processruns.Reason
+	}{
+		{nil, ""},
+		{exec.ErrRedirectCommit, processruns.ReasonRedirectCommit},
+		{exec.ErrStageNotLaunched, processruns.ReasonStageLaunch},
+		{errors.New("broken pipe"), processruns.ReasonRunFailed},
+	} {
+		for _, stopCode := range []string{"", "COMMAND_STOPPED"} {
+			t.Run(fmt.Sprintf("%v/%s", failure.err, stopCode), func(t *testing.T) {
+				ledger, registry := newRunLedger(t)
+				registry.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
+				handle, err := registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+					SessionID: runSession, CommandLine: "make",
+					Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
+						result := bgprocess.ProgramJobResult{ProgramStop: bgprocess.ProgramStop{Code: stopCode}}
+						if failure.err == nil {
+							return result, nil
+						}
+						return result, fmt.Errorf("write %s: %w", secret, failure.err)
+					},
+				})
+				testutil.FailErr(t, "start job", err)
+				_, _, err = registry.Lifecycle.Wait(t.Context(), runSession, handle)
+				testutil.FailErr(t, "await job", err)
+				ledger.mu.Lock()
+				defer ledger.mu.Unlock()
+				want := failure.want
+				if stopCode != "" {
+					want = processruns.Reason(stopCode)
+				}
+				end := ledger.ends[0]
+				if end.SubState != processruns.SubStateExited || end.Reason != want || (end.Outcome == processruns.OutcomeSucceeded) != (failure.err == nil) {
+					t.Fatalf("terminal record = %+v, want an exit for %q", end, want)
+				}
+				if (end.Failure == "") != (failure.err == nil) || strings.Contains(end.Failure, secret) ||
+					failure.err != nil && !strings.Contains(end.Failure, failure.err.Error()) {
+					t.Fatalf("recorded failure = %q", end.Failure)
+				}
+			})
+		}
 	}
 }
