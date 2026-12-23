@@ -53,20 +53,20 @@ func identityKeysRefuseEmptyParts(r *invariants.Run) {
 				ast.Inspect(fn, func(n ast.Node) bool {
 					switch e := n.(type) {
 					case *ast.CallExpr:
-						if tv, ok := pkg.Info.Types[e.Fun]; ok && tv.IsType() && isKey(tv.Type) && !r.Exempt(key) {
-							r.ReportAt(e.Pos(), "%s converts a value to the identity key type; build it with identitykey.Of", fn.Name.Name)
+						if tv, ok := pkg.Info.Types[e.Fun]; ok && tv.IsType() && isKey(tv.Type) {
+							r.ReportAt(e.Pos(), key, "%s converts a value to the identity key type; build it with identitykey.Of", fn.Name.Name)
 						}
 					case *ast.BasicLit, *ast.Ident, *ast.SelectorExpr:
 						expr := n.(ast.Expr)
 						if tv, ok := pkg.Info.Types[expr]; ok && tv.Value != nil && isKey(tv.Type) &&
-							tv.Value.Kind() == constant.String && constant.StringVal(tv.Value) != "" && !r.Exempt(key) {
-							r.ReportAt(expr.Pos(), "%s uses a constant identity key, which every principal would share", fn.Name.Name)
+							tv.Value.Kind() == constant.String && constant.StringVal(tv.Value) != "" {
+							r.ReportAt(expr.Pos(), key, "%s uses a constant identity key, which every principal would share", fn.Name.Name)
 						}
 					case *ast.AssignStmt:
 						if len(e.Rhs) == 1 && len(e.Lhs) == 2 {
 							if call, ok := ast.Unparen(e.Rhs[0]).(*ast.CallExpr); ok && typeutil.Callee(pkg.Info, call) == of {
-								if id, ok := e.Lhs[1].(*ast.Ident); ok && id.Name == "_" && !r.Exempt(key) {
-									r.ReportAt(e.Pos(), "%s discards identitykey.Of's refusal of an empty part", fn.Name.Name)
+								if id, ok := e.Lhs[1].(*ast.Ident); ok && id.Name == "_" {
+									r.ReportAt(e.Pos(), key, "%s discards identitykey.Of's refusal of an empty part", fn.Name.Name)
 								}
 							}
 						}

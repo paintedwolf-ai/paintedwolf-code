@@ -9,8 +9,12 @@ import (
 )
 
 var citationSurfaceTree = map[string]string{
-	"lycaon/internal/evidence/resolve.go": "package evidence\n\nfunc Resolve() {}\nfunc ResolveObservation() {}\n",
-	"lycaon/internal/citationmd/parse.go": "package citationmd\n\nfunc Parse() {}\n",
+	"lycaon/internal/citationmd/present.go":         "package citationmd\nfunc PlainLabel() { Parse() }\n",
+	"lycaon/internal/guidance/closeout_read.go":     "package guidance\nimport \"github.com/lycaon/lycaon/internal/citationmd\"\nfunc read() { citationmd.Parse() }\n",
+	"lycaon/internal/guidance/mid_turn_note.go":     "package guidance\nimport \"github.com/lycaon/lycaon/internal/citationmd\"\nfunc midTurn() { citationmd.Parse() }\n",
+	"lycaon/internal/guidance/finding_grounding.go": "package guidance\nimport \"github.com/lycaon/lycaon/internal/evidence\"\nfunc finding() { evidence.Resolve() }\n",
+	"lycaon/internal/evidence/resolve.go":           "package evidence\n\nfunc Resolve() {}\nfunc ResolveObservation() {}\n",
+	"lycaon/internal/citationmd/parse.go":           "package citationmd\n\nfunc Parse() {}\n",
 	"lycaon/internal/guidance/evaluate_worker_citations.go": "package guidance\n\n" +
 		"import \"github.com/lycaon/lycaon/internal/evidence\"\n\n" +
 		"func eval() { evidence.Resolve(); evidence.ResolveObservation() }\n",
@@ -103,7 +107,11 @@ func TestCitationSurfacesInvariantFailClosed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule), tc.want, 1)
+			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
+			invariantstest.Expect(t, result, tc.want, 1)
+			if name == "seeded violation Resolve" {
+				invariantstest.ExpectSite(t, result.Violations, "internal/unregistered/surface.go", 5, "internal/unregistered/surface.go")
+			}
 		})
 	}
 }

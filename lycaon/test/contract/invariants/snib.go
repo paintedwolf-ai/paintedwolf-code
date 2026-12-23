@@ -21,39 +21,28 @@ var Source = []string{"internal", "cmd", "pkg"}
 
 // Type aliases re-exported from github.com/paintedwolf-ai/snib.
 type (
-	Family           = snib.Family
-	Invariant        = snib.Invariant
-	Anchor           = snib.Anchor
-	Exemption        = snib.Exemption
-	Result           = snib.Result
-	Finding          = snib.Finding
-	Run              = snib.Run
-	Corpus           = snib.Corpus
-	Stats            = snib.Stats
-	GoCorpus         = snib.GoCorpus
-	GoFile           = snib.GoFile
-	Declaration      = snib.Declaration
-	Program          = snib.Program
-	TypedPackage     = snib.TypedPackage
-	Entry            = snib.Entry
-	GitEntry         = snib.GitEntry
-	TreeFile         = snib.TreeFile
-	Resolution       = snib.Resolution
-	ResolutionKind   = snib.ResolutionKind
-	NotRefKind       = snib.NotRefKind
-	UnresolvedReason = snib.UnresolvedReason
-	ObjectKind       = snib.ObjectKind
-	Identity         = snib.Identity
-	FileCoverage     = snib.FileCoverage
-	RefUse           = snib.RefUse
-	Reference        = snib.Reference
+	Family       = snib.Family
+	Invariant    = snib.Invariant
+	Anchor       = snib.Anchor
+	Exemption    = snib.Exemption
+	Result       = snib.Result
+	Finding      = snib.Finding
+	Run          = snib.Run
+	Corpus       = snib.Corpus
+	GoCorpus     = snib.GoCorpus
+	GoFile       = snib.GoFile
+	Program      = snib.Program
+	TypedPackage = snib.TypedPackage
+	TreeFile     = snib.TreeFile
+	Identity     = snib.Identity
+	Reference    = snib.Reference
 )
 
-// RefUse values re-exported from snib.
-const (
-	RefCall  = snib.RefCall
-	RefValue = snib.RefValue
-)
+// RefCall identifies a direct call.
+const RefCall = snib.RefCall
+
+// StringConstant identifies a resolved constant string.
+const StringConstant = snib.StringConstant
 
 // ObjectKind values re-exported from snib.
 const (
@@ -62,28 +51,30 @@ const (
 
 // Core evaluation, anchor, and AST helpers re-exported from snib.
 var (
-	Evaluate     = snib.Evaluate
-	AnchorFunc   = snib.AnchorFunc
-	File         = snib.File
-	Dir          = snib.Dir
-	GoPath       = snib.GoPath
-	Package      = snib.Package
-	Decl         = snib.Decl
-	Func         = snib.Func
-	Named        = snib.Named
-	Production   = snib.Production
-	Tests        = snib.Tests
-	AnyGo        = snib.AnyGo
-	Under        = snib.Under
-	FuncName     = snib.FuncName
-	StringLit    = snib.StringLit
-	StringLits   = snib.StringLits
-	SelectorName = snib.SelectorName
-	CalleeName   = snib.CalleeName
-	CallExprs    = snib.CallExprs
-	ReceiverType = snib.ReceiverType
-	TypeName     = snib.TypeName
-	IdentityOf   = snib.IdentityOf
+	AcceptUse     = snib.AcceptUse
+	ReportUse     = snib.ReportUse
+	Evaluate      = snib.Evaluate
+	AnchorFunc    = snib.AnchorFunc
+	File          = snib.File
+	Dir           = snib.Dir
+	GoPath        = snib.GoPath
+	Package       = snib.Package
+	Decl          = snib.Decl
+	Func          = snib.Func
+	Named         = snib.Named
+	Production    = snib.Production
+	Tests         = snib.Tests
+	AnyGo         = snib.AnyGo
+	Under         = snib.Under
+	FuncName      = snib.FuncName
+	LiteralString = snib.LiteralString
+	StringLits    = snib.StringLits
+	SelectorName  = snib.SelectorName
+	CalleeName    = snib.CalleeName
+	CallExprs     = snib.CallExprs
+	ReceiverType  = snib.ReceiverType
+	TypeName      = snib.TypeName
+	IdentityOf    = snib.IdentityOf
 )
 
 // Part memoizes a derived input on c under name.

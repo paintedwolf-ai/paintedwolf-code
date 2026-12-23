@@ -3,6 +3,7 @@ package sqlschema
 import (
 	"go/ast"
 	"go/token"
+	"go/types"
 	"regexp"
 	"strings"
 
@@ -10,11 +11,11 @@ import (
 )
 
 var queryRules = []invariants.Invariant{
-	{Name: "production-go-does-not-return-err-no-rows", Anchors: []invariants.Anchor{noRowsDoor}, Check: doesNotReturnErrNoRows},
-	{Name: "err-no-rows-is-matched-with-errors-is", Anchors: []invariants.Anchor{noRowsDoor}, Check: errNoRowsMatchedWithErrorsIs},
-	{Name: "production-sql-uses-context-apis", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: productionSQLUsesContextAPIs},
-	{Name: "no-sql-string-interpolation", Anchors: []invariants.Anchor{invariants.Func("internal/db", "INPlaceholders")}, Check: noSQLStringInterpolation},
-	{Name: "store-layer-has-no-hand-written-sql", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: storeLayerHasNoHandWrittenSQL},
+	{Name: "production-go-does-not-return-err-no-rows", Claim: "Stores translate sql.ErrNoRows before returning to callers.", Anchors: []invariants.Anchor{noRowsDoor}, Check: doesNotReturnErrNoRows},
+	{Name: "err-no-rows-is-matched-with-errors-is", Claim: "Code matches sql.ErrNoRows through a wrapper-aware check.", Anchors: []invariants.Anchor{noRowsDoor}, Check: errNoRowsMatchedWithErrorsIs},
+	{Name: "production-sql-uses-context-apis", Claim: "Database query and execution calls carry request context.", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: productionSQLUsesContextAPIs},
+	{Name: "no-sql-string-interpolation", Claim: "SQL parameters use placeholders instead of format interpolation.", Anchors: []invariants.Anchor{invariants.Func("internal/db", "INPlaceholders")}, Check: noSQLStringInterpolation},
+	{Name: "store-layer-has-no-hand-written-sql", Claim: "Store packages access SQL through generated query methods.", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: storeLayerHasNoHandWrittenSQL},
 }
 
 var noRowsDoor = invariants.Func("internal/db", "IsNoRows")
@@ -38,7 +39,7 @@ func doesNotReturnErrNoRows(r *invariants.Run) {
 			}
 			for _, res := range ret.Results {
 				if isErrNoRows(r, f, res, errNoRows) {
-					r.ReportAt(res.Pos(), "returns sql.ErrNoRows; map it to a typed domain error or (nil, nil)")
+					r.ReportAt(res.Pos(), f.Site(res.Pos()), "returns sql.ErrNoRows; map it to a typed domain error or (nil, nil)")
 				}
 			}
 			return true
@@ -61,7 +62,7 @@ func errNoRowsMatchedWithErrorsIs(r *invariants.Run) {
 			}
 			for _, side := range []ast.Expr{bin.X, bin.Y} {
 				if isErrNoRows(r, f, side, errNoRows) {
-					r.ReportAt(bin.Pos(), "compares with sql.ErrNoRows; use errors.Is(err, sql.ErrNoRows) or db.IsNoRows(err)")
+					r.ReportAt(bin.Pos(), f.Site(bin.Pos()), "compares with sql.ErrNoRows; use errors.Is(err, sql.ErrNoRows) or db.IsNoRows(err)")
 				}
 			}
 			return true
@@ -79,27 +80,48 @@ func isErrNoRows(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, target 
 	return matched
 }
 
-// Request-path SQL passes its context: a literal SQL string goes to
-// ExecContext, QueryContext or QueryRowContext.
+// DB and Tx take query text. A prepared Stmt takes only bound values.
+func sqlCalls(context bool) []invariants.Identity {
+	const db = "github.com/lycaon/lycaon/internal/db"
+	var targets []invariants.Identity
+	for _, name := range []string{"Exec", "Query", "QueryRow"} {
+		if context {
+			name += "Context"
+			for _, recv := range []string{"DBTX", "Store"} {
+				targets = append(targets, invariants.Identity{Pkg: db, Recv: recv, Name: name})
+			}
+			targets = append(targets, invariants.Identity{Pkg: "database/sql", Recv: "Conn", Name: name})
+		}
+		for _, recv := range []string{"DB", "Tx"} {
+			targets = append(targets, invariants.Identity{Pkg: "database/sql", Recv: recv, Name: name})
+		}
+	}
+	return targets
+}
+
+// A method expression takes the receiver as an extra first argument.
+func sqlArgument(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr, index int) ast.Expr {
+	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+		if pkg := r.Types().Packages[f.Pkg]; pkg != nil {
+			if method := pkg.Info.Selections[sel]; method != nil && method.Kind() == types.MethodExpr {
+				index++
+			}
+		}
+	}
+	return r.Argument(call, index)
+}
+
+// Request-path SQL always carries context, including queries assembled at
+// runtime. Interpolation is a separate finding at the formatter.
 func productionSQLUsesContextAPIs(r *invariants.Run) {
+	targets := sqlCalls(false)
 	for _, f := range production(r) {
-		invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || len(call.Args) == 0 {
-				return
+		r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a method value does not execute a query"), func(call *ast.CallExpr, id invariants.Identity) {
+			message := "use " + id.Name + "Context(ctx, …) instead of " + id.Name
+			if _, status := r.StringValue(f, sqlArgument(r, f, call, 0), invariants.ReportUse(message)); status == invariants.StringConstant {
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s", message)
 			}
-			switch sel.Sel.Name {
-			case "Exec", "Query", "QueryRow":
-			default:
-				return
-			}
-			if res := r.ResolveCall(f, call); res.IsResolved() && res.Object.Pkg == "syscall" {
-				return
-			}
-			if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				r.ReportAt(call.Pos(), "use %sContext(ctx, …) instead of %s", sel.Sel.Name, sel.Sel.Name)
-			}
-		})
+		}, targets...)
 	}
 }
 
@@ -111,16 +133,10 @@ var sqlInFormat = regexp.MustCompile(`(?i)(select\s|insert\s+into|update\s|delet
 func noSQLStringInterpolation(r *invariants.Run) {
 	sprintf := invariants.Identity{Pkg: "fmt", Name: "Sprintf"}
 	for _, f := range production(r) {
-		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-			if ref.Use != invariants.RefCall {
-				return
-			}
-			call := ref.Node.(*ast.CallExpr)
-			if len(call.Args) == 0 {
-				return
-			}
-			if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING && sqlInFormat.MatchString(lit.Value) {
-				r.ReportAt(call.Pos(), "fmt.Sprintf builds SQL; bind values with ? placeholders (db.INPlaceholders for IN lists)")
+		r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a formatter value supplies no SQL"), func(call *ast.CallExpr, _ invariants.Identity) {
+			format, status := r.StringValue(f, r.Argument(call, 0), invariants.AcceptUse("a runtime format cannot be identified as SQL"))
+			if status == invariants.StringConstant && sqlInFormat.MatchString(format) {
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "fmt.Sprintf builds SQL, bind values with ? placeholders (db.INPlaceholders for IN lists)")
 			}
 		}, sprintf)
 	}
@@ -140,24 +156,13 @@ var storePackages = []string{
 
 // A store package passes generated query identifiers, never inline SQL.
 func storeLayerHasNoHandWrittenSQL(r *invariants.Run) {
+	targets := sqlCalls(true)
 	for _, f := range r.GoFiles(invariants.Production, storePackages...) {
-		invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || len(call.Args) == 0 {
-				return
+		r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a method value contains no query"), func(call *ast.CallExpr, _ invariants.Identity) {
+			query := sqlArgument(r, f, call, 1)
+			if _, status := r.StringValue(f, query, invariants.AcceptUse("runtime query selection does not itself declare fixed SQL")); status == invariants.StringConstant {
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "inline SQL in a store package, add the query to internal/db/queries and call the generated method")
 			}
-			switch sel.Sel.Name {
-			case "ExecContext", "QueryContext", "QueryRowContext":
-			default:
-				return
-			}
-			query := call.Args[len(call.Args)-1]
-			if len(call.Args) >= 2 {
-				query = call.Args[1]
-			}
-			if lit, ok := query.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				r.ReportAt(call.Pos(), "inline SQL in a store package; add the query to internal/db/queries and call the generated method")
-			}
-		})
+		}, targets...)
 	}
 }

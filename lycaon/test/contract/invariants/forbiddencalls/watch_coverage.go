@@ -1,205 +1,226 @@
 package forbiddencalls
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"golang.org/x/tools/go/types/typeutil"
+)
+
+const (
+	internalPath   = "github.com/lycaon/lycaon/internal/"
+	repochangePath = internalPath + "repochange"
 )
 
 var watchCoverage = []invariants.Invariant{{
 	// A truncated watch stops the epoch moving without reporting it, so epoch
 	// equality is trusted only after consulting repochange.Coverage or
-	// DirWatched at the grain of the claim. Credential-stream epochs are
-	// trusted only with credential watch coverage: a call to
-	// CredentialCoverage or a read of a CredentialWatchCoverage value.
-	Name: "epoch-fast-paths-consult-watch-coverage",
+	// DirWatched at the grain of the claim.
+	Name:  "epoch-fast-paths-consult-watch-coverage",
+	Claim: "A truncated watch can miss changes, so code that compares worktree generations or inventory tokens must reach a watch coverage check.",
 	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/repochange", "Epoch"),
 		invariants.Func("internal/repochange", "EpochCurrent"),
+		invariants.Func("internal/repochange", "Coverage"),
+		invariants.Func("internal/repochange", "DirWatched"),
+	},
+	Exempt: epochTrustExemptions,
+	Check: func(r *invariants.Run) {
+		for _, fn := range epochFuncs(r) {
+			if fn.worktree.trusts.IsValid() && !fn.worktree.covered {
+				r.ReportAt(fn.worktree.trusts, fn.key, "%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key)
+			}
+		}
+	},
+}, {
+	// The credential stream has its own watcher, so worktree coverage says
+	// nothing about it. Reading a sampled CredentialWatchCoverage counts.
+	Name:  "credential-epochs-consult-credential-coverage",
+	Claim: "The credential stream has its own watcher, so code that trusts a credential epoch must reach a credential coverage check; worktree coverage does not count.",
+	Anchors: []invariants.Anchor{
 		invariants.Func("internal/repochange", "CredentialEpochCurrentByKey"),
 		invariants.Func("internal/repochange", "CurrentCredentialEpochByKey"),
 		invariants.Func("internal/repochange", "CredentialCoverage"),
 		invariants.Decl("internal/repochange", "CredentialWatchCoverage"),
 	},
-	Exempt: epochTrustExemptions,
+	Exempt: []invariants.Exemption{
+		{Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrentByKey", Reason: "the pre-resolved-key credential-stream primitive itself; coverage is a separate question its callers ask"},
+	},
 	Check: func(r *invariants.Run) {
-		repochangePkg := r.Go().Pkg("internal/repochange")
-		prog := r.Types()
-		typedByRel := map[string]*invariants.TypedPackage{}
-		typedSyntaxByRel := map[string]*ast.File{}
-		for _, pkg := range prog.Packages {
-			for i, f := range pkg.Files {
-				typedByRel[f.Rel] = pkg
-				if i < len(pkg.Syntax()) {
-					typedSyntaxByRel[f.Rel] = pkg.Syntax()[i]
-				}
-			}
-		}
-		var funcs []*epochFunc
-		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
-			if isDoorTestSupport(f) {
+		consumers := 0
+		for _, fn := range epochFuncs(r) {
+			if !fn.credential.trusts.IsValid() {
 				continue
 			}
-			if pkg, ok := typedByRel[f.Rel]; ok {
-				if syntax := typedSyntaxByRel[f.Rel]; syntax != nil {
-					for _, decl := range syntax.Decls {
-						if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
-							funcs = append(funcs, inspectTypedEpochFunc(f, pkg.Info, repochangePkg, fn))
-						}
-					}
-					continue
-				}
+			if fn.id.Pkg != repochangePath {
+				consumers++
 			}
-			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectFallbackEpochFunc(r, f, repochangePkg, fn)) })
+			if !fn.credential.covered {
+				r.ReportAt(fn.credential.trusts, fn.key, "%s trusts credential epoch equality without credential watch coverage", fn.key)
+			}
 		}
-		violations, credentialGoverned := checkWatchCoverageFuncs(funcs, r.Exempt)
-		r.Expect(credentialGoverned, "production functions that read credential-stream epochs")
-		for _, violation := range violations {
-			r.Report("%s", violation)
-		}
+		r.Expect(consumers, "functions outside repochange that read credential epochs")
 	},
 }}
 
-// checkWatchCoverageFuncs checks catalog and credential epoch trust separately;
-// credential exemptions carry a "#credential" key suffix. credentialGoverned
-// counts the unexempted functions that read credential-stream epochs.
-func checkWatchCoverageFuncs(funcs []*epochFunc, exempt func(string) bool) (violations []string, credentialGoverned int) {
-	consultsCatalog, consultsCred := coverageConsultingFuncs(funcs)
-	for _, fn := range funcs {
-		if fn.comparesCredEpochs && !exempt(fn.key+"#credential") {
-			credentialGoverned++
-			if !consultsCred[fn] {
-				violations = append(violations, fmt.Sprintf("%s trusts credential epoch equality without credential watch coverage", fn.key))
-			}
-		}
-		if fn.comparesEpochs && !exempt(fn.key) && !consultsCatalog[fn] {
-			violations = append(violations, fmt.Sprintf("%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key))
-		}
-	}
-	return violations, credentialGoverned
-}
-
-type epochCall struct {
-	obj          *types.Func // exact type-checked callee when available
-	name         string      // fallback callee name for non-host build-tagged files
-	pkgPath      string      // fallback resolved package path
-	selfReceiver string      // fallback receiver type name when calling through the enclosing method's own receiver ident
+// epochTrust records where a function relies on one watch stream's epoch and
+// whether it can reach that stream's coverage check.
+type epochTrust struct {
+	trusts  token.Pos
+	covered bool
 }
 
 type epochFunc struct {
-	key                string // repo-relative file:FuncName
-	name               string // function name alone
-	pkgPath            string // full import path of declaring package
-	recvType           string // receiver type name for methods, "" for functions
-	obj                *types.Func
-	comparesEpochs     bool
-	comparesCredEpochs bool
-	consultsCatalog    bool
-	consultsCred       bool
-	calls              []epochCall
+	key        string
+	id         invariants.Identity
+	worktree   epochTrust
+	credential epochTrust
+	calls      []invariants.Identity
 }
 
-// classifyRepochangeCall records a repochange callee that compares or
-// consults watch epochs. It reports false for every other callee.
-func (out *epochFunc) classifyRepochangeCall(name string) bool {
-	switch name {
-	case "EpochCurrent", "EpochCurrentByKey":
-		out.comparesEpochs = true
-	case "CredentialEpochCurrentByKey", "CurrentCredentialEpochByKey":
-		out.comparesCredEpochs = true
-	case "Coverage", "DirWatched":
-		out.consultsCatalog = true
-	case "CredentialCoverage":
-		out.consultsCred = true
-	default:
-		return false
-	}
-	return true
+// epochFuncs inspects every function that can reach the watch packages. Files
+// this host does not build are read from syntax.
+func epochFuncs(r *invariants.Run) []*epochFunc {
+	return invariants.RunPart(r, "epoch trusting functions", func(r *invariants.Run) ([]*epochFunc, error) {
+		epoch := r.TypedPackage("internal/repochange").Types.Scope().Lookup("Epoch")
+		if epoch == nil {
+			r.Fatalf("repochange.Epoch is unavailable on this platform")
+		}
+		var funcs []*epochFunc
+		reachable := map[*types.Package]bool{}
+		for _, pkg := range r.TypedPackages(invariants.Source...) {
+			relevant := hasWorktreeDependency(pkg.Types, reachable)
+			for _, f := range pkg.Files {
+				if relevant {
+					f.Funcs(func(fn *ast.FuncDecl) {
+						funcs = append(funcs, inspectEpochFunc(r, pkg.Info, f, fn, epoch.Type()))
+					})
+				}
+			}
+		}
+		built := builtFiles(r)
+		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
+			if !built[f.Rel] {
+				f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectUnbuiltEpochFunc(r, f, fn)) })
+			}
+		}
+		propagateWatchCoverage(funcs, func(fn *epochFunc) *bool { return &fn.worktree.covered })
+		propagateWatchCoverage(funcs, func(fn *epochFunc) *bool { return &fn.credential.covered })
+		return funcs, nil
+	})
 }
 
-func inspectTypedEpochFunc(f *invariants.GoFile, info *types.Info, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
-	obj, _ := info.Defs[fn.Name].(*types.Func)
-	out := &epochFunc{
-		key:      fmt.Sprintf("%s:%s", f.Rel, fn.Name.Name),
-		name:     fn.Name.Name,
-		pkgPath:  f.Pkg,
-		recvType: invariants.ReceiverType(fn),
-		obj:      obj,
+// builtFiles names the files in this host's typed program. The others belong to
+// another platform and are read from syntax.
+func builtFiles(r *invariants.Run) map[string]bool {
+	return invariants.RunPart(r, "files built on this host", func(r *invariants.Run) (map[string]bool, error) {
+		built := map[string]bool{}
+		for _, pkg := range r.TypedPackages(invariants.Source...) {
+			for _, f := range pkg.Files {
+				built[f.Rel] = true
+			}
+		}
+		return built, nil
+	})
+}
+
+// An epoch can arrive through another package's result type, even without
+// a direct import. Packages with no import path to either the epoch or its
+// stored inventory token cannot compare them or reach the watch methods.
+func hasWorktreeDependency(pkg *types.Package, memo map[*types.Package]bool) bool {
+	if result, seen := memo[pkg]; seen {
+		return result
 	}
-	epochVars := collectRepochangeEpochVars(info, fn.Body, repochangePkg)
+	if pkg.Path() == internalPath+"repochange" || pkg.Path() == internalPath+"db" || pkg.Path() == internalPath+"sourceledger" {
+		return true
+	}
+	memo[pkg] = false
+	for _, dep := range pkg.Imports() {
+		if hasWorktreeDependency(dep, memo) {
+			memo[pkg] = true
+			break
+		}
+	}
+	return memo[pkg]
+}
+
+// visitCall records what a call says about either watch stream.
+func (fn *epochFunc) visitCall(callee invariants.Identity, pos token.Pos) {
+	if callee.Pkg == repochangePath && callee.Recv == "" {
+		switch callee.Name {
+		case "EpochCurrent", "EpochCurrentByKey":
+			fn.worktree.trusts = pos
+			return
+		case "Coverage", "DirWatched":
+			fn.worktree.covered = true
+			return
+		case "CredentialEpochCurrentByKey", "CurrentCredentialEpochByKey":
+			fn.credential.trusts = pos
+			return
+		case "CredentialCoverage":
+			fn.credential.covered = true
+			return
+		}
+	}
+	fn.calls = append(fn.calls, callee)
+}
+
+func inspectEpochFunc(r *invariants.Run, info *types.Info, file *invariants.GoFile, fn *ast.FuncDecl, generation types.Type) *epochFunc {
+	id, _, _ := invariants.IdentityOf(info.Defs[fn.Name])
+	out := &epochFunc{key: file.Rel + ":" + invariants.FuncName(fn), id: id}
+	reader := generationReader{info: info, generation: generation}
+	reader.trackLocals(fn.Body)
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.Ident:
-			// Reading a sampled credential coverage value consults it.
-			if obj := info.Uses[node]; obj != nil && isRepochangeType(obj.Type(), repochangePkg, "CredentialWatchCoverage") {
-				out.consultsCred = true
+			if obj := info.Uses[node]; obj != nil && namedType(obj.Type(), repochangePath, "CredentialWatchCoverage") {
+				out.credential.covered = true
 			}
 		case *ast.BinaryExpr:
-			if (node.Op == token.EQL || node.Op == token.NEQ) &&
-				!isConstantEpochOperand(node.X) && !isConstantEpochOperand(node.Y) &&
-				(isRepochangeEpochExpr(info, node.X, repochangePkg, epochVars) || isRepochangeEpochExpr(info, node.Y, repochangePkg, epochVars)) {
-				out.comparesEpochs = true
+			if (node.Op == token.EQL || node.Op == token.NEQ) && reader.compares(r, file, node) {
+				out.worktree.trusts = node.Pos()
 			}
 		case *ast.CallExpr:
-			callee, _ := typeutil.Callee(info, node).(*types.Func)
-			if callee == nil {
-				return true
+			if res := r.ResolveCall(file, node); res.IsResolved() {
+				out.visitCall(res.Object, node.Pos())
 			}
-			if callee.Pkg() != nil && callee.Pkg().Path() == repochangePkg && out.classifyRepochangeCall(callee.Name()) {
-				return true
-			}
-			out.calls = append(out.calls, epochCall{obj: callee})
 		}
 		return true
 	})
 	return out
 }
 
-// inspectFallbackEpochFunc handles files excluded by host build constraints.
-// It resolves only direct package-qualified calls, same-package functions, and
-// calls through the enclosing method's own receiver identifier.
-func inspectFallbackEpochFunc(r *invariants.Run, f *invariants.GoFile, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
-	recvIdent := ""
-	if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
-		recvIdent = fn.Recv.List[0].Names[0].Name
-	}
+// inspectUnbuiltEpochFunc reads a file another platform builds. Without types
+// an epoch is recognized by name, and only package functions and methods on
+// the enclosing receiver are followed.
+func inspectUnbuiltEpochFunc(r *invariants.Run, f *invariants.GoFile, fn *ast.FuncDecl) *epochFunc {
+	recv := invariants.ReceiverType(fn)
 	out := &epochFunc{
-		key:      fmt.Sprintf("%s:%s", f.Rel, fn.Name.Name),
-		name:     fn.Name.Name,
-		pkgPath:  f.Pkg,
-		recvType: invariants.ReceiverType(fn),
+		key: f.Rel + ":" + invariants.FuncName(fn),
+		id:  invariants.Identity{Pkg: f.Pkg, Recv: recv, Name: fn.Name.Name},
+	}
+	recvName := ""
+	if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
+		recvName = fn.Recv.List[0].Names[0].Name
 	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.BinaryExpr:
 			if (node.Op == token.EQL || node.Op == token.NEQ) &&
-				!isConstantEpochOperand(node.X) && !isConstantEpochOperand(node.Y) &&
-				(namesEpoch(node.X) || namesEpoch(node.Y)) {
-				out.comparesEpochs = true
+				!constantSyntax(node.X) && !constantSyntax(node.Y) && (namesEpoch(node.X) || namesEpoch(node.Y)) {
+				out.worktree.trusts = node.Pos()
 			}
 		case *ast.CallExpr:
 			switch fun := ast.Unparen(node.Fun).(type) {
 			case *ast.Ident:
-				out.calls = append(out.calls, epochCall{name: fun.Name, pkgPath: f.Pkg})
+				out.visitCall(invariants.Identity{Pkg: f.Pkg, Name: fun.Name}, node.Pos())
 			case *ast.SelectorExpr:
-				id, ok := ast.Unparen(fun.X).(*ast.Ident)
-				if !ok {
-					return true
-				}
-				if recvIdent != "" && id.Name == recvIdent && out.recvType != "" {
-					out.calls = append(out.calls, epochCall{name: fun.Sel.Name, pkgPath: f.Pkg, selfReceiver: out.recvType})
-					return true
-				}
-				if _, imported := f.ImportPath(id.Name); !imported {
-					return true
-				}
-				obj, ok := r.Qualified(f, fun)
-				if ok && !(obj.Pkg == repochangePkg && out.classifyRepochangeCall(obj.Name)) {
-					out.calls = append(out.calls, epochCall{name: obj.Name, pkgPath: obj.Pkg})
+				if x, ok := ast.Unparen(fun.X).(*ast.Ident); ok && recv != "" && x.Name == recvName {
+					out.visitCall(invariants.Identity{Pkg: f.Pkg, Recv: recv, Name: fun.Sel.Name}, node.Pos())
+				} else if callee, ok := r.Qualified(f, fun); ok {
+					out.visitCall(callee, node.Pos())
 				}
 			}
 		}
@@ -208,79 +229,14 @@ func inspectFallbackEpochFunc(r *invariants.Run, f *invariants.GoFile, repochang
 	return out
 }
 
-// coverageConsultingFuncs propagates watch-coverage consultation only along
-// resolved exact callees (type-checked *types.Func for host files, or exact
-// package/self-receiver callees for non-host build-tagged files). Catalog
-// coverage (Coverage/DirWatched) and credential coverage (CredentialCoverage)
-// propagate separately so neither can substitute for the other.
-func coverageConsultingFuncs(funcs []*epochFunc) (consultsCatalog, consultsCred map[*epochFunc]bool) {
-	byObj := make(map[*types.Func]*epochFunc, len(funcs))
-	byPkgFunc := map[string][]*epochFunc{}
-	byRecvMethod := map[string][]*epochFunc{}
-	for _, fn := range funcs {
-		if fn.obj != nil {
-			byObj[fn.obj] = fn
-		}
-		if fn.recvType == "" {
-			byPkgFunc[fn.pkgPath+"."+fn.name] = append(byPkgFunc[fn.pkgPath+"."+fn.name], fn)
-		} else {
-			byRecvMethod[fn.pkgPath+"."+fn.recvType+"."+fn.name] = append(byRecvMethod[fn.pkgPath+"."+fn.recvType+"."+fn.name], fn)
-		}
-	}
-	resolve := func(call epochCall) []*epochFunc {
-		if call.obj != nil {
-			if target := byObj[call.obj]; target != nil {
-				return []*epochFunc{target}
-			}
-			return nil
-		}
-		if call.selfReceiver != "" {
-			return byRecvMethod[call.pkgPath+"."+call.selfReceiver+"."+call.name]
-		}
-		if call.pkgPath != "" && call.name != "" {
-			return byPkgFunc[call.pkgPath+"."+call.name]
-		}
-		return nil
-	}
-	consultsCatalog = map[*epochFunc]bool{}
-	consultsCred = map[*epochFunc]bool{}
-	for _, fn := range funcs {
-		if fn.consultsCatalog {
-			consultsCatalog[fn] = true
-		}
-		if fn.consultsCred {
-			consultsCred[fn] = true
-		}
-	}
-	for changed := true; changed; {
-		changed = false
-		for _, fn := range funcs {
-			for _, call := range fn.calls {
-				for _, target := range resolve(call) {
-					if !consultsCatalog[fn] && consultsCatalog[target] {
-						consultsCatalog[fn] = true
-						changed = true
-					}
-					if !consultsCred[fn] && consultsCred[target] {
-						consultsCred[fn] = true
-						changed = true
-					}
-				}
-			}
-		}
-	}
-	return consultsCatalog, consultsCred
-}
-
-// Presence checks do not compare observation generations. In particular, a
-// parsed Unix timestamp pointer being non-nil says nothing about watch freshness.
-func isConstantEpochOperand(expr ast.Expr) bool {
-	expr = ast.Unparen(expr)
-	if _, ok := expr.(*ast.BasicLit); ok {
+func constantSyntax(expr ast.Expr) bool {
+	switch e := ast.Unparen(expr).(type) {
+	case *ast.BasicLit:
 		return true
+	case *ast.Ident:
+		return e.Name == "nil"
 	}
-	ident, ok := expr.(*ast.Ident)
-	return ok && ident.Name == "nil"
+	return false
 }
 
 // namesEpoch ignores package qualifiers when identifying epoch operands.
@@ -307,24 +263,26 @@ func namesEpoch(expr ast.Expr) bool {
 	return found
 }
 
-// collectRepochangeEpochVars tracks local variables assigned from
-// repochange.Epoch (or its .Value / repochange.Event epoch fields) so extracting
-// operands into locals before comparison cannot bypass watch-coverage detection.
-func collectRepochangeEpochVars(info *types.Info, body *ast.BlockStmt, repochangePkg string) map[types.Object]bool {
-	epochVars := map[types.Object]bool{}
-	markIdent := func(expr ast.Expr) bool {
-		id, ok := ast.Unparen(expr).(*ast.Ident)
-		if !ok || id.Name == "_" {
+// generationReader recognizes expressions that carry a worktree generation,
+// including locals assigned from one.
+type generationReader struct {
+	info       *types.Info
+	generation types.Type
+	locals     map[types.Object]bool
+}
+
+func (g *generationReader) trackLocals(body *ast.BlockStmt) {
+	g.locals = map[types.Object]bool{}
+	mark := func(name, value ast.Expr) bool {
+		id, ok := ast.Unparen(name).(*ast.Ident)
+		if !ok || id.Name == "_" || !g.carries(value) {
 			return false
 		}
-		obj := info.Defs[id]
-		if obj == nil {
-			obj = info.Uses[id]
-		}
-		if obj == nil || epochVars[obj] {
+		obj := g.info.ObjectOf(id)
+		if obj == nil || g.locals[obj] {
 			return false
 		}
-		epochVars[obj] = true
+		g.locals[obj] = true
 		return true
 	}
 	for changed := true; changed; {
@@ -332,92 +290,143 @@ func collectRepochangeEpochVars(info *types.Info, body *ast.BlockStmt, repochang
 		ast.Inspect(body, func(n ast.Node) bool {
 			switch stmt := n.(type) {
 			case *ast.AssignStmt:
-				for i, lhs := range stmt.Lhs {
-					if i >= len(stmt.Rhs) {
-						continue
-					}
-					if isRepochangeEpochExpr(info, stmt.Rhs[i], repochangePkg, epochVars) && markIdent(lhs) {
-						changed = true
+				if len(stmt.Lhs) == len(stmt.Rhs) {
+					for i, lhs := range stmt.Lhs {
+						changed = mark(lhs, stmt.Rhs[i]) || changed
 					}
 				}
 			case *ast.ValueSpec:
-				for i, name := range stmt.Names {
-					if i >= len(stmt.Values) {
-						continue
-					}
-					if isRepochangeEpochExpr(info, stmt.Values[i], repochangePkg, epochVars) && markIdent(name) {
-						changed = true
+				if len(stmt.Names) == len(stmt.Values) {
+					for i, name := range stmt.Names {
+						changed = mark(name, stmt.Values[i]) || changed
 					}
 				}
 			}
 			return true
 		})
 	}
-	return epochVars
 }
 
-// isRepochangeEpochExpr reports whether expr evaluates to repochange.Epoch (or
-// a pointer to it), accesses repochange.Epoch.Value, selects an epoch field on
-// repochange.Event (WorktreeEpoch, FirstWorktreeEpoch, OpenedEpoch), or
-// references a local variable derived from one. Non-repochange counters (such
-// as CRDT int64 epochs or uint64 background activity counters) and struct
-// literals containing a map of epochs return false.
-func isRepochangeEpochExpr(info *types.Info, expr ast.Expr, repochangePkg string, epochVars map[types.Object]bool) bool {
+// compares reports an equality between generations or their fields. A
+// different epoch type or a presence check cannot establish freshness.
+func (g *generationReader) compares(r *invariants.Run, file *invariants.GoFile, expr *ast.BinaryExpr) bool {
+	carries := false
+	for _, operand := range []ast.Expr{expr.X, expr.Y} {
+		typ := g.info.TypeOf(operand)
+		if typ == nil || typ == types.Typ[types.Invalid] {
+			if file.Imports("C") {
+				continue // a C value is never a worktree generation
+			}
+			r.Fatalf("%s: comparison operand has no resolved type", file.Site(operand.Pos()))
+		}
+		if g.info.Types[operand].Value != nil || typ == types.Typ[types.UntypedNil] {
+			return false
+		}
+		carries = carries || g.carries(operand)
+	}
+	return carries
+}
+
+func (g *generationReader) carries(expr ast.Expr) bool {
 	expr = ast.Unparen(expr)
-	if isRepochangeType(info.TypeOf(expr), repochangePkg, "Epoch") {
+	if typ := g.info.TypeOf(expr); typ != nil && types.Identical(pointee(typ), g.generation) {
 		return true
 	}
-	switch node := expr.(type) {
+	switch e := expr.(type) {
 	case *ast.Ident:
-		if obj := info.Uses[node]; obj != nil && epochVars[obj] {
-			return true
-		}
+		return g.locals[g.info.Uses[e]]
 	case *ast.SelectorExpr:
-		if isRepochangeType(info.TypeOf(node.X), repochangePkg, "Epoch") && node.Sel.Name == "Value" {
-			return true
-		}
-		if isRepochangeType(info.TypeOf(node.X), repochangePkg, "Event") &&
-			strings.Contains(strings.ToLower(node.Sel.Name), "epoch") {
-			return true
-		}
+		return worktreeField(g.info, e, g.generation)
 	}
 	return false
 }
 
-func isRepochangeType(t types.Type, repochangePkg, name string) bool {
-	if t == nil {
-		return false
-	}
+func pointee(t types.Type) types.Type {
 	t = types.Unalias(t)
 	if ptr, ok := t.(*types.Pointer); ok {
-		t = types.Unalias(ptr.Elem())
+		return types.Unalias(ptr.Elem())
 	}
-	named, ok := t.(*types.Named)
-	if !ok || named.Obj() == nil || named.Obj().Pkg() == nil {
-		return false
-	}
-	return named.Obj().Pkg().Path() == repochangePkg && named.Obj().Name() == name
+	return t
 }
 
-// epochTrustExemptions compare repochange watch epochs where coverage is checked
-// by an injected callback, by callers, or alongside a fresh directory stat stamp.
+func namedType(t types.Type, pkg, name string) bool {
+	named, ok := pointee(t).(*types.Named)
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == pkg && named.Obj().Name() == name
+}
+
+// Source inventory persists the ChangeToken of worktree generations as a
+// string. Compare the declaring type as well as the field name.
+func worktreeField(info *types.Info, sel *ast.SelectorExpr, generation types.Type) bool {
+	if info.Selections[sel] == nil {
+		return false
+	}
+	t := pointee(info.TypeOf(sel.X))
+	if types.Identical(t, generation) {
+		return true
+	}
+	named, ok := t.(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
+		return false
+	}
+	field := sel.Sel.Name
+	switch named.Obj().Pkg().Path() + "." + named.Obj().Name() {
+	case internalPath + "repochange.Event":
+		return field == "EpochBootID" || field == "WorktreeEpoch" || field == "FirstWorktreeEpoch"
+	case internalPath + "sourceledger.InventoryState":
+		return field == "EpochToken"
+	case internalPath + "sourceledger.InventoryRequest":
+		return field == "requestedEpoch"
+	case internalPath + "db.GetSourceInventoryStateRow", internalPath + "db.SourceInventoryState":
+		return field == "CompletedEpoch" || field == "RequestedEpoch"
+	}
+	return false
+}
+
+// Follow declared call edges backwards. Receiver identity matters even when
+// two methods in the same package have the same name and signature.
+func propagateWatchCoverage(funcs []*epochFunc, covered func(*epochFunc) *bool) {
+	callers := map[invariants.Identity][]*epochFunc{}
+	var queue []*epochFunc
+	for _, fn := range funcs {
+		if *covered(fn) {
+			queue = append(queue, fn)
+		}
+		for _, target := range fn.calls {
+			callers[target] = append(callers[target], fn)
+		}
+	}
+	for len(queue) > 0 {
+		next := queue[0]
+		queue = queue[1:]
+		for _, caller := range callers[next.id] {
+			if mark := covered(caller); !*mark {
+				*mark = true
+				queue = append(queue, caller)
+			}
+		}
+	}
+}
+
+// epochTrustExemptions document checks whose callers own watch freshness.
 var epochTrustExemptions = []invariants.Exemption{
-	{Key: "internal/app/sessions/credential_index.go:nextStreamStepLocked", Reason: "compares shared-stream epochs under the root's sampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
-	{Key: "internal/app/sessions/credential_index_batch.go:enqueue", Reason: "deduplicates identical epoch deliveries in a pending batch; does not trust epoch equality for freshness"},
-	{Key: "internal/app/sessions/credential_index_batch.go:discardUpTo", Reason: "discards pre-cut queued events during a fresh full scan cut; does not trust epoch equality for freshness"},
-	{Key: "internal/app/sessions/credential_index_coverage.go:currentLocked", Reason: "compares shared-stream epochs under the root's sampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
-	{Key: "internal/app/sessions/credential_index_coverage.go:proofStillValidLocked", Reason: "compares shared-stream epochs under the root's resampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
+	{Key: "internal/app/sessions/credential_index.go:credentialIndex.nextStreamStepLocked", Reason: "compares shared-stream epochs under the root's sampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
+	{Key: "internal/app/sessions/credential_index_batch.go:credentialPendingStream.enqueue", Reason: "deduplicates identical epoch deliveries in a pending batch; does not trust epoch equality for freshness"},
+	{Key: "internal/app/sessions/credential_index_batch.go:credentialPendingStream.discardUpTo", Reason: "discards pre-cut queued events during a fresh full scan cut; does not trust epoch equality for freshness"},
+	{Key: "internal/app/sessions/credential_index_coverage.go:credentialIndex.currentLocked", Reason: "compares shared-stream epochs under the root's sampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
+	{Key: "internal/app/sessions/credential_index_coverage.go:credentialIndex.proofStillValidLocked", Reason: "compares shared-stream epochs under the root's resampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
 	{Key: "internal/app/sessions/credential_index_roots.go:containsValidProof", Reason: "matches an already-verified pendingIrrelevantProof entry within projectCurrent after post-probe coverage resampling"},
 	{Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrentByKey", Reason: "the pre-resolved-key credential-stream primitive itself; coverage is a separate question its callers ask"},
-	{Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrentByKey#credential", Reason: "the pre-resolved-key credential-stream primitive itself; coverage is a separate question its callers ask"},
-	{Key: "internal/repochange/debounce.go:NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},
-	{Key: "internal/repochange/debounce.go:NotifyWorktreeChangesWithCause", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
-	{Key: "internal/repochange/debounce.go:pendingChangesAfterByKey", Reason: "inspects active debounced generations strictly after since; callers separately verify observation coverage"},
-	{Key: "internal/repochange/opening_provenance.go:PureOpening", Reason: "verifies boot identity consistency on an event's opening provenance; cache consumers separately verify observation coverage"},
-	{Key: "internal/repochange/epoch_continuity.go:ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
+	{Key: "internal/repochange/debounce.go:debouncer.NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},
+	{Key: "internal/repochange/debounce.go:debouncer.NotifyWorktreeChangesWithCause", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
+	{Key: "internal/repochange/debounce.go:debouncer.pendingChangesAfterByKey", Reason: "inspects active debounced generations strictly after since; callers separately verify observation coverage"},
+	{Key: "internal/repochange/opening_provenance.go:Event.PureOpening", Reason: "verifies boot identity consistency on an event's opening provenance; cache consumers separately verify observation coverage"},
+	{Key: "internal/repochange/epoch_continuity.go:Event.ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
 	{Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
 	{Key: "internal/repochange/notify.go:EpochCurrentByKey", Reason: "the pre-resolved-key primitive itself; coverage is a separate question its callers ask"},
-	{Key: "internal/sourcecatalog/refresh.go:buildRoot", Reason: "the comparison rejects a catalog build whose tree moved under it; it reuses nothing, and any consumer of the stamped generation is the one that must trust it"},
+	{Key: "internal/sourcecatalog/refresh.go:Catalog.buildRoot", Reason: "the comparison rejects a catalog build whose tree moved under it; it reuses nothing, and any consumer of the stamped generation is the one that must trust it"},
 	{Key: "internal/sourcecatalog/directory_collection.go:collectDirectoryObservation", Reason: "reuses a listing only when the directory's fresh stat stamp also matches, which holds whether or not a watch covered the directory"},
-	{Key: "internal/sourcecatalog/store_core.go:settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
+	{Key: "internal/sourcecatalog/store_core.go:storeCore.settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
+	{Key: "internal/sourcecatalog/store_core.go:storeCore.sweptThrough", Reason: "deduplicates invalidations covered by a full sweep of this root; openStore separately checks watch coverage before reuse"},
+	{Key: "internal/search/code_progress.go:CodeExecutor.candidatePageScan", Reason: "rejects splicing generations; the sole caller resolves each page via openStore, which checks watch coverage, or a fresh dependency index that reconciles before reading"},
+	{Key: "internal/sourceledger/inventory.go:Inventory.InventoryState", Reason: "reports whether the completed inventory matches the requested one; the decision to refresh belongs to EnsureInventory, which consults coverage"},
 }

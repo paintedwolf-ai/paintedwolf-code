@@ -79,7 +79,11 @@ func TestTypedProofNotFSShapeInvariantFailClosed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule), tc.want, 1)
+			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
+			invariantstest.Expect(t, result, tc.want, 1)
+			if name == "seeded violation os.ReadDir" {
+				invariantstest.ExpectSite(t, result.Violations, "internal/session/workercompletion/workspace_files.go", 5, "internal/session/workercompletion/workspace_files.go")
+			}
 		})
 	}
 }

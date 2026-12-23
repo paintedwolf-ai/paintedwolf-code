@@ -9,7 +9,8 @@ import (
 )
 
 var pythonConstruction = []invariants.Invariant{{
-	Name: "portable-python-runtime-construction-verifies-the-image",
+	Name:  "portable-python-runtime-construction-verifies-the-image",
+	Claim: "Portable Python runtime construction verifies its image before use.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/pythonruntime", "NewVerifiedRuntime"),
 		invariants.Func("internal/portablepython", "NewService"),
@@ -17,8 +18,13 @@ var pythonConstruction = []invariants.Invariant{{
 	Check: checkPythonRuntimeConstruction,
 }, {
 	Name:    "portable-python-verification-result-is-construction-local",
+	Claim:   "Image verification cannot be reused outside its runtime construction.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/pythonruntime", "verifyImageInternal")},
-	Check:   checkPythonVerificationScope,
+	Exempt: []invariants.Exemption{{
+		Key:    "internal/pythonruntime/manifest.go:verifyImageInternal",
+		Reason: "The verifier returns a fresh proof to the constructor.",
+	}},
+	Check: checkPythonVerificationScope,
 }}
 
 // Classify factories by their result type so a new backend is covered without
@@ -57,7 +63,7 @@ func checkPythonRuntimeConstruction(r *invariants.Run) {
 			results := fn.Signature().Results()
 			for i := range results.Len() {
 				if types.Implements(results.At(i).Type(), iface) {
-					r.ReportAt(id.Pos(), "use pythonruntime.NewVerifiedRuntime to obtain a runtime outside pythonruntime; %s also returns a runtime", fn.Name())
+					r.ReportAt(id.Pos(), fn.FullName(), "use pythonruntime.NewVerifiedRuntime to obtain a runtime outside pythonruntime; %s also returns a runtime", fn.Name())
 					break
 				}
 			}
@@ -98,9 +104,6 @@ func checkPythonVerificationScope(r *invariants.Run) {
 			if isFunc {
 				// Local variables and private construction helper parameters may
 				// carry the result. Only the verifier returns a fresh one.
-				if pkg.Info.Defs[fn.Name] == verify {
-					continue
-				}
 				region = fn.Type
 				if !fn.Name.IsExported() {
 					if fn.Type.Results == nil {
@@ -110,7 +113,7 @@ func checkPythonVerificationScope(r *invariants.Run) {
 				}
 			}
 			r.RefsTo(f, region, func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "keep the verified image local to runtime construction")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "keep the verified image local to runtime construction")
 			}, proofID, verifyID)
 		}
 	}

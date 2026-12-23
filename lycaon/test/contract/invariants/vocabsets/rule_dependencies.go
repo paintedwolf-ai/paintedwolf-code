@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
 )
 
@@ -18,7 +19,7 @@ import (
 type policyDependencies struct {
 	selectors selectorProof
 	proved    map[string]bool
-	issues    []string
+	issues    []setIssue
 }
 
 func dependencyReads(r *invariants.Run) policyDependencies {
@@ -38,6 +39,17 @@ func dependencyReads(r *invariants.Run) policyDependencies {
 		}
 		const root = "lycaon/config/packs/painted-wolf"
 		files := r.Tree(root, ".yaml", ".yml")
+		// site locates a root field of a pack file, or its first line.
+		site := func(file, field string) snib.InputSite {
+			doc := invariants.YAML(r, file).Node
+			at := snib.InputSite{File: file, Line: doc.Line, Key: file + ":" + field}
+			for i := 0; i+1 < len(doc.Content); i += 2 {
+				if doc.Content[i].Value == field {
+					at.Line = doc.Content[i].Line
+				}
+			}
+			return at
+		}
 		steps := map[string]*oar.NextSteps{}
 		for _, file := range files {
 			if match, _ := path.Match("*/host/next-steps/*.yaml", file.Rel); !match {
@@ -64,23 +76,23 @@ func dependencyReads(r *invariants.Run) policyDependencies {
 			selector, _ := raw["selector"].(map[string]any)
 			_, derived := selector["x-paintedwolf-tools"]
 			if err := catalog.Lower(raw); err != nil {
-				result.selectors.issues = append(result.selectors.issues, fmt.Sprintf("%s: %v", rel, err))
+				result.selectors.issues = append(result.selectors.issues, setIssue{site(rel, "selector"), err.Error()})
 				continue
 			}
 			rule, _, err := oarcore.LoadDocument(raw, env)
 			if err != nil {
-				result.issues = append(result.issues, fmt.Sprintf("%s: %v", rel, err))
+				result.issues = append(result.issues, setIssue{site(rel, "rule"), err.Error()})
 				continue
 			}
 			if rule == nil {
 				continue
 			}
-			result.selectors.check(catalog, rel, rule, derived)
+			result.selectors.check(catalog, rel, site(rel, "selector").Line, rule, derived)
 			if rule.Refs[oar.NextStepsFact] {
 				entry := path.Join(path.Dir(path.Dir(file.Rel)), "host/next-steps", rule.ID+".yaml")
 				if catalog := steps[entry]; catalog != nil {
 					if err := collectStepReads(rule, catalog.Steps); err != nil {
-						result.issues = append(result.issues, fmt.Sprintf("%s: %v", entry, err))
+						result.issues = append(result.issues, setIssue{site(root+"/"+entry, "steps"), err.Error()})
 						continue
 					}
 				}
@@ -93,7 +105,9 @@ func dependencyReads(r *invariants.Run) policyDependencies {
 			for _, name := range rule.RequiresFacts {
 				if !rule.Refs[name] || seen[name] {
 					complete = false
-					result.issues = append(result.issues, fmt.Sprintf("%s: %s has unused or repeated dependency %q", rel, rule.ID, name))
+					at := site(rel, "requires_facts")
+					at.Key = rel + ":" + name
+					result.issues = append(result.issues, setIssue{at, fmt.Sprintf("%s has unused or repeated dependency %q", rule.ID, name)})
 				}
 				seen[name] = true
 			}
@@ -108,9 +122,7 @@ func dependencyReads(r *invariants.Run) policyDependencies {
 func policyDependenciesFollowReads(r *invariants.Run) {
 	checked := dependencyReads(r)
 	r.Expect(len(checked.proved), "compiled policy dependency sets")
-	for _, issue := range checked.issues {
-		r.Report("%s", issue)
-	}
+	reportIssues(r, checked.issues)
 }
 
 // Bound recovery copy reads these dependencies outside the core rule.

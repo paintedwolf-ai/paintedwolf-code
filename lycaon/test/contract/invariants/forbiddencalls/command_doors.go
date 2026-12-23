@@ -1,6 +1,9 @@
 package forbiddencalls
 
 import (
+	"go/token"
+	"strconv"
+
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -34,31 +37,38 @@ var commandDoors = []invariants.Invariant{{
 	// BB10 I11: external process starts in internal/tools/native/command route
 	// exclusively through ExternalStages.Launch so launch-input verification,
 	// confinement, and policy gates cannot be bypassed by a second dispatch path.
-	Name: "command-external-starts-through-launch-door",
+	Name:  "command-external-starts-through-launch-door",
+	Claim: "External command stages launch through ExternalStages.Launch to preserve execution policy.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/tools/native/command", "ExternalStages.Launch"),
 		invariants.Func("internal/exec", "StartPipelineAsync"),
 	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/tools/native/command/program_external.go:ExternalStages.Launch", Reason: "verifies launch inputs and confinement before dispatch"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools/native/command") {
-			for _, pkg := range commandExternalStartPkgs {
-				if f.DotImports(pkg) {
-					r.Report("%s dot-imports %s: external process starts must route through ExternalStages.Launch", f.Rel, pkg)
+			for _, spec := range f.Syntax().Imports {
+				if spec.Name == nil || spec.Name.Name != "." {
+					continue
+				}
+				path, err := strconv.Unquote(spec.Path.Value)
+				for _, pkg := range commandExternalStartPkgs {
+					if err == nil && path == pkg {
+						r.ReportAt(spec.Pos(), f.Rel, "dot-imports %s: external process starts must route through ExternalStages.Launch", pkg)
+					}
 				}
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if fn := f.EnclosingFunc(ref.Pos); fn != nil && invariants.FuncName(fn) == "ExternalStages.Launch" {
-					return
-				}
-				r.Report("%s uses %s outside ExternalStages.Launch: external process starts must route through ExternalStages.Launch",
-					f.Site(ref.Pos), ref.Object)
+				r.ReportAt(ref.Pos, commandSite(f, ref.Pos), "uses %s outside ExternalStages.Launch: external process starts must route through ExternalStages.Launch", ref.Object)
 			}, commandExternalStartTargets...)
 		}
 	},
 }, {
 	// BB10 I13: Portable Command evaluator and runtime packages never credit
 	// editor read bases directly; only the delivery helpers may grant read credit.
-	Name: "command-read-credit-through-delivery-bridge",
+	Name:  "command-read-credit-through-delivery-bridge",
+	Claim: "Only delivery helpers may credit editor reads so undelivered content never changes the read base.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/tools", "RememberCommandSourceDelivery"),
 		invariants.Decl("internal/tools", "EditorDocuments"),
@@ -67,10 +77,18 @@ var commandDoors = []invariants.Invariant{{
 		for _, pkg := range r.TypedPackages("internal/commandprogram", "internal/tools/native/command") {
 			for _, f := range pkg.Files {
 				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-					r.Report("%s calls %s directly: Portable Command read credit must route through the tools delivery helpers",
-						f.Site(ref.Pos), ref.Object)
+					r.ReportAt(ref.Pos, commandSite(f, ref.Pos), "uses %s directly: Portable Command read credit must route through the tools delivery helpers", ref.Object)
 				}, commandReadCreditTargets...)
 			}
 		}
 	},
 }}
+
+// Include the receiver: a sibling dispatcher with a Launch method is not
+// the external stage launcher.
+func commandSite(f *invariants.GoFile, pos token.Pos) string {
+	if fn := f.EnclosingFunc(pos); fn != nil {
+		return f.Rel + ":" + invariants.FuncName(fn)
+	}
+	return f.Site(pos)
+}

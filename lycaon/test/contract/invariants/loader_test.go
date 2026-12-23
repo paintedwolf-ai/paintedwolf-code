@@ -14,14 +14,15 @@ import (
 // probeRule bans calls to os.Exit in internal/, exempting by "file:Func".
 var probeRule = invariants.Invariant{
 	Name:    "probe",
+	Claim:   "Process exits stay at the entry point so callers can finish cleanup.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/door", "Exit")},
 	Exempt:  []invariants.Exemption{{Key: "internal/app/main.go:main", Reason: "the process entry point"}},
 	Check: func(r *invariants.Run) {
 		osExit := invariants.Identity{Pkg: "os", Name: "Exit"}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if !invariants.Under(f, "internal/door") && !r.Exempt(f.Site(ref.Pos)) {
-					r.ReportAt(ref.Pos, "os.Exit outside the door")
+				if !invariants.Under(f, "internal/door") {
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "os.Exit outside the door")
 				}
 			}, osExit)
 		}
@@ -87,10 +88,10 @@ func TestEvaluateRefusesMalformedRules(t *testing.T) {
 	check := func(*invariants.Run) {}
 	anchor := []invariants.Anchor{invariants.Package("internal/door")}
 	for name, r := range map[string]invariants.Invariant{
-		"no check":                {Name: "x", Anchors: anchor},
-		"no anchor":               {Name: "x", Check: check},
-		"an unreasoned exemption": {Name: "x", Anchors: anchor, Check: check, Exempt: []invariants.Exemption{{Key: "k"}}},
-		"a repeated exemption": {Name: "x", Anchors: anchor, Check: check, Exempt: []invariants.Exemption{
+		"no check":                {Name: "x", Claim: "A rule must identify the property it guards so invalid declarations fail.", Anchors: anchor},
+		"no anchor":               {Name: "x", Claim: "A rule must identify the property it guards so invalid declarations fail.", Check: check},
+		"an unreasoned exemption": {Name: "x", Claim: "A rule must identify the property it guards so invalid declarations fail.", Anchors: anchor, Check: check, Exempt: []invariants.Exemption{{Key: "k"}}},
+		"a repeated exemption": {Name: "x", Claim: "A rule must identify the property it guards so invalid declarations fail.", Anchors: anchor, Check: check, Exempt: []invariants.Exemption{
 			{Key: "k", Reason: "r"}, {Key: "k", Reason: "r"},
 		}},
 	} {
@@ -122,11 +123,11 @@ func TestTextSelectionsFailClosed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			res := invariants.Evaluate(corpus, invariants.Invariant{Name: name, Anchors: []invariants.Anchor{invariants.Package("internal/x")}, Check: read})
+			res := invariants.Evaluate(corpus, invariants.Invariant{Name: name, Claim: "Every required repository input must be readable so a load failure cannot silence an invariant.", Anchors: []invariants.Anchor{invariants.Package("internal/x")}, Check: read})
 			invariantstest.Expect(t, res, invariantstest.Fails, 0)
 		})
 	}
-	ok := invariants.Invariant{Name: "reads", Anchors: []invariants.Anchor{invariants.File("docs/guide.md")}, Check: func(r *invariants.Run) {
+	ok := invariants.Invariant{Name: "reads", Claim: "Declared inputs must be readable so a missing input cannot silence a check.", Anchors: []invariants.Anchor{invariants.File("docs/guide.md")}, Check: func(r *invariants.Run) {
 		r.Text("docs/guide.md")
 		r.Tree("lycaon-den/src", ".txt")
 		r.Glob("docs/*.md")
@@ -139,7 +140,7 @@ func TestTextSelectionsFailClosed(t *testing.T) {
 func TestCorpusLoadsGoOnce(t *testing.T) {
 	t.Parallel()
 	corpus := invariantstest.Fixture(t, probeTree)
-	typed := invariants.Invariant{Name: "typed", Anchors: []invariants.Anchor{invariants.Package("internal/door")}, Check: func(r *invariants.Run) {
+	typed := invariants.Invariant{Name: "typed", Claim: "Selected packages must type-check so resolved identities are trustworthy.", Anchors: []invariants.Anchor{invariants.Package("internal/door")}, Check: func(r *invariants.Run) {
 		r.TypedPackage("internal/door")
 	}}
 	for range 3 {
@@ -175,7 +176,8 @@ func Exit(code int) { os.Exit(code) }
 `,
 	})
 	anchorOnly := invariants.Invariant{
-		Name: "anchor-only",
+		Name:  "anchor-only",
+		Claim: "Anchors must resolve so renamed inputs fail the check.",
 		Anchors: []invariants.Anchor{
 			invariants.GoPath("internal/door/door.go"),
 			invariants.Package("internal/door"),
@@ -215,6 +217,7 @@ func TestOnDemandSyntaxRepeatableAndConcurrent(t *testing.T) {
 	corpus := invariantstest.Fixture(t, tree)
 	constRule := invariants.Invariant{
 		Name:    "const-and-source",
+		Claim:   "Constant values and source must remain available together for evidence checks.",
 		Anchors: []invariants.Anchor{invariants.Decl("internal/app", "tag"), invariants.Func("internal/app", "clean")},
 		Check: func(r *invariants.Run) {
 			f, fn := r.FuncNamed("internal/app", "clean")
@@ -229,8 +232,8 @@ func TestOnDemandSyntaxRepeatableAndConcurrent(t *testing.T) {
 				r.Fatalf("Declaration(tag) = %+v, want node in %s", d, f.Rel)
 			}
 			tagUse := fn.Body.List[0].(*ast.AssignStmt).Rhs[0]
-			if val, ok := r.ConstString(f, tagUse); !ok || val != "seeded" {
-				r.Fatalf("ConstString(tag) = (%q, %v), want (seeded, true)", val, ok)
+			if val, status := r.StringValue(f, tagUse, invariants.ReportUse("expected a constant tag")); status != invariants.StringConstant || val != "seeded" {
+				r.Fatalf("StringValue(tag) = (%q, %v), want a seeded constant", val, status)
 			}
 			if src := f.Source(r.Go(), fn.Name); src != "clean" {
 				r.Fatalf("Source(fn.Name) = %q, want clean", src)

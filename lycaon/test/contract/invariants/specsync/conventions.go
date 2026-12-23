@@ -4,13 +4,16 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/lycaon/lycaon/internal/wireschema"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 
+	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
 )
 
@@ -36,6 +39,10 @@ type conventionOp struct {
 	Path   string
 	Op     map[string]any
 	Params []map[string]any
+}
+
+func (op conventionOp) site(r *invariants.Run) snib.InputSite {
+	return wireSite(r, op.ID, "paths", op.Path, op.Method)
 }
 
 type conventionSpec struct {
@@ -225,9 +232,14 @@ func queryParams(op conventionOp) map[string]map[string]any {
 // schemaProperty is one declared property, attributed to the component schema
 // or operation whose source declares it.
 type schemaProperty struct {
+	Source []string
 	Owner  string
 	Name   string
 	Schema map[string]any
+}
+
+func (p schemaProperty) site(r *invariants.Run) snib.InputSite {
+	return wireSite(r, p.Owner+"."+p.Name, p.Source...)
 }
 
 // properties visits every property declared in a component schema, a shared
@@ -235,45 +247,46 @@ type schemaProperty struct {
 // referenced component reports its own properties.
 func (s *conventionSpec) properties() []schemaProperty {
 	var out []schemaProperty
-	var walk func(owner string, node map[string]any)
-	walk = func(owner string, node map[string]any) {
+	var walk func(owner string, node map[string]any, source []string)
+	walk = func(owner string, node map[string]any, source []string) {
 		if node == nil || node["$ref"] != nil {
 			return
 		}
 		props := asMap(node["properties"])
 		for _, name := range sortedNames(props) {
-			out = append(out, schemaProperty{Owner: owner, Name: name, Schema: asMap(props[name])})
-			walk(owner, asMap(props[name]))
+			path := append(slices.Clone(source), "properties", name)
+			out = append(out, schemaProperty{Source: path, Owner: owner, Name: name, Schema: asMap(props[name])})
+			walk(owner, asMap(props[name]), path)
 		}
-		walk(owner, asMap(node["items"]))
-		walk(owner, asMap(node["additionalProperties"]))
-		walk(owner, asMap(node["not"]))
+		for _, key := range []string{"items", "additionalProperties", "not"} {
+			if child := asMap(node[key]); child != nil {
+				walk(owner, child, append(source, key))
+			}
+		}
 		for _, key := range []string{"allOf", "oneOf", "anyOf", "prefixItems"} {
-			for _, member := range asSlice(node[key]) {
-				walk(owner, asMap(member))
+			for i, member := range asSlice(node[key]) {
+				walk(owner, asMap(member), append(source, key, strconv.Itoa(i)))
 			}
 		}
 	}
 	for _, name := range sortedNames(s.Components.Schemas) {
-		walk(name, s.Components.Schemas[name])
+		walk(name, s.Components.Schemas[name], []string{"components", "schemas", name})
 	}
-	walkContent := func(owner string, resp map[string]any) {
+	walkContent := func(owner string, resp map[string]any, source ...string) {
 		content := asMap(resp["content"])
 		for _, mediaType := range sortedNames(content) {
-			walk(owner, asMap(asMap(content[mediaType])["schema"]))
+			walk(owner, asMap(asMap(content[mediaType])["schema"]), append(source, "content", mediaType, "schema"))
 		}
 	}
 	for _, name := range sortedNames(s.Components.Responses) {
-		walkContent(name, s.Components.Responses[name])
+		walkContent(name, s.Components.Responses[name], "components", "responses", name)
 	}
 	for _, op := range s.ops {
-		for _, schema := range requestSchemas(op.Op) {
-			walk(op.ID, schema)
-		}
+		walkContent(op.ID, asMap(op.Op["requestBody"]), "paths", op.Path, op.Method, "requestBody")
 		responses := asMap(op.Op["responses"])
 		for _, code := range sortedNames(responses) {
 			if asString(asMap(responses[code])["$ref"]) == "" {
-				walkContent(op.ID, asMap(responses[code]))
+				walkContent(op.ID, asMap(responses[code]), "paths", op.Path, op.Method, "responses", code)
 			}
 		}
 	}
@@ -285,7 +298,6 @@ func (s *conventionSpec) properties() []schemaProperty {
 // or after parameter) answers an object with exactly one plural array.
 func apiConventionListEnvelope(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, op := range spec.ops {
 		params := queryParams(op)
 		isList := operationVerb(op.ID) == "list" || params["cursor"] != nil || params["before"] != nil || params["after"] != nil
@@ -293,17 +305,19 @@ func apiConventionListEnvelope(r *invariants.Run) {
 		for _, code := range sortedNames(bodies) {
 			body := spec.effective(bodies[code])
 			if schemaHasType(body, "array") {
-				violations = append(violations, fmt.Sprintf("%s: list-envelope: %s body is a bare array; wrap it in an object with one named plural array", op.ID, code))
+				r.ReportInput(op.site(r), "%s: list-envelope: %s body is a bare array; wrap it in an object with one named plural array", op.ID, code)
 				continue
 			}
 			props, _ := spec.objectShape(body)
 			for _, banned := range []string{"items", "count"} {
 				if props[banned] != nil {
-					violations = append(violations, fmt.Sprintf("%s: list-envelope: %s body declares %q", op.ID, code, banned))
+					r.ReportInput(op.site(r), "%s: list-envelope: %s body declares %q", op.ID, code, banned)
 				}
 			}
 			if decl := op.Op[multiStreamListKey]; decl != nil {
-				violations = append(violations, multiStreamViolations(op, code, decl, params, props, spec)...)
+				for _, message := range multiStreamViolations(op, code, decl, params, props, spec) {
+					r.ReportInput(op.site(r), "%s", message)
+				}
 				continue
 			}
 			if !isList {
@@ -317,13 +331,12 @@ func apiConventionListEnvelope(r *invariants.Run) {
 			}
 			switch {
 			case len(arrays) != 1:
-				violations = append(violations, fmt.Sprintf("%s: list-envelope: %s body has %d array properties %v; a list answers exactly one", op.ID, code, len(arrays), arrays))
+				r.ReportInput(op.site(r), "%s: list-envelope: %s body has %d array properties %v; a list answers exactly one", op.ID, code, len(arrays), arrays)
 			case !strings.HasSuffix(arrays[0], "s"):
-				violations = append(violations, fmt.Sprintf("%s: list-envelope: %s array %q is not a plural resource name", op.ID, code, arrays[0]))
+				r.ReportInput(op.site(r), "%s: list-envelope: %s array %q is not a plural resource name", op.ID, code, arrays[0])
 			}
 		}
 	}
-	reportAll(r, violations)
 }
 
 // multiStreamViolations checks an x-multi-stream-list declaration: the query
@@ -390,7 +403,6 @@ var continuationProperties = map[string]bool{"next_cursor": true, "before_cursor
 // follow the same vocabulary.
 func apiConventionPaginationParameters(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, op := range spec.ops {
 		inputs := map[string]map[string]any{}
 		for name, p := range queryParams(op) {
@@ -402,9 +414,10 @@ func apiConventionPaginationParameters(r *invariants.Run) {
 				inputs[name] = schema
 			}
 		}
-		violations = append(violations, paginationInputViolations(spec, op, inputs)...)
+		for _, message := range paginationInputViolations(spec, op, inputs) {
+			r.ReportInput(op.site(r), "%s", message)
+		}
 	}
-	reportAll(r, violations)
 }
 
 func paginationInputViolations(spec *conventionSpec, op conventionOp, inputs map[string]map[string]any) []string {
@@ -454,16 +467,14 @@ func paginationInputViolations(spec *conventionSpec, op conventionOp, inputs map
 // continuation or has-more vocabulary.
 func apiConventionContinuationFields(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, prop := range spec.properties() {
 		if forbiddenContinuationProperties[prop.Name] {
-			violations = append(violations, fmt.Sprintf("%s: continuation-fields: property %q; continue with next_cursor or before_cursor/after_cursor", prop.Owner, prop.Name))
+			r.ReportInput(prop.site(r), "%s: continuation-fields: property %q; continue with next_cursor or before_cursor/after_cursor", prop.Owner, prop.Name)
 		}
 		if continuationProperties[prop.Name] && !schemaHasType(spec.effective(prop.Schema), "string") {
-			violations = append(violations, fmt.Sprintf("%s: continuation-fields: %q must be an opaque string cursor", prop.Owner, prop.Name))
+			r.ReportInput(prop.site(r), "%s: continuation-fields: %q must be an opaque string cursor", prop.Owner, prop.Name)
 		}
 	}
-	reportAll(r, violations)
 }
 
 // instantNames are the names an instant takes instead of `*_at`.
@@ -477,12 +488,11 @@ var instantNames = map[string]bool{
 // instant goes by another name (`ts`, `*_ts`, `mtime`, `since`, …).
 func apiConventionInstantFields(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, prop := range spec.properties() {
 		schema := spec.effective(prop.Schema)
 		format := asString(schema["format"])
 		add := func(msg string) {
-			violations = append(violations, fmt.Sprintf("%s: instant-fields: property %q %s", prop.Owner, prop.Name, msg))
+			r.ReportInput(prop.site(r), "%s: instant-fields: property %q %s", prop.Owner, prop.Name, msg)
 		}
 		switch {
 		case instantNames[prop.Name] || strings.HasSuffix(prop.Name, "_ts"):
@@ -498,11 +508,10 @@ func apiConventionInstantFields(r *invariants.Run) {
 	for _, op := range spec.ops {
 		for _, p := range op.Params {
 			if name := asString(p["name"]); instantNames[name] || strings.HasSuffix(name, "_ts") {
-				violations = append(violations, fmt.Sprintf("%s: instant-fields: parameter %q names an instant; name it *_at", op.ID, name))
+				r.ReportInput(op.site(r), "%s: instant-fields: parameter %q names an instant; name it *_at", op.ID, name)
 			}
 		}
 	}
-	reportAll(r, violations)
 }
 
 // identityNames maps a name to the one name its identity takes in the API:
@@ -525,23 +534,21 @@ var identityNames = map[string]string{
 func apiConventionIdentityNames(r *invariants.Run) {
 	spec := conventions(r)
 	api := spec.reachable(apiRoots(r, spec))
-	var violations []string
 	for _, prop := range spec.properties() {
 		if _, component := spec.Components.Schemas[prop.Owner]; component && !api["schemas/"+prop.Owner] {
 			continue
 		}
 		if name, ok := identityNames[prop.Name]; ok {
-			violations = append(violations, fmt.Sprintf("%s: identity-names: property %q is %q", prop.Owner, prop.Name, name))
+			r.ReportInput(prop.site(r), "%s: identity-names: property %q is %q", prop.Owner, prop.Name, name)
 		}
 	}
 	for _, op := range spec.ops {
 		for _, p := range op.Params {
 			if name, ok := identityNames[asString(p["name"])]; ok {
-				violations = append(violations, fmt.Sprintf("%s: identity-names: parameter %q is %q", op.ID, asString(p["name"]), name))
+				r.ReportInput(op.site(r), "%s: identity-names: parameter %q is %q", op.ID, asString(p["name"]), name)
 			}
 		}
 	}
-	reportAll(r, violations)
 }
 
 // canceledSpellings finds the doubled-l spellings; the API spells canceled,
@@ -552,30 +559,30 @@ var canceledSpellings = regexp.MustCompile(`cancell(ed|ing|able)`)
 // enum value spells canceled with two l's.
 func apiConventionCanceledSpelling(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
-	add := func(owner, what, value string) {
+	add := func(site func(*invariants.Run) snib.InputSite, owner, what, value string) {
 		if canceledSpellings.MatchString(strings.ToLower(value)) {
-			violations = append(violations, fmt.Sprintf("%s: canceled-spelling: %s %q", owner, what, value))
+			r.ReportInput(site(r), "%s: canceled-spelling: %s %q", owner, what, value)
 		}
 	}
 	for _, op := range spec.ops {
-		add(op.ID, "operationId", op.ID)
+		add(op.site, op.ID, "operationId", op.ID)
 		for _, p := range op.Params {
-			add(op.ID, "parameter", asString(p["name"]))
+			add(op.site, op.ID, "parameter", asString(p["name"]))
 		}
 	}
 	for _, prop := range spec.properties() {
-		add(prop.Owner, "property", prop.Name)
+		add(prop.site, prop.Owner, "property", prop.Name)
 		for _, value := range asSlice(prop.Schema["enum"]) {
-			add(prop.Owner+"."+prop.Name, "enum value", asString(value))
+			add(prop.site, prop.Owner+"."+prop.Name, "enum value", asString(value))
 		}
 	}
 	for _, name := range sortedNames(spec.Components.Schemas) {
 		for _, value := range asSlice(spec.Components.Schemas[name]["enum"]) {
-			add(name, "enum value", asString(value))
+			add(func(r *invariants.Run) snib.InputSite {
+				return wireSite(r, name, "components", "schemas", name)
+			}, name, "enum value", asString(value))
 		}
 	}
-	reportAll(r, violations)
 }
 
 func isIdentifierName(name string) bool {
@@ -595,21 +602,19 @@ func identifierIsDeclared(schema map[string]any) bool {
 // path/query parameter declares format uuid or a pattern.
 func apiConventionIdentifierFormats(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, prop := range spec.properties() {
 		if isIdentifierName(prop.Name) && !identifierIsDeclared(spec.effective(prop.Schema)) {
-			violations = append(violations, fmt.Sprintf("%s: identifier-formats: property %q declares neither format uuid nor a pattern", prop.Owner, prop.Name))
+			r.ReportInput(prop.site(r), "%s: identifier-formats: property %q declares neither format uuid nor a pattern", prop.Owner, prop.Name)
 		}
 	}
 	for _, op := range spec.ops {
 		for _, p := range op.Params {
 			name, in := asString(p["name"]), asString(p["in"])
 			if (in == "path" || in == "query") && isIdentifierName(name) && !identifierIsDeclared(spec.effective(asMap(p["schema"]))) {
-				violations = append(violations, fmt.Sprintf("%s: identifier-formats: %s parameter %q declares neither format uuid nor a pattern", op.ID, in, name))
+				r.ReportInput(op.site(r), "%s: identifier-formats: %s parameter %q declares neither format uuid nor a pattern", op.ID, in, name)
 			}
 		}
 	}
-	reportAll(r, violations)
 }
 
 func durationSuffixViolation(name string) bool {
@@ -624,46 +629,41 @@ func durationSuffixViolation(name string) bool {
 // apiConventionDurationFields: durations are integer `*_ms`; no seconds suffixes.
 func apiConventionDurationFields(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, prop := range spec.properties() {
 		if durationSuffixViolation(prop.Name) {
-			violations = append(violations, fmt.Sprintf("%s: duration-fields: property %q; durations are integer *_ms", prop.Owner, prop.Name))
+			r.ReportInput(prop.site(r), "%s: duration-fields: property %q; durations are integer *_ms", prop.Owner, prop.Name)
 		}
 		if strings.HasSuffix(prop.Name, "_ms") && !schemaHasType(spec.effective(prop.Schema), "integer") {
-			violations = append(violations, fmt.Sprintf("%s: duration-fields: property %q must be an integer", prop.Owner, prop.Name))
+			r.ReportInput(prop.site(r), "%s: duration-fields: property %q must be an integer", prop.Owner, prop.Name)
 		}
 	}
 	for _, op := range spec.ops {
 		for name, p := range queryParams(op) {
 			if durationSuffixViolation(name) || (strings.HasSuffix(name, "_ms") && !schemaHasType(spec.effective(asMap(p["schema"])), "integer")) {
-				violations = append(violations, fmt.Sprintf("%s: duration-fields: query parameter %q; durations are integer *_ms", op.ID, name))
+				r.ReportInput(op.site(r), "%s: duration-fields: query parameter %q; durations are integer *_ms", op.ID, name)
 			}
 		}
 	}
-	reportAll(r, violations)
 }
 
 // apiConventionMoneyFields: money is integer `*_nano_usd`; no other `*_usd`.
 func apiConventionMoneyFields(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, prop := range spec.properties() {
 		switch {
 		case strings.HasSuffix(prop.Name, "_nano_usd"):
 			if !schemaHasType(spec.effective(prop.Schema), "integer") {
-				violations = append(violations, fmt.Sprintf("%s: money-fields: property %q must be an integer", prop.Owner, prop.Name))
+				r.ReportInput(prop.site(r), "%s: money-fields: property %q must be an integer", prop.Owner, prop.Name)
 			}
 		case strings.HasSuffix(prop.Name, "_usd"):
-			violations = append(violations, fmt.Sprintf("%s: money-fields: property %q; money is integer *_nano_usd", prop.Owner, prop.Name))
+			r.ReportInput(prop.site(r), "%s: money-fields: property %q; money is integer *_nano_usd", prop.Owner, prop.Name)
 		}
 	}
-	reportAll(r, violations)
 }
 
 // apiConventionPutReplacesWholeDocument: a PUT body requires every property it declares.
 func apiConventionPutReplacesWholeDocument(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, op := range spec.ops {
 		body := jsonRequestSchema(op.Op)
 		if op.Method != "put" || body == nil {
@@ -677,56 +677,43 @@ func apiConventionPutReplacesWholeDocument(r *invariants.Run) {
 			}
 		}
 		if len(optional) > 0 {
-			violations = append(violations, fmt.Sprintf("%s: put-full-body: PUT replaces the whole document but %v are optional", op.ID, optional))
+			r.ReportInput(op.site(r), "%s: put-full-body: PUT replaces the whole document but %v are optional", op.ID, optional)
 		}
 	}
-	reportAll(r, violations)
 }
 
 // apiConventionPatchMerges: a PATCH body requires nothing but the
 // optimistic-concurrency `expected_revision` and the idempotency `operation_id`.
 func apiConventionPatchMerges(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, op := range spec.ops {
 		body := jsonRequestSchema(op.Op)
 		if op.Method != "patch" || body == nil {
 			continue
 		}
 		_, required := spec.objectShape(spec.effective(body))
-		var fields []string
 		for _, name := range sortedNames(required) {
 			if name == patchRevisionProperty || name == idempotencyProperty {
 				continue
 			}
-			// These shipped Watch routes use revision for concurrency and
-			// require a delivery value when switching that setting.
-			if (op.ID == "updateStandingWatch" && name == "revision") ||
-				(op.ID == "updateWatchDelivery" && name == "delivery") {
-				continue
-			}
-			fields = append(fields, name)
-		}
-		if len(fields) > 0 {
-			violations = append(violations, fmt.Sprintf("%s: patch-merges: PATCH merges but requires %v", op.ID, fields))
+			site := op.site(r)
+			site.Key += "." + name
+			r.ReportInput(site, "%s: patch-merges: PATCH merges but requires %s", op.ID, name)
 		}
 	}
-	reportAll(r, violations)
 }
 
 // apiConventionNoToggleSubresources: on/off state is PATCH {enabled}, never
 // an `enabled` or `disabled` path segment.
 func apiConventionNoToggleSubresources(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, op := range spec.ops {
 		for _, segment := range strings.Split(op.Path, "/") {
 			if segment == "enabled" || segment == "disabled" {
-				violations = append(violations, fmt.Sprintf("%s: toggle-subresources: %s %s; toggle with PATCH {enabled}", op.ID, strings.ToUpper(op.Method), op.Path))
+				r.ReportInput(op.site(r), "%s: toggle-subresources: %s %s; toggle with PATCH {enabled}", op.ID, strings.ToUpper(op.Method), op.Path)
 			}
 		}
 	}
-	reportAll(r, violations)
 }
 
 // operationVerb is the leading lowercase word of a lowerCamel operationId.
@@ -762,26 +749,23 @@ var crudSynonyms = map[string]string{
 // method.
 func apiConventionOperationVerbs(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, op := range spec.ops {
 		verb := operationVerb(op.ID)
 		switch {
 		case verb == "post" || verb == "put" || verb == "patch":
-			violations = append(violations, fmt.Sprintf("%s: operation-verbs: verb %q is an HTTP method name", op.ID, verb))
+			r.ReportInput(op.site(r), "%s: operation-verbs: verb %q is an HTTP method name", op.ID, verb)
 		case crudSynonyms[verb] != "":
-			violations = append(violations, fmt.Sprintf("%s: operation-verbs: verb %q is spelled %q", op.ID, verb, crudSynonyms[verb]))
+			r.ReportInput(op.site(r), "%s: operation-verbs: verb %q is spelled %q", op.ID, verb, crudSynonyms[verb])
 		case contradictingVerbs[op.Method][verb]:
-			violations = append(violations, fmt.Sprintf("%s: operation-verbs: verb %q contradicts %s", op.ID, verb, strings.ToUpper(op.Method)))
+			r.ReportInput(op.site(r), "%s: operation-verbs: verb %q contradicts %s", op.ID, verb, strings.ToUpper(op.Method))
 		}
 	}
-	reportAll(r, violations)
 }
 
 // apiConventionDeclaredErrors: authenticated operations declare 401 and
 // operations with a request body declare 415.
 func apiConventionDeclaredErrors(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, op := range spec.ops {
 		responses := asMap(op.Op["responses"])
 		security, overridden := op.Op["security"]
@@ -790,13 +774,12 @@ func apiConventionDeclaredErrors(r *invariants.Run) {
 			authenticated = len(asSlice(security)) > 0
 		}
 		if authenticated && responses["401"] == nil {
-			violations = append(violations, fmt.Sprintf("%s: declared-errors: authenticated operation does not declare 401", op.ID))
+			r.ReportInput(op.site(r), "%s: declared-errors: authenticated operation does not declare 401", op.ID)
 		}
 		if op.Op["requestBody"] != nil && responses["415"] == nil {
-			violations = append(violations, fmt.Sprintf("%s: declared-errors: operation with a request body does not declare 415", op.ID))
+			r.ReportInput(op.site(r), "%s: declared-errors: operation with a request body does not declare 415", op.ID)
 		}
 	}
-	reportAll(r, violations)
 }
 
 // apiConventionClosedRequestSchemas: a request body schema and every object
@@ -805,16 +788,14 @@ func apiConventionDeclaredErrors(r *invariants.Run) {
 // in additionalProperties and are closed by construction.
 func apiConventionClosedRequestSchemas(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, op := range spec.ops {
 		seen := map[string]bool{}
 		for _, schema := range requestSchemas(op.Op) {
 			spec.walkRequestObjects(schema, "body", false, seen, func(label string) {
-				violations = append(violations, fmt.Sprintf("%s: closed-request-schemas: %s does not set additionalProperties: false", op.ID, label))
+				r.ReportInput(op.site(r), "%s: closed-request-schemas: %s does not set additionalProperties: false", op.ID, label)
 			})
 		}
 	}
-	reportAll(r, violations)
 }
 
 func (s *conventionSpec) walkRequestObjects(node map[string]any, label string, member bool, seen map[string]bool, open func(string)) {
@@ -880,22 +861,20 @@ func (s *conventionSpec) composesObject(members []any) bool {
 // or 202 for a durable operation that outlives the response.
 func apiConventionStatusCodes(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, op := range spec.ops {
 		responses := asMap(op.Op["responses"])
 		if responses["201"] != nil && op.Method != "post" {
-			violations = append(violations, fmt.Sprintf("%s: status-codes: 201 on %s; only POST creates", op.ID, strings.ToUpper(op.Method)))
+			r.ReportInput(op.site(r), "%s: status-codes: 201 on %s; only POST creates", op.ID, strings.ToUpper(op.Method))
 		}
 		if op.Method != "delete" {
 			continue
 		}
 		for _, code := range sortedNames(responses) {
 			if strings.HasPrefix(code, "2") && code != "204" && code != "202" {
-				violations = append(violations, fmt.Sprintf("%s: status-codes: DELETE answers %s; DELETE answers 204 with no body or 202 for a durable operation", op.ID, code))
+				r.ReportInput(op.site(r), "%s: status-codes: DELETE answers %s; DELETE answers 204 with no body or 202 for a durable operation", op.ID, code)
 			}
 		}
 	}
-	reportAll(r, violations)
 }
 
 // apiConventionReachableComponents: every component schema is reachable
@@ -903,7 +882,7 @@ func apiConventionStatusCodes(r *invariants.Run) {
 // result schema that declares x-tool-output, or a wire constant.
 func apiConventionReachableComponents(r *invariants.Run) {
 	spec := conventions(r)
-	roots, violations := toolOutputRoots(r, spec.Components.Schemas)
+	roots := toolOutputRoots(r, spec.Components.Schemas)
 	constants, err := wireschema.Constants(r.Bytes(openAPIPath))
 	must(r, "select wire constants", err)
 	for _, constant := range constants {
@@ -912,10 +891,9 @@ func apiConventionReachableComponents(r *invariants.Run) {
 	reached := spec.reachable(append(apiRoots(r, spec), schemaRefs(roots)...))
 	for _, name := range sortedNames(spec.Components.Schemas) {
 		if !reached["schemas/"+name] {
-			violations = append(violations, fmt.Sprintf("%s: reachable-components: schema is not reachable from any operation or event", name))
+			r.ReportInput(wireSite(r, name, "components", "schemas", name), "%s: reachable-components: schema is not reachable from any operation or event", name)
 		}
 	}
-	reportAll(r, violations)
 }
 
 // apiRoots are the operations, every EventTopic payload, and the event
@@ -981,9 +959,9 @@ func visitComponent[V any](reached map[string]bool, key string, component V, vis
 // toolOutputRoots names the schemas that declare `x-tool-output`: the JSON a
 // named agent tool returns, which Den parses from tool results. Each named tool
 // must have a tool schema under the platform pack.
-func toolOutputRoots(r *invariants.Run, schemas map[string]map[string]any) ([]string, []string) {
+func toolOutputRoots(r *invariants.Run, schemas map[string]map[string]any) []string {
 	const toolDir = "lycaon/config/packs/painted-wolf/platform/tools/schemas"
-	var roots, violations []string
+	var roots []string
 	for _, name := range sortedNames(schemas) {
 		raw, ok := schemas[name]["x-tool-output"]
 		if !ok {
@@ -991,18 +969,18 @@ func toolOutputRoots(r *invariants.Run, schemas map[string]map[string]any) ([]st
 		}
 		tools := asSlice(raw)
 		if len(tools) == 0 {
-			violations = append(violations, fmt.Sprintf("%s: reachable-components: x-tool-output must list the tools that return it", name))
+			r.ReportInput(wireSite(r, name, "components", "schemas", name), "%s: reachable-components: x-tool-output must list the tools that return it", name)
 			continue
 		}
 		for _, tool := range tools {
 			tool := asString(tool)
 			if _, err := os.Stat(r.Path(toolDir + "/" + tool + ".yaml")); tool == "" || err != nil {
-				violations = append(violations, fmt.Sprintf("%s: reachable-components: x-tool-output names %q, which is not a platform tool", name, tool))
+				r.ReportInput(wireSite(r, name, "components", "schemas", name), "%s: reachable-components: x-tool-output names %q, which is not a platform tool", name, tool)
 			}
 		}
 		roots = append(roots, name)
 	}
-	return roots, violations
+	return roots
 }
 
 // eventSchemaRoots names the event envelope and every EventTopic payload schema.
@@ -1022,37 +1000,39 @@ func eventSchemaRoots(r *invariants.Run) []string {
 // takes its project from the path, never from a body `project_id`.
 func apiConventionBodyCarriesNoProjectScope(r *invariants.Run) {
 	spec := conventions(r)
-	var violations []string
 	for _, op := range spec.ops {
 		if op.Path != projectRoutePrefix && !strings.HasPrefix(op.Path, projectRoutePrefix+"/") {
 			continue
 		}
 		for _, schema := range requestSchemas(op.Op) {
 			if props, _ := spec.objectShape(spec.effective(schema)); props["project_id"] != nil {
-				violations = append(violations, fmt.Sprintf("%s: body-project-scope: request body carries project_id; the path addresses the project", op.ID))
+				r.ReportInput(op.site(r), "%s: body-project-scope: request body carries project_id; the path addresses the project", op.ID)
 			}
 		}
 	}
-	reportAll(r, violations)
 }
 
 var conventionRules = []invariants.Invariant{
-	{Name: "convention-list-envelope", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionListEnvelope},
-	{Name: "convention-pagination-parameters", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionPaginationParameters},
-	{Name: "convention-continuation-fields", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionContinuationFields},
-	{Name: "convention-instant-fields", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionInstantFields},
-	{Name: "convention-identity-names", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionIdentityNames},
-	{Name: "convention-canceled-spelling", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionCanceledSpelling},
-	{Name: "convention-identifier-formats", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionIdentifierFormats},
-	{Name: "convention-duration-fields", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionDurationFields},
-	{Name: "convention-money-fields", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionMoneyFields},
-	{Name: "convention-put-replaces-whole-document", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionPutReplacesWholeDocument},
-	{Name: "convention-patch-merges", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionPatchMerges},
-	{Name: "convention-no-toggle-subresources", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionNoToggleSubresources},
-	{Name: "convention-operation-verbs", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionOperationVerbs},
-	{Name: "convention-declared-errors", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionDeclaredErrors},
-	{Name: "convention-closed-request-schemas", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionClosedRequestSchemas},
-	{Name: "convention-status-codes", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionStatusCodes},
-	{Name: "convention-reachable-components", Anchors: []invariants.Anchor{openAPI, invariants.File("docs/openapi/vocab/EventTopic.yaml"), invariants.Dir("lycaon/config/packs/painted-wolf/platform/tools/schemas")}, Check: apiConventionReachableComponents},
-	{Name: "convention-body-carries-no-project-scope", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionBodyCarriesNoProjectScope},
+	{Name: "convention-list-envelope", Claim: "Lists use a plural array in an envelope or explicitly describe multiple streams.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionListEnvelope},
+	{Name: "convention-pagination-parameters", Claim: "Pagination inputs obey cursor and limit conventions.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionPaginationParameters},
+	{Name: "convention-continuation-fields", Claim: "Continuation fields carry opaque cursors with canonical names.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionContinuationFields},
+	{Name: "convention-instant-fields", Claim: "Instant fields use the canonical timestamp suffix and type.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionInstantFields},
+	{Name: "convention-identity-names", Claim: "Identity fields use the published vocabulary.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionIdentityNames},
+	{Name: "convention-canceled-spelling", Claim: "Schema names and values use the canonical canceled spelling.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionCanceledSpelling},
+	{Name: "convention-identifier-formats", Claim: "Identifiers declare a UUID format or matching pattern.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionIdentifierFormats},
+	{Name: "convention-duration-fields", Claim: "Durations use integer milliseconds.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionDurationFields},
+	{Name: "convention-money-fields", Claim: "Money fields follow published units and types.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionMoneyFields},
+	{Name: "convention-put-replaces-whole-document", Claim: "Put replaces the whole document.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionPutReplacesWholeDocument},
+	{Name: "convention-patch-merges", Claim: "Patch operations declare merge semantics.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionPatchMerges,
+		Exempt: []invariants.Exemption{
+			{Key: "updateStandingWatch.revision", Reason: "the shipped Watch route uses revision for concurrency"},
+			{Key: "updateWatchDelivery.delivery", Reason: "switching Watch delivery requires its new value"},
+		}},
+	{Name: "convention-no-toggle-subresources", Claim: "Routes avoid toggle subresources.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionNoToggleSubresources},
+	{Name: "convention-operation-verbs", Claim: "Operation verbs must agree with the HTTP method.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionOperationVerbs},
+	{Name: "convention-declared-errors", Claim: "Operations declare their possible error responses.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionDeclaredErrors},
+	{Name: "convention-closed-request-schemas", Claim: "Request schemas reject undeclared properties.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionClosedRequestSchemas},
+	{Name: "convention-status-codes", Claim: "Responses follow status code conventions.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionStatusCodes},
+	{Name: "convention-reachable-components", Claim: "Components must be reachable from published surfaces.", Anchors: []invariants.Anchor{openAPI, invariants.File("docs/openapi/vocab/EventTopic.yaml"), invariants.Dir("lycaon/config/packs/painted-wolf/platform/tools/schemas")}, Check: apiConventionReachableComponents},
+	{Name: "convention-body-carries-no-project-scope", Claim: "Request bodies omit project scope supplied by the route.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionBodyCarriesNoProjectScope},
 }
