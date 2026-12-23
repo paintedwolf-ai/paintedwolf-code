@@ -1951,12 +1951,6 @@
       "emit": "guard:overlay_promote_syntax",
       "summary": "The worker overlay was not promoted because validation of {{ paintedwolf.path }} did not succeed."
     },
-    "OVERLAY_PROMOTE_UNREADABLE": {
-      "branch_instruction": "Do not repeat the promotion; the stored changes will not become readable on their own",
-      "category": "recoverable",
-      "emit": "guard:coordinator",
-      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot be landed because its stored changes cannot be put together."
-    },
     "OVERLAY_REBASE_CONFLICT": {
       "branch_instruction": "Branch on Code; resolve every conflicting path, instruct the child worker, or reject the child before promoting",
       "category": "recoverable",

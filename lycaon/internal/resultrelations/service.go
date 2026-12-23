@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -40,6 +41,8 @@ type Sources struct {
 	Tasks func(tx *sql.Tx) Tasks
 	// Workers reads workers' states through a snapshot.
 	Workers func(tx *sql.Tx) workerops.Reader
+	// Lineage reads what each result of a chat carries through a snapshot.
+	Lineage func(ctx context.Context, tx *sql.Tx, projectID, sessionID string) (*resultlineage.Lineage, error)
 	// Roots are the roots a job's paths are spelled against.
 	Roots     func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef
 	Promotion Promotion
@@ -49,7 +52,8 @@ type Sources struct {
 func (s Sources) Check() error {
 	for name, missing := range map[string]bool{
 		"snapshot": s.Snapshot == nil, "tasks": s.Tasks == nil, "workers": s.Workers == nil,
-		"roots": s.Roots == nil, "promotion": s.Promotion == nil,
+		"lineage": s.Lineage == nil,
+		"roots":   s.Roots == nil, "promotion": s.Promotion == nil,
 	} {
 		if missing {
 			return fmt.Errorf("result relations have no %s source", name)
@@ -65,21 +69,13 @@ func Bind(readers *recordrelations.Readers, src Sources, top recordrelations.Top
 	readers.OverlayOverlaps = bound(r, reader.overlayOverlaps)
 	readers.PromotionOrder = bound(r, reader.promotionOrder)
 	readers.OverlayConflicts = bound(r, reader.overlayConflicts)
-	readers.Workspaces = bound(r, whole(reader.workspaces))
-	readers.WorkspaceOrigins = bound(r, whole(reader.workspaceOrigins))
-	readers.IncludedResults = bound(r, whole(reader.includedResults))
+	readers.Workspaces = bound(r, reader.workspaces)
+	readers.WorkspaceOrigins = bound(r, reader.workspaceOrigins)
+	readers.IncludedResults = bound(r, reader.includedResults)
 }
 
 // read answers one statement from a reader, with what it could not list.
 type read[Row any] func(reader, context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error)
-
-// whole is a read that lists every row or fails.
-func whole[Row any](from func(reader, context.Context, recordrelations.Request) ([]Row, error)) read[Row] {
-	return func(r reader, ctx context.Context, req recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
-		rows, err := from(r, ctx, req)
-		return rows, nil, err
-	}
-}
 
 func bound[Row any](r reader, from read[Row]) func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
 	return func(ctx context.Context, req recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
@@ -97,8 +93,8 @@ func bound[Row any](r reader, from read[Row]) func(context.Context, recordrelati
 	}
 }
 
-// unlisted marks results whose stored list of files the host does not have in
-// full. The subject names a result the actor may see, or is empty.
+// unlisted marks results the reader could not list, or not in full. The subject
+// names a result the actor may see, or is empty.
 func unlisted(subject string, count int) recordrelations.Incomplete {
 	return recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: subject, Count: int64(count)}
 }

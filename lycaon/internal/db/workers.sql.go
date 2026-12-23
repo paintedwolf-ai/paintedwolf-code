@@ -1914,6 +1914,64 @@ func (q *Queries) ListUnaccountedWorkerResultJobs(ctx context.Context, arg ListU
 	return items, nil
 }
 
+const listUnlandedWorkerResults = `-- name: ListUnlandedWorkerResults :many
+SELECT r.job_id, r.worker_id, w.name AS worker, r.ordinal, res.id AS result_id,
+       CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state
+FROM workers w
+JOIN worker_rounds r ON r.worker_id = w.id
+JOIN worker_results res ON res.worker_job_id = r.job_id
+JOIN worker_jobs j ON j.id = r.job_id
+LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+WHERE w.session_id = ? AND r.settled_at IS NOT NULL
+  AND j.merge_status IN (
+    -- codegen:WorkerMergeStatus.in_flight:start
+    'pending', 'applying', 'rebasing'
+    -- codegen:WorkerMergeStatus.in_flight:end
+  )
+ORDER BY r.worker_id, r.ordinal
+`
+
+type ListUnlandedWorkerResultsRow struct {
+	JobID       string `json:"job_id"`
+	WorkerID    string `json:"worker_id"`
+	Worker      string `json:"worker"`
+	Ordinal     int64  `json:"ordinal"`
+	ResultID    string `json:"result_id"`
+	ChangeState string `json:"change_state"`
+}
+
+// The results of a session's workers whose changes have not landed, with the
+// order of each worker's rounds.
+func (q *Queries) ListUnlandedWorkerResults(ctx context.Context, sessionID string) ([]ListUnlandedWorkerResultsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUnlandedWorkerResults, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnlandedWorkerResultsRow
+	for rows.Next() {
+		var i ListUnlandedWorkerResultsRow
+		if err := rows.Scan(
+			&i.JobID,
+			&i.WorkerID,
+			&i.Worker,
+			&i.Ordinal,
+			&i.ResultID,
+			&i.ChangeState,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkerDependencies = `-- name: ListWorkerDependencies :many
 SELECT worker_id, producer_worker_id, base_result_id, operation_id, created_at
 FROM worker_dependencies WHERE worker_id = ? ORDER BY created_at, dependency_key
