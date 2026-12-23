@@ -391,27 +391,10 @@ type Store struct {
 	// complete snapshots.
 	summaryMu     sync.Mutex
 	cachedSummary *declWarmSummaryCache
-
-	// test-only hooks.
-	beforePublish       func(paths []string)
-	beforeRecordWatched func()
 }
 
 // File returns the SQLite file path for this store.
 func (s *Store) File() string { return s.file }
-
-// SetBeforePublish installs a test hook invoked right before pre-publish recheck & commit.
-func (s *Store) SetBeforePublish(fn func(paths []string)) {
-	s.beforePublish = fn
-}
-
-// SetBeforeRecordWatched installs a test hook invoked right before
-// recordCoverage acquires s.mu.
-func (s *Store) SetBeforeRecordWatched(fn func()) {
-	s.mu.Lock()
-	s.beforeRecordWatched = fn
-	s.mu.Unlock()
-}
 
 // IsRetired reports whether the store has been retired.
 func (s *Store) IsRetired() bool {
@@ -567,14 +550,6 @@ func (s *Store) hasDirtyAfterLocked(verifiedSeq uint64) bool {
 }
 
 func (s *Store) recordCoverage(ws coverageSnapshot) {
-	if !ws.proof.catalog {
-		s.mu.Lock()
-		hook := s.beforeRecordWatched
-		s.mu.Unlock()
-		if hook != nil {
-			hook()
-		}
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.retired || s.hasDirtyAfterLocked(ws.verifiedSeq) {
