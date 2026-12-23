@@ -3,11 +3,13 @@ package shell
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
@@ -16,6 +18,7 @@ import (
 type writableRecordsHost struct {
 	*testHost
 	bench             *recordcommitstest.Bench
+	reach             *recordrelations.Reach
 	forceReadOnlyMain bool
 }
 
@@ -41,7 +44,7 @@ func (h *writableRecordsHost) Open(ctx context.Context, op string, ro bool) (*Le
 		ReadOnly:      true,
 		Records:       true,
 		RecordReaders: h.bench.Readers(),
-		Reach:         recordcommitstest.Reach("s"),
+		Reach:         h.reach,
 		Authorize:     valid,
 		Validate:      func(ctx context.Context) error { return valid(ctx, "records") },
 		Close:         func() error { h.holds--; return nil },
@@ -57,7 +60,7 @@ func editFinding(edit func(*recordrelations.WriteOperation)) []recordrelations.R
 
 func newRecordsHost(t *testing.T) *writableRecordsHost {
 	t.Helper()
-	return &writableRecordsHost{testHost: graphHost(t), bench: recordcommitstest.New(t, "s")}
+	return &writableRecordsHost{testHost: graphHost(t), bench: recordcommitstest.New(t, "s"), reach: recordcommitstest.Reach("s")}
 }
 
 func (h *writableRecordsHost) requests(relations []recordrelations.Relation) *RecordRequestHost {
@@ -421,5 +424,84 @@ func TestRecordsTransactionExplicitNullIsNotTheDefault(t *testing.T) {
 	}
 	if _, _, err := h.run("required", relations, recordsPath, "INSERT INTO host_resources(name, kind) VALUES ('no kind', NULL)"); err == nil || h.bench.Records("required") != 0 {
 		t.Fatalf("NULL in a required column: %v with %d records", err, h.bench.Records("required"))
+	}
+}
+
+// The declaration and the actor's reach decide every row with its own values. A
+// refused row leaves nothing of its statement behind.
+func TestRecordsTransactionAuthorizesEachRow(t *testing.T) {
+	h := newRecordsHost(t)
+	relations := recordcommitstest.Relations(func(specs map[recordrelations.Name]*recordrelations.WriteSpec) {
+		w := specs[recordrelations.HostResources]
+		shared := w.Operations[0]
+		shared.ID, shared.Settles = "host_resources.share", recordrelations.SettleCommit
+		w.Operations[0].Discriminator = &recordrelations.WriteDiscriminator{Column: "kind", Values: []string{"deferred"}}
+		shared.Discriminator = &recordrelations.WriteDiscriminator{Column: "kind", Values: []string{"shared"}}
+		w.Operations = append(w.Operations, shared)
+	})
+	const rows = "INSERT INTO host_resources(name, kind) VALUES ('first', 'deferred'), ('second', 'shared')"
+	resources := func(op string, want ...string) {
+		t.Helper()
+		if got := h.bench.Effects(recordcommitstest.Resources, op); !slices.Equal(got, want) {
+			t.Fatalf("%s applied %v, want %v", op, got, want)
+		}
+	}
+	res, _, err := h.run("both", relations, recordsPath, rows)
+	testutil.FailErr(t, "both operations", err)
+	// The shared row settles at the commit and the other at the end of the call.
+	resources("both", "second", "first")
+	if len(res.Records) != 1 {
+		t.Fatalf("records %+v", res.Records)
+	}
+
+	h.reach.DeniedWriteOperations = map[string]bool{"host_resources.share": true}
+	_, _, err = h.run("denied", relations, recordsPath, rows)
+	if invalid, ok := PlanInvalidRefusal(err); !ok || invalid.Reason != string(recordrelations.ReasonOperationDenied) || h.bench.Records("denied") != 0 {
+		t.Fatalf("denied second row: %v with %d records", err, h.bench.Records("denied"))
+	}
+	resources("denied")
+	h.reach.DeniedWriteOperations = nil
+
+	_, _, err = h.run("unknown", relations, recordsPath, "INSERT INTO host_resources(name, kind) VALUES ('other', 'other')")
+	if invalid, ok := PlanInvalidRefusal(err); !ok || invalid.Reason != string(recordrelations.ReasonUnknownOperation) {
+		t.Fatalf("row that is no operation: %v", err)
+	}
+}
+
+// Without a grant, or in a call or a mode that writes nothing, every record
+// relation is read-only.
+func TestRecordsAreReadOnlyWithoutWriteAuthority(t *testing.T) {
+	h := newRecordsHost(t)
+	granted := h.reach
+	for name, change := range map[string]func(*RecordRequestHost){
+		"no_grant": func(*RecordRequestHost) {
+			h.reach = &recordrelations.Reach{Kinds: granted.Kinds, Topology: granted.Topology}
+		},
+		"no_reach":         func(*RecordRequestHost) { h.reach = nil },
+		"background_job":   func(r *RecordRequestHost) { r.Context = recordrelations.WriteContextBackgroundJob },
+		"ask_mode":         func(r *RecordRequestHost) { r.Mode = recordrelations.WriteModeAsk },
+		"unstated_context": func(r *RecordRequestHost) { r.Context = "" },
+		"unstated_mode":    func(r *RecordRequestHost) { r.Mode = "" },
+		// The compiled catalog lets only a worker add a finding.
+		"coordinator": func(r *RecordRequestHost) { r.Relations = nil },
+	} {
+		h.reach = granted
+		requests := h.requests(recordcommitstest.Relations())
+		change(requests)
+		_, _, err := h.runWith(name, requests, recordsPath, "INSERT INTO shared_findings(summary) VALUES ('no')")
+		if Kind(err) != RecordsReadOnly || h.bench.Records(name) != 0 {
+			t.Errorf("%s: %q %v with %d records", name, Kind(err), err, h.bench.Records(name))
+		}
+	}
+
+	h.reach = recordcommitstest.Reach("s")
+	h.reach.Topology.IsWorker, h.reach.Topology.WorkerID, h.reach.Topology.LegID = true, "w", "leg"
+	worker := h.requests(nil)
+	_, _, err := h.runWith("worker", worker, recordsPath, "INSERT INTO shared_findings(summary) VALUES ('yes')")
+	finding, _ := recordrelations.Lookup(string(recordrelations.SharedFindings))
+	// The request reaches the store, which lacks the catalog's service here.
+	var missing *recordcommits.ServiceError
+	if !errors.As(err, &missing) || missing.Service != finding.Write.Operations[0].Service {
+		t.Fatalf("worker's finding: %q %v", Kind(err), err)
 	}
 }
