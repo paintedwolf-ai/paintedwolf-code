@@ -45,7 +45,7 @@ func TestActivityStatesDescribeTheirOutcome(t *testing.T) {
 		activity  api.CommandActivity
 		settledAt *time.Time
 		status    string
-		outcome   string
+		outcome   api.ActionResultOutcome
 		exit      *int
 		row       []api.ActionFactKind
 		took      bool
@@ -169,7 +169,7 @@ func TestProcessActivityOutcomeIgnoresOutputText(t *testing.T) {
 		name     string
 		activity api.CommandActivity
 		status   string
-		outcome  string
+		outcome  api.ActionResultOutcome
 		exit     int
 	}{
 		{"exit 0", api.CommandActivity{ID: "a", Label: "Run process", State: "completed", StatusCode: intPtr(0), ExecutionIDs: []string{"e"}}, statusDone, "passed", 0},

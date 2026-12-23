@@ -2,7 +2,7 @@
 
 Painted Wolf Code is a local, host-authoritative agent runtime with a desktop client. The host turns a human request into durable workflow state, bounded tool effects, isolated worker activity, evidence, and a recoverable result; the client renders that state and submits explicit actions.
 
-**See also:** [Projects](projects.md) · [Session](session.md) · [Workflows](workflows.md) · [Coordination](coordination.md) · [Security](security.md) · [Host contract](host-contract.md) · [Docs map](README.md)
+**See also:** [Projects](projects.md) · [Session](session.md) · [Workflows](workflows.md) · [Coordination](coordination.md) · [Security](security.md) · [Host contract](host-contract.md) · [Host facts reference](generated/host-facts.md) · [Docs map](README.md)
 
 ---
 
@@ -115,6 +115,14 @@ Persistence combines current heads with immutable facts. It is not full event so
 
 Source history, the logical-file model behind Walk, lives in [Files live layer](files-live.md). Details: [Prompt assembly](prompt-assembly.md) · [SQL persistence](sql-persistence.md) · [Compatibility](compatibility.md).
 
+### Host fact contract
+
+Every host observation published to Open Agent Rules or a prompt Reader must have a declared signature and a typed binding to its source. The source can be a domain catalog property, an event field, a persisted record, or a computation over typed inputs. When several surfaces expose the same observation, their adapters project the same source. The binding identifies the event or request at which the value is captured and defines how absence is represented. For example, an occurrence's rejection identity comes from the rejection event. Later presentation data can supply diagnostic detail while preserving that identity.
+
+Use the OAR vocabulary and engine declaration for rule signatures and the Reader catalog for template variables and families. Parameterized functions declare their argument and result types. Each family declares which keys it accepts. A binding that varies by lifecycle event must select an unambiguous source for each applicable event. Rule evaluation uses observations available at its anchor. Replay reads captured values for observations whose contract fixes them at capture time. [Rule fact catalogue](open-agent-rules.md#facts-and-conditions) · [Reader catalog](../lycaon/config/packs/painted-wolf/platform/host/reader-facts.yaml)
+
+Changes to a host fact must qualify its complete publication path. Exercise the production rule or Reader with controlled source values, including absent and zero values where meaningful. Change unrelated presentation data independently. Verify that another session or later event cannot supply a stale value. The required generated reference must trace each public declaration to its production binding and known consumers. The build must reject incomplete bindings and stale generated output. [Compatibility](compatibility.md)
+
 ---
 
 ## Recovery and events
@@ -159,7 +167,7 @@ A parser may recover syntax its producer was explicitly asked to emit, or rank c
 
 #### Permission floors
 
-Command safety comes from a `Contained` fact derived from the same `confine.DefaultConfinement` the executor applies ([`lycaon/internal/confine/`](../lycaon/internal/confine/)), never from program-name lists, which are incomplete for every ecosystem nobody named. Write roots derive from OS cache conventions and explicit grants; install and `bin` directories are never roots, because what lands there runs outside the sandbox.
+Command safety comes from a `Contained` fact derived from the same `confine.DefaultConfinement` the executor applies ([`lycaon/internal/confine/`](../lycaon/internal/confine/)), never from program-name lists, which are incomplete for every ecosystem nobody named. Write roots derive from OS cache conventions and explicit grants, with toolchain cache variables, opt-outs, and residual state declared in the [toolchain catalog](../lycaon/internal/toolchain/catalog.yaml); install and `bin` directories are never roots, because what lands there runs outside the sandbox. The platform user cache leads the cache conventions because toolchains default there, and a cache variable the person already set to a path under a default write root keeps its value. Residual state is the one program-named root: a toolchain writes it on every run, including its version probe, and no variable moves or disables it, so refusing it would refuse the toolchain outright. Each entry is a path under the user configuration base with its stated reason, and it holds per-run counters rather than launchers or credentials.
 
 ---
 
@@ -170,3 +178,29 @@ Locality is not authority: same-user processes, project files, model output, fet
 Security composes layers rather than collapsing them: roots and grants define filesystem scope; confinement bounds filesystem, process, and network access, widened by an approved capability for one action; an inherited lineage keeps leftover processes attributable, and the egress broker answers for a connection by that lineage, not a credential; approval decides from structured facts at the effect boundary; detection packs may add an ask but never replace the floor; and evidence plus the authorization ledger record what the host can honestly claim.
 
 Details: [Security](security.md) · [Authorization](authorization.md) · [Project overlay](project-overlay.md#project-trust).
+
+---
+
+## Platform ownership
+
+Platform adapters supply native OS effects; shared owners keep authorization, transactions, lifecycle, and recovery. An adapter states what its platform can do as a typed fact or a typed unsupported error, so callers never branch on the operating system.
+
+Adapters live beside their owner. Go packages split them by build constraint (`_darwin`, `_linux`, `_unix`, `_windows`, and `_other` for every remaining system); the desktop shell splits them into per-OS Rust modules with an `unsupported` module for the rest. The `_other` and `unsupported` adapters are the intentionally unsupported declarations: they compile and refuse rather than approximate.
+
+A release-catalog row, Nix cache target, or check-only updater does not imply every native effect is supported on that platform. The publication column of [`release-platforms.json`](../packaging/release-platforms.json) decides which platforms ship, and the hosted lanes and `not_run` entries of [`verification-plan.json`](../scripts/verification-plan.json) decide which ones qualify.
+
+| Concern | Shared owner |
+|---|---|
+| **Platform identity** | [`platform/`](../lycaon/internal/platform/), [`platformfloor/`](../lycaon/internal/platformfloor/), Den [`platform/`](../lycaon-den/src/platform/) |
+| **Filesystem effects** | [`fseffect/`](../lycaon/internal/fseffect/), Den [`atomic_file.rs`](../lycaon-den/src-tauri/src/atomic_file.rs) |
+| **Confinement and default roots** | [`confine/`](../lycaon/internal/confine/) (`DefaultConfinement`, with [`linuxsandbox/`](../lycaon/internal/confine/linuxsandbox/)), [`socketref/`](../lycaon/internal/socketref/) |
+| **Process control** | [`exec/`](../lycaon/internal/exec/) |
+| **Managed job observation** | [`bgprocess/`](../lycaon/internal/bgprocess/), [`osprocess/`](../lycaon/internal/osprocess/) |
+| **Host process inspection** | [`hostprocess/`](../lycaon/internal/hostprocess/), [`lineage/`](../lycaon/internal/lineage/) |
+| **Portable commands** | [`command/`](../lycaon/internal/tools/native/command/) programs and native file tools; they have no adapters and inherit the refusals of the owners they call |
+| **Resource limits** | [`commandprogram/`](../lycaon/internal/commandprogram/) evaluates `ulimit`; [`confine/`](../lycaon/internal/confine/) applies process attributes |
+| **Desktop effects** (presence, notifications, clipboard, windows and drag) | The Den shell's modules under [`src-tauri/src/`](../lycaon-den/src-tauri/src/) |
+| **Desktop shortcuts** | [`shortcuts/`](../lycaon-den/src/shortcuts/) platform tables |
+| **Installation and update** | [`update_service/`](../lycaon-den/src-tauri/src/update_service/) ([Updates](operations/updates.md)) |
+| **Release publication** | [`release-platforms.json`](../packaging/release-platforms.json) |
+| **Qualification** | [`verification-plan.json`](../scripts/verification-plan.json) ([Test strategy](test-strategy.md)) |

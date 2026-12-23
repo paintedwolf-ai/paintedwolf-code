@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -68,11 +69,11 @@ func assertIntrinsicRejection(t *testing.T, pipeline *oar.GuardPipeline, tool, c
 		gc := oar.NewGuardContext()
 		gc.Session.SessionID = t.Name() + tool + observed
 		gc.Invocation.Tool = tool
-		gc.ObservedRejectCode = observed
+		gc.ObservedRejectCode, _ = registered.Lookup(observed)
 		result, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
 		contractcheck.FailErr(t, "evaluate intrinsic refusal", err)
 		if observed == code {
-			if result == nil || result.Decision == nil || result.Decision.Code != code {
+			if result == nil || result.Decision == nil || result.Decision.Code.String() != code {
 				t.Fatalf("%s on %s lost policy: %+v", code, tool, result)
 			}
 			for _, member := range []string{"what", "cause"} {
@@ -80,7 +81,7 @@ func assertIntrinsicRejection(t *testing.T, pipeline *oar.GuardPipeline, tool, c
 					t.Fatalf("%s on %s lost its %s copy: %v", code, tool, member, result.Decision.Copy)
 				}
 			}
-		} else if result != nil && result.Decision != nil && result.Decision.Code == code {
+		} else if result != nil && result.Decision != nil && result.Decision.Code.String() == code {
 			t.Fatalf("unrelated refusal on %s selected %s", tool, code)
 		}
 	}

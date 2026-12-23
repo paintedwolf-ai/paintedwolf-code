@@ -146,11 +146,16 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 		p := pending
 		out.PendingFeedback = &p
 	}
+	milestones, err := manifest.PlanMilestones()
+	if err != nil {
+		return inject.CoordinatorTurnFrame{}, err
+	}
 	return inject.CoordinatorTurnFrame{
 		WorkflowRevision:     active.Revision,
 		RunContext:           out,
 		Runtime:              runtime,
 		ManifestRules:        append([]string(nil), manifest.Rules...),
+		PlanMilestones:       milestones,
 		ScaffoldVars:         runstate.CloneVars(vars),
 		EvidenceRequirements: workflowdef.PhaseEvidenceRequirements(manifest, active.CurrentPhase),
 	}, nil

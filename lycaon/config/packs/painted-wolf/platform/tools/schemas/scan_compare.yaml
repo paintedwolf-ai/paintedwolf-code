@@ -4,6 +4,7 @@ description: >-
   since the baseline. After a fix, pass the post-fix scan as new_scan_id and omit
   old_scan_id: the host resolves the previous complete scan in the same category.
   Use it to prove a fix landed; a board Scan: tail is not proof.
+path_arguments: []
 schema:
   type: object
   properties:

@@ -37,6 +37,7 @@ def serve(work: Path):
                     "subjectAltName=IP:127.0.0.1", "-keyout", str(private), "-out", str(certificate)],
                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(certificate, private)
     server = RepositoryTLSServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(directory)))
     server.socket = context.wrap_socket(server.socket, server_side=True)

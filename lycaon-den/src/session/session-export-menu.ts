@@ -37,9 +37,3 @@ export function sessionExportOverflowItems(opts: {
     }),
   ];
 }
-
-export function messagesHaveExportableTranscript(
-  messages: readonly { role: string }[],
-): boolean {
-  return messages.some((m) => m.role !== "system");
-}

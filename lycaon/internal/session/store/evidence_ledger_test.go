@@ -774,13 +774,13 @@ func TestEvidenceLedgerStore_CrossKindChronologySkewAndReload(t *testing.T) {
 
 	reopen := func() *Repositories { return NewSQL(sqlDB) }
 	s := reopen()
-	chronologySkewCaseA(t, ctx, s, reopen, dir)
-	chronologySkewCaseB(t, ctx, s, reopen, dir)
+	checkDownloadAfterHigherOrdinalWrite(t, ctx, s, reopen, dir)
+	checkWritesAfterHigherOrdinalDownloads(t, ctx, s, reopen, dir)
 }
 
-// chronologySkewCaseA covers a high write ordinal (write#4) followed by a fresh external
+// checkDownloadAfterHigherOrdinalWrite covers a high write ordinal (write#4) followed by a fresh external
 // download with a lower http_response ordinal (http_response#2).
-func chronologySkewCaseA(t *testing.T, ctx context.Context, s *Repositories, reopen func() *Repositories, dir string) {
+func checkDownloadAfterHigherOrdinalWrite(t *testing.T, ctx context.Context, s *Repositories, reopen func() *Repositories, dir string) {
 	sessA, err := s.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create sessA", err)
 
@@ -870,10 +870,10 @@ func chronologySkewCaseA(t *testing.T, ctx context.Context, s *Repositories, reo
 	}
 }
 
-// chronologySkewCaseB covers high download ordinals (http_response#3 on beta.txt,
+// checkWritesAfterHigherOrdinalDownloads covers high download ordinals (http_response#3 on beta.txt,
 // http_response#4 on gamma.txt) followed by whole-file local writes with lower write ordinals
 // (write#1 on beta.txt, write#2 on gamma.txt), plus unrelated path other_dl.txt.
-func chronologySkewCaseB(t *testing.T, ctx context.Context, s *Repositories, reopen func() *Repositories, dir string) {
+func checkWritesAfterHigherOrdinalDownloads(t *testing.T, ctx context.Context, s *Repositories, reopen func() *Repositories, dir string) {
 	sessB, err := s.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create sessB", err)
 

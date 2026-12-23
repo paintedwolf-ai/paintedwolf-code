@@ -43,7 +43,7 @@ func TestPlatformPublicationPreservesHeldTargetAndAuthoritativeJournal(t *testin
 	}
 	row, found, err := service.Journal.load(t.Context(), journal.ID())
 	testutil.FailErr(t, "read authoritative journal", err)
-	if !found || row.Status != sourceMutationCommitted {
+	if !found || row.Status != SourceMutationCommitted {
 		t.Fatalf("journal lost completed publication: found=%v row=%+v", found, row)
 	}
 	var operations int

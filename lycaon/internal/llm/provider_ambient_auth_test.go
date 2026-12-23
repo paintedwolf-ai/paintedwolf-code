@@ -1,6 +1,8 @@
 package llm
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,7 +16,7 @@ import (
 // only authenticate ambiently (vertex).
 const ambientShipYAML = `providers:
   - id: keyfirst
-    kind: keyfirst
+    kind: bedrock
     label: Key First
     base_url: us-east-1
     endpoint_style: region
@@ -28,7 +30,7 @@ const ambientShipYAML = `providers:
       statuses: [429]
       wait_headers: [Retry-After]
   - id: ambientonly
-    kind: ambientonly
+    kind: vertex
     label: Ambient Only
     base_url: ""
     endpoint_style: derived
@@ -62,7 +64,7 @@ func TestKindTemplateAmbientAuthKeepsKeyDefault(t *testing.T) {
 		byKind[tmpl.Kind] = tmpl
 	}
 
-	keyFirst, ok := byKind["keyfirst"]
+	keyFirst, ok := byKind["bedrock"]
 	if !ok {
 		t.Fatal("keyfirst template missing")
 	}
@@ -76,7 +78,7 @@ func TestKindTemplateAmbientAuthKeepsKeyDefault(t *testing.T) {
 		t.Errorf("endpoint_style = %q, want region", keyFirst.EndpointStyle)
 	}
 
-	ambientOnly, ok := byKind["ambientonly"]
+	ambientOnly, ok := byKind["vertex"]
 	if !ok {
 		t.Fatal("ambientonly template missing")
 	}
@@ -94,7 +96,7 @@ func TestKindTemplateAmbientAuthKeepsKeyDefault(t *testing.T) {
 func TestLocalInstanceWithoutRecordedModeInheritsKindDefault(t *testing.T) {
 	catalog := ambientCatalog(t, `providers:
   - id: keyfirst
-    kind: keyfirst
+    kind: bedrock
     base_url: us-east-1
     api_key_env: AWS_ACCESS_KEY_ID
     models: []
@@ -115,13 +117,13 @@ func TestLocalInstanceWithoutRecordedModeInheritsKindDefault(t *testing.T) {
 func TestLocalInstanceRecordedModeWins(t *testing.T) {
 	catalog := ambientCatalog(t, `providers:
   - id: keyed
-    kind: keyfirst
+    kind: bedrock
     base_url: us-east-1
     api_key_env: AWS_BEARER_TOKEN_BEDROCK
     requires_api_key: true
     models: []
   - id: ambient
-    kind: keyfirst
+    kind: bedrock
     base_url: eu-west-1
     api_key_env: AWS_BEARER_TOKEN_BEDROCK
     requires_api_key: false
@@ -146,17 +148,31 @@ func TestLocalInstanceRecordedModeWins(t *testing.T) {
 	}
 }
 
-// Ambient mode reports configured without a stored key; key mode does not.
+// Key mode reports configured once a key is stored; ambient mode reports
+// configured once the ambient chain holds a credential, with no stored key.
 func TestRegistryConfiguredFollowsCredentialMode(t *testing.T) {
+	// Discovery for a configured instance stays on a local endpoint.
+	aws := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(aws.Close)
+	t.Setenv("AWS_ENDPOINT_URL", aws.URL)
+	configDir := t.TempDir()
+	t.Setenv("AWS_CONFIG_FILE", configDir+"/config")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", configDir+"/credentials")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
 	catalog := ambientCatalog(t, `providers:
   - id: keyed
-    kind: keyfirst
+    kind: bedrock
     base_url: us-east-1
     api_key_env: AWS_BEARER_TOKEN_BEDROCK
     requires_api_key: true
     models: []
   - id: ambient
-    kind: keyfirst
+    kind: bedrock
     base_url: eu-west-1
     api_key_env: AWS_BEARER_TOKEN_BEDROCK
     requires_api_key: false
@@ -172,12 +188,21 @@ func TestRegistryConfiguredFollowsCredentialMode(t *testing.T) {
 	if registry.IsConfigured("keyed") {
 		t.Error("key-mode instance reported configured with no stored key")
 	}
-	if !registry.IsConfigured("ambient") {
-		t.Error("ambient-mode instance reported unconfigured; the chain is the credential")
+	if registry.IsConfigured("ambient") {
+		t.Error("ambient-mode instance reported configured while the chain holds no credential")
 	}
 	testutil.FailErr(t, "store key", creds.Set("keyed", "bedrock-api-key"))
 	testutil.FailErr(t, "rebuild provider snapshot", registry.Reload(t.Context()))
 	if !registry.IsConfigured("keyed") {
 		t.Error("key-mode instance still unconfigured after storing a key")
+	}
+	if registry.IsConfigured("ambient") {
+		t.Error("a stored key for another instance configured the ambient-mode instance")
+	}
+	t.Setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+	testutil.FailErr(t, "rebuild provider snapshot", registry.Reload(t.Context()))
+	if !registry.IsConfigured("ambient") {
+		t.Error("ambient-mode instance reported unconfigured; the chain is the credential")
 	}
 }

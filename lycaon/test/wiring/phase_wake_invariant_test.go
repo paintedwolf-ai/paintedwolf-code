@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
@@ -190,7 +189,7 @@ func (d *phaseWakeDriver) start(t *testing.T, n int) *wire.WorkflowRun {
 	t.Helper()
 	d.dir = d.h.ProjectDir(t, fmt.Sprintf("phase-wake-%d", n))
 	projectID := uuid.NewString()
-	testdbseed.InsertProjectRoot(t, d.h.DB, projectID, d.dir)
+	d.h.AttachProjectRoot(t, projectID, d.dir)
 	sess, err := d.h.Store.Sessions.Create(d.ctx, wire.CreateSessionRequest{Posture: wire.SessionPostureSpec, ProjectID: projectID}, projectID)
 	testutil.FailErr(t, "create session", err)
 	d.sess = sess

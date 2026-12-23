@@ -576,7 +576,7 @@ func phaseExitChannels(m workflowdef.Manifest, phase workflowdef.PhaseDef) []exi
 		return nil
 	}
 	var out []exitChannel
-	if workflowdef.EffectiveAdvancePolicy(m, phase) == workflowdef.AdvanceWhenGateMetCoordinator {
+	if workflowdef.EffectiveAdvancePolicy(m, phase) == api.AdvanceWhenGateMetCoordinator {
 		out = append(out, exitChannel{"workflow_advance", "advance.when_gate_met: coordinator"})
 	}
 	if phase.ReviewLoop != nil {

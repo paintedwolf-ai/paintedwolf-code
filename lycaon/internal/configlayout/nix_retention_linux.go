@@ -18,6 +18,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// NixRetention is one live indirect root. A desktop can independently hold a
+// shared lock on LockPath so a dead helper cannot make its root reclaimable.
+type NixRetention struct {
+	LockPath string
+	lock     *os.File
+	release  func()
+}
+
 // RetainRunningNix registers only this application's indirect root. The lock
 // separates live sessions from roots left by a crashed process.
 func RetainRunningNix(ctx context.Context) (*NixRetention, error) {

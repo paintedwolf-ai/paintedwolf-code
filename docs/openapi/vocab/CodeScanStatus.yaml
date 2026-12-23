@@ -1,0 +1,33 @@
+# CodeScanStatus: a code scan's lifecycle. The code_scans CHECK and the scan
+# queries read its values and groups.
+name: CodeScanStatus
+go_const_prefix: CodeScanStatus
+description: Lifecycle of one code scan run.
+groups:
+  active: The scan is queued or running, so a new request for its path waits on it.
+  answers_request: The scan is in flight or finished cleanly, so a request for the same snapshot reuses it.
+  terminal: The scan ended; a workflow waiting on it is told once.
+ranks:
+  assessment_priority: First present status wins when aggregating multiple scans into one assessment.
+values:
+  - id: pending
+    rank: {assessment_priority: 1}
+    groups: [active, answers_request]
+  - id: running
+    rank: {assessment_priority: 0}
+    groups: [active, answers_request]
+  - id: complete
+    rank: {assessment_priority: 6}
+    groups: [answers_request, terminal]
+  - id: failed
+    rank: {assessment_priority: 2}
+    groups: [terminal]
+  - id: timed_out
+    rank: {assessment_priority: 3}
+    groups: [terminal]
+  - id: canceled
+    rank: {assessment_priority: 4}
+    groups: [terminal]
+  - id: superseded
+    rank: {assessment_priority: 5}
+    groups: [terminal]

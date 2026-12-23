@@ -1,6 +1,6 @@
 """Independent CLI outcome oracles. Run only inside the isolated grading container."""
 import argparse
-from candidate_tests import preserved_definitions
+from candidate_tests import CandidateResult, preserved_definitions
 from contextlib import contextmanager
 import json
 import pathlib
@@ -83,7 +83,7 @@ def test_result(pattern='test*.py', mutation=None, default_limit=8, new_only=Fal
                 command.extend(['--mutation', mutation, '--default-limit', str(default_limit)])
             p = subprocess.run(command, cwd=work, text=True, capture_output=True, timeout=20)
         result = json.loads(p.stdout) if p.returncode == 0 else None
-        fields = {'discovery_errors', 'run', 'failures', 'errors', 'skipped', 'expected_failures', 'unexpected_successes'}
+        fields = CandidateResult.__required_keys__
         return result if isinstance(result, dict) and set(result) == fields and all(
             type(value) is int and value >= 0 for value in result.values()) else None
     except ValueError:

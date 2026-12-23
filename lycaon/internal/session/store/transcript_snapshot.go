@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -11,6 +13,7 @@ import (
 // Every read shares one transaction, so an append or a rewind between two pages
 // cannot show in either.
 type TranscriptSnapshot struct {
+	tx        *sql.Tx
 	queries   *db.Queries
 	sessionID string
 }
@@ -29,7 +32,7 @@ func (s *sqlTranscript) ReadTranscriptSnapshot(ctx context.Context, id string, r
 		}
 		return err
 	}
-	if err := read(TranscriptSnapshot{queries: queries, sessionID: id}); err != nil {
+	if err := read(TranscriptSnapshot{tx: tx, queries: queries, sessionID: id}); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -43,6 +46,11 @@ func (s TranscriptSnapshot) Page(ctx context.Context, q api.TranscriptPageQuery)
 // MessageOrigins returns the stored origin of each message ID.
 func (s TranscriptSnapshot) MessageOrigins(ctx context.Context, ids []string) (map[string]api.MessageOrigin, error) {
 	return messageOrigins(ctx, s.queries, s.sessionID, ids)
+}
+
+// LatestWorkerSummaries returns the newest summary of each worker.
+func (s TranscriptSnapshot) LatestWorkerSummaries(ctx context.Context, jobIDs []string) (map[string]messageview.WorkerSummaryProjection, error) {
+	return latestWorkerSummaries(ctx, s.tx, s.sessionID, jobIDs)
 }
 
 // TurnLoadReceipts returns the receipts of the turns the given messages opened.

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -33,7 +34,9 @@ func ownershipOf(accounts chownAccounts, path string) (uid, gid int, err error) 
 	return uid, gid, err
 }
 
-func chownUnsupported() error { return &toolrejection.ToolReject{Code: "CHOWN_UNSUPPORTED", Data: nil} }
+func chownUnsupported() error {
+	return &toolrejection.ToolReject{Code: policycode.ChownUnsupported, Data: nil}
+}
 
 // resolveChownIdentities admits only the host process's own user and group,
 // by name, number or "current"; root is refused to a non-root process.
@@ -68,12 +71,12 @@ func (p chownPolicy) owner(spec string) (int, error) {
 	if spec == "" || strings.EqualFold(spec, "current") {
 		return p.uid, nil
 	}
-	uid, err := p.resolve("owner", spec, p.accounts.LookupUser, "CHOWN_USER_UNKNOWN")
+	uid, err := p.resolve("owner", spec, p.accounts.LookupUser, policycode.ChownUserUnknown)
 	if err != nil {
 		return 0, err
 	}
 	if uid == 0 && p.uid != 0 {
-		return 0, &toolrejection.ToolReject{Code: "CHOWN_ROOT_DENIED", Data: p.data("owner", spec)}
+		return 0, &toolrejection.ToolReject{Code: policycode.ChownRootDenied, Data: p.data("owner", spec)}
 	}
 	if uid != p.uid {
 		return 0, p.denied("owner", spec)
@@ -86,7 +89,7 @@ func (p chownPolicy) group(spec string) (int, error) {
 	if spec == "" || strings.EqualFold(spec, "current") {
 		return p.gid, nil
 	}
-	gid, err := p.resolve("group", spec, p.accounts.LookupGroup, "CHOWN_GROUP_UNKNOWN")
+	gid, err := p.resolve("group", spec, p.accounts.LookupGroup, policycode.ChownGroupUnknown)
 	if err != nil {
 		return 0, err
 	}
@@ -97,7 +100,7 @@ func (p chownPolicy) group(spec string) (int, error) {
 }
 
 // resolve reads a numeric id directly and looks a name up in the adapter.
-func (p chownPolicy) resolve(field, spec string, lookup func(string) (int, error), unknownCode string) (int, error) {
+func (p chownPolicy) resolve(field, spec string, lookup func(string) (int, error), unknownCode policycode.Code) (int, error) {
 	if isNumericIDSpec(spec) {
 		id, err := strconv.Atoi(spec)
 		if err != nil {
@@ -118,7 +121,7 @@ func (p chownPolicy) resolve(field, spec string, lookup func(string) (int, error
 }
 
 func (p chownPolicy) denied(field, value string) error {
-	return &toolrejection.ToolReject{Code: "CHOWN_TARGET_DENIED", Data: p.data(field, value)}
+	return &toolrejection.ToolReject{Code: policycode.ChownTargetDenied, Data: p.data(field, value)}
 }
 
 func (p chownPolicy) data(field, value string) map[string]any {

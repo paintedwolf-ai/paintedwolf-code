@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -19,13 +20,12 @@ const (
 	ErrorUnavailable        ProviderErrorState = "unavailable"
 )
 
+func providerErrorStates() []ProviderErrorState {
+	return []ProviderErrorState{ErrorCredentialRejected, ErrorQuotaExhausted, ErrorRateLimited, ErrorRequestRejected, ErrorUnavailable}
+}
+
 func (s ProviderErrorState) valid() bool {
-	switch s {
-	case ErrorCredentialRejected, ErrorQuotaExhausted, ErrorRateLimited, ErrorRequestRejected, ErrorUnavailable:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(providerErrorStates(), s)
 }
 
 // ErrorSpec maps a provider's error responses where they differ from the
@@ -139,7 +139,7 @@ func providerErrorOutcome(providerID string, status int, perr ProviderError) pro
 	}
 	return providerOutcome{
 		providerID: providerID,
-		reason:     string(perr.State),
+		reason:     OutcomeReason(perr.State),
 		detail:     detail,
 		errorCode:  perr.Code,
 		httpStatus: status,

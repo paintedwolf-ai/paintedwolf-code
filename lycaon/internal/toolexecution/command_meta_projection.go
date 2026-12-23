@@ -2,9 +2,12 @@ package toolexecution
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -25,9 +28,14 @@ func mustCommandEffect(classes ...toolcontract.CommandEffectClass) toolcontract.
 	return effects
 }
 
-// ProjectCommandMeta composes the command tool description and argument schema
-// from the admitted command effects.
+// ProjectCommandMeta returns a projected copy of meta with its description and
+// argument schema narrowed to the admitted command effects, without mutating
+// the input ToolMeta.
 func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects, externalHidden bool) tools.ToolMeta {
+	out := meta
+	out.DescriptionEffects = maps.Clone(meta.DescriptionEffects)
+	out.Tags = slices.Clone(meta.Tags)
+	out.ArgsSchema = jsonvalue.CloneMap(meta.ArgsSchema)
 	parts := []string{"base"}
 	var chunks []string
 	if base := strings.TrimSpace(meta.Description); base != "" {
@@ -51,12 +59,12 @@ func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects
 	if effects.Allows(commandEffectNetwork) {
 		appendFragment("network_egress")
 	}
-	meta.Description = strings.TrimSpace(strings.Join(chunks, " "))
-	meta.DescriptionParts = parts
-	meta.ArgsSchema = toolschema.NarrowToolSchema("command", meta.ArgsSchema, toolschema.ProjectOptions{
+	out.Description = strings.TrimSpace(strings.Join(chunks, " "))
+	out.DescriptionParts = parts
+	out.ArgsSchema = toolschema.NarrowToolSchema("command", out.ArgsSchema, toolschema.ProjectOptions{
 		CommandReadOnly: !effects.Allows(commandEffectExternalExec),
 	})
-	return meta
+	return out
 }
 
 func (e *Metadata) commandEffectsForFilter(ctx context.Context, filter platform.ToolFilter) toolcontract.CommandEffects {

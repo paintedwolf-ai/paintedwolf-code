@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -139,7 +140,7 @@ func TestNormalizeViewportRejectsOutOfRange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := NormalizeViewport(tc.w, tc.h)
 			rej := &browserengine.RejectError{}
-			if !errors.As(err, &rej) || rej.Code != "CAPTURE_VIEWPORT_BOUNDS" {
+			if !errors.As(err, &rej) || rej.Code != policycode.CaptureViewportBounds {
 				t.Fatalf("got %#v want CAPTURE_VIEWPORT_BOUNDS", err)
 			}
 		})

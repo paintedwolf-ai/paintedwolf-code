@@ -71,7 +71,7 @@ describe("presence SSOT invariant", () => {
         content: "warming",
         visibility: "transcript",
         status: "complete",
-        index_warming: { trigger: "manual" },
+        index_warming: { trigger: "search" },
         created_at: "t",
       },
     ];
@@ -93,7 +93,7 @@ describe("presence SSOT invariant", () => {
         ...live[1]!,
         kind: "draft",
         visibility: "transcript",
-        draft_status: "committed",
+        draft_status: "step",
         status: "complete",
         tool_calls: [{ id: "tc1", name: "read", args: { path: "README.md" } }],
       },

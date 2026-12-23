@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -41,7 +42,7 @@ func TestClassifyFetchMIME(t *testing.T) {
 func TestMapFetchToolErrOversizeIsStructured(t *testing.T) {
 	err := mapFetchToolErr(FetchBodyTooLargeError{Limit: fetchBodyByteLimit, Actual: fetchBodyByteLimit + 1})
 	reject := &toolrejection.ToolReject{}
-	if !errors.As(err, &reject) || reject.Code != "FETCH_URL_BODY_TOO_LARGE" {
+	if !errors.As(err, &reject) || reject.Code != policycode.FetchUrlBodyTooLarge {
 		t.Fatalf("error = %v want FETCH_URL_BODY_TOO_LARGE", err)
 	}
 }
@@ -61,7 +62,7 @@ func TestFetchURLBlocksLoopbackMapsToRejectViaTool(t *testing.T) {
 	}
 	reject := &toolrejection.ToolReject{}
 	ok := errors.As(err, &reject)
-	if !ok || reject.Code != "FETCH_URL_BLOCKED" {
+	if !ok || reject.Code != policycode.FetchUrlBlocked {
 		t.Fatalf("want FETCH_URL_BLOCKED, got %T %v", err, err)
 	}
 }
@@ -73,7 +74,7 @@ func TestFetchURLRejectsNonResearchBodies(t *testing.T) {
 			url := testHTTPServer(t, contentType, "binary\x00body")
 			_, _, err := fetchURLTool(t.Context(), fetchURLToolArgs{Crawler: newTestCrawler(), Budget: NewFetchBudget(DefaultFetchURLLimits()), URL: url})
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != "FETCH_URL_TYPE_UNSUPPORTED" {
+			if !errors.As(err, &reject) || reject.Code != policycode.FetchUrlTypeUnsupported {
 				t.Fatalf("reject = %v", err)
 			}
 		})
@@ -96,7 +97,7 @@ func TestFetchURLRejectsCachedNonDocument(t *testing.T) {
 	testutil.FailErr(t, "cache asset", tooloutput.WriteFetchCache(url, tooloutput.FetchCacheEntry{URL: url, ContentType: "font/woff2", Body: "cached font", Ext: "woff2"}))
 	out, fetched, err := fetchURLTool(t.Context(), fetchURLToolArgs{Crawler: newTestCrawler(), Budget: NewFetchBudget(DefaultFetchURLLimits()), URL: url})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "FETCH_URL_TYPE_UNSUPPORTED" || out != "" || fetched != nil {
+	if !errors.As(err, &reject) || reject.Code != policycode.FetchUrlTypeUnsupported || out != "" || fetched != nil {
 		t.Fatalf("out=%q fetched=%v err=%v", out, fetched, err)
 	}
 }

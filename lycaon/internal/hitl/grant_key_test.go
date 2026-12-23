@@ -20,7 +20,7 @@ func TestGrantKeyIsOpaque(t *testing.T) {
 		Scope: hitl.ActionScope{
 			ProjectDir: "/tmp/project",
 		},
-	})
+	}).String()
 	if !strings.HasPrefix(key, "action_") || strings.Contains(key, secret) || strings.Contains(key, "cargo publish") {
 		t.Fatalf("GrantKey exposed action content: %q", key)
 	}
@@ -56,7 +56,7 @@ func TestGrantKeyIgnoresAuthorityNeutralArgs(t *testing.T) {
 		"command":            ".venv/bin/python3 rate_service.py",
 		"capability_request": capReq("https://open.er-api.com:443", "https://api.frankfurter.dev:443"),
 	})
-	want := hitl.GrantKey(base)
+	want := hitl.GrantKey(base).String()
 
 	cases := map[string]map[string]any{
 		"terminal capture added": {
@@ -71,7 +71,7 @@ func TestGrantKeyIgnoresAuthorityNeutralArgs(t *testing.T) {
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
-			if got := hitl.GrantKey(directIPAction(args)); got != want {
+			if got := hitl.GrantKey(directIPAction(args)).String(); got != want {
 				t.Fatalf("grant identity changed on an authority-neutral edit\n want %q\n  got %q", want, got)
 			}
 		})
@@ -81,7 +81,7 @@ func TestGrantKeyIgnoresAuthorityNeutralArgs(t *testing.T) {
 // The same canonicalization must not blur anything the boundary depends on.
 func TestGrantKeySeparatesAuthorityBearingArgs(t *testing.T) {
 	base := directIPAction(map[string]any{"command": "curl https://example.org"})
-	want := hitl.GrantKey(base)
+	want := hitl.GrantKey(base).String()
 	cases := map[string]map[string]any{
 		"undeclared command wait": {"command": "curl https://example.org", "wait_ms": 5000},
 		"different command":       {"command": "curl https://evil.example"},
@@ -94,7 +94,7 @@ func TestGrantKeySeparatesAuthorityBearingArgs(t *testing.T) {
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
-			if got := hitl.GrantKey(directIPAction(args)); got == want {
+			if got := hitl.GrantKey(directIPAction(args)).String(); got == want {
 				t.Fatalf("grant identity survived an authority-bearing edit: %q", got)
 			}
 		})
@@ -113,7 +113,7 @@ func TestGrantIdentityRefusesUnencodableArguments(t *testing.T) {
 					SessionID: "session",
 				},
 			}
-			key := hitl.GrantKey(action)
+			key := hitl.GrantKey(action).String()
 			if key != "" {
 				t.Fatalf("unencodable action has usable grant key %q", key)
 			}
@@ -149,7 +149,7 @@ func TestGrantKeyPreservesEncodedIdentity(t *testing.T) {
 		},
 	}
 	const want = "action_aPs33LLXNi1xSHjl-xyDpdMYzbxBlOQuC7LtctsIUDM"
-	if got := hitl.GrantKey(action); got != want {
+	if got := hitl.GrantKey(action).String(); got != want {
 		t.Fatalf("valid action identity changed: got %q want %q", got, want)
 	}
 }

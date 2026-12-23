@@ -18,14 +18,6 @@ const (
 	processKindPTY      = "pty"
 )
 
-type JobLiveness string
-
-const (
-	JobLivenessActive JobLiveness = "active"
-	// Unknown liveness retains the warning until an exit is observed.
-	JobLivenessUnknown JobLiveness = "unknown"
-)
-
 // Process is one running or completed background pipeline or pty handle.
 type Process struct {
 	Handle        string
@@ -50,7 +42,7 @@ type processRuntimeState struct {
 	exitCode                int
 	hasExit                 bool
 	settledProcesses        int
-	activityState           string
+	activityState           api.CommandActivityState
 	startedAt               time.Time
 	finishedAt              time.Time
 	timeout                 time.Duration
@@ -74,39 +66,52 @@ type processRuntimeState struct {
 	programStopCode     string
 }
 
+func (p *Process) livenessLocked() api.JobLiveness {
+	if p == nil || p.hasExit || !p.running {
+		return ""
+	}
+	if p.livenessUnknown {
+		return api.JobLivenessUnknown
+	}
+	return api.JobLivenessActive
+}
+
 func (p *Process) settledActivityLocked() *api.BackgroundProcessActivity {
 	if !p.hasExit {
 		return nil
 	}
 	if p.reason == TerminationTimedOut {
-		return &api.BackgroundProcessActivity{State: "failed", Outcome: "Timed out"}
+		return &api.BackgroundProcessActivity{State: api.CommandActivityStateFailed, Outcome: "Timed out"}
 	}
 	if p.reason != "" && p.reason != TerminationExited {
-		return &api.BackgroundProcessActivity{State: "interrupted", Outcome: "Interrupted"}
+		return &api.BackgroundProcessActivity{State: api.CommandActivityStateInterrupted, Outcome: "Interrupted"}
 	}
+	// A process no program settled is judged by its exit alone.
 	state := p.activityState
-	if state == "" {
-		state = "completed"
-		if p.failure != nil || p.exitCode != 0 {
-			state = "failed"
-		}
-	}
 	switch state {
-	case "refused":
+	case "":
+		if p.failure != nil || p.exitCode != 0 {
+			return &api.BackgroundProcessActivity{State: api.CommandActivityStateFailed, Outcome: fmt.Sprintf("Failed · exit %d", p.exitCode)}
+		}
+		return &api.BackgroundProcessActivity{State: api.CommandActivityStateCompleted, Outcome: fmt.Sprintf("Completed · exit %d", p.exitCode)}
+	case api.CommandActivityStateRefused:
 		return &api.BackgroundProcessActivity{State: state, Outcome: "Refused"}
-	case "interrupted":
+	case api.CommandActivityStateInterrupted:
 		return &api.BackgroundProcessActivity{State: state, Outcome: "Interrupted"}
-	case "failed":
+	case api.CommandActivityStateFailed:
 		return &api.BackgroundProcessActivity{State: state, Outcome: fmt.Sprintf("Failed · exit %d", p.exitCode)}
-	default:
-		return &api.BackgroundProcessActivity{State: "completed", Outcome: fmt.Sprintf("Completed · exit %d", p.exitCode)}
+	case api.CommandActivityStateCompleted:
+		return &api.BackgroundProcessActivity{State: state, Outcome: fmt.Sprintf("Completed · exit %d", p.exitCode)}
+	case api.CommandActivityStateRunning, api.CommandActivityStateWaiting, api.CommandActivityStateUnknown:
 	}
+	return &api.BackgroundProcessActivity{State: api.CommandActivityStateUnknown, Outcome: "Outcome unknown"}
 }
 
 type processIOState struct {
 	buffer        *RingBuffer
 	pty           exec.PTY
 	ptyOutputDone chan struct{}
+	eventCtx      context.Context
 	readCursor    int64
 	// screen tracks terminal state without advancing readCursor.
 	screen      *ptyScreen

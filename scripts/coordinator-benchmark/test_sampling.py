@@ -22,7 +22,7 @@ class StructureTests(LedgerCase):
         observed = sampling.observe(self.root, case)
         self.assertEqual(observed['tool_calls'], 4)
         self.assertEqual(observed['tool_calls_by_name'], {'promote_overlay': 1, 'task': 2, 'wait': 1})
-        self.assertEqual(observed['rejected_by_family'], {'COMMAND_NOT_ARGV': 1})
+        self.assertEqual(observed['rejected_by_family'], {'guard:command_surface': 1})
         self.assertEqual(observed['approval_cards_by_subject'], {'local_listen': 1})
         self.assertEqual(observed['interventions'], 2)
         self.assertTrue({'prompt_tokens', 'completion_tokens', 'model_calls'}.isdisjoint(observed))

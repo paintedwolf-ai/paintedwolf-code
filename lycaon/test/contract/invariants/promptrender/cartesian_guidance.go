@@ -5,6 +5,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/catalogview"
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -210,35 +214,31 @@ func renderReachBoundGuidance(
 		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_from_ord": 1, "omitted_through_ord": 10, "through_ord": 12, "summary_through_ord": 8,
 			"compacted_sources": []map[string]any{
-				{"tool": "command", "handles": readHandles12, "message_id": "m-1"},
-				{"tool": "command", "handles": nil, "message_id": "m-2"},
+				{"tool": "command", "handles": readHandles12, "message_id": "m-1", "command": `"cat -n a.go"`, "exit_code": "1", "verdict": "pass", "program_state": "exited", "stop_code": "NONE"},
+				{"tool": "", "handles": readHandles3, "message_id": "m-4"},
+				{"tool": "command", "handles": nil, "message_id": "m-2", "conclusion": `"ok"`},
 				{"tool": "", "handles": nil, "message_id": "m-3"},
-				{"tool": "fetch_url", "handles": nil, "message_id": ""},
 			},
-			"reference_only": true,
-			"recorded_details": []map[string]any{
-				{"handle": readHandle1, "conclusion": "ok"},
-				{"message_id": "m-2", "command": "cat -n a.go", "exit_code": 1, "verdict": "pass", "program_state": "exited", "stop_code": "NONE"},
-				{"message_id": "m-3"},
-			},
-			"recorded_omitted": 2, "recorded_clipped": true,
+			"reference_only":  true,
+			"sources_omitted": 2,
 		}},
 		{"compaction/continuation-record", map[string]any{
-			"level": "references", "omitted_through_ord": 0, "through_ord": 12, "recorded_omitted": 1, "recorded_clipped": false,
+			"level": "references", "omitted_through_ord": 0, "through_ord": 12, "sources_omitted": 1,
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_through_ord": 0, "through_ord": 0,
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 12, "summary_through_ord": 8,
-			"facts": []string{"Fact A"}, "completed": []string{"Step 1"}, "pending": []string{"Step 2"},
-			"reacquire": []string{"Re-read a.go"}, "constraints": []string{"No external network"},
+			"facts": []string{"Fact A"}, "completed": []string{"Step 1"},
+			"reacquire": []string{"Re-read a.go"},
 			"compacted_sources": []map[string]any{
-				{"tool": "command", "handles": readHandles12, "message_id": "m-1"},
+				{"tool": "command", "handles": readHandles12, "message_id": "m-1", "command": `"go test ./..."`, "exit_code": "0", "verdict": "passed", "program_state": "completed", "stop_code": "NONE"},
 				{"tool": "", "handles": readHandles3, "message_id": "m-2"},
-				{"tool": "command", "handles": nil, "message_id": "m-3"},
+				{"tool": "command", "handles": nil, "message_id": "m-3", "conclusion": `"checks passed"`},
 				{"tool": "", "handles": nil, "message_id": "m-4"},
 			},
+			"sources_omitted": 3,
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 10, "summary_through_ord": 10, "reference_only": false,
@@ -267,6 +267,21 @@ func renderReachBoundGuidance(
 	return nil
 }
 
+// closedEditorPromptVars mirrors editorPromptVars in
+// internal/api/extensionadmin/contributions_invoke.go.
+func closedEditorPromptVars() map[string]any {
+	return map[string]any{
+		"path":         "/workspace/internal/foo/bar.go",
+		"path_display": "internal/foo/bar.go",
+		"root_id":      "root-0",
+		"start_line":   10,
+		"end_line":     25,
+		"symbol":       "LoadConfig",
+		"finding_id":   "finding-1",
+		"instruction":  "ReadConfig",
+	}
+}
+
 func renderEditorActionPrompts(
 	ctx context.Context,
 	s *Stock,
@@ -274,51 +289,103 @@ func renderEditorActionPrompts(
 	wReps []workerRep,
 	sum *CartesianSummary,
 ) error {
-	var roRep, rwRep *workerRep
+	view, err := catalogview.Build(ctx, configlayout.FindModuleRoot(), s.Catalog)
+	if err != nil {
+		return err
+	}
+	return renderEditorActionsForReps(ctx, s, gr, view.Contributions.EditorActions(), wReps, sum)
+}
+
+func renderEditorActionsForReps(
+	ctx context.Context,
+	s *Stock,
+	gr *prompts.GuidanceRenderer,
+	actions []*contribution.EditorAction,
+	wReps []workerRep,
+	sum *CartesianSummary,
+) error {
+	var stockOverlay hoststate.PackOverlay
 	for i := range wReps {
-		if wReps[i].ws.ToolProfile == "explore_readonly" && wReps[i].ws.Posture == api.SessionPostureBuild && roRep == nil {
-			roRep = &wReps[i]
-		}
-		if wReps[i].ws.ToolProfile == "editor_file" && wReps[i].ws.Posture == api.SessionPostureBuild && rwRep == nil {
-			rwRep = &wReps[i]
+		if wReps[i].ws.Overlay.ID == "stock" {
+			stockOverlay = wReps[i].ws.Overlay
+			break
 		}
 	}
-	if rwRep == nil {
-		for i := range wReps {
-			if wReps[i].auth.Reader.Held()["command_mutation"] {
-				rwRep = &wReps[i]
-				break
+	if stockOverlay.ID == "" {
+		return fmt.Errorf("missing stock worker overlay for editor actions")
+	}
+	stockPresetCache := map[string]workerRep{}
+	stockPresetRep := func(profileID string) (workerRep, error) {
+		if cached, ok := stockPresetCache[profileID]; ok {
+			return cached, nil
+		}
+		ws, err := hoststate.BuildWorkerState(ctx, stockOverlay, hoststate.WorkerAgent{
+			ID:          profileID,
+			ToolProfile: profileID,
+		}, hoststate.WorkerSeed{
+			Posture:           api.SessionPostureBuild,
+			BranchView:        hoststate.BranchMainGit,
+			RootCount:         1,
+			Loading:           hoststate.WorkerLoadingAllLoaded,
+			ParentSessionMode: api.SessionModeAgent,
+			WebSearch:         true,
+		})
+		if err != nil {
+			return workerRep{}, err
+		}
+		if ws.Excluded {
+			return workerRep{}, fmt.Errorf("stock editor preset %s excluded: %s", profileID, ws.ExcludedReason)
+		}
+		auth, err := hoststate.FreezeWorkerAuthority(ctx, ws)
+		if err != nil {
+			return workerRep{}, err
+		}
+		rep := workerRep{ws: ws, auth: auth}
+		stockPresetCache[profileID] = rep
+		return rep, nil
+	}
+
+	occ := closedEditorPromptVars()
+	covered := map[bool]bool{}
+	for _, action := range actions {
+		preset, ok := editorturn.PresetBoundaryFor(action.Execution.Preset)
+		if !ok {
+			return fmt.Errorf("missing editor preset %s", action.Execution.Preset)
+		}
+		ref := strings.TrimPrefix(action.Execution.PromptRef, "guidance/")
+		var reps []workerRep
+		for _, rep := range wReps {
+			if rep.ws.Overlay.ID != "stock" || rep.ws.ToolProfile != preset.ToolProfile || rep.ws.Posture != api.SessionPostureBuild || rep.ws.ParentSessionMode != api.SessionModeAgent {
+				continue
 			}
+			if rep.auth.Reader.Held()["command_mutation"] != preset.Writes {
+				continue
+			}
+			reps = append(reps, rep)
+		}
+		if len(reps) == 0 {
+			rep, err := stockPresetRep(preset.ToolProfile)
+			if err != nil {
+				return fmt.Errorf("editor action %s stock preset %s: %w", ref, preset.ToolProfile, err)
+			}
+			if rep.auth.Reader.Held()["command_mutation"] != preset.Writes {
+				return fmt.Errorf("editor action %s stock preset %s command_mutation=%t, want %t", ref, preset.ToolProfile, rep.auth.Reader.Held()["command_mutation"], preset.Writes)
+			}
+			reps = append(reps, rep)
+		}
+		for _, rep := range reps {
+			text, err := gr.RenderWithReader(ctx, rep.auth.Reader, ref, occ)
+			if err != nil {
+				return err
+			}
+			covered[preset.Writes] = true
+			sum.InjectAndGuidanceCount++
+			viols := checkClaimsOnce(s, ref+" ("+rep.ws.ID+")", text, rep.auth, rep.ws.ParentSessionMode, rep.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
+			sum.Violations = append(sum.Violations, viols...)
 		}
 	}
-	occ := map[string]any{
-		"path_display": "internal/foo/bar.go", "start_line": 10, "end_line": 25,
-		"symbol": "LoadConfig", "new_name": "ReadConfig", "instruction": "ReadConfig",
-		"rule_id": "G101", "finding_message": "hardcoded credential",
-	}
-	for _, ref := range []string{"editor/explain", "editor/summarize"} {
-		if roRep == nil {
-			break
-		}
-		out, err := gr.RenderWithReader(ctx, roRep.auth.Reader, ref, occ)
-		if err != nil {
-			return err
-		}
-		sum.InjectAndGuidanceCount++
-		viols := checkClaimsOnce(s, ref, out, roRep.auth, roRep.ws.ParentSessionMode, roRep.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
-		sum.Violations = append(sum.Violations, viols...)
-	}
-	for _, ref := range []string{"editor/add-test", "editor/document", "editor/fix-finding", "editor/inline-edit", "editor/rename-symbol", "editor/rewrite-structurally"} {
-		if rwRep == nil {
-			break
-		}
-		out, err := gr.RenderWithReader(ctx, rwRep.auth.Reader, ref, occ)
-		if err != nil {
-			return err
-		}
-		sum.InjectAndGuidanceCount++
-		viols := checkClaimsOnce(s, ref, out, rwRep.auth, rwRep.ws.ParentSessionMode, rwRep.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
-		sum.Violations = append(sum.Violations, viols...)
+	if !covered[true] || !covered[false] {
+		return fmt.Errorf("stock editor actions must exercise inspect and edit presets")
 	}
 	return nil
 }
@@ -392,8 +459,18 @@ func renderZeroToolUtilityPrompts(
 		"outcome": "complete", "report": "done", "reasoning": "verified",
 		"current_request": "continue", "prior_continuation": "{}",
 		"recent_messages": []map[string]any{
-			{"role": "user", "content": "hi", "compaction_strategy": "summary", "evidence_handles": []string{"read#1", "read#2"}, "host_secret_redaction": true, "host_secret_references": []string{"ref-1"}},
-			{"role": "assistant", "content": "ok"},
+			{
+				"message_id": "msg-tool-1", "ordinal": 2, "part": 1, "more": true,
+				"role": "tool", "origin": "tool_result", "authority": "none", "trust_tier": "observed",
+				"compaction_strategy": "summary", "host_secret_redaction": true, "host_secret_references": true,
+				"result_tool": "command", "result_call_id": "call-1", "evidence_handles": "read#1, read#2",
+				"payload": "first slice of command output",
+			},
+			{
+				"message_id": "msg-asst-2", "ordinal": 3, "part": 1, "more": false,
+				"role": "assistant", "origin": "model", "authority": "none", "trust_tier": "untrusted",
+				"payload": "ok",
+			},
 		},
 		"focus": "entry", "budget": 3,
 		"candidates": []map[string]any{

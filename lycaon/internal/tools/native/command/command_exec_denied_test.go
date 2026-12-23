@@ -2,11 +2,12 @@ package command
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestRejectCommandExecDeniedFromConfineExit(t *testing.T) {
@@ -20,7 +21,7 @@ func TestRejectCommandExecDeniedFromConfineExit(t *testing.T) {
 	if tr == nil {
 		t.Fatalf("want ToolReject, got %v", err)
 	}
-	if tr.Code != "COMMAND_EXEC_DENIED" {
+	if tr.Code != policycode.CommandExecDenied {
 		t.Fatalf("code = %q", tr.Code)
 	}
 	if got, _ := tr.Data["path"].(string); got != "./ntp_check.py" {
@@ -45,7 +46,7 @@ func TestRejectCommandExecDeniedIgnoresPermissionProse(t *testing.T) {
 func TestRejectStartCommandExecDenied(t *testing.T) {
 	err := rejectStartCommandExecDenied(&confine.ExecDeniedError{Path: "./script"})
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != "COMMAND_EXEC_DENIED" {
+	if tr == nil || tr.Code != policycode.CommandExecDenied {
 		t.Fatalf("got %v", err)
 	}
 	if got, _ := tr.Data["path"].(string); got != "./script" {

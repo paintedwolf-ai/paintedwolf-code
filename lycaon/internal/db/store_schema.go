@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"modernc.org/sqlite"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fssync"
 )
 
@@ -444,20 +445,12 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`, cleanShutdownMetaKey, va
 	return err
 }
 
-// storeSidecarSuffixes names database-specific journal companions.
-var storeSidecarSuffixes = []string{"-wal", "-shm", "-journal"}
-
-// StoreSidecarSuffixes returns the SQLite sidecar suffixes for a database path.
-func StoreSidecarSuffixes() []string {
-	return append([]string(nil), storeSidecarSuffixes...)
-}
-
 // RemoveStoreSidecars deletes journal companions before file replacement.
 func RemoveStoreSidecars(dbPath string) error {
 	if strings.TrimSpace(dbPath) == "" {
 		return nil
 	}
-	for _, suffix := range storeSidecarSuffixes {
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 		if err := os.Remove(dbPath + suffix); err != nil && !os.IsNotExist(err) { // #nosec G703
 			return fmt.Errorf("remove sidecar %s: %w", dbPath+suffix, err)
 		}

@@ -2,14 +2,6 @@ package tools
 
 import "context"
 
-// CheckoutUsageRelation distinguishes checkout creation from later activity inside a checkout.
-type CheckoutUsageRelation string
-
-const (
-	CheckoutUsageCreated CheckoutUsageRelation = "created"
-	CheckoutUsageUsed    CheckoutUsageRelation = "used"
-)
-
 // ResolvedCheckoutPath carries verified repository, checkout, and mapped project-root coordinates for a host path.
 type ResolvedCheckoutPath struct {
 	RepoID     string

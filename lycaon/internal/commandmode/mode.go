@@ -2,8 +2,6 @@
 package commandmode
 
 import (
-	"strings"
-
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -15,119 +13,43 @@ type BoundInvocation struct {
 	ReadOnlyMode string
 }
 
-// SelectMultiMode returns the effect mode a bound multi-mode command selects, or false when unknown.
-func SelectMultiMode(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) (string, bool) {
-	if len(spec.Effects) < 2 {
-		return "", false
+// Facts are the mode-condition facts of a bound invocation. Every operand
+// precedes a pathspec here; owners that split at "--" supply their own.
+func Facts(bound commandprogram.BoundArgv) toolcontract.ModeFacts {
+	return toolcontract.ModeFacts{
+		Option:   func(key string) bool { _, ok := bound.Last(key); return ok },
+		Operands: bound.Operands().Values(),
 	}
-	hasOpt := func(key string) bool {
-		_, ok := bound.Last(key)
-		return ok
+}
+
+// SelectMode returns the effect mode a bound command selects: its one mode,
+// the mode its declared conditions select, or the curl transfer selector's
+// mode. A sed script's mode needs its parsed program; see SelectSedMode.
+func SelectMode(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) (string, bool) {
+	if spec.ModeSelector == toolcontract.ModeSelectorCurlTransfer {
+		return curlModeFromBound(spec, bound), true
 	}
-	switch spec.Name {
-	case "tar":
-		if hasOpt("-t") {
-			return "listing-or-stream-decode", true
-		}
-		return "create-extract-compress-decompress-to-path", true
-	case "zip", "unzip":
-		if hasOpt("-l") || (spec.Name == "unzip" && hasOpt("-p")) {
-			return "listing-or-stream-decode", true
-		}
-		return "create-extract-compress-decompress-to-path", true
-	case "gzip":
-		if hasOpt("-t") || hasOpt("-c") {
-			return "listing-or-stream-decode", true
-		}
-		return "create-extract-compress-decompress-to-path", true
-	case "gunzip":
-		if hasOpt("-c") || len(bound.Operands()) == 0 {
-			return "listing-or-stream-decode", true
-		}
-		return "create-extract-compress-decompress-to-path", true
-	case "code-rewrite", "patch":
-		if hasOpt("--dry-run") {
-			return "dry-run", true
-		}
-		return "mutation", true
-	case "yq":
-		if hasOpt("-i") {
-			return "-i", true
-		}
-		return "query", true
-	case "find":
-		return FindMode(bound)
-	case "sort", "iconv":
-		if hasOpt("-o") {
-			return "-o", true
-		}
-		return "always", true
-	case "uniq":
-		if len(bound.Operands()) > 1 {
-			return "OUTPUT-supplied", true
-		}
-		return "stdin-input-only", true
-	case "env":
-		for _, op := range bound.Operands() {
-			if strings.IndexByte(op.Value, '=') <= 0 {
-				return "dispatch", true
+	return spec.SelectMode(Facts(bound))
+}
+
+// SelectAuthorityMode returns the mode a command selects under the program's
+// authority alone.
+func SelectAuthorityMode(spec toolcontract.CommandSpecification, readOnly bool) (string, bool) {
+	return spec.SelectMode(toolcontract.ModeFacts{ReadOnlyAuthority: readOnly})
+}
+
+// BindSearchArgv binds an invocation whose declared forms take a signed count
+// operand (find -depth -2) without reading a negative count as an option.
+func BindSearchArgv(spec toolcontract.CommandSpecification, argv commandprogram.Fields) (commandprogram.BoundArgv, error) {
+	signed := map[string]bool{}
+	for _, form := range spec.Forms {
+		if form.SignedCountOperand {
+			for _, spelling := range form.Spellings {
+				signed[spelling] = true
 			}
 		}
-		return "inspect", true
-	case "git rm", "git mv":
-		if hasOpt("-n") {
-			return "dry-run", true
-		}
-		return "mutation", true
-	case "git apply":
-		if (hasOpt("--check") || hasOpt("--stat") || hasOpt("--numstat") || hasOpt("--summary")) &&
-			!hasOpt("--index") && !hasOpt("--cached") && !hasOpt("-3") {
-			return "read-only", true
-		}
-		return "mutation", true
-	case "curl":
-		return curlModeFromBound(bound), true
-	case "python", "pytest":
-		return SelectPythonMode(spec, false)
-	default:
-		return "", false
 	}
-}
-
-// SelectPythonMode resolves authority-selected Python modes from the declared contract.
-func SelectPythonMode(spec toolcontract.CommandSpecification, readOnly bool) (string, bool) {
-	if spec.Name != "python" && spec.Name != "pytest" {
-		return "", false
-	}
-	mode := "default"
-	if readOnly {
-		mode = "read-only"
-	}
-	for _, effect := range spec.Effects {
-		if effect.Mode == mode {
-			return mode, true
-		}
-	}
-	return "", false
-}
-
-// FindMode returns the effect mode a bound find invocation selects.
-func FindMode(bound commandprogram.BoundArgv) (string, bool) {
-	if bound.Command != "find" {
-		return "", false
-	}
-	if _, ok := bound.Last("-delete"); ok {
-		return "-delete", true
-	}
-	if _, ok := bound.Last("-exec"); ok {
-		return "-exec", true
-	}
-	return "default-predicates-print", true
-}
-
-// BindSearchArgv binds find and search invocations with negative -depth counts preserved.
-func BindSearchArgv(spec toolcontract.CommandSpecification, argv commandprogram.Fields) (commandprogram.BoundArgv, error) {
-	if spec.Name != "find" {
+	if len(signed) == 0 {
 		return commandprogram.CatalogBinder{}.Bind(spec, argv)
 	}
 	var rewritten commandprogram.Fields
@@ -137,7 +59,7 @@ func BindSearchArgv(spec toolcontract.CommandSpecification, argv commandprogram.
 			break
 		}
 		next := argv[i+1].Value
-		if argv[i].Value == "-depth" && len(next) > 1 && next[0] == '-' && isASCIIDigits(next[1:]) {
+		if signed[argv[i].Value] && len(next) > 1 && next[0] == '-' && isASCIIDigits(next[1:]) {
 			if rewritten == nil {
 				rewritten = append(commandprogram.Fields(nil), argv...)
 				restore = map[int]string{}
@@ -189,17 +111,23 @@ func CurlTransferMode(managedCookies, hasCaptures bool, destinations ...string) 
 	return "request"
 }
 
-func curlModeFromBound(bound commandprogram.BoundArgv) string {
+// curlModeFromBound reads the transfer selector's grammar: the managed jar and
+// token captures update the jar, and each declared writing option names a
+// destination file.
+func curlModeFromBound(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) string {
 	managedCookies := false
 	if opt, ok := bound.Last("--managed-cookie-jar"); ok && len(opt.Values) > 0 && opt.Values[0].Value != "" {
 		managedCookies = true
 	}
 	hasCaptures := len(bound.Options("--capture-token")) > 0
-	var dests [3]string
-	for i, key := range []string{"-o", "-D", "-c"} {
-		if opt, ok := bound.Last(key); ok && len(opt.Values) > 0 {
-			dests[i] = opt.Values[0].Value
+	var dests []string
+	for _, form := range spec.Forms {
+		if !form.Writes {
+			continue
+		}
+		if opt, ok := bound.Last(form.Spellings[0]); ok && len(opt.Values) > 0 {
+			dests = append(dests, opt.Values[0].Value)
 		}
 	}
-	return CurlTransferMode(managedCookies, hasCaptures, dests[:]...)
+	return CurlTransferMode(managedCookies, hasCaptures, dests...)
 }

@@ -3,12 +3,13 @@ package native
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -37,7 +38,7 @@ func (t *ChownTool) Run(ctx context.Context, args map[string]any, tctx tools.Too
 	}
 	if recursiveArg(args) {
 		return "", &toolrejection.ToolReject{
-			Code: "CHOWN_RECURSIVE_DENIED",
+			Code: policycode.ChownRecursiveDenied,
 			Data: map[string]any{"recursive": true},
 		}
 	}

@@ -164,7 +164,7 @@ func (o *OrchestratorImpl) Run(ctx context.Context, req RunRequest) (*RunResult,
 		return nil, o.settleRunFailure(ctx, workflowContextFromInput(req), "", err)
 	}
 	if TopologyRequiresIsolation(resolved.Topology) {
-		if err := o.ensureWorkspaceManager(resolved.Topology.WorkspaceMode); err != nil {
+		if err := o.ensureWorkspaceManager(); err != nil {
 			return nil, o.settleRunFailure(ctx, wfRun, "", err)
 		}
 	}
@@ -328,7 +328,10 @@ func (o *OrchestratorImpl) Status(ctx context.Context, runID string) (*RunStatus
 	}
 	if o.workflows != nil && workflowRunID != "" {
 		if run, err := o.workflows.Runs.Get(ctx, workflowRunID); err == nil && run != nil {
-			workflowPhase, terminal := workflowStatusPhase(run)
+			workflowPhase, terminal, err := workflowStatusPhase(run)
+			if err != nil {
+				return nil, err
+			}
 			if workflowPhase != "" {
 				phase = workflowPhase
 			}
@@ -689,7 +692,7 @@ func (o *OrchestratorImpl) executePipelineStage(
 			if err := o.assertWorkflowRunnable(ctx, state.workflowRunID); err != nil {
 				return pipelineStageResult{}, err
 			}
-			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
+			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil && !errors.Is(err, ErrTopologyBatchAborted) {
 				return pipelineStageResult{}, err
 			}
 		case api.LegStatusComplete:

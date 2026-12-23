@@ -2,6 +2,7 @@ package security
 
 import (
 	"encoding/json"
+	"github.com/lycaon/lycaon/pkg/api"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -17,7 +18,7 @@ func TestFeedbackSubmitUnblocksAdvance(t *testing.T) {
 		PhaseDefs: []workflowdef.PhaseDef{{
 			ID:                 "clarify",
 			CompleteWhen:       "user_feedback_received:clarify",
-			AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
+			AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 			Next:               "done",
 			OnEnter: workflowdef.PhaseOnEnter{
 				RequestUserFeedback: &workflowdef.UserFeedbackPrompt{Prompt: "REST or GraphQL?"},

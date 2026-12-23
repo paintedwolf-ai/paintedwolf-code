@@ -10,7 +10,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -120,7 +121,7 @@ func TestBindEntryPreservesMetadataAdmission(t *testing.T) {
 		switch {
 		case code != "":
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != code {
+			if reject == nil || reject.Code.String() != code {
 				t.Fatalf("error = %v, want code %s", err, code)
 			}
 		case missing:
@@ -138,7 +139,7 @@ func TestBindEntryPreservesMetadataAdmission(t *testing.T) {
 		{name: "relative", operand: "a.go"},
 		{name: "absolute", operand: filepath.Join(root, "a.go")},
 		{name: "absolute link", operand: filepath.Join(root, "local-link"), link: true},
-		{name: "control plane", operand: "protected-link", noFollowCode: isolation.CodeControlPlaneDenied, followCode: isolation.CodeControlPlaneDenied},
+		{name: "control plane", operand: "protected-link", noFollowCode: policycode.SandboxControlPlaneDenied.String(), followCode: policycode.SandboxControlPlaneDenied.String()},
 		{name: "outside root", operand: "outer-link", link: true, followCode: "SURVEY_PATH_ESCAPE"},
 		{name: "dangling", operand: "dangling", link: true, followMissing: true},
 		{name: "link chain", operand: "chain", link: true},

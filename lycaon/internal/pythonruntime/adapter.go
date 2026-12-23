@@ -112,14 +112,16 @@ type OpenRequest struct {
 
 // StatInfo carries guest-visible file metadata along with its canonical target.
 type StatInfo struct {
-	Target    CanonicalTarget
-	Name      string
-	Size      int64
-	Mode      fs.FileMode
-	ModTime   time.Time
-	IsDir     bool
-	IsSymlink bool
-	Inode     uint64
+	Target     CanonicalTarget
+	Name       string
+	Size       int64
+	Mode       fs.FileMode
+	AccessTime time.Time
+	ModTime    time.Time
+	IsDir      bool
+	IsSymlink  bool
+	Dev        uint64
+	Inode      uint64
 }
 
 // DirEntry describes a single entry returned by WorkspaceAdapter.ReadDir.
@@ -128,6 +130,27 @@ type DirEntry struct {
 	IsDir     bool
 	IsSymlink bool
 	Mode      fs.FileMode
+}
+
+// Workspace operations a Python run publishes. PublishedChange, overlay
+// events and publication records name one of these.
+const (
+	WorkspaceCreate = "create"
+	WorkspaceWrite  = "write"
+	WorkspaceDelete = "delete"
+	WorkspaceMove   = "move"
+	WorkspaceMkdir  = "mkdir"
+)
+
+// WorkspaceOpLandsFile reports whether a landed operation changes one file
+// at its target: a create, write, delete or move does; mkdir does not.
+func WorkspaceOpLandsFile(op string) bool {
+	switch op {
+	case WorkspaceCreate, WorkspaceWrite, WorkspaceDelete, WorkspaceMove:
+		return true
+	default:
+		return false
+	}
 }
 
 // PublishedChange records one surviving workspace mutation committed during
@@ -170,6 +193,18 @@ type GuestFile interface {
 	Sync() Errno
 	Stat() (StatInfo, Errno)
 	Close() Errno
+}
+
+// TimestampAdapter is optionally implemented by WorkspaceAdapter instances
+// that support path-level timestamp mutations with explicit follow control.
+type TimestampAdapter interface {
+	Utimens(ctx context.Context, path string, atim, mtim int64, followSymlinks bool) Errno
+}
+
+// TimestampGuestFile is optionally implemented by GuestFile handles that
+// support descriptor-level timestamp mutations.
+type TimestampGuestFile interface {
+	Utimens(atim, mtim int64) Errno
 }
 
 // WorkspaceAdapter mediates all guest filesystem operations and per-program

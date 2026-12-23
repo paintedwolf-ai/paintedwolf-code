@@ -3,7 +3,7 @@ id: CAPTURE_PROJECT_DIR_MISSING
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.missing, paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "CAPTURE_PROJECT_DIR_MISSING"
 effect: block
 x-paintedwolf-category: recoverable

@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -62,7 +63,7 @@ func (c *ExecutionRevisionConflict) Unwrap() []error {
 		if expected, observed := c.Pinned.Identity(), c.Current.Identity(); expected != "" && observed != "" && expected != observed {
 			data["expected_revision"], data["observed_revision"] = expected, observed
 		}
-		c.reject = &toolrejection.ToolReject{Code: "COMMAND_REVISION_CONFLICT", Data: data}
+		c.reject = &toolrejection.ToolReject{Code: policycode.CommandRevisionConflict, Data: data}
 	})
 	if c.Cause == nil {
 		return []error{c.reject}
@@ -98,7 +99,7 @@ func (e ExecutionRevisions) CaptureSource(ctx context.Context, tctx tools.ToolCo
 	defer scratch()
 	content, detection, err := textfile.Decode(raw, textfile.LimitsForRaw(maximum))
 	if err != nil {
-		return ExecutionSource{}, &toolrejection.ToolReject{Code: "READ_BINARY_DENIED", Data: map[string]any{"path": resolved.DisplayPath, "bytes": len(raw), "reason": err.Error()}}
+		return ExecutionSource{}, &toolrejection.ToolReject{Code: policycode.ReadBinaryDenied, Data: map[string]any{"path": resolved.DisplayPath, "bytes": len(raw), "reason": err.Error()}}
 	}
 	// Working covers the decoded representation while the surviving string
 	// transfers to State; the raw capture lease is no longer needed.
@@ -215,8 +216,8 @@ func (e ExecutionRevisions) Verify(ctx context.Context, tctx tools.ToolContext, 
 func rejectReadOnlyDestination(resolved projectpaths.Resolved) error {
 	if info, err := os.Lstat(resolved.Abs); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o200 == 0 {
 		return errors.Join(
-			&projectpaths.PathError{Code: "COMMAND_OPERAND_INVALID", Operand: resolved.DisplayPath, Cause: errors.New("destination is read-only")},
-			toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"path": resolved.DisplayPath, "reason": "destination is read-only"}),
+			&projectpaths.PathError{Code: policycode.CommandOperandInvalid, Operand: resolved.DisplayPath, Cause: errors.New("destination is read-only")},
+			toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"path": resolved.DisplayPath, "reason": "destination is read-only"}),
 		)
 	}
 	return nil
@@ -337,7 +338,7 @@ func sameLocation(resolved projectpaths.Resolved, pin toolcontract.ExecutionRevi
 // bytes or a file above the text door. Its revision is its exact disk bytes.
 func rawDestination(err error) bool {
 	reject := toolrejection.AsToolReject(err)
-	return reject != nil && (reject.Code == "READ_BINARY_DENIED" || reject.Code == "EDIT_FILE_TOO_LARGE")
+	return reject != nil && (reject.Code == policycode.ReadBinaryDenied || reject.Code == policycode.EditFileTooLarge)
 }
 
 func captureRawRevision(resolved projectpaths.Resolved, revision toolcontract.ExecutionRevision) (sourceview.Text, toolcontract.ExecutionRevision, error) {

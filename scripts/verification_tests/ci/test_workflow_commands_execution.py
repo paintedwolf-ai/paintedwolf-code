@@ -34,6 +34,16 @@ class WorkflowCommandTests(unittest.TestCase):
         for task_exit in (0, 37):
             with self.subTest(task_exit=task_exit), tempfile.TemporaryDirectory() as directory:
                 scratch = Path(directory)
+                subprocess.run(['git', 'init', '-q'], cwd=scratch, check=True)
+                (scratch / 'VERSION').write_text('1.0.0\n')
+                (scratch / 'RELEASE_BUILD').write_text('10\n')
+                (scratch / 'packaging').mkdir()
+                (scratch / 'packaging/update-keys.json').write_text('{}\n')
+                subprocess.run(['git', 'add', 'VERSION', 'RELEASE_BUILD', 'packaging/update-keys.json'],
+                               cwd=scratch, check=True)
+                subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
+                                'commit', '-qm', 'Fixture metadata'], cwd=scratch, check=True)
+                source_sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=scratch, text=True).strip()
                 record = scratch / 'task-arguments'
                 task = scratch / 'task'
                 task.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RECORD"\nexit "$TASK_EXIT"\n')
@@ -42,7 +52,7 @@ class WorkflowCommandTests(unittest.TestCase):
                 notary.parent.mkdir(parents=True)
                 notary.write_text('')
                 environment = {**os.environ, 'GITHUB_WORKSPACE': str(scratch), 'RUNNER_TEMP': str(scratch),
-                               'RECORD': str(record), 'TASK_EXIT': str(task_exit)}
+                               'SOURCE_SHA': source_sha, 'RECORD': str(record), 'TASK_EXIT': str(task_exit)}
                 for name in ('TAURI_SIGNING_PRIVATE_KEY', 'APPLE_API_ISSUER', 'APPLE_API_KEY'):
                     environment[name] = 'fixture'
                 result = subprocess.run(['bash', '-c', package['run']], cwd=scratch, env=environment,

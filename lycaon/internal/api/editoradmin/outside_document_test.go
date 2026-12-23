@@ -5,6 +5,7 @@ package editoradmin
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -119,4 +120,95 @@ func TestOpenEditorDocumentPassesBaseAttachedRootsToOnDocumentOpened(t *testing.
 	if got := observed[1]; got == nil || got.ID != base.ID || len(got.Roots) != 1 || got.Roots[0].ID != base.Roots[0].ID || filepath.Clean(got.Roots[0].Path) != filepath.Clean(base.Roots[0].Path) {
 		t.Fatalf("200 OnDocumentOpened received %+v, want base attached root %+v", got, base.Roots)
 	}
+}
+
+func assertStructuredAPIError(t *testing.T, label string, rec *httptest.ResponseRecorder, wantCode wire.ApiErrorCode) {
+	t.Helper()
+	if rec.Code != wantCode.HTTPStatus() {
+		t.Fatalf("%s: status = %d, want %d (%s)", label, rec.Code, wantCode.HTTPStatus(), rec.Body.String())
+	}
+	var errResp wire.ErrorResponse
+	testutil.FailErr(t, label+" decode error response", json.Unmarshal(rec.Body.Bytes(), &errResp))
+	if errResp.Code != wantCode {
+		t.Fatalf("%s: code = %q, want %q", label, errResp.Code, wantCode)
+	}
+	if errResp.Message == "" {
+		t.Fatalf("%s: blank error message in %+v", label, errResp)
+	}
+}
+
+func TestOpenEditorDocumentOutsideErrorContracts(t *testing.T) {
+	f := newEditorFixture(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve outside fixture", err)
+	folder := filepath.Join(base, "held")
+	testutil.FailErr(t, "create held folder", os.Mkdir(folder, 0o700))
+	name := filepath.Join(folder, "notes.txt")
+	content := []byte("outside notes\n")
+	testutil.FailErr(t, "write outside notes", os.WriteFile(name, content, 0o600))
+	rel, ok := projectroot.OutsideRel(name)
+	if !ok {
+		t.Fatal("fixture lacks an outside address")
+	}
+
+	proj, err := f.h.ProjectRegistry.Get(t.Context(), f.project.ID)
+	testutil.FailErr(t, "read project", err)
+	outside := proj.Outside.ID
+	open := func(req wire.OpenEditorDocumentRequest) *httptest.ResponseRecorder {
+		req.ClientID = "window"
+		return f.serve(t, http.MethodPost, f.projectPath(""), req)
+	}
+
+	// 1. Legacy/unregistered {root_id: outside, path} without file_id returns structured 403.
+	assertStructuredAPIError(t, "unheld outside path", open(wire.OpenEditorDocumentRequest{RootID: outside, Path: rel}), wire.ApiErrorCodeSourcePathDenied)
+
+	const chatID = "outside-error-chat"
+	testdbseed.InsertSession(t, f.h.SourceLedger.LedgerDB(), chatID, proj.ID)
+	file, err := f.h.SourceLedger.TrackChatFile(t.Context(), sourceledger.TrackInput{
+		ProjectID: proj.ID, RootID: outside, Path: rel, Content: content,
+	}, chatID, sourceledger.ChatFileOpened)
+	testutil.FailErr(t, "track outside file", err)
+
+	locsBefore, err := f.h.SourceLedger.ChatLocations(t.Context(), chatID)
+	testutil.FailErr(t, "read initial locations", err)
+	if len(locsBefore) != 1 || locsBefore[0].AnchorIdentity == "" {
+		t.Fatalf("initial locations = %+v, want 1 with anchor identity", locsBefore)
+	}
+	originalIdentity := locsBefore[0].AnchorIdentity
+
+	// 2. Permission revoked on outside file returns structured 403 source_path_denied (not 500).
+	if os.Geteuid() != 0 {
+		testutil.FailErr(t, "revoke file permissions", os.Chmod(name, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(name, 0o600) })
+		assertStructuredAPIError(t, "revoked permissions", open(wire.OpenEditorDocumentRequest{FileID: file.FileID}), wire.ApiErrorCodeSourcePathDenied)
+		testutil.FailErr(t, "restore file permissions", os.Chmod(name, 0o600))
+	}
+
+	// 3. Symlink redirect at outside file path returns structured 403 source_path_denied.
+	otherTarget := filepath.Join(base, "redirect-target.txt")
+	testutil.FailErr(t, "write redirect target", os.WriteFile(otherTarget, []byte("secret\n"), 0o600))
+	testutil.FailErr(t, "remove original file", os.Remove(name))
+	testutil.FailErr(t, "create symlink redirect", os.Symlink(otherTarget, name))
+	assertStructuredAPIError(t, "symlink redirect", open(wire.OpenEditorDocumentRequest{FileID: file.FileID}), wire.ApiErrorCodeSourcePathDenied)
+
+	// 4. File deleted on disk returns structured 404 editor_document_not_found.
+	testutil.FailErr(t, "remove symlink", os.Remove(name))
+	assertStructuredAPIError(t, "deleted file", open(wire.OpenEditorDocumentRequest{FileID: file.FileID}), wire.ApiErrorCodeEditorDocumentNotFound)
+
+	// 5. Containing directory replaced (AnchorIdentity mismatch) returns 403 and never silently rebinds.
+	testutil.FailErr(t, "move held folder", os.Rename(folder, folder+"-old"))
+	testutil.FailErr(t, "create replacement folder", os.Mkdir(folder, 0o700))
+	testutil.FailErr(t, "write replacement file", os.WriteFile(name, []byte("impostor\n"), 0o600))
+	assertStructuredAPIError(t, "replaced directory", open(wire.OpenEditorDocumentRequest{FileID: file.FileID}), wire.ApiErrorCodeSourcePathDenied)
+
+	locsAfter, err := f.h.SourceLedger.ChatLocations(t.Context(), chatID)
+	testutil.FailErr(t, "read locations after directory replacement", err)
+	if len(locsAfter) != 1 || locsAfter[0].AnchorIdentity != originalIdentity || locsAfter[0].Available() {
+		t.Fatalf("location after replacement = %+v, want unchanged identity %q and Available=false", locsAfter, originalIdentity)
+	}
+
+	// 6. Missing source_chat_locations returns structured 404 editor_document_not_found.
+	_, err = f.h.SourceLedger.LedgerDB().ExecContext(t.Context(), `DELETE FROM source_chat_locations WHERE session_id = ?`, chatID)
+	testutil.FailErr(t, "delete chat locations", err)
+	assertStructuredAPIError(t, "missing chat location", open(wire.OpenEditorDocumentRequest{FileID: file.FileID}), wire.ApiErrorCodeEditorDocumentNotFound)
 }

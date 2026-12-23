@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
@@ -24,7 +25,7 @@ func TestMutationHealthFlagsRegression(t *testing.T) {
 		"path": "a.go", "content": strings.Replace(cleanGoFixture, "return 1", "return (1", 1),
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if err == nil || !errors.As(err, &reject) || reject.Code != "MUTATION_BROKE_PARSE" {
+	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 		t.Fatalf("err = %v want MUTATION_BROKE_PARSE", err)
 	}
 	if reject.Data["mutation_new_path"] != false {
@@ -47,7 +48,7 @@ func TestMutationHealthRejectsNonImprovingBrokenEdit(t *testing.T) {
 		"path": "a.go", "content": strings.Replace(broken, "return 1", "return 2", 1),
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if err == nil || !errors.As(err, &reject) || reject.Code != "MUTATION_REPAIR_NOT_IMPROVED" {
+	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.MutationRepairNotImproved {
 		t.Fatalf("err = %v want MUTATION_REPAIR_NOT_IMPROVED", err)
 	}
 }
@@ -70,7 +71,7 @@ func TestMutationHealthRejectsBrokenNewFile(t *testing.T) {
 		"path": "new.py", "content": "def broken(:\n    pass\n",
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if err == nil || !errors.As(err, &reject) || reject.Code != "MUTATION_BROKE_PARSE" {
+	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 		t.Fatalf("err = %v want MUTATION_BROKE_PARSE", err)
 	}
 	if reject.Data["mutation_new_path"] != true {
@@ -90,7 +91,7 @@ func TestMutationHealthPythonRejectIncludesSourceDiagnostic(t *testing.T) {
 		"path": "pipeline.py", "content": strings.Replace(seed, "    except Exception:\n        recover()", "    cleanup()", 1),
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if err == nil || !errors.As(err, &reject) || reject.Code != "MUTATION_BROKE_PARSE" {
+	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 		t.Fatalf("err = %v want MUTATION_BROKE_PARSE", err)
 	}
 	diagnostic, ok := reject.Data["syntax_diagnostic"].(map[string]any)
@@ -154,7 +155,7 @@ func TestWriteGoWithoutFinalNewlinePreservesSourceAndParseGuard(t *testing.T) {
 			}
 			_, err = tool.Run(t.Context(), map[string]any{"path": fixture, "content": "package p\ntype Broken struct {"}, nativefixture.Context(root))
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != "MUTATION_BROKE_PARSE" {
+			if !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 				t.Fatalf("invalid source rejection = %v", err)
 			}
 			got, err = os.ReadFile(filepath.Join(root, fixture))
@@ -184,7 +185,7 @@ func TestWritePythonShortStringRejectsBeforeMutation(t *testing.T) {
 				"path": "app.py", "content": "print(f\"Words: {words}\nCharacters: {chars}\")\n",
 			}, nativefixture.Context(root))
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != "MUTATION_BROKE_PARSE" {
+			if !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 				t.Fatalf("invalid Python rejection = %v", err)
 			}
 			got, err := os.ReadFile(path)
@@ -221,7 +222,7 @@ func TestHTMLTextAmpersandWriteGate(t *testing.T) {
 			previous = tc.content
 		} else {
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != "MUTATION_BROKE_PARSE" {
+			if !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 				t.Fatalf("malformed write: %v", err)
 			}
 		}

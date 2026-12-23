@@ -84,7 +84,7 @@ func (r externalReconciler) reconcileRetargetLocked(ctx context.Context, id stri
 	if err != nil {
 		return err
 	}
-	if status != "committed" {
+	if projectsource.SourceMutationStatus(status) != projectsource.SourceMutationCommitted {
 		return nil
 	}
 	if err := s.retargetDocumentsLocked(ctx, intent); err != nil {

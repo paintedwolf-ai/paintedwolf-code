@@ -18,10 +18,11 @@ import uuid
 
 from verification_advisories import admission_notice
 from verification_lifecycle.cache_lock import stage_cache
+from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import TerminalSettlement, retained
-from artifact_paths import user_cache_base
+from artifact_paths import run_root, user_cache_base
 from verification_history import record_duration
-from verification_resources import (EXCLUSIVE, Reservation, blocked_reason, bounded_environment,
+from verification_resources import (EXCLUSIVE, Reservation, admission_identity, blocked_reason, bounded_environment,
                                     foreground_git_environment, order_of, worker_budget)
 from verification_health import identity, owner_identity, report, SAMPLE_SECONDS
 
@@ -383,6 +384,8 @@ class Lease:
                       "name": name, "source": os.getcwd(), "workers": workers,
                       "scheduler_revision": scheduler_revision(),
                       "state": "queued", "queued_at": time.time()}
+        if os.name != "nt":
+            self.entry["run_root"] = str(run_root(os.environ))
         self.entry.update(metadata or {})
         self.path = None
         self.file = None
@@ -534,7 +537,7 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
         workers = reservation.entry["workers"]
         with queue.locked():
             lease.entry.update(workers=workers, reservation=reservation.entry["ticket"],
-                               admission={key: reservation.entry[key] for key in ("locks", "shared_locks", "workers")})
+                               admission=admission_identity(reservation.entry))
             lease.write()
         print(admission_notice(queue, queue.status(), name, reservation.entry), file=sys.stderr, flush=True)
         lease.acquire(reservation)
@@ -641,7 +644,7 @@ def main():
         validate_label(args.label)
     if args.action == "go-arguments":
         env, bounded = bounded_go_arguments(command, os.environ)
-        values = [env[name] for name in ("GO_TEST_P", "GO_TEST_PARALLEL", "GOMAXPROCS")]
+        values = [env[name] for name in GO_CONCURRENCY_ENV_VARS]
         sys.stdout.buffer.write(("\0".join([*values, *bounded]) + "\0").encode())
         return 0
     if args.action == "backstop":

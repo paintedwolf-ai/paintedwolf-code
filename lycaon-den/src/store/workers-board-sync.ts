@@ -1,5 +1,6 @@
 import type { BoardView, BoardWorker, WorkerTask } from "../api/types.ts";
 import { workerStoreFingerprint } from "../chat/worker/workers-model.ts";
+import { WORKER_STATE_REASON } from "../api/vocab.generated.ts";
 
 function boardWorkerRows(board?: BoardView): BoardWorker[] {
   const raw = board?.workers;
@@ -44,10 +45,10 @@ function reconcileWorkerRow(row: WorkerTask, bw: BoardWorker): WorkerTask {
           shelve_reason: bw.shelve_reason?.trim() || row.shelve_reason,
           parked_reason:
             bw.parked_reason?.trim() ||
-            (bw.reason === "parked" ? row.parked_reason : undefined),
+            (bw.reason === WORKER_STATE_REASON.PARKED ? row.parked_reason : undefined),
           parked_until_at:
             bw.parked_until_at?.trim() ||
-            (bw.reason === "parked" ? row.parked_until_at : undefined),
+            (bw.reason === WORKER_STATE_REASON.PARKED ? row.parked_until_at : undefined),
         }
       : {}),
   };

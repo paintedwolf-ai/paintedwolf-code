@@ -10,6 +10,7 @@ import { DenInput } from "../../primitives/DenInput.tsx";
 import { DenSelect } from "../../primitives/DenSelect.tsx";
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
+import { COST_SCOPE } from "../../../api/vocab.generated.ts";
 
 export function HistoryStorageSettingsPanel(props: { client: LycaonClient | null | undefined }) {
   const query = createSurfaceQuery({
@@ -125,7 +126,7 @@ export function HistoryStorageSettingsPanel(props: { client: LycaonClient | null
   const protectionLabel = (protection: HistoryProtection) => {
     const project = projects.value()?.find((row) => row.id === protection.scope_id);
     const task = tasks().find((row) => row.id === protection.scope_id);
-    return protection.scope_type === "project" ? (project?.name || `Project ${protection.scope_id}`) : (task?.title || `Task ${protection.scope_id}`);
+    return protection.scope_type === COST_SCOPE.PROJECT ? (project?.name || `Project ${protection.scope_id}`) : (task?.title || `Task ${protection.scope_id}`);
   };
 
   return <section class="den-settings-section" data-testid="history-storage-settings" {...settingAnchor("history-storage")}>

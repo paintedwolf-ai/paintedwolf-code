@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // ---------------------------------------------------------------------------
@@ -64,7 +65,7 @@ func (p *bb04OraclePublication) Open(ctx context.Context, dest OutputDestination
 		p.mu.Lock()
 		p.refused++
 		p.mu.Unlock()
-		return nil, &codedError{code: "COMMAND_PATH_REFUSED"}
+		return nil, &codedError{code: policycode.WritePathDenied}
 	}
 	if dest.Target.Value == "cancel-target" {
 		p.mu.Lock()
@@ -225,8 +226,8 @@ func bb04ExecuteEffectSequence(t testing.TB, steps []bb04EffectStep) error {
 			src := fmt.Sprintf("echo %s > refused; echo never > alpha.txt", quoted)
 			out, err := runProgram(src)
 			var coded *codedError
-			if !errors.As(err, &coded) || coded.code != "COMMAND_PATH_REFUSED" || out.Stop == nil || out.Stop.Kind != StopAuthority {
-				return fmt.Errorf("step %d (%s): want COMMAND_PATH_REFUSED authority stop, got err=%w stop=%+v", idx, src, err, out.Stop)
+			if !errors.As(err, &coded) || coded.code != policycode.WritePathDenied || out.Stop == nil || out.Stop.Kind != StopAuthority {
+				return fmt.Errorf("step %d (%s): want WRITE_PATH_DENIED authority stop, got err=%w stop=%+v", idx, src, err, out.Stop)
 			}
 			wantRefused++
 

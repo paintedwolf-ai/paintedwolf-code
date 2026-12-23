@@ -2,6 +2,7 @@ package actioncard
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -117,11 +118,9 @@ func pythonResult(in ResultInput) Parts {
 	result := in.Result
 	var parts Parts
 	if fact, ok := factOf(result.CardFacts, api.ActionFactResult); ok {
-		switch fact.Outcome {
-		case "failed", "interrupted", "refused":
+		parts.Status = statusDone
+		if fact.Outcome.IsUnsuccessful() || !slices.Contains(api.AllActionResultOutcomeValues(), fact.Outcome) {
 			parts.Status = statusError
-		case "passed", "completed":
-			parts.Status = statusDone
 		}
 	}
 	if cmp.Or(parts.Status, descriptorStatus(result)) == statusError {

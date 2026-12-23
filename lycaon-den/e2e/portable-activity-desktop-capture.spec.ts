@@ -138,7 +138,7 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
   const activities: CommandActivity[] = [
     {
       id: "act-proc-ok",
-      group: "Running programs",
+      group: "Running programs", headline_tier: 1,
       phase: "execute",
       label: "Run process",
       subject: "/usr/bin/swift test --filter Renderer",
@@ -152,7 +152,7 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
     },
     {
       id: "act-proc-fail",
-      group: "Running programs",
+      group: "Running programs", headline_tier: 1,
       phase: "execute",
       label: "Run process",
       subject: "docker build .",

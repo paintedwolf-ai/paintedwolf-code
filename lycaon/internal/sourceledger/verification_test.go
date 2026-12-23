@@ -19,14 +19,14 @@ func TestVerificationStateTracksContentNotWatcherNoise(t *testing.T) {
 	if before == "" || identity == "" {
 		t.Fatal("source state was unavailable for a stable tree")
 	}
-	repochange.Advance(root)
+	repochangetest.Touch(t, root)
 	deliverWrites(ctx, root, "input.txt")
 	after, afterIdentity := VerificationState(ctx, ledger.Inventory, root)
 	if after != before || afterIdentity != identity {
 		t.Fatal("watcher activity invalidated unchanged source content")
 	}
 	testutil.FailErr(t, "change input", os.WriteFile(path, []byte("second revision"), 0o600))
-	repochange.Advance(root)
+	repochangetest.Touch(t, root)
 	deliverWrites(ctx, root, "input.txt")
 	changed, changedIdentity := VerificationState(ctx, ledger.Inventory, root)
 	if changed == "" || changed == before || changedIdentity != identity {
@@ -56,9 +56,11 @@ func TestVerificationStateFailsClosedOnUnsettledWatcher(t *testing.T) {
 		t.Fatalf("initial SettledVerificationState empty: rev=%q root=%q", before, identity)
 	}
 
-	release := repochangetest.HoldDelivery(t, root)
+	entered, release := repochangetest.HoldDeliverySynced(t, root)
 
 	testutil.FailErr(t, "external edit", os.WriteFile(path, []byte("package gate // changed\n"), 0o600))
+	repochange.NotifyWorktreeDebounced(ctx, root, []string{"gate.go"}, repochange.SourceWatcher)
+	repochangetest.AwaitDeliveryHeld(t, entered, release)
 
 	if rev, dig := SettledVerificationState(ctx, ledger.Inventory, root); rev != "" || dig != "" {
 		t.Fatalf("SettledVerificationState returned stale revision during watcher lag: rev=%q root=%q", rev, dig)

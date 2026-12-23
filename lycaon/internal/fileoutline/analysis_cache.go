@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/logoutline"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -145,7 +146,7 @@ func analysisWasCanceled(result Result) bool {
 }
 
 func canceledAnalysis(ctx context.Context, filename string, src []byte) Result {
-	return Result{Path: filename, SizeBytes: int64(len(src)), ParseFailure: tsparse.CancellationFailure(ctx, "", len(src))}
+	return Result{Kind: api.OutlineKindSymbols, Path: filename, SizeBytes: int64(len(src)), ParseFailure: tsparse.CancellationFailure(ctx, "", len(src))}
 }
 
 func (c *analysisCache) storeLocked(key string, result Result, weight int64) {

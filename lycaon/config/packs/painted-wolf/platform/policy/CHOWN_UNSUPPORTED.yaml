@@ -3,7 +3,7 @@ id: CHOWN_UNSUPPORTED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.unsupported]
+requires_facts: [paintedwolf.operation, paintedwolf.rejection_code]
 when: paintedwolf.operation == "chown" && paintedwolf.rejection_code == "CHOWN_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
