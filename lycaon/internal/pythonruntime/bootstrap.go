@@ -31,18 +31,18 @@ func OwnsEnvironmentName(name string) bool {
 // zero unclosed workspace write descriptors) — no guest-visible completion
 // nonce or marker is used.
 type BootstrapConfig struct {
-	Mode           ExecutionMode
-	Code           string
-	Script         string
-	Module         string
-	CLI            string
-	ConsoleEntry   string
-	CWD            string
-	Args           []string
-	PackagesMount  string
-	ScratchMount   string
-	ActivatePath   string
-	HTTPBridgePath string
+	Mode              ExecutionMode
+	Code              string
+	Script            string
+	Module            string
+	CLI               string
+	ConsoleEntry      string
+	CWD               string
+	Args              []string
+	PackagesMount     string
+	ScratchMount      string
+	ActivatePath      string
+	HTTPBridgePath    string
 	DatabaseNamespace string
 }
 
@@ -88,35 +88,35 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	}
 
 	payload := struct {
-		MaxBodyBytes   int      `json:"max_body_bytes"`
-		Mode           string   `json:"mode"`
-		Code           string   `json:"code"`
-		Script         string   `json:"script"`
-		Module         string   `json:"module"`
-		CLI            string   `json:"cli"`
-		ConsoleEntry   string   `json:"console_entry,omitempty"`
-		CWD            string   `json:"cwd"`
-		Args           []string `json:"args"`
-		PackagesMount  string   `json:"packages_mount"`
-		ScratchMount   string   `json:"scratch_mount"`
-		DatabaseNamespace string `json:"database_namespace,omitempty"`
-		ActivatePath   string   `json:"activate_path,omitempty"`
-		HTTPBridgePath string   `json:"http_bridge_path,omitempty"`
+		MaxBodyBytes      int      `json:"max_body_bytes"`
+		Mode              string   `json:"mode"`
+		Code              string   `json:"code"`
+		Script            string   `json:"script"`
+		Module            string   `json:"module"`
+		CLI               string   `json:"cli"`
+		ConsoleEntry      string   `json:"console_entry,omitempty"`
+		CWD               string   `json:"cwd"`
+		Args              []string `json:"args"`
+		PackagesMount     string   `json:"packages_mount"`
+		ScratchMount      string   `json:"scratch_mount"`
+		DatabaseNamespace string   `json:"database_namespace,omitempty"`
+		ActivatePath      string   `json:"activate_path,omitempty"`
+		HTTPBridgePath    string   `json:"http_bridge_path,omitempty"`
 	}{
-		MaxBodyBytes:   limits.HTTPRequestBodyBytes,
-		Mode:           string(cfg.Mode),
-		Code:           cfg.Code,
-		Script:         cfg.Script,
-		Module:         cfg.Module,
-		CLI:            cfg.CLI,
-		ConsoleEntry:   cfg.ConsoleEntry,
-		CWD:            cwd,
-		Args:           cfg.Args,
-		PackagesMount:  pkgMount,
-		ScratchMount:   scratch,
+		MaxBodyBytes:      limits.HTTPRequestBodyBytes,
+		Mode:              string(cfg.Mode),
+		Code:              cfg.Code,
+		Script:            cfg.Script,
+		Module:            cfg.Module,
+		CLI:               cfg.CLI,
+		ConsoleEntry:      cfg.ConsoleEntry,
+		CWD:               cwd,
+		Args:              cfg.Args,
+		PackagesMount:     pkgMount,
+		ScratchMount:      scratch,
 		DatabaseNamespace: inv.DatabaseNamespace,
-		ActivatePath:   activatePath,
-		HTTPBridgePath: inv.HTTPBridgePath,
+		ActivatePath:      activatePath,
+		HTTPBridgePath:    inv.HTTPBridgePath,
 	}
 	if payload.Args == nil {
 		payload.Args = []string{}
