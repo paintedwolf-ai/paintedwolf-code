@@ -159,13 +159,13 @@ type ServiceConfig struct {
 	RetainedStore *pythonevidence.RetainedArtifactStore
 	// StreamPort optionally exposes the disk-backed RetainedStreamPort for reopen reads.
 	StreamPort pythonevidence.RetainedStreamPort
-	// ReceiptSink optionally persists durable execution/admission/publication receipts.
+	// ReceiptSink optionally receives each execution, admission and publication receipt.
 	ReceiptSink pythonevidence.ReceiptSink
 	// ReceiptStore optionally persists one bounded, screened receipt row per call
 	// in the session SQLite store.
 	ReceiptStore pythonevidence.ReceiptStore
-	// SettlementReceiptDir persists durable settlement decisions across restarts.
-	// Production callers wire private host storage here; empty uses in-memory storage.
+	// SettlementReceiptDir is private host storage for settlement receipts. Empty
+	// keeps them in memory, so a restart cannot finish a settlement.
 	SettlementReceiptDir string
 	// InlineBudgetBytes caps inline stdout/stderr returned to the caller (default 65536).
 	InlineBudgetBytes int
@@ -365,20 +365,20 @@ func (s *Service) RuntimeInfo() pythonruntime.RuntimeInfo {
 // holding overflow stdout/stderr artifacts.
 func (s *Service) RetainedStore() *pythonevidence.RetainedArtifactStore { return s.retainedStore }
 
-// StreamPort returns the durable RetainedStreamPort, if configured.
+// StreamPort returns the disk-backed stream port, if configured.
 func (s *Service) StreamPort() pythonevidence.RetainedStreamPort { return s.streamPort }
 
-// ReceiptSink returns the durable ReceiptSink configured on this Service.
+// ReceiptSink returns the configured receipt sink.
 func (s *Service) ReceiptSink() pythonevidence.ReceiptSink { return s.receiptSink }
 
-// ReceiptStore returns the durable SQLite Python receipt store configured on this Service.
+// ReceiptStore returns the session store's receipt rows, if configured.
 func (s *Service) ReceiptStore() pythonevidence.ReceiptStore {
 	s.receiptStoreMu.RLock()
 	defer s.receiptStoreMu.RUnlock()
 	return s.receiptStore
 }
 
-// SetReceiptStore configures the durable SQLite Python receipt store on this Service.
+// SetReceiptStore sets the store that ReceiptStore returns.
 func (s *Service) SetReceiptStore(store pythonevidence.ReceiptStore) {
 	s.receiptStoreMu.Lock()
 	s.receiptStore = store
@@ -450,8 +450,8 @@ type AdmissionOptions struct {
 	DocumentEvidence  pythondocuments.EvidenceSink
 }
 
-// SettlementOptions configures durable settlement receipts and step hooks for
-// one ToolRequest.
+// SettlementOptions says whose settlement a request makes and where its receipt
+// is kept. StepHook runs before each step, and its error stops the settlement.
 type SettlementOptions struct {
 	ProjectID string
 	Store     *SettlementReceiptStore

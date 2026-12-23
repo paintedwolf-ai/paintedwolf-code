@@ -89,8 +89,8 @@ func (d *workspaceDevice) close(ctx context.Context) error {
 	return err
 }
 
-// settleWithOverlay retires the active connection and executes the 6-step
-// settlement contract across staged databases and the file overlay.
+// settleWithOverlay closes the connections, then settles the staged databases
+// and the files the program changed.
 func (d *workspaceDevice) settleWithOverlay(ctx context.Context, clean bool, overlay *pythondocuments.OverlayAdapter) (*pythonruntime.SettlementReport, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -112,7 +112,8 @@ func (d *workspaceDevice) settleWithOverlay(ctx context.Context, clean bool, ove
 	return report, err
 }
 
-// Retire database handles and settle staged databases and file overlay together.
+// workspaceSettlement settles the workspace's files through the database device,
+// so both end together.
 type workspaceSettlement struct {
 	pythonruntime.WorkspaceAdapter
 	device *workspaceDevice

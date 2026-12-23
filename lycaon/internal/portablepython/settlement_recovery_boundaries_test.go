@@ -18,6 +18,7 @@ type countingDiskDoor struct {
 	mu      sync.Mutex
 	rootDir string
 	calls   map[string]int
+	ops     pythondocuments.OperationLedger
 }
 
 func newCountingDiskDoor(rootDir string) *countingDiskDoor {
@@ -30,109 +31,141 @@ func (d *countingDiskDoor) count(rel string) int {
 	return d.calls[rel]
 }
 
+func (d *countingDiskDoor) SetOperationLedger(ledger pythondocuments.OperationLedger) { d.ops = ledger }
+
+func (d *countingDiskDoor) record(want pythondocuments.OperationRecord, apply func() (pythondocuments.PublishResult, error)) (pythondocuments.PublishResult, error) {
+	return pythondocuments.RunOperation(d.ops, want, func(began func()) (pythondocuments.PublishResult, error) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		began()
+		return apply()
+	})
+}
+
 func (d *countingDiskDoor) ApplyFile(_ context.Context, req pythondocuments.PublishWriteRequest) (pythondocuments.PublishResult, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	full := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
-	var cur pythondocuments.DocumentRevision
-	if existing, err := os.ReadFile(full); err == nil {
-		sha := pythondocuments.SHA256Hex(existing)
-		cur = pythondocuments.DocumentRevision{
-			RootID:           req.Target.RootID,
-			Branch:           req.Target.Branch,
-			DocumentRevision: "disk:" + sha,
-			DiskSHA256:       sha,
+	return d.record(req.Operation(), func() (pythondocuments.PublishResult, error) {
+		full := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
+		var cur pythondocuments.DocumentRevision
+		if existing, err := os.ReadFile(full); err == nil {
+			sha := pythondocuments.SHA256Hex(existing)
+			cur = pythondocuments.DocumentRevision{
+				RootID:           req.Target.RootID,
+				Branch:           req.Target.Branch,
+				DocumentRevision: "disk:" + sha,
+				DiskSHA256:       sha,
+			}
+		} else if errors.Is(err, os.ErrNotExist) {
+			cur = pythondocuments.DocumentRevision{
+				RootID: req.Target.RootID,
+				Branch: req.Target.Branch,
+				Absent: true,
+			}
+		} else {
+			return pythondocuments.PublishResult{}, err
 		}
-	} else if errors.Is(err, os.ErrNotExist) {
-		cur = pythondocuments.DocumentRevision{
-			RootID: req.Target.RootID,
-			Branch: req.Target.Branch,
-			Absent: true,
+		if !req.BaseRevision.Matches(cur) {
+			c := &pythonruntime.RevisionConflict{
+				Target:           req.Target,
+				ExpectedRevision: req.BaseRevision.Identity(),
+				ActualRevision:   cur.Identity(),
+			}
+			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 		}
-	} else {
-		return pythondocuments.PublishResult{}, err
-	}
-	if !req.BaseRevision.Matches(cur) {
-		c := &pythonruntime.RevisionConflict{
-			Target:           req.Target,
-			ExpectedRevision: req.BaseRevision.Identity(),
-			ActualRevision:   cur.Identity(),
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			return pythondocuments.PublishResult{}, err
 		}
-		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
-	}
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
-	if err := os.WriteFile(full, req.Bytes, 0o600); err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
-	d.calls[req.Target.RelPath]++
-	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID:           req.Target.RootID,
-			Branch:           req.Target.Branch,
-			DocumentRevision: pythondocuments.SHA256Hex(req.Bytes),
-			DiskSHA256:       pythondocuments.SHA256Hex(req.Bytes),
-		},
-		BytesWritten: int64(len(req.Bytes)),
-	}, nil
+		if err := os.WriteFile(full, req.Bytes, 0o600); err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
+		d.calls[req.Target.RelPath]++
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID:           req.Target.RootID,
+				Branch:           req.Target.Branch,
+				DocumentRevision: pythondocuments.SHA256Hex(req.Bytes),
+				DiskSHA256:       pythondocuments.SHA256Hex(req.Bytes),
+			},
+			BytesWritten: int64(len(req.Bytes)),
+		}, nil
+	})
 }
 
 func (d *countingDiskDoor) RemovePath(_ context.Context, req pythondocuments.PublishDeleteRequest) (pythondocuments.PublishResult, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	full := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
-	if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return pythondocuments.PublishResult{}, err
-	}
-	d.calls[req.Target.RelPath]++
-	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID: req.Target.RootID,
-			Branch: req.Target.Branch,
-			Absent: true,
-		},
-	}, nil
+	return d.record(req.Operation(), func() (pythondocuments.PublishResult, error) {
+		full := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
+		if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return pythondocuments.PublishResult{}, err
+		}
+		d.calls[req.Target.RelPath]++
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID: req.Target.RootID,
+				Branch: req.Target.Branch,
+				Absent: true,
+			},
+		}, nil
+	})
 }
 
 func (d *countingDiskDoor) RenamePath(_ context.Context, req pythondocuments.PublishMoveRequest) (pythondocuments.PublishResult, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	src := filepath.Join(d.rootDir, filepath.FromSlash(req.Source.RelPath))
-	dst := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
-	if err := os.Rename(src, dst); err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
-	d.calls[req.Target.RelPath]++
-	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID: req.Target.RootID,
-			Branch: req.Target.Branch,
-		},
-	}, nil
+	return d.record(req.Operation(), func() (pythondocuments.PublishResult, error) {
+		src := filepath.Join(d.rootDir, filepath.FromSlash(req.Source.RelPath))
+		dst := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
+		if err := os.Rename(src, dst); err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
+		d.calls[req.Target.RelPath]++
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID: req.Target.RootID,
+				Branch: req.Target.Branch,
+			},
+		}, nil
+	})
 }
 
 func (d *countingDiskDoor) SetTimesPath(_ context.Context, req pythondocuments.PublishSetTimesRequest) (pythondocuments.PublishResult, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.calls[req.Target.RelPath]++
-	return pythondocuments.PublishResult{CommittedRevision: req.BaseRevision}, nil
+	return d.record(req.Operation(), func() (pythondocuments.PublishResult, error) {
+		d.calls[req.Target.RelPath]++
+		return pythondocuments.PublishResult{CommittedRevision: req.BaseRevision}, nil
+	})
 }
 
 func (d *countingDiskDoor) MkdirPath(_ context.Context, req pythondocuments.PublishMkdirRequest) (pythondocuments.PublishResult, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	full := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
-	if err := os.MkdirAll(full, 0o755); err != nil {
-		return pythondocuments.PublishResult{}, err
+	return d.record(req.Operation(), func() (pythondocuments.PublishResult, error) {
+		full := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
+		if err := os.MkdirAll(full, 0o755); err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
+		d.calls[req.Target.RelPath]++
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID: req.Target.RootID,
+				Branch: req.Target.Branch,
+			},
+		}, nil
+	})
+}
+
+// interruptedStore stops after each file change is applied and before its result
+// is recorded.
+type interruptedStore struct {
+	*pythondocuments.HostDocumentStore
+}
+
+func (s interruptedStore) SetOperationLedger(ledger pythondocuments.OperationLedger) {
+	s.HostDocumentStore.SetOperationLedger(resultlessLedger{ledger})
+}
+
+type resultlessLedger struct {
+	pythondocuments.OperationLedger
+}
+
+func (l resultlessLedger) SaveOperation(rec pythondocuments.OperationRecord) error {
+	if rec.Status == pythondocuments.OperationCommitted {
+		return errors.New("interrupted before the result was recorded")
 	}
-	d.calls[req.Target.RelPath]++
-	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID: req.Target.RootID,
-			Branch: req.Target.Branch,
-		},
-	}, nil
+	return l.OperationLedger.SaveOperation(rec)
 }
 
 // TestOverlayCrashBeforeAppliedSaveRecoversWithoutDuplicateWrites verifies

@@ -31,8 +31,7 @@ const (
 	CommitKindMixed    CommitKind = "mixed"
 )
 
-// SettlementScope binds a durable settlement receipt to the exact project,
-// session, and authorized target roots of the originating invocation.
+// SettlementScope names the project, session and roots a receipt belongs to.
 type SettlementScope struct {
 	ProjectID string   `json:"project_id,omitempty"`
 	SessionID string   `json:"session_id,omitempty"`
@@ -53,7 +52,7 @@ func (s SettlementScope) Normalized() SettlementScope {
 	return out
 }
 
-// VerifyReplay ensures caller is authorized to replay a receipt recorded under s.
+// VerifyReplay refuses a caller that may not finish or read a receipt of s.
 func (s SettlementScope) VerifyReplay(caller SettlementScope) error {
 	rec := s.Normalized()
 	cur := caller.Normalized()
@@ -77,8 +76,8 @@ func (s SettlementScope) VerifyReplay(caller SettlementScope) error {
 	return nil
 }
 
-// PlannedRoot records a preflighted root in the durable intent written before
-// any destination database is mutated, enabling exact reconciliation on crash.
+// PlannedRoot is one database change in the intent. Recovery compares it with
+// the commits the database holds.
 type PlannedRoot struct {
 	Root            string   `json:"root"`
 	OperationID     string   `json:"operation_id"`
@@ -88,8 +87,8 @@ type PlannedRoot struct {
 	Digest          string   `json:"digest,omitempty"`
 }
 
-// OverlayOutboxPayload is the durable JSON body stored in main.howl_outbox
-// (for mixed commits) or on SettlementDecision (for file-only commits).
+// OverlayOutboxPayload holds the file changes that belong to a database commit,
+// as stored in the outbox of that database.
 type OverlayOutboxPayload struct {
 	ExecutionID string                               `json:"execution_id"`
 	Root        string                               `json:"root,omitempty"`
@@ -214,8 +213,7 @@ func cloneOperationRecord(rec pythondocuments.OperationRecord) pythondocuments.O
 	return rec
 }
 
-// ToDatabaseSettlement projects a durable SettlementDecision onto the
-// ToolResponse's DatabaseSettlement surface.
+// ToDatabaseSettlement returns the part of the receipt a tool result reports.
 func (d SettlementDecision) ToDatabaseSettlement() *DatabaseSettlement {
 	return &DatabaseSettlement{
 		Outcome:             d.Decision,
@@ -275,8 +273,8 @@ type inflightSlot struct {
 	refs int
 }
 
-// SettlementReceiptStore persists durable SettlementDecisions atomically via
-// fseffect and serializes concurrent executions sharing an ExecutionID.
+// SettlementReceiptStore keeps settlement receipts and lets one call at a time
+// work on an execution.
 type SettlementReceiptStore struct {
 	mu       sync.Mutex
 	dir      string
@@ -347,7 +345,7 @@ func (s *SettlementReceiptStore) pathFor(executionID string) (string, error) {
 	return filepath.Join(s.dir, executionID+".json"), nil
 }
 
-// Save atomically persists a SettlementDecision.
+// Save replaces the receipt of decision's execution.
 func (s *SettlementReceiptStore) Save(decision SettlementDecision) error {
 	if s == nil {
 		return errors.New("settlement receipt store is nil")
@@ -456,8 +454,7 @@ func (s *SettlementReceiptStore) LoadOperation(opID string) (pythondocuments.Ope
 	return rec, true, nil
 }
 
-// SaveOperation implements pythondocuments.OperationLedger, durably recording
-// 2-phase pending intent or committed revision for rec.OperationID.
+// SaveOperation implements pythondocuments.OperationLedger.
 func (s *SettlementReceiptStore) SaveOperation(rec pythondocuments.OperationRecord) error {
 	if s == nil || rec.OperationID == "" {
 		return nil

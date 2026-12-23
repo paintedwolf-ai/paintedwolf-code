@@ -18,9 +18,8 @@ import (
 // howl_outbox atomically with a staged database commit.
 const OverlayOutboxPrefix = "overlay:"
 
-// OverlayOutboxEntry is a durable outbox record written in the same SQLite
-// transaction as the database commit so step 6 can publish (and retry across
-// restarts) the file overlay.
+// OverlayOutboxEntry records the file changes that belong to a database commit,
+// in the same transaction, so they can be finished after a restart.
 type OverlayOutboxEntry struct {
 	ID      string
 	Payload []byte

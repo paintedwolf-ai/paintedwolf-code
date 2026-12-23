@@ -122,10 +122,7 @@ func TestEditorHostCrashBeforeOpSaveRecoversIdempotently(t *testing.T) {
 			roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
 			execID := "editor-host-crash-" + mode
 
-			store1 := pythondocuments.NewHostDocumentStore(roots, editor, door)
-			store1.AfterEffectBeforeSave = func(string) error {
-				return errors.New("simulated host crash after editor commit before op ledger save")
-			}
+			store1 := interruptedStore{pythondocuments.NewHostDocumentStore(roots, editor, door)}
 
 			var dbs func(context.Context, string) (portablepython.Databases, error)
 			code := `open("/workspace/a.txt", "w").write("edited")`
@@ -196,10 +193,7 @@ func TestUnresolvedPendingOperationPreservedWithoutReapply(t *testing.T) {
 	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 	execID := "unresolved-op-preserved"
 
-	store1 := pythondocuments.NewHostDocumentStore(roots, nil, door)
-	store1.AfterEffectBeforeSave = func(string) error {
-		return errors.New("simulated host crash after disk write before op ledger save")
-	}
+	store1 := interruptedStore{pythondocuments.NewHostDocumentStore(roots, nil, door)}
 
 	svc1 := newDurablePortablePythonService(t, receiptDir)
 	req := portablepython.ToolRequest{
@@ -223,7 +217,7 @@ func TestUnresolvedPendingOperationPreservedWithoutReapply(t *testing.T) {
 		t.Fatalf("expected 1 initial disk write, got %d", door.count("a.txt"))
 	}
 
-	// Fresh Service cannot establish outcome from non-resolver door: must preserve unresolved state!
+	// Nothing shows whether the write happened, so it stays unresolved.
 	req.Store = pythondocuments.NewHostDocumentStore(roots, nil, door)
 	svc2 := newDurablePortablePythonService(t, receiptDir)
 	_, err = svc2.ExecuteTool(t.Context(), req)

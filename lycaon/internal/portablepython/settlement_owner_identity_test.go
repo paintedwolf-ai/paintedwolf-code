@@ -26,10 +26,7 @@ func TestOwnerPinningRejectsDiskToEditorSwitchAndReplacementDocument(t *testing.
 		specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 		execID := "disk-pending-editor-later"
 
-		store1 := pythondocuments.NewHostDocumentStore(roots, nil, door)
-		store1.AfterEffectBeforeSave = func(string) error {
-			return errors.New("crash after disk write before op save")
-		}
+		store1 := interruptedStore{pythondocuments.NewHostDocumentStore(roots, nil, door)}
 		svc1 := newDurablePortablePythonService(t, receiptDir)
 		req := portablepython.ToolRequest{
 			ExecutionID: execID,
@@ -73,10 +70,7 @@ func TestOwnerPinningRejectsDiskToEditorSwitchAndReplacementDocument(t *testing.
 		specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 		execID := "editor-replacement-doc"
 
-		store1 := pythondocuments.NewHostDocumentStore(roots, editor1, door)
-		store1.AfterEffectBeforeSave = func(string) error {
-			return errors.New("crash after editor write before op save")
-		}
+		store1 := interruptedStore{pythondocuments.NewHostDocumentStore(roots, editor1, door)}
 		svc1 := newDurablePortablePythonService(t, receiptDir)
 		req := portablepython.ToolRequest{
 			ExecutionID: execID,
@@ -600,15 +594,10 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 			BaseRevision: pythondocuments.DocumentRevision{RootID: "default", DocumentID: "doc-A", DocumentRevision: "1"},
 			Bytes:        []byte("agent-edit"),
 		}
-		testutil.FailErr(t, "seed pending editor op", ledger.SaveOperation(pythondocuments.OperationRecord{
-			OperationID: req.OperationID,
-			Owner:       pythondocuments.OperationOwnerEditor,
-			DocumentID:  "doc-A",
-			Operation:   "write",
-			Target:      pythondocuments.CanonicalTargetKey(target),
-			InputDigest: pythondocuments.WriteInputDigest(req),
-			Status:      pythondocuments.OperationPending,
-		}))
+		pending := req.Operation()
+		pending.Owner, pending.DocumentID = pythondocuments.OperationOwnerEditor, "doc-A"
+		pending.Status = pythondocuments.OperationPending
+		testutil.FailErr(t, "seed pending editor op", ledger.SaveOperation(pending))
 		editor := &intervalSwitchingEditorBridge{
 			open:  true,
 			draft: pythondocuments.EditorDraft{DocumentID: "doc-A", Revision: "1", Bytes: []byte("disk-original")},

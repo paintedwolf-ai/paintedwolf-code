@@ -37,20 +37,19 @@ type Databases struct {
 	StepHook        func(ctx context.Context, step string) error
 }
 
-// DatabaseOutcome is the typed result for an invocation's staged database
-// changes at settlement.
+// DatabaseOutcome is what became of a program's changes.
 type DatabaseOutcome string
 
 const (
-	// DatabaseCommitting: durable intent recorded before side effects; reconciled on crash recovery.
+	// DatabaseCommitting: the intent is saved and changes may have begun.
 	DatabaseCommitting DatabaseOutcome = "committing"
-	// DatabasePublished: staged changes committed cleanly (and any file overlay published).
+	// DatabasePublished: every database and file change is made.
 	DatabasePublished DatabaseOutcome = "published"
-	// DatabaseRefused: preflight, approval, or conflict refused settlement; nothing published.
+	// DatabaseRefused: a check, a review or a conflict refused the changes and none was made.
 	DatabaseRefused DatabaseOutcome = "refused"
-	// DatabasePartialSettlement: database committed, but file overlay conflicted or a later root failed.
+	// DatabasePartialSettlement: a database committed, then a file or a later database failed.
 	DatabasePartialSettlement DatabaseOutcome = "partial_settlement"
-	// DatabaseOverlayPending: database committed with file overlay queued in the durable outbox.
+	// DatabaseOverlayPending: file changes are saved and still to be made.
 	DatabaseOverlayPending DatabaseOutcome = "overlay_pending"
 	// DatabaseInterrupted: settlement was interrupted; CommittedSteps records what committed.
 	DatabaseInterrupted DatabaseOutcome = "interrupted"
@@ -58,8 +57,7 @@ const (
 	DatabaseDiscarded DatabaseOutcome = "discarded"
 )
 
-// DatabaseRootOutcome records the per-root settlement outcome for a multi-root
-// or single-root invocation.
+// DatabaseRootOutcome is what became of the changes to one database.
 type DatabaseRootOutcome struct {
 	Root              string                    `json:"root"`
 	Outcome           DatabaseOutcome           `json:"outcome"`
@@ -76,7 +74,7 @@ type DatabaseRootOutcome struct {
 	Review            *shell.StagedReviewRecord `json:"review,omitempty"`
 }
 
-// DatabaseSettlement reports the typed outcome of an invocation's settlement.
+// DatabaseSettlement is the settlement as a tool result reports it.
 type DatabaseSettlement struct {
 	Outcome             DatabaseOutcome       `json:"outcome"`
 	ExecutionID         string                `json:"execution_id,omitempty"`

@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
-// OperationStatus records the durable lifecycle state of a single publication step.
+// OperationStatus is how far one publication step got.
 type OperationStatus string
 
 const (
@@ -21,7 +21,7 @@ const (
 	OperationCommitted  OperationStatus = "committed"
 )
 
-// OperationOwner pins which host effect owner owns a publication operation.
+// OperationOwner is who holds the text a step changes.
 type OperationOwner string
 
 const (
@@ -29,8 +29,8 @@ const (
 	OperationOwnerDisk   OperationOwner = "disk"
 )
 
-// OperationRecord binds a deterministic OperationID to its pinned effect owner,
-// precise mutation inputs, and durable outcome.
+// OperationRecord is one publication step: what it changes, who holds the text
+// it changes, and its result.
 type OperationRecord struct {
 	OperationID string          `json:"operation_id"`
 	Owner       OperationOwner  `json:"owner,omitempty"`
@@ -75,8 +75,7 @@ func marshalCanonicalJSON(v any) []byte {
 	return raw
 }
 
-// CanonicalTargetKey returns an unambiguous JSON key including namespace, root,
-// branch, document ID, and relative path.
+// CanonicalTargetKey is JSON, so no path can look like another target.
 func CanonicalTargetKey(t pythonruntime.CanonicalTarget) string {
 	raw := marshalCanonicalJSON(struct {
 		NS     string `json:"ns"`
@@ -94,9 +93,8 @@ func CanonicalTargetKey(t pythonruntime.CanonicalTarget) string {
 	return string(raw)
 }
 
-// OperationIdentity derives an unambiguous typed OperationID from the
-// invocation, operation kind, canonical target (including branch and document
-// ID), and optional move source.
+// OperationIdentity derives a step's ID from the execution and what the step
+// changes, so a repeat of the same execution has the same IDs.
 func OperationIdentity(execID, op string, target pythonruntime.CanonicalTarget, source *pythonruntime.CanonicalTarget) string {
 	if execID == "" {
 		return ""
@@ -119,9 +117,7 @@ func OperationIdentity(execID, op string, target pythonruntime.CanonicalTarget, 
 	return "op:" + SHA256Hex(raw)
 }
 
-// StepOperationID derives an unambiguous typed child OperationID for one step
-// of a compound operation (such as "move_write" or "move_delete") so no legal
-// filename can collide with a compound step identity.
+// StepOperationID derives the ID of one part of a move that writes new content.
 func StepOperationID(parentOpID, step string) string {
 	if parentOpID == "" {
 		return ""
@@ -136,8 +132,7 @@ func StepOperationID(parentOpID, step string) string {
 	return "step:" + SHA256Hex(raw)
 }
 
-// WriteInputDigest returns a canonical SHA-256 digest of a PublishWriteRequest.
-func WriteInputDigest(req PublishWriteRequest) string {
+func writeInputDigest(req PublishWriteRequest) string {
 	raw := marshalCanonicalJSON(struct {
 		Op     string      `json:"op"`
 		Target string      `json:"target"`
@@ -156,8 +151,7 @@ func WriteInputDigest(req PublishWriteRequest) string {
 	return SHA256Hex(raw)
 }
 
-// DeleteInputDigest returns a canonical SHA-256 digest of a PublishDeleteRequest.
-func DeleteInputDigest(req PublishDeleteRequest) string {
+func deleteInputDigest(req PublishDeleteRequest) string {
 	raw := marshalCanonicalJSON(struct {
 		Op     string `json:"op"`
 		Target string `json:"target"`
@@ -172,8 +166,7 @@ func DeleteInputDigest(req PublishDeleteRequest) string {
 	return SHA256Hex(raw)
 }
 
-// MoveInputDigest returns a canonical SHA-256 digest of a PublishMoveRequest.
-func MoveInputDigest(req PublishMoveRequest) string {
+func moveInputDigest(req PublishMoveRequest) string {
 	raw := marshalCanonicalJSON(struct {
 		Op      string      `json:"op"`
 		Source  string      `json:"source"`
@@ -196,8 +189,7 @@ func MoveInputDigest(req PublishMoveRequest) string {
 	return SHA256Hex(raw)
 }
 
-// MkdirInputDigest returns a canonical SHA-256 digest of a PublishMkdirRequest.
-func MkdirInputDigest(req PublishMkdirRequest) string {
+func mkdirInputDigest(req PublishMkdirRequest) string {
 	raw := marshalCanonicalJSON(struct {
 		Op     string      `json:"op"`
 		Target string      `json:"target"`
@@ -212,9 +204,7 @@ func MkdirInputDigest(req PublishMkdirRequest) string {
 	return SHA256Hex(raw)
 }
 
-// SetTimesInputDigest returns a canonical SHA-256 digest of a
-// PublishSetTimesRequest.
-func SetTimesInputDigest(req PublishSetTimesRequest) string {
+func setTimesInputDigest(req PublishSetTimesRequest) string {
 	raw := marshalCanonicalJSON(struct {
 		Op     string     `json:"op"`
 		Target string     `json:"target"`
@@ -233,41 +223,9 @@ func SetTimesInputDigest(req PublishSetTimesRequest) string {
 	return SHA256Hex(raw)
 }
 
-// OperationOutcome classifies what an effect owner can establish from its own
-// durable evidence when reconciling an in-flight OperationPending record.
-type OperationOutcome string
-
-const (
-	OperationOutcomeUnknown    OperationOutcome = "unknown"
-	OperationOutcomeNotApplied OperationOutcome = "not_applied"
-	OperationOutcomeCommitted  OperationOutcome = "committed"
-)
-
-// OperationResolution is the effect owner's authoritative answer for an
-// in-flight OperationID after a crash or failed ledger persistence.
-type OperationResolution struct {
-	Outcome OperationOutcome
-	Result  PublishResult
-}
-
-// OperationResolver is optionally implemented by effect owners that retain
-// durable per-operation evidence and can establish whether an in-flight
-// operation committed without guessing from file bytes.
-type OperationResolver interface {
-	ResolveOperation(ctx context.Context, opID string) (OperationResolution, error)
-}
-
-// OperationAwareDoor is implemented by MutationDoors that consume OperationID
-// directly (including distinct steps of compound operations such as modified
-// moves) using the shared durable OperationLedger.
-type OperationAwareDoor interface {
-	SetOperationLedger(ledger OperationLedger)
-}
-
-// OperationOutcomeUnresolvedError is returned when an operation was recorded
-// as in-flight before an interruption and the effect owner cannot durably
-// establish whether the mutation committed. Callers preserve unresolved state
-// rather than repeating the mutation or guessing from file contents.
+// OperationOutcomeUnresolvedError reports a step that began and whose result is
+// not known. The step stays pending: equal file content does not show who
+// wrote it.
 type OperationOutcomeUnresolvedError struct {
 	OperationID string
 }
@@ -276,16 +234,14 @@ func (e *OperationOutcomeUnresolvedError) Error() string {
 	return "operation outcome unresolved after interruption: " + e.OperationID
 }
 
-// OperationLedger persists 2-phase per-operation intent and committed results
-// so retries after a crash between document mutation and receipt save recover
-// without duplicating writes or discarding external changes.
+// OperationLedger keeps the record of each publication step across restarts:
+// first that it begins, then its result.
 type OperationLedger interface {
 	LoadOperation(opID string) (OperationRecord, bool, error)
 	SaveOperation(rec OperationRecord) error
 }
 
-// StagedFileMutation is a durable, serializable representation of one
-// surviving file-overlay mutation for outbox persistence and restart replay.
+// StagedFileMutation is one file change of a program, as saved until it is made.
 type StagedFileMutation struct {
 	OperationID        string                         `json:"operation_id,omitempty"`
 	Operation          string                         `json:"operation"`
@@ -304,8 +260,8 @@ type StagedFileMutation struct {
 	FlushCloseFrame    *pythonruntime.DeclaredFrame   `json:"flush_close_frame,omitempty"`
 }
 
-// SnapshotMutations returns the surviving net overlay mutations with their
-// pinned base revisions without modifying or clearing the overlay.
+// SnapshotMutations returns the program's net file changes, each with the
+// revision it was based on.
 func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 	a.mu.Lock()
 	mutations := a.collectSurvivingMutationsLocked()
@@ -340,8 +296,7 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 	return out
 }
 
-// Preflight checks every pinned surviving overlay mutation against the current
-// host document store revisions without publishing or clearing the overlay.
+// Preflight refuses the changes when a file they are based on has changed.
 func (a *OverlayAdapter) Preflight(ctx context.Context) error {
 	if a.store == nil {
 		return nil
@@ -379,8 +334,8 @@ func (a *OverlayAdapter) RecordPreflightConflict(conflict pythonruntime.Revision
 	}, a.pins.pinnedBase(conflict.Target), nil, 0, &c, false)
 }
 
-// PublishStagedMutation publishes one durable mutation through store, never
-// overwriting a destination whose revision changed. It returns the committed
+// PublishStagedMutation makes one change through store, unless its destination
+// has another revision than expected. It returns the committed
 // revision, which the next step for the same target must expect. The step is
 // recorded in overlay's document evidence when overlay is present.
 func PublishStagedMutation(ctx context.Context, store DocumentStore, overlay *OverlayAdapter, m StagedFileMutation) (*pythonruntime.SettlementReport, DocumentRevision, error) {

@@ -15,8 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// endedFileChangesError carries the conflict or refusal that ended a settlement
-// whose decision (and any mixed outbox acknowledgement) was durably persisted.
+// endedFileChangesError carries the conflict or refusal that ended a
+// settlement, once that end is saved.
 type endedFileChangesError struct {
 	cause error
 }
@@ -24,10 +24,9 @@ type endedFileChangesError struct {
 func (e *endedFileChangesError) Error() string { return e.cause.Error() }
 func (e *endedFileChangesError) Unwrap() error { return e.cause }
 
-// settlementPersistenceError reports a receipt persistence or outbox cleanup
-// failure during recovery; it intentionally never wraps RevisionConflictError
-// so replay callers cannot suppress persistence failures or delete an
-// unacknowledged outbox.
+// settlementPersistenceError reports that recovery could not save its result.
+// It never wraps a RevisionConflictError: callers treat that as a settled
+// answer and would drop work that is still pending.
 type settlementPersistenceError struct {
 	op  string
 	err error
@@ -149,10 +148,9 @@ func publishOverlayMutationsStepwise(
 	return report, nil
 }
 
-// RetryPendingOverlay drains a pending file-overlay outbox entry (either from
-// main.howl_outbox for a mixed commit, or from the durable receipt for a
-// file-only commit), failing closed if required state is missing or authority
-// no longer holds, and persisting per-file progress and terminal state.
+// RetryPendingOverlay finishes the file changes a settlement left pending. They
+// come from the database's outbox when it committed one, else from the receipt.
+// It changes nothing when they are missing or no longer authorized.
 func RetryPendingOverlay(
 	ctx context.Context,
 	receipts *SettlementReceiptStore,
@@ -418,7 +416,7 @@ func reconcileInterruptedSettlement(
 		return dec, nil
 	}
 
-	// All planned database roots committed!
+	// Every planned database committed.
 	if dec.OutboxID != "" {
 		dec.Decision = DatabaseOverlayPending
 		dec.OverlayPending = true
@@ -457,9 +455,9 @@ func buildSettlementScope(req ToolRequest, rootSpecs []pythondocuments.RootSpec,
 	}.Normalized()
 }
 
-// replayOrReconcileSettlement checks for an existing durable receipt for
-// execID. Missing returns (nil, nil); unreadable/corrupt data, scope mismatch,
-// or failed recovery fails closed and never re-runs the program.
+// replayOrReconcileSettlement finishes or reports the settlement recorded for
+// execID, and returns nil when there is none. On an error the program must not
+// run again.
 func replayOrReconcileSettlement(
 	ctx context.Context,
 	req ToolRequest,
@@ -687,13 +685,10 @@ func (s *Service) attachWorkspaceSettlement(
 		}
 	}
 	if receiptStore != nil {
-		fo := &fileOnlySettlement{
-			OverlayAdapter: overlay,
-			execID:         execID,
-			scope:          buildSettlementScope(req, rootSpecs, nil),
-			receipts:       receiptStore,
-			stepHook:       req.Settlement.StepHook,
-		}
+		fo := &fileOnlySettlement{OverlayAdapter: overlay, files: fileSettlement{
+			overlay: overlay, execID: execID, scope: buildSettlementScope(req, rootSpecs, nil),
+			receipts: receiptStore, stepHook: req.Settlement.StepHook,
+		}}
 		inv.Workspace = fo
 		return nil, fo, nil
 	}

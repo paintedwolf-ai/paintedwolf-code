@@ -159,8 +159,10 @@ func (s *Service) executePipModule(execID string, args []string, managedRequestH
 
 func buildDocumentStore(req ToolRequest, ledger pythondocuments.OperationLedger) (pythondocuments.DocumentStore, []pythondocuments.RootSpec) {
 	if req.Store != nil {
-		if hs, ok := req.Store.(*pythondocuments.HostDocumentStore); ok && ledger != nil {
-			hs.SetOperationLedger(ledger)
+		if recorded, ok := req.Store.(interface {
+			SetOperationLedger(pythondocuments.OperationLedger)
+		}); ok && ledger != nil {
+			recorded.SetOperationLedger(ledger)
 		}
 		return req.Store, req.RootSpecs
 	}
