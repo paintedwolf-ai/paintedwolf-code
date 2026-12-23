@@ -25,7 +25,7 @@ func inTransaction[T any](t *testing.T, database db.Handle, read func(*sql.Tx) (
 	return got
 }
 
-// Every kind, ending and state of host knowledge gives one row per handle whose
+// Every ending and state of host knowledge gives one row per handle whose
 // facts come from the record once the run ends and from the host until then.
 func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	database := testdbfixture.Open(t, "process-run-readers.db")
@@ -42,52 +42,40 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	var wantTasks []processruns.Task
 	var wantDetails []processruns.Details
 	number := 0
-	for _, kind := range []processruns.Kind{processruns.KindProcess, processruns.KindHeldCall} {
-		for _, end := range ends {
-			for _, tracked := range []bool{false, true} {
-				for _, wrote := range []bool{false, true} {
-					number++
-					handle, mode, tool := fmt.Sprintf("run-%02d", number), "background", ""
-					if kind == processruns.KindHeldCall {
-						mode, tool = "", "fetch_url"
+	for _, end := range ends {
+		for _, tracked := range []bool{false, true} {
+			for _, wrote := range []bool{false, true} {
+				number++
+				handle, mode := fmt.Sprintf("run-%02d", number), []string{"awaited", "background"}[number%2]
+				started := at.Add(time.Duration(number) * time.Second)
+				run, err := store.Start(t.Context(), processruns.Start{
+					Handle: handle, SessionID: "session", Mode: mode, Command: "make " + handle, StartedAt: started, Running: true,
+				})
+				testutil.FailErr(t, "record start", err)
+				task := processruns.Task{ID: handle, State: processruns.TaskRunning, CurrentAttempt: 1}
+				detail := processruns.Details{ID: handle, Incarnation: "boot-1", Mode: mode, Command: "make " + handle, StartedAt: started}
+				if tracked {
+					known := processruns.Live{Refusals: 5}
+					if wrote {
+						known.LastWrite, detail.Quiet = new(2*time.Second), new(7*time.Second)
 					}
-					started := at.Add(time.Duration(number) * time.Second)
-					run, err := store.Start(t.Context(), processruns.Start{
-						Handle: handle, SessionID: "session", Kind: kind, Mode: mode, Tool: tool, Command: "make " + handle, StartedAt: started, Running: true,
-					})
-					testutil.FailErr(t, "record start", err)
-					task := processruns.Task{ID: handle, Kind: kind, State: processruns.TaskRunning, CurrentAttempt: 1}
-					detail := processruns.Details{ID: handle, Incarnation: "boot-1", Mode: mode, Tool: tool, Command: "make " + handle, StartedAt: started}
-					if tracked {
-						known := processruns.Live{Refusals: 5}
-						if wrote {
-							known.LastWrite, detail.Quiet = new(2*time.Second), new(7*time.Second)
-						}
-						live[handle] = known
-						detail.Refusals = new(5)
-					}
-					if kind == processruns.KindHeldCall {
-						detail.Refusals = new(0)
-					}
-					if end != nil {
-						final := *end
-						final.At, final.Refusals = started.Add(time.Minute), 2
-						if kind == processruns.KindHeldCall {
-							final.RejectionCodes = []string{"SOME_CODE"}
-						}
-						_, err := store.End(t.Context(), run, final)
-						testutil.FailErr(t, "record end", err)
-						task.State, task.SubState, task.Outcome, task.Reason = processruns.TaskDone, final.SubState, final.Outcome, final.Reason
-						detail.EndedAt, detail.Refusals = new(final.At), new(2)
-						detail.ExitCode, detail.Signal, detail.Reason, detail.Failure = final.ExitCode, final.Signal, final.Reason, final.Failure
-						detail.RejectionCodes = final.RejectionCodes
-					}
-					wantTasks, wantDetails = append(wantTasks, task), append(wantDetails, detail)
+					live[handle] = known
+					detail.Refusals = new(5)
 				}
+				if end != nil {
+					final := *end
+					final.At, final.Refusals = started.Add(time.Minute), 2
+					_, err := store.End(t.Context(), run, final)
+					testutil.FailErr(t, "record end", err)
+					task.State, task.SubState, task.Outcome, task.Reason = processruns.TaskDone, final.SubState, final.Outcome, final.Reason
+					detail.EndedAt, detail.Refusals = new(final.At), new(2)
+					detail.ExitCode, detail.Signal, detail.Reason, detail.Failure = final.ExitCode, final.Signal, final.Reason, final.Failure
+				}
+				wantTasks, wantDetails = append(wantTasks, task), append(wantDetails, detail)
 			}
 		}
 	}
-	_, err := store.Start(t.Context(), processruns.Start{Handle: "elsewhere", SessionID: "other", Kind: processruns.KindProcess, Mode: "background", Command: "make", StartedAt: at})
+	_, err := store.Start(t.Context(), processruns.Start{Handle: "elsewhere", SessionID: "other", Mode: "background", Command: "make", StartedAt: at})
 	testutil.FailErr(t, "record another session's run", err)
 
 	check := func(label string) {
@@ -114,10 +102,10 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 
 	// A second attempt replaces the first in both reads.
 	_, err = database.ExecContext(context.WithoutCancel(t.Context()), `
-		INSERT INTO process_runs (handle, attempt, session_id, incarnation, kind, mode, command, started_at, phase)
-		SELECT handle, 2, session_id, 'boot-2', kind, mode, command, started_at, 'running' FROM process_runs WHERE handle = 'run-05'`)
+		INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, command, started_at, phase)
+		SELECT handle, 2, session_id, 'boot-2', mode, command, started_at, 'running' FROM process_runs WHERE handle = 'run-05'`)
 	testutil.FailErr(t, "record second attempt", err)
-	wantTasks[4] = processruns.Task{ID: "run-05", Kind: processruns.KindProcess, State: processruns.TaskRunning, CurrentAttempt: 2}
+	wantTasks[4] = processruns.Task{ID: "run-05", State: processruns.TaskRunning, CurrentAttempt: 2}
 	wantDetails[4] = processruns.Details{ID: "run-05", Incarnation: "boot-2", Mode: "background", Command: "make run-05", StartedAt: wantDetails[4].StartedAt}
 	check("second attempt")
 

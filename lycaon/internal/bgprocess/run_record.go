@@ -23,7 +23,7 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, und
 	}
 	proc.run, err = r.Output.runs.Start(ctx, processruns.Start{
 		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
-		Kind: processruns.KindProcess, Mode: string(proc.mode), Command: hostcmd.CommandLine(proc.Stages),
+		Mode: string(proc.mode), Command: hostcmd.CommandLine(proc.Stages),
 		StartedAt: proc.startedAt, Running: underway,
 	})
 	if err != nil {
