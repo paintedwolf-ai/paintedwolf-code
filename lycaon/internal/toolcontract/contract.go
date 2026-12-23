@@ -194,6 +194,9 @@ type Contract struct {
 	Lifecycle             Lifecycle
 	AskAllowed            bool
 	Capabilities          Capability
+	// ChangesFiles marks tools whose every call changes files under an approval of
+	// the call itself. CapabilityFileChange covers tools reviewed change by change.
+	ChangesFiles bool
 	// FileChangeWhenArg names the destination argument whose presence makes a
 	// call change files. Empty on tools that never or always do.
 	FileChangeWhenArg string
@@ -252,6 +255,12 @@ func AdmitsSession(name string, workerChild bool) bool {
 // Supports reports whether this tool contract declares capability.
 func (c Contract) Supports(capability Capability) bool {
 	return c.Capabilities&capability != 0
+}
+
+// WritesFiles reports whether this call changes files, from the declared effect.
+func (c Contract) WritesFiles(args map[string]any) bool {
+	_, destination := c.FileDestination(args)
+	return destination || c.ChangesFiles || c.Supports(CapabilityFileChange)
 }
 
 // FileDestination returns where this call puts files, when the contract declares
@@ -364,6 +373,9 @@ func (c Contract) Digest() string {
 		string(c.Evidence()), string(c.Recovery()),
 		strconv.FormatUint(uint64(c.Capabilities), 10),
 		strconv.FormatBool(c.DetachAfterBudget),
+	}
+	if c.ChangesFiles {
+		fields = append(fields, "changes_files:true")
 	}
 	if c.FileChangeWhenArg != "" {
 		fields = append(fields, "file_change_when_arg:"+c.FileChangeWhenArg)

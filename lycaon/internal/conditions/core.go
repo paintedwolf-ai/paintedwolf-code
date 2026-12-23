@@ -219,17 +219,13 @@ func registerCoreTools(reg *ConditionRegistry) error {
 }
 
 // toolIsWrite reads the call's declared effect: a tool that authors file content,
-// or a call that names the destination its contract declares.
+// or a call its contract declares to change files.
 func toolIsWrite(ec EvalContext) bool {
 	if toolcontract.MutatesContent(ec.ToolName) {
 		return true
 	}
 	contract, ok := toolcontract.Lookup(ec.ToolName)
-	if !ok {
-		return false
-	}
-	_, writes := contract.FileDestination(ec.ToolArgs)
-	return writes
+	return ok && contract.WritesFiles(ec.ToolArgs)
 }
 
 func registerCoreSpawnGuards(reg *ConditionRegistry, deps CoreDeps) error {

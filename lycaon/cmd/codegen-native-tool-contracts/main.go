@@ -246,6 +246,9 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	b.WriteString(lifecycleConstant(row.Lifecycle))
 	b.WriteString(", Capabilities: ")
 	b.WriteString(caps)
+	if row.ChangesFiles {
+		b.WriteString(", ChangesFiles: true")
+	}
 	if row.FileChangeWhenArg != "" {
 		b.WriteString(", FileChangeWhenArg: ")
 		b.WriteString(strconv.Quote(row.FileChangeWhenArg))

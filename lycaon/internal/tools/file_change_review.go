@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"crypto/sha256"
+	"path/filepath"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
@@ -179,4 +180,28 @@ func FileChangeText(raw []byte, size int64) (string, string) {
 		return "", "This file has no text preview. The change identifies its size and content hash."
 	}
 	return text, ""
+}
+
+// ContentChange describes a whole-file change whose bytes the caller holds.
+func ContentChange(tc ToolContext, path string, before []byte, exists bool, after []byte) FileChange {
+	preview := api.ApprovalFileChange{
+		Path: path, Operation: string(api.SourceChangeOpCreate),
+		AfterSHA256: textfile.SHA256(after), AfterBytes: int64(len(after)),
+	}
+	for _, root := range tc.Source.Roots {
+		if rel, err := filepath.Rel(root.Path, path); err == nil && filepath.IsLocal(rel) {
+			preview.RootID, preview.Path = root.ID, filepath.ToSlash(rel)
+		}
+	}
+	var beforeNote string
+	if exists {
+		preview.Operation = string(api.SourceChangeOpWrite)
+		preview.BeforeSHA256, preview.BeforeBytes = textfile.SHA256(before), int64(len(before))
+		preview.Before, beforeNote = FileChangeText(before, preview.BeforeBytes)
+	}
+	preview.After, preview.PreviewNote = FileChangeText(after, preview.AfterBytes)
+	if preview.PreviewNote == "" {
+		preview.PreviewNote = beforeNote
+	}
+	return FileChange{Preview: preview, Path: path}
 }

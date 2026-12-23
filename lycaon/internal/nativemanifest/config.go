@@ -84,6 +84,9 @@ type Config struct {
 	MutatesPath []string `yaml:"mutates_path"`
 	// FileChangeWhenArg names the argument whose presence makes a call change files.
 	FileChangeWhenArg map[string]string `yaml:"file_change_when_arg"`
+	// ChangesFiles names tools whose every call changes files under an approval
+	// of the call itself.
+	ChangesFiles []string `yaml:"changes_files"`
 	// MutatesContent names tools whose arguments carry authored file content.
 	MutatesContent []string `yaml:"mutates_content"`
 	// MultiRoot maps path-handling capabilities to tool ids.

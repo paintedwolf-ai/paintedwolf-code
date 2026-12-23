@@ -91,6 +91,14 @@ func (c Config) ValidateToolContracts() error {
 			faults = append(faults, tool+" file_change_when_arg on a tool whose every call changes files")
 		}
 	}
+	for _, tool := range c.ChangesFiles {
+		if _, ok := c.Reversibility(tool); !ok {
+			faults = append(faults, tool+" changes_files without approval_reversibility")
+		}
+		if c.FileChangeWhenArg[tool] != "" || slices.Contains(c.ExecutionCapabilities[tool], "file_change") {
+			faults = append(faults, tool+" declares its file changes twice")
+		}
+	}
 	for tool, batch := range c.BatchPolicy {
 		if batch == BatchSameTool && c.BatchConcurrencyLimit[tool] < 2 {
 			faults = append(faults, tool+" same_tool batch_policy missing batch_concurrency_limit")
@@ -197,6 +205,7 @@ func (c Config) ToolContractRows() []ToolContractRow {
 			Lifecycle:             c.Lifecycle[tool],
 			AskAllowed:            slices.Contains(c.AskAllowed, tool),
 			Capabilities:          append([]string(nil), c.ExecutionCapabilities[tool]...),
+			ChangesFiles:          slices.Contains(c.ChangesFiles, tool),
 			FileChangeWhenArg:     strings.TrimSpace(c.FileChangeWhenArg[tool]),
 
 			ChunkablePayload:  chunkable[tool],
@@ -229,6 +238,8 @@ type ToolContractRow struct {
 	Lifecycle          string
 	AskAllowed         bool
 	Capabilities       []string
+	// ChangesFiles marks tools whose every call changes files.
+	ChangesFiles bool
 	// FileChangeWhenArg names the argument whose presence makes a call change files.
 	FileChangeWhenArg string
 	// ChunkablePayload marks a tool whose arguments can be split across calls.
