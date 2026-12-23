@@ -11153,7 +11153,6 @@ export interface components {
             proposed_reconciled?: boolean;
             suggested_hunks?: components["schemas"]["WorkerPromoteHunkResolution"][];
             needs_review?: boolean;
-            advisory?: string;
         };
         WorkerMergeHunk: {
             start_line: number;
