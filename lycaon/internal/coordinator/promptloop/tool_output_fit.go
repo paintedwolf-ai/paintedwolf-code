@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/datamark"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
@@ -40,70 +39,6 @@ const maxProjectionShrink = 6
 
 func projectsWithin(msg api.Message, maxBytes int) bool {
 	return len(msg.Content) <= maxProjectionShrink*maxBytes && toolWireProjectionBytes(msg) <= maxBytes
-}
-
-// toolRow is one tool result as it is stored and as the model reads it.
-type toolRow struct {
-	stored api.Message
-	// raw holds the unredacted text the next secret decision reads, nil when
-	// redaction changed nothing.
-	raw *api.Message
-	// tags leads the text with the row's evidence handles.
-	tags string
-	// content is the stored text after its tags.
-	content string
-	// pinned keeps the row's visibility when a notice code is added.
-	pinned bool
-	// handle returns observed, the text the evidence was recorded from.
-	handle, observed string
-}
-
-func messageText(msg api.Message) string {
-	if msg.ToolResult != nil && strings.TrimSpace(msg.ToolResult.Content) != "" {
-		return msg.ToolResult.Content
-	}
-	return msg.Content
-}
-
-func withMessageText(msg api.Message, content string) api.Message {
-	msg.Content = content
-	if msg.ToolResult != nil {
-		result := *msg.ToolResult
-		result.Content = content
-		msg.ToolResult = &result
-	}
-	return msg
-}
-
-func (r *toolRow) tagged(content string) string {
-	if r.tags == "" {
-		return content
-	}
-	return strings.TrimSpace(r.tags + strings.TrimSpace(content))
-}
-
-func (r *toolRow) write(content string) {
-	r.content = content
-	r.stored = withMessageText(r.stored, r.tagged(content))
-}
-
-// shown is the message the model reads next: the raw copy while a secret
-// decision needs it, the stored row otherwise.
-func (r *toolRow) shown() api.Message { return transientMessageFromStored(r.stored, r.raw) }
-
-func (r *toolRow) within(maxBytes int) bool {
-	return projectsWithin(r.stored, maxBytes) && (r.raw == nil || projectsWithin(r.shown(), maxBytes))
-}
-
-// showStored gives the model the stored text; raw arguments stay for the
-// secret decision.
-func (r *toolRow) showStored() {
-	if r.raw == nil {
-		return
-	}
-	raw := withMessageText(*r.raw, r.stored.Content)
-	raw.HostSecretRedaction = r.stored.HostSecretRedaction
-	r.raw = &raw
 }
 
 // withResultCode states code on the result the way composing it with that code would.
@@ -347,19 +282,4 @@ func cutRefusal(row *toolRow, code policycode.Code, maxBytes int) error {
 // limit leaves room for a refusal, so it means the host broke that rule.
 func oversizedRowError(msg api.Message, maxBytes int) error {
 	return fmt.Errorf("%s: projected wire size %d exceeds effective cap %d", policycode.ToolResultTooLarge, toolWireProjectionBytes(msg), maxBytes)
-}
-
-// evidenceTags renders the leading tags of handles with what each covered.
-func evidenceTags(handles []string, coverage map[string]string) string {
-	const text = "x"
-	return strings.TrimSuffix(withTagCoverage(prependEvidenceHandles(text, handles), coverage), text)
-}
-
-func prependEvidenceHandles(content string, handles []string) string {
-	for i := len(handles) - 1; i >= 0; i-- {
-		if handle := strings.TrimSpace(handles[i]); handle != "" {
-			content = guidance.PrependHandleTag(content, handle)
-		}
-	}
-	return content
 }

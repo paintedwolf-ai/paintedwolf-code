@@ -717,3 +717,12 @@ func (l *toolBatch) admitToolOutput(ctx context.Context, sess *api.Session, tc a
 	}
 	return nil
 }
+
+// toolCallNames names each call of a batch, in order.
+func toolCallNames(calls []api.ToolCall) []string {
+	out := make([]string, len(calls))
+	for i := range calls {
+		out[i] = calls[i].Name
+	}
+	return out
+}

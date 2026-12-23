@@ -83,6 +83,8 @@ Each call leaves a durable, screened receipt (reads, changes, conflicts, refusal
 
 Dispatch selects one definition, freezes it with the arguments, and opens a receipt before any check. An admitted call crosses one [subsystem-owner boundary](architecture.md#subsystem-owners) and settles once: completed, rejected, failed, or interrupted. An unoffered name opens no receipt; once selected, every path settles it.
 
+The result commits in one order. Evidence is recorded from the whole redacted text. The row is then built with its handle, tags and settled receipt, measured once as the model will read it, and shortened or refused if it is over the session's limit. Receipt and row are stored in one transaction, so a crash leaves either a running receipt, which recovery closes and answers, or both.
+
 If the ledger refuses settlement, the receipt fails with `INVOCATION_SETTLEMENT_REFUSED`, remaining calls settle as not run, and the turn ends with `host_fault`.
 
 Result prose is presentation; outcomes, codes, handles, verdicts, and evidence ride typed fields. Den builds action cards from typed facts (`tool-presentation.yaml`).
