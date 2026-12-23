@@ -151,7 +151,6 @@ func TestDestinationPlatformEscapesAndIdentity(t *testing.T) {
 			t.Errorf("NormalizeDestination(%q) succeeded, want rejection", bad)
 		}
 	}
-	}
 
 	normalized := func(raw string) scratch.Destination {
 		dest, err := scratch.NormalizeDestination(raw)
