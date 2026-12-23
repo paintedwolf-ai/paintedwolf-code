@@ -90,10 +90,6 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 	}
 	lang, src := tree.Language(), tree.Source()
 	out.Malformed = root.HasErrorOrMissing()
-	if name == "cairo" && out.Malformed && publicModifier(root, src, lang) {
-		out.Malformed = false
-		out.RecoveredPublic = true
-	}
 	base += len(facts.Definitions)
 	if err := graph.AdmitSyntax(ctx, base+1); err != nil {
 		return err
@@ -171,28 +167,6 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		stack = append(stack, add(child, top.n.FieldNameForChild(i, lang), top.idx))
 	}
 	return nil
-}
-
-// The pinned Cairo grammar reports a leading pub token as a separate ERROR.
-// Accept only that precise tree shape, preserving incomplete evidence and
-// never recovering a malformed function, inline module or restricted export.
-func publicModifier(root *ts.Node, src []byte, lang *ts.Language) bool {
-	if root.ChildCount() != 2 {
-		return false
-	}
-	modifier, file := root.Child(0), root.Child(1)
-	if modifier == nil || file == nil || !modifier.IsError() || !modifier.IsExtra() || modifier.ChildCount() != 1 || file.Type(lang) != "cairo_1_file" || file.HasErrorOrMissing() || file.ChildCount() == 0 {
-		return false
-	}
-	child := modifier.Child(0)
-	function := file.Child(0)
-	if child == nil || function == nil || child.Type(lang) != "identifier" || function.Type(lang) != "function_definition" {
-		return false
-	}
-	if modifier.StartByte() > modifier.EndByte() || modifier.EndByte() > function.StartByte() || int(function.StartByte()) > len(src) {
-		return false
-	}
-	return bytes.Equal(src[modifier.StartByte():modifier.EndByte()], []byte("pub")) && len(bytes.TrimSpace(src[:modifier.StartByte()])) == 0 && len(bytes.TrimSpace(src[modifier.EndByte():function.StartByte()])) == 0
 }
 
 // The grammar normalizes recovered documents into apparently clean plain

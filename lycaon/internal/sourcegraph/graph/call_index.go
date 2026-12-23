@@ -123,7 +123,7 @@ func (x *callIndex) declarations(ctx context.Context, s *Source, a *analysis) er
 			return err
 		}
 		f := d.unit.file
-		if d.unit.malformed || d.unit.recoveredPublic {
+		if d.unit.malformed {
 			x.partial = true
 			continue
 		}

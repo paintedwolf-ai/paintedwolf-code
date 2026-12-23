@@ -259,6 +259,17 @@ var generalTagsQueries = map[string]string{
 (call_expression (identifier) @name) @reference.call
 (call_expression (field_expression (identifier) . (identifier) @name)) @reference.call
 `,
+	"cairo": `
+(function_item (function name: (identifier) @name)) @definition.function
+(struct_item name: (type_identifier) @name) @definition.type
+(enum_item name: (type_identifier) @name) @definition.type
+(trait_item name: (type_identifier) @name) @definition.interface
+(mod_item name: (identifier) @name) @definition.module
+(type_item name: (type_identifier) @name) @definition.type
+(call_expression function: (identifier) @name) @reference.call
+(call_expression function: (scoped_identifier name: (identifier) @name)) @reference.call
+(call_expression function: (field_expression field: (field_identifier) @name)) @reference.call
+`,
 	"r": `
 (binary_operator
   lhs: (identifier) @name

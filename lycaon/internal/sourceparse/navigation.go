@@ -73,7 +73,7 @@ func (p *Parser) ParseNavigation(ctx context.Context, file graph.File, src []byt
 				return err
 			}
 		}
-		if syn.Malformed || syn.RecoveredPublic {
+		if syn.Malformed {
 			return graph.ErrSyntax
 		}
 		return ctx.Err()

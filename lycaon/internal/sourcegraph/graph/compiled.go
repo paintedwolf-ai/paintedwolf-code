@@ -16,10 +16,12 @@ func (u *unit) staticExported(i int, name string) bool {
 		r, _ := utf8.DecodeRuneInString(name)
 		return unicode.IsUpper(r) && u.nodes[i].Kind != "method_declaration"
 	case "cairo":
-		if u.recoveredPublic && strings.TrimSpace(u.text[:u.nodes[i].Start]) == "pub" {
-			return true
+		for c := u.first[i]; c > 0; c = u.next[c] {
+			if u.nodes[c].Kind == "visibility_modifier" {
+				return u.first[c] == 0 && strings.TrimSpace(u.raw(c)) == "pub"
+			}
 		}
-		fallthrough
+		return false
 	case "rust":
 		return strings.HasPrefix(strings.TrimSpace(u.raw(i)), "pub ")
 	case "typescript", "javascript":
