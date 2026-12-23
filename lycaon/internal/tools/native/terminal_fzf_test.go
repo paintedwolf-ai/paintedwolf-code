@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -191,19 +192,19 @@ func TestTerminalOpenNativeFzfWithoutUpstreamBinary(t *testing.T) {
 		"command": "fzf --listen localhost:0",
 	}, tctx)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "FZF_LISTEN_REFUSED" {
+	if reject == nil || reject.Code != policycode.FzfListenRefused {
 		t.Fatalf("denied --listen through terminal_open = %v, want ToolReject FZF_LISTEN_REFUSED", err)
 	}
-	assertTerminalOpenGuidance(reject.Code)
+	assertTerminalOpenGuidance(reject.Code.String())
 
 	_, err = reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
 		"command": "fzf --history /etc/passwd",
 	}, tctx)
 	reject = toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "FZF_HISTORY_REFUSED" {
+	if reject == nil || reject.Code != policycode.FzfHistoryRefused {
 		t.Fatalf("denied --history through terminal_open = %v, want ToolReject FZF_HISTORY_REFUSED", err)
 	}
-	assertTerminalOpenGuidance(reject.Code)
+	assertTerminalOpenGuidance(reject.Code.String())
 }
 
 func ioNopCloser(s string) *nopStringCloser { return &nopStringCloser{Reader: strings.NewReader(s)} }
@@ -253,7 +254,7 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 		"command": "fzf",
 		"env":     map[string]any{"FZF_DEFAULT_OPTS_FILE": "/etc/passwd"},
 	}, tctx)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "FZF_OPTS_FILE_REFUSED" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.FzfOptsFileRefused {
 		t.Fatalf("outside-root FZF_DEFAULT_OPTS_FILE = %v, want FZF_OPTS_FILE_REFUSED", err)
 	}
 
@@ -261,7 +262,7 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 	_, err = reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
 		"command": "fzf --listen localhost:0",
 	}, tctx)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "FZF_LISTEN_REFUSED" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.FzfListenRefused {
 		t.Fatalf("ungranted --listen = %v, want FZF_LISTEN_REFUSED", err)
 	}
 	tctxListen := tctx
@@ -279,7 +280,7 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 	_, err = reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
 		"command": "fzf --listen-unsafe localhost:0",
 	}, tctxListen)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "FZF_LISTEN_REFUSED" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.FzfListenRefused {
 		t.Fatalf("ungranted --listen-unsafe = %v, want FZF_LISTEN_REFUSED", err)
 	}
 
@@ -308,7 +309,7 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 		Output: &strings.Builder{},
 		Error:  &strings.Builder{},
 	})
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "FZF_HISTORY_REFUSED" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.FzfHistoryRefused {
 		t.Fatalf("read-only --history write = %v, want FZF_HISTORY_REFUSED", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "hist.txt")); !errors.Is(statErr, os.ErrNotExist) {
@@ -457,7 +458,7 @@ func TestFzfHistoryFailClosedConcurrentAndPostFailReceipt(t *testing.T) {
 	// When EnsureHistoryFile created the file before filtering failed, inv.effects
 	// is non-NoEffect so inv.settle(err) reports EffectUnknown (never NoEffect).
 	if postFailRes.EffectCertainty != toolcontract.EffectUnknown {
-		t.Fatalf("post-creation failure EffectCertainty = %q, want %q (not %q)", postFailRes.EffectCertainty, toolcontract.EffectUnknown, toolcontract.NoEffect)
+		t.Fatalf("post-creation failure EffectCertainty = %q, want %q (not %q)", postFailRes.EffectCertainty, toolcontract.EffectUnknown, toolcontract.EffectNone)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "postfail.hist")); statErr != nil {
 		t.Fatalf("expected postfail.hist created on disk before filter failure: %v", statErr)
@@ -586,7 +587,7 @@ func TestHostAuthorityMidSessionRevocationAndChildReceipts(t *testing.T) {
 	revoked.Store(true)
 	_, _, _, revExecErr := hostAuth.ExecCommand(context.Background(), "execute", "echo should_not_run", map[string]string{"PATH": "/usr/bin:/bin"})
 	var ref *fzfhost.RefusalError
-	if !errors.As(revExecErr, &ref) || ref.Code != "FZF_AUTHORITY_REVOKED" {
+	if !errors.As(revExecErr, &ref) || ref.Code != policycode.FzfAuthorityRevoked {
 		t.Fatalf("post-revocation child exec = %v, want FZF_AUTHORITY_REVOKED", revExecErr)
 	}
 
@@ -670,7 +671,7 @@ func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
 		"command": "fzf --listen 127.0.0.1:0",
 	}, tctx)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "FZF_LISTEN_REFUSED" || reject.Data["reason"] != "ephemeral_port_not_granted" {
+	if reject == nil || reject.Code != policycode.FzfListenRefused || reject.Data["reason"] != "ephemeral_port_not_granted" {
 		t.Fatalf("dynamic port 0 through terminal_open = %v, want FZF_LISTEN_REFUSED/ephemeral_port_not_granted", err)
 	}
 
@@ -961,7 +962,7 @@ func TestTerminalFzfHistoryPublishesThroughTheWriteDoor(t *testing.T) {
 	})
 	t.Run("a history file outside the root refuses the session", func(t *testing.T) {
 		_, err := reg.Run(context.Background(), terminal.OpenToolName, map[string]any{"command": "fzf --history ../outside.hist"}, tctx)
-		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "FZF_HISTORY_REFUSED" {
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.FzfHistoryRefused {
 			t.Fatalf("outside history = %v", err)
 		}
 	})

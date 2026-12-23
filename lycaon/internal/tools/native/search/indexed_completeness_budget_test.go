@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -532,7 +533,7 @@ func TestWalkerChargeLogicalOverflowSaturates(t *testing.T) {
 	}
 	err := w.chargeLogical(10)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "COMMAND_LIMIT_EXCEEDED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.CommandLimitExceeded {
 		t.Fatalf("chargeLogical overflow err = %v, want COMMAND_LIMIT_EXCEEDED", err)
 	}
 	observed, ok := reject.Data["observed"].(int64)

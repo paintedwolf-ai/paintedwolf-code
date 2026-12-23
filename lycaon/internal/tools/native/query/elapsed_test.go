@@ -108,7 +108,7 @@ func TestQueryElapsedBudgetUsesOwnerClock(t *testing.T) {
 	clock.advanceOnArm = time.Duration(maximum+250) * time.Millisecond
 	more, err := run.evaluate(2, true)
 	reject := toolrejection.AsToolReject(err)
-	if more || reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["limit_id"] != "query_elapsed_ms" || reject.Data["maximum"] != maximum || reject.Data["observed"] != maximum+250 {
+	if more || reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "query_elapsed_ms" || reject.Data["maximum"] != maximum || reject.Data["observed"] != maximum+250 {
 		t.Fatalf("elapsed refusal = %t %v (data=%+v)", more, err, reject)
 	}
 }

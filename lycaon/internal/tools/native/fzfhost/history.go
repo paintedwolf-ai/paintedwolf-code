@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -49,11 +50,11 @@ func (h *HostAuthority) bindHistory(ctx context.Context, path string, write bool
 		return projectpaths.BoundPath{}, err
 	}
 	if h.cfg.Paths == nil {
-		return projectpaths.BoundPath{}, &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "no_path_owner"}
+		return projectpaths.BoundPath{}, &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: "no_path_owner"}
 	}
 	if write && h.cfg.ToolContext.Source.ReadOnly {
 		return projectpaths.BoundPath{}, &RefusalError{
-			Code:   "FZF_HISTORY_REFUSED",
+			Code:   policycode.FzfHistoryRefused,
 			Effect: "history",
 			Reason: "history_write_read_only",
 			Detail: "history write refused in read-only session",
@@ -65,10 +66,10 @@ func (h *HostAuthority) bindHistory(ctx context.Context, path string, write bool
 		if write {
 			reason = "history_write_refused"
 		}
-		return projectpaths.BoundPath{}, &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: reason, Detail: err.Error()}
+		return projectpaths.BoundPath{}, &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: reason, Detail: err.Error()}
 	}
 	if protectedpath.IsCredentialFile(bound.Resolved.ScopeRel) {
-		return projectpaths.BoundPath{}, &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "credential_path_refused"}
+		return projectpaths.BoundPath{}, &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: "credential_path_refused"}
 	}
 	return bound, nil
 }
@@ -162,22 +163,22 @@ func (h *HostAuthority) appendHistoryLine(ctx context.Context, path string, entr
 		}
 		content := strings.Join(lines, "\n") + "\n"
 		if int64(len(content)) > h.cfg.MaxHistoryBytes {
-			return &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_budget_exceeded"}
+			return &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: "history_budget_exceeded"}
 		}
 		if err := h.publishHistory(ctx, write, base, []byte(content)); !errors.Is(err, ErrHistoryChanged) {
 			return err
 		}
 	}
-	return &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_changed"}
+	return &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: "history_changed"}
 }
 
 func (h *HostAuthority) publishHistory(ctx context.Context, bound projectpaths.BoundPath, base string, content []byte) error {
 	if h.cfg.WriteHistory == nil {
-		return &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "no_write_door"}
+		return &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: "no_write_door"}
 	}
 	target, err := bound.MutationTarget()
 	if err != nil {
-		return &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_write_refused", Detail: err.Error()}
+		return &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: "history_write_refused", Detail: err.Error()}
 	}
 	return h.cfg.WriteHistory(ctx, h.cfg.ToolContext, HistoryWrite{
 		Boundary:   h.cfg.Paths.Boundary(),

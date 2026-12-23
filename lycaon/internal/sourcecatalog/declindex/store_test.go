@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	catalogdb "github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -726,7 +726,7 @@ func TestManagerEvictsIdleStoresAboveLimitAndReopensWarm(t *testing.T) {
 	s2, err := mgr.StoreFor("k-2", "p", "r-2", roots[2])
 	testutil.FailErr(t, "store 2", err)
 	s2File := s2.File()
-	sidecars := catalogdb.StoreSidecarSuffixes()
+	sidecars := enginepaths.SQLiteSidecarSuffixes()
 	for _, suffix := range sidecars {
 		testutil.FailErr(t, "plant sidecar", os.WriteFile(s2File+suffix, nil, 0o600))
 	}

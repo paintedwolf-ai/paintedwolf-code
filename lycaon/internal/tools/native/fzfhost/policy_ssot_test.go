@@ -11,6 +11,7 @@ import (
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -91,7 +92,7 @@ func TestFzfHostDataArgumentDoesNotChangeRequestedEffect(t *testing.T) {
 		}
 		for _, rErr := range afterRefusals {
 			var ref *RefusalError
-			if !errors.As(rErr, &ref) || ref.Code != "FZF_EXEC_REFUSED" || ref.Reason != "exec_not_granted" {
+			if !errors.As(rErr, &ref) || ref.Code != policycode.FzfExecRefused || ref.Reason != "exec_not_granted" {
 				t.Fatalf("refusal = %v, want FZF_EXEC_REFUSED/exec_not_granted", rErr)
 			}
 		}
@@ -170,7 +171,7 @@ func TestFzfHostDataArgumentDoesNotChangeRequestedEffect(t *testing.T) {
 		for _, cmd := range []string{"printf '%s' hello", "printf '%s' clip", "printf '%s' pbcopy"} {
 			err := closedAuth.AuthorizeCommand(context.Background(), "execute", cmd)
 			var ref *RefusalError
-			if !errors.As(err, &ref) || ref.Code != "FZF_EXEC_REFUSED" || ref.Reason != "exec_not_granted" {
+			if !errors.As(err, &ref) || ref.Code != policycode.FzfExecRefused || ref.Reason != "exec_not_granted" {
 				t.Fatalf("unresolved exec authority for %q = %v, want FZF_EXEC_REFUSED/exec_not_granted", cmd, err)
 			}
 		}
@@ -211,25 +212,25 @@ func TestFzfHostUnauthorizedEffectsNeverDispatchAndRevocationAtDispatch(t *testi
 
 		_, _, _, err := cbs.ExecCommand(context.Background(), "execute", "printf '%s' ok", nil)
 		var ref *RefusalError
-		if !errors.As(err, &ref) || ref.Code != "FZF_EXEC_REFUSED" || ref.Reason != "read_only_session" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfExecRefused || ref.Reason != "read_only_session" {
 			t.Fatalf("read-only exec err = %v, want FZF_EXEC_REFUSED/read_only_session", err)
 		}
 
 		err = cbs.WriteClipboard(context.Background(), "data")
 		ref = nil
-		if !errors.As(err, &ref) || ref.Code != "FZF_CLIPBOARD_REFUSED" || ref.Reason != "clipboard_not_granted" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfClipboardRefused || ref.Reason != "clipboard_not_granted" {
 			t.Fatalf("ungranted clipboard err = %v, want FZF_CLIPBOARD_REFUSED/clipboard_not_granted", err)
 		}
 
 		_, _, err = cbs.OpenPopup(context.Background(), "center", nil)
 		ref = nil
-		if !errors.As(err, &ref) || ref.Code != "FZF_POPUP_REFUSED" || ref.Reason != "popup_not_granted" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfPopupRefused || ref.Reason != "popup_not_granted" {
 			t.Fatalf("ungranted popup err = %v, want FZF_POPUP_REFUSED/popup_not_granted", err)
 		}
 
 		err = hostAuth.AuthorizeListen(context.Background(), fzf.HostListenAddr{Host: "localhost", Port: 0}, false)
 		ref = nil
-		if !errors.As(err, &ref) || ref.Code != "FZF_LISTEN_REFUSED" || ref.Reason != "listen_not_granted" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfListenRefused || ref.Reason != "listen_not_granted" {
 			t.Fatalf("ungranted listen err = %v, want FZF_LISTEN_REFUSED/listen_not_granted", err)
 		}
 
@@ -245,7 +246,7 @@ func TestFzfHostUnauthorizedEffectsNeverDispatchAndRevocationAtDispatch(t *testi
 		})
 		err = noSinkAuth.AuthorizeClipboard(context.Background())
 		ref = nil
-		if !errors.As(err, &ref) || ref.Code != "FZF_CLIPBOARD_REFUSED" || ref.Reason != "no_clipboard_sink" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfClipboardRefused || ref.Reason != "no_clipboard_sink" {
 			t.Fatalf("nil sink clipboard err = %v, want FZF_CLIPBOARD_REFUSED/no_clipboard_sink", err)
 		}
 	})
@@ -303,25 +304,25 @@ func TestFzfHostUnauthorizedEffectsNeverDispatchAndRevocationAtDispatch(t *testi
 
 		_, _, _, err = cbs.ExecCommand(context.Background(), "execute", "printf '%s' after", nil)
 		var ref *RefusalError
-		if !errors.As(err, &ref) || ref.Code != "FZF_AUTHORITY_REVOKED" || ref.Reason != "authority_revoked" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfAuthorityRevoked || ref.Reason != "authority_revoked" {
 			t.Fatalf("post-revoke exec err = %v, want FZF_AUTHORITY_REVOKED/authority_revoked", err)
 		}
 
 		err = cbs.WriteClipboard(context.Background(), "after")
 		ref = nil
-		if !errors.As(err, &ref) || ref.Code != "FZF_AUTHORITY_REVOKED" || ref.Reason != "authority_revoked" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfAuthorityRevoked || ref.Reason != "authority_revoked" {
 			t.Fatalf("post-revoke clipboard err = %v, want FZF_AUTHORITY_REVOKED/authority_revoked", err)
 		}
 
 		err = hostAuth.AuthorizeListen(context.Background(), fzf.HostListenAddr{Host: "localhost", Port: 0}, false)
 		ref = nil
-		if !errors.As(err, &ref) || ref.Code != "FZF_AUTHORITY_REVOKED" || ref.Reason != "authority_revoked" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfAuthorityRevoked || ref.Reason != "authority_revoked" {
 			t.Fatalf("post-revoke listen err = %v, want FZF_AUTHORITY_REVOKED/authority_revoked", err)
 		}
 
 		_, _, err = cbs.OpenPopup(context.Background(), "center", nil)
 		ref = nil
-		if !errors.As(err, &ref) || ref.Code != "FZF_AUTHORITY_REVOKED" || ref.Reason != "authority_revoked" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfAuthorityRevoked || ref.Reason != "authority_revoked" {
 			t.Fatalf("post-revoke popup err = %v, want FZF_AUTHORITY_REVOKED/authority_revoked", err)
 		}
 

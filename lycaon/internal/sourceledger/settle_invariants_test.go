@@ -604,7 +604,7 @@ func TestCommandWindowFailsClosedAcrossAllNonQuietSettleStatuses(t *testing.T) {
 
 	rec := &recordingInventoryPort{commandsInventoryPort: store.Commands.inventory}
 	store.Commands.inventory = rec
-	store.Commands.startQuietWait = windowStartQuietWait
+	store.Commands.startQuietWait = sourcesnapshot.QuietWait
 	roots := onDiskRoots(root)
 	trusted := sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots))
 

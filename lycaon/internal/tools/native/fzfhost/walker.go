@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	fzf "github.com/junegunn/fzf/src"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -32,7 +33,7 @@ func (h *HostAuthority) WalkFiles(ctx context.Context, roots, skip []string, opt
 		return nil, err
 	}
 	if h.cfg.Paths == nil {
-		return nil, &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "no_path_owner"}
+		return nil, &RefusalError{Code: policycode.FzfWalkerRefused, Effect: "walker", Reason: "no_path_owner"}
 	}
 	if len(roots) == 0 {
 		roots = []string{"."}
@@ -44,7 +45,7 @@ func (h *HostAuthority) WalkFiles(ctx context.Context, roots, skip []string, opt
 	for _, root := range roots {
 		actual, err := h.cfg.Paths.Canonical(ctx, root)
 		if err != nil {
-			return nil, &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "walker_root_refused", Detail: err.Error()}
+			return nil, &RefusalError{Code: policycode.FzfWalkerRefused, Effect: "walker", Reason: "walker_root_refused", Detail: err.Error()}
 		}
 		w.roots = append(w.roots, actual)
 	}
@@ -63,16 +64,16 @@ func (h *HostAuthority) WalkFiles(ctx context.Context, roots, skip []string, opt
 func (w *heldWalker) walkRoot(ctx context.Context, root, expected string) error {
 	bound, err := w.host.cfg.Paths.Bind(ctx, root, false)
 	if err != nil {
-		return &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "walker_root_refused", Detail: err.Error()}
+		return &RefusalError{Code: policycode.FzfWalkerRefused, Effect: "walker", Reason: "walker_root_refused", Detail: err.Error()}
 	}
 	dir, err := bound.OpenDir()
 	if err != nil {
-		return &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "walker_open_refused", Detail: err.Error()}
+		return &RefusalError{Code: policycode.FzfWalkerRefused, Effect: "walker", Reason: "walker_open_refused", Detail: err.Error()}
 	}
 	defer func() { _ = dir.Close() }()
 	actual, err := dir.AdmittedPath()
 	if err != nil || actual != expected {
-		return &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "walker_root_changed"}
+		return &RefusalError{Code: policycode.FzfWalkerRefused, Effect: "walker", Reason: "walker_root_changed"}
 	}
 	return w.walk(ctx, dir, actual)
 }
@@ -194,7 +195,7 @@ func (w *heldWalker) descend(ctx context.Context, dir *projectpaths.BoundDir, ch
 		return err
 	}
 	if destination != "" && destination != actual {
-		return &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "walker_target_changed"}
+		return &RefusalError{Code: policycode.FzfWalkerRefused, Effect: "walker", Reason: "walker_target_changed"}
 	}
 	if w.active[actual] {
 		return nil
@@ -240,5 +241,5 @@ func (w *heldWalker) add(entry string) error {
 }
 
 func walkerLimit(reason string) error {
-	return &RefusalError{Code: "FZF_WALKER_LIMIT", Effect: "walker", Reason: reason}
+	return &RefusalError{Code: policycode.FzfWalkerLimit, Effect: "walker", Reason: reason}
 }

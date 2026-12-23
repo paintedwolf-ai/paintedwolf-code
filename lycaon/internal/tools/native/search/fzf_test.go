@@ -706,12 +706,12 @@ func TestFzfClassifierAndPorts(t *testing.T) {
 	h.owners.FzfTerminal = stubFzfTerminalPort(func(_ context.Context, req FzfTerminalRequest) (toolcontract.ProducerResult, error) {
 		termCalled = true
 		_, _ = io.WriteString(req.Streams.Output, "picked\n")
-		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 	})
 	h.owners.FzfEffect = stubFzfEffectPort(func(_ context.Context, req FzfEffectRequest) (toolcontract.ProducerResult, error) {
 		effectCalled = true
 		_, _ = io.WriteString(req.Streams.Output, "effect_ok\n")
-		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 	})
 
 	rTerm := h.exec("picked\n", "fzf")

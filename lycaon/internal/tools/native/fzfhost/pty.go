@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandmode"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // ExitCodeError carries a concrete process exit code for in-process PTYs.
@@ -109,7 +110,7 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 	if optPath := env["FZF_DEFAULT_OPTS_FILE"]; optPath != "" {
 		if hostAuth == nil {
 			runCancel()
-			return nil, &RefusalError{Code: "FZF_OPTS_FILE_REFUSED", Effect: "option-file", Reason: "no_path_owner"}
+			return nil, &RefusalError{Code: policycode.FzfOptsFileRefused, Effect: "option-file", Reason: "no_path_owner"}
 		}
 		data, _, err := hostAuth.ReadOptionFile(runCtx, optPath)
 		if err != nil {
@@ -129,7 +130,7 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 		if hex.EncodeToString(sum[:]) != cfg.ExpectedOptRev {
 			runCancel()
 			return nil, &RefusalError{
-				Code:   "FZF_OPTS_FILE_REFUSED",
+				Code:   policycode.FzfOptsFileRefused,
 				Effect: "option-file",
 				Reason: "revision_changed",
 				Detail: "fzf option file revision changed before dispatch",
@@ -178,7 +179,7 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 		}
 		if !addr.IsLocal() && env["FZF_API_KEY"] == "" {
 			ref := &RefusalError{
-				Code:   "FZF_LISTEN_REFUSED",
+				Code:   policycode.FzfListenRefused,
 				Effect: "listen",
 				Reason: "api_key_required",
 				Detail: "FZF_API_KEY is required to allow remote access",
@@ -235,19 +236,19 @@ func buildHostCallbacks(
 		},
 		WalkFiles: func(walkCtx context.Context, roots []string, skip []string, wopts fzf.HostWalkerOpts) ([]string, error) {
 			if hostAuth == nil {
-				return nil, &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "no_path_owner"}
+				return nil, &RefusalError{Code: policycode.FzfWalkerRefused, Effect: "walker", Reason: "no_path_owner"}
 			}
 			return hostAuth.WalkFiles(walkCtx, roots, skip, wopts)
 		},
 		ReadHistory: func(hCtx context.Context, path string) ([]string, error) {
 			if hostAuth == nil {
-				return nil, &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "no_path_owner"}
+				return nil, &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: "no_path_owner"}
 			}
 			return hostAuth.ReadHistoryLines(hCtx, path)
 		},
 		AppendHistory: func(hCtx context.Context, path string, entry string, maxSize int) error {
 			if hostAuth == nil {
-				return &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "no_path_owner"}
+				return &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: "no_path_owner"}
 			}
 			return hostAuth.AppendHistoryLine(hCtx, path, entry, maxSize)
 		},
@@ -261,7 +262,7 @@ func buildHostCallbacks(
 			}
 			if sink == nil {
 				return &RefusalError{
-					Code:   "FZF_CLIPBOARD_REFUSED",
+					Code:   policycode.FzfClipboardRefused,
 					Effect: "clipboard",
 					Reason: "no_clipboard_sink",
 				}
@@ -392,26 +393,26 @@ func runTmuxPopupHelper(
 	}
 	if strings.TrimSpace(env["TMUX"]) == "" {
 		ref := &RefusalError{
-			Code:   "FZF_POPUP_REFUSED",
+			Code:   policycode.FzfPopupRefused,
 			Effect: "popup",
 			Reason: "tmux_session_missing",
 			Detail: "fzf --tmux requires an active TMUX environment",
 		}
 		if hostAuth != nil {
-			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Refused: true, RefusalCode: ref.Code, Reason: ref.Reason})
+			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Refused: true, RefusalCode: ref.Code.String(), Reason: ref.Reason})
 		}
 		return nil, 2, ref
 	}
 	tmuxPath, lookErr := lookupHelper("tmux", env)
 	if lookErr != nil {
 		ref := &RefusalError{
-			Code:   "FZF_POPUP_REFUSED",
+			Code:   policycode.FzfPopupRefused,
 			Effect: "popup",
 			Reason: "tmux_helper_missing",
 			Detail: lookErr.Error(),
 		}
 		if hostAuth != nil {
-			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Refused: true, RefusalCode: ref.Code, Reason: ref.Reason})
+			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Refused: true, RefusalCode: ref.Code.String(), Reason: ref.Reason})
 		}
 		return nil, 2, ref
 	}
@@ -427,13 +428,13 @@ func runTmuxPopupHelper(
 		out, code, err = cfg.popupRunner(pCtx, tmuxPath, popupArgs, env)
 	case cfg.Launch.Confinement == nil && cfg.Launch.Kind == "":
 		ref := &RefusalError{
-			Code:   "FZF_POPUP_REFUSED",
+			Code:   policycode.FzfPopupRefused,
 			Effect: "popup",
 			Reason: "no_launch_plan",
 			Detail: "confined launch plan required for tmux popup helper",
 		}
 		if hostAuth != nil {
-			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Refused: true, RefusalCode: ref.Code, Reason: ref.Reason})
+			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Refused: true, RefusalCode: ref.Code.String(), Reason: ref.Reason})
 		}
 		return nil, 2, ref
 	default:
@@ -486,7 +487,7 @@ func defaultConfinedExec(cwd string, launch lycexec.LaunchPlan) ExecCommandFunc 
 	return func(ctx context.Context, _ string, command string, env map[string]string) ([]byte, []byte, int, error) {
 		if launch.Confinement == nil && launch.Kind == "" {
 			return nil, nil, 2, &RefusalError{
-				Code:   "FZF_EXEC_REFUSED",
+				Code:   policycode.FzfExecRefused,
 				Effect: "exec",
 				Reason: "no_launch_plan",
 				Detail: "confined launch plan required for callback command execution",

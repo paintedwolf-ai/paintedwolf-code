@@ -11,11 +11,13 @@ import (
 	"sync"
 
 	fzf "github.com/junegunn/fzf/src"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // RefusalError is a structured host refusal for a disallowed fzf effect.
 type RefusalError struct {
-	Code   string
+	Code   policycode.Code
 	Effect string
 	Reason string
 	Detail string
@@ -77,11 +79,11 @@ func (a *DefaultAuthorizer) AuthorizeCommand(_ context.Context, kind string, com
 
 	trimmed := strings.TrimSpace(command)
 	if trimmed == "" {
-		return &RefusalError{Code: "FZF_EFFECT_REFUSED", Effect: kind, Reason: "empty_command"}
+		return &RefusalError{Code: policycode.FzfEffectRefused, Effect: kind, Reason: "empty_command"}
 	}
 	if !cfg.AllowExec {
 		return &RefusalError{
-			Code:   "FZF_EXEC_REFUSED",
+			Code:   policycode.FzfExecRefused,
 			Effect: kind,
 			Reason: "exec_not_granted",
 			Detail: "command execution capability not granted",
@@ -98,14 +100,14 @@ func (a *DefaultAuthorizer) AuthorizeListen(_ context.Context, addr fzf.HostList
 
 	if !cfg.AllowListen {
 		return &RefusalError{
-			Code:   "FZF_LISTEN_REFUSED",
+			Code:   policycode.FzfListenRefused,
 			Effect: "listen",
 			Reason: "listen_not_granted",
 		}
 	}
 	if !addr.IsLocal() && !cfg.AllowRemoteListen {
 		return &RefusalError{
-			Code:   "FZF_LISTEN_REFUSED",
+			Code:   policycode.FzfListenRefused,
 			Effect: "listen",
 			Reason: "remote_listen_not_granted",
 		}
@@ -113,7 +115,7 @@ func (a *DefaultAuthorizer) AuthorizeListen(_ context.Context, addr fzf.HostList
 	if addr.Sock != "" {
 		if _, err := resolveInsideRoot(cfg.AllowedRoot, addr.Sock); err != nil {
 			return &RefusalError{
-				Code:   "FZF_LISTEN_REFUSED",
+				Code:   policycode.FzfListenRefused,
 				Effect: "listen",
 				Reason: "socket_outside_root",
 				Detail: err.Error(),
@@ -122,7 +124,7 @@ func (a *DefaultAuthorizer) AuthorizeListen(_ context.Context, addr fzf.HostList
 	}
 	if unsafe && !cfg.AllowListenUnsafe {
 		return &RefusalError{
-			Code:   "FZF_LISTEN_REFUSED",
+			Code:   policycode.FzfListenRefused,
 			Effect: "listen-unsafe",
 			Reason: "listen_unsafe_not_granted",
 		}
@@ -137,7 +139,7 @@ func (a *DefaultAuthorizer) AuthorizeClipboard(_ context.Context) error {
 	a.mu.RUnlock()
 	if !allow {
 		return &RefusalError{
-			Code:   "FZF_CLIPBOARD_REFUSED",
+			Code:   policycode.FzfClipboardRefused,
 			Effect: "clipboard",
 			Reason: "clipboard_not_granted",
 		}
@@ -152,7 +154,7 @@ func (a *DefaultAuthorizer) AuthorizePopup(_ context.Context, _ string) error {
 	a.mu.RUnlock()
 	if !allow {
 		return &RefusalError{
-			Code:   "FZF_POPUP_REFUSED",
+			Code:   policycode.FzfPopupRefused,
 			Effect: "popup",
 			Reason: "popup_not_granted",
 		}

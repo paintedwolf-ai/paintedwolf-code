@@ -16,6 +16,7 @@ import (
 
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -414,7 +415,7 @@ func TestHistoryWritesPublishThroughTheDoor(t *testing.T) {
 			return appendNew(a)
 		})
 		var refusal *RefusalError
-		if !errors.As(got.err, &refusal) || refusal.Code != "FZF_AUTHORITY_REVOKED" || got.history != "old\n" {
+		if !errors.As(got.err, &refusal) || refusal.Code != policycode.FzfAuthorityRevoked || got.history != "old\n" {
 			t.Fatalf("revoked commit = %v, history %q", got.err, got.history)
 		}
 	})

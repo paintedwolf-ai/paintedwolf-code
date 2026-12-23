@@ -12,6 +12,7 @@ import (
 
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -51,7 +52,7 @@ func TestListenerDynamicPortRestrictionsAndLiveGetPostRevocation(t *testing.T) {
 		HostAuthority: restrictedAuth,
 	})
 	var ref *RefusalError
-	if !errors.As(err, &ref) || ref.Code != "FZF_LISTEN_REFUSED" || ref.Reason != "ephemeral_port_not_granted" {
+	if !errors.As(err, &ref) || ref.Code != policycode.FzfListenRefused || ref.Reason != "ephemeral_port_not_granted" {
 		t.Fatalf("dynamic port 0 with restricted ListenPorts = %v, want FZF_LISTEN_REFUSED/ephemeral_port_not_granted", err)
 	}
 
@@ -174,7 +175,7 @@ func TestOpenPopupExecutesAdmittedHelperAndRecordsReceipt(t *testing.T) {
 		},
 	})
 	var ref *RefusalError
-	if !errors.As(err, &ref) || ref.Code != "FZF_POPUP_REFUSED" || ref.Reason != "no_launch_plan" {
+	if !errors.As(err, &ref) || ref.Code != policycode.FzfPopupRefused || ref.Reason != "no_launch_plan" {
 		t.Fatalf("popup without launch plan = %v, want FZF_POPUP_REFUSED/no_launch_plan", err)
 	}
 

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	fzf "github.com/junegunn/fzf/src"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -24,7 +25,7 @@ func TestUnixSocketListenerUnsupportedPlatformPreservesTCP(t *testing.T) {
 		Addr: fzf.HostListenAddr{Sock: sockPath},
 	})
 	var ref *RefusalError
-	if !errors.As(err, &ref) || ref.Code != "FZF_LISTEN_REFUSED" || ref.Reason != "unix_socket_unsupported_platform" {
+	if !errors.As(err, &ref) || ref.Code != policycode.FzfListenRefused || ref.Reason != "unix_socket_unsupported_platform" {
 		t.Fatalf("expected FZF_LISTEN_REFUSED/unix_socket_unsupported_platform, got %v", err)
 	}
 	got, readErr := os.ReadFile(sockPath)

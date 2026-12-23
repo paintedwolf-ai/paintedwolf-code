@@ -172,7 +172,7 @@ func (p *fileProvider) Brief(ctx context.Context, projectDir string) (*Brief, er
 	if cached.Materialized && !cached.restored && p.catalog != nil {
 		// A board read must never admit or wait for the catalog. Keep the last
 		// measurement visible, but revoke complete claims until it can be verified.
-		project, root := p.catalogRoot(ctx, key)
+		project, root := p.catalogIdentity(ctx, key)
 		status, ok := p.catalog.PeekIndexStatus(ctx, project, root)
 		if !ok {
 			shown := cloneBrief(cached)

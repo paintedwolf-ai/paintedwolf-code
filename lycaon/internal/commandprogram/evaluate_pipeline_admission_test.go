@@ -6,13 +6,22 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
+
+// arrivalRefusals names the code each refusing owner in a program stops with.
+var arrivalRefusals = map[string]policycode.Code{
+	"A": policycode.ToolNotOffered,
+	"B": policycode.WritePathDenied,
+	"C": policycode.CommandLimitExceeded,
+}
 
 // arrivalDispatch admits gated children in a fixed arrival order. No gated
 // child proceeds until all of them have entered, so none can be stopped before
 // it arrives; then each waits until the one before it has returned from its
-// owner. "refuse CODE" is a refusing owner. Gated children write nothing,
+// owner. "refuse X" is an owner refusing with
+// arrivalRefusals[X]. Gated children write nothing,
 // since a pipe write returns only once its consumer reads.
 type arrivalDispatch struct {
 	inner Dispatch
@@ -67,7 +76,7 @@ func (d *arrivalDispatch) Invoke(ctx context.Context, request OperationRequest, 
 	finish, err := d.run.gate(ctx, strings.Join(request.Argv.Values(), " "))
 	defer finish()
 	if err != nil {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, err
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
 	}
 	return d.inner.Invoke(ctx, request, streams)
 }
@@ -78,13 +87,13 @@ func (d *arrivalDispatch) Launch(ctx context.Context, request OperationRequest, 
 	finish, err := d.run.gate(ctx, key)
 	defer finish()
 	if err != nil {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, err
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
 	}
 	if len(argv) == 2 && argv[0] == "refuse" {
 		d.run.mu.Lock()
 		d.run.dispatched[key] = request.Invocation.Identity.ExecutionID
 		d.run.mu.Unlock()
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: argv[1], EffectCertainty: toolcontract.NoEffect}, &codedError{argv[1]}
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: arrivalRefusals[argv[1]], EffectCertainty: toolcontract.EffectNone}, &codedError{arrivalRefusals[argv[1]]}
 	}
 	return d.inner.Launch(ctx, request, streams)
 }
@@ -139,7 +148,7 @@ func TestPipelineStopIsIndependentOfStageArrivalOrder(t *testing.T) {
 					}
 				}
 				leftmost := tc.refused[0]
-				if out.Stop == nil || out.Stop.Kind != StopAuthority || out.Stop.ExecutionID != run.dispatched[leftmost] || out.Stop.Result.StopCode != strings.TrimPrefix(leftmost, "refuse ") {
+				if out.Stop == nil || out.Stop.Kind != StopAuthority || out.Stop.ExecutionID != run.dispatched[leftmost] || out.Stop.Result.StopCode != arrivalRefusals[strings.TrimPrefix(leftmost, "refuse ")] {
 					t.Fatalf("stop = %+v, want %s (execution %s)", out.Stop, leftmost, run.dispatched[leftmost])
 				}
 				for _, argv := range f.log.argv() {

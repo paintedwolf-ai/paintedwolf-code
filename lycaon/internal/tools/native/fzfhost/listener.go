@@ -14,6 +14,7 @@ import (
 
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/fseffect/unixsocket"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
@@ -84,7 +85,7 @@ func bindHostListenerEndpoint(ctx context.Context, addr fzf.HostListenAddr) (bou
 		if err != nil {
 			if errors.Is(err, unixsocket.ErrUnixSocketOwnershipUnsupported) {
 				return boundListener{}, &RefusalError{
-					Code:   "FZF_LISTEN_REFUSED",
+					Code:   policycode.FzfListenRefused,
 					Effect: "listen",
 					Reason: "unix_socket_unsupported_platform",
 					Detail: err.Error(),
@@ -92,14 +93,14 @@ func bindHostListenerEndpoint(ctx context.Context, addr fzf.HostListenAddr) (bou
 			}
 			if errors.Is(err, os.ErrExist) {
 				return boundListener{}, &RefusalError{
-					Code:   "FZF_LISTEN_REFUSED",
+					Code:   policycode.FzfListenRefused,
 					Effect: "listen",
 					Reason: "socket_path_occupied",
 					Detail: fmt.Sprintf("socket path %q already exists", sockPath),
 				}
 			}
 			return boundListener{}, &RefusalError{
-				Code:   "FZF_LISTEN_REFUSED",
+				Code:   policycode.FzfListenRefused,
 				Effect: "listen",
 				Reason: "socket_parent_invalid",
 				Detail: err.Error(),
@@ -111,7 +112,7 @@ func bindHostListenerEndpoint(ctx context.Context, addr fzf.HostListenAddr) (bou
 			closeErr := held.Close()
 			if errors.Is(err, os.ErrExist) {
 				return boundListener{}, &RefusalError{
-					Code:   "FZF_LISTEN_REFUSED",
+					Code:   policycode.FzfListenRefused,
 					Effect: "listen",
 					Reason: "socket_path_occupied",
 					Detail: errors.Join(err, closeErr).Error(),

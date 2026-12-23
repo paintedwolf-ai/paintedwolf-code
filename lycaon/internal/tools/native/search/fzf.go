@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -124,7 +125,7 @@ func runFzf(inv *invocation) error {
 			return err
 		}
 		if err := VerifyOptionFileRevision(plan.classified, currentBytes); err != nil {
-			return errors.Join(err, toolrejection.RejectInvalidArguments("COMMAND_OPTION_FILE_CHANGED", map[string]any{
+			return errors.Join(err, toolrejection.RejectInvalidArguments(policycode.CommandOptionFileChanged, map[string]any{
 				"command": "fzf",
 				"path":    plan.optionFilePath,
 				"reason":  err.Error(),

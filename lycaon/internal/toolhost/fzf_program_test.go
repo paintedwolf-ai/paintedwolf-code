@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -185,7 +186,7 @@ func TestToolhostFzfOptionFileRevisionMismatchRefuses(t *testing.T) {
 		t.Fatalf("inner owner error = %v, want %v", gotInnerErr, search.ErrFzfOptionFileChanged)
 	}
 	var innerRej *toolrejection.ToolReject
-	if !errors.As(gotInnerErr, &innerRej) || innerRej.Code != "COMMAND_OPTION_FILE_CHANGED" {
+	if !errors.As(gotInnerErr, &innerRej) || innerRej.Code != policycode.CommandOptionFileChanged {
 		t.Fatalf("inner owner rejection = %v, want COMMAND_OPTION_FILE_CHANGED", gotInnerErr)
 	}
 	if !isOptionFileChangedRefusal(out, err) {
@@ -214,7 +215,7 @@ func TestToolhostFzfOptionFileRevisionMismatchRefuses(t *testing.T) {
 func isOptionFileChangedRefusal(out string, err error) bool {
 	if err != nil {
 		var rej *toolrejection.ToolReject
-		return errors.As(err, &rej) && rej.Code == "COMMAND_OPTION_FILE_CHANGED"
+		return errors.As(err, &rej) && rej.Code == policycode.CommandOptionFileChanged
 	}
 	var res command.ProgramOutcome
 	if json.Unmarshal([]byte(out), &res) != nil {
@@ -435,8 +436,8 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 			if out != "" {
 				return fmt.Errorf("expected empty output on ToolReject, got %q", out)
 			}
-			if rej.Code != wantCode {
-				return fmt.Errorf("ToolReject code = %q, want %q", rej.Code, wantCode)
+			if rej.Code.String() != wantCode {
+				return fmt.Errorf("ToolReject code = %q, want %q", rej.Code.String(), wantCode)
 			}
 			if wantPath != "" {
 				if gotPath, _ := rej.Data["path"].(string); gotPath != wantPath {
@@ -616,7 +617,7 @@ func TestToolhostFzfFilterModeCatalogFlags(t *testing.T) {
 	out, err := env.Call(t, t.Context(), `printf 'crossbar.ts\n' | fzf --with-shell 'sh -c' -f crsbr`)
 	if err != nil {
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != "COMMAND_OPTION_UNSUPPORTED" {
+		if !errors.As(err, &rej) || rej.Code != policycode.CommandOptionUnsupported {
 			t.Fatalf("--with-shell err = %v, want COMMAND_OPTION_UNSUPPORTED", err)
 		}
 		return
@@ -801,7 +802,7 @@ func assertExactPipelineRefusalAndNoEffect(t *testing.T, label, out string, err 
 	t.Helper()
 	if err != nil {
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != wantCode {
+		if !errors.As(err, &rej) || rej.Code.String() != wantCode {
 			t.Fatalf("%s: err = %v, want structured %s", label, err, wantCode)
 		}
 		if out != "" {
@@ -883,20 +884,20 @@ func installFzfPipelineOrderingObserver(env *pipeSemanticsEnv, stage1First bool)
 							}
 							obs.mu.Unlock()
 							if !errors.Is(werr, commandprogram.ErrConsumerClosed) {
-								return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, werr
+								return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, werr
 							}
-							return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+							return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 						}
 						if ctxErr := ctx.Err(); ctxErr != nil {
 							obs.mu.Lock()
 							obs.barrierErr = fmt.Errorf("context canceled before peer pipe closure: %w", ctxErr)
 							obs.mu.Unlock()
-							return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, ctxErr
+							return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctxErr
 						}
 					}
 				case stage1First && target == "stage0_second.txt":
 					obs.record("stage0_second_after_close")
-					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 				case !stage1First && target == "stage0_done.txt":
 					res, invokeErr := origInvoke(ctx, admitted, streams)
 					if invokeErr != nil || res.Status != 0 || res.Terminal != toolcontract.ProducerCompleted || !res.Complete {
@@ -912,12 +913,12 @@ func installFzfPipelineOrderingObserver(env *pipeSemanticsEnv, stage1First bool)
 					select {
 					case <-obs.stage0Done:
 						obs.record("stage1_enter")
-						return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+						return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 					case <-ctx.Done():
 						obs.mu.Lock()
 						obs.barrierErr = fmt.Errorf("stage1 gate canceled before stage0 finished: %w", ctx.Err())
 						obs.mu.Unlock()
-						return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, ctx.Err()
+						return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 					}
 				default:
 					return origInvoke(ctx, admitted, streams)

@@ -148,7 +148,7 @@ func WriteFzfHistory(ctx context.Context, tctx tools.ToolContext, w fzfhost.Hist
 			return w.Admit()
 		},
 	})
-	if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == "TEXT_WRITE_CONFLICT" {
+	if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.TextWriteConflict {
 		return fzfhost.ErrHistoryChanged
 	}
 	if err != nil {

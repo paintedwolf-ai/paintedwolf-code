@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -26,7 +27,7 @@ type HostFzfEffectPort struct {
 // and routes filtering through IS04's metered runFzfFilter implementation.
 func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest) (toolcontract.ProducerResult, error) {
 	if req.Options == nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, errors.New("fzf options required")
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, errors.New("fzf options required")
 	}
 	cwd := p.Cwd
 	if cwd == "" && req.Paths != nil {
@@ -41,10 +42,10 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 		res := toolcontract.ProducerResult{
 			Status:          2,
 			Terminal:        toolcontract.ProducerFailed,
-			EffectCertainty: toolcontract.NoEffect,
+			EffectCertainty: toolcontract.EffectNone,
 		}
 		rej := &toolrejection.ToolReject{
-			Code: "FZF_TERMINAL_REQUIRED",
+			Code: policycode.FzfTerminalRequired,
 			Data: map[string]any{
 				"reason":  "interactive_effect_requires_terminal",
 				"reasons": req.Classification.Reasons,
@@ -61,7 +62,7 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 		WriteHistory: native.WriteFzfHistory,
 	})
 
-	effectCertainty := toolcontract.NoEffect
+	effectCertainty := toolcontract.EffectNone
 	if req.Options.HistoryPath != "" {
 		created, err := hostAuth.EnsureHistoryFile(ctx, req.Options.HistoryPath)
 		if err != nil {
@@ -70,7 +71,7 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 				res := toolcontract.ProducerResult{
 					Status:          2,
 					Terminal:        toolcontract.ProducerFailed,
-					EffectCertainty: toolcontract.NoEffect,
+					EffectCertainty: toolcontract.EffectNone,
 				}
 				rej := &toolrejection.ToolReject{
 					Code: ref.Code,
@@ -82,7 +83,7 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 				}
 				return res, rej
 			}
-			return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 		if created {
 			effectCertainty = toolcontract.EffectCompleted

@@ -18,6 +18,7 @@ import (
 
 	fzf "github.com/junegunn/fzf/src"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -229,7 +230,7 @@ func TestFzfHostBindActionsAllowedAndDenied(t *testing.T) {
 		if !errors.As(rec.err, &ref) {
 			t.Fatalf("refusal %+v is not *RefusalError", rec)
 		}
-		if ref.Code != "FZF_EXEC_REFUSED" || ref.Reason != "exec_not_granted" {
+		if ref.Code != policycode.FzfExecRefused || ref.Reason != "exec_not_granted" {
 			t.Fatalf("refusal = %+v, want FZF_EXEC_REFUSED/exec_not_granted", ref)
 		}
 		switch rec.kind {
@@ -263,7 +264,7 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 			Input:         strings.NewReader("a\nb\n"),
 		})
 		var ref *RefusalError
-		if !errors.As(err, &ref) || ref.Code != "FZF_HISTORY_REFUSED" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfHistoryRefused {
 			t.Fatalf("out-of-root history err = %v, want FZF_HISTORY_REFUSED", err)
 		}
 	})
@@ -286,7 +287,7 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 
 		err := cbs.WriteClipboard(context.Background(), "secret-item")
 		var ref *RefusalError
-		if !errors.As(err, &ref) || ref.Code != "FZF_CLIPBOARD_REFUSED" || ref.Effect != "clipboard" || ref.Reason != "clipboard_not_granted" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfClipboardRefused || ref.Effect != "clipboard" || ref.Reason != "clipboard_not_granted" {
 			t.Fatalf("ungranted clipboard err = %v, want FZF_CLIPBOARD_REFUSED/clipboard_not_granted", err)
 		}
 		if sinkCalls.Load() != 0 {
@@ -298,7 +299,7 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 		noSinkCbs := buildHostCallbacks(context.Background(), dir, nil, nil, SessionConfig{}, nil, auth, nil, lookupInEnvPath)
 		err = noSinkCbs.WriteClipboard(context.Background(), "secret-item")
 		ref = nil
-		if !errors.As(err, &ref) || ref.Code != "FZF_CLIPBOARD_REFUSED" || ref.Effect != "clipboard" || ref.Reason != "no_clipboard_sink" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfClipboardRefused || ref.Effect != "clipboard" || ref.Reason != "no_clipboard_sink" {
 			t.Fatalf("missing clipboard sink err = %v, want FZF_CLIPBOARD_REFUSED/no_clipboard_sink", err)
 		}
 
@@ -312,7 +313,7 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 		auth.Update(func(cfg *PolicyConfig) { cfg.AllowClipboard = false })
 		err = cbs.WriteClipboard(context.Background(), "after-revoke")
 		ref = nil
-		if !errors.As(err, &ref) || ref.Code != "FZF_CLIPBOARD_REFUSED" || ref.Effect != "clipboard" || ref.Reason != "clipboard_not_granted" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfClipboardRefused || ref.Effect != "clipboard" || ref.Reason != "clipboard_not_granted" {
 			t.Fatalf("revoked clipboard err = %v, want FZF_CLIPBOARD_REFUSED/clipboard_not_granted", err)
 		}
 		if sinkCalls.Load() != 1 {
@@ -336,7 +337,7 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 			popupRunner: popupSpy,
 		})
 		var ref *RefusalError
-		if !errors.As(err, &ref) || ref.Code != "FZF_POPUP_REFUSED" || ref.Effect != "popup" || ref.Reason != "popup_not_granted" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfPopupRefused || ref.Effect != "popup" || ref.Reason != "popup_not_granted" {
 			t.Fatalf("denied --tmux err = %v, want FZF_POPUP_REFUSED/popup_not_granted", err)
 		}
 
@@ -351,7 +352,7 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 			popupRunner: popupSpy,
 		})
 		ref = nil
-		if !errors.As(err, &ref) || ref.Code != "FZF_POPUP_REFUSED" || ref.Effect != "popup" || ref.Reason != "tmux_session_missing" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfPopupRefused || ref.Effect != "popup" || ref.Reason != "tmux_session_missing" {
 			t.Fatalf("missing TMUX env err = %v, want FZF_POPUP_REFUSED/tmux_session_missing", err)
 		}
 
@@ -366,7 +367,7 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 			popupRunner: popupSpy,
 		})
 		ref = nil
-		if !errors.As(err, &ref) || ref.Code != "FZF_POPUP_REFUSED" || ref.Effect != "popup" || ref.Reason != "tmux_helper_missing" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfPopupRefused || ref.Effect != "popup" || ref.Reason != "tmux_helper_missing" {
 			t.Fatalf("missing tmux helper err = %v, want FZF_POPUP_REFUSED/tmux_helper_missing", err)
 		}
 		if popupCalls.Load() != 0 {
@@ -392,7 +393,7 @@ func TestFzfHostEffectsListenAuthAndRevocation(t *testing.T) {
 			Input: strings.NewReader("a\nb\n"),
 		})
 		var ref *RefusalError
-		if !errors.As(err, &ref) || ref.Code != "FZF_LISTEN_REFUSED" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfListenRefused {
 			t.Fatalf("denied --listen err = %v, want FZF_LISTEN_REFUSED", err)
 		}
 
@@ -408,7 +409,7 @@ func TestFzfHostEffectsListenAuthAndRevocation(t *testing.T) {
 			Input: strings.NewReader("a\nb\n"),
 		})
 		ref = nil
-		if !errors.As(err, &ref) || ref.Code != "FZF_LISTEN_REFUSED" || ref.Effect != "listen" || ref.Reason != "api_key_required" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfListenRefused || ref.Effect != "listen" || ref.Reason != "api_key_required" {
 			t.Fatalf("remote listen without invocation FZF_API_KEY err = %v, want FZF_LISTEN_REFUSED/api_key_required", err)
 		}
 
@@ -514,7 +515,7 @@ func TestFzfHostOptionFileRevisionAndAmbientIsolation(t *testing.T) {
 		Input:          strings.NewReader("one\n"),
 	})
 	var revRef *RefusalError
-	if !errors.As(err, &revRef) || revRef.Code != "FZF_OPTS_FILE_REFUSED" || revRef.Effect != "option-file" || revRef.Reason != "revision_changed" {
+	if !errors.As(err, &revRef) || revRef.Code != policycode.FzfOptsFileRefused || revRef.Effect != "option-file" || revRef.Reason != "revision_changed" {
 		t.Fatalf("expected FZF_OPTS_FILE_REFUSED/revision_changed, got %v", err)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -174,13 +175,13 @@ func structuredReceiptOutcome(err error) (code string, reason string) {
 	}
 	var ref *RefusalError
 	if errors.As(err, &ref) {
-		return ref.Code, ref.Reason
+		return ref.Code.String(), ref.Reason
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return "CONTEXT_CANCELED", "context_canceled"
 	}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
-		return reject.Code, "host_refused"
+		return reject.Code.String(), "host_refused"
 	}
 	return "EXEC_FAILED", "command_failed"
 }
@@ -208,7 +209,7 @@ func (h *HostAuthority) CheckCurrentAuthority(ctx context.Context) error {
 	if reject := tools.ValidateRootsCurrent(h.cfg.ToolContext); reject != nil {
 		h.triggerRevocation()
 		return &RefusalError{
-			Code:   "FZF_AUTHORITY_REVOKED",
+			Code:   policycode.FzfAuthorityRevoked,
 			Effect: "session",
 			Reason: "root_detached",
 			Detail: reject.Error(),
@@ -218,7 +219,7 @@ func (h *HostAuthority) CheckCurrentAuthority(ctx context.Context) error {
 		if err := h.cfg.Launch.CurrentAuthority(ctx); err != nil {
 			h.triggerRevocation()
 			return &RefusalError{
-				Code:   "FZF_AUTHORITY_REVOKED",
+				Code:   policycode.FzfAuthorityRevoked,
 				Effect: "session",
 				Reason: "authority_revoked",
 				Detail: err.Error(),
@@ -236,7 +237,7 @@ func (h *HostAuthority) ReadOptionFile(ctx context.Context, optPath string) ([]b
 	}
 	if h.cfg.Paths == nil {
 		return nil, "", &RefusalError{
-			Code:   "FZF_OPTS_FILE_REFUSED",
+			Code:   policycode.FzfOptsFileRefused,
 			Effect: "option-file",
 			Reason: "no_path_owner",
 		}
@@ -244,7 +245,7 @@ func (h *HostAuthority) ReadOptionFile(ctx context.Context, optPath string) ([]b
 	bound, err := h.cfg.Paths.Bind(ctx, optPath, false)
 	if err != nil {
 		return nil, "", &RefusalError{
-			Code:   "FZF_OPTS_FILE_REFUSED",
+			Code:   policycode.FzfOptsFileRefused,
 			Effect: "option-file",
 			Reason: "path_refused",
 			Detail: err.Error(),
@@ -267,7 +268,7 @@ func (h *HostAuthority) AuthorizeCommand(ctx context.Context, kind string, comma
 	}
 	trimmed := strings.TrimSpace(command)
 	if trimmed == "" {
-		return &RefusalError{Code: "FZF_EFFECT_REFUSED", Effect: kind, Reason: "empty_command"}
+		return &RefusalError{Code: policycode.FzfEffectRefused, Effect: kind, Reason: "empty_command"}
 	}
 	if h.cfg.AllowExec != nil {
 		if err := h.cfg.AllowExec(ctx, kind, trimmed); err != nil {
@@ -282,7 +283,7 @@ func (h *HostAuthority) AuthorizeCommand(ctx context.Context, kind string, comma
 	if h.cfg.Launch.Confinement == nil && h.cfg.ExecRunner == nil {
 		h.recordReceipt(ChildReceipt{Kind: kind, Refused: true, RefusalCode: "FZF_EXEC_REFUSED", Reason: "confinement_missing"})
 		return &RefusalError{
-			Code:   "FZF_EXEC_REFUSED",
+			Code:   policycode.FzfExecRefused,
 			Effect: kind,
 			Reason: "exec_not_granted",
 			Detail: "confined execution owner required for fzf command callbacks",
@@ -291,7 +292,7 @@ func (h *HostAuthority) AuthorizeCommand(ctx context.Context, kind string, comma
 	if h.cfg.ToolContext.Source.ReadOnly {
 		h.recordReceipt(ChildReceipt{Kind: kind, Refused: true, RefusalCode: "FZF_EXEC_REFUSED", Reason: "read_only_session"})
 		return &RefusalError{
-			Code:   "FZF_EXEC_REFUSED",
+			Code:   policycode.FzfExecRefused,
 			Effect: kind,
 			Reason: "read_only_session",
 			Detail: "command execution callbacks are refused in read-only sessions",
@@ -353,15 +354,15 @@ func (h *HostAuthority) AuthorizeListen(ctx context.Context, addr fzf.HostListen
 		grant = tools.LocalNetworkGrantOf(h.cfg.ToolContext)
 	}
 	if !grant.Listen {
-		return &RefusalError{Code: "FZF_LISTEN_REFUSED", Effect: "listen", Reason: "listen_not_granted"}
+		return &RefusalError{Code: policycode.FzfListenRefused, Effect: "listen", Reason: "listen_not_granted"}
 	}
 	if !addr.IsLocal() {
-		return &RefusalError{Code: "FZF_LISTEN_REFUSED", Effect: "listen", Reason: "remote_listen_not_granted"}
+		return &RefusalError{Code: policycode.FzfListenRefused, Effect: "listen", Reason: "remote_listen_not_granted"}
 	}
 	if addr.Sock == "" && len(grant.ListenPorts) > 0 {
 		if addr.Port == 0 {
 			return &RefusalError{
-				Code:   "FZF_LISTEN_REFUSED",
+				Code:   policycode.FzfListenRefused,
 				Effect: "listen",
 				Reason: "ephemeral_port_not_granted",
 				Detail: "dynamic port 0 is refused when listener grant is restricted to specific ports",
@@ -375,19 +376,19 @@ func (h *HostAuthority) AuthorizeListen(ctx context.Context, addr fzf.HostListen
 			}
 		}
 		if !allowedPort {
-			return &RefusalError{Code: "FZF_LISTEN_REFUSED", Effect: "listen", Reason: "listen_port_not_granted"}
+			return &RefusalError{Code: policycode.FzfListenRefused, Effect: "listen", Reason: "listen_port_not_granted"}
 		}
 	}
 	if addr.Sock != "" {
 		if h.cfg.Paths == nil {
-			return &RefusalError{Code: "FZF_LISTEN_REFUSED", Effect: "listen", Reason: "no_path_owner"}
+			return &RefusalError{Code: policycode.FzfListenRefused, Effect: "listen", Reason: "no_path_owner"}
 		}
 		if _, err := h.cfg.Paths.Bind(ctx, addr.Sock, true); err != nil {
-			return &RefusalError{Code: "FZF_LISTEN_REFUSED", Effect: "listen", Reason: "socket_outside_root", Detail: err.Error()}
+			return &RefusalError{Code: policycode.FzfListenRefused, Effect: "listen", Reason: "socket_outside_root", Detail: err.Error()}
 		}
 	}
 	if unsafe {
-		return &RefusalError{Code: "FZF_LISTEN_REFUSED", Effect: "listen-unsafe", Reason: "listen_unsafe_not_granted"}
+		return &RefusalError{Code: policycode.FzfListenRefused, Effect: "listen-unsafe", Reason: "listen_unsafe_not_granted"}
 	}
 	return nil
 }
@@ -409,10 +410,10 @@ func (h *HostAuthority) AuthorizeClipboard(ctx context.Context) error {
 		return err
 	}
 	if !h.cfg.AllowClipboard {
-		return &RefusalError{Code: "FZF_CLIPBOARD_REFUSED", Effect: "clipboard", Reason: "clipboard_not_granted"}
+		return &RefusalError{Code: policycode.FzfClipboardRefused, Effect: "clipboard", Reason: "clipboard_not_granted"}
 	}
 	if h.cfg.ClipboardSink == nil {
-		return &RefusalError{Code: "FZF_CLIPBOARD_REFUSED", Effect: "clipboard", Reason: "no_clipboard_sink"}
+		return &RefusalError{Code: policycode.FzfClipboardRefused, Effect: "clipboard", Reason: "no_clipboard_sink"}
 	}
 	return nil
 }
@@ -423,7 +424,7 @@ func (h *HostAuthority) AuthorizePopup(ctx context.Context, _ string) error {
 		return err
 	}
 	if !h.cfg.AllowPopup {
-		return &RefusalError{Code: "FZF_POPUP_REFUSED", Effect: "popup", Reason: "popup_not_granted"}
+		return &RefusalError{Code: policycode.FzfPopupRefused, Effect: "popup", Reason: "popup_not_granted"}
 	}
 	return nil
 }
@@ -445,7 +446,7 @@ func readBoundFileLimited(bound projectpaths.BoundPath, maxBytes int64) ([]byte,
 	}
 	if int64(len(data)) > maxBytes {
 		return nil, &RefusalError{
-			Code:   "FZF_FILE_BUDGET_EXCEEDED",
+			Code:   policycode.FzfFileBudgetExceeded,
 			Effect: "file",
 			Reason: "file_budget_exceeded",
 		}

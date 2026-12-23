@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	fzf "github.com/junegunn/fzf/src"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -28,7 +29,7 @@ func TestUnixSocketListenerSafety(t *testing.T) {
 			Addr: fzf.HostListenAddr{Sock: sockPath},
 		})
 		var ref *RefusalError
-		if !errors.As(err, &ref) || ref.Code != "FZF_LISTEN_REFUSED" || ref.Reason != "socket_path_occupied" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfListenRefused || ref.Reason != "socket_path_occupied" {
 			t.Fatalf("expected FZF_LISTEN_REFUSED/socket_path_occupied, got %v", err)
 		}
 		got, readErr := os.ReadFile(sockPath)
@@ -50,7 +51,7 @@ func TestUnixSocketListenerSafety(t *testing.T) {
 			Addr: fzf.HostListenAddr{Sock: sockPath},
 		})
 		var ref *RefusalError
-		if !errors.As(err, &ref) || ref.Code != "FZF_LISTEN_REFUSED" || ref.Reason != "socket_path_occupied" {
+		if !errors.As(err, &ref) || ref.Code != policycode.FzfListenRefused || ref.Reason != "socket_path_occupied" {
 			t.Fatalf("expected FZF_LISTEN_REFUSED/socket_path_occupied, got %v", err)
 		}
 		info, lstatErr := os.Lstat(sockPath)
