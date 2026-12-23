@@ -58,6 +58,14 @@ func (e *Evidence) record(rel string, info fs.FileInfo, floor fspath.ChangeFloor
 	e.paths[rel] = evidencePath{seen: seen, settled: floor.Settles(seen), folder: folder}
 }
 
+// Has reports whether rel was read.
+func (e *Evidence) Has(rel string) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	_, ok := e.paths[rel]
+	return ok
+}
+
 // HasFolder reports whether rel was listed.
 func (e *Evidence) HasFolder(rel string) bool {
 	e.mu.RLock()
