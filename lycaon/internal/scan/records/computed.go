@@ -38,7 +38,8 @@ func severityCounts(s api.CodeScan) []severityCount {
 		counts[normalizeSeverity(api.FindingLevel(lvl))] += int64(n)
 	}
 	var out []severityCount
-	for _, sev := range closedSeverities {
+	for _, level := range closedSeverities {
+		sev := string(level)
 		if n, ok := counts[sev]; ok {
 			out = append(out, severityCount{severity: stringPtr(sev), count: n})
 		}
@@ -210,7 +211,7 @@ func (p *Provider) unstartedPhases(ctx context.Context, scope RootScope, pass Pa
 		return nil, err
 	}
 	fallback := api.FullPassMemberWaitingForPass
-	if pass.State != "running" {
+	if pass.State != scanbase.PassStateRunning {
 		fallback = api.FullPassMemberNotStarted
 	}
 	return func(scanner string) api.FullPassMemberPhase {
