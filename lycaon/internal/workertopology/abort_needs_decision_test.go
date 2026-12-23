@@ -18,7 +18,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func newStorageTopologyFixture(t *testing.T, name, sessionID, wfRunID string) (*db.Store, *workerrecords.Store, *worker.SQLQueue, *interceptQueue, *workertopology.Runtime) {
+func newStorageTopologyFixture(t *testing.T, name, sessionID, wfRunID string) (*db.Store, *workerrecords.Store, *worker.SQLQueue, *worker.TaskReads, *interceptQueue, *workertopology.Runtime) {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, name+".db")
 	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
@@ -26,11 +26,12 @@ func newStorageTopologyFixture(t *testing.T, name, sessionID, wfRunID string) (*
 		insertWorkflowRun(t, sqlDB, wfRunID, sessionID)
 	}
 	records := workerrecords.New(sqlDB)
-	sqlQueue := worker.NewSQLServices(sqlDB, 8).Queue
+	services := worker.NewSQLServices(sqlDB, 8)
+	sqlQueue, tasks := services.Queue, services.Tasks
 	sqlQueue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	iq := &interceptQueue{WorkerQueue: sqlQueue}
-	rt := workertopology.New(records, iq)
-	return sqlDB, records, sqlQueue, iq, rt
+	rt := workertopology.New(records, iq, tasks)
+	return sqlDB, records, sqlQueue, tasks, iq, rt
 }
 
 // settleJobAsStoredNeedsDecision drives a dispatched job through SQLQueue to a
@@ -62,7 +63,7 @@ func settleJobAsStoredNeedsDecision(t *testing.T, ctx context.Context, sqlDB *db
 func TestRuntimeAbortOnlyNeedsDecisionUnitsClosesWorkersAndConverges(t *testing.T) {
 	const sessionID = "coord-needs-decision-only"
 	const wfRunID = "wf-needs-decision-only"
-	sqlDB, records, sqlQueue, iq, rt := newStorageTopologyFixture(t, "needs-decision-only", sessionID, wfRunID)
+	sqlDB, records, sqlQueue, tasks, iq, rt := newStorageTopologyFixture(t, "needs-decision-only", sessionID, wfRunID)
 	ctx := t.Context()
 
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
@@ -143,7 +144,7 @@ func TestRuntimeAbortOnlyNeedsDecisionUnitsClosesWorkersAndConverges(t *testing.
 	testutil.FailErr(t, "idempotent AbortBatch", rt.AbortBatch(ctx, batch.ID, "human_abort"))
 
 	// Cold reload from SQLite storage sees both closed needs_decision units as canceled.
-	cold := workertopology.New(records, sqlQueue)
+	cold := workertopology.New(records, sqlQueue, tasks)
 	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, wfRunID)
 	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
 	if !ok {
@@ -161,7 +162,7 @@ func TestRuntimeAbortOnlyNeedsDecisionUnitsClosesWorkersAndConverges(t *testing.
 func TestRuntimeAbortMixedCompletedAndNeedsDecisionUnits(t *testing.T) {
 	const sessionID = "coord-mixed-needs-decision"
 	const wfRunID = "wf-mixed-needs-decision"
-	sqlDB, records, sqlQueue, _, rt := newStorageTopologyFixture(t, "mixed-needs-decision", sessionID, wfRunID)
+	sqlDB, records, sqlQueue, tasks, _, rt := newStorageTopologyFixture(t, "mixed-needs-decision", sessionID, wfRunID)
 	ctx := t.Context()
 
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
@@ -176,7 +177,7 @@ func TestRuntimeAbortMixedCompletedAndNeedsDecisionUnits(t *testing.T) {
 	})
 	testutil.FailErr(t, "CreateBatch", err)
 
-	settled, err := workertopologytest.DispatchAndSettle(ctx, rt, sqlQueue, batch.ID, units[0].ID, api.WorkerResult{
+	settled, err := workertopologytest.DispatchAndSettle(ctx, rt, sqlQueue, tasks, batch.ID, units[0].ID, api.WorkerResult{
 		Status:  "complete",
 		Summary: "usable leg",
 	})
@@ -220,7 +221,7 @@ func TestRuntimeAbortMixedCompletedAndNeedsDecisionUnits(t *testing.T) {
 func TestRuntimeGetBatchPromotesAbortedAfterPartialAbortFailure(t *testing.T) {
 	const sessionID = "coord-partial-abort-getbatch"
 	const wfRunID = "wf-partial-abort-getbatch"
-	_, _, sqlQueue, iq, rt := newStorageTopologyFixture(t, "partial-abort-getbatch", sessionID, wfRunID)
+	_, _, sqlQueue, tasks, iq, rt := newStorageTopologyFixture(t, "partial-abort-getbatch", sessionID, wfRunID)
 	ctx := t.Context()
 
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
@@ -236,7 +237,7 @@ func TestRuntimeGetBatchPromotesAbortedAfterPartialAbortFailure(t *testing.T) {
 	})
 	testutil.FailErr(t, "CreateBatch", err)
 
-	_, err = workertopologytest.DispatchAndSettle(ctx, rt, sqlQueue, batch.ID, units[0].ID, api.WorkerResult{
+	_, err = workertopologytest.DispatchAndSettle(ctx, rt, sqlQueue, tasks, batch.ID, units[0].ID, api.WorkerResult{
 		Status:  "complete",
 		Summary: "usable leg",
 	})
@@ -261,7 +262,7 @@ func TestRuntimeGetBatchPromotesAbortedAfterPartialAbortFailure(t *testing.T) {
 	if aErr := rt.AbortBatch(ctx, batch.ID, "human_abort"); !errors.Is(aErr, failSecond) {
 		t.Fatalf("first AbortBatch err = %v, want %v", aErr, failSecond)
 	}
-	if task, ok := sqlQueue.Get(u1.JobID); !ok || task.Status != api.WorkerStatusCanceled {
+	if task, ok := tasks.Get(u1.JobID); !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("probe-1 job = (%v, %+v), want canceled", ok, task)
 	}
 
