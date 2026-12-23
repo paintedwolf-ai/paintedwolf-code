@@ -219,7 +219,7 @@ func assertIndexedPrefixQueryPlans(t *testing.T, ctx context.Context, database *
 	queries := db.New(recorder)
 	_, err := queries.GetFirstMessageOrd(ctx, sessID)
 	testutil.FailErr(t, "first ord", err)
-	_, err = queries.GetLastMessageOrd(ctx, sessID)
+	_, err = queries.GetSessionTailMessageOrd(ctx, sessID)
 	testutil.FailErr(t, "last ord", err)
 	_, err = queries.GetMessageRevisionAtOrd(ctx, db.GetMessageRevisionAtOrdParams{SessionID: sessID, Ord: 50})
 	testutil.FailErr(t, "bound row", err)

@@ -81,7 +81,7 @@ func (s *sqlTranscript) PrefixRevision(ctx context.Context, sessionID string, q 
 	// 2. Resolve boundOrd via indexed O(log N) maxOrd seek when not explicitly supplied.
 	boundOrd := q.BoundOrd
 	if boundOrd <= 0 {
-		if boundOrd, err = queries.GetLastMessageOrd(ctx, id); err != nil && !db.IsNoRows(err) {
+		if boundOrd, err = queries.GetSessionTailMessageOrd(ctx, id); err != nil && !db.IsNoRows(err) {
 			return PrefixRevisionProof{}, err
 		}
 	}
