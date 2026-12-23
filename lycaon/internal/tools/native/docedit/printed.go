@@ -16,19 +16,42 @@ func Printed(text, before, after string) (edited string, ok bool) {
 	}
 	m := merge{
 		text: strings.SplitAfter(text, "\n"), before: strings.SplitAfter(before, "\n"), after: strings.SplitAfter(after, "\n"),
-		key: lineKey, within: mergeLine,
+		key: lineKey, equal: alignedLines, within: mergeLine,
 	}
 	return m.run()
 }
 
+// SamePrint compares two prints. A reader may shorten a number it did not
+// change, so numbers compare by value.
+func SamePrint(a, b string) bool {
+	return a == b || canonicalNumbers(a) == canonicalNumbers(b)
+}
+
 var (
-	lineLayout = regexp.MustCompile("[\\s\"'=:;,]+")
-	lineToken  = regexp.MustCompile(`[\p{L}\p{N}_.+\-]+|\s+|.`)
+	lineLayout  = regexp.MustCompile("[\\s\"'=:;,\\[\\]]+")
+	lineToken   = regexp.MustCompile(`[\p{L}\p{N}_.+\-]+|\s+|.`)
+	lineNumber  = regexp.MustCompile(`^[+-]?[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?$`)
+	lineColumns = regexp.MustCompile(`[ \t]*([=:])[ \t]*`)
 )
+
+func canonicalNumbers(text string) string {
+	return lineToken.ReplaceAllStringFunc(text, func(token string) string {
+		if lineNumber.MatchString(token) {
+			return CanonicalNumber(token)
+		}
+		return token
+	})
+}
 
 // lineKey is what a line states without the layout a printer chooses.
 func lineKey(line string) string {
-	return strings.TrimSpace(lineLayout.ReplaceAllString(line, " "))
+	return strings.TrimSpace(lineLayout.ReplaceAllString(canonicalNumbers(line), " "))
+}
+
+// alignedLines compares two printed lines without the columns, which a
+// printer moves when a neighbour's key changes its length.
+func alignedLines(a, b string) bool {
+	return a == b || lineColumns.ReplaceAllString(a, "$1") == lineColumns.ReplaceAllString(b, "$1")
 }
 
 func tokenKey(token string) string {
@@ -36,15 +59,20 @@ func tokenKey(token string) string {
 	case "", `"`, "'":
 		return ""
 	}
-	return token
+	return canonicalNumbers(token)
 }
 
-// mergeLine changes only the changed words of a line.
+// mergeLine changes only the changed words of a line. Separators count unless
+// the text writes them otherwise than the printer.
 func mergeLine(text, before, after string) (string, bool) {
 	m := merge{
 		text: lineToken.FindAllString(text, -1), before: lineToken.FindAllString(before, -1), after: lineToken.FindAllString(after, -1),
-		key: tokenKey,
+		key: tokenKey, equal: func(a, b string) bool { return a == b },
 	}
+	if edited, ok := m.run(); ok {
+		return edited, true
+	}
+	m.key = lineKey
 	return m.run()
 }
 
@@ -52,6 +80,7 @@ func mergeLine(text, before, after string) (string, bool) {
 type merge struct {
 	text, before, after []string
 	key                 func(string) string
+	equal               func(a, b string) bool
 	// within merges one changed part instead of replacing it.
 	within func(text, before, after string) (string, bool)
 }
@@ -207,11 +236,11 @@ func (m *merge) certain(h hunk, at []int) bool {
 func (m *merge) hunks() ([]hunk, bool) {
 	b, a := m.before, m.after
 	lead := 0
-	for lead < len(b) && lead < len(a) && b[lead] == a[lead] {
+	for lead < len(b) && lead < len(a) && m.equal(b[lead], a[lead]) {
 		lead++
 	}
 	tail := 0
-	for tail < len(b)-lead && tail < len(a)-lead && b[len(b)-1-tail] == a[len(a)-1-tail] {
+	for tail < len(b)-lead && tail < len(a)-lead && m.equal(b[len(b)-1-tail], a[len(a)-1-tail]) {
 		tail++
 	}
 	b, a = b[lead:len(b)-tail], a[lead:len(a)-tail]
@@ -222,7 +251,7 @@ func (m *merge) hunks() ([]hunk, bool) {
 	longest := make([]int32, (len(b)+1)*width)
 	for i := len(b) - 1; i >= 0; i-- {
 		for j := len(a) - 1; j >= 0; j-- {
-			if b[i] == a[j] {
+			if m.equal(b[i], a[j]) {
 				longest[i*width+j] = longest[(i+1)*width+j+1] + 1
 			} else {
 				longest[i*width+j] = max(longest[(i+1)*width+j], longest[i*width+j+1])
@@ -231,13 +260,13 @@ func (m *merge) hunks() ([]hunk, bool) {
 	}
 	var out []hunk
 	for i, j := 0, 0; i < len(b) || j < len(a); {
-		if i < len(b) && j < len(a) && b[i] == a[j] {
+		if i < len(b) && j < len(a) && m.equal(b[i], a[j]) {
 			i, j = i+1, j+1
 			continue
 		}
 		h := hunk{from: i, start: j}
 		for i < len(b) || j < len(a) {
-			if i < len(b) && j < len(a) && b[i] == a[j] {
+			if i < len(b) && j < len(a) && m.equal(b[i], a[j]) {
 				break
 			}
 			if j == len(a) || i < len(b) && longest[(i+1)*width+j] >= longest[i*width+j+1] {

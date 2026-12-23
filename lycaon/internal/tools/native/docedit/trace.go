@@ -17,8 +17,11 @@ func (t *tracer) value(source, given, result *Value) (*Value, error) {
 	if unchanged && len(t.anchors) == 0 {
 		return source, nil
 	}
-	if source.Meta.Anchor != "" && !unchanged {
-		t.anchors[source.Meta.Anchor] = result
+	if source.Meta.Anchor != "" {
+		delete(t.anchors, source.Meta.Anchor) // a name may be anchored again
+		if !unchanged {
+			t.anchors[source.Meta.Anchor] = result
+		}
 	}
 	switch {
 	case source.Kind == Alias:
@@ -63,8 +66,10 @@ func (t *tracer) alias(source, given, result *Value) *Value {
 // members instead of one of its own.
 func (m Member) merges() bool { return m.Key == "<<" && m.KeyKind != String }
 
-// inherited is what a mapping's merges show for key after the edit.
+// inherited is what a mapping's merges show for key after the edit, or nil
+// when the program removed it from the anchors.
 func (t *tracer) inherited(source *Value, key string, given *Value) *Value {
+	unchanged := false
 	for _, m := range source.Members {
 		if !m.merges() {
 			continue
@@ -74,14 +79,18 @@ func (t *tracer) inherited(source *Value, key string, given *Value) *Value {
 			from = m.Value.Items
 		}
 		for _, alias := range from {
-			if anchor, changed := t.anchors[alias.Text]; changed && alias.Kind == Alias {
-				if v, ok := anchor.Member(key); ok {
-					return v
-				}
+			anchor, changed := t.anchors[alias.Text]
+			if !changed || alias.Kind != Alias {
+				unchanged = true
+			} else if v, ok := anchor.Member(key); ok {
+				return v
 			}
 		}
 	}
-	return given
+	if unchanged {
+		return given
+	}
+	return nil
 }
 
 func (t *tracer) members(source, given, result *Value) (*Value, error) {
@@ -106,7 +115,12 @@ func (t *tracer) members(source, given, result *Value) (*Value, error) {
 			next.Value = child
 			out.Members = append(out.Members, next)
 			after[i] = len(out.Members)
-		case !known || !same(t.inherited(source, m.Key, seen), m.Value):
+		default:
+			if known {
+				if shown := t.inherited(source, m.Key, seen); shown != nil && same(shown, m.Value) {
+					continue
+				}
+			}
 			out.Members = append(out.Members, m)
 		}
 	}

@@ -1,6 +1,7 @@
 package query
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"testing"
@@ -26,6 +27,8 @@ type inPlaceSample struct {
 	// first is where the second document starts, for programs that cannot
 	// name a document.
 	first string
+	// literal is how the format's printer spells newLiteral, when not as given.
+	literal string
 	// encoded marks a format whose whole text encodes one value.
 	encoded bool
 }
@@ -42,7 +45,7 @@ var inPlaceSamples = map[string]inPlaceSample{
 		text: "[server]\nport=8080\nratio =   3.10\nname = api\n\n[client]\nname=web\n"},
 	"xml": {scalars: []string{".config.port", ".config.name"}, members: []string{".config.ratio"},
 		text: "<config>\n    <name>api</name>\n    <ratio>3.10</ratio>\n    <port>8080</port>\n</config>\n"},
-	"hcl": {scalars: []string{".port", ".ratio"}, members: []string{".ratio"},
+	"hcl": {literal: "7.25", scalars: []string{".port", ".ratio"}, members: []string{".ratio"},
 		text: "port   = 8080\nratio = 3.10\nname = \"api\"\n"},
 	"lua": {scalars: []string{".port", ".ratio"}, members: []string{".ratio"},
 		text: "return {\n  port = 8080,\n  ratio = 3.10,\n    name = \"api\",\n};\n"},
@@ -64,8 +67,8 @@ var edges = map[string]func(string) string{
 const newLiteral = "7.250"
 
 // An edit changes the bytes of what it names: every other byte is the
-// source's, the new literal is the one given, and the same program changes
-// nothing the second time.
+// source's, the new literal is the one given where the format's printer can
+// say it, and the same program changes nothing the second time.
 func TestInPlaceEditsKeepEveryOtherByte(t *testing.T) {
 	h := newHarness(t, nil)
 	for _, format := range yqlib.Formats {
@@ -84,11 +87,11 @@ func TestInPlaceEditsKeepEveryOtherByte(t *testing.T) {
 		structured := name == "json" || name == "yaml" || name == "toml"
 		for edge, shape := range edges {
 			text := shape(sample.text)
-			check := &inPlaceCheck{h: h, format: name, label: name + ", " + edge, text: text, optional: edge != "plain" && !structured}
+			check := &inPlaceCheck{h: h, format: name, label: name + ", " + edge, text: text, literal: cmp.Or(sample.literal, newLiteral), optional: edge != "plain" && !structured}
 			check.run = check.yq
 			scalars, members := sample.scalars, sample.members
 			if structured {
-				scalars, members = documentPaths(t, name, text)
+				scalars, members = documentPaths(t, name, text, false)
 			}
 			check.all(t, scalars, members, sample.added)
 			if !structured || edge == "byte order mark" {
@@ -100,7 +103,7 @@ func TestInPlaceEditsKeepEveryOtherByte(t *testing.T) {
 				check.text = shape(one)
 			}
 			check.label, check.run = "jq program, "+check.label, check.jq
-			scalars, members = documentPaths(t, name, check.text)
+			scalars, members = documentPaths(t, name, check.text, true)
 			check.all(t, scalars, members, sample.added)
 		}
 	}
@@ -109,6 +112,7 @@ func TestInPlaceEditsKeepEveryOtherByte(t *testing.T) {
 type inPlaceCheck struct {
 	h                   *harness
 	format, label, text string
+	literal             string
 	// optional formats may refuse a text their reader cannot follow.
 	optional bool
 	// run edits a text. It returns false for a refusal.
@@ -170,7 +174,7 @@ func (c *inPlaceCheck) assigned(t *testing.T, path string) {
 	if !ok {
 		return
 	}
-	before, after, found := strings.Cut(got, newLiteral)
+	before, after, found := strings.Cut(got, c.literal)
 	if value := strings.TrimSuffix(before, " "); strings.HasSuffix(value, ":") && !strings.HasPrefix(c.text, before) {
 		before = value // a member without a value has no space for one
 	}
@@ -194,7 +198,7 @@ func (c *inPlaceCheck) deleted(t *testing.T, path string) {
 func (c *inPlaceCheck) addedMember(t *testing.T, path string) {
 	t.Helper()
 	expression := path + " = " + newLiteral
-	if got, ok := c.run(t, c.text, expression); ok && (!strings.Contains(got, newLiteral) || shared(c.text, got) < len(c.text) && c.format != "yaml") {
+	if got, ok := c.run(t, c.text, expression); ok && (!strings.Contains(got, c.literal) || shared(c.text, got) < len(c.text) && c.format != "yaml") {
 		t.Errorf("%s: %s added more than one run of bytes:\n%q\n%q", c.label, expression, c.text, got)
 	}
 }
@@ -214,8 +218,10 @@ func shared(a, b string) int {
 }
 
 // documentPaths lists a yq path for every scalar, and for every member that
-// can leave: no alias refers to it and it is not its mapping's only one.
-func documentPaths(t *testing.T, format, text string) (scalars, members []string) {
+// can leave: no alias refers to it and it is not its mapping's only one. A
+// program over plain values sees neither anchors nor tags; plain leaves those
+// out.
+func documentPaths(t *testing.T, format, text string, plain bool) (scalars, members []string) {
 	t.Helper()
 	// A reader of the file never sees its byte order mark.
 	doc, err := nativejq.OpenDocument("sample", format, strings.TrimPrefix(text, "\ufeff"))
@@ -232,7 +238,7 @@ func documentPaths(t *testing.T, format, text string) (scalars, members []string
 			}
 			named = v.Meta.Anchor != ""
 			for _, m := range v.Members {
-				if m.Key == "<<" {
+				if m.Key == "<<" || plain && m.Value.Meta.Anchor != "" {
 					continue
 				}
 				next := fmt.Sprintf("%s[%q]", path, m.Key)
@@ -244,7 +250,7 @@ func documentPaths(t *testing.T, format, text string) (scalars, members []string
 			for n, item := range v.Items {
 				walk(item, fmt.Sprintf("%s[%d]", path, n), false)
 			}
-			if len(v.Members)+len(v.Items) == 0 && v.Kind != docedit.Sequence && v.Kind != docedit.Mapping {
+			if len(v.Members)+len(v.Items) == 0 && v.Kind != docedit.Sequence && v.Kind != docedit.Mapping && !(plain && v.Meta.Tag != "") {
 				scalars = append(scalars, "("+within+path+")")
 			}
 		}

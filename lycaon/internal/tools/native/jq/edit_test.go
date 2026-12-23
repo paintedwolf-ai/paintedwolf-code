@@ -66,9 +66,12 @@ func TestEditRefusesEmptyAndFannedOutResults(t *testing.T) {
 // An alias shows what its anchor holds. It stays when the program changes both
 // alike, and gives way to a value of its own when the program does not.
 func TestEditYAMLFollowsAnchorsAndMerges(t *testing.T) {
-	const src = "base: &base\n  image: api\n  n: 1.0\nweb: *base # shared\njob:\n  <<: *base\n  n: 2.0\nport: 1\n"
+	const src = "base: &base\n  image: api\n  n: 1.0\nweb: *base # shared\njob:\n  <<: *base\n  n: 2.0\nport: 1\nref: !Ref bucket\n"
 	for _, tc := range []struct{ query, from, to string }{
 		{".port = 2", "port: 1", "port: 2"},
+		{`.ref = "other"`, "bucket", "other"},
+		{`del(.base.image, .web.image, .job.image)`, "  image: api\n", ""},
+		{`del(.base.image, .web.image)`, "  image: api\n  n: 1.0\nweb: *base # shared\njob:\n  <<: *base\n  n: 2.0\n", "  n: 1.0\nweb: *base # shared\njob:\n  <<: *base\n  n: 2.0\n  image: api\n"},
 		{`(.base, .web, .job).image = "x"`, "api", "x"},
 		{`.job.image = "x"`, "  n: 2.0\n", "  n: 2.0\n  image: x\n"},
 		{`(.base, .job).image = "x"`, "api\n  n: 1.0\nweb: *base # shared\n", "x\n  n: 1.0\nweb: # shared\n  image: api\n  n: 1.0\n"},
@@ -76,6 +79,10 @@ func TestEditYAMLFollowsAnchorsAndMerges(t *testing.T) {
 		if got, want := mustEdit(t, "compose.yaml", src, tc.query), strings.Replace(src, tc.from, tc.to, 1); got != want {
 			t.Errorf("%s gave %q, want %q", tc.query, got, want)
 		}
+	}
+	const twice = "a: &x 1.0\nb: *x\nc: &x 2.0\nd: *x\n"
+	if got, want := mustEdit(t, "twice.yaml", twice, "(.a, .b) = 3"), strings.Replace(twice, "1.0", "3", 1); got != want {
+		t.Errorf("an anchor stated twice gave %q, want %q", got, want)
 	}
 	_, err := runEdit(t, "compose.yaml", src, `del(.base)`)
 	reject := wantReject(t, err, "JQ_EDIT_LOSSY")

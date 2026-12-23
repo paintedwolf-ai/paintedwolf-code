@@ -65,6 +65,9 @@ func (e *editor) joinLines(p *place, pairs plan, kept []int, pieces []string, co
 	if left := e.lines(p, kept[len(kept)-1], last); kept[len(kept)-1] < last && left.comments() {
 		above, _ := left.lastLine()
 		out.WriteString(string(above))
+	} else if stays := kept[len(kept)-1]; stays < last && pairs[len(pairs)-1] != fresh && p.entries[last].to == len(e.text) && !strings.HasSuffix(out.String(), "\n") {
+		// The last line now is one that had a break, which may be part of its value.
+		out.WriteString(e.newline)
 	}
 	return out.String()
 }

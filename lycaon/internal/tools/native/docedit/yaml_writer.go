@@ -55,6 +55,9 @@ func scalarNode(v *Value) *yaml.Node {
 		}
 	case String:
 		n.Tag = "!!str"
+		if v.Meta.Tag != "" {
+			n.Tag = v.Meta.Tag // states the type, so the text needs no quotes for it
+		}
 		switch v.Meta.Style {
 		case DoubleQuoted:
 			n.Style = yaml.DoubleQuotedStyle
@@ -128,7 +131,7 @@ func (w *yamlWriter) after(v *Value, col int, dash bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text := strings.TrimPrefix(encoded, "k: ")
+	text := strings.TrimPrefix(strings.TrimPrefix(encoded, "k: "), v.Meta.Tag+" ")
 	first, rest, several := strings.Cut(text, "\n")
 	first += prefixed(" ", NormalComment(v.Meta.Line))
 	if several {
@@ -212,7 +215,7 @@ func (w *yamlWriter) flowScalar(v *Value) (string, error) {
 		n.Style = yaml.DoubleQuotedStyle
 	}
 	text, err := w.encode(&yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle, Content: []*yaml.Node{n}})
-	return strings.TrimSuffix(strings.TrimPrefix(text, "["), "]"), err
+	return strings.TrimPrefix(strings.TrimSuffix(strings.TrimPrefix(text, "["), "]"), v.Meta.Tag+" "), err
 }
 
 func (w *yamlWriter) inlineKey(m Member) (string, error) {

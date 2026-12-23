@@ -266,7 +266,7 @@ func (r *yqRun) editPrinted(displayPath string, src *source) (string, error) {
 	edited, ok := docedit.Printed(src.text, before, after)
 	if ok {
 		again, err := print(edited)
-		ok = err == nil && again == after
+		ok = err == nil && docedit.SamePrint(again, after)
 	}
 	if !ok {
 		return "", safecmd.Reject(policycode.JqEditLossy, map[string]any{"path": displayPath, "format": r.input, "kind": "layout"})

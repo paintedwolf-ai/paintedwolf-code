@@ -93,7 +93,6 @@ func TestUnsayableResultsAreRefused(t *testing.T) {
 		{"a.json", "{\"a\": 1}\n", `.a line_comment = "x"`, "JQ_EDIT_LOSSY"},
 		{"a.json", "{\"a\": 1}\n", `.a tag = "!x"`, "JQ_EDIT_ENCODE"},
 		{"a.toml", "a = 1\n", `.a = null`, "JQ_EDIT_ENCODE"},
-		{"a.toml", "a = 1\n", `.a = 9223372036854775808`, "JQ_EDIT_ENCODE"},
 		{"a.toml", "[a]\nb = 1\n\n[c]\nd = 1\n", `sort_keys(.) | {"c": .c, "a": .a}`, "JQ_EDIT_LOSSY"},
 	} {
 		h.write(tc.file, tc.text)

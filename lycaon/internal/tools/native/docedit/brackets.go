@@ -155,7 +155,7 @@ func (e *editor) brackets(p *place, was, now *Value, pairs plan) (string, error)
 		return out.String() + string(tail), nil
 	}
 	beside, below := tail.firstLine()
-	if below == "" && !strings.Contains(b.step, "\n") {
+	if below == "" {
 		beside, below = "", tail
 	}
 	comma := ""
