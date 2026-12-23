@@ -66,7 +66,7 @@ func TestTagTextCarriesTheSignatureLine(t *testing.T) {
 		t.Fatalf("TagText = %q", got)
 	}
 	src := []byte("package p\n\nfunc Parse(b []byte) (Header, error) {\n\treturn Header{}, nil\n}\n")
-	outcome, tree := TagsFromBytesWithGrammar(context.Background(), "p.go", src, detectGrammar(context.Background(), "p.go", src, filekind.DepthDeep))
+	outcome, tree := TagsFromBytesWithGrammar(context.Background(), "p.go", src, detectGrammar(context.Background(), "p.go", src, filekind.DepthDeep), DefinitionFacts)
 	if tree != nil {
 		tree.Release()
 	}
