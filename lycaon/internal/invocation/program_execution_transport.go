@@ -25,10 +25,6 @@ type executionTransportDescriptor struct {
 	Transport api.CommandExecutionTransport `json:"transport"`
 }
 
-func executionTransportReference(execution string) string {
-	return "output:" + execution + ":transport"
-}
-
 // AttachExecutionTransport persists the verified transport mediation summary and attempts for one child execution.
 func (r *ProgramOutputRetention) AttachExecutionTransport(ctx context.Context, program, execution string, transport api.CommandExecutionTransport) (err error) {
 	if execution == "" || transport.Cause == "" {
@@ -67,9 +63,8 @@ func (r *ProgramOutputRetention) AttachExecutionTransport(ctx context.Context, p
 }
 
 func validateExecutionTransport(t api.CommandExecutionTransport) error {
-	switch confine.GitTransportCause(t.Cause) {
-	case confine.GitTransportCauseEstablished, confine.GitTransportCauseSetupFailed, confine.GitTransportCauseLeaseEnded, confine.GitTransportCauseEndpointDenied, confine.GitTransportCauseDialFailed, confine.GitTransportCauseInvalidRequest, confine.GitTransportCauseUnknown:
-	default:
+	causes := confine.GitTransportCauses()
+	if !slices.Contains(causes, confine.GitTransportCause(t.Cause)) {
 		return fmt.Errorf("invalid execution transport cause %q", t.Cause)
 	}
 	if t.Port < 0 || t.Port > 65535 {
@@ -79,16 +74,15 @@ func validateExecutionTransport(t api.CommandExecutionTransport) error {
 		if a.Ordinal < 1 || a.Stage == "" || a.ReplyCode < 0 || a.ReplyCode > 5 || a.Port < 0 || a.Port > 65535 {
 			return fmt.Errorf("invalid execution transport attempt")
 		}
-		switch confine.GitTransportCause(a.Outcome) {
-		case confine.GitTransportCauseEstablished, confine.GitTransportCauseSetupFailed, confine.GitTransportCauseLeaseEnded, confine.GitTransportCauseEndpointDenied, confine.GitTransportCauseDialFailed, confine.GitTransportCauseInvalidRequest:
-		default:
+		// An attempt always ends in a known outcome; only the summary may be unknown.
+		if outcome := confine.GitTransportCause(a.Outcome); outcome == confine.GitTransportCauseUnknown || !slices.Contains(causes, outcome) {
 			return fmt.Errorf("invalid execution transport attempt outcome %q", a.Outcome)
 		}
 	}
 	return nil
 }
 
-func readExecutionTransports(ctx context.Context, tx *sql.Tx, program string, executions []api.CommandExecutionReceipt) error {
+func readExecutionTransportsWithVisibility(ctx context.Context, tx *sql.Tx, program string, executions []api.CommandExecutionReceipt, includePending bool) error {
 	if len(executions) == 0 {
 		return nil
 	}
@@ -102,7 +96,11 @@ func readExecutionTransports(ctx context.Context, tx *sql.Tx, program string, ex
 	if err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT o.execution_id,o.reference,o.preview,o.preview_truncated,o.complete,length(CAST(o.preview AS BLOB)),json_extract(o.blob_json,'$.Size') FROM invocation_program_outputs o WHERE o.program_id=? AND o.execution_id IN (SELECT value FROM json_each(?)) AND o.stream='detail' AND o.reference='output:'||o.execution_id||':transport'`+publishedProgramOutput+` ORDER BY o.execution_id`, program, string(encoded))
+	visibility := publishedProgramOutput
+	if includePending {
+		visibility = ""
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT o.execution_id,o.reference,o.preview,o.preview_truncated,o.complete,length(CAST(o.preview AS BLOB)),json_extract(o.blob_json,'$.Size') FROM invocation_program_outputs o WHERE o.program_id=? AND o.execution_id IN (SELECT value FROM json_each(?)) AND o.stream='detail' AND o.reference='output:'||o.execution_id||':transport'`+visibility+` ORDER BY o.execution_id`, program, string(encoded))
 	if err != nil {
 		return err
 	}

@@ -3,10 +3,8 @@ id: COMMAND_REDIRECTION_UNSUPPORTED
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
-    - terminal_open
+  x-paintedwolf-tools:
+    - {class: command_surface}
 requires_facts: [paintedwolf.can_command, paintedwolf.operator, paintedwolf.redirection_conflict, paintedwolf.redirection_issue, paintedwolf.redirection_pipe, paintedwolf.redirection_terminal, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_REDIRECTION_UNSUPPORTED"
 effect: block

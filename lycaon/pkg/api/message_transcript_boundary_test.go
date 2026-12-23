@@ -86,3 +86,41 @@ func TestUserIntentBoundary_noVisibleUserReturnsZero(t *testing.T) {
 		t.Fatalf("UserIntentBoundary = %d want 0", got)
 	}
 }
+
+func TestIsWorkerCompletionRecordMessage_InconsistentPayloads(t *testing.T) {
+	t.Parallel()
+
+	summary := &WorkerSummaryMeta{WorkerID: "job-1", Status: WorkerSummaryStatusComplete}
+
+	valid := Message{
+		Role:          MessageRoleUser,
+		Origin:        MessageOriginHost,
+		Visibility:    MessageVisibilityInternal,
+		WorkerSummary: summary,
+	}
+	if !IsWorkerCompletionRecordMessage(valid) {
+		t.Fatal("valid internal host completion record must return true")
+	}
+
+	withToolResult := valid
+	withToolResult.ToolResult = &ToolResult{ToolCallID: "tc-1"}
+	if IsWorkerCompletionRecordMessage(withToolResult) {
+		t.Fatal("message carrying ToolResult must not classify as worker completion record")
+	}
+
+	toolRole := Message{
+		Role:          MessageRoleTool,
+		Origin:        MessageOriginHost,
+		Visibility:    MessageVisibilityInternal,
+		WorkerSummary: summary,
+	}
+	if IsWorkerCompletionRecordMessage(toolRole) {
+		t.Fatal("tool-role dispatch row with WorkerSummary must not classify as worker completion record")
+	}
+
+	noSummary := valid
+	noSummary.WorkerSummary = nil
+	if IsWorkerCompletionRecordMessage(noSummary) {
+		t.Fatal("message without WorkerSummary must not classify as worker completion record")
+	}
+}

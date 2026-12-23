@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -56,7 +57,7 @@ func planReject(tool, reason string, data map[string]any) *toolrejection.ToolRej
 	for k, v := range data {
 		out[k] = v
 	}
-	return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: out}
+	return &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: out}
 }
 
 func blueprintReject(tool, reason, blueprintPath string) *toolrejection.ToolReject {
@@ -312,7 +313,7 @@ func (s *Service) SupersedeSettledWorkflowWorker(
 		if len(rounds) == 0 || rounds[len(rounds)-1].SettledAt == "" {
 			continue
 		}
-		if _, err := s.records.Close(ctx, actor, op, w.ID, "superseded"); err != nil {
+		if _, err := s.records.Close(ctx, actor, op, w.ID, workerrecords.CloseSuperseded); err != nil {
 			return err
 		}
 	}

@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-const summarizeWireSpillStrategy = "spill_summarize"
+const summarizeWireSpillStrategy = ChunkStrategySpillSummarize
 
 // summarizeWireEstimateSlackPct absorbs envelope overhead added at commit so
 // a wire-fitted pack remains inline.
@@ -42,7 +42,7 @@ func (c *ChunkCompactor) compactSpillSummarize(ctx context.Context, chunk Conten
 		return content, "", false
 	}
 	out := tooloutput.SpillWholeToolOutput(ctx, hostDataDir, tooloutput.Screened(content), chunk.MaxToolSpillBytes)
-	if out.RejectCode != "" || out.SpillPath == "" {
+	if !out.RejectCode.IsZero() || out.SpillPath == "" {
 		return content, "", false
 	}
 	rel := out.SpillPath
@@ -57,7 +57,7 @@ func (c *ChunkCompactor) compactSpillSummarize(ctx context.Context, chunk Conten
 	b.WriteString(hostmarker.CompactionBanner(fmt.Sprintf(
 		"tool_result — summarize pack ~%d tokens; full pack at wire_spill_path%s", originalTokens, chunk.recallPointer())) + "\n")
 	b.WriteString(pointer)
-	return b.String(), summarizeWireSpillStrategy, true
+	return b.String(), string(summarizeWireSpillStrategy), true
 }
 
 func summarizeSpillPointer(content, spillRel string) (string, error) {

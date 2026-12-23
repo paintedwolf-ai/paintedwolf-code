@@ -5,12 +5,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func optionDiagnostic(source, word string) ProgramDiagnostic {
 	start := strings.Index(source, word)
-	return ProgramDiagnostic{Stage: OptionDiagnosticStage, Code: optionUnsupportedCode, Command: "grep", Word: word, SourceUnitID: "submitted", Span: SourceSpan{StartByte: start, EndByte: start + len(word), Line: 1, Column: start + 1}}
+	return ProgramDiagnostic{Stage: OptionDiagnosticStage, Code: policycode.CommandOptionUnsupported.String(), Command: "grep", Word: word, SourceUnitID: "submitted", Span: SourceSpan{StartByte: start, EndByte: start + len(word), Line: 1, Column: start + 1}}
 }
 
 func TestProgramDiagnosticFeedbackCarriesSpanAndCatalogHelp(t *testing.T) {
@@ -35,8 +36,8 @@ func TestProgramDiagnosticFeedbackCarriesSpanAndCatalogHelp(t *testing.T) {
 		"stage":   {Stage: "guess", Code: "X", SourceUnitID: "u", Span: SourceSpan{Line: 1, Column: 1}},
 		"code":    {Stage: SyntaxDiagnosticStage, Code: "retry the program", SourceUnitID: "u", Span: SourceSpan{Line: 1, Column: 1}},
 		"span":    {Stage: SyntaxDiagnosticStage, Code: "X", SourceUnitID: "u", Span: SourceSpan{StartByte: 3, EndByte: 2, Line: 1, Column: 1}},
-		"command": {Stage: OptionDiagnosticStage, Code: optionUnsupportedCode, SourceUnitID: "u", Span: SourceSpan{Line: 1, Column: 1}},
-		"unknown": {Stage: OptionDiagnosticStage, Code: optionUnsupportedCode, Command: "not-a-command", SourceUnitID: "u", Span: SourceSpan{Line: 1, Column: 1}},
+		"command": {Stage: OptionDiagnosticStage, Code: policycode.CommandOptionUnsupported.String(), SourceUnitID: "u", Span: SourceSpan{Line: 1, Column: 1}},
+		"unknown": {Stage: OptionDiagnosticStage, Code: policycode.CommandOptionUnsupported.String(), Command: "not-a-command", SourceUnitID: "u", Span: SourceSpan{Line: 1, Column: 1}},
 	} {
 		if _, err := invalid.Feedback(); err == nil {
 			t.Errorf("%s: invalid diagnostic projected", name)

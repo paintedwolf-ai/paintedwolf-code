@@ -13,13 +13,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
 // treeTouchInterval bounds how often an open stamps last use on the file.
 const treeTouchInterval = 24 * time.Hour
-
-// Journal companions count toward the generation's disk budget.
-var treeSidecarSuffixes = []string{"-wal", "-shm", "-journal"}
 
 // Structural scratch is unlinked as it is created, so one still visible this
 // long after its last write was left behind by an interrupted engine.
@@ -147,7 +145,7 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 func treeStoreBytes(file string) int64 {
 	holds.filesystemCall()
 	var total int64
-	for _, candidate := range append([]string{file}, treeSidecarPaths(file)...) {
+	for _, candidate := range enginepaths.SQLiteFiles(file) {
 		if info, err := os.Stat(candidate); err == nil {
 			total += info.Size()
 		}
@@ -350,7 +348,7 @@ func lockProjectionWriters(ctx context.Context, stores []projectionStore) func()
 func lastTreeUse(file string) time.Time {
 	holds.filesystemCall()
 	var newest time.Time
-	for _, candidate := range append([]string{file}, treeSidecarPaths(file)...) {
+	for _, candidate := range enginepaths.SQLiteFiles(file) {
 		if info, err := os.Stat(candidate); err == nil && info.ModTime().After(newest) {
 			newest = info.ModTime()
 		}
@@ -358,18 +356,10 @@ func lastTreeUse(file string) time.Time {
 	return newest
 }
 
-func treeSidecarPaths(file string) []string {
-	out := make([]string, 0, len(treeSidecarSuffixes))
-	for _, suffix := range treeSidecarSuffixes {
-		out = append(out, file+suffix)
-	}
-	return out
-}
-
 func removeTreeStore(file string) error {
 	holds.filesystemCall()
 	var errs []error
-	for _, candidate := range append([]string{file}, treeSidecarPaths(file)...) {
+	for _, candidate := range enginepaths.SQLiteFiles(file) {
 		if err := os.Remove(candidate); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		}

@@ -30,6 +30,14 @@ type inotifyRoot struct {
 
 func newInotifyRoot(t *testing.T, maxDirs int) *inotifyRoot {
 	t.Helper()
+	fixture := unboundInotifyRoot(t, maxDirs)
+	fixture.registry.Ensure(t.Context(), fixture.root)
+	return fixture
+}
+
+// unboundInotifyRoot records the root's watcher events before any watch binds.
+func unboundInotifyRoot(t *testing.T, maxDirs int) *inotifyRoot {
+	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve root", err)
 	testutil.FailErr(t, "mkdir .git", os.Mkdir(filepath.Join(root, ".git"), 0o755))
@@ -44,8 +52,25 @@ func newInotifyRoot(t *testing.T, maxDirs int) *inotifyRoot {
 		fixture.mu.Unlock()
 	})
 	t.Cleanup(unbind)
-	fixture.registry.Ensure(t.Context(), root)
 	return fixture
+}
+
+// awaitStarted returns once the watch has finished publishing its opening
+// resync, the transition that lets its coverage report complete.
+func (f *inotifyRoot) awaitStarted() {
+	f.t.Helper()
+	f.registry.mu.Lock()
+	w := f.registry.byDir[f.root]
+	f.registry.mu.Unlock()
+	if w == nil {
+		f.t.Fatal("root holds no watcher")
+	}
+	w.mu.Lock()
+	var ready <-chan struct{} = w.startup.ready
+	w.mu.Unlock()
+	if ready != nil {
+		testutil.AwaitClosed(f.t, "the opening resync finishes publishing", ready)
+	}
 }
 
 func (f *inotifyRoot) waitFor(path string, kind WorktreeChangeKind) {
@@ -231,9 +256,43 @@ func TestInotifyRootsShareOneInstance(t *testing.T) {
 	}
 	for _, fixture := range fixtures {
 		fixture.waitFor("edit.txt", WorktreeChangeUnknown)
+		fixture.awaitStarted()
 		if coverage := fixture.registry.Coverage(fixture.root); !coverage.Watching || !coverage.Complete {
 			t.Fatalf("root coverage = %+v", coverage)
 		}
+	}
+}
+
+// Native events reach observers while the opening resync is still publishing,
+// so an observed edit proves nothing about startup: coverage stays incomplete
+// until that publication finishes.
+func TestInotifyEditDuringHeldOpeningLeavesCoverageIncomplete(t *testing.T) {
+	fixture := unboundInotifyRoot(t, 64)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	releaseOpening := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOpening)
+	var hold sync.Once
+	t.Cleanup(RegisterObserver(func(_ context.Context, event Event) {
+		if _, ok := event.PureOpening(); !ok || event.ProjectDir != fixture.root {
+			return
+		}
+		hold.Do(func() {
+			close(entered)
+			<-release
+		})
+	}))
+	fixture.registry.Ensure(t.Context(), fixture.root)
+	testutil.AwaitClosed(t, "the opening resync reaches observers", (<-chan struct{})(entered))
+	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(fixture.root, "edit.txt"), []byte("x"), 0o644))
+	fixture.waitFor("edit.txt", WorktreeChangeUnknown)
+	if coverage := fixture.registry.Coverage(fixture.root); !coverage.Watching || coverage.Complete {
+		t.Fatalf("coverage while the opening resync is held = %+v, want watching and incomplete", coverage)
+	}
+	releaseOpening()
+	fixture.awaitStarted()
+	if coverage := fixture.registry.Coverage(fixture.root); !coverage.Watching || !coverage.Complete {
+		t.Fatalf("coverage after the opening resync = %+v, want complete", coverage)
 	}
 }
 

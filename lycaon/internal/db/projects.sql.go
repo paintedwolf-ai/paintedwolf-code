@@ -86,8 +86,16 @@ SELECT (
     SELECT COUNT(*) FROM worker_jobs
     WHERE worker_jobs.project_id = ?1
       AND (
-        status IN ('pending', 'running', 'waiting', 'held')
-        OR (status = 'complete' AND merge_status = 'pending')
+        status NOT IN (
+            -- codegen:WorkerStatus.terminal:start
+            'complete', 'failed', 'canceled'
+            -- codegen:WorkerStatus.terminal:end
+        )
+        OR (status = 'complete' AND merge_status IN (
+            -- codegen:WorkerMergeStatus.in_flight:start
+            'pending', 'applying', 'rebasing'
+            -- codegen:WorkerMergeStatus.in_flight:end
+        ))
       )
 ) AS count
 `
@@ -110,8 +118,16 @@ SELECT (
     WHERE worker_jobs.project_id = ?1
       AND worker_jobs.workspace_root_id = ?2
       AND (
-        status IN ('pending', 'running', 'waiting', 'held')
-        OR (status = 'complete' AND merge_status = 'pending')
+        status NOT IN (
+            -- codegen:WorkerStatus.terminal:start
+            'complete', 'failed', 'canceled'
+            -- codegen:WorkerStatus.terminal:end
+        )
+        OR (status = 'complete' AND merge_status IN (
+            -- codegen:WorkerMergeStatus.in_flight:start
+            'pending', 'applying', 'rebasing'
+            -- codegen:WorkerMergeStatus.in_flight:end
+        ))
       )
 ) AS count
 `

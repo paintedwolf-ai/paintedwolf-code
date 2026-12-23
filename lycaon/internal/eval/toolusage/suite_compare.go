@@ -99,8 +99,11 @@ func RefreshSuiteReport(path string) error {
 		if c.SessionID == "" {
 			continue
 		}
+		if report.StateDB == "" {
+			return fmt.Errorf("suite report names no application ledger; run the suite with --state-db")
+		}
 
-		if err := settleCapturedExecution(context.Background(), report.CaptureDir, c); err != nil {
+		if err := settleCapturedExecution(context.Background(), report.StateDB, report.CaptureDir, c); err != nil {
 			return fmt.Errorf("settle case %s: %w", c.ID, err)
 		}
 

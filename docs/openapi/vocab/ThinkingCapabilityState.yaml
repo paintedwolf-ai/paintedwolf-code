@@ -1,0 +1,8 @@
+# ThinkingCapabilityState — whether a model declares reasoning controls.
+name: ThinkingCapabilityState
+description: Whether a model declares reasoning controls.
+go_const_prefix: ThinkingCapabilityState
+values:
+  - id: unknown
+  - id: unsupported
+  - id: supported

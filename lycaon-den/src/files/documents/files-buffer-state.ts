@@ -1,4 +1,5 @@
-import { workerFileScope } from "./project-files-buffer-kind.ts";
+import type { FileBufferSource } from "./file-buffer-source.ts";
+import { workerFileScope, type FileBufferKind } from "./project-files-buffer-kind.ts";
 import { type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import { $PROXY, createSignal, createStore, getObserver, runWithOwner, type StoreSetter } from "solid-js";
@@ -7,7 +8,6 @@ import { type IndentInfo } from "../../components/source/editor/indent-detect.ts
 import type { EditorConfigProps } from "../../components/source/editor/editorconfig.ts";
 import { type EolKind } from "../../components/source/editor/eol.ts";
 import type { FormatSources } from "../../components/source/editor/format-settings.ts";
-import { type FileBufferKind } from "./project-files-buffer-kind.ts";
 import { type FileBufferKey } from "../components/project-files-model.ts";
 import type { FileVersionView } from "../history/file-version.ts";
 import type { ContentNotice } from "../source/source-content-availability.ts";
@@ -40,7 +40,7 @@ export type FileDiffPreview = {
   walkSelection?: GitReviewSelection;
 };
 
-export type FileBuffer = {
+export type FileBuffer = FileBufferSource & {
   key: FileBufferKey;
   rootId: string;
   rootLabel: string;
@@ -69,8 +69,6 @@ export type FileBuffer = {
   /** Host document identity for editable text. */
   documentId: string | null;
   documentRevision: number | null;
-  /** Worker whose live overlay serves this read-only view. */
-  jobId?: string;
   /** Worker workspace key addressing this worker's own copy of the project. */
   workspaceKey?: string;
   /** Incarnation token of the worker workspace when resolved/loaded. */
@@ -378,7 +376,7 @@ export function bufferKeyAtAddress(
   const wantedBranch = wantedScope ? undefined : (branchId ?? state.rootCheckouts[rootId]?.branchId);
   const matches = (candidate: FileBufferKey) => {
     const buffer = state.byKey[candidate];
-    if (!buffer || buffer.rootId !== rootId || buffer.path !== path) return false;
+    if (!buffer || (buffer.source && buffer.source !== "worker_job") || buffer.rootId !== rootId || buffer.path !== path) return false;
     if (workerFileScope(buffer) !== wantedScope) return false;
     if (wantedBranch !== undefined && buffer.branchId !== undefined && buffer.branchId !== wantedBranch) return false;
     return true;

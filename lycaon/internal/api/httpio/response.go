@@ -174,9 +174,7 @@ func (s *Responder) ModelAssignmentError(w http.ResponseWriter, r *http.Request,
 		s.FailReason(w, code, "Check the model settings and try again.")
 		return
 	}
-	label := map[string]string{
-		llm.PolicySlotCoordinator: "Coordinator", llm.PolicySlotLite: "Summarizer", llm.PolicySlotAgentPool: "Worker",
-	}[declined.Role]
+	label := llm.PolicySlotLabel(declined.Role)
 	reason := fmt.Sprintf("Could not assign %q from %q as %s. %s", declined.Ref.Model, declined.Ref.ProviderID, label, declined.Reason)
 	s.Logger.InfoContext(r.Context(), "model assignment refused", "role", declined.Role, "reject_code", declined.Code)
 	s.FailDetails(w, code, map[string]any{

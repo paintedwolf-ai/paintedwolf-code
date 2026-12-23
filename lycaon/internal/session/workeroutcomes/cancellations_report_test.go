@@ -17,6 +17,10 @@ func (c *capturedCards) Project(_ context.Context, _, _ string, ws *api.WorkerSu
 	return nil
 }
 
+func (c *capturedCards) ProjectOccurrence(ctx context.Context, parentID, jobID, _ string, ws *api.WorkerSummaryMeta) error {
+	return c.Project(ctx, parentID, jobID, ws)
+}
+
 // A stop shows only a report the worker delivered; without one the host
 // writes no report on the worker's behalf.
 func TestStoppedRoundShowsOnlyADeliveredReport(t *testing.T) {

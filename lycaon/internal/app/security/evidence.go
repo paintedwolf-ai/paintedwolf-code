@@ -28,7 +28,7 @@ func (b *Runtime) LoadMatcher(ctx context.Context, override *secretmatch.Matcher
 		b.InstallEvidence(ctx, b.Matcher, fingerprinter)
 		return b.Matcher, nil
 	}
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	if err != nil {
 		return nil, fmt.Errorf("secret patterns: %w", err)
 	}
@@ -75,8 +75,8 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 			values = harvest.AllValues()
 		}
 		var managed []secretmatch.Remembered
-		if b.Capabilities != nil {
-			managed = b.Capabilities.DurableScreeningValues(secretScreenProject(ctx))
+		if service := b.Capabilities(); service != nil {
+			managed = service.DurableScreeningValues(secretScreenProject(ctx))
 		}
 		protected := make(map[string]bool, len(managed))
 		out := make([]secretmatch.HarvestedValue, 0, len(values)+len(managed))
@@ -103,13 +103,14 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 		}
 		return out
 	})
-	b.Ignores = &projectignore.SecretService{
+	ignores := &projectignore.SecretService{
 		Trusted: func(ctx context.Context, projectID string) bool {
-			if b.projects == nil || b.trust == nil {
+			trust := b.trust.Load()
+			if b.projects == nil || trust == nil {
 				return false
 			}
 			p, err := b.projects.Get(ctx, projectID)
-			return err == nil && b.trust.Applies(protectedpath.SurfaceScanConfig, *p)
+			return err == nil && trust.Applies(protectedpath.SurfaceScanConfig, *p)
 		},
 		Roots: func(ctx context.Context, projectID string) ([]projectignore.Root, error) {
 			if b.projects == nil {
@@ -132,9 +133,10 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 			return m.Protected(secretmatch.WithAskAttribution(ctx, attr), value)
 		},
 	}
+	b.Ignores = ignores
 	m.SetIgnoredSource(func(ctx context.Context) map[secretmatch.SecretFingerprint]bool {
 		out := map[secretmatch.SecretFingerprint]bool{}
-		for _, entry := range b.Ignores.ActiveValues(ctx, secretScreenProject(ctx)) {
+		for _, entry := range ignores.ActiveValues(ctx, secretScreenProject(ctx)) {
 			out[fp.Fingerprint(entry.Value)] = true
 		}
 		return out
@@ -148,10 +150,9 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 	}
 	// New evidence invalidates earlier screens.
 	harvest.OnGrowth(func(rootSessionID string, generation uint64) {
-		if b.sweep == nil {
-			return
+		if service := b.transcript.Load(); service != nil {
+			go service.SweepSessionTree(context.WithoutCancel(ctx), rootSessionID, generation)
 		}
-		go b.sweep(context.WithoutCancel(ctx), rootSessionID, generation)
 	})
 	// Capture tags correlate redacted occurrences.
 	if b.releaseCaptureRedactor != nil {
@@ -164,16 +165,21 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 }
 
 // ModelScreeningValuesForWait refreshes the evidence for a provider request with its optional wait observer.
-func (b *Runtime) ModelScreeningValuesForWait(ctx context.Context, wait tools.CredentialWait) ([]secretmatch.Remembered, error) {
+func (b *Runtime) ModelScreeningValuesForWait(ctx context.Context, wait tools.CredentialWait) (values []secretmatch.Remembered, retErr error) {
+	ctx, span := observability.BeginBlockingPhase(ctx, observability.PhaseEvidenceWait, observability.PhaseOwner{}, nil, "project_id", wait.ProjectID)
+	defer func() { span.End(retErr) }()
 	if b.CredentialFiles != nil {
+		// The index classifies its own failures as coverage issues; any other
+		// error is an internal fault the screen reports without a retry.
 		if err := b.CredentialFiles.Await(ctx, wait); err != nil {
 			return nil, err
 		}
 	}
-	if b.Capabilities == nil {
+	service := b.Capabilities()
+	if service == nil {
 		return nil, nil
 	}
-	return b.Capabilities.ScreeningValues(ctx, wait.ProjectID, wait.SessionID)
+	return service.ScreeningValues(ctx, wait.ProjectID, wait.SessionID)
 }
 
 // ModelScreeningValuesIfCurrent returns project evidence without waiting for
@@ -189,10 +195,11 @@ func (b *Runtime) ModelScreeningValuesIfCurrent(ctx context.Context, projectID, 
 			return nil, false, nil
 		}
 	}
-	if b.Capabilities == nil {
+	service := b.Capabilities()
+	if service == nil {
 		return nil, true, nil
 	}
-	values, err := b.Capabilities.ScreeningValues(ctx, projectID, sessionID)
+	values, err := service.ScreeningValues(ctx, projectID, sessionID)
 	if err != nil {
 		return nil, false, err
 	}

@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 
+from .. import installed_evidence as evidence
 from . import update_source
 from .desktop import USER, fresh, validate_host
 from .plan import controller, read as selection
@@ -18,7 +19,7 @@ from ..campaign.artifact_bundle import Limits, retain_tree
 from ..campaign.guests import verify_execution_receipt
 from ..campaign.capacity import limits
 from ..campaign.environment import release
-from ..installed_evidence import artifacts, retained_file
+from ..installed_evidence import CASE_EXIT_CODES, artifacts, retained_file
 from ..campaign.execution import read
 from ..installed_results import admit
 from ..campaign.runtime import file_identity, stable
@@ -86,8 +87,11 @@ def prepare(selected: dict, checkout: Path, candidate: Path, facts: dict) -> dic
     final, producer, artifact, source, actual = candidate_package(selected, candidate)
     marker = Path('/etc/paintedwolf-qualification.json')
     info = marker.lstat()
-    expected_marker = {'format_version': 1, 'desktop': 'gnome', 'package': str(INSTALL)}
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or read(marker) != expected_marker or type(read(marker).get('format_version')) is not int):
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise ValueError('hosted desktop ownership marker must be a protected root file')
+    expected_marker = evidence.GuestMarker(format_version=1, desktop='gnome', package=str(INSTALL))
+    declared = read(marker)
+    if declared != expected_marker or type(declared['format_version']) is not int:
         raise ValueError('hosted desktop ownership marker changed before package installation')
     ROOT.mkdir(mode=0o755)
     packages = ROOT / 'packages'
@@ -108,11 +112,16 @@ def prepare(selected: dict, checkout: Path, candidate: Path, facts: dict) -> dic
     if len(variants) != 1:
         raise ValueError('hosted Ubuntu baseline differs from the independently declared support catalog')
     nonce = secrets.token_hex(16)
-    request = {'format_version': 1, 'execution_nonce': nonce, 'source_commit': selected['source_commit'],
-               'driver_tree': selected['controller_tree'], 'artifact_id': artifact['id'],
-               'environment_id': environment, 'variant_id': variants[0]['id']}
-    inputs = {'native_packages': {'format_version': 1, 'current_package': str(target),
-                                 'installation': {'operation': 'fresh-install', 'expected_absent': True}}}
+    request = evidence.ExecutionBinding(
+        format_version=1,
+        execution_nonce=nonce,
+        source_commit=selected['source_commit'],
+        driver_tree=selected['controller_tree'],
+        artifact_id=artifact['id'],
+        environment_id=environment,
+        variant_id=variants[0]['id'],
+    )
+    inputs = {'native_packages': evidence.fresh_package(target)}
     output = Path(account.pw_dir) / 'installed-observations'
     if output.exists() or output.is_symlink():
         raise ValueError('hosted graphical account already owns an installed observation campaign')
@@ -208,7 +217,7 @@ def _preserved_case_status(evidence_dir: Path, source_commit: str, artifact: dic
             and case_artifact.get('id') == artifact['id']
             and case_artifact.get('identity') == artifact['identity']
             and document.get('capability') == capability and document.get('case') == case
-            and document.get('status') in {'passed', 'failed', 'unverified'}):
+            and document.get('status') in CASE_EXIT_CODES):
         if document['status'] == 'passed' and not binding_valid:
             return 'unverified'
         return document['status']
@@ -248,7 +257,7 @@ def _interrupted_admission(catalog: dict, final: dict, contract: dict, source_co
     rows = [row for row in expand(catalog) if row['environment'] == environment_id
             and row['installation'] == artifact['installation'] and row['architecture'] == artifact['architecture']]
     rows = [row for row in rows if variant_id in {item['id'] for item in requirements(catalog, environment_id, row['capability'])}]
-    counts = {'passed': 0, 'failed': 0, 'unverified': 0}
+    counts = dict.fromkeys(CASE_EXIT_CODES, 0)
     admitted_rows = []
     for row in rows:
         case_outcomes = {}
@@ -304,7 +313,7 @@ def retain(selected: dict, checkout: Path, facts: dict, output: Path) -> dict:
         campaign = read(campaign_path)
         admission = admit(catalog, campaign, final, selected['source_commit'], leaf / 'evidence')
         counts = {status: sum(case['status'] == status for row in campaign['results'] for case in row['cases'])
-                  for status in ('passed', 'failed', 'unverified')}
+                  for status in CASE_EXIT_CODES}
         interrupted = _campaign_interrupted(campaign, leaf / 'evidence')
         complete = not interrupted
     else:

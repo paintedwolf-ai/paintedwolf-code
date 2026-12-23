@@ -53,7 +53,8 @@ class NativeBootstrapTests(unittest.TestCase):
         return execution, artifact, binding, inventory
 
     def test_snapshot_precedes_owned_removal_and_absence_has_positive_controls(self):
-        for failure in (None, 'remove', 'process', 'version', 'owner'):
+        incomplete = ('timeout', 'empty', 'wrong package', 'warning', 'boolean', 'wrong command')
+        for failure in (None, 'remove', 'process', 'version', 'owner', *incomplete):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 execution, artifact, binding, inventory = self.fixture(root)
@@ -71,7 +72,14 @@ class NativeBootstrapTests(unittest.TestCase):
                     return 1, b'', b''
                 def observe(_):
                     order.append('snapshot')
-                    return inventory
+                    return {
+                        'timeout': {'arguments': inventory['arguments'], 'exit_code': None, 'error': 'TimeoutExpired'},
+                        'empty': {**inventory, 'stdout': ' '},
+                        'wrong package': {**inventory, 'stdout': 'other\t1\n'},
+                        'warning': {**inventory, 'stderr': 'incomplete'},
+                        'boolean': {**inventory, 'exit_code': False},
+                        'wrong command': {**inventory, 'arguments': ['rpm', '-qa']},
+                    }.get(failure, inventory)
                 with patch.object(owner, 'prepare_install', return_value={'status': 'passed'}), \
                         patch.object(owner, 'bind', return_value=binding), \
                         patch.object(owner, 'native_lock', return_value=nullcontext()), \
@@ -85,9 +93,14 @@ class NativeBootstrapTests(unittest.TestCase):
                 self.assertFalse(report['gui_initialized'])
                 self.assertFalse(report['pristine_operating_system'])
                 self.assertFalse(report['qualification_authority'])
-                self.assertEqual(report['status'], 'failed' if failure else 'passed')
+                if failure in incomplete:
+                    self.assertEqual(report['status'], 'unverified')
+                    self.assertIsNone(report['snapshot'])
+                    self.assertIsNone(report['inventory'])
+                else:
+                    self.assertEqual(report['status'], 'failed' if failure else 'passed')
                 journal = json.loads((root / 'output/evidence/installation/bootstrap-removal/execution.json').read_text())
-                self.assertEqual(journal['observations']['recovery_required'], bool(failure))
+                self.assertEqual(journal['observations']['recovery_required'], bool(failure) and failure not in incomplete)
                 if failure is None:
                     self.assertTrue(journal['observations']['selected_processes_absent'])
                     self.assertEqual(journal['observations']['database-control']['exit_code'], 0)
@@ -257,6 +270,23 @@ class NativeBootstrapTests(unittest.TestCase):
             self.assertEqual(owner.verify(root, execution, artifact), report)
             with self.assertRaises(ValueError):
                 owner.verify(root, {**execution, 'execution_nonce': 'e' * 32}, artifact)
+            for family, stdout in (('deb', 'painted-wolf-code:amd64\t1.0-1\n'),
+                                   ('rpm', 'painted-wolf-code\t1.0-1.x86_64\n'),
+                                   ('pacman', 'painted-wolf-code 1.0-1\n')):
+                actual = {**inventory, 'arguments': owner.package_inventory_arguments(family), 'stdout': stdout}
+                with self.subTest(family=family):
+                    self.assertEqual(owner.inventory_snapshot(actual, family)['value'],
+                                     hashlib.sha256(json.dumps(actual, sort_keys=True).encode()).hexdigest())
+                    with self.assertRaises(ValueError):
+                        owner.inventory_snapshot({**actual, 'stdout': 'other' + stdout}, family)
+            for override in ({'stdout': 'other\t1\n'}, {'exit_code': False}, {'arguments': ['rpm']},
+                             {'error': None}, {'stdout': 'painted-wolf-code\t\n'}, {'stderr': 'incomplete'}):
+                tampered = {**inventory, **override}
+                digest = hashlib.sha256(json.dumps(tampered, sort_keys=True).encode()).hexdigest()
+                path.write_text(json.dumps({**report, 'inventory': tampered,
+                                            'snapshot': {**report['snapshot'], 'value': digest}}))
+                with self.subTest(override=override), self.assertRaises(ValueError):
+                    owner.verify(root, execution, artifact)
             report['snapshot']['value'] = 'f' * 64
             path.write_text(json.dumps(report))
             with self.assertRaises(ValueError):

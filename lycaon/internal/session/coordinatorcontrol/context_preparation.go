@@ -124,9 +124,14 @@ func (m *Service) projectIdleRequest(ctx context.Context, sess *api.Session) (*l
 	if err != nil {
 		return nil, emptyReq, false, err
 	}
+	producerKind := modelcall.ProducerCoordinator
+	if sess.IsWorkerChild() {
+		producerKind = modelcall.ProducerWorker
+	}
 	req.Debug = modelcall.RequestDebug{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, ProjectDir: sess.WorkspacePath,
 		RootSessionID: sess.ID, AgentType: sess.AgentType, ProfileID: profile,
+		ProducerKind: producerKind,
 	}
 	return selection, req, true, nil
 }

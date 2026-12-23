@@ -2,11 +2,12 @@ package terminal
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -38,6 +39,7 @@ func CloseHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
+		stateClosed(tctx.Effects.Out)
 		out, _ := literaljson.Marshal(terminalCloseResult{
 			ID: in.ID, ExitCode: res.ExitCode, Closed: true,
 			Report: stampBoundary(tctx, CloseToolName, closeObservation(res)),
@@ -50,7 +52,7 @@ func parseTerminalCloseArgs(args map[string]any) (terminalCloseArgs, error) {
 	id, _ := args["id"].(string)
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return terminalCloseArgs{}, toolrejection.RejectInvalidArguments("TERMINAL_ID_REQUIRED", map[string]any{"reason": "missing_id"})
+		return terminalCloseArgs{}, toolrejection.RejectInvalidArguments(policycode.TerminalIdRequired, map[string]any{"reason": "missing_id"})
 	}
 	return terminalCloseArgs{ID: id}, nil
 }

@@ -88,7 +88,7 @@ func codeScanFromRow(r db.CodeScans) *api.CodeScan {
 			scan.Warnings = stored.Warnings
 		}
 	}
-	scan.SupportedQueryFilters = api.DefaultSupportedQueryFilters()
+	scan.SupportedQueryFilters = QueryFilterNames()
 	scan.Trigger = api.ScanTrigger(r.Trigger)
 	scan.Error = db.StringFromNull(r.Error)
 	scan.CreatedAt, _ = db.ParseTime(r.CreatedAt)

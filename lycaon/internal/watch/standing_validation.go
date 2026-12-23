@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
+
 	"fmt"
 	"math"
 	"path"
@@ -16,6 +16,9 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/watchkind"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type preparedStandingInput struct {
@@ -35,28 +38,36 @@ type preparedStandingInput struct {
 	Authority        Authority
 }
 
-func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingWatchInput, now time.Time) (preparedStandingInput, error) {
-	projectID := strings.TrimSpace(in.ProjectID)
+func requireStandingProjectID(raw string) (string, error) {
+	projectID := strings.TrimSpace(raw)
 	if projectID == "" {
-		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "project_id", Message: "project_id is required"}
+		return "", &ValidationError{Code: policycode.WatchConditionInvalid, Field: "project_id", Message: "project_id is required"}
+	}
+	return projectID, nil
+}
+
+func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingWatchInput, now time.Time) (preparedStandingInput, error) {
+	projectID, err := requireStandingProjectID(in.ProjectID)
+	if err != nil {
+		return preparedStandingInput{}, err
 	}
 	name := strings.TrimSpace(in.Name)
-	if n := utf8.RuneCountInString(name); n < 1 || n > 80 {
-		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "name", Message: "name must be 1 to 80 characters"}
+	if n := utf8.RuneCountInString(name); n < api.CreateStandingWatchRequestNameMinLength || n > api.CreateStandingWatchRequestNameMaxLength {
+		return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "name", Message: fmt.Sprintf("name must be %d to %d characters", api.CreateStandingWatchRequestNameMinLength, api.CreateStandingWatchRequestNameMaxLength)}
 	}
 	prompt := strings.TrimSpace(in.Prompt)
-	if n := utf8.RuneCountInString(prompt); n < 1 || n > 8000 {
-		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "prompt", Message: "prompt must be 1 to 8000 characters"}
+	if n := utf8.RuneCountInString(prompt); n < api.CreateStandingWatchRequestPromptMinLength || n > api.CreateStandingWatchRequestPromptMaxLength {
+		return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "prompt", Message: fmt.Sprintf("prompt must be %d to %d characters", api.CreateStandingWatchRequestPromptMinLength, api.CreateStandingWatchRequestPromptMaxLength)}
 	}
-	if len(in.Conditions) < 1 || len(in.Conditions) > MaxAlternatives {
-		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "conditions", Message: "conditions must contain 1 to 8 items"}
+	if len(in.Conditions) < api.CreateStandingWatchRequestConditionsMinItems || len(in.Conditions) > api.CreateStandingWatchRequestConditionsMaxItems {
+		return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "conditions", Message: fmt.Sprintf("conditions must contain %d to %d items", api.CreateStandingWatchRequestConditionsMinItems, api.CreateStandingWatchRequestConditionsMaxItems)}
 	}
 
-	defWorkflow, defModel, defTZ, defAuth := lookupProjectDefaults(ctx, e, projectID)
-	auth := in.Authority
-	if len(auth.Roots) == 0 && len(defAuth.Roots) > 0 {
-		auth = defAuth
+	auth, err := ProjectAuthority(ctx, e.store.db, projectID)
+	if err != nil {
+		return preparedStandingInput{}, err
 	}
+	defWorkflow, defModel, defTZ := lookupProjectDefaults(ctx, e, auth.RootPaths)
 	tz := strings.TrimSpace(in.TimeZone)
 	if tz == "" {
 		tz = defTZ
@@ -66,7 +77,7 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "time_zone", Message: "time_zone must be a valid IANA zone"}
+		return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "time_zone", Message: "time_zone must be a valid IANA zone"}
 	}
 
 	allTimers := true
@@ -76,7 +87,7 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 		if cErr != nil {
 			return preparedStandingInput{}, cErr
 		}
-		if nc.Kind != "timer" {
+		if !watchkind.Is(nc.Kind, watchkind.IsScheduled) {
 			allTimers = false
 		}
 		normConds[i] = nc
@@ -85,10 +96,10 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 	var normGate *awaitstore.Condition
 	if in.Gate != nil {
 		if !allTimers {
-			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate", Message: "gate is allowed only when every condition is a timer"}
+			return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate", Message: "gate is allowed only when every condition is a timer"}
 		}
 		if in.Gate.Kind != "git_ref" && in.Gate.Kind != "file_change" {
-			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.kind", Message: "gate must be git_ref or file_change"}
+			return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.kind", Message: "gate must be git_ref or file_change"}
 		}
 		gc, gErr := validateStandingCondition("gate", *in.Gate, auth, tz, loc, now)
 		if gErr != nil {
@@ -100,71 +111,74 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 	minGap := DefaultMinGapMinutes
 	if in.MinGapMinutes != nil {
 		minGap = *in.MinGapMinutes
-		if minGap < MinStandingGapMinutes || minGap > MaxStandingGapMinutes {
-			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "min_gap_minutes", Message: "min_gap_minutes must be between 15 and 1440"}
+		if minGap < api.CreateStandingWatchRequestMinGapMinutesMin || minGap > api.CreateStandingWatchRequestMinGapMinutesMax {
+			return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "min_gap_minutes", Message: fmt.Sprintf("min_gap_minutes must be between %d and %d", api.CreateStandingWatchRequestMinGapMinutesMin, api.CreateStandingWatchRequestMinGapMinutesMax)}
 		}
 	}
 
-	target := StandingTarget{Kind: "new_chat"}
-	if in.Target != nil && strings.TrimSpace(in.Target.Kind) != "" {
-		target.Kind = strings.TrimSpace(in.Target.Kind)
+	target := StandingTarget{Kind: api.StandingWatchTargetKindNewChat}
+	if in.Target != nil {
+		target.Kind = api.StandingWatchTargetKind(strings.TrimSpace(string(in.Target.Kind)))
 		target.SessionID = strings.TrimSpace(in.Target.SessionID)
 	}
 	switch target.Kind {
-	case "new_chat":
+	case api.StandingWatchTargetKindNewChat:
 		if target.SessionID != "" {
-			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "target.session_id", Message: "new_chat target must not set session_id"}
+			return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "target.session_id", Message: "new_chat target must not set session_id"}
 		}
-	case "existing_chat":
+	case api.StandingWatchTargetKindExistingChat:
 		if target.SessionID == "" {
-			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "target.session_id", Message: "existing_chat target requires session_id"}
+			return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "target.session_id", Message: "existing_chat target requires session_id"}
 		}
 		exists, _, tErr := checkSessionTarget(ctx, e, projectID, target.SessionID)
 		if tErr != nil {
 			return preparedStandingInput{}, tErr
 		}
 		if !exists {
-			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "target.session_id", Message: "existing_chat session must belong to the same project"}
+			return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "target.session_id", Message: "existing_chat session must belong to the same project"}
 		}
 	default:
-		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "target.kind", Message: "target.kind must be new_chat or existing_chat"}
+		return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "target.kind", Message: "target.kind must be new_chat or existing_chat"}
 	}
 
 	workflowID := strings.TrimSpace(in.WorkflowID)
-	if workflowID == "" {
+	if workflowID == "" && target.Kind == api.StandingWatchTargetKindNewChat {
 		workflowID = defWorkflow
 	}
-	modelID := strings.TrimSpace(in.ModelID)
-	if modelID == "" {
-		modelID = defModel
+	modelID := ""
+	if in.ModelID != nil {
+		modelID = strings.TrimSpace(*in.ModelID)
+	}
+	if target.Kind == api.StandingWatchTargetKindExistingChat {
+		if modelID != "" || (workflowID != "" && workflowID != api.DefaultWorkflowID) {
+			return preparedStandingInput{}, invalidField("target", "an existing chat uses its own model and workflow")
+		}
+		workflowID = api.DefaultWorkflowID
+	}
+	if workflowID == "" {
+		workflowID = api.DefaultWorkflowID
 	}
 
 	spendLimit := DefaultRunSpendLimitUSD
 	if in.RunSpendLimitUSD != nil {
-		spendLimit = math.Round(*in.RunSpendLimitUSD*100) / 100
-		if spendLimit < MinRunSpendLimitUSD || spendLimit > MaxRunSpendLimitUSD {
-			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "run_spend_limit_usd", Message: "run_spend_limit_usd must be between 0.10 and 100.00"}
+		spendLimit = *in.RunSpendLimitUSD
+		if math.IsNaN(spendLimit) || spendLimit < minRunSpendLimitUSD || spendLimit > maxRunSpendLimitUSD {
+			return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "run_spend_limit_usd", Message: fmt.Sprintf("run_spend_limit_usd must be between %.2f and %.2f", minRunSpendLimitUSD, maxRunSpendLimitUSD)}
 		}
 	}
 	allowUnpriced := false
 	if in.AllowUnpriced != nil {
 		allowUnpriced = *in.AllowUnpriced
 	}
-	if !allowUnpriced {
-		priced, pErr := checkModelPriced(ctx, e, projectID, modelID)
-		if pErr != nil {
-			return preparedStandingInput{}, pErr
-		}
-		if !priced {
-			return preparedStandingInput{}, &SpendUnenforceableError{ModelID: modelID}
-		}
+	if _, err := resolveStandingExecution(ctx, e, StandingWatch{ProjectID: projectID, Target: target, WorkflowID: workflowID, ModelID: modelID, AllowUnpriced: allowUnpriced, Authority: auth}, defModel); err != nil {
+		return preparedStandingInput{}, err
 	}
 
 	dailyCap := DefaultDailyRunCap
 	if in.DailyRunCap != nil {
 		dailyCap = *in.DailyRunCap
-		if dailyCap < MinDailyRunCap || dailyCap > MaxDailyRunCap {
-			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "daily_run_cap", Message: "daily_run_cap must be between 1 and 96"}
+		if dailyCap < api.CreateStandingWatchRequestDailyRunCapMin || dailyCap > api.CreateStandingWatchRequestDailyRunCapMax {
+			return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "daily_run_cap", Message: fmt.Sprintf("daily_run_cap must be between %d and %d", api.CreateStandingWatchRequestDailyRunCapMin, api.CreateStandingWatchRequestDailyRunCapMax)}
 		}
 	}
 
@@ -179,39 +193,32 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 func validateStandingCondition(prefix string, c awaitstore.Condition, auth Authority, defaultTZ string, defaultLoc *time.Location, now time.Time) (awaitstore.Condition, error) {
 	switch strings.TrimSpace(c.Kind) {
 	case "timer":
+		if tz := strings.TrimSpace(c.TimeZone); tz != "" && tz != defaultTZ {
+			return awaitstore.Condition{}, invalidField(prefix+".time_zone", "choose one time zone for the standing watch")
+		}
 		if c.DelayMS != 0 {
-			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".delay_ms", Message: "standing watch timers use every_minutes, at, or calendar"}
+			return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".delay_ms", Message: "standing watch timers use every_minutes, at, or calendar"}
 		}
 		modes := boolToInt(c.EveryMinutes != 0) + boolToInt(strings.TrimSpace(c.At) != "") + boolToInt(c.Calendar != nil)
 		if modes != 1 {
-			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix, Message: "standing watch timer requires exactly one of every_minutes, at, or calendar"}
+			return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix, Message: "standing watch timer requires exactly one of every_minutes, at, or calendar"}
 		}
 		out := awaitstore.Condition{Kind: "timer"}
 		if c.EveryMinutes != 0 {
-			if c.EveryMinutes < MinEveryMinutes || c.EveryMinutes > MaxEveryMinutes {
-				return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".every_minutes", Message: "every_minutes must be between 15 and 10080"}
+			if c.EveryMinutes < api.WatchConditionEveryMinutesMin || c.EveryMinutes > api.WatchConditionEveryMinutesMax {
+				return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".every_minutes", Message: fmt.Sprintf("every_minutes must be between %d and %d", api.WatchConditionEveryMinutesMin, api.WatchConditionEveryMinutesMax)}
 			}
 			out.EveryMinutes = c.EveryMinutes
 			return out, nil
 		}
-		tz, loc := strings.TrimSpace(c.TimeZone), defaultLoc
-		if tz != "" {
-			loaded, err := time.LoadLocation(tz)
-			if err != nil {
-				return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".time_zone", Message: "time_zone must be a valid IANA zone"}
-			}
-			loc = loaded
-		} else {
-			tz = defaultTZ
-		}
-		out.TimeZone = tz
+		out.TimeZone = defaultTZ
 		if strings.TrimSpace(c.At) != "" {
-			atInstant, err := resolveTimerAtInstant(strings.TrimSpace(c.At), loc)
+			atInstant, err := resolveTimerAtInstant(strings.TrimSpace(c.At), defaultLoc)
 			if err != nil {
-				return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".at", Message: "at must be YYYY-MM-DDTHH:MM or RFC 3339"}
+				return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".at", Message: "at must be YYYY-MM-DDTHH:MM or RFC 3339"}
 			}
 			if atInstant.Before(now.Truncate(time.Minute).Add(time.Minute)) {
-				return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".at", Message: "at must be at least one minute ahead"}
+				return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".at", Message: "at must be at least one minute ahead"}
 			}
 			out.At = strings.TrimSpace(c.At)
 			return out, nil
@@ -226,43 +233,43 @@ func validateStandingCondition(prefix string, c awaitstore.Condition, auth Autho
 	case "git_ref":
 		root, ref := strings.TrimSpace(c.Root), strings.TrimSpace(c.Ref)
 		if root == "" {
-			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".root", Message: "git_ref requires root"}
+			return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".root", Message: "git_ref requires root"}
 		}
-		if len(auth.Roots) > 0 {
-			if _, ok := resolveWatchRootGrant(auth, root); !ok {
-				return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".root", Message: "unauthorized root label"}
-			}
+		grant, ok := resolveWatchRootGrant(auth, root)
+		if !ok {
+			return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".root", Message: "unauthorized root label"}
 		}
-		if !strings.HasPrefix(ref, "refs/") || len(ref) <= len("refs/") || strings.Contains(ref, "..") {
-			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".ref", Message: "git_ref requires a full ref beginning refs/"}
+		root = grant.RootID
+		if !isValidFullGitRef(ref) {
+			return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".ref", Message: "git_ref requires a full ref beginning refs/"}
 		}
 		return awaitstore.Condition{Kind: "git_ref", Root: root, Ref: ref}, nil
 
 	case "file_change":
 		if c.IncludeOwn {
-			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".include_own", Message: "standing watch file_change does not accept include_own"}
+			return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".include_own", Message: "standing watch file_change does not accept include_own"}
 		}
 		root, rel := strings.TrimSpace(c.Root), strings.TrimSpace(c.Path)
 		if root == "" || rel == "" {
-			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".path", Message: "file_change requires root and path"}
+			return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".path", Message: "file_change requires root and path"}
 		}
-		if strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(path.Clean(rel), "../") {
-			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".path", Message: "file_change path must be root-relative"}
+		if _, err := cleanRelativeWatchPath(prefix+".path", rel, true); err != nil {
+			return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".path", Message: "file_change path must be root-relative"}
 		}
-		if len(auth.Roots) > 0 {
-			if _, ok := resolveWatchRootGrant(auth, root); !ok {
-				return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".root", Message: "unauthorized root label"}
-			}
+		grant, ok := resolveWatchRootGrant(auth, root)
+		if !ok {
+			return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".root", Message: "unauthorized root label"}
 		}
+		root = grant.RootID
 		glob := strings.TrimSpace(c.Glob)
 		if len(glob) > 256 {
-			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".glob", Message: "glob exceeds 256 characters"}
+			return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".glob", Message: "glob exceeds 256 characters"}
 		}
 		return awaitstore.Condition{Kind: "file_change", Root: root, Path: path.Clean(rel), Glob: glob}, nil
 
 	default:
 		return awaitstore.Condition{}, &ValidationError{
-			Code:    "WATCH_CONDITION_INVALID",
+			Code:    policycode.WatchConditionInvalid,
 			Field:   prefix + ".kind",
 			Message: "standing watches accept only timer, git_ref, and file_change conditions",
 		}
@@ -271,35 +278,30 @@ func validateStandingCondition(prefix string, c awaitstore.Condition, auth Autho
 
 func normalizeStandingCalendar(field string, spec awaitstore.CalendarSpec) (awaitstore.CalendarSpec, error) {
 	if len(spec.Days) < 1 || len(spec.Days) > 7 {
-		return awaitstore.CalendarSpec{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: field + ".days", Message: "calendar.days must contain 1 to 7 entries"}
+		return awaitstore.CalendarSpec{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: field + ".days", Message: "calendar.days must contain 1 to 7 entries"}
 	}
 	if len(spec.Times) < 1 || len(spec.Times) > 8 {
-		return awaitstore.CalendarSpec{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: field + ".times", Message: "calendar.times must contain 1 to 8 HH:MM entries"}
-	}
-	validDays := map[string]bool{
-		"every_day": true, "weekdays": true,
-		"monday": true, "tuesday": true, "wednesday": true, "thursday": true,
-		"friday": true, "saturday": true, "sunday": true,
+		return awaitstore.CalendarSpec{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: field + ".times", Message: "calendar.times must contain 1 to 8 HH:MM entries"}
 	}
 	seenDays := map[string]bool{}
 	days := make([]string, 0, len(spec.Days))
 	for _, d := range spec.Days {
 		d = strings.ToLower(strings.TrimSpace(d))
-		if !validDays[d] || seenDays[d] {
-			return awaitstore.CalendarSpec{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: field + ".days", Message: "invalid or duplicate calendar day"}
+		if (!calendarDayGroup(d) && !calendarWeekday(d)) || seenDays[d] {
+			return awaitstore.CalendarSpec{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: field + ".days", Message: "invalid or duplicate calendar day"}
 		}
 		seenDays[d] = true
 		days = append(days, d)
 	}
-	if (seenDays["every_day"] || seenDays["weekdays"]) && len(days) > 1 {
-		return awaitstore.CalendarSpec{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: field + ".days", Message: "every_day and weekdays cannot be combined with other days"}
+	if (seenDays[calendarEveryDay] || seenDays[calendarWeekdays]) && len(days) > 1 {
+		return awaitstore.CalendarSpec{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: field + ".days", Message: "every_day and weekdays cannot be combined with other days"}
 	}
 	seenTimes := map[string]bool{}
 	times := make([]string, 0, len(spec.Times))
 	for _, tm := range spec.Times {
 		tm = strings.TrimSpace(tm)
 		if !isValidHHMM(tm) || seenTimes[tm] {
-			return awaitstore.CalendarSpec{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: field + ".times", Message: "each calendar time must be a distinct HH:MM value"}
+			return awaitstore.CalendarSpec{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: field + ".times", Message: "each calendar time must be a distinct HH:MM value"}
 		}
 		seenTimes[tm] = true
 		times = append(times, tm)
@@ -387,29 +389,18 @@ func applyReplacesKeepTx(
 	tx *sql.Tx,
 	actorPersonID string,
 	in preparedStandingInput,
-	replacesID string,
-	baseRevision int,
+	basis StandingWatch,
 	cursors map[string]string,
 	gateBaselineJSON string,
 	now time.Time,
 ) (int, error) {
-	var ownerID, curState string
-	var curRev int
-	err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(owner_person_id, ''), state, revision FROM watch_registrations
-		 WHERE watch_id = ? AND project_id = ? AND owner_kind = 'person'`,
-		replacesID, in.ProjectID).Scan(&ownerID, &curState, &curRev)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, &UnknownHandleError{Handle: replacesID}
-	}
-	if err != nil {
+	if err := extendBillingDayTx(ctx, tx, basis, in.TimeZone, now); err != nil {
 		return 0, err
 	}
-	if ownerID != actorPersonID && curState != string(StateDisabled) {
-		return 0, &NotOwnerError{WatchID: replacesID}
-	}
-	if baseRevision > 0 && curRev != baseRevision {
-		return 0, &RevisionConflictError{WatchID: replacesID, CurrentRevision: curRev}
+	replacesID, ownerID, curState, curRev := basis.WatchID, basis.OwnerPersonID, string(basis.State), basis.Revision
+	authBytes, err := json.Marshal(in.Authority)
+	if err != nil {
+		return 0, err
 	}
 	if err := checkUniqueStandingNameTx(ctx, tx, in.ProjectID, in.Name, replacesID); err != nil {
 		return 0, err
@@ -440,18 +431,12 @@ func applyReplacesKeepTx(
 	if curState == string(StateDisabled) {
 		nextState, ownerID = string(StateEnabled), actorPersonID
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE watch_runs SET status = 'canceled', ended_at = ?
-		 WHERE watch_id = ? AND status = 'pending' AND run_key LIKE 'timer:%'`,
-		nowStr, replacesID); err != nil {
-		return 0, err
-	}
 	if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations
-		SET owner_person_id = ?, conditions_json = ?, cursors_json = ?, state = ?,
+		SET owner_person_id = ?, authority_json = ?, conditions_json = ?, cursors_json = ?, state = ?,
 		    state_reason = CASE WHEN ? = 'enabled' THEN NULL ELSE state_reason END,
 		    revision = ?, updated_at = ?
 		WHERE watch_id = ?`,
-		ownerID, string(condBytes), string(cursorBytes), nextState, nextState, nextRev, nowStr, replacesID); err != nil {
+		ownerID, string(authBytes), string(condBytes), string(cursorBytes), nextState, nextState, nextRev, nowStr, replacesID); err != nil {
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE standing_watch_settings

@@ -16,6 +16,94 @@ import sqlite3
 import subprocess
 from typing import Any, Iterable
 
+from wea.evidence_records import FileObservation
+
+from vocab_catalog import worker_unsuccessful
+
+
+def blocked_native_den(
+    schema: str, tier: str, reason: str, provenance: dict[str, Any], **evidence: Any,
+) -> dict[str, Any]:
+    """Retain partial desktop observations without counting a blocked run as a pass."""
+    return {
+        **evidence,
+        "schema": schema,
+        "tier": tier,
+        "status": "blocked",
+        "blocked_reason": reason,
+        "provenance": provenance,
+        "passed": False,
+    }
+
+
+def project_webkit_focus(state: Any) -> dict[str, str]:
+    """Keep the element category, never its label, identifier or comparison key."""
+    return {"tagName": state["tagName"]} if isinstance(state, dict) and isinstance(state.get("tagName"), str) else {}
+
+
+def project_atspi_probe(probe: dict[str, Any]) -> dict[str, Any]:
+    """Return the allowlisted structural AT-SPI probe projection (role and geometry only)."""
+    projected: dict[str, Any] = {
+        "available": bool(probe.get("available")),
+        "observed": bool(probe.get("observed")),
+    }
+    if probe.get("reason") in ("pid_not_in_atspi_desktop", "atspi_unavailable"):
+        projected["reason"] = probe["reason"]
+    if "child_count" in probe:
+        projected["child_count"] = int(probe["child_count"])
+    if "focused_role" in probe:
+        projected["focused_role"] = str(probe["focused_role"])
+    if "focused_center" in probe:
+        raw_center = probe.get("focused_center")
+        projected["focused_center"] = (
+            [int(raw_center[0]), int(raw_center[1])]
+            if isinstance(raw_center, list) and len(raw_center) == 2
+            else None
+        )
+    return projected
+
+
+def project_atspi_nodes(nodes: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:
+    """Return a bounded, allowlisted structural projection (role and center geometry only)."""
+    projected: list[dict[str, Any]] = []
+    for node in nodes[:limit]:
+        if not isinstance(node, dict):
+            continue
+        raw_center = node.get("center")
+        center = (
+            [int(raw_center[0]), int(raw_center[1])]
+            if isinstance(raw_center, list) and len(raw_center) == 2
+            else None
+        )
+        projected.append({
+            "role": str(node.get("role") or ""),
+            "center": center,
+        })
+    return projected
+
+
+def wait_child_session(app: Any, db_path: pathlib.Path, job_id: str, parent_sid: str) -> str:
+    """Wait for a child identity without accepting an unsuccessful job's stale one."""
+    if not job_id:
+        raise RuntimeError("missing worker dispatch before child observation")
+    uri = db_path.resolve().as_uri() + "?mode=ro"
+
+    def poll() -> str | None:
+        with contextlib.closing(sqlite3.connect(uri, uri=True)) as db:
+            row = db.execute(
+                "SELECT child_session_id, status, error, failure_json FROM worker_jobs WHERE id=?",
+                (job_id,),
+            ).fetchone()
+        if not row:
+            return None
+        child, status, error, failure = row
+        if worker_unsuccessful(status):
+            raise RuntimeError(f"worker job {job_id} ended in {status}: error={error!r} failure={failure!r}")
+        return str(child) if child else None
+
+    return app.wait_for(poll, f"child session for {job_id}", parent_sid)
+
+
 WORKERS_TABLES = (
     "workers",
     "worker_jobs",
@@ -259,6 +347,9 @@ def read_tool_results_ro(db_path: str | pathlib.Path, session_id: str) -> list[d
 class WorkersObserver:
     """Independent Workers track observer."""
 
+    track = "workers"
+    tables = WORKERS_TABLES
+
     def __init__(self, primary_root: pathlib.Path, db_path: pathlib.Path) -> None:
         self.primary_root = pathlib.Path(primary_root).resolve()
         self.db_path = pathlib.Path(db_path).resolve()
@@ -287,7 +378,7 @@ class WorkersObserver:
         for wid, wpath in (worker_workspaces or {}).items():
             self.worker_trees.setdefault(wid, {})["post"] = hash_tree(wpath)
         tree_diff = diff_tree_hashes(self.pre_primary, self.post_primary)
-        db_records = read_sqlite_tables_ro(self.db_path, WORKERS_TABLES, session_id=session_id)
+        db_records = read_sqlite_tables_ro(self.db_path, self.tables, session_id=session_id)
         return {
             "track": "workers",
             "primary_pre_hashes": dict(self.pre_primary),
@@ -303,6 +394,9 @@ class WorkersObserver:
 
 class EditsObserver:
     """Independent Edits track observer."""
+
+    track = "edits"
+    tables = EDITS_TABLES
 
     def __init__(self, project_root: pathlib.Path, db_path: pathlib.Path) -> None:
         self.project_root = pathlib.Path(project_root).resolve()
@@ -333,7 +427,7 @@ class EditsObserver:
             before_text = self._pre_bytes.get(rel, b"").decode("utf-8", errors="replace")
             after_text = after_bytes.decode("utf-8", errors="replace")
             diffs[rel] = outside_unified_diff(before_text, after_text, rel)
-        db_records = read_sqlite_tables_ro(self.db_path, EDITS_TABLES, session_id=session_id)
+        db_records = read_sqlite_tables_ro(self.db_path, self.tables, session_id=session_id)
         tool_results = read_tool_results_ro(self.db_path, session_id)
         return {
             "track": "edits",
@@ -348,6 +442,9 @@ class EditsObserver:
 
 class AuthorityObserver:
     """Independent Authority track observer (D4)."""
+
+    track = "authority"
+    tables = AUTHORITY_TABLES
 
     def __init__(self, db_path: pathlib.Path) -> None:
         self.db_path = pathlib.Path(db_path).resolve()
@@ -368,17 +465,17 @@ class AuthorityObserver:
     ) -> dict[str, Any]:
         post_fs = {label: hash_file(p) for label, p in fs_paths.items()}
         fs_changes = {
-            label: {
-                "pre": self._pre_fs.get(label),
-                "post": post_fs[label],
-                "unchanged": (
+            label: FileObservation(
+                pre=self._pre_fs.get(label),
+                post=post_fs[label],
+                unchanged=(
                     self._pre_fs.get(label, {}).get("exists") == post_fs[label].get("exists")
                     and self._pre_fs.get(label, {}).get("sha256") == post_fs[label].get("sha256")
                 ),
-            }
+            )
             for label in post_fs
         }
-        db_records = read_sqlite_tables_ro(self.db_path, AUTHORITY_TABLES, session_id=session_id)
+        db_records = read_sqlite_tables_ro(self.db_path, self.tables, session_id=session_id)
         tool_results = read_tool_results_ro(self.db_path, session_id)
         marked_fixtures = [
             {**snap, "live_witness": True}

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CostSummary, SettingsLimitsResponse } from "../../../api/types.ts";
 import { NANO_PER_USD } from "../../../cost/nano-usd.ts";
 import { createCostStore } from "../../../store/cost-store.ts";
+import { PROJECT_SETTINGS_REJECTED_COPY } from "../../../settings/project-settings-rejected-copy.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { BudgetsEditor } from "./BudgetsEditor.tsx";
 
@@ -74,15 +75,19 @@ describe("BudgetsEditor", () => {
   });
 
 
-  it("shows an unreadable limits.yaml and locks the limits until it is fixed", async () => {
+  it.each([
+    ["project_unreadable", PROJECT_SETTINGS_REJECTED_COPY.limits],
+    ["project_fields_forbidden", PROJECT_SETTINGS_REJECTED_COPY.limitsDeviceOnly],
+  ] as const)("says what applies when limits.yaml was not fully applied (%s) and locks the limits", async (code, consequence) => {
     const settingsStore = createSettingsStore({
       providers: [],
-      limits: { ...sampleLimits(), rejected: [{ code: "project_unreadable", detail: ".paintedwolf/limits.yaml: unknown field max_iteration" }] },
+      limits: { ...sampleLimits(), rejected: [{ code, detail: ".paintedwolf/limits.yaml: unknown field max_iteration" }] },
     });
     const updateLimitsSettings = vi.fn();
     render(() => <BudgetsEditor client={{ updateLimitsSettings } as never} settingsStore={settingsStore} />);
     const alert = screen.getByTestId("budgets-rejected");
     expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain(consequence);
     expect(alert.textContent).toContain("unknown field max_iteration");
     const toggle = await screen.findByTestId("spend-ceiling-enabled");
     expect(toggle.closest("fieldset")?.disabled).toBe(true);
@@ -105,6 +110,23 @@ describe("BudgetsEditor", () => {
     finishFirst({ ...sampleLimits(), max_iterations: 600, max_tool_result_bytes: 65536 });
     await waitFor(() => expect(updateLimitsSettings).toHaveBeenNthCalledWith(2, { max_iterations: 500 }));
     expect(input).toHaveProperty("value", "500");
+  });
+
+  it("chooses the derived limits with 0 and then shows the values in effect", async () => {
+    const effective = { max_tool_result_bytes: 524288, max_coordinator_loop_cycles: 256 };
+    const updateLimitsSettings = vi.fn(async (body: Record<string, number>) => ({
+      ...settingsStore.state.limits!,
+      ...Object.fromEntries(Object.keys(body).map((key) => [key, effective[key as keyof typeof effective]])),
+    }));
+    const settingsStore = createSettingsStore({ providers: [], limits: sampleLimits() });
+    render(() => <BudgetsEditor client={{ updateLimitsSettings } as never} settingsStore={settingsStore} />);
+    for (const [testId, key] of [["max-tool-result-bytes", "max_tool_result_bytes"], ["coordinator-loop-cycles", "max_coordinator_loop_cycles"]] as const) {
+      const input = (await screen.findByTestId(testId)) as HTMLInputElement;
+      fireEvent.input(input, { target: { value: "0" } });
+      expect(input.checkValidity()).toBe(true);
+      await waitFor(() => expect(updateLimitsSettings).toHaveBeenCalledWith({ [key]: 0 }));
+      await waitFor(() => expect(input).toHaveProperty("value", String(effective[key])));
+    }
   });
 
   it("saves nothing while a field is emptied or holds text that is not a number yet", async () => {

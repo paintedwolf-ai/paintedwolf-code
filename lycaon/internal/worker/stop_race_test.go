@@ -17,7 +17,7 @@ func TestWorkerEnqueueRejectedBySessionStopAdmission(t *testing.T) {
 	queue.SetSessionAdmission(func(context.Context, string, func() error) error {
 		return lifecycle.ErrStopping
 	})
-	_, err := queue.Enqueue(t.Context(), api.WorkerTask{
+	_, err := queue.Enqueue(t.Context(), api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent",
@@ -79,7 +79,7 @@ func TestPollerDoesNotExecuteJobCanceledBetweenClaimAndRegistration(t *testing.T
 	executor := &countingStartExecutor{}
 	poller := NewLocalWorkerPoller(queue, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	base.SetRunningCancel(poller.Abort)
-	id, err := base.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+	id, err := base.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent",
@@ -107,7 +107,7 @@ func TestPollerAbortWaitsForExecutionExit(t *testing.T) {
 	}
 	poller := NewLocalWorkerPoller(queue, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	queue.SetRunningCancel(poller.Abort)
-	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
@@ -141,7 +141,7 @@ func TestPollerAbortHonorsCallerCancellation(t *testing.T) {
 		started: make(chan struct{}), canceled: make(chan struct{}), release: make(chan struct{}),
 	}
 	poller := NewLocalWorkerPoller(queue, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,

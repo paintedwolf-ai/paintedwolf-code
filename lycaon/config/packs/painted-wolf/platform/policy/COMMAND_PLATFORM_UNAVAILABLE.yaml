@@ -3,9 +3,8 @@ id: COMMAND_PLATFORM_UNAVAILABLE
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_PLATFORM_UNAVAILABLE"
 effect: block

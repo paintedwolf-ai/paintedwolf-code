@@ -1,0 +1,9 @@
+# RevisionPinEncoding: stored in invocation_program_revision_pin_segments.encoding.
+name: RevisionPinEncoding
+go_package: lycaon/internal/invocation
+go_untyped: true
+go_const_prefix: revisionPin
+description: How a revision pin segment is encoded.
+values:
+  - id: "gzip-json-v1"
+    go: Encoding

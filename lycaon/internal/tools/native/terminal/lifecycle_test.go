@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -24,7 +25,7 @@ func TestLifecycleRejectionRetainsProcessKindAndCapacity(t *testing.T) {
 		{capacity, "TERMINAL_CAP_REACHED", "cap_reached"},
 	} {
 		reject := toolrejection.AsToolReject(mapTerminalLifecycleReject(tc.err, "fixture-id"))
-		if reject == nil || reject.Code != tc.code || reject.Data["terminal_failure"] != tc.reason || reject.Data["terminal_not_pty"] != errors.Is(tc.err, bgprocess.ErrNotPTY) || reject.Data["id"] != "fixture-id" {
+		if reject == nil || reject.Code.String() != tc.code || reject.Data["terminal_failure"] != tc.reason || reject.Data["terminal_not_pty"] != errors.Is(tc.err, bgprocess.ErrNotPTY) || reject.Data["id"] != "fixture-id" {
 			t.Fatalf("lifecycle observation for %v: %+v", tc.err, reject)
 		}
 		if errors.Is(tc.err, capacity) && (reject.Data["background_limit"] != capacity.Limit || !reflect.DeepEqual(reject.Data["live_terminal_ids"], capacity.TerminalIDs) || !reflect.DeepEqual(reject.Data["live_command_handles"], capacity.CommandHandles)) {
@@ -38,7 +39,7 @@ func TestLifecycleRejectionRetainsProcessKindAndCapacity(t *testing.T) {
 func TestLifecycleRejectionMapsMissingPTYBackend(t *testing.T) {
 	err := fmt.Errorf("start: %w", lycexec.ErrPTYUnsupported)
 	reject := toolrejection.AsToolReject(mapTerminalLifecycleReject(err, "fixture-id"))
-	if reject == nil || reject.Code != "TERMINAL_UNSUPPORTED" || reject.Data["reason"] != "pty_unsupported" {
+	if reject == nil || reject.Code != policycode.TerminalUnsupported || reject.Data["reason"] != "pty_unsupported" {
 		t.Fatalf("missing PTY backend: %+v", reject)
 	}
 }

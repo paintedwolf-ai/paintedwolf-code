@@ -21,7 +21,7 @@ import (
 func HitsOfKind(resp wire.SearchResponse, kind string) []wire.SearchHit {
 	var out []wire.SearchHit
 	for _, hit := range resp.Hits {
-		if hit.HitKind == kind {
+		if string(hit.HitKind) == kind {
 			out = append(out, hit)
 		}
 	}

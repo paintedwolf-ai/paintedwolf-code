@@ -4,7 +4,7 @@ import tempfile
 import time
 
 from ..app import InstalledApp
-from ..conversation_gui import _wait_session_idle
+from ..profile_observer import wait_session_idle
 from ..desktop_ui import interactive_window
 from ..desktop_git_transport import _installed_git_binary, _seed_bare_repo, _thin_git_env
 from ..git_credentials.review import choose_review, pending_review, program_receipt
@@ -45,7 +45,7 @@ def settled_operation(turn, provider, fixture, name, arguments, evidence):
     else:
         raise CaseUnavailable("installed fixture did not settle its " + name + " invocation")
     row = results[0]
-    idle, _ = _wait_session_idle(turn.app, turn.observations["project_id"], turn.session_id)
+    idle, _ = wait_session_idle(turn.app, turn.observations["project_id"], turn.session_id)
     if name == "command":
         program = program_receipt(turn, call_id, fixture.ref)
         evidence["program"] = program

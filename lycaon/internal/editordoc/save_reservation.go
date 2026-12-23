@@ -49,7 +49,7 @@ func (c savePublisher) resumeSave(ctx context.Context, p *project.Project, repla
 	if err := checkWorkspace(p, replay.document); err != nil {
 		return nil, err
 	}
-	if replay.mutation.Status == "complete" {
+	if replay.mutation.Status == MutationComplete {
 		return s.mutationResponse(ctx, replay.document, replay.mutation)
 	}
 	release, err := s.reserveDocumentSource(ctx, p, replay.document)
@@ -101,7 +101,7 @@ func (c savePublisher) settleRejectedReservation(ctx context.Context, d *Documen
 		FileID: d.FileID, RootID: d.RootID, Path: d.Path, ClientID: actor.ClientID,
 		InputDigest: saveInputDigest(d.ID, d.ProjectID, actor, d.Revision), DraftRevision: d.Revision,
 		ExpectedSHA256: d.BaseSHA256, Encoding: d.Encoding, EOL: d.EOL,
-		Status: "failed", Error: cause.Error(), SessionID: actor.SessionID, Turn: actor.Turn,
+		Status: MutationFailed, Error: cause.Error(), SessionID: actor.SessionID, Turn: actor.Turn,
 		Origin: actor.Origin, PersonID: actor.PersonID, CreatedAt: now, UpdatedAt: now}
 	if err := s.store.InsertMutation(ctx, mutation); err != nil {
 		return fmt.Errorf("preserve save rejection: %w", err)

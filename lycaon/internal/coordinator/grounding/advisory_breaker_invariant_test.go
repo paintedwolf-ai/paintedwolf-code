@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -41,7 +42,7 @@ func TestAdvisoryModesNeverRefuseAndFailedOutcomesCountedInvariant(t *testing.T)
 				Traced:        false,
 				HostAssembled: true,
 				RetryCount:    2,
-				HintCode:      guidance.InvestCitationUnverifiableCode,
+				HintCode:      policycode.InvestCitationUnverifiable.String(),
 				Checks: []api.CitationGroundingCheck{{
 					ID:     "citations",
 					Status: api.CitationGroundingCheckStatusFailed,
@@ -88,7 +89,7 @@ func TestAdvisoryModesNeverRefuseAndFailedOutcomesCountedInvariant(t *testing.T)
 			testutil.FailErr(t, "Create session", err)
 
 			cfg := grounding.DefaultGroundingConfig()
-			cfg.CircuitBreaker.EscalateMode = mc.mode
+			cfg.CircuitBreaker.EscalateMode = grounding.EscalateMode(mc.mode)
 			cfg.CircuitBreaker.MaxConsecutiveUngrounded = 2
 			cfg.CircuitBreaker.MaxUngroundedWarnings = 3
 			coord := NewAmbientGroundingCoordinator(nil, nil, cfg, nil, host)

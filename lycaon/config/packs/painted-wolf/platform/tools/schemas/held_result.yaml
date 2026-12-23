@@ -1,4 +1,5 @@
 description: Read a held call by its handle, running or settled with its original outcome, codes, and result. wait_ms waits up to 30 s for a running call.
+path_arguments: []
 schema:
   type: object
   properties:

@@ -24,7 +24,7 @@ class InstalledProviderOnboardingTests(unittest.TestCase):
                 turn.submit.side_effect = lambda: provider.observations.extend([completed] if fresh else [])
                 turn.wait.return_value = [{'tool': 'command', 'outcome': outcome, 'tool_call_id': 'invocation'}]
                 stack.enter_context(patch.object(driver, 'GuiToolTurn')).return_value.open_project.return_value = turn
-                stack.enter_context(patch.object(driver, '_wait_session_idle', return_value=(idle, 'idle')))
+                stack.enter_context(patch.object(driver, 'wait_session_idle', return_value=(idle, 'idle')))
                 stack.enter_context(patch.object(driver, 'sessions_for_project', return_value=[
                     {'id': 'session', 'provider_id': selected, 'model': driver.MODEL}]))
                 if not ok:

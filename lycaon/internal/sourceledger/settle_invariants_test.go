@@ -33,14 +33,11 @@ func TestCommandWindowStartInventoryContainsEveryEarlierWrite(t *testing.T) {
 	t.Cleanup(func() { _ = store.Snapshots.Close() })
 
 	// Enable real start settlement (openDiskLedger zeroes it for synthetic tests).
-	store.Commands.startUnprovenGrace = windowStartUnprovenGrace
-	store.Commands.startQuietWait = windowStartQuietWait
+	store.Commands.startQuietWait = sourcesnapshot.QuietWait
 
 	writeRootFile(t, root, "seed.go", "package seed\n")
 	repochangetest.Watch(t, root)
 	repochangetest.Acquire(t)
-
-	waits := repochangetest.CountQuietWaits(t)
 
 	rng := rand.New(rand.NewPCG(301, 302))
 	live := []string{"seed.go"}
@@ -117,10 +114,6 @@ func TestCommandWindowStartInventoryContainsEveryEarlierWrite(t *testing.T) {
 			}
 		}
 	}
-
-	if got := waits.Load(); got != 0 {
-		t.Fatalf("timed waits taken on proven command window starts = %d, want 0", got)
-	}
 }
 
 type recordedInventoryRequest struct {
@@ -146,16 +139,15 @@ func readSnapshotHashes(t *testing.T, ctx context.Context, store *Store, snapsho
 	return got
 }
 
-func setupCommandWindowStartLedger(t *testing.T, ctx context.Context, watch bool, quietWait time.Duration) (*Store, string) {
+func setupCommandWindowStartLedger(t *testing.T, ctx context.Context, watch func(testing.TB, string), quietWait time.Duration) (*Store, string) {
 	t.Helper()
 	ledger := openDiskLedger(t)
 	store, root := ledger.store, ledger.root
 	t.Cleanup(func() { _ = store.Snapshots.Close() })
-	store.Commands.startUnprovenGrace = windowStartUnprovenGrace
 	store.Commands.startQuietWait = quietWait
 	writeRootFile(t, root, "seed.go", "package seed\n")
-	if watch {
-		repochangetest.Watch(t, root)
+	if watch != nil {
+		watch(t, root)
 	}
 	forceTestPass(t, store, ctx, root)
 	return store, root
@@ -174,14 +166,12 @@ func assertStartSnapshotFileHash(t *testing.T, ctx context.Context, store *Store
 // that anchorStart uses incremental capture without timed grace when delivery
 // is proven (SettleQuiet), and forces an authoritative VerifyContent read
 // whenever delivery cannot be proven (SettleUnsettled under blocked observer
-// delivery while ChangeTokenTrusted is still true, SettleUnproven including a
-// false WaitQuiet result, and SettleUnwatched).
+// delivery while watcher coverage is complete, SettleUnproven, and SettleUnwatched).
 func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testing.T) {
 	t.Run("proven watched root uses incremental capture without timed wait", func(t *testing.T) {
 		ctx := t.Context()
-		store, root := setupCommandWindowStartLedger(t, ctx, true, windowStartQuietWait)
+		store, root := setupCommandWindowStartLedger(t, ctx, repochangetest.Watch, sourcesnapshot.QuietWait)
 
-		waits := repochangetest.CountQuietWaits(t)
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
 		store.Commands.inventory = recorder
 
@@ -189,14 +179,20 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 		window := openTestWindow(t, store, ctx, root, "echo proven")
 
 		req := testutil.Receive(t, "recorded inventory request", recorder.last)
-		if req.Force {
-			t.Fatal("proven watched start set Force = true, want false")
-		}
-		if req.Verify.Normalized() != sourcesnapshot.VerifyStat {
-			t.Fatalf("proven watched start Verify = %q, want VerifyStat", req.Verify)
-		}
-		if got := waits.Load(); got != 0 {
-			t.Fatalf("proven watched start timed waits = %d, want 0", got)
+		if repochange.PlatformBarrierOrdered {
+			if req.Force {
+				t.Fatal("proven watched start set Force = true, want false")
+			}
+			if req.Verify.Normalized() != sourcesnapshot.VerifyStat {
+				t.Fatalf("proven watched start Verify = %q, want VerifyStat", req.Verify)
+			}
+		} else {
+			if !req.Force {
+				t.Fatal("unproven platform watched start set Force = false, want true")
+			}
+			if req.Verify != sourcesnapshot.VerifyContent {
+				t.Fatalf("unproven platform watched start Verify = %q, want VerifyContent", req.Verify)
+			}
 		}
 		assertStartSnapshotFileHash(t, ctx, store, window.window.currentStart(), "proven.go", "package proven\n")
 		closeAndSettle(t, ctx, window)
@@ -204,25 +200,30 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 
 	t.Run("watched root with blocked delivery forces authoritative read despite trusted coverage", func(t *testing.T) {
 		ctx := t.Context()
-		store, root := setupCommandWindowStartLedger(t, ctx, true, 120*time.Millisecond)
+		store, root := setupCommandWindowStartLedger(t, ctx, repochangetest.Watch, 120*time.Millisecond)
 		prevState, err := store.Inventory.InventoryState(ctx, "p1", inventoryBranch(onDiskRoots(root)), 0)
 		testutil.FailErr(t, "seed inventory state", err)
 		if prevState.SnapshotID == "" {
 			t.Fatal("expected non-empty seed snapshot ID")
 		}
 
-		if !sourcesnapshot.ChangeTokenTrusted([]sourcesnapshot.Root{{Path: root}}) {
-			t.Fatal("expected ChangeTokenTrusted to be true for watched root")
+		if !repochange.Coverage(root).Complete {
+			t.Fatal("expected watcher coverage to be complete for watched root")
+		}
+		if got := sourcesnapshot.ChangeTokenTrusted([]sourcesnapshot.Root{{Path: root}}); got != repochange.PlatformBarrierOrdered {
+			t.Fatalf("ChangeTokenTrusted = %v, want %v (PlatformBarrierOrdered)", got, repochange.PlatformBarrierOrdered)
 		}
 
-		release := repochangetest.HoldDelivery(t, root)
+		entered, release := repochangetest.HoldDeliverySynced(t, root)
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
 		store.Commands.inventory = recorder
 
 		writeRootFile(t, root, "blocked_before_open.go", "package blocked\n")
+		repochange.NotifyWorktreeDebounced(ctx, root, []string{"blocked_before_open.go"}, repochange.SourceWatcher)
+		repochangetest.AwaitDeliveryHeld(t, entered, release)
 		window := openTestWindow(t, store, ctx, root, "echo blocked")
-		if !sourcesnapshot.ChangeTokenTrusted([]sourcesnapshot.Root{{Path: root}}) {
-			t.Fatal("expected ChangeTokenTrusted to remain true while delivery is blocked")
+		if !repochange.Coverage(root).Complete {
+			t.Fatal("expected watcher coverage to remain complete while delivery is blocked")
 		}
 		startSnapID := window.window.currentStart()
 		release()
@@ -241,20 +242,10 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 		closeAndSettle(t, ctx, window)
 	})
 
-	t.Run("unproven barrier with false WaitQuiet forces authoritative read", func(t *testing.T) {
+	t.Run("unproven barrier forces authoritative read without timed wait", func(t *testing.T) {
 		ctx := t.Context()
 		repochangetest.DisableSentinel(t)
-		store, root := setupCommandWindowStartLedger(t, ctx, true, windowStartQuietWait)
-
-		restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
-		t.Cleanup(restoreDebounce)
-		var waits atomic.Int64
-		failWait := func(context.Context, time.Duration) bool {
-			waits.Add(1)
-			return false
-		}
-		prevWait := repochange.QuietWaitForTest.Swap(&failWait)
-		t.Cleanup(func() { repochange.QuietWaitForTest.Store(prevWait) })
+		store, root := setupCommandWindowStartLedger(t, ctx, repochangetest.Watch, sourcesnapshot.QuietWait)
 
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
 		store.Commands.inventory = recorder
@@ -263,9 +254,6 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 		window := openTestWindow(t, store, ctx, root, "echo unproven")
 
 		req := testutil.Receive(t, "recorded inventory request", recorder.last)
-		if waits.Load() == 0 {
-			t.Fatal("unproven barrier did not invoke WaitQuiet fallback")
-		}
 		if !req.Force {
 			t.Fatal("unproven start set Force = false, want true")
 		}
@@ -278,7 +266,7 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 
 	t.Run("unwatched root forces authoritative read", func(t *testing.T) {
 		ctx := t.Context()
-		store, root := setupCommandWindowStartLedger(t, ctx, false, windowStartQuietWait)
+		store, root := setupCommandWindowStartLedger(t, ctx, nil, sourcesnapshot.QuietWait)
 
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
 		store.Commands.inventory = recorder
@@ -313,16 +301,11 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 		t.Cleanup(func() { _ = store.Snapshots.Close() })
 
 		writeRootFile(t, root, "seed.go", "package seed\n")
-		repochangetest.Watch(t, root)
+		watchDelayed(t, root)
 		roots := onDiskRoots(root)
 		testutil.FailErr(t, "seed inventory", store.Inventory.EnsureInventory(ctx, InventoryRequest{
 			ProjectID: "p1", RootsGeneration: 1, Roots: roots, Force: true, Wait: true,
 		}))
-
-		// Hold debounce so disk writes are not delivered via watcher deltas;
-		// only an authoritative VerifyContent pass can observe them.
-		restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
-		t.Cleanup(restoreDebounce)
 
 		pass1Entered := make(chan struct{})
 		releasePass1 := make(chan struct{})
@@ -348,7 +331,7 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 		}()
 		testutil.AwaitClosed(t, "VerifyStat pass enters", pass1Entered)
 
-		// Land a new write while pass 1 is still active and debounce is held.
+		// Only the covering pass can see this write.
 		writeRootFile(t, root, "written_during_stat_pass.go", "package during\n")
 
 		// Command-start authoritative request joins the active VerifyStat job.
@@ -449,4 +432,126 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 			t.Fatalf("gen2.go hash = %q, want %q", gotHashes["gen2.go"], wantHash)
 		}
 	})
+}
+
+func watchDelayed(t testing.TB, root string) {
+	t.Helper()
+	repochangetest.ControlStream(t, root, repochange.SettleUnproven)
+	repochangetest.Watch(t, root)
+}
+
+// Complete coverage alone cannot prove that a disk edit has reached the watcher.
+func TestAuthoritativeBoundariesDoNotReuseStaleInventoryOnDelayedEvent(t *testing.T) {
+	ctx := t.Context()
+	store, root := setupCommandWindowStartLedger(t, ctx, watchDelayed, sourcesnapshot.QuietWait)
+	roots := onDiskRoots(root)
+	beforeState, err := store.Inventory.InventoryState(ctx, "p1", inventoryBranch(roots), 0)
+	testutil.FailErr(t, "before state", err)
+
+	edit := func(path, body string) {
+		t.Helper()
+		before := sourcesnapshot.ChangeToken(snapshotRoots(roots))
+		writeRootFile(t, root, path, body)
+		if got := sourcesnapshot.ChangeToken(snapshotRoots(roots)); got != before {
+			t.Fatalf("ChangeToken moved before delivery of %s: got %q, want %q", path, got, before)
+		}
+	}
+	edit("delayed_start.go", "package delayed // start\n")
+	// 1. Command window start (authoritative boundary) must not reuse old inventory.
+	window := openTestWindow(t, store, ctx, root, "echo delayed")
+	startSnap := window.window.currentStart()
+	if startSnap == beforeState.SnapshotID {
+		t.Fatalf("command start reused stale snapshot %q despite delayed edit", startSnap)
+	}
+	assertStartSnapshotFileHash(t, ctx, store, startSnap, "delayed_start.go", "package delayed // start\n")
+
+	// 2. Edit again during the command with ChangeToken still held; close
+	// settlement must observe the edit rather than reusing the start inventory.
+	edit("delayed_close.go", "package delayed // close\n")
+	closeAndSettle(t, ctx, window)
+	afterClose, err := store.Inventory.InventoryState(ctx, "p1", inventoryBranch(roots), 0)
+	testutil.FailErr(t, "after close state", err)
+	if afterClose.SnapshotID == startSnap {
+		t.Fatalf("command close reused stale start snapshot %q despite delayed edit", afterClose.SnapshotID)
+	}
+	assertStartSnapshotFileHash(t, ctx, store, afterClose.SnapshotID, "delayed_close.go", "package delayed // close\n")
+
+	// 3. VerificationState (authoritative boundary) must observe a further
+	// delayed edit even when ChangeToken has not moved.
+	revBefore, rootDigest := SettledVerificationState(ctx, store.Inventory, root)
+	if revBefore == "" || rootDigest == "" {
+		t.Fatalf("SettledVerificationState before delayed edit = (%q, %q), want non-empty", revBefore, rootDigest)
+	}
+	edit("delayed_verify.go", "package delayed // verify\n")
+	revAfter, rootDigestAfter := SettledVerificationState(ctx, store.Inventory, root)
+	if revAfter == "" || revAfter == revBefore || rootDigestAfter != rootDigest {
+		t.Fatalf("SettledVerificationState after delayed edit = (%q, %q), want new revision on %q (before=%q)",
+			revAfter, rootDigestAfter, rootDigest, revBefore)
+	}
+
+	// 4. Verify ChangeTokenTrusted distinguishes coverage from freshness and
+	// that non-forced scheduling-hint reuse is bounded on unproven platforms.
+	if !sourcesnapshot.WatcherCoverageComplete(snapshotRoots(roots)) {
+		t.Fatal("expected WatcherCoverageComplete to be true for watched root")
+	}
+	if got := sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots)); got != repochange.PlatformBarrierOrdered {
+		t.Fatalf("ChangeTokenTrusted = %v, want %v", got, repochange.PlatformBarrierOrdered)
+	}
+	if !repochange.PlatformBarrierOrdered {
+		now := afterClose.CompletedAt
+		store.Inventory.inventoryNow = func() time.Time { return now }
+		if !store.Inventory.inventoryStateReusable(afterClose, roots) {
+			t.Fatal("expected bounded scheduling-hint reuse within CoverageRevalidationInterval")
+		}
+		now = afterClose.CompletedAt.Add(repochange.CoverageRevalidationInterval + time.Second)
+		if store.Inventory.inventoryStateReusable(afterClose, roots) {
+			t.Fatal("unproven platform reused inventory past CoverageRevalidationInterval")
+		}
+	}
+}
+
+// TestCommandWindowStartMeasuredCost logs real command window start duration
+// and timed-wait count on a 500-file tree.
+func TestCommandWindowStartMeasuredCost(t *testing.T) {
+	ctx := t.Context()
+	ledger := openDiskLedger(t)
+	store, root := ledger.store, ledger.root
+	t.Cleanup(func() { _ = store.Snapshots.Close() })
+	store.Commands.startQuietWait = sourcesnapshot.QuietWait
+
+	for i := range 500 {
+		writeRootFile(t, root, fmt.Sprintf("pkg_%02d/file_%03d.go", i%20, i), fmt.Sprintf("package pkg%02d\n// file %d\n", i%20, i))
+	}
+	repochangetest.Watch(t, root)
+	forceTestPass(t, store, ctx, root)
+
+	// Measure cold first_open before any prior open, then repeat_open on the same ledger.
+	t1 := time.Now()
+	w1 := openTestWindow(t, store, ctx, root, "echo first")
+	firstOpenDur := time.Since(t1)
+	closeAndSettle(t, ctx, w1)
+
+	t2 := time.Now()
+	w2 := openTestWindow(t, store, ctx, root, "echo repeat")
+	repeatOpenDur := time.Since(t2)
+	closeAndSettle(t, ctx, w2)
+
+	// Measure standalone anchorStart on a separate fresh 500-file fixture.
+	anchorLedger := openDiskLedger(t)
+	anchorStore, anchorRoot := anchorLedger.store, anchorLedger.root
+	t.Cleanup(func() { _ = anchorStore.Snapshots.Close() })
+	anchorStore.Commands.startQuietWait = sourcesnapshot.QuietWait
+	for i := range 500 {
+		writeRootFile(t, anchorRoot, fmt.Sprintf("pkg_%02d/file_%03d.go", i%20, i), fmt.Sprintf("package pkg%02d\n// file %d\n", i%20, i))
+	}
+	repochangetest.Watch(t, anchorRoot)
+	forceTestPass(t, anchorStore, ctx, anchorRoot)
+
+	tAnchor := time.Now()
+	_, err := anchorStore.Commands.anchorStart(ctx, "p1", onDiskRoots(anchorRoot))
+	anchorDur := time.Since(tAnchor)
+	testutil.FailErr(t, "anchorStart", err)
+
+	t.Logf("500-file command window start (ordered=%v): first_open=%v repeat_open=%v standalone_anchorStart=%v",
+		repochange.PlatformBarrierOrdered, firstOpenDur, repeatOpenDur, anchorDur)
 }

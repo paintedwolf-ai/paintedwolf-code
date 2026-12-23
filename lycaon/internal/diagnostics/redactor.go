@@ -25,7 +25,7 @@ func NewRedactor() (*Redactor, error) {
 	if err != nil {
 		return nil, err
 	}
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	if err != nil {
 		return nil, fmt.Errorf("diagnostics secret matcher: %w", err)
 	}

@@ -278,6 +278,7 @@ func TestWorkerChangesReturnsLedgerRowsByRoot(t *testing.T) {
 	q := workertest.NewQueue(t, 1, "p1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	parent := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	jobID, err := q.EnqueueWithProjectID(t.Context(), "p1", wire.WorkerTask{
+		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ProjectID:       "p1",
@@ -476,8 +477,9 @@ func TestSourcePinsExcludeStructuralCheckpoints(t *testing.T) {
 
 func TestProjectSourcePresentationStopsAtDisplayedRevision(t *testing.T) {
 	ledger, ledgerDB, withLedger := contractfixture.TestSourceLedger(t)
-	srv := contractfixture.NewTestServer(t, withLedger)
+	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithPassiveSourceInventory)
 	p := contractfixture.CreateProjectForTest(t, srv, t.TempDir())
+	contractfixture.PrepareLedgerInventory(t, srv, ledger, p)
 	rootID := p.Roots[0].ID
 
 	for _, after := range []string{"first\n", "second\n"} {
@@ -487,15 +489,31 @@ func TestProjectSourcePresentationStopsAtDisplayedRevision(t *testing.T) {
 			Op:             wire.SourceChangeOpWrite, Origin: wire.SourceChangeOriginAgent,
 			After: []byte(after)}))
 	}
-	var effectID, fileID string
-	var ordinal int64
-	testutil.FailErr(t, "read first revision", ledgerDB.QueryRowContext(t.Context(), `
+	rows, err := ledgerDB.QueryContext(t.Context(), `
 		SELECT id, file_id, ordinal FROM source_effects
 		WHERE project_id = ? AND root_id = ? AND path = ?
-		ORDER BY ordinal ASC LIMIT 1
-	`, p.ID, rootID, "a.go").Scan(&effectID, &fileID, &ordinal))
+		ORDER BY ordinal ASC
+	`, p.ID, rootID, "a.go")
+	testutil.FailErr(t, "read recorded revisions", err)
+	defer func() { _ = rows.Close() }()
+	type recordedRevision struct {
+		effectID string
+		fileID   string
+		ordinal  int64
+	}
+	var revisions []recordedRevision
+	for rows.Next() {
+		var rev recordedRevision
+		testutil.FailErr(t, "scan recorded revision", rows.Scan(&rev.effectID, &rev.fileID, &rev.ordinal))
+		revisions = append(revisions, rev)
+	}
+	testutil.FailErr(t, "iterate recorded revisions", rows.Err())
+	if len(revisions) != 2 {
+		t.Fatalf("recorded revisions = %d, want 2", len(revisions))
+	}
+	first, second := revisions[0], revisions[1]
 	body, err := json.Marshal(wire.SourcePresentationCompletion{
-		FileID: fileID, EffectID: effectID, Ordinal: ordinal,
+		FileID: first.fileID, EffectID: first.effectID, Ordinal: first.ordinal,
 	})
 	testutil.FailErr(t, "encode presentation", err)
 	req := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/seen", bytes.NewReader(body))
@@ -508,9 +526,19 @@ func TestProjectSourcePresentationStopsAtDisplayedRevision(t *testing.T) {
 	testutil.FailErr(t, "count unpresented revisions", ledgerDB.QueryRowContext(t.Context(), `
 		SELECT count(*) FROM source_agent_presentations
 		WHERE project_id = ? AND file_id = ?
-	`, p.ID, fileID).Scan(&unpresented))
+	`, p.ID, first.fileID).Scan(&unpresented))
 	if unpresented != 1 {
 		t.Fatalf("unpresented revisions = %d want 1", unpresented)
+	}
+	var remainingEffectID string
+	var remainingOrdinal int64
+	testutil.FailErr(t, "read remaining unpresented revision", ledgerDB.QueryRowContext(t.Context(), `
+		SELECT effect_id, ordinal FROM source_agent_presentations
+		WHERE project_id = ? AND file_id = ?
+	`, p.ID, first.fileID).Scan(&remainingEffectID, &remainingOrdinal))
+	if remainingEffectID != second.effectID || remainingOrdinal != second.ordinal {
+		t.Fatalf("remaining unpresented revision = (%s, %d), want (%s, %d)",
+			remainingEffectID, remainingOrdinal, second.effectID, second.ordinal)
 	}
 }
 
@@ -520,6 +548,7 @@ func TestWorkerChangesRejectsUnknownWorker(t *testing.T) {
 	q := workertest.NewQueue(t, 1, "p1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	parent := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	_, err := q.EnqueueWithProjectID(t.Context(), "p1", wire.WorkerTask{
+		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ProjectID:       "p1",
@@ -544,6 +573,7 @@ func TestWorkerChangesWithoutRecordedEditsIsEmpty(t *testing.T) {
 	q := workertest.NewQueue(t, 1, "p1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	parent := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	jobID, err := q.EnqueueWithProjectID(t.Context(), "p1", wire.WorkerTask{
+		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ProjectID:       "p1",

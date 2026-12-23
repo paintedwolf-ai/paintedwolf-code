@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -217,10 +218,10 @@ func TestStaleRootSpellingsRefuseWithCurrentFolders(t *testing.T) {
 	if file, err := bound.Open(); err == nil {
 		file.Close()
 		t.Fatal("an effect under a removed root kept attachment authority")
-	} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tools.RootNotAttachedCode || reject.Data["root_status"] != "removed" {
+	} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.RootNotAttached || reject.Data["root_status"] != "removed" {
 		t.Fatalf("mid-program removal = %v", err)
 	}
-	if reject := tools.ValidateRootsCurrent(f.tc); reject == nil || reject.Code != tools.RootNotAttachedCode {
+	if reject := tools.ValidateRootsCurrent(f.tc); reject == nil || reject.Code != policycode.RootNotAttached {
 		t.Fatalf("launch under removed root = %v", reject)
 	}
 	// The next invocation is built from the current roots.
@@ -235,7 +236,7 @@ func TestStaleRootSpellingsRefuseWithCurrentFolders(t *testing.T) {
 	for _, spelling := range []string{filepath.Join(f.web.Path, "index.html"), f.web.Path} {
 		_, err := q.Bind(t.Context(), spelling, false)
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != tools.RootNotAttachedCode || reject.Data["root_label"] != "web" {
+		if reject == nil || reject.Code != policycode.RootNotAttached || reject.Data["root_label"] != "web" {
 			t.Fatalf("%s = %v", spelling, err)
 		}
 		if folders := reject.Data["attached_folders"].([]string); len(folders) != 2 || folders[0] != "@api (session folder)" || folders[1] != "@scratch" {
@@ -248,7 +249,7 @@ func TestStaleRootSpellingsRefuseWithCurrentFolders(t *testing.T) {
 		t.Fatal("a removed label resolved in ResolveRead")
 	}
 	stdout, stderr, result, err := run(t, q, "cd", f.web.Path)
-	if toolrejection.AsToolReject(err) == nil || result.StopCode != tools.RootNotAttachedCode || stdout != "" || stderr != "" {
+	if toolrejection.AsToolReject(err) == nil || result.StopCode.String() != policycode.RootNotAttached.String() || stdout != "" || stderr != "" {
 		t.Fatalf("cd into removed folder = %+v %v", result, err)
 	}
 }
@@ -266,11 +267,11 @@ func TestMovedAndRenamedRootsRefuseOldSpellings(t *testing.T) {
 	p, err := projectpaths.NewProgramPaths(t.Context(), nil, next, "")
 	testutil.FailErr(t, "bind after move", err)
 	_, err = p.Bind(t.Context(), filepath.Join(f.web.Path, "index.html"), false)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tools.RootNotAttachedCode || reject.Data["root_status"] != "moved" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.RootNotAttached || reject.Data["root_status"] != "moved" {
 		t.Fatalf("old path = %v", err)
 	}
 	_, err = projectpaths.ResolveRead(t.Context(), nil, next, "@web/index.html")
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tools.RootNotAttachedCode || reject.Data["current_label"] != "site" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.RootNotAttached || reject.Data["current_label"] != "site" {
 		t.Fatalf("old label = %v", err)
 	}
 	bound, err := p.Bind(t.Context(), filepath.Join(moved.Path, "index.html"), false)

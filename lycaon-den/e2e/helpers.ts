@@ -4,13 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import {
-  DEFAULT_CONTEXT_NAV_VISIBLE,
-  SETUP_REVISION,
-  type DenLayoutPrefs,
-  type DenOnboardingPrefs,
-  type ContextNavItemId,
-} from "../shared/app-state-types.ts";
+import { DEFAULT_CONTEXT_NAV_VISIBLE, SETUP_REVISION, type DenLayoutPrefs, type DenOnboardingPrefs } from "../shared/app-state-types.ts";
 import {
   APP_STATE_STORAGE_KEY,
   APP_STATE_STORAGE_SLICE_PREFIX,
@@ -39,6 +33,7 @@ import type {
   WorkflowListResponse,
   WorkflowRun,
 } from "../src/api/types.ts";
+import { type ContextNavItemId } from "../shared/shell-vocabulary.generated.ts";
 
 const tier = process.env.PLAYWRIGHT_E2E;
 const runWeb = tier === "web" || tier === "desktop";

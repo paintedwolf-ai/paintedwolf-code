@@ -1,5 +1,6 @@
 import { Match, Show, Switch } from "solid-js";
 import type { SessionIdleDisposition } from "../../api/types.ts";
+import { SESSION_IDLE_DISPOSITION } from "../../api/vocab.generated.ts";
 
 type Props = {
   /** Machine-derived session-idle disposition. */
@@ -18,12 +19,12 @@ type Props = {
 export function TurnOutcomeMarker(props: Props) {
   return (
     <Switch>
-      <Match when={props.disposition === "user_stopped"}>
+      <Match when={props.disposition === SESSION_IDLE_DISPOSITION.USER_STOPPED}>
         <p class="den-turn-outcome den-turn-outcome--stopped" data-testid="turn-stopped-marker">
           Stopped
         </p>
       </Match>
-      <Match when={props.disposition === "interrupted"}>
+      <Match when={props.disposition === SESSION_IDLE_DISPOSITION.INTERRUPTED}>
         <div
           class="den-turn-outcome den-turn-outcome--interrupted"
           data-testid="turn-interrupted-row"
@@ -67,7 +68,7 @@ export function TurnOutcomeMarker(props: Props) {
           </Show>
         </div>
       </Match>
-      <Match when={props.disposition === "turn_error"}>
+      <Match when={props.disposition === SESSION_IDLE_DISPOSITION.TURN_ERROR}>
         <div
           class="den-turn-outcome den-turn-outcome--error"
           role="alert"

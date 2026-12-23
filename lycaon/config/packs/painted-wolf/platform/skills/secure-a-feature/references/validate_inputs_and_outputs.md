@@ -1,0 +1,9 @@
+# Constrain input and choose the right output boundary
+
+1. Follow one untrusted value from its decoder to each distinct use in the change. Record the expected type, permitted range or vocabulary, size and units. Reject conflicting representations before the policy decision. Apply the project's documented normalization once and use the same value for authorization and execution.
+2. Budget the work after expansion. For archives, limit entry count, total expanded bytes and nesting. Extract into an isolated destination with traversal and link protections. Reject special entries unless the format explicitly needs them. Clean up partial output on rejection.
+3. Choose the interface that preserves the value as data. Bind query values and map requested fields or sort orders to known identifiers. Use argument arrays with explicit option boundaries where supported. For files, use the platform's rooted access facility so link changes cannot redirect a checked path.
+4. For user-selected outbound targets, prefer configured destination IDs. Otherwise enforce the allowed schemes, destinations and ports at connection time, including redirect hops. Avoid passing caller credentials on to a different origin. If enforcement belongs to an egress service, verify that this client actually uses it.
+5. Encode at the final rendering boundary. Use the framework's text binding for plain text. Where rich markup is intentional, use a maintained sanitizer with the permitted vocabulary. Check URL schemes separately from attribute encoding.
+
+Example — a preview accepts a display label and a document ID. Resolve the ID within the caller's workspace. Render the label as text. Verify a label containing punctuation survives a round trip, a missing ID produces no preview, and a too-large document stops before conversion.

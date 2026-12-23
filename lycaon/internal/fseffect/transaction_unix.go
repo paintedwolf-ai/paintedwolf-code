@@ -560,8 +560,8 @@ func platformChown(loc Location, uid, gid int) error {
 }
 
 // platformTimes sets times on a target reached without symlink traversal.
-func platformTimes(loc Location, access, modify *time.Time) error {
-	parent, err := openParent(loc, false, 0)
+func platformTimes(req TimesRequest) error {
+	parent, err := openParent(req.Location, false, 0)
 	if err != nil {
 		return err
 	}
@@ -569,13 +569,18 @@ func platformTimes(loc Location, access, modify *time.Time) error {
 	if err := refuseSymlinkTarget(parent); err != nil {
 		return err
 	}
+	if req.BeforeCommit != nil {
+		if err := req.BeforeCommit(targetAt{parent: parent}); err != nil {
+			return err
+		}
+	}
 	spec := func(t *time.Time) unix.Timespec {
 		if t == nil {
 			return unix.Timespec{Nsec: utimeOmit}
 		}
 		return unix.NsecToTimespec(t.UnixNano())
 	}
-	times := []unix.Timespec{spec(access), spec(modify)}
+	times := []unix.Timespec{spec(req.Access), spec(req.Modify)}
 	if err := unix.UtimesNanoAt(parent.fd, parent.name, times, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return &fs.PathError{Op: "timestamp effect target", Path: parent.name, Err: err}
 	}

@@ -2,8 +2,12 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
+	"go/types"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -13,6 +17,29 @@ import (
 var testDirs = []string{"internal", "cmd", "pkg", "test"}
 
 var testInfrastructure = []invariants.Invariant{{
+	Name:    "refusal-witnesses-use-source-identity",
+	Anchors: []invariants.Anchor{invariants.Decl("test/contract/internal/rejectinventory", "Witness")},
+	Check: func(r *invariants.Run) {
+		const inventory = "github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
+		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
+			if !f.Imports(inventory) {
+				continue
+			}
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				expr, ok := n.(*ast.BinaryExpr)
+				if !ok {
+					return true
+				}
+				for _, operand := range []ast.Expr{expr.X, expr.Y} {
+					if sel, ok := ast.Unparen(operand).(*ast.SelectorExpr); ok && sel.Sel.Name == "Line" {
+						r.ReportAt(sel.Pos(), "refusal fixture selects a source line; use its function and emission")
+					}
+				}
+				return true
+			})
+		}
+	},
+}, {
 	// Leak teardown and its ignore list are shared through one seam.
 	Name:    "goleak-through-testutil",
 	Anchors: []invariants.Anchor{invariants.Func("internal/testutil/resourceguard", "VerifyNoLeaks")},
@@ -609,15 +636,35 @@ var toolIngest = []invariants.Invariant{{
 }}
 
 var toolOutcomes = []invariants.Invariant{{
-	// Catalog tools report refusals through codes; the settled error or
-	// rejected outcome is derived from them, never stated.
 	Name:    "catalog-tools-state-no-uncoded-outcome",
-	Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "ToolResultOutcomeError"), invariants.Decl("pkg/api", "ToolResultOutcomeRejected")},
+	Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "ToolResultOutcome")},
 	Check: func(r *invariants.Run) {
-		targets := []invariants.Identity{
-			{Pkg: "github.com/lycaon/lycaon/pkg/api", Name: "ToolResultOutcomeError"},
-			{Pkg: "github.com/lycaon/lycaon/pkg/api", Name: "ToolResultOutcomeRejected"},
+		vocab, ok := invariants.Vocabularies(r.Corpus).ByName("ToolResultOutcome")
+		if !ok {
+			r.Fatalf("missing ToolResultOutcome vocabulary")
 		}
+		failed := vocab.Groups["unsuccessful"]
+		r.Expect(len(failed), "unsuccessful tool outcomes")
+		api := r.TypedPackage(vocab.GoPackage)
+		scope := api.Types.Scope()
+		outcome := scope.Lookup(vocab.Name)
+		if outcome == nil {
+			r.Fatalf("missing type %s", vocab.Name)
+		}
+		var targets []invariants.Identity
+		var resolved []string
+		for _, name := range scope.Names() {
+			value, ok := scope.Lookup(name).(*types.Const)
+			if !ok || !types.Identical(value.Type(), outcome.Type()) || value.Val().Kind() != constant.String {
+				continue
+			}
+			if id := constant.StringVal(value.Val()); failed[id] {
+				targets = append(targets, invariants.Identity{Pkg: api.Path, Name: name})
+				resolved = append(resolved, id)
+			}
+		}
+		r.Diff("unsuccessful tool outcomes", slices.Collect(maps.Keys(failed)), resolved)
+		// Tools publish refusal codes. The host derives the terminal outcome.
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, "states %s; return a coded refusal", ref.Object.Name)

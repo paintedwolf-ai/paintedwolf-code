@@ -795,7 +795,7 @@ class InstalledImageClipboardTests(unittest.TestCase):
             mock.patch.object(dc, "_dismiss_onboarding_if_present", return_value=[]),
             mock.patch.object(
                 dc, "_find_installed_composer",
-                side_effect=[CaseUnavailable("installed-app-composer-control-not-found"), ({"pid": 4242, "window_id": "0x123"}, composer)],
+                side_effect=[desktop_clipboard.ComposerNotFound("installed-app-composer-control-not-found"), ({"pid": 4242, "window_id": "0x123"}, composer)],
             ),
             mock.patch.object(dc.ProviderFixture, "gui", side_effect=_validated_gui) as mock_pf,
             mock.patch.object(dc.ProviderFixture, "__enter__", autospec=True, side_effect=lambda self: self),
@@ -991,7 +991,7 @@ class InstalledImageClipboardTests(unittest.TestCase):
                 return dc.execute_text_and_image_clipboard(dict(_TEST_BINDING), Path(tmp))
 
         self.assertEqual(_run_case([(proc_id, defunct_node), (proc_id, fresh_node)])["status"], "passed")
-        self.assertEqual(_run_case([(proc_id, defunct_node), CaseUnavailable("installed-app-composer-control-not-found")])["status"], "failed")
+        self.assertEqual(_run_case([(proc_id, defunct_node), desktop_clipboard.ComposerNotFound("installed-app-composer-control-not-found")])["status"], "failed")
         self.assertEqual(_run_case([(proc_id, defunct_node), (proc_id, still_broken)])["status"], "failed")
 
         # Arm64 stale AT-SPI errors (domain or message) return None/"" instead of CaseFailed and trigger live refresh.

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -193,7 +194,7 @@ func (v *Variables) Export(ctx context.Context, name string) error {
 		if val, ok := v.secretLookup(name); ok {
 			current = variable{value: val, set: true}
 		} else if err := v.SecretLoadError(); err != nil {
-			return &ExpansionError{Code: "SECRET_STORE_UNAVAILABLE", Expected: err.Error()}
+			return &ExpansionError{Code: policycode.SecretStoreUnavailable, Expected: err.Error()}
 		}
 	}
 	current.exported = true
@@ -419,7 +420,7 @@ func assignable(bounds catalogBounds, name, value string) error {
 	case !VariableName(name):
 		return invalidValue(toolcontract.SourceSpan{}, "a variable name")
 	case name == "PIPESTATUS":
-		return &ExpansionError{Code: codeSyntaxUnsupported, Expected: "read-only PIPESTATUS"}
+		return &ExpansionError{Code: policycode.CommandSyntaxUnsupported, Expected: "read-only PIPESTATUS"}
 	case strings.IndexByte(value, 0) >= 0:
 		return invalidValue(toolcontract.SourceSpan{}, "variable values without NUL bytes")
 	case int64(len(value)) > bounds.maximum["variable_value_bytes"]:

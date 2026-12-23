@@ -1,7 +1,7 @@
 """Plan channel-preserving updates through retained trust generations."""
 from __future__ import annotations
 
-from release_semver import compare, parse
+from release_semver import publication_channels, release_channels, compare, parse
 from update_keys import generation, validate_binding
 
 
@@ -49,15 +49,18 @@ def plan(candidate: dict, registry: dict, snapshots: list[dict], anchors: list[d
     feeds = {}
     for snapshot in snapshots:
         channel, number = snapshot["channel"], snapshot["generation"]
-        if channel not in ("stable", "preview") or (channel, number) in feeds:
+        if channel not in release_channels() or (channel, number) in feeds:
             raise ValueError("duplicate or invalid source feed")
         source = snapshot["manifest"]
         validate_binding(registry, source, number)
-        if channel == "stable" and parse(source["version"]).channel != "stable":
+        if channel not in publication_channels(parse(source["version"]).channel):
             raise ValueError("stable feed contains a prerelease")
         feeds[channel, number] = snapshot
-    preview = feeds.get(("preview", candidate["update_keys"]["signing_generation"]))
-    promotes_preview = preview is None or compare(parse(preview["manifest"]["version"]), target) <= 0
+    channels = [target.channel]
+    for secondary in release_channels()[target.channel]["also_publishes"]:
+        existing = feeds.get((secondary, candidate["update_keys"]["signing_generation"]))
+        if existing is None or compare(parse(existing["manifest"]["version"]), target) <= 0:
+            channels.append(secondary)
     cases = {}
     excluded = []
     sources = [("automatic_baseline", None, snapshot) for snapshot in anchors]
@@ -78,10 +81,9 @@ def plan(candidate: dict, registry: dict, snapshots: list[dict], anchors: list[d
                              "protocol": client_protocol(version),
                              "reason": "requires_manual_installation"})
             continue
-        channels = (("stable", "preview") if promotes_preview else ("stable",)) if target.channel == "stable" else ("preview",)
         for channel in channels:
             # Preview installations can originate from either published channel.
-            if channel == "stable" and source_channel == "preview":
+            if source_channel is not None and channel not in publication_channels(source_channel):
                 continue
             steps = route(source, candidate, registry, feeds, channel)
             key = (version, channel)

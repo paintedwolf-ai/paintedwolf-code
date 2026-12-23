@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/httpevidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // ErrStreamSealed is returned by SealedWriter once its StopLatch has tripped
@@ -82,17 +83,17 @@ const (
 	DecisionStop  DecisionKind = "stop"
 )
 
-// StopCode identifies a typed terminal host stop.
-type StopCode string
-
+// Reference place kinds: a published file, or one of the output streams.
 const (
-	StopEffectNotAllowed    StopCode = "COMMAND_EFFECT_NOT_ALLOWED"
-	StopRevisionConflict    StopCode = "COMMAND_REVISION_CONFLICT"
-	StopWorkLimitExceeded   StopCode = "PYTHON_WORK_LIMIT_EXCEEDED"
-	StopMemoryLimitExceeded StopCode = "PYTHON_MEMORY_LIMIT_EXCEEDED"
-	StopOutputLimitExceeded StopCode = "PYTHON_OUTPUT_LIMIT_EXCEEDED"
-	StopCancelled           StopCode = "PYTHON_CANCELLED"
+	ReferencePlaceFile   = "file"
+	ReferencePlaceStdout = "stdout"
+	ReferencePlaceStderr = "stderr"
 )
+
+// ReferencePlaceStreams returns the stream place kinds in report order.
+func ReferencePlaceStreams() []string {
+	return []string{ReferencePlaceStdout, ReferencePlaceStderr}
+}
 
 // ReferencePlace records the number of complete managed references in a finished output or published file.
 type ReferencePlace struct {
@@ -111,7 +112,7 @@ type TerminalStop struct {
 	Redirects                httpevidence.RedirectHops `json:"redirects,omitempty"`
 	RedirectSecretReferences []string                  `json:"redirect_secret_references,omitempty"`
 	SecretRequestPosition    string                    `json:"secret_request_position,omitempty"`
-	Code                     StopCode                  `json:"code"`
+	Code                     policycode.Code           `json:"code"`
 	Reason                   string                    `json:"reason,omitempty"`
 	OperationID              string                    `json:"operation_id,omitempty"`
 	LatchedAt                time.Time                 `json:"latched_at"`
@@ -144,9 +145,8 @@ type OperationObserver interface {
 // StopLatch atomically latches the first terminal host stop, seals all
 // registered guest output writers, and cancels guest execution.
 type StopLatch struct {
-	stopped atomic.Bool
 	mu      sync.Mutex
-	stop    *TerminalStop
+	stop    atomic.Pointer[TerminalStop]
 	cancel  context.CancelFunc
 	sealers []func()
 	now     func() time.Time
@@ -169,7 +169,7 @@ func waitGuestSleep(ctx context.Context, latch *StopLatch, duration time.Duratio
 	select {
 	case <-timer.C:
 	case <-ctx.Done():
-		latch.Trigger(TerminalStop{Code: StopCancelled, Reason: ctx.Err().Error()})
+		latch.Trigger(TerminalStop{Code: policycode.PythonCancelled, Reason: ctx.Err().Error()})
 	}
 }
 
@@ -180,7 +180,7 @@ func (l *StopLatch) RegisterSealer(fn func()) {
 		return
 	}
 	l.mu.Lock()
-	if l.stopped.Load() {
+	if l.Stopped() {
 		l.mu.Unlock()
 		fn()
 		return
@@ -193,16 +193,17 @@ func (l *StopLatch) RegisterSealer(fn func()) {
 // registered output streams, and cancels guest execution. Returns true only
 // for the first trigger.
 func (l *StopLatch) Trigger(stop TerminalStop) bool {
-	if !l.stopped.CompareAndSwap(false, true) {
+	l.mu.Lock()
+	if l.Stopped() {
+		l.mu.Unlock()
 		return false
 	}
-	l.mu.Lock()
 	if stop.LatchedAt.IsZero() && l.now != nil {
 		stop.LatchedAt = l.now().UTC()
 	}
-	copied := stop
-	l.stop = &copied
-	sealers := append([]func(){}, l.sealers...)
+	l.stop.Store(&stop)
+	sealers := l.sealers
+	l.sealers = nil
 	cancel := l.cancel
 	l.mu.Unlock()
 
@@ -217,17 +218,16 @@ func (l *StopLatch) Trigger(stop TerminalStop) bool {
 
 // Stopped reports whether a terminal stop has been latched.
 func (l *StopLatch) Stopped() bool {
-	return l.stopped.Load()
+	return l.stop.Load() != nil
 }
 
 // Stop returns a copy of the latched TerminalStop, or nil if not stopped.
 func (l *StopLatch) Stop() *TerminalStop {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.stop == nil {
+	stop := l.stop.Load()
+	if stop == nil {
 		return nil
 	}
-	copied := *l.stop
+	copied := *stop
 	return &copied
 }
 
@@ -323,7 +323,7 @@ func (w *SealedWriter) Write(p []byte) (int, error) {
 		w.mu.Unlock()
 		if latch != nil {
 			latch.Trigger(TerminalStop{
-				Code:   StopOutputLimitExceeded,
+				Code:   policycode.PythonOutputLimitExceeded,
 				Reason: ErrOutputLimitExceeded.Error(),
 			})
 		}

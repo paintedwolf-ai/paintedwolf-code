@@ -5,9 +5,13 @@ import (
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-const maxContinuationSources = 80
+const (
+	maxContinuationSources     = 80
+	maxRetainedRecordedSources = 16
+)
 
 func mergeContinuationSources(prior *messageview.Continuation, current []messageview.ContinuationSource) []messageview.ContinuationSource {
 	byID := make(map[string]messageview.ContinuationSource)
@@ -35,11 +39,22 @@ func mergeContinuationSources(prior *messageview.Continuation, current []message
 	}
 	selected := make(map[string]bool)
 	var out []messageview.ContinuationSource
+	// Retain the source that establishes the summary watermark until its
+	// page is evicted. Later references alone cannot establish coverage.
+	if prior != nil && prior.SummaryThroughOrd > 0 {
+		for _, row := range rows {
+			if row.Ord == prior.SummaryThroughOrd && len(row.SummaryPages) > 0 {
+				selected[row.MessageID] = true
+				out = append(out, row)
+				break
+			}
+		}
+	}
 	for _, row := range rows {
-		if row.HasRecordedDetail() {
+		if row.HasRecordedDetail() && !selected[row.MessageID] {
 			selected[row.MessageID] = true
 			out = append(out, row)
-			if len(out) == maxRecordedDetails {
+			if len(out) == maxRetainedRecordedSources {
 				break
 			}
 		}
@@ -47,7 +62,7 @@ func mergeContinuationSources(prior *messageview.Continuation, current []message
 	for _, allowRecall := range []bool{false, true} {
 		for i := len(rows) - 1; i >= 0 && len(out) < maxContinuationSources/2; i-- {
 			row := rows[i]
-			if (len(row.Handles) > 0 || row.Tool != "") && (row.Tool == "recall") == allowRecall && !selected[row.MessageID] {
+			if (len(row.Handles) > 0 || row.Tool != "") && (row.Tool == toolcontract.ToolRecall) == allowRecall && !selected[row.MessageID] {
 				selected[row.MessageID] = true
 				out = append(out, row)
 			}

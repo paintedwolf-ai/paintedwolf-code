@@ -48,7 +48,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	if int64(len(stages)) > f.e.limits["pipeline_stages"] {
 		return f.refuseLimit(s.SyntaxLocation, "pipeline_stages", int64(len(stages)))
 	}
-	run, err := f.beginRecorded(ctx, s.SyntaxLocation, "|")
+	run, err := f.beginRecorded(ctx, s.SyntaxLocation, toolcontract.ConstructPipeline)
 	if err != nil {
 		return err
 	}
@@ -173,7 +173,7 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 	f.state.pipeStatus = out.PipeStatuses
 	f.state.vars.SetPipeStatus(out.PipeStatuses)
 	aggregate := toolcontract.ProducerResult{
-		Status: out.Status, Terminal: toolcontract.ProducerCompleted, EffectCertainty: toolcontract.NoEffect,
+		Status: out.Status, Terminal: toolcontract.ProducerCompleted, EffectCertainty: toolcontract.EffectNone,
 		Complete: out.Complete, PublicationEligible: out.PublicationEligible, PublicationBasis: out.PublicationBasis,
 	}
 	if stop, ok := f.state.latch.Stop(); ok {
@@ -243,7 +243,7 @@ func (g *frame) stage(ctx context.Context, s commandsurface.Statement) stageResu
 	out := stageResult{err: err, redirects: redirects}
 	_, stopped := g.state.latch.Stop()
 	if last := g.state.last; last != nil && (stopped || last.Result.Status == g.state.control.Status()) {
-		out.executionID, out.result, out.cause, out.external = last.Identity.ExecutionID, last.Result, last.Diagnostic, last.Command == "external"
+		out.executionID, out.result, out.cause, out.external = last.Identity.ExecutionID, last.Result, last.Diagnostic, toolcontract.IsExternalLaunchForm(last.Command)
 		return out
 	}
 	out.executionID = uuid.NewString()
@@ -256,7 +256,7 @@ func (g *frame) stage(ctx context.Context, s commandsurface.Statement) stageResu
 
 func (r stageResult) incomplete() error {
 	t := r.result.Terminal
-	if r.err != nil || r.result.StopCode != "" || (t != toolcontract.ProducerCompleted && t != toolcontract.ProducerFailed) {
+	if r.err != nil || !r.result.StopCode.IsZero() || (t != toolcontract.ProducerCompleted && t != toolcontract.ProducerFailed) {
 		return errStageIncomplete
 	}
 	return nil

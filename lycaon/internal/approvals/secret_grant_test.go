@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -16,7 +15,7 @@ func TestSecretGrantWireProjectionHidesFingerprints(t *testing.T) {
 	expires := time.Now().UTC().Add(time.Hour)
 	rows := ApprovalGrants([]hitl.ApprovalGrant{{
 		ID: "grant-secret", Scope: hitl.ApprovalGrantScopeProject,
-		Predicate: hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategorySecret), Pattern: "set-digest"},
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySecret, Pattern: "set-digest"},
 		Title:     "Allow for 1 hour", GrantedAt: time.Now().UTC(), ExpiresAt: &expires,
 		SecretFingerprints: []string{fingerprint},
 	}})

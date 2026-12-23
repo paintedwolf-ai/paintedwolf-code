@@ -3,10 +3,9 @@ id: BACKGROUND_HANDLE_REQUIRED
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - command_output
-    - command_stop
-requires_facts: [paintedwolf.id_required, paintedwolf.rejection_code]
+  x-paintedwolf-tools:
+    - {family: command_job, argument: handle, required: true}
+requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "BACKGROUND_HANDLE_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable

@@ -1,3 +1,4 @@
+import { EDITOR_LINE_LAYOUT } from "../../../../shared/shell-vocabulary.generated.ts";
 import {
   editorFontFamilyPref, editorFontSizePref, editorIndentGuidesPref, editorIndentStylePref,
   editorIndentWidthPref, editorLineHeightPref, editorLineNumbersPref, editorShownScrollbarTicks,
@@ -9,7 +10,7 @@ import type { IndentInfo } from "./indent-detect.ts";
 export function editorDisplayPrefs(indent?: IndentInfo): EditorDisplayPrefs {
   return {
     // Pretty wraps whatever it does not lay out.
-    wordWrap: editorLineLayoutPref() !== "off", lineNumbers: editorLineNumbersPref(), fontSize: editorFontSizePref(),
+    wordWrap: editorLineLayoutPref() !== EDITOR_LINE_LAYOUT.OFF, lineNumbers: editorLineNumbersPref(), fontSize: editorFontSizePref(),
     fontFamily: editorFontFamilyPref(), lineHeight: editorLineHeightPref(), indentGuides: editorIndentGuidesPref(),
     whitespace: editorWhitespacePref(), scrollbarTicks: editorShownScrollbarTicks(),
     indent: indent ?? { style: editorIndentStylePref(), width: editorIndentWidthPref() },

@@ -5,6 +5,7 @@ import type { ProviderMeta } from "../../../api/types.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { providerModel } from "../../../test/provider-fixtures.ts";
+import { providerKindProperties } from "../../../test/provider-kind-properties.ts";
 import { ProvidersPanel } from "./ProvidersPanel.tsx";
 import { providers, kinds, bedrockKind, vertexKind, renderCredentialModeCard } from "../../../test/provider-panel-fixture.tsx";
 
@@ -20,7 +21,7 @@ describe("ProvidersPanel provider endpoint semantics", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [] }),
             listProviderKinds: vi.fn().mockResolvedValue(kindList),
             createProvider,
             replaceProviderCredential: vi.fn(),
@@ -76,6 +77,7 @@ describe("ProvidersPanel provider endpoint semantics", () => {
   it("requires and preserves Azure deployment names", async () => {
     const createProvider = vi.fn().mockResolvedValue({});
     const azureKind = {
+      ...providerKindProperties.azure,
       kind: "azure",
       label: "Azure OpenAI",
       base_url: "https://YOUR_RESOURCE.openai.azure.com",
@@ -117,7 +119,7 @@ describe("ProvidersPanel provider endpoint semantics", () => {
       .mockRejectedValueOnce(new Error("Could not save request limit"));
     const settingsStore = createSettingsStore({ providers: [provider] });
     const client = {
-      listProviders: vi.fn().mockResolvedValue([provider]),
+      listProviders: vi.fn().mockResolvedValue({ providers: [provider] }),
       listProviderKinds: vi.fn().mockResolvedValue(kinds),
       updateProvider,
     };
@@ -152,6 +154,7 @@ describe("ProvidersPanel provider endpoint semantics", () => {
 
   it("edits the configured Azure deployment list independently of discovery", async () => {
     const azure: ProviderMeta = {
+      ...providerKindProperties.azure,
       id: "azure-work",
       kind: "azure",
       label: "Azure work",
@@ -160,6 +163,7 @@ describe("ProvidersPanel provider endpoint semantics", () => {
       configured: true,
       ready_to_assign: true,
       credential_present: true,
+      credential_source: "stored",
       requires_api_key: true,
       configured_models: [providerModel("chat-prod", { priced_as: "gpt-4.1" })],
       features: {
@@ -172,6 +176,7 @@ describe("ProvidersPanel provider endpoint semantics", () => {
     const updateProvider = vi.fn().mockResolvedValue({});
     const settingsStore = createSettingsStore({ providers: [azure] });
     const azureKind = {
+      ...providerKindProperties.azure,
       kind: "azure",
       label: "Azure OpenAI",
       base_url: "https://YOUR_RESOURCE.openai.azure.com",
@@ -182,7 +187,7 @@ describe("ProvidersPanel provider endpoint semantics", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([azure]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [azure] }),
             listProviderKinds: vi.fn().mockResolvedValue([azureKind]),
             updateProvider,
             replaceProviderCredential: vi.fn(),

@@ -63,8 +63,7 @@ func groundingRows(projectID, sessionID, messageID, ts, role string, gr *api.Cit
 }
 
 func messageRole(msg api.Message) string {
-	if msg.Kind == api.MessageKindDraft &&
-		msg.DraftStatus == api.DraftStatusCommitted && len(msg.ToolCalls) == 0 {
+	if msg.Kind == api.MessageKindDraft && msg.DraftStatus == api.DraftStatusCommitted {
 		return string(api.MessageRoleAssistant)
 	}
 	if k := strings.TrimSpace(string(msg.Kind)); k != "" {

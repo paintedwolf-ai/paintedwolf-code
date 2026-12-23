@@ -5,6 +5,7 @@ import (
 	"net/url"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -52,7 +53,7 @@ func credentialDenied(form string, declined []string) *toolrejection.ToolReject 
 	if u, err := url.Parse(declined[0]); err == nil {
 		_, label = secretmatch.HTTPDestination(u)
 	}
-	return &toolrejection.ToolReject{Code: toolrejection.OutboundSecretDeniedCode, Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.OutboundSecretDenied, Data: map[string]any{
 		"surface": "command", "rule_id": secretmatch.ManagedRuleID, "host": label, "shape": savedCredentialShape, "command": form,
 	}}
 }

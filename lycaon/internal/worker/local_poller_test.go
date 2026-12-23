@@ -42,7 +42,7 @@ func TestPollerClaimsCommittedEnqueueWithoutWaitingForMaintenance(t *testing.T) 
 	done := make(chan error, 1)
 	go func() { done <- poller.Run(ctx) }()
 
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -68,7 +68,7 @@ func TestPollerDrainsPendingWorkWhenCapacityReturns(t *testing.T) {
 	executor := &serialProbeExecutor{starts: make(chan string, 2), release: make(chan struct{}, 2)}
 	poller := NewLocalWorkerPoller(queue, executor, cfg, discardOutcomeRecorder{})
 	for i := 0; i < 2; i++ {
-		_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 			Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 			ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 		})
@@ -206,7 +206,7 @@ func TestPollerRecoversExecutorPanic(t *testing.T) {
 	poller := NewLocalWorkerPoller(queue, panicExecutor{}, cfg, discardOutcomeRecorder{})
 
 	ctx := context.Background()
-	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent",
@@ -234,7 +234,7 @@ func TestPollerRecoversExecutorPanic(t *testing.T) {
 func TestPollerRetriesTerminalCommit(t *testing.T) {
 	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	queue := &flakyCompleteQueue{SQLQueue: base}
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent",
@@ -267,7 +267,7 @@ func TestPollerRetriesTerminalCommit(t *testing.T) {
 
 func TestPollerReplaysUnacknowledgedTerminalOutcome(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -301,7 +301,7 @@ func TestPollerReplaysUnacknowledgedTerminalOutcome(t *testing.T) {
 func TestPollerDeliversTerminalOutcomeOutsideTheCanceledExecution(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent-outcome-order")
 	parent := "parent-outcome-order"
-	_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: parent,
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -337,7 +337,7 @@ func TestPollerDeliversOutcomesBehindAFailingOne(t *testing.T) {
 	queue := newTestQueue(t, 3, testdbseed.DefaultProjectID, "parent")
 	ids := make([]string, 0, 3)
 	for i := 0; i < 3; i++ {
-		id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 			Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 			ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 		})
@@ -373,7 +373,7 @@ func TestPollerDeliversOutcomesBehindAFailingOne(t *testing.T) {
 
 func TestPollerKeepsRunningUntilDeferredOutcomeSucceeds(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
-	_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -444,7 +444,7 @@ func (q *failingCompleteQueue) Complete(context.Context, *api.WorkerTask, api.Wo
 func TestPollerTransitionsToRetryWhenCompletionCommitFailsWithAttemptsRemaining(t *testing.T) {
 	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	queue := &failingCompleteQueue{SQLQueue: base, err: errors.New("transient completion failure")}
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -472,7 +472,7 @@ func TestPollerTransitionsToRetryWhenCompletionCommitFailsWithAttemptsRemaining(
 func TestPollerTransitionsToFailureWhenCompletionCommitFailsExhausted(t *testing.T) {
 	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	queue := &failingCompleteQueue{SQLQueue: base, err: errors.New("terminal completion failure")}
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 		Attempt: 3,

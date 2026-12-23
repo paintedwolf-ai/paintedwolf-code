@@ -146,6 +146,7 @@ var approvedHostLaunches = []invariants.Exemption{
 	{Key: "test volume namespace", Reason: "re-runs a placement test in a private mount namespace on Linux; test support, never in the product"},
 	{Key: "source outage volume", Reason: "mounts and detaches the loopback NFS volume of source-outage tests on macOS; test support, never in the product"},
 	{Key: "mapped file fixture", Reason: "holds a test's shared mapping of a mount file in a child, so the test process serving the mount never faults on its pages; test support, never in the product"},
+	{Key: "gnu reference version probe", Reason: "queries --version of host GNU utilities for differential tests; test support, never in the product"},
 	{Key: "git", Reason: "executes Git CLI for worktree isolation, staging, signing, and repository management"},
 	{Key: "git_config_query", Reason: "reads global and system git configuration cascade"},
 	{Key: "git_identity_query", Reason: "queries author identity configured in host git"},
@@ -173,10 +174,33 @@ var approvedHostLaunches = []invariants.Exemption{
 
 // platformAdapters own platform differences under internal/ and report them
 // as typed facts, unsupported included.
-var platformAdapters = []string{"confine", "configlayout", "exec", "fseffect", "fspath", "gitcredential", "hostos", "hostprocess", "httpclient", "lineage", "nixgeneration", "osprocess", "pythonnative", "socketref"}
+var platformAdapters = []string{"confine", "configlayout", "descriptors", "desktoptrash", "exec", "fseffect", "fspath", "gitcredential", "hostos", "hostprocess", "httpclient", "lineage", "nixgeneration", "osprocess", "pythonnative", "socketref"}
 
 // platformConsumers consume adapter facts and never branch on the platform.
-var platformConsumers = []string{"app/localmodels", "browser", "commandsurface", "commandprogram", "logview", "portablepython", "projectroot", "pythonruntime", "tools", "toolhost"}
+var platformConsumers = []string{"app/localmodels", "browser", "commandsurface", "commandprogram", "extpacks", "logview", "portablepython", "projectroot", "pythonruntime", "scan/drivers/library", "tools", "toolhost"}
+
+// runtimePlatformBoundaries are the exact internal/ packages allowed to read
+// runtime.GOOS or runtime.GOARCH directly. Every other package under internal/
+// — including newly migrated and future packages — is denied by default.
+var runtimePlatformBoundaries = map[string]string{
+	"internal/api":                           "host identity wire report (OSName/Arch)",
+	"internal/browserengine":                 "bundled browser artifact platform tuple",
+	"internal/desktoptrash":                  "platform adapter receipt and diagnostics",
+	"internal/gitengine":                     "pinned Git archive platform tuple",
+	"internal/inference/driverenv":           "native driver architecture selection",
+	"internal/layeredfs/adapter":             "layeredfs adapter targetOS default",
+	"internal/layeredfs/adapter/adaptertest": "layeredfs test fixture targetOS guard",
+	"internal/layeredfs/adapter/fuselinux":   "Linux FUSE adapter HostOS default",
+	"internal/layeredfs/adapter/nfsdarwin":   "macOS NFS adapter HostOS default",
+	"internal/ocrengine":                     "bundled OCR artifact platform tuple",
+	"internal/packagegeneration":             "packaged generation artifact platform tuple",
+	"internal/platform":                      "host identity board slice (OS/Arch)",
+	"internal/prompts":                       "debug prompt platform_os variable",
+	"internal/pythonnative":                  "native Python adapter host tuple and diagnostics",
+	"internal/scan/bundled":                  "bundled scanner artifact platform tuple",
+	"internal/scan/installed":                "installed scanner verification report and tuple",
+	"internal/testsetup/confine":             "confinement refusal test witness selector",
+}
 
 var (
 	platformOSNames = []string{
@@ -212,6 +236,29 @@ var platform = []invariants.Invariant{{
 			}
 			if len(platformFindings(r, []string{adapter})) == 0 {
 				r.Report("%s: declared adapter carries no platform code", adapter)
+			}
+		}
+	},
+}, {
+	// Default-deny runtime.GOOS/GOARCH across all of internal/ outside explicit
+	// declared boundaries, and reject stale boundary entries.
+	Name:    "runtime-platform-checks-live-in-declared-boundaries",
+	Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal")},
+	Check: func(r *invariants.Run) {
+		seen := make(map[string]bool, len(runtimePlatformBoundaries))
+		for _, f := range r.GoFiles(invariants.Production, "internal") {
+			pkgDir := path.Dir(f.Rel)
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if _, allowed := runtimePlatformBoundaries[pkgDir]; !allowed {
+					r.Report("%s: runtime.%s check outside declared platform boundaries (%s)", r.Go().Position(ref.Pos), ref.Object.Name, pkgDir)
+					return
+				}
+				seen[pkgDir] = true
+			}, invariants.Identity{Pkg: "runtime", Name: "GOOS"}, invariants.Identity{Pkg: "runtime", Name: "GOARCH"})
+		}
+		for pkgDir := range runtimePlatformBoundaries {
+			if !seen[pkgDir] {
+				r.Report("%s: declared runtime platform boundary has no runtime.GOOS/GOARCH reference", pkgDir)
 			}
 		}
 	},

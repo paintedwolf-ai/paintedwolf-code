@@ -125,6 +125,7 @@ func hintConfigFromEntries(entries []hintregistry.Entry) (*HintConfig, error) {
 		if err := config.DecodeYAML(ent.Body, &row); err != nil {
 			return nil, fmt.Errorf("%s: %w", ent.Path, err)
 		}
+		row.UIVisibility = ent.Properties.UIVisibility
 		merged.HintCodes[ent.Code] = row
 	}
 	return merged, nil
@@ -224,4 +225,14 @@ func renderFieldTemplate(tmpl string, ctx map[string]any) string {
 		return tmpl
 	}
 	return strings.TrimSpace(oarcore.RenderCopy(tmpl, oarcopy.FactsFromData(ctx)))
+}
+
+// ReviewIdentityFields returns the detail fields the effective policy declares
+// as the review identity of code; an undeclared code has none.
+func ReviewIdentityFields(code string) []string {
+	cfg, err := LoadHintConfigStock()
+	if err != nil || cfg == nil {
+		return nil
+	}
+	return cfg.HintCodes[strings.TrimSpace(code)].ReviewIdentity
 }

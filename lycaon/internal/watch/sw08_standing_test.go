@@ -13,6 +13,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -28,7 +29,7 @@ import (
 type standingHarness struct {
 	store     *watch.Store
 	engine    *watch.StandingEngine
-	db        db.Handle
+	db        db.ReadHandle
 	clock     *testutil.FakeClock
 	toolsReg  *tools.DefaultRegistry
 	rootDir   string
@@ -38,7 +39,6 @@ type standingHarness struct {
 
 	mu            sync.Mutex
 	unpricedModel map[string]bool
-	revokedOwner  map[string]bool
 	targetBusy    map[string]bool
 	targetMissing map[string]bool
 	notices       []standingNoticeEvent
@@ -75,8 +75,10 @@ func newStandingHarness(t *testing.T, start time.Time) *standingHarness {
 	testutil.FailErr(t, "write watched file", os.WriteFile(filepath.Join(rootDir, "watched.txt"), []byte("v1\n"), 0o644))
 
 	rootID := testdbseed.InsertProjectRootWithID(t, sqlDB, projectID, "root-repo", rootDir)
+	_, labelErr := sqlDB.ExecContext(t.Context(), `UPDATE project_roots SET label='repo' WHERE id=?`, rootID)
+	testutil.FailErr(t, "label root", labelErr)
 	clock := testutil.NewFakeClock(start)
-	store := watch.NewStore(sqlDB, clock)
+	store := watch.NewStore(sqlDB, clock, watch.ProjectRootAuthority(sqlDB))
 
 	h := &standingHarness{
 		store:         store,
@@ -88,7 +90,6 @@ func newStandingHarness(t *testing.T, start time.Time) *standingHarness {
 		ownerID:       ownerID,
 		projectID:     projectID,
 		unpricedModel: map[string]bool{"custom:unpriced": true},
-		revokedOwner:  map[string]bool{},
 		targetBusy:    map[string]bool{},
 		targetMissing: map[string]bool{},
 	}
@@ -99,11 +100,6 @@ func newStandingHarness(t *testing.T, start time.Time) *standingHarness {
 			defer h.mu.Unlock()
 			return !h.unpricedModel[modelID], nil
 		},
-		PersonAccessCheck: func(_ context.Context, _, personID string) (bool, error) {
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			return !h.revokedOwner[personID], nil
-		},
 		SessionTargetCheck: func(_ context.Context, pID, sessionID string) (bool, bool, error) {
 			h.mu.Lock()
 			missing, busy := h.targetMissing[sessionID], h.targetBusy[sessionID]
@@ -113,12 +109,8 @@ func newStandingHarness(t *testing.T, start time.Time) *standingHarness {
 			}
 			return true, busy, nil
 		},
-		ProjectDefaults: func(_ context.Context, _ string) (string, string, string, watch.Authority) {
-			return "default", "openai:gpt-5", "America/New_York", watch.Authority{
-				ProjectDir: rootDir,
-				RootPaths:  []string{rootDir},
-				Roots:      []watch.WatchRootGrant{{Label: "repo", RootID: rootID, Path: rootDir}},
-			}
+		ProjectDefaults: func(_ context.Context, _ []string) (string, string, string) {
+			return "default", "openai:gpt-5", "America/New_York"
 		},
 		NoticeEmitter: func(_ context.Context, _, watchID, _, code, reason string, clear bool) {
 			h.mu.Lock()
@@ -137,11 +129,24 @@ func newStandingHarness(t *testing.T, start time.Time) *standingHarness {
 				sid = "run-chat-" + run.RunID[:8]
 				testdbseed.InsertSession(t, sqlDB, sid, sw.ProjectID)
 				_, _ = sqlDB.ExecContext(ctx, `UPDATE sessions SET seen_at = ? WHERE id = ?`, start.Format(time.RFC3339Nano), sid)
-				_ = h.engine.RecordChatProvenance(ctx, watch.StandingChatProvenance{
-					SessionID: sid, ProjectID: sw.ProjectID, WatchID: sw.WatchID, WatchName: sw.Name, RunID: run.RunID,
-				})
 			} else if sw.Target.Kind == "existing_chat" {
 				sid = sw.Target.SessionID
+			}
+			tx, err := sqlDB.BeginTx(ctx, nil)
+			if err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if sw.Target.Kind == "new_chat" && run.SessionID == "" {
+				if err := h.engine.LinkRunSessionTx(ctx, tx, run.RunID, sid); err != nil {
+					return watch.StandingRunDispatchOutcome{}, err
+				}
+			}
+			if err := h.engine.AdmitRunTx(ctx, tx, run.RunID, sid); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			if err := tx.Commit(); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
 			}
 			h.mu.Lock()
 			h.dispatched = append(h.dispatched, dispatchedRunRecord{WatchID: sw.WatchID, RunID: run.RunID, SessionID: sid, Prompt: prompt})
@@ -242,7 +247,7 @@ func TestSW08ConditionsDSTHundredWatchesAndAgentIsolation(t *testing.T) {
 	}
 	var spendErr *watch.SpendUnenforceableError
 	if _, err := h.engine.Create(ctx, h.ownerID, watch.StandingWatchInput{
-		ProjectID: h.projectID, Name: "Unpriced", Prompt: "run", ModelID: "custom:unpriced",
+		ProjectID: h.projectID, Name: "Unpriced", Prompt: "run", ModelID: new("custom:unpriced"),
 		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}},
 	}); !errors.As(err, &spendErr) {
 		t.Fatalf("expected SpendUnenforceableError, got %v", err)
@@ -275,7 +280,7 @@ func TestSW08ConditionsDSTHundredWatchesAndAgentIsolation(t *testing.T) {
 	for i := 5; i <= 100; i++ {
 		_, err := h.engine.Create(ctx, h.ownerID, watch.StandingWatchInput{
 			ProjectID: h.projectID, Name: fmt.Sprintf("Standing #%03d", i), Prompt: "Periodic check.",
-			ModelID: "custom:unpriced", AllowUnpriced: &allowUnpriced,
+			ModelID: new("custom:unpriced"), AllowUnpriced: &allowUnpriced,
 			Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 60}},
 		})
 		testutil.FailErr(t, "create standing watch to 100", err)
@@ -474,7 +479,7 @@ func TestSW08ConcurrencyApprovalHoldAndOverlap(t *testing.T) {
 	}
 
 	sw1, _ := h.engine.Get(ctx, h.projectID, fiveIDs[0])
-	_, err := h.engine.Update(ctx, h.ownerID, h.projectID, sw1.WatchID, sw1.Revision, watch.StandingWatchPatch{
+	sw1, err := h.engine.Update(ctx, h.ownerID, h.projectID, sw1.WatchID, sw1.Revision, watch.StandingWatchPatch{
 		Prompt: ptrStr("Updated Prompt 1"),
 	})
 	testutil.FailErr(t, "edit during active run", err)
@@ -487,7 +492,7 @@ func TestSW08ConcurrencyApprovalHoldAndOverlap(t *testing.T) {
 	}
 
 	var activeErr *watch.RunActiveError
-	if _, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, sw1.WatchID); !errors.As(err, &activeErr) {
+	if _, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, sw1.WatchID, sw1.Revision); !errors.As(err, &activeErr) {
 		t.Fatalf("expected RunActiveError while waiting_for_owner, got %v", err)
 	}
 	h.clock.Advance(30 * time.Minute)
@@ -511,16 +516,16 @@ func TestSW08DailyCapFailuresRevocationAndBusyChat(t *testing.T) {
 	})
 	testutil.FailErr(t, "create governed watch", err)
 
-	rManual1, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, swGov.WatchID)
+	rManual1, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, swGov.WatchID, swGov.Revision)
 	testutil.FailErr(t, "run now 1", err)
 	testutil.FailErr(t, "fence run 1", h.engine.SettleRun(ctx, rManual1.SessionID, watch.RunFenced))
 
-	rManual2, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, swGov.WatchID)
+	rManual2, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, swGov.WatchID, swGov.Revision)
 	testutil.FailErr(t, "run now 2", err)
 	testutil.FailErr(t, "fail run 2", h.engine.SettleRun(ctx, rManual2.SessionID, watch.RunFailed))
 
 	var capErr *watch.DailyCapReachedError
-	if _, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, swGov.WatchID); !errors.As(err, &capErr) {
+	if _, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, swGov.WatchID, swGov.Revision); !errors.As(err, &capErr) {
 		t.Fatalf("expected DailyCapReachedError after 2 runs, got %v", err)
 	}
 	h.clock.Advance(24 * time.Hour)
@@ -538,9 +543,10 @@ func TestSW08DailyCapFailuresRevocationAndBusyChat(t *testing.T) {
 
 	swGovResumed, err := h.engine.Resume(ctx, h.ownerID, h.projectID, swGovPaused.WatchID, swGovPaused.Revision)
 	testutil.FailErr(t, "resume governed watch", err)
-	h.mu.Lock()
-	h.revokedOwner[h.ownerID] = true
-	h.mu.Unlock()
+	_, _ = h.db.ExecContext(ctx, `PRAGMA foreign_keys = OFF`)
+	_, err = h.db.ExecContext(ctx, `UPDATE watch_registrations SET owner_person_id = 'revoked-member-1' WHERE watch_id = ?`, swGov.WatchID)
+	_, _ = h.db.ExecContext(ctx, `PRAGMA foreign_keys = ON`)
+	testutil.FailErr(t, "seed revoked former owner id", err)
 	h.clock.Advance(15 * time.Minute)
 	testutil.FailErr(t, "advance after owner revocation", h.store.AdvanceDue(ctx))
 	swDisabled, _ := h.engine.Get(ctx, h.projectID, swGovResumed.WatchID)
@@ -551,20 +557,12 @@ func TestSW08DailyCapFailuresRevocationAndBusyChat(t *testing.T) {
 	if _, err := h.engine.Update(ctx, "other-person", h.projectID, swDisabled.WatchID, swDisabled.Revision, watch.StandingWatchPatch{Prompt: ptrStr("nope")}); !errors.As(err, &notOwnerErr) {
 		t.Fatalf("expected NotOwnerError without Enable takeover, got %v", err)
 	}
-	_, _ = h.db.ExecContext(ctx, `PRAGMA foreign_keys = OFF`)
-	_, err = h.db.ExecContext(ctx, `UPDATE watch_registrations SET owner_person_id = 'revoked-member-1' WHERE watch_id = ?`, swDisabled.WatchID)
-	_, _ = h.db.ExecContext(ctx, `PRAGMA foreign_keys = ON`)
-	testutil.FailErr(t, "seed revoked former owner id", err)
-	h.mu.Lock()
-	delete(h.revokedOwner, h.ownerID)
-	h.mu.Unlock()
-
 	swTakenOver, err := h.engine.Update(ctx, h.ownerID, h.projectID, swDisabled.WatchID, swDisabled.Revision, watch.StandingWatchPatch{Enable: true})
 	testutil.FailErr(t, "take over disabled watch", err)
 	if swTakenOver.State != watch.StateEnabled || swTakenOver.OwnerPersonID != h.ownerID {
 		t.Fatalf("expected takeover to enable watch under %s, got %+v", h.ownerID, swTakenOver)
 	}
-	_, _ = h.engine.Pause(ctx, h.projectID, swTakenOver.WatchID, swTakenOver.Revision)
+	_, _ = h.engine.Pause(ctx, h.ownerID, h.projectID, swTakenOver.WatchID, swTakenOver.Revision)
 
 	swExisting, err := h.engine.Create(ctx, h.ownerID, watch.StandingWatchInput{
 		ProjectID:  h.projectID,
@@ -618,7 +616,7 @@ func TestSW08WalkthroughKeepGateCatchupDeleteAndOwnRunExclusion(t *testing.T) {
 	testutil.FailErr(t, "edit and keep with git_ref gate", err)
 
 	// Agent collects the kept receipt!
-	batchKept, hasKept, err := watch.ReserveCollectBatch(ctx, h.store, watch.SessionOwner("chat-1"), "req:walk:kept")
+	batchKept, hasKept, err := watch.ReserveCollectBatch(ctx, h.store, watch.SessionOwner("chat-1"), inject.WatchDestination{Key: "req:walk:kept"})
 	testutil.FailErr(t, "collect kept receipt", err)
 	if !hasKept || len(batchKept.Matches) != 1 || batchKept.Matches[0].Outcome != string(watch.OutcomeKept) {
 		t.Fatalf("agent should collect kept receipt, got %+v", batchKept)
@@ -663,7 +661,7 @@ func TestSW08WalkthroughKeepGateCatchupDeleteAndOwnRunExclusion(t *testing.T) {
 	testutil.FailErr(t, "complete catch-up run", h.engine.SettleRun(ctx, wRunsCatch[0].SessionID, watch.RunCompleted))
 
 	// Delete standing watch -> run chat survives and provenance reports watchExists=false.
-	testutil.FailErr(t, "delete walkSW", h.engine.Delete(ctx, h.projectID, walkSW.WatchID))
+	testutil.FailErr(t, "delete walkSW", h.engine.Delete(ctx, h.ownerID, h.projectID, walkSW.WatchID, walkSW.Revision))
 	prov, foundProv, watchStillExists, err := h.engine.LookupChatProvenance(ctx, tueSession)
 	testutil.FailErr(t, "lookup provenance after delete", err)
 	if !foundProv || watchStillExists || prov.WatchName != "Weekday main review" {
@@ -697,17 +695,18 @@ func TestSW08WalkthroughKeepGateCatchupDeleteAndOwnRunExclusion(t *testing.T) {
 		t.Fatalf("expected user edit to start fileSW run 1, got %+v", fRuns1)
 	}
 	runChatID := fRuns1[0].SessionID
+	bindSourceCalls(t, h, fRuns1[0])
 
 	// Run 1 writes via write-door and formatter, then completes; advancing past min_gap does not retrigger.
 	testutil.FailErr(t, "run write-door v3", os.WriteFile(filepath.Join(h.rootDir, "watched.txt"), []byte("v3\n"), 0o644))
 	testutil.FailErr(t, "ledger own agent edit", ledger.Record(ctx, sourceledger.RecordInput{
 		ProjectID: h.projectID, RecordLocation: sourceledger.RecordLocation{RootID: h.rootID, Path: "watched.txt"},
-		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent, SessionID: runChatID, Turn: 1, Cause: "agent_edit", CaptureQuality: "exact", Before: []byte("v2\n"), After: []byte("v3\n"),
+		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent, SessionID: runChatID, ToolCallID: "write", Turn: 1, Cause: "agent_edit", CaptureQuality: "exact", Before: []byte("v2\n"), After: []byte("v3\n"),
 	}))
 	testutil.FailErr(t, "run formatter v4", os.WriteFile(filepath.Join(h.rootDir, "watched.txt"), []byte("v4-formatted\n"), 0o644))
 	testutil.FailErr(t, "ledger own formatter drift", ledger.Record(ctx, sourceledger.RecordInput{
 		ProjectID: h.projectID, RecordLocation: sourceledger.RecordLocation{RootID: h.rootID, Path: "watched.txt"},
-		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal, SessionID: runChatID, Cause: sourceledger.CauseCommandWindow, CaptureQuality: "observed", Before: []byte("v3\n"), After: []byte("v4-formatted\n"),
+		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal, SessionID: runChatID, ToolCallID: "format", Cause: sourceledger.CauseCommandWindow, CaptureQuality: "observed", Before: []byte("v3\n"), After: []byte("v4-formatted\n"),
 	}))
 	testutil.FailErr(t, "settle fileSW run 1", h.engine.SettleRun(ctx, runChatID, watch.RunCompleted))
 	h.clock.Advance(20 * time.Minute)
