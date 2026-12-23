@@ -74,7 +74,7 @@ func (a *guestAuthority) Load(ctx context.Context, names []string) (relation.Sna
 		a.cancelOnLoad()
 	}
 	return relation.Snapshot{ID: "epoch", Tables: map[string][][]any{
-		"snapshot": {{int64(1), "epoch", "visible", nil, int64(0)}},
+		"snapshot": {{int64(relation.SchemaVersion), "epoch", "visible", nil, int64(0)}},
 		"calls":    {{"main", "parse", "src.py", int64(7), int64(1), "site", "caller", "target", int64(4), "returned", "python"}},
 		"coverage": {{"src.py", "calls", int64(1), int64(1), int64(0)}},
 		"refs":     {},
