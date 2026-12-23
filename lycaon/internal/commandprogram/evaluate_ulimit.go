@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -171,9 +172,9 @@ func runUlimit(ctx context.Context, f *frame, s commandsurface.Statement, fields
 		capability := owner.Capability(selected[len(selected)-1].resource)
 		switch {
 		case setHard && capability&LimitSetHard == 0 && capability&LimitSetSoft != 0:
-			return ulimitRefusal(f, s, spec, &ArgvError{Code: argvOptionUnsupported, Command: spec.Name, Word: "-H", Expected: "ulimit [-S] -n LIMIT, which lowers the soft limit or raises it up to the hard limit", Span: hardOption.Span})
+			return ulimitRefusal(f, s, spec, &ArgvError{Code: policycode.CommandOptionUnsupported, Command: spec.Name, Word: "-H", Expected: "ulimit [-S] -n LIMIT, which lowers the soft limit or raises it up to the hard limit", Span: hardOption.Span})
 		case (setHard && capability&LimitSetHard == 0) || (setSoft && capability&LimitSetSoft == 0):
-			return ulimitRefusal(f, s, spec, &ArgvError{Code: "COMMAND_PLATFORM_UNAVAILABLE", Command: spec.Name, Word: value, Expected: "a platform that sets this resource limit for launched programs", Span: operands[0].Span})
+			return ulimitRefusal(f, s, spec, &ArgvError{Code: policycode.CommandPlatformUnavailable, Command: spec.Name, Word: value, Expected: "a platform that sets this resource limit for launched programs", Span: operands[0].Span})
 		}
 	}
 	readHard := hardFlag && !softFlag
@@ -210,7 +211,7 @@ func runUlimit(ctx context.Context, f *frame, s commandsurface.Statement, fields
 // resource the owner cannot report is refused.
 func ulimitSelection(spec toolcontract.CommandSpecification, bound BoundArgv, all bool, owner ResourceLimits) ([]ulimitResource, *ArgvError) {
 	unsupported := func(word string, span toolcontract.SourceSpan) *ArgvError {
-		return &ArgvError{Code: "COMMAND_PLATFORM_UNAVAILABLE", Command: spec.Name, Word: word, Expected: "a platform that reports this resource limit", Span: span}
+		return &ArgvError{Code: policycode.CommandPlatformUnavailable, Command: spec.Name, Word: word, Expected: "a platform that reports this resource limit", Span: span}
 	}
 	var selected []ulimitResource
 	if all {

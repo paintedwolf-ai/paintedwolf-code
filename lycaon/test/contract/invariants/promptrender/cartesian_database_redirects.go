@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -18,18 +18,19 @@ import (
 
 // databaseRedirect is one attempted operation on the database namespace.
 type databaseRedirect struct {
-	tool, code string
-	access     projectpaths.DatabaseAccess
+	tool   string
+	code   policycode.Code
+	access projectpaths.DatabaseAccess
 }
 
 func databaseRedirects() []databaseRedirect {
 	out := []databaseRedirect{
-		{tool: "command", code: projectpaths.DatabaseNameUnknownCode},
-		{tool: "command", code: projectpaths.DatabasePrivatePathCode},
-		{tool: "python", code: string(pythonruntime.StopDatabaseProtected)},
+		{tool: "command", code: policycode.CommandDatabaseNameUnknown},
+		{tool: "command", code: policycode.CommandDatabasePrivatePath},
+		{tool: "python", code: policycode.PythonDatabaseProtected},
 	}
 	for _, access := range []projectpaths.DatabaseAccess{projectpaths.DatabaseRawRead, projectpaths.DatabaseCopy, projectpaths.DatabaseWrite, projectpaths.DatabaseMetadata, projectpaths.DatabaseResolve, projectpaths.DatabaseLaunch} {
-		out = append(out, databaseRedirect{tool: "command", code: projectpaths.DatabaseOperandProtectedCode, access: access})
+		out = append(out, databaseRedirect{tool: "command", code: policycode.CommandDatabaseOperandProtected, access: access})
 	}
 	return out
 }
@@ -238,7 +239,7 @@ func databaseRecoveryFacts(count int, save, writable, python bool) toolrejection
 // checkDatabaseRedirect holds a delivered redirect to the recipient's facts
 // and reach. Every offered call must be one the recipient can make.
 func checkDatabaseRedirect(ctx context.Context, cell oarproducers.AuthCell, redirect databaseRedirect, facts toolrejection.DatabaseRecovery, obs oarproducers.DeliveredRefusalObservation) error {
-	if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != redirect.code || obs.Historical == "" {
+	if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != redirect.code.String() || obs.Historical == "" {
 		return fmt.Errorf("incomplete refusal %+v", obs)
 	}
 	if strings.Contains(obs.Body, "hidden-label") {
@@ -273,7 +274,7 @@ func checkDatabaseRedirect(ctx context.Context, cell oarproducers.AuthCell, redi
 	if help > 0 && (!facts.Python || !cell.Reach.AcceptsField("python", "module") || !cell.Reach.AcceptsField("command", "command") || cell.Reach.Status("command") != toolreach.Callable || !cell.Reach.ProgramMode("sqlite3", "query")) {
 		return fmt.Errorf("python help offered without the managed Python route")
 	}
-	if redirect.code == projectpaths.DatabaseOperandProtectedCode && facts.Discovery != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", facts.Discovery, ".tables") && discovery != 1 {
+	if redirect.code == policycode.CommandDatabaseOperandProtected && facts.Discovery != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", facts.Discovery, ".tables") && discovery != 1 {
 		return fmt.Errorf("reachable discovery not offered")
 	}
 	return nil

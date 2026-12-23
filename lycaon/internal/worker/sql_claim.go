@@ -20,9 +20,9 @@ func (s *SQLStore) CountRunning(ctx context.Context, target api.ExecutionTarget)
 
 // ClaimNext admits the selected session before atomically taking its job.
 func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning int, admission TaskAdmission) (*api.WorkerTask, error) {
-	target := req.ExecutionTarget
-	if target == "" {
-		target = api.ExecutionTargetLocal
+	target, err := api.ResolveExecutionTarget(req.ExecutionTarget)
+	if err != nil {
+		return nil, err
 	}
 	for {
 		if err := ctx.Err(); err != nil {

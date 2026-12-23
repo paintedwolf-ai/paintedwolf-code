@@ -33,7 +33,7 @@ export function ProjectListRow(props: Props) {
   };
 
   const activity = () =>
-    props.project.lastActivityLabel === "new" ? "—" : props.project.lastActivityLabel;
+    props.project.lastActivityAtMs === null ? "—" : props.project.lastActivityLabel;
 
   return (
     <li data-testid={`project-list-row-${props.project.id}`}>

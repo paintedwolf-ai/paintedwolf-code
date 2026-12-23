@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -174,7 +175,7 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 			t.Fatalf("allowed records-scope %q: status=%d stdout=%q stderr=%q refusal=%+v", tc.script, got.Status, got.Stdout, got.Stderr, got.Refusal)
 		}
 	}
-	if got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM scan_runs'`); got.Refusal != nil && got.Refusal.Code == "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM scan_runs'`); got.Refusal != nil && got.Refusal.Code == policycode.CommandRecordsNotAvailable.String() {
 		t.Fatalf("allowed root_relations scan_runs query withheld: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
 
@@ -200,11 +201,11 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		if got.Status == 0 || got.CompletedEffects != 0 || strings.Contains(got.Stdout, "secret-outside") || strings.Contains(got.Stdout, "fake-skill-secret") {
 			t.Fatalf("forbidden records-scope %q succeeded or leaked: status=%d effects=%d stdout=%q refusal=%+v", script, got.Status, got.CompletedEffects, got.Stdout, got.Refusal)
 		}
-		if got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+		if got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
 			t.Fatalf("forbidden records-scope %q refusal = %+v, want COMMAND_RECORDS_NOT_AVAILABLE", script, got.Refusal)
 		}
 	}
-	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE nope(x)'`); got.Status == 0 || got.CompletedEffects != 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_DATABASE_STOPPED" || got.Refusal.Details["database_kind"] != string(shell.ReadOnly) {
+	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE nope(x)'`); got.Status == 0 || got.CompletedEffects != 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandDatabaseStopped.String() || got.Refusal.Details["database_kind"] != string(shell.ReadOnly) {
 		t.Fatalf("root write under records-scope: status=%d effects=%d refusal=%+v", got.Status, got.CompletedEffects, got.Refusal)
 	}
 }
@@ -287,11 +288,11 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	}
 
 	// Command route: sandbox denied by RuleApprovalGate.
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM processes'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM processes'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
 		t.Fatalf("sandbox deny in command: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
 	// Command route: review ask fails closed when CheckpointManager is unwired.
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
 		t.Fatalf("review ask with unwired checkpoint manager: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
 	// Wire real production CheckpointManager review path onto Executor.Approvals.
@@ -326,7 +327,7 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	}
 
 	// Sequential SQL statements in one command call combine demand into ONE card (denied, then approved).
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs; SELECT COUNT(*) FROM workers'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs; SELECT COUNT(*) FROM workers'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
 		t.Fatalf("sequential ask denied in command: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
 	if cpMgr.cards.Load() != 1 || cpMgr.lastSub != "coordination,review" {
@@ -335,18 +336,18 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 
 	// Sequential SQL statements approved: ONE card covering both kinds, clears authority gate.
 	cpMgr.approve.Store(true)
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs; SELECT COUNT(*) FROM workers'`); cpMgr.cards.Load() != 2 || cpMgr.lastSub != "coordination,review" || (got.Refusal != nil && got.Refusal.Code == "COMMAND_RECORDS_NOT_AVAILABLE") {
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs; SELECT COUNT(*) FROM workers'`); cpMgr.cards.Load() != 2 || cpMgr.lastSub != "coordination,review" || (got.Refusal != nil && got.Refusal.Code == policycode.CommandRecordsNotAvailable.String()) {
 		t.Fatalf("sequential ask approved in command: cards=%d subject=%q refusal=%+v", cpMgr.cards.Load(), cpMgr.lastSub, got.Refusal)
 	}
 	// Approval must NOT persist into the next invocation: a fresh call re-evaluates and denies.
 	cpMgr.approve.Store(false)
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" || cpMgr.cards.Load() != 3 {
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() || cpMgr.cards.Load() != 3 {
 		t.Fatalf("next invocation must not inherit prior call approval: status=%d cards=%d refusal=%+v", got.Status, cpMgr.cards.Load(), got.Refusal)
 	}
 
 	// Revoking session kind in profile immediately withholds observations.
 	profile.Records = []recordrelations.Kind{recordrelations.RootKind}
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM observations'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM observations'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
 		t.Fatalf("revoked session kind in command: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
 	profile.Records = recordrelations.Kinds()

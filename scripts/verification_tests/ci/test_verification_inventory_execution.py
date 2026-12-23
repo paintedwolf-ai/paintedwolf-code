@@ -87,6 +87,7 @@ class VerificationInventoryTests(TestCase):
             lane = declared[name]
             self.assertEqual(row["runner"], lane.get("runner", "ubuntu-24.04"))
             prepared = list(setup(row, profile))
+            self.check_sidecar_inputs(row, profile)
             self.assertTrue(prepared, name)
             self.assertEqual(len(prepared), len(set(prepared)), (name, prepared))
             share = row["packages"]
@@ -107,3 +108,19 @@ class VerificationInventoryTests(TestCase):
             for target, arguments in executed:
                 inventory[row["runner"], row["shard"], target, arguments] += 1
         self.assertFalse({key: count for key, count in inventory.items() if count > 1})
+
+    def check_sidecar_inputs(self, row, profile):
+        steps = workflow("verification").jobs["verify"].steps
+        verify = next(step for step in steps if step.invokes("ci_policy.offline"))
+        system = "macOS" if row["runner"].startswith("macos") else "Linux"
+        context = {"matrix": row, "inputs": {"profile": profile}, "runner": {"os": system}, "steps": {}}
+        offline = truthy(render(verify.env["OFFLINE"], context))
+        if not offline or row["setup"] not in {"shell", "harness"}:
+            return
+        outputs = {"image": "prepared/image", "engine": "prepared/engine"}
+        for step in steps[:steps.index(verify)]:
+            if step.invokes("scripts/portable-python/stage-bundled.sh") and truthy(evaluate(step.condition, context)):
+                context["steps"][step.id] = {"outputs": outputs}
+        for name, path in outputs.items():
+            variable = f"PW_PORTABLE_PYTHON_{name.upper()}_DIR"
+            self.assertEqual(render(verify.env[variable], context), path, (row["lane"], profile, variable))

@@ -213,7 +213,7 @@ describe("savedApprovalRowView property over every wire ApprovalGrantCategory", 
         if (commandSummary !== undefined) {
           details.command_summary = commandSummary;
         }
-        let targetKind = "action";
+        let targetKind: ApprovalGrant["subject"]["targets"][number]["kind"] = "action";
         if (category === "path") {
           targetKind = "path";
           details.path = title;

@@ -7,15 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
-)
 
-type SessionPosture string
-
-const (
-	SessionPostureSpec        SessionPosture = "spec"
-	SessionPostureBuild       SessionPosture = "build"
-	SessionPostureOrchestrate SessionPosture = "orchestrate"
-	SessionPostureVet         SessionPosture = "vet"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // IsWorkerChild reports an isolated worker session spawned from a coordinator parent.
@@ -319,17 +312,9 @@ const (
 	// blueprint still a draft. BlueprintTranscriptStatus says whether that was the
 	// human answering no or the run being superseded.
 	BlueprintCardPhaseRejected BlueprintCardPhase = "rejected"
-)
-
-// CompletionReportDefectCode is the rejection code of a document requirement
-// a stored run report failed.
-type CompletionReportDefectCode string
-
-const (
-	CompletionReportDefectCodeFenceUnreadable      CompletionReportDefectCode = "REPORT_FENCE_UNREADABLE"
-	CompletionReportDefectCodeDocumentInvalid      CompletionReportDefectCode = "REPORT_DOCUMENT_INVALID"
-	CompletionReportDefectCodeClaimUnreported      CompletionReportDefectCode = "REPORT_CLAIM_UNREPORTED"
-	CompletionReportDefectCodeInventoryUnaccounted CompletionReportDefectCode = "REPORT_INVENTORY_UNACCOUNTED"
+	// BlueprintCardPhaseUnknown is a run on a phase that declares no role the
+	// card can show.
+	BlueprintCardPhaseUnknown BlueprintCardPhase = "unknown"
 )
 
 // PromptCacheTier names the stable boundary a prompt-cache breakpoint closes.
@@ -343,16 +328,6 @@ const (
 	PromptCacheTierStanding PromptCacheTier = "standing"
 	// PromptCacheTierHistory closes stable history, which grows every call.
 	PromptCacheTierHistory PromptCacheTier = "history"
-)
-
-// FeedbackResponseType selects the workflow feedback input shape.
-type FeedbackResponseType string
-
-const (
-	FeedbackResponseText         FeedbackResponseType = "text"
-	FeedbackResponseSingleChoice FeedbackResponseType = "single_choice"
-	FeedbackResponseMultiChoice  FeedbackResponseType = "multi_choice"
-	FeedbackResponseSecret       FeedbackResponseType = "secret"
 )
 
 // MaxMessageNavigationRefs bounds durable interaction metadata per message.
@@ -408,28 +383,6 @@ const (
 	SourceTreeSectionKindWorkers SourceTreeSectionKind = "workers"
 )
 
-// ContentAuthority is the instruction authority assigned by the host. It is
-// independent of both provider role and whether the content source is trusted.
-type ContentAuthority string
-
-const (
-	ContentAuthoritySystem    ContentAuthority = "system"
-	ContentAuthorityDeveloper ContentAuthority = "developer"
-	ContentAuthorityUser      ContentAuthority = "user"
-	ContentAuthorityNone      ContentAuthority = "none"
-	ContentAuthorityUnknown   ContentAuthority = "unknown"
-)
-
-// ContentTrustTier records whether the host trusts the content channel. Trust
-// never grants instruction authority.
-type ContentTrustTier string
-
-const (
-	ContentTrustTierTrusted   ContentTrustTier = "trusted"
-	ContentTrustTierUntrusted ContentTrustTier = "untrusted"
-	ContentTrustTierUnknown   ContentTrustTier = "unknown"
-)
-
 // MessageReferenceKind identifies a retrieval target.
 type MessageReferenceKind string
 
@@ -440,6 +393,13 @@ const (
 	MessageReferenceKindExternalFolder MessageReferenceKind = "external_folder"
 	MessageReferenceKindSearchHit      MessageReferenceKind = "search_hit"
 )
+
+// WorkerResultRef binds a result to its winning job claim.
+type WorkerResultRef struct {
+	JobID    string `json:"job_id"`
+	ResultID string `json:"result_id"`
+	Attempt  int    `json:"attempt"`
+}
 
 type Message struct {
 	ID        string           `json:"id"`
@@ -503,8 +463,8 @@ type Message struct {
 	// GeneratingTokens estimates tokens for the active stream.
 	GeneratingTokens int       `json:"generating_tokens,omitempty"`
 	CreatedAt        time.Time `json:"created_at"`
-	// ModelProjected prevents repeated data marking within one request.
-	ModelProjected bool `json:"-"`
+	// RequestAssembly holds transient prompt-assembly state outside HTTP and SSE.
+	RequestAssembly requestframe.State `json:"-"`
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
 	ModelReasoning *ModelReasoning `json:"-"`
 }
@@ -612,16 +572,6 @@ func (q TranscriptPageQuery) EffectiveLimit() int {
 	return q.Limit
 }
 
-// WorkerSummaryLegSucceeded reports output eligible for synthesis or merge.
-func WorkerSummaryLegSucceeded(status WorkerSummaryStatus) bool {
-	switch status {
-	case WorkerSummaryStatusComplete, WorkerSummaryStatusOpen:
-		return true
-	default:
-		return false
-	}
-}
-
 // CitationVerdict is the three-tier host resolution outcome on citation wire fields.
 type CitationVerdict string
 
@@ -655,30 +605,11 @@ type SpawnChildRequest struct {
 	WorkerJobID string `json:"-"`
 }
 
-type ToolResultOutcome string
-
-const (
-	ToolResultOutcomeCompleted ToolResultOutcome = "completed"
-	ToolResultOutcomeRejected  ToolResultOutcome = "rejected"
-	ToolResultOutcomeError     ToolResultOutcome = "error"
-)
-
 type ToolResultUiVisibility string
 
 const (
 	ToolResultUiVisibilityNormal ToolResultUiVisibility = "normal"
 	ToolResultUiVisibilityBenign ToolResultUiVisibility = "benign"
-)
-
-// InvocationStatus is the durable state of one registered tool call.
-type InvocationStatus string
-
-const (
-	InvocationStatusRunning     InvocationStatus = "running"
-	InvocationStatusCompleted   InvocationStatus = "completed"
-	InvocationStatusRejected    InvocationStatus = "rejected"
-	InvocationStatusError       InvocationStatus = "error"
-	InvocationStatusInterrupted InvocationStatus = "interrupted"
 )
 
 // Failure classes say whose fault an invocation outcome was.
@@ -699,19 +630,28 @@ const (
 	FailureClassHostFault = "host_fault"
 )
 
-// CallerFault reports whether this outcome describes something the caller did.
-// Only these belong in repetition accounting. An outcome with no failure
-// recorded is a plain rejection and counts.
-func (f *InvocationFailure) CallerFault() bool {
-	return f == nil || (f.Class != FailureClassOwnerError && f.Class != FailureClassHostFault)
+// failureClassCallerFault declares, for each failure class, whether the
+// outcome describes something the caller did. Only caller faults belong in
+// repetition accounting.
+var failureClassCallerFault = map[string]bool{
+	FailureClassOwnerError:             false,
+	FailureClassHostRejection:          true,
+	FailureClassPolicyRejection:        true,
+	FailureClassContentPolicyRejection: true,
+	FailureClassIsolationRejection:     true,
+	FailureClassHostFault:              false,
 }
 
-// SourceVerdict enumerates the terminal readings of a source run.
-const (
-	SourceVerdictPassed       = "passed"
-	SourceVerdictFailed       = "failed"
-	SourceVerdictUnverifiable = "unverifiable"
-)
+// CallerFault reports whether this outcome describes something the caller did.
+// An outcome with no failure recorded is a plain rejection and counts; so does
+// a class nothing declares, since repetition accounting must not miss it.
+func (f *InvocationFailure) CallerFault() bool {
+	if f == nil {
+		return true
+	}
+	fault, declared := failureClassCallerFault[f.Class]
+	return fault || !declared
+}
 
 // VisualArtifactSource names the producer of a VisualArtifact.
 type VisualArtifactSource string
@@ -776,6 +716,20 @@ func (t *ToolResult) PrimaryCode() string {
 		return ""
 	}
 	return t.Codes[0]
+}
+
+// HasDurableEffect reports whether the result records an effect that
+// outlives the call: a worker dispatch, an overlay promotion, a recorded
+// verdict, or file edits and their previews. Failed calls can still carry
+// these. A field that records a new durable effect belongs here.
+func (t *ToolResult) HasDurableEffect() bool {
+	return t != nil && (t.Dispatch != nil ||
+		t.OverlayPromotion != nil ||
+		t.Verdict != nil ||
+		t.FileEditsOmitted > 0 ||
+		len(t.FileEdits) > 0 ||
+		len(t.FileEditPreviews) > 0 ||
+		len(t.PromotionPreviews) > 0)
 }
 
 // truncatedToolCallArgsBytes retains the byte size of raw arguments for a

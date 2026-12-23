@@ -436,7 +436,7 @@ func perceivedRaster(t *testing.T, ocr OCREngine, raw []byte) []string {
 // inputs, answers every card with send-redacted, and re-reads whatever would
 // be perceived with the same matcher.
 func TestVisualGateRedactionHonesty(t *testing.T) {
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	ocr := &pixelOCR{spans: map[int][]TextSpan{}}
 	gen := &honestyGen{t: t, rng: rand.New(rand.NewSource(honestySeed)), ocr: ocr, width: 40}

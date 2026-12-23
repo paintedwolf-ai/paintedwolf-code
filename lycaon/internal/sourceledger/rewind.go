@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // RewindIssue identifies a conflict in the selected source suffix.
@@ -16,6 +17,12 @@ type RewindIssue struct {
 }
 
 type RewindBlockedError struct{ Issues []RewindIssue }
+
+// Causes the session rewind writer records on the versions it publishes.
+const (
+	CauseSessionRewind         = "session_rewind"
+	CauseSessionRewindRollback = "session_rewind_rollback"
+)
 
 func (e *RewindBlockedError) Error() string {
 	if len(e.Issues) == 0 {
@@ -126,7 +133,7 @@ func (s *Comparisons) planRewindEffects(ctx context.Context, projectID string, e
 			issue("version_unavailable")
 			continue
 		}
-		before := RestorableVersion{FileID: e.fileID, ProjectID: projectID, RootID: after.RootID, Path: after.Path, State: "absent"}
+		before := RestorableVersion{FileID: e.fileID, ProjectID: projectID, RootID: after.RootID, Path: after.Path, State: api.SourceVersionStateAbsent}
 		if e.before != "" {
 			before, err = s.history.ReadRestorableVersion(ctx, projectID, e.before)
 			if err != nil {
@@ -185,7 +192,7 @@ func (s *Comparisons) checkRewindHead(ctx context.Context, projectID string, out
 		if err != nil {
 			return err
 		}
-		equivalent = derived == file.Expected.ID && (cause == "session_rewind" || cause == "session_rewind_rollback") && head.State == file.Expected.State && head.SHA256 == file.Expected.SHA256 && head.Path == file.Expected.Path && head.RootID == file.Expected.RootID
+		equivalent = derived == file.Expected.ID && (cause == CauseSessionRewind || cause == CauseSessionRewindRollback) && head.State == file.Expected.State && head.SHA256 == file.Expected.SHA256 && head.Path == file.Expected.Path && head.RootID == file.Expected.RootID
 	}
 	if head.VersionID != file.Expected.ID && !equivalent {
 		restored, err := s.rewindCompensationTarget(ctx, projectID, head.VersionID, file.Target.ID)

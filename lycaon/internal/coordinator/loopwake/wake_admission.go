@@ -5,22 +5,27 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// completionOwed asks the live completion predicate whether jobID still owes
-// the coordinator a wake at admission time. Nil defaults to owed. A non-nil
-// error means live state could not be read authoritatively.
-func (l *WaitSubscriptions) completionOwed(ctx context.Context, sessionID, jobID string) (bool, error) {
+// observeCompletion reads whether jobID still owes the coordinator a wake and
+// which attempt owes it.
+func (l *WaitSubscriptions) observeCompletion(ctx context.Context, sessionID, jobID string) (workeroutcomes.CompletionObservation, error) {
 	jobID = strings.TrimSpace(jobID)
 	if l == nil || jobID == "" {
-		return true, nil
+		return workeroutcomes.CompletionObservation{Owed: true}, nil
 	}
-	fn := l.loopDeps().CompletionOwed
-	if fn == nil {
-		return true, nil
+	observe := l.loopDeps().ObserveCompletion
+	if observe == nil {
+		return workeroutcomes.CompletionObservation{Owed: true}, nil
 	}
-	return fn(ctx, sessionID, jobID)
+	return observe(ctx, sessionID, jobID)
+}
+
+func (l *WaitSubscriptions) completionOwed(ctx context.Context, sessionID, jobID string) (bool, error) {
+	observation, err := l.observeCompletion(ctx, sessionID, jobID)
+	return observation.Owed, err
 }
 
 // checkWorkerCompletion evaluates live completion obligation for a

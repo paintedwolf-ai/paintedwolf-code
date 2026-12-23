@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -124,7 +125,7 @@ func TestApplyReportsMatchBundledGit(t *testing.T) {
 		args := append(append([]string{}, words...), "change.diff")
 		want, wantErr, wantStatus := h.direct(h.root, append([]string{"apply"}, args...)...)
 		r := h.apply("", args...)
-		if r.err != nil || r.result.Status != wantStatus || r.stdout != want || r.stderr != wantErr || r.result.EffectCertainty != toolcontract.NoEffect {
+		if r.err != nil || r.result.Status != wantStatus || r.stdout != want || r.stderr != wantErr || r.result.EffectCertainty != toolcontract.EffectNone {
 			t.Fatalf("git apply %v:\ngot  %d %q %q %v\nwant %d %q %q", words, r.result.Status, r.stdout, r.stderr, r.err, wantStatus, want, wantErr)
 		}
 	}
@@ -147,7 +148,7 @@ func TestApplyWritesTheWorkTreeOnlyWhenEverySectionApplies(t *testing.T) {
 	h.clean()
 	h.write("a.txt", "changed\n")
 	r = h.apply(sample, "-v")
-	if r.result.Status != 1 || r.result.EffectCertainty != toolcontract.NoEffect {
+	if r.result.Status != 1 || r.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("partial apply = %+v %v", r.result, r.err)
 	}
 	if !h.absent("c.txt") || h.read("sub/b.txt") != "bee\n" {
@@ -166,7 +167,7 @@ func TestApplyCheckAndPatchDryRunReportTheSameHunks(t *testing.T) {
 	prefix, _, _ := strings.Cut(sample, "diff --git a/c.txt")
 	diff := strings.Replace(prefix, "@@ -1,3 +1,4 @@\n one\n two\n three\n+four\n", "@@ -1,2 +1,2 @@\n-one\n+ONE\n two\n@@ -2,2 +2,3 @@\n two\n three\n+four\n", 1)
 	check := h.apply(diff, "--check")
-	if check.result.Status != 1 || check.result.EffectCertainty != toolcontract.NoEffect || h.read("a.txt") != "one\ntwo\nTHREE\n" {
+	if check.result.Status != 1 || check.result.EffectCertainty != toolcontract.EffectNone || h.read("a.txt") != "one\ntwo\nTHREE\n" {
 		t.Fatalf("--check = %+v, a.txt=%q", check.result, h.read("a.txt"))
 	}
 	dry := h.patch(diff, "--dry-run", "-p1", "-F", "0")
@@ -330,7 +331,7 @@ func TestApplyBinaryPatches(t *testing.T) {
 		t.Fatalf("binary reverse = %+v %q", r.result, r.stderr)
 	}
 	p := h.patch(diff, "-p1")
-	if reject := toolrejection.AsToolReject(p.err); reject == nil || reject.Code != "COMMAND_NATIVE_FORM_UNSUPPORTED" || h.read("d.bin") != string(data) {
+	if reject := toolrejection.AsToolReject(p.err); reject == nil || reject.Code != policycode.CommandNativeFormUnsupported || h.read("d.bin") != string(data) {
 		t.Fatalf("patch on a binary patch = %+v %v", p.result, p.err)
 	}
 }
@@ -348,7 +349,7 @@ func TestApplyStaleWorkTreeFileRefusesWithTheRevisionCode(t *testing.T) {
 		return nil
 	}
 	r := h.apply(sample)
-	if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != "COMMAND_REVISION_CONFLICT" || r.result.StopCode != "COMMAND_REVISION_CONFLICT" {
+	if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.CommandRevisionConflict || r.result.StopCode != policycode.CommandRevisionConflict {
 		t.Fatalf("stale = %+v %v", r.result, r.err)
 	}
 	if h.read("a.txt") != "edited by the user\n" {
@@ -406,7 +407,45 @@ func TestApplyOptionsAndDiagnosticsFollowGit(t *testing.T) {
 		}
 	}
 	h.filesystem = nil
-	if reject := toolrejection.AsToolReject(h.apply(sample).err); reject == nil || reject.Code != "COMMAND_PLATFORM_UNAVAILABLE" {
+	if reject := toolrejection.AsToolReject(h.apply(sample).err); reject == nil || reject.Code != policycode.CommandPlatformUnavailable {
 		t.Fatal("git apply ran without the staged publication")
+	}
+}
+
+// A symbolic link patch is a form the native apply does not write.
+func TestApplyRefusesSymbolicLinkPatches(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t)
+	link := "diff --git a/l b/l\nnew file mode 120000\nindex 0000000..2e65efe\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+a.txt\n\\ No newline at end of file\n"
+	r := h.apply(link)
+	if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.CommandNativeFormUnsupported || r.result.StopCode != policycode.CommandNativeFormUnsupported || !h.absent("l") {
+		t.Fatalf("symlink patch = %+v %v", r.result, r.err)
+	}
+}
+
+// A patch stream past its byte limit refuses with the limit code.
+func TestReadBoundedRefusesAStreamPastItsLimit(t *testing.T) {
+	const maximum = 8
+	for size, want := range map[int]policycode.Code{maximum: {}, maximum + 1: policycode.CommandLimitExceeded} {
+		data, err := readBounded(strings.NewReader(strings.Repeat("x", size)), maximum)
+		reject := toolrejection.AsToolReject(err)
+		got := policycode.Code{}
+		if reject != nil {
+			got = reject.Code
+		}
+		if got != want || (want.IsZero() && len(data) != size) {
+			t.Fatalf("size %d: code %v, %d bytes; want %v", size, got, len(data), want)
+		}
+	}
+}
+
+// A canceled Git command settles as interrupted with no stop code, whatever
+// refusal wraps the cancellation.
+func TestSettleProjectsCancellationAsInterrupted(t *testing.T) {
+	for _, err := range []error{context.Canceled, context.DeadlineExceeded} {
+		result, _ := settle(0, err, "git status")
+		if result.Status != 130 || result.Terminal != toolcontract.ProducerInterrupted || !result.StopCode.IsZero() {
+			t.Fatalf("%v: result = %+v", err, result)
+		}
 	}
 }

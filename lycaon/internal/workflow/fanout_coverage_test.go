@@ -18,7 +18,7 @@ import (
 func TestFanoutCoverageAccountsForEveryLegAndRecovery(t *testing.T) {
 	plan := runstate.FanoutPlan{MaxAttempts: 2, Legs: []runstate.FanoutPlanLeg{{ID: "leg-1", AgentType: "reviewer"}, {ID: "leg-2", AgentType: "reviewer"}}}
 	job := func(id, leg, status string, at int64) api.WorkerTask {
-		return api.WorkerTask{ID: id, WorkflowPhase: "execute", WorkflowWorkID: leg, Status: api.WorkerStatusComplete, CreatedAt: time.Unix(at, 0), Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: status}}}
+		return api.WorkerTask{ID: id, WorkflowPhase: "execute", WorkflowWorkID: leg, Status: api.WorkerStatusComplete, CreatedAt: time.Unix(at, 0), Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(status)}}}
 	}
 	tasks := []api.WorkerTask{job("one", "leg-1", "partial", 1)}
 	got := runstate.FanoutCoverage(plan, tasks, "execute")

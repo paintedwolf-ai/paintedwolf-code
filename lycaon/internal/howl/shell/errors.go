@@ -97,7 +97,7 @@ func RecordsCopy(err error) (*CopyRefusedError, bool) {
 // SCAN_NOT_COMPLETE, SCAN_ACCOUNTING_NOT_IN_WORKFLOW).
 func RecordsCodedReject(err error) (recordrelations.CodedError, bool) {
 	var coded recordrelations.CodedError
-	if errors.As(err, &coded) && coded != nil && coded.RejectCode() != "" {
+	if errors.As(err, &coded) && coded != nil && !coded.RejectCode().IsZero() {
 		return coded, true
 	}
 	return nil, false

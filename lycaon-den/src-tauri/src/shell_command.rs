@@ -18,6 +18,8 @@ const ENGINE_NAME: &str = "pw";
 const LOGS_NAME: &str = "pw-logs";
 const PACKAGE_MANAGED_REASON: &str =
     "The pw command is installed and managed by the system package.";
+const PACKAGE_REPAIR_REASON: &str =
+    "Package command entry points are missing, changed or not executable. Repair them through your package manager.";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -139,7 +141,7 @@ fn package_status(location: &InstallLocation, pw_link: &Path, pw_logs_link: &Pat
         pw_logs_link: pw_logs_link.display().to_string(),
         pw_target,
         pw_logs_target,
-        unavailable_reason: (!installed).then(|| "Package command entry points are missing, changed or not executable. Repair them through your package manager.".to_owned()),
+        unavailable_reason: (!installed).then(|| PACKAGE_REPAIR_REASON.to_owned()),
     }
 }
 
@@ -172,15 +174,31 @@ fn run_privileged_shell(_script: &str) -> Result<(), String> {
     Err("could not write the command links into your user command directory".to_string())
 }
 
-fn validate_install_link(link: &Path, target: &Path) -> Result<(), String> {
+#[derive(Debug, PartialEq, Eq)]
+enum InstallError {
+    ForeignDestination(PathBuf),
+    Other(String),
+}
+
+impl std::fmt::Display for InstallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ForeignDestination(path) => write!(
+                f,
+                "{} already exists and does not point at this app — remove it before installing the command",
+                path.display()
+            ),
+            Self::Other(msg) => f.write_str(msg),
+        }
+    }
+}
+
+fn validate_install_link(link: &Path, target: &Path) -> Result<(), InstallError> {
     match fs::symlink_metadata(link) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(format!("inspect {}: {err}", link.display())),
+        Err(err) => Err(InstallError::Other(format!("inspect {}: {err}", link.display()))),
         Ok(_) if link_points_at(link, target) => Ok(()),
-        Ok(_) => Err(format!(
-            "{} already exists and does not point at this app — remove it before installing the command",
-            link.display()
-        )),
+        Ok(_) => Err(InstallError::ForeignDestination(link.to_path_buf())),
     }
 }
 
@@ -222,7 +240,7 @@ fn uninstall_link(link: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
-fn install_with(bin_dir: &Path, bins: &BundleBins) -> Result<(), String> {
+fn install_with(bin_dir: &Path, bins: &BundleBins) -> Result<(), InstallError> {
     let pw_link = bin_dir.join(ENGINE_NAME);
     let logs_link = bin_dir.join(LOGS_NAME);
     validate_install_link(&pw_link, &bins.pw)?;
@@ -234,8 +252,9 @@ fn install_with(bin_dir: &Path, bins: &BundleBins) -> Result<(), String> {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
             run_privileged_shell(&privileged_install_script(bin_dir, bins))
+                .map_err(InstallError::Other)
         }
-        Err(err) => Err(format!("install shell commands: {err}")),
+        Err(err) => Err(InstallError::Other(format!("install shell commands: {err}"))),
     }
 }
 
@@ -324,7 +343,7 @@ fn writable_location() -> Result<InstallLocation, String> {
 pub fn install_shell_command() -> Result<ShellCommandStatus, String> {
     let location = writable_location()?;
     let bins = resolve_bundle_bins()?;
-    install_with(&location.bin_dir, &bins)?;
+    install_with(&location.bin_dir, &bins).map_err(|e| e.to_string())?;
     Ok(status_with(&location, Ok(bins)))
 }
 
@@ -403,7 +422,7 @@ mod tests {
         fs::write(bin_dir.join(ENGINE_NAME), b"foreign").unwrap();
         let bins = BundleBins { pw, pw_logs: logs };
         let err = install_with(&bin_dir, &bins).unwrap_err();
-        assert!(err.contains("does not point at this app"), "{err}");
+        assert_eq!(err, InstallError::ForeignDestination(bin_dir.join(ENGINE_NAME)));
     }
 
     #[cfg(unix)]

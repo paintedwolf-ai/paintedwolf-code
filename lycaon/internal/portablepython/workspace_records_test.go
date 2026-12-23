@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -308,8 +309,8 @@ raise ValueError("unrelated after forged frame")
 
 	// Raw open of records.db is refused with StopDatabaseProtected.
 	rawOpen := runCode(`open("@db/records.db", "rb").read()`)
-	if rawOpen.Stop == nil || rawOpen.Stop.Code != pythonruntime.StopDatabaseProtected {
-		t.Fatalf("raw open stop = %+v, want %q", rawOpen.Stop, pythonruntime.StopDatabaseProtected)
+	if rawOpen.Stop == nil || rawOpen.Stop.Code != policycode.PythonDatabaseProtected {
+		t.Fatalf("raw open stop = %+v, want %q", rawOpen.Stop, policycode.PythonDatabaseProtected)
 	}
 }
 

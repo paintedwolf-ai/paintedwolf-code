@@ -918,6 +918,7 @@ class ClipboardDriverTests(unittest.TestCase):
         for label, mode, expected_reason in (
             ("both_activation_calls_fail", "activate_fail", "installed-app-x11-window-activation-failed"),
             ("other_window_is_active", "wrong_active", "installed-app-x11-window-not-active"),
+            ("conflicting_window_coordinates", "duplicate", "installed-app-x11-window-geometry-invalid"),
             ("geometry_outside_owned_window", "outside_window", "installed-app-composer-geometry-outside-window"),
         ):
             with self.subTest(label=label):
@@ -939,6 +940,8 @@ class ClipboardDriverTests(unittest.TestCase):
                     if cmd[1] == "getwindowgeometry":
                         # When mode == outside_window, window ends at x=200 while composer center is x=300.
                         geo = b"X=0\nY=0\nWIDTH=200\nHEIGHT=200\n" if mode == "outside_window" else b"X=0\nY=0\nWIDTH=1280\nHEIGHT=800\n"
+                        if mode == "duplicate":
+                            geo = b"X=1000\n" + geo
                         return SimpleNamespace(returncode=0, stdout=geo, stderr=b"")
                     return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 

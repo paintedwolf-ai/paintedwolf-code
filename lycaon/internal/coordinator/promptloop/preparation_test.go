@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -185,10 +186,10 @@ type i7SynthesisEvidence struct {
 	lastState surface.ImplementSessionState
 }
 
-func (s *i7SynthesisEvidence) SynthesisEvidenceForAssembly(_ context.Context, _ *api.Session, _ string, st surface.ImplementSessionState) string {
+func (s *i7SynthesisEvidence) SynthesisEvidenceForAssembly(_ context.Context, _ *api.Session, _ string, st surface.ImplementSessionState) (string, *modelcall.CloseoutObservations) {
 	s.calls++
 	s.lastState = st
-	return fmt.Sprintf("synthesis-gen-%d-verify-%s", st.BatchSeq, st.VerifyCommand)
+	return fmt.Sprintf("synthesis-gen-%d-verify-%s", st.BatchSeq, st.VerifyCommand), nil
 }
 
 type i7PolicyStub struct {

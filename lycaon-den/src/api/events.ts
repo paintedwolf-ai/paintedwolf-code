@@ -34,6 +34,10 @@ import type { EventEnvelope, EventScope, EventTopic } from "./types.ts";
 import { isSidecarEstablished } from "../platform/connection/sidecar-status.ts";
 import { applyTurnOutcome } from "../chat/recovery/turn-outcome.ts";
 import { invalidateApprovalGrantsCache } from "../settings/security/approval-grants-cache.ts";
+import {
+  EVENT_TOPIC_DEN_DISPATCH,
+  EVENT_TOPIC_DEN_DISPATCH_MODE,
+} from "./event-topics.generated.ts";
 import { LycaonApiError } from "./http.ts";
 import { resetSessionSnapshotReads, sessionSnapshotReadFence } from "./session-snapshot-refresh.ts";
 import { invalidateWatchesForReconnect } from "../watches/watches-store.ts";
@@ -43,6 +47,16 @@ import {
   sessionRevisionWatermarks,
   takeSessionModeFields,
 } from "./session-event-revisions.ts";
+import {
+  API_ERROR_CODE,
+  CHECKPOINT_KIND,
+  CHECKPOINT_STATUS,
+  EVENT_SCOPE_KIND,
+  EVENT_TOPIC,
+  SESSION_EVENT_ACTION,
+  SESSION_IDLE_DISPOSITION,
+  SESSION_STATUS,
+} from "./vocab.generated.ts";
 
 /** Starts a new backend connection generation for this store. */
 export function resetSessionEventRevisions(storeActions: AppStoreActions): void {
@@ -203,7 +217,7 @@ function waitReconnectDelay(
 function replayBoundary(err: unknown): string | undefined {
   if (
     !(err instanceof LycaonApiError) ||
-    err.code !== "event_replay_unavailable"
+    err.code !== API_ERROR_CODE.EVENT_REPLAY_UNAVAILABLE
   ) {
     return undefined;
   }
@@ -245,65 +259,66 @@ function dispatchTopic(
     (handler as EventHandler<unknown>)(envelope.data, envelope.scope);
   }
   if (!storeActions) return;
+  if (EVENT_TOPIC_DEN_DISPATCH[envelope.topic] === EVENT_TOPIC_DEN_DISPATCH_MODE.SUBSCRIBER) return;
   switch (envelope.topic) {
-    case "session": {
+    case EVENT_TOPIC.SESSION: {
       const { mode: _mode, started: _started, ...session } = envelope.data;
-      if (session.action === "deleted") break;
+      if (session.action === SESSION_EVENT_ACTION.DELETED) break;
       storeActions.mergeSession(session);
-      if (!session.host_error && session.idle_disposition === "completed") {
+      if (!session.host_error && session.idle_disposition === SESSION_IDLE_DISPOSITION.COMPLETED) {
         // Completed turns clear their session-scoped host errors.
         clearSessionHostErrorNotices(session.id);
       }
       // Idle reaps unmatched pending sends after the transcript flushes.
-      if (appStore && session.status === "idle") {
+      if (appStore && session.status === SESSION_STATUS.IDLE) {
         sweepPendingOnIdle(appStore, session.id);
       }
       applyTurnOutcome(session);
       break;
     }
-    case "worker":
+    case EVENT_TOPIC.WORKER:
       storeActions.updateWorker(normalizeWorkerEvent(envelope.data, envelope.scope));
       break;
-    case "scan":
+    case EVENT_TOPIC.SCAN:
       storeActions.addCodeScan(envelope.data);
       break;
-    case "llm":
+    case EVENT_TOPIC.LLM:
       storeActions.setLLMCallStatus(envelope.data);
       break;
-    case "continuation":
-      if (envelope.scope.kind === "session") applyActionContinuation(envelope.scope.project_id, envelope.data);
+    case EVENT_TOPIC.CONTINUATION:
+      if (envelope.scope.kind === EVENT_SCOPE_KIND.SESSION) applyActionContinuation(envelope.scope.project_id, envelope.data);
       break;
-    case "continuation_notice":
-      if (envelope.scope.kind === "session") applyContinuationNotice(envelope.scope.project_id, envelope.data);
+    case EVENT_TOPIC.CONTINUATION_NOTICE:
+      if (envelope.scope.kind === EVENT_SCOPE_KIND.SESSION) applyContinuationNotice(envelope.scope.project_id, envelope.data);
       break;
-    case "activity":
+    case EVENT_TOPIC.ACTIVITY:
       storeActions.setActivity(envelope.data);
       break;
     // Runs apply before coalesced message references.
-    case "workflow":
+    case EVENT_TOPIC.WORKFLOW:
       storeActions.applyWorkflowRunEvent(envelope.data);
       break;
-    case "chat_vault":
+    case EVENT_TOPIC.CHAT_VAULT:
       applyChatVault(envelope.data);
       break;
-    case "turn_clock":
+    case EVENT_TOPIC.TURN_CLOCK:
       storeActions.setTurnClock(envelope.data);
       break;
-    case "turn_load":
+    case EVENT_TOPIC.TURN_LOAD:
       storeActions.setTurnLoad(envelope.data);
       break;
-    case "checkpoint":
-      if (envelope.data.kind === "tool_approval" && envelope.data.status === "approved") {
+    case EVENT_TOPIC.CHECKPOINT:
+      if (envelope.data.kind === CHECKPOINT_KIND.TOOL_APPROVAL && envelope.data.status === CHECKPOINT_STATUS.APPROVED) {
         invalidateApprovalGrantsCache();
         storeActions.bumpApprovalsRevision();
       }
       storeActions.mergeCheckpoint(envelope.data);
       break;
-    case "message":
+    case EVENT_TOPIC.MESSAGE:
       if (appStore) applyMessageEvent(appStore, envelope.data);
       break;
     default:
-      break;
+      throw new Error(`Unhandled store-dispatched event topic: ${String(envelope.topic)}`);
   }
 }
 
@@ -398,7 +413,7 @@ export function subscribeEvents(
 
   const applyEnvelope = (envelope: EventEnvelope) => {
     traceSourceViewDelivery(envelope, "applying");
-    if (envelope.topic === "session") {
+    if (envelope.topic === EVENT_TOPIC.SESSION) {
       const session = envelope.data;
       // An error is independently useful even when its snapshot is superseded.
       if (session.host_error) {
@@ -408,7 +423,7 @@ export function subscribeEvents(
       // Status can overtake the outbox event carrying the corresponding mode.
       if (
         (session.mode !== undefined || session.started !== undefined) &&
-        session.action !== "deleted" &&
+        session.action !== SESSION_EVENT_ACTION.DELETED &&
         sessionModeRevisionWatermarks(revisionContext) === modeRevisions
       ) {
         const projection = takeSessionModeFields(modeRevisions, session, revision);
@@ -423,25 +438,25 @@ export function subscribeEvents(
         if (previous !== undefined && revision < previous) return;
         sessionRevisions.set(session.id, revision);
       }
-      if (session.action === "deleted") confirmDeletedSession(connection, session.id);
+      if (session.action === SESSION_EVENT_ACTION.DELETED) confirmDeletedSession(connection, session.id);
       snapshotReads.invalidate(session.id);
     }
-    if (envelope.topic === "grounding") {
+    if (envelope.topic === EVENT_TOPIC.GROUNDING) {
       publishGroundingEventNotice(envelope.data, projectId);
     }
-    if (envelope.topic === "settings") {
+    if (envelope.topic === EVENT_TOPIC.SETTINGS) {
       options.onSettingsEvent?.(envelope.data, envelope.scope);
     }
-    if (envelope.topic === "process") {
+    if (envelope.topic === EVENT_TOPIC.PROCESS) {
       applyBackgroundProcessEvent(envelope.data);
     }
-    if (envelope.topic === "preview") {
+    if (envelope.topic === EVENT_TOPIC.PREVIEW) {
       applyPreviewEvent(envelope.data);
     }
-    if (envelope.topic === "artifact" && envelope.data.session_id) {
+    if (envelope.topic === EVENT_TOPIC.ARTIFACT && envelope.data.session_id) {
       invalidateInvocationRecordings(envelope.data.session_id);
     }
-    if (envelope.topic === "board") {
+    if (envelope.topic === EVENT_TOPIC.BOARD) {
       const boardEvent = envelope.data;
       boardCoalescer?.schedule(boardEvent);
       const handler = handlers.board;
@@ -449,12 +464,12 @@ export function subscribeEvents(
     } else {
       dispatchTopic(envelope, handlers, options.storeActions, options.appStore);
     }
-    if (envelope.topic === "session" && envelope.entity_revision !== undefined) {
+    if (envelope.topic === EVENT_TOPIC.SESSION && envelope.entity_revision !== undefined) {
       // Applied state now reflects every prompt admitted below this revision.
       options.storeActions?.releasePromptSubmissionsThrough(envelope.data.id, envelope.entity_revision);
     }
     options.onInvalidate?.(TOPIC_STORE_INVALIDATION[envelope.topic], envelope.scope);
-    if (envelope.topic === "source_operation") deliverSourceOperationCompletion(connection, envelope.data);
+    if (envelope.topic === EVENT_TOPIC.SOURCE_OPERATION) deliverSourceOperationCompletion(connection, envelope.data);
     traceSourceViewDelivery(envelope, "applied");
   };
 

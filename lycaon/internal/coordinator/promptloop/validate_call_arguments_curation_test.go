@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -101,7 +102,7 @@ func setupArgValidationLoop(
 	}
 	return NewPromptLoopForTest(PromptLoopDeps{
 		Context:  ContextDeps{Tools: reg},
-		Tools:    ToolsDeps{BlockPlane: bp, Invocations: ledger},
+		Tools:    ToolsDeps{PolicyCode: stockPolicyCode, BlockPlane: bp, Invocations: ledger},
 		Closeout: CloseoutDeps{RejectFmt: fmtter, HintConfig: hintCfg},
 	}), counters
 }
@@ -153,7 +154,7 @@ func TestValidateCallArgumentsPreservesTypedRejectThroughBlockPlane(t *testing.T
 	brokenContract := toolcontract.External("mcp:broken")
 	testutil.FailErr(t, "register broken schema tool", reg.RegisterDefinition(tools.Definition{
 		Meta: tools.ToolMeta{
-			Name:       "mcp_broken_schema",
+			Name: "mcp_broken_schema", SourceID: "broken",
 			ArgsSchema: map[string]any{"type": "object"},
 		},
 		Contract: brokenContract,
@@ -182,12 +183,15 @@ func TestValidateCallArgumentsPreservesTypedRejectThroughBlockPlane(t *testing.T
 			"command": map[string]any{"type": "string"},
 		},
 	}
+	state := &promptLoopTurnState{}
+	state.stampOfferedToolNames(reg.List())
 	baseToolCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: sess.ProjectID, Agent: "coordinator"},
 		Turn: tools.InvocationTurn{
-			TurnSurfaceID:        "implement_investigate",
-			TurnOfferedToolNames: offered,
-			TurnToolPlan:         toolsurface.Compile(offered, nil),
+			TurnSurfaceID:           "implement_investigate",
+			TurnOfferedToolNames:    offered,
+			TurnOfferedToolBindings: state.offeredToolBindings,
+			TurnToolPlan:            toolsurface.Compile(offered, nil),
 			TurnOfferedToolSchemas: map[string]map[string]any{
 				"command":           prunedAskCommandSchema,
 				"mcp_broken_schema": {"type": "object", "$ref": "#/$defs/missing_schema_def"},
@@ -213,7 +217,7 @@ func assertTruncatedAndMalformedCuration(
 		run := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", nil, api.ToolCall{
 			ID: "tc-trunc-1", Name: "command", Args: map[string]any{}, ArgsTruncated: true,
 		}, baseToolCtx, nil, 0, "msg-1", api.CoordinatorRunContext{})
-		if run.reject == nil || run.reject.Code() != "TOOL_ARGS_TRUNCATED" {
+		if run.reject == nil || run.reject.Code() != policycode.ToolArgsTruncated {
 			t.Fatalf("reject = %+v, want TOOL_ARGS_TRUNCATED", run.reject)
 		}
 		cause := toolrejection.AsToolReject(run.reject)
@@ -229,7 +233,7 @@ func assertTruncatedAndMalformedCuration(
 		chunkRun := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", nil, api.ToolCall{
 			ID: "tc-trunc-write", Name: "write", Args: map[string]any{}, ArgsTruncated: true,
 		}, baseToolCtx, nil, 0, "msg-1b", api.CoordinatorRunContext{})
-		if chunkRun.reject == nil || chunkRun.reject.Code() != "TOOL_ARGS_TRUNCATED" {
+		if chunkRun.reject == nil || chunkRun.reject.Code() != policycode.ToolArgsTruncated {
 			t.Fatalf("write reject = %+v, want TOOL_ARGS_TRUNCATED", chunkRun.reject)
 		}
 		obs := *observed
@@ -253,7 +257,7 @@ func assertTruncatedAndMalformedCuration(
 		run := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", nil, api.ToolCall{
 			ID: "tc-malformed", Name: "command", Args: map[string]any{}, ArgsMalformed: true,
 		}, baseToolCtx, nil, 0, "msg-3", api.CoordinatorRunContext{})
-		if run.reject == nil || run.reject.Code() != "TOOL_ARGS_MALFORMED" {
+		if run.reject == nil || run.reject.Code() != policycode.ToolArgsMalformed {
 			t.Fatalf("reject = %+v, want TOOL_ARGS_MALFORMED", run.reject)
 		}
 		cause := toolrejection.AsToolReject(run.reject)
@@ -287,7 +291,7 @@ func assertInvalidAndOwnerFailedCuration(
 		missingRun := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", nil, api.ToolCall{
 			ID: "tc-missing", Name: "command", Args: map[string]any{},
 		}, baseToolCtx, nil, 0, "msg-4", api.CoordinatorRunContext{})
-		if missingRun.reject == nil || missingRun.reject.Code() != "TOOL_ARGS_INVALID" {
+		if missingRun.reject == nil || missingRun.reject.Code() != policycode.ToolArgsInvalid {
 			t.Fatalf("reject = %+v, want TOOL_ARGS_INVALID", missingRun.reject)
 		}
 		missingCause := toolrejection.AsToolReject(missingRun.reject)
@@ -313,7 +317,7 @@ func assertInvalidAndOwnerFailedCuration(
 			},
 		}, baseToolCtx, nil, 0, "msg-5", api.CoordinatorRunContext{})
 		prunedCause := toolrejection.AsToolReject(prunedRun.reject)
-		if prunedCause == nil || prunedRun.reject.Code() != "TOOL_ARGS_INVALID" || !prunedCause.ArgumentValidation {
+		if prunedCause == nil || prunedRun.reject.Code() != policycode.ToolArgsInvalid || !prunedCause.ArgumentValidation {
 			t.Fatalf("pruned field reject = %+v, cause = %+v", prunedRun.reject, prunedCause)
 		}
 		unsupported, _ := prunedCause.Data["unsupported_property_paths"].([]string)
@@ -342,8 +346,8 @@ func assertInvalidAndOwnerFailedCuration(
 		run := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", nil, api.ToolCall{
 			ID: "tc-owner", Name: "mcp_broken_schema", Args: map[string]any{"bad": "x"},
 		}, baseToolCtx, nil, 0, "msg-7", api.CoordinatorRunContext{})
-		if run.reject == nil || run.reject.Code() != toolrejection.ToolOwnerFailedCode {
-			t.Fatalf("reject = %+v, want %s", run.reject, toolrejection.ToolOwnerFailedCode)
+		if run.reject == nil || run.reject.Code().String() != policycode.ToolOwnerFailed.String() {
+			t.Fatalf("reject = %+v, want %s", run.reject, policycode.ToolOwnerFailed)
 		}
 		cause := toolrejection.AsToolReject(run.reject)
 		if cause == nil || cause.ArgumentValidation || cause.FailureClass != api.FailureClassOwnerError {

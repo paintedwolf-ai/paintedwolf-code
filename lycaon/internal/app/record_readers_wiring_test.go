@@ -200,7 +200,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	}
 
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{coordProfile})
-	authReach, ok := boundary.RecordsReach(ctx, sess.ID, coordProfile.ID, authorizedDenied, nil, recordrelations.Topology{SessionID: sess.ID})
+	authReach, ok := boundary.RecordsReach(ctx, sess.ID, coordProfile.ID, authorizedDenied, nil, recordrelations.Topology{SessionID: sess.ID, ChildWorkerSessions: map[string]string{"w-stable-1": "sess-child"}})
 	if !ok || !authReach.Kinds[recordrelations.CoordinationKind] {
 		t.Fatalf("authorized boundary.RecordsReach missing coordination kind: ok=%v reach=%+v", ok, authReach)
 	}
@@ -245,7 +245,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	if canOrient, _ := narrowReader.Facts()["can_orient"].(bool); canOrient {
 		t.Fatal("narrower recipient with denied coordination has can_orient = true, want false")
 	}
-	narrowReach, ok := boundary.RecordsReach(ctx, sess.ID, coordProfile.ID, narrowDenied, nil, recordrelations.Topology{SessionID: sess.ID})
+	narrowReach, ok := boundary.RecordsReach(ctx, sess.ID, coordProfile.ID, narrowDenied, nil, recordrelations.Topology{SessionID: sess.ID, ChildWorkerSessions: map[string]string{"w-stable-1": "sess-child"}})
 	if !ok || narrowReach.Kinds[recordrelations.CoordinationKind] {
 		t.Fatalf("narrow boundary.RecordsReach still admits coordination: ok=%v reach=%+v", ok, narrowReach)
 	}

@@ -2,7 +2,6 @@ package linuxbus
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/godbus/dbus/v5"
@@ -27,12 +26,26 @@ type CredentialInterface struct {
 	Signals []string           `json:"signals,omitempty" yaml:"signals,omitempty"`
 }
 
-// Role describes the connection-local resource facts a protocol operation needs.
+// CredentialRole describes the connection-local resource facts a protocol
+// operation needs.
+type CredentialRole string
+
+// Declared credential protocol roles.
+const (
+	CredentialRoleRead         CredentialRole = "read"
+	CredentialRolePropertyRead CredentialRole = "property_read"
+	CredentialRoleOpenSession  CredentialRole = "open_session"
+	CredentialRoleSessionRead  CredentialRole = "session_read"
+	CredentialRoleSessionClose CredentialRole = "session_close"
+	CredentialRoleUnlock       CredentialRole = "unlock"
+	CredentialRolePrompt       CredentialRole = "prompt"
+)
+
 // Method identity and accepted signatures are catalog data, never name heuristics.
 type CredentialMethod struct {
-	Name       string   `json:"name" yaml:"name"`
-	Signatures []string `json:"signatures" yaml:"signatures"`
-	Role       string   `json:"role" yaml:"role"`
+	Name       string         `json:"name" yaml:"name"`
+	Signatures []string       `json:"signatures" yaml:"signatures"`
+	Role       CredentialRole `json:"role" yaml:"role"`
 }
 
 func LoadCredentialReadPolicy() (CredentialReadPolicy, error) {
@@ -73,7 +86,8 @@ func (p CredentialReadPolicy) Validate() error {
 				}
 				seen[method.Name] = true
 				switch method.Role {
-				case "read", "property_read", "open_session", "session_read", "session_close", "unlock", "prompt":
+				case CredentialRoleRead, CredentialRolePropertyRead, CredentialRoleOpenSession, CredentialRoleSessionRead,
+					CredentialRoleSessionClose, CredentialRoleUnlock, CredentialRolePrompt:
 				default:
 					return fmt.Errorf("unknown credential protocol resource role %q", method.Role)
 				}
@@ -89,37 +103,4 @@ func (p CredentialReadPolicy) Validate() error {
 		}
 	}
 	return nil
-}
-
-func (p CredentialReadPolicy) service(name string) (CredentialService, bool) {
-	for _, service := range p.Services {
-		if service.Name == name {
-			return service, true
-		}
-	}
-	return CredentialService{}, false
-}
-
-func (s CredentialService) includesPath(path dbus.ObjectPath) bool {
-	if !path.IsValid() {
-		return false
-	}
-	for _, root := range s.Paths {
-		if string(path) == root || strings.HasPrefix(string(path), root+"/") {
-			return true
-		}
-	}
-	return false
-}
-
-func (s CredentialService) method(path dbus.ObjectPath, iface, name, signature string) (CredentialMethod, bool) {
-	if !s.includesPath(path) {
-		return CredentialMethod{}, false
-	}
-	for _, method := range s.Interfaces[iface].Methods {
-		if method.Name == name && slices.Contains(method.Signatures, signature) {
-			return method, true
-		}
-	}
-	return CredentialMethod{}, false
 }

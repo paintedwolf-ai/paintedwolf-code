@@ -5,6 +5,7 @@ import { forceParsing, indentUnit } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
+import YAML from "yaml";
 import {
   formattersForBuffer,
   languageExtensionForBuffer,
@@ -18,11 +19,11 @@ import { createPrettyExtension, prettyOutcomeOf } from "./pretty-layout.ts";
 import { PrettyBreakWidget, prettyLayoutDecorations } from "./pretty-view.ts";
 
 function parseSupportedLanguages(): string[] {
-  const goPath = path.resolve(process.cwd(), "../lycaon/internal/filekind/supported.go");
-  const source = readFileSync(goPath, "utf8");
-  const block = /var\s+supportedLanguages\s*=\s*\[\]string\s*\{([\s\S]*?)\}/.exec(source);
-  expect(block, `supportedLanguages in ${goPath}`).not.toBeNull();
-  return Array.from((block?.[1] ?? "").matchAll(/"([^"]+)"/g), (match) => match[1]!);
+  const catalogPath = path.resolve(process.cwd(), "../lycaon/config/runtime/source/grammars.yaml");
+  const catalog = YAML.parse(readFileSync(catalogPath, "utf8")) as {
+    grammars: { name: string; structural_navigation?: boolean }[];
+  };
+  return catalog.grammars.filter((g) => g.structural_navigation).map((g) => g.name);
 }
 
 const REPRESENTATIVE_PATHS: Record<string, string> = {

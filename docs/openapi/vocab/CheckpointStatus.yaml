@@ -1,8 +1,16 @@
 name: CheckpointStatus
 go_const_prefix: CheckpointStatus
+groups:
+  open: The checkpoint is awaiting human resolution.
+  terminal: The checkpoint has reached a final settled disposition.
 values:
   - id: pending
+    groups: [open]
   - id: approved
+    groups: [terminal]
   - id: rejected
+    groups: [terminal]
   - id: expired
+    groups: [terminal]
   - id: canceled
+    groups: [terminal]

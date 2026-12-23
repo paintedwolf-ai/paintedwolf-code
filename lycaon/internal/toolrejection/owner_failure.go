@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,7 +24,7 @@ func OwnerFailure(tool, owner string, err error) *ToolReject {
 		}
 	}
 	return CompleteFailureMetadata(&ToolReject{
-		Code: ToolOwnerFailedCode, FailureClass: api.FailureClassOwnerError, OwnerRef: owner,
+		Code: policycode.ToolOwnerFailed, FailureClass: api.FailureClassOwnerError, OwnerRef: owner,
 		Data: data,
 	}, tool, owner)
 }

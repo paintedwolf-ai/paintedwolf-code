@@ -33,7 +33,7 @@ func (p *ietfRFCProvider) Search(ctx context.Context, s Settings, query string, 
 	if !p.Configured(s) {
 		return providerOutcome{
 			providerID: ietfRFCProviderID,
-			reason:     "auth_missing",
+			reason:     ReasonAuthMissing,
 			detail:     "provider not configured",
 		}
 	}
@@ -68,7 +68,7 @@ func (p *ietfRFCProvider) Search(ctx context.Context, s Settings, query string, 
 	for _, filter := range filters {
 		rawURL, err := ietfRFCSearchURL(s, filter, q, count)
 		if err != nil {
-			return providerOutcome{providerID: ietfRFCProviderID, reason: "parse_error", detail: err.Error()}
+			return providerOutcome{providerID: ietfRFCProviderID, reason: ReasonParseError, detail: err.Error()}
 		}
 		go func(rawURL string) {
 			req, err := newProviderRequest(ctx, http.MethodGet, rawURL, nil)
@@ -119,16 +119,16 @@ func (p *ietfRFCProvider) Search(ctx context.Context, s Settings, query string, 
 		}
 	}
 	if len(hits) == 0 && okCount == 0 {
-		reason := "parse_error"
+		reason := ReasonParseError
 		detail := "ietf_rfc search failed"
 		if lastErr != nil {
 			detail = lastErr.Error()
 		}
 		switch {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
-			reason = "timeout"
+			reason = ReasonTimeout
 		case errors.Is(ctx.Err(), context.Canceled):
-			reason = "cut"
+			reason = ReasonCut
 		case httpErr != nil && lastErr == nil:
 			return providerErrorOutcome(ietfRFCProviderID, lastStatus, *httpErr)
 		}
@@ -142,7 +142,7 @@ func (p *ietfRFCProvider) Search(ctx context.Context, s Settings, query string, 
 	return providerOutcome{
 		providerID: ietfRFCProviderID,
 		ok:         true,
-		reason:     "ok",
+		reason:     ReasonOK,
 		hits:       hits,
 		httpStatus: lastStatus,
 	}

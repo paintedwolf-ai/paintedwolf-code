@@ -4,19 +4,19 @@ INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, re
 VALUES (sqlc.arg(id), sqlc.arg(canonical_path), sqlc.arg(scanners_json), sqlc.arg(trigger), sqlc.arg(requested_at));
 
 -- name: GetFullPass :one
-SELECT id, canonical_path, scanners_json, trigger, requested_at, started_at
+SELECT id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json, start_order
 FROM security_full_passes
 WHERE id = sqlc.arg(id);
 
 -- name: ListFullPassesForPath :many
-SELECT id, canonical_path, scanners_json, trigger, requested_at, started_at
+SELECT id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json, start_order
 FROM security_full_passes
 WHERE canonical_path = sqlc.arg(canonical_path)
 ORDER BY requested_at DESC, rowid DESC
 LIMIT sqlc.arg(max_passes);
 
 -- name: ListFullPassesForWorkflowRun :many
-SELECT pass.id, pass.canonical_path, pass.scanners_json, pass.trigger, pass.requested_at, pass.started_at
+SELECT pass.id, pass.canonical_path, pass.scanners_json, pass.trigger, pass.requested_at, pass.started_at, pass.required_roots_json, pass.start_order
 FROM security_full_passes AS pass
 JOIN full_pass_workflow_bindings AS binding ON binding.pass_id = pass.id
 WHERE binding.workflow_run_id = sqlc.arg(workflow_run_id)

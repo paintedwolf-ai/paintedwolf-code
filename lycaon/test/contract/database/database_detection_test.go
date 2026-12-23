@@ -25,13 +25,13 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testsetup/relationships"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
-	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -131,7 +131,7 @@ func TestDatabaseReachAdmission(t *testing.T) {
 		var out command.ProgramOutcome
 		testutil.FailErr(t, "denial", json.Unmarshal([]byte(raw), &out))
 		t.Logf("unapproved program=%s status=%d stop=%s committed=%d", out.ProgramID, out.Status, out.StopCode, out.CompletedEffects)
-		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.StopCode != "COMMAND_DATABASE_STOPPED" {
+		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.StopCode != policycode.CommandDatabaseStopped.String() {
 			t.Fatalf("drop before approval %+v", out)
 		}
 	}
@@ -215,7 +215,7 @@ func installDatabaseRecoveryPlane(t *testing.T, f *databaseFixture, catalog *ext
 	t.Cleanup(func() { f.Host.Executor.Rejections.SetBlockPlane(nil) })
 	observed := new([]oar.ResolvedSteps)
 	oar.ActiveNextStepObservers.Store(t.Name(), oar.NextStepObserver(func(r *oar.Rule, steps oar.ResolvedSteps) {
-		if r.ID == toolhost.DatabaseStoppedCode || r.ID == toolhost.DatabaseStateUnverifiedCode {
+		if r.ID == policycode.CommandDatabaseStopped.String() || r.ID == policycode.CommandDatabaseStateUnverified.String() {
 			*observed = append(*observed, steps)
 		}
 	}))
@@ -254,7 +254,7 @@ func runDatabaseRecovery(t *testing.T, ctx context.Context, f *databaseFixture, 
 		testutil.FailErr(t, "settle failed query", err)
 		var out command.ProgramOutcome
 		testutil.FailErr(t, "decode disposition", json.Unmarshal([]byte(raw), &out))
-		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != "COMMAND_DATABASE_STOPPED" || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["database_kind"] != string(tc.kind) || out.Refusal.Feedback == "" || len(*observations) != 1 {
+		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != policycode.CommandDatabaseStopped.String() || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["database_kind"] != string(tc.kind) || out.Refusal.Feedback == "" || len(*observations) != 1 {
 			t.Fatalf("%s: outcome=%+v rejection=%+v observations=%v", tc.script, out, out.Refusal, *observations)
 		}
 		// The effects sentence is chosen from these ledger facts, never from

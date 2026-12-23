@@ -31,7 +31,7 @@ func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, 
 	if len(page.source) == 0 {
 		return sessionReduction{reason: "page_budget"}, nil
 	}
-	possible, err := c.usefulCompaction(info, page.source, compactionReplacement(page.source, nil, compactionSummary{}, ""), c.cfg.SessionMinSavingsTokens)
+	possible, err := c.usefulCompaction(info, page.source, compactionReplacement(page.source, nil, compactionSummary{}, "", info.SessionAreas), c.cfg.SessionMinSavingsTokens)
 	if err != nil || !possible {
 		return sessionReduction{reason: "insufficient_reclaimable_space"}, err
 	}
@@ -48,18 +48,18 @@ func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, 
 			return sessionReduction{reason: prior.Reason, cacheHit: true}, nil
 		}
 	}
-	summary, sources, summaryErr := c.summarizePrefix(ctx, info, page.source, nil)
+	summary, sources, gap, summaryErr := c.summarizePrefix(ctx, info, page.source, nil)
 	if ctx.Err() != nil {
 		return sessionReduction{reason: "failed"}, ctx.Err()
 	}
-	record := continuationFor(info, page.source, summary, sources, summaryErr)
+	record := continuationFor(info, page.source, summary, sources, summaryErr, gap, c.cfg.MaxContinuationSources)
 	record.Window = c.cfg.ModelContextWindow
 	c.rankContinuation(ctx, info, record)
 	text, err := RenderContinuation(ctx, record, info.RecallAvailable, 0)
 	if err != nil {
 		return sessionReduction{reason: "failed"}, err
 	}
-	page.replacement = compactionReplacement(page.source, nil, summary, text)
+	page.replacement = compactionReplacement(page.source, nil, summary, text, info.SessionAreas)
 	candidate := append(append([]ContextMessage(nil), page.replacement...), page.retained...)
 	useful, err := c.usefulReduction(info, page, messages, candidate)
 	reportReductionPage(ctx, info, page, useful && err == nil)
@@ -68,11 +68,11 @@ func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, 
 	}
 	if !useful {
 		if info.Attempts != nil && (summaryErr == nil || c.summary == nil) {
-			if err := info.Attempts.PutCompactionAttempt(ctx, info.ID, messageview.CompactionAttempt{Revision: revision, Reason: "insufficient_savings"}); err != nil {
+			if err := info.Attempts.PutCompactionAttempt(ctx, info.ID, messageview.CompactionAttempt{Revision: revision, Reason: messageview.CompactionInsufficientSavings}); err != nil {
 				return sessionReduction{reason: "failed"}, err
 			}
 		}
-		rejected := sessionReduction{reason: "insufficient_savings"}
+		rejected := sessionReduction{reason: messageview.CompactionInsufficientSavings}
 		if c.summary != nil {
 			rejected.summaryFailure = summaryErr
 		}
@@ -140,14 +140,12 @@ func remainingCompactionRows(rows []ContextMessage, removed map[string]struct{})
 	return out
 }
 
-func continuationFor(info SessionInfo, removed []ContextMessage, summary compactionSummary, sources []messageview.ContinuationSource, summaryErr error) *messageview.Continuation {
-	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Sources: mergeContinuationSources(info.PriorContinuation, sources),
-		Receiver: info.Model, Reason: "summarized"}
-	if info.PriorContinuation != nil {
-		record.ThroughOrd = info.PriorContinuation.ThroughOrd
-		record.RemovedRows = info.PriorContinuation.RemovedRows
-		record.RecordedRows = info.PriorContinuation.RecordedRows
-		record.SummaryThroughOrd = info.PriorContinuation.SummaryThroughOrd
+func continuationFor(info SessionInfo, removed []ContextMessage, summary compactionSummary, sources []messageview.ContinuationSource, summaryErr error, gap prefixGapState, maxSources int) *messageview.Continuation {
+	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Receiver: info.Model}
+	if prior := info.PriorContinuation; prior != nil {
+		record.ThroughOrd = prior.ThroughOrd
+		record.RemovedRows = prior.RemovedRows
+		record.SummaryThroughOrd = prior.SummaryThroughOrd
 	}
 	for _, row := range removed {
 		if row.Ord > record.ThroughOrd {
@@ -157,18 +155,6 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 			record.RemovedRows++
 		}
 	}
-	for _, source := range sources {
-		if source.HasRecordedDetail() && (info.PriorContinuation == nil || source.Ord > info.PriorContinuation.ThroughOrd) {
-			record.RecordedRows++
-		}
-		if source.Disposition != "reference" && source.Ord > record.SummaryThroughOrd {
-			record.SummaryThroughOrd = source.Ord
-		}
-	}
-	if summaryErr != nil || record.SummaryThroughOrd < record.ThroughOrd {
-		record.Reason = "references_only"
-	}
-	record.Summary = messageview.ContinuationSummary{Facts: summary.Facts, Completed: summary.Completed,
-		Pending: summary.Pending, Reacquire: summary.Reacquire, Constraints: summary.Constraints}
+	applyCoverage(record, mergeAllContinuationSources(info.PriorContinuation, sources), summary, gap, maxSources, summaryErr)
 	return record
 }

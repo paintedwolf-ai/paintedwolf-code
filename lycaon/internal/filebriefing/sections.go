@@ -3,21 +3,26 @@ package filebriefing
 import (
 	"regexp"
 	"strings"
+
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-var sectionLabel = regexp.MustCompile(`(?i)^(?:[-*•]\s+|\d+\.\s+|#+\s+)*(?:\*\*|__|\*)?(purpose|structure|key[ \t]+behavior)(?::(?:\*\*|__|\*)*|(?:\*\*|__|\*)+:)\s*(.*)$`)
+var sectionLabel = regexp.MustCompile(`(?i)^(?:[-*•]\s+|\d+\.\s+|#+\s+)*(?:\*\*|__|\*)?([a-z]+(?:[ \t]+[a-z]+)*)(?::(?:\*\*|__|\*)*|(?:\*\*|__|\*)+:)\s*(.*)$`)
 
-var sectionKinds = map[string]string{
-	"purpose":      "purpose",
-	"structure":    "structure",
-	"key behavior": "key_behavior",
-}
+var sectionOrder = wire.AllFileBriefingSectionKindValues()
 
-var sectionOrder = []string{"purpose", "structure", "key_behavior"}
+// The persisted headings use spaces where their wire identifiers use underscores.
+var sectionKinds = func() map[string]wire.FileBriefingSectionKind {
+	kinds := make(map[string]wire.FileBriefingSectionKind, len(sectionOrder))
+	for _, kind := range sectionOrder {
+		kinds[strings.ReplaceAll(string(kind), "_", " ")] = kind
+	}
+	return kinds
+}()
 
 func ParseSections(summary string) []Section {
-	sections := make([]Section, 0, 3)
-	seenKinds := make(map[string]bool, len(sectionOrder))
+	sections := make([]Section, 0, len(sectionOrder))
+	seenKinds := make(map[wire.FileBriefingSectionKind]bool, len(sectionOrder))
 	for _, raw := range strings.Split(summary, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" {
@@ -54,7 +59,7 @@ func ParseSections(summary string) []Section {
 	if len(kept) != len(sectionOrder) {
 		return nil
 	}
-	byKind := make(map[string]Section, len(kept))
+	byKind := make(map[wire.FileBriefingSectionKind]Section, len(kept))
 	for _, section := range kept {
 		byKind[section.Kind] = section
 	}
@@ -69,7 +74,7 @@ func ParseSections(summary string) []Section {
 	return ordered
 }
 
-func labeledSectionLine(line string) (kind, text string, ok bool) {
+func labeledSectionLine(line string) (kind wire.FileBriefingSectionKind, text string, ok bool) {
 	match := sectionLabel.FindStringSubmatch(line)
 	if match == nil {
 		return "", "", false

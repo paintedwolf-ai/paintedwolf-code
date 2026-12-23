@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -171,9 +172,9 @@ func closeSources(sources []source) {
 func ordinary(err error) (string, bool) {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		switch reject.Code {
-		case "READ_PATH_NOT_FOUND":
+		case policycode.ReadPathNotFound:
 			return projectpaths.UtilityMessage(syscall.ENOENT), true
-		case "READ_IS_DIRECTORY":
+		case policycode.ReadIsDirectory:
 			return projectpaths.UtilityMessage(syscall.EISDIR), true
 		}
 		return "", false

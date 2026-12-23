@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/limits"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -29,7 +30,7 @@ type countingSynthesisModel struct {
 func (m *countingSynthesisModel) Summarize(ctx context.Context, _, _ string, _ int) (string, error) {
 	m.calls.Add(1)
 	if compaction.SummaryFormatRequested(ctx) {
-		return `{"facts":["Verified canonical fact"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+		return `{"facts":["Verified canonical fact"],"completed":[],"reacquire":[]}`, nil
 	}
 	return "Short summary", nil
 }
@@ -37,10 +38,7 @@ func (m *countingSynthesisModel) Summarize(ctx context.Context, _, _ string, _ i
 func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 16000
-	cfg.HardCeilingTokens = 7000
-	cfg.TargetTokens = 6500
-	cfg.BudgetTriggerPct = 80
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 16000, TriggerPct: 44, HardCeilingPct: 44, TargetPct: 41})
 	cfg.KeepRecentMessages = 2
 	cfg.MessageSlice = 16
 	cfg.SessionMinSavingsTokens = 1000
@@ -160,7 +158,7 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 			}
 		}
 		if msg.ID == "ordinary-oversized" {
-			if msg.CompactedChunk == nil || len(msg.ContentParts) != 1 || msg.ContentParts[0].Source != "compacted_chunk" {
+			if msg.CompactedChunk == nil || len(msg.ContentParts) != 1 || msg.ContentParts[0].Source != api.ContentSourceCompactedChunk {
 				t.Fatalf("ordinary oversized row was not chunk-compacted: %+v", msg)
 			}
 			foundOrdinaryCompacted = true
@@ -183,17 +181,17 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 
 	staleGen := *view3
 	staleGen.Generation--
-	if err := svc.publishSynthesis(t.Context(), compaction.SessionInfo{ID: sess.ID}, staleGen, enriched); !errors.Is(err, synthesisStale) {
+	if err := publishTestSynthesis(t.Context(), svc, compaction.SessionInfo{ID: sess.ID}, staleGen, enriched); !errors.Is(err, synthesisStale) {
 		t.Fatalf("expected synthesisStale for older generation, got %v", err)
 	}
-	if err := svc.publishSynthesis(t.Context(), compaction.SessionInfo{ID: sess.ID, ProviderID: "other", Model: "other"}, *view3, enriched); !errors.Is(err, synthesisModelChanged) {
+	if err := publishTestSynthesis(t.Context(), svc, compaction.SessionInfo{ID: sess.ID, ProviderID: "other", Model: "other"}, *view3, enriched); !errors.Is(err, synthesisModelChanged) {
 		t.Fatalf("expected synthesisModelChanged for changed receiver, got %v", err)
 	}
 	first := canonical[0]
 	first.Content = "edited canonical row"
 	_, err = st.Transcript.UpdateMessage(t.Context(), sess.ID, first.ID, first)
 	testutil.FailErr(t, "edit canonical row for stale check", err)
-	if err := svc.publishSynthesis(t.Context(), compaction.SessionInfo{ID: sess.ID}, *view3, enriched); !errors.Is(err, synthesisStale) {
+	if err := publishTestSynthesis(t.Context(), svc, compaction.SessionInfo{ID: sess.ID}, *view3, enriched); !errors.Is(err, synthesisStale) {
 		t.Fatalf("expected synthesisStale for changed canonical source, got %v", err)
 	}
 }
@@ -256,7 +254,7 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 						ID:             "sum-damaged",
 						Role:           api.MessageRoleAssistant,
 						Content:        "damaged chunked continuation",
-						ContentParts:   []api.MessageContentPart{{Content: "damaged chunked continuation", Source: "compacted_chunk"}},
+						ContentParts:   []api.MessageContentPart{{Content: "damaged chunked continuation", Source: api.ContentSourceCompactedChunk}},
 						CompactedChunk: &api.CompactedChunkMeta{OriginalTokens: 2500, CompactedTokens: 200, Strategy: "truncate"},
 					},
 				},
@@ -265,9 +263,7 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 
 			cfg := compaction.DefaultCompactionConfig()
 			cfg.Enabled = true
-			cfg.ModelContextWindow = 8000
-			cfg.HardCeilingTokens = 4000
-			cfg.TargetTokens = 1200
+			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 8000, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 15})
 			cfg.KeepRecentMessages = 2
 			cfg.MessageSlice = 4
 
@@ -340,5 +336,25 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 				t.Fatalf("second reopen rebuilt view: generation changed from %d to %d", genAfterFirstRepair, sessAfterSecond.CompactionGeneration)
 			}
 		})
+	}
+}
+
+func TestBackgroundSynthesisBudgetSpansBaselinePages(t *testing.T) {
+	cfg := boundaryTestConfig(t)
+	svc, st, sess := newTurnSession(t, cfg)
+	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	model := &countingSynthesisModel{}
+	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, model))
+	cfg = svc.compactionConfig(t.Context(), sess)
+	rows := seedTurn(t, st, sess.ID, UncompactedLimit, boundaryBody)
+	svc.Schedule(t.Context(), sess)
+	testutil.FailErr(t, "drain background pass", svc.Runner.WaitContext(t.Context()))
+	view, ok, err := st.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "read compacted view", err)
+	if !ok || view.Continuation == nil || view.CoveredThroughOrd != rows[len(rows)-1].Ord {
+		t.Fatalf("missing baseline coverage across %d rows", len(rows))
+	}
+	if calls := int(model.calls.Load()); calls == 0 || calls > cfg.ChunkMaxPerPass {
+		t.Fatalf("synthesis calls %d outside one pass budget %d", calls, cfg.ChunkMaxPerPass)
 	}
 }

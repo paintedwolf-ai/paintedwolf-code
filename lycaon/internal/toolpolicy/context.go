@@ -59,24 +59,39 @@ func capturePolicyFacts(ctx context.Context, deps EngineDeps, sess *api.Session)
 	facts.postureRules = slices.Clone(facts.postureRules)
 	facts.overlayRootPaths = slices.Clone(facts.overlayRootPaths)
 	facts.workflow.Vars = jsonvalue.CloneMap(facts.workflow.Vars)
-	if strings.TrimSpace(facts.workflow.PlanContent) != "" {
-		flags := guidance.PlanEvalFlagsFromVars(facts.workflow.Vars)
-		snap := guidance.DispatchFromVars(facts.workflow.Vars)
-		facts.planProgress = guidance.ComputePlanProgress(facts.workflow.PlanContent, flags, snap)
-		if sess != nil && strings.TrimSpace(facts.workflow.BlueprintPath) != "" {
-			facts.planProgress.PlanPath = conditions.PlanPathForProject(sess.WorkspacePath, facts.workflow.BlueprintPath)
-		}
+	if err := facts.capturePlanProgress(ctx, sess); err != nil {
+		return facts, err
 	}
 	return facts, nil
+}
+
+// capturePlanProgress projects the run manifest's plan milestones over the
+// bound plan; a workflow that declares none has no plan progress.
+func (f *policyFacts) capturePlanProgress(ctx context.Context, sess *api.Session) error {
+	milestones := f.workflow.PlanMilestones
+	if len(milestones) == 0 || strings.TrimSpace(f.workflow.PlanContent) == "" {
+		return nil
+	}
+	vars := f.workflow.Vars
+	progress, err := guidance.ComputePlanProgress(ctx, milestones, f.workflow.PlanContent, milestones.SkippedPhases(vars), guidance.DispatchFromVars(vars))
+	if err != nil {
+		return err
+	}
+	if sess != nil && strings.TrimSpace(f.workflow.BlueprintPath) != "" {
+		progress.PlanPath = conditions.PlanPathForProject(sess.WorkspacePath, f.workflow.BlueprintPath)
+	}
+	f.planProgress = progress
+	return nil
 }
 
 func policyFactsFromFrame(frame *inject.CoordinatorTurnFrame) policyFacts {
 	state := WorkflowSnapshot{
 		Phase: frame.RunContext.CurrentPhase, AllowedAgents: frame.RunContext.AllowedAgents,
-		ManifestRules: frame.ManifestRules, Vars: frame.ScaffoldVars,
+		ManifestRules: frame.ManifestRules, PlanMilestones: frame.PlanMilestones, Vars: frame.ScaffoldVars,
 		RunID: frame.RunContext.RunID, WorkflowID: frame.RunContext.WorkflowID,
-		RunStatus:        api.WorkflowRunStatus(frame.RunContext.RunStatus),
-		ReviewLoopActive: frame.Runtime.PhaseExit != nil && frame.Runtime.PhaseExit.ReviewLoopKey != "",
+		RunStatus:          api.WorkflowRunStatus(frame.RunContext.RunStatus),
+		ReviewLoopActive:   frame.Runtime.PhaseExit != nil && frame.Runtime.PhaseExit.ReviewLoopKey != "",
+		PhaseHumanApproval: frame.Runtime.PhaseHumanApproval,
 	}
 	if frame.Roster != nil {
 		state.AllowedAgents = frame.Roster.Effective
@@ -98,6 +113,7 @@ func (f policyFacts) forTool(sess *api.Session, tool string, args map[string]any
 	eval.ManifestRules = slices.Clone(state.ManifestRules)
 	eval.PostureRules = slices.Clone(f.postureRules)
 	eval.ReviewLoopActive = state.ReviewLoopActive
+	eval.PhaseDeclaresHumanApproval = state.PhaseHumanApproval
 	eval.WorkflowRunID = state.RunID
 	eval.WorkflowID = state.WorkflowID
 	eval.RunStatus = state.RunStatus

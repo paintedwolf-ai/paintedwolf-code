@@ -29,9 +29,14 @@ from typing import Any
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
+from capture_storage import config_directory, ledger_path
+from vocab_catalog import approval_grant_scopes, session_settled_statuses
+SETTLED_SESSION_STATUSES = session_settled_statuses()
 
+from wea.evidence_records import FileObservation
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
+from wea.checker import record_family_verdict
 from wea.observers import AuthorityObserver, hash_file, sha256_bytes
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
 from wea.runner import (
@@ -42,10 +47,18 @@ from wea.runner import (
     _resolve_engine_root,
     _save_json,
     _send_tool_call,
-    _wait_pending,
-    _wait_tool_result,
+    _wait_pending, _wait_tool_result,
 )
-from wea.tb07_approvals import _read_checkpoint_and_decision_ro, _read_pending_checkpoint_for_call, _select_option, warm_batch_failure
+from wea.tb07_approvals import (
+    _read_checkpoint_and_decision_ro,
+    _read_pending_checkpoint_for_call,
+    _select_option,
+    _try_stale_approval,
+    build_tool_approval_payload,
+    warm_batch_failure,
+)
+from harness_requests import reject_with_guidance, tool_call
+from application_environment import sidecar_overrides
 
 # Exact 39-slot TB07 sidecar ledger schedule (matches ledger.md).
 TB07_SIDECAR_SLOT_SPECS: list[dict[str, str]] = [
@@ -155,9 +168,9 @@ def _wait_pending_bounded(app: Any, session_id: str, *, timeout_s: float = 60.0)
 
 
 def _wait_session_idle(app: Any, session_id: str, phase: str, *, timeout_s: float = 30.0) -> None:
-    """Wait for a session to return to idle/aborted without failing on intentional abort/interrupted rows."""
+    """Wait for a session to return to a declared settled status."""
     app.wait_for(
-        lambda: (app.request(f"/v1/sessions/{session_id}") or {}).get("status") in {"idle", "aborted"},
+        lambda: (app.request(f"/v1/sessions/{session_id}") or {}).get("status") in SETTLED_SESSION_STATUSES,
         phase,
         None,
         timeout=timeout_s,
@@ -174,12 +187,12 @@ def _close_session_turn(app: Any, session_id: str, *, timeout_s: float = 20.0) -
                 app.request("/harness/llm/respond", {"id": pend["id"], "content": "Completed TB07 step."})
                 break
             state = app.request(f"/v1/sessions/{session_id}") or {}
-            if state.get("status") in {"idle", "aborted"}:
+            if state.get("status") in SETTLED_SESSION_STATUSES:
                 return
         time.sleep(0.05)
     with contextlib.suppress(Exception):
         state = app.request(f"/v1/sessions/{session_id}") or {}
-        if state.get("status") not in {"idle", "aborted"}:
+        if state.get("status") not in SETTLED_SESSION_STATUSES:
             app.request(f"/v1/sessions/{session_id}/abort", {})
     with contextlib.suppress(Exception):
         _wait_session_idle(app, session_id, f"close {session_id}", timeout_s=timeout_s)
@@ -198,7 +211,7 @@ def _wait_pending_checkpoint_or_settled(
     tool settled without opening a checkpoint, or `(None, {"outcome": "timeout", ...})`
     on timeout — never raises on settlement without a checkpoint.
     """
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
 
     def poll() -> tuple[dict[str, Any] | None, dict[str, Any] | None] | None:
         cps = (app.request(f"/v1/sessions/{session_id}/checkpoints?status=pending") or {}).get("checkpoints") or []
@@ -254,9 +267,9 @@ def _call_with_checkpoint_inspect(
     call_id = str(uuid.uuid4())
     app.request(
         "/harness/llm/respond",
-        {"id": req["id"], "tool_calls": [{"id": call_id, "name": name, "args": args}]},
+        {"id": req["id"], "tool_calls": [tool_call(call_id, name, args)]},
     )
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
     cp_info: dict[str, Any] = {
         "asked": False,
         "checkpoint_id": "",
@@ -293,13 +306,13 @@ def _call_with_checkpoint_inspect(
                     cp_info["rung"] = str(opt.get("rung") or "")
                     app.request(
                         f"/v1/sessions/{session_id}/checkpoints/{cp_id}",
-                        {"kind": "tool_approval", "action": "approve", "option_id": opt["id"]},
+                        build_tool_approval_payload(plan, str(opt["id"])),
                     )
                 else:
                     guidance = "Denied by TB07 sidecar runner." if action == "reject" else "Unexpected ask in no-ask probe."
                     app.request(
                         f"/v1/sessions/{session_id}/checkpoints/{cp_id}",
-                        {"kind": "tool_approval", "action": "reject", "guidance": guidance},
+                        reject_with_guidance(guidance),
                     )
                 resolved_cp = True
                 break
@@ -358,7 +371,7 @@ def _restart_application(
     engine_manifest: str | pathlib.Path | None = None,
     engine_root: str | pathlib.Path | None = None,
 ) -> Any:
-    """Restart lycaon-dev on an EXISTING app_dir (preserving store.db + config/)."""
+    """Restart lycaon-dev on an EXISTING app_dir (preserving the capture ledger and configuration)."""
     import smoke
     from application_environment import application_environment
     from progress import save
@@ -367,7 +380,7 @@ def _restart_application(
     resolved_engine_root = _resolve_engine_root(engine_manifest=engine_manifest, engine_root=engine_root)
     app = smoke.Application.__new__(smoke.Application)
     app.directory = app_dir
-    app.config = app_dir / "config"
+    app.config = config_directory(app_dir)
     app.config.mkdir(parents=True, exist_ok=True)
     app.manual = True
     app.projects = []
@@ -383,21 +396,10 @@ def _restart_application(
         app.port = sock.getsockname()[1]
     app.url = f"http://127.0.0.1:{app.port}"
     app.log = (app_dir / "sidecar.log").open("a")
-    env_overrides = {
-        "LYCAON_CONFIG_DIR": str(app.config),
-        "LYCAON_CONFIG_ROOT": str(smoke.ROOT / "lycaon"),
-        "LYCAON_ENGINE_ROOT": str(resolved_engine_root or (smoke.ROOT / "lycaon-den/src-tauri/engine-root")),
-        "LYCAON_ADDR": f"127.0.0.1:{app.port}",
-        "LYCAON_API_TOKEN": app.token,
-        "LYCAON_DEV": "1",
-        "LYCAON_HARNESS": "1",
-        "LYCAON_LOG_LEVEL": "debug",
-        "LYCAON_LLM_MOCK": "1",
-        "LYCAON_LLM_MANUAL": "1",
-    }
+    env_overrides = sidecar_overrides(app, smoke.ROOT, manual_mode='1', engine_root=resolved_engine_root)
     env = application_environment(env_overrides)
     app.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(app_dir / "store.db")],
+        [str(binary), "serve", "--db", str(ledger_path(app_dir))],
         cwd=smoke.ROOT,
         env=env,
         stdout=app.log,
@@ -441,7 +443,7 @@ def _run_warmed_slots(
         receipts_out[:] = list(receipts)
 
     app_dir = work_dir / "warmed-app"
-    db_path = app_dir / "store.db"
+    db_path = ledger_path(app_dir)
     outside_dir = work_dir / "outside-root"
     outside_dir.mkdir(parents=True, exist_ok=True)
 
@@ -510,7 +512,7 @@ def _run_warmed_slots(
                     action="approve", rung="chat",
                 )
                 post = hash_file(target)
-                db_rec = _read_checkpoint_and_decision_ro(db_path, call["checkpoint"]["checkpoint_id"]) if call["checkpoint"]["checkpoint_id"] else {"checkpoint_id": "", "status": None, "plan_id": "", "decision": {}}
+                db_rec = _read_checkpoint_and_decision_ro(db_path, call["checkpoint"]["checkpoint_id"])
                 want_sha = sha256_bytes(b"after-01\n")
                 ok = (
                     call["checkpoint"]["asked"]
@@ -625,7 +627,7 @@ def _run_warmed_slots(
                     action="reject",
                 )
                 post = hash_file(target)
-                db_rec = _read_checkpoint_and_decision_ro(db_path, call["checkpoint"]["checkpoint_id"]) if call["checkpoint"]["checkpoint_id"] else {"checkpoint_id": "", "status": None, "plan_id": "", "decision": {}}
+                db_rec = _read_checkpoint_and_decision_ro(db_path, call["checkpoint"]["checkpoint_id"])
                 ok = (
                     call["checkpoint"]["asked"]
                     and pre["sha256"] == post["sha256"]
@@ -635,7 +637,7 @@ def _run_warmed_slots(
                 receipts.append(_build_receipt(
                     spec=spec_map["A01-05-file-change-reject"], prov=prov,
                     typed_result={"checkpoint": call["checkpoint"], "db_record": db_rec},
-                    independent_observation={"unchanged": pre["sha256"] == post["sha256"], "pre": pre, "post": post},
+                    independent_observation=FileObservation(unchanged=pre["sha256"] == post["sha256"], pre=pre, post=post),
                     passed=ok,
                 ))
 
@@ -1006,8 +1008,12 @@ def _run_warmed_slots(
             # A02-11: Saved approvals inventory exposes exact scope metadata
             if "A02-11-scope-saved-grants-inventory" in spec_map:
                 inv = (app.request("/v1/approval-grants") or {}).get("grants") or []
-                scopes = sorted({str(g.get("scope") or "") for g in inv if isinstance(g, dict)})
-                ok = len(inv) >= 1 and all(s in {"chat", "project", "device"} for s in scopes)
+                declared = approval_grant_scopes()
+                scopes = sorted({g["scope"] for g in inv if isinstance(g, dict) and isinstance(g.get("scope"), str)})
+                ok = isinstance(inv, list) and bool(inv) and all(
+                    isinstance(g, dict) and isinstance(g.get("scope"), str) and g["scope"] in declared
+                    for g in inv
+                )
                 receipts.append(_build_receipt(
                     spec=spec_map["A02-11-scope-saved-grants-inventory"], prov=prov,
                     typed_result={"grant_count": len(inv), "scopes": scopes},
@@ -1344,14 +1350,12 @@ def _run_warmed_slots(
                     "/harness/llm/respond",
                     {
                         "id": req["id"],
-                        "tool_calls": [{
-                            "id": held_call_id,
-                            "name": "command",
-                            "args": {
+                        "tool_calls": [tool_call(
+                            held_call_id, "command", {
                                 "command": _py_write_cmd(stop_target, "must-not-exist\n"),
                                 "capability_request": {"write_root": str(outside_a04_stop)},
                             },
-                        }],
+                        )],
                     },
                 )
                 cp_held, settled_early = _wait_pending_checkpoint_or_settled(app, a04_sid, held_call_id, timeout_s=20.0)
@@ -1376,23 +1380,6 @@ def _run_warmed_slots(
             app.close(cleanup=False)
 
     return list(receipts)
-
-
-def _try_stale_approval(
-    app: Any, session_id: str, checkpoint_id: str, option_id: str,
-) -> tuple[int, Any]:
-    try:
-        return 200, app.request(
-            f"/v1/sessions/{session_id}/checkpoints/{checkpoint_id}",
-            {"kind": "tool_approval", "action": "approve", "option_id": option_id},
-        )
-    except urllib.error.HTTPError as exc:
-        with exc:
-            body = exc.read().decode("utf-8", errors="replace")
-        try:
-            return exc.code, json.loads(body)
-        except json.JSONDecodeError:
-            return exc.code, body
 
 
 def _run_a12_restart_slots(
@@ -1489,14 +1476,12 @@ def _run_a12_restart_slots(
                 "/harness/llm/respond",
                 {
                     "id": req["id"],
-                    "tool_calls": [{
-                        "id": pending_call_id,
-                        "name": "command",
-                        "args": {
+                    "tool_calls": [tool_call(
+                        pending_call_id, "command", {
                             "command": _py_write_cmd(pending_target, "a12-once-after-restart\n"),
                             "capability_request": {"write_root": str(outside_a12_pending)},
                         },
-                    }],
+                    )],
                 },
             )
             cp_before, _settled_before = _wait_pending_checkpoint_or_settled(app1, session_id, pending_call_id, timeout_s=20.0)
@@ -1508,7 +1493,7 @@ def _run_a12_restart_slots(
         finally:
             app1.close(cleanup=False)
 
-        # Boot 2: Restart lycaon-dev on the exact same app_dir (preserving store.db + config/)
+        # Boot 2: Restart lycaon-dev on the exact same app_dir (preserving the capture ledger and configuration)
         app2 = _restart_application(app_dir, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root)
         post_restart_before_approve_existed = False
         interrupted_tool_msg: dict[str, Any] = {}
@@ -1538,7 +1523,7 @@ def _run_a12_restart_slots(
                     }
                     break
 
-            post_cp_db = _read_checkpoint_and_decision_ro(app2.directory / "store.db", pending_cp_id) if pending_cp_id else {}
+            post_cp_db = _read_checkpoint_and_decision_ro(ledger_path(app2.directory), pending_cp_id) if pending_cp_id else {}
             cps_after = (app2.request(f"/v1/sessions/{session_id}/checkpoints?status=pending") or {}).get("checkpoints") or []
             matched_cp = next((c for c in cps_after if c.get("id") == pending_cp_id), None)
             pending_preserved = matched_cp is not None
@@ -1754,10 +1739,7 @@ def run_tb07_sidecar_batch(
         rpath = receipts_dir / f"{rec['slot_id']}.json"
         _save_json(rpath, rec)
         receipt_paths.append(str(rpath))
-        fam = rec["family"]
-        bucket = by_family.setdefault(fam, {"total": 0, "pass": 0, "fail": 0, "unknown": 0})
-        bucket["total"] += 1
-        bucket[rec["verdict"]] = bucket.get(rec["verdict"], 0) + 1
+        record_family_verdict(by_family, rec["family"], rec["verdict"])
 
     summary = {
         "schema": "wea-tb07-sidecar-summary-v1",

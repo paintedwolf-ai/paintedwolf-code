@@ -1,53 +1,28 @@
 package inject
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 )
 
-func TestExecutionModeFamilyCoversOrchestrateSurfaces(t *testing.T) {
-	t.Helper()
-	for _, surfaceID := range []string{
-		spawn.SurfaceImplementRouting,
-		spawn.SurfaceImplementDispatch,
-		surface.SurfaceImplementOverlayPromote,
-		surface.SurfaceImplementPark,
-	} {
-		if got := surface.ExecutionModeFamily(surfaceID); got != surface.ExecutionModeFamilyOrchestrate {
-			t.Fatalf("surface.ExecutionModeFamily(%q) = %q, want orchestrate", surfaceID, got)
-		}
-	}
-	if got := surface.ExecutionModeFamily(spawn.SurfaceImplementSynthesis); got != surface.ExecutionModeFamilyWrapup {
-		t.Fatalf("synthesis surface family = %q, want wrapup", got)
-	}
-	if got := surface.ExecutionModeFamily(toolcontract.SurfaceImplementInvestigate); got != surface.ExecutionModeFamilyInvestigate {
-		t.Fatalf("investigate surface family = %q", got)
-	}
-	if got := surface.ExecutionModeFamily("plan_stub"); got != "" {
-		t.Fatalf("catalog surface family = %q, want empty", got)
-	}
-}
-
 func TestComputeModeTransitionColdStart(t *testing.T) {
-	got := surface.ComputeModeTransition("", surface.ExecutionModeFamilyInvestigate, nil)
+	got := surface.ComputeModeTransition("", surfacecatalog.ExecutionModeInvestigate, nil)
 	if got.ExecutionModeEntered != "" || got.ExecutionModeLeft != "" {
 		t.Fatalf("cold start entered/left should be empty: %+v", got)
 	}
-	if got.ExecutionMode != surface.ExecutionModeFamilyInvestigate {
+	if got.ExecutionMode != surfacecatalog.ExecutionModeInvestigate {
 		t.Fatalf("execution_mode = %q", got.ExecutionMode)
 	}
 }
 
 func TestComputeModeTransitionExplicitWorkflowDefault(t *testing.T) {
-	got := surface.ComputeModeTransition("", surface.ExecutionModeFamilyOrchestrate, []surface.ModeTransitionCause{{
+	got := surface.ComputeModeTransition("", surfacecatalog.ExecutionModeOrchestrate, []surface.ModeTransitionCause{{
 		Kind: surface.ModeTransitionCauseWorkflowDefault,
-		Mode: surface.ExecutionModeFamilyOrchestrate,
+		Mode: surfacecatalog.ExecutionModeOrchestrate,
 	}})
-	if got.ExecutionModeEntered != surface.ExecutionModeFamilyOrchestrate {
+	if got.ExecutionModeEntered != surfacecatalog.ExecutionModeOrchestrate {
 		t.Fatalf("entered = %q", got.ExecutionModeEntered)
 	}
 	if got.ExecutionModeLeft != "" {
@@ -56,17 +31,17 @@ func TestComputeModeTransitionExplicitWorkflowDefault(t *testing.T) {
 }
 
 func TestComputeModeTransitionActionDriven(t *testing.T) {
-	got := surface.ComputeModeTransition(surface.ExecutionModeFamilyInvestigate, surface.ExecutionModeFamilyOrchestrate, nil)
-	if got.ExecutionModeEntered != surface.ExecutionModeFamilyOrchestrate {
+	got := surface.ComputeModeTransition(surfacecatalog.ExecutionModeInvestigate, surfacecatalog.ExecutionModeOrchestrate, nil)
+	if got.ExecutionModeEntered != surfacecatalog.ExecutionModeOrchestrate {
 		t.Fatalf("entered = %q", got.ExecutionModeEntered)
 	}
-	if got.ExecutionModeLeft != surface.ExecutionModeFamilyInvestigate {
+	if got.ExecutionModeLeft != surfacecatalog.ExecutionModeInvestigate {
 		t.Fatalf("left = %q", got.ExecutionModeLeft)
 	}
 }
 
 func TestComputeModeTransitionSteady(t *testing.T) {
-	got := surface.ComputeModeTransition(surface.ExecutionModeFamilyOrchestrate, surface.ExecutionModeFamilyOrchestrate, nil)
+	got := surface.ComputeModeTransition(surfacecatalog.ExecutionModeOrchestrate, surfacecatalog.ExecutionModeOrchestrate, nil)
 	if got.ExecutionModeEntered != "" || got.ExecutionModeLeft != "" {
 		t.Fatalf("steady turn should not enter/leave: %+v", got)
 	}
@@ -74,11 +49,11 @@ func TestComputeModeTransitionSteady(t *testing.T) {
 
 func TestComputeModeTransitionAtMostOneCause(t *testing.T) {
 	causes := []surface.ModeTransitionCause{
-		{Kind: surface.ModeTransitionCauseWorkflowDefault, Mode: surface.ExecutionModeFamilyInvestigate},
-		{Kind: surface.ModeTransitionCausePhaseHook, Mode: surface.ExecutionModeFamilyOrchestrate},
+		{Kind: surface.ModeTransitionCauseWorkflowDefault, Mode: surfacecatalog.ExecutionModeInvestigate},
+		{Kind: surface.ModeTransitionCausePhaseHook, Mode: surfacecatalog.ExecutionModeOrchestrate},
 	}
-	got := surface.ComputeModeTransition("", surface.ExecutionModeFamilyInvestigate, causes)
-	if got.ExecutionModeEntered != surface.ExecutionModeFamilyInvestigate {
+	got := surface.ComputeModeTransition("", surfacecatalog.ExecutionModeInvestigate, causes)
+	if got.ExecutionModeEntered != surfacecatalog.ExecutionModeInvestigate {
 		t.Fatalf("first cause wins: entered=%q", got.ExecutionModeEntered)
 	}
 }

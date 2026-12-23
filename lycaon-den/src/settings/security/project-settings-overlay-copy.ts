@@ -82,10 +82,5 @@ export const DEVICE_TO_MIRROR_SECTION: Record<
 export function isProjectSettingsMirrorSection(
   value: string,
 ): value is ProjectSettingsMirrorSection {
-  return (
-    value === "providers" ||
-    value === "approvals" ||
-    value === "mcp" ||
-    value === "scanners"
-  );
+  return Object.hasOwn(DEVICE_TO_MIRROR_SECTION, value);
 }

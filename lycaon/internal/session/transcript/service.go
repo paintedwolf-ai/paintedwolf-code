@@ -4,9 +4,12 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/navigationref"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/stream"
@@ -20,10 +23,12 @@ type Sessions interface {
 
 type Transcript interface {
 	AppendMessages(ctx context.Context, id string, msgs ...api.Message) error
+	AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error)
 	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 	GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error)
 	GetWorkerJobMessages(ctx context.Context, sessionID, workerJobID string) ([]api.Message, error)
+	LatestWorkerSummaries(ctx context.Context, sessionID string, jobIDs []string) (map[string]messageview.WorkerSummaryProjection, error)
 	MaxMessageScreenGenerationInTree(ctx context.Context, rootSessionID string) (uint64, error)
 	MessageIDsBelowScreenGeneration(ctx context.Context, sessionID string, generation uint64) ([]string, error)
 	MessageOrigins(ctx context.Context, sessionID string, ids []string) (map[string]api.MessageOrigin, error)
@@ -67,6 +72,7 @@ type WorkflowFeedback interface {
 }
 type WorkflowTranscript interface {
 	StampAndAppendMessages(ctx context.Context, sessionID string, msgs ...api.Message) error
+	StampAndAppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error)
 }
 
 type Reconciler interface {
@@ -74,14 +80,19 @@ type Reconciler interface {
 }
 type Redactor func(context.Context, api.Message) (api.Message, bool)
 
+// VisibleLocationProvider supplies a chat's visible outside anchors without filesystem work.
+type VisibleLocationProvider func(ctx context.Context, sessionID string) ([]navigationref.VisibleLocation, error)
+
 // Service owns durable transcript writes and their screened projections.
 type Service struct {
 	sweepEvidence           func(context.Context, string, string) ([]secretmatch.Remembered, error)
+	visibleLocations        VisibleLocationProvider
 	sessionStore            Sessions
 	transcriptStore         Transcript
 	turnStore               Turns
 	people                  People
 	projects                Projects
+	scratch                 *scratch.Folders
 	Workspace               Workspace
 	workerQueue             Workers
 	workflows               *WorkflowDomains
@@ -97,6 +108,7 @@ func New(sessionStore Sessions, transcriptStore Transcript, turnStore Turns, peo
 	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, turnStore: turnStore, people: people, Workspace: workspace, Streams: stream.New(transcriptStore)}
 }
 func (m *Service) SetProjects(projects Projects)            { m.projects = projects }
+func (m *Service) SetScratch(folders *scratch.Folders)      { m.scratch = folders }
 func (m *Service) SetWorkers(workers Workers)               { m.workerQueue = workers }
 func (m *Service) SetWorkflow(workflow *WorkflowDomains)    { m.workflows = workflow }
 func (m *Service) SetPublisher(publisher *events.Publisher) { m.events = publisher }
@@ -123,3 +135,10 @@ func (m *Service) GetWorkerJobMessages(ctx context.Context, sessionID, jobID str
 }
 
 func (m *Service) SetPageReconciler(reconcile Reconciler) { m.reconcile = reconcile }
+
+// SetVisibleLocations supplies DB-only visible outside anchors for navigation parsing.
+func (m *Service) SetVisibleLocations(provider VisibleLocationProvider) {
+	if m != nil {
+		m.visibleLocations = provider
+	}
+}

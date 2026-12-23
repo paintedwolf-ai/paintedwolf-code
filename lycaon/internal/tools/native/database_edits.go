@@ -311,7 +311,7 @@ func (e ExecutionRevisions) publishDatabaseEdits(ctx context.Context, tc tools.T
 				}
 				break
 			}
-			recordAgentMutationPaths(tc, d.stream.mutation)
+			recordAgentMutationPaths(context.WithoutCancel(ctx), tc, d.stream.mutation)
 		}
 		committed++
 		tc.RecordModelAuthoredCredentials(ctx, d.path.Abs, []byte(d.proposed))

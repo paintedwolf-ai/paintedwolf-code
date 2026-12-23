@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -20,7 +21,7 @@ func TestDatabaseStopRecordsNotAvailable(t *testing.T) {
 		},
 	}
 	stop := DatabaseStop(shell.RecordsNotAvailable, err, shell.Result{})
-	if stop.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if stop.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("stop.Code = %q, want COMMAND_RECORDS_NOT_AVAILABLE", stop.Code)
 	}
 	if stop.Data["database_relation"] != "observations" ||
@@ -44,7 +45,7 @@ func TestDatabaseStopRecordsCopyRefused(t *testing.T) {
 		},
 	}
 	stop := DatabaseStop(shell.RecordsCopyRefused, cause, shell.Result{Status: 1})
-	if stop.Code != "COMMAND_RECORDS_COPY_REFUSED" {
+	if stop.Code != policycode.CommandRecordsCopyRefused {
 		t.Fatalf("stop.Code = %q, want COMMAND_RECORDS_COPY_REFUSED", stop.Code)
 	}
 	gotRels, _ := stop.Data["records_read"].([]string)

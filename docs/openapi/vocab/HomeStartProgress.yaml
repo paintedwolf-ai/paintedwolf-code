@@ -1,0 +1,14 @@
+# HomeStartProgress: storage vocabulary of internal/homestart.
+name: HomeStartProgress
+go_package: lycaon/internal/homestart
+go_type: Progress
+go_const_prefix: Progress
+description: How far creation has committed.
+groups:
+  resumable: The start has not bound its chat, so startup resumes it.
+values:
+  - id: reserved
+    groups: [resumable]
+  - id: project_created
+    groups: [resumable]
+  - id: session_bound

@@ -28,17 +28,15 @@ import type { SortDirection } from "../../list/list-sort.ts";
 import { FindingFilterChip } from "./FindingFilterChip.tsx";
 import { ScanLimitations } from "./ScanLimitations.tsx";
 import { ScanRunPicker } from "./ScanRunPicker.tsx";
+import {
+  FINDING_LEDGER_STATE_GROUPS,
+  isFindingLedgerStateOpen,
+} from "../../api/vocab-groups.generated.ts";
 import type { FindingLedgerModel } from "./create-finding-ledger.ts";
+import { CODE_SCAN_STATUS } from "../../api/vocab.generated.ts";
 
-const OPEN_TAB_STATES: FindingLedgerState[] = ["open", "reopened"];
-const ALL_TAB_STATES: FindingLedgerState[] = [
-  "open",
-  "reopened",
-  "ignored",
-  "fixed",
-  "unverified",
-  "not_observed",
-];
+const ALL_TAB_STATES = Object.keys(FINDING_LEDGER_STATE_GROUPS) as FindingLedgerState[];
+const OPEN_TAB_STATES = ALL_TAB_STATES.filter(isFindingLedgerStateOpen);
 
 export type SecurityFindingsPrimaryBarProps = {
   folderPicker?: JSX.Element;
@@ -263,7 +261,7 @@ export function SecurityFindingsChipsBar(props: SecurityFindingsChipsBarProps) {
           <Show when={props.selectedScan}>
             {(scan) => (
               <>
-                <Show when={scan().status === "complete" && props.scanResultsReady}>
+                <Show when={scan().status === CODE_SCAN_STATUS.COMPLETE && props.scanResultsReady}>
                   <span data-testid="scans-counts">{runMeta()}</span>
                 </Show>
                 <Show when={scan().scan_scope}>

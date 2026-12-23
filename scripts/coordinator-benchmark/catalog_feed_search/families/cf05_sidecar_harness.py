@@ -26,6 +26,7 @@ import uuid
 from ..driver_http import HTTPTransport
 from ..driver_provenance import file_sha256
 from ..driver_sidecar import SidecarDriver
+from harness_requests import editor_open_request, source_transfer_request, source_write_request
 
 
 class ProjectCleanupError(RuntimeError):
@@ -235,14 +236,10 @@ class CF05SidecarClient:
     ) -> dict[str, object]:
         return self.transport.request(
             f"/v1/projects/{project_id}/source",
-            {
-                "operation_id": operation_id or str(uuid.uuid4()),
-                "root_id": root_id,
-                "path": rel_path,
-                "content": content,
-                "encoding": encoding,
-                "base_sha256": base_sha256,
-            },
+            source_write_request(
+                operation_id=operation_id or str(uuid.uuid4()), root_id=root_id, path=rel_path, content=content,
+                encoding=encoding, base_sha256=base_sha256,
+            ),
             method="PUT",
         )
 
@@ -257,12 +254,9 @@ class CF05SidecarClient:
     ) -> dict[str, object]:
         return self.transport.request(
             f"/v1/projects/{project_id}/source/rename",
-            {
-                "operation_id": operation_id or str(uuid.uuid4()),
-                "root_id": root_id,
-                "from": src_path,
-                "to": dst_path,
-            },
+            source_transfer_request(
+                operation_id=operation_id or str(uuid.uuid4()), root_id=root_id, source=src_path, destination=dst_path,
+            ),
             method="POST",
         )
 
@@ -277,12 +271,9 @@ class CF05SidecarClient:
     ) -> dict[str, object]:
         return self.transport.request(
             f"/v1/projects/{project_id}/source/copy",
-            {
-                "operation_id": operation_id or str(uuid.uuid4()),
-                "root_id": root_id,
-                "from": src_path,
-                "to": dst_path,
-            },
+            source_transfer_request(
+                operation_id=operation_id or str(uuid.uuid4()), root_id=root_id, source=src_path, destination=dst_path,
+            ),
             method="POST",
         )
 
@@ -315,7 +306,7 @@ class CF05SidecarClient:
     ) -> dict[str, object]:
         return self.transport.request(
             f"/v1/projects/{project_id}/editor-documents",
-            {"path": rel_path, "root_id": root_id, "client_id": client_id},
+            editor_open_request(root_id=root_id, path=rel_path, client_id=client_id),
             method="POST",
         )
 

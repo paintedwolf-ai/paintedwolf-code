@@ -80,6 +80,7 @@ pub(super) fn invalidated(binding: &ConfirmationChallenge<'_>, after: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::PresenceDenial;
 
     fn binding(purpose: &str) -> ConfirmationChallenge<'_> {
         ConfirmationChallenge { challenge_id: "10000000-0000-4000-8000-000000000001",
@@ -103,7 +104,10 @@ mod tests {
     #[test]
     fn refusal_never_serializes_diagnostic_prose_or_error_extras() {
         for error in [PresenceCommandError::unavailable("PRIVATE PASSWORD AND COOKIE"),
-            PresenceCommandError::denied("PRIVATE PROOF AND BEARER"),
+            PresenceCommandError {
+                message: "PRIVATE PROOF AND BEARER".into(),
+                ..PresenceCommandError::denied(PresenceDenial::NotConfirmed)
+            },
             PresenceCommandError::failed("PRIVATE SIGNATURE AND VALUE")] {
             let mut error = error.with_suggested_action("PRIVATE ACTION");
             error.actions = vec!["PRIVATE ACTION".into()];
@@ -119,7 +123,7 @@ mod tests {
 
     #[test]
     fn actual_epoch_refusal_is_distinct_from_authentication_and_public_error() {
-        let error = PresenceCommandError::denied("private diagnostic");
+        let error = PresenceCommandError::denied(PresenceDenial::DeviceLocked);
         let row = confirmation_document(&binding("unlock"), None, Some(&error), true).unwrap();
         assert_eq!(row["resolution"], "step_away");
         assert!(error.resolution.is_none());
@@ -140,7 +144,7 @@ mod tests {
         invalid = binding("reveal");
         invalid.window_label = &long;
         assert!(challenge_document(&invalid).is_none());
-        let mut error = PresenceCommandError::denied("private");
+        let mut error = PresenceCommandError::denied(PresenceDenial::NotConfirmed);
         error.code = "PRIVATE ERROR".into();
         assert!(confirmation_document(&binding("reveal"), None, Some(&error), false).is_none());
         assert!(confirmation_document(&binding("reveal"), Some("linux_app_password"), None, false).is_none());

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/progress"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -46,7 +47,7 @@ func TestCoordinatorSurfaceInvariants_progressGateHasAnInlineTarget(t *testing.T
 		if !contractcheck.ContainsString(wire, "update_progress") {
 			continue
 		}
-		if exit, err := surface.SurfaceExit(id); err == nil && exit == surface.ExitReport {
+		if exit, err := surface.SurfaceExit(id); err == nil && exit == surfacecatalog.ExitReport {
 			continue
 		}
 		inline := false

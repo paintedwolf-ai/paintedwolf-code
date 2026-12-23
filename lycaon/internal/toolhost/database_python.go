@@ -112,7 +112,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 }
 
 func databaseGuestRefusalCode(err error) string {
-	return databaseGuestStop(err).Code
+	return databaseGuestStop(err).Code.String()
 }
 
 func databaseGuestStop(err error) *toolrejection.ToolReject {
@@ -134,10 +134,10 @@ func databaseGuestRefusal(err error) string {
 		}
 	}
 	if len(flags) == 0 {
-		return stop.Code
+		return stop.Code.String()
 	}
 	slices.Sort(flags)
-	return stop.Code + ": " + strings.Join(flags, " ")
+	return stop.Code.String() + ": " + strings.Join(flags, " ")
 }
 
 // pythonRecordsStop builds the same DatabaseStop and live DatabaseRecovery

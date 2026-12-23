@@ -25,7 +25,7 @@ func TestRewindPlanIncludesTheWholeSuffixAndRetainsTurnIdentity(t *testing.T) {
 		t.Fatalf("plan = %+v", plan)
 	}
 	for _, f := range plan.Files {
-		if f.Target.State != "absent" {
+		if f.Target.State != api.SourceVersionStateAbsent {
 			t.Fatalf("target = %+v", f.Target)
 		}
 	}

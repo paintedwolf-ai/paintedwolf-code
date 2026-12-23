@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -15,51 +14,8 @@ import (
 	"golang.org/x/sync/semaphore"
 
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/toolchain"
 )
-
-type toolchainDef struct {
-	binary   string
-	args     []string
-	language string
-}
-
-var semverRegexp = regexp.MustCompile(`v?(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)`)
-
-// knownToolchains is ordered by report priority.
-var knownToolchains = []toolchainDef{
-	{binary: "bun", args: []string{"--version"}, language: "JavaScript"},
-	{binary: "node", args: []string{"--version"}, language: "JavaScript"},
-	{binary: "pnpm", args: []string{"--version"}, language: "JavaScript"},
-	{binary: "yarn", args: []string{"--version"}, language: "JavaScript"},
-	{binary: "deno", args: []string{"--version"}, language: "JavaScript"},
-	{binary: "python3", args: []string{"--version"}, language: "Python"},
-	{binary: "uv", args: []string{"--version"}, language: "Python"},
-	{binary: "poetry", args: []string{"--version"}, language: "Python"},
-	{binary: "go", args: []string{"version"}, language: "Go"},
-	{binary: "rustc", args: []string{"--version"}, language: "Rust"},
-	{binary: "cargo", args: []string{"--version"}, language: "Rust"},
-	{binary: "ruby", args: []string{"--version"}, language: "Ruby"},
-	{binary: "bundle", args: []string{"--version"}, language: "Ruby"},
-	{binary: "java", args: []string{"-version"}, language: "Java"},
-	{binary: "mvn", args: []string{"--version"}, language: "Java"},
-	{binary: "gradle", args: []string{"--version"}, language: "Java"},
-}
-
-// parse extracts the reported version from a tool's version output.
-func (tc toolchainDef) parse(out string) string {
-	if tc.binary == "go" {
-		// `go version` prints "go version go1.26.6 os/arch"; the toolchain token carries the version.
-		for _, field := range strings.Fields(out) {
-			if strings.HasPrefix(field, "go") && len(field) > 2 && field[2] >= '0' && field[2] <= '9' {
-				return "go " + strings.TrimPrefix(field, "go")
-			}
-		}
-	}
-	if m := semverRegexp.FindString(out); m != "" {
-		return tc.binary + " " + strings.TrimPrefix(m, "v")
-	}
-	return ""
-}
 
 const (
 	toolchainProbeBudget = 2 * time.Second
@@ -104,6 +60,7 @@ type toolchainResult struct {
 // toolchainProbes caches answers per resolved PATH and language focus.
 type toolchainProbes struct {
 	host      toolchainHost
+	catalog   []toolchain.Toolchain
 	processes *semaphore.Weighted
 	mu        sync.Mutex
 	results   map[string]toolchainResult
@@ -111,7 +68,12 @@ type toolchainProbes struct {
 }
 
 func newToolchainProbes(host toolchainHost) *toolchainProbes {
-	return &toolchainProbes{host: host, processes: semaphore.NewWeighted(toolchainProcessLimit), results: map[string]toolchainResult{}}
+	return &toolchainProbes{
+		host:      host,
+		catalog:   toolchain.All(),
+		processes: semaphore.NewWeighted(toolchainProcessLimit),
+		results:   map[string]toolchainResult{},
+	}
 }
 
 var sharedToolchainProbes = newToolchainProbes(defaultToolchainHost)
@@ -131,12 +93,12 @@ func (p *toolchainProbes) toolchains(ctx context.Context, languages []string) []
 	defer p.mu.Unlock()
 	result := p.results[key]
 	if result.answers == nil {
-		result.answers = make([]toolchainAnswer, len(knownToolchains))
+		result.answers = make([]toolchainAnswer, len(p.catalog))
 	}
 	var due []int
 	var versions []string
 	for i, answer := range result.answers {
-		if len(focus) != 0 && !slices.Contains(focus, strings.ToLower(knownToolchains[i].language)) {
+		if len(focus) != 0 && !slices.ContainsFunc(p.catalog[i].Languages, func(language string) bool { return slices.Contains(focus, language) }) {
 			continue
 		}
 		if !result.inflight && !now.Before(answer.due) {
@@ -158,13 +120,13 @@ func (p *toolchainProbes) toolchains(ctx context.Context, languages []string) []
 
 func (p *toolchainProbes) refresh(parent context.Context, key, pathValue string, answers []toolchainAnswer, due []int) {
 	// Give one full catalog refresh time for bounded waves of version commands.
-	waves := (len(knownToolchains) + toolchainProcessLimit - 1) / toolchainProcessLimit
+	waves := (len(p.catalog) + toolchainProcessLimit - 1) / toolchainProcessLimit
 	ctx, cancel := context.WithTimeout(parent, time.Duration(waves)*toolchainProbeBudget)
 	defer cancel()
 	var wg sync.WaitGroup
 	for _, i := range due {
 		wg.Go(func() {
-			answers[i] = p.probe(ctx, pathValue, knownToolchains[i], answers[i].backoff)
+			answers[i] = p.probe(ctx, pathValue, p.catalog[i].VersionProbe, answers[i].backoff)
 		})
 	}
 	wg.Wait()
@@ -182,8 +144,8 @@ func (p *toolchainProbes) refresh(parent context.Context, key, pathValue string,
 	p.mu.Unlock()
 }
 
-func (p *toolchainProbes) probe(ctx context.Context, pathValue string, tc toolchainDef, previousBackoff time.Duration) toolchainAnswer {
-	binary, err := p.host.lookPath(tc.binary, pathValue)
+func (p *toolchainProbes) probe(ctx context.Context, pathValue string, probe toolchain.Probe, previousBackoff time.Duration) toolchainAnswer {
+	binary, err := p.host.lookPath(probe.Executable, pathValue)
 	if err != nil {
 		return toolchainAnswer{due: time.Now().Add(toolchainResultTTL)}
 	}
@@ -192,29 +154,22 @@ func (p *toolchainProbes) probe(ctx context.Context, pathValue string, tc toolch
 		defer p.processes.Release(1)
 		probeCtx, cancel := context.WithTimeout(ctx, toolchainProbeBudget)
 		defer cancel()
-		output, err = p.host.version(probeCtx, binary, tc.args)
+		output, err = p.host.version(probeCtx, binary, probe.Args)
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, exec.ErrTimeout) {
 		backoff := min(toolchainResultTTL, max(toolchainRetryInterval, previousBackoff*2))
 		return toolchainAnswer{due: time.Now().Add(backoff), backoff: backoff}
 	}
-	return toolchainAnswer{version: tc.parse(output), due: time.Now().Add(toolchainResultTTL)}
+	return toolchainAnswer{version: probe.Version(output), due: time.Now().Add(toolchainResultTTL)}
 }
 
-// normalizeLanguages maps repository languages onto the toolchain families that serve them.
+// normalizeLanguages lowercases repository languages to the grammar names
+// toolchains declare.
 func normalizeLanguages(languages []string) []string {
 	set := make(map[string]bool, len(languages))
 	for _, language := range languages {
-		normalized := strings.ToLower(strings.TrimSpace(language))
-		if normalized == "" {
-			continue
-		}
-		set[normalized] = true
-		switch normalized {
-		case "typescript":
-			set["javascript"] = true
-		case "kotlin", "scala", "groovy":
-			set["java"] = true
+		if normalized := strings.ToLower(strings.TrimSpace(language)); normalized != "" {
+			set[normalized] = true
 		}
 	}
 	out := make([]string, 0, len(set))

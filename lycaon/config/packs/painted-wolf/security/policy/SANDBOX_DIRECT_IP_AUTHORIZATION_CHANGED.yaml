@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_DIRECT_IP_AUTHORIZATION_CHANGED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_direct_ip
+x-paintedwolf-families: [isolation]
 message: direct network authorization changed before spawn
 what: A run-once direct network authorization was no longer valid at spawn.
 cause: The current-call permit was missing, already consumed, or did not match the approved action and confinement boundary. Changing `declared_destinations` changes that boundary, because the approved transports are part of what was authorized.

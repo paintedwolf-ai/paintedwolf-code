@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ...campaign.runtime import PROCESS_STREAMS
 from ..app import InstalledApp
 from ..desktop_ui import interactive_window
 from ..process import run
@@ -38,7 +39,7 @@ def execute(binding, capability, case, evidence_root: Path):
         for name, role, arguments, expected_exit in PROBES:
             result = run(binding, role, list(arguments))
             observed = {"probe": name, "role": role, "arguments": list(arguments), "expected_exit": expected_exit}
-            for channel in ("stdout", "stderr"):
+            for channel in PROCESS_STREAMS:
                 raw = result.pop(channel)
                 stream = "helpers-" + channel
                 offset = len(streams[stream])

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 type statementScopeKey struct{}
@@ -96,7 +98,7 @@ var ErrNoReader = errors.New("record relation has no reader")
 // stop channel with their typed code and facts.
 type CodedError interface {
 	error
-	RejectCode() string
+	RejectCode() policycode.Code
 	RejectData() map[string]any
 }
 

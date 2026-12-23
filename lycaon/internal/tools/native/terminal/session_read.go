@@ -2,14 +2,16 @@ package terminal
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
@@ -22,18 +24,19 @@ type terminalReadArgs struct {
 
 // TerminalReadResult is one lossless stateful terminal_read page.
 type TerminalReadResult struct {
-	ID                     string `json:"id"`
-	Text                   string `json:"text"`
-	BytesReturned          int    `json:"bytes_returned"`
-	Truncated              bool   `json:"truncated"`
-	PageContinuation       bool   `json:"page_continuation"`
-	EvictedBytes           int64  `json:"evicted_bytes"`
-	Running                bool   `json:"running"`
-	ExitCode               *int   `json:"exit_code,omitempty"`
-	StartCursor            int64  `json:"start_cursor"`
-	NextCursor             int64  `json:"next_cursor"`
-	AvailableThroughCursor int64  `json:"available_through_cursor"`
-	TruncationBanner       string `json:"truncation_banner,omitempty"`
+	ID                     string          `json:"id"`
+	Text                   string          `json:"text"`
+	BytesReturned          int             `json:"bytes_returned"`
+	Truncated              bool            `json:"truncated"`
+	PageContinuation       bool            `json:"page_continuation"`
+	EvictedBytes           int64           `json:"evicted_bytes"`
+	Running                bool            `json:"running"`
+	Liveness               api.JobLiveness `json:"liveness,omitempty"`
+	ExitCode               *int            `json:"exit_code,omitempty"`
+	StartCursor            int64           `json:"start_cursor"`
+	NextCursor             int64           `json:"next_cursor"`
+	AvailableThroughCursor int64           `json:"available_through_cursor"`
+	TruncationBanner       string          `json:"truncation_banner,omitempty"`
 	confine.Report
 	Receipt surveyreceipt.Receipt `json:"receipt"`
 }
@@ -54,6 +57,7 @@ func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
+		stateProcess(tctx.Effects.Out, payload.Running)
 		out, _ := literaljson.Marshal(payload)
 		return string(out), nil
 	}
@@ -84,6 +88,7 @@ func readTerminal(ctx context.Context, bg *bgprocess.Registry, tctx tools.ToolCo
 		PageContinuation:       res.PageContinuation,
 		EvictedBytes:           res.EvictedBytes,
 		Running:                res.Running,
+		Liveness:               res.Liveness,
 		ExitCode:               res.ExitCode,
 		StartCursor:            res.StartCursor,
 		NextCursor:             res.NextCursor,
@@ -110,7 +115,7 @@ func parseTerminalReadArgs(args map[string]any) (terminalReadArgs, error) {
 	id, _ := args["id"].(string)
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return terminalReadArgs{}, toolrejection.RejectInvalidArguments("TERMINAL_ID_REQUIRED", map[string]any{"reason": "missing_id"})
+		return terminalReadArgs{}, toolrejection.RejectInvalidArguments(policycode.TerminalIdRequired, map[string]any{"reason": "missing_id"})
 	}
 	out := terminalReadArgs{ID: id}
 	if v, ok := args["idle_ms"].(float64); ok && v > 0 {
@@ -122,7 +127,7 @@ func parseTerminalReadArgs(args map[string]any) (terminalReadArgs, error) {
 	if v, ok := args["max_bytes"].(float64); ok {
 		out.MaxBytes = int(v)
 		if out.MaxBytes < 1024 || out.MaxBytes > maxTerminalReadBytes {
-			return terminalReadArgs{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "max_bytes_out_of_range"})
+			return terminalReadArgs{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "max_bytes_out_of_range"})
 		}
 	}
 	return out, nil

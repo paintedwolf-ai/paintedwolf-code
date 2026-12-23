@@ -8,7 +8,8 @@ components:
       properties:
         project_id: {type: string, format: uuid}
         name: {type: string}
-        state: {type: string, enum: [checked, unknown]}
+        state:
+          $ref: ../project-removal-check-state.generated.yaml#/components/schemas/ProjectRemovalCheckState
         revision: {type: string}
         reason:
           type: string
@@ -102,9 +103,7 @@ components:
         project_state: {type: string, enum: [deleted, retained, unknown]}
         cleanup_state: {type: string, enum: [not_requested, removed, retained, failed, interrupted]}
         managed_files_state:
-          type: string
-          enum: [pending, removed, retained]
-          description: Independent receipt for the deleted project's engine-managed data directory.
+          $ref: ../managed-files-state.generated.yaml#/components/schemas/ManagedFilesState
 
         extensions:
           type: array

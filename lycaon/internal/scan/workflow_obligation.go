@@ -289,7 +289,7 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 			if errMsg == "" {
 				errMsg = strings.TrimSpace(s.Error)
 			}
-		default:
+		case api.CodeScanStatusPending, api.CodeScanStatusRunning:
 			engine := strings.TrimSpace(s.ScannerID)
 			if engine == "" {
 				engine = scanCategoryLabel(s.Categories)
@@ -297,6 +297,12 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 			enginesPending = append(enginesPending, engine)
 			if s.SourceSnapshotID == api.SourceSnapshotWarming {
 				warming = true
+			}
+		default:
+			terminal++
+			failed = true
+			if errMsg == "" {
+				errMsg = fmt.Sprintf("unknown code scan status %q for %s", s.Status, s.ID)
 			}
 		}
 	}

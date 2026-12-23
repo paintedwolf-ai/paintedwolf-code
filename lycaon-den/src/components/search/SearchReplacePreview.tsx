@@ -18,6 +18,10 @@ import {
   toggleReplaceHunk,
   type ReplaceSelection,
 } from "../../search/search-replace-selection.ts";
+import {
+  SEARCH_REPLACE_HUNK_CONTEXT,
+  SEARCH_REPLACE_PREVIEW_STATE,
+} from "../../api/vocab.generated.ts";
 
 export type ReplaceApplySummary = {
   appliedMatches: number;
@@ -100,7 +104,7 @@ export function SearchReplacePreview(props: Props) {
           </Show>
         </p>
       </Show>
-      <Show when={!props.applySummary && props.previewCurrent && props.preview?.state === "limited"}>
+      <Show when={!props.applySummary && props.previewCurrent && props.preview?.state === SEARCH_REPLACE_PREVIEW_STATE.LIMITED}>
         <p class="den-search-status" role="status" data-testid="search-replace-coverage">
           {searchIssueNotes(props.preview?.issues)} Apply all is unavailable. Review and replace individual files, or refine the scope.
           <Show when={props.onRetryPreparation}>
@@ -233,7 +237,7 @@ export function SearchReplacePreview(props: Props) {
         </p>
       </Show>
 
-      <Show when={!props.applySummary && files().length === 0 && props.preview && props.previewCurrent && props.preview.state === "ready"}>
+      <Show when={!props.applySummary && files().length === 0 && props.preview && props.previewCurrent && props.preview.state === SEARCH_REPLACE_PREVIEW_STATE.READY}>
         <div class="den-search__empty" data-testid="search-replace-empty">
           <p class="den-search__empty-title">No replaceable matches</p>
           <p class="den-search__empty-hint">
@@ -342,7 +346,7 @@ export function SearchReplacePreview(props: Props) {
                                     </span>
                                     <Show
                                       when={
-                                        hunk()?.context === "comment_or_string"
+                                        hunk()?.context === SEARCH_REPLACE_HUNK_CONTEXT.COMMENT_OR_STRING
                                       }
                                     >
                                       <span

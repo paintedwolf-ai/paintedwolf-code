@@ -73,3 +73,25 @@ func TestManifestHashTracksSubmittedMaterialOnly(t *testing.T) {
 		t.Fatal("incomplete item hashed")
 	}
 }
+
+// A reasoning item is admitted only under a template that declares it, and the
+// declaration never enters the hash.
+func TestReasoningItemNeedsADeclaringTemplate(t *testing.T) {
+	m := manifestFixture()
+	m.Items = append(m.Items, Item{Key: "assistant_reasoning", Role: RoleContext, SourceKind: SourceReasoning, Inclusion: IncludedWhole, Text: "why"})
+	if _, err := m.Canonical(); err == nil {
+		t.Fatal("undeclared template admitted reasoning")
+	}
+	m.Template.AdmitsReasoning = true
+	declared, err := m.Hash()
+	testutil.FailErr(t, "hash declared template", err)
+	plain := manifestFixture()
+	plain.Template.AdmitsReasoning = true
+	withFlag, err := plain.Hash()
+	testutil.FailErr(t, "hash flagged fixture", err)
+	base, err := manifestFixture().Hash()
+	testutil.FailErr(t, "hash base", err)
+	if withFlag != base || declared == base {
+		t.Fatal("the reasoning declaration changed the hash or the reasoning item did not")
+	}
+}

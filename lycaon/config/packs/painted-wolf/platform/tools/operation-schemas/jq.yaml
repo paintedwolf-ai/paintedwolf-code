@@ -1,4 +1,5 @@
 description: "Query JSON, YAML, or TOML via sandboxed jq. Pass limit/offset for literal values[]."
+path_arguments: [path]
 schema:
   additionalProperties: false
   properties:

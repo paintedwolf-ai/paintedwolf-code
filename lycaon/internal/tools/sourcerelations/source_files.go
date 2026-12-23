@@ -58,7 +58,7 @@ func (b *rootBinder) readSourceFiles(ctx context.Context, req recordrelations.Re
 			if err != nil && !isHistoryMissing(err) {
 				return nil, nil, fmt.Errorf("source_files head: %w", err)
 			}
-			if err == nil && head.State != "absent" && head.RootID == b.cfg.Root.ID && head.Path != "" {
+			if err == nil && head.State != api.SourceVersionStateAbsent && head.RootID == b.cfg.Root.ID && head.Path != "" {
 				relPath = head.Path
 			}
 			settled := true
@@ -150,7 +150,7 @@ func (b *rootBinder) buildSourceFileRow(
 	head, err := b.cfg.History.Files.ResolveHeadByFile(ctx, b.cfg.ProjectID, b.cfg.Branch, fileID)
 	if err == nil {
 		headVID = head.VersionID
-		tipState = head.State
+		tipState = string(head.State)
 		tipSHA = shortSHA(head.SHA256)
 	} else if !isHistoryMissing(err) {
 		return recordrelations.SourceFilesRow{}, fmt.Errorf("source_files head: %w", err)

@@ -3,6 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { ManagedSecret, SecretMarkPreview } from "../../api/types.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import {
   secretSpanAt,
   siblingSecretSpans,
@@ -128,7 +129,7 @@ async function staleAsFailure<T>(call: Promise<T>): Promise<T> {
   try {
     return await call;
   } catch (error) {
-    if (error instanceof LycaonApiError && error.code === "editor_revision_conflict") {
+    if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.EDITOR_REVISION_CONFLICT) {
       throw new MarkSecretFailure(SECRET_SPAN_COPY.staleDocument);
     }
     throw error;

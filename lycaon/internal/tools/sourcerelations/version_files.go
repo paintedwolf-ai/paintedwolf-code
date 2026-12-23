@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -89,7 +90,7 @@ func (e *VersionNotRetainedError) Error() string {
 // version_not_retained fact for host utilities and Python.
 func (e *VersionNotRetainedError) ToolReject(tool string) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
-		Code: "READ_PATH_NOT_FOUND",
+		Code: policycode.ReadPathNotFound,
 		Data: map[string]any{
 			"tool":                 tool,
 			"path":                 e.SourcePath,
@@ -130,7 +131,7 @@ func MaterializeVersionFile(
 			reader = "coordinator"
 		}
 		return "", VersionMeta{}, &toolrejection.ToolReject{
-			Code: "COMMAND_RECORDS_NOT_AVAILABLE",
+			Code: policycode.CommandRecordsNotAvailable,
 			Data: map[string]any{
 				"path":           ref.Display,
 				"records_kind":   string(recordrelations.RootKind),
@@ -140,7 +141,7 @@ func MaterializeVersionFile(
 	}
 	if allowed, _ := auth.Reach.CanReadObject(string(recordrelations.SourceChanges), true); !allowed || auth.Reach.NeedsApproval(recordrelations.RootKind) {
 		return "", VersionMeta{}, &toolrejection.ToolReject{
-			Code: "COMMAND_RECORDS_NOT_AVAILABLE",
+			Code: policycode.CommandRecordsNotAvailable,
 			Data: map[string]any{
 				"path":           ref.Display,
 				"records_kind":   string(recordrelations.RootKind),
@@ -192,7 +193,7 @@ func MaterializeVersionFile(
 	if err != nil {
 		return "", VersionMeta{}, err
 	}
-	if !visibleOnBranch || ver.State != "content" {
+	if !visibleOnBranch || ver.State != api.SourceVersionStateContent {
 		return "", VersionMeta{}, &VersionNotRetainedError{
 			VersionPath: ref.Display, SourcePath: ref.RelPath, Version: ref.Version, RootLabel: ref.Label,
 		}

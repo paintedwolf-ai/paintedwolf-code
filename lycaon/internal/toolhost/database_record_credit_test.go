@@ -212,7 +212,7 @@ func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 	}{
 		{"messages_multiline", `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`, "recall", "record:messages/m1", "first line"},
 		{"source_changes", `sqlite3 -readonly "$db/root.db" "SELECT epoch, seq, path FROM source_changes"`, "provenance", "record:source_changes/epoch-1/7", "epoch-1|7|src/a.go"},
-		{"scan_findings", `sqlite3 -readonly "$db/records.db" "SELECT scan_id, fingerprint, rule_id, summary FROM scan_findings"`, "scan", "record:scan_findings/scan-1/fp-1", "G101"},
+		{"scan_findings", `sqlite3 -readonly "$db/root.db" "SELECT scan_id, fingerprint, rule_id, summary FROM scan_findings"`, "scan", "record:scan_findings/scan-1/fp-1", "G101"},
 	}
 	for _, tc := range cases {
 		_, del := runRecordsCommand(t, f, tc.sql)

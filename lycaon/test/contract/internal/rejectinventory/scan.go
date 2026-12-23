@@ -35,11 +35,18 @@ type Site struct {
 	Outcome   Outcome
 	Kind      Kind
 	Rel       string
-	Line      int
+	line      int
 	Func      string
+	Target    string
+	Branches  []string `json:",omitempty"`
 	Upstream  string
 	Authority bool
 	Decisions []DecisionContext
+}
+
+// Location identifies the source in diagnostics. Witness selection uses the typed decision.
+func (s Site) Location() string {
+	return fmt.Sprintf("%s:%d", s.Rel, s.line)
 }
 
 // Unresolved is an emission whose code has no finite typed producer.
@@ -137,7 +144,9 @@ func build(root string, opts Options) (Inventory, error) {
 			packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports,
 		Dir: root,
 	}
-	pkgs, err := packages.Load(cfg, opts.Patterns...)
+	// Imported export data can omit source positions for generated policy codes.
+	patterns := append(slices.Clone(opts.Patterns), policyCodeTree)
+	pkgs, err := packages.Load(cfg, patterns...)
 	if err != nil {
 		return Inventory{}, err
 	}
@@ -256,6 +265,17 @@ func (s *scan) inventory() Inventory {
 func (s *scan) record(inv *Inventory, d funcDecl, key, rel string, n ast.Node, em emission) {
 	line := d.pkg.Fset.Position(n.Pos()).Line
 	res := s.resolve(d, em.code, 0)
+	if em.authority && res.outcome == OutcomeForwardedCarrier {
+		// A nested carrier belongs to a specific record field. Resolve only
+		// that field's writers, so other records cannot supply its codes.
+		if code, ok := ast.Unparen(em.code).(*ast.SelectorExpr); ok && code.Sel.Name == "Code" {
+			if field, ok := ast.Unparen(code.X).(*ast.SelectorExpr); ok {
+				if sel := d.pkg.TypesInfo.Selections[field]; sel != nil && sel.Kind() == types.FieldVal {
+					res = s.resolveFieldProducers(declaringType(sel), field.Sel.Name)
+				}
+			}
+		}
+	}
 	if res.outcome == OutcomeUnresolved {
 		inv.Unresolved = append(inv.Unresolved, Unresolved{
 			Rel: rel, Line: line, Func: key, Expr: types.ExprString(em.code), Kind: em.kind, Reason: res.reason,
@@ -263,8 +283,8 @@ func (s *scan) record(inv *Inventory, d funcDecl, key, rel string, n ast.Node, e
 		return
 	}
 	site := Site{
-		Outcome: res.outcome, Kind: em.kind, Rel: rel, Line: line,
-		Func: key, Upstream: res.upstream, Authority: em.authority,
+		Outcome: res.outcome, Kind: em.kind, Rel: rel, line: line,
+		Func: key, Target: em.target, Upstream: res.upstream, Authority: em.authority,
 	}
 	for _, code := range res.codes {
 		if guidancescan.HintCodeShape.MatchString(code) && !slices.Contains(site.Codes, code) {
@@ -274,6 +294,7 @@ func (s *scan) record(inv *Inventory, d funcDecl, key, rel string, n ast.Node, e
 	}
 	slices.Sort(site.Codes)
 	if site.Authority {
+		site.Branches = enclosingBranches(d, n)
 		site.Decisions = s.decisionContexts(d, n, em, 0)
 	}
 	inv.Sites = append(inv.Sites, site)

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -240,13 +241,13 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 	//    (a) missing evaluator / nil Reach -> COMMAND_RECORDS_NOT_AVAILABLE
 	var tr *toolrejection.ToolReject
 	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, nil, tctx), outputDir, relPath)
-	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("expected fail-closed COMMAND_RECORDS_NOT_AVAILABLE for nil evaluator, got %v", err)
 	}
 	//    (b) missing/unresolved profile -> COMMAND_RECORDS_NOT_AVAILABLE
 	missingProf := staticBoundary{profileOK: false}
 	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, missingProf, missingProf.context(tctx)), outputDir, relPath)
-	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("expected fail-closed COMMAND_RECORDS_NOT_AVAILABLE for missing profile, got %v", err)
 	}
 	//    (c) explicit empty visible scope -> os.ErrNotExist (never bypasses)
@@ -268,12 +269,12 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 		reach:     recordrelations.Reach{Kinds: recordrelations.AllKinds()},
 	}
 	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, unavailableRules, unavailableRules.context(tctx)), outputDir, relPath)
-	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE when approval rules are unavailable, got %v", err)
 	}
 	missingScope := sourcerelations.VersionAuthority{Reach: auth.Reach}
 	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, missingScope, outputDir, relPath)
-	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE when AssertReadScope is nil, got %v", err)
 	}
 	//    (d) denied path inside a visible root -> os.ErrNotExist
@@ -295,7 +296,7 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 		denied:    map[recordrelations.Kind]bool{recordrelations.RootKind: true},
 	}
 	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, revokedByRule, revokedByRule.context(tctx)), outputDir, relPath)
-	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE after deny rule revocation, got %v", err)
 	}
 	askedByRule := staticBoundary{
@@ -305,7 +306,7 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 		asked:     map[recordrelations.Kind]bool{recordrelations.RootKind: true},
 	}
 	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, askedByRule, askedByRule.context(tctx)), outputDir, relPath)
-	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE when RootKind requires approval, got %v", err)
 	}
 
@@ -322,7 +323,7 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 		t.Fatalf("expected VersionNotRetainedError, got %v", err)
 	}
 	rej := vnr.ToolReject("read")
-	if rej.Code != "READ_PATH_NOT_FOUND" || rej.Data["version_not_retained"] != true {
+	if rej.Code != policycode.ReadPathNotFound || rej.Data["version_not_retained"] != true {
 		t.Fatalf("unexpected ToolReject: %+v", rej)
 	}
 
@@ -435,7 +436,7 @@ func TestVersionFilesBranchLineageAndConfinedExternalCleanup(t *testing.T) {
 
 	_, _, err = sourcerelations.StageExternalVersionArgs(ctx, denyRoot, denyRoot.context(trunkTC), []string{"diff", "@output/versions/" + trunkPreFork.VersionID + "/app/src/shared.go"})
 	var tr *toolrejection.ToolReject
-	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE on withheld external launch, got %v", err)
 	}
 

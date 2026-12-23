@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -38,7 +38,7 @@ func TestDirectStateTreeWriteGrantRefusesBeforeApproval(t *testing.T) {
 	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "root"}, Identity: tools.InvocationIdentity{SessionID: "state-root", ToolCallID: "grant-state-parent", Agent: "implement"}}
 	_, err = executor.Invoke(t.Context(), "command", map[string]any{"command": "echo ok", "capability_request": map[string]any{"write_root": state + string(filepath.Separator)}}, tc)
 	var rejection *toolrejection.ToolReject
-	if !errors.As(err, &rejection) || rejection.Code != isolation.CodeControlPlaneDenied {
+	if !errors.As(err, &rejection) || rejection.Code != policycode.SandboxControlPlaneDenied {
 		t.Fatalf("lost state root floor: %v", err)
 	}
 	if invoked {

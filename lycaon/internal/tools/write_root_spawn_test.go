@@ -6,11 +6,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestConfineRequestForSpawnRefusesUnsafeRoot(t *testing.T) {
 	_, reject := ConfineRequestForSpawn(t.Context(), ToolContext{}, []string{"relative"})
-	if reject == nil || reject.Code != "SANDBOX_CAPABILITY_REQUEST_INVALID" {
+	if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 		t.Fatalf("reject = %+v, want SANDBOX_CAPABILITY_REQUEST_INVALID", reject)
 	}
 	if reject.Data["reason"] != confine.WriteRootCodeNotAbsolute {
@@ -22,7 +23,7 @@ func TestConfineRequestForSpawnKeepsStateAncestorAndRefusesDirectState(t *testin
 	state := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", state)
 	_, reject := ConfineRequestForSpawn(t.Context(), ToolContext{}, []string{state})
-	if reject == nil || reject.Code != "SANDBOX_CONTROL_PLANE_DENIED" {
+	if reject == nil || reject.Code != policycode.SandboxControlPlaneDenied {
 		t.Fatalf("reject = %+v, want SANDBOX_CONTROL_PLANE_DENIED", reject)
 	}
 	if reject.Data["reason"] != confine.WriteRootCodeControlPlane {
@@ -51,7 +52,7 @@ func TestSpawnPreservesAdmittedWriteRoots(t *testing.T) {
 func TestSpawnRevalidatesAdmittedWriteRoots(t *testing.T) {
 	tc := ToolContext{Files: InvocationFiles{GrantedWriteRoots: []string{"relative"}}}
 	_, reject := ConfineRequestForSpawn(t.Context(), tc, nil)
-	if reject == nil || reject.Code != "SANDBOX_CAPABILITY_REQUEST_INVALID" {
+	if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 		t.Fatalf("unsafe admitted root rejection = %v", reject)
 	}
 }
