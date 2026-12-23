@@ -98,13 +98,7 @@ func TestWatchCoordinatorRecoveryProjectsDurableFactsBySession(t *testing.T) {
 		parents[key] = sess.ID
 		child, job := "child-"+key, "job-"+key
 		testdbseed.InsertChildSession(t, database, child, sess.ID)
-		_, err = database.ExecContext(ctx, `INSERT INTO worker_jobs
-			(id,project_id,parent_session_id,child_session_id,agent_type,status,prompt,brief,created_at)
-			VALUES (?,?,?,?,'implementer','running','task','task',?)`, job, projectID, sess.ID, child, now.Format(time.RFC3339))
-		testutil.FailErr(t, "seed worker", err)
-		seedWatchWorkerRound(t, database, sess.ID, job, false)
-		_, err = database.ExecContext(ctx, `UPDATE workers SET child_session_id = ? WHERE id = ?`, child, "worker-"+job)
-		testutil.FailErr(t, "bind worker chat", err)
+		startWatchWorker(t, database, sess.ID, child, job)
 		testutil.FailErr(t, "open worker decision", decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: job, Question: "Proceed?", Options: []string{"continue", "stop"}}))
 		for _, status := range []api.CodeScanStatus{api.CodeScanStatusPending, api.CodeScanStatusComplete} {
 			id := key + "-" + string(status)

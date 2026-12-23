@@ -167,11 +167,7 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 	ctx := t.Context()
 	const child, job = "watch-ingress-child", "watch-ingress-job"
 	testdbseed.InsertChildSession(t, built.DB, child, probe.owner.SessionID)
-	_, err := built.DB.ExecContext(ctx, `INSERT INTO worker_jobs
-		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES (?, ?, ?, ?, 'implementer', 'running', 'work', 'work', '2026-05-01T10:00:00Z')`,
-		job, probe.owner.ProjectID, probe.owner.SessionID, child)
-	testutil.FailErr(t, "seed running worker", err)
+	startWatchWorker(t, built.DB, probe.owner.SessionID, child, job)
 	receipt := probe.register(t, awaitstore.Condition{Kind: "worker_decision_needed"}, watch.Authority{})
 	testutil.FailErr(t, "publish worker decision", built.Sessions.Decisions.Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: child, WorkerID: job, Question: "Choose an option", Options: []string{"continue", "stop"},
@@ -218,8 +214,9 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 
 	idle := probe.register(t, awaitstore.Condition{Kind: "all_workers_idle"}, watch.Authority{})
 	overlay := probe.register(t, awaitstore.Condition{Kind: "overlay_promote_pending"}, watch.Authority{})
+	finishWatchWorker(t, built.DB, job, api.WorkerStatusComplete)
 	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs
-		SET status = 'complete', merge_status = 'pending', workspace_relpath = ?, scope_json = '{"mode":"write"}'
+		SET merge_status = 'pending', workspace_relpath = ?, scope_json = '{"mode":"write"}'
 		WHERE id = ?`, enginepaths.WorkerBranchesDirName+"/"+job, job)
 	testutil.FailErr(t, "publish worker outcome state", err)
 	testutil.FailErr(t, "acknowledge worker outcome", built.Workers.Queue.MarkOutcomeDelivered(ctx, job))
