@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 ae5839e1da3e1304fcdead6e07425f29bf557a3b6c9cc3077adc2b114154543b
+DDL SHA-256 4f62bbceb1d0bb8eaf7f2e50ad6e6cbc13c2de544c63faed9da8e1b1d355947d
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -306,7 +306,7 @@ CREATE TABLE git_worktree(branch TEXT NOT NULL, base_branch TEXT NOT NULL, ahead
 ## scan_passes
 
 ```sql
-CREATE TABLE scan_passes(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('running','settled')), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
+CREATE TABLE scan_passes(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('running', 'settled')), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
 ```
 
 ## scan_runs
@@ -354,13 +354,13 @@ CREATE TABLE scan_comparison(root_id TEXT NOT NULL, change_kind TEXT NOT NULL, f
 ## scan_current_assessment
 
 ```sql
-CREATE TABLE scan_current_assessment(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('running','settled')), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
+CREATE TABLE scan_current_assessment(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('running', 'settled')), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
 ```
 
 ## scan_latest_attempt
 
 ```sql
-CREATE TABLE scan_latest_attempt(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('running','settled')), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
+CREATE TABLE scan_latest_attempt(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('running', 'settled')), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
 ```
 
 ## scan_accounting
