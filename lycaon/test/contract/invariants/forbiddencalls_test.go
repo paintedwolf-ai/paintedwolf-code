@@ -218,7 +218,7 @@ func TestUnbuiltFilesNeedWatchTrust(t *testing.T) {
 		"epoch-fast-paths-consult-watch-coverage", "internal/probe/probe.go",
 		"//go:build plan9\n\npackage probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\ntype watcher struct{}\n\nfunc (watcher) covered() bool { return repochange.$() }\nfunc probe() {}\nfunc (w watcher) probe(epoch, seen int) bool { return w.covered() && epoch == seen }\n",
 		"CurrentEpoch", "Coverage", 11, map[string]string{
-			"lycaon/internal/repochange/notify.go": "package repochange\n\ntype Epoch struct{}\n\nfunc CurrentEpoch() bool { return true }\nfunc Coverage() bool { return true }\n",
+			"lycaon/internal/repochange/notify.go": "package repochange\n\ntype Epoch struct{}\n\nfunc CurrentEpoch() bool { return true }\nfunc EpochCurrent() bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
 		},
 	}.checkKey(t, forbiddencalls.Family, "internal/probe/probe.go:watcher.probe")
 }
@@ -232,7 +232,7 @@ func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
 	worktree := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
 	credential := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "credential-epochs-consult-credential-coverage"))
 	base := map[string]string{
-		"lycaon/internal/repochange/notify.go": "package repochange\n\ntype Epoch struct{}\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\nfunc Coverage(root string) bool { return false }\n",
+		"lycaon/internal/repochange/notify.go": "package repochange\n\ntype Epoch struct{}\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\nfunc Coverage(root string) bool { return false }\nfunc DirWatched(root string) bool { return false }\n",
 		"lycaon/internal/hooks/hooks.go": "package hooks\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
 			"type Service struct{}\n\nfunc (*Service) After() { _ = repochange.Coverage(\"\") }\n",
 		"lycaon/internal/guard/guard.go": "package guard\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
@@ -656,7 +656,11 @@ func TestProducerConsumersConstantPurpose(t *testing.T) {
 			if tc.override != nil {
 				files = invariantstest.With(baseFiles, tc.override)
 			}
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, tc.wantCount)
+			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+			invariantstest.Expect(t, result, tc.want, tc.wantCount)
+			if tc.wantCount == 1 {
+				invariantstest.ExpectSite(t, result.Violations, "internal/caller/use.go", 6, "internal/caller/use.go:<package>")
+			}
 		})
 	}
 }

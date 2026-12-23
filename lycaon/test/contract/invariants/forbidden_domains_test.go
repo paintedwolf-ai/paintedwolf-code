@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
 func TestDomainAuthorities(t *testing.T) {
@@ -13,6 +14,12 @@ func TestDomainAuthorities(t *testing.T) {
 		"lycaon/internal/llm/modelinfo/snapshot.go":                            "package modelinfo\nfunc StoreCatalogSnapshot() {}\nfunc ReadCatalog() {}\n",
 		"lycaon/internal/llm/providerprofile/publish.go":                       "package providerprofile\nimport \"" + module + "internal/llm/modelinfo\"\nfunc PublishCatalogSnapshot() { modelinfo.StoreCatalogSnapshot() }\nfunc PublishCatalogRules() {}\nfunc ReadCatalog() {}\n",
 		"lycaon/internal/llm/providerprofile/providerprofiletest/publisher.go": "package providerprofiletest\nfunc Publish() {}\nfunc RestoreOnCleanup() {}\n",
+	}
+	testTrees := map[string]string{
+		"lycaon/internal/sample/sample_test.go": "package sample\n",
+		"lycaon/cmd/sample/sample_test.go":      "package sample\n",
+		"lycaon/pkg/sample/sample_test.go":      "package sample\n",
+		"lycaon/test/sample/sample_test.go":     "package sample\n",
 	}
 	platforms := map[string]string{}
 	for dir := range forbiddencalls.RuntimePlatformBoundaries {
@@ -30,7 +37,7 @@ func TestDomainAuthorities(t *testing.T) {
 		{argumentCase{
 			"tests-publish-catalog-through-scoped-helper", "internal/app/catalog_test.go",
 			"package app\nimport (\"testing\"; \"" + module + "internal/llm/providerprofile\")\nfunc TestCatalog(t *testing.T) { providerprofile.$() }\n",
-			"PublishCatalogRules", "ReadCatalog", 3, catalogStore,
+			"PublishCatalogRules", "ReadCatalog", 3, invariantstest.With(testTrees, catalogStore),
 		}, "internal/app/catalog_test.go"},
 		{argumentCase{
 			"closeout-observations-use-single-assembly-source", "internal/app/pending.go",
@@ -61,9 +68,9 @@ func TestDomainAuthorities(t *testing.T) {
 		{argumentCase{
 			"refusal-witnesses-use-source-identity", "test/contract/refusal_test.go",
 			"package contract\nimport \"" + module + "test/contract/internal/rejectinventory\"\nfunc probe(w rejectinventory.Witness) bool { return w.$ }\n",
-			"Line == 40", "Func == \"refuse\"", 3, map[string]string{
+			"Line == 40", "Func == \"refuse\"", 3, invariantstest.With(testTrees, map[string]string{
 				"lycaon/test/contract/internal/rejectinventory/witness.go": "package rejectinventory\ntype Witness struct { Func string; Line int }\n",
-			},
+			}),
 		}, "test/contract/refusal_test.go:probe"},
 		{argumentCase{
 			"review-details-minted-only-in-review-domain", "internal/app/review.go",

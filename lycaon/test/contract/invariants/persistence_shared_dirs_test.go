@@ -18,7 +18,7 @@ var persistenceSharedDirsTree = map[string]string{
 		"func (Store) releaseRetentionMarker(p string) { _, _ = os.ReadDir(p); _ = os.Remove(p) }\n",
 	"lycaon/internal/contentblob/contentblob.go": "package contentblob\n",
 	"lycaon/internal/blobcache/cas.go":           "package blobcache\n",
-	"lycaon/internal/bloblifecycle/remove.go":    "package bloblifecycle\n\nimport \"os\"\n\nfunc RemoveTree(p string) error { return os.RemoveAll(p) }\n",
+	"lycaon/internal/bloblifecycle/remove.go":    "package bloblifecycle\n\nfunc RemoveTree(string) error { return nil }\n",
 }
 
 // TestPersistenceSharedDirsInvariantFailClosed is the standard fixture
