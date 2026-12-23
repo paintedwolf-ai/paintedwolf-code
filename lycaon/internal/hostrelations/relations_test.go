@@ -2,13 +2,18 @@ package hostrelations
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
+	"reflect"
+	"regexp"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -144,4 +149,76 @@ func TestSystemInfoReportsOnlyWhatThePlatformSupplies(t *testing.T) {
 			t.Fatalf("%s: %+v with gaps %+v", tc.name, rows, gaps)
 		}
 	}
+}
+
+// markStrings sets every string a value can hold to the name of its field.
+func markStrings(v reflect.Value, name string) {
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString("@" + name + "@")
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if field := v.Type().Field(i); field.IsExported() {
+				markStrings(v.Field(i), name+"."+field.Name)
+			}
+		}
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		markStrings(v.Index(0), name)
+	}
+}
+
+// Of everything the host knows about a process or a resource, only these
+// fields reach a row: no path, command line, address of a service or reason.
+func TestOnlyPublicHostFactsReachARow(t *testing.T) {
+	var held hostprocess.CapturedProcess
+	markStrings(reflect.ValueOf(&held).Elem(), "process")
+	held.Owned = true
+	var resource hostresources.State
+	markStrings(reflect.ValueOf(&resource).Elem(), "resource")
+	s := &Source{
+		Capture: func(context.Context, string) (hostprocess.Capture, error) {
+			return hostprocess.Capture{ListenersComplete: true, Processes: []hostprocess.CapturedProcess{held},
+				Listeners: []hostprocess.CapturedListener{{Holder: &held}}}, nil
+		},
+		Runs: func(string) map[string]string { return nil },
+		Resources: func(context.Context) (hostresources.Snapshot, error) {
+			return hostresources.Snapshot{Resources: []hostresources.State{resource}}, nil
+		},
+	}
+	readers := &recordrelations.Readers{}
+	Bind(readers, s)
+	processes, _, err := readers.Processes(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "read processes", err)
+	ports, _, err := readers.ListeningPorts(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "read listening ports", err)
+	resources, _, err := readers.HostResources(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "read host resources", err)
+	for _, tc := range []struct {
+		rows any
+		want []string
+	}{
+		{processes, []string{"process.Process.Instance", "process.Process.Name", "process.Process.Stats.State"}},
+		{ports, []string{"process.Process.Instance"}},
+		{resources, []string{"resource.Access", "resource.Connections.Mode", "resource.Family", "resource.HostSupport",
+			"resource.ID", "resource.Label", "resource.Status"}},
+	} {
+		if got := markedFields(t, tc.rows); !slices.Equal(got, tc.want) {
+			t.Errorf("%T shows %q, want %q", tc.rows, got, tc.want)
+		}
+	}
+}
+
+var fieldMark = regexp.MustCompile(`@([\w.]+)@`)
+
+func markedFields(t *testing.T, rows any) []string {
+	t.Helper()
+	encoded, err := json.Marshal(rows)
+	testutil.FailErr(t, "encode rows", err)
+	var fields []string
+	for _, match := range fieldMark.FindAllStringSubmatch(string(encoded), -1) {
+		fields = append(fields, match[1])
+	}
+	slices.Sort(fields)
+	return slices.Compact(fields)
 }
