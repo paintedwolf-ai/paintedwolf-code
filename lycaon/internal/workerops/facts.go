@@ -120,7 +120,7 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		}
 		job, _ := r.job(round.JobID)
 		d := snap.Dispositions[round.ResultID]
-		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && d.AccountedAt == "" && workeroutcomes.TaskResultHoldsReport(&job) {
+		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && d.AccountedAt == "" && !workeroutcomes.TaskResultContinues(&job) {
 			f.UnaccountedComplete = true
 		}
 		if round.CheckpointID != "" {
@@ -201,7 +201,7 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 	}
 	for _, jobID := range summary.UnaccountedJobs {
 		job, _ := r.job(jobID)
-		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && workeroutcomes.TaskResultHoldsReport(&job) {
+		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && !workeroutcomes.TaskResultContinues(&job) {
 			f.UnaccountedComplete = true
 			break
 		}

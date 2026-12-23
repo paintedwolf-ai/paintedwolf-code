@@ -234,6 +234,46 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 	})
 }
 
+// The coordinator's own stop accounts for the result it ends. A stop by anyone
+// else, or one whose following instruction was refused, still waits for it.
+func TestCoordinatorStopAccountsForItsResult(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		byCoordinator bool
+		refused       bool
+		want          bool
+	}{
+		{"coordinator", true, false, true},
+		{"someone else", false, false, false},
+		{"coordinator, then a refused instruction", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			f.startReadRound(t)
+			if tc.byCoordinator {
+				f.requestStop(t)
+			}
+			f.fence(t)
+			if tc.refused {
+				f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+					return api.WorkerRoundNextRefusedSpendLimit, nil
+				}
+				f.instruct(t, "after-stop", "new direction")
+			}
+			f.settleStopped(t)
+
+			summary, err := f.records.ReadStateSummary(t.Context(), f.coord, f.worker.WorkerID)
+			testutil.FailErr(t, "state summary", err)
+			if summary.LatestResult == nil {
+				t.Fatal("stopped round has no result")
+			}
+			if got := summary.LatestResultDisp.AccountedAt != ""; got != tc.want {
+				t.Fatalf("accounted = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // Stopping a worker that is asking removes its unanswered question, so its
 // next round does not suspend on it.
 func TestStopRemovesTheWorkersQuestion(t *testing.T) {

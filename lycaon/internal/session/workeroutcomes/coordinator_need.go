@@ -369,16 +369,11 @@ func TaskResultWakesCoordinator(task *api.WorkerTask) bool {
 	return resultWakesCoordinator(task.Status, status, legStatus, hostEnded, nextRound, nextRefused)
 }
 
-// TaskResultHoldsReport reports whether a settled result keeps the final report
-// waiting until the coordinator accounts for it: every result that wakes the
-// coordinator, and one a stop ended, which wakes nobody but leaves the work
-// unanswered. A part whose worker carried on holds nothing.
-func TaskResultHoldsReport(task *api.WorkerTask) bool {
-	if TaskResultWakesCoordinator(task) {
-		return true
-	}
-	return task.Status == api.WorkerStatusCanceled &&
-		(task.Result == nil || !resultCarriedOn(task.Result.NextRound, task.Result.NextRefused))
+// TaskResultContinues reports whether the worker carried on after this settled
+// result, so its next round answers for the work. Any other result holds the
+// final report until the coordinator accounts for it.
+func TaskResultContinues(task *api.WorkerTask) bool {
+	return task != nil && task.Result != nil && resultCarriedOn(task.Result.NextRound, task.Result.NextRefused)
 }
 
 // SummaryInputWakesCoordinator applies the same wake decision to a projected

@@ -431,7 +431,7 @@ func (s *MergeService) checkRejectedAncestor(ctx context.Context, task *api.Work
 		if ancJobID, rejected, err := s.Store.RejectedCheckpointAncestor(ctx, task.ParentSessionID, ancestor.CheckpointID); err != nil {
 			return err
 		} else if rejected {
-			return s.reject(ctx, OverlayParentRejectedCode, map[string]any{
+			return s.reject(ctx, policycode.OverlayParentRejected, map[string]any{
 				"job_id":          task.ID,
 				"overlay_id":      task.ID,
 				"base_overlay_id": ancJobID,
@@ -441,7 +441,7 @@ func (s *MergeService) checkRejectedAncestor(ctx context.Context, task *api.Work
 	if s.Queue != nil && strings.TrimSpace(ancestor.TaskID) != "" {
 		if ancTask, ok := s.Queue.Get(ancestor.TaskID); ok && ancTask != nil {
 			if ancTask.MergeStatus == api.WorkerMergeStatusRejected || ancTask.MergeStatus == api.WorkerMergeStatusOrphaned {
-				return s.reject(ctx, OverlayParentRejectedCode, map[string]any{
+				return s.reject(ctx, policycode.OverlayParentRejected, map[string]any{
 					"job_id":          task.ID,
 					"overlay_id":      task.ID,
 					"base_overlay_id": ancTask.ID,

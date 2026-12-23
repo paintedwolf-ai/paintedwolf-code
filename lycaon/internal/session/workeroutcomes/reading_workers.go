@@ -180,7 +180,7 @@ func reportHoldingJobs(req ReadParentRequest, summary workerrecords.StateSummary
 			continue
 		}
 		if req.Ledger != nil && !(unanswered && id == latestID) {
-			if task, ok := req.Ledger.Get(id); ok && !TaskResultHoldsReport(task) {
+			if task, ok := req.Ledger.Get(id); ok && TaskResultContinues(task) {
 				continue
 			}
 		}

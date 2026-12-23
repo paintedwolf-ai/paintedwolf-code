@@ -116,7 +116,7 @@ func roundsFromReplayHistory(history []api.Message, pendingOverlays []string) []
 				Status:           string(ws.Status),
 				NextRound:        ws.NextRound,
 				NextRefused:      ws.NextRefused,
-				CompletionReport: &api.WorkerCompletionReport{LegStatus: legStatus},
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(legStatus)},
 			},
 		}
 		if _, isPending := pending[ws.WorkerID]; isPending {
