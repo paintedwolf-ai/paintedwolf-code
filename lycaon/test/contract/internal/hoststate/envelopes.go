@@ -345,8 +345,6 @@ func sampleObjectForVar(name string, index int) map[string]any {
 			refusals := api.AllWorkerRoundNextRefusedValues()
 			obj["next_refused"] = string(refusals[index%len(refusals)])
 		}
-		// Today's coordinator-worker-task-finished template reads worker_result.changed
-		// as a path list; BR01 replaces it with the bounded changed summary object.
 		if pair.disposition != "none" {
 			obj["changed"] = []string{"src/file" + suffix + ".go"}
 		}

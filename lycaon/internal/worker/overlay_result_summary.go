@@ -21,13 +21,13 @@ import (
 
 const (
 	// MaxOverlayResultBytes is the hard JSON byte ceiling for model-facing
-	// preview_overlay and promote_overlay tool outputs (I1).
+	// preview_overlay and promote_overlay tool outputs.
 	MaxOverlayResultBytes = 16 << 10
 	// MaxOverlayHandleList caps handle lists in priority 1 of overlay tool results.
 	MaxOverlayHandleList = 24
-	// MaxRejectPathList caps offending path lists in promote rejections (I11).
+	// MaxRejectPathList caps offending path lists in promote rejections.
 	MaxRejectPathList = 24
-	// MaxRejectPathListBytes caps the byte length of offending path lists in promote rejections (I11).
+	// MaxRejectPathListBytes caps the byte length of offending path lists in promote rejections.
 	MaxRejectPathListBytes = 2048
 )
 
@@ -735,7 +735,7 @@ func WritePromoteSpillPathsWithCap(hostDataDir, overlayID string, rows []Promote
 }
 
 // BoundRejectPathList bounds a promote rejection path list to at most
-// MaxRejectPathList (24) paths and MaxRejectPathListBytes (2,048 bytes) (I11).
+// MaxRejectPathList (24) paths and MaxRejectPathListBytes (2,048 bytes).
 func BoundRejectPathList(paths []string) (sample []string, omitted int) {
 	if len(paths) == 0 {
 		return nil, 0

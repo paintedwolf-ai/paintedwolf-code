@@ -94,12 +94,11 @@ func br07CoordinatorReader(t *testing.T) prompts.Reader {
 	return reader
 }
 
-// TestBR07InvariantI7LiveKickStagingAndRender proves systemic invariant I7:
-// across every combination of disposition x acknowledged x decision_pending x
+// TestLiveKickFollowsStateAtDelivery: across every combination of disposition x acknowledged x decision_pending x
 // siblings (0, 1) x results_pending (0, 1), mutating state between scheduling
 // and delivery stages the kick iff CompletionOwed is true at delivery, and
 // every rendered variable equals the state at delivery, not at scheduling.
-func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
+func TestLiveKickFollowsStateAtDelivery(t *testing.T) {
 	const sessionID = "coord-session"
 	const jobID = "job-worker-1"
 
