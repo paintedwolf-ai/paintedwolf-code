@@ -206,4 +206,9 @@ func TestLandedChangeLeavesTheCompletePassAsItWas(t *testing.T) {
 	if got := coordinatorRows(t, f.h, f.scripts, f.sess.ID, read); !slices.Equal(got, before) {
 		t.Errorf("passes after the change's scan = %q, want %q", got, before)
 	}
+	outside := `sqlite3 -readonly "$db/alpha.db" "ATTACH '$db/beta.db' AS db1; ` +
+		`SELECT scan_id FROM scan_runs WHERE pass_id IS NULL; SELECT scan_id FROM db1.scan_runs WHERE pass_id IS NULL"`
+	if got := coordinatorRows(t, f.h, f.scripts, f.sess.ID, outside); !slices.Equal(got, []string{landed.ID}) {
+		t.Errorf("scans outside every pass = %q, want %s in the changed folder alone", got, landed.ID)
+	}
 }

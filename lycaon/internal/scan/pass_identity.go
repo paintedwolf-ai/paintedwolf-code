@@ -291,6 +291,17 @@ const (
 			  AND json_extract(je.value, '$.root_id') = ?
 			  AND (? = '' OR json_extract(je.value, '$.incarnation') = ?)
 		)`
+	// A changed folder is scanned for whoever works in it, outside any pass, so
+	// such a scan belongs to the folder and names no pass.
+	outsidePassSQL = `NOT EXISTS (
+			SELECT 1 FROM scan_run_facts srf
+			JOIN security_full_passes p ON p.id = srf.assessment_id
+			WHERE srf.scan_id = cs.id
+		) AND NOT EXISTS (
+			SELECT 1 FROM assessment_scan_bindings asb
+			JOIN security_full_passes p ON p.id = asb.assessment_id
+			WHERE asb.scan_id = cs.id
+		)`
 )
 
 func passPrecedenceSQL(effectiveTime, startOrder, passID string) string {
@@ -358,7 +369,8 @@ func (s *FullPassStore) ListPassesForScope(ctx context.Context, projectID, rootI
 // security_full_passes by primary key. When multiple authorized passes bind
 // scanID, it deterministically returns the newest by started_at DESC,
 // start_order DESC, id DESC without scanning unrelated passes or hydrating
-// findings.
+// findings. A scan outside every pass resolves to no pass ID; the caller checks
+// its folder.
 func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, scanID string) (string, bool, error) {
 	projectID = strings.TrimSpace(projectID)
 	rootID = strings.TrimSpace(rootID)
@@ -383,7 +395,10 @@ func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, 
 		scanID, scanID, projectID, rootID, incarnation, incarnation,
 	).Scan(&passID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
+		var outside bool
+		err = s.tx.db.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM code_scans cs WHERE cs.id = ? AND `+outsidePassSQL+`)`, scanID).Scan(&outside)
+		return "", outside, err
 	}
 	if err != nil {
 		return "", false, err
@@ -394,7 +409,8 @@ func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, 
 // ListScopedScans lists scans authorized for (projectID, rootID, incarnation,
 // canonicalPath) directly in SQL BEFORE applying limit, selecting one
 // deterministic pass ID per scan by started_at DESC, start_order DESC, id DESC.
-// Only the returned <= limit rows are hydrated; truncated reports whether more
+// The folder's scans outside every pass are listed at their creation time with
+// no pass ID. Only the returned <= limit rows are hydrated; truncated reports whether more
 // authorized scans exist beyond limit.
 func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error) {
 	projectID = strings.TrimSpace(projectID)
@@ -429,13 +445,19 @@ func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, 
 			       ROW_NUMBER() OVER (PARTITION BY scan_id ORDER BY `+passPrecedenceSQL("ord_time", "start_order", "pass_id")+`) AS rn
 			FROM linked
 		)
-		SELECT r.scan_id, r.pass_id
-		FROM ranked r
-		JOIN code_scans cs ON cs.id = r.scan_id
-		WHERE r.rn = 1 AND cs.canonical_path = ?
-		ORDER BY `+passPrecedenceSQL("r.ord_time", "r.start_order", "r.pass_id")+`, cs.created_at DESC, cs.id DESC
+		SELECT scan_id, pass_id FROM (
+			SELECT r.scan_id, r.pass_id, r.ord_time, r.start_order, cs.created_at
+			FROM ranked r
+			JOIN code_scans cs ON cs.id = r.scan_id
+			WHERE r.rn = 1 AND cs.canonical_path = ?
+			UNION ALL
+			SELECT cs.id, '', cs.created_at, 0, cs.created_at
+			FROM code_scans cs
+			WHERE cs.canonical_path = ? AND `+outsidePassSQL+`
+		)
+		ORDER BY `+passPrecedenceSQL("ord_time", "start_order", "pass_id")+`, created_at DESC, scan_id DESC
 		LIMIT ?`,
-		projectID, rootID, incarnation, incarnation, canonicalPath, limit+1,
+		projectID, rootID, incarnation, incarnation, canonicalPath, canonicalPath, limit+1,
 	)
 	if err != nil {
 		return nil, false, err
