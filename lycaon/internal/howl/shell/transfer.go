@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
-	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 // Transfer stays with the host review, separate from the ordinary SQLite
@@ -169,7 +168,7 @@ func (s *workspaceStore) readManifest(ctx context.Context, c *sql.Conn) (imageMa
 	if err := c.QueryRowContext(ctx, "SELECT value FROM main.howl_manifest").Scan(&value); err != nil {
 		return m, nil, err
 	}
-	if err := json.Unmarshal([]byte(value), &m); err != nil || m.Schema != schema.Digest() || m.RootID == "" || m.Table == "" || s.policy.Reserved(m.Table) {
+	if err := json.Unmarshal([]byte(value), &m); err != nil || m.Layout != imageLayout || m.RootID == "" || m.Table == "" || s.policy.Reserved(m.Table) {
 		return m, nil, fail(Unsupported, "incompatible table manifest")
 	}
 	deps := proof{}

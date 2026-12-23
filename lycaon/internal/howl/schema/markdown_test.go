@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"strings"
 
@@ -19,7 +20,7 @@ func Markdown() (string, error) {
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Workspace SQLite schema v%d\n\nDDL SHA-256 %s\n\n", Version, Digest())
+	fmt.Fprintf(&b, "# Workspace SQLite schema v%d\n\nDDL SHA-256 %x\n\n", Version, sha256.Sum256([]byte(Reference())))
 	b.WriteString("Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.\n\n")
 	b.WriteString("Graph relations are read-only virtual tables. Their logical indexes describe planner lookups. SQLite reports virtual declarations in sqlite_master and omits physical graph indexes. Use .schema for the logical declarations.\n\n")
 	b.WriteString("A graph read requires access to every referenced root. Coverage applies to projected columns and to columns used only by filters or ordering. An unknown call result use affects calls.returned and calls.result_use. Check coverage and diagnostics before interpreting an empty result.\n\n")

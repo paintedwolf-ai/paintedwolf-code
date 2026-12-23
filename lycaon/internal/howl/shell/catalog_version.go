@@ -38,8 +38,12 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 		return err
 	}
 	s.catalog = v
-	if s.policy.ReadOnly || v == catalogVersion {
+	if s.policy.ReadOnly {
 		return nil
+	}
+	current, err := s.derivedCurrent(ctx)
+	if err != nil || current && v == catalogVersion {
+		return err
 	}
 	if err := s.acquireWriter(ctx); err != nil {
 		return err
@@ -53,14 +57,17 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 	if err := s.validateSchema(ctx, "main"); err != nil {
 		return err
 	}
-	current, err := s.catalogVersion(ctx, "main")
-	if err != nil {
+	if locked, err := s.catalogVersion(ctx, "main"); err != nil {
 		return err
-	}
-	if current != v {
+	} else if locked != v {
 		return fail(Stale, "changed catalog")
 	}
-	if err := s.installCurrent(ctx, "main"); err != nil {
+	if v != catalogVersion {
+		if err := s.installCurrent(ctx, "main"); err != nil {
+			return err
+		}
+	}
+	if err := s.refreshDerived(ctx); err != nil {
 		return err
 	}
 	if err := s.validateSchema(ctx, "main"); err != nil {

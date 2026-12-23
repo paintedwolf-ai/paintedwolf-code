@@ -238,6 +238,7 @@ var (
 	KeyDatabaseResumeSaved                      = NewFactKey[bool]("paintedwolf.database_resume_saved", oarcore.TypeBool)
 	KeyDatabaseResumeText                       = NewFactKey[string]("paintedwolf.database_resume_text", oarcore.TypeString)
 	KeyDatabaseReview                           = NewFactKey[bool]("paintedwolf.database_review", oarcore.TypeBool)
+	KeyDatabaseReviewsFull                      = NewFactKey[bool]("paintedwolf.database_reviews_full", oarcore.TypeBool)
 	KeyDatabaseRoots                            = NewFactKey[[]string]("paintedwolf.database_roots", oarcore.TypeListString)
 	KeyDatabaseRootsMore                        = NewFactKey[int64]("paintedwolf.database_roots_more", oarcore.TypeInt)
 	KeyDatabaseSave                             = NewFactKey[bool]("paintedwolf.database_save", oarcore.TypeBool)
