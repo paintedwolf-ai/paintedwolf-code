@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sqlshape"
@@ -84,7 +85,7 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "root", err)
 	testutil.FailErr(t, "seed root", os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644))
-	proj, err := app.projectRegistry.Create(ctx, project.CreateParams{Name: "watched", Roots: []project.AttachRootParams{{Path: dir, Label: "watched"}}})
+	proj, err := project.NewSQLRegistry(app.DB).Create(ctx, project.CreateParams{Name: "watched", Roots: []project.AttachRootParams{{Path: dir, Label: "watched"}}})
 	testutil.FailErr(t, "project", err)
 	sess, err := sessionstore.NewSQL(app.DB).Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
 	testutil.FailErr(t, "session", err)
@@ -188,7 +189,7 @@ func seedWatchedRows(t *testing.T, app *ServeApp, sess *wire.Session, root strin
 	exec(`INSERT INTO workflow_review_assignments (id, run_id, subject_id, phase, work_id, agent, binding_json)
 		VALUES ('watched-assignment', 'watched-run', 'watched-subject', 'test-phase', 'review/skeptic', 'skeptic', '{"id":"watched-assignment","run_id":"watched-run","phase":"test-phase","work_id":"review/skeptic","agent":"skeptic"}')`)
 
-	scans := app.scanning.Store
+	scans := scan.NewSQLStore(app.DB)
 	testutil.FailErr(t, "request scan", scans.Runs.Insert(t.Context(), wire.CodeScan{
 		ID: "watched-scan", SessionID: sess.ID, CanonicalPath: root, ScannerID: "lycaon-sast", Trigger: wire.ScanTriggerManual,
 		Categories: []wire.ScanCategory{wire.ScanCategorySecurity}, Status: wire.CodeScanStatusPending, CreatedAt: time.Now().UTC(),

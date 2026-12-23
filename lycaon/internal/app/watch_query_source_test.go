@@ -315,7 +315,7 @@ func fillRow(row reflect.Value, identity rowIdentity, untrusted bool) {
 // A watch and an ordinary managed query of the same statement return the same
 // rows for every relation the catalog lets a session subscribe to.
 func TestWatchAndManagedReadsReturnTheSameRows(t *testing.T) {
-	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds...)
+	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds()...)
 	for _, relation := range watchedSources(t) {
 		t.Run(relation.String(), func(t *testing.T) {
 			req := f.watch(relation, "*")
@@ -342,7 +342,7 @@ func TestWatchAndManagedReadsReturnTheSameRows(t *testing.T) {
 // A relation whose owner is not bound is refused when a watch is created, so
 // it cannot be mistaken for an empty relation.
 func TestWatchRefusesRelationsWithoutAnOwner(t *testing.T) {
-	f := newWatchReadFixture(t, noReaders, recordrelations.Kinds...)
+	f := newWatchReadFixture(t, noReaders, recordrelations.Kinds()...)
 	for _, relation := range watchedSources(t) {
 		if _, builtin := map[recordrelations.Name]bool{"git_refs": true, "git_status": true}[relation.Name]; builtin {
 			continue
@@ -357,7 +357,7 @@ func TestWatchRefusesRelationsWithoutAnOwner(t *testing.T) {
 // A profile's records reach limits its watches exactly as it limits queries.
 func TestWatchKeepsRecordKindsWithheld(t *testing.T) {
 	for _, relation := range watchedSources(t) {
-		kinds := slices.DeleteFunc(slices.Clone(recordrelations.Kinds), func(kind recordrelations.Kind) bool { return kind == relation.Kind })
+		kinds := slices.DeleteFunc(recordrelations.Kinds(), func(kind recordrelations.Kind) bool { return kind == relation.Kind })
 		if relation.Database != recordrelations.RecordsDatabase || relation.Kind == recordrelations.RootKind {
 			continue
 		}
@@ -379,7 +379,7 @@ func TestWatchNeverTreatsAFailedOrPartialReadAsComplete(t *testing.T) {
 		"failed":  func() ([]recordrelations.Incomplete, error) { return nil, failure },
 		"partial": func() ([]recordrelations.Incomplete, error) { return oneGap(), nil },
 	} {
-		f := newWatchReadFixture(t, oneRowReaders(false, during), recordrelations.Kinds...)
+		f := newWatchReadFixture(t, oneRowReaders(false, during), recordrelations.Kinds()...)
 		for _, relation := range watchedSources(t) {
 			if relation.Name == "git_refs" || relation.Name == "git_status" {
 				continue
@@ -400,7 +400,7 @@ func TestWatchNeverTreatsAFailedOrPartialReadAsComplete(t *testing.T) {
 
 // A failed read of a root's own files is an error, not an empty result.
 func TestWatchReportsAFailedRootRead(t *testing.T) {
-	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds...)
+	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds()...)
 	sub := f.subscription(t, f.request(f.root, "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM git_refs)"))
 	testutil.FailErr(t, "remove repository", os.RemoveAll(filepath.Join(f.tools.Source.Roots[0].Path, ".git")))
 	if snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub); err == nil && snap.Complete {
@@ -410,7 +410,7 @@ func TestWatchReportsAFailedRootRead(t *testing.T) {
 
 // Untrusted rows stay marked through the watch.
 func TestWatchRowsKeepTheirTrust(t *testing.T) {
-	f := newWatchReadFixture(t, oneRowReaders(true, nil), recordrelations.Kinds...)
+	f := newWatchReadFixture(t, oneRowReaders(true, nil), recordrelations.Kinds()...)
 	for _, relation := range watchedSources(t) {
 		if len(relation.Untrusted) == 0 {
 			continue
@@ -426,7 +426,7 @@ func TestWatchRowsKeepTheirTrust(t *testing.T) {
 
 // A result that can change without a revision cannot be watched.
 func TestWatchRefusesFunctionsOutsideTheRevisions(t *testing.T) {
-	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds...)
+	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds()...)
 	for _, call := range []string{"random()", "hex(randomblob(4))"} {
 		if _, refusal := f.admit(t, f.request("$db/records.db", "SELECT "+call+" FROM shared_findings")); refusal == nil {
 			t.Errorf("%s was admitted", call)
@@ -438,7 +438,7 @@ func TestWatchRefusesFunctionsOutsideTheRevisions(t *testing.T) {
 // unchanged.
 func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 	ctx := t.Context()
-	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds...)
+	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds()...)
 	advances := int64(0)
 	for _, relation := range watchedSources(t) {
 		for _, input := range relation.inputs {
@@ -527,7 +527,7 @@ func TestOccurrenceWatermarkComesFromTheManagedRead(t *testing.T) {
 		}
 		return nil, nil
 	})
-	f := newWatchReadFixture(t, readers, recordrelations.Kinds...)
+	f := newWatchReadFixture(t, readers, recordrelations.Kinds()...)
 	f.catalog = occurrenceCatalog{CatalogView: f.catalog, relation: "shared_findings", sequence: "seq"}
 	f.evaluator = f.newEvaluator()
 	analysis := &sqlshape.Analysis{Mode: sqlshape.ModeOccurrence, ReadRelations: []string{"main.shared_findings"}}

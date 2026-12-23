@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -23,6 +25,25 @@ type WatchWaitResult struct {
 	Capped   bool
 	Envelope *queryengine.DeliveryEnvelope
 	Output   string
+
+	fire  tools.ShownFire
+	shown func(tools.ShownFire)
+}
+
+// print writes the wait's fire. A printed fire goes with the program's result;
+// one that could not be printed waits for the next wait.
+func (r WatchWaitResult) print(output io.Writer) error {
+	if r.Output == "" {
+		return nil
+	}
+	if _, err := fmt.Fprint(output, r.Output); err != nil {
+		tools.ReleaseFires([]tools.ShownFire{r.fire})
+		return err
+	}
+	if r.shown != nil && r.fire.ID != "" {
+		r.shown(r.fire)
+	}
+	return nil
 }
 
 // WatchSubscribeResult is the outcome of `subscribe <db> "<SELECT>"`.
@@ -62,6 +83,8 @@ type EngineWatchPort struct {
 	RouteFunc   func(ctx context.Context) (queryengine.RouteContext, error)
 	RecordsDB   bool
 	Destination string
+	// Shown receives each fire a wait printed.
+	Shown func(tools.ShownFire)
 }
 
 var _ WatchBuiltinPort = (*EngineWatchPort)(nil)
@@ -102,10 +125,11 @@ func (p *EngineWatchPort) WaitQuery(ctx context.Context, parsed queryengine.Pars
 	watchID := "wait_" + id
 	handle := "w_" + id
 
-	ch, unreg := p.Arbiter.RegisterWaiter(watchID)
+	// Listen first, so a fire between registration and the wait is not missed.
+	offers, unreg := p.Arbiter.RegisterWaiter(handle)
 	defer unreg()
 
-	res, ref, err := p.Engine.Register(ctx, queryengine.RegisterInput{
+	_, ref, err := p.Engine.Register(ctx, queryengine.RegisterInput{
 		WatchID: watchID,
 		Handle:  handle,
 		Class:   queryengine.ClassAgent,
@@ -116,149 +140,130 @@ func (p *EngineWatchPort) WaitQuery(ctx context.Context, parsed queryengine.Pars
 	if ref != nil || err != nil {
 		return WatchWaitResult{}, ref, err
 	}
-	if res.Fire != nil {
-		out, _ := formatEnvelopeOutput(*res.Fire)
-		return WatchWaitResult{Status: 0, Envelope: res.Fire, Output: out}, nil, nil
+	res, err := awaitFire(ctx, offers, func() (WatchWaitResult, bool, error) {
+		return p.reserve(ctx, handle)
+	}, execWait, capDuration, fmt.Sprintf("wait %q %q", parsed.Database, parsed.SQL))
+	if res.Envelope == nil {
+		// The wait owns this watch; nobody else can receive it.
+		_ = p.Engine.Cancel(context.WithoutCancel(ctx), watchID)
 	}
-
-	return p.awaitDelivery(ctx, ch, watchID, "", execWait, capDuration, fmt.Sprintf("wait %q %q", parsed.Database, parsed.SQL))
+	return res, nil, err
 }
 
 func (p *EngineWatchPort) WaitHandle(ctx context.Context, handle string, execWait *commandprogram.ExecutionWait, capDuration time.Duration) (WatchWaitResult, error) {
 	if p.Engine == nil || p.Arbiter == nil {
 		return WatchWaitResult{}, errors.New("watch engine or delivery arbiter unavailable")
 	}
-	route, err := p.currentRoute(ctx)
-	if err != nil {
-		return WatchWaitResult{}, err
-	}
-	// Fail closed: handle MUST exist, belong to caller, and pass renewed authority.
-	if _, err := p.Engine.AuthorizeHandle(ctx, route, handle); err != nil {
-		return WatchWaitResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
-			"command": "wait",
-			"handle":  handle,
-			"reason":  "subscription handle not found or not authorized",
-		})
-	}
-	// Register concurrent waiter BEFORE claiming so a delivery arriving between
-	// claim check and block is never missed and sibling waiters are never overwritten.
-	ch, unreg := p.Arbiter.RegisterWaiter(handle)
+	offers, unreg := p.Arbiter.RegisterWaiter(handle)
 	defer unreg()
-
-	if env, ok, err := p.Arbiter.ClaimNextForHandle(ctx, handle, route); err != nil {
-		return WatchWaitResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
-			"command": "wait",
-			"handle":  handle,
-			"reason":  "subscription authority changed",
-		})
-	} else if ok {
-		out, _ := formatEnvelopeOutput(env)
-		return WatchWaitResult{Status: 0, Envelope: &env, Output: out}, nil
-	}
-
-	res, _, err := p.awaitDelivery(ctx, ch, "", handle, execWait, capDuration, "wait "+handle)
-	return res, err
+	return awaitFire(ctx, offers, func() (WatchWaitResult, bool, error) {
+		// Fail closed: the handle must exist, belong to the caller and still be
+		// authorized each time a fire is taken.
+		route, err := p.currentRoute(ctx)
+		if err != nil {
+			return WatchWaitResult{}, false, err
+		}
+		_, err = p.Engine.AuthorizeHandle(ctx, route, handle)
+		if errors.Is(err, queryengine.ErrAuthorityOutage) {
+			return WatchWaitResult{}, false, err
+		}
+		if err != nil {
+			return WatchWaitResult{}, false, waitHandleRejection(handle, "subscription handle not found or not authorized")
+		}
+		return p.reserve(ctx, handle)
+	}, execWait, capDuration, "wait "+handle)
 }
 
-func (p *EngineWatchPort) awaitDelivery(
+func waitHandleRejection(handle, reason string) error {
+	return toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
+		"command": "wait", "handle": handle, "reason": reason,
+	})
+}
+
+// reserve holds the next fire of handle for this wait. A refusal leaves it
+// waiting.
+func (p *EngineWatchPort) reserve(ctx context.Context, handle string) (WatchWaitResult, bool, error) {
+	route, err := p.currentRoute(ctx)
+	if err != nil {
+		return WatchWaitResult{}, false, err
+	}
+	fire, ok, err := p.Arbiter.Reserve(ctx, handle, route)
+	if errors.Is(err, queryengine.ErrAuthorityUnavailable) {
+		return WatchWaitResult{}, false, waitHandleRejection(handle, "subscription authority changed")
+	}
+	if err != nil || !ok {
+		return WatchWaitResult{}, false, err
+	}
+	output, err := formatEnvelopeOutput(fire.Envelope)
+	if err != nil {
+		fire.Release()
+		return WatchWaitResult{}, false, err
+	}
+	res := WatchWaitResult{Envelope: &fire.Envelope, Output: output, fire: tools.ShownFire{ID: fire.ID, Release: fire.Release}, shown: p.Shown}
+	if fire.Envelope.Reason == queryengine.DeliveryTerminal && fire.Envelope.TerminalReason != queryengine.TerminalCompleted {
+		res.Status = 1
+	}
+	return res, true, nil
+}
+
+// awaitFire returns what take reserves, now or after a later offer.
+func awaitFire(
 	ctx context.Context,
-	ch <-chan queryengine.DeliveryEnvelope,
-	cancelWatchID string,
-	claimHandle string,
+	offers <-chan struct{},
+	take func() (WatchWaitResult, bool, error),
 	execWait *commandprogram.ExecutionWait,
 	capDuration time.Duration,
 	statement string,
-) (WatchWaitResult, *sqlshape.Refusal, error) {
-	var capDone chan struct{}
-	var unblock func()
-	if capDuration > 0 {
-		capDone = make(chan struct{})
-		if execWait != nil {
-			until := execWait.Now().Add(capDuration)
-			var err error
-			unblock, err = execWait.Block(ctx, commandprogram.WaitState{Until: until, Statement: statement})
-			if err != nil {
-				if cancelWatchID != "" {
-					_ = p.Engine.Cancel(ctx, cancelWatchID)
-				}
-				return WatchWaitResult{}, nil, err
-			}
-			defer unblock()
-			go func() {
-				_ = execWait.Until(ctx, until, statement)
-				close(capDone)
-			}()
-		} else {
-			timer := time.NewTimer(capDuration)
-			defer timer.Stop()
-			go func() {
-				select {
-				case <-timer.C:
-					close(capDone)
-				case <-ctx.Done():
-				}
-			}()
-		}
-	} else if execWait != nil {
-		var err error
-		unblock, err = execWait.Block(ctx, commandprogram.WaitState{Statement: statement})
-		if err != nil {
-			if cancelWatchID != "" {
-				_ = p.Engine.Cancel(ctx, cancelWatchID)
-			}
-			return WatchWaitResult{}, nil, err
-		}
-		defer unblock()
+) (WatchWaitResult, error) {
+	if res, ok, err := take(); ok || err != nil {
+		return res, err
 	}
-
+	capDone, unblock, err := blockForFire(ctx, execWait, capDuration, statement)
+	if err != nil {
+		return WatchWaitResult{}, err
+	}
+	defer unblock()
 	for {
 		select {
-		case env := <-ch:
-			if claimHandle != "" {
-				// Recheck current authority and atomically claim from durable ledger.
-				route, rErr := p.currentRoute(ctx)
-				if rErr != nil {
-					return WatchWaitResult{}, nil, rErr
-				}
-				if _, aErr := p.Engine.AuthorizeHandle(ctx, route, claimHandle); aErr != nil {
-					return WatchWaitResult{}, nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
-						"command": "wait",
-						"handle":  claimHandle,
-						"reason":  "subscription authority revoked",
-					})
-				}
-				claimed, ok, cErr := p.Arbiter.ClaimNextForHandle(ctx, claimHandle, route)
-				if cErr != nil {
-					return WatchWaitResult{}, nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
-						"command": "wait",
-						"handle":  claimHandle,
-						"reason":  "subscription authority changed",
-					})
-				}
-				if !ok {
-					// Another concurrent waiter already claimed this delivery; keep waiting.
-					continue
-				}
-				env = claimed
+		case <-offers:
+			// Another wait on this handle may have taken the offered fire.
+			if res, ok, err := take(); ok || err != nil {
+				return res, err
 			}
-			out, _ := formatEnvelopeOutput(env)
-			status := 0
-			if env.Reason == queryengine.DeliveryTerminal && env.TerminalReason != queryengine.TerminalCompleted {
-				status = 1
-			}
-			return WatchWaitResult{Status: status, Envelope: &env, Output: out}, nil, nil
 		case <-capDone:
-			if cancelWatchID != "" {
-				_ = p.Engine.Cancel(ctx, cancelWatchID)
-			}
-			return WatchWaitResult{Status: 124, Capped: true}, nil, nil
+			return WatchWaitResult{Status: 124, Capped: true}, nil
 		case <-ctx.Done():
-			if cancelWatchID != "" {
-				_ = p.Engine.Cancel(context.Background(), cancelWatchID)
-			}
-			return WatchWaitResult{}, nil, ctx.Err()
+			return WatchWaitResult{}, ctx.Err()
 		}
 	}
+}
+
+// blockForFire states the wait on its program and starts its cap. A nil
+// channel is a wait without a cap.
+func blockForFire(ctx context.Context, execWait *commandprogram.ExecutionWait, capDuration time.Duration, statement string) (<-chan struct{}, func(), error) {
+	if execWait == nil {
+		if capDuration <= 0 {
+			return nil, func() {}, nil
+		}
+		capDone := make(chan struct{})
+		timer := time.AfterFunc(capDuration, func() { close(capDone) })
+		return capDone, func() { timer.Stop() }, nil
+	}
+	if capDuration <= 0 {
+		unblock, err := execWait.Block(ctx, commandprogram.WaitState{Statement: statement})
+		return nil, unblock, err
+	}
+	until := execWait.Now().Add(capDuration)
+	unblock, err := execWait.Block(ctx, commandprogram.WaitState{Until: until, Statement: statement})
+	if err != nil {
+		return nil, nil, err
+	}
+	capDone := make(chan struct{})
+	go func() {
+		_ = execWait.Until(ctx, until, statement)
+		close(capDone)
+	}()
+	return capDone, unblock, nil
 }
 
 func (p *EngineWatchPort) Subscribe(ctx context.Context, parsed queryengine.ParsedBuiltin) (WatchSubscribeResult, *sqlshape.Refusal, error) {
@@ -465,10 +470,8 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 			if res.Envelope != nil && res.Envelope.Untrusted {
 				MarkUntrustedOutput(ctx)
 			}
-			if res.Output != "" {
-				if _, err := fmt.Fprint(nonNilWriter(streams.Output), res.Output); err != nil {
-					return readFailure(err), err
-				}
+			if err := res.print(nonNilWriter(streams.Output)); err != nil {
+				return readFailure(err), err
 			}
 			return readResult(res.Status), nil
 
@@ -510,10 +513,8 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 			if res.Envelope != nil && res.Envelope.Untrusted {
 				MarkUntrustedOutput(ctx)
 			}
-			if res.Output != "" {
-				if _, err := fmt.Fprint(nonNilWriter(streams.Output), res.Output); err != nil {
-					return readFailure(err), err
-				}
+			if err := res.print(nonNilWriter(streams.Output)); err != nil {
+				return readFailure(err), err
 			}
 			return readResult(res.Status), nil
 		}

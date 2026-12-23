@@ -304,7 +304,7 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 //     CompactedCount and EvidenceExpired reflect compaction, and occurrence
 //     keys are preserved separately in OccurrenceKeys.
 //   - Persistable rows are screened through RetainedBodyStore and NOT stored
-//     raw in watch_query_pending_deliveries.
+//     raw in watch_query_deliveries.
 //   - Acknowledgement loss after PresentationArbiter.Present succeeds produces
 //     exactly ONE recipient-visible effect across fresh-engine restart.
 func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
@@ -397,7 +397,7 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 	eng1.StepScheduler(ctx)
 
 	var rawEnv string
-	if err := dbConn.QueryRowContext(ctx, `SELECT envelope_json FROM watch_query_pending_deliveries WHERE watch_id = 'w-nonpersist'`).Scan(&rawEnv); err != nil {
+	if err := dbConn.QueryRowContext(ctx, `SELECT envelope_json FROM watch_query_deliveries WHERE watch_id = 'w-nonpersist' AND offered_at IS NULL`).Scan(&rawEnv); err != nil {
 		t.Fatalf("query pending delivery: %v", err)
 	}
 	if strings.Contains(rawEnv, "SENSITIVE_BODY") {
@@ -482,7 +482,7 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 		t.Fatalf("expected 1 visible presentation before ack loss, got %d", arbAck.visibleCount)
 	}
 
-	if err := dbConn.QueryRowContext(ctx, `SELECT envelope_json FROM watch_query_pending_deliveries WHERE watch_id = 'w-ack-arbiter'`).Scan(&rawEnv); err != nil {
+	if err := dbConn.QueryRowContext(ctx, `SELECT envelope_json FROM watch_query_deliveries WHERE watch_id = 'w-ack-arbiter' AND offered_at IS NULL`).Scan(&rawEnv); err != nil {
 		t.Fatalf("query ack-loss pending delivery: %v", err)
 	}
 	if strings.Contains(rawEnv, "SECRET_KEY_123") || !strings.Contains(rawEnv, "retained_body_handle") {
@@ -509,7 +509,7 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 		t.Fatalf("arbiter MUST produce exactly 1 recipient-visible effect across ack-loss restart, got %d", arbAck.visibleCount)
 	}
 	var remaining int
-	_ = dbConn.QueryRowContext(ctx, `SELECT count(*) FROM watch_query_pending_deliveries WHERE watch_id = 'w-ack-arbiter'`).Scan(&remaining)
+	_ = dbConn.QueryRowContext(ctx, `SELECT count(*) FROM watch_query_deliveries WHERE watch_id = 'w-ack-arbiter' AND offered_at IS NULL`).Scan(&remaining)
 	if remaining != 0 {
 		t.Fatalf("expected pending delivery cleared after ack recovery, got %d", remaining)
 	}
@@ -518,7 +518,7 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 // TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice verifies Decision 294 #3:
 //   - Failed CancelWithNoticeAtomic during authority-loss termination retains
 //     ALL pending visibility/route facts by default via defer.
-//   - Owed terminal notices are durably persisted in watch_query_pending_deliveries
+//   - Owed terminal notices are durably persisted in watch_query_deliveries
 //     and delivered on fresh-engine restart if immediate delivery fails.
 func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 	ctx := context.Background()

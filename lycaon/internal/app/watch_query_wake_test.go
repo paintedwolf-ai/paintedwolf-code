@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -40,7 +41,7 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "root", err)
 	testutil.FailErr(t, "seed root", os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644))
-	proj, err := app.projectRegistry.Create(ctx, project.CreateParams{Name: "watched", Roots: []project.AttachRootParams{{Path: dir, Label: "watched"}}})
+	proj, err := project.NewSQLRegistry(app.DB).Create(ctx, project.CreateParams{Name: "watched", Roots: []project.AttachRootParams{{Path: dir, Label: "watched"}}})
 	testutil.FailErr(t, "project", err)
 	sess, err := sessionstore.NewSQL(app.DB).Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
 	testutil.FailErr(t, "session", err)
@@ -74,7 +75,8 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 		return strings.TrimSpace(result.Stdout)
 	}
 
-	testutil.FailErr(t, "request scan", app.scanning.Store.Runs.Insert(ctx, wire.CodeScan{
+	scans := scan.NewSQLStore(app.DB)
+	testutil.FailErr(t, "request scan", scans.Runs.Insert(ctx, wire.CodeScan{
 		ID: "watched-scan", SessionID: sess.ID, CanonicalPath: dir, ScannerID: "lycaon-sast",
 		Categories: []wire.ScanCategory{wire.ScanCategorySecurity}, Status: wire.CodeScanStatusPending,
 		CreatedAt: time.Now().UTC(), Trigger: wire.ScanTriggerManual,
@@ -93,9 +95,9 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 		t.Fatalf("rows before the scan completed: %q", before)
 	}
 
-	claimed, err := app.scanning.Store.Runs.ClaimNext(ctx)
+	claimed, err := scans.Runs.ClaimNext(ctx)
 	testutil.FailErr(t, "claim scan", err)
-	won, err := app.scanning.Store.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{})
+	won, err := scans.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{})
 	testutil.FailErr(t, "complete scan", err)
 	if !won {
 		t.Fatal("scan completion lost its claim")

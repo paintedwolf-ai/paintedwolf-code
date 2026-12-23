@@ -87,6 +87,11 @@ func (s *SQLRetainedBodyStore) StoreRetainedRows(ctx context.Context, watchID, r
 	if expiresAt.IsZero() {
 		expiresAt = now.Add(DefaultHandleLifetime)
 	}
+	// The stored fraction varies in length, so the text comparison keeps the
+	// last second.
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM watch_query_retained_bodies WHERE expires_at < ?1`, now.Add(-time.Second).Format(time.RFC3339)); err != nil {
+		return "", err
+	}
 	n := s.seq.Add(1)
 	handle := fmt.Sprintf("retbody_%s_%s_%d_%d", watchID, refID, now.UnixNano(), n)
 	_, err = s.db.ExecContext(ctx, `

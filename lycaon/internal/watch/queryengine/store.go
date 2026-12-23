@@ -38,8 +38,8 @@ type DurableStore interface {
 	// delivery envelopes in ONE transaction, guarded by WHERE state != 'terminal'.
 	// Returns ErrSubscriptionTerminal if the row is already terminal in SQLite.
 	CommitEvaluationAtomic(ctx context.Context, sub *Subscription, retrieval *RetrievalEntry, pending []DeliveryEnvelope) error
-	// CommitPresentation records that presentationID was acknowledged by delivery
-	// and deletes it from watch_query_pending_deliveries in ONE transaction.
+	// CommitPresentation records that the engine is done with presentationID and
+	// drops its delivery unless it was offered to its reader, in ONE transaction.
 	CommitPresentation(ctx context.Context, watchID, presentationID string) error
 	// CancelAtomic marks watchID terminal, zeroes pins, consumes retrievals, and
 	// drops pending deliveries in ONE transaction so restart cannot reactivate it.
@@ -76,7 +76,7 @@ type SQLStore struct {
 
 // NewSQLStore wraps an existing db.Handle (*sql.DB or *db.Store) containing the
 // watch_query_* and watch_wake_work tables, using a default SQLRetainedBodyStore
-// backed by watch_query_retained_bodies so raw row JSON never enters pending/retrieval tables.
+// backed by watch_query_retained_bodies so raw row JSON never enters delivery/retrieval tables.
 func NewSQLStore(database db.Handle) *SQLStore {
 	return &SQLStore{db: database, retained: NewSQLRetainedBodyStore(database, nil, nil)}
 }
@@ -189,8 +189,8 @@ WHERE watch_id = ?3`, presentationID, now, watchID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
-DELETE FROM watch_query_pending_deliveries
-WHERE presentation_id = ?1`, presentationID); err != nil {
+DELETE FROM watch_query_deliveries
+WHERE presentation_id = ?1 AND offered_at IS NULL`, presentationID); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
@@ -225,8 +225,8 @@ WHERE watch_id = ?1 AND consumed = 0`, watchID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
-DELETE FROM watch_query_pending_deliveries
-WHERE watch_id = ?1`, watchID); err != nil {
+DELETE FROM watch_query_deliveries
+WHERE watch_id = ?1 AND offered_at IS NULL`, watchID); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
@@ -390,10 +390,10 @@ SELECT s.watch_id, s.handle, s.invocation_id, s.schedule_class,
        s.consecutive_sql_failures, s.contention_retry_idx, s.anchor_time, s.last_eval_id, s.last_boot_id,
        s.pinned_count, s.retention_counts_json, s.presentation_reserved_id, s.presentation_committed_id,
        p.envelope_json
-FROM watch_query_pending_deliveries p
+FROM watch_query_deliveries p
 JOIN watch_query_subscriptions s ON s.watch_id = p.watch_id
-WHERE s.terminal_reason != 'canceled'
-ORDER BY p.created_at ASC, p.presentation_id ASC`)
+WHERE p.offered_at IS NULL AND s.terminal_reason != 'canceled'
+ORDER BY p.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -541,10 +541,11 @@ func insertPendingDeliveryTx(ctx context.Context, tx *sql.Tx, env DeliveryEnvelo
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err = tx.ExecContext(ctx, `
-INSERT INTO watch_query_pending_deliveries (presentation_id, watch_id, envelope_json, created_at)
-VALUES (?1, ?2, ?3, ?4)
+INSERT INTO watch_query_deliveries (
+    presentation_id, watch_id, handle, session_id, owner_id, visibility_fingerprint, envelope_json, created_at
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
 ON CONFLICT(presentation_id) DO NOTHING`,
-		env.PresentationID, env.WatchID, string(b), now)
+		env.PresentationID, env.WatchID, env.Handle, env.RecipientSessionID, env.RecipientOwnerID, env.VisibilityFingerprint, string(b), now)
 	return err
 }
 

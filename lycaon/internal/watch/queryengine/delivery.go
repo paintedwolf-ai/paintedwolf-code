@@ -374,10 +374,13 @@ func (e *Engine) authorizeAndPrepareDelivery(ctx context.Context, sub *Subscript
 			env.DeliveredCount = 0
 		} else {
 			loaded, err := e.retained.LoadRetainedRows(ctx, env.RetainedBodyHandle)
-			if err != nil {
+			switch {
+			case errors.Is(err, ErrEvidenceExpired):
 				env.EvidenceExpired = true
 				env.DeliveredCount = 0
-			} else {
+			case err != nil:
+				return env, false, err
+			default:
 				env.Rows = loaded
 				env.DeliveredCount = len(loaded)
 			}
@@ -440,9 +443,6 @@ func (e *Engine) confirmDelivery(ctx context.Context, sub *Subscription, env Del
 		if err := e.store.CommitPresentation(ctx, sub.WatchID, env.PresentationID); err != nil {
 			return err
 		}
-	}
-	if env.RetainedBodyHandle != "" && e.retained != nil {
-		_ = e.retained.DeleteRetainedRows(ctx, env.RetainedBodyHandle)
 	}
 	e.mu.Lock()
 	sub.PresentationCommittedID = env.PresentationID

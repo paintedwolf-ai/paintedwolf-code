@@ -2,196 +2,233 @@ package queryengine
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 )
 
-// SQLDeliveryArbiter is the durable presentation arbiter and handle delivery
-// ledger backed by watch_query_deliveries.
-//
-// Properties:
-//   - Present(ctx, reservationID, env) is strictly idempotent via UNIQUE(presentation_id):
-//     acknowledgement loss after Present never produces a duplicate row or
-//     recipient-visible effect across retries or fresh-engine restarts.
-//   - Multiple concurrent waiters on the same watchID or handle each receive a
-//     unique registration (never overwriting a sibling waiter) and clean up
-//     independently on timeout or cancellation.
-//   - ClaimNextForHandle atomically claims durable deliveries scoped strictly
-//     to (handle, session_id, owner_id) with visibility-fingerprint checks.
+// SQLDeliveryArbiter offers a subscription's fires to the waits of its session.
+// A fire is one row of watch_query_deliveries from the evaluation that produced
+// it until a stored message shows it. A wait reserves the row in memory, so a
+// refusal releases it and a restart holds none.
 type SQLDeliveryArbiter struct {
 	db       db.Handle
+	retained RetainedBodyStore
 	onEffect func(DeliveryEnvelope)
 
 	mu        sync.Mutex
 	nextToken int64
-	waiters   map[string]map[int64]chan DeliveryEnvelope
+	waiters   map[string]map[int64]chan struct{}
+	reserved  map[string]bool
+	// unstored holds the fires whose rows may not be written to disk.
+	unstored map[string]DeliveryEnvelope
 }
 
 var _ PresentationArbiter = (*SQLDeliveryArbiter)(nil)
 
-// NewSQLDeliveryArbiter creates a durable delivery arbiter backed by db.
-// Optional onEffect runs ONCE per unique PresentationID committed to SQLite.
-func NewSQLDeliveryArbiter(database db.Handle, onEffect func(DeliveryEnvelope)) *SQLDeliveryArbiter {
+// NewSQLDeliveryArbiter creates a delivery arbiter backed by database, which
+// reads the rows of a fire from retained. Optional onEffect runs once for each
+// fire offered.
+func NewSQLDeliveryArbiter(database db.Handle, retained RetainedBodyStore, onEffect func(DeliveryEnvelope)) *SQLDeliveryArbiter {
 	return &SQLDeliveryArbiter{
-		db:       database,
-		onEffect: onEffect,
-		waiters:  map[string]map[int64]chan DeliveryEnvelope{},
+		db: database, retained: retained, onEffect: onEffect,
+		waiters:  map[string]map[int64]chan struct{}{},
+		reserved: map[string]bool{},
+		unstored: map[string]DeliveryEnvelope{},
 	}
 }
 
+// Fire is a reserved fire. Release ends the reservation: a message that shows
+// the fire has closed it by then, and otherwise the next wait gets it.
+type Fire struct {
+	ID       string
+	Envelope DeliveryEnvelope
+	Release  func()
+}
+
+// Present offers the fire that the evaluation recorded under reservationID.
+// Offering it again changes nothing. A row that is gone was withdrawn with its
+// subscription.
 func (a *SQLDeliveryArbiter) Present(ctx context.Context, reservationID string, env DeliveryEnvelope) error {
 	if a == nil || a.db == nil {
 		return errors.New("delivery arbiter database is nil")
 	}
-	presID := reservationID
-	if presID == "" {
-		presID = env.PresentationID
-	}
-	if presID == "" {
+	if reservationID == "" {
 		return errors.New("presentation reservation ID is required")
 	}
-	b, err := json.Marshal(env)
+	offered := env
+	offered.Rows = nil
+	envelope, err := json.Marshal(offered)
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	keepStored := len(env.Rows) > 0
+	if slices.ContainsFunc(env.Rows, func(r Row) bool { return !r.Persistable }) {
+		a.mu.Lock()
+		a.unstored[reservationID] = env
+		a.mu.Unlock()
+	}
+	// The recorded envelope says how its rows are stored. Only one without rows
+	// may have changed since, such as one a narrowed grant emptied.
 	res, err := a.db.ExecContext(ctx, `
-INSERT INTO watch_query_deliveries (
-    presentation_id, watch_id, handle, session_id, owner_id, visibility_fingerprint, envelope_json, claimed, created_at
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8)
-ON CONFLICT(presentation_id) DO NOTHING`,
-		presID, env.WatchID, env.Handle, env.RecipientSessionID, env.RecipientOwnerID, env.VisibilityFingerprint, string(b), now)
+UPDATE watch_query_deliveries
+SET offered_at = ?1, visibility_fingerprint = ?2,
+    envelope_json = CASE WHEN ?3 THEN envelope_json ELSE ?4 END
+WHERE presentation_id = ?5 AND offered_at IS NULL`,
+		time.Now().UTC().Format(time.RFC3339Nano), env.VisibilityFingerprint, keepStored, string(envelope), reservationID)
 	if err != nil {
 		return err
 	}
 	affected, err := res.RowsAffected()
-	if err != nil {
+	if err != nil || affected == 0 {
 		return err
-	}
-	if affected == 0 {
-		// Already presented under this reservation ID: idempotent no-op!
-		return nil
 	}
 	if a.onEffect != nil {
 		a.onEffect(env)
 	}
-	a.wakeWaiters(env)
+	a.wake(env.Handle)
 	return nil
 }
 
-// RegisterWaiter subscribes to notifications for key (either a watchID for
-// one-shot query waits or a subscription handle for `wait <handle>`). Multiple
-// concurrent waiters on the same key coexist cleanly; cancel removes ONLY this
-// waiter.
-func (a *SQLDeliveryArbiter) RegisterWaiter(key string) (<-chan DeliveryEnvelope, func()) {
-	ch := make(chan DeliveryEnvelope, 1)
+// RegisterWaiter subscribes to offers for a subscription handle. Several waits
+// on one handle coexist; cancel removes only this one.
+func (a *SQLDeliveryArbiter) RegisterWaiter(handle string) (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.nextToken++
-	tok := a.nextToken
-	if a.waiters[key] == nil {
-		a.waiters[key] = map[int64]chan DeliveryEnvelope{}
+	token := a.nextToken
+	if a.waiters[handle] == nil {
+		a.waiters[handle] = map[int64]chan struct{}{}
 	}
-	a.waiters[key][tok] = ch
-	a.mu.Unlock()
+	a.waiters[handle][token] = ch
 	return ch, func() {
 		a.mu.Lock()
-		if group, ok := a.waiters[key]; ok {
-			delete(group, tok)
-			if len(group) == 0 {
-				delete(a.waiters, key)
-			}
+		defer a.mu.Unlock()
+		delete(a.waiters[handle], token)
+		if len(a.waiters[handle]) == 0 {
+			delete(a.waiters, handle)
 		}
-		a.mu.Unlock()
 	}
 }
 
-func (a *SQLDeliveryArbiter) wakeWaiters(env DeliveryEnvelope) {
+func (a *SQLDeliveryArbiter) wake(handle string) {
 	a.mu.Lock()
-	var targets []chan DeliveryEnvelope
-	// Route one-shot query waits by WatchID ONLY (never double-queue by Handle
-	// when a WatchID waiter exists); otherwise wake Handle waiters.
-	if group, ok := a.waiters[env.WatchID]; ok && len(group) > 0 {
-		for _, ch := range group {
-			targets = append(targets, ch)
-		}
-	} else if env.Handle != "" {
-		if group, ok := a.waiters[env.Handle]; ok {
-			for _, ch := range group {
-				targets = append(targets, ch)
-			}
-		}
-	}
-	a.mu.Unlock()
-
-	for _, ch := range targets {
+	defer a.mu.Unlock()
+	for _, ch := range a.waiters[handle] {
 		select {
-		case ch <- env:
+		case ch <- struct{}{}:
 		default:
 		}
 	}
 }
 
-// ClaimNextForHandle atomically claims the oldest unclaimed delivery for handle
-// owned by caller (matching SessionID and OwnerID). Returns (env, true, nil)
-// when a matching delivery was claimed, or (zero, false, nil) when none is
-// currently queued.
-func (a *SQLDeliveryArbiter) ClaimNextForHandle(ctx context.Context, handle string, caller RouteContext) (DeliveryEnvelope, bool, error) {
+// Reserve holds the oldest fire of handle that caller may see and no message
+// has shown. It returns false when none waits, and ErrAuthorityUnavailable when
+// the only ones waiting were captured under another visibility; they stay.
+func (a *SQLDeliveryArbiter) Reserve(ctx context.Context, handle string, caller RouteContext) (Fire, bool, error) {
 	if a == nil || a.db == nil {
-		return DeliveryEnvelope{}, false, errors.New("delivery arbiter database is nil")
+		return Fire{}, false, errors.New("delivery arbiter database is nil")
 	}
 	if caller.SessionID == "" || caller.OwnerID == "" || caller.VisibilityFingerprint == "" {
-		return DeliveryEnvelope{}, false, ErrAuthorityUnavailable
+		return Fire{}, false, ErrAuthorityUnavailable
 	}
-	tx, err := a.db.BeginTx(ctx, nil)
+	fire, found, withheld, err := a.holdOldest(ctx, handle, caller)
 	if err != nil {
-		return DeliveryEnvelope{}, false, err
+		return Fire{}, false, err
 	}
-	var id int64
-	var envRaw, visFP string
-	err = tx.QueryRowContext(ctx, `
-SELECT id, envelope_json, visibility_fingerprint
-FROM watch_query_deliveries
-WHERE handle = ?1 AND session_id = ?2 AND owner_id = ?3 AND claimed = 0
-ORDER BY id ASC
-LIMIT 1`, handle, caller.SessionID, caller.OwnerID).Scan(&id, &envRaw, &visFP)
-	if err != nil {
-		_ = tx.Rollback()
-		if errors.Is(err, sql.ErrNoRows) {
-			return DeliveryEnvelope{}, false, nil
+	if !found {
+		if withheld {
+			return Fire{}, false, ErrAuthorityUnavailable
 		}
-		return DeliveryEnvelope{}, false, err
+		return Fire{}, false, nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE watch_query_deliveries SET claimed = 1 WHERE id = ?1`, id); err != nil {
-		_ = tx.Rollback()
-		return DeliveryEnvelope{}, false, err
+	if err := a.loadRows(ctx, &fire.Envelope); err != nil {
+		fire.Release()
+		return Fire{}, false, err
 	}
-	if err := tx.Commit(); err != nil {
-		return DeliveryEnvelope{}, false, err
-	}
-	var env DeliveryEnvelope
-	if err := json.Unmarshal([]byte(envRaw), &env); err != nil {
-		return DeliveryEnvelope{}, false, err
-	}
-	// Visibility narrowing guard on claimed handle delivery.
-	if env.Reason != DeliveryTerminal && env.Reason != DeliveryBasisChanged &&
-		(visFP == "" || visFP != caller.VisibilityFingerprint) {
-		return DeliveryEnvelope{}, false, ErrAuthorityUnavailable
-	}
-	return env, true, nil
+	return fire, true, nil
 }
 
-// DeliveredCount returns the number of unique presentations durably recorded
-// for watchID.
-func (a *SQLDeliveryArbiter) DeliveredCount(ctx context.Context, watchID string) (int, error) {
-	if a == nil || a.db == nil {
-		return 0, nil
+// holdOldest reads and reserves under one lock. A reservation ends only after
+// the message closing its row is stored, so a row read as open and not reserved
+// is in no message.
+func (a *SQLDeliveryArbiter) holdOldest(ctx context.Context, handle string, caller RouteContext) (fire Fire, found, withheld bool, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rows, err := a.db.QueryContext(ctx, `
+SELECT presentation_id, envelope_json, visibility_fingerprint
+FROM watch_query_deliveries
+WHERE handle = ?1 AND session_id = ?2 AND owner_id = ?3 AND offered_at IS NOT NULL AND shown_at IS NULL
+ORDER BY id`, handle, caller.SessionID, caller.OwnerID)
+	if err != nil {
+		return Fire{}, false, false, err
 	}
-	var count int
-	err := a.db.QueryRowContext(ctx, `SELECT count(*) FROM watch_query_deliveries WHERE watch_id = ?1`, watchID).Scan(&count)
-	return count, err
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, stored, visibility string
+		if err := rows.Scan(&id, &stored, &visibility); err != nil {
+			return Fire{}, false, false, err
+		}
+		if a.reserved[id] {
+			continue
+		}
+		var env DeliveryEnvelope
+		if err := json.Unmarshal([]byte(stored), &env); err != nil {
+			return Fire{}, false, false, fmt.Errorf("malformed delivery envelope %s: %w", id, err)
+		}
+		if env.Reason != DeliveryTerminal && env.Reason != DeliveryBasisChanged && visibility != caller.VisibilityFingerprint {
+			withheld = true
+			continue
+		}
+		if whole, ok := a.unstored[id]; ok {
+			env = whole
+		}
+		a.reserved[id] = true
+		release := func() { a.release(context.WithoutCancel(ctx), id, handle) }
+		return Fire{ID: id, Envelope: env, Release: release}, true, false, nil
+	}
+	return Fire{}, false, withheld, rows.Err()
+}
+
+func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle string) {
+	a.mu.Lock()
+	held := a.reserved[id]
+	delete(a.reserved, id)
+	if _, ok := a.unstored[id]; ok {
+		var shown bool
+		if err := a.db.QueryRowContext(ctx, `SELECT shown_at IS NOT NULL FROM watch_query_deliveries WHERE presentation_id = ?1`, id).Scan(&shown); err != nil || shown {
+			delete(a.unstored, id)
+		}
+	}
+	a.mu.Unlock()
+	if held {
+		a.wake(handle)
+	}
+}
+
+// loadRows reads the rows kept beside the envelope. Rows past their lifetime
+// are reported as expired; the fire is told without them.
+func (a *SQLDeliveryArbiter) loadRows(ctx context.Context, env *DeliveryEnvelope) error {
+	if env.RetainedBodyHandle == "" || len(env.Rows) > 0 {
+		return nil
+	}
+	if a.retained == nil {
+		return ErrRetainedStoreRequired
+	}
+	rows, err := a.retained.LoadRetainedRows(ctx, env.RetainedBodyHandle)
+	if errors.Is(err, ErrEvidenceExpired) {
+		env.EvidenceExpired, env.DeliveredCount = true, 0
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	env.Rows, env.DeliveredCount = rows, len(rows)
+	return nil
 }
