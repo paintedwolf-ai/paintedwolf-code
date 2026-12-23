@@ -40,13 +40,30 @@ func TestUnixGuardTerminateEndsJobsOutsideTheLeadersGroup(t *testing.T) {
 	cmd := exec.CommandContext(ctx, "sh", "-c", jobControlScript(pidFile))
 	guard.configure(cmd)
 	testutil.FailErr(t, "start leader", cmd.Start())
+	waited := false
+	released := false
+	var job int
+	defer func() {
+		if !waited {
+			guard.terminate(cmd)
+			_ = guard.wait(cmd)
+		}
+		if !released {
+			guard.release()
+		}
+		if job > 0 {
+			waitForProcessGone(t, job)
+		}
+	}()
 	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
-	job := waitForPIDFile(t, pidFile)
+	job = waitForPIDFile(t, pidFile)
 	requireOwnGroup(t, cmd.Process.Pid, job)
 
 	guard.terminate(cmd)
 	waitErr := guard.wait(cmd)
+	waited = true
 	guard.release()
+	released = true
 	var exitErr *exec.ExitError
 	if !errors.As(waitErr, &exitErr) || exitErr.Sys().(syscall.WaitStatus).Signal() != syscall.SIGTERM {
 		t.Fatalf("leader exit = %v, want SIGTERM before kill escalation", waitErr)
@@ -60,19 +77,35 @@ func TestUnixGuardTerminateEndsJobsOutsideTheLeadersGroupAfterLeaderExits(t *tes
 	defer cancel()
 	guard, err := newRunGuard(ProcessPriorityNormal)
 	testutil.FailErr(t, "newRunGuard", err)
-	defer guard.release()
 
 	script := fmt.Sprintf("set -m; sleep 30 & echo $! > %s; exit 0", strconv.Quote(pidFile))
 	cmd := exec.CommandContext(ctx, "sh", "-c", script)
 	guard.configure(cmd)
 	testutil.FailErr(t, "start leader", cmd.Start())
+	waited := false
+	released := false
+	var job int
+	defer func() {
+		if !waited {
+			guard.terminate(cmd)
+			_ = guard.wait(cmd)
+		}
+		if !released {
+			guard.release()
+		}
+		if job > 0 {
+			waitForProcessGone(t, job)
+		}
+	}()
 	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
-	job := waitForPIDFile(t, pidFile)
+	job = waitForPIDFile(t, pidFile)
 	requireOwnGroup(t, cmd.Process.Pid, job)
 
 	testutil.FailErr(t, "guard wait", guard.wait(cmd))
+	waited = true
 	guard.terminate(cmd)
 	guard.release()
+	released = true
 
 	waitForProcessGone(t, job)
 }
