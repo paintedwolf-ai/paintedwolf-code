@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // A negative fact crosses SQL DETACH, TEMP, durable storage, an actor fork,

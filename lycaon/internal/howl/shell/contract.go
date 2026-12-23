@@ -141,8 +141,7 @@ func (r Result) Partial() bool { return r.IncompleteEvidence || r.OutputTruncate
 
 type Commit struct {
 	// Affected records direct user DML changes only. DDL and host work do not count.
-	Affected      int64
-	AffectedKnown bool
+	Affected int64
 	// Ordinal distinguishes independent commits within a retried operation.
 	inputs      string
 	Ordinal     int

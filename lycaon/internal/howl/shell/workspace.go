@@ -24,7 +24,6 @@ import (
 type workspaceStore struct {
 	tracing     *viewTrace
 	evaluated   map[string]proof
-	catalog     int
 	writer      func()
 	tx          transaction
 	in          Invocation
@@ -261,7 +260,7 @@ const privateSchema = `
 CREATE TABLE howl_owner(id INTEGER PRIMARY KEY CHECK(id=1),root TEXT NOT NULL,digest TEXT NOT NULL,generation INTEGER NOT NULL);
 CREATE TABLE howl_checkpoint(name TEXT COLLATE NOCASE PRIMARY KEY,generation INTEGER NOT NULL,digest TEXT NOT NULL,columns INTEGER NOT NULL,descriptor TEXT NOT NULL);
 CREATE TABLE howl_outbox(id TEXT NOT NULL PRIMARY KEY,payload TEXT NOT NULL);
-CREATE TABLE howl_commits(operation TEXT NOT NULL,ordinal INTEGER NOT NULL,generation INTEGER NOT NULL,partial INTEGER NOT NULL,binding TEXT NOT NULL,inputs TEXT NOT NULL,PRIMARY KEY(operation,ordinal));
+CREATE TABLE howl_commits(operation TEXT NOT NULL,ordinal INTEGER NOT NULL,generation INTEGER NOT NULL,partial INTEGER NOT NULL,binding TEXT NOT NULL,inputs TEXT NOT NULL,affected INTEGER NOT NULL,PRIMARY KEY(operation,ordinal));
 CREATE TABLE howl_objects(name TEXT COLLATE NOCASE NOT NULL PRIMARY KEY,kind TEXT NOT NULL,generation INTEGER NOT NULL,evidence TEXT NOT NULL);`
 
 const sessionSetup = `PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY;PRAGMA foreign_keys=ON;
@@ -369,7 +368,7 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 // createLayout is shared between the durable owner and transient read-only
 // schemas. Only host-owned DDL enters this path.
 func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects []schema.Object) error {
-	if err := s.installCurrent(ctx, alias); err != nil {
+	if err := s.stampVersion(ctx, alias); err != nil {
 		return err
 	}
 	for _, ddl := range strings.Split(privateSchema, ";") {

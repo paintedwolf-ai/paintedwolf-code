@@ -77,7 +77,7 @@ func TestPublicationHistory(t *testing.T) {
 				t.Fatal(r.Commits)
 			}
 			for i, c := range r.Commits {
-				if c.Generation != int64(i+2) || c.Ordinal != i+1 || c.Partial || !c.AffectedKnown || c.Affected != int64(len(groups[i])) {
+				if c.Generation != int64(i+2) || c.Ordinal != i+1 || c.Partial || c.Affected != int64(len(groups[i])) {
 					t.Fatal(c)
 				}
 			}

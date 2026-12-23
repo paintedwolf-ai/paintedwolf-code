@@ -133,14 +133,10 @@ func qualifyDDL(alias, ddl string) string {
 }
 
 func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error {
-	required := s.storedLayout(alias)
-	version, err := s.catalogVersion(ctx, alias)
-	if err != nil {
+	if err := s.checkVersion(ctx, alias); err != nil {
 		return err
 	}
-	if version == catalogVersion {
-		required["howl_affected"] = affectedSchema
-	}
+	required := s.storedLayout(alias)
 	if err := s.checkpointLayout(ctx, alias, required); err != nil {
 		return err
 	}
