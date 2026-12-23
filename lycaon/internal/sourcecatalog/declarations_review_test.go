@@ -199,16 +199,14 @@ func TestDeclarationsSymlinkReplacementBeforePublishRefused(t *testing.T) {
 	outsideFile := filepath.Join(outsideDir, "outside.go")
 	testutil.FailErr(t, "write outside", os.WriteFile(outsideFile, []byte("DECL function EscapedSym\n"), 0o644))
 
-	store, err := cat.Trees.declarationStoreFor("p1", root)
-	testutil.FailErr(t, "store", err)
 	var swapped atomic.Bool
-	store.SetBeforePublish(func(paths []string) {
+	ext.afterRead = func() {
 		if swapped.CompareAndSwap(false, true) {
 			swapPath := filepath.Join(rootDir, "swap.go")
 			_ = os.Remove(swapPath)
 			_ = os.Symlink(outsideFile, swapPath)
 		}
-	})
+	}
 
 	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p1", Root: root, Extractor: ext,
@@ -249,14 +247,12 @@ func TestDeclarationsOversizedAndGrowthPastCeilingNotCertifiedEmpty(t *testing.T
 	// File growing between read and publication must be rejected at pre-publish recheck.
 	testutil.FailErr(t, "remove big.go", os.Remove(filepath.Join(rootDir, "big.go")))
 	writeDeclFile(t, rootDir, "grow.go", "DECL function Small\n")
-	store, err := cat.Trees.declarationStoreFor("p1", root)
-	testutil.FailErr(t, "store", err)
 	var grew atomic.Bool
-	store.SetBeforePublish(func(paths []string) {
+	ext.afterRead = func() {
 		if grew.CompareAndSwap(false, true) {
 			_ = os.WriteFile(filepath.Join(rootDir, "grow.go"), []byte("DECL function Small\n"+strings.Repeat("x", 128)), 0o644)
 		}
-	})
+	}
 	res2, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID:    "p1",
 		Root:         root,
@@ -282,7 +278,7 @@ func TestDeclarationsRootDetachBeforePublishAbortsPublication(t *testing.T) {
 	testutil.FailErr(t, "store", err)
 	detachDone := make(chan error, 1)
 	var detachStarted atomic.Bool
-	store.SetBeforePublish(func(paths []string) {
+	ext.afterRead = func() {
 		if detachStarted.CompareAndSwap(false, true) {
 			go func() {
 				detachDone <- cat.Trees.ReleaseTreeRoot(context.Background(), rootDir)
@@ -291,7 +287,7 @@ func TestDeclarationsRootDetachBeforePublishAbortsPublication(t *testing.T) {
 				return store.IsRetired()
 			})
 		}
-	})
+	}
 
 	_, err = cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p1", Root: root, Extractor: ext,
@@ -319,14 +315,12 @@ func TestDeclarationsRevokedAccessBeforePublishRefused(t *testing.T) {
 	secretPath := filepath.Join(rootDir, "secret.go")
 	t.Cleanup(func() { _ = os.Chmod(secretPath, 0o644) })
 
-	store, err := cat.Trees.declarationStoreFor("p1", root)
-	testutil.FailErr(t, "store", err)
 	var revoked atomic.Bool
-	store.SetBeforePublish(func(paths []string) {
+	ext.afterRead = func() {
 		if revoked.CompareAndSwap(false, true) {
 			_ = os.Chmod(secretPath, 0o000)
 		}
-	})
+	}
 
 	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p1", Root: root, Extractor: ext,
@@ -467,20 +461,17 @@ func TestDeclarationsOlderScanFinishingLastCannotOverwriteNewerGeneration(t *tes
 
 	writeDeclFile(t, rootDir, "race.go", "DECL function OldGen\n")
 
-	store, err := cat.Trees.declarationStoreFor("p1", root)
-	testutil.FailErr(t, "store", err)
-
-	// Exercise concurrent EnumerateDeclarations end-to-end with beforePublish barrier.
+	// Exercise concurrent EnumerateDeclarations end to end, holding the older one after its read.
 	var entered, release chan struct{}
 	entered = make(chan struct{})
 	release = make(chan struct{})
 	var hooked atomic.Bool
-	store.SetBeforePublish(func(paths []string) {
+	ext.afterRead = func() {
 		if hooked.CompareAndSwap(false, true) {
 			close(entered)
 			<-release
 		}
-	})
+	}
 
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -1219,21 +1210,19 @@ func TestDeclarationDirectoryAdmissionOrderingAndSiblingRevocation(t *testing.T)
 	// Mid-recheck sibling revocation during EnumerateDeclarations blocks later siblings.
 	store, err := cat.Trees.declarationStoreFor("p-dir-ord", root)
 	testutil.FailErr(t, "declarationStoreFor", err)
-	inRecheck := false
+	ext := &stubDeclExtractor{version: "dir-ord-v1"}
 	recheckDirCalls := 0
-	store.SetBeforePublish(func([]string) {
-		inRecheck = true
-	})
 	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p-dir-ord",
 		Root:      root,
 		Scope:     scope,
-		Extractor: &stubDeclExtractor{version: "dir-ord-v1"},
+		Extractor: ext,
 		AdmitsDir: func(dir string) bool {
 			if dir == "denied_dir" {
 				return false
 			}
-			if inRecheck && dir == "ok_dir" {
+			// The recheck starts once all three siblings are read.
+			if ext.calls.Load() == 3 && dir == "ok_dir" {
 				recheckDirCalls++
 				return recheckDirCalls <= 1
 			}

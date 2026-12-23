@@ -3,6 +3,7 @@ package survey
 import (
 	"context"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -56,20 +57,33 @@ func (v *DatabaseView) drafts(ctx context.Context) (map[string]tools.EditorDocum
 	return drafts, blocked, err
 }
 
-func (v *DatabaseView) admitsPath(name string) bool {
-	if !fs.ValidPath(name) || name == "." || strings.HasPrefix(name, ".") || strings.Contains(name, "/.") || strings.Contains(name, "\\") {
+// admitsEntry is the rule for which entries a reader may see. It assumes the
+// parent directory was admitted, as in a walk that prunes refused directories.
+func (v *DatabaseView) admitsEntry(name string, dir bool) bool {
+	if !fs.ValidPath(name) || strings.HasPrefix(path.Base(name), ".") || strings.Contains(name, "\\") {
 		return false
 	}
+	if v.Scope.Filter != nil && !v.Scope.Filter(name, dir) {
+		return false
+	}
+	if dir {
+		_, prune := v.ignored.PruneDir(name, "")
+		return !prune
+	}
+	return v.ignored.AdmitFile(name, "")
+}
+
+// admitsPath applies admitsEntry to a file named outside a walk and to each of
+// its parent directories.
+func (v *DatabaseView) admitsPath(name string) bool {
 	for i, r := range name {
-		if r == '/' && v.Scope.Filter != nil && !v.Scope.Filter(name[:i], true) {
+		if r == '/' && !v.admitsEntry(name[:i], true) {
 			return false
 		}
 	}
-	if v.Scope.Filter != nil && !v.Scope.Filter(name, false) || !v.ignored.AdmitPath(name, false) {
-		return false
-	}
-	return true
+	return v.admitsEntry(name, false)
 }
+
 func (v *DatabaseView) acceptsSource(name string) bool {
 	return v.admitsPath(name) && databaseLanguage(name)
 }

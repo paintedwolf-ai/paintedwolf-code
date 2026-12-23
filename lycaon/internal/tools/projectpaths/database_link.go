@@ -3,12 +3,13 @@ package projectpaths
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -45,8 +46,7 @@ func (p *ProgramPaths) DeviceDatabaseAllowed(ctx context.Context, argv []string)
 	if len(argv) < 2 || p.context.Host.Databases == nil {
 		return true
 	}
-	name := strings.ToLower(filepath.Base(argv[0]))
-	if name != "sqlite3" && name != "sqlite3.exe" {
+	if !toolcontract.IsSessionDatabaseCommand(strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe")) {
 		return true
 	}
 	operand, device := DeviceDatabaseOperand(p, argv[1:])

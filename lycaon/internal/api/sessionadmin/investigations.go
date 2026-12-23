@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
@@ -243,7 +244,7 @@ func (s *Lifecycle) HandleTransferSessionInvestigation(w http.ResponseWriter, r 
 		s.responses.DecodeError(w, r, err)
 		return
 	}
-	if req.Action != "copy" && req.Action != "check" || uuid.Validate(req.OperationID) != nil || req.RootID == "" || len(req.Owner) != 64 || len(req.Digest) != 64 || strings.TrimSpace(req.Destination) == "" || len(req.Destination) > 256 || strings.ContainsRune(req.Destination, 0) {
+	if req.Action != "copy" && req.Action != "check" || uuid.Validate(req.OperationID) != nil || req.RootID == "" || len(req.Owner) != 64 || len(req.Digest) != wire.InvestigationTransferDigestMaxLength || strings.TrimSpace(req.Destination) == "" || utf8.RuneCountInString(req.Destination) > wire.InvestigationTransferDestinationMaxLength || strings.ContainsRune(req.Destination, 0) {
 		s.responses.InvalidField(w, "destination", "invalid investigation transfer")
 		return
 	}

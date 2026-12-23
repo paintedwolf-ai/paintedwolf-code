@@ -1,6 +1,7 @@
 package filekind
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,13 +11,25 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
+// callableNames is how the names of a grammar's callables compare.
+type callableNames string
+
+const (
+	callableNamesNone       callableNames = "none"
+	callableNamesExact      callableNames = "exact"
+	callableNamesIgnoreCase callableNames = "ignore_case"
+)
+
 type grammarSupport struct {
-	Name                 string `yaml:"name"`
-	StructuralNavigation bool   `yaml:"structural_navigation"`
-	EmbeddedScripts      bool   `yaml:"embedded_scripts"`
+	Name                 string        `yaml:"name"`
+	StructuralNavigation bool          `yaml:"structural_navigation"`
+	Callables            callableNames `yaml:"callables"`
+	Family               string        `yaml:"family"`
+	DialectOf            string        `yaml:"dialect_of"`
+	EmbeddedScripts      bool          `yaml:"embedded_scripts"`
 }
 
-var supportCatalog = sync.OnceValue(func() []grammarSupport {
+var supportCatalog = sync.OnceValue(func() map[string]grammarSupport {
 	entries, err := loadGrammarSupport(config.ReadEmbedded)
 	if err != nil {
 		panic(err)
@@ -24,10 +37,9 @@ var supportCatalog = sync.OnceValue(func() []grammarSupport {
 	return entries
 })
 
-// loadGrammarSupport reads the grammar support catalog, refusing a name the
-// grammar registry does not hold, a repeated name, and an entry that declares
-// no support.
-func loadGrammarSupport(read func(config.Rel) ([]byte, error)) ([]grammarSupport, error) {
+// loadGrammarSupport reads the grammar support catalog by grammar name. It
+// refuses an entry that is unregistered, repeated, incomplete or contradictory.
+func loadGrammarSupport(read func(config.Rel) ([]byte, error)) (map[string]grammarSupport, error) {
 	raw, err := read(config.GrammarSupport)
 	if err != nil {
 		return nil, err
@@ -38,29 +50,50 @@ func loadGrammarSupport(read func(config.Rel) ([]byte, error)) ([]grammarSupport
 	if err := config.DecodeYAML(raw, &doc); err != nil {
 		return nil, fmt.Errorf("grammar support: %w", err)
 	}
-	for i, entry := range doc.Grammars {
+	entries := make(map[string]grammarSupport, len(doc.Grammars))
+	for _, entry := range doc.Grammars {
 		registered := grammars.DetectLanguageByName(entry.Name)
 		if registered == nil || registered.Name != entry.Name {
 			return nil, fmt.Errorf("grammar support: %q is not a registered grammar", entry.Name)
 		}
-		if slices.ContainsFunc(doc.Grammars[:i], func(prior grammarSupport) bool { return prior.Name == entry.Name }) {
+		if _, repeated := entries[entry.Name]; repeated {
 			return nil, fmt.Errorf("grammar support: %q is repeated", entry.Name)
 		}
-		if !entry.StructuralNavigation && !entry.EmbeddedScripts {
-			return nil, fmt.Errorf("grammar support: %q declares no support", entry.Name)
+		if err := entry.validate(); err != nil {
+			return nil, fmt.Errorf("grammar support: %q %w", entry.Name, err)
+		}
+		entries[entry.Name] = entry
+	}
+	for _, entry := range entries {
+		if entry.DialectOf != "" && !entries[entry.DialectOf].StructuralNavigation {
+			return nil, fmt.Errorf("grammar support: %q is a dialect of %q, which has no structural navigation", entry.Name, entry.DialectOf)
 		}
 	}
-	return doc.Grammars, nil
+	return entries, nil
 }
 
-func supportFor(name string) grammarSupport {
-	for _, entry := range supportCatalog() {
-		if entry.Name == name {
-			return entry
-		}
+func (g grammarSupport) validate() error {
+	if !g.StructuralNavigation && !g.EmbeddedScripts && g.DialectOf == "" {
+		return errors.New("declares no support")
 	}
-	return grammarSupport{}
+	if !g.StructuralNavigation {
+		if g.Callables != "" || g.Family != "" {
+			return errors.New("declares callables or a family without structural navigation")
+		}
+		return nil
+	}
+	if g.DialectOf != "" {
+		return errors.New("declares both structural navigation and a dialect")
+	}
+	switch g.Callables {
+	case callableNamesNone, callableNamesExact, callableNamesIgnoreCase:
+		return nil
+	default:
+		return fmt.Errorf("declares callables %q", g.Callables)
+	}
 }
+
+func supportFor(name string) grammarSupport { return supportCatalog()[name] }
 
 // SupportedLanguages returns the grammars editor navigation offers, sorted.
 func SupportedLanguages() []string {

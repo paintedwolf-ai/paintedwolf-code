@@ -2,7 +2,7 @@
 
 Compatibility begins with identifying what persists independently of the code that reads it. Different surfaces need different evolution rules because their failure costs are different. Procedures are in the root `AGENTS.md` "Durable surfaces"; this page states the classes and why each rule holds.
 
-**See also:** [SQL persistence](sql-persistence.md) · [Project overlay](project-overlay.md) · [Host contract](host-contract.md) · [Security](security.md)
+**See also:** [SQL persistence](sql-persistence.md) · [Chat databases](chat-databases.md) · [Project overlay](project-overlay.md) · [Host contract](host-contract.md) · [Security](security.md)
 
 ## Why surfaces are classified
 
@@ -14,7 +14,7 @@ Compatibility begins with identifying what persists independently of the code th
 
 | Class | What persists | Evolution rule |
 |---|---|---|
-| `durable-db` | local user history and state in the main store | preserve released baselines; apply registered upgrades; refuse unknown shapes unchanged |
+| `durable-db` | local user history and state in the main store and [chat databases](#chat-databases) | preserve released baselines; apply registered upgrades; refuse unknown shapes unchanged |
 | `bundle` | co-versioned Den/host wire and generated DTOs | regenerate all consumers together; retain breaking diffs for release review |
 | `user-repo` | committed `.paintedwolf/` overlays and locks, including project model policy | additive first; advance the artifact's format for a breaking interpretation |
 | `agent-public` | tool names, structured rejection codes, rule vocabulary, theme ids | never reuse a retired meaning; deprecate with a named successor |
@@ -50,6 +50,12 @@ Files outside SQL (archive manifests, recovery manifests, worker manifests, comm
 
 Confirmed damage offers recovery actions. Capacity, permission and I/O failures offer retry without suggesting that the user discard or restore intact history. Recovery mechanics are in [SQL persistence](sql-persistence.md).
 
+### Chat databases
+
+Files under `session-databases` are `durable-db`: nothing rebuilds a saved [investigation](chat-databases.md). Each file records its own layout, independent of `SchemaVersion`, and that layout includes the project table declarations. An unrecognized layout is refused unchanged. Changing a released layout requires an upgrade step for existing files, including those in backups; an exported table with another layout is refused on import.
+
+The name history is `durable-db` in the main store: `store_meta` rows under `workspace-bindings/v1/`, where `v1` is the format. A new format takes a new prefix and converts the old rows in a schema step. Unreadable history makes that chat's databases unavailable; it is never dropped, because a name could then reach another folder.
+
 ### Record and blob classes
 
 Durable identity and disposable bytes stay separate when content can be reacquired. A source snapshot's manifest is durable while referenced and its objects are rebuildable; search indexes are projections of authoritative source records. Compaction views are ephemeral prompt projections over retained messages and may be rebuilt on format mismatch without touching the transcript.
@@ -83,7 +89,7 @@ A deliberate breaking change updates Den in the same release; diffs are retained
 The co-shipped `ProjectRoot` wire drops `admitted` and `admission_code`. Files presents every attached folder, and the host decides protected operations using the invocation’s own approval. The generated host and Den DTOs change together.
 
 Co-shipped worker activity and workspace wire changes move together across OpenAPI, Go, and Den:
-- **Removed selectors, fields, and tree filter.** `SourceViewFrame.outside_start` is removed in favor of `SourceViewFrame.sections` (covering project, outside-project, and worker sections). The Files tree filter (`SourceTreeIntent.filter`, `SourceTreeFilter`) is removed; the Files tree has no filter input or server-side tree filter. The `worker_id` query selector is removed from `GET /v1/projects/{id}/source` and `/source/raw`; requests still carrying `worker_id` fail with `400 invalid_request` (`details.field: worker_id`) rather than falling back to the project tree. File briefings drop it the same way: `GET /v1/projects/{id}/source/file-briefings` refuses a `worker_id` query parameter with `400 invalid_request`, and `FileBriefingRequest` no longer accepts `worker_id`, so a request body that carries it fails with `400 invalid_json`. A worker briefing names `workspace_key` and `expected_incarnation`, with the session in the `session_id` query parameter on both methods.
+- **No `worker_id` selector.** Project source, raw and file-briefing requests that carry `worker_id` are refused with `400` rather than falling back to the project tree. A worker briefing names `workspace_key` and `expected_incarnation`, with the session in the `session_id` query parameter on both methods.
 - **Worker workspaces and source views.** Paged source views add `include_workers`, `SourceViewFrame.sections`, and worker workspace descriptors and entry change facts (`worker_change`, `renamed_from`, `contains_changes`, `changes_unavailable`). Worker reads use `workspace_key` and `incarnation` through the project read pipeline (always `writable: false`, refusing `include_deleted` with `400 invalid_request` and mutations/editor admission with `403 source_read_only`), with typed error codes `worker_workspace_not_found` (404), `worker_workspace_replaced` (409), `worker_workspace_cleared` (410), `worker_workspace_gone` (410), and `worker_workspace_volume_unavailable` (503). Explicit restore uses `POST /v1/sessions/{id}/worker-workspaces/{workspace_key}/restore` returning `restored`, `incarnation`, `unavailable_files`, and `substituted_files`.
 - **Roster, actions, navigation, and view context.** `GET /v1/workers` adds `scope=family` and `parent_worker_name`; worker detail adds `rounds`. `ActionFact` (`kind: worker`) adds `state`. `NavigationReference` adds `workspace_key` and `unavailable_reason` (`workspace_cleared`, `workspace_gone`). Project view reports add `workspace_key` and `incarnation` on `ViewReportPath`, the `preview` facet on `ReplaceProjectViewRequest`, and `worker_files` plus `ViewPath.worker_name` on `ViewContext`.
 - **Additive persisted view fields (`durable-db`).** Persisted message navigation metadata (`source_context.view`) adds the optional `worker_files` list of `ViewWorkerFile` and optional `workspace_key` and `worker_name` fields on `ViewPath` (where `root_id` and `path` were already required). Existing stored rows decode unchanged without migration, and published builds ignore the new optional keys.

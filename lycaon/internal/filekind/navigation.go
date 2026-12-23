@@ -2,74 +2,41 @@ package filekind
 
 import "strings"
 
-// nonCallableLanguages are supported declarative, markup, schema, or query
-// grammars that do not define user-authored callables.
-var nonCallableLanguages = map[string]bool{
-	"dockerfile": true,
-	"hcl":        true,
-	"html":       true,
-	"json":       true,
-	"markdown":   true,
-	"promql":     true,
-	"proto":      true,
-	"vue":        true,
-	"xml":        true,
-	"yaml":       true,
-}
-
-// caseInsensitiveLanguages fold callable identifier case per grammar rules.
-var caseInsensitiveLanguages = map[string]bool{
-	"apex":       true,
-	"commonlisp": true,
-	"hack":       true,
-	"php":        true,
-	"powershell": true,
-}
-
-// supportedDialects maps recognized grammar dialects to their parent supported language.
-var supportedDialects = map[string]string{
-	"tsx": "typescript",
-	"jsx": "javascript",
+// navigationSupport returns the catalog entry that governs source navigation
+// in lang, which for a dialect is its parent's.
+func navigationSupport(lang string) grammarSupport {
+	entry := supportFor(strings.ToLower(strings.TrimSpace(lang)))
+	if entry.DialectOf != "" {
+		return supportFor(entry.DialectOf)
+	}
+	return entry
 }
 
 // IsNavigationSupported reports whether lang is a supported product language
 // or recognized dialect participating in source navigation.
 func IsNavigationSupported(lang string) bool {
-	norm := strings.ToLower(strings.TrimSpace(lang))
-	if norm == "" {
-		return false
-	}
-	if _, ok := supportedDialects[norm]; ok {
-		return true
-	}
-	return supportFor(norm).StructuralNavigation
+	return navigationSupport(lang).StructuralNavigation
 }
 
 // LanguageFamily returns the interoperating language family for reach matching.
-// Dialects that interoperate across files share one family; all other languages
-// default to their normalized grammar name.
+// A language outside every declared family is its own.
 func LanguageFamily(lang string) string {
-	norm := strings.ToLower(strings.TrimSpace(lang))
-	switch norm {
-	case "":
-		return ""
-	case "javascript", "typescript", "tsx", "jsx":
-		return "js_ts"
-	case "c", "cpp":
-		return "c_cpp"
+	entry := navigationSupport(lang)
+	switch {
+	case entry.Family != "":
+		return entry.Family
+	case entry.Name != "":
+		return entry.Name
 	default:
-		return norm
+		return strings.ToLower(strings.TrimSpace(lang))
 	}
 }
 
 // IsCallableLanguage reports whether lang's grammar expresses callable
 // declarations and call sites for reach analysis.
 func IsCallableLanguage(lang string) bool {
-	norm := strings.ToLower(strings.TrimSpace(lang))
-	if !IsNavigationSupported(norm) {
-		return false
-	}
-	return !nonCallableLanguages[norm]
+	entry := navigationSupport(lang)
+	return entry.StructuralNavigation && entry.Callables != callableNamesNone
 }
 
 // NormalizeIdentifier applies grammar-native case and quoting rules for
@@ -92,7 +59,7 @@ func NormalizeIdentifier(lang, name string) string {
 			ident = ident[1 : len(ident)-1]
 		}
 	}
-	if caseInsensitiveLanguages[normLang] {
+	if navigationSupport(normLang).Callables == callableNamesIgnoreCase {
 		return strings.ToLower(ident)
 	}
 	return ident

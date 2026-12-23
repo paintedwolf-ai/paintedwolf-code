@@ -75,13 +75,6 @@ func scanBatches(
 		if len(updates) == 0 {
 			return nil
 		}
-		if hook := store.beforePublish; hook != nil {
-			paths := make([]string, len(updates))
-			for i, u := range updates {
-				paths[i] = u.path
-			}
-			hook(paths)
-		}
 
 		// Pre-publish retirement/detach check.
 		if store.IsRetired() || m.isRootFenced(store.projectID, store.rootPath) {
@@ -120,7 +113,7 @@ func scanBatches(
 	// Overlap one completed batch's pre-publish recheck and SQLite commit with
 	// the next batch's parallel file scan, preserving strict batch order,
 	// writeMu serialization, retirement/fencing checks, and cancellation recovery.
-	usePipeline := existingEmpty && !backgroundWarm && store.beforePublish == nil && len(stale) > batchSize
+	usePipeline := existingEmpty && !backgroundWarm && len(stale) > batchSize
 	var (
 		pubCh     chan []fileUpdate
 		pubDone   chan error

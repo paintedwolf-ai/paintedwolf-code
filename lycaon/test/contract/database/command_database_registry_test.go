@@ -37,6 +37,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -182,7 +183,10 @@ func exerciseFreshAsk(t *testing.T, ctx context.Context, f *databaseFixture, hom
 			t.Fatalf("%s: %+v", probe.script, outcome)
 		}
 	}
-	exerciseDatabaseRecovery(t, ctx, f)
+	// Recovery follows the shipped text through the active catalog and
+	// through one named by the caller.
+	t.Run("recovery/active", func(t *testing.T) { runDatabaseRecovery(t, ctx, f, nil) })
+	t.Run("recovery/named", func(t *testing.T) { runDatabaseRecovery(t, ctx, f, extpackstest.StockCatalog(t)) })
 	// Scope identity separates saved investigations. Confirm token binding
 	// in this empty view before staging the independent write journey.
 	effective := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), ReadGlobs: []string{".", "{self}/**", "{job}/**", "source.go"}}
@@ -269,7 +273,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 		return nil, prompts.DatabaseClaim{}, ""
 	}
 	if route == "ask" {
-		t.Run("reference-cli", func(t *testing.T) { verifyCallerCLI(t, f, reader, claim.Operand) })
+		t.Run("reference-cli", func(t *testing.T) { verifyCallerCLI(t, f, engine, claim.Operand) })
 	}
 	var example string
 	for i, segment := range strings.Split(rendered, "`") {

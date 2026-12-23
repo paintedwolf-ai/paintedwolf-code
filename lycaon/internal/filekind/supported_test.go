@@ -23,11 +23,22 @@ func TestGrammarSupportFollowsTheCatalog(t *testing.T) {
 	if EmbedsScripts("") || slices.Contains(supported, "") {
 		t.Fatal("an unnamed grammar has support")
 	}
+	whole := func(config.Rel) ([]byte, error) {
+		return []byte("grammars: [{name: go, structural_navigation: true, callables: exact}]\n"), nil
+	}
+	if _, err := loadGrammarSupport(whole); err != nil {
+		t.Fatalf("complete catalog refused: %v", err)
+	}
 	for name, raw := range map[string]string{
-		"unregistered": "grammars: [{name: not-a-grammar, structural_navigation: true}]\n",
-		"repeated":     "grammars: [{name: go, structural_navigation: true}, {name: go, embedded_scripts: true}]\n",
-		"no support":   "grammars: [{name: go}]\n",
-		"field":        "grammars: [{name: go, structural_navigation: true, other: true}]\n",
+		"unregistered":           "grammars: [{name: not-a-grammar, structural_navigation: true, callables: exact}]\n",
+		"repeated":               "grammars: [{name: go, structural_navigation: true, callables: exact}, {name: go, embedded_scripts: true}]\n",
+		"no support":             "grammars: [{name: go}]\n",
+		"field":                  "grammars: [{name: go, structural_navigation: true, callables: exact, other: true}]\n",
+		"callables missing":      "grammars: [{name: go, structural_navigation: true}]\n",
+		"callables unknown":      "grammars: [{name: go, structural_navigation: true, callables: sometimes}]\n",
+		"callables not offered":  "grammars: [{name: go, embedded_scripts: true, callables: exact}]\n",
+		"dialect of nothing":     "grammars: [{name: tsx, dialect_of: typescript}]\n",
+		"dialect with callables": "grammars: [{name: typescript, structural_navigation: true, callables: exact}, {name: tsx, dialect_of: typescript, callables: exact}]\n",
 	} {
 		read := func(config.Rel) ([]byte, error) { return []byte(raw), nil }
 		if _, err := loadGrammarSupport(read); err == nil {

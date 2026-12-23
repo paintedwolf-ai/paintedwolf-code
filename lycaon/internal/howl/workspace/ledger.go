@@ -202,7 +202,11 @@ func reserve(ctx context.Context, tx *sql.Tx, scope, key, label string) (string,
 	return "", ErrUnavailable
 }
 
-var validNamespace = regexp.MustCompile("^db(_([2-9]|[1-9][0-9]{1,8}))?$")
+// NamespacePattern is the unanchored grammar of a database variable. The
+// Python guest compiles it too, so it stays within the syntax both share.
+const NamespacePattern = "db(?:_(?:[2-9]|[1-9][0-9]{1,8}))?"
+
+var validNamespace = regexp.MustCompile("^(?:" + NamespacePattern + ")$")
 
 // ReadNamespace restores only a verified session reservation before mutation admission.
 func ReadNamespace(ctx context.Context, db *sql.DB, project, session string) (string, error) {

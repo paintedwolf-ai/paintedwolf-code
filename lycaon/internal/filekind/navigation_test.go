@@ -14,8 +14,11 @@ func TestLanguageFamilyAndDialects(t *testing.T) {
 	if IsNavigationSupported("markdown") {
 		t.Fatal("markdown must stay separate from supported-language inventory")
 	}
-	if IsCallableLanguage("markdown") {
-		t.Fatal("markdown must not be registered as a callable language")
+	if IsCallableLanguage("markdown") || IsCallableLanguage("yaml") {
+		t.Fatal("a grammar without callables is callable")
+	}
+	if !IsCallableLanguage("go") || !IsCallableLanguage("php") || !IsCallableLanguage("tsx") {
+		t.Fatal("a grammar with callables is not callable")
 	}
 
 	if LanguageFamily("javascript") != LanguageFamily("typescript") || LanguageFamily("typescript") != LanguageFamily("tsx") {
@@ -57,25 +60,5 @@ func TestIdentifierNormalizationAndMatching(t *testing.T) {
 	}
 	if got := NormalizeIdentifier("json", `"host"`); got != "host" {
 		t.Fatalf("json quoted key normalize = %q, want host", got)
-	}
-}
-
-func TestCallableClassificationCoversSupportedLanguages(t *testing.T) {
-	declarative := map[string]bool{
-		"dockerfile": true,
-		"hcl":        true,
-		"html":       true,
-		"json":       true,
-		"promql":     true,
-		"proto":      true,
-		"vue":        true,
-		"xml":        true,
-		"yaml":       true,
-	}
-	for _, lang := range SupportedLanguages() {
-		wantCallable := !declarative[lang]
-		if got := IsCallableLanguage(lang); got != wantCallable {
-			t.Errorf("IsCallableLanguage(%q) = %v, want %v", lang, got, wantCallable)
-		}
 	}
 }

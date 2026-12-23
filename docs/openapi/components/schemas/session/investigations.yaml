@@ -25,6 +25,7 @@ components:
           type: array
           items: {$ref: '#/components/schemas/InvestigationOffer'}
     InvestigationTransfer:
+      x-export-bounds: true
       type: object
       x-go-generate: true
       additionalProperties: false

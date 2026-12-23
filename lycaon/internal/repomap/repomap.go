@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/tsparse"
@@ -154,12 +153,8 @@ type taggerKey struct {
 }
 
 type taggerCache struct {
-	// Aggregate work by cache, never by input path or file identity.
-	compiled    atomic.Uint64
-	released    atomic.Uint64
-	transferred atomic.Uint64
-	mu          sync.RWMutex
-	by          map[taggerKey]*taggerSlot
+	mu sync.RWMutex
+	by map[taggerKey]*taggerSlot
 }
 
 var defaultTaggerCache = &taggerCache{}
@@ -172,10 +167,10 @@ type tagParseResult struct {
 }
 
 func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []byte) tagParseResult {
-	return c.tagWithOptions(ctx, entry, src, DefinitionFacts, false)
+	return c.tagWithOptions(ctx, entry, src, false)
 }
 
-func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEntry, src []byte, scope FactScope, retainTree bool) (result tagParseResult) {
+func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEntry, src []byte, retainTree bool) (result tagParseResult) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			result = tagParseResult{failure: analysisPanic(entry.Name, len(src), recovered)}
@@ -184,11 +179,8 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 	if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
 		return tagParseResult{failure: failure}
 	}
-	if scope > NavigationFacts {
-		return tagParseResult{failure: &tsparse.Failure{Reason: "tagger_configuration", Language: entry.Name, SourceBytes: len(src), Detail: "unknown fact scope"}}
-	}
 	if entry.Name == "markdown" {
-		parsed := markdownTags(src, scope)
+		parsed := markdownTags(src)
 		if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
 			return tagParseResult{failure: failure}
 		}
@@ -203,7 +195,7 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 	}
 	if group, _ := ctx.Value(analysisKey{}).(*analysisScope); !retainTree && group != nil {
 		var facts TreeFacts
-		err := group.borrow(ctx, entry, src, slot, scope, nil, func(_ *gotreesitter.Tree, f TreeFacts) error { facts = f; return nil })
+		err := group.borrow(ctx, entry, src, slot, func(_ *gotreesitter.Tree, f TreeFacts) error { facts = f; return nil })
 		if err == nil {
 			return tagParseResult{facts: facts}
 		}
@@ -220,12 +212,9 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 	defer func() {
 		if result.tree == nil {
 			tree.Release()
-			c.released.Add(1)
-		} else {
-			c.transferred.Add(1)
 		}
 	}()
-	facts, failure := slot.extract(ctx, entry.Name, tree, scope)
+	facts, failure := slot.extract(ctx, entry.Name, tree)
 	if failure != nil {
 		return tagParseResult{failure: failure}
 	}
@@ -262,7 +251,6 @@ func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {
 		return s
 	}
 	compiled, err := gotreesitter.NewQuery(q, key.language)
-	c.compiled.Add(1)
 	if err != nil {
 		s := &taggerSlot{language: key.language, err: err}
 		c.by[key] = s

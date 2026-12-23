@@ -2,103 +2,160 @@
 #
 # structural_navigation: editor navigation, structural search and the
 #   STRUCTURAL_LANG_UNKNOWN roster offer the grammar.
+# callables: how the names of the grammar's callables compare: exact,
+#   ignore_case, or none when it declares no callables. Every grammar with
+#   structural_navigation states it.
+# family: grammars that share a family can call one another across files. A
+#   grammar without one is its own family.
+# dialect_of: source navigation treats the grammar as the named one, which has
+#   structural_navigation.
 # embedded_scripts: the grammar's documents carry inline scripts, so an
 #   outline that finds only markup also runs the regex definition pass.
 #
-# A name the grammar registry does not hold, a repeated name, or an entry
-# with no property is refused at load.
+# A name the grammar registry does not hold, a repeated name, an entry with no
+# support, or a property that does not apply is refused at load.
 grammars:
   - name: apex
     structural_navigation: true
+    callables: ignore_case
   - name: astro
     embedded_scripts: true
   - name: bash
     structural_navigation: true
+    callables: exact
   - name: c
     structural_navigation: true
+    callables: exact
+    family: c_cpp
   - name: c_sharp
     structural_navigation: true
+    callables: exact
   - name: cairo
     structural_navigation: true
+    callables: exact
   - name: circom
     structural_navigation: true
+    callables: exact
   - name: clojure
     structural_navigation: true
+    callables: exact
   - name: commonlisp
     structural_navigation: true
+    callables: ignore_case
   - name: cpp
     structural_navigation: true
+    callables: exact
+    family: c_cpp
   - name: dart
     structural_navigation: true
+    callables: exact
   - name: dockerfile
     structural_navigation: true
+    callables: none
   - name: elixir
     structural_navigation: true
+    callables: exact
   - name: go
     structural_navigation: true
+    callables: exact
   - name: groovy
     structural_navigation: true
+    callables: exact
   - name: hack
     structural_navigation: true
+    callables: ignore_case
   - name: hcl
     structural_navigation: true
+    callables: none
   - name: html
     structural_navigation: true
+    callables: none
     embedded_scripts: true
   - name: java
     structural_navigation: true
+    callables: exact
   - name: javascript
     structural_navigation: true
+    callables: exact
+    family: js_ts
   - name: json
     structural_navigation: true
+    callables: none
   - name: jsonnet
     structural_navigation: true
+    callables: exact
   - name: julia
     structural_navigation: true
+    callables: exact
   - name: kotlin
     structural_navigation: true
+    callables: exact
   - name: lua
     structural_navigation: true
+    callables: exact
   - name: move
     structural_navigation: true
+    callables: exact
   - name: ocaml
     structural_navigation: true
+    callables: exact
   - name: perl
     structural_navigation: true
+    callables: exact
   - name: php
     structural_navigation: true
+    callables: ignore_case
   - name: powershell
     structural_navigation: true
+    callables: ignore_case
   - name: promql
     structural_navigation: true
+    callables: none
   - name: proto
     structural_navigation: true
+    callables: none
   - name: python
     structural_navigation: true
+    callables: exact
   - name: ql
     structural_navigation: true
+    callables: exact
   - name: r
     structural_navigation: true
+    callables: exact
   - name: ruby
     structural_navigation: true
+    callables: exact
   - name: rust
     structural_navigation: true
+    callables: exact
   - name: scala
     structural_navigation: true
+    callables: exact
   - name: scheme
     structural_navigation: true
+    callables: exact
   - name: solidity
     structural_navigation: true
+    callables: exact
   - name: svelte
     embedded_scripts: true
   - name: swift
     structural_navigation: true
+    callables: exact
+  - name: tsx
+    dialect_of: typescript
   - name: typescript
     structural_navigation: true
+    callables: exact
+    family: js_ts
   - name: vue
     structural_navigation: true
+    callables: none
     embedded_scripts: true
   - name: xml
     structural_navigation: true
+    callables: none
   - name: yaml
     structural_navigation: true
+    callables: none

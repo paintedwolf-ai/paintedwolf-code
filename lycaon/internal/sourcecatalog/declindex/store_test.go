@@ -608,7 +608,7 @@ func TestScanBatchesPipelinedCancellationPreservesCompletedWork(t *testing.T) {
 	}
 
 	// MaxFilesPerBatch=4 with 20 files exercises the 1-deep pipelined path
-	// (beforePublish == nil, !backgroundWarm, len(stale) > batchSize).
+	// (!backgroundWarm, len(stale) > batchSize).
 	_, err := mgr.Enumerate(ctx, "k-pipe-cancel", Query{
 		ProjectID:        "p",
 		RootID:           "r",

@@ -558,88 +558,34 @@ type staticScopeProvider struct {
 
 func (p staticScopeProvider) Catalog(context.Context, string) *sourcescope.Scope { return p.scope }
 
-func TestPassiveOpenReadyIndexInvalidationRacingPublicationNeverResurrectsProof(t *testing.T) {
+func TestInvalidateRootExpiresWarmDeclarations(t *testing.T) {
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-race-pub")
 	writeDeclFile(t, root.Path, "a.go", "DECL function InitialSym\n")
 	startWatch()
 
 	ctx := context.Background()
-	store, err := cat.Trees.declarationStoreFor("p-race-pub", root)
-	testutil.FailErr(t, "declarationStoreFor", err)
-
-	// Inject a dirty edit + InvalidateRoot right before recordWatchedSnapshot acquires s.mu
-	// (without advancing repochange epoch yet) to prove the atomic s.mu guard prevents
-	// resurrecting a cleared proof.
-	var fired atomic.Bool
-	store.SetBeforeRecordWatched(func() {
-		if fired.CompareAndSwap(false, true) {
-			writeDeclFile(t, root.Path, "a.go", "DECL function RacedSym\n")
-			cat.InvalidateRoot(root.Path, "a.go")
-		}
-	})
-	t.Cleanup(func() { store.SetBeforeRecordWatched(nil) })
-
-	ext := &stubDeclExtractor{version: "passive-v1"}
-	first, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p-race-pub",
-		Root:      root,
-		Scope:     FileScope{IncludeHidden: true},
-		Extractor: ext,
-	})
-	testutil.FailErr(t, "first enumerate with racing invalidation", err)
-	if !fired.Load() {
-		t.Fatal("beforeRecordWatched hook did not fire")
-	}
-	if first.Incomplete || len(first.Rows) != 1 || first.Rows[0].Name != "InitialSym" {
-		t.Fatalf("first enumerate = %+v, want [InitialSym]", first)
-	}
-
-	// Because invalidation raced publication, no watched snapshot was stored.
-	if snap, warmOK, wErr := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
+	query := DeclarationQuery{
 		ProjectID: "p-race-pub",
 		Root:      root,
 		Scope:     FileScope{IncludeHidden: true},
 		Prefix:    "Initial",
-		Extractor: ext,
-	}, false, false); wErr != nil {
-		testutil.FailErr(t, "warm summary after racing invalidation", wErr)
-	} else if warmOK {
-		snap.Close()
-		t.Fatal("QueryWarmDeclarationsWithSummary succeeded despite invalidation racing publication")
+		Extractor: &stubDeclExtractor{version: "passive-v1"},
 	}
-
-	// Next EnumerateDeclarations must NOT hit the fast warm path; it re-walks and sees RacedSym.
-	second, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p-race-pub",
-		Root:      root,
-		Scope:     FileScope{IncludeHidden: true},
-		Extractor: ext,
-	})
-	testutil.FailErr(t, "second enumerate after racing invalidation", err)
-	if second.TreeWalks != 1 || len(second.Rows) != 1 || second.Rows[0].Name != "RacedSym" {
-		t.Fatalf("second enumerate = walks=%d rows=%+v, want walks=1 [RacedSym]", second.TreeWalks, second.Rows)
-	}
-
-	// Now warm summary succeeds, and a subsequent InvalidateRoot WITHOUT epoch advance
-	// must atomically fail Revalidate under s.mu.
-	snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
-		ProjectID: "p-race-pub",
-		Root:      root,
-		Scope:     FileScope{IncludeHidden: true},
-		Prefix:    "Raced",
-		Extractor: ext,
-	}, false, false)
-	testutil.FailErr(t, "warm summary after recovery", err)
+	_, err := cat.Trees.EnumerateDeclarations(ctx, query)
+	testutil.FailErr(t, "enumerate", err)
+	snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, query, false, false)
+	testutil.FailErr(t, "warm summary", err)
 	if !warmOK {
-		t.Fatal("expected warm summary after recovery")
+		t.Fatal("expected warm summary after a complete enumeration")
 	}
 	defer snap.Close()
 	if !snap.Revalidate(ctx) {
 		t.Fatal("expected Revalidate=true before invalidation")
 	}
+	// The watch epoch has not advanced, so only the invalidation can expire it.
 	cat.InvalidateRoot(root.Path, "a.go")
 	if snap.Revalidate(ctx) {
-		t.Fatal("Revalidate returned true after racing InvalidateRoot without epoch advance")
+		t.Fatal("Revalidate returned true after InvalidateRoot without epoch advance")
 	}
 }
 

@@ -22,12 +22,18 @@ type stubDeclExtractor struct {
 	version string
 	calls   atomic.Int64
 	extract func(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction
+	// afterRead runs once a file's bytes are read, before its declarations
+	// are checked again and published.
+	afterRead func()
 }
 
 func (e *stubDeclExtractor) ParserVersion() string { return e.version }
 
 func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	e.calls.Add(1)
+	if e.afterRead != nil {
+		e.afterRead()
+	}
 	if e.extract != nil {
 		return e.extract(ctx, relPath, content)
 	}
