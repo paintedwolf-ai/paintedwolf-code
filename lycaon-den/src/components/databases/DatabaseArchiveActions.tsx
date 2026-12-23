@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, Show, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import { SCHEMA_BOUNDS } from "../../api/schema-bounds.generated.ts";
 import type { DatabaseArchiveRequest, DatabaseArchiveResult, SessionDatabase } from "../../api/types.ts";
 import { base64FromBytes, bytesFromBase64 } from "../../files/documents/document-outbox.ts";
 import { pickNativeAttachmentFiles } from "../../platform/files/native-file-attachments.ts";
@@ -10,7 +11,8 @@ import { DenInput } from "../primitives/DenInput.tsx";
 
 type Props = { client: LycaonClient; sessionId: string; row: SessionDatabase };
 type Pending = { request: DatabaseArchiveRequest; result: DatabaseArchiveResult };
-const imageLimit = 8 * 1024 * 1024;
+// The wire bound counts base64 characters, four for every three bytes.
+const imageLimit = (SCHEMA_BOUNDS.DatabaseArchiveRequest.image.maxLength / 4) * 3;
 
 export function DatabaseArchiveActions(props: Props) {
   const [open, setOpen] = createSignal(false);

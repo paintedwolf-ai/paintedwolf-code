@@ -408,6 +408,38 @@ func (q *Queries) GetLatestWorkerJobByChildSession(ctx context.Context, childSes
 	return i, err
 }
 
+const getWorkerAttemptResultID = `-- name: GetWorkerAttemptResultID :one
+SELECT worker_results.id
+FROM worker_results
+JOIN worker_attempts ON worker_attempts.id = worker_results.worker_attempt_id
+  AND worker_attempts.worker_job_id = worker_results.worker_job_id
+WHERE worker_results.worker_job_id = ?1
+  AND worker_results.status = ?2
+  AND worker_attempts.attempt = ?3
+  AND worker_attempts.status = ?4
+`
+
+type GetWorkerAttemptResultIDParams struct {
+	WorkerJobID   string `json:"worker_job_id"`
+	ResultStatus  string `json:"result_status"`
+	Attempt       int64  `json:"attempt"`
+	AttemptStatus string `json:"attempt_status"`
+}
+
+// The assignment and its attempt own settlement. Round cards are optional
+// projections and may not exist when delivery is lost.
+func (q *Queries) GetWorkerAttemptResultID(ctx context.Context, arg GetWorkerAttemptResultIDParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerAttemptResultID,
+		arg.WorkerJobID,
+		arg.ResultStatus,
+		arg.Attempt,
+		arg.AttemptStatus,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getWorkerJob = `-- name: GetWorkerJob :one
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
        execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
