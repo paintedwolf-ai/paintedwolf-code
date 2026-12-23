@@ -142,8 +142,12 @@ func tagTreeWithQuery(q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesi
 		return nil
 	}
 	source := tree.Source()
+	recovered := tree.RootNode().HasErrorOrMissing()
 	tags := make([]gotreesitter.Tag, 0, len(matches))
 	for _, m := range matches {
+		if recovered && !recognized(m, tree.Language()) {
+			continue
+		}
 		tag := extractTagFromMatch(m, source)
 		if tag.Kind != "" {
 			tags = append(tags, tag)

@@ -12,7 +12,7 @@ import (
 // DeclarationParserVersion identifies the current fileoutline + projectsource
 // declaration projection schema. Bumping this invalidates and rebuilds persisted
 // declaration rows cleanly.
-const DeclarationParserVersion = "fileoutline-v1"
+const DeclarationParserVersion = "fileoutline-v2"
 
 type fileOutlineDeclarationExtractor struct {
 	version string
@@ -56,24 +56,6 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 			Err:       err,
 		}
 	}
-	// Parse errors with partial declarations must never certify completeness.
-	if analysis.Parses != nil && !*analysis.Parses {
-		msg := "syntax error"
-		if len(analysis.Errors) > 0 {
-			diag := analysis.Errors[0]
-			if diag.Kind != "" {
-				msg = fmt.Sprintf("%s at line %d", diag.Kind, diag.Row+1)
-			} else {
-				msg = fmt.Sprintf("syntax error at line %d", diag.Row+1)
-			}
-		}
-		return declindex.DeclarationExtraction{
-			Supported:   true,
-			Partial:     true,
-			SyntaxError: true,
-			Err:         fmt.Errorf("parse error in %s: %s", relPath, msg),
-		}
-	}
 	symbols, err := sourceSymbolsFromAnalysis(analysis)
 	if err != nil {
 		return declindex.DeclarationExtraction{
@@ -100,8 +82,22 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 		})
 		ordinal++
 	}
-	return declindex.DeclarationExtraction{
-		Supported:    true,
-		Declarations: decls,
+	out := declindex.DeclarationExtraction{Supported: true, Declarations: decls}
+	if analysis.Parses != nil && !*analysis.Parses {
+		// These are the recognized declarations; there can be more.
+		out.Partial, out.SyntaxError = true, true
+		out.Err = fmt.Errorf("parse error in %s: %s", relPath, firstSyntaxError(analysis.Errors))
 	}
+	return out
+}
+
+func firstSyntaxError(found []fileoutline.SyntaxDiagnostic) string {
+	if len(found) == 0 {
+		return "syntax error"
+	}
+	kind := found[0].Kind
+	if kind == "" {
+		kind = "syntax error"
+	}
+	return fmt.Sprintf("%s at line %d", kind, found[0].Row+1)
 }

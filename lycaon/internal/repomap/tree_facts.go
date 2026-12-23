@@ -20,6 +20,8 @@ const (
 
 // TreeFacts owns its output. A grammar with no registered query has
 // HasTagger=false, distinct from a successful query with zero matches.
+// For a file with a parse error it holds the declarations that were recognized;
+// syntaxhealth says whether there can be more.
 type TreeFacts struct {
 	HasTagger   bool
 	Tags        []gotreesitter.Tag

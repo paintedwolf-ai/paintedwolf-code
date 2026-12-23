@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
 
@@ -362,14 +363,13 @@ func scanOneFile(
 	defer func() { _ = file.Close() }()
 
 	// Taken before the stamp and the read, so it bounds every change after them.
-	floor, known := stored.floorOf(file)
+	floor := stored.floorOf(file)
 	openedInfo, err := file.Stat()
 	if err != nil {
 		return failed(err.Error())
 	}
-	openedStamp := stampOf(openedInfo)
-	settled := settledBy(openedStamp, floor, known)
-	u.revisionKey = FormatRevisionKey(openedInfo, openedStamp)
+	settled := floor.Settles(fspath.ObserveFile(openedInfo))
+	u.revisionKey = FormatRevisionKey(openedInfo, stampOf(openedInfo))
 	if !openedInfo.Mode().IsRegular() || !sameRootFile(lstatInfo, openedInfo) {
 		return failed("file identity changed during open")
 	}
