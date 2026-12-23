@@ -78,6 +78,7 @@ type credentialRoot struct {
 	// waiter found changed on disk and that no step has read again yet.
 	evidence    repochange.Evidence
 	unconfirmed map[string]struct{}
+	fullBegan   uint64
 	pending     credentialPendingStream
 	credPending credentialPendingStream
 	running     bool
@@ -160,6 +161,9 @@ type credentialIndex struct {
 	roots     map[string]*credentialRoot
 	forgotten map[string]struct{}
 	closed    bool
+	// order numbers requests and full passes, so that a request can tell
+	// whether a pass began after it.
+	order uint64
 
 	// capacityRefused holds projects with a root refused for descriptor
 	// capacity; one waiter re-admits them once a watch slot is granted.
@@ -283,14 +287,13 @@ func (c *credentialFiles) Current(ctx context.Context, projectID string) (bool, 
 	if err != nil || !current {
 		return false, err
 	}
-	changed, err := c.index.confirmProject(ctx, projectID, false)
+	changed, err := c.index.confirmProject(ctx, projectID, c.index.nextOrder(), false)
 	return err == nil && !changed, err
 }
 
 // Await returns once every admitted root of the project is current on disk, as
-// of the call. A waiter
-// that stops early leaves the builds running. A session's wait on a root is
-// shown once it has lasted credentialWaitShown.
+// of the call. A waiter that stops early leaves the builds running. A
+// session's wait on a root is shown once it has lasted credentialWaitShown.
 func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) error {
 	if !c.indexing() || wait.ProjectID == "" {
 		return nil
@@ -302,7 +305,7 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 	defer finish()
 	ctx = observability.WithCallIdentity(ctx, callIdentityForWait(ctx, wait))
 	shownAt := c.index.now().Add(credentialWaitShown)
-	confirmed := false
+	asked, confirmed := c.index.nextOrder(), false
 	for {
 		roots, err := c.index.admit(ctx, wait.ProjectID)
 		if err != nil {
@@ -322,7 +325,7 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 		if !confirmed {
 			// One comparison per call is enough: whatever it finds is read after
 			// the call began.
-			changed, err := c.index.confirmProject(ctx, wait.ProjectID, true)
+			changed, err := c.index.confirmProject(ctx, wait.ProjectID, asked, true)
 			if err != nil {
 				return err
 			}
@@ -691,6 +694,8 @@ func (i *credentialIndex) nextFullStepLocked(root *credentialRoot, cov repochang
 	oldestMS := max(root.pending.oldestAgeMS(now), root.credPending.oldestAgeMS(now))
 	root.full, root.fullReq = false, credentialFullRequest{}
 	clear(root.unconfirmed)
+	i.order++
+	root.fullBegan = i.order
 	epoch := repochange.CurrentEpochByKey(root.physicalKey)
 	credEpoch := repochange.CurrentCredentialEpochByKey(root.physicalKey)
 	discarded := root.pending.discardUpTo(epoch) + root.credPending.discardUpTo(credEpoch)

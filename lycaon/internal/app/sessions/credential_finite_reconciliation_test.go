@@ -40,6 +40,7 @@ func buildEightDirNestedCheckoutFixture(t *testing.T, root string) {
 		testutil.FailErr(t, "write checkout .env", os.WriteFile(filepath.Join(checkout, "deep", ".env"), []byte("TOKEN=checkout-"+name+"-initial-1111\n"), 0o600))
 	}
 	testutil.FailErr(t, "write status.md", os.WriteFile(filepath.Join(root, "status.md"), []byte("ready\n"), 0o600))
+	repochangetest.Settle(t, root)
 }
 
 // credentialRootCounters reads a root's completed full passes, committed and
