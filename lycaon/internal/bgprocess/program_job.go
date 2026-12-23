@@ -81,7 +81,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		Handle: handle, SessionID: sessionID, ProjectID: strings.TrimSpace(spec.ProjectID), RootSessionID: strings.TrimSpace(spec.RootSessionID),
 		running: true, continued: spec.Continued, mode: JobModeBackground, kind: processKindProgram,
 		processRuntimeState:     processRuntimeState{done: make(chan struct{}), cancelCause: cancel, onStop: spec.OnStop, startedAt: startedAt},
-		processIOState:          processIOState{buffer: NewRingBuffer(r.ringBufferBytes), originTool: strings.TrimSpace(spec.OriginTool), toolCallID: strings.TrimSpace(spec.ToolCallID)},
+		processIOState:          processIOState{buffer: r.Output.newBuffer(sessionID), originTool: strings.TrimSpace(spec.OriginTool), toolCallID: strings.TrimSpace(spec.ToolCallID)},
 		processConfinementState: processConfinementState{cwd: spec.Cwd},
 		Stages:                  []hostcmd.StageResult{{Command: spec.CommandLine}},
 	}
@@ -117,6 +117,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		settled, err := spec.Run(runCtx, stdout, stderr)
 		exitCode := settled.ExitCode
 		cancel(nil)
+		r.Output.finishOutput(context.WithoutCancel(ctx), proc)
 		r.jobs.mu.Lock()
 		proc.running, proc.hasExit, proc.exitCode = false, true, exitCode
 		proc.activityState = settled.ActivityState
