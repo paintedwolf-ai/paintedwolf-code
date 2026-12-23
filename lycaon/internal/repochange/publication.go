@@ -20,7 +20,7 @@ func logPublicationEvent(ctx context.Context, ev Event, pubSeq uint64, started t
 		"pub_seq", pubSeq,
 		"root_hash", observability.OpaqueRootHash(ev.ProjectDir),
 		"kind", eventKindName(ev.Kind),
-		"source", string(ev.Source),
+		"sources", ev.Sources(),
 		"producer_cause", string(ev.ProducerCause),
 		"debounce_collapsed", ev.DebounceCollapsed,
 		"epoch_boot_id", ev.EpochBootID,
