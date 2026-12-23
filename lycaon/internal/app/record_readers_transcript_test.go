@@ -85,6 +85,15 @@ func TestTranscriptRelationsAnswerThroughSQL(t *testing.T) {
 	if row := first(joined); row[0] != int64(2) {
 		t.Errorf("joined lines = %v, want 2", row)
 	}
+	for query, want := range map[string]string{
+		"line_no BETWEEN 2 AND 9": "second",
+		"instr(text, 'eco') > 0":  "second",
+		"line_no = 1":             "first",
+	} {
+		if row := first(`SELECT text FROM observation_lines WHERE handle_id = '` + handle + `' AND session_id = 'sess-coord' AND ` + query); row[0] != want {
+			t.Errorf("lines where %s = %v, want %q", query, row, want)
+		}
+	}
 	state := `SELECT state, stopped FROM held_calls WHERE held_id = '` + outcome.Handle + `'`
 	if row := first(state); row[0] != "running" || row[1] != int64(0) {
 		t.Errorf("running call = %v", row)

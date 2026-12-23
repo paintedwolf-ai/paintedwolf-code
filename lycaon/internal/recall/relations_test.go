@@ -282,6 +282,16 @@ func TestHiddenRootWithholdsBody(t *testing.T) {
 	if len(text) != 0 || row.Complete != 0 || row.Snippet != nil || strings.Contains(string(raw), "hidden") || strings.Contains(string(raw), "secret") {
 		t.Errorf("a partly hidden result gave %s with lines %q", raw, text)
 	}
+	// Seen from the other folder alone, the result is not listed at all.
+	other := recordrelations.Topology{SessionID: coordinatorSession, VisibleRoots: map[string]bool{"hidden": true}}
+	rows, _, err := tr.bind(other).ReadRows(t.Context(), recordrelations.Observations, recordrelations.Request{Equal: map[string]any{}})
+	testutil.FailErr(t, "read from the other folder", err)
+	if seen := (recordrelations.Reach{Topology: other}).FilterReadRows(recordrelations.Observations, rows, ""); len(seen) != 0 {
+		t.Errorf("the other folder lists %v", seen)
+	}
+	if _, text = read(map[string]bool{"hidden": true}); len(text) != 0 {
+		t.Errorf("the other folder reads %q", text)
+	}
 	// Control: with both roots visible the same read returns the text.
 	if row, text = read(map[string]bool{"shown": true, "hidden": true}); len(text) != 1 || row.Complete != 1 {
 		t.Errorf("control: a visible result gave %+v with lines %q", row, text)
@@ -600,6 +610,53 @@ func TestMessagesMatchHistory(t *testing.T) {
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("parts of message %d = %q, history record %q", i, got, want)
+		}
+	}
+}
+
+// observations and observation_lines hold what recall answers for each handle.
+func TestObservationsMatchRecall(t *testing.T) {
+	tr := newTranscript(t)
+	tr.deliver(t, coordinatorSession, "read", `{"path":"notes.txt","offset":4,"end_line":5,"content":"fourth\nfifth"}`)
+	tr.deliver(t, coordinatorSession, "command", "built\n\nin 3 seconds")
+	tr.deliver(t, workerSession, "fetch_url", "https://example.com/a says needle")
+	tr.deliver(t, workerSession, "git_log", "commit needle")
+	rows := tr.observations(t, nil)
+	if len(rows) != 4 {
+		t.Fatalf("observations = %v, want four", rows)
+	}
+	for key, row := range rows {
+		result := tr.answer(t, coordinator(), "handle:"+row.HandleId, recall.WidenDefault)
+		i := slices.IndexFunc(result.Hits, func(hit recall.Hit) bool { return hit.SessionID == row.SessionId && hit.Handle == row.HandleId })
+		if i < 0 {
+			t.Errorf("recall has no %s: %+v", key, result)
+			continue
+		}
+		hit := result.Hits[i]
+		type fields struct {
+			kind, tool, path, url, agent, trust string
+			line, end                           int64
+			untrusted                           bool
+		}
+		number := func(n *int64) int64 {
+			if n == nil {
+				return 0
+			}
+			return *n
+		}
+		got := fields{row.Kind, row.Tool, deref(row.Path), deref(row.Url), deref(row.AgentType), deref(row.Trust), number(row.Line), number(row.EndLine), row.Untrusted != 0}
+		want := fields{hit.Kind, hit.Tool, hit.Path, hit.URL, hit.AgentType, hit.Trust, int64(hit.Line), int64(hit.EndLine), hit.Untrusted}
+		if got != want {
+			t.Errorf("%s = %+v, recall %+v", key, got, want)
+		}
+		lines, _, err := tr.readers.ObservationLines(t.Context(), recordrelations.Request{Equal: map[string]any{"handle_id": row.HandleId, "session_id": row.SessionId}})
+		testutil.FailErr(t, "read lines of "+key, err)
+		var text []string
+		for _, line := range lines {
+			text = append(text, line.Text)
+		}
+		if strings.Join(text, "\n") != strings.Join(hit.Body, "\n") {
+			t.Errorf("%s reads %q, recall %q", key, text, hit.Body)
 		}
 	}
 }
