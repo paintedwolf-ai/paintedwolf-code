@@ -34,6 +34,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 			go func() {
 				<-ending.done
 				ending.releaseNotices()
+				tools.ReleaseFires(run.tc.Effects.Out.TakeShownFires())
 			}()
 		}
 		return "", err

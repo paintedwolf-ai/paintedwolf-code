@@ -56,6 +56,9 @@ func truncateMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, sessionID, 
 	}); err != nil {
 		return 0, nil, nil, err
 	}
+	if err := db.ReopenShownFiresTx(ctx, tx, sessionID, anchorOrd); err != nil {
+		return 0, nil, nil, err
+	}
 	removed, err := qtx.DeleteSessionEntriesFromOrd(ctx, db.DeleteSessionEntriesFromOrdParams{SessionID: sessionID, Ord: anchorOrd})
 	if err != nil {
 		return 0, nil, nil, err

@@ -2637,23 +2637,18 @@ type WatchProjectSequences struct {
 }
 
 type WatchQueryDeliveries struct {
-	ID                    int64  `json:"id"`
-	PresentationID        string `json:"presentation_id"`
-	WatchID               string `json:"watch_id"`
-	Handle                string `json:"handle"`
-	SessionID             string `json:"session_id"`
-	OwnerID               string `json:"owner_id"`
-	VisibilityFingerprint string `json:"visibility_fingerprint"`
-	EnvelopeJson          string `json:"envelope_json"`
-	Claimed               int64  `json:"claimed"`
-	CreatedAt             string `json:"created_at"`
-}
-
-type WatchQueryPendingDeliveries struct {
-	PresentationID string `json:"presentation_id"`
-	WatchID        string `json:"watch_id"`
-	EnvelopeJson   string `json:"envelope_json"`
-	CreatedAt      string `json:"created_at"`
+	ID                    int64          `json:"id"`
+	PresentationID        string         `json:"presentation_id"`
+	WatchID               string         `json:"watch_id"`
+	Handle                string         `json:"handle"`
+	SessionID             string         `json:"session_id"`
+	OwnerID               string         `json:"owner_id"`
+	VisibilityFingerprint string         `json:"visibility_fingerprint"`
+	EnvelopeJson          string         `json:"envelope_json"`
+	CreatedAt             string         `json:"created_at"`
+	OfferedAt             sql.NullString `json:"offered_at"`
+	ShownAt               sql.NullString `json:"shown_at"`
+	ShownRef              sql.NullString `json:"shown_ref"`
 }
 
 type WatchQueryRetainedBodies struct {

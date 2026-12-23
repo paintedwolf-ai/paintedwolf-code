@@ -36,6 +36,8 @@ type fixedTestClock struct{ now time.Time }
 
 func (c *fixedTestClock) Now() time.Time { return c.now }
 
+func (c *fixedTestClock) Mono() time.Duration { return time.Duration(c.now.UnixNano()) }
+
 type watchAPITestEnv struct {
 	srv         *Server
 	watches     *watch.Store

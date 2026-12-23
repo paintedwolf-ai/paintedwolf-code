@@ -92,11 +92,11 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 		},
 	}
 
+	retained := NewSQLRetainedBodyStore(database, nil, nil)
 	var delivered []DeliveryEnvelope
-	arbiter := NewSQLDeliveryArbiter(database, func(env DeliveryEnvelope) {
+	arbiter := NewSQLDeliveryArbiter(database, retained, func(env DeliveryEnvelope) {
 		delivered = append(delivered, env)
 	})
-	retained := NewSQLRetainedBodyStore(database, nil, nil)
 	store := NewSQLStoreWithRetained(database, retained)
 
 	route := RouteContext{
@@ -191,9 +191,9 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 	if delivered[1].PresentationID == firstPresID {
 		t.Fatalf("presentation ID collided across restart: %s", firstPresID)
 	}
-	count, err := arbiter.DeliveredCount(ctx, "sub-recur")
-	if err != nil || count != 2 {
-		t.Fatalf("DeliveredCount = (%d, %v), want (2, nil)", count, err)
+	var offered int
+	if err := database.QueryRowContext(ctx, `SELECT count(*) FROM watch_query_deliveries WHERE watch_id = 'sub-recur' AND offered_at IS NOT NULL`).Scan(&offered); err != nil || offered != 2 {
+		t.Fatalf("offered fires = (%d, %v), want (2, nil)", offered, err)
 	}
 
 	// Retrying the exact same occurrence with the same PresentationID is a no-op.
@@ -564,7 +564,7 @@ func TestParkedDrainReauthorizesRetainsOnFailureAndSettlesTerminalWork(t *testin
 	var liveErr error
 	var failDelivery atomic.Bool
 	var delivered []DeliveryEnvelope
-	arbiter := NewSQLDeliveryArbiter(database, func(env DeliveryEnvelope) {
+	arbiter := NewSQLDeliveryArbiter(database, retained, func(env DeliveryEnvelope) {
 		delivered = append(delivered, env)
 	})
 	eval := &mockEvaluator{
@@ -641,6 +641,9 @@ func TestParkedDrainReauthorizesRetainsOnFailureAndSettlesTerminalWork(t *testin
 		RetrievalHandle: retEntry.Handle, VisibilityFingerprint: route.VisibilityFingerprint,
 		RecipientSessionID: route.SessionID, RecipientOwnerID: route.OwnerID,
 		PresentationID: "pres-park-1", Complete: true,
+	}
+	if _, err := database.ExecContext(ctx, `INSERT INTO watch_query_deliveries (presentation_id, watch_id, handle, envelope_json, created_at) VALUES ('pres-park-1', 'w-park', 'w_park', '{}', '')`); err != nil {
+		t.Fatal(err)
 	}
 	if err := eng.emitOrPark(ctx, sub, env); err != nil {
 		t.Fatalf("emitOrPark failed: %v", err)

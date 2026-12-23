@@ -97,12 +97,6 @@ CREATE TABLE watch_query_retrievals (
     expires_at TEXT NOT NULL,
     consumed INTEGER NOT NULL DEFAULT 0 CHECK (consumed IN (0, 1))
 ) STRICT, WITHOUT ROWID;
-CREATE TABLE watch_query_pending_deliveries (
-    presentation_id TEXT PRIMARY KEY CHECK (presentation_id != ''),
-    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
-    envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
-    created_at TEXT NOT NULL
-) STRICT, WITHOUT ROWID;
 CREATE TABLE watch_query_retained_bodies (
     handle TEXT PRIMARY KEY CHECK (handle != ''),
     watch_id TEXT NOT NULL CHECK (watch_id != ''),
@@ -119,8 +113,8 @@ CREATE TABLE watch_query_deliveries (
     owner_id TEXT NOT NULL DEFAULT '',
     visibility_fingerprint TEXT NOT NULL DEFAULT '',
     envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
-    claimed INTEGER NOT NULL DEFAULT 0 CHECK (claimed IN (0, 1)),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    offered_at TEXT, shown_at TEXT, shown_ref TEXT
 ) STRICT;`)
 	if err != nil {
 		t.Fatalf("create tables: %v", err)
@@ -311,8 +305,9 @@ func TestDurableRestartRecoveryLostHintsAndPresentationBoundary(t *testing.T) {
 		t.Fatalf("simulate uncommitted presentation: %v", err)
 	}
 	_, err = database.ExecContext(t.Context(), `
-INSERT INTO watch_query_pending_deliveries (presentation_id, watch_id, envelope_json, created_at)
-VALUES (?1, 'w-dur', ?2, ?3)`,
+INSERT INTO watch_query_deliveries (presentation_id, watch_id, handle, envelope_json, created_at)
+VALUES (?1, 'w-dur', 'watch#dur', ?2, ?3)
+ON CONFLICT(presentation_id) DO UPDATE SET envelope_json = excluded.envelope_json, offered_at = NULL`,
 		del1[0].PresentationID,
 		`{"handle":"watch#dur","watch_id":"w-dur","mode":"occurrence","reason":"occurrences","visibility_fingerprint":"`+route.VisibilityFingerprint+`","presentation_id":"`+del1[0].PresentationID+`","presentation_class":"reference","retrieval_handle":"`+rh+`","complete":true}`,
 		clk.Now().Format(time.RFC3339Nano),

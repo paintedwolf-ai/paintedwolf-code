@@ -101,17 +101,14 @@ CREATE TABLE watch_query_retrievals (
     persistable INTEGER NOT NULL, boot_id TEXT NOT NULL, rows_json TEXT NOT NULL DEFAULT '[]',
     pinned_count INTEGER NOT NULL DEFAULT 0, expires_at TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE watch_query_pending_deliveries (
-    presentation_id TEXT PRIMARY KEY, watch_id TEXT NOT NULL, envelope_json TEXT NOT NULL, created_at TEXT NOT NULL
-);
 CREATE TABLE watch_query_retained_bodies (
     handle TEXT PRIMARY KEY, watch_id TEXT NOT NULL, body_json TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE watch_query_deliveries (
     id INTEGER PRIMARY KEY AUTOINCREMENT, presentation_id TEXT NOT NULL UNIQUE, watch_id TEXT NOT NULL,
     handle TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '', owner_id TEXT NOT NULL DEFAULT '',
-    visibility_fingerprint TEXT NOT NULL DEFAULT '', envelope_json TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
+    visibility_fingerprint TEXT NOT NULL DEFAULT '', envelope_json TEXT NOT NULL, created_at TEXT NOT NULL,
+    offered_at TEXT, shown_at TEXT, shown_ref TEXT
 );
 CREATE TABLE watch_wake_work (
     id INTEGER PRIMARY KEY AUTOINCREMENT, store TEXT NOT NULL, table_name TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -150,7 +147,7 @@ func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EngineWatch
 	eval := &stubWatchEval{snap: snap}
 	retained := queryengine.NewSQLRetainedBodyStore(database, nil, nil)
 	store := queryengine.NewSQLStoreWithRetained(database, retained)
-	arbiter := queryengine.NewSQLDeliveryArbiter(database, nil)
+	arbiter := queryengine.NewSQLDeliveryArbiter(database, retained, nil)
 	eng := queryengine.NewEngine(queryengine.Config{
 		BootID:        "boot-cmd",
 		Catalog:       cat,

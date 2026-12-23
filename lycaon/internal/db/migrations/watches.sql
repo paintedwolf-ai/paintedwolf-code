@@ -371,15 +371,6 @@ CREATE TABLE IF NOT EXISTS watch_query_retrievals (
 
 CREATE INDEX IF NOT EXISTS idx_watch_query_retrievals_watch ON watch_query_retrievals(watch_id, consumed);
 
-CREATE TABLE IF NOT EXISTS watch_query_pending_deliveries (
-    presentation_id TEXT PRIMARY KEY CHECK (presentation_id != ''),
-    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
-    envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
-    created_at TEXT NOT NULL
-) STRICT, WITHOUT ROWID;
-
-CREATE INDEX IF NOT EXISTS idx_watch_query_pending_deliveries_watch ON watch_query_pending_deliveries(watch_id);
-
 CREATE TABLE IF NOT EXISTS watch_query_retained_bodies (
     handle TEXT PRIMARY KEY CHECK (handle != ''),
     watch_id TEXT NOT NULL CHECK (watch_id != ''),
@@ -393,14 +384,22 @@ CREATE INDEX IF NOT EXISTS idx_watch_query_retained_bodies_watch ON watch_query_
 CREATE TABLE IF NOT EXISTS watch_query_deliveries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     presentation_id TEXT NOT NULL UNIQUE CHECK (presentation_id != ''),
-    watch_id TEXT NOT NULL CHECK (watch_id != ''),
+    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
     handle TEXT NOT NULL CHECK (handle != ''),
     session_id TEXT NOT NULL DEFAULT '',
     owner_id TEXT NOT NULL DEFAULT '',
     visibility_fingerprint TEXT NOT NULL DEFAULT '',
     envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
-    claimed INTEGER NOT NULL DEFAULT 0 CHECK (claimed IN (0, 1)),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- Null while the engine holds it back, for example at the pin limit.
+    offered_at TEXT,
+    -- Set with the message that shows it, in the same transaction.
+    shown_at TEXT,
+    shown_ref TEXT,
+    CHECK ((shown_at IS NULL) = (shown_ref IS NULL)),
+    CHECK (shown_at IS NULL OR offered_at IS NOT NULL)
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_handle ON watch_query_deliveries(handle, claimed, id);
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_open ON watch_query_deliveries(handle, id) WHERE shown_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_watch ON watch_query_deliveries(watch_id);
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_shown_ref ON watch_query_deliveries(session_id, shown_ref) WHERE shown_ref IS NOT NULL;

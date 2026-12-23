@@ -14,16 +14,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Pending effects wait for the original result when the program ends first.
+// Pending effects wait for the original result when the program ends first. A
+// job that the program left running reports after the program.
 type pendingProgramEffects struct {
 	mu   sync.Mutex
-	held map[string]map[string]tools.ProgramEffects
+	held map[string]map[string][]tools.ProgramEffects
 }
 
 // AppendProgramEffects adds a detached program's later file edits to the
 // stored result of the call that started it, and publishes the changed row.
 func (m *Service) AppendProgramEffects(ctx context.Context, sessionID, toolCallID string, late tools.ProgramEffects) {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || (len(late.FileEdits) == 0 && late.Omitted == 0 && late.OmittedEdits.Len() == 0 && late.Observation == nil && late.SourceContext == nil) {
+	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || late.Empty() {
+		tools.ReleaseFires(late.ShownFires)
 		return
 	}
 	// The lookup and the hold are one step, so a row stored meanwhile finds the hold.
@@ -33,22 +35,27 @@ func (m *Service) AppendProgramEffects(ctx context.Context, sessionID, toolCallI
 		m.programEffects.hold(sessionID, toolCallID, late)
 	}
 	m.programEffects.mu.Unlock()
+	if errors.Is(err, store.ErrMessageNotFound) {
+		return
+	}
 	if err == nil {
 		err = m.applyProgramEffects(ctx, sessionID, messageID, late)
 	}
-	if err != nil && !errors.Is(err, store.ErrMessageNotFound) {
+	tools.ReleaseFires(late.ShownFires)
+	if err != nil {
 		slog.WarnContext(ctx, "program effects not recorded", "session_id", sessionID, "tool_call_id", toolCallID, "error", err)
 	}
 }
 
 func (p *pendingProgramEffects) hold(sessionID, toolCallID string, late tools.ProgramEffects) {
 	if p.held == nil {
-		p.held = make(map[string]map[string]tools.ProgramEffects)
+		p.held = make(map[string]map[string][]tools.ProgramEffects)
 	}
 	if p.held[sessionID] == nil {
-		p.held[sessionID] = make(map[string]tools.ProgramEffects)
+		p.held[sessionID] = make(map[string][]tools.ProgramEffects)
 	}
-	p.held[sessionID][toolCallID] = late
+	held := append(p.held[sessionID][toolCallID], late)
+	p.held[sessionID][toolCallID] = held
 }
 
 // A person's next message releases effects for a result that never arrived.
@@ -62,16 +69,21 @@ func (m *Service) applyHeldProgramEffects(ctx context.Context, sessionID string,
 	if held := m.programEffects.held[sessionID]; len(held) > 0 {
 		for _, msg := range stored {
 			if msg.Role == api.MessageRoleUser && msg.Visibility != api.MessageVisibilityInternal {
+				for _, waiting := range held {
+					for _, late := range waiting {
+						tools.ReleaseFires(late.ShownFires)
+					}
+				}
 				clear(held)
 				break
 			}
 			if msg.ToolResult == nil {
 				continue
 			}
-			if late, ok := held[msg.ToolResult.ToolCallID]; ok {
-				delete(held, msg.ToolResult.ToolCallID)
+			for _, late := range held[msg.ToolResult.ToolCallID] {
 				apply = append(apply, ready{messageID: msg.ID, late: late})
 			}
+			delete(held, msg.ToolResult.ToolCallID)
 		}
 		if len(held) == 0 {
 			delete(m.programEffects.held, sessionID)
@@ -82,6 +94,7 @@ func (m *Service) applyHeldProgramEffects(ctx context.Context, sessionID string,
 		if err := m.applyProgramEffects(ctx, sessionID, item.messageID, item.late); err != nil {
 			slog.WarnContext(ctx, "held program effects not recorded", "session_id", sessionID, "message_id", item.messageID, "error", err)
 		}
+		tools.ReleaseFires(item.late.ShownFires)
 	}
 }
 
@@ -113,6 +126,9 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 		result.CardFacts = append(result.CardFacts, *late.Observation)
 	}
 	message.ToolResult = &result
+	for _, fire := range late.ShownFires {
+		message.ShownFires = append(message.ShownFires, fire.ID)
+	}
 	if late.SourceContext != nil {
 		merged := sourceref.Merge(message.SourceContext, late.SourceContext)
 		if message.SourceContext != nil {

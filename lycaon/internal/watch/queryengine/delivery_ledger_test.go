@@ -1,0 +1,209 @@
+package queryengine
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/sqlshape"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// fireFixture is a session with one repeating subscription over a database
+// that outlives its engines.
+type fireFixture struct {
+	sessions *store.Repositories
+	route    RouteContext
+	revision int64
+	rows     []Row
+
+	engine  *Engine
+	arbiter *SQLDeliveryArbiter
+	// down makes the arbiter refuse, as a host that stops before it offers.
+	down bool
+}
+
+func (f *fireFixture) Present(ctx context.Context, id string, env DeliveryEnvelope) error {
+	if f.down {
+		return errors.New("host stopped")
+	}
+	return f.arbiter.Present(ctx, id, env)
+}
+
+func newFireFixture(t *testing.T) *fireFixture {
+	t.Helper()
+	sessions := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	f := &fireFixture{sessions: sessions, revision: 1, route: RouteContext{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID, OwnerID: "owner", Role: "coordinator", VisibilityFingerprint: "wide",
+	}}
+	f.start(t)
+	_, refusal, err := f.engine.Register(t.Context(), RegisterInput{
+		WatchID: "watch", Handle: "w_watch", Class: ClassAgent, Route: f.route, Repeat: true,
+		Request: sqlshape.AnalyzeRequest{Database: "$db/records.db", SQL: "SELECT id, status FROM scan_findings", Mode: sqlshape.ModeSatisfied},
+	})
+	if err != nil || refusal != nil {
+		t.Fatalf("register: refusal %v, error %v", refusal, err)
+	}
+	return f
+}
+
+// start replaces the engine and the arbiter, as a restarted host does.
+func (f *fireFixture) start(t *testing.T) {
+	t.Helper()
+	database := f.sessions.DB()
+	retained := NewSQLRetainedBodyStore(database, nil, nil)
+	position := func() PositionVector {
+		return PositionVector{Entries: map[StoreKey]int64{{Database: "$db/records.db", Store: "main", Table: "scan_findings"}: f.revision}}
+	}
+	f.arbiter = NewSQLDeliveryArbiter(database, retained, nil)
+	f.engine = NewEngine(Config{
+		Catalog: sq97TestCatalog(), KeyProvider: sq97TestKey(), RetainedStore: retained, Arbiter: f,
+		Store: NewSQLStoreWithRetained(database, retained),
+		Evaluator: &mockEvaluator{
+			validateOK: true,
+			authFn: func(RouteContext, sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
+				return sqlshape.AuthorizerFacts{Compiled: true, Reads: []sqlshape.AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}}
+			},
+			wmFn: func(context.Context, *sql.Tx, RouteContext, *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
+				return position(), OccurrenceWatermark{}, nil
+			},
+			evalFn: func(RouteContext, *Subscription) (EvalSnapshot, error) {
+				return EvalSnapshot{Columns: []string{"id", "status"}, Rows: slices.Clone(f.rows), Complete: true, Position: position()}, nil
+			},
+		},
+	})
+	_, err := f.engine.RestoreFromStore(t.Context())
+	testutil.FailErr(t, "restore subscriptions", err)
+}
+
+// fire makes the subscription fire for one row.
+func (f *fireFixture) fire(t *testing.T, id string, persistable bool) {
+	t.Helper()
+	for _, rows := range [][]Row{nil, {{Values: []sqlshape.ParamValue{sqlshape.TextParam(id), sqlshape.TextParam("open")}, Persistable: persistable}}} {
+		f.rows = rows
+		f.revision++
+		f.engine.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}, Revision: f.revision})
+		f.engine.StepScheduler(t.Context())
+	}
+}
+
+// reserve returns the next fire and the ID of its row, or "" without one.
+func (f *fireFixture) reserve(t *testing.T, visibility string) (Fire, string) {
+	t.Helper()
+	route := f.route
+	route.VisibilityFingerprint = visibility
+	fire, ok, err := f.arbiter.Reserve(t.Context(), "w_watch", route)
+	testutil.FailErr(t, "reserve", err)
+	if !ok {
+		return Fire{}, ""
+	}
+	if len(fire.Envelope.Rows) != 1 {
+		t.Fatalf("fire has %d rows", len(fire.Envelope.Rows))
+	}
+	return fire, fire.Envelope.Rows[0].Values[0].Text
+}
+
+func (f *fireFixture) storeResult(t *testing.T, fires ...string) {
+	t.Helper()
+	testutil.FailErr(t, "store result", f.sessions.Transcript.AppendMessages(t.Context(), f.route.SessionID,
+		api.Message{ID: "question", Role: api.MessageRoleUser, Content: "go"},
+		api.Message{ID: "result", Role: api.MessageRoleTool, Content: "{}", ShownFires: fires}))
+}
+
+// A host can stop after any step. The fire waits for the next wait until a
+// stored message shows it, and a rewind of that message makes it wait again.
+func TestAFireWaitsUntilAStoredMessageShowsIt(t *testing.T) {
+	for _, stop := range []string{"recorded", "offered", "reserved", "stored", "rewound"} {
+		t.Run(stop, func(t *testing.T) {
+			f := newFireFixture(t)
+			f.down = stop == "recorded"
+			f.fire(t, "f1", true)
+			if stop != "recorded" && stop != "offered" {
+				fire, id := f.reserve(t, "wide")
+				if id != "f1" {
+					t.Fatalf("reserved %q", id)
+				}
+				if stop != "reserved" {
+					f.storeResult(t, fire.ID)
+				}
+			}
+			if stop == "rewound" {
+				rewind := store.RewindOperation{ID: "rewind", SessionID: f.route.SessionID, AnchorMessageID: "question", InputDigest: "test"}
+				testutil.FailErr(t, "prepare rewind", f.sessions.Rewind.PrepareRewind(t.Context(), rewind))
+				testutil.FailErr(t, "apply rewind files", f.sessions.Rewind.SetRewindPhase(t.Context(), rewind.ID, "files_applied", ""))
+				_, err := f.sessions.Rewind.CommitRewind(t.Context(), rewind.ID, rewind.SessionID, rewind.AnchorMessageID, api.RewindSessionResponse{})
+				testutil.FailErr(t, "commit rewind", err)
+			}
+			f.down = false
+			f.start(t)
+			want := "f1"
+			if stop == "stored" {
+				want = ""
+			}
+			if _, got := f.reserve(t, "wide"); got != want {
+				t.Fatalf("after a stop at %q the next wait gets %q, want %q", stop, got, want)
+			}
+		})
+	}
+}
+
+// Two waits never hold the same fire, and one released is the next to go.
+func TestAReservedFireBelongsToOneWait(t *testing.T) {
+	f := newFireFixture(t)
+	f.fire(t, "f1", true)
+	f.fire(t, "f2", true)
+	first, id := f.reserve(t, "wide")
+	_, other := f.reserve(t, "wide")
+	if id != "f1" || other != "f2" {
+		t.Fatalf("two waits hold %q and %q", id, other)
+	}
+	offers, stop := f.arbiter.RegisterWaiter("w_watch")
+	defer stop()
+	first.Release()
+	select {
+	case <-offers:
+	default:
+		t.Fatal("a released fire woke no wait")
+	}
+	if _, id := f.reserve(t, "wide"); id != "f1" {
+		t.Fatalf("the next wait gets %q", id)
+	}
+}
+
+// A narrower reader is refused without using the fire up.
+func TestAFireOutlivesARefusedReader(t *testing.T) {
+	f := newFireFixture(t)
+	f.fire(t, "f1", true)
+	narrow := f.route
+	narrow.VisibilityFingerprint = "narrow"
+	if _, ok, err := f.arbiter.Reserve(t.Context(), "w_watch", narrow); ok || !errors.Is(err, ErrAuthorityUnavailable) {
+		t.Fatalf("a narrower reader gets %v, %v", ok, err)
+	}
+	if _, id := f.reserve(t, "wide"); id != "f1" {
+		t.Fatalf("after the refusal the reader it was made for gets %q", id)
+	}
+}
+
+// Rows that may not be stored reach a wait of the same host and no table.
+func TestAFireStoresNoWithheldRow(t *testing.T) {
+	f := newFireFixture(t)
+	f.fire(t, "only-in-memory", false)
+	var stored string
+	testutil.FailErr(t, "read fire", f.sessions.DB().QueryRowContext(t.Context(),
+		`SELECT envelope_json || (SELECT coalesce(group_concat(body_json), '') FROM watch_query_retained_bodies) FROM watch_query_deliveries`).Scan(&stored))
+	if strings.Contains(stored, "only-in-memory") {
+		t.Fatalf("stored %s", stored)
+	}
+	if _, id := f.reserve(t, "wide"); id != "only-in-memory" {
+		t.Fatalf("the wait gets %q", id)
+	}
+}

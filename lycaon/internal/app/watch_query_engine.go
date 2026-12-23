@@ -47,7 +47,7 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	}
 	retained := queryengine.NewSQLRetainedBodyStoreStrict(b.storage.Database, nil, screenFn)
 	store := queryengine.NewSQLStoreWithRetained(b.storage.Database, retained)
-	arbiter := queryengine.NewSQLDeliveryArbiter(b.storage.Database, nil)
+	arbiter := queryengine.NewSQLDeliveryArbiter(b.storage.Database, retained, nil)
 
 	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
 		hostDB:      b.storage.Database,
@@ -82,6 +82,7 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 				},
 				RecordsDB:   tc.Host.Databases != nil,
 				Destination: "session_wake",
+				Shown:       tc.Effects.Out.AddShownFire,
 			}
 		})
 		b.execution.Host.Commands.SetProgramMaxSleep(func(_ context.Context, _ string) time.Duration {

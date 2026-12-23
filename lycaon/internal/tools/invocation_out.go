@@ -163,6 +163,8 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
 		o.CommandStarted = o.CommandStarted || child.CommandStarted
+		o.ShownFires = append(o.ShownFires, child.ShownFires...)
+		child.ShownFires = nil
 		if child.CommandDeliveryReject != nil {
 			o.CommandDeliveryReject = child.CommandDeliveryReject
 		}
@@ -192,6 +194,41 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	if o.planItemCompleted.Swap(false) {
 		taken.MarkPlanItemCompleted()
 	}
+	return taken
+}
+
+// ShownFire is a subscription fire a result shows. Release ends its reservation
+// once the result is stored or will not be.
+type ShownFire struct {
+	ID      string
+	Release func()
+}
+
+// ReleaseFires ends the reservations of fires.
+func ReleaseFires(fires []ShownFire) {
+	for _, fire := range fires {
+		if fire.Release != nil {
+			fire.Release()
+		}
+	}
+}
+
+// AddShownFire records that the result shows a subscription's fire. Storing the
+// result closes the fire.
+func (o *ToolInvocationOut) AddShownFire(fire ShownFire) {
+	o.WithLock(func(o *ToolInvocationOut) { o.ShownFires = append(o.ShownFires, fire) })
+}
+
+// TakeShownFires drains the fires recorded so far. TakeCommitted leaves them:
+// a result that says only that the program still runs shows none.
+func (o *ToolInvocationOut) TakeShownFires() []ShownFire {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	taken := o.ShownFires
+	o.ShownFires = nil
 	return taken
 }
 

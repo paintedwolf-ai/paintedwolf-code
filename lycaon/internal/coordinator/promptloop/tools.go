@@ -43,27 +43,29 @@ type toolCaptures struct {
 	programProgressPublished bool
 	planItemCompleted        bool
 	sourceContext            *api.SourceContext
-	overlayPromotion         *api.OverlayPromotion
-	ownerRef                 string
-	fileEdits                []api.FileEditSnapshot
-	fileEditsOmitted         int
-	visual                   *tools.VisualCapture
-	externalAccess           *api.ExternalAccess
-	displaySubject           string
-	skill                    *api.SkillActivation
-	process                  *api.ToolProcessHandle
-	verdict                  *api.VerdictOutcome
-	commandProgram           *api.CommandProgramReceipt
-	pythonReceiptID          string
-	commandStarted           bool
-	sourceDeliveries         []tools.SourceDeliveryTag
-	sourceRun                *tools.SourceRunCapture
-	listener                 *api.LoopbackListenerFact
-	cardFacts                []api.ActionFact
-	dispatch                 *api.WorkerDispatch
-	instruction              *api.WorkerInstructReceipt
-	workerReport             *api.WorkerReportAcceptance
-	completion               *api.ToolCompletion
+	// shownFires lists the subscription fires the output shows.
+	shownFires       []string
+	overlayPromotion *api.OverlayPromotion
+	ownerRef         string
+	fileEdits        []api.FileEditSnapshot
+	fileEditsOmitted int
+	visual           *tools.VisualCapture
+	externalAccess   *api.ExternalAccess
+	displaySubject   string
+	skill            *api.SkillActivation
+	process          *api.ToolProcessHandle
+	verdict          *api.VerdictOutcome
+	commandProgram   *api.CommandProgramReceipt
+	pythonReceiptID  string
+	commandStarted   bool
+	sourceDeliveries []tools.SourceDeliveryTag
+	sourceRun        *tools.SourceRunCapture
+	listener         *api.LoopbackListenerFact
+	cardFacts        []api.ActionFact
+	dispatch         *api.WorkerDispatch
+	instruction      *api.WorkerInstructReceipt
+	workerReport     *api.WorkerReportAcceptance
+	completion       *api.ToolCompletion
 	// retrievedFrom is the handler-observed retrieval host.
 	retrievedFrom string
 	// sourceReads is the project text the handler returned.
@@ -263,7 +265,9 @@ func (l *toolInvocations) executeToolCall(
 		ToolCallID:      tc.ID,
 		ProjectDir:      toolCtx.ActiveRootPath(),
 	})
-	toolCtx.Effects.Out = &tools.ToolInvocationOut{}
+	if toolCtx.Effects.Out == nil {
+		toolCtx.Effects.Out = &tools.ToolInvocationOut{}
+	}
 	toolCtx.Effects.ArgsTruncated = tc.ArgsTruncated
 	toolCtx.Effects.ArgsMalformed = tc.ArgsMalformed
 	toolCtx.Identity.ToolCallID = tc.ID
@@ -394,6 +398,8 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		})
 	}()
 	if run.runErr != nil {
+		// A failed call shows an error, not what its program printed.
+		captures.shownFires = nil
 		content := run.runErr.Error()
 		if trimmed := strings.TrimSpace(run.output); trimmed != "" {
 			content = trimmed + "\n" + content
@@ -443,7 +449,12 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 	if out == nil {
 		return toolCaptures{}
 	}
+	var shownFires []string
+	for _, fire := range out.ShownFires {
+		shownFires = append(shownFires, fire.ID)
+	}
 	return toolCaptures{
+		shownFires:               shownFires,
 		programRefusal:           out.ProgramRefusal,
 		programProgressPublished: out.ProgramProgressPublished(),
 		planItemCompleted:        out.PlanItemCompleted(),
