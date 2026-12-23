@@ -10,7 +10,7 @@ when: paintedwolf.rejection_code == "SCRATCH_EXPORT_PARENT_MISSING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: 'The folder in that path does not exist in @scratch.'
+message: 'The folder in that path does not exist in $scratch.'
 fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Create the folder first, or choose a path in a folder that exists.{% endif %}'
 x-paintedwolf-scenarios:
   - id: refused_before_the_tool_ran

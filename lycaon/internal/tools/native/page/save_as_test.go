@@ -129,7 +129,7 @@ func TestPageSnapshotSaveAsRealCaptureVisualCustodyReplayAndLateFailure(t *testi
 		Saved    scratchexport.SavedSummary `json:"saved"`
 	}
 	testutil.FailErr(t, "unmarshal page saved envelope", json.Unmarshal([]byte(rawOut), &env))
-	if env.ID != entry.ID || env.FinalURL != "https://app.example.test/dashboard" || env.Mime != "image/png" || env.Width != 1280 || env.Height != 720 || env.Saved.Path != "@scratch/page-snap.json" || !env.Saved.Complete {
+	if env.ID != entry.ID || env.FinalURL != "https://app.example.test/dashboard" || env.Mime != "image/png" || env.Width != 1280 || env.Height != 720 || env.Saved.Path != "$scratch/page-snap.json" || !env.Saved.Complete {
 		t.Fatalf("unexpected page_snapshot saved envelope: %+v", env)
 	}
 	savedRaw, err := os.ReadFile(filepath.Join(scratchDir, "page-snap.json"))

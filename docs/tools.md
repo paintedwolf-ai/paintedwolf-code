@@ -27,7 +27,8 @@ A tool name is agent-public vocabulary ([Compatibility](compatibility.md#agent-p
 One rule, keyed to the session's attached folders, resolves every path, so the model, approvals and receipts agree.
 
 - A bare relative path resolves in the session folder.
-- Structured path fields, citations, and worker results use `@label/path` (`@scratch`, `@output` host-owned) or host paths; `cwd` and Python `script` also accept `$name`.
+- Structured path fields, citations, and worker results use `@label/path` (`@output` host-owned) or host paths; `cwd` and Python `script` also accept `$name`.
+- Session scratch is written `$scratch/path` everywhere the host gives a path. Path fields, `save_as`, `cwd`, Python `script` and command source all accept it; path fields also read `@scratch`, which command source refuses.
 - Command source uses `$name` variables; direct Python uses `os.environ["name"]`. Both treat `@` as literal text.
 - Absolute paths are accepted; prompts never print them.
 

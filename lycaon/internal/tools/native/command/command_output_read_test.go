@@ -311,7 +311,7 @@ func TestCommandOutputSaveAsReadsTheJobOnce(t *testing.T) {
 		} `json:"saved"`
 	}
 	testutil.FailErr(t, "decode saved summary", json.Unmarshal([]byte(saved), &summary))
-	if summary.Saved.Path != "@scratch/out.json" || !summary.Saved.Complete {
+	if summary.Saved.Path != "$scratch/out.json" || !summary.Saved.Complete {
 		t.Fatalf("saved summary = %s", saved)
 	}
 	body, err := os.ReadFile(filepath.Join(scratchDir, "out.json"))
@@ -418,8 +418,8 @@ func TestCommandOutputSaveAsPreservesTruncationRefusalsExitAndReplays(t *testing
 		SandboxRefusals   []confine.SandboxRefusal   `json:"sandbox_refusals"`
 	}
 	testutil.FailErr(t, "decode command_output saved envelope", json.Unmarshal([]byte(raw), &env))
-	if env.Saved.Path != "@scratch/cmd-out.json" {
-		t.Fatalf("saved.path = %q, want @scratch/cmd-out.json", env.Saved.Path)
+	if env.Saved.Path != "$scratch/cmd-out.json" {
+		t.Fatalf("saved.path = %q, want $scratch/cmd-out.json", env.Saved.Path)
 	}
 	if !env.Saved.ProducerTruncated || env.Saved.Complete || !env.Truncated {
 		t.Fatalf("producer truncation lost in saved envelope: saved=%+v truncated=%v", env.Saved, env.Truncated)

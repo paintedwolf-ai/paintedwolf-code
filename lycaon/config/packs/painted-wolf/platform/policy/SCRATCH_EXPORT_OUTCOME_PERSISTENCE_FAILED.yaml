@@ -10,8 +10,8 @@ when: paintedwolf.rejection_code == "SCRATCH_EXPORT_OUTCOME_PERSISTENCE_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: 'The host cannot confirm that this result was or will be saved to @scratch.'
-fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Look for the file in @scratch before you call the tool again.{% endif %}'
+message: 'The host cannot confirm that this result was or will be saved to $scratch.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Look for the file in $scratch before you call the tool again.{% endif %}'
 x-paintedwolf-scenarios:
   - id: refused_before_the_tool_ran
     vars:

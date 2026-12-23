@@ -33,19 +33,19 @@ func TestSaveAsSafeDiagnosticsOmitPrivateHostRootSentinel(t *testing.T) {
 			name:    "wrapped destination exists",
 			rawDest: "sub/out.json",
 			err:     fmt.Errorf("%w: %w", scratchexport.ErrDestinationExists, wrappedFS),
-			want:    "@scratch/sub/out.json",
+			want:    "$scratch/sub/out.json",
 		},
 		{
 			name:    "invalid raw traversal with sentinel",
 			rawDest: "../host-root-sentinel-xyz/escape.json",
 			err:     fmt.Errorf("%w: %w", scratchexport.ErrInvalidDestination, wrappedFS),
-			want:    "@scratch/<invalid>",
+			want:    "$scratch/<invalid>",
 		},
 		{
 			name:    "unexpected wrapped os.PathError",
 			rawDest: privateSentinel + "/abs.json",
 			err:     wrappedFS,
-			want:    "@scratch/<invalid>",
+			want:    "$scratch/<invalid>",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,7 +89,7 @@ func TestSaveAsSafeDiagnosticsOmitPrivateHostRootSentinel(t *testing.T) {
 	if err := json.Unmarshal([]byte(attached), &env); err != nil {
 		t.Fatalf("unmarshal AttachExportFailure: %v", err)
 	}
-	if env.ExportError.Path != "@scratch/<invalid>" || !env.ExportError.OperationCompleted || env.ExportError.RerunOperation {
+	if env.ExportError.Path != "$scratch/<invalid>" || !env.ExportError.OperationCompleted || env.ExportError.RerunOperation {
 		t.Fatalf("unexpected AttachExportFailure payload: %+v", env.ExportError)
 	}
 }

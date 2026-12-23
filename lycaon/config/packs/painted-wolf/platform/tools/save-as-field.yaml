@@ -1,4 +1,4 @@
 # The save_as argument the host adds to a tool whose schema sets save_as: true.
 type: string
 minLength: 1
-description: Relative path in @scratch for a new file. The result is saved there and the reply holds only a summary of it.
+description: Relative path in $scratch for a new file. The result is saved there and the reply holds only a summary of it.

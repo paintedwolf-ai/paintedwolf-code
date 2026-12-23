@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -133,16 +134,13 @@ type SavedSummary struct {
 }
 
 // SummaryFromReceipt projects Receipt into the compact model-facing SavedSummary.
-// Path is the virtual @scratch/<rel> address, RelPath the literal path under
+// Path is the address every tool that takes a path accepts, RelPath the literal path under
 // $SCRATCH_DIR, and PythonPath the Python expression that opens the same file.
 func SummaryFromReceipt(r Receipt) SavedSummary {
 	rel := strings.TrimSpace(r.RelPath)
-	if rel == "" && strings.HasPrefix(r.SavedPath, scratchVirtualPrefix) {
-		rel = strings.TrimPrefix(r.SavedPath, scratchVirtualPrefix)
-	}
 	var pyPath string
 	if rel != "" {
-		if python, ok := toolreach.PythonPath(scratchVirtualPrefix + rel); ok {
+		if python, ok := toolreach.PythonPath(projectroot.ScratchAddress(rel)); ok {
 			pyPath = python.String()
 		}
 	}

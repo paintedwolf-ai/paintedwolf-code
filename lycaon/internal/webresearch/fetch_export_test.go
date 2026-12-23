@@ -176,7 +176,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		"save_as": "@scratch/full.txt",
 	}, baseCtx)
 	testutil.FailErr(t, "fetch_url full save_as", err)
-	if baseCtx.Effects.Out.SaveAsEffect == nil || baseCtx.Effects.Out.SaveAsEffect.NormalizedPath != "@scratch/full.txt" {
+	if baseCtx.Effects.Out.SaveAsEffect == nil || baseCtx.Effects.Out.SaveAsEffect.NormalizedPath != "$scratch/full.txt" {
 		t.Fatalf("expected normalized SaveAsEffect recorded on Effects.Out, got %+v", baseCtx.Effects.Out.SaveAsEffect)
 	}
 	if strings.Contains(rawOut, "line-of-extracted-document-content") {
@@ -186,7 +186,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		Saved scratchexport.SavedSummary `json:"saved"`
 	}
 	testutil.FailErr(t, "unmarshal saved envelope", json.Unmarshal([]byte(rawOut), &receiptEnv))
-	if receiptEnv.Saved.Path != "@scratch/full.txt" || receiptEnv.Saved.Format != scratchexport.FormatText || !receiptEnv.Saved.Complete {
+	if receiptEnv.Saved.Path != "$scratch/full.txt" || receiptEnv.Saved.Format != scratchexport.FormatText || !receiptEnv.Saved.Complete {
 		t.Fatalf("unexpected saved summary: %+v", receiptEnv.Saved)
 	}
 	if hits.Load() != 1 {

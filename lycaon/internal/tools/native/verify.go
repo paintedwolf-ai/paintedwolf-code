@@ -264,7 +264,7 @@ func UnsettledVerifyLifecycle(raw string, tc tools.ToolContext) (bool, string) {
 
 func attachPendingVerifySaveAs(raw, relDest, handle string) string {
 	pending := map[string]any{
-		"path":   "@scratch/" + strings.TrimPrefix(strings.TrimSpace(relDest), "@scratch/"),
+		"path":   scratchexport.SafeScratchDestDisplay(relDest),
 		"status": "pending",
 	}
 	if strings.TrimSpace(handle) != "" {

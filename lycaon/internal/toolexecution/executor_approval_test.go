@@ -825,16 +825,16 @@ func TestSaveAsNormalizedDestinationReachesRealApprovalGrantAuditAndConflicts(t 
 		t.Fatalf("real ApprovalGate never received ProposedAction")
 	}
 	seen := denyGate.seenActions[0]
-	if !slices.Contains(seen.Invocation.Files, "@scratch/sub/spec.txt") {
-		t.Fatalf("ApprovalGate ProposedAction.Invocation.Files = %v, want @scratch/sub/spec.txt", seen.Invocation.Files)
+	if !slices.Contains(seen.Invocation.Files, "$scratch/sub/spec.txt") {
+		t.Fatalf("ApprovalGate ProposedAction.Invocation.Files = %v, want $scratch/sub/spec.txt", seen.Invocation.Files)
 	}
 	if !slices.Contains(seen.Invocation.ResolvedFiles, wantAbs) {
 		t.Fatalf("ApprovalGate ProposedAction.Invocation.ResolvedFiles = %v, want %q", seen.Invocation.ResolvedFiles, wantAbs)
 	}
-	if !slices.Contains(seen.Invocation.NativePathTargets, hitl.NativePathTarget{Path: "@scratch/sub/spec.txt", Write: true}) {
-		t.Fatalf("ApprovalGate ProposedAction.Invocation.NativePathTargets = %+v, want write @scratch/sub/spec.txt", seen.Invocation.NativePathTargets)
+	if !slices.Contains(seen.Invocation.NativePathTargets, hitl.NativePathTarget{Path: "$scratch/sub/spec.txt", Write: true}) {
+		t.Fatalf("ApprovalGate ProposedAction.Invocation.NativePathTargets = %+v, want write $scratch/sub/spec.txt", seen.Invocation.NativePathTargets)
 	}
-	if len(denyAudit.denied) == 0 || !slices.Contains(denyAudit.denied[0].Files, "@scratch/sub/spec.txt") {
+	if len(denyAudit.denied) == 0 || !slices.Contains(denyAudit.denied[0].Files, "$scratch/sub/spec.txt") {
 		t.Fatalf("real authzledger.Recorder did not record normalized save_as destination on denial: %+v", denyAudit.denied)
 	}
 
@@ -864,9 +864,9 @@ func TestSaveAsNormalizedDestinationReachesRealApprovalGrantAuditAndConflicts(t 
 			t.Fatalf("CheckpointManager received nil ProposedAction")
 		}
 		pa := *mgr.request.ProposedAction
-		if !slices.Contains(pa.Invocation.Files, "@scratch/sub/spec.txt") ||
+		if !slices.Contains(pa.Invocation.Files, "$scratch/sub/spec.txt") ||
 			!slices.Contains(pa.Invocation.ResolvedFiles, wantAbs) ||
-			!slices.Contains(pa.Invocation.NativePathTargets, hitl.NativePathTarget{Path: "@scratch/sub/spec.txt", Write: true}) {
+			!slices.Contains(pa.Invocation.NativePathTargets, hitl.NativePathTarget{Path: "$scratch/sub/spec.txt", Write: true}) {
 			t.Fatalf("CheckpointManager ProposedAction missing normalized save_as target: %+v", pa.Invocation)
 		}
 		askGate.mu.Lock()

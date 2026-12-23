@@ -73,7 +73,7 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("unmarshal settled output: %v", err)
 		}
-		if saved, _ := env["saved"].(map[string]any); saved == nil || saved["path"] != "@scratch/coord_resumed.json" {
+		if saved, _ := env["saved"].(map[string]any); saved == nil || saved["path"] != "$scratch/coord_resumed.json" {
 			t.Fatalf("expected saved receipt on valid coordinator resume, got %s", out)
 		}
 		if _, err := os.Stat(filepath.Join(scratchDir, "coord_resumed.json")); err != nil {
@@ -102,7 +102,7 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("unmarshal settled output: %v", err)
 		}
-		if saved, _ := env["saved"].(map[string]any); saved == nil || saved["path"] != "@scratch/worker_resumed.json" {
+		if saved, _ := env["saved"].(map[string]any); saved == nil || saved["path"] != "$scratch/worker_resumed.json" {
 			t.Fatalf("expected saved receipt on valid worker resume, got %s", out)
 		}
 	})

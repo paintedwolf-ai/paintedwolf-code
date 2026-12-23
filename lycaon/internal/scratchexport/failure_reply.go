@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scratch"
 )
 
@@ -76,11 +77,11 @@ func failureCopy(code policycode.Code) (what, fix string) {
 	return render(view.What), render(view.Fix)
 }
 
-// SafeScratchDestDisplay returns the normalized @scratch/<rel> destination when
+// SafeScratchDestDisplay returns the normalized destination when
 // valid, or a static placeholder without reflecting invalid raw input or host paths.
 func SafeScratchDestDisplay(raw string) string {
 	if norm, err := scratch.NormalizeDestination(raw); err == nil && norm.DisplayPath != "" {
 		return norm.DisplayPath
 	}
-	return "@scratch/<invalid>"
+	return projectroot.ScratchAddress("<invalid>")
 }

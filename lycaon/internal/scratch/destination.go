@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 const (
@@ -18,7 +19,6 @@ const (
 	// holding private same-filesystem staging files prior to atomic rename.
 	ExportInternalDirName = ".pw-export"
 
-	scratchVirtualPrefix = "@scratch/"
 )
 
 var (
@@ -33,7 +33,7 @@ var (
 type Destination struct {
 	// RelPath is the normalized slash-separated path relative to session scratch.
 	RelPath string
-	// DisplayPath is the model-facing @scratch/<rel> path.
+	// DisplayPath is the model-facing path, spelled by projectroot.ScratchAddress.
 	DisplayPath string
 	// ParentRel is the normalized parent directory relative to session scratch ("." for root).
 	ParentRel string
@@ -72,14 +72,12 @@ func NormalizeDestination(raw string) (Destination, error) {
 	}
 
 	rel := raw
-	if strings.HasPrefix(rel, "@") {
-		if rel == "@scratch" {
-			return Destination{}, fmt.Errorf("%w: destination must name a file inside @scratch", ErrInvalidDestination)
+	area, inside, addressed := projectroot.SessionAddress(rel)
+	if strings.HasPrefix(rel, "@") || addressed {
+		if area != projectroot.VirtualScratchLabel {
+			return Destination{}, fmt.Errorf("%w: destination must stay inside session scratch", ErrInvalidDestination)
 		}
-		if !strings.HasPrefix(rel, scratchVirtualPrefix) {
-			return Destination{}, fmt.Errorf("%w: destination must stay inside @scratch", ErrInvalidDestination)
-		}
-		rel = strings.TrimPrefix(rel, scratchVirtualPrefix)
+		rel = inside
 	}
 
 	if rel == "" || strings.HasPrefix(rel, "/") || filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" || hasDrivePrefix(rel) {
@@ -106,7 +104,7 @@ func NormalizeDestination(raw string) (Destination, error) {
 	}
 	return Destination{
 		RelPath:     normalized,
-		DisplayPath: scratchVirtualPrefix + normalized,
+		DisplayPath: projectroot.ScratchAddress(normalized),
 		ParentRel:   parentRel,
 		BaseName:    parts[len(parts)-1],
 	}, nil

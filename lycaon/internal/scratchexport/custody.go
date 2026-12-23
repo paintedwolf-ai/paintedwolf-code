@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scratch"
 )
 
@@ -169,7 +170,7 @@ func NormalizeOrigin(in OriginInput) OriginInput {
 func DeriveFromCopy(src OriginRecord, destRel string, exactByteMatch bool, newVersion FileVersion, newSHA256 string, newBytes int64) OriginRecord {
 	dest := src
 	dest.RelPath = destRel
-	dest.DisplayPath = scratchVirtualPrefix + destRel
+	dest.DisplayPath = projectroot.ScratchAddress(destRel)
 	dest.FileVersion = newVersion
 	dest.SHA256 = newSHA256
 	dest.Bytes = newBytes

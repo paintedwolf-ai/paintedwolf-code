@@ -10,8 +10,8 @@ when: paintedwolf.rejection_code == "SCRATCH_EXPORT_SESSION_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: 'That file in @scratch belongs to another session.'
-fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Choose a path in this session''s own @scratch.{% endif %}'
+message: 'That file in $scratch belongs to another session.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Choose a path in this session''s own $scratch.{% endif %}'
 x-paintedwolf-scenarios:
   - id: refused_before_the_tool_ran
     vars:

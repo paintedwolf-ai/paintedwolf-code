@@ -29,7 +29,7 @@ x-paintedwolf-scenarios:
       path: '$web/src/main.go'
       root_label: web
       root_status: removed
-      attached_folders: ['@api (session folder)', '@scratch']
+      attached_folders: ['@api (session folder)', '$scratch']
       attached_folder_variables: ['$api (session folder)', '$scratch']
       address_in_command: true
       tool: command

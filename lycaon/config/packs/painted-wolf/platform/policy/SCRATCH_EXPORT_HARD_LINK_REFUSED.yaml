@@ -10,7 +10,7 @@ when: paintedwolf.rejection_code == "SCRATCH_EXPORT_HARD_LINK_REFUSED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: 'That path in @scratch names a file that has other hard links. It was not changed.'
+message: 'That path in $scratch names a file that has other hard links. It was not changed.'
 fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Choose a new path.{% endif %}'
 x-paintedwolf-scenarios:
   - id: refused_before_the_tool_ran

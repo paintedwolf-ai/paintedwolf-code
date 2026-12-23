@@ -20,8 +20,6 @@ const (
 
 	intentsSubdir = "intents"
 	provenanceDir = "provenance"
-
-	scratchVirtualPrefix = "@scratch/"
 )
 
 // PreflightDestination performs lexical validation followed by a rooted,

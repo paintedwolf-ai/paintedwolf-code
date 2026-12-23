@@ -10,8 +10,8 @@ when: paintedwolf.rejection_code == "SCRATCH_EXPORT_QUOTA_EXCEEDED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: '@scratch has no room left for this result. Every file in @scratch counts, and deleting files makes room again.'
-fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Delete files in @scratch that you no longer need, ask for a smaller selection, or call the tool without `save_as`.{% endif %}'
+message: '$scratch has no room left for this result. Every file in $scratch counts, and deleting files makes room again.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Delete files in $scratch that you no longer need, ask for a smaller selection, or call the tool without `save_as`.{% endif %}'
 x-paintedwolf-scenarios:
   - id: refused_before_the_tool_ran
     vars:

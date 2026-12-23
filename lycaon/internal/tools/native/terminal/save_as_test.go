@@ -61,9 +61,9 @@ func TestTerminalSaveAsPreflightAndReplayPrecedeTheRead(t *testing.T) {
 			if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ScratchExportInvalidDestination {
 				t.Fatalf("invalid save_as err = %v, want SCRATCH_EXPORT_INVALID_DESTINATION", err)
 			}
-			recorded := `{"id":"t1","saved":{"path":"@scratch/term.json","format":"json","bytes":64,"complete":true}}`
+			recorded := `{"id":"t1","saved":{"path":"$scratch/term.json","format":"json","bytes":64,"complete":true}}`
 			testutil.FailErr(t, "seed recorded outcome", outcomes.RecordExportOutcome(context.Background(), "sess-term", tc.Invocation.ID, scratchexport.ExportOutcome{
-				Destination:  "@scratch/term.json",
+				Destination:  "$scratch/term.json",
 				Succeeded:    true,
 				ResponseBody: recorded,
 			}))

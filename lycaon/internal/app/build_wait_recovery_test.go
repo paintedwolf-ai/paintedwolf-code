@@ -571,7 +571,7 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 		},
 	})
 	testutil.FailErr(t, "coordinator implement_investigate Publish", pubErr)
-	if pubRes.SavedPath != "@scratch/coord_ok.json" {
+	if pubRes.SavedPath != "$scratch/coord_ok.json" {
 		t.Fatalf("unexpected published path: %+v", pubRes)
 	}
 
@@ -662,7 +662,7 @@ func assertPendingVerifyAmbientSurfaceIsolation(t *testing.T, ctx context.Contex
 			var env map[string]any
 			testutil.FailErr(t, "unmarshal settled", json.Unmarshal([]byte(out), &env))
 			if tcCase.wantSaved {
-				if saved, _ := env["saved"].(map[string]any); saved == nil || saved["path"] != "@scratch/amb.json" {
+				if saved, _ := env["saved"].(map[string]any); saved == nil || saved["path"] != "$scratch/amb.json" {
 					t.Fatalf("expected saved receipt, got %s", out)
 				}
 			} else {

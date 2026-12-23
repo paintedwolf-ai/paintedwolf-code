@@ -1,10 +1,14 @@
 package scratch
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/projectroot"
+)
 
 // SaveAsConflict reports sibling calls that must not run together: both save to
 // the same scratch file, one saves a file the other names, or a save_as or
-// @scratch/ argument is invalid.
+// scratch path argument is invalid.
 func SaveAsConflict(aName string, aArgs map[string]any, bName string, bArgs map[string]any) bool {
 	aEff, aHas, aOK := normalizedSaveAsDest(aName, aArgs)
 	bEff, bHas, bOK := normalizedSaveAsDest(bName, bArgs)
@@ -51,7 +55,8 @@ func argsReferenceScratchDest(args map[string]any, canonicalDest string) bool {
 	}
 	for _, key := range []string{"path", "dest", "stdin_from", "stdout_to", "stderr_to"} {
 		if s, ok := args[key].(string); ok {
-			if strings.HasPrefix(s, "@scratch/") || strings.HasPrefix(strings.TrimSpace(strings.ReplaceAll(s, "\\", "/")), "@scratch/") {
+			area, _, addressed := projectroot.SessionAddress(strings.TrimSpace(strings.ReplaceAll(s, "\\", "/")))
+			if addressed && area == projectroot.VirtualScratchLabel {
 				dest, err := NormalizeDestination(s)
 				if err != nil || dest.DisplayPath == canonicalDest {
 					return true

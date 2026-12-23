@@ -19,10 +19,11 @@ func TestNormalizeDestination(t *testing.T) {
 		wantDis string
 		wantPar string
 	}{
-		{"report.json", "report.json", "@scratch/report.json", "."},
-		{"sub/findings.jsonl", "sub/findings.jsonl", "@scratch/sub/findings.jsonl", "sub"},
-		{"@scratch/nested/out.txt", "nested/out.txt", "@scratch/nested/out.txt", "nested"},
-		{"a/b/c.txt", "a/b/c.txt", "@scratch/a/b/c.txt", "a/b"},
+		{"report.json", "report.json", "$scratch/report.json", "."},
+		{"sub/findings.jsonl", "sub/findings.jsonl", "$scratch/sub/findings.jsonl", "sub"},
+		{"@scratch/nested/out.txt", "nested/out.txt", "$scratch/nested/out.txt", "nested"},
+		{"$scratch/nested/out.txt", "nested/out.txt", "$scratch/nested/out.txt", "nested"},
+		{"a/b/c.txt", "a/b/c.txt", "$scratch/a/b/c.txt", "a/b"},
 	}
 	for _, tc := range valid {
 		got, err := scratch.NormalizeDestination(tc.in)
@@ -43,6 +44,8 @@ func TestNormalizeDestination(t *testing.T) {
 		{"/etc/passwd", ErrInvalidDestination},
 		{"@scratch//etc/passwd", ErrInvalidDestination},
 		{"@scratch", ErrInvalidDestination},
+		{"$scratch", ErrInvalidDestination},
+		{"$output/out.txt", ErrInvalidDestination},
 		{"@output/body.txt", ErrInvalidDestination},
 		{"@repo/file.go", ErrInvalidDestination},
 		{"C:/windows/file.txt", ErrInvalidDestination},
@@ -156,7 +159,7 @@ func TestDestinationPlatformEscapesAndEffectIdentity(t *testing.T) {
 	testutil.FailErr(t, "build effect A", err)
 	effB, err := scratch.BuildDestinationEffect("search", "reports/out.json")
 	testutil.FailErr(t, "build effect B", err)
-	if effA.NormalizedPath != "@scratch/reports/out.json" || effA.RelPath != "reports/out.json" {
+	if effA.NormalizedPath != "$scratch/reports/out.json" || effA.RelPath != "reports/out.json" {
 		t.Fatalf("unexpected effect A: %+v", effA)
 	}
 	if effA.BatchConflictKey != effB.BatchConflictKey || effA.GrantIdentity != effB.GrantIdentity {

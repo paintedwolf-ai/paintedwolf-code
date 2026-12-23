@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scratch"
-
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,7 +17,7 @@ func (m *Lifetime) PromptScratchDir(ctx context.Context, sess *api.Session) stri
 		return ""
 	}
 	if sess.ID == "" {
-		return "@scratch"
+		return projectroot.ScratchAddress("")
 	}
 	dirs, _ := m.SessionDirectories(ctx, sess)
 	return dirs.Scratch

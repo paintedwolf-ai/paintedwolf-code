@@ -121,7 +121,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 		Saved   scratchexport.SavedSummary `json:"saved"`
 	}
 	testutil.FailErr(t, "unmarshal verify saved envelope", json.Unmarshal([]byte(raw), &env))
-	if env.Tool != "verify" || env.Saved.Path != "@scratch/verify.json" || !env.Saved.Complete {
+	if env.Tool != "verify" || env.Saved.Path != "$scratch/verify.json" || !env.Saved.Complete {
 		t.Fatalf("unexpected verify saved envelope: %+v", env)
 	}
 	savedBytes, err := os.ReadFile(filepath.Join(scratchDir, "verify.json"))
@@ -174,7 +174,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 		} `json:"export_error"`
 	}
 	testutil.FailErr(t, "unmarshal verify late failure", json.Unmarshal([]byte(lateRaw), &lateVerifyEnv))
-	if !lateVerifyEnv.ExportError.OperationCompleted || lateVerifyEnv.ExportError.RerunOperation || lateVerifyEnv.ExportError.Path != "@scratch/verify-late.json" {
+	if !lateVerifyEnv.ExportError.OperationCompleted || lateVerifyEnv.ExportError.RerunOperation || lateVerifyEnv.ExportError.Path != "$scratch/verify-late.json" {
 		t.Fatalf("unexpected verify late export_error: %+v", lateVerifyEnv.ExportError)
 	}
 	if curOut.SourceRun == nil || curOut.SourceRun.Verdict != api.SourceVerdictPassed {
@@ -421,7 +421,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		t.Fatal("expected ProgramParking lease for parked verify")
 	}
 	settled1 := testutil.Receive(t, "parked verify settles", lease1.settled)
-	if !strings.Contains(settled1, `"@scratch/verify-parked.json"`) || !strings.Contains(settled1, `"complete":true`) {
+	if !strings.Contains(settled1, `"$scratch/verify-parked.json"`) || !strings.Contains(settled1, `"complete":true`) {
 		t.Fatalf("parked verify settlement missing saved receipt: %s", settled1)
 	}
 	savedRaw, err := os.ReadFile(filepath.Join(scratchDir, "verify-parked.json"))
@@ -829,7 +829,7 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	}
 	testutil.FailErr(t, "decode first settled envelope", json.Unmarshal([]byte(firstOut), &firstEnv))
 	testutil.FailErr(t, "decode replay settled envelope", json.Unmarshal([]byte(replayOut), &replayEnv))
-	if firstEnv.Saved == nil || !firstEnv.Saved.Complete || firstEnv.Saved.Path != "@scratch/verify-complete-cap.json" {
+	if firstEnv.Saved == nil || !firstEnv.Saved.Complete || firstEnv.Saved.Path != "$scratch/verify-complete-cap.json" {
 		t.Fatalf("initial complete verify settlement did not report complete=true: %s", firstOut)
 	}
 	if replayEnv.Saved == nil || !replayEnv.Saved.Complete || replayOut != firstOut {

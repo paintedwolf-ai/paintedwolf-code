@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -201,7 +202,8 @@ func TestFailureThatCannotBeKeptIsReported(t *testing.T) {
 		}
 	}
 	_, err := pub.Publish(t.Context(), f.request("inv", "missing/out.txt", "content"))
-	if !errors.Is(err, ErrParentMissing) || !errors.Is(err, syscall.ENOTDIR) {
+	blocked := errors.Is(err, syscall.ENOTDIR) || errors.Is(err, fseffect.ErrSymlink)
+	if !errors.Is(err, ErrParentMissing) || !blocked {
 		t.Fatalf("err = %v, want the refusal and the write that kept it from being recorded", err)
 	}
 }

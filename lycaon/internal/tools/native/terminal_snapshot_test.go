@@ -279,7 +279,7 @@ func TestTerminalSnapshotSaveAsRealCapturePreservesVisualCustodyReplayAndLateFai
 		Saved   scratchexport.SavedSummary `json:"saved"`
 	}
 	testutil.FailErr(t, "unmarshal term saved envelope", json.Unmarshal([]byte(rawOut), &env))
-	if env.ID != handle || env.Saved.Path != "@scratch/term-snap.json" || !env.Saved.Complete {
+	if env.ID != handle || env.Saved.Path != "$scratch/term-snap.json" || !env.Saved.Complete {
 		t.Fatalf("unexpected terminal_snapshot saved envelope: %+v", env)
 	}
 	savedRaw, err := os.ReadFile(filepath.Join(scratchDir, "term-snap.json"))

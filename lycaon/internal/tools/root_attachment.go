@@ -22,7 +22,7 @@ func AttachedFolders(tctx ToolContext) []string {
 		out = append(out, token)
 	}
 	if tctx.Host.SessionScratchDir != "" {
-		out = append(out, "@"+projectroot.VirtualScratchLabel)
+		out = append(out, projectroot.ScratchAddress(""))
 	}
 	if tctx.Host.SessionOutputDir != "" {
 		out = append(out, "@"+projectroot.VirtualOutputLabel)
@@ -50,7 +50,7 @@ func AttachedFolderVariables(tctx ToolContext) []string {
 		out = append(out, "$"+r.Variable)
 	}
 	if tctx.Host.SessionScratchDir != "" {
-		out = append(out, "$"+projectroot.VirtualScratchLabel)
+		out = append(out, projectroot.ScratchAddress(""))
 	}
 	if tctx.Host.SessionOutputDir != "" {
 		out = append(out, "$"+projectroot.VirtualOutputLabel)

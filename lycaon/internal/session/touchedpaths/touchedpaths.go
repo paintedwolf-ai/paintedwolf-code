@@ -54,9 +54,12 @@ func List(
 			}
 			return Path{RootID: rootID, RelPath: rel}, true
 		}
+		if _, _, session := projectroot.SessionAddress(rel); session {
+			return Path{}, false
+		}
 		if rest, ok := strings.CutPrefix(rel, "@"); ok {
 			label, sub, hasSlash := strings.Cut(rest, "/")
-			if !hasSlash || label == "" || projectroot.IsVirtualRootLabel(label) {
+			if !hasSlash || label == "" {
 				return Path{}, false
 			}
 			sub = evidence.NormalizeLedgerPath(sub)

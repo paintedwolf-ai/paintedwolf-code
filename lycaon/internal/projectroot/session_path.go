@@ -93,6 +93,27 @@ func (a SessionAreas) DisplayAbs(abs, prefix string) (string, bool) {
 	return "", false
 }
 
+// ScratchAddress spells a file under session scratch the one way every tool that
+// takes a path accepts, command source included. An empty rel names the folder.
+func ScratchAddress(rel string) string {
+	if rel == "" {
+		return "$" + VirtualScratchLabel
+	}
+	return "$" + VirtualScratchLabel + "/" + rel
+}
+
+// AddressedRel returns the part of a displayed path below its folder, for rules
+// that judge a file by its own name. ok is false when path names only a folder.
+func AddressedRel(path string) (rel string, ok bool) {
+	if !strings.HasPrefix(path, "@") {
+		if _, _, session := SessionAddress(path); !session {
+			return path, true
+		}
+	}
+	_, rel, ok = strings.Cut(path, "/")
+	return rel, ok
+}
+
 // SessionAddress recognizes an exact host-owned session namespace in either
 // @area[/rel], $area[/rel], or ${area}[/rel] spelling. Arbitrary environment
 // variables are never matched. The returned relative name retains operand bytes

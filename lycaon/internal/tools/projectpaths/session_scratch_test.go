@@ -56,11 +56,11 @@ func TestResolveSessionScratchAddresses(t *testing.T) {
 		wantAbs     string
 		wantDisplay string
 	}{
-		{path: "@scratch", wantAbs: scratchDir, wantDisplay: "@scratch"},
-		{path: "@scratch/out.txt", wantAbs: filepath.Join(scratchDir, "out.txt"), wantDisplay: "@scratch/out.txt"},
-		{path: "@Scratch/nested/sub.txt", wantAbs: filepath.Join(scratchDir, "nested", "sub.txt"), wantDisplay: "@scratch/nested/sub.txt"},
-		{path: "@scratch/a/../b.txt", wantAbs: filepath.Join(scratchDir, "b.txt"), wantDisplay: "@scratch/b.txt"},
-		{path: filepath.Join(scratchDir, "abs.txt"), wantAbs: filepath.Join(scratchDir, "abs.txt"), wantDisplay: "@scratch/abs.txt"},
+		{path: "@scratch", wantAbs: scratchDir, wantDisplay: "$scratch"},
+		{path: "@scratch/out.txt", wantAbs: filepath.Join(scratchDir, "out.txt"), wantDisplay: "$scratch/out.txt"},
+		{path: "@Scratch/nested/sub.txt", wantAbs: filepath.Join(scratchDir, "nested", "sub.txt"), wantDisplay: "$scratch/nested/sub.txt"},
+		{path: "@scratch/a/../b.txt", wantAbs: filepath.Join(scratchDir, "b.txt"), wantDisplay: "$scratch/b.txt"},
+		{path: filepath.Join(scratchDir, "abs.txt"), wantAbs: filepath.Join(scratchDir, "abs.txt"), wantDisplay: "$scratch/abs.txt"},
 	}
 	for _, tc := range cases {
 		res, err := projectpaths.ResolveRead(ctx, nil, tctx, tc.path)
