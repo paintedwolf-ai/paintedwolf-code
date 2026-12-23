@@ -1,5 +1,5 @@
 tags: [workers]
-description: Direct a worker you already started. A working worker gets the instruction before its next model call; a worker that delivered, finished or failed starts one new round in the same conversation, with what it already knows. Send related follow-up work here rather than starting a new worker. A worker that is asking a question needs answer_decision instead.
+description: Direct a worker you already started. `queued` means a working worker is shown the instruction no later than its next request, or in a round started for it if the worker had just delivered. A worker that finished, stopped or failed starts one new round in the same conversation, with what it already knows. Send related follow-up work here rather than starting a new worker. A worker that is asking a question needs answer_decision instead.
 path_arguments: []
 schema:
   type: object

@@ -1,4 +1,4 @@
-description: Finish this worker leg when the assignment is done or blocked. The host builds the parent report from these fields plus disk proof.
+description: Deliver a part and carry on, or finish this worker leg when the assignment is done or you cannot go on. The host builds the parent report from these fields plus disk proof.
 path_arguments: []
 schema:
   type: object
@@ -90,7 +90,7 @@ schema:
     leg_status:
       type: string
       enum: [complete, partial, blocked]  # codegen:CompletionLegStatus
-      description: complete=assigned work delivered; partial=work remains; blocked=work cannot proceed. Validation limits alone do not make delivered work incomplete.
+      description: complete=assigned work delivered; partial=this part is useful to review on its own and you carry on with the rest (not for every edit); blocked=you need something before you can go on. Validation limits alone do not make delivered work incomplete.
     brief:
       type: string
       minLength: 1
