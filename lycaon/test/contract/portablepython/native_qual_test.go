@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -82,6 +83,13 @@ func assertDefaultNativeAOT(t *testing.T, svc *portablepython.Service) {
 	}
 }
 
+// missingService ends a test whose bundled Python did not open.
+func missingService(t *testing.T, err error) {
+	t.Helper()
+	_, lookup := portablepython.DiscoverImageDir()
+	bundledpython.Missing(t, lookup == nil, err)
+}
+
 func newNativeQualService(t *testing.T, receiptDir string) *portablepython.Service {
 	t.Helper()
 	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" && strings.TrimSpace(os.Getenv(portablepython.EnvImageDir)) != "" {
@@ -100,10 +108,7 @@ func newNativeQualService(t *testing.T, receiptDir string) *portablepython.Servi
 	}
 	svc, err := portablepython.NewService(context.Background(), cfg)
 	if err != nil {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatalf("failed to initialize Portable Python service from installed image: %v", err)
-		}
-		t.Skipf("no installed Portable Python image discovered (set LYCAON_ENGINE_ROOT or stage image): %v", err)
+		missingService(t, err)
 	}
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 	assertDefaultNativeAOT(t, svc)

@@ -10,13 +10,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 )
 
 func TestHostSpelledMountsActivationAndTimesBothEngines(t *testing.T) {
-	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
-	if imageDir == "" {
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set")
-	}
+	imageDir := bundledpython.ImageDir(t)
 	manifest, err := LoadImageManifest(filepath.Join(imageDir, "image-manifest.json"))
 	if err != nil {
 		t.Fatalf("load image manifest: %v", err)

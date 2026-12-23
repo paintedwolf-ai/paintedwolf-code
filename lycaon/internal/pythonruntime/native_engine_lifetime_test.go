@@ -17,16 +17,13 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 )
 
 func resolveLiveNativeFixtures(t *testing.T) (imageDir, engineDir, importsJSONPath string, manifest *pythonruntime.ImageManifest, wasmBytes []byte) {
 	t.Helper()
-	imageDir = strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
-	engineDir = strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_ENGINE_DIR"))
+	imageDir, engineDir = bundledpython.ImageDir(t), bundledpython.EngineDir(t)
 	importsJSONPath = strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMPORTS_JSON"))
-	if imageDir == "" || engineDir == "" {
-		t.Skip("skipping live native engine test: set PW_PORTABLE_PYTHON_IMAGE_DIR and PW_PORTABLE_PYTHON_ENGINE_DIR")
-	}
 	var err error
 	manifest, err = pythonruntime.LoadImageManifest(filepath.Join(imageDir, "image-manifest.json"))
 	if err != nil {

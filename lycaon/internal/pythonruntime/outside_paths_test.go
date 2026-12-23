@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
@@ -251,10 +252,7 @@ func loadRealRuntimesForOutsideTests(t *testing.T) []struct {
 	rt   Runtime
 } {
 	t.Helper()
-	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
-	if imageDir == "" {
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping real-engine outside-path tests")
-	}
+	imageDir := bundledpython.ImageDir(t)
 	manifest, err := LoadImageManifest(filepath.Join(imageDir, "image-manifest.json"))
 	testutil.FailErr(t, "load image manifest", err)
 	testutil.FailErr(t, "verify image", VerifyImage(imageDir, manifest))

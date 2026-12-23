@@ -15,14 +15,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 )
 
 func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *ImageManifest, string) {
 	t.Helper()
-	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
-	if imageDir == "" {
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping real CPython/WASI integration test")
-	}
+	imageDir := bundledpython.ImageDir(t)
 
 	manifestPath := filepath.Join(imageDir, "image-manifest.json")
 	manifest, err := LoadImageManifest(manifestPath)
@@ -387,10 +385,7 @@ func TestCPythonWASIFuel(t *testing.T) {
 }
 
 func TestCPythonWASIImageTamperNegativeControls(t *testing.T) {
-	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
-	if imageDir == "" {
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping image tamper negative controls")
-	}
+	imageDir := bundledpython.ImageDir(t)
 
 	copyDir := func(t *testing.T, src, dst string) {
 		t.Helper()

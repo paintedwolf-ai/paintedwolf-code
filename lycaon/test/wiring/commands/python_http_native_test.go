@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,9 +18,9 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -32,20 +31,13 @@ func requirePythonHTTPRuntime(t *testing.T, run *secretSinkRun) *portablepython.
 	return requirePythonRuntime(t, run.h.Commands.PortablePython())
 }
 
-// requirePythonRuntime alone decides what a test does without the bundled
-// Python. A run that names one, finds one that does not start, or asks for
-// native qualification is meant to cover these tests, so it fails.
 func requirePythonRuntime(t *testing.T, svc *portablepython.Service) *portablepython.Service {
 	t.Helper()
 	if svc != nil {
 		return svc
 	}
-	_, missing := portablepython.DiscoverImageDir()
-	if missing == nil || os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" ||
-		os.Getenv(portablepython.EnvImageDir) != "" || os.Getenv(pythonruntime.EnvEngineDir) != "" {
-		t.Fatalf("bundled Python did not start (image lookup: %v)", missing)
-	}
-	t.Skip("bundled Python is not staged; scripts/portable-python/stage-bundled.sh stages it")
+	_, lookup := portablepython.DiscoverImageDir()
+	bundledpython.Missing(t, lookup == nil, lookup)
 	return nil
 }
 
