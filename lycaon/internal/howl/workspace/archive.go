@@ -77,8 +77,10 @@ func (f *Frame) seal(ctx context.Context, keys []string, image []byte, key *[32]
 			return err
 		}
 		var secret, descriptor []byte
-		if err := tx.QueryRowContext(ctx, "SELECT secret,descriptor FROM archive_seals WHERE owner=? AND digest=? AND length(descriptor)<=32768", owner, hash[:]).Scan(&secret, &descriptor); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT secret,descriptor FROM archive_seals WHERE owner=? AND digest=? AND length(descriptor)<=32768", owner, hash[:]).Scan(&secret, &descriptor); errors.Is(err, sql.ErrNoRows) {
 			return ErrUnavailable
+		} else if err != nil {
+			return err
 		}
 		if len(secret) != len(key) || json.Unmarshal(descriptor, transfer) != nil {
 			return ErrUnavailable
@@ -118,7 +120,10 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 		if errors.Is(err, shell.ErrOperationConflict) {
 			return out, ErrConflict
 		}
-		if err != nil || len(commits) != 0 {
+		if err != nil {
+			return out, err
+		}
+		if len(commits) != 0 {
 			return out, ErrUnavailable
 		}
 	}
@@ -129,7 +134,10 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 		return out, ErrUnavailable
 	}
 	meta, err := shell.Inspect(ctx, in)
-	if err != nil || meta.Generation != req.Generation {
+	if err != nil {
+		return out, err
+	}
+	if meta.Generation != req.Generation {
 		return out, ErrStale
 	}
 	out.Generation = meta.Generation
