@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // NamesFile reports whether a rule about files names path: by the whole path,
@@ -121,6 +122,17 @@ func Expression(pattern, dir string) (string, error) {
 	return b.String() + "$", nil
 }
 
+// Some systems compare a path byte by byte with accents taken apart, so a
+// character is what follows its base up to the next plain one. A run of
+// characters outside ASCII then counts as one, which only adds files.
+const (
+	marks        = "[^ -~]"
+	oneCharacter = "[^/]" + marks + "*"
+	// maxListedCharacters bounds the characters outside ASCII that one class
+	// lists by name, as no byte range states them.
+	maxListedCharacters = 32
+)
+
 // segmentExpression renders one filepath.Match segment.
 func segmentExpression(segment string) (string, error) {
 	if _, err := filepath.Match(segment, "x"); err != nil {
@@ -133,7 +145,7 @@ func segmentExpression(segment string) (string, error) {
 		case '*':
 			b.WriteString("[^/]*")
 		case '?':
-			b.WriteString("[^/]")
+			b.WriteString(oneCharacter)
 		case '[':
 			class, end, err := classExpression(runes, i)
 			if err != nil {
@@ -153,7 +165,8 @@ func segmentExpression(segment string) (string, error) {
 
 // classExpression renders the class that opens at start and returns the index
 // of its closing bracket. Expression dialects disagree about escapes inside a
-// class, so characters that need one are written outside it.
+// class, so characters that need one are written outside it, as are those
+// outside ASCII.
 func classExpression(runes []rune, start int) (string, int, error) {
 	i, negated := start+1, false
 	if runes[i] == '^' {
@@ -180,6 +193,7 @@ func classExpression(runes []rune, start int) (string, int, error) {
 			class.WriteString(string(low) + "-" + string(high))
 		}
 	}
+	listed := 0
 	for first := true; first || runes[i] != ']'; first = false {
 		low := char()
 		high := low
@@ -189,6 +203,15 @@ func classExpression(runes []rune, start int) (string, int, error) {
 		}
 		if low != high && (strings.ContainsRune(`]\^-`, low) || strings.ContainsRune(`]\^-`, high)) {
 			return "", 0, ErrInexpressible
+		}
+		if outside := max(low, utf8.RuneSelf); outside <= high {
+			if listed += int(high-outside) + 1; listed > maxListedCharacters {
+				return "", 0, ErrInexpressible
+			}
+			for r := outside; r <= high; r++ {
+				alternatives = append(alternatives, string(r))
+			}
+			high = min(high, '~')
 		}
 		// A path segment holds no separator, so a range never matches one.
 		if low <= '/' && '/' <= high {
@@ -202,7 +225,7 @@ func classExpression(runes []rune, start int) (string, int, error) {
 		if len(alternatives) > 0 {
 			return "", 0, ErrInexpressible
 		}
-		return "[^/" + class.String() + "]", i, nil
+		return "([^/" + class.String() + "]" + marks + "*|[^/]" + marks + "+)", i, nil
 	}
 	if class.Len() > 0 {
 		alternatives = append(alternatives, "["+class.String()+"]")

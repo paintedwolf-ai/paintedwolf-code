@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -29,7 +30,7 @@ var ruledPrograms = []ruledProgram{
 		granted: []string{"src/main.go"}, trees: []string{"docs"},
 		refused: []string{
 			"echo x > src/main.go", "echo x > new.txt", "mkdir made", "rm src/main.go", "echo x > docs/a.md",
-			"echo x > .git/config", "chmod 600 src/main.go",
+			"echo x > .git/config", "chmod 640 src/main.go",
 		},
 		works: []string{"cat src/main.go", `echo x > "$SCRATCH/kept"`},
 	},
@@ -39,7 +40,7 @@ var ruledPrograms = []ruledProgram{
 		refused: []string{
 			"echo x > src/gen/a.gen.ts", "echo x >> src/gen/a.gen.ts", "echo x > src/new.gen.ts", "rm src/gen/a.gen.ts",
 			"mv src/gen/a.gen.ts src/gen/a.ts", "mv src/main.go src/main.gen.ts", "ln src/gen/a.gen.ts src/alias.ts",
-			"ln src/main.go src/main.gen.ts", "ln -s main.go src/link.gen.ts", "chmod 600 src/gen/a.gen.ts",
+			"ln src/main.go src/main.gen.ts", "ln -s main.go src/link.gen.ts", "chmod 640 src/gen/a.gen.ts",
 			"ln -s gen/a.gen.ts src/through && echo x > src/through", "cp src/main.go src/gen/a.gen.ts",
 		},
 		works: []string{
@@ -200,7 +201,7 @@ func TestWriteRulesHoldInManagedWorkFolder(t *testing.T) {
 	t.Setenv("HOME", home)
 	control := filepath.Join(home, ".config", "paintedwolf")
 	t.Setenv("LYCAON_CONFIG_DIR", control)
-	root := filepath.Join(control, "workspaces", "one")
+	root := filepath.Join(enginepaths.WorkerBranchesRootUnder(control), "one")
 	writeFixtureFile(t, filepath.Join(root, "a.gen.ts"))
 	testutil.FailErr(t, "create work folder", os.MkdirAll(root, 0o700))
 	for _, rules := range []confine.WriteRules{{Reviewed: []string{"*.gen.ts"}}, {Refused: []string{"*.gen.ts"}}} {

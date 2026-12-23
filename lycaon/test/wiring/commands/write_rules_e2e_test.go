@@ -212,8 +212,8 @@ func TestNewRuleStopsRunningJob(t *testing.T) {
 	testutil.FailErr(t, "wait for the job", err)
 	result, err := jobs.Output.ReadCommandOutput(t.Context(), open.session, handles[open], 0)
 	testutil.FailErr(t, "read the job", err)
-	if !stopped || result.Output.TerminationReason != string(bgprocess.TerminationRuleChanged) {
-		t.Fatalf("stopped = %t, output = %+v", stopped, result.Output)
+	if !stopped || result.TerminationReason != bgprocess.TerminationRuleChanged {
+		t.Fatalf("stopped = %t, output = %+v", stopped, result)
 	}
 	if len(jobs.ActiveJobs(held.session)) != 1 {
 		t.Fatal("a job that already kept the rule was stopped")

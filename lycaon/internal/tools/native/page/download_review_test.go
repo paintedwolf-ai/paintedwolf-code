@@ -15,13 +15,13 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -151,7 +151,7 @@ func TestSavedDownloadsAreReviewedAtTheirFinalPath(t *testing.T) {
 			saved := filepath.Join(dest, tc.file)
 			data, readErr := os.ReadFile(saved)
 			if tc.refuse {
-				if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != approvaloutcome.CodeApprovalDenied {
+				if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ApprovalDenied {
 					t.Fatalf("refused download err = %v", err)
 				}
 				if !errors.Is(readErr, fs.ErrNotExist) {

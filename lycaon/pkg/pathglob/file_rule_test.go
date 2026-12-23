@@ -16,7 +16,7 @@ func TestFileRuleHasOneAnswer(t *testing.T) {
 	patterns := []string{
 		"*", "**", "*.gen.ts", "**/*.gen.ts", "**/gen/*.ts", "**/gen/**", "/home/pat/app/gen/**", "/home/pat/app/*.ts",
 		"/home/*/app/**/a.ts", "/home/pat/app", "/home/pat/other/**", "**/app/gen/*", "gen/**", "**/pat/**/b.gen.ts",
-		"[ab].ts", "[!a].ts", "[^a-c].ts", "[+-9].ts", `[\]a].ts`, `[\-x].ts`, "?.ts", `\*.ts`, "a+b(1).ts", "é?.ts", "[é-ü].ts",
+		"[ab].ts", "[!a].ts", "[^a-c].ts", "[+-9].ts", `[\]a].ts`, `[\-x].ts`, "?.ts", `\*.ts`, "a+b(1).ts", "é?.ts", "[é-ü].ts", "[a-cé].ts", "[!a]?.ts",
 		"[a.ts", "a\\", "**/**/a.ts", "",
 	}
 	files := []string{
@@ -44,7 +44,7 @@ func TestFileRuleHasOneAnswer(t *testing.T) {
 
 func TestExpressionRefusesWhatItCannotState(t *testing.T) {
 	t.Parallel()
-	for _, pattern := range []string{`[^\]].ts`, `[^\-].ts`, `[+-\]].ts`} {
+	for _, pattern := range []string{`[^\]].ts`, `[^\-].ts`, `[+-\]].ts`, "[^é].ts", "[é-漢].ts"} {
 		if expression, err := pathglob.Expression(pattern, "/app"); err == nil {
 			t.Errorf("%q became %q", pattern, expression)
 		}
