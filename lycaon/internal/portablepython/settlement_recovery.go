@@ -15,14 +15,14 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// durableConflictError marks a terminal file conflict whose settlement decision
-// (and any associated mixed outbox acknowledgement) was durably persisted.
-type durableConflictError struct {
-	conflict *pythondocuments.RevisionConflictError
+// endedFileChangesError carries the conflict or refusal that ended a settlement
+// whose decision (and any mixed outbox acknowledgement) was durably persisted.
+type endedFileChangesError struct {
+	cause error
 }
 
-func (e *durableConflictError) Error() string { return e.conflict.Error() }
-func (e *durableConflictError) Unwrap() error { return e.conflict }
+func (e *endedFileChangesError) Error() string { return e.cause.Error() }
+func (e *endedFileChangesError) Unwrap() error { return e.cause }
 
 // settlementPersistenceError reports a receipt persistence or outbox cleanup
 // failure during recovery; it intentionally never wraps RevisionConflictError
@@ -36,12 +36,9 @@ type settlementPersistenceError struct {
 func (e *settlementPersistenceError) Error() string { return fmt.Sprintf("%s: %v", e.op, e.err) }
 func (e *settlementPersistenceError) Unwrap() error { return e.err }
 
-func isDurableTerminalConflict(prior *SettlementDecision, err error) bool {
-	var dc *durableConflictError
-	return prior != nil &&
-		prior.Decision == DatabasePartialSettlement &&
-		!prior.OutboxCleanupPending &&
-		errors.As(err, &dc)
+func fileChangesEnded(prior *SettlementDecision, err error) bool {
+	var ended *endedFileChangesError
+	return prior != nil && !prior.OverlayPending && !prior.OutboxCleanupPending && errors.As(err, &ended)
 }
 
 func hookStepKey(m pythondocuments.StagedFileMutation) string {
@@ -218,16 +215,9 @@ func RetryPendingOverlay(
 		return dec, nil
 	}
 
-	var conflictErr *pythondocuments.RevisionConflictError
-	if errors.As(pubErr, &conflictErr) {
-		terminal := dec.Clone()
-		terminal.FileReport = report
-		terminal.Decision = DatabasePartialSettlement
-		terminal.OverlayPending = false
-		terminal.OverlayMutations = nil
-		terminal.OutboxCleanupPending = outboxID != ""
-		terminal.Reason = "file_conflict"
-		terminal.RestoreAvailable = restoreOffered(terminal.RootOutcomes)
+	terminal := dec.Clone()
+	terminal.FileReport = report
+	if terminal.endFileChanges(pubErr) {
 		if saveErr := receipts.Save(terminal); saveErr != nil {
 			return dec, &settlementPersistenceError{op: "save partial settlement receipt", err: saveErr}
 		}
@@ -235,7 +225,7 @@ func RetryPendingOverlay(
 		if err := acknowledgeSettledOutbox(ctx, receipts, dec, dbBroker, dbOperand, budget, outboxID); err != nil {
 			return dec, err
 		}
-		return dec, &durableConflictError{conflict: conflictErr}
+		return dec, &endedFileChangesError{cause: pubErr}
 	}
 
 	pending := dec.Clone()
@@ -517,7 +507,7 @@ func replayOrReconcileSettlement(
 		if reconciled != nil {
 			prior = reconciled
 		}
-		if recErr != nil && !isDurableTerminalConflict(prior, recErr) {
+		if recErr != nil && !fileChangesEnded(prior, recErr) {
 			return nil, recErr
 		}
 	} else if prior.OverlayPending {
@@ -535,7 +525,7 @@ func replayOrReconcileSettlement(
 		if updated != nil {
 			prior = updated
 		}
-		if retryErr != nil && !isDurableTerminalConflict(prior, retryErr) {
+		if retryErr != nil && !fileChangesEnded(prior, retryErr) {
 			return nil, retryErr
 		}
 	}

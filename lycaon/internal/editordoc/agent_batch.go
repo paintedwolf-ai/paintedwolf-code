@@ -128,19 +128,12 @@ func (b agentBatchPlanner) planAgentBatch(ctx context.Context, inputs []AgentEdi
 			return nil, false, err
 		}
 		batch[i] = &agentAcceptance{input: in, document: d, project: p}
-		var digest string
-		err = s.store.db.QueryRowContext(ctx, `SELECT input_digest FROM editor_agent_receipts WHERE document_id=? AND operation_id=?`, d.ID, in.OperationID).Scan(&digest)
-		if err == nil {
-			inputDigest, err := agentInputDigest(in)
-			if err != nil {
-				return nil, false, err
-			}
-			if digest != inputDigest {
-				return nil, false, ErrOperationConflict
-			}
-			replays++
-		} else if !errors.Is(err, sql.ErrNoRows) {
+		accepted, err := s.acceptedAgentEdit(ctx, d, in)
+		if err != nil {
 			return nil, false, err
+		}
+		if accepted {
+			replays++
 		}
 	}
 	if replays > 0 {

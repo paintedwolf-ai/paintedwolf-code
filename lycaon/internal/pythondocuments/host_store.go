@@ -41,7 +41,9 @@ type EditorDraft struct {
 // propagate rather than falling back to saved disk bytes.
 type EditorBridge interface {
 	CaptureDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
-	PublishDraft(ctx context.Context, opID, rootID, branch, relPath string, baseRev DocumentRevision, data []byte) (DocumentRevision, bool, error)
+	// PublishDraft calls begin immediately before the edit reaches the document.
+	// An error before begin leaves the document unchanged.
+	PublishDraft(ctx context.Context, opID, rootID, branch, relPath string, baseRev DocumentRevision, data []byte, begin func()) (DocumentRevision, bool, error)
 }
 
 // MutationDoor adapts HostDocumentStore publication onto Painted Wolf's single
@@ -646,8 +648,12 @@ func (s *HostDocumentStore) dispatchEditorWrite(
 	pinnedBase := req.BaseRevision
 	pinnedBase.DocumentID = pinnedDocID
 	return s.runOp(ctx, want, func(markEffectStarted func()) (PublishResult, error) {
-		markEffectStarted()
-		rev, handled, err := s.editor.PublishDraft(ctx, req.OperationID, req.Target.RootID, req.Target.Branch, rel, pinnedBase, req.Bytes)
+		if pendingReplay {
+			// An earlier attempt may have reached the document, so no failure
+			// here shows that it did not.
+			markEffectStarted()
+		}
+		rev, handled, err := s.editor.PublishDraft(ctx, req.OperationID, req.Target.RootID, req.Target.Branch, rel, pinnedBase, req.Bytes, markEffectStarted)
 		if err != nil {
 			var conflictErr *RevisionConflictError
 			if errors.As(err, &conflictErr) {

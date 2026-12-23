@@ -464,7 +464,7 @@ os.rename("src.txt", "dst.txt")
 type intervalSwitchingEditorBridge struct {
 	draft       pythondocuments.EditorDraft
 	open        bool
-	onPublish   func(opID string, baseRev pythondocuments.DocumentRevision, data []byte) (pythondocuments.DocumentRevision, bool, error)
+	onPublish   func(opID string, baseRev pythondocuments.DocumentRevision, data []byte, begin func()) (pythondocuments.DocumentRevision, bool, error)
 	publishHits int
 }
 
@@ -475,10 +475,10 @@ func (b *intervalSwitchingEditorBridge) CaptureDraft(_ context.Context, _, _, _ 
 	return b.draft, true, nil
 }
 
-func (b *intervalSwitchingEditorBridge) PublishDraft(_ context.Context, opID, _, _, _ string, baseRev pythondocuments.DocumentRevision, data []byte) (pythondocuments.DocumentRevision, bool, error) {
+func (b *intervalSwitchingEditorBridge) PublishDraft(_ context.Context, opID, _, _, _ string, baseRev pythondocuments.DocumentRevision, data []byte, begin func()) (pythondocuments.DocumentRevision, bool, error) {
 	b.publishHits++
 	if b.onPublish != nil {
-		return b.onPublish(opID, baseRev, data)
+		return b.onPublish(opID, baseRev, data, begin)
 	}
 	return pythondocuments.DocumentRevision{}, false, nil
 }
@@ -512,7 +512,7 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 				editor := &intervalSwitchingEditorBridge{
 					open:  tc.open,
 					draft: pythondocuments.EditorDraft{DocumentID: tc.draftDoc, Revision: "1", Bytes: []byte("disk-original")},
-					onPublish: func(_ string, baseRev pythondocuments.DocumentRevision, _ []byte) (pythondocuments.DocumentRevision, bool, error) {
+					onPublish: func(_ string, baseRev pythondocuments.DocumentRevision, _ []byte, _ func()) (pythondocuments.DocumentRevision, bool, error) {
 						seenPinnedID = baseRev.DocumentID
 						// Simulate replacement or closure in lookup->dispatch interval.
 						return pythondocuments.DocumentRevision{}, false, nil
@@ -544,6 +544,47 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 		}
 	})
 
+	// A refusal before the edit begins left the document alone, so the same
+	// operation can still be delivered. After that only the editor knows.
+	t.Run("refusal_before_the_edit_begins_can_be_retried", func(t *testing.T) {
+		for _, begins := range []bool{false, true} {
+			workDir := t.TempDir()
+			testutil.FailErr(t, "seed disk", os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("disk-original"), 0o600))
+			roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
+			ledger, err := portablepython.NewSettlementReceiptStore(t.TempDir())
+			testutil.FailErr(t, "new ledger", err)
+			refused := errors.New("refused")
+			editor := &intervalSwitchingEditorBridge{
+				open:  true,
+				draft: pythondocuments.EditorDraft{DocumentID: "doc-A", Revision: "1", Bytes: []byte("disk-original")},
+				onPublish: func(_ string, _ pythondocuments.DocumentRevision, _ []byte, begin func()) (pythondocuments.DocumentRevision, bool, error) {
+					if begins {
+						begin()
+					}
+					return pythondocuments.DocumentRevision{}, true, refused
+				},
+			}
+			store := pythondocuments.NewHostDocumentStore(roots, editor, native.NewPythonMutationDoor(tools.ToolContext{}, roots))
+			store.SetOperationLedger(ledger)
+			req := pythondocuments.PublishWriteRequest{
+				OperationID:  pythondocuments.OperationIdentity("exec-refused", "write", target, nil),
+				Target:       target,
+				BaseRevision: pythondocuments.DocumentRevision{RootID: "default", DocumentID: "doc-A", DocumentRevision: "1"},
+				Bytes:        []byte("agent-edit"),
+			}
+			if _, err := store.PublishWrite(t.Context(), req); !errors.Is(err, refused) {
+				t.Fatalf("begins=%t: publish = %v, want the refusal", begins, err)
+			}
+			want := pythondocuments.OperationNotApplied
+			if begins {
+				want = pythondocuments.OperationPending
+			}
+			if rec, ok, err := ledger.LoadOperation(req.OperationID); err != nil || !ok || rec.Status != want {
+				t.Fatalf("begins=%t: operation = %+v (found=%t, err=%v), want %s", begins, rec, ok, err, want)
+			}
+		}
+	})
+
 	t.Run("pending_replay_interval_closure_fails_closed", func(t *testing.T) {
 		workDir := t.TempDir()
 		receiptDir := t.TempDir()
@@ -571,7 +612,7 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 		editor := &intervalSwitchingEditorBridge{
 			open:  true,
 			draft: pythondocuments.EditorDraft{DocumentID: "doc-A", Revision: "1", Bytes: []byte("disk-original")},
-			onPublish: func(_ string, _ pythondocuments.DocumentRevision, _ []byte) (pythondocuments.DocumentRevision, bool, error) {
+			onPublish: func(_ string, _ pythondocuments.DocumentRevision, _ []byte, _ func()) (pythondocuments.DocumentRevision, bool, error) {
 				return pythondocuments.DocumentRevision{}, false, nil
 			},
 		}
@@ -608,7 +649,7 @@ func TestClosedEditorCommittedAndRejectedReceipts(t *testing.T) {
 	editor1 := &intervalSwitchingEditorBridge{
 		open:  true,
 		draft: pythondocuments.EditorDraft{DocumentID: "doc-A", Revision: "1", Bytes: []byte("v1")},
-		onPublish: func(_ string, baseRev pythondocuments.DocumentRevision, _ []byte) (pythondocuments.DocumentRevision, bool, error) {
+		onPublish: func(_ string, baseRev pythondocuments.DocumentRevision, _ []byte, _ func()) (pythondocuments.DocumentRevision, bool, error) {
 			return pythondocuments.DocumentRevision{RootID: "default", DocumentID: baseRev.DocumentID, DocumentRevision: "2"}, true, nil
 		},
 	}
@@ -630,7 +671,7 @@ func TestClosedEditorCommittedAndRejectedReceipts(t *testing.T) {
 	rejectEditor := &intervalSwitchingEditorBridge{
 		open:  true,
 		draft: pythondocuments.EditorDraft{DocumentID: "doc-A", Revision: "2", Bytes: []byte("v2")},
-		onPublish: func(_ string, baseRev pythondocuments.DocumentRevision, _ []byte) (pythondocuments.DocumentRevision, bool, error) {
+		onPublish: func(_ string, baseRev pythondocuments.DocumentRevision, _ []byte, _ func()) (pythondocuments.DocumentRevision, bool, error) {
 			return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
 				Conflict: pythonruntime.RevisionConflict{Target: target, ExpectedRevision: baseRev.Identity(), ActualRevision: "3"},
 			}

@@ -35,6 +35,15 @@ func TestReplayAgentEditReturnsOriginalCommittedRevisionAfterInterveningEdit(t *
 		t.Fatalf("expected intervening edit to advance revision past %d, got %d", origRev, res2.Document.Revision)
 	}
 
+	// The document reports that it holds edit1, and a retry that another review
+	// fenced at a later revision is still the same operation.
+	previews, err := f.service.PreviewAgentEdits(t.Context(), []AgentEdit{edit1})
+	testutil.FailErr(t, "preview accepted edit1", err)
+	if !previews[0].Accepted {
+		t.Fatal("preview of an accepted edit asks for another review")
+	}
+	edit1.ReviewedRevision = res2.Document.Revision
+
 	// Replaying edit1 returns the current document (rev2) AND the original CommittedRevision (origRev).
 	replay, err := f.service.ApplyAgentEdit(t.Context(), edit1)
 	testutil.FailErr(t, "replay edit1", err)

@@ -180,7 +180,7 @@ func classifyRefusedSettlement(data map[string]any, reason string, reviewPending
 	case "stale_generation", "schema_changed", "root_replaced", "changeset_conflict":
 		data["database_conflict"] = true
 		return policycode.CommandDatabaseStopped
-	case string(shell.ReviewDenied):
+	case string(shell.ReviewDenied), portablepython.FileChangeRefusedReason:
 		data["database_denied"] = true
 		if reviewPending {
 			data["database_review"] = true

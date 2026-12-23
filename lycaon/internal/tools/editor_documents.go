@@ -159,6 +159,8 @@ type EditorDocumentPreview struct {
 	Before                  EditorDocumentText
 	After, AfterSHA256      string
 	BeforeBytes, AfterBytes int64
+	// Accepted reports that the document already holds this operation's edit.
+	Accepted bool
 }
 
 type EditorDocumentPublicationCandidate struct {

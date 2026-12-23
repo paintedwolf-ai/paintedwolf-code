@@ -35,6 +35,8 @@ flowchart TD
 
 **Coalescing and suppression.** An open card joins only actions with the same opaque grant key and held subject, and its answer covers exactly the actions it held when the person answered. A rejection stops the held action and suppresses another ask for the same operation under the same user intent. New visible user input, including direction attached to a rejection, ends that suppression. Direction never installs authority.
 
+**One route for a file change.** Every prepared change to a file passes `ToolContext.ReviewFileChanges` just before it lands, whichever tool made it and whether the file is on disk or open in the editor. The route decides both the review and the progress check. Its refusal is final for that change: the files a Python program wrote before it stay, its remaining changes are dropped, and a later program neither makes them nor asks again.
+
 ## Approval policy and leases
 
 A **policy rule**, from device settings, an admitted extension or a tighten-only project overlay, is an exact structured predicate with an `ask` or `deny` effect. A **grant** is revocable authority the host installs from the option a person chose.

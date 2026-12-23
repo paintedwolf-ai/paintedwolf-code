@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -24,16 +25,24 @@ type editorDocumentsBridge struct {
 	sessionID string
 	turn      int
 	callID    string
+	dirs      map[editorRootKey]string
 }
+
+type editorRootKey struct{ id, branch string }
 
 var _ pythondocuments.EditorBridge = (*editorDocumentsBridge)(nil)
 
-func newEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge {
+func newEditorDocumentsBridge(tc tools.ToolContext, roots []pythondocuments.HostRootConfig) pythondocuments.EditorBridge {
 	docs, ok := tools.ProjectDocuments(tc)
 	if !ok || docs == nil {
 		return nil
 	}
+	dirs := make(map[editorRootKey]string, len(roots))
+	for _, root := range roots {
+		dirs[editorRootKey{id: root.ID, branch: root.Branch}] = root.Dir
+	}
 	return &editorDocumentsBridge{
+		dirs:      dirs,
 		tc:        tc,
 		docs:      docs,
 		projectID: tc.Identity.ProjectID,
@@ -70,6 +79,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 	opID, rootID, branch, relPath string,
 	baseRev pythondocuments.DocumentRevision,
 	data []byte,
+	begin func(),
 ) (pythondocuments.DocumentRevision, bool, error) {
 	if b == nil || b.docs == nil {
 		return pythondocuments.DocumentRevision{}, false, nil
@@ -111,7 +121,15 @@ func (b *editorDocumentsBridge) PublishDraft(
 			Absent:     baseRev.Absent,
 		},
 	}
-	res, err := b.docs.ApplyAgentEdit(ctx, b.projectID, edit)
+	dir, ok := b.dirs[editorRootKey{id: rootID, branch: branch}]
+	if !ok {
+		return pythondocuments.DocumentRevision{}, false, pythonruntime.ErrnoENOENT
+	}
+	target := native.DocumentEditTarget{RootID: rootID, Path: relPath, Abs: filepath.Join(dir, filepath.FromSlash(relPath))}
+	_, res, err := native.ApplyReviewedDocumentEdit(ctx, b.tc, b.docs, target, edit, func() error {
+		begin()
+		return nil
+	})
 	if err != nil {
 		var fileChanged *tools.EditorFileChanged
 		if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
