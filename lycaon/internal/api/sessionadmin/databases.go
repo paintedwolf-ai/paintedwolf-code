@@ -1,6 +1,7 @@
 package sessionadmin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -109,10 +110,11 @@ func databaseGap(ctx context.Context, f *workspace.Frame, e workspace.Entry, cau
 		return e, "", false, access
 	}
 	current, err := open()
-	if withoutDatabase(err) {
+	if errors.Is(err, workspace.ErrUnavailable) {
 		return e, "", false, nil
 	}
 	if err != nil {
+		// A caller whose access changed again meanwhile may still see the entry.
 		return e, "", false, err
 	}
 	for _, now := range current.Entries() {
@@ -170,7 +172,7 @@ func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Re
 	}
 	ctx := sandbox.WithSessionID(r.Context(), sess.ID)
 	w.Header().Set("Cache-Control", "no-store")
-	open := func() (*workspace.Frame, error) { return s.Sessions.Workspace.OpenDatabaseFrame(ctx, sess, profile) }
+	open := func() (*workspace.Frame, error) { return s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile) }
 	f, err := open()
 	if errors.Is(err, workspace.ErrUnavailable) {
 		httpio.WriteJSON(w, http.StatusOK, wire.SessionDatabases{})
@@ -263,11 +265,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 	}
 	f := tc.Host.Databases
 	if f == nil {
-		// The tool context omits databases it cannot open. Say why.
-		if f, err = s.Sessions.Workspace.OpenDatabaseFrame(ctx, sess, profile); err != nil {
-			return out, err
-		}
-		tc.Host.Databases = f
+		return out, cmp.Or(tc.Host.DatabaseFault, workspace.ErrUnavailable)
 	}
 	ctx = tools.SandboxScopeContext(ctx, tc)
 	budget, err := databaseBudget()
@@ -326,7 +324,11 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 	}
 	origin := stored.Intent.Origin
 	if req.Action == "inspect" || req.Action == "apply" && stored.State == "ready" {
-		if len(history.DatabaseCommandAnchors(ctx, s.TranscriptStore, sess.ID, tc.Identity.Agent, origin)) == 0 {
+		anchors, err := history.DatabaseCommandAnchors(ctx, s.TranscriptStore, sess.ID, tc.Identity.Agent, origin)
+		if err != nil {
+			return out, workspace.Unreadable(err)
+		}
+		if len(anchors) == 0 {
 			return out, workspace.ErrUnavailable
 		}
 	}
@@ -374,7 +376,12 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		}
 		out.Plan = databasePlan(item)
 	}
-	return out, f.Guard(ctx, []string{entry.Key}, func() error { return nil })
+	err = f.Guard(ctx, []string{entry.Key}, func() error { return nil })
+	if req.Action != "inspect" {
+		// The decision is saved, and source files may have changed.
+		err = workspace.Unconfirmed(err)
+	}
+	return out, err
 }
 
 // enterDatabaseReview holds the chat's source gate while a person's approved
@@ -405,7 +412,10 @@ func (s *Lifecycle) enterDatabaseReview(ctx context.Context, sess *wire.Session,
 	if err != nil {
 		return nil, workspace.Unreadable(err)
 	}
-	anchors := history.DatabaseCommandAnchors(ctx, s.TranscriptStore, sess.ID, actor, origin)
+	anchors, err := history.DatabaseCommandAnchors(ctx, s.TranscriptStore, sess.ID, actor, origin)
+	if err != nil {
+		return nil, workspace.Unreadable(err)
+	}
 	if actor != profile || len(anchors) == 0 {
 		return nil, workspace.ErrStale
 	}

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
 // Ledger uses a dedicated private SQLite handle owned and cleared by the
@@ -76,7 +78,7 @@ func namespace(ctx context.Context, tx *sql.Tx, scope string, inv Inventory) (st
 		return "", err
 	}
 	if !validNamespace.MatchString(name) || inv.occupied(name) || inv.Namespace != "" && name != inv.Namespace {
-		return "", unreadable("conflicting database namespace")
+		return "", damaged("conflicting database namespace")
 	}
 	return name, nil
 }
@@ -105,7 +107,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 			continue
 		}
 		if change.Generation > inv.Generation || change.ID == "" {
-			return nil, unreadable("invalid name history")
+			return nil, damaged("invalid name history")
 		}
 		key := opaque(scope, change.ID)
 		if _, err := reserve(ctx, tx, scope, key, change.Label); err != nil {
@@ -125,7 +127,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	if n, err := updated.RowsAffected(); err != nil {
 		return nil, err
 	} else if n != 1 {
-		return nil, unreadable("ledger is newer than the registry")
+		return nil, damaged("ledger is newer than the registry")
 	}
 	ns, err := namespace(ctx, tx, scope, inv)
 	if err != nil {
@@ -239,7 +241,7 @@ func reserve(ctx context.Context, tx *sql.Tx, scope, key, label string) (string,
 			return candidate, nil
 		}
 	}
-	return "", unreadable("database names exhausted")
+	return "", shell.ErrQuota
 }
 
 var validNamespace = regexp.MustCompile("^db(_([2-9]|[1-9][0-9]{1,8}))?$")
@@ -251,7 +253,7 @@ func ReadNamespace(ctx context.Context, db *sql.DB, project, session string) (st
 		return "", err
 	}
 	if !validNamespace.MatchString(name) {
-		return "", unreadable("invalid stored namespace")
+		return "", damaged("invalid stored namespace")
 	}
 	return name, nil
 }

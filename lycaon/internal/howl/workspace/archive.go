@@ -26,6 +26,7 @@ type ArchiveRequest struct {
 }
 type ArchiveReview struct {
 	release                      func()
+	committed                    bool
 	Generation, SourceGeneration int64
 	Tables, Roots                []string
 	PriorRows                    map[string]int64
@@ -33,6 +34,15 @@ type ArchiveReview struct {
 	Digest                       string
 	Partial                      bool
 	Image                        []byte
+}
+
+// Settle reports a failure met while delivering the review. Once the operation
+// is saved, no such failure says otherwise.
+func (a *ArchiveReview) Settle(err error) error {
+	if a.committed {
+		return Unconfirmed(err)
+	}
+	return err
 }
 
 // Close releases any exported image once its receiver has handed it off.
@@ -76,7 +86,7 @@ func (f *Frame) archiveKey(ctx context.Context, keys []string, create bool) ([32
 			return err
 		}
 		if copy(key[:], secret) != len(key) {
-			return unreadable("invalid archive key")
+			return damaged("invalid archive key")
 		}
 		return nil
 	})
@@ -104,7 +114,7 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 	if req.Mode != "inspect" && req.Action != "export" {
 		commits, err := shell.Receipt(ctx, in)
 		if len(commits) == 1 {
-			return ArchiveReview{Generation: commits[0].Generation, Partial: commits[0].Partial, Digest: req.Digest}, nil
+			return ArchiveReview{committed: true, Generation: commits[0].Generation, Partial: commits[0].Partial, Digest: req.Digest}, nil
 		}
 		if errors.Is(err, shell.ErrOperationConflict) {
 			return out, ErrConflict
@@ -246,7 +256,7 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 	}
 	if len(result.Commits) == 1 {
 		c := result.Commits[0]
-		return ArchiveReview{Generation: c.Generation, Partial: c.Partial, Digest: req.Digest}, nil
+		return ArchiveReview{committed: true, Generation: c.Generation, Partial: c.Partial, Digest: req.Digest}, nil
 	}
 	if err != nil {
 		return ArchiveReview{}, err

@@ -371,14 +371,19 @@ func savedLedger(ctx context.Context, dir string) (bool, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
+	empty := err == nil
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false, err
 	}
 	for _, e := range entries {
-		if e.Name() != ledgerName {
-			return false, unreadable("missing ledger")
+		if e.Name() == ledgerName {
+			continue
 		}
+		if empty {
+			return false, damaged("empty ledger")
+		}
+		return false, unreadable("missing ledger")
 	}
 	return false, nil
 }

@@ -46,18 +46,11 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 	return err
 }
 
-// DatabaseFrame is OpenDatabaseFrame for a caller that only offers databases
-// it can open. It is nil for every other result.
-func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) *workspace.Frame {
-	f, _ := m.OpenDatabaseFrame(ctx, sess, profile)
-	return f
-}
-
-// OpenDatabaseFrame shares the root session's spelling ledger. Workers have
+// DatabaseFrame shares the root session's spelling ledger. Workers have
 // separate saved investigations. A changed session or worktree cannot reuse a
 // lease. ErrUnavailable means this caller has no databases and ErrStale that
 // its assignment or permission changed. Any other error is a failed read.
-func (m *Service) OpenDatabaseFrame(ctx context.Context, sess *api.Session, profile string) (*workspace.Frame, error) {
+func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) (*workspace.Frame, error) {
 	return m.databaseFrame(ctx, sess, profile, nil)
 }
 
@@ -69,9 +62,17 @@ func (m *Service) InvestigationFrame(ctx context.Context, sess *api.Session, pro
 
 var errDatabasesClosed = errors.New("session databases are closed or need recovery")
 
+// databaseFrame opens the frame. A failure of the engine's own storage says
+// nothing about the chat's databases, so it is a failed read here, before a
+// reader of those databases could classify it as damage or lost access.
+func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, error) {
+	f, err := m.openDatabaseFrame(ctx, sess, profile, task)
+	return f, workspace.Unreadable(err)
+}
+
 // Project prompt capabilities through the same actor used to capture the
 // frame. The caller may be a parent session or an earlier queued kick.
-func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, error) {
+func (m *Service) openDatabaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, error) {
 	if m == nil || m.databases == nil || sess == nil || sess.ID == "" || sess.ProjectID == "" {
 		return nil, workspace.ErrUnavailable
 	}
@@ -190,7 +191,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 		}, nil
 	})
 	if err := m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir); err != nil {
-		return nil, workspace.Unreadable(err)
+		return nil, err
 	}
 	d := m.databaseViews.get(owner, name, dir, m.databases)
 	if d == nil {

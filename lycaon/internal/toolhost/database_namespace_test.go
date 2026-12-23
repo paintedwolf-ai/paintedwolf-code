@@ -113,7 +113,7 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 		tc.Source.ActiveRootID = live.Source.ActiveRootID
 		tc.Source.AskMode = n.sess.Mode == api.SessionModeAsk
 		tc.Source.ReadOnly = tc.Source.AskMode
-		tc.Host.Databases = live.Host.Databases
+		tc.Host.Databases, tc.Host.DatabaseFault = live.Host.Databases, live.Host.DatabaseFault
 		tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
 		tc.Turn.TurnOfferedToolBindings = map[string]string{"command": "", "python": ""}
 		n.latest = *tc

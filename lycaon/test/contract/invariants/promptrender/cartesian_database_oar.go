@@ -15,9 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
@@ -79,9 +79,9 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					}
 					stop := &shell.StatementError{Index: index, At: shell.Position{Text: "SELECT 1", Line: index, Repeat: index}, Err: cause}
 					if committed {
-						stop.Resume = &shell.Resume{Position: shell.Position{Text: "BEGIN", Line: 2}, Saved: variant.saved, Lost: shell.ConnectionState{Attachments: true, TempTables: true, Parameters: true, InsertedRow: true}}
+						stop.Resume = &shell.Resume{Position: shell.Position{Text: "BEGIN", Line: 2}, Saved: variant.saved, Lost: shell.ConnectionState{Attachments: true, TempTables: true, Parameters: true, TempRows: variant.lostRows, Functions: []shell.FunctionResult{{Name: "changes", Value: 1}, {Name: "last_insert_rowid", Value: 7}}}}
 					}
-					rejection := toolhost.DatabaseStop(variant.kind, stop, result)
+					rejection := projectpaths.DatabaseStop(variant.kind, stop, result)
 					rejection.Data["database_discovery"] = "@db/hidden-label.db"
 					rejection.Data["database_relation"] = "hidden_table"
 					rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
@@ -171,7 +171,7 @@ type databaseStopCase struct {
 	kind              shell.ErrorKind
 	relation, command string
 	revoked, partial  bool
-	saved             bool
+	saved, lostRows   bool
 	// required is the value a record read lacked.
 	required string
 	// coded is the code a record relation refused the read with.
@@ -191,6 +191,8 @@ func databaseStops() ([]databaseStopCase, error) {
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls", revoked: true},
 		{kind: shell.UnknownObject, partial: true},
 		{kind: shell.Execution, saved: true},
+		{kind: shell.Execution, lostRows: true},
+		{kind: shell.Execution, saved: true, lostRows: true},
 		{kind: shell.RecordsCoded, coded: policycode.ScanNotFound, command: listScansQuery},
 		{kind: shell.RecordsCoded, coded: policycode.ScanNotFound, command: listScansQuery, revoked: true},
 	}
