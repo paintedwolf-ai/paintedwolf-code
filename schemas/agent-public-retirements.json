@@ -236,7 +236,7 @@
     },
     "paintedwolf.survey_inventory_warming": {
       "version": 1,
-      "summary": "Discovery with no complete source-catalog generation refused; find, grep, wc and summarize now walk the live tree once the catalog wait ends."
+      "summary": "Discovery with no complete source-catalog generation refused; find, grep and wc now walk the live tree once the catalog wait ends."
     },
     "paintedwolf.workflow_run_context": {
       "version": 1,

@@ -80,6 +80,8 @@ type ResourceLimits struct {
 
 // ResourceUsage records observed resource consumption for an invocation.
 type ResourceUsage struct {
+	// GuestWork is zero, and absent from the encoded form, when the call had no
+	// work limit: its module is then not metered. A metered call uses at least 1.
 	GuestWork       uint64        `json:"guest_work,omitempty"`
 	HostWork        uint64        `json:"host_work,omitempty"`
 	PeakMemoryPages uint32        `json:"peak_memory_pages,omitempty"`

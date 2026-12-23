@@ -101,7 +101,7 @@ def verify_closeout(application, spec, operation):
     application.wait_for(lambda:application.request('/harness/preparation/'+session,missing=True),'closeout entry',session)
     smoke_workers.invoke(application,session,'read',{'path':'report.py'})
     smoke_workers.reconcile_progress(application,session,{'Change the default limit':'pending','Validate the change':'pending'})
-    smoke_workers.invoke(application,session,'edit',{'path':'report.py','old_string':'def select(records, limit=8):','new_string':'def select(records, limit=3):'})
+    smoke_workers.invoke(application,session,'command',{'command':"sed -i 's/def select(records, limit=8):/def select(records, limit=3):/' report.py"})
     smoke_workers.invoke(application,session,'command',{'command':'python3 -B -m unittest discover','verification':True})
     result = smoke_capabilities.invoke(application,session,spec,'verify',{
         'command':'python3 -B check.py','capability_request':{'direct_ip':{'declared_destinations':['udp://127.0.0.1:9']}}},

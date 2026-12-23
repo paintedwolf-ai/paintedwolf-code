@@ -172,17 +172,6 @@ func (r *factToolRecorder) tools(factKey string, list []string) []string {
 	return list
 }
 
-func toolOrCommandProgramContributors(offeredSet, reachHeld map[string]bool, toolName, programName string) []string {
-	var contributors []string
-	if offeredSet[toolName] {
-		contributors = append(contributors, toolName)
-	}
-	if toolcontract.CommandLanguageReachable(programName, reachHeld) {
-		contributors = append(contributors, "command")
-	}
-	return contributors
-}
-
 func deriveSpawnFactFlags(
 	host HostFacts,
 	surfaceID string,

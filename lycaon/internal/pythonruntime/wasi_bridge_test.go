@@ -380,7 +380,9 @@ func TestGuestWorkSettlementIsIndependentOfCallHistory(t *testing.T) {
 		}
 		for _, limit := range limits {
 			want := outcome{clean: true, work: need}
-			if limit != 0 && limit < need {
+			if limit == 0 {
+				want.work = 0 // Without a limit the call is not measured.
+			} else if limit < need {
 				want = outcome{stop: policycode.PythonWorkLimitExceeded, work: limit + 1}
 			}
 			if fresh[limit] != want {
