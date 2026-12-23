@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -43,7 +44,14 @@ func TestTreeNodeChangeDetectionMatchesStoredRow(t *testing.T) {
 		case reflect.Uint32:
 			v.SetUint(v.Uint() + 1)
 		case reflect.Struct:
-			v.Set(reflect.ValueOf(time.Unix(2, 0).UTC()))
+			switch v.Interface().(type) {
+			case time.Time:
+				v.Set(reflect.ValueOf(time.Unix(2, 0).UTC()))
+			case fspath.FileObservation:
+				v.Set(reflect.ValueOf(fspath.FileObservation{Size: 1, Known: true}))
+			default:
+				t.Fatalf("field %s has unhandled type %s", field.Name, v.Type())
+			}
 		default:
 			t.Fatalf("field %s has unhandled kind %s", field.Name, v.Kind())
 		}

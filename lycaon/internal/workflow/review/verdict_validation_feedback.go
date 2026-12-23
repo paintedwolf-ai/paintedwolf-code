@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -26,6 +27,10 @@ func publishReviewDetail[T any](values, details map[string]any, detail string, k
 	raw, exists := details[detail]
 	if !exists {
 		return nil
+	}
+	// A fact holds plain text; the sealed call stays with the refusal's details.
+	if encoded, sealed := raw.(hostsyntax.Encoded); sealed {
+		raw = encoded.String()
 	}
 	value, ok := raw.(T)
 	if !ok {

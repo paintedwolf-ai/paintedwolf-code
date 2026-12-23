@@ -994,8 +994,8 @@ func TestUnsettledVerifyLifecycleFailsClosedOnUnknownInFlightState(t *testing.T)
 	t.Parallel()
 
 	// Terminal states settle cleanly.
-	for _, terminal := range []string{"completed", "failed", "refused", "rejected", "interrupted", "cancelled"} {
-		raw := `{"program_id":"p1","state":"` + terminal + `"}`
+	for _, terminal := range api.CommandProgramStateTerminalValues() {
+		raw := `{"program_id":"p1","state":"` + string(terminal) + `"}`
 		if unsettled, _ := native.UnsettledVerifyLifecycle(raw, tools.ToolContext{}); unsettled {
 			t.Errorf("terminal state %q reported unsettled", terminal)
 		}
@@ -1013,8 +1013,8 @@ func TestUnsettledVerifyLifecycleFailsClosedOnUnknownInFlightState(t *testing.T)
 
 	// Terminal parent with surviving BackgroundJobs MUST NOT remain unsettled
 	// (no durable pending-verify owner exists for a terminal parent).
-	for _, terminal := range []string{"completed", "failed", "interrupted", "cancelled"} {
-		raw := `{"program_id":"p3","state":"` + terminal + `","background_jobs":[{"handle":"bg-surviving-1"}]}`
+	for _, terminal := range api.CommandProgramStateTerminalValues() {
+		raw := `{"program_id":"p3","state":"` + string(terminal) + `","background_jobs":[{"handle":"bg-surviving-1"}]}`
 		if unsettled, handle := native.UnsettledVerifyLifecycle(raw, tools.ToolContext{}); unsettled || handle != "" {
 			t.Errorf("terminal state %q with surviving background_jobs: got (%v, %q), want (false, \"\")", terminal, unsettled, handle)
 		}
