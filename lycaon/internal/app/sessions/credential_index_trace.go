@@ -51,6 +51,7 @@ const (
 	reasonWatcherOverflow  credentialProducerReason = "watcher_overflow"
 	reasonWatcherDrop      credentialProducerReason = "watcher_drop"
 	reasonWatcherResync    credentialProducerReason = "watcher_resync"
+	reasonDeliveryAudit    credentialProducerReason = "delivery_audit"
 	reasonDebounceCollapse credentialProducerReason = "debounce_collapse"
 	reasonMixed            credentialProducerReason = "mixed"
 )
@@ -71,6 +72,8 @@ func producerReasonFromCause(cause repochange.ProducerCause) credentialProducerR
 		return reasonWatcherDrop
 	case repochange.CauseWatcherResync:
 		return reasonWatcherResync
+	case repochange.CauseDeliveryAudit:
+		return reasonDeliveryAudit
 	case repochange.CauseDebounceCollapse:
 		return reasonDebounceCollapse
 	case repochange.CauseWatcherEvent:

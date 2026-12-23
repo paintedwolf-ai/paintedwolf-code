@@ -137,17 +137,33 @@ func awaitDeliveryHeld(ctx context.Context, entered <-chan struct{}, release fun
 // the root is watched.
 func ControlStream(t testing.TB, root string) {
 	t.Helper()
+	replaceStream(t, root, controlledRoot{})
+}
+
+// LossyStream gives root's watch, for the rest of the test, a stream that
+// drops every platform event without reporting it, as macOS can. Call it
+// before the root is watched.
+func LossyStream(t testing.TB, root string) {
+	t.Helper()
+	replaceStream(t, root, controlledRoot{lossy: true})
+}
+
+func replaceStream(t testing.TB, root string, stream controlledRoot) {
+	t.Helper()
 	key := repochange.PhysicalKey(root)
 	controlledMu.Lock()
 	defer controlledMu.Unlock()
-	controlledRoots[key]++
+	stream.holds = controlledRoots[key].holds + 1
+	controlledRoots[key] = stream
 	factory := controlledWatcher
 	repochange.WatcherFactoryForTest.Store(&factory)
 	t.Cleanup(func() {
 		controlledMu.Lock()
 		defer controlledMu.Unlock()
-		controlledRoots[key]--
-		if controlledRoots[key] == 0 {
+		held := controlledRoots[key]
+		held.holds--
+		controlledRoots[key] = held
+		if held.holds == 0 {
 			delete(controlledRoots, key)
 		}
 		if len(controlledRoots) == 0 {

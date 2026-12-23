@@ -45,6 +45,13 @@ type anchoredPlatformWatcher interface {
 	AddAnchored(path string, dir *os.File) (replaced bool, err error)
 }
 
+// deliveryProvingWatcher lets a stream state for itself whether every change
+// reaches the watcher as an event or a reported loss. Other streams follow
+// PlatformBarrierOrdered.
+type deliveryProvingWatcher interface {
+	ProvesDelivery() bool
+}
+
 // SettleStatus reports the outcome of a watcher barrier and debouncer delivery.
 type SettleStatus int
 
