@@ -2,7 +2,6 @@ package store
 
 import (
 	"time"
-
 )
 
 // TurnStop is what stopped an interrupted turn. It is empty for a turn that was

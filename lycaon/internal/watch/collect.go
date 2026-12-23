@@ -289,11 +289,8 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 	if err := acknowledgeOverflowTx(ctx, tx, batch.Overflow); err != nil {
 		return err
 	}
-	// A worker's own watches are not what its session is owed.
-	if workerJobID == "" {
-		if err := closeOwedByDeliveryTx(ctx, tx, strings.TrimSpace(sessionID), strings.TrimSpace(deliveryID)); err != nil {
-			return err
-		}
+	if err := closeOwedByDeliveryTx(ctx, tx, strings.TrimSpace(sessionID), strings.TrimSpace(deliveryID)); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err

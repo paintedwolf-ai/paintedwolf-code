@@ -48,9 +48,9 @@ type pendingLoopWake struct {
 	// all, so a session has at most one.
 	owed bool
 	// asksOwed repeats a question about the open rows that could not be read.
-	asksOwed bool
-	retryEpisode           uint64
-	dedupKey               wakeDedupKey
+	asksOwed     bool
+	retryEpisode uint64
+	dedupKey     wakeDedupKey
 }
 
 type sessionNudgeQueue struct {

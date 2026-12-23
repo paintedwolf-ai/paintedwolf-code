@@ -62,7 +62,7 @@ func shownTx(ctx context.Context, tx *sql.Tx, owner Owner, m RecordedMatch) (str
 		return "", false, fmt.Errorf("read delivered finish: %w", err)
 	}
 	kind, sourceID := finishedSource(m.SourceKind, m.Outcome, string(m.Evidence))
-	if owner.Kind != OwnerSession || sourceID == "" {
+	if sourceID == "" {
 		return "", false, nil
 	}
 	return owedresults.ShownTx(ctx, tx, owner.SessionID, kind, sourceID)
