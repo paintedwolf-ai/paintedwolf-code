@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -251,14 +252,14 @@ func (r *Registry) execute(ctx context.Context, sessionID string, c *call, fn Fu
 	r.mu.Unlock()
 	close(c.done)
 	c.cancel()
-	if held && r.settleHeld(ctx, sessionID, c, result.Outcome) && r.onSettle != nil {
+	if held && r.settleHeld(ctx, sessionID, c, result) && r.onSettle != nil {
 		r.onSettle(sessionID, c.handle)
 	}
 }
 
 // settleHeld records and publishes a held call's end. It reports false when the
 // call never became a handle.
-func (r *Registry) settleHeld(ctx context.Context, sessionID string, c *call, outcome api.ToolResultOutcome) bool {
+func (r *Registry) settleHeld(ctx context.Context, sessionID string, c *call, result Settled) bool {
 	c.lifecycle.Lock()
 	defer c.lifecycle.Unlock()
 	r.mu.Lock()
@@ -267,16 +268,16 @@ func (r *Registry) settleHeld(ctx context.Context, sessionID string, c *call, ou
 	if !held {
 		return false
 	}
-	completed := outcome == api.ToolResultOutcomeCompleted
+	completed := result.Outcome == api.ToolResultOutcomeCompleted
 	end := processruns.Exited(completed)
 	if stopReason != "" && !completed {
 		end = processruns.Stopped(stopReason)
 	}
-	end.At = settledAt
+	end.At, end.RejectionCodes = settledAt, policycode.Strings(result.Facts.Codes)
 	if _, err := r.runs.End(ctx, c.run, end); err != nil {
 		slog.ErrorContext(ctx, "record held call end", "session_id", sessionID, "handle", c.handle, "err", err)
 	}
-	r.publishExit(ctx, sessionID, c, outcome)
+	r.publishExit(ctx, sessionID, c, result.Outcome)
 	return true
 }
 
@@ -324,7 +325,7 @@ func (r *Registry) promote(ctx context.Context, sessionID string, c *call) bool 
 	}
 	run, err := r.runs.Start(ctx, processruns.Start{
 		Handle: c.handle, SessionID: sessionID, ProjectID: c.projectID,
-		Kind: processruns.KindHeldCall, Command: command, StartedAt: c.started, Running: true,
+		Kind: processruns.KindHeldCall, Tool: c.tool, Command: command, StartedAt: c.started, Running: true,
 	})
 	r.mu.Lock()
 	c.promoting = false
