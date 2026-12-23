@@ -548,7 +548,7 @@ func (r PathReservationsRow) isUntrusted() bool { return r.RowUntrusted }
 type ProcessDetailsRow struct {
 	Id          string
 	Incarnation string
-	Mode        *string
+	Mode        string
 	Command     string
 	ExitCode    *int64
 	Signal      *string
@@ -563,7 +563,7 @@ type ProcessDetailsRow struct {
 }
 
 func (r ProcessDetailsRow) values() []any {
-	return []any{r.Id, r.Incarnation, text(r.Mode), r.Command, integer(r.ExitCode), text(r.Signal), integer(r.Refusals), text(r.Reason), text(r.Failure), r.StartedAt, text(r.EndedAt), integer(r.QuietMs)}
+	return []any{r.Id, r.Incarnation, r.Mode, r.Command, integer(r.ExitCode), text(r.Signal), integer(r.Refusals), text(r.Reason), text(r.Failure), r.StartedAt, text(r.EndedAt), integer(r.QuietMs)}
 }
 func (r ProcessDetailsRow) isUntrusted() bool { return r.RowUntrusted }
 
