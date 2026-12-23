@@ -1,4 +1,6 @@
+import { WATCH_CONDITION_KIND } from "../api/vocab.generated.ts";
 import { LycaonApiError } from "../api/http.ts";
+import { watchTimerSchedule } from "./watch-timer-schedule.ts";
 import type {
   StandingWatch,
   WatchCalendarSchedule,
@@ -10,7 +12,13 @@ export const DEFAULT_RUN_SPEND_LIMIT_NANO_USD = 2_000_000_000;
 export const DEFAULT_DAILY_RUN_CAP = 8;
 export const DEFAULT_MIN_GAP_MINUTES = 15;
 
-const WEEKDAY_LABELS: Record<string, string> = {
+export type Day = WatchCalendarSchedule["days"][number];
+export type Weekday = Exclude<Day, "every_day" | "weekdays">;
+
+/** Keyed by the generated day union, so a new wire day fails typecheck until it has a label. */
+export const DAY_LABELS: Record<Day, string> = {
+  every_day: "Every day",
+  weekdays: "Weekdays",
   monday: "Monday",
   tuesday: "Tuesday",
   wednesday: "Wednesday",
@@ -19,6 +27,10 @@ const WEEKDAY_LABELS: Record<string, string> = {
   saturday: "Saturday",
   sunday: "Sunday",
 };
+
+/** Specific days in calendar order. */
+export const WEEKDAYS: readonly Weekday[] = (Object.keys(DAY_LABELS) as Day[])
+  .filter((day): day is Weekday => day !== "every_day" && day !== "weekdays");
 
 export function viewerTimeZone(): string {
   try {
@@ -32,7 +44,7 @@ export function viewerTimeZone(): string {
 
 export function isValidTimeZone(tz: string): boolean {
   const trimmed = tz.trim();
-  if (!trimmed) return false;
+  if (!trimmed || /^[+-]/.test(trimmed)) return false;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: trimmed });
     return true;
@@ -42,7 +54,8 @@ export function isValidTimeZone(tz: string): boolean {
 }
 
 /** Formats `every_minutes` in the largest exact unit per standing-watches spec. */
-export function formatEveryMinutes(minutes: number): string {
+function formatEveryMinutes(minutes: number): string {
+  if (minutes === 1) return "Every minute";
   if (minutes === 10_080) return "Every week";
   if (minutes > 0 && minutes % 1_440 === 0) {
     const days = minutes / 1_440;
@@ -61,11 +74,11 @@ function formatCalendarSchedule(
 ): string {
   let daysLabel = "Selected days";
   if (cal.days.includes("every_day")) {
-    daysLabel = "Every day";
+    daysLabel = DAY_LABELS.every_day;
   } else if (cal.days.includes("weekdays")) {
-    daysLabel = "Weekdays";
+    daysLabel = DAY_LABELS.weekdays;
   } else if (cal.days.length > 0) {
-    daysLabel = cal.days.map((d) => WEEKDAY_LABELS[d] ?? d).join(", ");
+    daysLabel = cal.days.map((d) => DAY_LABELS[d]).join(", ");
   }
   const timesLabel = cal.times.join(", ");
   const zoneSuffix = timeZone?.trim() ? ` (${timeZone.trim()})` : "";
@@ -78,56 +91,60 @@ function formatWatchCondition(
 ): string {
   const tz = opts?.timeZone?.trim();
   switch (cond.kind) {
-    case "timer": {
-      if (cond.calendar) return formatCalendarSchedule(cond.calendar, tz);
-      if (cond.every_minutes != null && cond.every_minutes > 0) {
-        return formatEveryMinutes(cond.every_minutes);
-      }
-      if (cond.at) {
-        const suffix = tz ? ` (${tz})` : "";
-        return `At ${cond.at.replace("T", " ")}${suffix}`;
-      }
-      if (cond.delay_ms != null && cond.delay_ms > 0) {
-        if (cond.delay_ms % 60_000 === 0) {
-          const mins = cond.delay_ms / 60_000;
-          return opts?.repeat
-            ? formatEveryMinutes(mins)
-            : mins === 1
-              ? "In 1 minute"
-              : `In ${mins} minutes`;
+    case WATCH_CONDITION_KIND.TIMER: {
+      const schedule = watchTimerSchedule(cond);
+      switch (schedule.mode) {
+        case "calendar":
+          return formatCalendarSchedule(schedule.calendar, tz);
+        case "every":
+          return formatEveryMinutes(schedule.everyMinutes);
+        case "at": {
+          const suffix = tz ? ` (${tz})` : "";
+          return `At ${schedule.at.replace("T", " ")}${suffix}`;
         }
-        const secs = Math.round(cond.delay_ms / 1_000);
-        return opts?.repeat ? `Every ${secs}s` : `In ${secs}s`;
+        case "delay": {
+          if (schedule.delayMs % 60_000 === 0) {
+            const mins = schedule.delayMs / 60_000;
+            return opts?.repeat
+              ? formatEveryMinutes(mins)
+              : mins === 1
+                ? "In 1 minute"
+                : `In ${mins} minutes`;
+          }
+          const secs = Math.round(schedule.delayMs / 1_000);
+          return opts?.repeat ? `Every ${secs}s` : `In ${secs}s`;
+        }
+        case "unknown":
+          return "Timer";
       }
-      return "Timer";
     }
-    case "git_ref":
+    case WATCH_CONDITION_KIND.GIT_REF:
       return `When \`${cond.ref ?? "HEAD"}\` changes`;
-    case "file_change":
+    case WATCH_CONDITION_KIND.FILE_CHANGE:
       return `When files in \`${cond.path || "."}\` change`;
-    case "process_done":
+    case WATCH_CONDITION_KIND.PROCESS_DONE:
       return cond.process_id
         ? `When command ${cond.process_id} finishes`
         : "When command finishes";
-    case "process_output":
+    case WATCH_CONDITION_KIND.PROCESS_OUTPUT:
       return cond.process_id
         ? `When command ${cond.process_id} writes output`
         : "When command writes output";
-    case "http_ready":
+    case WATCH_CONDITION_KIND.HTTP_READY:
       return `When ${cond.url ?? "endpoint"} responds`;
-    case "port_ready":
+    case WATCH_CONDITION_KIND.PORT_READY:
       return `When ${cond.host ?? "127.0.0.1"}:${cond.port ?? 0} opens`;
-    case "next_worker_done":
+    case WATCH_CONDITION_KIND.NEXT_WORKER_DONE:
       return "When next worker finishes";
-    case "all_workers_idle":
+    case WATCH_CONDITION_KIND.ALL_WORKERS_IDLE:
       return "When all workers are idle";
-    case "worker_decision_needed":
+    case WATCH_CONDITION_KIND.WORKER_DECISION_NEEDED:
       return "When a worker needs a decision";
-    case "worker_failed":
+    case WATCH_CONDITION_KIND.WORKER_FAILED:
       return "When a worker fails";
-    case "overlay_promote_pending":
+    case WATCH_CONDITION_KIND.OVERLAY_PROMOTE_PENDING:
       return "When worker changes are ready";
-    case "scan_done":
+    case WATCH_CONDITION_KIND.SCAN_DONE:
       return "When scan finishes";
   }
 }
@@ -166,7 +183,7 @@ export function formatActivitySpendHeader(
   );
   const count = activeList.length;
   const noun = count === 1 ? "standing watch" : "standing watches";
-  return `Up to ${formatNanoUsdShort(totalNano)} a day across ${count} ${noun}`;
+  return `Estimated limit ${formatNanoUsdShort(totalNano)} a day across ${count} ${noun}`;
 }
 
 export function formatStandingStateLabel(
@@ -178,6 +195,7 @@ export function formatStandingStateLabel(
       return "Enabled";
     case "paused":
       if (reason === "consecutive_failures") return "Paused · 3 failed runs";
+      if (reason === "source_unavailable") return "Paused · source unavailable";
       if (reason === "target_unavailable") return "Paused · target chat closed";
       return "Paused";
     case "disabled":
@@ -187,12 +205,12 @@ export function formatStandingStateLabel(
   }
 }
 
-export function formatWatchRunStatus(status: WatchRun["status"]): string {
+export function formatWatchRunStatus(status: WatchRun["status"], reservedAt?: string): string {
   switch (status) {
     case "pending":
       return "Pending";
     case "queued":
-      return "Queued";
+      return reservedAt ? "Starting" : "Queued";
     case "running":
       return "Running";
     case "waiting_for_owner":

@@ -115,7 +115,10 @@ func TestExtractJsonGrammar(t *testing.T) {
 	}
 
 	// Generate embedded wrapper and verify it references the blob loader.
-	lang := BuildLanguage(g)
+	lang, err := BuildLanguage(g)
+	if err != nil {
+		t.Fatalf("BuildLanguage failed: %v", err)
+	}
 	if lang == nil {
 		t.Fatal("BuildLanguage returned nil")
 	}

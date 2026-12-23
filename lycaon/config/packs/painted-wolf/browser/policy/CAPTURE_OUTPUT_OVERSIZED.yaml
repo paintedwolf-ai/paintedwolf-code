@@ -3,7 +3,7 @@ id: CAPTURE_OUTPUT_OVERSIZED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.bytes, paintedwolf.capture_output_kind, paintedwolf.capture_semantic_output, paintedwolf.max_bytes, paintedwolf.rejection_code, paintedwolf.resource_limit]
+requires_facts: [paintedwolf.bytes, paintedwolf.capture_output_kind, paintedwolf.capture_semantic_output, paintedwolf.max_bytes, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "CAPTURE_OUTPUT_OVERSIZED"
 effect: block
 x-paintedwolf-category: recoverable

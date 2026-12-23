@@ -21,6 +21,22 @@ function source(overrides: Partial<ProjectSourceReadResponse> = {}): ProjectSour
 }
 
 describe("Source reads with remembered encoding", () => {
+  it("never opens live bytes for comparison sources", async () => {
+    const getProjectSource = vi.fn();
+    const openEditorDocument = vi.fn();
+    const client = stubClient({ getProjectSource, openEditorDocument });
+    for (const snapshot of [
+      { source: "trust_change", reviewId: "review", changeId: "change" },
+      { source: "git_preview", changeId: "change", beforeCommit: "before", afterCommit: "after" },
+    ] as const) {
+      const target = { ...buffer, ...snapshot };
+      await expect(readFileBufferSource(client, "project", target)).rejects.toThrow();
+      await expect(openFileBufferSource(client, "project", target)).rejects.toThrow();
+    }
+    expect(getProjectSource).not.toHaveBeenCalled();
+    expect(openEditorDocument).not.toHaveBeenCalled();
+  });
+
   it("uses ordinary resolution until a root is known", async () => {
     const getProjectSource = vi.fn().mockResolvedValue(source());
     await readFileBufferSource(stubClient({ getProjectSource }), "p1", { ...buffer, rootId: "" });
@@ -160,10 +176,10 @@ describe("file acquisition", () => {
     const getProjectSource = vi.fn().mockResolvedValue(source());
     const openEditorDocument = vi.fn();
     await expect(
-      readFileBufferSource(stubClient({ getProjectSource }), "p1", { ...buffer, jobId: "job1" }, "s1"),
+      readFileBufferSource(stubClient({ getProjectSource }), "p1", { ...buffer, source: "worker_job", jobId: "job1" }, "s1"),
     ).rejects.toMatchObject({ code: "worker_workspace_not_found" });
     await expect(
-      openFileBufferSource(stubClient({ getProjectSource, openEditorDocument }), "p1", { ...buffer, jobId: "job1" }, "s1"),
+      openFileBufferSource(stubClient({ getProjectSource, openEditorDocument }), "p1", { ...buffer, source: "worker_job", jobId: "job1" }, "s1"),
     ).rejects.toMatchObject({ code: "worker_workspace_not_found" });
     expect(getProjectSource).not.toHaveBeenCalled();
     expect(openEditorDocument).not.toHaveBeenCalled();
@@ -173,7 +189,7 @@ describe("file acquisition", () => {
     (await openFileBufferSource(
       stubClient({ getProjectSource }),
       "p1",
-      { ...buffer, workspaceKey: "ws-key-1", incarnation: "inc-1" },
+      { ...buffer, source: "worker_job", workspaceKey: "ws-key-1", incarnation: "inc-1" },
       "s1",
     )).reservation?.release();
     expect(getProjectSource).toHaveBeenCalledOnce();

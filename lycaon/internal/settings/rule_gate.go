@@ -9,8 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/ingestion"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -83,7 +83,7 @@ func deniedByRules(matches []ApprovalRule, primary ApprovalRule, command string)
 		matches = []ApprovalRule{primary}
 	}
 	return &hitl.ApprovalResult{
-		Denied: true, DenyCode: hitl.CodeApprovalRuleDenied,
+		Denied: true, DenyCode: policycode.ApprovalRuleDenied,
 		MatchedRules: approvalRuleMatches(matches, command),
 	}
 }
@@ -206,7 +206,9 @@ func winningRule(matches []ApprovalRule) (ApprovalRule, bool) {
 
 // rulePrecedenceLess reports whether a loses to b: effect first, then specificity.
 func rulePrecedenceLess(a, b ApprovalRule) bool {
-	if ae, be := effectPrecedence(a.Effect), effectPrecedence(b.Effect); ae != be {
+	ae, _ := approvalEffectRank(a.Effect)
+	be, _ := approvalEffectRank(b.Effect)
+	if ae != be {
 		return ae < be
 	}
 	return patternSpecificity(a.Pattern) < patternSpecificity(b.Pattern)
@@ -221,17 +223,6 @@ func patternSpecificity(pattern string) int {
 		}
 	}
 	return n
-}
-
-func effectPrecedence(e ApprovalEffect) int {
-	switch e {
-	case ApprovalEffectDeny:
-		return 2
-	case ApprovalEffectAsk:
-		return 1
-	default:
-		return 0
-	}
 }
 
 // matchCommandRules returns the winning rule and matching command unit.
@@ -283,7 +274,9 @@ func matchGeneralRules(rules []ApprovalRule, action hitl.ProposedAction) (Approv
 // generalRulePrecedenceLess keeps deny first, then ranks exact tools above
 // globs and tool classes.
 func generalRulePrecedenceLess(a, b ApprovalRule, action hitl.ProposedAction) bool {
-	if ae, be := effectPrecedence(a.Effect), effectPrecedence(b.Effect); ae != be {
+	ae, _ := approvalEffectRank(a.Effect)
+	be, _ := approvalEffectRank(b.Effect)
+	if ae != be {
 		return ae < be
 	}
 	if a.Category == ApprovalCategoryTool && b.Category == ApprovalCategoryTool {
@@ -443,14 +436,14 @@ func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hi
 		if pathWrite {
 			access = pathgrant.AccessWrite
 		}
-		code := ""
+		var code policycode.Code
 		if _, subErr := pathgrant.FileToolSubject(action.Invocation.Tool, path, access, nil); pathgrant.IsPathTooLong(subErr) {
-			code = isolation.CodePathTooLong
+			code = policycode.SandboxPathTooLong
 		} else if (pathWrite || !exactControlPlaneRead(ctx, path)) &&
 			confine.ControlPlanePathDenied(path, pathWrite, action.Scope.SessionScratchRoot, action.Scope.SessionOutputRoot) {
-			code = isolation.CodeControlPlaneDenied
+			code = policycode.SandboxControlPlaneDenied
 		}
-		if code != "" {
+		if !code.IsZero() {
 			return &hitl.ApprovalResult{Denied: true, DenyCode: code, DenySubject: path}
 		}
 	}

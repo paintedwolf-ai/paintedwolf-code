@@ -36,6 +36,7 @@ func DeleteProject(t *testing.T, srv *hostapi.Server, projectID string) {
 func EnqueueBranchJob(t *testing.T, q *worker.SQLQueue, database db.Handle, projectID, branchRoot string) string {
 	t.Helper()
 	id, err := q.EnqueueWithProjectID(context.Background(), projectID, wire.WorkerTask{
+		AgentType:     "implementer",
 		Prompt:        "fixture",
 		Brief:         "fixture",
 		ProjectID:     projectID,

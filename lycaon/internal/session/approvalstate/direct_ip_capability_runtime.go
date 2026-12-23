@@ -104,7 +104,9 @@ func (r *DirectIPCapabilityRuntime) RevokePermit(identity hitl.EffectPermitIdent
 	if store == nil || !identity.Valid() {
 		return
 	}
-	store.RevokeOnceGrantByKey(hitl.DirectIPOncePermitKey(identity, strings.TrimSpace(actionDigest)))
+	if key, err := hitl.DirectIPOncePermitKey(identity, strings.TrimSpace(actionDigest)); err == nil {
+		store.RevokeOnceGrantByKey(key.String())
+	}
 }
 
 // ConsumePermit atomically consumes a scope=once direct-IP grant for the invocation.
@@ -119,7 +121,11 @@ func (r *DirectIPCapabilityRuntime) ConsumePermit(identity hitl.EffectPermitIden
 	if !identity.Valid() || actionDigest == "" || requestDigest == "" || confinementDigest == "" {
 		return false, errDirectIPPermitMismatch
 	}
-	_, ok, err := store.ConsumeOnceGrant(hitl.DirectIPOncePermitKey(identity, actionDigest), func(grant hitl.ApprovalGrant) error {
+	permitKey, err := hitl.DirectIPOncePermitKey(identity, actionDigest)
+	if err != nil {
+		return false, errDirectIPPermitMismatch
+	}
+	_, ok, err := store.ConsumeOnceGrant(permitKey.String(), func(grant hitl.ApprovalGrant) error {
 		if grant.Permit == nil ||
 			grant.Permit.RequestDigest != requestDigest ||
 			grant.Permit.ConfinementDigest != confinementDigest {
@@ -140,7 +146,11 @@ func (r *DirectIPCapabilityRuntime) Authorized(identity hitl.EffectPermitIdentit
 	if !identity.Valid() || actionDigest == "" {
 		return false
 	}
-	return store.HasOnceGrant(hitl.DirectIPOncePermitKey(identity, actionDigest))
+	permitKey, err := hitl.DirectIPOncePermitKey(identity, actionDigest)
+	if err != nil {
+		return false
+	}
+	return store.HasOnceGrant(permitKey.String())
 }
 
 // ReleaseRun clears per-call direct-IP once-grants; approved chat grants last for the chat.

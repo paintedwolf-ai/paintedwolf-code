@@ -3,9 +3,8 @@ id: RENDER_HANDLE_NOT_FOUND
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - render_view
-    - view_image
+  x-paintedwolf-tools:
+    - {native: visual, argument: handle}
 requires_facts: [paintedwolf.can_render_view, paintedwolf.handle, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "RENDER_HANDLE_NOT_FOUND"
 effect: block

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -45,7 +46,7 @@ func TestOverCapTurnMarksTheCheckpointTruncated(t *testing.T) {
 		mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "", rel)
 	}
 
-	man, err := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind).Load(t.Context(), sessionID, anchor)
+	man, err := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints).Load(t.Context(), sessionID, anchor)
 	testutil.FailErr(t, "load manifest", err)
 	if len(man.Paths) != sessioncheckpoint.MaxPaths {
 		t.Fatalf("captured %d paths, want the cap %d", len(man.Paths), sessioncheckpoint.MaxPaths)
@@ -134,7 +135,7 @@ func TestPolicyFeedbackRetriesRenderingAndPersistenceWithoutLoss(t *testing.T) {
 	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	decision := &oar.Decision{Effect: oarcore.EffectNudge, Code: "PROBE", Rule: "example/PROBE", Copy: map[string]string{"what": "frozen observation"}}
+	decision := &oar.Decision{Effect: oarcore.EffectNudge, Code: policycode.ToolArgsInvalid, Rule: "example/TOOL_ARGS_INVALID", Copy: map[string]string{"what": "frozen observation"}}
 	testutil.FailErr(t, "queue before renderer", mgr.Coordinator.Guidance.DeliverAdvisories(t.Context(), sess.ID, oar.AnchorCoordinatorPostTurn, decision))
 	lease := mgr.Coordinator.Runtime.Kicks().LeasePolicyFeedback(sess.ID)
 	if _, err := mgr.Coordinator.Guidance.TakePolicy(t.Context(), sess.ID); err == nil {
@@ -159,12 +160,12 @@ func TestPolicyFeedbackRetriesRenderingAndPersistenceWithoutLoss(t *testing.T) {
 }
 
 func TestPolicyAdvisoryRoutingAtEveryHostBoundary(t *testing.T) {
-	anchors := []string{oar.AnchorToolPreInvoke, oar.AnchorCoordinatorPreInvoke, oar.AnchorSessionPreInvoke, oar.AnchorToolHandler, oar.AnchorToolRejected, oar.AnchorCoordinatorPostTurn, oar.AnchorCoordinatorCloseoutCheck, oar.AnchorWorkerReportCheck, oar.AnchorWorkerFinalize, oar.AnchorToolPost, oar.AnchorCredentialAssignment, oar.AnchorContentInput, oar.AnchorContentOutput, oar.AnchorContentToolResult}
+	anchors := []string{oar.AnchorToolPreInvoke, oar.AnchorCoordinatorPreInvoke, oar.AnchorSessionPreInvoke, oar.AnchorToolHandler, oar.AnchorToolRejected, oar.AnchorCoordinatorPostTurn, oar.AnchorCoordinatorCloseoutCheck, oar.AnchorWorkerReportCheck, oar.AnchorWorkerFinalize, oar.AnchorToolPost, oar.AnchorCredentialAssignment, oar.AnchorReferencePublication, oar.AnchorContentInput, oar.AnchorContentOutput, oar.AnchorContentToolResult}
 	for _, anchor := range anchors {
 		for _, effect := range []oarcore.Effect{oarcore.EffectWarn, oarcore.EffectNudge} {
 			t.Run(anchor+"/"+string(effect), func(t *testing.T) {
 				mgr := advisoryTestManager(t)
-				rule := &oar.Rule{SpecVersion: "1.0", ID: "PROBE", Kind: oar.KindPolicy, Anchor: anchor, Effect: effect, Enforcement: "enforce", OnError: "fail_closed", Copy: oar.Copy{What: "Frozen boundary observation"}}
+				rule := &oar.Rule{SpecVersion: "1.0", ID: policycode.ToolArgsInvalid.String(), Kind: oar.KindPolicy, Anchor: anchor, Effect: effect, Enforcement: "enforce", OnError: "fail_closed", Copy: oar.Copy{What: "Frozen boundary observation"}}
 				pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, oar.NewCounterStore())
 				pipeline.EnableAnchor(anchor)
 				mgr.SetOARPipeline(pipeline, mgr.Coordinator.Feedback.Renderer())
@@ -175,7 +176,7 @@ func TestPolicyAdvisoryRoutingAtEveryHostBoundary(t *testing.T) {
 				if res.Decision == nil || res.Decision.Effect != effect {
 					t.Fatalf("decision = %#v", res.Decision)
 				}
-				inline := anchor == oar.AnchorWorkerFinalize || effect == oarcore.EffectWarn && (anchor == oar.AnchorToolPost || anchor == oar.AnchorCredentialAssignment)
+				inline := anchor == oar.AnchorWorkerFinalize || effect == oarcore.EffectWarn && (anchor == oar.AnchorToolPost || anchor == oar.AnchorCredentialAssignment || anchor == oar.AnchorReferencePublication)
 				queued := mgr.Coordinator.Runtime.Kicks().LeasePolicyFeedback("session")
 				if (len(queued.Entries) == 0) != inline {
 					t.Fatalf("inline=%v queued=%d", inline, len(queued.Entries))
@@ -207,7 +208,7 @@ func TestPolicyAdvisoryPersistenceUsesScreenedBytesAndAcknowledgesOnce(t *testin
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	for _, id := range []string{"first", "second"} {
-		decision := &oar.Decision{Effect: oarcore.EffectNudge, Code: "PROBE", Rule: "example/PROBE", Copy: map[string]string{"what": "private-fixture"}, Data: map[string]any{"subject": map[string]any{"kind": "task", "id": id}, "observation": "private-fixture"}}
+		decision := &oar.Decision{Effect: oarcore.EffectNudge, Code: policycode.ToolArgsInvalid, Rule: "example/TOOL_ARGS_INVALID", Copy: map[string]string{"what": "private-fixture"}, Data: map[string]any{"subject": map[string]any{"kind": "task", "id": id}, "observation": "private-fixture"}}
 		testutil.FailErr(t, "queue advisory", mgr.Coordinator.Guidance.DeliverAdvisories(t.Context(), sess.ID, oar.AnchorCoordinatorCloseoutCheck, decision))
 	}
 	messages, err := mgr.Coordinator.Guidance.TakePolicy(t.Context(), sess.ID)

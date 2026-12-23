@@ -298,6 +298,42 @@ describe("file actions", () => {
     expect(client.deleteProjectSource).not.toHaveBeenCalled();
   });
 
+  it("does not delete when live file encoding is missing", async () => {
+    const client = stubClient({
+      getProjectSource: vi.fn().mockResolvedValue({
+        sha256: "full",
+        content: "kept\n",
+      }),
+      deleteProjectSource: vi.fn(),
+    });
+    const res = await applyFileUndo(client, "p1", {
+      kind: "delete",
+      rootId: "r1",
+      path: "gone.ts",
+    });
+    expect(res).toEqual({ ok: false, conflict: false, error: "Could not determine the file encoding." });
+    expect(client.deleteProjectSource).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when rejecting a hunk on an absent tip without encoding", async () => {
+    const before = "a\nb\n";
+    const after = "a\nB\n";
+    const hunk = computeDiffHunks(before, after).find((h) => h.kind === "change")!;
+    const client = stubClient({
+      createProjectSourceEntry: vi.fn(),
+    });
+    const res = await rejectHunkInFile(client, "p1", {
+      rootId: "r1",
+      path: "a.ts",
+      hunk,
+      before,
+      after,
+      tip: { state: "absent" },
+    });
+    expect(res).toEqual({ ok: false, conflict: false, error: "File is no longer editable." });
+    expect(client.createProjectSourceEntry).not.toHaveBeenCalled();
+  });
+
   it("applies exact-version Undo through the version restore endpoint", async () => {
     const restoreProjectSourceVersion = vi.fn().mockResolvedValue({
       version_id: "version-before",

@@ -1,15 +1,14 @@
 package contract
 
 import (
-	"context"
 	"encoding/json"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -26,27 +25,17 @@ func TestSchemaRejectsMissingRequiredFields(t *testing.T) {
 	cases := []struct {
 		tool string
 		args map[string]any
-		want string
 	}{
-		{tool: "task", args: map[string]any{}, want: "TOOL_ARGS_INVALID"},
-		{tool: "plan_from_blueprint", args: map[string]any{}, want: "TOOL_ARGS_INVALID"},
+		{tool: "task", args: map[string]any{}},
+		{tool: "plan_from_blueprint", args: map[string]any{}},
 	}
 	for _, tc := range cases {
-		_, err := exec.Invoke(context.Background(), tc.tool, tc.args, tools.ToolContext{
-			Identity: tools.InvocationIdentity{Agent: "coordinator"},
-			Turn: tools.InvocationTurn{
-				TurnOfferedToolNames: []string{"write", "edit", "code_rewrite"},
-				TurnToolPlan:         toolsurface.Compile([]string{"write", "edit", "code_rewrite"}, nil),
-			},
+		turn := tools.InvocationTurn{TurnToolPlan: toolsurface.Compile([]string{tc.tool}, nil)}
+		toolstest.OfferNative(t, &turn, tc.tool)
+		_, err := exec.Invoke(t.Context(), tc.tool, tc.args, tools.ToolContext{
+			Identity: tools.InvocationIdentity{Agent: "coordinator"}, Turn: turn,
 		})
-		if err == nil {
-			t.Fatalf("%s: expected schema reject", tc.tool)
-		}
-		msg := err.Error()
 		assertStructuredRejectCode(t, err, "TOOL_ARGS_INVALID")
-		if !strings.Contains(msg, tc.want) {
-			t.Fatalf("%s: error = %q want %q", tc.tool, msg, tc.want)
-		}
 	}
 }
 
@@ -57,16 +46,11 @@ func TestRetiredEditSchemaRejectCarriesCommandOperationCode(t *testing.T) {
 	exec := toolfixture.ContractToolExecutor(t)
 	exec.Metadata.SetToolSchemas(schemas)
 
-	_, err = exec.Invoke(context.Background(), "edit", map[string]any{"path": "ntp_check.py", "symbol": "query_server"}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{Agent: "implementer"},
-		Turn: tools.InvocationTurn{
-			TurnOfferedToolNames: []string{"command"},
-			TurnToolPlan:         toolsurface.Compile([]string{"command"}, nil),
-		},
+	turn := tools.InvocationTurn{TurnToolPlan: toolsurface.Compile([]string{"command"}, nil)}
+	toolstest.OfferNative(t, &turn, "command")
+	_, err = exec.Invoke(t.Context(), "edit", map[string]any{"path": "source.py", "symbol": "entry"}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{Agent: "implementer"}, Turn: turn,
 	})
-	if err == nil {
-		t.Fatal("expected edit schema reject")
-	}
 	assertStructuredRejectCode(t, err, "TOOL_COMMAND_OPERATION")
 }
 

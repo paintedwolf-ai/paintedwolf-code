@@ -1,0 +1,9 @@
+# BriefingPresentation: stored in file_briefings.presentation.
+name: BriefingPresentation
+go_package: lycaon/internal/db
+go_const_prefix: BriefingPresentation
+description: Which form of a file a briefing presents.
+values:
+  - id: current
+  - id: document
+  - id: version

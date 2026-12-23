@@ -13,7 +13,6 @@ const (
 	channelMemory         = "memory"
 	channelSite           = "site"
 	channelProviderPrefix = "provider:"
-	sourceProviderSeed    = "provider_seed"
 	// crawlOnlySeedProbePath marks stub provider hits that should launch a host
 	// crawl without entering verification — see discovererSeedingURLs in tests.
 	crawlOnlySeedProbePath = "/.lycaon-seed-probe"

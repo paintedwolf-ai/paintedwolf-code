@@ -1,6 +1,11 @@
 package definition
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/vocabulary"
+)
 
 const evidenceLeafPrefix = "evidence_passed:"
 
@@ -13,16 +18,13 @@ func PhaseEvidenceRequirements(manifest Manifest, phaseID string) []string {
 	var out []string
 	add := func(leaf string) {
 		leaf = strings.TrimSpace(leaf)
-		if leaf == "closeout_gates_passed" {
-			leaf = evidenceLeafPrefix + "verify"
+		if ev := vocabulary.PropertiesOf(leaf).Evidence; ev != "" {
+			leaf = evidenceLeafPrefix + string(ev)
 		}
 		if !strings.HasPrefix(leaf, evidenceLeafPrefix) {
 			return
 		}
-		kind := strings.TrimSpace(strings.TrimPrefix(leaf, evidenceLeafPrefix))
-		if kind == "test" {
-			kind = "verify"
-		}
+		kind := string(evidence.RequirementGateType(evidence.GateType(strings.TrimSpace(strings.TrimPrefix(leaf, evidenceLeafPrefix)))))
 		if kind == "" {
 			return
 		}

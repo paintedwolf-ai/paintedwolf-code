@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -23,7 +24,7 @@ func TestWriteToolRejectsBinaryContent(t *testing.T) {
 		"content": "a\x00b",
 	}, nativefixture.AgentContext(tmpDir, "implement"))
 	var reject *toolrejection.ToolReject
-	if err == nil || !errors.As(err, &reject) || reject.Code != "WRITE_BINARY_DENIED" {
+	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.WriteBinaryDenied {
 		t.Fatalf("err = %v want WRITE_BINARY_DENIED", err)
 	}
 }
@@ -68,7 +69,7 @@ func TestWriteToolRejectsParseRegression(t *testing.T) {
 		"content": "package p\n\nfunc A() int {\n\treturn (\n}\n",
 	}, nativefixture.AgentContext(tmpDir, "implement"))
 	var reject *toolrejection.ToolReject
-	if err == nil || !errors.As(err, &reject) || reject.Code != "MUTATION_BROKE_PARSE" {
+	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 		t.Fatalf("err = %v want MUTATION_BROKE_PARSE", err)
 	}
 	got, err := os.ReadFile(filepath.Join(tmpDir, "a.go"))

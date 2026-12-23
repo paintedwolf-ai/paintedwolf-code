@@ -1,6 +1,7 @@
 package textsearch
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -62,11 +63,11 @@ type perlTranslator struct {
 }
 
 func (t *perlTranslator) invalid(detail string) error {
-	return &PatternError{Code: CodeRegexInvalid, Pattern: t.src, Offset: t.pos, Detail: detail}
+	return &PatternError{Code: policycode.GrepRegexInvalid, Pattern: t.src, Offset: t.pos, Detail: detail}
 }
 
 func (t *perlTranslator) unsupported(detail string) error {
-	return &PatternError{Code: CodeRegexUnsupported, Pattern: t.src, Offset: t.pos, Detail: detail}
+	return &PatternError{Code: policycode.GrepRegexUnsupported, Pattern: t.src, Offset: t.pos, Detail: detail}
 }
 
 // width tracks one alternative's scalar width for lookbehind admission.

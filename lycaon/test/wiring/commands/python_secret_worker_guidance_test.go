@@ -178,7 +178,7 @@ func observeWorkerPython(t *testing.T, h *wiring.Harness, tool string, calls *[]
 			testutil.FailErr(t, "decode worker Python response", json.Unmarshal([]byte(raw), &result))
 			call.exitCode, call.stdout = result.ExitCode, result.Stdout
 			if result.Stop != nil {
-				call.stopCode = string(result.Stop.Code)
+				call.stopCode = result.Stop.Code.String()
 			}
 		}
 		*calls = append(*calls, call)

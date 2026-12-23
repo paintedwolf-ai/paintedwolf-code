@@ -6,11 +6,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ProviderToolPrefix returns the host mcp_<provider>_ tool-name prefix.
-func ProviderToolPrefix(providerID string) string {
-	return "mcp_" + strings.ReplaceAll(strings.TrimSpace(providerID), "-", "_") + "_"
-}
-
 func (r *ProviderCatalog) wireProvider(s MergedMCPProviderEntry, view projectCatalogView) api.McpProvider {
 	entry := api.McpProvider{
 		ID:               s.ID,
@@ -35,9 +30,8 @@ func (r *ProviderCatalog) wireProvider(s MergedMCPProviderEntry, view projectCat
 	synced := r.Tools.syncOK[s.ID]
 	authNeeded := r.Credentials.authRequired[s.ID]
 	toolCount := 0
-	prefix := ProviderToolPrefix(s.ID)
-	for name := range r.Tools.toolRefs {
-		if strings.HasPrefix(name, prefix) {
+	for _, ref := range r.Tools.toolRefs {
+		if ref.ProviderID == s.ID {
 			toolCount++
 		}
 	}

@@ -1,5 +1,4 @@
 """Offline LoRA SFT over materialized local checkpoints."""
-import argparse
 import importlib.metadata
 import json
 from pathlib import Path
@@ -8,7 +7,7 @@ import time
 import uuid
 import os
 
-from common import digest, file_digest, inventory
+from common import digest, file_digest, inventory, training_parser
 from data import assert_disjoint, encode, load_split
 from checkpoint import atomic_json, sync_directory, exclusive_run
 from training_loop import run_loop
@@ -145,9 +144,7 @@ def train_owned(args):
 
 
 def parser():
-    p = argparse.ArgumentParser(description=__doc__)
-    for name in ("model", "train", "validation", "holdout", "out"):
-        p.add_argument("--"+name, type=Path, required=True)
+    p = training_parser(__doc__)
     p.add_argument("--mode", choices=("sft",), required=True)
     p.add_argument("--device", default="cpu")
     p.add_argument("--targets", required=True, help="Comma-separated LoRA module names, or re:<regex> over full module paths")

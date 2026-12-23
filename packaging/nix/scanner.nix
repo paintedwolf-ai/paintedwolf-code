@@ -51,6 +51,6 @@ in stdenvNoCC.mkDerivation {
   meta = {
     description = "Painted Wolf Code scanner with original producer proof and qualified Nix relocation";
     license = lib.licenses.lgpl21;
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = import ./supported-systems.nix;
   };
 }

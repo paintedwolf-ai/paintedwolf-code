@@ -207,11 +207,7 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	runs, err := s.runs.listBySession(ctx, db.New(tx), target.SessionID, 64, []string{
-		string(api.WorkflowRunStatusRunning),
-		string(api.WorkflowRunStatusPaused),
-		string(api.WorkflowRunStatusPausedOnChild),
-	})
+	runs, err := s.runs.listBySession(ctx, db.New(tx), target.SessionID, 64, api.WorkflowRunStatusActiveValues())
 	if err != nil {
 		return nil, err
 	}

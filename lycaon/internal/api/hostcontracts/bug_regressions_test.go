@@ -213,10 +213,10 @@ func TestCreateProviderRejectsInvalidBaseURL(t *testing.T) {
 		name string
 		body string
 	}{
-		{"junk url", `{"id":"test-prov","base_url":"::not_a_url::","models":[{"id":"m"}]}`},
-		{"no scheme", `{"id":"test-prov","base_url":"api.example.com","models":[{"id":"m"}]}`},
-		{"ftp scheme", `{"id":"test-prov","base_url":"ftp://api.example.com","models":[{"id":"m"}]}`},
-		{"empty model id", `{"id":"test-prov","base_url":"https://api.example.com","models":[{"id":""}]}`},
+		{"junk url", `{"id":"test-prov","kind":"openai-compatible","base_url":"::not_a_url::","models":[{"id":"m"}]}`},
+		{"no scheme", `{"id":"test-prov","kind":"openai-compatible","base_url":"api.example.com","models":[{"id":"m"}]}`},
+		{"ftp scheme", `{"id":"test-prov","kind":"openai-compatible","base_url":"ftp://api.example.com","models":[{"id":"m"}]}`},
+		{"empty model id", `{"id":"test-prov","kind":"openai-compatible","base_url":"https://api.example.com","models":[{"id":""}]}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -238,6 +238,7 @@ func TestCreateProviderRejectsInvalidBaseURL(t *testing.T) {
 func TestWorkersEmptyListReturnsArrayNotNull(t *testing.T) {
 	srv := contractfixture.NewWorkersServer(t)
 	projectDir := t.TempDir()
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	opened := contractfixture.CreateProjectForTest(t, srv, projectDir)
 
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/workers?project_id="+opened.ID+"&session_id=sess-empty", nil)
@@ -258,6 +259,7 @@ func TestWorkersEmptyListReturnsArrayNotNull(t *testing.T) {
 func TestListWorkersFiltersBySessionID(t *testing.T) {
 	srv := contractfixture.NewWorkersServer(t)
 	projectDir := t.TempDir()
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	opened := contractfixture.CreateProjectForTest(t, srv, projectDir)
 
 	ctx := context.Background()

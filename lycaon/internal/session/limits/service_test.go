@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/modelfeed"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -21,17 +23,48 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestFallbackBudgetKeepsOverridesAndDerivesWorkerLimit(t *testing.T) {
-	cfg, derived := fallbackBudget(nil)
-	if cfg.MaxWorkerSummaryChars <= 0 || cfg.MaxWorkerSummaryChars != derived.MaxWorkerSummaryChars {
-		t.Fatalf("worker limit = %d, derived = %d", cfg.MaxWorkerSummaryChars, derived.MaxWorkerSummaryChars)
-	}
+// Without a model policy the budget comes from the same live-budget
+// derivation over the fallback true window, keeping a smaller worker limit.
+func TestFallbackBudgetIsTheLiveBudgetOverTheFallbackWindow(t *testing.T) {
 	custom := compaction.DefaultCompactionConfig()
-	custom.TargetTokens = 321
 	custom.MaxWorkerSummaryChars = 123
-	got, _ := fallbackBudget(fixedConfig{custom})
-	if got.TargetTokens != 321 || got.MaxWorkerSummaryChars != 123 {
-		t.Fatalf("fallback discarded explicit limits: %+v", got)
+	windows := modelinfo.DefaultModelContextWindows()
+	want, wantDerived, err := llm.ApplyLiveBudget(custom, llm.ModelPolicy{}, nil, windows)
+	testutil.FailErr(t, "apply live budget", err)
+	got, derived := New(settings.DefaultSessionLimits(), nil).ResolveRoots(nil)
+	if base, baseDerived, _ := llm.ApplyLiveBudget(compaction.DefaultCompactionConfig(), llm.ModelPolicy{}, nil, windows); got.ModelContextWindow != base.ModelContextWindow || derived != baseDerived {
+		t.Fatalf("policy-less budget = %d %+v, want %d %+v", got.ModelContextWindow, derived, base.ModelContextWindow, baseDerived)
+	}
+	svc := New(settings.DefaultSessionLimits(), nil)
+	svc.SetFallback(fixedConfig{custom})
+	got, derived = svc.ResolveRoots(nil)
+	if got.ModelContextWindow != want.ModelContextWindow || got.TargetTokens != want.TargetTokens || derived != wantDerived {
+		t.Fatalf("fallback budget = %+v %+v, want %+v %+v", got, derived, want, wantDerived)
+	}
+	if got.MaxWorkerSummaryChars != 123 {
+		t.Fatalf("worker limit = %d, want the configured 123", got.MaxWorkerSummaryChars)
+	}
+	if fallback := windows.FallbackTrueWindow; fallback > 0 && got.ModelContextWindow >= fallback {
+		t.Fatalf("live budget %d is not below the fallback true window %d", got.ModelContextWindow, fallback)
+	}
+}
+
+func TestFallbackBudgetKeepsLoopAllowanceWhenContentIsCapped(t *testing.T) {
+	defaults := compaction.DefaultCompactionConfig()
+	svc := New(settings.DefaultSessionLimits(), nil)
+	base, limits := svc.ResolveRoots(nil)
+	defaults.MaxLiveBudgetTokens = base.ModelContextWindow / 2
+	svc.SetFallback(fixedConfig{defaults})
+	cfg, capped := svc.ResolveRoots(nil)
+	if cfg.ModelContextWindow != defaults.MaxLiveBudgetTokens || capped.MaxToolResultBytes >= limits.MaxToolResultBytes || capped.MaxWorkerSummaryChars >= limits.MaxWorkerSummaryChars {
+		t.Fatalf("cap %d produced window %d and limits %+v from %+v", defaults.MaxLiveBudgetTokens, cfg.ModelContextWindow, capped, limits)
+	}
+	if capped.MaxCoordinatorLoopCycles != limits.MaxCoordinatorLoopCycles {
+		t.Fatalf("content cap changed loop allowance from %d to %d", limits.MaxCoordinatorLoopCycles, capped.MaxCoordinatorLoopCycles)
+	}
+	svc.SetFallback(fixedConfig{compaction.CompactionConfig{MaxLiveBudgetTokens: defaults.MaxLiveBudgetTokens}})
+	if recovered, fields := svc.ResolveRoots(nil); recovered != base || fields != limits {
+		t.Fatalf("incomplete config retained a partial budget: %+v %+v", recovered, fields)
 	}
 }
 
@@ -69,6 +102,40 @@ func TestCompactionFollowsCurrentProviderModelFactsWithoutSessionCarryover(t *te
 	// observation; the session cannot retain a second authoritative limit.
 	service.SetModelSources(nil, observedContextWindows{left: 48000})
 	check(left, 48000)
+}
+
+func TestBriefLimitFollowsTheSessionWindowNotTheProjectModel(t *testing.T) {
+	catalog := modelinfo.DefaultModelContextWindows()
+	sizes := []int{catalog.FallbackTrueWindow}
+	for _, rule := range catalog.Windows {
+		sizes = append(sizes, rule.ContextWindow)
+	}
+	facts := observedContextWindows{}
+	for _, w := range sizes {
+		facts[llm.ModelRef{ProviderID: "hosted", Model: strconv.Itoa(w)}] = w
+	}
+	alone := New(settings.DefaultSessionLimits(), nil)
+	alone.SetModelSources(nil, facts)
+	for _, project := range sizes {
+		service := New(settings.DefaultSessionLimits(), nil)
+		service.SetModelSources(coordinatorPolicy{llm.ModelRef{ProviderID: "hosted", Model: strconv.Itoa(project)}}, facts)
+		for _, w := range sizes {
+			session := &api.Session{ProviderID: "hosted", Model: strconv.Itoa(w)}
+			if got, want := service.WorkerSummaryMaxChars(t.Context(), session), alone.WorkerSummaryMaxChars(t.Context(), session); got != want {
+				t.Errorf("project window %d, session window %d: brief limit %d, want %d", project, w, got, want)
+			}
+		}
+	}
+	configured := compaction.DefaultCompactionConfig()
+	configured.MaxWorkerSummaryChars = 123
+	service := New(settings.DefaultSessionLimits(), nil)
+	service.SetFallback(fixedConfig{configured})
+	service.SetModelSources(nil, facts)
+	for _, w := range sizes {
+		if got := service.WorkerSummaryMaxChars(t.Context(), &api.Session{ProviderID: "hosted", Model: strconv.Itoa(w)}); got != 123 {
+			t.Errorf("session window %d: brief limit %d, want the configured 123", w, got)
+		}
+	}
 }
 
 func TestCompactionConfigFuncReapplies(t *testing.T) {
@@ -172,7 +239,7 @@ func feedOnlyLimits(t *testing.T, model string, feedWindow int) (*Service, *api.
 	}))
 	t.Cleanup(server.Close)
 	shipYAML := "providers:\n  - id: hosted\n    kind: openai\n    base_url: " + server.URL + "/v1\n    api_key_env: \"\"\n    models: []\n    http_retry:\n      max_retries: 1\n      max_wait_ms: 1000\n      backoff_ms: [1]\n      statuses: [429]\n      wait_headers: [Retry-After]\n"
-	configtest.Overlay(t, map[config.Rel]string{config.Providers: shipYAML})
+	configtest.Overlay(t, map[config.Rel]string{config.Providers: configtest.ShipProviders(t, shipYAML)})
 	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
 	testutil.FailErr(t, "write providers", os.WriteFile(localPath, []byte(shipYAML), 0o600))
 	catalog, err := llm.NewProviderCatalogAt(localPath)
@@ -200,10 +267,18 @@ func feedOnlyLimits(t *testing.T, model string, feedWindow int) (*Service, *api.
 
 func TestFeedOnlyWindowBoundsLimits(t *testing.T) {
 	t.Run("a 32K window lowers every budget", func(t *testing.T) {
+		large, largeSess, _ := feedOnlyLimits(t, "feed-large", 1_048_572)
+		ceiling := large.Compaction(t.Context(), largeSess)
 		mgr, sess, unknown := feedOnlyLimits(t, "feed-small", 32768)
 		got, fallback := mgr.Compaction(t.Context(), sess), mgr.Compaction(t.Context(), unknown)
-		if fallback.ModelContextWindow != 196608 {
-			t.Fatalf("fallback live budget = %d", fallback.ModelContextWindow)
+		windows, err := modelinfo.LoadModelContextWindows()
+		testutil.FailErr(t, "load context windows", err)
+		pct := fallback.LiveBudgetPct
+		if pct <= 0 {
+			t.Fatalf("fallback returned invalid live budget percentage %d", pct)
+		}
+		if want := windows.FallbackTrueWindow * pct / 100; fallback.ModelContextWindow != want {
+			t.Fatalf("fallback live budget = %d, want %d", fallback.ModelContextWindow, want)
 		}
 		if got.ModelContextWindow != 24576 {
 			t.Fatalf("live budget = %d, want 24576", got.ModelContextWindow)
@@ -212,13 +287,13 @@ func TestFeedOnlyWindowBoundsLimits(t *testing.T) {
 			name           string
 			value, ceiling int
 		}{
-			{"live", got.ModelContextWindow, fallback.ModelContextWindow},
-			{"hard ceiling", got.HardCeilingTokens, fallback.HardCeilingTokens},
-			{"target", got.TargetTokens, fallback.TargetTokens},
-			{"trigger", got.CompactionTriggerTokens(), fallback.CompactionTriggerTokens()},
+			{"live", got.ModelContextWindow, ceiling.ModelContextWindow},
+			{"hard ceiling", got.HardCeilingTokens, ceiling.HardCeilingTokens},
+			{"target", got.TargetTokens, ceiling.TargetTokens},
+			{"trigger", got.CompactionTriggerTokens(), ceiling.CompactionTriggerTokens()},
 		} {
 			if budget.value <= 0 || budget.value >= budget.ceiling {
-				t.Errorf("%s = %d, want below the fallback's %d", budget.name, budget.value, budget.ceiling)
+				t.Errorf("%s = %d, want below the 1M window's %d", budget.name, budget.value, budget.ceiling)
 			}
 		}
 		cfg, derived := mgr.ResolveRoots(nil)

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -15,8 +16,8 @@ func TestObserveProgressReconciliationBeforeDispatch_blocksWhenArmed(t *testing.
 	ObserveProgressReconciliationBeforeDispatch(sess, 2, "task", ProgressClosureBaseline{
 		Unaccounted: []progress.UnaccountedResult{{Handle: "fixer#1"}},
 	}, true, gc)
-	if !hasRejectCode(t, gc, ProgressReconciliationRequiredCode) {
-		t.Fatalf("want %s in %v", ProgressReconciliationRequiredCode, gc.Invocation.ArgValidationErrors)
+	if !hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
+		t.Fatalf("want %s in %v", policycode.ProgressReconciliationRequired, gc.Invocation.ArgValidationErrors)
 	}
 }
 
@@ -24,7 +25,7 @@ func TestObserveProgressReconciliationBeforeDispatch_allowsWhenUnarmed(t *testin
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
 	ObserveProgressReconciliationBeforeDispatch(sess, 1, "task", ProgressClosureBaseline{}, false, gc)
-	if hasRejectCode(t, gc, ProgressReconciliationRequiredCode) {
+	if hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
 		t.Fatal("unarmed latch must not observe reject")
 	}
 }
@@ -33,7 +34,7 @@ func TestObserveProgressReconciliationBeforeDispatch_allowsRead(t *testing.T) {
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
 	ObserveProgressReconciliationBeforeDispatch(sess, 1, "read", ProgressClosureBaseline{}, true, gc)
-	if hasRejectCode(t, gc, ProgressReconciliationRequiredCode) {
+	if hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
 		t.Fatal("read must not observe reject")
 	}
 }
@@ -42,7 +43,7 @@ func TestObserveProgressReconciliationBeforeDispatch_terminalDocumentStillNeedsA
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
 	ObserveProgressReconciliationBeforeDispatch(sess, 0, "task", ProgressClosureBaseline{}, true, gc)
-	if !hasRejectCode(t, gc, ProgressReconciliationRequiredCode) {
+	if !hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
 		t.Fatal("document transition bypassed worker acknowledgement")
 	}
 }
@@ -51,7 +52,7 @@ func TestObserveProgressReconciliationBeforeDispatch_skipsWorkerChild(t *testing
 	sess := &api.Session{ID: "child-1", ParentSessionID: "root-1"}
 	gc := oar.NewGuardContext()
 	ObserveProgressReconciliationBeforeDispatch(sess, 1, "task", ProgressClosureBaseline{}, true, gc)
-	if hasRejectCode(t, gc, ProgressReconciliationRequiredCode) {
+	if hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
 		t.Fatal("worker child must not observe reject")
 	}
 }
@@ -97,9 +98,9 @@ func TestProgressReconciliationSuccessorSelectsFromCurrentFacts(t *testing.T) {
 			}
 			selected := ""
 			if result != nil && result.Decision != nil {
-				selected = result.Decision.Code
+				selected = result.Decision.Code.String()
 			}
-			if tc.blocked && selected != ProgressReconciliationRequiredCode || !tc.blocked && selected != "" {
+			if tc.blocked && selected != policycode.ProgressReconciliationRequired.String() || !tc.blocked && selected != "" {
 				t.Fatalf("selected=%q blocked=%v", selected, tc.blocked)
 			}
 		})

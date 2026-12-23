@@ -3,7 +3,7 @@ import type { ActivityEvent, CommandProgramReceipt } from "../../api/types.ts";
 import { clearCommandActivities, liveCommandProgram, observeCommandActivity } from "./command-activity-live.ts";
 
 function event(revision: number, status: "active" | "done" = "active"): ActivityEvent {
- return { session_id: "activity-live-test", tool_call_id: "call", tool_name: "command", activity_id: "lease", kind: "running_tool", status, started_at: "2026-10-30T10:00:00Z", progress: { phase: "executing", files_searched: 0, files_skipped: 0, matches: 0, command_program: { id: "program", activity_revision: revision, state: "running" } as CommandProgramReceipt } };
+ return { session_id: "activity-live-test", tool_call_id: "call", tool_name: "command", activity_id: "lease", kind: "running_tool", status, role: "coordinator", seq: revision, epoch: "epoch-1", started_at: "2026-10-30T10:00:00Z", progress: { phase: "executing", files_searched: 0, files_skipped: 0, matches: 0, command_program: { id: "program", activity_revision: revision, state: "running" } as CommandProgramReceipt } };
 }
 beforeEach(() => clearCommandActivities("activity-live-test"));
 it("keeps terminal progress until the canonical result takes over", () => {

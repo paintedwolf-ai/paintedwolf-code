@@ -63,19 +63,23 @@ func (q *sessionKickQueue) pushLatest(item kickQueueItem, leases *atomic.Uint64)
 	q.pushLocked(item)
 }
 
-// covers reports whether a queued kick already carries other's guidance: the
-// same kick about the same subject, or the same kick with no subject, which
-// reports every subject at once.
+// Subjectless guidance covers all subjects of its kind.
 func (item kickQueueItem) covers(other kickQueueItem) bool {
-	return item.kickID == other.kickID && (item.subject == other.subject || item.subject == "")
+	return item.kickID == other.kickID && (item.subject == "" ||
+		(item.subject == other.subject && item.meta.workerAttempt >= other.meta.workerAttempt))
 }
 
 func (q *sessionKickQueue) pushLocked(item kickQueueItem) {
 	if q.staged != nil && q.staged.covers(item) {
 		return
 	}
-	for _, existing := range q.items {
+	// Only unstaged guidance may be replaced. A rendered lease owns its acknowledgment.
+	for i, existing := range q.items {
 		if existing.covers(item) {
+			return
+		}
+		if item.subject != "" && item.covers(existing) {
+			q.items[i] = item
 			return
 		}
 	}

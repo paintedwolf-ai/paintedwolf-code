@@ -14,39 +14,72 @@ type ProgramMemoryLimits struct {
 	State   int64
 }
 
-// CatalogProgramMemoryLimits derives the accounts from the frozen catalog:
-// evaluation_memory_bytes for working storage, program_state_bytes for state.
+// Program memory accounts a catalog limit declares it bounds.
+const (
+	MemoryAccountWorking      = "working"
+	MemoryAccountState        = "state"
+	MemoryAccountSessionState = "session_output_state"
+	MemoryAccountSessionSpill = "session_spill"
+)
+
+// MemoryAccountLimits returns the catalog limit declared for each memory account.
+func MemoryAccountLimits(limits []ResourceLimit) map[string]ResourceLimit {
+	out := map[string]ResourceLimit{}
+	for _, limit := range limits {
+		if limit.MemoryAccount != "" {
+			out[limit.MemoryAccount] = limit
+		}
+	}
+	return out
+}
+
+// MemoryAccountLimitID is the catalog limit declared for a memory account,
+// the limit a refusal on that account names.
+func MemoryAccountLimitID(account string) string {
+	return memoryAccountLimitIDs()[account]
+}
+
+// memoryAccountLimitIDs is read once so a refusal on a hot path allocates
+// nothing to name its limit.
+var memoryAccountLimitIDs = sync.OnceValue(func() map[string]string {
+	ids := map[string]string{}
+	catalog, err := operationLanguage()
+	if err != nil {
+		return ids
+	}
+	for account, limit := range MemoryAccountLimits(catalog.Language.Limits) {
+		ids[account] = limit.ID
+	}
+	return ids
+})
+
+// CatalogProgramMemoryLimits derives the accounts from the frozen catalog's
+// declared working and state limits.
 func CatalogProgramMemoryLimits() (ProgramMemoryLimits, error) {
 	catalog, err := operationLanguage()
 	if err != nil {
 		return ProgramMemoryLimits{}, err
 	}
-	var limits ProgramMemoryLimits
-	for _, limit := range catalog.Language.Limits {
-		switch limit.ID {
-		case "evaluation_memory_bytes":
-			limits.Working = limit.Maximum
-		case "program_state_bytes":
-			limits.State = limit.Maximum
-		}
-	}
+	accounts := MemoryAccountLimits(catalog.Language.Limits)
+	working, state := accounts[MemoryAccountWorking], accounts[MemoryAccountState]
+	limits := ProgramMemoryLimits{Working: working.Maximum, State: state.Maximum}
 	if limits.Working < 1 || limits.State < 1 {
 		return limits, fmt.Errorf("compiled language is missing program memory bounds")
 	}
 	return limits, nil
 }
 
-// ProgramMemoryLimitError is a typed refusal; admission never waits for this
-// program's own leases to be released.
+// ProgramMemoryLimitError is a typed refusal naming the catalog limit it
+// reached; admission never waits for this program's own leases to be released.
 type ProgramMemoryLimitError struct {
-	Account           string
+	LimitID           string
 	Maximum, Observed int64
 	Held, Requested   int64
 	Phase             MemoryPhase
 }
 
 func (e *ProgramMemoryLimitError) Error() string {
-	return fmt.Sprintf("program %s memory exceeded: %d > %d", e.Account, e.Observed, e.Maximum)
+	return fmt.Sprintf("program memory limit %s exceeded: %d > %d", e.LimitID, e.Observed, e.Maximum)
 }
 
 // ProgramMemory is the one aggregate memory admission shared by a program's
@@ -103,6 +136,9 @@ func (m *ProgramMemory) ReleaseBytes(n int64) {
 
 // InUse reports currently held bytes.
 func (m *ProgramMemory) InUse() ProgramMemoryUsage {
+	if m == nil {
+		return ProgramMemoryUsage{}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return ProgramMemoryUsage{Working: m.working, State: m.state}
@@ -110,6 +146,9 @@ func (m *ProgramMemory) InUse() ProgramMemoryUsage {
 
 // AvailableWorking reports capacity not held by current working leases.
 func (m *ProgramMemory) AvailableWorking() int64 {
+	if m == nil {
+		return 0
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return max(m.limits.Working-m.working, 0)
@@ -117,6 +156,9 @@ func (m *ProgramMemory) AvailableWorking() int64 {
 
 // Reservations counts admitted reservations, including released ones.
 func (m *ProgramMemory) Reservations() int64 {
+	if m == nil {
+		return 0
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.reservations
@@ -124,6 +166,9 @@ func (m *ProgramMemory) Reservations() int64 {
 
 // Peak reports the highest concurrently held bytes per account.
 func (m *ProgramMemory) Peak() ProgramMemoryUsage {
+	if m == nil {
+		return ProgramMemoryUsage{}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.peak
@@ -141,12 +186,12 @@ func (m *ProgramMemory) reserve(ctx context.Context, n int64, state bool) (func(
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	used, maximum, account := &m.working, m.limits.Working, "working"
+	used, maximum, account := &m.working, m.limits.Working, MemoryAccountWorking
 	if state {
-		used, maximum, account = &m.state, m.limits.State, "state"
+		used, maximum, account = &m.state, m.limits.State, MemoryAccountState
 	}
 	if n > maximum-*used {
-		return nil, &ProgramMemoryLimitError{Account: account, Maximum: maximum, Observed: *used + n, Held: *used, Requested: n, Phase: memoryPhase(ctx)}
+		return nil, &ProgramMemoryLimitError{LimitID: MemoryAccountLimitID(account), Maximum: maximum, Observed: *used + n, Held: *used, Requested: n, Phase: memoryPhase(ctx)}
 	}
 	*used += n
 	m.reservations++

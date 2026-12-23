@@ -56,6 +56,7 @@ func ParseManifestYAML(data []byte) (Manifest, error) {
 		RequiresRepo:       wf.RequiresRepo,
 		InitialPosture:     strings.TrimSpace(wf.InitialPosture),
 		CoordinatorProfile: strings.TrimSpace(wf.CoordinatorProfile),
+		BlueprintLabel:     strings.TrimSpace(wf.BlueprintLabel),
 		SurfaceProfile:     strings.TrimSpace(wf.SurfaceProfile),
 		AllowedAgents:      allowedAgents,
 		AgentToolAccess:    agentToolAccess,

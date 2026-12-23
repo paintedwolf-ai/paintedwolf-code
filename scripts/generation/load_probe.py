@@ -19,14 +19,15 @@ import subprocess
 import sys
 import tempfile
 
-from native_bench import Client
+from native_bench import Client, greedy_request
+from student_tiers import STUDENTS
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/bialy/custom_model"))
 from behavior import compare, served_cases  # noqa: E402
 
 SCHEMA = "pw-load-probe/1"
-MODELS = {"e4b": "gemma4-e4b-paintedwolf", "12b": "gemma4-12b-paintedwolf", "26b-a4b": "gemma4-26b-paintedwolf"}
+MODELS = {name: tier.model for name, tier in STUDENTS.items()}
 # The precision each backend's payload was exported at, as the behaviour tolerance names it.
 PRECISION = {"vulkan": "Q4_K_M", "mlx": "affine-group64-f16"}
 TIERS = Path(__file__).with_name("native_tiers.json")
@@ -76,9 +77,7 @@ def generate(client, prompt, new_tokens):
     except (RuntimeError, TimeoutError, ValueError, OSError) as exc:
         raise Failed("load_failed", exc) from exc
     try:
-        client.call("begin", request={"request_id": 1, "prompt_tokens": prompt, "output_contract": {"allowed_tools": []},
-                                      "max_new_tokens": new_tokens, "temperature": 0, "top_p": 1, "top_k": 0, "seed": 0,
-                                      "checkpoint_tokens": 0})
+        client.call("begin", request=greedy_request(1, prompt, new_tokens, allowed_tools=[], checkpoint=0))
         tokens = []
         while True:
             progress = client.call("advance", request_id=1)["progress"]

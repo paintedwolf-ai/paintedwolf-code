@@ -7,6 +7,7 @@ requires_facts: [paintedwolf.offenders_sample, paintedwolf.rejection_code, paint
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
+x-paintedwolf-review-identity: [field, field_path, expected_type, did_you_mean]
 x-paintedwolf-emit: guard:workflow
 message: submit_verdict payload does not match the active phase contract.
 what: "The verdict payload does not match the active review phase contract."

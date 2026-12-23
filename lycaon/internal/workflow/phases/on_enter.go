@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/toolguard"
@@ -92,11 +93,12 @@ func RefreshHumanApprovalReady(ctx context.Context, reg *conditions.ConditionReg
 		return runstate.SetHumanApprovalReady(vars, false)
 	}
 	ec := conditions.EvalContext{
-		Ctx:           ctx,
-		Vars:          vars,
-		Phase:         def.ID,
-		BlueprintPath: strings.TrimSpace(blueprintPath),
-		ProjectDir:    strings.TrimSpace(projectDir),
+		Ctx:                        ctx,
+		Vars:                       vars,
+		Phase:                      def.ID,
+		PhaseDeclaresHumanApproval: true,
+		BlueprintPath:              strings.TrimSpace(blueprintPath),
+		ProjectDir:                 strings.TrimSpace(projectDir),
 	}
 	materialized, err := reg.Evaluate("blueprint_materialized", ec)
 	if err != nil || !materialized {
@@ -150,11 +152,11 @@ func applyOnEnter(enter workflowdef.PhaseOnEnter, phaseID string, vars map[strin
 
 // stampTerminalOrchestrationComplete closes terminal orchestration.
 func stampTerminalOrchestrationComplete(def workflowdef.PhaseDef, vars map[string]any) map[string]any {
-	if !def.Terminal || strings.TrimSpace(def.CompleteWhen) != "orchestration_complete" {
+	if !def.Terminal || strings.TrimSpace(def.CompleteWhen) != vocabulary.OrchestrationComplete {
 		return vars
 	}
 	vars = runstate.CloneVars(vars)
-	vars["orchestration_complete"] = true
+	vars[vocabulary.OrchestrationComplete] = true
 	return vars
 }
 

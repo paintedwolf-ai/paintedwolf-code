@@ -56,6 +56,8 @@ export type EditorActionContext = {
   projectId: string;
   sessionId: string;
   rootId: string;
+  isOutside?: boolean;
+  fileId?: string;
   path: string;
   bufferKey: string;
   rootLabel: string;
@@ -99,6 +101,8 @@ export async function resolveScopeForView(
     projectId: args.projectId,
     sessionId: args.sessionId,
     rootId: args.rootId,
+    isOutside: args.isOutside,
+    fileId: args.fileId,
     path: args.path,
     sha256: args.contentSha256,
     signal: args.abortSignal,
@@ -312,6 +316,11 @@ async function executeEditorAction(
   },
 ): Promise<void> {
   ctx.onError(null);
+  const output: EditorActionOutput | undefined = editorActionOutput(args.commandId);
+  if (output === undefined) {
+    ctx.onError("This editor action is no longer available.");
+    return;
+  }
   const beforeRead = await ctx.client.getProjectSource(ctx.projectId, ctx.path, {
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
@@ -320,7 +329,6 @@ async function executeEditorAction(
 
   // The host rejects writes against a different document revision.
   const revision = editorDocumentRevisionFor(ctx.projectId, ctx.rootId, ctx.path);
-  const output: EditorActionOutput = editorActionOutput(args.commandId);
   const action = await runEditorAction({
     client: ctx.client,
     projectId: ctx.projectId,

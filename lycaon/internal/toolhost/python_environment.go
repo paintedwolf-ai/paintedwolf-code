@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -22,7 +23,7 @@ func guestEnvironment(ctx context.Context, secrets *toolexecution.Secrets, tc to
 		}
 		var outage *toolexecution.SecretBindingStoreError
 		if errors.As(err, &outage) {
-			return nil, &toolrejection.ToolReject{Code: "SECRET_STORE_UNAVAILABLE", BeforeEffect: true}
+			return nil, &toolrejection.ToolReject{Code: policycode.SecretStoreUnavailable, BeforeEffect: true}
 		}
 		if err != nil {
 			return nil, err

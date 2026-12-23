@@ -2,14 +2,14 @@ package secretcap
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
-	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/pkg/api"
+	"testing"
+	"time"
 )
 
 func chronologySecret(t *testing.T, service *Service) Metadata {
@@ -85,7 +85,7 @@ func TestRevealSummaryAcrossFractionalSecondPrecision(t *testing.T) {
 		challenge, err := service.Reveals.BeginReveal(t.Context(), testdbseed.DefaultProjectID, meta.Reference, "main", testOwner(t, service))
 		testutil.FailErr(t, "begin timed reveal", err)
 		_, err = service.Reveals.CompleteReveal(t.Context(), testdbseed.DefaultProjectID, meta.Reference,
-			testOwner(t, service), signedProof(privateKey, challenge, presence.AuthenticatorMacOS))
+			testOwner(t, service), signedProof(privateKey, challenge, string(api.PresenceAuthenticatorMacOS)))
 		testutil.FailErr(t, "complete timed reveal", err)
 	}
 	listed, err := service.ListProject(t.Context(), testdbseed.DefaultProjectID)

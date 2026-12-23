@@ -3,11 +3,12 @@ id: SYNTH_URL_NOT_OBSERVED
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.surface, paintedwolf.unobserved_cited_urls]
-when: paintedwolf.surface != "implement_investigate" && size(paintedwolf.unobserved_cited_urls) > 0
+requires_facts: [paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.surface_execution_mode, paintedwolf.unobserved_cited_urls]
+when: paintedwolf.surface_execution_mode != "investigate" && size(paintedwolf.unobserved_cited_urls) > 0
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-families: [citation_repair]
 message: 'Synthesis cited URLs not observed in the report evidence'
 what: 'Synthesis cited {{ paintedwolf.offender_count }} URL(s) absent from the coordinator and worker evidence available to this report.'
 cause: 'A cited link must point at a URL already recorded in the evidence for this chat. Writing a link does not fetch it.'

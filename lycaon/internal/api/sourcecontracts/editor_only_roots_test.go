@@ -2,6 +2,7 @@ package sourcecontracts
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -30,6 +31,9 @@ func TestEditorOperationsWorkInProtectedAttachedRoots(t *testing.T) {
 	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
 		d.Source.EditorDocuments = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
 	})
+	// Inspect disk only after the mutation has returned its terminal answer.
+	never := make(chan struct{})
+	srv.Sources.Mutations.SyncWindow = func(context.Context) <-chan struct{} { return never }
 	for _, class := range facts.Protected() {
 		t.Run(class.Name, func(t *testing.T) {
 			dir := filepath.Join(class.Path, "edit-"+uuid.NewString()[:8])
@@ -41,31 +45,31 @@ func TestEditorOperationsWorkInProtectedAttachedRoots(t *testing.T) {
 			rel := filepath.Base(dir)
 			do := editorClient{t: t, srv: srv, base: "/v1/projects/" + p.ID + "/source"}
 
-			if browse := do.call(http.MethodGet, "/browse?"+url.Values{"root_id": {root}, "dir": {rel}}.Encode(), nil); !bytes.Contains(browse, []byte("seed.txt")) {
+			if browse := do.call(http.StatusOK, http.MethodGet, "/browse?"+url.Values{"root_id": {root}, "dir": {rel}}.Encode(), nil); !bytes.Contains(browse, []byte("seed.txt")) {
 				t.Fatalf("browse did not list the folder: %s", browse)
 			}
 			var read wire.ProjectSourceReadResponse
-			testutil.FailErr(t, "decode read", json.Unmarshal(do.call(http.MethodGet, "?"+url.Values{"root_id": {root}, "path": {rel + "/seed.txt"}}.Encode(), nil), &read))
+			testutil.FailErr(t, "decode read", json.Unmarshal(do.call(http.StatusOK, http.MethodGet, "?"+url.Values{"root_id": {root}, "path": {rel + "/seed.txt"}}.Encode(), nil), &read))
 			if read.Content != "seed" {
 				t.Fatalf("read = %q", read.Content)
 			}
-			do.call(http.MethodPut, "", wire.PutProjectSourceRequest{OperationID: uuid.NewString(), RootID: root, Path: rel + "/seed.txt", Content: "edited", Encoding: wire.SourceEncodingUTF8, BaseSHA256: read.SHA256})
-			do.call(http.MethodPost, "", wire.CreateProjectSourceEntryRequest{OperationID: uuid.NewString(), RootID: root, Path: rel + "/new.txt", Kind: "file"})
-			do.call(http.MethodPost, "/rename", wire.RenameProjectSourceRequest{OperationID: uuid.NewString(), RootID: root, From: rel + "/seed.txt", To: rel + "/moved.txt"})
-			do.call(http.MethodPost, "/copy", wire.CopyProjectSourceRequest{OperationID: uuid.NewString(), RootID: root, From: rel + "/moved.txt", To: rel + "/copy.txt"})
+			do.call(http.StatusOK, http.MethodPut, "", wire.PutProjectSourceRequest{OperationID: uuid.NewString(), RootID: root, Path: rel + "/seed.txt", Content: "edited", Encoding: wire.SourceEncodingUTF8, BaseSHA256: read.SHA256})
+			do.call(http.StatusCreated, http.MethodPost, "", wire.CreateProjectSourceEntryRequest{OperationID: uuid.NewString(), RootID: root, Path: rel + "/new.txt", Kind: "file"})
+			do.call(http.StatusOK, http.MethodPost, "/rename", wire.RenameProjectSourceRequest{OperationID: uuid.NewString(), RootID: root, From: rel + "/seed.txt", To: rel + "/moved.txt"})
+			do.call(http.StatusOK, http.MethodPost, "/copy", wire.CopyProjectSourceRequest{OperationID: uuid.NewString(), RootID: root, From: rel + "/moved.txt", To: rel + "/copy.txt"})
 			deleted := uuid.NewString()
-			do.call(http.MethodDelete, "?"+url.Values{"root_id": {root}, "path": {rel + "/copy.txt"}, "operation_id": {deleted}}.Encode(), nil)
+			do.call(http.StatusNoContent, http.MethodDelete, "?"+url.Values{"root_id": {root}, "path": {rel + "/copy.txt"}, "operation_id": {deleted}}.Encode(), nil)
 			wantFiles(t, dir, map[string]string{"moved.txt": "edited", "new.txt": ""}, "copy.txt", "seed.txt")
 
 			var history wire.SourceHistoryState
-			testutil.FailErr(t, "decode history", json.Unmarshal(do.call(http.MethodGet, "/history", nil), &history))
+			testutil.FailErr(t, "decode history", json.Unmarshal(do.call(http.StatusOK, http.MethodGet, "/history", nil), &history))
 			if history.Undo == nil {
 				t.Fatal("history offers no undo after editor operations")
 			}
 			undone := history.Undo.ID
-			do.call(http.MethodPost, "/history/undo", wire.SourceHistoryMutationRequest{OperationID: uuid.NewString(), ExpectedEntryID: undone})
+			do.call(http.StatusOK, http.MethodPost, "/history/undo", wire.SourceHistoryMutationRequest{OperationID: uuid.NewString(), ExpectedEntryID: undone})
 			wantFiles(t, dir, map[string]string{"moved.txt": "edited", "copy.txt": "edited"})
-			do.call(http.MethodPost, "/history/redo", wire.SourceHistoryMutationRequest{OperationID: uuid.NewString(), ExpectedEntryID: undone})
+			do.call(http.StatusOK, http.MethodPost, "/history/redo", wire.SourceHistoryMutationRequest{OperationID: uuid.NewString(), ExpectedEntryID: undone})
 			wantFiles(t, dir, map[string]string{"moved.txt": "edited"}, "copy.txt")
 		})
 	}
@@ -77,7 +81,7 @@ type editorClient struct {
 	base string
 }
 
-func (c editorClient) call(method, suffix string, body any) []byte {
+func (c editorClient) call(wantStatus int, method, suffix string, body any) []byte {
 	c.t.Helper()
 	var reader io.Reader
 	if body != nil {
@@ -88,8 +92,8 @@ func (c editorClient) call(method, suffix string, body any) []byte {
 	request := contractfixture.NewAuthedRequest(method, c.base+suffix, reader)
 	response := httptest.NewRecorder()
 	c.srv.ServeHTTP(response, request)
-	if response.Code >= http.StatusMultipleChoices {
-		c.t.Fatalf("%s %s: status %d body %s", method, suffix, response.Code, response.Body.String())
+	if response.Code != wantStatus {
+		c.t.Fatalf("%s %s: status %d, want %d, body %s", method, suffix, response.Code, wantStatus, response.Body.String())
 	}
 	return response.Body.Bytes()
 }

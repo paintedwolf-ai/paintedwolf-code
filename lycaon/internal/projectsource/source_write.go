@@ -2,6 +2,7 @@ package projectsource
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -61,12 +62,17 @@ type sourceWritePlan struct {
 }
 
 // ApplySourceWriteCAS atomically replaces a guarded file.
-func ApplySourceWriteCAS(p ProjectSource, req SourceWriteRequest) (*SourceWriteResult, error) {
+func ApplySourceWriteCAS(ctx context.Context, p ProjectSource, req SourceWriteRequest) (*SourceWriteResult, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	plan, err := planProjectSourceWrite(p, req)
 	if err != nil {
 		return nil, err
 	}
-	if err := applyProjectSourceWrite(plan); err != nil {
+	if err := applyProjectSourceWrite(ctx, plan); err != nil {
 		return nil, err
 	}
 	result := plan.Result
@@ -125,12 +131,28 @@ func planProjectSourceWrite(p ProjectSource, req SourceWriteRequest) (*sourceWri
 			abs, rel, rootID, rootPath = a, r, root.ID, root.Path
 			break
 		}
-		info, err := os.Stat(a)
-		if err != nil {
-			if os.IsNotExist(err) {
+		readRoot, openErr := fseffect.OpenReadRoot(root.Path)
+		if openErr != nil {
+			if errors.Is(openErr, os.ErrNotExist) {
 				continue
 			}
-			return nil, fmt.Errorf("stat source: %w", err)
+			return nil, fmt.Errorf("open source root: %w", openErr)
+		}
+		f, openErr := readRoot.Open(filepath.FromSlash(r))
+		_ = readRoot.Close()
+		if openErr != nil {
+			if errors.Is(openErr, os.ErrNotExist) {
+				continue
+			}
+			if errors.Is(openErr, fseffect.ErrSymlink) {
+				return nil, ErrSourcePathDenied
+			}
+			return nil, fmt.Errorf("stat source: %w", openErr)
+		}
+		info, statErr := f.Stat()
+		_ = f.Close()
+		if statErr != nil {
+			return nil, fmt.Errorf("stat source: %w", statErr)
 		}
 		if !info.Mode().IsRegular() {
 			continue
@@ -148,7 +170,7 @@ func planProjectSourceWrite(p ProjectSource, req SourceWriteRequest) (*sourceWri
 		return nil, ErrSourcePathDenied
 	}
 
-	current, err := readSourceWritePreimage(abs, rel, req.OutsideParentIdentity)
+	current, err := readSourceWritePreimage(rootPath, rel, req.OutsideParentIdentity)
 	if err != nil {
 		return nil, err
 	}
@@ -178,14 +200,19 @@ func planProjectSourceWrite(p ProjectSource, req SourceWriteRequest) (*sourceWri
 }
 
 // applyProjectSourceWrite converges on a prepared after-image.
-func applyProjectSourceWrite(plan *sourceWritePlan) error {
+func applyProjectSourceWrite(ctx context.Context, plan *sourceWritePlan) error {
 	if plan == nil {
 		return ErrSourcePathInvalid
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	if !plan.Result.Changed {
 		return nil
 	}
-	current, err := readSourceWritePreimage(plan.Result.AbsPath, plan.Result.Path, plan.OutsideParentIdentity)
+	current, err := readSourceWritePreimage(plan.RootPath, plan.Result.Path, plan.OutsideParentIdentity)
 	if err != nil {
 		return err
 	}
@@ -208,13 +235,19 @@ func applyProjectSourceWrite(plan *sourceWritePlan) error {
 				return ErrSourceWriteConflict
 			}
 			defer func() { _ = f.Close() }()
-			held, err := io.ReadAll(f)
-			if err != nil || textfile.SHA256(held) != plan.BaseSHA256 {
+			got, _, exceeded, err := streamBoundedSHA256(ctx, f, SourceWriteMaxBytes)
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+			if err != nil || exceeded || got != plan.BaseSHA256 {
 				return ErrSourceWriteConflict
 			}
 			return nil
 		},
 	}); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
 		if errors.Is(err, ErrSourceWriteConflict) || errors.Is(err, fseffect.ErrPredicateChanged) {
 			return ErrSourceWriteConflict
 		}
@@ -223,18 +256,30 @@ func applyProjectSourceWrite(plan *sourceWritePlan) error {
 	return nil
 }
 
-func readSourceWritePreimage(abs, rel, outsideIdentity string) ([]byte, error) {
+func readSourceWritePreimage(rootPath, rel, outsideIdentity string) ([]byte, error) {
 	var f *os.File
 	var err error
 	if outsideIdentity != "" {
 		f, err = OpenBoundOutsideSourceFile(rel, outsideIdentity)
 	} else {
-		f, err = os.Open(abs)
+		readRoot, rootErr := fseffect.OpenReadRoot(rootPath)
+		if rootErr != nil {
+			return nil, outsideOpenError(rootErr)
+		}
+		f, err = readRoot.Open(filepath.FromSlash(rel))
+		_ = readRoot.Close()
 	}
 	if err != nil {
 		return nil, outsideOpenError(err)
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, ErrSourceNotFound
+	}
 	content, err := io.ReadAll(io.LimitReader(f, SourceReadMaxBytes+1))
 	if err != nil {
 		return nil, err

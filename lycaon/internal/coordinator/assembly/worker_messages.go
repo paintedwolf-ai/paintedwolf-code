@@ -21,7 +21,7 @@ type MessageDeliveryRecorder interface {
 // MessageDelivery is one request's message page. Pages name the outstanding
 // delivery page per worker, so a failed request replays them.
 type MessageDelivery struct {
-	Recipient string
+	Recipient inject.WorkerMessageRecipient
 	Lines     []inject.WorkerMessageLine
 	More      bool
 	Pages     []MessagePageRef
@@ -77,6 +77,6 @@ func (e *turnContextAssembler) workerRoundInject(ctx context.Context, sess *api.
 		Role: api.MessageRoleSystem, Content: strings.TrimSpace(block.Header + "\n\n" + block.Messages),
 		ContextPinned: true,
 		Origin:        api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
-		ContentParts: inject.WorkerMessagesParts(block, "worker"),
+		ContentParts: inject.WorkerMessagesParts(block, inject.RecipientWorker),
 	}, true, nil
 }

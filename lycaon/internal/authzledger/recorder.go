@@ -10,15 +10,6 @@ const (
 	OutcomeAllowed = "allowed"
 	OutcomeDenied  = "denied"
 
-	ResolvedByHuman      = "human"
-	ResolvedByExpiry     = "expiry"
-	ResolvedBySystemDeny = "system_deny"
-	ResolvedByUserStop   = "user_stop"
-	// ResolvedByHostStop cancels a prompt because the session stopped without
-	// a person stopping it.
-	ResolvedByHostStop = "host_stop"
-	ResolvedByPolicy   = "policy"
-
 	GrantScopeOnce       = "once"
 	GrantScopeSession    = "session"
 	GrantScopePersistent = "persistent"

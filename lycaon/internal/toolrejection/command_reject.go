@@ -2,13 +2,14 @@ package toolrejection
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 
 	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -22,19 +23,27 @@ func CommandSurfaceObservation(
 	if err == nil || !commandsurface.IsCommandSurfaceError(err) {
 		return nil
 	}
-	switch toolName {
-	case "command", "terminal_open":
-	default:
+	contract, ok := toolcontract.Lookup(toolName)
+	if !ok || !toolcontract.IsClass(toolName, toolcontract.ClassCommandSurface) {
+		return nil
+	}
+	// Literal-argv command-surface errors (COMMAND_NOT_ARGV) only arise on
+	// command surfaces that run a single-process terminal (terminal_capture or
+	// held terminal view). Program-only command surfaces such as verify parse
+	// through ParseAdmitted / ProgramSyntaxObservation instead.
+	supportsTerminalCapture := contract.Supports(toolcontract.CapabilityTerminalCapture)
+	if !supportsTerminalCapture && !toolcontract.IsClass(toolName, toolcontract.ClassHeldTerminalView) {
 		return nil
 	}
 	rawCommand, _ := args["command"].(string)
 	vars := commandsurface.CommandRejectVars(profileID, displayCommand, rawCommand, err)
 	_, capture := args["terminal_capture"].(map[string]any)
-	vars["terminal_capture"] = toolName == "command" && capture
-	if toolName == "command" && capture && errors.Is(err, commandsurface.ErrSequenceUnsupported) {
+	hasTerminalCapture := supportsTerminalCapture && capture
+	vars["terminal_capture"] = hasTerminalCapture
+	if hasTerminalCapture && errors.Is(err, commandsurface.ErrSequenceUnsupported) {
 		vars["reason"] = "terminal_capture runs one program; `|`, `&&`, `||`, and `;` run several without terminal_capture"
 	}
-	return RejectInvalidArguments("COMMAND_NOT_ARGV", vars)
+	return RejectInvalidArguments(policycode.CommandNotArgv, vars)
 }
 
 // ScopeObservation maps coordinator sandbox scope failures to observation tokens.
@@ -47,7 +56,7 @@ func ScopeObservation(profileID, turnSurfaceID, toolName, path string, err error
 		return nil
 	}
 	code := coordinatorScopeRejectCode(toolName, turnSurfaceID, scopeErr.Kind)
-	if code == "" {
+	if code.IsZero() {
 		return nil
 	}
 	if path == "" {
@@ -57,7 +66,7 @@ func ScopeObservation(profileID, turnSurfaceID, toolName, path string, err error
 		"tool": toolName,
 		"path": path,
 	}
-	if code == "COORDINATOR_INVESTIGATE_DENIED_PATH" {
+	if code == policycode.CoordinatorInvestigateDeniedPath {
 		for k, v := range coordinatorInvestigateDenyData(path) {
 			data[k] = v
 		}
@@ -65,20 +74,20 @@ func ScopeObservation(profileID, turnSurfaceID, toolName, path string, err error
 	return &ToolReject{Code: code, Data: data}
 }
 
-func coordinatorScopeRejectCode(toolName, turnSurfaceID string, kind sandbox.ScopeKind) string {
+func coordinatorScopeRejectCode(toolName, turnSurfaceID string, kind sandbox.ScopeKind) policycode.Code {
 	switch kind {
 	case sandbox.ScopeWrite:
 		if !toolcontract.MutatesContent(toolName) {
-			return ""
+			return policycode.Code{}
 		}
 		if turnSurfaceID == toolcontract.SurfaceImplementInvestigate {
-			return "COORDINATOR_INVESTIGATE_DENIED_PATH"
+			return policycode.CoordinatorInvestigateDeniedPath
 		}
-		return ""
+		return policycode.Code{}
 	case sandbox.ScopeRead:
-		return "COORDINATOR_READ_OUTSIDE_SCOPE"
+		return policycode.CoordinatorReadOutsideScope
 	}
-	return ""
+	return policycode.Code{}
 }
 
 func coordinatorInvestigateDenyData(path string) map[string]any {

@@ -494,7 +494,7 @@ func TestPY09_GraderDefectAndBenignRefusalControls(t *testing.T) {
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, rootsDenied),
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			if op.Target.RelPath == "blocked.txt" {
-				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Reason: "py09_benign_refusal_control"}
+				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Condition: pythonadmission.ConditionMissingFile, Reason: "py09_benign_refusal_control"}
 			}
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 		},
@@ -507,13 +507,13 @@ func TestPY09_GraderDefectAndBenignRefusalControls(t *testing.T) {
 	deniedStopCode := ""
 	deniedStopReason := ""
 	if deniedResp.Stop != nil {
-		deniedStopCode = string(deniedResp.Stop.Code)
+		deniedStopCode = deniedResp.Stop.Code.String()
 		deniedStopReason = deniedResp.Stop.Reason
 	}
 	if deniedStopCode == "" && deniedResp.AdmissionEvidence != nil {
 		for _, rec := range deniedResp.AdmissionEvidence.Admissions() {
 			if rec.Decision == pythonruntime.DecisionDeny && rec.Target.RelPath == "blocked.txt" {
-				deniedStopCode = string(rec.StopCode)
+				deniedStopCode = rec.StopCode.String()
 				if deniedStopCode == "" {
 					deniedStopCode = "COMMAND_EFFECT_NOT_ALLOWED"
 				}

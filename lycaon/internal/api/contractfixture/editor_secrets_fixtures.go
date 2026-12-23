@@ -54,7 +54,7 @@ func AssertProjectSecretScreen(t *testing.T, f SecretSpanFixture, state api.Secr
 		}
 	}
 	assert("editor", screen)
-	side := sourceledger.ComparisonSide{Content: FileWithSecret, Availability: sourceledger.ContentAvailable}
+	side := sourceledger.ComparisonSide{Content: FileWithSecret, Availability: api.SourceContentAvailabilityAvailable}
 	comparison := sourceledger.Comparison{InRange: true, Before: side, After: side}
 	got := f.Srv.Sources.Comparisons.MapSourceComparison(t.Context(), f.Project.ID, comparison)
 	assert("history before", got.Before.SecretScreen)
@@ -71,7 +71,7 @@ func NewSecretSpanFixture(t *testing.T) SecretSpanFixture {
 	t.Helper()
 	hub := events.NewMemoryHub()
 	database := testdbfixture.Open(t, "editor.db")
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x5a}, 32))
 	testutil.FailErr(t, "fingerprinter", err)

@@ -105,3 +105,22 @@ func TestRestoreIgnoresOnlyTheDeviceInItsReceipt(t *testing.T) {
 		t.Fatalf("restored = %q, %v", raw, err)
 	}
 }
+
+func TestReceiptValidForHost(t *testing.T) {
+	abs := filepath.Join(t.TempDir(), "entry")
+	valid := NewReceipt(abs, "id-1")
+	if !valid.ValidForHost() {
+		t.Fatalf("NewReceipt(%q, %q) not valid for host: %+v", abs, "id-1", valid)
+	}
+	invalid := []Receipt{
+		{FormatVersion: 2, Platform: runtime.GOOS, Path: abs, Identity: "id-1"},
+		{FormatVersion: 1, Platform: "other-os", Path: abs, Identity: "id-1"},
+		{FormatVersion: 1, Platform: runtime.GOOS, Path: "relative/path", Identity: "id-1"},
+		{FormatVersion: 1, Platform: runtime.GOOS, Path: abs, Identity: ""},
+	}
+	for _, r := range invalid {
+		if r.ValidForHost() {
+			t.Errorf("expected invalid receipt %+v", r)
+		}
+	}
+}

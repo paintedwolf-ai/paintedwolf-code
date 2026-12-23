@@ -3,7 +3,7 @@ id: CITATION_REPAIR_INVALID
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.reject_observation]
+requires_facts: [paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.reject_observation]
 when: paintedwolf.reject_observation == "citation_repair_invalid"
 effect: block
 x-paintedwolf-category: recoverable

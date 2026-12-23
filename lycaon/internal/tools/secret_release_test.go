@@ -107,8 +107,8 @@ func TestActiveSecretReleaseSkipsCheckpoint(t *testing.T) {
 		RuleID: "rule", RuleTitle: "Credential", Fingerprints: []secretmatch.SecretFingerprint{"sf1_value"},
 	})
 	testutil.FailErr(t, "ask secret screen", askErr)
-	if got.Decision != secretmatch.SendUnchanged || mgr.req.SecretScreen != nil {
-		t.Fatalf("leased decision = %q checkpoint = %+v", got.Decision, mgr.req.SecretScreen)
+	if got.Decision != secretmatch.SendUnchanged || hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) != nil {
+		t.Fatalf("leased decision = %q checkpoint = %+v", got.Decision, hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload))
 	}
 	if gate.chatSessionID != "sess" || gate.projectID != "project-id" || gate.destinationID != "mcp-server" || gate.surface != string(secretmatch.SurfaceMCP) || len(gate.fingerprints) != 1 {
 		t.Fatalf("lease lookup = %+v", gate)
@@ -199,8 +199,8 @@ func TestReleaseQuietSendsUnchanged(t *testing.T) {
 	if got.Decision != secretmatch.SendUnchanged {
 		t.Fatalf("release quiet decision = %q, want %q", got.Decision, secretmatch.SendUnchanged)
 	}
-	if mgr.req.SecretScreen != nil {
-		t.Fatalf("quiet raised a card: %+v", mgr.req.SecretScreen)
+	if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) != nil {
+		t.Fatalf("quiet raised a card: %+v", hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload))
 	}
 }
 
@@ -293,8 +293,8 @@ func TestStandingRedactionStripsWithoutACard(t *testing.T) {
 	if got.Decision != secretmatch.SendRedacted {
 		t.Fatalf("standing redaction decision = %q, want %q", got.Decision, secretmatch.SendRedacted)
 	}
-	if mgr.req.SecretScreen != nil {
-		t.Fatalf("standing redaction raised a card: %+v", mgr.req.SecretScreen)
+	if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) != nil {
+		t.Fatalf("standing redaction raised a card: %+v", hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload))
 	}
 }
 
@@ -310,11 +310,11 @@ func TestStandingRedactionOnUnrewritableSurfaceStillAsks(t *testing.T) {
 		Fingerprints: []secretmatch.SecretFingerprint{"sf1_value"},
 	})
 	testutil.FailErr(t, "ask secret screen", askErr)
-	if mgr.req.SecretScreen == nil {
+	if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) == nil {
 		t.Fatal("unrewritable surface skipped the card on a standing redaction")
 	}
-	if !mgr.req.SecretScreen.StandingRedactionHeld || mgr.req.SecretScreen.CanRedact {
-		t.Fatalf("secret screen = %+v, want held standing redaction on an unredactable surface", mgr.req.SecretScreen)
+	if !hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).StandingRedactionHeld || hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).CanRedact {
+		t.Fatalf("secret screen = %+v, want held standing redaction on an unredactable surface", hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload))
 	}
 	if got.Decision != secretmatch.SendUnchanged {
 		t.Fatalf("decision = %q, want the approved answer %q", got.Decision, secretmatch.SendUnchanged)
@@ -347,13 +347,13 @@ func TestRedactionContestRequiresReviewDespiteEarlierPermission(t *testing.T) {
 		change(&other)
 		got, err := exec.Secrets.AskSecretScreen(ctx, other)
 		testutil.FailErr(t, "check unmatched receipt", err)
-		if got.Decision != secretmatch.SendRedacted || mgr.req.SecretScreen != nil {
+		if got.Decision != secretmatch.SendRedacted || hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) != nil {
 			t.Fatal("a receipt contested another chat or recipient")
 		}
 	}
 	_, err = exec.Secrets.AskSecretScreen(ctx, finding)
 	testutil.FailErr(t, "review redaction contest", err)
-	if mgr.req.SecretScreen == nil || !mgr.req.SecretScreen.Contested {
+	if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) == nil || !hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).Contested {
 		t.Fatal("earlier permission silently answered the contest")
 	}
 }
@@ -371,7 +371,7 @@ func TestServiceRecipientsRequireTheirOwnPermissionDespiteProcessQuiet(t *testin
 			Recipients: []secretmatch.Recipient{{ID: "service", Label: "http://localhost:8080", Surface: secretmatch.SurfaceHTTPRequest, Kind: secretmatch.DestinationService}},
 		})
 		testutil.FailErr(t, "review declared recipients", err)
-		if mgr.req.SecretScreen == nil {
+		if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) == nil {
 			t.Fatalf("process quiet=%v suppressed the added service recipient", quiet)
 		}
 		plan, err := hitl.CompileCheckpointApprovalPlan(mgr.req)

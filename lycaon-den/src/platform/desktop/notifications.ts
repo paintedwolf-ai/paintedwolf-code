@@ -1,3 +1,4 @@
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { isTauriRuntime, tauriPlatform } from "../runtime.ts";
 import { listenHostEvent } from "../windows/window-channel.ts";
 import { focusAppWindow } from "../windows/window-chrome.ts";
@@ -33,7 +34,7 @@ type NativeAuthState =
   | "unavailable";
 
 function usesNativeNotifications(): boolean {
-  return isTauriRuntime() && (tauriPlatform() === "macos" || tauriPlatform() === "linux");
+  return isTauriRuntime() && (tauriPlatform() === TAURI_PLATFORM.MACOS || tauriPlatform() === TAURI_PLATFORM.LINUX);
 }
 
 function nativeAuthAllowsDelivery(state: NativeAuthState): boolean {

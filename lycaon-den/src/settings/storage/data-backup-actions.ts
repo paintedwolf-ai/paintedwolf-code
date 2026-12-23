@@ -11,6 +11,7 @@ import {
   DATA_SETTINGS_COPY,
   restoreStagedMessage,
 } from "./data-settings-copy.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 export type BackupActionOptions = BackupTransferOptions & {
   /** Overrides the handshake where the host serves none. */
@@ -97,10 +98,10 @@ export async function runRestoreBackup(
     };
   } catch (err) {
     if (err instanceof LycaonApiError) {
-      if (err.code === "backup_invalid") {
+      if (err.code === API_ERROR_CODE.BACKUP_INVALID) {
         return { kind: "failed", detail: DATA_SETTINGS_COPY.invalidBackup };
       }
-      if (err.code === "backup_incompatible") {
+      if (err.code === API_ERROR_CODE.BACKUP_INCOMPATIBLE) {
         return { kind: "failed", detail: DATA_SETTINGS_COPY.incompatibleBackup };
       }
     }

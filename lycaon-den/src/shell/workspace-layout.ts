@@ -1,11 +1,5 @@
 import { createSignal, untrack } from "solid-js";
-import type {
-  ContextNavItemId,
-  SplitPane,
-  StagePlacement,
-  SplitOrder,
-  WorkspaceOrientation,
-} from "../../shared/app-state-types.ts";
+import type { SplitPane, StagePlacement, SplitOrder, WorkspaceOrientation } from "../../shared/app-state-types.ts";
 import type { ResizeSession } from "../layout/resize-session.ts";
 import { PANE_HIDDEN_PX } from "../layout/drag-to-hide.ts";
 import { clampNavWidthPx, resolveNavWidthPx } from "./shell-layout-model.ts";
@@ -31,6 +25,7 @@ import {
 
 import { currentPreferences, commitPreferences } from "../layout/layout-preferences.ts";
 import { resizePreview, beginResize, cancelActiveResize } from "../layout/resize-transaction.ts";
+import type { ContextNavItemId } from "../../shared/shell-vocabulary.generated.ts";
 
 let viewportWidth = typeof window === "undefined" ? 0 : Math.round(window.innerWidth);
 const [publishedViewportWidth, publishViewportWidth] = createSignal(viewportWidth);

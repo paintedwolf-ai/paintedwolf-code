@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -51,18 +53,71 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 			decision, _, err := decisions.Get(t.Context(), "child")
 			testutil.FailErr(t, "reload decision", err)
 			resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), queue)
-			testutil.FailErr(t, "answer decision", resolver.Resolve(t.Context(), decision, api.Message{Role: api.MessageRoleUser, Content: "A"}))
-			job, _ = queue.Get(jobID)
-			if job.Status != api.WorkerStatusPending || job.Result != nil || job.WorkspaceRoot != branch {
-				t.Fatalf("answered worker did not resume: %+v", job)
-			}
-			_, pending, err := decisions.Get(t.Context(), "child")
-			testutil.FailErr(t, "read resolved decision", err)
-			if pending {
-				t.Fatal("answered decision remains pending")
-			}
+			verifyResumedOutcome(t, queue, decisions, resolver, decision, job)
 		})
 	}
+}
+
+func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisions.Store, resolver *SQLDecisionResolver, decision api.WorkerDecisionRequest, held *api.WorkerTask) {
+	t.Helper()
+	ctx := t.Context()
+	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: queue, Decisions: decisions, Digests: workeroutcomes.NewDigests()})
+	sink := &invariantMockSessions{}
+	bridge := SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}
+	deliver := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
+		t.Helper()
+		input, ok := results.TaskByID(held.ID)
+		if !ok {
+			t.Fatal("worker task unavailable")
+		}
+		bridge.scheduleParentWake(ctx, input, held.ID, string(status))
+		env := sink.terminalEnvelope
+		if env.Subject != held.ID || env.WorkerAttempt != claim.Attempt || env.HasWorkerDecision() != (status == api.WorkerSummaryStatusNeedsDecision) {
+			t.Fatalf("attempt %d guidance = %+v", claim.Attempt, env)
+		}
+	}
+	deliver(api.WorkerSummaryStatusNeedsDecision, held)
+	reads := 0
+	results.SetResultNotices(func(ctx context.Context, id string) (map[string]any, int, error) {
+		reads++
+		task, ok := queue.Get(id)
+		if !ok {
+			t.Fatal("missing worker during observation")
+		}
+		if reads == 1 {
+			testutil.FailErr(t, "answer decision", resolver.Resolve(ctx, decision, api.Message{Role: api.MessageRoleUser, Content: "A"}))
+		}
+		return map[string]any{"leg_status": api.WorkerTaskLegStatus(*task)}, task.Attempt, nil
+	})
+	obs, err := results.ObserveCompletion(ctx, held.ParentSessionID, held.ID)
+	testutil.FailErr(t, "observe resumed job", err)
+	if reads != 2 || obs.Facts.DecisionPending {
+		t.Fatalf("reads=%d observation=%+v", reads, obs)
+	}
+	resumed, ok := queue.Get(held.ID)
+	if !ok || resumed.Status != api.WorkerStatusPending || resumed.Result != nil || resumed.WorkspaceRoot != held.WorkspaceRoot {
+		t.Fatalf("answered worker did not resume: %+v", resumed)
+	}
+	_, pending, err := decisions.Get(ctx, held.ChildSessionID)
+	testutil.FailErr(t, "read resolved decision", err)
+	if pending {
+		t.Fatal("answered decision remains pending")
+	}
+	before, err := queue.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
+	testutil.FailErr(t, "read pending generation", err)
+	claim, err := queue.ClaimNext(ctx, ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "reclaim worker", err)
+	after, err := queue.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
+	testutil.FailErr(t, "read claim generation", err)
+	if claim == nil || claim.ID != held.ID || held.Attempt <= 0 || claim.Attempt <= held.Attempt || after <= before {
+		t.Fatalf("resumed claim=%+v prior attempt=%d generation=%d→%d", claim, held.Attempt, before, after)
+	}
+	won, err := queue.Complete(ctx, claim, api.WorkerResult{Status: "complete", Summary: "Answered"})
+	testutil.FailErr(t, "complete resumed claim", err)
+	if !won {
+		t.Fatal("resumed claim lost")
+	}
+	deliver(api.WorkerSummaryStatusComplete, claim)
 }
 
 func TestDecisionResolutionDistinguishesJobStateFromChangedQuestion(t *testing.T) {
