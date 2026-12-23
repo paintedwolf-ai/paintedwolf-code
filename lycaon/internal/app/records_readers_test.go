@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -41,7 +42,7 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 	store := openHostRecordsTestDB(t)
 	wf := &stubScaffoldVars{vars: map[string]any{}}
 
-	factory := newHostRecordReadersFactory(store, wf)
+	factory := newHostRecordReadersFactory(store, wf, resultrelations.Sources{})
 	if factory == nil {
 		t.Fatal("expected non-nil host record readers factory")
 	}
@@ -153,7 +154,7 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 	w.PrerequisiteBlocked(ctx, "coord-1", "job-cancel-cp", "job-fail-cp", "failed")
 
 	// Read events through the real host records assembly to verify every producer!
-	factory := newHostRecordReadersFactory(store, &stubScaffoldVars{})
+	factory := newHostRecordReadersFactory(store, &stubScaffoldVars{}, resultrelations.Sources{})
 	readers := factory(recordrelations.Reach{
 		Topology: recordrelations.Topology{SessionID: "coord-1"},
 		Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true, recordrelations.SessionKind: true},

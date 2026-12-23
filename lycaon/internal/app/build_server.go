@@ -362,7 +362,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	if b.workflows != nil && b.workflows.Manager != nil {
 		wfVars = b.workflows.Manager.Policy
 	}
-	b.sessions.Manager.ToolContext.SetRecordReadersForReach(newHostRecordReadersFactory(b.storage.Database, wfVars))
+	b.sessions.Manager.ToolContext.SetRecordReadersForReach(newHostRecordReadersFactory(b.storage.Database, wfVars, b.resultSources()))
 	if b.sessions.Manager.Coordinator.Scans != nil {
 		b.sessions.Manager.Coordinator.Scans.Arbiter = b.storage.Database
 	}

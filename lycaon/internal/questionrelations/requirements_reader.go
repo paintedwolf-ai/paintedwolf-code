@@ -82,6 +82,15 @@ func ReadRequirements(ctx context.Context, rc ReaderContext, req recordrelations
 		out = append(out, rows...)
 	}
 
+	// 6. dependency (coordinator sees its workers'; worker sees own)
+	if (kindFilter == "" || kindFilter == "dependency") && rc.canReadKind(recordrelations.CoordinationKind) {
+		rows, err := readDependencyRequirements(ctx, rc, sessionID, idFilter)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+
 	return out, nil
 }
 

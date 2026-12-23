@@ -48,11 +48,20 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 	if actorSessionID == "" {
 		return nil, nil
 	}
-	scopeCol := "j.parent_session_id"
+	where := `j.parent_session_id = ?`
 	if isWorker {
-		scopeCol = "j.child_session_id"
+		where = `j.child_session_id = ?`
 	}
-	query := fmt.Sprintf(`
+	args := []any{actorSessionID}
+	if id := strings.TrimSpace(jobID); id != "" {
+		where += ` AND j.id = ?`
+		args = append(args, id)
+	}
+	return queryWorkerResults(ctx, tx, where, args...)
+}
+
+func queryWorkerResults(ctx context.Context, tx *sql.Tx, where string, args ...any) ([]WorkerResultRow, error) {
+	query := `
 		SELECT
 			j.id,
 			COALESCE(w.id, ''),
@@ -86,14 +95,8 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 		LEFT JOIN workers w ON w.id = rd.worker_id
 		LEFT JOIN worker_results r ON r.worker_job_id = j.id
 		LEFT JOIN worker_result_dispositions disp ON disp.result_id = r.id
-		WHERE %s = ?`, scopeCol)
-	args := []any{actorSessionID}
-	if id := strings.TrimSpace(jobID); id != "" {
-		query += ` AND j.id = ?`
-		args = append(args, id)
-	}
-	query += ` ORDER BY j.created_at ASC, j.id ASC`
-
+		WHERE ` + where + `
+		ORDER BY j.created_at ASC, j.id ASC`
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read worker results: %w", err)

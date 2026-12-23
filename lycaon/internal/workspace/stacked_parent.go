@@ -26,6 +26,53 @@ type SealedOverlay struct {
 	ParentCheckpointID string
 }
 
+const sealedCheckpointPrefix = "sealed-"
+
+// SealedCheckpointID names the checkpoint a sealed overlay is stated as.
+func SealedCheckpointID(overlayID string) string { return sealedCheckpointPrefix + overlayID + ".db" }
+
+// BranchLineage names the checkpoints a branch was prepared from, as recorded
+// when it was: parents directly, and ancestors through their manifests.
+func BranchLineage(branchRoot string) (parents, ancestors []string, err error) {
+	clean, err := cleanBranchRoot(branchRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
+	if err != nil {
+		return nil, nil, err
+	}
+	parents = append(parents, meta.ParentCheckpointIDs...)
+	seen := map[string]bool{}
+	for _, id := range parents {
+		seen[id] = true
+	}
+	for queue := append([]string(nil), parents...); len(queue) > 0; {
+		id := queue[0]
+		queue = queue[1:]
+		dir := branchCheckpointStoreDir(clean, meta, id)
+		if dir == "" {
+			return nil, nil, fmt.Errorf("%w: %s", checkpoint.ErrCheckpointNotFound, id)
+		}
+		store, err := checkpoint.NewStore(dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		manifest, err := store.LoadManifest(id)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, parent := range manifest.ParentCheckpoints {
+			if !seen[parent] {
+				seen[parent] = true
+				ancestors = append(ancestors, parent)
+				queue = append(queue, parent)
+			}
+		}
+	}
+	return parents, ancestors, nil
+}
+
 // CheckpointCoordinator returns the recovery coordinator this Manager's checkpoints live under.
 func (m *Manager) CheckpointCoordinator() (*recovery.Coordinator, error) {
 	services, err := m.layered()
@@ -44,7 +91,7 @@ func (m *Manager) PublishSealedOverlayCheckpoint(ctx context.Context, sealed Sea
 		return "", err
 	}
 	store := services.recovery.CheckpointStore()
-	checkpointID := "sealed-" + filepath.Base(sealed.OverlayPath)
+	checkpointID := sealedCheckpointPrefix + filepath.Base(sealed.OverlayPath)
 	if _, err := store.LoadManifest(checkpointID); err == nil {
 		return checkpointID, nil
 	} else if !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
